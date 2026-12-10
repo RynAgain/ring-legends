@@ -11,3 +11,7 @@ cargo run
 ## License
 
 MIT
+
+## Design
+
+See [docs/design](docs/design/README.md).

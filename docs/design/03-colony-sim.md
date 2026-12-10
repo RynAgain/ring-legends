@@ -1,0 +1,37 @@
+# Colony simulation
+
+## Citizens
+
+- **Body:** parts with tissues and materials, wounds, pain and bleeding. As deep as DF, but shown as a readable paper-doll.
+- **Mind:** personality traits, values, relationships, memories (tied to real events), and mood from recent thoughts. Every mood modifier is listed with its source.
+- **Skills:** learned by doing, reading or being taught. Skills rust when unused.
+- **Needs:** food, drink, sleep, social, faith, beauty, *knowledge* (scholarly types get unhappy without books).
+
+## Jobs
+
+- A **job board** of open jobs (dig, haul, craft, cook, write, ...). Each job has requirements, a location and a priority.
+- Citizens pick jobs by a score: priority grid value, then distance, then skill. **Reservations** lock targets. A soak-test invariant checks that reservations never leak.
+- Each citizen keeps a short **rejection log** ("skipped 'Mine vein': no pick available"). The UI shows it (see 06). This fixes DF's most common complaint: "why will nobody do X?"
+
+## Pathfinding
+
+- Hierarchical: chunk-level connectivity regions, then A* inside regions. Regions are recomputed only for chunks that change.
+- Reachability check before any job is assigned, so nobody ever walks forever toward an unreachable target.
+- Path caching for the hot routes (stockpile to workshop).
+
+## Items and stockpiles
+
+- Items keep material, quality, maker and wear. They stack where identical.
+- Stockpiles are filters (category, material, quality), like RimWorld. Hauling is batched.
+- Item counts are a known DF performance killer, so: decay, stacking, a "junk" designation that auto-disposes, and storage containers that act as a single entity (see 07).
+
+## Fluids, temperature and environment
+
+- Water and magma use cellular automata with sleep regions. Only chunks with moving fluid run.
+- Temperature is coarse per region and fine only near heat sources.
+
+## Threats and combat
+
+- Raids, sieges and monsters are driven by history: who hates you, who wants your artifacts.
+- A **storyteller** paces events (RimWorld-style) but only picks from what the world state allows. It never spawns threats from nothing.
+- Combat is part-targeted with materials (DF-style), and the log is readable and collapsible.

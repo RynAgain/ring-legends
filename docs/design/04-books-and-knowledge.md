@@ -1,0 +1,55 @@
+# Books and knowledge
+
+In DF, books exist but are mostly flavour. In Ring Legends, knowledge is a simulated resource and books are how it moves.
+
+## Knowledge model
+
+A `Knowledge` item is one of:
+
+| Kind | Example | What it unlocks |
+|---|---|---|
+| Skill | "Advanced Masonry" | Faster skill gain, higher quality cap |
+| History | "The Fall of Ash-Gate" | Reveals events, figures, sites and artifact locations on the map |
+| Recipe | "Tempering Star-Iron" | New reactions or crafts |
+| Arcane | "Third Circle of Embers" | Spells for one magic school (see 05) |
+| Language | "Common to Old Deep-Tongue" | Lets readers use books in that language |
+| Belief | "Tract of the Pale Order" | Shifts faith and faction opinion |
+
+Each citizen has a set of known knowledge. The settlement's knowledge is the union of what its citizens know plus what its library holds.
+
+## A book is an entity
+
+```
+Book {
+  title,          // generated from contents + author
+  author: FigureId,
+  language,
+  contents: Vec<KnowledgeRef>, // what it teaches or records
+  quality,        // author skill + materials + scribe skill
+  medium,         // scroll, codex, slab, rune-stone (durability vs cost)
+  copy_of: Option<BookId>,     // copies can introduce errors
+  history: Vec<EventId>,       // written, copied, stolen, burned...
+}
+```
+
+## Lifecycle
+
+1. **Writing.** A scholar with a knowledge item and a writing station makes an original book. History books need a source: the scholar's own memories, an interview with a witness, or another book.
+2. **Copying.** Scribes copy books. A low-skill copy can **drift**: details change, which can mislead (a wrong artifact location). It is a small, emergent "unreliable chronicle" mechanic.
+3. **Reading.** Reading takes time at a library seat. It grants knowledge or skill experience and fills the knowledge need.
+4. **Translation.** Requires someone who knows both languages. Unlocks foreign and ancient books.
+5. **Loss.** Fire, water, rot, theft and raids. If the only copy burns, that knowledge is gone from the world. The legends view marks it as lost.
+
+## Libraries
+
+A building type with shelves, reading seats and an optional scriptorium. Library value (count x quality x rarity) attracts visiting scholars, who can bring books, trade copies or stay.
+
+## Readable text
+
+Opening a book shows prose rendered from its `contents` through templates, in the author's voice (dry chronicle, boastful saga, fearful rumour). Lost or drifted details appear as they were written, not as the truth.
+
+## Why this is fun
+
+- History becomes a treasure hunt: books point to ruins and artifacts.
+- Knowledge is fragile, so protecting the library matters.
+- Your own settlement's history gets written by your scholars, then read by people in other civs.
