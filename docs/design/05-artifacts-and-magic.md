@@ -78,6 +78,7 @@ Every world begins with exactly one ancient ring called **The One**. Worldgen pl
 |---|---|
 | Indestructible | Immune to fire, magma, crushing, magic and decay. It can be lost, buried or hidden, never destroyed |
 | Power | While worn, raises the wearer's best skill that is not already at maximum (judged the moment they first put it on) to the maximum. If their best skill is already maxed, the next best one is chosen. That skill is locked for that wearer, even if they take it off and wear it again later |
+| Untouched wearers | If every skill the wearer has is already at maximum, the ring has nothing to offer them and no hold on them: no skill boost, no decline, no longing. They can wear it or put it down freely |
 | Cost | Mental health declines the longer it is worn (below) |
 | Pull on the world | Factions who know where it is want it. Its location is a high-value history fact, so books and rumours about it matter |
 
