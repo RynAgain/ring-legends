@@ -17,6 +17,9 @@ pub enum Shape {
     Wall = 1,
     Floor = 2,
     Stair = 3,
+    /// Slope up to the next z-level. Walkers step from a ramp onto the
+    /// walkable tile one level up and one tile over.
+    Ramp = 4,
 }
 
 impl Shape {
@@ -25,6 +28,7 @@ impl Shape {
             1 => Shape::Wall,
             2 => Shape::Floor,
             3 => Shape::Stair,
+            4 => Shape::Ramp,
             _ => Shape::Open,
         }
     }
@@ -71,7 +75,7 @@ impl Tile {
     }
 
     pub fn walkable(self) -> bool {
-        matches!(self.shape(), Shape::Floor | Shape::Stair)
+        matches!(self.shape(), Shape::Floor | Shape::Stair | Shape::Ramp)
     }
 
     pub fn bits(self) -> u32 {
@@ -85,6 +89,7 @@ mod tests {
 
     #[test]
     fn packing_round_trips() {
+        assert_eq!(Tile::new(1, Shape::Ramp).shape(), Shape::Ramp);
         let t = Tile::new(4095, Shape::Stair).with_designated(true);
         assert_eq!(t.material(), 4095);
         assert_eq!(t.shape(), Shape::Stair);
@@ -99,6 +104,7 @@ mod tests {
     fn only_floor_and_stair_are_walkable() {
         assert!(Tile::new(material::STONE, Shape::Floor).walkable());
         assert!(Tile::new(material::STONE, Shape::Stair).walkable());
+        assert!(Tile::new(material::STONE, Shape::Ramp).walkable());
         assert!(!Tile::new(material::STONE, Shape::Wall).walkable());
         assert!(!Tile::new(material::AIR, Shape::Open).walkable());
     }

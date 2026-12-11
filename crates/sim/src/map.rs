@@ -9,6 +9,7 @@ const CHUNK_VOLUME: usize = (CHUNK * CHUNK * CHUNK) as usize;
 pub struct Map {
     chunks: (i32, i32, i32),
     tiles: Vec<Tile>,
+    version: u64,
 }
 
 impl Map {
@@ -18,6 +19,7 @@ impl Map {
         Map {
             chunks: (chunks_x, chunks_y, chunks_z),
             tiles: vec![fill; count * CHUNK_VOLUME],
+            version: 0,
         }
     }
 
@@ -102,7 +104,15 @@ impl Map {
 
     pub fn set(&mut self, p: Pos, tile: Tile) {
         let i = self.index(p).expect("set outside the map");
-        self.tiles[i] = tile;
+        if self.tiles[i] != tile {
+            self.tiles[i] = tile;
+            self.version += 1;
+        }
+    }
+
+    /// Changes whenever any tile changes, so clients know when to redraw.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     pub fn walkable(&self, p: Pos) -> bool {

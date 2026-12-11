@@ -186,3 +186,90 @@ fn designating_twice_makes_one_job() {
     run(&mut w, 1);
     assert_eq!(w.jobs().len(), 4);
 }
+
+#[test]
+fn channel_opens_a_hole_with_a_ramp_down() {
+    let mut w = world(7);
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(4, 4, SURFACE),
+    });
+    let hole = Pos::new(6, 4, SURFACE);
+    w.submit(Command::Designate {
+        area: Area::single(hole),
+        kind: DigKind::Channel,
+    });
+    run(&mut w, 200);
+    assert_eq!(shape(&w, hole), Shape::Open);
+    assert_eq!(shape(&w, hole.down()), Shape::Ramp);
+
+    let tunnel = Pos::new(7, 4, SURFACE - 1);
+    w.submit(Command::Designate {
+        area: Area::single(tunnel),
+        kind: DigKind::Floor,
+    });
+    run(&mut w, 300);
+    assert_eq!(shape(&w, tunnel), Shape::Floor);
+    assert!(w.citizens().iter().any(|(_, c)| c.pos.z == SURFACE - 1));
+}
+
+#[test]
+fn citizens_on_a_channelled_tile_drop_onto_the_ramp() {
+    let mut w = world(8);
+    let hole = Pos::new(6, 4, SURFACE);
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(5, 4, SURFACE),
+    });
+    w.submit(Command::SpawnCitizen { at: hole });
+    w.submit(Command::Designate {
+        area: Area::single(hole),
+        kind: DigKind::Channel,
+    });
+    let events = run(&mut w, 200);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::TileDug {
+            kind: DigKind::Channel,
+            ..
+        }
+    )));
+    assert!(w.citizens().iter().any(|(_, c)| c.pos == hole.down()));
+}
+
+#[test]
+fn ramp_dig_needs_a_wall() {
+    let mut w = world(9);
+    w.submit(Command::Designate {
+        area: Area::single(Pos::new(3, 3, SURFACE)),
+        kind: DigKind::Ramp,
+    });
+    w.submit(Command::Designate {
+        area: Area::single(Pos::new(3, 3, SURFACE - 1)),
+        kind: DigKind::Ramp,
+    });
+    run(&mut w, 1);
+    assert_eq!(w.jobs().len(), 1);
+}
+
+#[test]
+fn applying_early_matches_applying_on_step() {
+    let mut a = world(10);
+    let mut b = world(10);
+    let order = Command::Designate {
+        area: Area::new(Pos::new(2, 2, SURFACE - 1), Pos::new(6, 2, SURFACE - 1)),
+        kind: DigKind::Floor,
+    };
+    a.submit(Command::SpawnCitizen {
+        at: Pos::new(2, 3, SURFACE),
+    });
+    b.submit(Command::SpawnCitizen {
+        at: Pos::new(2, 3, SURFACE),
+    });
+    a.submit(order.clone());
+    b.submit(order);
+    let version = a.map().version();
+    a.apply_pending();
+    assert_ne!(a.map().version(), version);
+    run(&mut a, 500);
+    run(&mut b, 500);
+    assert_eq!(a.state_hash(), b.state_hash());
+}

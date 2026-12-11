@@ -4,7 +4,9 @@ use crate::{Map, Pos, Shape};
 
 /// Calls `f` for every tile a walker on `p` can step to: the eight
 /// horizontal neighbours (diagonals only when both sides are open, so nobody
-/// squeezes between two walls) plus the stair above or below.
+/// squeezes between two walls), the stair above or below, and ramp moves.
+/// A ramp climbs to the walkable tile one level up and one tile over in a
+/// cardinal direction, and only when the space above the ramp is open.
 pub fn for_each_step(map: &Map, p: Pos, mut f: impl FnMut(Pos)) {
     for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
         let n = p.offset(dx, dy, 0);
@@ -25,6 +27,24 @@ pub fn for_each_step(map: &Map, p: Pos, mut f: impl FnMut(Pos)) {
             }
         }
     }
+    let ramp_here = is_open_ramp(map, p);
+    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+        if ramp_here {
+            let up = p.offset(dx, dy, 1);
+            if map.walkable(up) {
+                f(up);
+            }
+        }
+        let down = p.offset(dx, dy, -1);
+        if is_open_ramp(map, down) {
+            f(down);
+        }
+    }
+}
+
+fn is_open_ramp(map: &Map, p: Pos) -> bool {
+    map.get(p).is_some_and(|t| t.shape() == Shape::Ramp)
+        && map.get(p.up()).is_some_and(|t| t.shape() == Shape::Open)
 }
 
 fn is_stair(map: &Map, p: Pos) -> bool {
@@ -150,6 +170,35 @@ mod tests {
             (p == Pos::new(1, 1, 0)).then_some(())
         });
         assert_eq!(found, None);
+    }
+
+    #[test]
+    fn ramps_connect_levels_both_ways() {
+        let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+        let low = Pos::new(1, 1, 0);
+        let high = Pos::new(2, 1, 1);
+        map.set(low, Tile::new(material::STONE, Shape::Ramp));
+        map.set(low.up(), Tile::new(material::AIR, Shape::Open));
+        map.set(high, Tile::new(material::STONE, Shape::Floor));
+        let mut search = Search::new(map.volume());
+        let mut path = Vec::new();
+        assert!(
+            search
+                .nearest(&map, low, &mut path, |p| (p == high).then_some(()))
+                .is_some()
+        );
+        assert!(
+            search
+                .nearest(&map, high, &mut path, |p| (p == low).then_some(()))
+                .is_some()
+        );
+
+        map.set(low.up(), Tile::new(material::STONE, Shape::Wall));
+        assert!(
+            search
+                .nearest(&map, low, &mut path, |p| (p == high).then_some(()))
+                .is_none()
+        );
     }
 
     #[test]

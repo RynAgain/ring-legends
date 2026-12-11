@@ -6,6 +6,28 @@ pub enum DigKind {
     Floor,
     /// Wall or floor becomes an up/down stair.
     Stair,
+    /// Wall or floor is removed, leaving open space. A wall directly below
+    /// becomes a ramp, so the hole can be walked down into.
+    Channel,
+    /// Wall becomes a ramp up to the next level.
+    Ramp,
+}
+
+impl DigKind {
+    pub const ALL: [DigKind; 4] = [
+        DigKind::Floor,
+        DigKind::Stair,
+        DigKind::Channel,
+        DigKind::Ramp,
+    ];
+
+    pub fn can_dig(self, shape: crate::Shape) -> bool {
+        use crate::Shape::{Floor, Wall};
+        match self {
+            DigKind::Floor | DigKind::Ramp => shape == Wall,
+            DigKind::Stair | DigKind::Channel => matches!(shape, Wall | Floor),
+        }
+    }
 }
 
 /// Inclusive box of tiles.

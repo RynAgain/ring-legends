@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::path::Search;
-use crate::{Area, Command, DigKind, Event, Id, Map, Pos, Shape, Store, Tile};
+use crate::{Area, Command, DigKind, Event, Id, Map, Pos, Shape, Store, Tile, material};
 
 /// Ticks a citizen waits between steps.
 pub const MOVE_TICKS: u32 = 3;
@@ -126,14 +126,21 @@ impl World {
         self.pending.push(command);
     }
 
-    pub fn step(&mut self) {
-        self.events.clear();
+    /// Applies queued commands now, without advancing the tick, so a
+    /// paused client still sees its orders. Equivalent to letting the next
+    /// [`World::step`] apply them.
+    pub fn apply_pending(&mut self) {
         std::mem::swap(&mut self.pending, &mut self.applying);
         let mut applying = std::mem::take(&mut self.applying);
         for command in applying.drain(..) {
             self.apply(command);
         }
         self.applying = applying;
+    }
+
+    pub fn step(&mut self) {
+        self.events.clear();
+        self.apply_pending();
 
         if self.tick.is_multiple_of(ASSIGN_PERIOD) {
             self.assign_jobs();
@@ -176,11 +183,7 @@ impl World {
         };
         for p in area.positions() {
             let tile = self.map.get(p).expect("area is clamped to the map");
-            let diggable = match kind {
-                DigKind::Floor => tile.shape() == Shape::Wall,
-                DigKind::Stair => matches!(tile.shape(), Shape::Wall | Shape::Floor),
-            };
-            if tile.designated() || !diggable {
+            if tile.designated() || !kind.can_dig(tile.shape()) {
                 continue;
             }
             self.map.set(p, tile.with_designated(true));
@@ -325,17 +328,63 @@ impl World {
         let job = self.jobs.remove(job_id).expect("live");
         self.job_at.remove(&job.target);
         let tile = self.map.get(job.target).expect("jobs are inside the map");
-        let shape = match job.kind {
-            DigKind::Floor => Shape::Floor,
-            DigKind::Stair => Shape::Stair,
-        };
-        self.map.set(job.target, Tile::new(tile.material(), shape));
+        match job.kind {
+            DigKind::Floor => self
+                .map
+                .set(job.target, Tile::new(tile.material(), Shape::Floor)),
+            DigKind::Stair => self
+                .map
+                .set(job.target, Tile::new(tile.material(), Shape::Stair)),
+            DigKind::Ramp => self
+                .map
+                .set(job.target, Tile::new(tile.material(), Shape::Ramp)),
+            DigKind::Channel => {
+                self.map
+                    .set(job.target, Tile::new(material::AIR, Shape::Open));
+                let below = job.target.down();
+                if let Some(t) = self.map.get(below)
+                    && t.shape() == Shape::Wall
+                {
+                    self.map.set(below, t.with_shape(Shape::Ramp));
+                }
+                self.step_aside_from(job.target, cid);
+            }
+        }
         self.citizens.get_mut(cid).expect("live").job = None;
         self.events.push(Event::TileDug {
             at: job.target,
             material: tile.material(),
             kind: job.kind,
         });
+    }
+
+    /// Anyone standing on a tile that just stopped being walkable drops to
+    /// the tile below if they can stand there, or steps onto the worker's
+    /// tile otherwise.
+    fn step_aside_from(&mut self, at: Pos, worker: CitizenId) {
+        if self.map.walkable(at) {
+            return;
+        }
+        let worker_pos = self.citizens.get(worker).expect("live").pos;
+        let landing = if self.map.walkable(at.down()) {
+            at.down()
+        } else {
+            worker_pos
+        };
+        for index in 0..self.citizens.slot_count() {
+            let Some(cid) = self.citizens.id_at(index) else {
+                continue;
+            };
+            let citizen = self.citizens.get_mut(cid).expect("live");
+            if citizen.pos == at {
+                citizen.pos = landing;
+                if citizen.job.is_some() {
+                    self.abandon(cid);
+                } else {
+                    citizen.path.clear();
+                }
+            }
+        }
     }
 
     fn abandon(&mut self, cid: CitizenId) {

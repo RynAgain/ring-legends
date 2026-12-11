@@ -8,6 +8,25 @@ A colony simulation game written in Rust: a deep colony loop in a living, simula
 |---|---|
 | `crates/sim` | Headless, deterministic simulation: chunked 3D map, citizens, dig jobs, commands, invariants |
 | `crates/tools` | `soak` harness: many seeds and ticks with random orders, invariant checks, tick-time percentiles |
+| `crates/game` | Bevy client: map rendering with z-slicing, camera, selection, drag-to-designate |
+
+## Play
+
+```sh
+cargo run --release -p game
+```
+
+| Input | Action |
+|---|---|
+| Left drag | Designate with the current tool |
+| Left click (Select) | Select a citizen |
+| Right click | Cancel the drag, or back to Select |
+| Wheel | Zoom |
+| Shift + wheel, PgUp / PgDn, `.` / `,` | Change z-level |
+| WASD, arrows, middle drag | Pan |
+| `M` `U` `H` `R` `X` `Esc` | Mine, Stairs, Channel, Ramp, Cancel, Select |
+| `Space`, `1` `2` `3` | Pause, speed |
+| `N` | Spawn a citizen under the cursor (debug) |
 
 ## Build and test
 

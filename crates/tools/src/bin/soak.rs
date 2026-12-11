@@ -76,9 +76,10 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 rng.range_i32(SURFACE - 4, SURFACE),
             );
             let b = a.offset(rng.range_i32(-3, 4), rng.range_i32(-3, 4), 0);
+            let kind = DigKind::ALL[rng.range_i32(0, DigKind::ALL.len() as i32) as usize];
             world.submit(Command::Designate {
                 area: Area::new(a, b),
-                kind: DigKind::Floor,
+                kind,
             });
         }
         if tick % 1_000 == 999 && rng.chance(0.5) {
