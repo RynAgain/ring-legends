@@ -1,18 +1,19 @@
 # Ring Legends design docs
 
-Ring Legends is a colony simulation in the spirit of Dwarf Fortress: deep simulation and stories that emerge from it. It aims to be readable and playable like RimWorld, with a pixel-art high-fantasy tone.
+Ring Legends is a colony simulation in the spirit of Dwarf Fortress: a deep colony loop in a living world, and stories that emerge from it. It aims to be readable and playable like RimWorld, with a pixel-art high-fantasy tone.
 
 | Doc | Covers |
 |---|---|
 | [00-vision.md](00-vision.md) | Pillars, audience, non-goals, what we beat DF and RimWorld at |
 | [01-architecture.md](01-architecture.md) | Crates, simulation core, data model, determinism, modding |
 | [02-worldgen-and-history.md](02-worldgen-and-history.md) | World generation, simulated history, how the setting and its stories emerge |
-| [03-colony-sim.md](03-colony-sim.md) | Citizens, needs, jobs, pathing, items, fluids, combat |
+| [03-colony-sim.md](03-colony-sim.md) | Citizens, jobs, pathing, items, less tedium, war and sieges |
 | [04-books-and-knowledge.md](04-books-and-knowledge.md) | Books as real game objects: authorship, copying, teaching, lore, loss |
-| [05-artifacts-and-magic.md](05-artifacts-and-magic.md) | Artifacts with growing legends, magic schools, costs and risks |
+| [05-artifacts-and-magic.md](05-artifacts-and-magic.md) | Learned magic, material-tier forging, The One |
 | [06-ui-and-controls.md](06-ui-and-controls.md) | Interface, controls, legibility, the "why" panel |
 | [07-performance.md](07-performance.md) | Budgets, the causes of DF's "FPS death" and how we avoid them |
 | [08-roadmap.md](08-roadmap.md) | Milestones with exit criteria |
+| [09-machines-and-automation.md](09-machines-and-automation.md) | Power, machines that do real work, logic and sensors |
 | [open-questions.md](open-questions.md) | Decisions not made yet |
 
 Each doc is a living proposal. When a decision changes, update the doc in the same commit as the code.

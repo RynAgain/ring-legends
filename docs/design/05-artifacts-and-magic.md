@@ -1,56 +1,106 @@
 # Artifacts and magic
 
-## Artifacts
+Magic is rare, learned, predictable and costly. It flavours the world and gives late-game goals, but the colony loop stays the main game (see 00).
 
-### Creation
+## Design rules
 
-- **Inspiration** (our version of DF's strange moods): a skilled citizen is seized by a vision and claims a workshop. They need specific materials, chosen from the world: a material near a ley site, or one tied to a figure or event they know.
-- The result is unique: a name, materials, a maker, a description rendered from its creation event, and **seed traits** taken from those materials and circumstances. A blade forged during a siege gains "Defiance". A ring made from a dead king's crown gains "Sovereignty".
+1. **Learned, never random.** Nobody wakes up a wizard. Magic comes from skill plus study: a teacher or an arcane book.
+2. **Hard to spread.** Unlike DF necromancy, where one tower's secret could fill a world with undead, magic here spreads slowly and stays scarce (see "Spread limits").
+3. **Costs you can see.** Every spell and magic craft shows its cost and risk before you order it. No surprise curses from hidden rolls.
+4. **Material sets the ceiling.** An item can only hold as much magic as its material allows. A magic wooden ring will never do much.
 
-### Legend grows power
+## Who can use magic
 
-Each artifact keeps its own event history. **Legend** is a score from notable events: kills of named foes, battles, wielders, theft, loss and recovery, books written about it.
+A citizen needs all three:
 
-| Legend tier | Effect |
+| Requirement | Detail |
 |---|---|
-| Unknown | Fine-quality item, stat bonuses only |
-| Storied | First trait awakens (passive) |
-| Renowned | Second trait, attracts thieves and scholars |
-| Legendary | Active power, factions will go to war for it |
-| Mythic | Shapes history: can bind, curse or empower a whole site |
+| Aptitude | A rare trait (about 1 in 30 people), visible on the citizen sheet. Without it, nobody can cast, at any skill |
+| Foundation skill | Each school requires a base skill at a threshold, e.g. Embers needs Smithing 8, Wardings needs Masonry or Scholarship 8 |
+| Source of knowledge | A teacher who knows the spell, or an arcane book in a language the reader knows (see 04) |
 
-Traits come from a def table and combine with the item's materials. Some traits are **curses** that only reveal themselves later.
+Reading is slow, and teaching is slower but has no risk of drift. Arcane skill rises with practice, like any other skill.
+
+## Spread limits
+
+- Arcane books are rare in worldgen and slow to copy. Only someone with the arcane skill can copy one, and a bad copy fails rather than producing a "wrong spell".
+- Aptitude cannot be taught.
+- Every caster draws on local charge (ley sites, charged materials). More casters in one place means less for each.
+- Factions notice. Many casters or a dark school (Rot) shifts how neighbours treat you. That pressure comes from the world, not from a random event.
+
+## Schools (v1)
+
+All original, defined in defs.
+
+| School | Theme | Foundation skill | Example uses |
+|---|---|---|---|
+| Embers | Heat, the forge | Smithing | Fuel-free furnaces, tempering magic metals, fire wards |
+| Deepstone | Earth | Mining or Masonry | Sensing veins, shaping stone, stabilising caverns |
+| Wardings | Protection, binding | Scholarship or Masonry | Warded gates, binding artifacts, resisting the Rot |
+| Rot | Decay, the dead | Medicine | Raising thralls, preserving bodies. High corruption, factions hate it |
+
+## Casting cost
+
+- **Charge** from a ley site or a charged focus item.
+- **Strain** builds on the caster per cast and fades with rest. The UI shows the strain bar and the injury risk at the current level, so every risk is a known number.
+- **Corruption** comes only from dark schools and heavy strain. It is slow, visible and partly curable through Wardings.
+- Big workings (ward a whole gate, wake a ley site) are multi-day group jobs with a material bill.
+
+## Forging magic items
+
+Only a citizen with **both** a high craft skill (Smithing, Jewelcrafting, Carving...) **and** arcane skill can forge one. Such people are rare, so magic items are rare.
+
+### Material tiers
+
+| Tier | Materials (examples) | Max power |
+|---|---|---|
+| 1 | Wood, bone, copper | One weak passive (+small skill or resistance) |
+| 2 | Silver, bronze, common gems | One passive |
+| 3 | Gold, fine steel, flawless gems | Two passives |
+| 4 | Star-iron, deep crystal (from ley sites or meteor falls) | Passives plus one active power |
+| 5 | Mythic materials found only through history (a fallen titan's heart-stone, ...) | Legendary effects |
+
+**Power = min(material tier, craft skill tier, arcane skill tier).** The tooltip shows which of the three is holding an item back.
+
+### Legend growth
+
+An artifact keeps its own event history: wielders, battles, named kills, theft, loss and recovery, books written about it. Legend can awaken extra traits, but only up to the material's ceiling. A tier 2 silver ring with a famous history becomes famous, not godlike.
 
 ### Identification
 
-An artifact's full nature is hidden until someone studies it or reads a book about it. Books and artifacts feed each other.
+An artifact's full nature is hidden until an arcane citizen studies it or someone reads a book about it.
 
-## Magic
+## The One
 
-### Sources
+Every world begins with exactly one ancient ring called **The One**. Worldgen places it, and history decides who made it, who held it and where it is at embark.
 
-- **Ley lines** from worldgen. Sites of power sit where they cross.
-- Magic materials (star-iron, deep crystal, ...) carry charge.
-- Artifacts at higher legend tiers.
+| Property | Rule |
+|---|---|
+| Indestructible | Immune to fire, magma, crushing, magic and decay. It can be lost, buried or hidden, never destroyed |
+| Power | While worn, raises one skill of the wearer to the maximum (see open question 8 for which skill) |
+| Cost | Mental health declines the longer it is worn (below) |
+| Pull on the world | Factions who know where it is want it. Its location is a high-value history fact, so books and rumours about it matter |
 
-### Schools
+### The wearer's decline
 
-Defined in defs. Each school ties to an element or theme, a material affinity and a cost profile. Examples, all original: Embers (heat, forge), Deepstone (earth, mining), Veil (stealth, illusion), Wardings (protection, bindings), Rot (decay, necromancy, high corruption).
+Worn time accumulates and never fully resets.
 
-### Learning
+| Worn time | Effect |
+|---|---|
+| Weeks | Small mood bonus, pride. Possessive of the ring |
+| Months | Refuses to remove it. Distrust of anyone who comes near. Stress builds faster |
+| Years | Paranoia, withdrawal from friends. Removing the ring forcibly causes a breakdown |
+| Decades | The wearer's personality has been replaced by their attachment to the ring. Their worn time also lengthens their life, so the ring keeps them |
 
-Spells come only from **arcane books** or teachers. No books, no magic. This makes libraries and translation strategic.
+Taking the ring off is possible early and gets harder over time. Others who have worn it keep a lasting longing for it, which shows up as thoughts and can lead to theft. This is the trade-off: a master smith or general today, a broken person later.
 
-### Casting cost and risk
+### Why it works for emergent stories
 
-- Uses charge from a local source or a focus item.
-- Every cast adds **strain** to the caster. High strain risks injury, madness or **corruption**: a slow, visible change that is reflected in mood, appearance and how factions treat them.
-- Large workings (warding a whole gate, waking a ley site) are multi-day jobs needing several casters and materials.
+The One links worldgen history, books, factions and a single citizen's mind. Wars over it, scholars tracing it, and a once-great wearer falling apart all come out of the simulation, never a script.
 
 ## v1 scope
 
-- Artifact creation, legend tracking, 3 tiers, 12 traits.
-- 3 schools, 5 spells each, strain and one corruption path.
+- Aptitude, 4 schools, 5 spells each, strain, one corruption path (Rot).
+- Magic item forging with tiers 1 to 4, 12 traits.
+- The One with the full decline curve.
 - Ley lines and sites of power in worldgen.
-
-Higher tiers, more schools and mythic effects come after the core loop is fun.
