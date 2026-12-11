@@ -20,6 +20,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Terrain, biomes, rivers, erosion, climate, seasons, weather | Match | M4 | See 02 |
 | Good, evil and savage regions | Replace | M4 | Ley-line strength and corruption level per region (see 05) |
 | Underground cavern layers | Match | M4 | 3 layers with their own ecology |
+| Aquifers (light and heavy) | Improve | M4 + M8 | Shown before embark and before digging, with clear ways to seal or pump them |
 | Magma sea and a sealed deep realm | Match | M4 | Original deep realm, its own threat type in M7 |
 | Simulated history, civs, sites, figures | Improve | M4 | Goals and grudges drive events (see 02) |
 | Megabeasts, titans, semi-megabeasts | Match | M4 + M7 | Original creature defs |
@@ -48,7 +49,8 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
-| Workshops (carpentry, masonry, craft, jeweler, mechanic, kitchen, still, loom, clothier, tannery, butcher, farmer, fishery, ashery, kiln, glass, smelter, forge, siege) | Match | M2 (5 core), M3 (rest) | Original names allowed, same roles |
+| Workshops (carpentry, masonry, craft, jeweler, mechanic, kitchen, still, loom, clothier, tannery, butcher, farmer, fishery, ashery, kiln, glass, smelter, forge, siege) | Match | M2 (5 core), M3 (rest) | Same roles, our own names |
+| Workshop profiles (who may work there, skill limits) and linked stockpiles | Improve | M2 | Set from the workshop panel, with kitchen ingredient restrictions |
 | Work orders and manager | Improve | M2 | Standing orders ("keep 20 meals") with conditions |
 | Stockpiles, bins, barrels, wheelbarrows | Improve | M2 | Filters like RimWorld, containers count as one entity |
 | Hauling | Improve | M2 | Batched; machines take fixed routes (09) |
@@ -60,8 +62,11 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Mining ores, gems, smelting, alloys, metallurgy | Match | M2 (ores), M3 (alloys) | |
 | Glass, ceramics, ash, lye, potash | Match | M3 | |
 | Weaving, clothing, dyes | Match | M3 | Clothing wear |
+| Beekeeping, honey, wax | Match | M3 | |
+| Papermaking, parchment, bookbinding | Match | M6 | Writing materials for books (see 04) |
+| Musical instruments and toys | Match | M5 | Instrument types generated per civ, used in performances |
 | Item quality levels and decorations | Match | M2 | |
-| Masterworks and makers' fame | Match | M3 | Tied to the history log |
+| Masterworks and makers' fame | Match | M4 | Needs the history log, so it lands with worldgen |
 | Trade caravans, trade depot, prices, broker | Improve | M5 | Prices shown up front, no hidden appraisal skill gate |
 | Wealth and its effect on attackers and migrants | Match | M5 | Visible "attention" meter |
 
@@ -80,6 +85,8 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Strange moods and artifacts | Replace | M9 | Inspiration with material-tier rules (see 05) |
 | Ghosts, burial, coffins, memorial slabs | Match | M3 | |
 | Clothing and nudity thoughts | Match | M3 | |
+| Cave adaptation, sunlight and outdoors thoughts | Match | M3 | |
+| Children, play and childhood memories | Match | M3 | |
 
 ## Health
 
@@ -104,6 +111,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Guilds and guildhalls | Match | M5 | |
 | Libraries and scholars | Improve | M6 | Books are a core system (see 04) |
 | Diplomacy, liaisons, peace and war declarations | Improve | M5 + M7 | Wars end (see 03) |
+| Trade agreements and export requests | Match | M5 | |
 | Sending squads on world missions (raids, tribute, rescue, recovery) | Match | M7 | |
 | Conquering sites, tribute | Match | M7 | |
 
@@ -112,6 +120,8 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
 | Squads, uniforms, schedules, training, barracks | Improve | M7 | Loadouts and bulk equip (see 03) |
+| Weapon racks, armor stands, ammo stockpiles | Match | M7 | |
+| Civilian alerts and military alert levels | Improve | M7 | One-click "everyone inside", built on burrows |
 | Ranged combat, ammunition, archery targets | Match | M7 | |
 | Detailed material-based combat | Match | M7 | Collapsible log |
 | Ambushes, thieves, snatchers, sieges | Improve | M7 | One army model, no stalled sieges (see 03) |
@@ -155,6 +165,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Raw-file modding | Improve | M2 onward | RON defs and mod folders (see 01) |
 | Scripting (DFHack-style) | Match | Post-1.0 | Through `Command`s (see 01) |
 | Save and load | Improve | M2 | Background autosave (see 01) |
+| Tools players add on today (labor managers, stock screens, auto-labor, quick fixes) | Improve | M2 + M10 | Built in: work grid, stocks screen, standing orders, sensible default priorities (see 03, 06) |
 
 ## Ring Legends additions with no DF equivalent
 

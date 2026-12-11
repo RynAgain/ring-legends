@@ -8,7 +8,7 @@ Every DF fortress-mode system is assigned to a milestone in [10-df-parity.md](10
 |---|---|---|
 | M0 | Headless core (done) | Workspace builds. 3D chunk map, citizens walk and dig via `Command`s, deterministic replay test passes, soak harness runs |
 | M1 | First pixels | Bevy client renders the map, z-slicing, camera, selection, drag-to-designate digging, channels and ramps |
-| M2 | Colony loop | Needs (food, drink, sleep), job board, priorities grid, stockpiles, hauling, constructions, furniture, 5 core workshops, farming, cooking, brewing, basic fluids and fire, save and load. A colony survives a year in a soak test |
+| M2 | Colony loop | Needs (food, drink, sleep), job board, priorities grid, stockpiles, hauling, constructions, furniture, cave-ins, zones and burrows, 5 core workshops with profiles, farming, cooking, brewing, basic fluids and fire, save and load. A colony survives a year in a soak test |
 | M3 | Living people | Attributes, skills, personality, thoughts and stress, relationships, children and aging, body and health with hospitals, remaining workshops and industries, animals and husbandry |
 | M4 | Worldgen + history | Terrain, biomes, caverns, 3 species, 250-year history, in-game legends view, embark picker, migrants with real pasts, weather |
 | M5 | Society | Positions and nobles, justice, religion and temples, taverns and performances, guilds, visitors, trade and diplomacy |
