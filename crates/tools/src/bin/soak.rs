@@ -6,7 +6,7 @@
 use std::process::ExitCode;
 use std::time::Instant;
 
-use sim::{Area, CHUNK, Command, DigKind, Event, Map, Pos, Rng, World};
+use sim::{Area, CHUNK, Command, DigKind, DigOrder, Event, Map, Pos, Priority, Rng, Select, World};
 
 struct Args {
     seeds: u64,
@@ -66,7 +66,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             let area = Area::new(Pos::new(x, y, SURFACE - 4), Pos::new(x, y, SURFACE));
             world.submit(Command::Designate {
                 area,
-                kind: DigKind::Stair,
+                order: DigOrder::new(DigKind::Stair),
             });
         }
         if tick % 200 == 0 {
@@ -77,9 +77,15 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             );
             let b = a.offset(rng.range_i32(-3, 4), rng.range_i32(-3, 4), 0);
             let kind = DigKind::ALL[rng.range_i32(0, DigKind::ALL.len() as i32) as usize];
+            let select =
+                [Select::All, Select::All, Select::Ore, Select::Vein][rng.range_i32(0, 4) as usize];
+            let order = DigOrder::new(kind)
+                .priority(Priority::new(rng.range_i32(1, 8) as u8))
+                .blueprint(rng.chance(0.2))
+                .select(select);
             world.submit(Command::Designate {
                 area: Area::new(a, b),
-                kind,
+                order,
             });
         }
         if tick % 1_000 == 999 && rng.chance(0.5) {
@@ -91,6 +97,25 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             world.submit(Command::CancelDesignation {
                 area: Area::new(a, a.offset(4, 4, 0)),
             });
+        }
+        if tick % 500 == 250 {
+            let a = Pos::new(
+                rng.range_i32(0, sx),
+                rng.range_i32(0, sy),
+                rng.range_i32(SURFACE - 4, SURFACE + 1),
+            );
+            let area = Area::new(a, a.offset(6, 6, 0));
+            if rng.chance(0.5) {
+                world.submit(Command::SetBlueprint {
+                    area,
+                    blueprint: rng.chance(0.3),
+                });
+            } else {
+                world.submit(Command::SetPriority {
+                    area,
+                    priority: Priority::new(rng.range_i32(1, 8) as u8),
+                });
+            }
         }
 
         let start = Instant::now();

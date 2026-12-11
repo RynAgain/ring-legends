@@ -2,12 +2,16 @@ mod render;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use render::TILE;
-use sim::{Area, CitizenId, Command, DigKind, Map, Pos, Rng, Shape, World};
+use render::{Mark, TILE};
+use sim::{
+    Area, CitizenId, Command, DigKind, DigOrder, Map, Pos, Priority, Rng, Select, Shape, World,
+};
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
 const SURFACE: i32 = 20;
@@ -26,15 +30,21 @@ enum Tool {
     Select,
     Dig(DigKind),
     Cancel,
+    /// Paints the current priority onto existing designations.
+    Prioritize,
+    /// Turns blueprints into live designations.
+    Activate,
 }
 
 impl Tool {
-    const BAR: [(Tool, &'static str); 6] = [
+    const BAR: [(Tool, &'static str); 8] = [
         (Tool::Select, "Select (Esc)"),
         (Tool::Dig(DigKind::Floor), "Mine (M)"),
         (Tool::Dig(DigKind::Stair), "Stairs (U)"),
         (Tool::Dig(DigKind::Channel), "Channel (H)"),
         (Tool::Dig(DigKind::Ramp), "Ramp (R)"),
+        (Tool::Prioritize, "Set priority (P)"),
+        (Tool::Activate, "Activate plans (V)"),
         (Tool::Cancel, "Cancel (X)"),
     ];
 
@@ -43,7 +53,48 @@ impl Tool {
             Tool::Select => "Select",
             Tool::Dig(kind) => dig_name(kind),
             Tool::Cancel => "Cancel designation",
+            Tool::Prioritize => "Set priority",
+            Tool::Activate => "Activate plans",
         }
+    }
+
+    fn drags(self) -> bool {
+        self != Tool::Select
+    }
+}
+
+/// A HUD number the player can click and type into.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Field {
+    Level,
+    Zoom,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Action {
+    Tool(Tool),
+    PriorityDown,
+    PriorityUp,
+    /// Next priority number, wrapping from 7 back to 1.
+    PriorityCycle,
+    CycleSelect,
+    ToggleBlueprint,
+    Edit(Field),
+}
+
+fn select_name(select: Select) -> &'static str {
+    match select {
+        Select::All => "All tiles",
+        Select::Ore => "Ore only",
+        Select::Vein => "Follow vein",
+    }
+}
+
+fn next_select(select: Select) -> Select {
+    match select {
+        Select::All => Select::Ore,
+        Select::Ore => Select::Vein,
+        Select::Vein => Select::All,
     }
 }
 
@@ -72,12 +123,90 @@ struct View {
     drag_start: Option<Pos>,
     selected: Option<CitizenId>,
     pointer_on_ui: bool,
+    priority: Priority,
+    select: Select,
+    blueprint: bool,
+    editing: Option<Field>,
+    typed: String,
+    /// Text entry used this frame's keys, so hotkeys ignore them.
+    keys_taken: bool,
+    /// Camera scale: world units per screen pixel.
+    zoom: f32,
+    zoom_request: Option<f32>,
+}
+
+impl View {
+    fn order(&self, kind: DigKind) -> DigOrder {
+        DigOrder::new(kind)
+            .priority(self.priority)
+            .blueprint(self.blueprint)
+            .select(self.select)
+    }
+
+    fn act(&mut self, action: Action) {
+        match action {
+            Action::Tool(tool) => {
+                self.tool = tool;
+                self.drag_start = None;
+            }
+            Action::PriorityDown => {
+                self.priority = Priority::new(self.priority.level().saturating_sub(1));
+            }
+            Action::PriorityUp => self.priority = Priority::new(self.priority.level() + 1),
+            Action::PriorityCycle => {
+                self.priority = if self.priority == Priority::LOWEST {
+                    Priority::HIGHEST
+                } else {
+                    Priority::new(self.priority.level() + 1)
+                };
+            }
+            Action::CycleSelect => self.select = next_select(self.select),
+            Action::ToggleBlueprint => self.blueprint = !self.blueprint,
+            Action::Edit(field) => {
+                self.editing = Some(field);
+                self.typed.clear();
+            }
+        }
+    }
+
+    fn active(&self, action: Action) -> bool {
+        match action {
+            Action::Tool(tool) => tool == self.tool,
+            Action::ToggleBlueprint => self.blueprint,
+            Action::Edit(field) => self.editing == Some(field),
+            Action::PriorityDown
+            | Action::PriorityUp
+            | Action::PriorityCycle
+            | Action::CycleSelect => false,
+        }
+    }
+}
+
+/// Percent shown for a camera scale: 100% is one pixel per pixel.
+fn zoom_percent(scale: f32) -> f32 {
+    100.0 / scale
+}
+
+/// A typed level, clamped onto the map.
+fn parse_level(typed: &str, levels: i32) -> Option<i32> {
+    typed
+        .trim()
+        .parse::<i32>()
+        .ok()
+        .map(|z| z.clamp(0, levels - 1))
+}
+
+/// A typed zoom percent as a camera scale, clamped to the zoom limits.
+fn parse_zoom(typed: &str) -> Option<f32> {
+    let pct = typed.trim().trim_end_matches('%').parse::<f32>().ok()?;
+    (pct > 0.0).then(|| (100.0 / pct).clamp(MIN_ZOOM, MAX_ZOOM))
 }
 
 #[derive(Resource)]
 struct MapArt {
     image: Handle<Image>,
-    drawn: Option<(u64, i32)>,
+    /// Map version, orders version and level last drawn.
+    drawn: Option<(u64, u64, i32)>,
 }
 
 #[derive(Component)]
@@ -93,7 +222,9 @@ struct SelectMarker;
 #[derive(Component)]
 struct Hud;
 #[derive(Component)]
-struct ToolButton(Tool);
+struct UiButton(Action);
+#[derive(Component)]
+struct ButtonLabel(Action);
 
 fn main() {
     App::new()
@@ -110,7 +241,8 @@ fn main() {
         .add_systems(
             Update,
             (
-                tool_buttons,
+                ui_buttons,
+                text_entry,
                 keyboard,
                 camera_controls,
                 pointer,
@@ -170,6 +302,14 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         drag_start: None,
         selected: None,
         pointer_on_ui: false,
+        priority: Priority::DEFAULT,
+        select: Select::All,
+        blueprint: false,
+        editing: None,
+        typed: String::new(),
+        keys_taken: false,
+        zoom: 1.0,
+        zoom_request: None,
     });
 
     let t = TILE as f32;
@@ -207,36 +347,65 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         Hud,
     ));
 
-    commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(8.0),
-            left: Val::Px(8.0),
-            column_gap: Val::Px(6.0),
-            ..default()
-        })
-        .with_children(|bar| {
-            for (tool, label) in Tool::BAR {
-                bar.spawn((
-                    Hovered::default(),
-                    Node {
-                        padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+    let options = [
+        (Action::PriorityCycle, ""),
+        (Action::CycleSelect, ""),
+        (Action::ToggleBlueprint, ""),
+    ];
+    let tools = Tool::BAR.map(|(tool, label)| (Action::Tool(tool), label));
+    let fields = [
+        (Action::Edit(Field::Level), ""),
+        (Action::Edit(Field::Zoom), ""),
+    ];
+    button_row(&mut commands, Val::Px(46.0), Val::Px(8.0), true, &options);
+    button_row(&mut commands, Val::Px(8.0), Val::Px(8.0), true, &tools);
+    button_row(&mut commands, Val::Px(8.0), Val::Px(10.0), false, &fields);
+}
+
+/// A row of buttons pinned to the bottom left, or to the top right.
+fn button_row(
+    commands: &mut Commands,
+    edge: Val,
+    side: Val,
+    bottom_left: bool,
+    buttons: &[(Action, &str)],
+) {
+    let mut node = Node {
+        position_type: PositionType::Absolute,
+        column_gap: Val::Px(6.0),
+        align_items: AlignItems::Center,
+        ..default()
+    };
+    if bottom_left {
+        node.bottom = edge;
+        node.left = side;
+    } else {
+        node.top = edge;
+        node.right = side;
+    }
+    commands.spawn(node).with_children(|row| {
+        for &(action, label) in buttons {
+            row.spawn((
+                Hovered::default(),
+                Node {
+                    padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                    ..default()
+                },
+                BackgroundColor(button_color(false, false)),
+                UiButton(action),
+            ))
+            .with_children(|b| {
+                b.spawn((
+                    Text::new(label),
+                    TextFont {
+                        font_size: FontSize::Px(14.0),
                         ..default()
                     },
-                    BackgroundColor(button_color(false, false)),
-                    ToolButton(tool),
-                ))
-                .with_children(|b| {
-                    b.spawn((
-                        Text::new(label),
-                        TextFont {
-                            font_size: FontSize::Px(14.0),
-                            ..default()
-                        },
-                    ));
-                });
-            }
-        });
+                    ButtonLabel(action),
+                ));
+            });
+        }
+    });
 }
 
 fn button_color(active: bool, hovered: bool) -> Color {
@@ -247,40 +416,103 @@ fn button_color(active: bool, hovered: bool) -> Color {
     }
 }
 
-fn tool_buttons(
+fn ui_buttons(
     mouse: Res<ButtonInput<MouseButton>>,
     mut view: ResMut<View>,
-    mut buttons: Query<(&Hovered, &ToolButton, &mut BackgroundColor)>,
+    mut buttons: Query<(&Hovered, &UiButton, &mut BackgroundColor)>,
 ) {
     view.pointer_on_ui = false;
+    let mut clicked = None;
     for (hovered, button, _) in &buttons {
         if hovered.get() {
             view.pointer_on_ui = true;
             if mouse.just_pressed(MouseButton::Left) {
-                view.tool = button.0;
-                view.drag_start = None;
+                clicked = Some(button.0);
             }
         }
     }
+    if mouse.just_pressed(MouseButton::Left) || mouse.just_pressed(MouseButton::Right) {
+        view.editing = None;
+    }
+    if let Some(action) = clicked {
+        view.act(action);
+    }
     for (hovered, button, mut color) in &mut buttons {
-        *color = BackgroundColor(button_color(button.0 == view.tool, hovered.get()));
+        *color = BackgroundColor(button_color(view.active(button.0), hovered.get()));
+    }
+}
+
+/// Typing into a focused HUD field. Enter applies, Escape cancels.
+fn text_entry(mut input: MessageReader<KeyboardInput>, mut view: ResMut<View>, sim: Res<Sim>) {
+    view.keys_taken = false;
+    let Some(field) = view.editing else {
+        input.clear();
+        return;
+    };
+    view.keys_taken = true;
+    for key in input.read() {
+        if key.state != ButtonState::Pressed {
+            continue;
+        }
+        match &key.logical_key {
+            Key::Enter => {
+                let typed = std::mem::take(&mut view.typed);
+                view.editing = None;
+                match field {
+                    Field::Level => {
+                        if let Some(z) = parse_level(&typed, sim.world.map().size().2) {
+                            view.z = z;
+                        }
+                    }
+                    Field::Zoom => view.zoom_request = parse_zoom(&typed).or(view.zoom_request),
+                }
+                return;
+            }
+            Key::Escape => {
+                view.editing = None;
+                view.typed.clear();
+                return;
+            }
+            Key::Backspace => {
+                view.typed.pop();
+            }
+            _ => {
+                if let Some(text) = &key.text {
+                    for c in text.chars() {
+                        if (c.is_ascii_digit() || c == '.' || c == '-') && view.typed.len() < 6 {
+                            view.typed.push(c);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: ResMut<Sim>) {
-    let tool = [
-        (KeyCode::Escape, Tool::Select),
-        (KeyCode::KeyM, Tool::Dig(DigKind::Floor)),
-        (KeyCode::KeyU, Tool::Dig(DigKind::Stair)),
-        (KeyCode::KeyH, Tool::Dig(DigKind::Channel)),
-        (KeyCode::KeyR, Tool::Dig(DigKind::Ramp)),
-        (KeyCode::KeyX, Tool::Cancel),
+    if view.keys_taken {
+        return;
+    }
+    let action = [
+        (KeyCode::Escape, Action::Tool(Tool::Select)),
+        (KeyCode::KeyM, Action::Tool(Tool::Dig(DigKind::Floor))),
+        (KeyCode::KeyU, Action::Tool(Tool::Dig(DigKind::Stair))),
+        (KeyCode::KeyH, Action::Tool(Tool::Dig(DigKind::Channel))),
+        (KeyCode::KeyR, Action::Tool(Tool::Dig(DigKind::Ramp))),
+        (KeyCode::KeyP, Action::Tool(Tool::Prioritize)),
+        (KeyCode::KeyV, Action::Tool(Tool::Activate)),
+        (KeyCode::KeyX, Action::Tool(Tool::Cancel)),
+        (KeyCode::Minus, Action::PriorityDown),
+        (KeyCode::Equal, Action::PriorityUp),
+        (KeyCode::KeyO, Action::CycleSelect),
+        (KeyCode::KeyB, Action::ToggleBlueprint),
+        (KeyCode::KeyG, Action::Edit(Field::Level)),
+        (KeyCode::KeyZ, Action::Edit(Field::Zoom)),
     ]
     .into_iter()
     .find(|(k, _)| keys.just_pressed(*k));
-    if let Some((_, tool)) = tool {
-        view.tool = tool;
-        view.drag_start = None;
+    if let Some((_, action)) = action {
+        view.act(action);
     }
     if keys.just_pressed(KeyCode::Space) {
         sim.paused = !sim.paused;
@@ -325,6 +557,9 @@ fn camera_controls(
     let Projection::Orthographic(ortho) = &mut *projection else {
         return;
     };
+    if let Some(scale) = view.zoom_request.take() {
+        ortho.scale = scale;
+    }
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if scroll.delta.y != 0.0 && !view.pointer_on_ui {
         if shift {
@@ -337,6 +572,8 @@ fn camera_controls(
         }
     }
 
+    view.zoom = ortho.scale;
+
     let mut pan = Vec2::ZERO;
     for (keys_for, dir) in [
         ([KeyCode::KeyW, KeyCode::ArrowUp], Vec2::Y),
@@ -344,7 +581,7 @@ fn camera_controls(
         ([KeyCode::KeyA, KeyCode::ArrowLeft], -Vec2::X),
         ([KeyCode::KeyD, KeyCode::ArrowRight], Vec2::X),
     ] {
-        if keys_for.iter().any(|k| keys.pressed(*k)) {
+        if !view.keys_taken && keys_for.iter().any(|k| keys.pressed(*k)) {
             pan += dir;
         }
     }
@@ -394,18 +631,31 @@ fn pointer(
                         .map(|(id, _)| id)
                 });
             }
-            Tool::Dig(_) | Tool::Cancel => view.drag_start = view.hover,
+            tool if tool.drags() => view.drag_start = view.hover,
+            _ => {}
         }
     }
     if mouse.just_released(MouseButton::Left)
         && let (Some(start), Some(end)) = (view.drag_start.take(), view.hover)
     {
         let area = Area::new(start, end);
-        match view.tool {
-            Tool::Dig(kind) => sim.world.submit(Command::Designate { area, kind }),
-            Tool::Cancel => sim.world.submit(Command::CancelDesignation { area }),
-            Tool::Select => {}
-        }
+        let command = match view.tool {
+            Tool::Dig(kind) => Command::Designate {
+                area,
+                order: view.order(kind),
+            },
+            Tool::Cancel => Command::CancelDesignation { area },
+            Tool::Prioritize => Command::SetPriority {
+                area,
+                priority: view.priority,
+            },
+            Tool::Activate => Command::SetBlueprint {
+                area,
+                blueprint: false,
+            },
+            Tool::Select => return,
+        };
+        sim.world.submit(command);
     }
 }
 
@@ -434,14 +684,21 @@ fn draw_map(
     mut images: ResMut<Assets<Image>>,
 ) {
     let map = sim.world.map();
-    let key = (map.version(), view.z);
+    let key = (map.version(), sim.world.orders_version(), view.z);
     if art.drawn == Some(key) {
         return;
     }
     let Some(mut image) = images.get_mut(&art.image) else {
         return;
     };
-    let jobs = sim.world.jobs().iter().map(|(_, j)| (j.target, j.kind));
+    let jobs = sim.world.jobs().iter().map(|(_, j)| {
+        let mark = Mark {
+            kind: j.kind,
+            priority: j.priority,
+            blueprint: j.blueprint,
+        };
+        (j.target, mark)
+    });
     let marks = render::designations(map, jobs, view.z);
     if let Some(data) = &mut image.data {
         render::draw_level(map, &marks, view.z, data);
@@ -532,6 +789,7 @@ fn markers(
                 sprite.custom_size = Some(Vec2::new((x1 - x0).abs() + t, (y0 - y1).abs() + t));
                 let [r, g, b] = match view.tool {
                     Tool::Dig(kind) => render::dig_color(kind),
+                    Tool::Prioritize | Tool::Activate => [230, 230, 240],
                     _ => [220, 70, 70],
                 };
                 sprite.color = Color::srgba_u8(r, g, b, 70);
@@ -552,7 +810,44 @@ fn markers(
     }
 }
 
-fn hud(sim: Res<Sim>, view: Res<View>, mut text: Query<&mut Text, With<Hud>>) {
+#[allow(clippy::type_complexity)]
+fn hud(
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut text: Query<&mut Text, (With<Hud>, Without<ButtonLabel>)>,
+    mut labels: Query<(&ButtonLabel, &mut Text), Without<Hud>>,
+) {
+    for (label, mut text) in &mut labels {
+        let editing = |field, shown: String| {
+            if view.editing == Some(field) {
+                format!("{}_", view.typed)
+            } else {
+                shown
+            }
+        };
+        let s = match label.0 {
+            Action::PriorityCycle => format!("Priority {} (- / =)", view.priority.level()),
+            Action::CycleSelect => format!("{} (O)", select_name(view.select)),
+            Action::ToggleBlueprint => {
+                format!(
+                    "Plan only: {} (B)",
+                    if view.blueprint { "on" } else { "off" }
+                )
+            }
+            Action::Edit(Field::Level) => {
+                format!("Level {} (G)", editing(Field::Level, view.z.to_string()))
+            }
+            Action::Edit(Field::Zoom) => format!(
+                "Zoom {} (Z)",
+                editing(Field::Zoom, format!("{:.0}%", zoom_percent(view.zoom)))
+            ),
+            Action::Tool(_) | Action::PriorityDown | Action::PriorityUp => continue,
+        };
+        if text.0 != s {
+            text.0 = s;
+        }
+    }
+
     let Ok(mut text) = text.single_mut() else {
         return;
     };
@@ -568,13 +863,24 @@ fn hud(sim: Res<Sim>, view: Res<View>, mut text: Query<&mut Text, With<Hud>>) {
         format!("{}x", sim.speed + 1)
     };
     let mut s = format!(
-        "z {} ({depth})   Tool: {}   Speed: {speed}   Tick {}\nCitizens {}   Dig jobs {}",
+        "z {} ({depth})   Tool: {}   Speed: {speed}   Tick {}\nCitizens {}   Dig jobs {} ({} waiting, {} planned)",
         view.z,
         view.tool.name(),
         world.tick(),
         world.citizens().len(),
         world.jobs().len(),
+        world.open_jobs(),
+        world.jobs().iter().filter(|(_, j)| j.blueprint).count(),
     );
+    if let (Some(a), Some(b)) = (view.drag_start, view.hover) {
+        let size = |a: i32, b: i32| (a - b).abs() + 1;
+        s += &format!(
+            "\nBox {} x {} x {} levels",
+            size(a.x, b.x),
+            size(a.y, b.y),
+            size(a.z, b.z)
+        );
+    }
     if let Some(p) = view.hover
         && let Some(tile) = world.map().get(p)
     {
@@ -585,17 +891,22 @@ fn hud(sim: Res<Sim>, view: Res<View>, mut text: Query<&mut Text, With<Hud>>) {
             Shape::Stair => "stairs",
             Shape::Ramp => "ramp",
         };
-        let material = if tile.shape() == Shape::Open {
-            ""
+        let what = if !tile.revealed() {
+            "unexplored rock".to_string()
+        } else if tile.shape() == Shape::Open {
+            shape.to_string()
         } else {
-            render::material_name(tile.material())
+            format!("{} {shape}", render::material_name(tile.material()))
         };
-        s += &format!("\n{material} {shape} at ({}, {}, {})", p.x, p.y, p.z);
+        s += &format!("\n{what} at ({}, {}, {})", p.x, p.y, p.z);
         if let Some((_, job)) = world.jobs().iter().find(|(_, j)| j.target == p) {
             s += &format!(
-                "   designated: {}{}",
+                "   designated: {}, priority {}{}",
                 dig_name(job.kind),
-                if job.worker.is_some() {
+                job.priority.level(),
+                if job.blueprint {
+                    ", planned only"
+                } else if job.worker.is_some() {
                     ", being worked"
                 } else {
                     ""
@@ -627,4 +938,57 @@ fn hud(sim: Res<Sim>, view: Res<View>, mut text: Query<&mut Text, With<Hud>>) {
         }
     }
     text.0 = s;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_levels_clamp_onto_the_map() {
+        assert_eq!(parse_level(" 12 ", 32), Some(12));
+        assert_eq!(parse_level("-4", 32), Some(0));
+        assert_eq!(parse_level("99", 32), Some(31));
+        assert_eq!(parse_level("", 32), None);
+    }
+
+    #[test]
+    fn typed_zoom_is_a_percent() {
+        assert_eq!(parse_zoom("200"), Some(0.5));
+        assert_eq!(parse_zoom("50%"), Some(2.0));
+        assert_eq!(parse_zoom("1"), Some(MAX_ZOOM));
+        assert_eq!(parse_zoom("0"), None);
+        assert_eq!(parse_zoom("abc"), None);
+        assert_eq!(zoom_percent(0.5), 200.0);
+    }
+
+    #[test]
+    fn priority_button_wraps_and_keys_clamp() {
+        let mut view = View {
+            z: 0,
+            tool: Tool::Select,
+            hover: None,
+            drag_start: None,
+            selected: None,
+            pointer_on_ui: false,
+            priority: Priority::LOWEST,
+            select: Select::All,
+            blueprint: false,
+            editing: None,
+            typed: String::new(),
+            keys_taken: false,
+            zoom: 1.0,
+            zoom_request: None,
+        };
+        view.act(Action::PriorityCycle);
+        assert_eq!(view.priority, Priority::HIGHEST);
+        view.act(Action::PriorityDown);
+        assert_eq!(view.priority, Priority::HIGHEST);
+        view.act(Action::CycleSelect);
+        view.act(Action::ToggleBlueprint);
+        let order = view.order(DigKind::Floor);
+        assert_eq!(order.select, Select::Ore);
+        assert!(order.blueprint);
+        assert_eq!(order.priority, Priority::HIGHEST);
+    }
 }

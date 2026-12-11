@@ -39,6 +39,7 @@ const MATERIAL_MASK: u32 = (1 << MATERIAL_BITS) - 1;
 const SHAPE_SHIFT: u32 = MATERIAL_BITS;
 const SHAPE_MASK: u32 = 0xF;
 const DESIGNATED: u32 = 1 << 16;
+const REVEALED: u32 = 1 << 17;
 
 /// One map cell packed into a `u32`: material (12 bits), shape (4 bits), flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -74,6 +75,25 @@ impl Tile {
         }
     }
 
+    /// Whether the player has seen this tile. Unrevealed rock is drawn as
+    /// unknown, so ore and caves are found by digging.
+    pub fn revealed(self) -> bool {
+        self.0 & REVEALED != 0
+    }
+
+    pub fn with_revealed(self, on: bool) -> Tile {
+        if on {
+            Tile(self.0 | REVEALED)
+        } else {
+            Tile(self.0 & !REVEALED)
+        }
+    }
+
+    /// Light passes through it to the tile below.
+    pub fn see_through_down(self) -> bool {
+        matches!(self.shape(), Shape::Open | Shape::Stair)
+    }
+
     pub fn walkable(self) -> bool {
         matches!(self.shape(), Shape::Floor | Shape::Stair | Shape::Ramp)
     }
@@ -90,14 +110,17 @@ mod tests {
     #[test]
     fn packing_round_trips() {
         assert_eq!(Tile::new(1, Shape::Ramp).shape(), Shape::Ramp);
-        let t = Tile::new(4095, Shape::Stair).with_designated(true);
+        let t = Tile::new(4095, Shape::Stair)
+            .with_designated(true)
+            .with_revealed(true);
         assert_eq!(t.material(), 4095);
         assert_eq!(t.shape(), Shape::Stair);
-        assert!(t.designated());
+        assert!(t.designated() && t.revealed());
         let t = t.with_shape(Shape::Wall).with_designated(false);
         assert_eq!(t.material(), 4095);
         assert_eq!(t.shape(), Shape::Wall);
-        assert!(!t.designated());
+        assert!(!t.designated() && t.revealed());
+        assert!(!t.with_revealed(false).revealed());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Draws one z-level of the map into an RGBA pixel buffer. Pure code with
 //! no Bevy types, so it is unit-tested directly.
 
-use sim::{DigKind, Map, MaterialId, Pos, Shape, Tile, material};
+use sim::{DigKind, Map, MaterialId, Pos, Priority, Shape, Tile, material};
 
 /// Pixels per tile edge.
 pub const TILE: i32 = 16;
@@ -10,6 +10,40 @@ pub type Rgb = [u8; 3];
 
 const OPEN_DARK: Rgb = [18, 20, 28];
 const GLYPH: Rgb = [235, 225, 195];
+const UNKNOWN: Rgb = [34, 32, 38];
+const DIGIT_BACK: Rgb = [16, 16, 20];
+
+/// A designation as drawn: what, how urgent, and whether it is only planned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    pub kind: DigKind,
+    pub priority: Priority,
+    pub blueprint: bool,
+}
+
+/// 3x5 digits 1 to 7, one row per entry, high bit on the left.
+const DIGITS: [[u8; 5]; 7] = [
+    [0b010, 0b110, 0b010, 0b010, 0b111],
+    [0b110, 0b001, 0b010, 0b100, 0b111],
+    [0b110, 0b001, 0b010, 0b001, 0b110],
+    [0b101, 0b101, 0b111, 0b001, 0b001],
+    [0b111, 0b100, 0b110, 0b001, 0b110],
+    [0b011, 0b100, 0b111, 0b101, 0b111],
+    [0b111, 0b001, 0b010, 0b010, 0b010],
+];
+
+/// Colour of the priority digit in the tile's top-left corner, if this
+/// pixel belongs to it: a dark plate with the digit on top.
+fn digit_pixel(level: u8, px: i32, py: i32, ink: Rgb) -> Option<Rgb> {
+    if !(1..=5).contains(&px) || !(1..=7).contains(&py) {
+        return None;
+    }
+    let (dx, dy) = (px - 2, py - 2);
+    let on = (0..3).contains(&dx)
+        && (0..5).contains(&dy)
+        && DIGITS[usize::from(level - 1)][dy as usize] >> (2 - dx) & 1 == 1;
+    Some(if on { ink } else { DIGIT_BACK })
+}
 
 pub fn material_color(m: MaterialId) -> Rgb {
     match m {
@@ -100,9 +134,15 @@ fn solid_pixel(tile: Tile, p: Pos, px: i32, py: i32) -> Rgb {
     }
 }
 
+fn unknown_pixel(p: Pos, px: i32, py: i32) -> Rgb {
+    let n = noise(p.x * TILE + px, p.y * TILE + py, p.z);
+    scale(UNKNOWN, 0.9 + (n % 9) as f32 / 50.0)
+}
+
 /// Colour of an open tile: a faded view of what is below it.
 fn open_pixel(map: &Map, p: Pos, px: i32, py: i32) -> Rgb {
     match map.get(p.down()) {
+        Some(below) if !below.revealed() => scale(unknown_pixel(p, px, py), 0.6),
         Some(below) if below.shape() == Shape::Wall => {
             let base = material_color(below.material());
             scale(base, 0.42)
@@ -117,14 +157,14 @@ fn open_pixel(map: &Map, p: Pos, px: i32, py: i32) -> Rgb {
 /// Designations on level `z`, indexed by `y * width + x`.
 pub fn designations(
     map: &Map,
-    jobs: impl Iterator<Item = (Pos, DigKind)>,
+    jobs: impl Iterator<Item = (Pos, Mark)>,
     z: i32,
-) -> Vec<Option<DigKind>> {
+) -> Vec<Option<Mark>> {
     let (sx, sy, _) = map.size();
     let mut out = vec![None; (sx * sy) as usize];
-    for (p, kind) in jobs {
+    for (p, mark) in jobs {
         if p.z == z {
-            out[(p.y * sx + p.x) as usize] = Some(kind);
+            out[(p.y * sx + p.x) as usize] = Some(mark);
         }
     }
     out
@@ -132,7 +172,10 @@ pub fn designations(
 
 /// Draws level `z` into `out`, which holds `width * TILE` by
 /// `height * TILE` RGBA pixels, top row first.
-pub fn draw_level(map: &Map, designated: &[Option<DigKind>], z: i32, out: &mut [u8]) {
+/// Unrevealed tiles are drawn as unknown rock. Designations get a dashed
+/// border in their kind's colour and a priority digit; live ones are also
+/// tinted, blueprints are not.
+pub fn draw_level(map: &Map, designated: &[Option<Mark>], z: i32, out: &mut [u8]) {
     let (sx, sy, _) = map.size();
     let row = (sx * TILE) as usize;
     assert_eq!(out.len(), row * (sy * TILE) as usize * 4);
@@ -143,18 +186,25 @@ pub fn draw_level(map: &Map, designated: &[Option<DigKind>], z: i32, out: &mut [
             let mark = designated[(ty * sx + tx) as usize];
             for py in 0..TILE {
                 for px in 0..TILE {
-                    let mut c = if tile.shape() == Shape::Open {
+                    let mut c = if !tile.revealed() {
+                        unknown_pixel(p, px, py)
+                    } else if tile.shape() == Shape::Open {
                         open_pixel(map, p, px, py)
                     } else {
                         solid_pixel(tile, p, px, py)
                     };
-                    if let Some(kind) = mark {
+                    if let Some(mark) = mark {
+                        let color = dig_color(mark.kind);
                         let edge = px == 0 || py == 0 || px == TILE - 1 || py == TILE - 1;
                         let dash = (px + py) % 6 < 3;
-                        c = if edge && dash {
-                            dig_color(kind)
+                        c = if let Some(d) = digit_pixel(mark.priority.level(), px, py, color) {
+                            d
+                        } else if edge && dash {
+                            color
+                        } else if mark.blueprint {
+                            c
                         } else {
-                            mix(c, dig_color(kind), 0.3)
+                            mix(c, color, 0.3)
                         };
                     }
                     let i = ((ty * TILE + py) as usize * row + (tx * TILE + px) as usize) * 4;
@@ -189,7 +239,26 @@ mod tests {
     use super::*;
     use sim::Rng;
 
-    fn level(map: &Map, z: i32, marks: &[(Pos, DigKind)]) -> Vec<u8> {
+    fn mark(kind: DigKind) -> Mark {
+        Mark {
+            kind,
+            priority: Priority::DEFAULT,
+            blueprint: false,
+        }
+    }
+
+    /// A layered map with everything revealed, so tests see real tiles.
+    fn seen_map(surface: i32) -> Map {
+        let mut map = Map::layered(1, 1, 1, surface, &mut Rng::new(1));
+        let all: Vec<Pos> = (0..map.volume()).map(|i| map.pos_of(i)).collect();
+        for p in all {
+            let t = map.get(p).unwrap();
+            map.set(p, t.with_revealed(true));
+        }
+        map
+    }
+
+    fn level(map: &Map, z: i32, marks: &[(Pos, Mark)]) -> Vec<u8> {
         let (sx, sy, _) = map.size();
         let mut out = vec![0; (sx * TILE * sy * TILE * 4) as usize];
         let d = designations(map, marks.iter().copied(), z);
@@ -220,7 +289,7 @@ mod tests {
 
     #[test]
     fn walls_are_brighter_than_floors_and_open_ghosts_are_darker_still() {
-        let map = Map::layered(1, 1, 1, 8, &mut Rng::new(1));
+        let map = seen_map(8);
         let floor = level(&map, 8, &[]);
         let wall = level(&map, 7, &[]);
         let open = level(&map, 9, &[]);
@@ -233,17 +302,17 @@ mod tests {
 
     #[test]
     fn designations_tint_their_tile_only() {
-        let map = Map::layered(1, 1, 1, 8, &mut Rng::new(1));
+        let map = seen_map(8);
         let p = Pos::new(3, 3, 7);
         let plain = level(&map, 7, &[]);
-        let marked = level(&map, 7, &[(p, DigKind::Channel)]);
+        let marked = level(&map, 7, &[(p, mark(DigKind::Channel))]);
         assert_ne!(
-            pixel(&map, &plain, 3, 3, 6, 6),
-            pixel(&map, &marked, 3, 3, 6, 6)
+            pixel(&map, &plain, 3, 3, 9, 9),
+            pixel(&map, &marked, 3, 3, 9, 9)
         );
         assert_eq!(
-            pixel(&map, &plain, 4, 3, 6, 6),
-            pixel(&map, &marked, 4, 3, 6, 6)
+            pixel(&map, &plain, 4, 3, 9, 9),
+            pixel(&map, &marked, 4, 3, 9, 9)
         );
         assert_eq!(
             pixel(&map, &marked, 3, 3, 0, 0),
@@ -252,10 +321,74 @@ mod tests {
     }
 
     #[test]
+    fn blueprints_keep_the_border_but_not_the_tint() {
+        let map = seen_map(8);
+        let p = Pos::new(3, 3, 7);
+        let plain = level(&map, 7, &[]);
+        let plan = Mark {
+            blueprint: true,
+            ..mark(DigKind::Floor)
+        };
+        let planned = level(&map, 7, &[(p, plan)]);
+        assert_eq!(
+            pixel(&map, &plain, 3, 3, 9, 9),
+            pixel(&map, &planned, 3, 3, 9, 9)
+        );
+        assert_eq!(pixel(&map, &planned, 3, 3, 0, 0), dig_color(DigKind::Floor));
+    }
+
+    #[test]
+    fn priority_digit_is_drawn_in_the_corner() {
+        let map = seen_map(8);
+        let p = Pos::new(3, 3, 7);
+        let one = level(
+            &map,
+            7,
+            &[(
+                p,
+                Mark {
+                    priority: Priority::HIGHEST,
+                    ..mark(DigKind::Floor)
+                },
+            )],
+        );
+        let seven = level(
+            &map,
+            7,
+            &[(
+                p,
+                Mark {
+                    priority: Priority::LOWEST,
+                    ..mark(DigKind::Floor)
+                },
+            )],
+        );
+        assert_eq!(pixel(&map, &one, 3, 3, 3, 2), dig_color(DigKind::Floor));
+        assert_eq!(pixel(&map, &one, 3, 3, 2, 2), DIGIT_BACK);
+        assert_eq!(pixel(&map, &seven, 3, 3, 2, 2), dig_color(DigKind::Floor));
+    }
+
+    #[test]
+    fn unrevealed_rock_hides_its_material() {
+        let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+        map.set(Pos::new(2, 2, 3), Tile::new(material::ORE, Shape::Wall));
+        let out = level(&map, 3, &[]);
+        let ore: Vec<Rgb> = (0..TILE)
+            .flat_map(|py| (0..TILE).map(move |px| (px, py)))
+            .map(|(px, py)| pixel(&map, &out, 2, 2, px, py))
+            .collect();
+        assert!(
+            ore.iter()
+                .all(|&c| brightness(c) < brightness(UNKNOWN) + 20)
+        );
+    }
+
+    #[test]
     fn glyphs_mark_stairs_and_ramps() {
-        let mut map = Map::layered(1, 1, 1, 8, &mut Rng::new(1));
-        map.set(Pos::new(2, 2, 8), Tile::new(material::SOIL, Shape::Stair));
-        map.set(Pos::new(5, 2, 8), Tile::new(material::SOIL, Shape::Ramp));
+        let mut map = seen_map(8);
+        let seen = |s| Tile::new(material::SOIL, s).with_revealed(true);
+        map.set(Pos::new(2, 2, 8), seen(Shape::Stair));
+        map.set(Pos::new(5, 2, 8), seen(Shape::Ramp));
         let out = level(&map, 8, &[]);
         assert_eq!(pixel(&map, &out, 2, 2, 3, 3), GLYPH);
         assert_eq!(pixel(&map, &out, 5, 2, 7, 4), GLYPH);

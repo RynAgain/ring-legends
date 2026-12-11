@@ -49,11 +49,11 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 |---|---|---|---|
 | Dig, channel, up/down stairs, ramps | Match | M0 (dig, stairs), M1 (channel, ramps) | |
 | Remove stairs and ramps, remove constructions | Match | M1 (designation), M2 (constructions) | |
-| Rectangle, paint and 3D box designations | Match | M1 | Drag across z-levels to designate a box |
-| Designation priorities (1 to 7) | Improve | M1 | Shown as a colour tint, editable by drag |
-| Blueprint (planned, not yet active) designations | Match | M1 | Plan a whole project, activate it in one click |
-| Dig vein (auto-mine connected ore or gems), dig ore/gems only | Match | M1 | |
-| Hidden, unrevealed rock and revealing on dig | Match | M1 | Underground stays unknown until dug or found |
+| Rectangle, paint and 3D box designations | Match | M1 | Done: start a drag, change level, release for a box. The HUD shows the box size. Paint still to do |
+| Designation priorities (1 to 7) | Improve | M1 | Done: a digit on every designated tile, a Set priority drag tool, and higher priority beats distance |
+| Blueprint (planned, not yet active) designations | Match | M1 | Done: a Plan only toggle and an Activate plans drag tool. Plans draw as a border without the fill |
+| Dig vein (auto-mine connected ore or gems), dig ore/gems only | Match | M1 | Done: Ore only and Follow vein selection modes. Only stairs follow a vein across levels |
+| Hidden, unrevealed rock and revealing on dig | Match | M1 | Done: digging reveals the 26 tiles around it and floods into any cave it opens. Hover says "unexplored rock" and does not leak the material |
 | Traffic designations (high, normal, low, restricted) | Match | M2 | Feeds pathing costs |
 | Item designations: claim, forbid, dump, melt, hide | Match | M2 (claim, forbid, dump), M3 (melt) | |
 | Dug stone and ore drop as items | Match | M2 | Auto-junk and stacking keep counts low (see 07) |

@@ -30,6 +30,82 @@ impl DigKind {
     }
 }
 
+/// Job priority: 1 is done first, 7 last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Priority(u8);
+
+impl Priority {
+    pub const HIGHEST: Priority = Priority(1);
+    pub const LOWEST: Priority = Priority(7);
+    pub const DEFAULT: Priority = Priority(4);
+    pub const LEVELS: usize = 7;
+
+    /// Clamped into 1..=7.
+    pub fn new(level: u8) -> Priority {
+        Priority(level.clamp(Self::HIGHEST.0, Self::LOWEST.0))
+    }
+
+    pub fn level(self) -> u8 {
+        self.0
+    }
+
+    /// 0 for the highest priority.
+    pub fn index(self) -> usize {
+        usize::from(self.0 - 1)
+    }
+}
+
+impl Default for Priority {
+    fn default() -> Priority {
+        Priority::DEFAULT
+    }
+}
+
+/// Which tiles in an area a designation takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum Select {
+    #[default]
+    All,
+    /// Only tiles known to be ore.
+    Ore,
+    /// Known ore, plus every known ore tile connected to it. Digging a vein
+    /// tile designates the ore it uncovers, so the vein is followed out.
+    Vein,
+}
+
+/// What a designation asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DigOrder {
+    pub kind: DigKind,
+    pub priority: Priority,
+    /// Planned but not yet to be worked. Activate it later.
+    pub blueprint: bool,
+    pub select: Select,
+}
+
+impl DigOrder {
+    pub fn new(kind: DigKind) -> DigOrder {
+        DigOrder {
+            kind,
+            priority: Priority::DEFAULT,
+            blueprint: false,
+            select: Select::All,
+        }
+    }
+
+    pub fn priority(self, priority: Priority) -> DigOrder {
+        DigOrder { priority, ..self }
+    }
+
+    pub fn blueprint(self, blueprint: bool) -> DigOrder {
+        DigOrder { blueprint, ..self }
+    }
+
+    pub fn select(self, select: Select) -> DigOrder {
+        DigOrder { select, ..self }
+    }
+}
+
 /// Inclusive box of tiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Area {
@@ -57,6 +133,12 @@ impl Area {
         self.max
     }
 
+    pub fn contains(self, p: Pos) -> bool {
+        (self.min.x..=self.max.x).contains(&p.x)
+            && (self.min.y..=self.max.y).contains(&p.y)
+            && (self.min.z..=self.max.z).contains(&p.z)
+    }
+
     /// The part of this area inside a map of `size` tiles, if any.
     pub fn clamped(self, size: (i32, i32, i32)) -> Option<Area> {
         let min = Pos::new(self.min.x.max(0), self.min.y.max(0), self.min.z.max(0));
@@ -80,9 +162,25 @@ impl Area {
 /// Everything a player (or a script, or a test) can do to the world.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    SpawnCitizen { at: Pos },
-    Designate { area: Area, kind: DigKind },
-    CancelDesignation { area: Area },
+    SpawnCitizen {
+        at: Pos,
+    },
+    Designate {
+        area: Area,
+        order: DigOrder,
+    },
+    CancelDesignation {
+        area: Area,
+    },
+    SetPriority {
+        area: Area,
+        priority: Priority,
+    },
+    /// Turns designations into blueprints, or blueprints into live jobs.
+    SetBlueprint {
+        area: Area,
+        blueprint: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,5 +223,13 @@ mod tests {
         assert_eq!(clamped.max(), Pos::new(3, 3, 3));
         assert_eq!(clamped.positions().count(), 16);
         assert_eq!(Area::single(Pos::new(9, 9, 9)).clamped((4, 4, 4)), None);
+    }
+
+    #[test]
+    fn priority_clamps_to_seven_levels() {
+        assert_eq!(Priority::new(0), Priority::HIGHEST);
+        assert_eq!(Priority::new(9), Priority::LOWEST);
+        assert_eq!(Priority::new(3).index(), 2);
+        assert_eq!(Priority::LOWEST.index(), Priority::LEVELS - 1);
     }
 }

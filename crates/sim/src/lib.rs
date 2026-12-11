@@ -11,7 +11,7 @@ mod store;
 mod tile;
 mod world;
 
-pub use command::{Area, Command, DigKind, Event};
+pub use command::{Area, Command, DigKind, DigOrder, Event, Priority, Select};
 pub use map::{CHUNK, Map};
 pub use pos::Pos;
 pub use replay::Replay;

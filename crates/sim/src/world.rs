@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::path::Search;
-use crate::{Area, Command, DigKind, Event, Id, Map, Pos, Shape, Store, Tile, material};
+use crate::{
+    Area, Command, DigKind, DigOrder, Event, Id, Map, Pos, Priority, Select, Shape, Store, Tile,
+    material,
+};
 
 /// Ticks a citizen waits between steps.
 pub const MOVE_TICKS: u32 = 3;
@@ -27,8 +30,20 @@ pub struct Citizen {
 pub struct Job {
     pub target: Pos,
     pub kind: DigKind,
+    pub priority: Priority,
+    /// Planned only. Nobody takes a blueprint job until it is activated.
+    pub blueprint: bool,
+    /// Designate the ore this dig uncovers, with the same order.
+    pub follow_vein: bool,
     pub worker: Option<CitizenId>,
     pub progress: u32,
+}
+
+impl Job {
+    /// Waiting for a worker.
+    pub fn is_open(&self) -> bool {
+        self.worker.is_none() && !self.blueprint
+    }
 }
 
 /// A broken rule of the world state. Soak tests fail on any of these.
@@ -74,12 +89,17 @@ pub struct World {
     citizens: Store<Citizen>,
     jobs: Store<Job>,
     job_at: BTreeMap<Pos, JobId>,
-    open_jobs: usize,
+    /// Open jobs per priority level.
+    open: [usize; Priority::LEVELS],
+    orders_version: u64,
     pending: Vec<Command>,
     applying: Vec<Command>,
     events: Vec<Event>,
     search: Search,
-    unreachable_stamps: Vec<u32>,
+    /// Regions searched to the end in this assignment round.
+    regions: Vec<Region>,
+    /// Scratch list of the open jobs a search passed.
+    passed: Vec<(u8, JobId)>,
 }
 
 impl World {
@@ -91,12 +111,14 @@ impl World {
             citizens: Store::new(),
             jobs: Store::new(),
             job_at: BTreeMap::new(),
-            open_jobs: 0,
+            open: [0; Priority::LEVELS],
+            orders_version: 0,
             pending: Vec::new(),
             applying: Vec::new(),
             events: Vec::new(),
             search,
-            unreachable_stamps: Vec::new(),
+            regions: Vec::new(),
+            passed: Vec::new(),
         }
     }
 
@@ -172,30 +194,114 @@ impl World {
                     self.events.push(Event::SpawnRejected { at });
                 }
             }
-            Command::Designate { area, kind } => self.designate(area, kind),
+            Command::Designate { area, order } => self.designate(area, order),
             Command::CancelDesignation { area } => self.cancel(area),
+            Command::SetPriority { area, priority } => {
+                self.edit_jobs(area, |job| job.priority = priority);
+            }
+            Command::SetBlueprint { area, blueprint } => {
+                self.edit_jobs(area, |job| job.blueprint = blueprint);
+            }
         }
     }
 
-    fn designate(&mut self, area: Area, kind: DigKind) {
+    /// Changes whenever a job is added, removed, reprioritised or turned
+    /// into or out of a blueprint, so clients know when to redraw.
+    pub fn orders_version(&self) -> u64 {
+        self.orders_version
+    }
+
+    /// Open jobs, blueprints excluded.
+    pub fn open_jobs(&self) -> usize {
+        self.open.iter().sum()
+    }
+
+    fn count_open(&mut self, job_id: JobId, delta: isize) {
+        let job = self.jobs.get(job_id).expect("live");
+        if job.is_open() {
+            let n = &mut self.open[job.priority.index()];
+            *n = n
+                .checked_add_signed(delta)
+                .expect("open counts stay in step");
+        }
+    }
+
+    /// Changes every job in `area`. A worker on a job that becomes a
+    /// blueprint drops it.
+    fn edit_jobs(&mut self, area: Area, mut edit: impl FnMut(&mut Job)) {
         let Some(area) = area.clamped(self.map.size()) else {
             return;
         };
+        let ids: Vec<JobId> = self
+            .job_at
+            .range(area.min()..=area.max())
+            .filter(|(p, _)| area.contains(**p))
+            .map(|(_, &id)| id)
+            .collect();
+        for id in ids {
+            self.count_open(id, -1);
+            self.orders_version += 1;
+            let job = self.jobs.get_mut(id).expect("live");
+            edit(job);
+            if job.blueprint
+                && let Some(c) = job.worker.take()
+            {
+                let citizen = self.citizens.get_mut(c).expect("workers are live");
+                citizen.job = None;
+                citizen.path.clear();
+            }
+            self.count_open(id, 1);
+        }
+    }
+
+    fn designate(&mut self, area: Area, order: DigOrder) {
+        let Some(area) = area.clamped(self.map.size()) else {
+            return;
+        };
+        let mut veins = Vec::new();
         for p in area.positions() {
             let tile = self.map.get(p).expect("area is clamped to the map");
-            if tile.designated() || !kind.can_dig(tile.shape()) {
-                continue;
+            match order.select {
+                Select::All => {
+                    self.add_job(p, order);
+                }
+                Select::Ore | Select::Vein if known_ore(tile) => {
+                    if self.add_job(p, order) && order.select == Select::Vein {
+                        veins.push(p);
+                    }
+                }
+                Select::Ore | Select::Vein => {}
             }
-            self.map.set(p, tile.with_designated(true));
-            let job = self.jobs.insert(Job {
-                target: p,
-                kind,
-                worker: None,
-                progress: 0,
-            });
-            self.job_at.insert(p, job);
-            self.open_jobs += 1;
         }
+        while let Some(p) = veins.pop() {
+            for n in vein_neighbours(p, order.kind) {
+                if self.map.get(n).is_some_and(known_ore) && self.add_job(n, order) {
+                    veins.push(n);
+                }
+            }
+        }
+    }
+
+    /// Adds a job unless the tile already has one or cannot be dug this way.
+    fn add_job(&mut self, p: Pos, order: DigOrder) -> bool {
+        let tile = self.map.get(p).expect("jobs are inside the map");
+        if tile.designated() || !order.kind.can_dig(tile.shape()) {
+            return false;
+        }
+        self.map.set(p, tile.with_designated(true));
+        let job = self.jobs.insert(Job {
+            target: p,
+            kind: order.kind,
+            priority: order.priority,
+            blueprint: order.blueprint,
+            follow_vein: order.select == Select::Vein,
+            worker: None,
+            progress: 0,
+        });
+        self.job_at.insert(p, job);
+        self.count_open(job, 1);
+        self.orders_version += 1;
+        true
     }
 
     fn cancel(&mut self, area: Area) {
@@ -206,17 +312,16 @@ impl World {
             let Some(job_id) = self.job_at.remove(&p) else {
                 continue;
             };
+            self.count_open(job_id, -1);
+            self.orders_version += 1;
             let job = self
                 .jobs
                 .remove(job_id)
                 .expect("job_at points at live jobs");
-            match job.worker {
-                Some(c) => {
-                    let citizen = self.citizens.get_mut(c).expect("workers are live");
-                    citizen.job = None;
-                    citizen.path.clear();
-                }
-                None => self.open_jobs -= 1,
+            if let Some(c) = job.worker {
+                let citizen = self.citizens.get_mut(c).expect("workers are live");
+                citizen.job = None;
+                citizen.path.clear();
             }
             let tile = self.map.get(p).expect("area is clamped to the map");
             self.map.set(p, tile.with_designated(false));
@@ -224,15 +329,20 @@ impl World {
         }
     }
 
-    /// Each idle citizen, in id order, takes the nearest reachable open job.
-    /// Citizens in a region that already failed to reach any job skip the
-    /// search, so unreachable designations stay cheap.
+    /// Each idle citizen, in id order, takes the reachable open job with the
+    /// highest priority, the nearest one among equals.
+    ///
+    /// A search that runs to the end counts the open jobs reachable in its
+    /// region by rank. Later citizens in that region stop at the first job
+    /// of the best rank still counted, and skip searching when none is.
+    /// Jobs are only taken during a round, so the counts never undercount
+    /// and the result matches a full search.
     fn assign_jobs(&mut self) {
-        self.unreachable_stamps.clear();
+        self.regions.clear();
         for index in 0..self.citizens.slot_count() {
-            if self.open_jobs == 0 {
+            let Some(top) = self.open.iter().position(|&n| n > 0) else {
                 return;
-            }
+            };
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
             };
@@ -241,37 +351,64 @@ impl World {
                 continue;
             }
             let start = citizen.pos;
-            if self
-                .unreachable_stamps
+            let region = self
+                .regions
                 .iter()
-                .any(|&s| self.search.visited_by(&self.map, start, s))
-            {
-                continue;
-            }
+                .position(|r| self.search.visited_by(&self.map, start, r.stamp));
+            let good_enough = match region {
+                Some(r) => match self.regions[r].best() {
+                    Some(rank) => rank.max(top as u8),
+                    None => continue,
+                },
+                None => top as u8,
+            };
 
             let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-            let (map, jobs, job_at) = (&self.map, &self.jobs, &self.job_at);
-            let found = self.search.nearest(map, start, &mut path, |p| {
-                open_job_workable_from(map, jobs, job_at, p)
+            let (map, jobs, job_at, passed) =
+                (&self.map, &self.jobs, &self.job_at, &mut self.passed);
+            passed.clear();
+            let found = self.search.best(map, start, &mut path, good_enough, |p| {
+                let before = passed.len();
+                open_jobs_workable_from(map, jobs, job_at, p, passed);
+                passed[before..]
+                    .iter()
+                    .min_by_key(|(rank, _)| *rank)
+                    .copied()
             });
-            match found {
-                Some((_, job_id)) => {
-                    let job = self.jobs.get_mut(job_id).expect("found jobs are live");
-                    job.worker = Some(cid);
-                    self.open_jobs -= 1;
-                    let citizen = self.citizens.get_mut(cid).expect("live");
-                    citizen.job = Some(job_id);
-                    citizen.path = path;
-                    self.events.push(Event::JobAssigned {
-                        job: job_id,
-                        citizen: cid,
+            let region = match region {
+                None if self.search.exhausted() => {
+                    let mut left = [0; Priority::LEVELS];
+                    self.passed.sort_unstable_by_key(|(_, id)| id.index());
+                    self.passed.dedup_by_key(|(_, id)| id.index());
+                    for (rank, _) in &self.passed {
+                        left[usize::from(*rank)] += 1;
+                    }
+                    self.regions.push(Region {
+                        stamp: self.search.last_stamp(),
+                        left,
                     });
+                    Some(self.regions.len() - 1)
                 }
-                None => {
-                    self.citizens.get_mut(cid).expect("live").path = path;
-                    self.unreachable_stamps.push(self.search.last_stamp());
-                }
+                r => r,
+            };
+            let Some((_, (rank, job_id))) = found else {
+                self.citizens.get_mut(cid).expect("live").path = path;
+                continue;
+            };
+            if let Some(r) = region {
+                let n = &mut self.regions[r].left[usize::from(rank)];
+                *n = n.saturating_sub(1);
             }
+            self.count_open(job_id, -1);
+            let job = self.jobs.get_mut(job_id).expect("found jobs are live");
+            job.worker = Some(cid);
+            let citizen = self.citizens.get_mut(cid).expect("live");
+            citizen.job = Some(job_id);
+            citizen.path = path;
+            self.events.push(Event::JobAssigned {
+                job: job_id,
+                citizen: cid,
+            });
         }
     }
 
@@ -327,6 +464,7 @@ impl World {
     fn finish(&mut self, cid: CitizenId, job_id: JobId) {
         let job = self.jobs.remove(job_id).expect("live");
         self.job_at.remove(&job.target);
+        self.orders_version += 1;
         let tile = self.map.get(job.target).expect("jobs are inside the map");
         match job.kind {
             DigKind::Floor => self
@@ -351,6 +489,22 @@ impl World {
             }
         }
         self.citizens.get_mut(cid).expect("live").job = None;
+        self.map
+            .reveal_from(std::iter::once(job.target).chain(neighbours_3d(job.target)));
+        if job.follow_vein {
+            let order = DigOrder {
+                kind: job.kind,
+                priority: job.priority,
+                blueprint: false,
+                select: Select::Vein,
+            };
+            let ore: Vec<Pos> = vein_neighbours(job.target, job.kind)
+                .filter(|&n| self.map.get(n).is_some_and(known_ore))
+                .collect();
+            for n in ore {
+                self.designate(Area::single(n), order);
+            }
+        }
         self.events.push(Event::TileDug {
             at: job.target,
             material: tile.material(),
@@ -394,7 +548,7 @@ impl World {
             return;
         };
         self.jobs.get_mut(job_id).expect("live").worker = None;
-        self.open_jobs += 1;
+        self.count_open(job_id, 1);
         self.events.push(Event::JobAbandoned {
             job: job_id,
             citizen: cid,
@@ -415,15 +569,15 @@ impl World {
                 return Err(Violation::CitizenJobMissing { citizen: cid, job });
             }
         }
-        let mut open = 0;
+        let mut open = [0; Priority::LEVELS];
         for (jid, job) in self.jobs.iter() {
-            match job.worker {
-                Some(c) => {
-                    if self.citizens.get(c).is_none_or(|c| c.job != Some(jid)) {
-                        return Err(Violation::ReservationMismatch { job: jid });
-                    }
-                }
-                None => open += 1,
+            if let Some(c) = job.worker
+                && (job.blueprint || self.citizens.get(c).is_none_or(|c| c.job != Some(jid)))
+            {
+                return Err(Violation::ReservationMismatch { job: jid });
+            }
+            if job.is_open() {
+                open[job.priority.index()] += 1;
             }
             let flagged = self.map.get(job.target).is_some_and(Tile::designated);
             if !flagged || self.job_at.get(&job.target) != Some(&jid) {
@@ -433,7 +587,7 @@ impl World {
         let designated = self.map.tiles().iter().filter(|t| t.designated()).count();
         if designated != self.jobs.len()
             || self.job_at.len() != self.jobs.len()
-            || open != self.open_jobs
+            || open != self.open
         {
             let at = self
                 .map
@@ -466,6 +620,8 @@ impl World {
             h.write(u64::from(id.index()));
             h.pos(j.target);
             h.write(j.kind as u64);
+            h.write(u64::from(j.priority.level()));
+            h.write(u64::from(j.blueprint) | u64::from(j.follow_vein) << 1);
             h.write(j.worker.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(j.progress));
         }
@@ -473,14 +629,16 @@ impl World {
     }
 }
 
-/// An open job workable from `p`, if any. A citizen works a tile from any
-/// horizontal neighbour, or a stair from the stair directly above it.
-fn open_job_workable_from(
+/// Pushes every open job workable from `p` with its rank, the priority
+/// index. A citizen works a tile from any horizontal neighbour, or a stair
+/// from the stair directly above it.
+fn open_jobs_workable_from(
     map: &Map,
     jobs: &Store<Job>,
     job_at: &BTreeMap<Pos, JobId>,
     p: Pos,
-) -> Option<JobId> {
+    out: &mut Vec<(u8, JobId)>,
+) {
     const AROUND: [(i32, i32, i32); 9] = [
         (0, 0, -1),
         (-1, -1, 0),
@@ -501,11 +659,43 @@ fn open_job_workable_from(
             continue;
         };
         let job = jobs.get(job_id).expect("job_at points at live jobs");
-        if job.worker.is_none() && workable_from(map, p, target, job.kind) {
-            return Some(job_id);
+        if job.is_open() && workable_from(map, p, target, job.kind) {
+            out.push((job.priority.index() as u8, job_id));
         }
     }
-    None
+}
+
+/// Open jobs left by rank in a region one search covered.
+struct Region {
+    stamp: u32,
+    left: [u16; Priority::LEVELS],
+}
+
+impl Region {
+    fn best(&self) -> Option<u8> {
+        self.left.iter().position(|&n| n > 0).map(|r| r as u8)
+    }
+}
+
+fn known_ore(tile: Tile) -> bool {
+    tile.revealed() && tile.material() == material::ORE
+}
+
+/// Where a vein is followed from `p`: up and down only by stairs, which
+/// can be walked; other digs follow it along the level.
+fn vein_neighbours(p: Pos, kind: DigKind) -> impl Iterator<Item = Pos> {
+    neighbours_3d(p).filter(move |n| n.z == p.z || kind == DigKind::Stair)
+}
+
+/// The 26 tiles around `p`.
+fn neighbours_3d(p: Pos) -> impl Iterator<Item = Pos> {
+    (-1..=1).flat_map(move |dz| {
+        (-1..=1).flat_map(move |dy| {
+            (-1..=1)
+                .filter(move |&dx| (dx, dy, dz) != (0, 0, 0))
+                .map(move |dx| p.offset(dx, dy, dz))
+        })
+    })
 }
 
 fn workable_from(map: &Map, at: Pos, target: Pos, kind: DigKind) -> bool {

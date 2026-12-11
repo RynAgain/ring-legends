@@ -18,6 +18,6 @@ Every DF fortress-mode system is assigned to a milestone in [10-df-parity.md](10
 | M9 | Artifacts + magic | Aptitude, 4 schools, strain, curses, forging tiers 1 to 4, The One with its decline curve and Keepers |
 | M10 | Polish pass | Alerts, overlays, rebinding, templates, arena sandbox, tutorial-free first 10 minutes, perf targets and century soak in 07 pass |
 
-M1 status: rendering, z-slicing with a faded view of the level below, camera, citizen selection, drag-to-designate for mine, stairs, channel and ramp, and cancel are done. Still to do from the M1 parity rows: designation priorities, blueprint mode, dig vein, 3D box designation across z-levels, hidden rock, removing stairs and ramps.
+M1 status: rendering, z-slicing with a faded view of the level below, camera, citizen selection, drag-to-designate for mine, stairs, channel and ramp, cancel, priorities 1 to 7, blueprints, ore-only and follow-vein digging, 3D box designation across z-levels, hidden rock, and typed level and zoom fields are done. Still to do from the M1 parity rows: removing stairs and ramps, and paint designation.
 
 After M10: adventure mode, retire and reclaim settlements, several settlements per world, scripting, more schools and mythic artifacts.

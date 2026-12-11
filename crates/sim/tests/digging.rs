@@ -1,4 +1,7 @@
-use sim::{Area, Command, DIG_TICKS, DigKind, Event, Map, Pos, Replay, Rng, Shape, World};
+use sim::{
+    Area, Command, DIG_TICKS, DigKind, DigOrder, Event, Map, Pos, Priority, Replay, Rng, Select,
+    Shape, Tile, World, material,
+};
 
 const SURFACE: i32 = 10;
 
@@ -40,14 +43,14 @@ fn shaft_and_tunnel() -> Replay {
         0,
         Command::Designate {
             area: Area::new(Pos::new(8, 8, SURFACE - 3), Pos::new(8, 8, SURFACE)),
-            kind: DigKind::Stair,
+            order: DigOrder::new(DigKind::Stair),
         },
     );
     replay.push(
         5,
         Command::Designate {
             area: Area::new(Pos::new(9, 8, SURFACE - 3), Pos::new(14, 8, SURFACE - 3)),
-            kind: DigKind::Floor,
+            order: DigOrder::new(DigKind::Floor),
         },
     );
     replay
@@ -96,7 +99,7 @@ fn unreachable_jobs_are_never_assigned() {
     });
     w.submit(Command::Designate {
         area: Area::new(Pos::new(5, 5, 2), Pos::new(7, 7, 2)),
-        kind: DigKind::Floor,
+        order: DigOrder::new(DigKind::Floor),
     });
     let events = run(&mut w, 500);
     assert!(
@@ -117,7 +120,7 @@ fn cancelling_releases_the_worker() {
     let target = Pos::new(12, 12, SURFACE);
     w.submit(Command::Designate {
         area: Area::single(target),
-        kind: DigKind::Stair,
+        order: DigOrder::new(DigKind::Stair),
     });
     let events = run(&mut w, 15);
     assert!(
@@ -163,7 +166,7 @@ fn digging_takes_dig_ticks_once_adjacent() {
     });
     w.submit(Command::Designate {
         area: Area::single(Pos::new(5, 4, SURFACE)),
-        kind: DigKind::Stair,
+        order: DigOrder::new(DigKind::Stair),
     });
     let events = run(&mut w, u64::from(DIG_TICKS) - 1);
     assert!(!events.iter().any(|e| matches!(e, Event::TileDug { .. })));
@@ -177,11 +180,11 @@ fn designating_twice_makes_one_job() {
     let area = Area::new(Pos::new(0, 0, SURFACE - 1), Pos::new(3, 0, SURFACE - 1));
     w.submit(Command::Designate {
         area,
-        kind: DigKind::Floor,
+        order: DigOrder::new(DigKind::Floor),
     });
     w.submit(Command::Designate {
         area,
-        kind: DigKind::Floor,
+        order: DigOrder::new(DigKind::Floor),
     });
     run(&mut w, 1);
     assert_eq!(w.jobs().len(), 4);
@@ -196,7 +199,7 @@ fn channel_opens_a_hole_with_a_ramp_down() {
     let hole = Pos::new(6, 4, SURFACE);
     w.submit(Command::Designate {
         area: Area::single(hole),
-        kind: DigKind::Channel,
+        order: DigOrder::new(DigKind::Channel),
     });
     run(&mut w, 200);
     assert_eq!(shape(&w, hole), Shape::Open);
@@ -205,7 +208,7 @@ fn channel_opens_a_hole_with_a_ramp_down() {
     let tunnel = Pos::new(7, 4, SURFACE - 1);
     w.submit(Command::Designate {
         area: Area::single(tunnel),
-        kind: DigKind::Floor,
+        order: DigOrder::new(DigKind::Floor),
     });
     run(&mut w, 300);
     assert_eq!(shape(&w, tunnel), Shape::Floor);
@@ -222,7 +225,7 @@ fn citizens_on_a_channelled_tile_drop_onto_the_ramp() {
     w.submit(Command::SpawnCitizen { at: hole });
     w.submit(Command::Designate {
         area: Area::single(hole),
-        kind: DigKind::Channel,
+        order: DigOrder::new(DigKind::Channel),
     });
     let events = run(&mut w, 200);
     assert!(events.iter().any(|e| matches!(
@@ -240,11 +243,11 @@ fn ramp_dig_needs_a_wall() {
     let mut w = world(9);
     w.submit(Command::Designate {
         area: Area::single(Pos::new(3, 3, SURFACE)),
-        kind: DigKind::Ramp,
+        order: DigOrder::new(DigKind::Ramp),
     });
     w.submit(Command::Designate {
         area: Area::single(Pos::new(3, 3, SURFACE - 1)),
-        kind: DigKind::Ramp,
+        order: DigOrder::new(DigKind::Ramp),
     });
     run(&mut w, 1);
     assert_eq!(w.jobs().len(), 1);
@@ -256,7 +259,7 @@ fn applying_early_matches_applying_on_step() {
     let mut b = world(10);
     let order = Command::Designate {
         area: Area::new(Pos::new(2, 2, SURFACE - 1), Pos::new(6, 2, SURFACE - 1)),
-        kind: DigKind::Floor,
+        order: DigOrder::new(DigKind::Floor),
     };
     a.submit(Command::SpawnCitizen {
         at: Pos::new(2, 3, SURFACE),
@@ -272,4 +275,165 @@ fn applying_early_matches_applying_on_step() {
     run(&mut a, 500);
     run(&mut b, 500);
     assert_eq!(a.state_hash(), b.state_hash());
+}
+
+/// Stone with a revealed floor room x 0..4, y 0..4 on level 5 and a line of
+/// ore along y 2 from x 5 to x 9, hidden past the first tile. One citizen
+/// stands at (0, 4).
+fn room_with_vein() -> World {
+    let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+    for y in 0..5 {
+        for x in 0..5 {
+            map.set(Pos::new(x, y, 5), Tile::new(material::STONE, Shape::Floor));
+        }
+    }
+    for x in 5..10 {
+        map.set(Pos::new(x, 2, 5), Tile::new(material::ORE, Shape::Wall));
+    }
+    map.reveal_from([Pos::new(0, 0, 5)]);
+    let mut w = World::new(map);
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(0, 4, 5),
+    });
+    w
+}
+
+fn dug(events: &[Event]) -> Vec<Pos> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::TileDug { at, .. } => Some(*at),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn higher_priority_jobs_are_taken_first_even_when_farther() {
+    let mut w = room_with_vein();
+    let near = Pos::new(0, 5, 5);
+    let far = Pos::new(4, 5, 5);
+    w.submit(Command::Designate {
+        area: Area::single(near),
+        order: DigOrder::new(DigKind::Floor).priority(Priority::new(6)),
+    });
+    w.submit(Command::Designate {
+        area: Area::single(far),
+        order: DigOrder::new(DigKind::Floor).priority(Priority::new(2)),
+    });
+    let events = run(&mut w, 400);
+    assert_eq!(dug(&events), vec![far, near]);
+}
+
+#[test]
+fn set_priority_reorders_jobs() {
+    let mut w = room_with_vein();
+    let near = Pos::new(0, 5, 5);
+    let far = Pos::new(4, 5, 5);
+    let area = Area::new(near, far);
+    w.submit(Command::Designate {
+        area,
+        order: DigOrder::new(DigKind::Floor),
+    });
+    w.submit(Command::SetPriority {
+        area: Area::single(far),
+        priority: Priority::HIGHEST,
+    });
+    let events = run(&mut w, 1);
+    let first = events.iter().find_map(|e| match e {
+        Event::JobAssigned { job, .. } => Some(*job),
+        _ => None,
+    });
+    assert_eq!(w.jobs().get(first.unwrap()).unwrap().target, far);
+    assert_eq!(w.jobs().len(), 5);
+}
+
+#[test]
+fn blueprints_wait_until_activated() {
+    let mut w = room_with_vein();
+    let area = Area::new(Pos::new(0, 5, 5), Pos::new(2, 5, 5));
+    w.submit(Command::Designate {
+        area,
+        order: DigOrder::new(DigKind::Floor).blueprint(true),
+    });
+    let events = run(&mut w, 300);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, Event::JobAssigned { .. }))
+    );
+    assert_eq!((w.jobs().len(), w.open_jobs()), (3, 0));
+
+    w.submit(Command::SetBlueprint {
+        area,
+        blueprint: false,
+    });
+    run(&mut w, 400);
+    assert!(w.jobs().is_empty());
+    assert_eq!(shape(&w, Pos::new(2, 5, 5)), Shape::Floor);
+}
+
+#[test]
+fn blueprinting_a_job_in_progress_frees_the_worker() {
+    let mut w = room_with_vein();
+    let target = Pos::new(4, 5, 5);
+    w.submit(Command::Designate {
+        area: Area::single(target),
+        order: DigOrder::new(DigKind::Floor),
+    });
+    run(&mut w, 5);
+    assert!(w.citizens().iter().all(|(_, c)| c.job.is_some()));
+    w.submit(Command::SetBlueprint {
+        area: Area::single(target),
+        blueprint: true,
+    });
+    run(&mut w, 300);
+    assert!(w.citizens().iter().all(|(_, c)| c.job.is_none()));
+    assert_eq!(shape(&w, target), Shape::Wall);
+    assert!(w.jobs().iter().all(|(_, j)| j.blueprint));
+}
+
+#[test]
+fn digging_reveals_the_rock_around_it_only() {
+    let mut w = room_with_vein();
+    let revealed = |w: &World, p| w.map().get(p).unwrap().revealed();
+    assert!(revealed(&w, Pos::new(0, 5, 5)));
+    assert!(!revealed(&w, Pos::new(0, 6, 5)));
+    assert!(!revealed(&w, Pos::new(0, 0, 4)));
+    w.submit(Command::Designate {
+        area: Area::single(Pos::new(0, 5, 5)),
+        order: DigOrder::new(DigKind::Floor),
+    });
+    run(&mut w, 200);
+    assert!(revealed(&w, Pos::new(0, 6, 5)));
+    assert!(revealed(&w, Pos::new(1, 6, 4)));
+    assert!(!revealed(&w, Pos::new(0, 7, 5)));
+}
+
+#[test]
+fn ore_select_skips_stone_and_unseen_ore() {
+    let mut w = room_with_vein();
+    w.submit(Command::Designate {
+        area: Area::new(Pos::new(5, 0, 5), Pos::new(9, 4, 5)),
+        order: DigOrder::new(DigKind::Floor).select(Select::Ore),
+    });
+    run(&mut w, 1);
+    let targets: Vec<Pos> = w.jobs().iter().map(|(_, j)| j.target).collect();
+    assert_eq!(targets, vec![Pos::new(5, 2, 5)]);
+}
+
+#[test]
+fn dig_vein_follows_the_ore_as_it_is_uncovered() {
+    let mut w = room_with_vein();
+    w.submit(Command::Designate {
+        area: Area::single(Pos::new(5, 2, 5)),
+        order: DigOrder::new(DigKind::Floor).select(Select::Vein),
+    });
+    run(&mut w, 1_500);
+    assert!(w.jobs().is_empty());
+    for x in 5..10 {
+        assert_eq!(shape(&w, Pos::new(x, 2, 5)), Shape::Floor, "x {x}");
+    }
+    assert_eq!(shape(&w, Pos::new(10, 2, 5)), Shape::Wall);
+    assert_eq!(shape(&w, Pos::new(6, 1, 5)), Shape::Wall);
 }

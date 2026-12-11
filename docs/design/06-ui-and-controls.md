@@ -24,6 +24,8 @@ Goal: a DF-depth game you can play with a mouse within 10 minutes.
 - Mouse first. Left select or drag, right context menu, wheel zoom, middle-drag pan.
 - Rebindable keys for everything, with DF-ish defaults available for veterans.
 - `PgUp`/`PgDn` or `Shift+wheel` for z-levels.
+- Every number on the HUD you might want to set (level, zoom) can be clicked and typed into. `Enter` applies, `Esc` cancels.
+- Designations carry their options on the tile: a priority digit in the corner, and plans drawn as a border with no fill.
 - Game speed: `Space` pause, `1` `2` `3` speeds.
 - Undo for designations and build orders until work starts.
 - Controller support later (Bevy input makes this feasible, see Wizard Ball).

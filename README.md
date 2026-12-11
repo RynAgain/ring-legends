@@ -6,7 +6,7 @@ A colony simulation game written in Rust: a deep colony loop in a living, simula
 
 | Crate | Purpose |
 |---|---|
-| `crates/sim` | Headless, deterministic simulation: chunked 3D map, citizens, dig jobs, commands, invariants |
+| `crates/sim` | Headless, deterministic simulation: chunked 3D map with hidden rock and ore veins, citizens, prioritised dig jobs and blueprints, commands, invariants |
 | `crates/tools` | `soak` harness: many seeds and ticks with random orders, invariant checks, tick-time percentiles |
 | `crates/game` | Bevy client: map rendering with z-slicing, camera, selection, drag-to-designate |
 
@@ -22,9 +22,14 @@ cargo run --release -p game
 | Left click (Select) | Select a citizen |
 | Right click | Cancel the drag, or back to Select |
 | Wheel | Zoom |
-| Shift + wheel, PgUp / PgDn, `.` / `,` | Change z-level |
+| Shift + wheel, PgUp / PgDn, `.` / `,` | Change z-level. Change it mid-drag for a 3D box |
+| `G` or click Level, `Z` or click Zoom | Type a level or zoom percent, `Enter` to apply, `Esc` to cancel |
 | WASD, arrows, middle drag | Pan |
 | `M` `U` `H` `R` `X` `Esc` | Mine, Stairs, Channel, Ramp, Cancel, Select |
+| `P`, `V` | Set priority on existing designations, activate plans |
+| `-` / `=`, or click Priority | Priority for new designations (1 first, 7 last) |
+| `O` | Cycle selection: all tiles, ore only, follow vein |
+| `B` | Plan only: new designations wait until activated |
 | `Space`, `1` `2` `3` | Pause, speed |
 | `N` | Spawn a citizen under the cursor (debug) |
 
