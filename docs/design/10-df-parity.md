@@ -64,10 +64,13 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Construction build order | Improve | M2 | DF builds last-ordered first, which can leave tiles unreachable. We order by dependency, so a wall never seals its builder in |
 | Constructions vs dug terrain (smoothable or not, by material form) | Match | M2 | |
 | Doors, hatches, bridges (raising, drawbridge), floodgates, grates | Match | M2 (doors, hatches), M8 (bridges, floodgates) | |
-| Furniture: beds, tables, chairs, cabinets, chests, statues, wells | Match | M2 | |
+| Furniture: beds, tables, chairs, cabinets, chests, statues, wells | Match | M2 | Cabinets and chests are the owner's storage. Furniture never blocks walking |
+| Placing furniture waits for a free item | Improve | M2 | The placement shows where its item is (being made, being hauled, no path) instead of silently waiting |
+| Moving furniture | Improve | M2 | One move command keeps the item. DF needs remove, store, then place again |
+| Dining: a table and a chair per diner, thoughts for eating without them | Match | M2 | The needs planner (11) counts seats. Bedroom tables pull diners away from the hall, and the housing policy warns about it |
 | More furniture: bookcases, displays, offering places, slabs, traction benches | Match | M3 (slabs, traction), M5 (offering), M6 (bookcase, display) | |
 | Room value and quality | Match | M3 | Shown live while you build |
-| Zones: meeting area, bedroom, dormitory, dining hall, office | Improve | M2 | Stamps place, furnish and zone rooms in bulk, and a housing policy assigns them (see 11) |
+| Zones: meeting area, bedroom, dormitory, dining hall, office | Improve | M2 | Stamps place, furnish and zone rooms in bulk, and a housing policy assigns them (see 11). Citizens claim a free bed on first sleep, couples share, manual choices win |
 | Zones: pen and pasture, pit and pond, garbage dump, water source, fishing, fruit gathering, sand and clay collection | Match | M2 (garbage, water, fruit), M3 (rest) | |
 | Zones: hospital, tomb, barracks, archery range, dungeon, animal training | Match | M3 (hospital, tomb, training), M5 (dungeon), M7 (barracks, archery) | |
 | Room value from furniture, floors and walls; overlapping rooms | Improve | M2 | Value shown live while you build |
@@ -93,11 +96,16 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Bulk storage: shelves, bulk bins, stone and wood yards, granaries, cellars, vaults, warehouses | Improve | M2 to M8 | DF stores one item per tile or per container. We store bulk goods as quantities and add RimWorld-style store priorities (see 03 Storage) |
 | Stocks screen | Improve | M2 | Location, reservations and trend per good |
 | Hauling | Improve | M2 | Batched; machines take fixed routes (09). Started: haulers reserve source units and stockpile room, carry 10 units per trip |
+| Hauling kinds (stone, wood, food, refuse, burial, furniture, animals, trade goods) | Improve | M2 | Toggles inside the hauler role (11). Refuse and burial can be limited to safe areas |
+| Workers fetch their own inputs; finished goods become haul jobs | Match | M2 | Workshops never clutter, since every output is queued for hauling |
+| Heavy loads and wheelbarrows | Improve | M2 | Heavy goods slow the carrier unless a barrow is used. A barrow is part of the load, never a tile that blocks storage |
+| Stockpiles feeding each other in a loop | Improve | M2 | Store priorities move goods only to a higher priority, so loops cannot form. The soak checks it |
+| Trade goods hauling crowding out other work | Improve | M5 | Trade hauling has its own cap |
 | Minecarts and tracks | Match | M8 | Part of machines |
 | Farming above and below ground, seeds, fertilizer, seasons | Match | M2 | Below-ground plots need soil or mud. Season and crop rules shown on the plot |
 | Seed management (keep seeds, do not cook them) | Improve | M2 | Seeds are never cooked by default |
-| Cooking, brewing, food and drink preferences | Match | M2 | |
-| Meal variety and ingredient count; drinks need barrels or pots | Match | M2 | |
+| Cooking, brewing, food and drink preferences | Match | M2 | Eating the same food again and again gets boring. Liked ingredients and better meals give good thoughts |
+| Meal variety and ingredient count; drinks need barrels or pots | Match | M2 | Drink cooked into a meal no longer quenches thirst |
 | Fishing, hunting, trapping vermin | Match | M3 | |
 | Butchery, tanning, rendering fat, soap | Match | M3 | |
 | Mining ores, gems, smelting, alloys, metallurgy | Match | M2 (ores), M3 (alloys) | |
@@ -115,11 +123,19 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
+| Hunger, thirst and sleepiness that rise in stages | Improve | M2 | Each stage is data: seek relief when idle, then a warning, then bad thoughts, then dropping work, then harm. The citizen panel shows the stage and the time to the next one |
+| Starving and dying of thirst | Match | M2 | The stocks screen warns "food runs out in N days" before it happens |
+| Sleeping without a bed | Match | M2 | Rough ground gives a bad thought. "No free bed" shows in the rejection log, and the needs planner counts beds (11) |
+| Tiredness slows work and lowers quality | Match | M2 | Shown on the citizen |
+| Water-only colonies, and species that depend on drink | Match | M2 | Water keeps a colony alive but slows it. Dependence is a species flag |
+| Putting off eating or sleeping to finish a task | Match | M3 | Longer for dutiful personalities, never when it risks death |
+| Noise near bedrooms spoiling sleep | Match | M3 | A noise layer on the room-value overlay |
 | Attributes, ~100 skills, skill rust | Match | M3 | |
 | Personality facets, values, preferences | Match | M3 | |
 | Thoughts, memories, emotions, stress | Improve | M3 | Every mood modifier shows its source (see 06) |
 | Breakdowns: tantrums, depression, berserk, oblivious | Match | M3 | Warning signs are visible earlier |
-| Needs (alcohol, prayer, socializing, crafts, learning...) | Match | M3 | Knowledge need ties to books (04) |
+| Needs (alcohol, prayer, socializing, crafts, learning...) | Match | M3 | Knowledge need ties to books (04). Citizens leave work to meet a need: low ones only when idle, urgent ones interrupt |
+| Focus: met and unmet needs change work speed and quality | Improve | M3 | Separate from mood, with a per-need breakdown on the citizen |
 | Relationships, marriage, children, aging, death | Match | M3 | |
 | Migrants and petitions | Improve | M4 + M5 | Migrants are real figures with pasts |
 | Visitors (performers, scholars, mercenaries, monster hunters) | Match | M5 | |
@@ -134,8 +150,10 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
 | Body parts, tissues, layered wounds, pain, bleeding | Match | M3 | Readable paper-doll |
-| Hospitals, diagnosis, surgery, setting bones, sutures, crutches, traction | Match | M3 | |
-| Infections, syndromes, poisons, diseases | Match | M3 | |
+| Hospitals, diagnosis, surgery, setting bones, sutures, crutches, traction | Match | M3 | Nothing is treated before diagnosis, so a missing diagnoser raises an alert. Treatments have dependencies (casts need water and a bucket) |
+| Hospital supplies (thread, cloth, splints, crutches, plaster, soap) | Improve | M3 | A supply panel with minimum targets kept by standing orders |
+| Rescuing the wounded to a hospital or the nearest free bed | Match | M3 | Hospital beds are for patients only |
+| Infections, syndromes, poisons, diseases | Match | M3 | Cleaning wounds needs clean water and soap. Delay raises the risk |
 | Contaminants, blood, vomit, miasma, cleaning | Match | M3 | Sparse layers (see 01) |
 | Disabilities and crutches | Match | M3 | DF has crutches but no prosthetic limbs. Prosthetics are a Ring Legends addition (see below and 03) |
 
@@ -228,4 +246,5 @@ Any new system doc must update this table. A row only moves to "done" when its m
 
 | Date | Milestones | Wiki pages read | Result |
 |---|---|---|---|
+| 2026-12-11 | M2 | Hauling, Furniture, Bedroom, Need, Food, Drink, Sleep, Bin, Wheelbarrow, Dining room, Item, Hospital | 18 rows added, 7 expanded. 4 flavour and 5 skip items to the backlog. Found that M2 promised hunger, thirst and sleep with no parity rows |
 | 2026-12-11 | M1, M2 | Designations menu, Building, Construction, Stockpile, Zone, Labor, Manager, Workshop, Farming, Cooking, Brewing, Burrow, Cave-in, Fire, Water, Crutch | 26 rows added, 6 expanded. 8 flavour and 6 skip items to the backlog. Found that DF has no prosthetics |
