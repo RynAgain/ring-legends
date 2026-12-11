@@ -40,6 +40,10 @@ Book {
 4. **Translation.** Requires someone who knows both languages. Unlocks foreign and ancient books.
 5. **Loss.** Fire, water, rot, theft and raids. If the only copy burns, that knowledge is gone from the world. The legends view marks it as lost.
 
+### Keeper books
+
+Keepers of The One (see 05) write often and unpredictably: rare arcane books, histories of what they have witnessed, and many banal ones about trivial subjects. Banal books are real items with near-zero knowledge value. They fill the knowledge need only a little, but collectors and historians value them as records of a Keeper's life.
+
 ## Libraries
 
 A building type with shelves, reading seats and an optional scriptorium. Library value (count x quality x rarity) attracts visiting scholars, who can bring books, trade copies or stay.

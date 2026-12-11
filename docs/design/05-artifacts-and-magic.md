@@ -107,6 +107,7 @@ An untouched wearer is a **Keeper**: the one kind of person the ring cannot corr
 **Rules that keep it fair:**
 - Casting away only answers violence. Theft by stealth, lies and politics still work on a Keeper, so the ring can still be taken from one.
 - It only protects the Keeper and the people within sight of them. It is not a shield over a whole settlement.
+- It only works on attackers **no bigger than the Keeper**. A goblin or a soldier can be cast away. A troll, a dragon or a siege engine cannot, so large threats are a real danger to a Keeper.
 - It has no cooldown and no cost. That is what makes Keepers legendary, so their rarity is the limit.
 
 **In history and play:**
@@ -114,6 +115,13 @@ An untouched wearer is a **Keeper**: the one kind of person the ring cannot corr
 - Books and rumours about a Keeper record the strange disappearances, so scholars can work out what happened to a lost raid.
 - If a Keeper lives in or near your settlement, raiders who know about them stay away, but raiders who don't may vanish mid-attack.
 - A Keeper who dies leaves the ring wherever they fell, which usually starts a scramble.
+
+**Keepers write.** A Keeper has a strong urge to write books (see 04), and what comes out is unpredictable:
+- Sometimes **magical**: an arcane book teaching spells from a school the Keeper has mastered. These are among the rarest books in the world.
+- Sometimes **banal**: a long treatise on the right way to stack firewood, a list of every bird seen from the porch, a book of mediocre songs. Real books with almost no value, except to collectors and historians.
+- Sometimes in between: a history of what they have seen, including the attackers they cast away.
+
+The mix is weighted by the Keeper's skills and recent events, so it is driven by the sim, not pure chance. A scholar can never tell which kind a Keeper's book is from the title, so every one is worth reading.
 
 ### Recovery
 
