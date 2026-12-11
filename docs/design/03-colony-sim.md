@@ -30,6 +30,46 @@
 - Stockpiles are filters (category, material, quality), like RimWorld. Hauling is batched.
 - Item counts are a known DF performance killer, so: decay, stacking, a "junk" designation that auto-disposes, and storage containers that act as a single entity (see 07).
 
+## Storage
+
+RimWorld gets storage right: every store is a filter plus a priority, and haulers keep moving goods toward better storage. We keep that and add bulk storage so a big colony does not need a sea of floor tiles.
+
+### Two kinds of goods
+
+| Kind | Examples | How it is stored |
+|---|---|---|
+| **Bulk** | Stone, ore, logs, grain, flour, sand, coal, plain bars | A quantity per material in a store, not separate items. 4,000 granite is one number |
+| **Unique** | Tools, weapons, clothing, furniture, books, artifacts, prosthetics, anything with a maker or a quality above normal | A real item entity with its own history |
+
+A bulk good becomes a unique item only when something makes it special: a masterwork, a named maker, an event. That is what keeps item counts low without losing stories.
+
+### Storage tiers
+
+| Store | Holds | Capacity per tile | Unlock |
+|---|---|---|---|
+| Floor stockpile | Anything | 1 stack | Start |
+| Shelf and rack | Small and medium unique items, bulk in sacks | 3 stacks | Carpentry, M2 |
+| Bin, barrel, crate, pot | One category (barrel: drink and food, bin: goods) | Movable, many items | M2 |
+| Bulk bin and hopper | One bulk good | Large quantity | M2 |
+| Granary and silo | Grain, flour, seeds. Slows spoilage | Very large, multi-tile | M3 |
+| Stone yard and wood yard | Stone or logs | Very large, outdoor, multi-tile | M2 |
+| Cellar and cold store | Food and drink. Uses the temperature sim to slow rot | Large, multi-tile | M3 |
+| Armory, wardrobe | Weapons and armor, clothing | Racks and stands per tile | M7 (armory), M3 (wardrobe) |
+| Vault | Valuables, artifacts, The One. Lockable, guarded, tracked by thieves | Small | M5 |
+| Warehouse | Mixed. A building whose interior counts as one store with one filter | Large, multi-tile | M8 (with conveyors and lifts) |
+
+Every store has a **filter** (category, material, quality, condition) and a **priority** (critical, high, normal, low). Haulers move goods from lower to higher priority stores when there is room. A store's inspect panel shows what it holds, what it accepts and why an item was refused.
+
+### Hauling
+
+- Haulers fill a carry load (hands, sack, wheelbarrow, cart) from one source and drop it at one store, so one trip moves many units.
+- Workshops pull from linked stores first, then the nearest store that has the input.
+- Conveyors, chutes and lifts move bulk between stores and workshops without haulers (see 09).
+
+### Stock screen
+
+One screen lists every good the settlement has, where it is, how much is reserved by jobs and the trend over the last season. Standing orders read the same numbers.
+
 ## Fluids, temperature and environment
 
 - Water and magma use cellular automata with sleep regions. Only chunks with moving fluid run.

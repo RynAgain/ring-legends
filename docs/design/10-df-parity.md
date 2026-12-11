@@ -90,6 +90,8 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Stockpiles, bins, barrels, wheelbarrows | Improve | M2 | Filters like RimWorld, containers count as one entity |
 | Stockpile categories (food, stone, wood, bars and blocks, cloth, leather, gems, furniture, finished goods, weapons, armor, ammo, corpses, refuse, coins, sheets, animals) and quality filters | Match | M2 | |
 | Give and take links between stockpiles and workshops; container limits | Match | M2 | |
+| Bulk storage: shelves, bulk bins, stone and wood yards, granaries, cellars, vaults, warehouses | Improve | M2 to M8 | DF stores one item per tile or per container. We store bulk goods as quantities and add RimWorld-style store priorities (see 03 Storage) |
+| Stocks screen | Improve | M2 | Location, reservations and trend per good |
 | Hauling | Improve | M2 | Batched; machines take fixed routes (09) |
 | Minecarts and tracks | Match | M8 | Part of machines |
 | Farming above and below ground, seeds, fertilizer, seasons | Match | M2 | Below-ground plots need soil or mud. Season and crop rules shown on the plot |

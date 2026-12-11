@@ -24,7 +24,7 @@ Supporting systems that add depth and long-term goals:
 | From | Keep | Leave behind |
 |---|---|---|
 | Dwarf Fortress | Worldgen with history, z-levels, materials, strange moods, emergent stories, "losing is fun" | Hidden mechanics, keyboard menu mazes, late-game FPS death, buggy wars and sieges, worlds that break the longer they run, machines that do little, tedious micro-management, legends you can only read in an external viewer |
-| RimWorld | Readable pawns, direct control, work priority grid, alerts, a storyteller paces events | Shallow history, small scale, a single flat map |
+| RimWorld | Readable pawns, direct control, work priority grid, alerts, storage with filters and priorities, a storyteller paces events | Shallow history, small scale, a single flat map |
 | High-fantasy epics | Tone: ancient ruins, lost lore, cursed rings and blades, long journeys, the weight of old wars | Any specific names, places or text (see IP) |
 
 ## Audience

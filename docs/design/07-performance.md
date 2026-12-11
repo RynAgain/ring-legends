@@ -16,7 +16,7 @@ Soak tests in `tools/soak` record tick percentiles and fail the run if a target 
 | Cause in DF (as widely reported by players) | Our answer |
 |---|---|
 | Pathfinding: many agents, long paths, unreachable targets | Hierarchical regions, a reachability check before assigning jobs, path caches |
-| Item count grows forever | Stacking, decay, auto-disposal of junk, containers as single entities |
+| Item count grows forever | Bulk goods are quantities, not items (see 03 Storage). Plus stacking, decay, auto-disposal of junk, containers as single entities |
 | Single-threaded sim | Systems declare read and write sets. Independent systems run in parallel (rayon), deterministic merge order |
 | Fluids and temperature everywhere | Sleep regions, active-chunk lists, coarse temperature |
 | Every entity updated every tick | Per-system rates, time-sliced across ticks |
