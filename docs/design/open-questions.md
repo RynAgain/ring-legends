@@ -9,6 +9,6 @@
 | 5 | Sprite pipeline | Procedural (Wizard Ball style) / hand-drawn sheets / both | Procedural first, swap in hand-drawn |
 | 6 | Repo visibility and license | Private now / public MIT | Private until M1 |
 | 7 | Mod format | RON / TOML / Lua scripting later | RON data now, scripting later |
-| 8 | ~~Which skill does The One max?~~ | Decided: the wearer's best skill at first wearing, locked to that wearer (see 05) | Done |
+| 8 | ~~Which skill does The One max?~~ | Decided: the wearer's best skill not already maxed, at first wearing, locked to that wearer (see 05) | Done |
 | 9 | ~~Can The One's decline be reversed?~~ | Decided: slow, partial recovery after removal. The longing never fully goes (see 05) | Done |
 | 10 | Aptitude rate | 1 in 20 / 1 in 30 / 1 in 50 | 1 in 30, tune in playtests |
