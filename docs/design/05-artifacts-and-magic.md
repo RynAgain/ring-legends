@@ -95,6 +95,26 @@ Worn time accumulates and never fully resets.
 
 Taking the ring off is possible early and gets harder over time.
 
+### Keepers
+
+An untouched wearer is a **Keeper**: the one kind of person the ring cannot corrupt. They are extremely rare, because maxing every skill takes a lifetime, and worldgen may produce none at all.
+
+**Temperament: not aggressive, not passive.**
+- A Keeper never starts a fight, joins a war or hunts anyone down.
+- A Keeper does not stand by either. When someone attacks the Keeper, or attacks people near them, the attacker is **cast away**: moved instantly to a random safe tile somewhere else in the world. They are unharmed but far from home, and the event is recorded in history.
+- Cast-away creatures must find their own way back. A goblin raiding party scattered across the world can become wandering bands, settlers in strange lands or new grudges, all of it emergent.
+
+**Rules that keep it fair:**
+- Casting away only answers violence. Theft by stealth, lies and politics still work on a Keeper, so the ring can still be taken from one.
+- It only protects the Keeper and the people within sight of them. It is not a shield over a whole settlement.
+- It has no cooldown and no cost. That is what makes Keepers legendary, so their rarity is the limit.
+
+**In history and play:**
+- Keepers are natural guardians of The One. Factions who want the ring send thieves, envoys or tricksters, never armies, once they learn armies fail.
+- Books and rumours about a Keeper record the strange disappearances, so scholars can work out what happened to a lost raid.
+- If a Keeper lives in or near your settlement, raiders who know about them stay away, but raiders who don't may vanish mid-attack.
+- A Keeper who dies leaves the ring wherever they fell, which usually starts a scramble.
+
 ### Recovery
 
 - After removal, the decline reverses slowly, at a fraction of the rate it built up. Rest, friends and Wardings speed it up.
