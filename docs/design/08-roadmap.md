@@ -20,4 +20,6 @@ Every DF fortress-mode system is assigned to a milestone in [10-df-parity.md](10
 
 M1 status: rendering, z-slicing with a faded view of the level below, camera, citizen selection, drag-to-designate for mine, stairs, channel and ramp, cancel, priorities 1 to 7, blueprints, ore-only and follow-vein digging, 3D box designation across z-levels, paint designation, removing stairs and ramps, hidden rock, and typed level and zoom fields are done. Every M1 parity row is covered.
 
+M2 status: the client redraws only changed chunks (one texture per chunk column, a per-tile cache of what each tile depends on). A clean soak with 250 citizens runs at p99 0.41 to 0.76 ms.
+
 After M10: adventure mode, retire and reclaim settlements, several settlements per world, scripting, more schools and mythic artifacts.

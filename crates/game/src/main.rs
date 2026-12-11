@@ -10,7 +10,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use render::{Mark, TILE};
 use sim::{
-    Area, CitizenId, Command, DigKind, DigOrder, Map, Pos, Priority, Rng, Select, Shape, World,
+    Area, CHUNK, CitizenId, Command, DigKind, DigOrder, Map, Pos, Priority, Rng, Select, Shape,
+    World,
 };
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
@@ -252,10 +253,15 @@ fn parse_zoom(typed: &str) -> Option<f32> {
     (pct > 0.0).then(|| (100.0 / pct).clamp(MIN_ZOOM, MAX_ZOOM))
 }
 
+/// One image per chunk column, so a change redraws and uploads only the
+/// chunks it touches.
 #[derive(Resource)]
 struct MapArt {
-    image: Handle<Image>,
-    /// Map version, orders version and level last drawn.
+    /// Indexed by `cy * chunks_wide + cx`.
+    chunks: Vec<Handle<Image>>,
+    chunks_wide: i32,
+    cache: render::LevelCache,
+    /// Map version, orders version and level last checked.
     drawn: Option<(u64, u64, i32)>,
 }
 
@@ -330,21 +336,38 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
     let (sx, sy, _) = sim.world.map().size();
     commands.spawn((Camera2d, MainCamera));
 
-    let mut image = Image::new_fill(
-        Extent3d {
-            width: (sx * TILE) as u32,
-            height: (sy * TILE) as u32,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        &[0, 0, 0, 255],
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    image.sampler = ImageSampler::nearest();
-    let image = images.add(image);
-    commands.spawn(Sprite::from_image(image.clone()));
-    commands.insert_resource(MapArt { image, drawn: None });
+    let size = sim.world.map().size();
+    let side = (CHUNK * TILE) as u32;
+    let mut chunks = Vec::new();
+    for cy in 0..sy / CHUNK {
+        for cx in 0..sx / CHUNK {
+            let mut image = Image::new_fill(
+                Extent3d {
+                    width: side,
+                    height: side,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                &[0, 0, 0, 255],
+                TextureFormat::Rgba8UnormSrgb,
+                RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+            );
+            image.sampler = ImageSampler::nearest();
+            let image = images.add(image);
+            let (x, y) = render::chunk_center(size, cx, cy);
+            commands.spawn((
+                Sprite::from_image(image.clone()),
+                Transform::from_xyz(x, y, 0.0),
+            ));
+            chunks.push(image);
+        }
+    }
+    commands.insert_resource(MapArt {
+        chunks,
+        chunks_wide: sx / CHUNK,
+        cache: render::LevelCache::default(),
+        drawn: None,
+    });
     commands.insert_resource(View {
         z: SURFACE,
         tool: Tool::Select,
@@ -753,9 +776,6 @@ fn draw_map(
     if art.drawn == Some(key) {
         return;
     }
-    let Some(mut image) = images.get_mut(&art.image) else {
-        return;
-    };
     let jobs = sim.world.jobs().iter().map(|(_, j)| {
         let mark = Mark {
             kind: j.kind,
@@ -765,10 +785,16 @@ fn draw_map(
         (j.target, mark)
     });
     let marks = render::designations(map, jobs, view.z);
-    if let Some(data) = &mut image.data {
-        render::draw_level(map, &marks, view.z, data);
-        art.drawn = Some(key);
+    let art = &mut *art;
+    for (cx, cy) in art.cache.dirty_chunks(map, &marks, view.z) {
+        let handle = &art.chunks[(cy * art.chunks_wide + cx) as usize];
+        if let Some(mut image) = images.get_mut(handle)
+            && let Some(data) = &mut image.data
+        {
+            render::draw_chunk(map, &marks, view.z, (cx, cy), data);
+        }
     }
+    art.drawn = Some(key);
 }
 
 fn sync_citizens(

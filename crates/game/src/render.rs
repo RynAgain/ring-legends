@@ -1,7 +1,7 @@
 //! Draws one z-level of the map into an RGBA pixel buffer. Pure code with
 //! no Bevy types, so it is unit-tested directly.
 
-use sim::{DigKind, Map, MaterialId, Pos, Priority, Shape, Tile, material};
+use sim::{CHUNK, DigKind, Map, MaterialId, Pos, Priority, Shape, Tile, material};
 
 /// Pixels per tile edge.
 pub const TILE: i32 = 16;
@@ -171,49 +171,147 @@ pub fn designations(
     out
 }
 
+#[cfg(test)]
 /// Draws level `z` into `out`, which holds `width * TILE` by
 /// `height * TILE` RGBA pixels, top row first.
-/// Unrevealed tiles are drawn as unknown rock. Designations get a dashed
-/// border in their kind's colour and a priority digit; live ones are also
-/// tinted, blueprints are not.
 pub fn draw_level(map: &Map, designated: &[Option<Mark>], z: i32, out: &mut [u8]) {
     let (sx, sy, _) = map.size();
     let row = (sx * TILE) as usize;
     assert_eq!(out.len(), row * (sy * TILE) as usize * 4);
     for ty in 0..sy {
         for tx in 0..sx {
-            let p = Pos::new(tx, ty, z);
-            let tile = map.get(p).expect("inside the map");
             let mark = designated[(ty * sx + tx) as usize];
-            for py in 0..TILE {
-                for px in 0..TILE {
-                    let mut c = if !tile.revealed() {
-                        unknown_pixel(p, px, py)
-                    } else if tile.shape() == Shape::Open {
-                        open_pixel(map, p, px, py)
-                    } else {
-                        solid_pixel(tile, p, px, py)
-                    };
-                    if let Some(mark) = mark {
-                        let color = dig_color(mark.kind);
-                        let edge = px == 0 || py == 0 || px == TILE - 1 || py == TILE - 1;
-                        let dash = (px + py) % 6 < 3;
-                        c = if let Some(d) = digit_pixel(mark.priority.level(), px, py, color) {
-                            d
-                        } else if edge && dash {
-                            color
-                        } else if mark.blueprint {
-                            c
-                        } else {
-                            mix(c, color, 0.3)
-                        };
-                    }
-                    let i = ((ty * TILE + py) as usize * row + (tx * TILE + px) as usize) * 4;
-                    out[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+            draw_tile(
+                map,
+                mark,
+                Pos::new(tx, ty, z),
+                out,
+                row,
+                tx * TILE,
+                ty * TILE,
+            );
+        }
+    }
+}
+
+/// Draws one chunk column of level `z` into `out`, which holds
+/// `CHUNK * TILE` square RGBA pixels, top row first.
+pub fn draw_chunk(
+    map: &Map,
+    designated: &[Option<Mark>],
+    z: i32,
+    (cx, cy): (i32, i32),
+    out: &mut [u8],
+) {
+    let sx = map.size().0;
+    let row = (CHUNK * TILE) as usize;
+    assert_eq!(out.len(), row * row * 4);
+    for ly in 0..CHUNK {
+        for lx in 0..CHUNK {
+            let (tx, ty) = (cx * CHUNK + lx, cy * CHUNK + ly);
+            let mark = designated[(ty * sx + tx) as usize];
+            draw_tile(
+                map,
+                mark,
+                Pos::new(tx, ty, z),
+                out,
+                row,
+                lx * TILE,
+                ly * TILE,
+            );
+        }
+    }
+}
+
+/// Draws the tile at `p` with its top-left pixel at (`ox`, `oy`) in `out`,
+/// whose rows are `row` pixels wide.
+/// Unrevealed tiles are drawn as unknown rock. Designations get a dashed
+/// border in their kind's colour and a priority digit; live ones are also
+/// tinted, blueprints are not.
+fn draw_tile(map: &Map, mark: Option<Mark>, p: Pos, out: &mut [u8], row: usize, ox: i32, oy: i32) {
+    let tile = map.get(p).expect("inside the map");
+    for py in 0..TILE {
+        for px in 0..TILE {
+            let mut c = if !tile.revealed() {
+                unknown_pixel(p, px, py)
+            } else if tile.shape() == Shape::Open {
+                open_pixel(map, p, px, py)
+            } else {
+                solid_pixel(tile, p, px, py)
+            };
+            if let Some(mark) = mark {
+                let color = dig_color(mark.kind);
+                let edge = px == 0 || py == 0 || px == TILE - 1 || py == TILE - 1;
+                let dash = (px + py) % 6 < 3;
+                c = if let Some(d) = digit_pixel(mark.priority.level(), px, py, color) {
+                    d
+                } else if edge && dash {
+                    color
+                } else if mark.blueprint {
+                    c
+                } else {
+                    mix(c, color, 0.3)
+                };
+            }
+            let i = ((oy + py) as usize * row + (ox + px) as usize) * 4;
+            out[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+}
+
+/// What a tile's pixels depend on: the tile, the tile below (seen through
+/// open space) and its designation. Equal keys draw equal pixels.
+type TileKey = (u32, u32, Option<Mark>);
+
+/// Remembers what each tile of one level looked like when last drawn, so
+/// only chunks with a changed tile are redrawn.
+#[derive(Default)]
+pub struct LevelCache {
+    z: Option<i32>,
+    keys: Vec<TileKey>,
+}
+
+impl LevelCache {
+    /// Chunk columns of level `z` with any tile that changed since the
+    /// last call, in row order. A new level makes every chunk dirty.
+    pub fn dirty_chunks(
+        &mut self,
+        map: &Map,
+        designated: &[Option<Mark>],
+        z: i32,
+    ) -> Vec<(i32, i32)> {
+        let (sx, sy, _) = map.size();
+        let fresh = self.z != Some(z) || self.keys.len() != (sx * sy) as usize;
+        if fresh {
+            self.z = Some(z);
+            self.keys = vec![(u32::MAX, u32::MAX, None); (sx * sy) as usize];
+        }
+        let (cw, ch) = (sx / CHUNK, sy / CHUNK);
+        let mut dirty = vec![fresh; (cw * ch) as usize];
+        for ty in 0..sy {
+            for tx in 0..sx {
+                let i = (ty * sx + tx) as usize;
+                let p = Pos::new(tx, ty, z);
+                let bits = |p| map.get(p).map_or(0, |t: Tile| t.bits());
+                let key = (bits(p), bits(p.down()), designated[i]);
+                if self.keys[i] != key {
+                    self.keys[i] = key;
+                    dirty[((ty / CHUNK) * cw + tx / CHUNK) as usize] = true;
                 }
             }
         }
+        (0..ch)
+            .flat_map(|cy| (0..cw).map(move |cx| (cx, cy)))
+            .filter(|&(cx, cy)| dirty[(cy * cw + cx) as usize])
+            .collect()
     }
+}
+
+/// World-space centre of a chunk column's image, matching [`tile_center`].
+pub fn chunk_center(map_size: (i32, i32, i32), cx: i32, cy: i32) -> (f32, f32) {
+    let (x0, y0) = tile_center(map_size, cx * CHUNK, cy * CHUNK);
+    let (x1, y1) = tile_center(map_size, cx * CHUNK + CHUNK - 1, cy * CHUNK + CHUNK - 1);
+    ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
 }
 
 /// World-space centre of a tile, with the map image centred on the origin
@@ -275,6 +373,51 @@ mod tests {
 
     fn brightness(c: Rgb) -> u32 {
         c.iter().map(|&v| u32::from(v)).sum()
+    }
+
+    #[test]
+    fn chunks_draw_the_same_pixels_as_the_whole_level() {
+        let map = seen_map(8);
+        let marks = designations(
+            &map,
+            [(Pos::new(20, 3, 7), mark(DigKind::Ramp))].into_iter(),
+            7,
+        );
+        let mut whole = vec![0; (map.size().0 * TILE * map.size().1 * TILE * 4) as usize];
+        draw_level(&map, &marks, 7, &mut whole);
+        let side = (CHUNK * TILE) as usize;
+        let mut chunk = vec![0; side * side * 4];
+        draw_chunk(&map, &marks, 7, (0, 0), &mut chunk);
+        let row = (map.size().0 * TILE) as usize;
+        for y in 0..side {
+            assert_eq!(
+                chunk[y * side * 4..(y + 1) * side * 4],
+                whole[y * row * 4..(y * row + side) * 4]
+            );
+        }
+    }
+
+    #[test]
+    fn only_chunks_with_changes_are_dirty() {
+        let mut map = Map::layered(2, 2, 1, 8, &mut Rng::new(1));
+        let none = vec![None; (map.size().0 * map.size().1) as usize];
+        let mut cache = LevelCache::default();
+        assert_eq!(cache.dirty_chunks(&map, &none, 8).len(), 4);
+        assert!(cache.dirty_chunks(&map, &none, 8).is_empty());
+
+        map.set(Pos::new(20, 3, 7), Tile::new(material::STONE, Shape::Floor));
+        assert_eq!(
+            cache.dirty_chunks(&map, &none, 8),
+            vec![(1, 0)],
+            "the level below shows through"
+        );
+        let marks = designations(
+            &map,
+            [(Pos::new(2, 30, 8), mark(DigKind::Floor))].into_iter(),
+            8,
+        );
+        assert_eq!(cache.dirty_chunks(&map, &marks, 8), vec![(0, 1)]);
+        assert_eq!(cache.dirty_chunks(&map, &marks, 7).len(), 4);
     }
 
     #[test]
