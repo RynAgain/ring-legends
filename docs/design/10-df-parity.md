@@ -226,4 +226,4 @@ Any new system doc must update this table. A row only moves to "done" when its m
 
 | Date | Milestones | Wiki pages read | Result |
 |---|---|---|---|
-| 2026-12-11 | M1, M2 | Designations menu, Building, Construction, Stockpile, Zone, Labor, Manager, Workshop, Farming, Cooking, Brewing, Burrow, Cave-in, Fire, Water, Crutch | 30 rows added or split. 8 flavour and 6 skip items to the backlog. Found that DF has no prosthetics |
+| 2026-12-11 | M1, M2 | Designations menu, Building, Construction, Stockpile, Zone, Labor, Manager, Workshop, Farming, Cooking, Brewing, Burrow, Cave-in, Fire, Water, Crutch | 26 rows added, 6 expanded. 8 flavour and 6 skip items to the backlog. Found that DF has no prosthetics |
