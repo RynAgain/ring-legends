@@ -6,7 +6,9 @@
 use std::process::ExitCode;
 use std::time::Instant;
 
-use sim::{Area, CHUNK, Command, DigKind, DigOrder, Event, Map, Pos, Priority, Rng, Select, World};
+use sim::{
+    Area, CHUNK, Command, DigKind, DigOrder, Event, Labors, Map, Pos, Priority, Rng, Select, World,
+};
 
 struct Args {
     seeds: u64,
@@ -42,6 +44,7 @@ const SURFACE: i32 = 12;
 
 struct Report {
     dug: u64,
+    hauled: u64,
     open_jobs: usize,
     p50_us: f64,
     p99_us: f64,
@@ -60,6 +63,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
 
     let mut times = Vec::with_capacity(args.ticks as usize);
     let mut dug = 0;
+    let mut hauled = 0;
     for tick in 0..args.ticks {
         if tick % 600 == 0 {
             let (x, y) = (rng.range_i32(0, sx), rng.range_i32(0, sy));
@@ -98,6 +102,22 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 area: Area::new(a, a.offset(4, 4, 0)),
             });
         }
+        if tick % 700 == 350 {
+            let a = Pos::new(rng.range_i32(0, sx), rng.range_i32(0, sy), SURFACE);
+            world.submit(Command::SetStockpile {
+                area: Area::new(a, a.offset(rng.range_i32(1, 6), rng.range_i32(1, 6), 0)),
+                on: rng.chance(0.75),
+            });
+        }
+        if tick % 900 == 450 {
+            let ids: Vec<_> = world.citizens().iter().map(|(id, _)| id).collect();
+            if !ids.is_empty() {
+                let citizen = ids[rng.range_i32(0, ids.len() as i32) as usize];
+                let labors = [Labors::ALL, Labors::MINING, Labors::HAULING, Labors::NONE]
+                    [rng.range_i32(0, 4) as usize];
+                world.submit(Command::SetLabors { citizen, labors });
+            }
+        }
         if tick % 500 == 250 {
             let a = Pos::new(
                 rng.range_i32(0, sx),
@@ -126,6 +146,11 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             .iter()
             .filter(|e| matches!(e, Event::TileDug { .. }))
             .count() as u64;
+        hauled += world
+            .events()
+            .iter()
+            .filter(|e| matches!(e, Event::Hauled { .. }))
+            .count() as u64;
 
         if tick % 100 == 0 {
             world
@@ -139,6 +164,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let pct = |p: f64| times[((times.len() - 1) as f64 * p) as usize];
     Ok(Report {
         dug,
+        hauled,
         open_jobs: world.jobs().len(),
         p50_us: pct(0.50),
         p99_us: pct(0.99),
@@ -157,7 +183,7 @@ fn main() -> ExitCode {
     if cfg!(debug_assertions) {
         eprintln!("note: debug build, timings are not meaningful. Use --release.");
     }
-    println!("seed      dug  open_jobs   p50_us   p99_us   max_us");
+    println!("seed      dug   hauled  open_jobs   p50_us   p99_us   max_us");
     let mut failed = false;
     for seed in 0..args.seeds {
         match soak(seed, &args) {
@@ -167,8 +193,9 @@ fn main() -> ExitCode {
                     .is_some_and(|limit| r.p99_us / 1000.0 > limit);
                 failed |= over;
                 println!(
-                    "{seed:>4} {:>8} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
+                    "{seed:>4} {:>8} {:>8} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
                     r.dug,
+                    r.hauled,
                     r.open_jobs,
                     r.p50_us,
                     r.p99_us,

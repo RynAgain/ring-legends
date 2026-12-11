@@ -6,7 +6,7 @@ A colony simulation game written in Rust: a deep colony loop in a living, simula
 
 | Crate | Purpose |
 |---|---|
-| `crates/sim` | Headless, deterministic simulation: chunked 3D map with hidden rock and ore veins, citizens, prioritised dig jobs and blueprints, commands, invariants |
+| `crates/sim` | Headless, deterministic simulation: chunked 3D map with hidden rock and ore veins, citizens with labors, prioritised dig jobs and blueprints, bulk goods, floor stockpiles and hauling, commands, invariants |
 | `crates/tools` | `soak` harness: many seeds and ticks with random orders, invariant checks, tick-time percentiles |
 | `crates/game` | Bevy client: map rendering with z-slicing, camera, selection, drag-to-designate |
 
@@ -27,6 +27,8 @@ cargo run --release -p game
 | WASD, arrows, middle drag | Pan |
 | `M` `U` `H` `R` `E` `X` `Esc` | Mine, Stairs, Channel, Ramp, Remove stairs/ramps, Cancel, Select |
 | `P`, `V` | Set priority on existing designations, activate plans |
+| `K`, `L` | Mark or clear stockpile tiles |
+| Mining / Hauling buttons | Turn a labor on or off for the selected citizen |
 | `-` / `=`, or click Priority | Priority for new designations (1 first, 7 last) |
 | `O` | Cycle selection: all tiles, ore only, follow vein |
 | `B` | Plan only: new designations wait until activated |

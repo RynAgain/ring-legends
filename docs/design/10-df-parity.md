@@ -56,7 +56,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Hidden, unrevealed rock and revealing on dig | Match | M1 | Done: digging reveals the 26 tiles around it and floods into any cave it opens. Hover says "unexplored rock" and does not leak the material |
 | Traffic designations (high, normal, low, restricted) | Match | M2 | Feeds pathing costs |
 | Item designations: claim, forbid, dump, melt, hide | Match | M2 (claim, forbid, dump), M3 (melt) | |
-| Dug stone and ore drop as items | Match | M2 | Auto-junk and stacking keep counts low (see 07) |
+| Dug stone and ore drop as items | Match | M2 | Auto-junk and stacking keep counts low (see 07). Started: dug stone and ore drop as bulk goods |
 | Cave-ins and structural support, falling terrain, dust, using cave-ins as traps | Match | M2 | Visible support overlay before you dig |
 | Smoothing, engraving (engravings depict history) | Match | M3 + M4 | Engravings pull real history events |
 | Constructions (walls, floors, ramps, stairs, fortifications) | Match | M2 | Templates and drag-build (see 06) |
@@ -85,14 +85,14 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Kitchen permissions (which ingredients may be cooked or brewed) | Match | M2 | |
 | Stone use rules (keep valuable stone out of construction) | Improve | M2 | Valuable stone is protected by default, overridable |
 | Work orders and manager | Improve | M2 | Standing orders ("keep 20 meals") with conditions. No manager noble required to use them |
-| Work details (only selected, everyone, nobody) and specialists | Improve | M2 | The priorities grid plus a "specialist" toggle |
+| Work details (only selected, everyone, nobody) and specialists | Improve | M2 | The priorities grid plus a "specialist" toggle. Started: per-citizen mining and hauling labors |
 | Fortress standing orders (auto-collect, refuse handling, auto-forbid, cleaning, trap reset) | Match | M2 (trap reset in M8) | |
-| Stockpiles, bins, barrels, wheelbarrows | Improve | M2 | Filters like RimWorld, containers count as one entity |
+| Stockpiles, bins, barrels, wheelbarrows | Improve | M2 | Filters like RimWorld, containers count as one entity. Started: floor stockpile tiles, one material per tile |
 | Stockpile categories (food, stone, wood, bars and blocks, cloth, leather, gems, furniture, finished goods, weapons, armor, ammo, corpses, refuse, coins, sheets, animals) and quality filters | Match | M2 | |
 | Give and take links between stockpiles and workshops; container limits | Match | M2 | |
 | Bulk storage: shelves, bulk bins, stone and wood yards, granaries, cellars, vaults, warehouses | Improve | M2 to M8 | DF stores one item per tile or per container. We store bulk goods as quantities and add RimWorld-style store priorities (see 03 Storage) |
 | Stocks screen | Improve | M2 | Location, reservations and trend per good |
-| Hauling | Improve | M2 | Batched; machines take fixed routes (09) |
+| Hauling | Improve | M2 | Batched; machines take fixed routes (09). Started: haulers reserve source units and stockpile room, carry 10 units per trip |
 | Minecarts and tracks | Match | M8 | Part of machines |
 | Farming above and below ground, seeds, fertilizer, seasons | Match | M2 | Below-ground plots need soil or mud. Season and crop rules shown on the plot |
 | Seed management (keep seeds, do not cook them) | Improve | M2 | Seeds are never cooked by default |

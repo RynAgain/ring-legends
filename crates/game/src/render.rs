@@ -21,6 +21,37 @@ pub struct Mark {
     pub blueprint: bool,
 }
 
+/// Goods lying on a tile as drawn: the material and how full the tile
+/// looks, 1 to 4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Goods {
+    pub material: MaterialId,
+    pub fill: u8,
+}
+
+impl Goods {
+    /// `None` for an empty pile.
+    pub fn new(material: MaterialId, amount: u16) -> Option<Goods> {
+        (amount > 0).then(|| Goods {
+            material,
+            fill: amount.div_ceil(10).min(4) as u8,
+        })
+    }
+}
+
+/// Everything drawn over a tile besides the tile itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Decor {
+    pub mark: Option<Mark>,
+    pub stockpile: bool,
+    pub goods: Option<Goods>,
+}
+
+const STOCKPILE_HATCH: Rgb = [70, 120, 190];
+const GOODS_EDGE: Rgb = [20, 18, 16];
+/// Top-left corners of the goods blocks, filled in this order.
+const GOODS_SLOTS: [(i32, i32); 4] = [(9, 9), (3, 9), (9, 3), (3, 3)];
+
 /// 3x5 digits 1 to 7, one row per entry, high bit on the left.
 const DIGITS: [[u8; 5]; 7] = [
     [0b010, 0b110, 0b010, 0b010, 0b111],
@@ -62,6 +93,27 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::ORE => "ore",
         _ => "unknown",
     }
+}
+
+pub fn goods_color(m: MaterialId) -> Rgb {
+    match m {
+        material::ORE => [222, 182, 64],
+        m => scale(material_color(m), 1.3),
+    }
+}
+
+/// Colour of a goods block if this pixel belongs to one.
+fn goods_pixel(goods: Goods, px: i32, py: i32) -> Option<Rgb> {
+    GOODS_SLOTS[..usize::from(goods.fill)]
+        .iter()
+        .find(|&&(x, y)| (x..x + 4).contains(&px) && (y..y + 4).contains(&py))
+        .map(|&(x, y)| {
+            if px == x || py == y || px == x + 3 || py == y + 3 {
+                GOODS_EDGE
+            } else {
+                goods_color(goods.material)
+            }
+        })
 }
 
 pub fn dig_color(kind: DigKind) -> Rgb {
@@ -156,34 +208,47 @@ fn open_pixel(map: &Map, p: Pos, px: i32, py: i32) -> Rgb {
 }
 
 /// Designations on level `z`, indexed by `y * width + x`.
-pub fn designations(
-    map: &Map,
-    jobs: impl Iterator<Item = (Pos, Mark)>,
-    z: i32,
-) -> Vec<Option<Mark>> {
+pub fn designations(map: &Map, jobs: impl Iterator<Item = (Pos, Mark)>, z: i32) -> Vec<Decor> {
     let (sx, sy, _) = map.size();
-    let mut out = vec![None; (sx * sy) as usize];
+    let mut out = vec![Decor::default(); (sx * sy) as usize];
     for (p, mark) in jobs {
         if p.z == z {
-            out[(p.y * sx + p.x) as usize] = Some(mark);
+            out[(p.y * sx + p.x) as usize].mark = Some(mark);
         }
     }
     out
 }
 
+/// Adds stockpile tiles and goods on level `z` to `decor`.
+pub fn lay_ground(
+    map: &Map,
+    decor: &mut [Decor],
+    stockpile: impl Iterator<Item = Pos>,
+    piles: impl Iterator<Item = (Pos, Goods)>,
+    z: i32,
+) {
+    let sx = map.size().0;
+    let at = |p: Pos| (p.y * sx + p.x) as usize;
+    for p in stockpile.filter(|p| p.z == z) {
+        decor[at(p)].stockpile = true;
+    }
+    for (p, goods) in piles.filter(|(p, _)| p.z == z) {
+        decor[at(p)].goods = Some(goods);
+    }
+}
+
 #[cfg(test)]
 /// Draws level `z` into `out`, which holds `width * TILE` by
 /// `height * TILE` RGBA pixels, top row first.
-pub fn draw_level(map: &Map, designated: &[Option<Mark>], z: i32, out: &mut [u8]) {
+pub fn draw_level(map: &Map, decor: &[Decor], z: i32, out: &mut [u8]) {
     let (sx, sy, _) = map.size();
     let row = (sx * TILE) as usize;
     assert_eq!(out.len(), row * (sy * TILE) as usize * 4);
     for ty in 0..sy {
         for tx in 0..sx {
-            let mark = designated[(ty * sx + tx) as usize];
             draw_tile(
                 map,
-                mark,
+                decor[(ty * sx + tx) as usize],
                 Pos::new(tx, ty, z),
                 out,
                 row,
@@ -196,23 +261,16 @@ pub fn draw_level(map: &Map, designated: &[Option<Mark>], z: i32, out: &mut [u8]
 
 /// Draws one chunk column of level `z` into `out`, which holds
 /// `CHUNK * TILE` square RGBA pixels, top row first.
-pub fn draw_chunk(
-    map: &Map,
-    designated: &[Option<Mark>],
-    z: i32,
-    (cx, cy): (i32, i32),
-    out: &mut [u8],
-) {
+pub fn draw_chunk(map: &Map, decor: &[Decor], z: i32, (cx, cy): (i32, i32), out: &mut [u8]) {
     let sx = map.size().0;
     let row = (CHUNK * TILE) as usize;
     assert_eq!(out.len(), row * row * 4);
     for ly in 0..CHUNK {
         for lx in 0..CHUNK {
             let (tx, ty) = (cx * CHUNK + lx, cy * CHUNK + ly);
-            let mark = designated[(ty * sx + tx) as usize];
             draw_tile(
                 map,
-                mark,
+                decor[(ty * sx + tx) as usize],
                 Pos::new(tx, ty, z),
                 out,
                 row,
@@ -225,10 +283,11 @@ pub fn draw_chunk(
 
 /// Draws the tile at `p` with its top-left pixel at (`ox`, `oy`) in `out`,
 /// whose rows are `row` pixels wide.
-/// Unrevealed tiles are drawn as unknown rock. Designations get a dashed
-/// border in their kind's colour and a priority digit; live ones are also
-/// tinted, blueprints are not.
-fn draw_tile(map: &Map, mark: Option<Mark>, p: Pos, out: &mut [u8], row: usize, ox: i32, oy: i32) {
+/// Unrevealed tiles are drawn as unknown rock. Stockpile tiles are
+/// hatched and goods are blocks, one per ten units. Designations get a
+/// dashed border in their kind's colour and a priority digit; live ones are
+/// also tinted, blueprints are not.
+fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [u8], row: usize, ox: i32, oy: i32) {
     let tile = map.get(p).expect("inside the map");
     for py in 0..TILE {
         for px in 0..TILE {
@@ -239,7 +298,13 @@ fn draw_tile(map: &Map, mark: Option<Mark>, p: Pos, out: &mut [u8], row: usize, 
             } else {
                 solid_pixel(tile, p, px, py)
             };
-            if let Some(mark) = mark {
+            if decor.stockpile && (px + py) % 4 == 0 {
+                c = mix(c, STOCKPILE_HATCH, 0.5);
+            }
+            if let Some(g) = decor.goods.and_then(|g| goods_pixel(g, px, py)) {
+                c = g;
+            }
+            if let Some(mark) = decor.mark {
                 let color = dig_color(mark.kind);
                 let edge = px == 0 || py == 0 || px == TILE - 1 || py == TILE - 1;
                 let dash = (px + py) % 6 < 3;
@@ -260,8 +325,8 @@ fn draw_tile(map: &Map, mark: Option<Mark>, p: Pos, out: &mut [u8], row: usize, 
 }
 
 /// What a tile's pixels depend on: the tile, the tile below (seen through
-/// open space) and its designation. Equal keys draw equal pixels.
-type TileKey = (u32, u32, Option<Mark>);
+/// open space) and what lies over it. Equal keys draw equal pixels.
+type TileKey = (u32, u32, Decor);
 
 /// Remembers what each tile of one level looked like when last drawn, so
 /// only chunks with a changed tile are redrawn.
@@ -274,17 +339,12 @@ pub struct LevelCache {
 impl LevelCache {
     /// Chunk columns of level `z` with any tile that changed since the
     /// last call, in row order. A new level makes every chunk dirty.
-    pub fn dirty_chunks(
-        &mut self,
-        map: &Map,
-        designated: &[Option<Mark>],
-        z: i32,
-    ) -> Vec<(i32, i32)> {
+    pub fn dirty_chunks(&mut self, map: &Map, decor: &[Decor], z: i32) -> Vec<(i32, i32)> {
         let (sx, sy, _) = map.size();
         let fresh = self.z != Some(z) || self.keys.len() != (sx * sy) as usize;
         if fresh {
             self.z = Some(z);
-            self.keys = vec![(u32::MAX, u32::MAX, None); (sx * sy) as usize];
+            self.keys = vec![(u32::MAX, u32::MAX, Decor::default()); (sx * sy) as usize];
         }
         let (cw, ch) = (sx / CHUNK, sy / CHUNK);
         let mut dirty = vec![fresh; (cw * ch) as usize];
@@ -293,7 +353,7 @@ impl LevelCache {
                 let i = (ty * sx + tx) as usize;
                 let p = Pos::new(tx, ty, z);
                 let bits = |p| map.get(p).map_or(0, |t: Tile| t.bits());
-                let key = (bits(p), bits(p.down()), designated[i]);
+                let key = (bits(p), bits(p.down()), decor[i]);
                 if self.keys[i] != key {
                     self.keys[i] = key;
                     dirty[((ty / CHUNK) * cw + tx / CHUNK) as usize] = true;
@@ -400,7 +460,7 @@ mod tests {
     #[test]
     fn only_chunks_with_changes_are_dirty() {
         let mut map = Map::layered(2, 2, 1, 8, &mut Rng::new(1));
-        let none = vec![None; (map.size().0 * map.size().1) as usize];
+        let none = vec![Decor::default(); (map.size().0 * map.size().1) as usize];
         let mut cache = LevelCache::default();
         assert_eq!(cache.dirty_chunks(&map, &none, 8).len(), 4);
         assert!(cache.dirty_chunks(&map, &none, 8).is_empty());
@@ -525,6 +585,72 @@ mod tests {
             ore.iter()
                 .all(|&c| brightness(c) < brightness(UNKNOWN) + 20)
         );
+    }
+
+    fn ground(map: &Map, z: i32, stock: &[Pos], piles: &[(Pos, Goods)]) -> Vec<u8> {
+        let (sx, sy, _) = map.size();
+        let mut decor = designations(map, std::iter::empty(), z);
+        lay_ground(
+            map,
+            &mut decor,
+            stock.iter().copied(),
+            piles.iter().copied(),
+            z,
+        );
+        let mut out = vec![0; (sx * TILE * sy * TILE * 4) as usize];
+        draw_level(map, &decor, z, &mut out);
+        out
+    }
+
+    #[test]
+    fn goods_fill_rounds_up_per_ten_units_and_caps_at_four() {
+        assert_eq!(Goods::new(material::STONE, 0), None);
+        let fill = |n| Goods::new(material::STONE, n).unwrap().fill;
+        assert_eq!(
+            [fill(1), fill(10), fill(11), fill(40), fill(400)],
+            [1, 1, 2, 4, 4]
+        );
+    }
+
+    #[test]
+    fn stockpiles_hatch_and_goods_draw_one_block_per_fill() {
+        let map = seen_map(8);
+        let p = Pos::new(3, 3, 8);
+        let plain = level(&map, 8, &[]);
+        let stock = ground(&map, 8, &[p], &[]);
+        assert_ne!(
+            pixel(&map, &plain, 3, 3, 4, 4),
+            pixel(&map, &stock, 3, 3, 4, 4)
+        );
+        assert_eq!(
+            pixel(&map, &plain, 4, 3, 4, 4),
+            pixel(&map, &stock, 4, 3, 4, 4)
+        );
+
+        let two = Goods::new(material::ORE, 15).unwrap();
+        let out = ground(&map, 8, &[], &[(p, two)]);
+        let ore = goods_color(material::ORE);
+        assert_eq!(pixel(&map, &out, 3, 3, 10, 10), ore);
+        assert_eq!(pixel(&map, &out, 3, 3, 4, 10), ore);
+        assert_eq!(pixel(&map, &out, 3, 3, 9, 9), GOODS_EDGE);
+        assert_ne!(pixel(&map, &out, 3, 3, 10, 4), ore, "third slot is empty");
+    }
+
+    #[test]
+    fn goods_changes_dirty_their_chunk() {
+        let map = Map::layered(2, 2, 1, 8, &mut Rng::new(1));
+        let mut cache = LevelCache::default();
+        let mut decor = designations(&map, std::iter::empty(), 8);
+        cache.dirty_chunks(&map, &decor, 8);
+        let goods = Goods::new(material::STONE, 5).unwrap();
+        lay_ground(
+            &map,
+            &mut decor,
+            std::iter::empty(),
+            [(Pos::new(20, 20, 8), goods)].into_iter(),
+            8,
+        );
+        assert_eq!(cache.dirty_chunks(&map, &decor, 8), vec![(1, 1)]);
     }
 
     #[test]

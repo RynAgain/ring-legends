@@ -1,6 +1,6 @@
 use sim::{
-    Area, Command, DIG_TICKS, DigKind, DigOrder, Event, Map, Pos, Priority, Replay, Rng, Select,
-    Shape, Tile, World, material,
+    Area, Command, DIG_TICKS, DigKind, DigOrder, Event, Labors, Map, Pos, Priority, Replay, Rng,
+    Select, Shape, Tile, World, material,
 };
 
 const SURFACE: i32 = 10;
@@ -468,4 +468,126 @@ fn removing_stairs_and_ramps_leaves_floor() {
     assert!(w.jobs().is_empty());
     assert_eq!(shape(&w, stair), Shape::Floor);
     assert_eq!(shape(&w, ramp), Shape::Floor);
+}
+
+fn total_goods(w: &World) -> u32 {
+    let piles: u32 = w.piles().values().map(|p| u32::from(p.amount)).sum();
+    let carried: u32 = w
+        .citizens()
+        .iter()
+        .filter_map(|(_, c)| c.haul.filter(|h| h.carrying).map(|h| u32::from(h.amount)))
+        .sum();
+    piles + carried
+}
+
+#[test]
+fn digging_rock_leaves_goods_and_haulers_stock_them() {
+    let mut w = room_with_vein();
+    w.submit(Command::Designate {
+        area: Area::new(Pos::new(0, 5, 5), Pos::new(4, 5, 5)),
+        order: DigOrder::new(DigKind::Floor),
+    });
+    run(&mut w, 600);
+    assert_eq!(total_goods(&w), 5);
+    assert_eq!(w.loose_goods(), 5, "no stockpile yet");
+
+    w.submit(Command::SetStockpile {
+        area: Area::new(Pos::new(0, 0, 5), Pos::new(1, 0, 5)),
+        on: true,
+    });
+    let events = run(&mut w, 1_500);
+    assert!(events.iter().any(|e| matches!(e, Event::Hauled { .. })));
+    assert_eq!(w.loose_goods(), 0);
+    assert_eq!(total_goods(&w), 5);
+    let stocked: u32 = w
+        .piles()
+        .iter()
+        .filter(|(p, _)| w.stockpile().contains(p))
+        .map(|(_, p)| u32::from(p.amount))
+        .sum();
+    assert_eq!(stocked, 5);
+}
+
+#[test]
+fn stockpile_tiles_hold_one_material() {
+    let mut w = room_with_vein();
+    for p in [Pos::new(0, 5, 5), Pos::new(5, 2, 5)] {
+        w.submit(Command::Designate {
+            area: Area::single(p),
+            order: DigOrder::new(DigKind::Floor),
+        });
+    }
+    w.submit(Command::SetStockpile {
+        area: Area::new(Pos::new(0, 0, 5), Pos::new(1, 0, 5)),
+        on: true,
+    });
+    run(&mut w, 2_000);
+    assert_eq!(w.loose_goods(), 0);
+    let materials: Vec<_> = w.piles().values().map(|p| p.material).collect();
+    assert_eq!(materials.len(), 2, "stone and ore on separate tiles");
+    assert_ne!(materials[0], materials[1]);
+}
+
+#[test]
+fn citizens_without_hauling_leave_goods_alone() {
+    let mut w = room_with_vein();
+    run(&mut w, 1);
+    let cid = w.citizens().iter().next().unwrap().0;
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: Labors::MINING,
+    });
+    w.submit(Command::Designate {
+        area: Area::single(Pos::new(2, 5, 5)),
+        order: DigOrder::new(DigKind::Floor),
+    });
+    w.submit(Command::SetStockpile {
+        area: Area::single(Pos::new(0, 0, 5)),
+        on: true,
+    });
+    run(&mut w, 1_000);
+    assert_eq!(w.loose_goods(), 1);
+
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: Labors::HAULING,
+    });
+    w.submit(Command::Designate {
+        area: Area::single(Pos::new(3, 5, 5)),
+        order: DigOrder::new(DigKind::Floor),
+    });
+    run(&mut w, 1_000);
+    assert_eq!(w.loose_goods(), 0);
+    assert_eq!(shape(&w, Pos::new(3, 5, 5)), Shape::Wall, "no mining labor");
+}
+
+#[test]
+fn removing_a_stockpile_mid_haul_keeps_every_unit() {
+    let mut w = room_with_vein();
+    w.submit(Command::Designate {
+        area: Area::new(Pos::new(0, 5, 5), Pos::new(4, 5, 5)),
+        order: DigOrder::new(DigKind::Floor),
+    });
+    run(&mut w, 600);
+    w.submit(Command::SetStockpile {
+        area: Area::single(Pos::new(0, 0, 5)),
+        on: true,
+    });
+    for _ in 0..40 {
+        run(&mut w, 7);
+        if w.citizens()
+            .iter()
+            .any(|(_, c)| c.haul.is_some_and(|h| h.carrying))
+        {
+            break;
+        }
+    }
+    assert!(w.citizens().iter().any(|(_, c)| c.haul.is_some()));
+    w.submit(Command::SetStockpile {
+        area: Area::single(Pos::new(0, 0, 5)),
+        on: false,
+    });
+    run(&mut w, 300);
+    assert_eq!(total_goods(&w), 5);
+    assert!(w.citizens().iter().all(|(_, c)| c.haul.is_none()));
 }

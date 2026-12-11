@@ -1,10 +1,14 @@
-use std::collections::BTreeMap;
+mod haul;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+
+pub use haul::{CARRY, Haul, Pile, STOCKPILE_CAPACITY};
 
 use crate::path::Search;
 use crate::{
-    Area, Command, DigKind, DigOrder, Event, Id, Map, Pos, Priority, Select, Shape, Store, Tile,
-    material,
+    Area, Command, DigKind, DigOrder, Event, Id, Labors, Map, Pos, Priority, Select, Shape, Store,
+    Tile, material,
 };
 
 /// Ticks a citizen waits between steps.
@@ -24,6 +28,15 @@ pub struct Citizen {
     /// Remaining steps in reverse order: the next step is the last element.
     pub path: Vec<Pos>,
     pub move_cooldown: u32,
+    pub labors: Labors,
+    /// A haul in progress. A citizen has a dig job or a haul, never both.
+    pub haul: Option<Haul>,
+}
+
+impl Citizen {
+    pub fn idle(&self) -> bool {
+        self.job.is_none() && self.haul.is_none()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +66,7 @@ pub enum Violation {
     CitizenJobMissing { citizen: CitizenId, job: JobId },
     ReservationMismatch { job: JobId },
     DesignationMismatch { at: Pos },
+    GoodsMismatch { at: Pos },
 }
 
 impl fmt::Display for Violation {
@@ -79,6 +93,12 @@ impl fmt::Display for Violation {
             Violation::DesignationMismatch { at } => {
                 write!(f, "designation flag and job list disagree at {at:?}")
             }
+            Violation::GoodsMismatch { at } => {
+                write!(
+                    f,
+                    "goods, reservations or stockpile are inconsistent at {at:?}"
+                )
+            }
         }
     }
 }
@@ -92,6 +112,10 @@ pub struct World {
     /// Open jobs per priority level.
     open: [usize; Priority::LEVELS],
     orders_version: u64,
+    piles: BTreeMap<Pos, Pile>,
+    stockpile: BTreeSet<Pos>,
+    goods_version: u64,
+    scratch_path: Vec<Pos>,
     pending: Vec<Command>,
     applying: Vec<Command>,
     events: Vec<Event>,
@@ -113,6 +137,10 @@ impl World {
             job_at: BTreeMap::new(),
             open: [0; Priority::LEVELS],
             orders_version: 0,
+            piles: BTreeMap::new(),
+            stockpile: BTreeSet::new(),
+            goods_version: 0,
+            scratch_path: Vec::new(),
             pending: Vec::new(),
             applying: Vec::new(),
             events: Vec::new(),
@@ -166,6 +194,7 @@ impl World {
 
         if self.tick.is_multiple_of(ASSIGN_PERIOD) {
             self.assign_jobs();
+            self.assign_hauls();
         }
         self.move_citizens();
         self.work();
@@ -188,6 +217,8 @@ impl World {
                         job: None,
                         path: Vec::new(),
                         move_cooldown: 0,
+                        labors: Labors::default(),
+                        haul: None,
                     });
                     self.events.push(Event::CitizenSpawned { citizen, at });
                 } else {
@@ -201,6 +232,19 @@ impl World {
             }
             Command::SetBlueprint { area, blueprint } => {
                 self.edit_jobs(area, |job| job.blueprint = blueprint);
+            }
+            Command::SetStockpile { area, on } => self.set_stockpile(area, on),
+            Command::SetLabors { citizen, labors } => {
+                let Some(c) = self.citizens.get_mut(citizen) else {
+                    return;
+                };
+                c.labors = labors;
+                if c.job.is_some() && !labors.contains(Labors::MINING) {
+                    self.abandon(citizen);
+                }
+                if !labors.contains(Labors::HAULING) {
+                    self.drop_haul(citizen);
+                }
             }
         }
     }
@@ -347,7 +391,7 @@ impl World {
                 continue;
             };
             let citizen = self.citizens.get(cid).expect("id_at returns live ids");
-            if citizen.job.is_some() {
+            if !citizen.idle() || !citizen.labors.contains(Labors::MINING) {
                 continue;
             }
             let start = citizen.pos;
@@ -441,12 +485,16 @@ impl World {
                 continue;
             };
             let citizen = self.citizens.get(cid).expect("live");
-            let Some(job_id) = citizen.job else {
-                continue;
-            };
             if !citizen.path.is_empty() {
                 continue;
             }
+            if citizen.haul.is_some() {
+                self.work_haul(cid);
+                continue;
+            }
+            let Some(job_id) = citizen.job else {
+                continue;
+            };
             let at = citizen.pos;
             let job = self.jobs.get(job_id).expect("citizen jobs are live");
             if !workable_from(&self.map, at, job.target, job.kind) {
@@ -466,6 +514,8 @@ impl World {
         self.job_at.remove(&job.target);
         self.orders_version += 1;
         let tile = self.map.get(job.target).expect("jobs are inside the map");
+        let yields = tile.shape() == Shape::Wall
+            && matches!(tile.material(), material::STONE | material::ORE);
         match job.kind {
             DigKind::Floor | DigKind::Remove => self
                 .map
@@ -486,7 +536,16 @@ impl World {
                     self.map.set(below, t.with_shape(Shape::Ramp));
                 }
                 self.step_aside_from(job.target, cid);
+                self.displace_goods(job.target, below);
             }
+        }
+        if yields {
+            let drop_at = if job.kind == DigKind::Channel {
+                job.target.down()
+            } else {
+                job.target
+            };
+            self.drop_goods(drop_at, tile.material(), 1);
         }
         self.citizens.get_mut(cid).expect("live").job = None;
         self.map
@@ -532,16 +591,15 @@ impl World {
             let citizen = self.citizens.get_mut(cid).expect("live");
             if citizen.pos == at {
                 citizen.pos = landing;
-                if citizen.job.is_some() {
-                    self.abandon(cid);
-                } else {
-                    citizen.path.clear();
-                }
+                self.abandon(cid);
             }
         }
     }
 
+    /// Drops whatever the citizen is doing: a dig job goes back on the
+    /// board, a haul releases its reservations.
     fn abandon(&mut self, cid: CitizenId) {
+        self.drop_haul(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         let Some(job_id) = citizen.job.take() else {
@@ -584,6 +642,8 @@ impl World {
                 return Err(Violation::DesignationMismatch { at: job.target });
             }
         }
+        self.goods_consistent()
+            .map_err(|at| Violation::GoodsMismatch { at })?;
         let designated = self.map.tiles().iter().filter(|t| t.designated()).count();
         if designated != self.jobs.len()
             || self.job_at.len() != self.jobs.len()
@@ -615,6 +675,22 @@ impl World {
             h.write(c.job.map_or(u64::MAX, |j| u64::from(j.index())));
             h.write(c.path.len() as u64);
             h.write(u64::from(c.move_cooldown));
+            h.write(u64::from(c.labors.bits()));
+            if let Some(haul) = c.haul {
+                h.pos(haul.from);
+                h.pos(haul.to);
+                h.write(u64::from(haul.material));
+                h.write(u64::from(haul.amount) << 1 | u64::from(haul.carrying));
+            }
+        }
+        for (&p, pile) in &self.piles {
+            h.pos(p);
+            h.write(u64::from(pile.material));
+            h.write(u64::from(pile.amount));
+            h.write(u64::from(pile.reserved) << 16 | u64::from(pile.incoming));
+        }
+        for &p in &self.stockpile {
+            h.pos(p);
         }
         for (id, j) in self.jobs.iter() {
             h.write(u64::from(id.index()));

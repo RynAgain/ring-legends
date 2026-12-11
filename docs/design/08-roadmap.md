@@ -20,6 +20,6 @@ Every DF fortress-mode system is assigned to a milestone in [10-df-parity.md](10
 
 M1 status: rendering, z-slicing with a faded view of the level below, camera, citizen selection, drag-to-designate for mine, stairs, channel and ramp, cancel, priorities 1 to 7, blueprints, ore-only and follow-vein digging, 3D box designation across z-levels, paint designation, removing stairs and ramps, hidden rock, and typed level and zoom fields are done. Every M1 parity row is covered.
 
-M2 status: the client redraws only changed chunks (one texture per chunk column, a per-tile cache of what each tile depends on). A clean soak with 250 citizens runs at p99 0.41 to 0.76 ms.
+M2 status: the client redraws only changed chunks (one texture per chunk column, a per-tile cache of what each tile depends on). A clean soak with 250 citizens runs at p99 0.41 to 0.76 ms. Bulk goods, floor stockpiles and hauling are in: digging stone or ore drops one unit, haulers carry up to 10 units to the nearest stockpile tile (40 units, one material per tile), and each citizen has mining and hauling labors. The client has stockpile tools, draws stockpile tiles and goods, and toggles the selected citizen's labors. The soak at 250 citizens with random stockpiles and labors runs at p99 0.73 to 0.81 ms.
 
 After M10: adventure mode, retire and reclaim settlements, several settlements per world, scripting, more schools and mythic artifacts.

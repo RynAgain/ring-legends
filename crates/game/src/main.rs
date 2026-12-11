@@ -8,10 +8,10 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use render::{Mark, TILE};
+use render::{Goods, Mark, TILE};
 use sim::{
-    Area, CHUNK, CitizenId, Command, DigKind, DigOrder, Map, Pos, Priority, Rng, Select, Shape,
-    World,
+    Area, CHUNK, CitizenId, Command, DigKind, DigOrder, Labors, Map, Pos, Priority, Rng, Select,
+    Shape, World,
 };
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
@@ -35,10 +35,12 @@ enum Tool {
     Prioritize,
     /// Turns blueprints into live designations.
     Activate,
+    /// Marks tiles as stockpile, or clears them when false.
+    Stockpile(bool),
 }
 
 impl Tool {
-    const BAR: [(Tool, &'static str); 9] = [
+    const BAR: [(Tool, &'static str); 11] = [
         (Tool::Select, "Select (Esc)"),
         (Tool::Dig(DigKind::Floor), "Mine (M)"),
         (Tool::Dig(DigKind::Stair), "Stairs (U)"),
@@ -47,6 +49,8 @@ impl Tool {
         (Tool::Dig(DigKind::Remove), "Remove stairs (E)"),
         (Tool::Prioritize, "Set priority (P)"),
         (Tool::Activate, "Activate plans (V)"),
+        (Tool::Stockpile(true), "Stockpile (K)"),
+        (Tool::Stockpile(false), "Clear stockpile (L)"),
         (Tool::Cancel, "Cancel (X)"),
     ];
 
@@ -57,6 +61,8 @@ impl Tool {
             Tool::Cancel => "Cancel designation",
             Tool::Prioritize => "Set priority",
             Tool::Activate => "Activate plans",
+            Tool::Stockpile(true) => "Stockpile",
+            Tool::Stockpile(false) => "Clear stockpile",
         }
     }
 
@@ -83,7 +89,11 @@ enum Action {
     ToggleBlueprint,
     ToggleBrush,
     Edit(Field),
+    /// Turns a labor on or off for the selected citizen.
+    ToggleLabor(Labors),
 }
+
+const LABORS: [(Labors, &str); 2] = [(Labors::MINING, "Mining"), (Labors::HAULING, "Hauling")];
 
 fn select_name(select: Select) -> &'static str {
     match select {
@@ -167,6 +177,7 @@ impl View {
                 area,
                 blueprint: false,
             },
+            Tool::Stockpile(on) => Command::SetStockpile { area, on },
             Tool::Select => return None,
         })
     }
@@ -199,7 +210,19 @@ impl View {
                 self.editing = Some(field);
                 self.typed.clear();
             }
+            Action::ToggleLabor(_) => {}
         }
+    }
+
+    /// The order an action sends to the world, if it changes the world
+    /// rather than the view.
+    fn world_command(&self, action: Action, world: &World) -> Option<Command> {
+        let Action::ToggleLabor(labor) = action else {
+            return None;
+        };
+        let citizen = self.selected?;
+        let labors = world.citizens().get(citizen)?.labors.toggle(labor);
+        Some(Command::SetLabors { citizen, labors })
     }
 
     fn active(&self, action: Action) -> bool {
@@ -211,7 +234,8 @@ impl View {
             Action::PriorityDown
             | Action::PriorityUp
             | Action::PriorityCycle
-            | Action::CycleSelect => false,
+            | Action::CycleSelect
+            | Action::ToggleLabor(_) => false,
         }
     }
 }
@@ -261,8 +285,8 @@ struct MapArt {
     chunks: Vec<Handle<Image>>,
     chunks_wide: i32,
     cache: render::LevelCache,
-    /// Map version, orders version and level last checked.
-    drawn: Option<(u64, u64, i32)>,
+    /// Map, orders and goods versions and level last checked.
+    drawn: Option<(u64, u64, u64, i32)>,
 }
 
 #[derive(Component)]
@@ -277,6 +301,9 @@ struct DragMarker;
 struct SelectMarker;
 #[derive(Component)]
 struct Hud;
+/// The row of labor toggles, shown while a citizen is selected.
+#[derive(Component)]
+struct LaborRow;
 #[derive(Component)]
 struct UiButton(Action);
 #[derive(Component)]
@@ -307,6 +334,7 @@ fn main() {
                 sync_citizens,
                 markers,
                 hud,
+                labor_row,
             )
                 .chain(),
         )
@@ -433,6 +461,9 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         (Action::Edit(Field::Level), ""),
         (Action::Edit(Field::Zoom), ""),
     ];
+    let labors = LABORS.map(|(labor, _)| (Action::ToggleLabor(labor), ""));
+    let row = button_row(&mut commands, Val::Px(84.0), Val::Px(8.0), true, &labors);
+    commands.entity(row).insert(LaborRow);
     button_row(&mut commands, Val::Px(46.0), Val::Px(8.0), true, &options);
     button_row(&mut commands, Val::Px(8.0), Val::Px(8.0), true, &tools);
     button_row(&mut commands, Val::Px(8.0), Val::Px(10.0), false, &fields);
@@ -445,7 +476,7 @@ fn button_row(
     side: Val,
     bottom_left: bool,
     buttons: &[(Action, &str)],
-) {
+) -> Entity {
     let mut node = Node {
         position_type: PositionType::Absolute,
         column_gap: Val::Px(6.0),
@@ -459,29 +490,32 @@ fn button_row(
         node.top = edge;
         node.right = side;
     }
-    commands.spawn(node).with_children(|row| {
-        for &(action, label) in buttons {
-            row.spawn((
-                Hovered::default(),
-                Node {
-                    padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
-                    ..default()
-                },
-                BackgroundColor(button_color(false, false)),
-                UiButton(action),
-            ))
-            .with_children(|b| {
-                b.spawn((
-                    Text::new(label),
-                    TextFont {
-                        font_size: FontSize::Px(14.0),
+    commands
+        .spawn(node)
+        .with_children(|row| {
+            for &(action, label) in buttons {
+                row.spawn((
+                    Hovered::default(),
+                    Node {
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
                         ..default()
                     },
-                    ButtonLabel(action),
-                ));
-            });
-        }
-    });
+                    BackgroundColor(button_color(false, false)),
+                    UiButton(action),
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new(label),
+                        TextFont {
+                            font_size: FontSize::Px(14.0),
+                            ..default()
+                        },
+                        ButtonLabel(action),
+                    ));
+                });
+            }
+        })
+        .id()
 }
 
 fn button_color(active: bool, hovered: bool) -> Color {
@@ -495,6 +529,7 @@ fn button_color(active: bool, hovered: bool) -> Color {
 fn ui_buttons(
     mouse: Res<ButtonInput<MouseButton>>,
     mut view: ResMut<View>,
+    mut sim: ResMut<Sim>,
     mut buttons: Query<(&Hovered, &UiButton, &mut BackgroundColor)>,
 ) {
     view.pointer_on_ui = false;
@@ -511,7 +546,10 @@ fn ui_buttons(
         view.editing = None;
     }
     if let Some(action) = clicked {
-        view.act(action);
+        match view.world_command(action, &sim.world) {
+            Some(command) => sim.world.submit(command),
+            None => view.act(action),
+        }
     }
     for (hovered, button, mut color) in &mut buttons {
         *color = BackgroundColor(button_color(view.active(button.0), hovered.get()));
@@ -579,6 +617,8 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
         (KeyCode::KeyP, Action::Tool(Tool::Prioritize)),
         (KeyCode::KeyV, Action::Tool(Tool::Activate)),
         (KeyCode::KeyX, Action::Tool(Tool::Cancel)),
+        (KeyCode::KeyK, Action::Tool(Tool::Stockpile(true))),
+        (KeyCode::KeyL, Action::Tool(Tool::Stockpile(false))),
         (KeyCode::Minus, Action::PriorityDown),
         (KeyCode::Equal, Action::PriorityUp),
         (KeyCode::KeyO, Action::CycleSelect),
@@ -772,7 +812,13 @@ fn draw_map(
     mut images: ResMut<Assets<Image>>,
 ) {
     let map = sim.world.map();
-    let key = (map.version(), sim.world.orders_version(), view.z);
+    let world = &sim.world;
+    let key = (
+        map.version(),
+        world.orders_version(),
+        world.goods_version(),
+        view.z,
+    );
     if art.drawn == Some(key) {
         return;
     }
@@ -784,7 +830,18 @@ fn draw_map(
         };
         (j.target, mark)
     });
-    let marks = render::designations(map, jobs, view.z);
+    let mut marks = render::designations(map, jobs, view.z);
+    let piles = world
+        .piles()
+        .iter()
+        .filter_map(|(&p, pile)| Some((p, Goods::new(pile.material, pile.amount)?)));
+    render::lay_ground(
+        map,
+        &mut marks,
+        world.stockpile().iter().copied(),
+        piles,
+        view.z,
+    );
     let art = &mut *art;
     for (cx, cy) in art.cache.dirty_chunks(map, &marks, view.z) {
         let handle = &art.chunks[(cy * art.chunks_wide + cx) as usize];
@@ -881,6 +938,7 @@ fn markers(
                 let [r, g, b] = match view.tool {
                     Tool::Dig(kind) => render::dig_color(kind),
                     Tool::Prioritize | Tool::Activate => [230, 230, 240],
+                    Tool::Stockpile(true) => [70, 120, 190],
                     _ => [220, 70, 70],
                 };
                 sprite.color = Color::srgba_u8(r, g, b, 70);
@@ -935,6 +993,18 @@ fn hud(
                 "Zoom {} (Z)",
                 editing(Field::Zoom, format!("{:.0}%", zoom_percent(view.zoom)))
             ),
+            Action::ToggleLabor(labor) => {
+                let Some(c) = view.selected.and_then(|id| sim.world.citizens().get(id)) else {
+                    continue;
+                };
+                let name = LABORS.iter().find(|(l, _)| *l == labor).map_or("", |l| l.1);
+                let on = if c.labors.contains(labor) {
+                    "on"
+                } else {
+                    "off"
+                };
+                format!("{name}: {on}")
+            }
             Action::Tool(_) | Action::PriorityDown | Action::PriorityUp => continue,
         };
         if text.0 != s {
@@ -966,6 +1036,17 @@ fn hud(
         world.open_jobs(),
         world.jobs().iter().filter(|(_, j)| j.blueprint).count(),
     );
+    let stored: u32 = world
+        .stockpile()
+        .iter()
+        .filter_map(|p| world.piles().get(p))
+        .map(|pile| u32::from(pile.amount))
+        .sum();
+    s += &format!(
+        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)",
+        world.loose_goods(),
+        world.stockpile().len()
+    );
     if let (Some(a), Some(b)) = (view.drag_start, view.hover) {
         let size = |a: i32, b: i32| (a - b).abs() + 1;
         s += &format!(
@@ -993,6 +1074,16 @@ fn hud(
             format!("{} {shape}", render::material_name(tile.material()))
         };
         s += &format!("\n{what} at ({}, {}, {})", p.x, p.y, p.z);
+        if world.stockpile().contains(&p) {
+            s += ", stockpile";
+        }
+        if let Some(pile) = world.piles().get(&p).filter(|pile| pile.amount > 0) {
+            s += &format!(
+                "   {} {} on the ground",
+                pile.amount,
+                render::material_name(pile.material)
+            );
+        }
         if let Some((_, job)) = world.jobs().iter().find(|(_, j)| j.target == p) {
             s += &format!(
                 "   designated: {}, priority {}{}",
@@ -1028,10 +1119,39 @@ fn hud(
                     }
                 );
             }
-            None => s += "idle",
+            None => match c.haul {
+                Some(h) => {
+                    let (verb, at) = if h.carrying {
+                        ("Carrying", h.to)
+                    } else {
+                        ("Fetching", h.from)
+                    };
+                    s += &format!(
+                        "{verb} {} {} to ({}, {}, {})",
+                        h.amount,
+                        render::material_name(h.material),
+                        at.x,
+                        at.y,
+                        at.z
+                    );
+                }
+                None => s += "idle",
+            },
         }
     }
     text.0 = s;
+}
+
+fn labor_row(view: Res<View>, sim: Res<Sim>, mut row: Query<&mut Node, With<LaborRow>>) {
+    let shown = view
+        .selected
+        .is_some_and(|id| sim.world.citizens().contains(id));
+    let display = if shown { Display::Flex } else { Display::None };
+    for mut node in &mut row {
+        if node.display != display {
+            node.display = display;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1069,9 +1189,8 @@ mod tests {
         assert_eq!(zoom_percent(0.5), 200.0);
     }
 
-    #[test]
-    fn priority_button_wraps_and_keys_clamp() {
-        let mut view = View {
+    fn test_view() -> View {
+        View {
             z: 0,
             tool: Tool::Select,
             hover: None,
@@ -1088,7 +1207,12 @@ mod tests {
             keys_taken: false,
             zoom: 1.0,
             zoom_request: None,
-        };
+        }
+    }
+
+    #[test]
+    fn priority_button_wraps_and_keys_clamp() {
+        let mut view = test_view();
         view.act(Action::PriorityCycle);
         assert_eq!(view.priority, Priority::HIGHEST);
         view.act(Action::PriorityDown);
@@ -1099,5 +1223,43 @@ mod tests {
         assert_eq!(order.select, Select::Ore);
         assert!(order.blueprint);
         assert_eq!(order.priority, Priority::HIGHEST);
+    }
+
+    #[test]
+    fn labor_buttons_flip_the_selected_citizens_labor() {
+        let mut sim = new_sim(1);
+        let mut view = test_view();
+        let toggle = Action::ToggleLabor(Labors::HAULING);
+        assert_eq!(view.world_command(toggle, &sim.world), None);
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        view.selected = Some(id);
+        let command = view.world_command(toggle, &sim.world).unwrap();
+        assert_eq!(
+            command,
+            Command::SetLabors {
+                citizen: id,
+                labors: Labors::MINING
+            }
+        );
+        sim.world.submit(command);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.citizens().get(id).unwrap().labors, Labors::MINING);
+        assert_eq!(view.world_command(Action::PriorityUp, &sim.world), None);
+    }
+
+    #[test]
+    fn stockpile_tools_set_and_clear() {
+        let mut view = test_view();
+        let area = Area::single(Pos::new(1, 1, SURFACE));
+        view.act(Action::Tool(Tool::Stockpile(true)));
+        assert_eq!(
+            view.command(area),
+            Some(Command::SetStockpile { area, on: true })
+        );
+        view.act(Action::Tool(Tool::Stockpile(false)));
+        assert_eq!(
+            view.command(area),
+            Some(Command::SetStockpile { area, on: false })
+        );
     }
 }

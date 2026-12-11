@@ -65,6 +65,40 @@ impl Default for Priority {
     }
 }
 
+/// Kinds of work a citizen will take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Labors(u8);
+
+impl Labors {
+    pub const NONE: Labors = Labors(0);
+    pub const MINING: Labors = Labors(1);
+    pub const HAULING: Labors = Labors(1 << 1);
+    pub const ALL: Labors = Labors(0b11);
+
+    pub fn contains(self, other: Labors) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub fn with(self, other: Labors) -> Labors {
+        Labors(self.0 | other.0)
+    }
+
+    /// `self` with each labor in `other` flipped.
+    pub fn toggle(self, other: Labors) -> Labors {
+        Labors(self.0 ^ other.0)
+    }
+
+    pub fn bits(self) -> u8 {
+        self.0
+    }
+}
+
+impl Default for Labors {
+    fn default() -> Labors {
+        Labors::ALL
+    }
+}
+
 /// Which tiles in an area a designation takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Select {
@@ -185,6 +219,15 @@ pub enum Command {
         area: Area,
         blueprint: bool,
     },
+    /// Marks walkable tiles as a floor stockpile, or clears them.
+    SetStockpile {
+        area: Area,
+        on: bool,
+    },
+    SetLabors {
+        citizen: CitizenId,
+        labors: Labors,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,6 +254,11 @@ pub enum Event {
         at: Pos,
         material: MaterialId,
         kind: DigKind,
+    },
+    Hauled {
+        to: Pos,
+        material: MaterialId,
+        amount: u16,
     },
 }
 
