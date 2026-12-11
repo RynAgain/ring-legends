@@ -14,7 +14,8 @@ Ring Legends is a colony simulation in the spirit of Dwarf Fortress: a deep colo
 | [07-performance.md](07-performance.md) | Budgets, the causes of DF's "FPS death" and how we avoid them |
 | [08-roadmap.md](08-roadmap.md) | Milestones with exit criteria |
 | [09-machines-and-automation.md](09-machines-and-automation.md) | Power, machines that do real work, logic and sensors |
-| [10-df-parity.md](10-df-parity.md) | Every DF fortress-mode system mapped to a milestone |
+| [10-df-parity.md](10-df-parity.md) | Every DF fortress-mode system mapped to a milestone, and how parity is tracked |
+| [parity-backlog.md](parity-backlog.md) | DF flavour features for later, and DF behaviour we skip on purpose |
 | [open-questions.md](open-questions.md) | Decisions not made yet |
 
 Each doc is a living proposal. When a decision changes, update the doc in the same commit as the code.

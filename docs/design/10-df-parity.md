@@ -4,6 +4,20 @@ Goal: every major system a DF fortress-mode player relies on has a planned home 
 
 This list comes from DF's publicly documented gameplay (genre mechanics only). We never copy DF code, data, names or text (see 00, IP rules).
 
+## How parity is tracked
+
+DF has around 20 years of features, so we do not try to list every one up front.
+
+1. **Track systems, not features.** Most DF features fall out of a few general systems: materials and temperature (melting, burning, magma-safe, obsidian), bodies and tissues (wounds, butchery products, syndromes), and reactions plus defs (most items, plants, creatures and workshop recipes are data, not code). Build those generally and hundreds of features become content in `assets/defs/`. This table checks that each system exists.
+2. **Sweep the DF wiki per milestone.** Before a milestone starts, read the matching wiki pages and add what is missing here. Record the sweep in the log at the bottom of this doc. Reading the wiki to learn mechanics is fine. Copying its text or DF data is not.
+3. **Triage every finding:**
+   - **Core**: players rely on it. It gets a row and a milestone in this table.
+   - **Flavour**: nice but rare. It goes to [parity-backlog.md](parity-backlog.md), usually as data only.
+   - **Skip on purpose**: broken or tedious in DF. It goes to the backlog's skip list with one line on why.
+4. **Players fill the gaps.** After M2, "DF had X" requests go to the backlog. Because content is data-driven, modders can add many of them.
+
+"Full parity" means every core DF system is covered and content can keep growing without engine changes.
+
 Status key:
 - **Match**: same role as DF.
 - **Improve**: same role, fixes a known DF pain point (noted).
@@ -34,14 +48,30 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
 | Dig, channel, up/down stairs, ramps | Match | M0 (dig, stairs), M1 (channel, ramps) | |
-| Cave-ins and structural support | Match | M2 | Visible support overlay before you dig |
+| Remove stairs and ramps, remove constructions | Match | M1 (designation), M2 (constructions) | |
+| Rectangle, paint and 3D box designations | Match | M1 | Drag across z-levels to designate a box |
+| Designation priorities (1 to 7) | Improve | M1 | Shown as a colour tint, editable by drag |
+| Blueprint (planned, not yet active) designations | Match | M1 | Plan a whole project, activate it in one click |
+| Dig vein (auto-mine connected ore or gems), dig ore/gems only | Match | M1 | |
+| Hidden, unrevealed rock and revealing on dig | Match | M1 | Underground stays unknown until dug or found |
+| Traffic designations (high, normal, low, restricted) | Match | M2 | Feeds pathing costs |
+| Item designations: claim, forbid, dump, melt, hide | Match | M2 (claim, forbid, dump), M3 (melt) | |
+| Dug stone and ore drop as items | Match | M2 | Auto-junk and stacking keep counts low (see 07) |
+| Cave-ins and structural support, falling terrain, dust, using cave-ins as traps | Match | M2 | Visible support overlay before you dig |
 | Smoothing, engraving (engravings depict history) | Match | M3 + M4 | Engravings pull real history events |
 | Constructions (walls, floors, ramps, stairs, fortifications) | Match | M2 | Templates and drag-build (see 06) |
+| More constructions: reinforced walls, roads, grates, bars, windows, supports | Match | M2 (walls, roads, supports), M3 (rest) | |
+| Construction build order | Improve | M2 | DF builds last-ordered first, which can leave tiles unreachable. We order by dependency, so a wall never seals its builder in |
+| Constructions vs dug terrain (smoothable or not, by material form) | Match | M2 | |
 | Doors, hatches, bridges (raising, drawbridge), floodgates, grates | Match | M2 (doors, hatches), M8 (bridges, floodgates) | |
 | Furniture: beds, tables, chairs, cabinets, chests, statues, wells | Match | M2 | |
+| More furniture: bookcases, displays, offering places, slabs, traction benches | Match | M3 (slabs, traction), M5 (offering), M6 (bookcase, display) | |
 | Room value and quality | Match | M3 | Shown live while you build |
-| Zones: meeting hall, pasture, garbage, water source, hospital, tomb | Match | M2 + M3 | |
-| Burrows | Match | M2 | Also used for civilian alerts |
+| Zones: meeting area, bedroom, dormitory, dining hall, office | Match | M2 | |
+| Zones: pen and pasture, pit and pond, garbage dump, water source, fishing, fruit gathering, sand and clay collection | Match | M2 (garbage, water, fruit), M3 (rest) | |
+| Zones: hospital, tomb, barracks, archery range, dungeon, animal training | Match | M3 (hospital, tomb, training), M5 (dungeon), M7 (barracks, archery) | |
+| Room value from furniture, floors and walls; overlapping rooms | Improve | M2 | Value shown live while you build |
+| Burrows: assign citizens, limit workshop material sourcing to a burrow | Match | M2 | Also used for civilian alerts |
 | Forbid and dump designations | Match | M2 | Plus auto-junk (see 07) |
 | Tree cutting, plant gathering | Match | M2 | |
 
@@ -50,13 +80,22 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
 | Workshops (carpentry, masonry, craft, jeweler, mechanic, kitchen, still, loom, clothier, tannery, butcher, farmer, fishery, ashery, kiln, glass, smelter, forge, siege) | Match | M2 (5 core), M3 (rest) | Same roles, our own names |
-| Workshop profiles (who may work there, skill limits) and linked stockpiles | Improve | M2 | Set from the workshop panel, with kitchen ingredient restrictions |
-| Work orders and manager | Improve | M2 | Standing orders ("keep 20 meals") with conditions |
+| Workshop profiles (who may work there, skill limits) and linked stockpiles | Improve | M2 | Set from the workshop panel |
+| Food workshops: quern, millstone, screw press, nest box, hive | Match | M3 (millstone in M8) | |
+| Kitchen permissions (which ingredients may be cooked or brewed) | Match | M2 | |
+| Stone use rules (keep valuable stone out of construction) | Improve | M2 | Valuable stone is protected by default, overridable |
+| Work orders and manager | Improve | M2 | Standing orders ("keep 20 meals") with conditions. No manager noble required to use them |
+| Work details (only selected, everyone, nobody) and specialists | Improve | M2 | The priorities grid plus a "specialist" toggle |
+| Fortress standing orders (auto-collect, refuse handling, auto-forbid, cleaning, trap reset) | Match | M2 (trap reset in M8) | |
 | Stockpiles, bins, barrels, wheelbarrows | Improve | M2 | Filters like RimWorld, containers count as one entity |
+| Stockpile categories (food, stone, wood, bars and blocks, cloth, leather, gems, furniture, finished goods, weapons, armor, ammo, corpses, refuse, coins, sheets, animals) and quality filters | Match | M2 | |
+| Give and take links between stockpiles and workshops; container limits | Match | M2 | |
 | Hauling | Improve | M2 | Batched; machines take fixed routes (09) |
 | Minecarts and tracks | Match | M8 | Part of machines |
-| Farming above and below ground, seeds, fertilizer, seasons | Match | M2 | |
+| Farming above and below ground, seeds, fertilizer, seasons | Match | M2 | Below-ground plots need soil or mud. Season and crop rules shown on the plot |
+| Seed management (keep seeds, do not cook them) | Improve | M2 | Seeds are never cooked by default |
 | Cooking, brewing, food and drink preferences | Match | M2 | |
+| Meal variety and ingredient count; drinks need barrels or pots | Match | M2 | |
 | Fishing, hunting, trapping vermin | Match | M3 | |
 | Butchery, tanning, rendering fat, soap | Match | M3 | |
 | Mining ores, gems, smelting, alloys, metallurgy | Match | M2 (ores), M3 (alloys) | |
@@ -96,7 +135,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Hospitals, diagnosis, surgery, setting bones, sutures, crutches, traction | Match | M3 | |
 | Infections, syndromes, poisons, diseases | Match | M3 | |
 | Contaminants, blood, vomit, miasma, cleaning | Match | M3 | Sparse layers (see 01) |
-| Disabilities, prosthetics | Match | M3 | |
+| Disabilities and crutches | Match | M3 | DF has crutches but no prosthetic limbs. Prosthetics are a Ring Legends addition (see below and 03) |
 
 ## Society
 
@@ -146,10 +185,12 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
 | Water and magma flow, pressure, depth | Improve | M2 (basic), M8 (pressure) | Sleep regions (see 07) |
+| Water states: evaporation, freezing and thawing, stagnant, salt, muddy, contaminated | Match | M2 (evaporation, freezing), M3 (rest) | |
 | Pumps, screw pumps, water wheels, windmills, axles, gears | Improve | M8 | Machines do real work (09) |
 | Levers, pressure plates, linkage | Improve | M8 | Sensors and simple logic (09) |
 | Wells, cisterns, irrigation, muddying | Match | M2 + M8 | |
 | Temperature, freezing, melting, fire, magma safety | Match | M2 (fire), M8 | Coarse temperature (see 07) |
+| Fire spread over grass, wood and items; burning items | Match | M2 | |
 | Obsidian casting, magma forges | Match | M8 | |
 | Weather, rain, snow, ice | Match | M4 | |
 
@@ -170,6 +211,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 ## Ring Legends additions with no DF equivalent
 
 - Books as a core knowledge system with drift and loss (04).
+- Prosthetic limbs, from wooden pegs to masterwork metal hands and rare magic limbs (03, 05).
 - Material-tier magic forging and The One (05).
 - Machines and logic beyond pumps and drops (09).
 - Rejection logs and "why" panels everywhere (03, 06).
@@ -179,3 +221,9 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 ## Keeping this list current
 
 Any new system doc must update this table. A row only moves to "done" when its milestone's exit criteria pass.
+
+## Sweep log
+
+| Date | Milestones | Wiki pages read | Result |
+|---|---|---|---|
+| 2026-12-11 | M1, M2 | Designations menu, Building, Construction, Stockpile, Zone, Labor, Manager, Workshop, Farming, Cooking, Brewing, Burrow, Cave-in, Fire, Water, Crutch | 30 rows added or split. 8 flavour and 6 skip items to the backlog. Found that DF has no prosthetics |

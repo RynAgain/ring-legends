@@ -3,6 +3,11 @@
 ## Citizens
 
 - **Body:** parts with tissues and materials, wounds, pain and bleeding. As deep as DF, but shown as a readable paper-doll.
+- **Prosthetics:** DF stops at crutches. Here, lost limbs can be replaced. A prosthetic is a crafted item with a material and quality, fitted by a doctor in surgery.
+  - Wooden pegs and hooks are cheap and restore some movement or grip.
+  - Metal limbs from a skilled smith or mechanic restore more. Quality sets how much, and a masterwork hand can match a real one for most work.
+  - Magic limbs follow the forging rules in 05, so they need a smith-mage and a strong enough material. A tier 4 star-iron arm might be stronger than the original.
+  - Citizens have thoughts about their prosthetic (proud of a fine one, ashamed of a crude one). Prosthetics wear, can break in combat, and keep their own history like any item.
 - **Mind:** personality traits, values, relationships, memories (tied to real events), and mood from recent thoughts. Every mood modifier is listed with its source.
 - **Skills:** learned by doing, reading or being taught. Skills rust when unused.
 - **Needs:** food, drink, sleep, social, faith, beauty, *knowledge* (scholarly types get unhappy without books).
