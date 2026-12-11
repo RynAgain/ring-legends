@@ -67,7 +67,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Furniture: beds, tables, chairs, cabinets, chests, statues, wells | Match | M2 | |
 | More furniture: bookcases, displays, offering places, slabs, traction benches | Match | M3 (slabs, traction), M5 (offering), M6 (bookcase, display) | |
 | Room value and quality | Match | M3 | Shown live while you build |
-| Zones: meeting area, bedroom, dormitory, dining hall, office | Match | M2 | |
+| Zones: meeting area, bedroom, dormitory, dining hall, office | Improve | M2 | Stamps place, furnish and zone rooms in bulk, and a housing policy assigns them (see 11) |
 | Zones: pen and pasture, pit and pond, garbage dump, water source, fishing, fruit gathering, sand and clay collection | Match | M2 (garbage, water, fruit), M3 (rest) | |
 | Zones: hospital, tomb, barracks, archery range, dungeon, animal training | Match | M3 (hospital, tomb, training), M5 (dungeon), M7 (barracks, archery) | |
 | Room value from furniture, floors and walls; overlapping rooms | Improve | M2 | Value shown live while you build |

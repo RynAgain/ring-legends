@@ -19,7 +19,7 @@ fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         seeds: 8,
         ticks: 20_000,
-        citizens: 20,
+        citizens: 250,
         max_p99_ms: None,
     };
     let mut it = std::env::args().skip(1);

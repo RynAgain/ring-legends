@@ -4,12 +4,24 @@
 
 | Scenario | Target |
 |---|---|
-| 200 citizens, 3000 items, 10 in-game years, 1x speed | Sim tick p99 < 4 ms, steady 60 fps render |
+| 250 citizens, 3000 items, 10 in-game years, 1x speed | Sim tick p99 < 4 ms, steady 60 fps render |
+| 1000+ creatures (250 citizens, 750 animals and enemies), 10,000+ unique items, a siege in progress | Sim tick p99 < 4 ms, render p99 < 16.7 ms (60 fps) |
 | Same at max speed | >= 30x real time |
 | Worldgen, 512x512 regions, 250 years history | < 60 s |
 | Save or load mid-game | < 2 s, autosave never blocks play |
 
-Soak tests in `tools/soak` record tick percentiles and fail the run if a target regresses.
+Soak tests in `tools/soak` record tick percentiles and fail the run if a target regresses. The soak runs 250 citizens by default, so every change is checked at the target population. Run it on an idle machine: other heavy work (a release build elsewhere) inflates p99 several times over.
+
+### Entity and item scale
+
+DF play slows badly in the low hundreds of creatures and with tens of thousands of items. Our goal is to stay smooth at 4 times that creature count.
+
+- **Creatures are not all equal.** Citizens think about jobs. Animals and most enemies run cheaper behaviour (graze, follow, flee, attack nearest) on slower periods, time-sliced across ticks. A sieging army moves as squads that share one path and split near the target.
+- **Shared paths.** Hundreds of creatures heading for one place (a meeting hall, the fort gate) use one flow field from that target instead of one search each.
+- **Items cost nothing while still.** Items sit in a spatial index per chunk and are never iterated each tick. Only items being carried, decaying or burning are active, and decay runs on a slow period. Bulk goods are quantities (03 Storage), so 10,000 unique items means 10,000 real tools, clothes and furniture, not 10,000 stones.
+- **Rendering redraws only what changed.** The map is drawn per chunk and only dirty chunks are redrawn. Creatures and items on screen are batched sprites, and off-screen ones cost nothing to draw.
+
+Soak scenarios grow with the sim: `--citizens 250` now, then `--animals` and `--items` flags once those systems exist (M2 and M3), and a siege scenario in M7. Each one gates its milestone on the targets above.
 
 ## Why DF slows down, and our answer
 

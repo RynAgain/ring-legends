@@ -12,3 +12,4 @@
 | 8 | ~~Which skill does The One max?~~ | Decided: the wearer's best skill not already maxed, at first wearing, locked to that wearer (see 05) | Done |
 | 9 | ~~Can The One's decline be reversed?~~ | Decided: slow, partial recovery after removal. The longing never fully goes (see 05) | Done |
 | 10 | Aptitude rate | 1 in 20 / 1 in 30 / 1 in 50 | 1 in 30, tune in playtests |
+| 11 | How far the planner builds on its own | Always ask / opt in per need / fully automatic | Opt in per need, everything else lands as a blueprint for review (see 11) |

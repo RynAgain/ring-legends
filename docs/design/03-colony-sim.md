@@ -80,7 +80,7 @@ One screen lists every good the settlement has, where it is, how much is reserve
 DF's depth often turns into repetitive orders. Every repeated chore needs a shortcut:
 
 - **Standing orders:** "keep 20 meals", "keep 5 picks", "always tan hides". The work system queues jobs to hold the target.
-- **Templates:** save a room or building layout (a bedroom block, a forge hall) and stamp it.
+- **Stamps:** save a room or block with its digging, smoothing, constructions, furniture, zone and assignment rule, and place it once, in a row, or to fill an area (see 11).
 - **Bulk actions:** drag to assign beds, set work priorities by role, equip a whole squad from a loadout.
 - **Sensible defaults:** new citizens get priorities from their best skills. New stockpiles get common filters.
 - **Machines** take over fixed hauling and processing (see 09).

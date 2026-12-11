@@ -1,0 +1,101 @@
+# Management scaling
+
+Goal: a colony of 250 is no harder to run than a colony of 20. The player's work grows with the number of *decisions*, not the number of citizens.
+
+DF asks the player to place, furnish and assign every bedroom, and to set labours per citizen. That is fine at 7 citizens and miserable at 150. RimWorld caps colonies small partly for this reason. We want large colonies, so the tools change as the colony grows.
+
+## Span of control
+
+| Population | How the player works | Main tools |
+|---|---|---|
+| 1 to 20 | Hands on. You know everyone by name | Direct orders, per-tile designations, per-citizen work grid |
+| 20 to 80 | You manage groups | Roles (miner, hauler, cook) instead of per-citizen labours, stamps, standing orders |
+| 80 to 250+ | You set policy and handle exceptions | Districts, housing and work policies, the needs planner, alerts only when a policy cannot be met |
+
+Nothing is locked by population. All tools exist from day one. The UI suggests the next tier when it notices repetition, for example "you placed 6 bedrooms by hand: save it as a stamp?".
+
+## Stamps
+
+A stamp is a saved plan for an area that does every step of a room or block, not just one designation.
+
+### Layers
+
+A stamp is a grid of cells relative to an anchor. Each cell can carry any of these layers, applied in order:
+
+1. **Dig:** floor, stairs, channel, ramp, remove (the M1 dig kinds).
+2. **Smooth and engrave:** which walls and floors to finish.
+3. **Construct:** walls, floors, doors, fortifications where there is no rock.
+4. **Furniture:** bed, cabinet, chest, table, chair, light, and so on. Each is a request for "any bed of at least this quality", not one specific item.
+5. **Zone:** bedroom, dormitory, dining hall, office, stockpile with its filter, and so on.
+6. **Assignment rule:** who the room is for (see Housing policy). A stamp never names a citizen, so it stays reusable.
+
+Every layer becomes ordinary jobs on the job board, with the stamp's priority. Later layers wait for earlier ones in the same cell (furniture waits for the floor to be dug), so one stamp is one order from the player.
+
+### Placing stamps
+
+- **Single:** click to place, `R` rotates, `F` mirrors. Cells that do not fit (an aquifer, a wall already there, another room) are shown in red with the reason before you commit.
+- **Repeat:** drag out a line or a rectangle and the stamp repeats along it. The HUD shows the count ("12 bedrooms").
+- **Fill an area:** select a region and a target ("30 bedrooms" or "as many as fit"). The planner lays out rooms and corridors, keeps a walkable path to every door, and shows the result as a blueprint. You edit or accept it.
+- **Blueprint first:** placed stamps start as blueprints (M1 already supports this) unless you turn that off. You see the whole project, its cost in jobs and materials, and activate it when ready.
+
+### Making stamps
+
+- **Capture:** box-select a built room and "save as stamp". It records what is there: dug shape, smoothing, constructions, furniture types, the zone. It drops the specific items and the specific owner.
+- **Stamp editor:** a small grid editor with the same tools as the map. Layers can be toggled. Set an anchor and the door cell.
+- **Variants:** a stamp can list options per cell ("cabinet or chest"), so it works with whatever is in stock.
+- **Library:** stamps are saved per player, not per world, and are plain RON files so they can be shared and modded. Ship a starter set: bedroom, family suite, dormitory, dining hall, workshop bay, stairwell, corridor.
+
+## Housing policy
+
+The player decides rules, the sim assigns rooms.
+
+- **Who gets what:** by rank or position first, then families together, then everyone else. Each rule is a line in a policy list the player can reorder.
+- **Where:** near a citizen's workplace, near family, or in a named district.
+- **When:** new migrants, births that grow a family, deaths and departures all trigger reassignment through the same rules. Reassignments that would make someone unhappy (losing a better room) are flagged instead of done silently.
+- **Manual wins:** a room the player assigns by hand is locked to that citizen until unlocked.
+
+The same pattern covers offices, tombs, dining seats and workshop benches.
+
+## Needs planner
+
+A screen that compares what the colony has with what it needs, now and for the next migrant wave.
+
+| Need | Shows | One-click fix |
+|---|---|---|
+| Beds | Beds and bedrooms vs population, plus expected migrants | Place N bedroom stamps in a chosen area as a blueprint |
+| Food and drink | Days of stock at current use, trend | Add or raise a standing order |
+| Seats | Dining and meeting seats vs peak use | Extend the dining hall stamp |
+| Workshops | Queue length and idle time per workshop type | Place another workshop bay |
+| Storage | Fill level per store tier | Expand a store |
+
+Every fix produces a blueprint or a standing order the player can review. The planner never builds on its own unless the player opts in per need ("always keep 10% spare beds").
+
+## Groups instead of individuals
+
+- **Roles:** a role is a named set of work priorities ("Miner", "Hauler", "Cook"). Assign citizens to roles, and edit the role once instead of 40 rows of the work grid. Citizens can hold several roles in order.
+- **Districts:** named areas (burrows in DF terms) with their own stores, housing and work. A district can run its own policies, so a mining outpost manages itself.
+- **Bulk select:** box-select citizens or filter ("all idle", "all without a bed") and act on all of them.
+
+## Management by exception
+
+At 250 citizens the player should mostly see what is wrong, not what is fine.
+
+- Alerts fire when a policy cannot be met ("3 citizens have no bed: no bedroom stamp area left"), each with a jump-to and a fix button.
+- The citizen list sorts by "needs attention" first.
+- Routine events (a room reassigned, a stamp finished) go to the log, not the alert stack.
+
+## Performance
+
+The 07 targets hold at 250 citizens: sim tick p99 under 4 ms. The management tools add little cost because:
+
+- Stamps and plans turn into ordinary jobs. There is no per-tick stamp logic.
+- Layout planning ("fill this area with 30 bedrooms") runs once when asked, on the client, and its output is ordinary `Command`s. Replays stay deterministic because the commands are recorded, not the planner.
+- Housing reassignment runs on events (arrival, death, room finished), not every tick.
+- The needs planner reads counters the sim already keeps (stock screen, open jobs per priority).
+
+## Milestones
+
+- **M2:** stamps with dig, construct, furniture and zone layers; capture and the stamp editor; repeat placement; roles; bulk select; housing policy for bedrooms and dormitories.
+- **M3:** smoothing and engraving layers, fill-an-area layout, the needs planner, districts.
+- **M5:** policy rules for positions and nobles, offices and tombs.
+- **M10:** suggestions ("save as stamp?"), polish, the starter stamp library.
