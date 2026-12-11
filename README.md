@@ -25,11 +25,12 @@ cargo run --release -p game
 | Shift + wheel, PgUp / PgDn, `.` / `,` | Change z-level. Change it mid-drag for a 3D box |
 | `G` or click Level, `Z` or click Zoom | Type a level or zoom percent, `Enter` to apply, `Esc` to cancel |
 | WASD, arrows, middle drag | Pan |
-| `M` `U` `H` `R` `X` `Esc` | Mine, Stairs, Channel, Ramp, Cancel, Select |
+| `M` `U` `H` `R` `E` `X` `Esc` | Mine, Stairs, Channel, Ramp, Remove stairs/ramps, Cancel, Select |
 | `P`, `V` | Set priority on existing designations, activate plans |
 | `-` / `=`, or click Priority | Priority for new designations (1 first, 7 last) |
 | `O` | Cycle selection: all tiles, ore only, follow vein |
 | `B` | Plan only: new designations wait until activated |
+| `T` | Shape: box (drag a rectangle) or paint (every tile you drag over) |
 | `Space`, `1` `2` `3` | Pause, speed |
 | `N` | Spawn a citizen under the cursor (debug) |
 

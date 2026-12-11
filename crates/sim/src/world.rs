@@ -467,7 +467,7 @@ impl World {
         self.orders_version += 1;
         let tile = self.map.get(job.target).expect("jobs are inside the map");
         match job.kind {
-            DigKind::Floor => self
+            DigKind::Floor | DigKind::Remove => self
                 .map
                 .set(job.target, Tile::new(tile.material(), Shape::Floor)),
             DigKind::Stair => self

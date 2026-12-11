@@ -37,12 +37,13 @@ enum Tool {
 }
 
 impl Tool {
-    const BAR: [(Tool, &'static str); 8] = [
+    const BAR: [(Tool, &'static str); 9] = [
         (Tool::Select, "Select (Esc)"),
         (Tool::Dig(DigKind::Floor), "Mine (M)"),
         (Tool::Dig(DigKind::Stair), "Stairs (U)"),
         (Tool::Dig(DigKind::Channel), "Channel (H)"),
         (Tool::Dig(DigKind::Ramp), "Ramp (R)"),
+        (Tool::Dig(DigKind::Remove), "Remove stairs (E)"),
         (Tool::Prioritize, "Set priority (P)"),
         (Tool::Activate, "Activate plans (V)"),
         (Tool::Cancel, "Cancel (X)"),
@@ -79,6 +80,7 @@ enum Action {
     PriorityCycle,
     CycleSelect,
     ToggleBlueprint,
+    ToggleBrush,
     Edit(Field),
 }
 
@@ -104,6 +106,7 @@ fn dig_name(kind: DigKind) -> &'static str {
         DigKind::Stair => "Stairs",
         DigKind::Channel => "Channel",
         DigKind::Ramp => "Ramp",
+        DigKind::Remove => "Remove stairs/ramp",
     }
 }
 
@@ -126,6 +129,10 @@ struct View {
     priority: Priority,
     select: Select,
     blueprint: bool,
+    /// Drags paint tile by tile instead of marking a box.
+    brush: bool,
+    /// Last tile the brush touched while the button is held.
+    painted: Option<Pos>,
     editing: Option<Field>,
     typed: String,
     /// Text entry used this frame's keys, so hotkeys ignore them.
@@ -141,6 +148,26 @@ impl View {
             .priority(self.priority)
             .blueprint(self.blueprint)
             .select(self.select)
+    }
+
+    /// What the current tool does to `area`, if anything.
+    fn command(&self, area: Area) -> Option<Command> {
+        Some(match self.tool {
+            Tool::Dig(kind) => Command::Designate {
+                area,
+                order: self.order(kind),
+            },
+            Tool::Cancel => Command::CancelDesignation { area },
+            Tool::Prioritize => Command::SetPriority {
+                area,
+                priority: self.priority,
+            },
+            Tool::Activate => Command::SetBlueprint {
+                area,
+                blueprint: false,
+            },
+            Tool::Select => return None,
+        })
     }
 
     fn act(&mut self, action: Action) {
@@ -162,6 +189,11 @@ impl View {
             }
             Action::CycleSelect => self.select = next_select(self.select),
             Action::ToggleBlueprint => self.blueprint = !self.blueprint,
+            Action::ToggleBrush => {
+                self.brush = !self.brush;
+                self.drag_start = None;
+                self.painted = None;
+            }
             Action::Edit(field) => {
                 self.editing = Some(field);
                 self.typed.clear();
@@ -173,6 +205,7 @@ impl View {
         match action {
             Action::Tool(tool) => tool == self.tool,
             Action::ToggleBlueprint => self.blueprint,
+            Action::ToggleBrush => self.brush,
             Action::Edit(field) => self.editing == Some(field),
             Action::PriorityDown
             | Action::PriorityUp
@@ -185,6 +218,23 @@ impl View {
 /// Percent shown for a camera scale: 100% is one pixel per pixel.
 fn zoom_percent(scale: f32) -> f32 {
     100.0 / scale
+}
+
+/// Tiles on the straight line from `a` to `b` on `b`'s level, both ends
+/// included, so a fast brush stroke leaves no gaps.
+fn line(a: Pos, b: Pos) -> Vec<Pos> {
+    let steps = (b.x - a.x).abs().max((b.y - a.y).abs());
+    (0..=steps)
+        .map(|i| {
+            let t = if steps == 0 {
+                0.0
+            } else {
+                i as f32 / steps as f32
+            };
+            let lerp = |from: i32, to: i32| from + ((to - from) as f32 * t).round() as i32;
+            Pos::new(lerp(a.x, b.x), lerp(a.y, b.y), b.z)
+        })
+        .collect()
 }
 
 /// A typed level, clamped onto the map.
@@ -305,6 +355,8 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         priority: Priority::DEFAULT,
         select: Select::All,
         blueprint: false,
+        brush: false,
+        painted: None,
         editing: None,
         typed: String::new(),
         keys_taken: false,
@@ -351,6 +403,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         (Action::PriorityCycle, ""),
         (Action::CycleSelect, ""),
         (Action::ToggleBlueprint, ""),
+        (Action::ToggleBrush, ""),
     ];
     let tools = Tool::BAR.map(|(tool, label)| (Action::Tool(tool), label));
     let fields = [
@@ -499,6 +552,7 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
         (KeyCode::KeyU, Action::Tool(Tool::Dig(DigKind::Stair))),
         (KeyCode::KeyH, Action::Tool(Tool::Dig(DigKind::Channel))),
         (KeyCode::KeyR, Action::Tool(Tool::Dig(DigKind::Ramp))),
+        (KeyCode::KeyE, Action::Tool(Tool::Dig(DigKind::Remove))),
         (KeyCode::KeyP, Action::Tool(Tool::Prioritize)),
         (KeyCode::KeyV, Action::Tool(Tool::Activate)),
         (KeyCode::KeyX, Action::Tool(Tool::Cancel)),
@@ -506,6 +560,7 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
         (KeyCode::Equal, Action::PriorityUp),
         (KeyCode::KeyO, Action::CycleSelect),
         (KeyCode::KeyB, Action::ToggleBlueprint),
+        (KeyCode::KeyT, Action::ToggleBrush),
         (KeyCode::KeyG, Action::Edit(Field::Level)),
         (KeyCode::KeyZ, Action::Edit(Field::Zoom)),
     ]
@@ -609,9 +664,13 @@ fn pointer(
         Some(Pos::new(x, y, view.z))
     })();
 
+    if !mouse.pressed(MouseButton::Left) {
+        view.painted = None;
+    }
     if mouse.just_pressed(MouseButton::Right) {
-        if view.drag_start.is_some() {
+        if view.drag_start.is_some() || view.painted.is_some() {
             view.drag_start = None;
+            view.painted = None;
         } else {
             view.tool = Tool::Select;
             view.selected = None;
@@ -631,31 +690,37 @@ fn pointer(
                         .map(|(id, _)| id)
                 });
             }
+            tool if tool.drags() && view.brush => {
+                if let Some(at) = view.hover {
+                    paint(&view, &mut sim.world, at, at);
+                    view.painted = Some(at);
+                }
+            }
             tool if tool.drags() => view.drag_start = view.hover,
             _ => {}
         }
     }
+    if let (Some(last), Some(at)) = (view.painted, view.hover)
+        && last != at
+    {
+        paint(&view, &mut sim.world, last, at);
+        view.painted = Some(at);
+    }
     if mouse.just_released(MouseButton::Left)
         && let (Some(start), Some(end)) = (view.drag_start.take(), view.hover)
+        && let Some(command) = view.command(Area::new(start, end))
     {
-        let area = Area::new(start, end);
-        let command = match view.tool {
-            Tool::Dig(kind) => Command::Designate {
-                area,
-                order: view.order(kind),
-            },
-            Tool::Cancel => Command::CancelDesignation { area },
-            Tool::Prioritize => Command::SetPriority {
-                area,
-                priority: view.priority,
-            },
-            Tool::Activate => Command::SetBlueprint {
-                area,
-                blueprint: false,
-            },
-            Tool::Select => return,
-        };
         sim.world.submit(command);
+    }
+}
+
+/// Applies the current tool to each tile on the brush stroke from `from`
+/// to `to`.
+fn paint(view: &View, world: &mut World, from: Pos, to: Pos) {
+    for p in line(from, to) {
+        if let Some(command) = view.command(Area::single(p)) {
+            world.submit(command);
+        }
     }
 }
 
@@ -834,6 +899,9 @@ fn hud(
                     if view.blueprint { "on" } else { "off" }
                 )
             }
+            Action::ToggleBrush => {
+                format!("Shape: {} (T)", if view.brush { "paint" } else { "box" })
+            }
             Action::Edit(Field::Level) => {
                 format!("Level {} (G)", editing(Field::Level, view.z.to_string()))
             }
@@ -945,6 +1013,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn brush_line_has_no_gaps() {
+        let stroke = line(Pos::new(0, 0, 3), Pos::new(5, 2, 3));
+        assert_eq!(stroke.len(), 6);
+        assert_eq!(stroke.first(), Some(&Pos::new(0, 0, 3)));
+        assert_eq!(stroke.last(), Some(&Pos::new(5, 2, 3)));
+        assert!(stroke.windows(2).all(|w| w[0].touches_horizontally(w[1])));
+        assert_eq!(
+            line(Pos::new(2, 2, 0), Pos::new(2, 2, 4)),
+            vec![Pos::new(2, 2, 4)]
+        );
+    }
+
+    #[test]
     fn typed_levels_clamp_onto_the_map() {
         assert_eq!(parse_level(" 12 ", 32), Some(12));
         assert_eq!(parse_level("-4", 32), Some(0));
@@ -974,6 +1055,8 @@ mod tests {
             priority: Priority::LOWEST,
             select: Select::All,
             blueprint: false,
+            brush: false,
+            painted: None,
             editing: None,
             typed: String::new(),
             keys_taken: false,

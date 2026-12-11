@@ -48,8 +48,8 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
 | Dig, channel, up/down stairs, ramps | Match | M0 (dig, stairs), M1 (channel, ramps) | |
-| Remove stairs and ramps, remove constructions | Match | M1 (designation), M2 (constructions) | |
-| Rectangle, paint and 3D box designations | Match | M1 | Done: start a drag, change level, release for a box. The HUD shows the box size. Paint still to do |
+| Remove stairs and ramps, remove constructions | Match | M1 (designation), M2 (constructions) | Stairs and ramps done in M1: they level back to floor |
+| Rectangle, paint and 3D box designations | Match | M1 | Done: start a drag, change level, release for a box. The HUD shows the box size. Paint mode (`T`) fills in every tile the stroke crosses |
 | Designation priorities (1 to 7) | Improve | M1 | Done: a digit on every designated tile, a Set priority drag tool, and higher priority beats distance |
 | Blueprint (planned, not yet active) designations | Match | M1 | Done: a Plan only toggle and an Activate plans drag tool. Plans draw as a border without the fill |
 | Dig vein (auto-mine connected ore or gems), dig ore/gems only | Match | M1 | Done: Ore only and Follow vein selection modes. Only stairs follow a vein across levels |

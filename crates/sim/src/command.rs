@@ -11,21 +11,25 @@ pub enum DigKind {
     Channel,
     /// Wall becomes a ramp up to the next level.
     Ramp,
+    /// Stair or ramp is levelled back to floor.
+    Remove,
 }
 
 impl DigKind {
-    pub const ALL: [DigKind; 4] = [
+    pub const ALL: [DigKind; 5] = [
         DigKind::Floor,
         DigKind::Stair,
         DigKind::Channel,
         DigKind::Ramp,
+        DigKind::Remove,
     ];
 
     pub fn can_dig(self, shape: crate::Shape) -> bool {
-        use crate::Shape::{Floor, Wall};
+        use crate::Shape::{Floor, Ramp, Stair, Wall};
         match self {
             DigKind::Floor | DigKind::Ramp => shape == Wall,
             DigKind::Stair | DigKind::Channel => matches!(shape, Wall | Floor),
+            DigKind::Remove => matches!(shape, Stair | Ramp),
         }
     }
 }

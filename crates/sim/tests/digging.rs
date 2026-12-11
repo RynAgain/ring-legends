@@ -437,3 +437,35 @@ fn dig_vein_follows_the_ore_as_it_is_uncovered() {
     assert_eq!(shape(&w, Pos::new(10, 2, 5)), Shape::Wall);
     assert_eq!(shape(&w, Pos::new(6, 1, 5)), Shape::Wall);
 }
+
+#[test]
+fn removing_stairs_and_ramps_leaves_floor() {
+    let mut w = room_with_vein();
+    let stair = Pos::new(2, 0, 5);
+    let ramp = Pos::new(5, 0, 5);
+    w.submit(Command::Designate {
+        area: Area::single(stair),
+        order: DigOrder::new(DigKind::Stair),
+    });
+    w.submit(Command::Designate {
+        area: Area::single(ramp),
+        order: DigOrder::new(DigKind::Ramp),
+    });
+    run(&mut w, 300);
+    assert_eq!(shape(&w, stair), Shape::Stair);
+    assert_eq!(shape(&w, ramp), Shape::Ramp);
+    w.submit(Command::Designate {
+        area: Area::new(Pos::new(0, 0, 5), Pos::new(5, 4, 5)),
+        order: DigOrder::new(DigKind::Remove),
+    });
+    run(&mut w, 1);
+    assert_eq!(
+        w.jobs().len(),
+        2,
+        "only the stairs are taken, not plain floor"
+    );
+    run(&mut w, 300);
+    assert!(w.jobs().is_empty());
+    assert_eq!(shape(&w, stair), Shape::Floor);
+    assert_eq!(shape(&w, ramp), Shape::Floor);
+}
