@@ -77,7 +77,7 @@ Every world begins with exactly one ancient ring called **The One**. Worldgen pl
 | Property | Rule |
 |---|---|
 | Indestructible | Immune to fire, magma, crushing, magic and decay. It can be lost, buried or hidden, never destroyed |
-| Power | While worn, raises one skill of the wearer to the maximum (see open question 8 for which skill) |
+| Power | While worn, raises the wearer's best skill (at the moment they first put it on) to the maximum. That skill is locked for that wearer, even if they take it off and wear it again later |
 | Cost | Mental health declines the longer it is worn (below) |
 | Pull on the world | Factions who know where it is want it. Its location is a high-value history fact, so books and rumours about it matter |
 
@@ -92,7 +92,15 @@ Worn time accumulates and never fully resets.
 | Years | Paranoia, withdrawal from friends. Removing the ring forcibly causes a breakdown |
 | Decades | The wearer's personality has been replaced by their attachment to the ring. Their worn time also lengthens their life, so the ring keeps them |
 
-Taking the ring off is possible early and gets harder over time. Others who have worn it keep a lasting longing for it, which shows up as thoughts and can lead to theft. This is the trade-off: a master smith or general today, a broken person later.
+Taking the ring off is possible early and gets harder over time.
+
+### Recovery
+
+- After removal, the decline reverses slowly, at a fraction of the rate it built up. Rest, friends and Wardings speed it up.
+- Recovery is partial. The deeper the wearer fell, the more of the damage stays.
+- The **longing** never fully goes away. Former wearers keep thoughts about the ring that can flare into stress or theft attempts, which is how the ring changes hands in history.
+
+This is the trade-off: a master smith or general today, a broken person later.
 
 ### Why it works for emergent stories
 
