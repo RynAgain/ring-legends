@@ -3,5 +3,12 @@
 version = 4
 
 [[package]]
-name = "ring-legends"
+name = "sim"
 version = "0.1.0"
+
+[[package]]
+name = "tools"
+version = "0.1.0"
+dependencies = [
+ "sim",
+]

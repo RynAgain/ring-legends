@@ -1,0 +1,105 @@
+pub type MaterialId = u16;
+
+pub mod material {
+    use super::MaterialId;
+
+    pub const AIR: MaterialId = 0;
+    pub const SOIL: MaterialId = 1;
+    pub const STONE: MaterialId = 2;
+    pub const ORE: MaterialId = 3;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum Shape {
+    #[default]
+    Open = 0,
+    Wall = 1,
+    Floor = 2,
+    Stair = 3,
+}
+
+impl Shape {
+    fn from_bits(bits: u32) -> Shape {
+        match bits {
+            1 => Shape::Wall,
+            2 => Shape::Floor,
+            3 => Shape::Stair,
+            _ => Shape::Open,
+        }
+    }
+}
+
+const MATERIAL_BITS: u32 = 12;
+const MATERIAL_MASK: u32 = (1 << MATERIAL_BITS) - 1;
+const SHAPE_SHIFT: u32 = MATERIAL_BITS;
+const SHAPE_MASK: u32 = 0xF;
+const DESIGNATED: u32 = 1 << 16;
+
+/// One map cell packed into a `u32`: material (12 bits), shape (4 bits), flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Tile(u32);
+
+impl Tile {
+    pub fn new(material: MaterialId, shape: Shape) -> Tile {
+        debug_assert!(u32::from(material) <= MATERIAL_MASK);
+        Tile((u32::from(material) & MATERIAL_MASK) | ((shape as u32) << SHAPE_SHIFT))
+    }
+
+    pub fn material(self) -> MaterialId {
+        (self.0 & MATERIAL_MASK) as MaterialId
+    }
+
+    pub fn shape(self) -> Shape {
+        Shape::from_bits((self.0 >> SHAPE_SHIFT) & SHAPE_MASK)
+    }
+
+    pub fn with_shape(self, shape: Shape) -> Tile {
+        Tile((self.0 & !(SHAPE_MASK << SHAPE_SHIFT)) | ((shape as u32) << SHAPE_SHIFT))
+    }
+
+    pub fn designated(self) -> bool {
+        self.0 & DESIGNATED != 0
+    }
+
+    pub fn with_designated(self, on: bool) -> Tile {
+        if on {
+            Tile(self.0 | DESIGNATED)
+        } else {
+            Tile(self.0 & !DESIGNATED)
+        }
+    }
+
+    pub fn walkable(self) -> bool {
+        matches!(self.shape(), Shape::Floor | Shape::Stair)
+    }
+
+    pub fn bits(self) -> u32 {
+        self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packing_round_trips() {
+        let t = Tile::new(4095, Shape::Stair).with_designated(true);
+        assert_eq!(t.material(), 4095);
+        assert_eq!(t.shape(), Shape::Stair);
+        assert!(t.designated());
+        let t = t.with_shape(Shape::Wall).with_designated(false);
+        assert_eq!(t.material(), 4095);
+        assert_eq!(t.shape(), Shape::Wall);
+        assert!(!t.designated());
+    }
+
+    #[test]
+    fn only_floor_and_stair_are_walkable() {
+        assert!(Tile::new(material::STONE, Shape::Floor).walkable());
+        assert!(Tile::new(material::STONE, Shape::Stair).walkable());
+        assert!(!Tile::new(material::STONE, Shape::Wall).walkable());
+        assert!(!Tile::new(material::AIR, Shape::Open).walkable());
+    }
+}

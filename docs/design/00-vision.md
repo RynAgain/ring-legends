@@ -31,9 +31,13 @@ Supporting systems that add depth and long-term goals:
 
 Players who bounced off DF's interface but love its stories, and RimWorld players who want more depth and a living world.
 
+## Scope
+
+Ring Legends plans feature parity with DF fortress mode. Every DF system is listed in [10-df-parity.md](10-df-parity.md) with a milestone.
+
 ## Non-goals for 1.0
 
-- Adventure mode (playing one character in the world). Keep the data model ready for it.
+- Adventure mode (playing one character in the world). Planned after 1.0, so keep the data model ready for it.
 - Multiplayer.
 - 3D rendering. It is a 2D pixel game with z-level slicing.
 - Hand-authored campaigns or quests.

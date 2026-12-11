@@ -1,7 +1,17 @@
-[package]
-name = "ring-legends"
+[workspace]
+resolver = "3"
+members = ["crates/sim", "crates/tools"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+publish = false
+repository = "https://github.com/RynAgain/ring-legends"
 
-[dependencies]
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

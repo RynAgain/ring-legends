@@ -1,0 +1,164 @@
+//! Headless soak test: many seeds, many ticks, random player orders.
+//! Fails on any invariant violation or when tick p99 exceeds the budget.
+//!
+//! cargo run --release -p tools --bin soak -- --seeds 8 --ticks 20000
+
+use std::process::ExitCode;
+use std::time::Instant;
+
+use sim::{Area, CHUNK, Command, DigKind, Event, Map, Pos, Rng, World};
+
+struct Args {
+    seeds: u64,
+    ticks: u64,
+    citizens: u32,
+    max_p99_ms: Option<f64>,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut args = Args {
+        seeds: 8,
+        ticks: 20_000,
+        citizens: 20,
+        max_p99_ms: None,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(flag) = it.next() {
+        let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
+        let bad = || format!("bad value for {flag}: {value}");
+        match flag.as_str() {
+            "--seeds" => args.seeds = value.parse().map_err(|_| bad())?,
+            "--ticks" => args.ticks = value.parse().map_err(|_| bad())?,
+            "--citizens" => args.citizens = value.parse().map_err(|_| bad())?,
+            "--max-p99-ms" => args.max_p99_ms = Some(value.parse().map_err(|_| bad())?),
+            _ => return Err(format!("unknown flag {flag}")),
+        }
+    }
+    Ok(args)
+}
+
+const CHUNKS: (i32, i32, i32) = (4, 4, 1);
+const SURFACE: i32 = 12;
+
+struct Report {
+    dug: u64,
+    open_jobs: usize,
+    p50_us: f64,
+    p99_us: f64,
+    max_us: f64,
+}
+
+fn soak(seed: u64, args: &Args) -> Result<Report, String> {
+    let mut rng = Rng::new(seed);
+    let map = Map::layered(CHUNKS.0, CHUNKS.1, CHUNKS.2, SURFACE, &mut rng);
+    let (sx, sy) = (CHUNKS.0 * CHUNK, CHUNKS.1 * CHUNK);
+    let mut world = World::new(map);
+    for _ in 0..args.citizens {
+        let at = Pos::new(rng.range_i32(0, sx), rng.range_i32(0, sy), SURFACE);
+        world.submit(Command::SpawnCitizen { at });
+    }
+
+    let mut times = Vec::with_capacity(args.ticks as usize);
+    let mut dug = 0;
+    for tick in 0..args.ticks {
+        if tick % 600 == 0 {
+            let (x, y) = (rng.range_i32(0, sx), rng.range_i32(0, sy));
+            let area = Area::new(Pos::new(x, y, SURFACE - 4), Pos::new(x, y, SURFACE));
+            world.submit(Command::Designate {
+                area,
+                kind: DigKind::Stair,
+            });
+        }
+        if tick % 200 == 0 {
+            let a = Pos::new(
+                rng.range_i32(0, sx),
+                rng.range_i32(0, sy),
+                rng.range_i32(SURFACE - 4, SURFACE),
+            );
+            let b = a.offset(rng.range_i32(-3, 4), rng.range_i32(-3, 4), 0);
+            world.submit(Command::Designate {
+                area: Area::new(a, b),
+                kind: DigKind::Floor,
+            });
+        }
+        if tick % 1_000 == 999 && rng.chance(0.5) {
+            let a = Pos::new(
+                rng.range_i32(0, sx),
+                rng.range_i32(0, sy),
+                rng.range_i32(SURFACE - 4, SURFACE + 1),
+            );
+            world.submit(Command::CancelDesignation {
+                area: Area::new(a, a.offset(4, 4, 0)),
+            });
+        }
+
+        let start = Instant::now();
+        world.step();
+        times.push(start.elapsed().as_secs_f64() * 1e6);
+        dug += world
+            .events()
+            .iter()
+            .filter(|e| matches!(e, Event::TileDug { .. }))
+            .count() as u64;
+
+        if tick % 100 == 0 {
+            world
+                .check_invariants()
+                .map_err(|v| format!("tick {tick}: {v}"))?;
+        }
+    }
+    world.check_invariants().map_err(|v| format!("end: {v}"))?;
+
+    times.sort_by(f64::total_cmp);
+    let pct = |p: f64| times[((times.len() - 1) as f64 * p) as usize];
+    Ok(Report {
+        dug,
+        open_jobs: world.jobs().len(),
+        p50_us: pct(0.50),
+        p99_us: pct(0.99),
+        max_us: *times.last().unwrap_or(&0.0),
+    })
+}
+
+fn main() -> ExitCode {
+    let args = match parse_args() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--max-p99-ms F]");
+            return ExitCode::from(2);
+        }
+    };
+    if cfg!(debug_assertions) {
+        eprintln!("note: debug build, timings are not meaningful. Use --release.");
+    }
+    println!("seed      dug  open_jobs   p50_us   p99_us   max_us");
+    let mut failed = false;
+    for seed in 0..args.seeds {
+        match soak(seed, &args) {
+            Ok(r) => {
+                let over = args
+                    .max_p99_ms
+                    .is_some_and(|limit| r.p99_us / 1000.0 > limit);
+                failed |= over;
+                println!(
+                    "{seed:>4} {:>8} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
+                    r.dug,
+                    r.open_jobs,
+                    r.p50_us,
+                    r.p99_us,
+                    r.max_us,
+                    if over { "  OVER BUDGET" } else { "" }
+                );
+            }
+            Err(e) => {
+                failed = true;
+                println!("{seed:>4} FAILED: {e}");
+            }
+        }
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}

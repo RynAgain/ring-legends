@@ -14,6 +14,8 @@ crates/
   tools/      headless runner, soak tests, legends exporter, profiling harness
 ```
 
+M0 has `sim` and `tools`. The other crates are added in the milestone that needs them.
+
 Rules:
 - `sim` and `worldgen` never depend on `game`. The client sends `Command`s (designate, prioritise, draft, build) and reads snapshots and `Event`s.
 - Everything a player can do goes through `Command`. That gives us replays, a headless test harness and later, scripting.
