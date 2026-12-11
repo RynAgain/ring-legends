@@ -1,4 +1,4 @@
-use crate::{CitizenId, JobId, MaterialId, Pos};
+use crate::{CitizenId, JobId, MaterialId, Pos, Stamp};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DigKind {
@@ -227,6 +227,14 @@ pub enum Command {
     SetLabors {
         citizen: CitizenId,
         labors: Labors,
+    },
+    /// Every layer of `stamp` with its anchor at `at`. Stockpile cells on
+    /// tiles still to be dug become stockpile when the dig is done.
+    PlaceStamp {
+        stamp: Stamp,
+        at: Pos,
+        priority: Priority,
+        blueprint: bool,
     },
 }
 

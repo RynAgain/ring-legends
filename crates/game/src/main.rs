@@ -1,4 +1,5 @@
 mod render;
+mod stamps;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -11,7 +12,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use render::{Goods, Mark, TILE};
 use sim::{
     Area, CHUNK, CitizenId, Command, DigKind, DigOrder, Labors, Map, Pos, Priority, Rng, Select,
-    Shape, World,
+    Shape, Stamp, World,
 };
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
@@ -37,10 +38,14 @@ enum Tool {
     Activate,
     /// Marks tiles as stockpile, or clears them when false.
     Stockpile(bool),
+    /// Saves the plan in a box as a new stamp.
+    Capture,
+    /// Places the current stamp, repeated across a drag.
+    Stamp,
 }
 
 impl Tool {
-    const BAR: [(Tool, &'static str); 11] = [
+    const BAR: [(Tool, &'static str); 13] = [
         (Tool::Select, "Select (Esc)"),
         (Tool::Dig(DigKind::Floor), "Mine (M)"),
         (Tool::Dig(DigKind::Stair), "Stairs (U)"),
@@ -51,6 +56,8 @@ impl Tool {
         (Tool::Activate, "Activate plans (V)"),
         (Tool::Stockpile(true), "Stockpile (K)"),
         (Tool::Stockpile(false), "Clear stockpile (L)"),
+        (Tool::Stamp, "Stamp (Y)"),
+        (Tool::Capture, "Capture stamp (C)"),
         (Tool::Cancel, "Cancel (X)"),
     ];
 
@@ -63,11 +70,18 @@ impl Tool {
             Tool::Activate => "Activate plans",
             Tool::Stockpile(true) => "Stockpile",
             Tool::Stockpile(false) => "Clear stockpile",
+            Tool::Capture => "Capture stamp",
+            Tool::Stamp => "Stamp",
         }
     }
 
     fn drags(self) -> bool {
         self != Tool::Select
+    }
+
+    /// Whether the paint shape applies. Stamps always use a box.
+    fn paints(self) -> bool {
+        !matches!(self, Tool::Select | Tool::Capture | Tool::Stamp)
     }
 }
 
@@ -91,6 +105,9 @@ enum Action {
     Edit(Field),
     /// Turns a labor on or off for the selected citizen.
     ToggleLabor(Labors),
+    NextStamp,
+    RotateStamp,
+    MirrorStamp,
 }
 
 const LABORS: [(Labors, &str); 2] = [(Labors::MINING, "Mining"), (Labors::HAULING, "Hauling")];
@@ -151,6 +168,11 @@ struct View {
     /// Camera scale: world units per screen pixel.
     zoom: f32,
     zoom_request: Option<f32>,
+    stamps: Vec<Stamp>,
+    /// Index of the current stamp in `stamps`.
+    stamp: usize,
+    /// Result of the last capture, shown until the tool changes.
+    status: Option<String>,
 }
 
 impl View {
@@ -178,7 +200,7 @@ impl View {
                 blueprint: false,
             },
             Tool::Stockpile(on) => Command::SetStockpile { area, on },
-            Tool::Select => return None,
+            Tool::Select | Tool::Capture | Tool::Stamp => return None,
         })
     }
 
@@ -187,6 +209,21 @@ impl View {
             Action::Tool(tool) => {
                 self.tool = tool;
                 self.drag_start = None;
+                self.status = None;
+            }
+            Action::NextStamp => {
+                self.stamp = (self.stamp + 1) % self.stamps.len().max(1);
+                self.tool = Tool::Stamp;
+            }
+            Action::RotateStamp | Action::MirrorStamp => {
+                if let Some(stamp) = self.stamps.get_mut(self.stamp) {
+                    *stamp = if action == Action::RotateStamp {
+                        stamp.rotated()
+                    } else {
+                        stamp.mirrored()
+                    };
+                }
+                self.tool = Tool::Stamp;
             }
             Action::PriorityDown => {
                 self.priority = Priority::new(self.priority.level().saturating_sub(1));
@@ -225,6 +262,45 @@ impl View {
         Some(Command::SetLabors { citizen, labors })
     }
 
+    fn current_stamp(&self) -> Option<&Stamp> {
+        self.stamps.get(self.stamp)
+    }
+
+    /// One placement of the current stamp per copy tiled across `area`.
+    fn stamp_commands(&self, area: Area) -> Vec<Command> {
+        let Some(stamp) = self.current_stamp() else {
+            return Vec::new();
+        };
+        stamps::copies(stamp, area)
+            .into_iter()
+            .map(|at| Command::PlaceStamp {
+                stamp: stamp.clone(),
+                at,
+                priority: self.priority,
+                blueprint: self.blueprint,
+            })
+            .collect()
+    }
+
+    /// Captures `area` as a new current stamp and saves it to the player's
+    /// stamp folder.
+    fn capture(&mut self, world: &World, area: Area) {
+        let name = stamps::fresh_name(&self.stamps);
+        let Some(stamp) = world.capture(area, &name) else {
+            self.status = Some("Nothing to capture: no digs, dug tiles or stockpiles".into());
+            return;
+        };
+        let saved = stamps::user_dir().map(|dir| stamps::save(&dir, &stamp));
+        self.status = Some(match saved {
+            Some(Ok(path)) => format!("Captured {name}, saved to {}", path.display()),
+            Some(Err(e)) => format!("Captured {name}, not saved: {e}"),
+            None => format!("Captured {name}, not saved: no home folder"),
+        });
+        self.stamps.push(stamp);
+        self.stamp = self.stamps.len() - 1;
+        self.tool = Tool::Stamp;
+    }
+
     fn active(&self, action: Action) -> bool {
         match action {
             Action::Tool(tool) => tool == self.tool,
@@ -235,7 +311,10 @@ impl View {
             | Action::PriorityUp
             | Action::PriorityCycle
             | Action::CycleSelect
-            | Action::ToggleLabor(_) => false,
+            | Action::ToggleLabor(_)
+            | Action::NextStamp
+            | Action::RotateStamp
+            | Action::MirrorStamp => false,
         }
     }
 }
@@ -299,6 +378,9 @@ struct HoverMarker;
 struct DragMarker;
 #[derive(Component)]
 struct SelectMarker;
+/// One cell of the stamp preview. Spawned as needed and reused.
+#[derive(Component)]
+struct StampGhost;
 #[derive(Component)]
 struct Hud;
 /// The row of labor toggles, shown while a citizen is selected.
@@ -333,6 +415,7 @@ fn main() {
                 draw_map,
                 sync_citizens,
                 markers,
+                stamp_ghosts,
                 hud,
                 labor_row,
             )
@@ -413,6 +496,15 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         keys_taken: false,
         zoom: 1.0,
         zoom_request: None,
+        stamps: {
+            let mut library = stamps::starter();
+            if let Some(dir) = stamps::user_dir() {
+                library.extend(stamps::load_dir(&dir));
+            }
+            library
+        },
+        stamp: 0,
+        status: None,
     });
 
     let t = TILE as f32;
@@ -455,6 +547,9 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         (Action::CycleSelect, ""),
         (Action::ToggleBlueprint, ""),
         (Action::ToggleBrush, ""),
+        (Action::NextStamp, ""),
+        (Action::RotateStamp, "Rotate (R)"),
+        (Action::MirrorStamp, "Mirror (F)"),
     ];
     let tools = Tool::BAR.map(|(tool, label)| (Action::Tool(tool), label));
     let fields = [
@@ -607,28 +702,35 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
     if view.keys_taken {
         return;
     }
-    let action = [
-        (KeyCode::Escape, Action::Tool(Tool::Select)),
-        (KeyCode::KeyM, Action::Tool(Tool::Dig(DigKind::Floor))),
-        (KeyCode::KeyU, Action::Tool(Tool::Dig(DigKind::Stair))),
-        (KeyCode::KeyH, Action::Tool(Tool::Dig(DigKind::Channel))),
-        (KeyCode::KeyR, Action::Tool(Tool::Dig(DigKind::Ramp))),
-        (KeyCode::KeyE, Action::Tool(Tool::Dig(DigKind::Remove))),
-        (KeyCode::KeyP, Action::Tool(Tool::Prioritize)),
-        (KeyCode::KeyV, Action::Tool(Tool::Activate)),
-        (KeyCode::KeyX, Action::Tool(Tool::Cancel)),
-        (KeyCode::KeyK, Action::Tool(Tool::Stockpile(true))),
-        (KeyCode::KeyL, Action::Tool(Tool::Stockpile(false))),
-        (KeyCode::Minus, Action::PriorityDown),
-        (KeyCode::Equal, Action::PriorityUp),
-        (KeyCode::KeyO, Action::CycleSelect),
-        (KeyCode::KeyB, Action::ToggleBlueprint),
-        (KeyCode::KeyT, Action::ToggleBrush),
-        (KeyCode::KeyG, Action::Edit(Field::Level)),
-        (KeyCode::KeyZ, Action::Edit(Field::Zoom)),
-    ]
-    .into_iter()
-    .find(|(k, _)| keys.just_pressed(*k));
+    let stamping = [(KeyCode::KeyR, Action::RotateStamp)]
+        .into_iter()
+        .filter(|_| view.tool == Tool::Stamp);
+    let action = stamping
+        .chain([
+            (KeyCode::Escape, Action::Tool(Tool::Select)),
+            (KeyCode::KeyM, Action::Tool(Tool::Dig(DigKind::Floor))),
+            (KeyCode::KeyU, Action::Tool(Tool::Dig(DigKind::Stair))),
+            (KeyCode::KeyH, Action::Tool(Tool::Dig(DigKind::Channel))),
+            (KeyCode::KeyR, Action::Tool(Tool::Dig(DigKind::Ramp))),
+            (KeyCode::KeyE, Action::Tool(Tool::Dig(DigKind::Remove))),
+            (KeyCode::KeyP, Action::Tool(Tool::Prioritize)),
+            (KeyCode::KeyV, Action::Tool(Tool::Activate)),
+            (KeyCode::KeyX, Action::Tool(Tool::Cancel)),
+            (KeyCode::KeyK, Action::Tool(Tool::Stockpile(true))),
+            (KeyCode::KeyL, Action::Tool(Tool::Stockpile(false))),
+            (KeyCode::KeyY, Action::Tool(Tool::Stamp)),
+            (KeyCode::KeyC, Action::Tool(Tool::Capture)),
+            (KeyCode::BracketRight, Action::NextStamp),
+            (KeyCode::KeyF, Action::MirrorStamp),
+            (KeyCode::Minus, Action::PriorityDown),
+            (KeyCode::Equal, Action::PriorityUp),
+            (KeyCode::KeyO, Action::CycleSelect),
+            (KeyCode::KeyB, Action::ToggleBlueprint),
+            (KeyCode::KeyT, Action::ToggleBrush),
+            (KeyCode::KeyG, Action::Edit(Field::Level)),
+            (KeyCode::KeyZ, Action::Edit(Field::Zoom)),
+        ])
+        .find(|(k, _)| keys.just_pressed(*k));
     if let Some((_, action)) = action {
         view.act(action);
     }
@@ -753,7 +855,7 @@ fn pointer(
                         .map(|(id, _)| id)
                 });
             }
-            tool if tool.drags() && view.brush => {
+            tool if tool.paints() && view.brush => {
                 if let Some(at) = view.hover {
                     paint(&view, &mut sim.world, at, at);
                     view.painted = Some(at);
@@ -771,9 +873,21 @@ fn pointer(
     }
     if mouse.just_released(MouseButton::Left)
         && let (Some(start), Some(end)) = (view.drag_start.take(), view.hover)
-        && let Some(command) = view.command(Area::new(start, end))
     {
-        sim.world.submit(command);
+        let area = Area::new(start, end);
+        match view.tool {
+            Tool::Capture => view.capture(&sim.world, area),
+            Tool::Stamp => {
+                for command in view.stamp_commands(area) {
+                    sim.world.submit(command);
+                }
+            }
+            _ => {
+                if let Some(command) = view.command(area) {
+                    sim.world.submit(command);
+                }
+            }
+        }
     }
 }
 
@@ -838,7 +952,11 @@ fn draw_map(
     render::lay_ground(
         map,
         &mut marks,
-        world.stockpile().iter().copied(),
+        world
+            .stockpile()
+            .iter()
+            .chain(world.planned_stockpile())
+            .copied(),
         piles,
         view.z,
     );
@@ -939,6 +1057,7 @@ fn markers(
                     Tool::Dig(kind) => render::dig_color(kind),
                     Tool::Prioritize | Tool::Activate => [230, 230, 240],
                     Tool::Stockpile(true) => [70, 120, 190],
+                    Tool::Capture | Tool::Stamp => [200, 200, 120],
                     _ => [220, 70, 70],
                 };
                 sprite.color = Color::srgba_u8(r, g, b, 70);
@@ -1005,7 +1124,15 @@ fn hud(
                 };
                 format!("{name}: {on}")
             }
-            Action::Tool(_) | Action::PriorityDown | Action::PriorityUp => continue,
+            Action::NextStamp => format!(
+                "Stamp: {} (])",
+                view.current_stamp().map_or("none", |s| s.name())
+            ),
+            Action::Tool(_)
+            | Action::PriorityDown
+            | Action::PriorityUp
+            | Action::RotateStamp
+            | Action::MirrorStamp => continue,
         };
         if text.0 != s {
             text.0 = s;
@@ -1055,6 +1182,24 @@ fn hud(
             size(a.y, b.y),
             size(a.z, b.z)
         );
+    }
+    if view.tool == Tool::Stamp
+        && let Some(stamp) = view.current_stamp()
+    {
+        let (w, h, d) = stamp.size();
+        let n = match (view.drag_start, view.hover) {
+            (Some(a), Some(b)) => stamps::copies(stamp, Area::new(a, b)).len(),
+            _ => 1,
+        };
+        s += &format!(
+            "\nStamp {}: {w} x {h}, {d} level{}, {n} cop{}",
+            stamp.name(),
+            if d == 1 { "" } else { "s" },
+            if n == 1 { "y" } else { "ies" }
+        );
+    }
+    if let Some(status) = &view.status {
+        s += &format!("\n{status}");
     }
     if let Some(p) = view.hover
         && let Some(tile) = world.map().get(p)
@@ -1142,6 +1287,60 @@ fn hud(
     text.0 = s;
 }
 
+/// Most preview cells drawn at once, so a huge drag stays cheap.
+const MAX_GHOSTS: usize = 4_000;
+
+fn stamp_ghosts(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut ghosts: Query<(&mut Transform, &mut Visibility, &mut Sprite), With<StampGhost>>,
+) {
+    let map = sim.world.map();
+    let mut cells = Vec::new();
+    if view.tool == Tool::Stamp
+        && !view.pointer_on_ui
+        && let (Some(stamp), Some(hover)) = (view.current_stamp(), view.hover)
+    {
+        let area = Area::new(view.drag_start.unwrap_or(hover), hover);
+        'copies: for at in stamps::copies(stamp, area) {
+            for (p, cell) in stamp.place(at).filter(|(p, _)| p.z == view.z) {
+                if cells.len() == MAX_GHOSTS {
+                    break 'copies;
+                }
+                let [r, g, b] = match cell.dig {
+                    _ if !stamps::fits(map, p, &cell) => [230, 60, 60],
+                    Some(kind) => render::dig_color(kind),
+                    None => [70, 120, 190],
+                };
+                cells.push((p, Color::srgba_u8(r, g, b, 110)));
+            }
+        }
+    }
+    let size = map.size();
+    let mut shown = 0;
+    for (mut transform, mut visibility, mut sprite) in &mut ghosts {
+        match cells.get(shown) {
+            Some(&(p, color)) => {
+                let (x, y) = render::tile_center(size, p.x, p.y);
+                transform.translation = Vec3::new(x, y, 7.0);
+                sprite.color = color;
+                *visibility = Visibility::Inherited;
+                shown += 1;
+            }
+            None => *visibility = Visibility::Hidden,
+        }
+    }
+    for &(p, color) in &cells[shown..] {
+        let (x, y) = render::tile_center(size, p.x, p.y);
+        commands.spawn((
+            Sprite::from_color(color, Vec2::splat(TILE as f32)),
+            Transform::from_xyz(x, y, 7.0),
+            StampGhost,
+        ));
+    }
+}
+
 fn labor_row(view: Res<View>, sim: Res<Sim>, mut row: Query<&mut Node, With<LaborRow>>) {
     let shown = view
         .selected
@@ -1207,6 +1406,9 @@ mod tests {
             keys_taken: false,
             zoom: 1.0,
             zoom_request: None,
+            stamps: stamps::starter(),
+            stamp: 0,
+            status: None,
         }
     }
 
@@ -1261,5 +1463,42 @@ mod tests {
             view.command(area),
             Some(Command::SetStockpile { area, on: false })
         );
+    }
+
+    #[test]
+    fn stamp_tool_places_one_copy_per_tile_of_the_drag() {
+        let mut view = test_view();
+        view.act(Action::NextStamp);
+        assert_eq!(view.tool, Tool::Stamp);
+        let (w, _, _) = view.current_stamp().unwrap().size();
+        let area = Area::new(Pos::new(0, 0, 9), Pos::new(2 * w - 1, 0, 9));
+        let placed = view.stamp_commands(area);
+        assert_eq!(placed.len(), 2);
+        assert!(matches!(
+            placed[1],
+            Command::PlaceStamp { at, .. } if at == Pos::new(w, 0, 9)
+        ));
+        assert_eq!(view.command(area), None);
+    }
+
+    #[test]
+    fn rotating_changes_the_current_stamp_only() {
+        let mut view = test_view();
+        let before = view.stamps.clone();
+        view.act(Action::RotateStamp);
+        assert_eq!(view.stamps[0], before[0].rotated());
+        assert_eq!(view.stamps[1..], before[1..]);
+        view.act(Action::MirrorStamp);
+        assert_eq!(view.stamps[0], before[0].rotated().mirrored());
+    }
+
+    #[test]
+    fn capturing_nothing_keeps_the_library() {
+        let sim = new_sim(1);
+        let mut view = test_view();
+        let n = view.stamps.len();
+        view.capture(&sim.world, Area::single(Pos::new(0, 0, 0)));
+        assert_eq!(view.stamps.len(), n);
+        assert!(view.status.is_some());
     }
 }

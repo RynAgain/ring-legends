@@ -1,0 +1,82 @@
+//! Placing and capturing stamps.
+
+use super::World;
+use crate::{Area, Cell, DigKind, DigOrder, Pos, Priority, Shape, Stamp};
+
+impl World {
+    /// Stockpile tiles waiting for their dig to finish.
+    pub fn planned_stockpile(&self) -> &std::collections::BTreeSet<Pos> {
+        &self.planned_stockpile
+    }
+
+    pub(super) fn place_stamp(
+        &mut self,
+        stamp: &Stamp,
+        at: Pos,
+        priority: Priority,
+        blueprint: bool,
+    ) {
+        for (p, cell) in stamp.place(at) {
+            if let Some(kind) = cell.dig
+                && self.map.get(p).is_some()
+            {
+                self.add_job(
+                    p,
+                    DigOrder::new(kind).priority(priority).blueprint(blueprint),
+                );
+            }
+        }
+        for (p, cell) in stamp.place(at) {
+            if !cell.stockpile {
+                continue;
+            }
+            let ready = self
+                .map
+                .get(p)
+                .is_some_and(|t| t.walkable() && t.revealed() && !t.designated());
+            if ready {
+                self.set_stockpile(Area::single(p), true);
+            } else if self.job_at.contains_key(&p) && self.planned_stockpile.insert(p) {
+                self.goods_version += 1;
+            }
+        }
+    }
+
+    /// Turns a planned stockpile tile into stockpile once its dig is done.
+    pub(super) fn settle_planned(&mut self, p: Pos) {
+        if self.planned_stockpile.remove(&p) {
+            self.goods_version += 1;
+            self.set_stockpile(Area::single(p), true);
+        }
+    }
+
+    /// A stamp of what is planned and dug in `area`: designations, dug
+    /// floors, stairs and ramps, and stockpiles. Walls, open space and
+    /// unexplored tiles are left out. `None` when the area holds nothing.
+    pub fn capture(&self, area: Area, name: &str) -> Option<Stamp> {
+        let area = area.clamped(self.map.size())?;
+        let (min, max) = (area.min(), area.max());
+        let cells = area.positions().map(|p| {
+            let tile = self.map.get(p).expect("clamped");
+            let dug = match tile.shape() {
+                _ if !tile.revealed() => None,
+                Shape::Floor => Some(DigKind::Floor),
+                Shape::Stair => Some(DigKind::Stair),
+                Shape::Ramp => Some(DigKind::Ramp),
+                Shape::Wall | Shape::Open => None,
+            };
+            let planned = self
+                .job_at
+                .get(&p)
+                .map(|&id| self.jobs.get(id).expect("live").kind);
+            Cell {
+                dx: p.x - min.x,
+                dy: p.y - min.y,
+                dz: p.z - max.z,
+                dig: planned.or(dug),
+                stockpile: self.stockpile.contains(&p) || self.planned_stockpile.contains(&p),
+            }
+        });
+        Stamp::new(name, cells.collect::<Vec<_>>())
+    }
+}

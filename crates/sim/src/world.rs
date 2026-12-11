@@ -1,4 +1,5 @@
 mod haul;
+mod stamps;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -114,6 +115,8 @@ pub struct World {
     orders_version: u64,
     piles: BTreeMap<Pos, Pile>,
     stockpile: BTreeSet<Pos>,
+    /// Stockpile cells of placed stamps, waiting for their dig.
+    planned_stockpile: BTreeSet<Pos>,
     goods_version: u64,
     scratch_path: Vec<Pos>,
     pending: Vec<Command>,
@@ -139,6 +142,7 @@ impl World {
             orders_version: 0,
             piles: BTreeMap::new(),
             stockpile: BTreeSet::new(),
+            planned_stockpile: BTreeSet::new(),
             goods_version: 0,
             scratch_path: Vec::new(),
             pending: Vec::new(),
@@ -246,6 +250,12 @@ impl World {
                     self.drop_haul(citizen);
                 }
             }
+            Command::PlaceStamp {
+                stamp,
+                at,
+                priority,
+                blueprint,
+            } => self.place_stamp(&stamp, at, priority, blueprint),
         }
     }
 
@@ -369,6 +379,9 @@ impl World {
             }
             let tile = self.map.get(p).expect("area is clamped to the map");
             self.map.set(p, tile.with_designated(false));
+            if self.planned_stockpile.remove(&p) {
+                self.goods_version += 1;
+            }
             self.events.push(Event::JobCancelled { job: job_id });
         }
     }
@@ -564,6 +577,7 @@ impl World {
                 self.designate(Area::single(n), order);
             }
         }
+        self.settle_planned(job.target);
         self.events.push(Event::TileDug {
             at: job.target,
             material: tile.material(),
@@ -644,6 +658,13 @@ impl World {
         }
         self.goods_consistent()
             .map_err(|at| Violation::GoodsMismatch { at })?;
+        if let Some(&at) = self
+            .planned_stockpile
+            .iter()
+            .find(|p| !self.job_at.contains_key(p))
+        {
+            return Err(Violation::DesignationMismatch { at });
+        }
         let designated = self.map.tiles().iter().filter(|t| t.designated()).count();
         if designated != self.jobs.len()
             || self.job_at.len() != self.jobs.len()
@@ -690,6 +711,10 @@ impl World {
             h.write(u64::from(pile.reserved) << 16 | u64::from(pile.incoming));
         }
         for &p in &self.stockpile {
+            h.pos(p);
+        }
+        h.write(u64::MAX);
+        for &p in &self.planned_stockpile {
             h.pos(p);
         }
         for (id, j) in self.jobs.iter() {

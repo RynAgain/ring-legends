@@ -43,7 +43,9 @@ Every layer becomes ordinary jobs on the job board, with the stamp's priority. L
 - **Capture:** box-select a built room and "save as stamp". It records what is there: dug shape, smoothing, constructions, furniture types, the zone. It drops the specific items and the specific owner.
 - **Stamp editor:** a small grid editor with the same tools as the map. Layers can be toggled. Set an anchor and the door cell.
 - **Variants:** a stamp can list options per cell ("cabinet or chest"), so it works with whatever is in stock.
-- **Library:** stamps are saved per player, not per world, and are plain RON files so they can be shared and modded. Ship a starter set: bedroom, family suite, dormitory, dining hall, workshop bay, stairwell, corridor.
+- **Library:** stamps are saved per player, not per world, in `~/.ring-legends/stamps/`. Each is a plain text grid, one block of rows per level, so it can be read, shared and modded by hand. Ship a starter set: bedroom, family suite, dormitory, dining hall, workshop bay, stairwell, corridor.
+
+Status: the dig and stockpile layers, capture, rotate, mirror, repeat placement and the text library are in (`sim::Stamp`, `assets/stamps/`). A stockpile cell on rock waits for its dig. Furniture, construct and zone layers wait for those systems.
 
 ## Housing policy
 

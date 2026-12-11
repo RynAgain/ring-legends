@@ -7,6 +7,7 @@ mod path;
 mod pos;
 mod replay;
 mod rng;
+mod stamp;
 mod store;
 mod tile;
 mod world;
@@ -16,6 +17,7 @@ pub use map::{CHUNK, Map};
 pub use pos::Pos;
 pub use replay::Replay;
 pub use rng::Rng;
+pub use stamp::{Cell, Stamp};
 pub use store::{Id, Store};
 pub use tile::{MaterialId, Shape, Tile, material};
 pub use world::{

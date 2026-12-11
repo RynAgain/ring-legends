@@ -1,0 +1,7 @@
+stamp Stairwell
+level 0
+mu
+level -1
+mu
+level -2
+mu

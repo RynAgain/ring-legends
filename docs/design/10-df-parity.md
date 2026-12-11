@@ -237,6 +237,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 - Rejection logs and "why" panels everywhere (03, 06).
 - A storyteller that paces threats from real world state (03).
 - Long-run world health checks (07).
+- Stamps: saved multi-layer plans placed, repeated and captured in one order (11).
 
 ## Keeping this list current
 

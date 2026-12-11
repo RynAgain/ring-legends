@@ -7,7 +7,8 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use sim::{
-    Area, CHUNK, Command, DigKind, DigOrder, Event, Labors, Map, Pos, Priority, Rng, Select, World,
+    Area, CHUNK, Command, DigKind, DigOrder, Event, Labors, Map, Pos, Priority, Rng, Select, Stamp,
+    World,
 };
 
 struct Args {
@@ -61,6 +62,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         world.submit(Command::SpawnCitizen { at });
     }
 
+    let base =
+        Stamp::from_text("stamp Soak\nlevel 0\nmmmm.\nmMMMh\nmMMMr\nlevel -1\n...u.\n....e\n")
+            .expect("valid stamp");
     let mut times = Vec::with_capacity(args.ticks as usize);
     let mut dug = 0;
     let mut hauled = 0;
@@ -117,6 +121,26 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                     [rng.range_i32(0, 4) as usize];
                 world.submit(Command::SetLabors { citizen, labors });
             }
+        }
+        if tick % 800 == 400 {
+            let mut stamp = base.clone();
+            for _ in 0..rng.range_i32(0, 4) {
+                stamp = stamp.rotated();
+            }
+            if rng.chance(0.5) {
+                stamp = stamp.mirrored();
+            }
+            let at = Pos::new(
+                rng.range_i32(-2, sx),
+                rng.range_i32(-2, sy),
+                rng.range_i32(SURFACE - 4, SURFACE + 1),
+            );
+            world.submit(Command::PlaceStamp {
+                stamp,
+                at,
+                priority: Priority::new(rng.range_i32(1, 8) as u8),
+                blueprint: rng.chance(0.2),
+            });
         }
         if tick % 500 == 250 {
             let a = Pos::new(

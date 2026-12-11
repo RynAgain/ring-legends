@@ -1,0 +1,7 @@
+stamp Bedroom row
+level 0
+mmm.mmm.mmm
+mmm.mmm.mmm
+mmm.mmm.mmm
+.m...m...m.
+mmmmmmmmmmm
