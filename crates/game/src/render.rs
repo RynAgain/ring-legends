@@ -1,7 +1,7 @@
 //! Draws one z-level of the map into an RGBA pixel buffer. Pure code with
 //! no Bevy types, so it is unit-tested directly.
 
-use sim::{CHUNK, DigKind, Map, MaterialId, Pos, Priority, Shape, Tile, material};
+use sim::{CHUNK, DigKind, Map, MaterialId, Pos, Priority, Shape, Tile, ZoneKind, material};
 
 /// Pixels per tile edge.
 pub const TILE: i32 = 16;
@@ -48,10 +48,15 @@ pub struct Decor {
     pub mark: Option<Mark>,
     pub stockpile: bool,
     pub goods: Option<Goods>,
+    pub bed: bool,
+    pub zone: Option<ZoneKind>,
 }
 
 const STOCKPILE_HATCH: Rgb = [70, 120, 190];
 const GOODS_EDGE: Rgb = [20, 18, 16];
+const BED_FRAME: Rgb = [92, 60, 38];
+const BED_PILLOW: Rgb = [232, 226, 210];
+const BED_BLANKET: Rgb = [170, 52, 58];
 /// Top-left corners of the goods blocks, filled in this order.
 const GOODS_SLOTS: [(i32, i32); 4] = [(9, 9), (3, 9), (9, 3), (3, 3)];
 
@@ -110,6 +115,26 @@ pub fn goods_color(m: MaterialId) -> Rgb {
 }
 
 /// Colour of a goods block if this pixel belongs to one.
+fn bed_pixel(px: i32, py: i32) -> Option<Rgb> {
+    if !(3..=12).contains(&px) || !(2..=13).contains(&py) {
+        return None;
+    }
+    Some(if px == 3 || px == 12 || py == 2 || py == 13 {
+        BED_FRAME
+    } else if py <= 5 {
+        BED_PILLOW
+    } else {
+        BED_BLANKET
+    })
+}
+
+pub fn zone_color(kind: ZoneKind) -> Rgb {
+    match kind {
+        ZoneKind::Bedroom => [160, 100, 210],
+        ZoneKind::Dormitory => [60, 180, 165],
+    }
+}
+
 fn goods_pixel(goods: Goods, px: i32, py: i32) -> Option<Rgb> {
     GOODS_SLOTS[..usize::from(goods.fill)]
         .iter()
@@ -226,6 +251,34 @@ pub fn designations(map: &Map, jobs: impl Iterator<Item = (Pos, Mark)>, z: i32) 
     out
 }
 
+/// Adds beds and zone tiles on level `z` to `decor`.
+pub fn lay_rooms(
+    map: &Map,
+    decor: &mut [Decor],
+    beds: impl Iterator<Item = Pos>,
+    zones: impl Iterator<Item = (sim::Area, ZoneKind)>,
+    z: i32,
+) {
+    let size = map.size();
+    let sx = size.0;
+    for (area, kind) in zones {
+        let Some(level) = sim::Area::new(
+            sim::Pos::new(area.min().x, area.min().y, z),
+            sim::Pos::new(area.max().x, area.max().y, z),
+        )
+        .clamped(size)
+        .filter(|_| (area.min().z..=area.max().z).contains(&z)) else {
+            continue;
+        };
+        for p in level.positions() {
+            decor[(p.y * sx + p.x) as usize].zone = Some(kind);
+        }
+    }
+    for p in beds.filter(|p| p.z == z) {
+        decor[(p.y * sx + p.x) as usize].bed = true;
+    }
+}
+
 /// Adds stockpile tiles and goods on level `z` to `decor`.
 pub fn lay_ground(
     map: &Map,
@@ -291,7 +344,8 @@ pub fn draw_chunk(map: &Map, decor: &[Decor], z: i32, (cx, cy): (i32, i32), out:
 /// Draws the tile at `p` with its top-left pixel at (`ox`, `oy`) in `out`,
 /// whose rows are `row` pixels wide.
 /// Unrevealed tiles are drawn as unknown rock. Stockpile tiles are
-/// hatched and goods are blocks, one per ten units. Designations get a
+/// hatched, zones tinted, beds drawn on top and goods are blocks, one per
+/// ten units. Designations get a
 /// dashed border in their kind's colour and a priority digit; live ones are
 /// also tinted, blueprints are not.
 fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [u8], row: usize, ox: i32, oy: i32) {
@@ -307,6 +361,14 @@ fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [u8], row: usize, ox: i3
             };
             if decor.stockpile && (px + py) % 4 == 0 {
                 c = mix(c, STOCKPILE_HATCH, 0.5);
+            }
+            if let Some(kind) = decor.zone {
+                c = mix(c, zone_color(kind), 0.25);
+            }
+            if decor.bed
+                && let Some(b) = bed_pixel(px, py)
+            {
+                c = b;
             }
             if let Some(g) = decor.goods.and_then(|g| goods_pixel(g, px, py)) {
                 c = g;
@@ -688,5 +750,46 @@ mod tests {
         assert_eq!(pixel(&map, &out, 2, 2, 3, 3), GLYPH);
         assert_eq!(pixel(&map, &out, 5, 2, 7, 4), GLYPH);
         assert_ne!(pixel(&map, &out, 6, 2, 3, 3), GLYPH);
+    }
+
+    #[test]
+    fn beds_draw_over_a_zone_tint_that_covers_only_its_level() {
+        let map = seen_map(8);
+        let (sx, sy, _) = map.size();
+        let draw = |beds: &[Pos], zones: &[(sim::Area, ZoneKind)]| {
+            let mut decor = designations(&map, std::iter::empty(), 8);
+            lay_rooms(
+                &map,
+                &mut decor,
+                beds.iter().copied(),
+                zones.iter().copied(),
+                8,
+            );
+            let mut out = vec![0; (sx * TILE * sy * TILE * 4) as usize];
+            draw_level(&map, &decor, 8, &mut out);
+            out
+        };
+        let plain = draw(&[], &[]);
+        let room = sim::Area::new(Pos::new(1, 1, 8), Pos::new(3, 2, 8));
+        let below = sim::Area::new(Pos::new(5, 5, 7), Pos::new(6, 6, 7));
+        let zoned = draw(
+            &[Pos::new(2, 1, 8)],
+            &[(room, ZoneKind::Bedroom), (below, ZoneKind::Dormitory)],
+        );
+        assert_ne!(
+            pixel(&map, &plain, 3, 2, 1, 1),
+            pixel(&map, &zoned, 3, 2, 1, 1)
+        );
+        assert_eq!(
+            pixel(&map, &plain, 4, 2, 1, 1),
+            pixel(&map, &zoned, 4, 2, 1, 1)
+        );
+        assert_eq!(
+            pixel(&map, &plain, 5, 5, 1, 1),
+            pixel(&map, &zoned, 5, 5, 1, 1)
+        );
+        assert_eq!(pixel(&map, &zoned, 2, 1, 6, 4), BED_PILLOW);
+        assert_eq!(pixel(&map, &zoned, 2, 1, 6, 9), BED_BLANKET);
+        assert_eq!(pixel(&map, &zoned, 2, 1, 3, 9), BED_FRAME);
     }
 }

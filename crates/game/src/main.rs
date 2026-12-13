@@ -11,8 +11,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use render::{Goods, Mark, TILE};
 use sim::{
-    Area, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Labors, Map, Need, Pos, Priority,
-    Rng, Select, Shape, Stage, Stamp, World, material,
+    Area, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Furniture, Labors, Map, Need, Pos,
+    Priority, Rng, Select, Shape, Stage, Stamp, World, ZoneKind, material,
 };
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
@@ -44,10 +44,14 @@ enum Tool {
     Capture,
     /// Places the current stamp, repeated across a drag.
     Stamp,
+    /// Puts a bed on every floor tile dragged over.
+    Bed,
+    /// Draws a bedroom or dormitory, or clears zones when `None`.
+    Zone(Option<ZoneKind>),
 }
 
 impl Tool {
-    const BAR: [(Tool, &'static str); 13] = [
+    const BAR: [(Tool, &'static str); 15] = [
         (Tool::Select, "Select (Esc)"),
         (Tool::Dig(DigKind::Floor), "Mine (M)"),
         (Tool::Dig(DigKind::Stair), "Stairs (U)"),
@@ -60,6 +64,8 @@ impl Tool {
         (Tool::Stockpile(false), "Clear stockpile (L)"),
         (Tool::Stamp, "Stamp (Y)"),
         (Tool::Capture, "Capture stamp (C)"),
+        (Tool::Bed, "Bed (Q)"),
+        (Tool::Zone(Some(ZoneKind::Bedroom)), "Zone (I)"),
         (Tool::Cancel, "Cancel (X)"),
     ];
 
@@ -74,6 +80,19 @@ impl Tool {
             Tool::Stockpile(false) => "Clear stockpile",
             Tool::Capture => "Capture stamp",
             Tool::Stamp => "Stamp",
+            Tool::Bed => "Bed",
+            Tool::Zone(Some(ZoneKind::Bedroom)) => "Zone: bedroom (I for next)",
+            Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory (I for next)",
+            Tool::Zone(None) => "Clear zone (I for next)",
+        }
+    }
+
+    /// Pressing the zone tool again moves to the next zone kind.
+    fn next_zone(kind: Option<ZoneKind>) -> Option<ZoneKind> {
+        match kind {
+            Some(ZoneKind::Bedroom) => Some(ZoneKind::Dormitory),
+            Some(ZoneKind::Dormitory) => None,
+            None => Some(ZoneKind::Bedroom),
         }
     }
 
@@ -81,9 +100,13 @@ impl Tool {
         self != Tool::Select
     }
 
-    /// Whether the paint shape applies. Stamps always use a box.
+    /// Whether the paint shape applies. Stamps and zones always use a
+    /// box, since each painted tile would replace the zone before it.
     fn paints(self) -> bool {
-        !matches!(self, Tool::Select | Tool::Capture | Tool::Stamp)
+        !matches!(
+            self,
+            Tool::Select | Tool::Capture | Tool::Stamp | Tool::Zone(_)
+        )
     }
 }
 
@@ -203,6 +226,11 @@ impl View {
                 blueprint: false,
             },
             Tool::Stockpile(on) => Command::SetStockpile { area, on },
+            Tool::Bed => Command::PlaceFurniture {
+                area,
+                furniture: Furniture::Bed,
+            },
+            Tool::Zone(zone) => Command::SetZone { area, zone },
             Tool::Select | Tool::Capture | Tool::Stamp => return None,
         })
     }
@@ -210,7 +238,10 @@ impl View {
     fn act(&mut self, action: Action) {
         match action {
             Action::Tool(tool) => {
-                self.tool = tool;
+                self.tool = match (self.tool, tool) {
+                    (Tool::Zone(kind), Tool::Zone(_)) => Tool::Zone(Tool::next_zone(kind)),
+                    _ => tool,
+                };
                 self.drag_start = None;
                 self.status = None;
             }
@@ -306,6 +337,7 @@ impl View {
 
     fn active(&self, action: Action) -> bool {
         match action {
+            Action::Tool(Tool::Zone(_)) => matches!(self.tool, Tool::Zone(_)),
             Action::Tool(tool) => tool == self.tool,
             Action::ToggleBlueprint => self.blueprint,
             Action::ToggleBrush => self.brush,
@@ -368,7 +400,7 @@ struct MapArt {
     chunks_wide: i32,
     cache: render::LevelCache,
     /// Map, orders, goods and reach versions and level last checked.
-    drawn: Option<(u64, u64, u64, u64, i32)>,
+    drawn: Option<(u64, u64, u64, u64, u64, i32)>,
 }
 
 #[derive(Component)]
@@ -731,6 +763,11 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
             (KeyCode::KeyL, Action::Tool(Tool::Stockpile(false))),
             (KeyCode::KeyY, Action::Tool(Tool::Stamp)),
             (KeyCode::KeyC, Action::Tool(Tool::Capture)),
+            (KeyCode::KeyQ, Action::Tool(Tool::Bed)),
+            (
+                KeyCode::KeyI,
+                Action::Tool(Tool::Zone(Some(ZoneKind::Bedroom))),
+            ),
             (KeyCode::BracketRight, Action::NextStamp),
             (KeyCode::KeyF, Action::MirrorStamp),
             (KeyCode::Minus, Action::PriorityDown),
@@ -955,6 +992,7 @@ fn draw_map(
         world.orders_version(),
         world.goods_version(),
         world.reach_version(),
+        world.rooms_version(),
         view.z,
     );
     if art.drawn == Some(key) {
@@ -984,6 +1022,13 @@ fn draw_map(
             .chain(world.planned_stockpile())
             .copied(),
         piles,
+        view.z,
+    );
+    render::lay_rooms(
+        map,
+        &mut marks,
+        world.furniture().keys().copied(),
+        world.zones().iter().map(|(_, z)| (z.area, z.kind)),
         view.z,
     );
     let art = &mut *art;
@@ -1084,6 +1129,8 @@ fn markers(
                     Tool::Prioritize | Tool::Activate => [230, 230, 240],
                     Tool::Stockpile(true) => [70, 120, 190],
                     Tool::Capture | Tool::Stamp => [200, 200, 120],
+                    Tool::Bed => [170, 52, 58],
+                    Tool::Zone(Some(kind)) => render::zone_color(kind),
                     _ => [220, 70, 70],
                 };
                 sprite.color = Color::srgba_u8(r, g, b, 70);
@@ -1198,12 +1245,23 @@ fn hud(
         .map(|pile| u32::from(pile.amount))
         .sum();
     s += &format!(
-        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Deaths {}",
+        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Deaths {}   Beds {}   Bedrooms {} of {} taken",
         world.loose_goods(),
         world.stockpile().len(),
         world.stock(material::FOOD),
         world.stock(material::DRINK),
         sim.deaths,
+        world.furniture().len(),
+        world
+            .zones()
+            .iter()
+            .filter(|(_, z)| z.owner.is_some())
+            .count(),
+        world
+            .zones()
+            .iter()
+            .filter(|(_, z)| z.kind == ZoneKind::Bedroom)
+            .count(),
     );
     if let (Some(a), Some(b)) = (view.drag_start, view.hover) {
         let size = |a: i32, b: i32| (a - b).abs() + 1;
@@ -1253,6 +1311,18 @@ fn hud(
         if world.stockpile().contains(&p) {
             s += ", stockpile";
         }
+        if world.furniture().contains_key(&p) {
+            s += ", bed";
+        }
+        if let Some((_, zone)) = world.zone_at(p) {
+            s += match (zone.kind, zone.owner) {
+                (ZoneKind::Bedroom, Some(_)) => ", bedroom (taken)",
+                (ZoneKind::Bedroom, None) => ", bedroom (free)",
+                (ZoneKind::Dormitory, _) => ", dormitory",
+            };
+        } else if world.furniture().contains_key(&p) {
+            s += " (not in a bedroom or dormitory, so unused)";
+        }
         if let Some(pile) = world.piles().get(&p).filter(|pile| pile.amount > 0) {
             s += &format!(
                 "   {} {} on the ground",
@@ -1286,7 +1356,13 @@ fn hud(
             c.pos.x, c.pos.y, c.pos.z
         );
         match c.job.and_then(|j| world.jobs().get(j)) {
-            _ if world.asleep(id) => s += "Sleeping",
+            _ if world.asleep(id) => {
+                s += if world.furniture().contains_key(&c.pos) {
+                    "Sleeping in a bed"
+                } else {
+                    "Sleeping on the ground"
+                }
+            }
             _ if c.errand.is_some() => {
                 let e = c.errand.expect("checked");
                 let verb = match e.need {
@@ -1335,7 +1411,11 @@ fn hud(
                 None => s += "idle",
             },
         }
-        s += "\n";
+        s += if world.bedroom_of(id).is_some() {
+            "   Has a bedroom\n"
+        } else {
+            "   No bedroom\n"
+        };
         s += &Need::ALL
             .map(|need| {
                 format!(
@@ -1593,5 +1673,36 @@ mod tests {
         }
         assert_eq!(sim.world.citizens().len(), START_CITIZENS as usize);
         assert!(sim.world.stock(material::DRINK) < u32::from(START_SUPPLIES));
+    }
+
+    #[test]
+    fn the_zone_tool_cycles_through_its_kinds() {
+        let mut view = test_view();
+        let zone = Action::Tool(Tool::Zone(Some(ZoneKind::Bedroom)));
+        let area = Area::single(Pos::new(1, 1, SURFACE));
+        view.act(zone);
+        assert_eq!(
+            view.command(area),
+            Some(Command::SetZone {
+                area,
+                zone: Some(ZoneKind::Bedroom)
+            })
+        );
+        view.act(zone);
+        assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Dormitory)));
+        assert!(view.active(zone));
+        view.act(zone);
+        assert_eq!(view.tool, Tool::Zone(None));
+        assert!(!view.tool.paints());
+        view.act(zone);
+        assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Bedroom)));
+        view.act(Action::Tool(Tool::Bed));
+        assert_eq!(
+            view.command(area),
+            Some(Command::PlaceFurniture {
+                area,
+                furniture: Furniture::Bed
+            })
+        );
     }
 }

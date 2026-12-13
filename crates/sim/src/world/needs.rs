@@ -155,6 +155,11 @@ impl World {
                 continue;
             };
             let asleep = self.asleep(cid);
+            let rest = if asleep && self.in_bed(self.citizens.get(cid).expect("live").pos) {
+                super::BED_REST_PER_TICK
+            } else {
+                REST_PER_TICK
+            };
             let c = self.citizens.get_mut(cid).expect("live");
             for need in [Need::Hunger, Need::Thirst] {
                 c.needs.set(need, c.needs.get(need).saturating_add(1));
@@ -163,7 +168,7 @@ impl World {
                 }
             }
             if asleep {
-                let left = c.needs.get(Need::Sleep).saturating_sub(REST_PER_TICK);
+                let left = c.needs.get(Need::Sleep).saturating_sub(rest);
                 c.needs.set(Need::Sleep, left);
                 if left == 0 {
                     c.errand = None;
@@ -195,6 +200,7 @@ impl World {
 
     fn kill(&mut self, cid: CitizenId, need: Need) {
         self.abandon(cid);
+        self.disown(cid);
         let citizen = self.citizens.remove(cid).expect("live");
         self.reach_version += 1;
         self.events.push(Event::CitizenDied {
@@ -234,8 +240,18 @@ impl World {
                 }
                 let Some(m) = need.relief() else {
                     self.abandon(cid);
-                    self.citizens.get_mut(cid).expect("live").errand =
-                        Some(Errand { need, at: start });
+                    let mut path =
+                        std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
+                    let at = self.find_bed(cid, start, &mut path);
+                    let c = self.citizens.get_mut(cid).expect("live");
+                    if at.is_none() {
+                        path.clear();
+                    }
+                    c.path = path;
+                    c.errand = Some(Errand {
+                        need,
+                        at: at.unwrap_or(start),
+                    });
                     break;
                 };
                 let table = if m == material::FOOD { &food } else { &drink };

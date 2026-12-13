@@ -1,5 +1,6 @@
 mod haul;
 mod needs;
+mod rooms;
 mod stamps;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,6 +8,7 @@ use std::fmt;
 
 pub use haul::{CARRY, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
+pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
 
 use crate::path::Search;
 use crate::reach::Reach;
@@ -91,6 +93,9 @@ pub enum Violation {
     },
     /// Walkable regions disagree with a fresh build from the map.
     RegionMismatch,
+    RoomsMismatch {
+        at: Pos,
+    },
 }
 
 impl fmt::Display for Violation {
@@ -124,6 +129,9 @@ impl fmt::Display for Violation {
                 )
             }
             Violation::RegionMismatch => write!(f, "walkable regions are out of date"),
+            Violation::RoomsMismatch { at } => {
+                write!(f, "furniture or zones are inconsistent at {at:?}")
+            }
             Violation::GoodsMismatch { at } => {
                 write!(
                     f,
@@ -148,6 +156,9 @@ pub struct World {
     /// Stockpile cells of placed stamps, waiting for their dig.
     planned_stockpile: BTreeSet<Pos>,
     goods_version: u64,
+    furniture: BTreeMap<Pos, Furniture>,
+    zones: Store<Zone>,
+    rooms_version: u64,
     scratch_path: Vec<Pos>,
     pending: Vec<Command>,
     applying: Vec<Command>,
@@ -181,6 +192,9 @@ impl World {
             stockpile: BTreeSet::new(),
             planned_stockpile: BTreeSet::new(),
             goods_version: 0,
+            furniture: BTreeMap::new(),
+            zones: Store::new(),
+            rooms_version: 0,
             scratch_path: Vec::new(),
             pending: Vec::new(),
             applying: Vec::new(),
@@ -308,6 +322,8 @@ impl World {
                     self.drop_goods(at, material, amount);
                 }
             }
+            Command::PlaceFurniture { area, furniture } => self.place_furniture(area, furniture),
+            Command::SetZone { area, zone } => self.set_zone(area, zone),
             Command::PlaceStamp {
                 stamp,
                 at,
@@ -622,6 +638,18 @@ impl World {
                     && t.shape() == Shape::Wall
                 {
                     self.map.set(below, t.with_shape(Shape::Ramp));
+                    // A dig planned on that wall may no longer fit it, and
+                    // finishing one would drop ramp links unnoticed.
+                    if let Some(&below_job) = self.job_at.get(&below)
+                        && !self
+                            .jobs
+                            .get(below_job)
+                            .expect("live")
+                            .kind
+                            .can_dig(Shape::Ramp)
+                    {
+                        self.cancel(Area::single(below));
+                    }
                 }
                 self.step_aside_from(job.target, cid);
                 self.displace_goods(job.target, below);
@@ -660,6 +688,13 @@ impl World {
             }
         }
         self.settle_planned(job.target);
+        if self
+            .map
+            .get(job.target)
+            .is_none_or(|t| t.shape() != Shape::Floor)
+        {
+            self.drop_furniture(job.target);
+        }
         self.events.push(Event::TileDug {
             at: job.target,
             material: tile.material(),
@@ -780,8 +815,10 @@ impl World {
             if job.is_open() {
                 open[job.priority.index()] += 1;
             }
-            let flagged = self.map.get(job.target).is_some_and(Tile::designated);
-            if !flagged || self.job_at.get(&job.target) != Some(&jid) {
+            let tile = self.map.get(job.target);
+            let flagged = tile.is_some_and(Tile::designated);
+            let fits = tile.is_some_and(|t| job.kind.can_dig(t.shape()));
+            if !flagged || !fits || self.job_at.get(&job.target) != Some(&jid) {
                 return Err(Violation::DesignationMismatch { at: job.target });
             }
         }
@@ -790,6 +827,8 @@ impl World {
         if !self.reach.matches(&self.map) {
             return Err(Violation::RegionMismatch);
         }
+        self.rooms_consistent()
+            .map_err(|at| Violation::RoomsMismatch { at })?;
         if let Some(&at) = self
             .planned_stockpile
             .iter()
@@ -855,6 +894,17 @@ impl World {
         h.write(u64::MAX);
         for &p in &self.planned_stockpile {
             h.pos(p);
+        }
+        for (&p, &f) in &self.furniture {
+            h.pos(p);
+            h.write(f as u64);
+        }
+        for (id, z) in self.zones.iter() {
+            h.write(u64::from(id.index()));
+            h.write(z.kind as u64);
+            h.pos(z.area.min());
+            h.pos(z.area.max());
+            h.write(z.owner.map_or(u64::MAX, |o| u64::from(o.index())));
         }
         for (id, j) in self.jobs.iter() {
             h.write(u64::from(id.index()));

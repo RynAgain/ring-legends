@@ -686,3 +686,27 @@ fn a_hauler_standing_on_goods_takes_them_without_moving() {
     run(&mut w, 200);
     assert_eq!(w.loose_goods(), 0);
 }
+
+#[test]
+fn a_channel_cancels_a_dig_below_that_no_longer_fits() {
+    let mut w = room_with_vein();
+    let (hole, below) = (Pos::new(2, 2, 5), Pos::new(2, 2, 4));
+    for (p, kind) in [(below, DigKind::Floor), (Pos::new(3, 3, 4), DigKind::Floor)] {
+        w.submit(Command::Designate {
+            area: Area::single(p),
+            order: DigOrder::new(kind).blueprint(true),
+        });
+    }
+    w.submit(Command::Designate {
+        area: Area::single(hole),
+        order: DigOrder::new(DigKind::Channel),
+    });
+    run(&mut w, 300);
+    assert_eq!(shape(&w, below), Shape::Ramp);
+    let targets: Vec<Pos> = w.jobs().iter().map(|(_, j)| j.target).collect();
+    assert_eq!(
+        targets,
+        [Pos::new(3, 3, 4)],
+        "the ramp lost its dig, the other kept its"
+    );
+}

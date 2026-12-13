@@ -7,8 +7,8 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use sim::{
-    Area, CHUNK, Command, DigKind, DigOrder, Event, Labors, Map, Pos, Priority, Rng, Select, Stamp,
-    World, material,
+    Area, CHUNK, Command, DigKind, DigOrder, Event, Furniture, Labors, Map, Pos, Priority, Rng,
+    Select, Stamp, World, ZoneKind, material,
 };
 
 struct Args {
@@ -48,6 +48,7 @@ struct Report {
     hauled: u64,
     met: u64,
     died: u64,
+    claimed: u64,
     open_jobs: usize,
     p50_us: f64,
     p99_us: f64,
@@ -72,6 +73,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut hauled = 0;
     let mut met = 0;
     let mut died = 0;
+    let mut claimed = 0;
     for tick in 0..args.ticks {
         if tick % 1_000 == 0 {
             for material in [material::FOOD, material::DRINK] {
@@ -128,6 +130,17 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 area: Area::new(a, a.offset(rng.range_i32(1, 6), rng.range_i32(1, 6), 0)),
                 on: rng.chance(0.75),
             });
+        }
+        if tick % 700 == 100 {
+            let a = Pos::new(rng.range_i32(0, sx), rng.range_i32(0, sy), SURFACE);
+            let area = Area::new(a, a.offset(rng.range_i32(0, 4), rng.range_i32(0, 4), 0));
+            world.submit(Command::PlaceFurniture {
+                area: Area::new(a, a.offset(rng.range_i32(0, 3), 0, 0)),
+                furniture: Furniture::Bed,
+            });
+            let zone = [Some(ZoneKind::Bedroom), Some(ZoneKind::Dormitory), None]
+                [rng.range_i32(0, 3) as usize];
+            world.submit(Command::SetZone { area, zone });
         }
         if tick % 900 == 450 {
             let ids: Vec<_> = world.citizens().iter().map(|(id, _)| id).collect();
@@ -195,6 +208,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             match e {
                 Event::NeedMet { .. } => met += 1,
                 Event::CitizenDied { .. } => died += 1,
+                Event::BedroomClaimed { .. } => claimed += 1,
                 _ => {}
             }
         }
@@ -214,6 +228,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         hauled,
         met,
         died,
+        claimed,
         open_jobs: world.jobs().len(),
         p50_us: pct(0.50),
         p99_us: pct(0.99),
@@ -232,7 +247,7 @@ fn main() -> ExitCode {
     if cfg!(debug_assertions) {
         eprintln!("note: debug build, timings are not meaningful. Use --release.");
     }
-    println!("seed      dug   hauled      met   died  open_jobs   p50_us   p99_us   max_us");
+    println!("seed      dug   hauled      met   died  rooms  open_jobs   p50_us   p99_us   max_us");
     let mut failed = false;
     for seed in 0..args.seeds {
         match soak(seed, &args) {
@@ -242,11 +257,12 @@ fn main() -> ExitCode {
                     .is_some_and(|limit| r.p99_us / 1000.0 > limit);
                 failed |= over;
                 println!(
-                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
+                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
                     r.dug,
                     r.hauled,
                     r.met,
                     r.died,
+                    r.claimed,
                     r.open_jobs,
                     r.p50_us,
                     r.p99_us,

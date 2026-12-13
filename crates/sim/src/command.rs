@@ -1,4 +1,4 @@
-use crate::{CitizenId, JobId, MaterialId, Need, Pos, Stamp};
+use crate::{CitizenId, Furniture, JobId, MaterialId, Need, Pos, Stamp, ZoneId, ZoneKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DigKind {
@@ -237,6 +237,17 @@ pub enum Command {
         material: MaterialId,
         amount: u16,
     },
+    /// Puts furniture down directly. Building it from goods waits for
+    /// constructions and workshops.
+    PlaceFurniture {
+        area: Area,
+        furniture: Furniture,
+    },
+    /// Replaces the zones the area touches with one zone, or none.
+    SetZone {
+        area: Area,
+        zone: Option<ZoneKind>,
+    },
     PlaceStamp {
         stamp: Stamp,
         at: Pos,
@@ -283,6 +294,10 @@ pub enum Event {
         citizen: CitizenId,
         at: Pos,
         need: Need,
+    },
+    BedroomClaimed {
+        citizen: CitizenId,
+        zone: ZoneId,
     },
 }
 
