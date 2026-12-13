@@ -73,7 +73,8 @@ impl Labors {
     pub const NONE: Labors = Labors(0);
     pub const MINING: Labors = Labors(1);
     pub const HAULING: Labors = Labors(1 << 1);
-    pub const ALL: Labors = Labors(0b11);
+    pub const BUILDING: Labors = Labors(1 << 2);
+    pub const ALL: Labors = Labors(0b111);
 
     pub fn contains(self, other: Labors) -> bool {
         self.0 & other.0 == other.0
@@ -237,9 +238,15 @@ pub enum Command {
         material: MaterialId,
         amount: u16,
     },
-    /// Puts furniture down directly. Building it from goods waits for
-    /// constructions and workshops.
+    /// Puts furniture down at once, as embark furniture or for testing.
     PlaceFurniture {
+        area: Area,
+        furniture: Furniture,
+    },
+    /// A construction site on each free plain floor tile of the area.
+    /// Builders bring stone or ore and put the piece together.
+    /// [`Command::CancelDesignation`] removes sites.
+    PlanFurniture {
         area: Area,
         furniture: Furniture,
     },
@@ -298,6 +305,10 @@ pub enum Event {
     BedroomClaimed {
         citizen: CitizenId,
         zone: ZoneId,
+    },
+    Built {
+        at: Pos,
+        furniture: Furniture,
     },
 }
 

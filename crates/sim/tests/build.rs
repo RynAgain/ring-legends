@@ -1,0 +1,208 @@
+use sim::{
+    Area, BUILD_COST, Command, DigKind, DigOrder, Event, Furniture, Labors, Map, MaterialId, Pos,
+    Shape, Tile, World, material,
+};
+
+/// A walled-in 8 by 5 floor room at z 5 with citizens along the bottom
+/// row, food and drink in the corners, and `stone` single units of stone
+/// along the top row.
+fn room(citizens: i32, stone: i32) -> World {
+    let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+    for y in 0..5 {
+        for x in 0..8 {
+            map.set(Pos::new(x, y, 5), Tile::new(material::STONE, Shape::Floor));
+        }
+    }
+    map.reveal_from([Pos::new(0, 0, 5)]);
+    let mut w = World::new(map);
+    for x in 0..citizens {
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(x, 0, 5),
+        });
+    }
+    for (at, material) in [
+        (Pos::new(7, 0, 5), material::FOOD),
+        (Pos::new(7, 1, 5), material::DRINK),
+    ] {
+        goods(&mut w, at, material, 100);
+    }
+    for x in 0..stone {
+        goods(&mut w, Pos::new(x, 4, 5), material::STONE, 1);
+    }
+    w
+}
+
+fn goods(w: &mut World, at: Pos, material: MaterialId, amount: u16) {
+    w.submit(Command::AddGoods {
+        at,
+        material,
+        amount,
+    });
+}
+
+fn plan_bed(w: &mut World, at: Pos) {
+    w.submit(Command::PlanFurniture {
+        area: Area::single(at),
+        furniture: Furniture::Bed,
+    });
+}
+
+fn on_ground(w: &World, m: MaterialId) -> u32 {
+    w.piles()
+        .values()
+        .filter(|p| p.material == m)
+        .map(|p| u32::from(p.amount))
+        .sum()
+}
+
+/// Steps the world until `done` or `ticks` run out, checking invariants
+/// every tick.
+fn run(w: &mut World, ticks: u64, mut done: impl FnMut(&World) -> bool) -> Vec<Event> {
+    let mut events = Vec::new();
+    for _ in 0..ticks {
+        w.step();
+        events.extend_from_slice(w.events());
+        w.check_invariants().unwrap();
+        if done(w) {
+            break;
+        }
+    }
+    events
+}
+
+const SITE: Pos = Pos::new(3, 2, 5);
+
+#[test]
+fn a_builder_fetches_stone_load_by_load_and_builds_the_bed() {
+    let mut w = room(1, 5);
+    plan_bed(&mut w, SITE);
+    w.apply_pending();
+    assert!(w.sites().contains_key(&SITE));
+    assert!(w.furniture().is_empty());
+    let events = run(&mut w, 3000, |w| !w.furniture().is_empty());
+    assert_eq!(w.furniture().get(&SITE), Some(&Furniture::Bed));
+    assert!(w.sites().is_empty());
+    assert_eq!(on_ground(&w, material::STONE), 5 - u32::from(BUILD_COST));
+    assert!(events.contains(&Event::Built {
+        at: SITE,
+        furniture: Furniture::Bed
+    }));
+    let c = w.citizens().iter().next().unwrap().1;
+    assert!(c.build.is_none());
+}
+
+#[test]
+fn food_and_drink_do_not_build_anything() {
+    let mut w = room(2, 0);
+    plan_bed(&mut w, SITE);
+    run(&mut w, 800, |_| false);
+    let site = w.sites()[&SITE];
+    assert_eq!((site.delivered, site.builder), (0, None));
+    assert!(w.furniture().is_empty());
+}
+
+#[test]
+fn only_citizens_with_the_building_labor_build() {
+    let mut w = room(1, 5);
+    w.apply_pending();
+    let cid = w.citizens().iter().next().unwrap().0;
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: Labors::MINING.with(Labors::HAULING),
+    });
+    plan_bed(&mut w, SITE);
+    run(&mut w, 800, |_| false);
+    assert_eq!(w.sites()[&SITE].delivered, 0);
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: Labors::ALL,
+    });
+    run(&mut w, 3000, |w| !w.furniture().is_empty());
+    assert_eq!(w.furniture().get(&SITE), Some(&Furniture::Bed));
+}
+
+#[test]
+fn cancelling_a_site_gives_back_what_it_was_brought() {
+    let mut w = room(1, 5);
+    plan_bed(&mut w, SITE);
+    run(&mut w, 3000, |w| {
+        w.sites().get(&SITE).is_some_and(|s| s.delivered >= 2)
+    });
+    assert!(w.sites()[&SITE].delivered >= 2);
+    w.submit(Command::CancelDesignation {
+        area: Area::single(SITE),
+    });
+    run(&mut w, 200, |_| false);
+    assert!(w.sites().is_empty());
+    assert!(w.furniture().is_empty());
+    assert_eq!(on_ground(&w, material::STONE), 5);
+    assert!(w.citizens().iter().all(|(_, c)| c.build.is_none()));
+}
+
+#[test]
+fn a_site_keeps_to_the_material_it_started_with() {
+    let mut w = room(1, 1);
+    goods(&mut w, Pos::new(7, 4, 5), material::ORE, 10);
+    plan_bed(&mut w, SITE);
+    run(&mut w, 3000, |_| false);
+    let site = w.sites()[&SITE];
+    assert_eq!(site.material, Some(material::STONE));
+    assert_eq!(site.delivered, 1);
+    assert_eq!(on_ground(&w, material::ORE), 10);
+}
+
+#[test]
+fn several_builders_finish_several_beds() {
+    let mut w = room(4, 8);
+    goods(&mut w, Pos::new(7, 3, 5), material::STONE, 2);
+    for x in 1..4 {
+        plan_bed(&mut w, Pos::new(x, 2, 5));
+    }
+    run(&mut w, 4000, |w| w.sites().is_empty());
+    assert_eq!(w.furniture().len(), 3);
+    assert_eq!(
+        on_ground(&w, material::STONE),
+        10 - 3 * u32::from(BUILD_COST)
+    );
+}
+
+#[test]
+fn digging_out_the_floor_under_a_site_drops_it() {
+    // Too little stone to finish, so the dig always comes first.
+    let mut w = room(1, 2);
+    plan_bed(&mut w, SITE);
+    run(&mut w, 3000, |w| {
+        w.sites().get(&SITE).is_some_and(|s| s.delivered >= 1)
+    });
+    w.submit(Command::Designate {
+        area: Area::single(SITE),
+        order: DigOrder::new(DigKind::Channel),
+    });
+    run(&mut w, 3000, |w| {
+        w.map().get(SITE).unwrap().shape() == Shape::Open
+    });
+    assert!(w.sites().is_empty());
+    assert!(w.furniture().is_empty());
+    run(&mut w, 200, |_| false);
+    // Channelling a floor yields nothing, so all the stone is what was
+    // brought.
+    assert_eq!(on_ground(&w, material::STONE), 2);
+}
+
+#[test]
+fn plain_floor_only() {
+    let mut w = room(0, 0);
+    w.submit(Command::PlaceFurniture {
+        area: Area::single(SITE),
+        furniture: Furniture::Bed,
+    });
+    plan_bed(&mut w, SITE);
+    plan_bed(&mut w, Pos::new(3, 6, 5));
+    plan_bed(&mut w, Pos::new(4, 2, 5));
+    plan_bed(&mut w, Pos::new(4, 2, 5));
+    w.apply_pending();
+    assert_eq!(
+        w.sites().keys().copied().collect::<Vec<_>>(),
+        [Pos::new(4, 2, 5)]
+    );
+}

@@ -1,3 +1,4 @@
+mod build;
 mod haul;
 mod needs;
 mod rooms;
@@ -6,6 +7,7 @@ mod stamps;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+pub use build::{BUILD_COST, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, Site};
 pub use haul::{CARRY, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
@@ -35,16 +37,17 @@ pub struct Citizen {
     pub path: Vec<Pos>,
     pub move_cooldown: u32,
     pub labors: Labors,
-    /// A haul in progress. A citizen has at most one of a dig job, a haul
-    /// and an errand.
+    /// A haul in progress. A citizen has at most one of a dig job, a
+    /// haul, an errand and a build.
     pub haul: Option<Haul>,
     pub needs: Needs,
     pub errand: Option<Errand>,
+    pub build: Option<Build>,
 }
 
 impl Citizen {
     pub fn idle(&self) -> bool {
-        self.job.is_none() && self.haul.is_none() && self.errand.is_none()
+        self.job.is_none() && self.haul.is_none() && self.errand.is_none() && self.build.is_none()
     }
 }
 
@@ -125,7 +128,7 @@ impl fmt::Display for Violation {
             Violation::CitizenBusyTwice { citizen } => {
                 write!(
                     f,
-                    "citizen {citizen:?} has more than one of job, haul and errand"
+                    "citizen {citizen:?} has more than one of job, haul, errand and build"
                 )
             }
             Violation::RegionMismatch => write!(f, "walkable regions are out of date"),
@@ -159,6 +162,9 @@ pub struct World {
     furniture: BTreeMap<Pos, Furniture>,
     zones: Store<Zone>,
     rooms_version: u64,
+    sites: BTreeMap<Pos, Site>,
+    /// Sites of placed stamps, waiting for their dig.
+    planned_sites: BTreeMap<Pos, Furniture>,
     scratch_path: Vec<Pos>,
     pending: Vec<Command>,
     applying: Vec<Command>,
@@ -195,6 +201,8 @@ impl World {
             furniture: BTreeMap::new(),
             zones: Store::new(),
             rooms_version: 0,
+            sites: BTreeMap::new(),
+            planned_sites: BTreeMap::new(),
             scratch_path: Vec::new(),
             pending: Vec::new(),
             applying: Vec::new(),
@@ -256,6 +264,7 @@ impl World {
             // a need is urgent, not at every pause.
             self.assign_jobs();
             self.assign_hauls();
+            self.assign_builds();
             self.assign_errands();
         }
         self.move_citizens();
@@ -283,6 +292,7 @@ impl World {
                         haul: None,
                         needs: Needs::staggered(self.spawned),
                         errand: None,
+                        build: None,
                     });
                     self.spawned += 1;
                     self.reach_version += 1;
@@ -311,6 +321,9 @@ impl World {
                 if !labors.contains(Labors::HAULING) {
                     self.drop_haul(citizen);
                 }
+                if !labors.contains(Labors::BUILDING) {
+                    self.drop_build(citizen);
+                }
             }
             Command::AddGoods {
                 at,
@@ -323,6 +336,7 @@ impl World {
                 }
             }
             Command::PlaceFurniture { area, furniture } => self.place_furniture(area, furniture),
+            Command::PlanFurniture { area, furniture } => self.plan_furniture(area, furniture),
             Command::SetZone { area, zone } => self.set_zone(area, zone),
             Command::PlaceStamp {
                 stamp,
@@ -436,7 +450,11 @@ impl World {
         let Some(area) = area.clamped(self.map.size()) else {
             return;
         };
+        self.cancel_sites(area);
         for p in area.positions() {
+            if self.planned_sites.remove(&p).is_some() {
+                self.rooms_version += 1;
+            }
             let Some(job_id) = self.job_at.remove(&p) else {
                 continue;
             };
@@ -596,6 +614,10 @@ impl World {
                 self.work_errand(cid);
                 continue;
             }
+            if citizen.build.is_some() {
+                self.work_build(cid);
+                continue;
+            }
             let Some(job_id) = citizen.job else {
                 continue;
             };
@@ -694,6 +716,7 @@ impl World {
             .is_none_or(|t| t.shape() != Shape::Floor)
         {
             self.drop_furniture(job.target);
+            self.drop_site(job.target);
         }
         self.events.push(Event::TileDug {
             at: job.target,
@@ -731,6 +754,7 @@ impl World {
     /// board, a haul releases its reservations.
     fn abandon(&mut self, cid: CitizenId) {
         self.drop_haul(cid);
+        self.drop_build(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         citizen.errand = None;
@@ -800,7 +824,12 @@ impl World {
             {
                 return Err(Violation::CitizenJobMissing { citizen: cid, job });
             }
-            let roles = [c.job.is_some(), c.haul.is_some(), c.errand.is_some()];
+            let roles = [
+                c.job.is_some(),
+                c.haul.is_some(),
+                c.errand.is_some(),
+                c.build.is_some(),
+            ];
             if roles.iter().filter(|&&r| r).count() > 1 {
                 return Err(Violation::CitizenBusyTwice { citizen: cid });
             }
@@ -828,7 +857,15 @@ impl World {
             return Err(Violation::RegionMismatch);
         }
         self.rooms_consistent()
+            .and_then(|()| self.sites_consistent())
             .map_err(|at| Violation::RoomsMismatch { at })?;
+        if let Some(&at) = self
+            .planned_sites
+            .keys()
+            .find(|p| !self.job_at.contains_key(p))
+        {
+            return Err(Violation::DesignationMismatch { at });
+        }
         if let Some(&at) = self
             .planned_stockpile
             .iter()
@@ -881,6 +918,14 @@ impl World {
                 h.write(u64::from(haul.material));
                 h.write(u64::from(haul.amount) << 1 | u64::from(haul.carrying));
             }
+            if let Some(b) = c.build {
+                h.pos(b.site);
+                if let Some(f) = b.fetch {
+                    h.pos(f.from);
+                    h.write(u64::from(f.material));
+                    h.write(u64::from(f.amount) << 1 | u64::from(f.carrying));
+                }
+            }
         }
         for (&p, pile) in &self.piles {
             h.pos(p);
@@ -905,6 +950,18 @@ impl World {
             h.pos(z.area.min());
             h.pos(z.area.max());
             h.write(z.owner.map_or(u64::MAX, |o| u64::from(o.index())));
+        }
+        for (&p, s) in &self.sites {
+            h.pos(p);
+            h.write(s.furniture as u64);
+            h.write(s.material.map_or(u64::MAX, u64::from));
+            h.write(u64::from(s.delivered));
+            h.write(s.builder.map_or(u64::MAX, |c| u64::from(c.index())));
+            h.write(u64::from(s.progress));
+        }
+        for (&p, &f) in &self.planned_sites {
+            h.pos(p);
+            h.write(f as u64);
         }
         for (id, j) in self.jobs.iter() {
             h.write(u64::from(id.index()));

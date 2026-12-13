@@ -11,8 +11,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use render::{Goods, Mark, TILE};
 use sim::{
-    Area, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Furniture, Labors, Map, Need, Pos,
-    Priority, Rng, Select, Shape, Stage, Stamp, World, ZoneKind, material,
+    Area, BUILD_COST, BUILD_TICKS, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Furniture,
+    Labors, Map, Need, Pos, Priority, Rng, Select, Shape, Stage, Stamp, World, ZoneKind, material,
 };
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
@@ -135,7 +135,11 @@ enum Action {
     MirrorStamp,
 }
 
-const LABORS: [(Labors, &str); 2] = [(Labors::MINING, "Mining"), (Labors::HAULING, "Hauling")];
+const LABORS: [(Labors, &str); 3] = [
+    (Labors::MINING, "Mining"),
+    (Labors::HAULING, "Hauling"),
+    (Labors::BUILDING, "Building"),
+];
 
 fn select_name(select: Select) -> &'static str {
     match select {
@@ -226,7 +230,7 @@ impl View {
                 blueprint: false,
             },
             Tool::Stockpile(on) => Command::SetStockpile { area, on },
-            Tool::Bed => Command::PlaceFurniture {
+            Tool::Bed => Command::PlanFurniture {
                 area,
                 furniture: Furniture::Bed,
             },
@@ -1043,6 +1047,7 @@ fn draw_map(
         map,
         &mut marks,
         world.furniture().keys().copied(),
+        world.sites().keys().copied(),
         world.zones().iter().map(|(_, z)| (z.area, z.kind)),
         view.z,
     );
@@ -1260,13 +1265,14 @@ fn hud(
         .map(|pile| u32::from(pile.amount))
         .sum();
     s += &format!(
-        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Deaths {}   Beds {}   Bedrooms {} of {} taken",
+        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Deaths {}   Beds {} built, {} to build   Bedrooms {} of {} taken",
         world.loose_goods(),
         world.stockpile().len(),
         world.stock(material::FOOD),
         world.stock(material::DRINK),
         sim.deaths,
         world.furniture().len(),
+        world.sites().len(),
         world
             .zones()
             .iter()
@@ -1328,6 +1334,17 @@ fn hud(
         }
         if world.furniture().contains_key(&p) {
             s += ", bed";
+        }
+        if let Some(site) = world.sites().get(&p) {
+            s += &format!(
+                ", bed to build ({} of {BUILD_COST} stone or ore brought{})",
+                site.delivered,
+                if site.builder.is_some() {
+                    ", being worked"
+                } else {
+                    ""
+                }
+            );
         }
         if let Some((_, zone)) = world.zone_at(p) {
             s += match (zone.kind, zone.owner) {
@@ -1423,7 +1440,35 @@ fn hud(
                         at.z
                     );
                 }
-                None => s += "idle",
+                None => match c.build {
+                    Some(b) => {
+                        let site = b.site;
+                        s += &match b.fetch {
+                            Some(f) => format!(
+                                "{} {} {} for a bed at ({}, {}, {})",
+                                if f.carrying { "Carrying" } else { "Fetching" },
+                                f.amount,
+                                render::material_name(f.material),
+                                site.x,
+                                site.y,
+                                site.z
+                            ),
+                            None => format!(
+                                "Building a bed at ({}, {}, {}), {}",
+                                site.x,
+                                site.y,
+                                site.z,
+                                match world.sites().get(&site) {
+                                    Some(st) if c.path.is_empty() => {
+                                        format!("{}%", st.progress * 100 / BUILD_TICKS)
+                                    }
+                                    _ => format!("{} steps away", c.path.len()),
+                                }
+                            ),
+                        };
+                    }
+                    None => s += "idle",
+                },
             },
         }
         s += if world.bedroom_of(id).is_some() {
@@ -1615,12 +1660,15 @@ mod tests {
             command,
             Command::SetLabors {
                 citizen: id,
-                labors: Labors::MINING
+                labors: Labors::MINING.with(Labors::BUILDING)
             }
         );
         sim.world.submit(command);
         sim.world.apply_pending();
-        assert_eq!(sim.world.citizens().get(id).unwrap().labors, Labors::MINING);
+        assert_eq!(
+            sim.world.citizens().get(id).unwrap().labors,
+            Labors::MINING.with(Labors::BUILDING)
+        );
         assert_eq!(view.world_command(Action::PriorityUp, &sim.world), None);
     }
 
@@ -1714,7 +1762,7 @@ mod tests {
         view.act(Action::Tool(Tool::Bed));
         assert_eq!(
             view.command(area),
-            Some(Command::PlaceFurniture {
+            Some(Command::PlanFurniture {
                 area,
                 furniture: Furniture::Bed
             })

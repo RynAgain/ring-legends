@@ -102,11 +102,9 @@ impl World {
         }
         let mut path = std::mem::take(&mut self.scratch_path);
         let piles = &self.piles;
+        // The search starts on `p` itself, which has just failed.
         let found = self.search.best(&self.map, p, &mut path, 0, |q| {
-            piles
-                .get(&q)
-                .is_none_or(|pile| pile.accepts(material))
-                .then_some((0, ()))
+            (q != p && piles.get(&q).is_none_or(|pile| pile.accepts(material))).then_some((0, ()))
         });
         self.scratch_path = path;
         if let Some((q, _)) = found {
@@ -183,6 +181,7 @@ impl World {
     /// Used when the tile under them disappears.
     pub(super) fn displace_goods(&mut self, p: Pos, to: Pos) {
         self.release_hauls(|h| h.from == p || h.to == p);
+        self.release_builds(|b| b.fetch.is_some_and(|f| !f.carrying && f.from == p));
         if self.stockpile.remove(&p) {
             self.goods_version += 1;
         }
@@ -270,7 +269,7 @@ impl World {
                         }
                     },
                 };
-                let Some((cid, path)) = self.nearest_hauler(from, &mut waiting) else {
+                let Some((cid, path)) = self.nearest_waiting(from, &mut waiting) else {
                     break;
                 };
                 trips += 1;
@@ -321,10 +320,10 @@ impl World {
         found.map(|(to, (_, room))| (to, room))
     }
 
-    /// Takes the idle hauler nearest to `pile` off `waiting`, with their
-    /// path to it. Steps are symmetric, so the search runs from the pile
-    /// and its path is turned around.
-    fn nearest_hauler(
+    /// Takes the waiting citizen nearest to `pile` off `waiting`, with
+    /// their path to it. Steps are symmetric, so the search runs from the
+    /// pile and its path is turned around.
+    pub(super) fn nearest_waiting(
         &mut self,
         pile: Pos,
         waiting: &mut BTreeMap<Pos, Vec<CitizenId>>,
@@ -335,8 +334,8 @@ impl World {
         });
         let at = found.map(|(at, _)| at);
         let path = at.map(|_| {
-            // `back` runs hauler first, pile excluded. The hauler wants
-            // pile first, their own tile excluded.
+            // `back` runs citizen first, pile excluded. They want pile
+            // first, their own tile excluded.
             let mut path: Vec<Pos> = back.iter().skip(1).rev().copied().collect();
             if !back.is_empty() {
                 path.insert(0, pile);
@@ -409,6 +408,9 @@ impl World {
                 expect.entry(h.from).or_default().0 += h.amount;
             }
             expect.entry(h.to).or_default().1 += h.amount;
+            if c.build.is_some() {
+                return Err(c.pos);
+            }
             if self
                 .piles
                 .get(&h.to)
@@ -420,6 +422,21 @@ impl World {
                         .is_none_or(|p| p.material != h.material))
             {
                 return Err(h.to);
+            }
+        }
+        for (_, c) in self.citizens.iter() {
+            let Some(f) = c.build.and_then(|b| b.fetch) else {
+                continue;
+            };
+            if !f.carrying {
+                expect.entry(f.from).or_default().0 += f.amount;
+                if self
+                    .piles
+                    .get(&f.from)
+                    .is_none_or(|p| p.material != f.material)
+                {
+                    return Err(f.from);
+                }
             }
         }
         for (&p, pile) in &self.piles {

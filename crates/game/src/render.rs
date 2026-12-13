@@ -49,6 +49,8 @@ pub struct Decor {
     pub stockpile: bool,
     pub goods: Option<Goods>,
     pub bed: bool,
+    /// A bed still to be built.
+    pub site: bool,
     pub zone: Option<ZoneKind>,
 }
 
@@ -256,6 +258,7 @@ pub fn lay_rooms(
     map: &Map,
     decor: &mut [Decor],
     beds: impl Iterator<Item = Pos>,
+    sites: impl Iterator<Item = Pos>,
     zones: impl Iterator<Item = (sim::Area, ZoneKind)>,
     z: i32,
 ) {
@@ -276,6 +279,9 @@ pub fn lay_rooms(
     }
     for p in beds.filter(|p| p.z == z) {
         decor[(p.y * sx + p.x) as usize].bed = true;
+    }
+    for p in sites.filter(|p| p.z == z) {
+        decor[(p.y * sx + p.x) as usize].site = true;
     }
 }
 
@@ -369,6 +375,9 @@ fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [u8], row: usize, ox: i3
                 && let Some(b) = bed_pixel(px, py)
             {
                 c = b;
+            }
+            if decor.site && bed_pixel(px, py) == Some(BED_FRAME) && (px + py) % 4 < 2 {
+                c = mix(c, BED_FRAME, 0.7);
             }
             if let Some(g) = decor.goods.and_then(|g| goods_pixel(g, px, py)) {
                 c = g;
@@ -753,15 +762,16 @@ mod tests {
     }
 
     #[test]
-    fn beds_draw_over_a_zone_tint_that_covers_only_its_level() {
+    fn beds_and_sites_draw_over_a_zone_tint_that_covers_only_its_level() {
         let map = seen_map(8);
         let (sx, sy, _) = map.size();
-        let draw = |beds: &[Pos], zones: &[(sim::Area, ZoneKind)]| {
+        let draw = |beds: &[Pos], sites: &[Pos], zones: &[(sim::Area, ZoneKind)]| {
             let mut decor = designations(&map, std::iter::empty(), 8);
             lay_rooms(
                 &map,
                 &mut decor,
                 beds.iter().copied(),
+                sites.iter().copied(),
                 zones.iter().copied(),
                 8,
             );
@@ -769,11 +779,12 @@ mod tests {
             draw_level(&map, &decor, 8, &mut out);
             out
         };
-        let plain = draw(&[], &[]);
+        let plain = draw(&[], &[], &[]);
         let room = sim::Area::new(Pos::new(1, 1, 8), Pos::new(3, 2, 8));
         let below = sim::Area::new(Pos::new(5, 5, 7), Pos::new(6, 6, 7));
         let zoned = draw(
             &[Pos::new(2, 1, 8)],
+            &[Pos::new(4, 4, 8)],
             &[(room, ZoneKind::Bedroom), (below, ZoneKind::Dormitory)],
         );
         assert_ne!(
@@ -791,5 +802,10 @@ mod tests {
         assert_eq!(pixel(&map, &zoned, 2, 1, 6, 4), BED_PILLOW);
         assert_eq!(pixel(&map, &zoned, 2, 1, 6, 9), BED_BLANKET);
         assert_eq!(pixel(&map, &zoned, 2, 1, 3, 9), BED_FRAME);
+        assert_ne!(
+            pixel(&map, &zoned, 4, 4, 3, 5),
+            pixel(&map, &plain, 4, 4, 3, 5)
+        );
+        assert_ne!(pixel(&map, &zoned, 4, 4, 6, 4), BED_PILLOW);
     }
 }

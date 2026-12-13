@@ -49,6 +49,7 @@ struct Report {
     met: u64,
     died: u64,
     claimed: u64,
+    built: u64,
     open_jobs: usize,
     p50_us: f64,
     p99_us: f64,
@@ -74,6 +75,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut met = 0;
     let mut died = 0;
     let mut claimed = 0;
+    let mut built = 0;
     for tick in 0..args.ticks {
         if tick % 1_000 == 0 {
             for material in [material::FOOD, material::DRINK] {
@@ -134,9 +136,17 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         if tick % 700 == 100 {
             let a = Pos::new(rng.range_i32(0, sx), rng.range_i32(0, sy), SURFACE);
             let area = Area::new(a, a.offset(rng.range_i32(0, 4), rng.range_i32(0, 4), 0));
-            world.submit(Command::PlaceFurniture {
-                area: Area::new(a, a.offset(rng.range_i32(0, 3), 0, 0)),
-                furniture: Furniture::Bed,
+            let beds = Area::new(a, a.offset(rng.range_i32(0, 3), 0, 0));
+            world.submit(if rng.chance(0.25) {
+                Command::PlaceFurniture {
+                    area: beds,
+                    furniture: Furniture::Bed,
+                }
+            } else {
+                Command::PlanFurniture {
+                    area: beds,
+                    furniture: Furniture::Bed,
+                }
             });
             let zone = [Some(ZoneKind::Bedroom), Some(ZoneKind::Dormitory), None]
                 [rng.range_i32(0, 3) as usize];
@@ -146,8 +156,13 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             let ids: Vec<_> = world.citizens().iter().map(|(id, _)| id).collect();
             if !ids.is_empty() {
                 let citizen = ids[rng.range_i32(0, ids.len() as i32) as usize];
-                let labors = [Labors::ALL, Labors::MINING, Labors::HAULING, Labors::NONE]
-                    [rng.range_i32(0, 4) as usize];
+                let labors = [
+                    Labors::ALL,
+                    Labors::MINING,
+                    Labors::HAULING,
+                    Labors::BUILDING,
+                    Labors::NONE,
+                ][rng.range_i32(0, 5) as usize];
                 world.submit(Command::SetLabors { citizen, labors });
             }
         }
@@ -209,6 +224,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 Event::NeedMet { .. } => met += 1,
                 Event::CitizenDied { .. } => died += 1,
                 Event::BedroomClaimed { .. } => claimed += 1,
+                Event::Built { .. } => built += 1,
                 _ => {}
             }
         }
@@ -229,6 +245,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         met,
         died,
         claimed,
+        built,
         open_jobs: world.jobs().len(),
         p50_us: pct(0.50),
         p99_us: pct(0.99),
@@ -247,7 +264,9 @@ fn main() -> ExitCode {
     if cfg!(debug_assertions) {
         eprintln!("note: debug build, timings are not meaningful. Use --release.");
     }
-    println!("seed      dug   hauled      met   died  rooms  open_jobs   p50_us   p99_us   max_us");
+    println!(
+        "seed      dug   hauled      met   died  rooms  built  open_jobs   p50_us   p99_us   max_us"
+    );
     let mut failed = false;
     for seed in 0..args.seeds {
         match soak(seed, &args) {
@@ -257,12 +276,13 @@ fn main() -> ExitCode {
                     .is_some_and(|limit| r.p99_us / 1000.0 > limit);
                 failed |= over;
                 println!(
-                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
+                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
                     r.dug,
                     r.hauled,
                     r.met,
                     r.died,
                     r.claimed,
+                    r.built,
                     r.open_jobs,
                     r.p50_us,
                     r.p99_us,

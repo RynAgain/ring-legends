@@ -22,7 +22,8 @@ pub use stamp::{Cell, Stamp};
 pub use store::{Id, Store};
 pub use tile::{MaterialId, Shape, Tile, material};
 pub use world::{
-    ASSIGN_PERIOD, BED_REST_PER_TICK, CARRY, Citizen, CitizenId, DIG_TICKS, Errand, Furniture,
-    HAUL_TRIPS_PER_PASS, Haul, Job, JobId, MOVE_TICKS, NEEDS, Need, NeedDef, Needs, Pile,
-    REST_PER_TICK, STOCKPILE_CAPACITY, Stage, Violation, World, Zone, ZoneId, ZoneKind,
+    ASSIGN_PERIOD, BED_REST_PER_TICK, BUILD_COST, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, CARRY,
+    Citizen, CitizenId, DIG_TICKS, Errand, Fetch, Furniture, HAUL_TRIPS_PER_PASS, Haul, Job, JobId,
+    MOVE_TICKS, NEEDS, Need, NeedDef, Needs, Pile, REST_PER_TICK, STOCKPILE_CAPACITY, Site, Stage,
+    Violation, World, Zone, ZoneId, ZoneKind,
 };
