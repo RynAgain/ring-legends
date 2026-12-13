@@ -600,36 +600,51 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         (Action::Edit(Field::Zoom), ""),
     ];
     let labors = LABORS.map(|(labor, _)| (Action::ToggleLabor(labor), ""));
-    let row = button_row(&mut commands, Val::Px(84.0), Val::Px(8.0), true, &labors);
+    // Rows stack up from the bottom edge and wrap inside the window, so a
+    // narrow window grows the toolbar upwards instead of cutting it off.
+    let dock = commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(8.0),
+            left: Val::Px(8.0),
+            right: Val::Px(8.0),
+            flex_direction: FlexDirection::ColumnReverse,
+            row_gap: Val::Px(8.0),
+            ..default()
+        })
+        .id();
+    for buttons in [&tools[..], &options[..]] {
+        let row = button_row(&mut commands, &wrapping_row(), buttons);
+        commands.entity(dock).add_child(row);
+    }
+    let row = button_row(&mut commands, &wrapping_row(), &labors);
     commands.entity(row).insert(LaborRow);
-    button_row(&mut commands, Val::Px(46.0), Val::Px(8.0), true, &options);
-    button_row(&mut commands, Val::Px(8.0), Val::Px(8.0), true, &tools);
-    button_row(&mut commands, Val::Px(8.0), Val::Px(10.0), false, &fields);
-}
-
-/// A row of buttons pinned to the bottom left, or to the top right.
-fn button_row(
-    commands: &mut Commands,
-    edge: Val,
-    side: Val,
-    bottom_left: bool,
-    buttons: &[(Action, &str)],
-) -> Entity {
-    let mut node = Node {
+    commands.entity(dock).add_child(row);
+    let corner = Node {
         position_type: PositionType::Absolute,
+        top: Val::Px(8.0),
+        right: Val::Px(10.0),
         column_gap: Val::Px(6.0),
         align_items: AlignItems::Center,
         ..default()
     };
-    if bottom_left {
-        node.bottom = edge;
-        node.left = side;
-    } else {
-        node.top = edge;
-        node.right = side;
+    button_row(&mut commands, &corner, &fields);
+}
+
+fn wrapping_row() -> Node {
+    Node {
+        flex_wrap: FlexWrap::Wrap,
+        column_gap: Val::Px(6.0),
+        row_gap: Val::Px(6.0),
+        align_items: AlignItems::Center,
+        ..default()
     }
+}
+
+/// A row of buttons laid out by `node`.
+fn button_row(commands: &mut Commands, node: &Node, buttons: &[(Action, &str)]) -> Entity {
     commands
-        .spawn(node)
+        .spawn(node.clone())
         .with_children(|row| {
             for &(action, label) in buttons {
                 row.spawn((
