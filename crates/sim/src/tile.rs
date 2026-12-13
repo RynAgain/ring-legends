@@ -7,6 +7,9 @@ pub mod material {
     pub const SOIL: MaterialId = 1;
     pub const STONE: MaterialId = 2;
     pub const ORE: MaterialId = 3;
+    /// Goods only, never a tile.
+    pub const FOOD: MaterialId = 4;
+    pub const DRINK: MaterialId = 5;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

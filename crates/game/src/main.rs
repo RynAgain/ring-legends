@@ -11,13 +11,15 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use render::{Goods, Mark, TILE};
 use sim::{
-    Area, CHUNK, CitizenId, Command, DigKind, DigOrder, Labors, Map, Pos, Priority, Rng, Select,
-    Shape, Stamp, World,
+    Area, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Labors, Map, Need, Pos, Priority,
+    Rng, Select, Shape, Stage, Stamp, World, material,
 };
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
 const SURFACE: i32 = 20;
 const START_CITIZENS: i32 = 7;
+/// Food and drink brought along at embark, in units of one meal or drink.
+const START_SUPPLIES: u16 = 150;
 /// Ticks per real second at each speed.
 const SPEEDS: [f32; 3] = [10.0, 30.0, 90.0];
 /// Longest frame the simulation catches up on, so a stall does not turn
@@ -144,6 +146,7 @@ struct Sim {
     paused: bool,
     speed: usize,
     accumulator: f32,
+    deaths: u32,
 }
 
 #[derive(Resource)]
@@ -434,12 +437,20 @@ fn new_sim(seed: u64) -> Sim {
             at: Pos::new(sx / 2 - START_CITIZENS / 2 + i, sy / 2, SURFACE),
         });
     }
+    for (dx, material) in [(-1, material::FOOD), (1, material::DRINK)] {
+        world.submit(Command::AddGoods {
+            at: Pos::new(sx / 2 + dx, sy / 2 + 2, SURFACE),
+            material,
+            amount: START_SUPPLIES,
+        });
+    }
     world.apply_pending();
     Sim {
         world,
         paused: false,
         speed: 0,
         accumulator: 0.0,
+        deaths: 0,
     }
 }
 
@@ -909,6 +920,18 @@ fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>, mut view: ResMut<View>) {
         while sim.accumulator >= 1.0 {
             sim.world.step();
             sim.accumulator -= 1.0;
+            for e in sim.world.events() {
+                if let Event::CitizenDied { at, need, .. } = e {
+                    sim.deaths += 1;
+                    view.status = Some(format!(
+                        "A citizen died of {} at ({}, {}, {})",
+                        need_name(*need),
+                        at.x,
+                        at.y,
+                        at.z
+                    ));
+                }
+            }
         }
     }
     if view
@@ -1175,9 +1198,12 @@ fn hud(
         .map(|pile| u32::from(pile.amount))
         .sum();
     s += &format!(
-        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)",
+        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Deaths {}",
         world.loose_goods(),
-        world.stockpile().len()
+        world.stockpile().len(),
+        world.stock(material::FOOD),
+        world.stock(material::DRINK),
+        sim.deaths,
     );
     if let (Some(a), Some(b)) = (view.drag_start, view.hover) {
         let size = |a: i32, b: i32| (a - b).abs() + 1;
@@ -1251,12 +1277,31 @@ fn hud(
             );
         }
     }
-    if let Some(c) = view.selected.and_then(|id| world.citizens().get(id)) {
+    if let Some((id, c)) = view
+        .selected
+        .and_then(|id| world.citizens().get(id).map(|c| (id, c)))
+    {
         s += &format!(
             "\nSelected citizen at ({}, {}, {})   ",
             c.pos.x, c.pos.y, c.pos.z
         );
         match c.job.and_then(|j| world.jobs().get(j)) {
+            _ if world.asleep(id) => s += "Sleeping",
+            _ if c.errand.is_some() => {
+                let e = c.errand.expect("checked");
+                let verb = match e.need {
+                    Need::Hunger => "eat",
+                    Need::Thirst => "drink",
+                    Need::Sleep => "sleep",
+                };
+                s += &format!(
+                    "Going to {verb} at ({}, {}, {}), {} steps away",
+                    e.at.x,
+                    e.at.y,
+                    e.at.z,
+                    c.path.len()
+                );
+            }
             Some(job) => {
                 s += &format!(
                     "{} at ({}, {}, {}), {}",
@@ -1290,8 +1335,36 @@ fn hud(
                 None => s += "idle",
             },
         }
+        s += "\n";
+        s += &Need::ALL
+            .map(|need| {
+                format!(
+                    "{} {} ({} ticks to next)",
+                    need_name(need),
+                    stage_name(c.needs.stage(need)),
+                    c.needs.ticks_to_next(need)
+                )
+            })
+            .join("   ");
     }
     text.0 = s;
+}
+
+fn need_name(need: Need) -> &'static str {
+    match need {
+        Need::Hunger => "hunger",
+        Need::Thirst => "thirst",
+        Need::Sleep => "exhaustion",
+    }
+}
+
+fn stage_name(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Fine => "fine",
+        Stage::Seek => "rising",
+        Stage::Urgent => "urgent",
+        Stage::Critical => "critical",
+    }
 }
 
 /// Most preview cells drawn at once, so a huge drag stays cheap.
@@ -1507,5 +1580,18 @@ mod tests {
         view.capture(&sim.world, Area::single(Pos::new(0, 0, 0)));
         assert_eq!(view.stamps.len(), n);
         assert!(view.status.is_some());
+    }
+
+    #[test]
+    fn the_embark_brings_food_and_drink_that_keeps_everyone_alive() {
+        let mut sim = new_sim(1);
+        assert_eq!(sim.world.stock(material::FOOD), u32::from(START_SUPPLIES));
+        assert_eq!(sim.world.stock(material::DRINK), u32::from(START_SUPPLIES));
+        let limit = u64::from(sim::NEEDS[Need::Thirst as usize].limit);
+        for _ in 0..limit + 100 {
+            sim.world.step();
+        }
+        assert_eq!(sim.world.citizens().len(), START_CITIZENS as usize);
+        assert!(sim.world.stock(material::DRINK) < u32::from(START_SUPPLIES));
     }
 }

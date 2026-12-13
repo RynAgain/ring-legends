@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use sim::{
     Area, CHUNK, Command, DigKind, DigOrder, Event, Labors, Map, Pos, Priority, Rng, Select, Stamp,
-    World,
+    World, material,
 };
 
 struct Args {
@@ -46,6 +46,8 @@ const SURFACE: i32 = 12;
 struct Report {
     dug: u64,
     hauled: u64,
+    met: u64,
+    died: u64,
     open_jobs: usize,
     p50_us: f64,
     p99_us: f64,
@@ -68,7 +70,21 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut times = Vec::with_capacity(args.ticks as usize);
     let mut dug = 0;
     let mut hauled = 0;
+    let mut met = 0;
+    let mut died = 0;
     for tick in 0..args.ticks {
+        if tick % 1_000 == 0 {
+            for material in [material::FOOD, material::DRINK] {
+                for _ in 0..10 {
+                    let at = Pos::new(rng.range_i32(0, sx), rng.range_i32(0, sy), SURFACE);
+                    world.submit(Command::AddGoods {
+                        at,
+                        material,
+                        amount: 40,
+                    });
+                }
+            }
+        }
         if tick % 600 == 0 {
             let (x, y) = (rng.range_i32(0, sx), rng.range_i32(0, sy));
             let area = Area::new(Pos::new(x, y, SURFACE - 4), Pos::new(x, y, SURFACE));
@@ -175,6 +191,13 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             .iter()
             .filter(|e| matches!(e, Event::Hauled { .. }))
             .count() as u64;
+        for e in world.events() {
+            match e {
+                Event::NeedMet { .. } => met += 1,
+                Event::CitizenDied { .. } => died += 1,
+                _ => {}
+            }
+        }
 
         if tick % 100 == 0 {
             world
@@ -189,6 +212,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     Ok(Report {
         dug,
         hauled,
+        met,
+        died,
         open_jobs: world.jobs().len(),
         p50_us: pct(0.50),
         p99_us: pct(0.99),
@@ -207,7 +232,7 @@ fn main() -> ExitCode {
     if cfg!(debug_assertions) {
         eprintln!("note: debug build, timings are not meaningful. Use --release.");
     }
-    println!("seed      dug   hauled  open_jobs   p50_us   p99_us   max_us");
+    println!("seed      dug   hauled      met   died  open_jobs   p50_us   p99_us   max_us");
     let mut failed = false;
     for seed in 0..args.seeds {
         match soak(seed, &args) {
@@ -217,9 +242,11 @@ fn main() -> ExitCode {
                     .is_some_and(|limit| r.p99_us / 1000.0 > limit);
                 failed |= over;
                 println!(
-                    "{seed:>4} {:>8} {:>8} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
+                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
                     r.dug,
                     r.hauled,
+                    r.met,
+                    r.died,
                     r.open_jobs,
                     r.p50_us,
                     r.p99_us,

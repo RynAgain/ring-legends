@@ -12,6 +12,10 @@ use crate::{Area, Event, Labors, MaterialId, Pos};
 pub const CARRY: u16 = 10;
 /// Units one stockpile tile holds.
 pub const STOCKPILE_CAPACITY: u16 = 40;
+/// Path searches one assignment pass may spend on hauls. When a lot of
+/// goods appear at once, the haulers past this wait for a later pass
+/// instead of all searching in one tick.
+pub const HAUL_SEARCHES_PER_PASS: u32 = 12;
 
 /// Bulk goods of one material lying on a tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,7 +113,7 @@ impl World {
         }
     }
 
-    fn prune(&mut self, p: Pos) {
+    pub(super) fn prune(&mut self, p: Pos) {
         if self.piles.get(&p).is_some_and(Pile::idle) {
             self.piles.remove(&p);
         }
@@ -207,15 +211,20 @@ impl World {
         });
         let mut no_room: Vec<MaterialId> = Vec::new();
         let mut empty_regions: Vec<u32> = Vec::new();
-        for index in 0..self.citizens.slot_count() {
+        let mut budget = HAUL_SEARCHES_PER_PASS;
+        // Start each pass at a different citizen, so the budget does not
+        // always favour the same ones.
+        let slots = self.citizens.slot_count();
+        let first = (self.tick / super::ASSIGN_PERIOD) as usize % slots.max(1);
+        for index in (first..slots).chain(0..first) {
+            if budget == 0 {
+                break;
+            }
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
             };
             let citizen = self.citizens.get(cid).expect("live");
-            if citizen.job.is_some()
-                || citizen.haul.is_some()
-                || !citizen.labors.contains(Labors::HAULING)
-            {
+            if !citizen.idle() || !citizen.labors.contains(Labors::HAULING) {
                 continue;
             }
             let start = citizen.pos;
@@ -228,6 +237,7 @@ impl World {
             {
                 continue;
             }
+            budget -= 1;
             let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
             let (piles, stockpile) = (&self.piles, &self.stockpile);
             let source = self.search.best(&self.map, start, &mut path, 0, |p| {

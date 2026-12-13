@@ -6,7 +6,7 @@ A colony simulation game written in Rust: a deep colony loop in a living, simula
 
 | Crate | Purpose |
 |---|---|
-| `crates/sim` | Headless, deterministic simulation: chunked 3D map with hidden rock and ore veins, citizens with labors, prioritised dig jobs and blueprints, bulk goods, floor stockpiles and hauling, stamps, commands, invariants |
+| `crates/sim` | Headless, deterministic simulation: chunked 3D map with hidden rock and ore veins, citizens with labors, prioritised dig jobs and blueprints, bulk goods, floor stockpiles and hauling, stamps, walkable regions, hunger, thirst and sleep, commands, invariants |
 | `crates/tools` | `soak` harness: many seeds and ticks with random orders, invariant checks, tick-time percentiles |
 | `crates/game` | Bevy client: map rendering with z-slicing, camera, selection, drag-to-designate |
 

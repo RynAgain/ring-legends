@@ -1,10 +1,12 @@
 mod haul;
+mod needs;
 mod stamps;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub use haul::{CARRY, Haul, Pile, STOCKPILE_CAPACITY};
+pub use haul::{CARRY, HAUL_SEARCHES_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
+pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
 
 use crate::path::Search;
 use crate::reach::Reach;
@@ -31,13 +33,16 @@ pub struct Citizen {
     pub path: Vec<Pos>,
     pub move_cooldown: u32,
     pub labors: Labors,
-    /// A haul in progress. A citizen has a dig job or a haul, never both.
+    /// A haul in progress. A citizen has at most one of a dig job, a haul
+    /// and an errand.
     pub haul: Option<Haul>,
+    pub needs: Needs,
+    pub errand: Option<Errand>,
 }
 
 impl Citizen {
     pub fn idle(&self) -> bool {
-        self.job.is_none() && self.haul.is_none()
+        self.job.is_none() && self.haul.is_none() && self.errand.is_none()
     }
 }
 
@@ -81,6 +86,9 @@ pub enum Violation {
     GoodsMismatch {
         at: Pos,
     },
+    CitizenBusyTwice {
+        citizen: CitizenId,
+    },
     /// Walkable regions disagree with a fresh build from the map.
     RegionMismatch,
 }
@@ -108,6 +116,12 @@ impl fmt::Display for Violation {
             }
             Violation::DesignationMismatch { at } => {
                 write!(f, "designation flag and job list disagree at {at:?}")
+            }
+            Violation::CitizenBusyTwice { citizen } => {
+                write!(
+                    f,
+                    "citizen {citizen:?} has more than one of job, haul and errand"
+                )
             }
             Violation::RegionMismatch => write!(f, "walkable regions are out of date"),
             Violation::GoodsMismatch { at } => {
@@ -143,6 +157,8 @@ pub struct World {
     /// Changes when regions change or citizens come or go, so clients know
     /// when reachability may differ.
     reach_version: u64,
+    /// Citizens ever spawned, to spread their starting needs.
+    spawned: u32,
     /// Regions searched to the end in this assignment round.
     regions: Vec<Region>,
     /// Scratch list of the open jobs a search passed.
@@ -172,6 +188,7 @@ impl World {
             search,
             reach,
             reach_version: 0,
+            spawned: 0,
             regions: Vec::new(),
             passed: Vec::new(),
         }
@@ -218,10 +235,14 @@ impl World {
     pub fn step(&mut self) {
         self.events.clear();
         self.apply_pending();
+        self.update_needs();
 
         if self.tick.is_multiple_of(ASSIGN_PERIOD) {
+            // Work first, so a citizen between jobs only breaks off once
+            // a need is urgent, not at every pause.
             self.assign_jobs();
             self.assign_hauls();
+            self.assign_errands();
         }
         self.move_citizens();
         self.work();
@@ -246,7 +267,10 @@ impl World {
                         move_cooldown: 0,
                         labors: Labors::default(),
                         haul: None,
+                        needs: Needs::staggered(self.spawned),
+                        errand: None,
                     });
+                    self.spawned += 1;
                     self.reach_version += 1;
                     self.events.push(Event::CitizenSpawned { citizen, at });
                 } else {
@@ -272,6 +296,16 @@ impl World {
                 }
                 if !labors.contains(Labors::HAULING) {
                     self.drop_haul(citizen);
+                }
+            }
+            Command::AddGoods {
+                at,
+                material,
+                amount,
+            } => {
+                if self.map.walkable(at) && amount > 0 {
+                    self.goods_version += 1;
+                    self.drop_goods(at, material, amount);
                 }
             }
             Command::PlaceStamp {
@@ -542,6 +576,10 @@ impl World {
                 self.work_haul(cid);
                 continue;
             }
+            if citizen.errand.is_some() {
+                self.work_errand(cid);
+                continue;
+            }
             let Some(job_id) = citizen.job else {
                 continue;
             };
@@ -660,6 +698,7 @@ impl World {
         self.drop_haul(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
+        citizen.errand = None;
         let Some(job_id) = citizen.job.take() else {
             return;
         };
@@ -726,6 +765,10 @@ impl World {
             {
                 return Err(Violation::CitizenJobMissing { citizen: cid, job });
             }
+            let roles = [c.job.is_some(), c.haul.is_some(), c.errand.is_some()];
+            if roles.iter().filter(|&&r| r).count() > 1 {
+                return Err(Violation::CitizenBusyTwice { citizen: cid });
+            }
         }
         let mut open = [0; Priority::LEVELS];
         for (jid, job) in self.jobs.iter() {
@@ -786,6 +829,13 @@ impl World {
             h.write(c.path.len() as u64);
             h.write(u64::from(c.move_cooldown));
             h.write(u64::from(c.labors.bits()));
+            for need in Need::ALL {
+                h.write(u64::from(c.needs.get(need)));
+            }
+            if let Some(e) = c.errand {
+                h.write(e.need as u64);
+                h.pos(e.at);
+            }
             if let Some(haul) = c.haul {
                 h.pos(haul.from);
                 h.pos(haul.to);

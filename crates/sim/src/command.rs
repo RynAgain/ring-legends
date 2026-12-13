@@ -1,4 +1,4 @@
-use crate::{CitizenId, JobId, MaterialId, Pos, Stamp};
+use crate::{CitizenId, JobId, MaterialId, Need, Pos, Stamp};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DigKind {
@@ -230,6 +230,13 @@ pub enum Command {
     },
     /// Every layer of `stamp` with its anchor at `at`. Stockpile cells on
     /// tiles still to be dug become stockpile when the dig is done.
+    /// Drops goods at `at`, or on the nearest tile that takes them, as
+    /// embark supplies or for testing.
+    AddGoods {
+        at: Pos,
+        material: MaterialId,
+        amount: u16,
+    },
     PlaceStamp {
         stamp: Stamp,
         at: Pos,
@@ -267,6 +274,15 @@ pub enum Event {
         to: Pos,
         material: MaterialId,
         amount: u16,
+    },
+    NeedMet {
+        citizen: CitizenId,
+        need: Need,
+    },
+    CitizenDied {
+        citizen: CitizenId,
+        at: Pos,
+        need: Need,
     },
 }
 

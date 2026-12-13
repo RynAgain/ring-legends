@@ -94,6 +94,8 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::SOIL => "soil",
         material::STONE => "stone",
         material::ORE => "ore",
+        material::FOOD => "food",
+        material::DRINK => "drink",
         _ => "unknown",
     }
 }
@@ -101,6 +103,8 @@ pub fn material_name(m: MaterialId) -> &'static str {
 pub fn goods_color(m: MaterialId) -> Rgb {
     match m {
         material::ORE => [222, 182, 64],
+        material::FOOD => [196, 120, 64],
+        material::DRINK => [80, 150, 230],
         m => scale(material_color(m), 1.3),
     }
 }

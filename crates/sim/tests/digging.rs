@@ -1,6 +1,7 @@
 use sim::{
-    Area, Command, DIG_TICKS, DigKind, DigOrder, Event, Labors, Map, Pos, Priority, Replay, Rng,
-    Select, Shape, Tile, World, material,
+    ASSIGN_PERIOD, Area, CARRY, Command, DIG_TICKS, DigKind, DigOrder, Event,
+    HAUL_SEARCHES_PER_PASS, Labors, Map, Pos, Priority, Replay, Rng, Select, Shape, Tile, World,
+    material,
 };
 
 const SURFACE: i32 = 10;
@@ -615,4 +616,33 @@ fn removing_a_stockpile_mid_haul_keeps_every_unit() {
     run(&mut w, 300);
     assert_eq!(total_goods(&w), 5);
     assert!(w.citizens().iter().all(|(_, c)| c.haul.is_none()));
+}
+
+#[test]
+fn a_flood_of_goods_is_assigned_to_haulers_over_several_passes() {
+    let mut w = world(4);
+    for x in 0..30 {
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(x, 1, SURFACE),
+        });
+        w.submit(Command::AddGoods {
+            at: Pos::new(x, 20, SURFACE),
+            material: material::STONE,
+            amount: CARRY,
+        });
+    }
+    w.submit(Command::SetStockpile {
+        area: Area::new(Pos::new(0, 25, SURFACE), Pos::new(29, 26, SURFACE)),
+        on: true,
+    });
+    let hauling = |w: &World| {
+        w.citizens()
+            .iter()
+            .filter(|(_, c)| c.haul.is_some())
+            .count()
+    };
+    run(&mut w, 1);
+    assert_eq!(hauling(&w), HAUL_SEARCHES_PER_PASS as usize);
+    run(&mut w, ASSIGN_PERIOD * 2);
+    assert_eq!(hauling(&w), 30);
 }
