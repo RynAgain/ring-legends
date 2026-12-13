@@ -5,7 +5,7 @@ mod stamps;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub use haul::{CARRY, HAUL_SEARCHES_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
+pub use haul::{CARRY, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
 
 use crate::path::Search;

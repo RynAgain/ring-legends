@@ -5,6 +5,8 @@
 //! the source and the room it will fill at the stockpile, so two haulers
 //! never plan on the same units or the same space.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::{CitizenId, World};
 use crate::{Area, Event, Labors, MaterialId, Pos};
 
@@ -12,10 +14,9 @@ use crate::{Area, Event, Labors, MaterialId, Pos};
 pub const CARRY: u16 = 10;
 /// Units one stockpile tile holds.
 pub const STOCKPILE_CAPACITY: u16 = 40;
-/// Path searches one assignment pass may spend on hauls. When a lot of
-/// goods appear at once, the haulers past this wait for a later pass
-/// instead of all searching in one tick.
-pub const HAUL_SEARCHES_PER_PASS: u32 = 12;
+/// Trips one assignment pass hands out. When a lot of goods appear at
+/// once, the rest wait for the next pass rather than spike one tick.
+pub const HAUL_TRIPS_PER_PASS: usize = 12;
 
 /// Bulk goods of one material lying on a tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,109 +192,165 @@ impl World {
         }
     }
 
-    /// Gives idle haulers a haul: the nearest loose pile with unclaimed
-    /// goods, taken to the nearest stockpile tile with room for them.
+    /// Gives idle haulers hauls. Each loose pile with unclaimed goods
+    /// looks for a stockpile tile with room, then for its nearest idle
+    /// hauler, so one search per trip is short however many haulers
+    /// wait, and the long search to a stockpile is shared by every trip
+    /// from the same pile.
     pub(super) fn assign_hauls(&mut self) {
         if self.stockpile.is_empty() || self.piles.is_empty() {
             return;
         }
-        let has_goods = self.regions_with(|w, mark| {
-            for (&p, pile) in &w.piles {
-                if pile.amount > pile.reserved && !w.stockpile.contains(&p) {
-                    mark(p);
-                }
+        let mut waiting: BTreeMap<Pos, Vec<CitizenId>> = BTreeMap::new();
+        for (cid, c) in self.citizens.iter() {
+            if c.idle() && c.labors.contains(Labors::HAULING) {
+                waiting.entry(c.pos).or_default().push(cid);
             }
-        });
-        let has_room = self.regions_with(|w, mark| {
-            for &p in &w.stockpile {
+        }
+        if waiting.is_empty() {
+            return;
+        }
+        let has_hauler = self.regions_with(|_, mark| {
+            for &p in waiting.keys() {
                 mark(p);
             }
         });
-        let mut no_room: Vec<MaterialId> = Vec::new();
-        let mut empty_regions: Vec<u32> = Vec::new();
-        let mut budget = HAUL_SEARCHES_PER_PASS;
-        // Start each pass at a different citizen, so the budget does not
-        // always favour the same ones.
-        let slots = self.citizens.slot_count();
-        let first = (self.tick / super::ASSIGN_PERIOD) as usize % slots.max(1);
-        for index in (first..slots).chain(0..first) {
-            if budget == 0 {
+        // An empty stockpile tile takes any material, a used one only its
+        // own while it has room. Knowing this up front spares a search of
+        // a whole region to learn its stockpiles are full.
+        let mut takes_any = vec![false; self.reach.labels()];
+        let mut takes: BTreeSet<(u32, MaterialId)> = BTreeSet::new();
+        for &p in &self.stockpile {
+            let Some(region) = self.reach.region(&self.map, p) else {
+                continue;
+            };
+            match self.piles.get(&p) {
+                Some(pile) if !pile.idle() => {
+                    if pile.amount + pile.incoming < STOCKPILE_CAPACITY {
+                        takes.insert((region, pile.material));
+                    }
+                }
+                _ => takes_any[region as usize] = true,
+            }
+        }
+        let has_room = |region: u32, material| {
+            takes_any[region as usize] || takes.contains(&(region, material))
+        };
+        let sources: Vec<Pos> = self
+            .piles
+            .iter()
+            .filter(|&(p, pile)| pile.amount > pile.reserved && !self.stockpile.contains(p))
+            .map(|(&p, _)| p)
+            .filter(|&p| self.in_regions(&has_hauler, p))
+            .collect();
+        let mut no_room: Vec<(u32, MaterialId)> = Vec::new();
+        let mut trips = 0;
+        // Start each pass at a different pile, so the trip budget does
+        // not always favour the same corner of the map.
+        let first = (self.tick / super::ASSIGN_PERIOD) as usize % sources.len().max(1);
+        for &from in sources[first..].iter().chain(&sources[..first]) {
+            let material = self.piles[&from].material;
+            let region = self.reach.region(&self.map, from).expect("walkable");
+            if !has_room(region, material) || no_room.contains(&(region, material)) {
+                continue;
+            }
+            let mut dest = None;
+            while !waiting.is_empty() && trips < HAUL_TRIPS_PER_PASS {
+                let pile = self.piles[&from];
+                if pile.amount <= pile.reserved {
+                    break;
+                }
+                let (to, room) = match dest {
+                    Some((to, room)) if room > 0 => (to, room),
+                    _ => match self.room_for(from, material) {
+                        Some(found) => found,
+                        None => {
+                            no_room.push((region, material));
+                            break;
+                        }
+                    },
+                };
+                let Some((cid, path)) = self.nearest_hauler(from, &mut waiting) else {
+                    break;
+                };
+                trips += 1;
+                let amount = (pile.amount - pile.reserved).min(room).min(CARRY);
+                dest = Some((to, room - amount));
+                self.piles.get_mut(&from).expect("source").reserved += amount;
+                let pile = self.piles.entry(to).or_insert(Pile {
+                    material,
+                    amount: 0,
+                    reserved: 0,
+                    incoming: 0,
+                });
+                pile.material = material;
+                pile.incoming += amount;
+                let citizen = self.citizens.get_mut(cid).expect("live");
+                citizen.path = path;
+                citizen.haul = Some(Haul {
+                    from,
+                    to,
+                    material,
+                    amount,
+                    carrying: false,
+                });
+            }
+            if waiting.is_empty() || trips == HAUL_TRIPS_PER_PASS {
                 break;
             }
-            let Some(cid) = self.citizens.id_at(index) else {
-                continue;
-            };
-            let citizen = self.citizens.get(cid).expect("live");
-            if !citizen.idle() || !citizen.labors.contains(Labors::HAULING) {
-                continue;
-            }
-            let start = citizen.pos;
-            if !self.in_regions(&has_goods, start) || !self.in_regions(&has_room, start) {
-                continue;
-            }
-            if empty_regions
-                .iter()
-                .any(|&s| self.search.visited_by(&self.map, start, s))
-            {
-                continue;
-            }
-            budget -= 1;
-            let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-            let (piles, stockpile) = (&self.piles, &self.stockpile);
-            let source = self.search.best(&self.map, start, &mut path, 0, |p| {
-                let pile = piles.get(&p)?;
-                (pile.amount > pile.reserved
-                    && !stockpile.contains(&p)
-                    && !no_room.contains(&pile.material))
-                .then_some((0, (pile.material, pile.amount - pile.reserved)))
-            });
-            let Some((from, (_, (material, available)))) = source else {
-                if self.search.exhausted() {
-                    empty_regions.push(self.search.last_stamp());
-                }
-                self.citizens.get_mut(cid).expect("live").path = path;
-                continue;
-            };
-
-            let mut to_path = std::mem::take(&mut self.scratch_path);
-            let dest = self.search.best(&self.map, from, &mut to_path, 0, |p| {
-                if !stockpile.contains(&p) {
-                    return None;
-                }
-                let room = match piles.get(&p) {
-                    Some(pile) if !pile.accepts(material) => 0,
-                    Some(pile) => STOCKPILE_CAPACITY.saturating_sub(pile.amount + pile.incoming),
-                    None => STOCKPILE_CAPACITY,
-                };
-                (room > 0).then_some((0, room))
-            });
-            self.scratch_path = to_path;
-            let Some((to, (_, room))) = dest else {
-                no_room.push(material);
-                self.citizens.get_mut(cid).expect("live").path = path;
-                continue;
-            };
-
-            let amount = available.min(room).min(CARRY);
-            self.piles.get_mut(&from).expect("found").reserved += amount;
-            let dest = self.piles.entry(to).or_insert(Pile {
-                material,
-                amount: 0,
-                reserved: 0,
-                incoming: 0,
-            });
-            dest.material = material;
-            dest.incoming += amount;
-            let citizen = self.citizens.get_mut(cid).expect("live");
-            citizen.path = path;
-            citizen.haul = Some(Haul {
-                from,
-                to,
-                material,
-                amount,
-                carrying: false,
-            });
         }
+    }
+
+    /// The nearest stockpile tile from `from` with room for `material`,
+    /// and how much room it has.
+    fn room_for(&mut self, from: Pos, material: MaterialId) -> Option<(Pos, u16)> {
+        let mut path = std::mem::take(&mut self.scratch_path);
+        let (piles, stockpile) = (&self.piles, &self.stockpile);
+        let found = self.search.best(&self.map, from, &mut path, 0, |p| {
+            if !stockpile.contains(&p) {
+                return None;
+            }
+            let room = match piles.get(&p) {
+                Some(pile) if !pile.accepts(material) => 0,
+                Some(pile) => STOCKPILE_CAPACITY.saturating_sub(pile.amount + pile.incoming),
+                None => STOCKPILE_CAPACITY,
+            };
+            (room > 0).then_some((0, room))
+        });
+        self.scratch_path = path;
+        found.map(|(to, (_, room))| (to, room))
+    }
+
+    /// Takes the idle hauler nearest to `pile` off `waiting`, with their
+    /// path to it. Steps are symmetric, so the search runs from the pile
+    /// and its path is turned around.
+    fn nearest_hauler(
+        &mut self,
+        pile: Pos,
+        waiting: &mut BTreeMap<Pos, Vec<CitizenId>>,
+    ) -> Option<(CitizenId, Vec<Pos>)> {
+        let mut back = std::mem::take(&mut self.scratch_path);
+        let found = self.search.best(&self.map, pile, &mut back, 0, |p| {
+            waiting.contains_key(&p).then_some((0, ()))
+        });
+        let at = found.map(|(at, _)| at);
+        let path = at.map(|_| {
+            // `back` runs hauler first, pile excluded. The hauler wants
+            // pile first, their own tile excluded.
+            let mut path: Vec<Pos> = back.iter().skip(1).rev().copied().collect();
+            if !back.is_empty() {
+                path.insert(0, pile);
+            }
+            path
+        });
+        self.scratch_path = back;
+        let at = at?;
+        let here = waiting.get_mut(&at).expect("found");
+        let cid = here.remove(0);
+        if here.is_empty() {
+            waiting.remove(&at);
+        }
+        Some((cid, path.expect("found")))
     }
 
     /// Picks up or delivers for a hauler who has reached the end of a path.

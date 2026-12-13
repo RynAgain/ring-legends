@@ -1,7 +1,6 @@
 use sim::{
-    ASSIGN_PERIOD, Area, CARRY, Command, DIG_TICKS, DigKind, DigOrder, Event,
-    HAUL_SEARCHES_PER_PASS, Labors, Map, Pos, Priority, Replay, Rng, Select, Shape, Tile, World,
-    material,
+    Area, CARRY, Command, DIG_TICKS, DigKind, DigOrder, Event, HAUL_TRIPS_PER_PASS, Labors, Map,
+    Pos, Priority, Replay, Rng, Select, Shape, Tile, World, material,
 };
 
 const SURFACE: i32 = 10;
@@ -619,7 +618,7 @@ fn removing_a_stockpile_mid_haul_keeps_every_unit() {
 }
 
 #[test]
-fn a_flood_of_goods_is_assigned_to_haulers_over_several_passes() {
+fn a_flood_of_goods_is_handed_out_over_passes_from_pile_to_hauler() {
     let mut w = world(4);
     for x in 0..30 {
         w.submit(Command::SpawnCitizen {
@@ -635,14 +634,55 @@ fn a_flood_of_goods_is_assigned_to_haulers_over_several_passes() {
         area: Area::new(Pos::new(0, 25, SURFACE), Pos::new(29, 26, SURFACE)),
         on: true,
     });
-    let hauling = |w: &World| {
-        w.citizens()
-            .iter()
-            .filter(|(_, c)| c.haul.is_some())
-            .count()
-    };
     run(&mut w, 1);
-    assert_eq!(hauling(&w), HAUL_SEARCHES_PER_PASS as usize);
-    run(&mut w, ASSIGN_PERIOD * 2);
-    assert_eq!(hauling(&w), 30);
+    let hauling = w
+        .citizens()
+        .iter()
+        .filter(|(_, c)| c.haul.is_some())
+        .count();
+    assert_eq!(
+        hauling, HAUL_TRIPS_PER_PASS,
+        "one pass hands out its budget"
+    );
+    let passes = 30_usize.div_ceil(HAUL_TRIPS_PER_PASS) as u64 - 1;
+    run(&mut w, sim::ASSIGN_PERIOD * passes);
+    for (_, c) in w.citizens().iter() {
+        let haul = c.haul.expect("everyone hauls");
+        assert_eq!(
+            c.path.first(),
+            Some(&haul.from),
+            "the path ends at the pile"
+        );
+        let next = *c.path.last().unwrap();
+        assert!((next.x - c.pos.x).abs() <= 1 && (next.y - c.pos.y).abs() <= 1);
+    }
+    run(&mut w, 1_000);
+    assert_eq!(w.loose_goods(), 0);
+}
+
+#[test]
+fn a_hauler_standing_on_goods_takes_them_without_moving() {
+    let mut w = world(4);
+    let at = Pos::new(3, 3, SURFACE);
+    w.submit(Command::SpawnCitizen { at });
+    w.submit(Command::AddGoods {
+        at,
+        material: material::STONE,
+        amount: 5,
+    });
+    w.submit(Command::SetStockpile {
+        area: Area::single(Pos::new(8, 3, SURFACE)),
+        on: true,
+    });
+    run(&mut w, 1);
+    let c = w.citizens().iter().next().unwrap().1;
+    let haul = c.haul.unwrap();
+    assert_eq!(
+        (haul.from, haul.carrying),
+        (at, true),
+        "picked up on the spot"
+    );
+    assert_eq!(c.pos, at);
+    run(&mut w, 200);
+    assert_eq!(w.loose_goods(), 0);
 }
