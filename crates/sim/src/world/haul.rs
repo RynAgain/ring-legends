@@ -193,6 +193,18 @@ impl World {
         if self.stockpile.is_empty() || self.piles.is_empty() {
             return;
         }
+        let has_goods = self.regions_with(|w, mark| {
+            for (&p, pile) in &w.piles {
+                if pile.amount > pile.reserved && !w.stockpile.contains(&p) {
+                    mark(p);
+                }
+            }
+        });
+        let has_room = self.regions_with(|w, mark| {
+            for &p in &w.stockpile {
+                mark(p);
+            }
+        });
         let mut no_room: Vec<MaterialId> = Vec::new();
         let mut empty_regions: Vec<u32> = Vec::new();
         for index in 0..self.citizens.slot_count() {
@@ -207,6 +219,9 @@ impl World {
                 continue;
             }
             let start = citizen.pos;
+            if !self.in_regions(&has_goods, start) || !self.in_regions(&has_room, start) {
+                continue;
+            }
             if empty_regions
                 .iter()
                 .any(|&s| self.search.visited_by(&self.map, start, s))

@@ -109,6 +109,31 @@ fn unreachable_jobs_are_never_assigned() {
     );
     assert!(w.jobs().iter().all(|(_, j)| j.worker.is_none()));
     assert_eq!(w.jobs().len(), 9);
+    assert_eq!(w.unreachable_jobs().len(), 9);
+}
+
+#[test]
+fn digging_a_way_in_makes_jobs_reachable() {
+    let mut w = room_with_vein();
+    let far = Pos::new(12, 2, 5);
+    w.submit(Command::Designate {
+        area: Area::single(far),
+        order: DigOrder::new(DigKind::Floor),
+    });
+    w.apply_pending();
+    assert_eq!(w.unreachable_jobs().len(), 1);
+    assert!(!w.connected(Pos::new(0, 0, 5), Pos::new(11, 2, 5)));
+
+    w.submit(Command::Designate {
+        area: Area::new(Pos::new(5, 2, 5), Pos::new(11, 2, 5)),
+        order: DigOrder::new(DigKind::Floor),
+    });
+    run(&mut w, 1_500);
+    assert!(w.connected(Pos::new(0, 0, 5), Pos::new(11, 2, 5)));
+    assert!(
+        w.jobs().is_empty(),
+        "the far tile was dug once the tunnel reached it"
+    );
 }
 
 #[test]

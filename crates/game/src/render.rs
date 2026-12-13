@@ -12,6 +12,8 @@ const OPEN_DARK: Rgb = [18, 20, 28];
 const GLYPH: Rgb = [235, 225, 195];
 const UNKNOWN: Rgb = [34, 32, 38];
 const DIGIT_BACK: Rgb = [16, 16, 20];
+/// Digit plate of a designation no citizen can reach.
+const UNREACHABLE_BACK: Rgb = [150, 24, 24];
 
 /// A designation as drawn: what, how urgent, and whether it is only planned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +21,7 @@ pub struct Mark {
     pub kind: DigKind,
     pub priority: Priority,
     pub blueprint: bool,
+    pub unreachable: bool,
 }
 
 /// Goods lying on a tile as drawn: the material and how full the tile
@@ -65,7 +68,7 @@ const DIGITS: [[u8; 5]; 7] = [
 
 /// Colour of the priority digit in the tile's top-left corner, if this
 /// pixel belongs to it: a dark plate with the digit on top.
-fn digit_pixel(level: u8, px: i32, py: i32, ink: Rgb) -> Option<Rgb> {
+fn digit_pixel(level: u8, px: i32, py: i32, ink: Rgb, back: Rgb) -> Option<Rgb> {
     if !(1..=5).contains(&px) || !(1..=7).contains(&py) {
         return None;
     }
@@ -73,7 +76,7 @@ fn digit_pixel(level: u8, px: i32, py: i32, ink: Rgb) -> Option<Rgb> {
     let on = (0..3).contains(&dx)
         && (0..5).contains(&dy)
         && DIGITS[usize::from(level - 1)][dy as usize] >> (2 - dx) & 1 == 1;
-    Some(if on { ink } else { DIGIT_BACK })
+    Some(if on { ink } else { back })
 }
 
 pub fn material_color(m: MaterialId) -> Rgb {
@@ -305,10 +308,15 @@ fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [u8], row: usize, ox: i3
                 c = g;
             }
             if let Some(mark) = decor.mark {
+                let back = if mark.unreachable {
+                    UNREACHABLE_BACK
+                } else {
+                    DIGIT_BACK
+                };
                 let color = dig_color(mark.kind);
                 let edge = px == 0 || py == 0 || px == TILE - 1 || py == TILE - 1;
                 let dash = (px + py) % 6 < 3;
-                c = if let Some(d) = digit_pixel(mark.priority.level(), px, py, color) {
+                c = if let Some(d) = digit_pixel(mark.priority.level(), px, py, color, back) {
                     d
                 } else if edge && dash {
                     color
@@ -403,7 +411,20 @@ mod tests {
             kind,
             priority: Priority::DEFAULT,
             blueprint: false,
+            unreachable: false,
         }
+    }
+
+    #[test]
+    fn unreachable_designations_get_a_red_plate() {
+        let map = seen_map(8);
+        let p = Pos::new(3, 3, 7);
+        let lost = Mark {
+            unreachable: true,
+            ..mark(DigKind::Floor)
+        };
+        let out = level(&map, 7, &[(p, lost)]);
+        assert_eq!(pixel(&map, &out, 3, 3, 1, 1), UNREACHABLE_BACK);
     }
 
     /// A layered map with everything revealed, so tests see real tiles.

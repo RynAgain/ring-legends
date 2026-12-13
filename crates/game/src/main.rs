@@ -364,8 +364,8 @@ struct MapArt {
     chunks: Vec<Handle<Image>>,
     chunks_wide: i32,
     cache: render::LevelCache,
-    /// Map, orders and goods versions and level last checked.
-    drawn: Option<(u64, u64, u64, i32)>,
+    /// Map, orders, goods and reach versions and level last checked.
+    drawn: Option<(u64, u64, u64, u64, i32)>,
 }
 
 #[derive(Component)]
@@ -931,16 +931,19 @@ fn draw_map(
         map.version(),
         world.orders_version(),
         world.goods_version(),
+        world.reach_version(),
         view.z,
     );
     if art.drawn == Some(key) {
         return;
     }
-    let jobs = sim.world.jobs().iter().map(|(_, j)| {
+    let lost = world.unreachable_jobs();
+    let jobs = sim.world.jobs().iter().map(|(id, j)| {
         let mark = Mark {
             kind: j.kind,
             priority: j.priority,
             blueprint: j.blueprint,
+            unreachable: lost.contains(&id),
         };
         (j.target, mark)
     });
@@ -1143,6 +1146,7 @@ fn hud(
         return;
     };
     let world = &sim.world;
+    let lost = world.unreachable_jobs();
     let depth = match view.z - SURFACE {
         0 => "surface".to_string(),
         d if d < 0 => format!("{} below surface", -d),
@@ -1154,7 +1158,7 @@ fn hud(
         format!("{}x", sim.speed + 1)
     };
     let mut s = format!(
-        "z {} ({depth})   Tool: {}   Speed: {speed}   Tick {}\nCitizens {}   Dig jobs {} ({} waiting, {} planned)",
+        "z {} ({depth})   Tool: {}   Speed: {speed}   Tick {}\nCitizens {}   Dig jobs {} ({} waiting, {} planned, {} unreachable)",
         view.z,
         view.tool.name(),
         world.tick(),
@@ -1162,6 +1166,7 @@ fn hud(
         world.jobs().len(),
         world.open_jobs(),
         world.jobs().iter().filter(|(_, j)| j.blueprint).count(),
+        lost.len(),
     );
     let stored: u32 = world
         .stockpile()
@@ -1229,12 +1234,14 @@ fn hud(
                 render::material_name(pile.material)
             );
         }
-        if let Some((_, job)) = world.jobs().iter().find(|(_, j)| j.target == p) {
+        if let Some((id, job)) = world.jobs().iter().find(|(_, j)| j.target == p) {
             s += &format!(
                 "   designated: {}, priority {}{}",
                 dig_name(job.kind),
                 job.priority.level(),
-                if job.blueprint {
+                if lost.contains(&id) {
+                    ", no citizen can reach it"
+                } else if job.blueprint {
                     ", planned only"
                 } else if job.worker.is_some() {
                     ", being worked"

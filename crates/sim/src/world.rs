@@ -7,6 +7,7 @@ use std::fmt;
 pub use haul::{CARRY, Haul, Pile, STOCKPILE_CAPACITY};
 
 use crate::path::Search;
+use crate::reach::Reach;
 use crate::{
     Area, Command, DigKind, DigOrder, Event, Id, Labors, Map, Pos, Priority, Select, Shape, Store,
     Tile, material,
@@ -63,11 +64,25 @@ impl Job {
 /// A broken rule of the world state. Soak tests fail on any of these.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Violation {
-    CitizenNotOnWalkable { citizen: CitizenId, at: Pos },
-    CitizenJobMissing { citizen: CitizenId, job: JobId },
-    ReservationMismatch { job: JobId },
-    DesignationMismatch { at: Pos },
-    GoodsMismatch { at: Pos },
+    CitizenNotOnWalkable {
+        citizen: CitizenId,
+        at: Pos,
+    },
+    CitizenJobMissing {
+        citizen: CitizenId,
+        job: JobId,
+    },
+    ReservationMismatch {
+        job: JobId,
+    },
+    DesignationMismatch {
+        at: Pos,
+    },
+    GoodsMismatch {
+        at: Pos,
+    },
+    /// Walkable regions disagree with a fresh build from the map.
+    RegionMismatch,
 }
 
 impl fmt::Display for Violation {
@@ -94,6 +109,7 @@ impl fmt::Display for Violation {
             Violation::DesignationMismatch { at } => {
                 write!(f, "designation flag and job list disagree at {at:?}")
             }
+            Violation::RegionMismatch => write!(f, "walkable regions are out of date"),
             Violation::GoodsMismatch { at } => {
                 write!(
                     f,
@@ -123,6 +139,10 @@ pub struct World {
     applying: Vec<Command>,
     events: Vec<Event>,
     search: Search,
+    reach: Reach,
+    /// Changes when regions change or citizens come or go, so clients know
+    /// when reachability may differ.
+    reach_version: u64,
     /// Regions searched to the end in this assignment round.
     regions: Vec<Region>,
     /// Scratch list of the open jobs a search passed.
@@ -132,6 +152,7 @@ pub struct World {
 impl World {
     pub fn new(map: Map) -> World {
         let search = Search::new(map.volume());
+        let reach = Reach::new(&map);
         World {
             tick: 0,
             map,
@@ -149,6 +170,8 @@ impl World {
             applying: Vec::new(),
             events: Vec::new(),
             search,
+            reach,
+            reach_version: 0,
             regions: Vec::new(),
             passed: Vec::new(),
         }
@@ -224,6 +247,7 @@ impl World {
                         labors: Labors::default(),
                         haul: None,
                     });
+                    self.reach_version += 1;
                     self.events.push(Event::CitizenSpawned { citizen, at });
                 } else {
                     self.events.push(Event::SpawnRejected { at });
@@ -396,6 +420,16 @@ impl World {
     /// and the result matches a full search.
     fn assign_jobs(&mut self) {
         self.regions.clear();
+        if self.open_jobs() == 0 {
+            return;
+        }
+        let has_work = self.regions_with(|w, mark| {
+            for (_, job) in w.jobs.iter().filter(|(_, j)| j.is_open()) {
+                for p in work_spots(&w.map, job) {
+                    mark(p);
+                }
+            }
+        });
         for index in 0..self.citizens.slot_count() {
             let Some(top) = self.open.iter().position(|&n| n > 0) else {
                 return;
@@ -408,6 +442,9 @@ impl World {
                 continue;
             }
             let start = citizen.pos;
+            if !self.in_regions(&has_work, start) {
+                continue;
+            }
             let region = self
                 .regions
                 .iter()
@@ -552,6 +589,13 @@ impl World {
                 self.displace_goods(job.target, below);
             }
         }
+        match job.kind {
+            DigKind::Floor | DigKind::Stair | DigKind::Ramp => {
+                self.reach.link(&self.map, job.target)
+            }
+            DigKind::Channel | DigKind::Remove => self.reach.rebuild(&self.map),
+        }
+        self.reach_version += 1;
         if yields {
             let drop_at = if job.kind == DigKind::Channel {
                 job.target.down()
@@ -627,6 +671,48 @@ impl World {
         });
     }
 
+    pub fn reach_version(&self) -> u64 {
+        self.reach_version
+    }
+
+    /// Whether someone standing at `a` can walk to `b`.
+    pub fn connected(&self, a: Pos, b: Pos) -> bool {
+        self.reach
+            .region(&self.map, a)
+            .is_some_and(|r| self.reach.region(&self.map, b) == Some(r))
+    }
+
+    /// Jobs no citizen can reach a tile to work from.
+    pub fn unreachable_jobs(&self) -> BTreeSet<JobId> {
+        let homes = self.regions_with(|w, mark| {
+            for (_, c) in w.citizens.iter() {
+                mark(c.pos);
+            }
+        });
+        self.jobs
+            .iter()
+            .filter(|(_, job)| !work_spots(&self.map, job).any(|p| self.in_regions(&homes, p)))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// A table by region label, set for every region `mark` is called on.
+    fn regions_with(&self, fill: impl FnOnce(&World, &mut dyn FnMut(Pos))) -> Vec<bool> {
+        let mut set = vec![false; self.reach.labels()];
+        fill(self, &mut |p| {
+            if let Some(r) = self.reach.region(&self.map, p) {
+                set[r as usize] = true;
+            }
+        });
+        set
+    }
+
+    fn in_regions(&self, set: &[bool], p: Pos) -> bool {
+        self.reach
+            .region(&self.map, p)
+            .is_some_and(|r| set[r as usize])
+    }
+
     pub fn check_invariants(&self) -> Result<(), Violation> {
         for (cid, c) in self.citizens.iter() {
             if !self.map.walkable(c.pos) {
@@ -658,6 +744,9 @@ impl World {
         }
         self.goods_consistent()
             .map_err(|at| Violation::GoodsMismatch { at })?;
+        if !self.reach.matches(&self.map) {
+            return Err(Violation::RegionMismatch);
+        }
         if let Some(&at) = self
             .planned_stockpile
             .iter()
@@ -797,6 +886,12 @@ fn neighbours_3d(p: Pos) -> impl Iterator<Item = Pos> {
                 .map(move |dx| p.offset(dx, dy, dz))
         })
     })
+}
+
+/// Tiles a citizen could stand on to work `job`.
+fn work_spots<'a>(map: &'a Map, job: &Job) -> impl Iterator<Item = Pos> + 'a {
+    let (target, kind) = (job.target, job.kind);
+    neighbours_3d(target).filter(move |&p| map.walkable(p) && workable_from(map, p, target, kind))
 }
 
 fn workable_from(map: &Map, at: Pos, target: Pos, kind: DigKind) -> bool {

@@ -5,6 +5,7 @@ mod command;
 mod map;
 mod path;
 mod pos;
+mod reach;
 mod replay;
 mod rng;
 mod stamp;
