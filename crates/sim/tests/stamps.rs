@@ -1,5 +1,6 @@
 use sim::{
-    Area, Command, DigKind, Event, Map, Pos, Priority, Rng, Shape, Stamp, Tile, World, material,
+    Area, Command, DigKind, Event, Furniture, Map, Pos, Priority, Rng, Shape, Stamp, Tile, World,
+    ZoneKind, material,
 };
 
 /// A walled-in floor room 5 by 5 at z 5 with one citizen, in solid stone.
@@ -146,4 +147,75 @@ fn stamps_stack_down_through_levels() {
     let targets: Vec<i32> = w.jobs().iter().map(|(_, j)| j.target.z).collect();
     assert_eq!(targets.len(), 3);
     assert!(targets.iter().all(|z| (8..=10).contains(z)));
+}
+
+/// A 3 by 2 bedroom east of the room, its bed in the top-left corner.
+fn bedroom() -> Stamp {
+    Stamp::from_text("stamp Bed\nlevel 0\nmmm\nmmm\nrooms 0\nBbb\nbbb\n").unwrap()
+}
+
+#[test]
+fn a_bedroom_stamp_zones_at_once_and_builds_its_bed_once_dug() {
+    let mut w = room();
+    place(&mut w, &bedroom(), Pos::new(5, 1, 5), false);
+    let bed = Pos::new(5, 1, 5);
+    assert_eq!(w.jobs().len(), 6);
+    assert_eq!(w.planned_sites().get(&bed), Some(&Furniture::Bed));
+    assert!(w.sites().is_empty());
+    let zones: Vec<_> = w.zones().iter().map(|(_, z)| (z.kind, z.area)).collect();
+    assert_eq!(
+        zones,
+        [(
+            ZoneKind::Bedroom,
+            Area::new(Pos::new(5, 1, 5), Pos::new(7, 2, 5))
+        )]
+    );
+
+    let events = run(&mut w, 4_000);
+    assert!(w.jobs().is_empty());
+    assert!(w.planned_sites().is_empty());
+    assert_eq!(w.furniture().get(&bed), Some(&Furniture::Bed));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Built { at, .. } if *at == bed))
+    );
+}
+
+#[test]
+fn cancelling_the_dig_drops_the_planned_bed() {
+    let mut w = room();
+    place(&mut w, &bedroom(), Pos::new(5, 1, 5), true);
+    w.submit(Command::CancelDesignation {
+        area: Area::single(Pos::new(5, 1, 5)),
+    });
+    run(&mut w, 1);
+    assert!(w.planned_sites().is_empty());
+    assert!(w.sites().is_empty());
+}
+
+#[test]
+fn capture_keeps_beds_sites_and_zones() {
+    let mut w = room();
+    for (at, plan) in [(Pos::new(0, 0, 5), false), (Pos::new(1, 0, 5), true)] {
+        let furniture = Furniture::Bed;
+        let area = Area::single(at);
+        w.submit(if plan {
+            Command::PlanFurniture { area, furniture }
+        } else {
+            Command::PlaceFurniture { area, furniture }
+        });
+    }
+    w.submit(Command::SetZone {
+        area: Area::new(Pos::new(0, 0, 5), Pos::new(2, 1, 5)),
+        zone: Some(ZoneKind::Dormitory),
+    });
+    w.apply_pending();
+    let stamp = w
+        .capture(Area::new(Pos::new(0, 0, 5), Pos::new(2, 1, 5)), "Dorm")
+        .unwrap();
+    assert_eq!(
+        stamp.to_text(),
+        "stamp Dorm\nlevel 0\nmmm\nmmm\nrooms 0\nDDd\nddd\n"
+    );
 }

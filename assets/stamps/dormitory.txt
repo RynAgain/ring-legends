@@ -6,3 +6,10 @@ mmmmmmm
 mmmmmmm
 mmmmmmm
 mmmmmmm
+rooms 0
+.......
+DdDdDdD
+ddddddd
+ddddddd
+ddddddd
+DdDdDdD

@@ -79,7 +79,11 @@ pub fn fits(map: &Map, p: Pos, cell: &Cell) -> bool {
         return false;
     };
     let Some(kind) = cell.dig else {
-        return tile.walkable();
+        return if cell.furniture.is_some() {
+            tile.shape() == Shape::Floor
+        } else {
+            !cell.stockpile || tile.walkable()
+        };
     };
     let done = match kind {
         DigKind::Floor | DigKind::Remove => Shape::Floor,
@@ -101,7 +105,7 @@ pub fn fresh_name(library: &[Stamp]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim::{Rng, Tile, material};
+    use sim::{Furniture, Rng, Tile, ZoneKind, material};
 
     #[test]
     fn starter_stamps_parse() {
@@ -130,11 +134,8 @@ mod tests {
     fn cells_fit_where_their_dig_applies_or_is_done() {
         let mut map = Map::layered(1, 1, 1, 8, &mut Rng::new(1));
         let mine = Cell {
-            dx: 0,
-            dy: 0,
-            dz: 0,
             dig: Some(DigKind::Floor),
-            stockpile: false,
+            ..Cell::at(0, 0, 0)
         };
         assert!(fits(&map, Pos::new(2, 2, 7), &mine), "rock");
         assert!(fits(&map, Pos::new(2, 2, 8), &mine), "already floor");
@@ -149,6 +150,19 @@ mod tests {
         };
         assert!(fits(&map, Pos::new(2, 2, 8), &store));
         assert!(!fits(&map, Pos::new(2, 2, 7), &store));
+        let zone = Cell {
+            dig: None,
+            zone: Some(ZoneKind::Bedroom),
+            ..mine
+        };
+        assert!(fits(&map, Pos::new(2, 2, 7), &zone), "zones go anywhere");
+        let bed = Cell {
+            dig: None,
+            furniture: Some(Furniture::Bed),
+            ..mine
+        };
+        assert!(fits(&map, Pos::new(2, 2, 8), &bed));
+        assert!(!fits(&map, Pos::new(2, 2, 7), &bed), "beds need a floor");
     }
 
     #[test]

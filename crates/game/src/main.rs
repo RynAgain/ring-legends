@@ -1530,8 +1530,10 @@ fn stamp_ghosts(
                 }
                 let [r, g, b] = match cell.dig {
                     _ if !stamps::fits(map, p, &cell) => [230, 60, 60],
+                    _ if cell.furniture.is_some() => render::BED_GHOST,
                     Some(kind) => render::dig_color(kind),
-                    None => [70, 120, 190],
+                    None if cell.stockpile => [70, 120, 190],
+                    None => cell.zone.map_or([70, 120, 190], render::zone_color),
                 };
                 cells.push((p, Color::srgba_u8(r, g, b, 110)));
             }

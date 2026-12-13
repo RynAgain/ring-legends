@@ -14,8 +14,22 @@
 //! `m u h r e` are mine, stairs, channel, ramp and remove, as on the
 //! keyboard. Upper case adds a stockpile once the dig is done, `s` is a
 //! stockpile alone and `.` is nothing.
+//!
+//! A level may follow its grid with a `rooms` grid of the same shape:
+//!
+//! ```text
+//! rooms 0
+//! .b.
+//! BbB
+//! ```
+//!
+//! `b` and `d` are bedroom and dormitory, upper case with a bed, `x` is a
+//! bed in neither and `.` is nothing. Each connected patch of one zone
+//! kind on a level places as one zone over the box around it.
 
-use crate::{DigKind, Pos};
+use std::collections::BTreeMap;
+
+use crate::{Area, DigKind, Furniture, Pos, ZoneKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Cell {
@@ -25,11 +39,31 @@ pub struct Cell {
     pub dz: i32,
     pub dig: Option<DigKind>,
     pub stockpile: bool,
+    /// Built once the dig is done.
+    pub furniture: Option<Furniture>,
+    pub zone: Option<ZoneKind>,
 }
 
 impl Cell {
+    /// A cell at the offset that asks for nothing.
+    pub fn at(dx: i32, dy: i32, dz: i32) -> Cell {
+        Cell {
+            dx,
+            dy,
+            dz,
+            dig: None,
+            stockpile: false,
+            furniture: None,
+            zone: None,
+        }
+    }
+
     fn empty(self) -> bool {
-        self.dig.is_none() && !self.stockpile
+        self.dig.is_none() && !self.stockpile && self.furniture.is_none() && self.zone.is_none()
+    }
+
+    fn has_room(self) -> bool {
+        self.furniture.is_some() || self.zone.is_some()
     }
 }
 
@@ -82,6 +116,39 @@ impl Stamp {
             .map(move |&c| (at.offset(c.dx, c.dy, c.dz), c))
     }
 
+    /// One box per connected patch of each zone kind on each level, with
+    /// the anchor at `at`.
+    pub fn zones(&self, at: Pos) -> Vec<(Area, ZoneKind)> {
+        let kinds: BTreeMap<(i32, i32, i32), ZoneKind> = self
+            .cells
+            .iter()
+            .filter_map(|c| Some(((c.dx, c.dy, c.dz), c.zone?)))
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut out = Vec::new();
+        for (&start, &kind) in &kinds {
+            if !seen.insert(start) {
+                continue;
+            }
+            let (mut lo, mut hi) = (start, start);
+            let mut todo = vec![start];
+            while let Some((x, y, z)) = todo.pop() {
+                lo = (lo.0.min(x), lo.1.min(y), z);
+                hi = (hi.0.max(x), hi.1.max(y), z);
+                for n in [(x - 1, y, z), (x + 1, y, z), (x, y - 1, z), (x, y + 1, z)] {
+                    if kinds.get(&n) == Some(&kind) && seen.insert(n) {
+                        todo.push(n);
+                    }
+                }
+            }
+            out.push((
+                Area::new(at.offset(lo.0, lo.1, lo.2), at.offset(hi.0, hi.1, hi.2)),
+                kind,
+            ));
+        }
+        out
+    }
+
     /// Turned a quarter clockwise as seen on screen, where y grows down.
     pub fn rotated(&self) -> Stamp {
         let h = self.size().1;
@@ -109,17 +176,26 @@ impl Stamp {
     pub fn to_text(&self) -> String {
         let (w, h, d) = self.size();
         let mut grid = vec![b'.'; (w * h * d) as usize];
+        let mut rooms = grid.clone();
         for c in &self.cells {
-            grid[((-c.dz * h + c.dy) * w + c.dx) as usize] = cell_char(c.dig, c.stockpile);
+            let i = ((-c.dz * h + c.dy) * w + c.dx) as usize;
+            grid[i] = cell_char(c.dig, c.stockpile);
+            rooms[i] = room_char(c.furniture, c.zone);
         }
+        let level_of = |level: i32| (level * h * w) as usize..((level + 1) * h * w) as usize;
+        let rows = |out: &mut String, cells: &[u8]| {
+            for row in cells.chunks(w as usize) {
+                *out += std::str::from_utf8(row).expect("cell chars are ascii");
+                out.push('\n');
+            }
+        };
         let mut out = format!("stamp {}\n", self.name);
         for level in 0..d {
             out += &format!("level {}\n", -level);
-            for row in
-                grid[(level * h * w) as usize..((level + 1) * h * w) as usize].chunks(w as usize)
-            {
-                out += std::str::from_utf8(row).expect("cell chars are ascii");
-                out.push('\n');
+            rows(&mut out, &grid[level_of(level)]);
+            if self.cells.iter().any(|c| c.dz == -level && c.has_room()) {
+                out += &format!("rooms {}\n", -level);
+                rows(&mut out, &rooms[level_of(level)]);
             }
         }
         out
@@ -133,16 +209,21 @@ impl Stamp {
                 .ok_or("line 1: expected \"stamp <name>\"")?,
             None => return Err("empty stamp".into()),
         };
-        let mut cells = Vec::new();
+        let mut cells: BTreeMap<(i32, i32, i32), Cell> = BTreeMap::new();
         let mut level = None;
+        let mut rooms = false;
         let mut row = 0;
         for (i, line) in lines {
-            if let Some(z) = line.strip_prefix("level ") {
+            let header = [("level ", false), ("rooms ", true)]
+                .into_iter()
+                .find_map(|(prefix, r)| Some((line.strip_prefix(prefix)?, r)));
+            if let Some((z, r)) = header {
                 level = Some(
                     z.trim()
                         .parse::<i32>()
                         .map_err(|_| format!("line {}: bad level", i + 1))?,
                 );
+                rooms = r;
                 row = 0;
                 continue;
             }
@@ -151,19 +232,18 @@ impl Stamp {
             }
             let dz = level.ok_or(format!("line {}: cells before a level line", i + 1))?;
             for (dx, ch) in line.chars().enumerate() {
-                let (dig, stockpile) =
-                    parse_cell(ch).ok_or(format!("line {}: unknown cell {ch:?}", i + 1))?;
-                cells.push(Cell {
-                    dx: dx as i32,
-                    dy: row,
-                    dz,
-                    dig,
-                    stockpile,
-                });
+                let bad = || format!("line {}: unknown cell {ch:?}", i + 1);
+                let key = (dx as i32, row, dz);
+                let cell = cells.entry(key).or_insert(Cell::at(key.0, key.1, key.2));
+                if rooms {
+                    (cell.furniture, cell.zone) = parse_room(ch).ok_or_else(bad)?;
+                } else {
+                    (cell.dig, cell.stockpile) = parse_cell(ch).ok_or_else(bad)?;
+                }
             }
             row += 1;
         }
-        Stamp::new(name.trim(), cells).ok_or_else(|| "stamp has no cells".into())
+        Stamp::new(name.trim(), cells.into_values()).ok_or_else(|| "stamp has no cells".into())
     }
 }
 
@@ -186,6 +266,44 @@ fn cell_char(dig: Option<DigKind>, stockpile: bool) -> u8 {
                 .expect("all kinds")
                 .1;
             if stockpile { c.to_ascii_uppercase() } else { c }
+        }
+    }
+}
+
+const ROOM_CHARS: [(Option<ZoneKind>, u8); 3] = [
+    (None, b'x'),
+    (Some(ZoneKind::Bedroom), b'b'),
+    (Some(ZoneKind::Dormitory), b'd'),
+];
+
+fn room_char(furniture: Option<Furniture>, zone: Option<ZoneKind>) -> u8 {
+    if furniture.is_none() && zone.is_none() {
+        return b'.';
+    }
+    let c = ROOM_CHARS
+        .iter()
+        .find(|(z, _)| *z == zone)
+        .expect("all zones")
+        .1;
+    if furniture.is_some() && zone.is_some() {
+        c.to_ascii_uppercase()
+    } else {
+        c
+    }
+}
+
+fn parse_room(ch: char) -> Option<(Option<Furniture>, Option<ZoneKind>)> {
+    match ch {
+        '.' | ' ' => Some((None, None)),
+        'x' => Some((Some(Furniture::Bed), None)),
+        _ => {
+            let lower = ch.to_ascii_lowercase() as u8;
+            let zone = ROOM_CHARS
+                .iter()
+                .find(|(z, c)| *c == lower && z.is_some())?
+                .0;
+            let bed = ch.is_ascii_uppercase().then_some(Furniture::Bed);
+            Some((bed, zone))
         }
     }
 }
@@ -223,11 +341,8 @@ mod tests {
         let stamp = Stamp::new(
             "x",
             [Cell {
-                dx: 5,
-                dy: -3,
-                dz: 7,
                 dig: Some(DigKind::Floor),
-                stockpile: false,
+                ..Cell::at(5, -3, 7)
             }],
         )
         .unwrap();
@@ -260,6 +375,44 @@ mod tests {
         assert_eq!(tall.rotated().to_text(), "stamp L\nlevel 0\nh.m\n");
     }
 
+    fn suite() -> Stamp {
+        Stamp::from_text("stamp Suite\nlevel 0\nmmm.m\nmmm.m\nrooms 0\nBb.dD\nbb.x.\n").unwrap()
+    }
+
+    #[test]
+    fn rooms_round_trip_and_turn_with_the_digs() {
+        let stamp = suite();
+        assert_eq!(Stamp::from_text(&stamp.to_text()), Ok(stamp.clone()));
+        let turned = stamp.rotated();
+        assert_eq!(
+            turned.to_text(),
+            "stamp Suite\nlevel 0\nmm\nmm\nmm\n..\nmm\nrooms 0\nbB\nbb\n..\nxd\n.D\n"
+        );
+        assert_eq!(turned.rotated().rotated().rotated(), stamp);
+        assert_eq!(Stamp::from_text(&turned.to_text()), Ok(turned));
+    }
+
+    #[test]
+    fn each_patch_of_a_zone_kind_is_one_box() {
+        let at = Pos::new(10, 20, 5);
+        let zones = suite().zones(at);
+        assert_eq!(
+            zones,
+            [
+                (Area::new(at, at.offset(1, 1, 0)), ZoneKind::Bedroom),
+                (
+                    Area::new(at.offset(3, 0, 0), at.offset(4, 0, 0)),
+                    ZoneKind::Dormitory
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_level_without_rooms_writes_no_rooms_grid() {
+        assert!(!room().to_text().contains("rooms"));
+    }
+
     #[test]
     fn bad_text_says_where() {
         assert!(
@@ -269,5 +422,11 @@ mod tests {
         );
         assert!(Stamp::from_text("stamp A\nmm\n").is_err());
         assert!(Stamp::from_text("stamp A\nlevel 0\n...\n").is_err());
+        assert!(
+            Stamp::from_text("stamp A\nlevel 0\nm\nrooms 0\nq\n")
+                .unwrap_err()
+                .contains("line 5")
+        );
+        assert!(Stamp::from_text("stamp A\nlevel 0\nm\nrooms 0\nX\n").is_err());
     }
 }

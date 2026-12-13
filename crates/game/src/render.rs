@@ -59,6 +59,8 @@ const GOODS_EDGE: Rgb = [20, 18, 16];
 const BED_FRAME: Rgb = [92, 60, 38];
 const BED_PILLOW: Rgb = [232, 226, 210];
 const BED_BLANKET: Rgb = [170, 52, 58];
+/// Stamp preview colour of a cell with a bed.
+pub const BED_GHOST: Rgb = BED_BLANKET;
 /// Top-left corners of the goods blocks, filled in this order.
 const GOODS_SLOTS: [(i32, i32); 4] = [(9, 9), (3, 9), (9, 3), (3, 3)];
 

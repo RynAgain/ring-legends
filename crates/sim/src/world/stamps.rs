@@ -40,19 +40,45 @@ impl World {
                 self.goods_version += 1;
             }
         }
+        for (p, cell) in stamp.place(at) {
+            let Some(piece) = cell.furniture else {
+                continue;
+            };
+            if self.job_at.contains_key(&p) {
+                if self.planned_sites.insert(p, piece).is_none() {
+                    self.rooms_version += 1;
+                }
+            } else {
+                self.add_site(p, piece);
+            }
+        }
+        for (area, kind) in stamp.zones(at) {
+            self.set_zone(area, Some(kind));
+        }
     }
 
-    /// Turns a planned stockpile tile into stockpile once its dig is done.
+    /// Furniture of placed stamps waiting for its dig.
+    pub fn planned_sites(&self) -> &std::collections::BTreeMap<Pos, crate::Furniture> {
+        &self.planned_sites
+    }
+
+    /// Turns a planned stockpile tile into stockpile, and planned
+    /// furniture into a site, once its dig is done.
     pub(super) fn settle_planned(&mut self, p: Pos) {
         if self.planned_stockpile.remove(&p) {
             self.goods_version += 1;
             self.set_stockpile(Area::single(p), true);
         }
+        if let Some(piece) = self.planned_sites.remove(&p) {
+            self.rooms_version += 1;
+            self.add_site(p, piece);
+        }
     }
 
     /// A stamp of what is planned and dug in `area`: designations, dug
-    /// floors, stairs and ramps, and stockpiles. Walls, open space and
-    /// unexplored tiles are left out. `None` when the area holds nothing.
+    /// floors, stairs and ramps, stockpiles, beds built or to build, and
+    /// zones. Walls, open space and unexplored tiles are left out. `None`
+    /// when the area holds nothing.
     pub fn capture(&self, area: Area, name: &str) -> Option<Stamp> {
         let area = area.clamped(self.map.size())?;
         let (min, max) = (area.min(), area.max());
@@ -75,6 +101,13 @@ impl World {
                 dz: p.z - max.z,
                 dig: planned.or(dug),
                 stockpile: self.stockpile.contains(&p) || self.planned_stockpile.contains(&p),
+                furniture: self
+                    .furniture
+                    .get(&p)
+                    .copied()
+                    .or(self.sites.get(&p).map(|s| s.furniture))
+                    .or(self.planned_sites.get(&p).copied()),
+                zone: self.zone_at(p).map(|(_, z)| z.kind),
             }
         });
         Stamp::new(name, cells.collect::<Vec<_>>())

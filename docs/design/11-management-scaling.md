@@ -45,7 +45,7 @@ Every layer becomes ordinary jobs on the job board, with the stamp's priority. L
 - **Variants:** a stamp can list options per cell ("cabinet or chest"), so it works with whatever is in stock.
 - **Library:** stamps are saved per player, not per world, in `~/.ring-legends/stamps/`. Each is a plain text grid, one block of rows per level, so it can be read, shared and modded by hand. Ship a starter set: bedroom, family suite, dormitory, dining hall, workshop bay, stairwell, corridor.
 
-Status: the dig and stockpile layers, capture, rotate, mirror, repeat placement and the text library are in (`sim::Stamp`, `assets/stamps/`). A stockpile cell on rock waits for its dig. Beds, bedroom and dormitory zones exist (`sim::Furniture`, `sim::Zone`), with first-sleep claiming; furniture and zone stamp layers, construct layers and the housing policy come next.
+Status: the dig and stockpile layers, capture, rotate, mirror, repeat placement and the text library are in (`sim::Stamp`, `assets/stamps/`). A stockpile cell on rock waits for its dig. Beds, bedroom and dormitory zones exist (`sim::Furniture`, `sim::Zone`), with first-sleep claiming. Stamps have a `rooms` grid per level for beds and zones: a bed on rock waits for its dig and then becomes a construction site, and each connected patch of one zone kind places as one zone over its box, so two zones that touch capture as one. The starter bedroom, bedroom row and dormitory stamps carry beds and zones. Construct layers (walls, floors) and the housing policy come next.
 
 ## Housing policy
 

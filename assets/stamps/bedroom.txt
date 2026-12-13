@@ -4,3 +4,8 @@ level 0
 mmm
 mmm
 mmm
+rooms 0
+...
+Bbb
+bbb
+bbb

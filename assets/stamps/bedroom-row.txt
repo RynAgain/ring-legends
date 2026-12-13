@@ -5,3 +5,7 @@ mmm.mmm.mmm
 mmm.mmm.mmm
 .m...m...m.
 mmmmmmmmmmm
+rooms 0
+Bbb.Bbb.Bbb
+bbb.bbb.bbb
+bbb.bbb.bbb

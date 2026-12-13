@@ -67,7 +67,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     }
 
     let base =
-        Stamp::from_text("stamp Soak\nlevel 0\nmmmm.\nmMMMh\nmMMMr\nlevel -1\n...u.\n....e\n")
+        Stamp::from_text("stamp Soak\nlevel 0\nmmmm.\nmMMMh\nmMMMr\nrooms 0\nBb..d\nbb..D\nx...d\nlevel -1\n...u.\n....e\n")
             .expect("valid stamp");
     let mut times = Vec::with_capacity(args.ticks as usize);
     let mut dug = 0;
