@@ -1,6 +1,6 @@
 use crate::{
-    AnimalId, CitizenId, Furniture, Housing, ItemId, ItemKind, JobId, Link, MaterialId, Need,
-    Piece, Pos, Quality, Species, Stamp, ZoneId, ZoneKind,
+    AnimalId, CitizenId, CropKind, Furniture, Housing, ItemId, ItemKind, JobId, Link, MaterialId,
+    Need, Piece, Pos, Quality, Species, Stamp, ZoneId, ZoneKind,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -80,7 +80,8 @@ impl Labors {
     pub const CRAFTING: Labors = Labors(1 << 3);
     pub const WOODCUTTING: Labors = Labors(1 << 4);
     pub const HUNTING: Labors = Labors(1 << 5);
-    pub const ALL: Labors = Labors(0b11_1111);
+    pub const FARMING: Labors = Labors(1 << 6);
+    pub const ALL: Labors = Labors(0b111_1111);
 
     pub fn contains(self, other: Labors) -> bool {
         self.0 & other.0 == other.0
@@ -274,6 +275,12 @@ pub enum Command {
         at: Pos,
         grown: bool,
     },
+    /// Sets every farmable floor tile of the area aside as a farm plot,
+    /// or clears plots and their crops.
+    SetFarm {
+        area: Area,
+        on: bool,
+    },
     /// Puts a wild animal on a walkable tile.
     SpawnAnimal {
         at: Pos,
@@ -345,6 +352,15 @@ pub enum Event {
     AnimalSpawned {
         animal: AnimalId,
         at: Pos,
+    },
+    Planted {
+        at: Pos,
+        crop: CropKind,
+    },
+    Harvested {
+        at: Pos,
+        crop: CropKind,
+        amount: u16,
     },
     AnimalKilled {
         species: Species,

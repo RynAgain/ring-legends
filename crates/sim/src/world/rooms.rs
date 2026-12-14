@@ -92,7 +92,10 @@ impl World {
                 .map
                 .get(at)
                 .is_some_and(|t| t.revealed() && t.shape() == Shape::Floor);
-            if fits && !self.furniture.contains_key(&at) && !self.trees.contains_key(&at) {
+            let taken = self.furniture.contains_key(&at)
+                || self.trees.contains_key(&at)
+                || self.farms.contains_key(&at);
+            if fits && !taken {
                 self.furniture.insert(at, piece);
                 self.add_workshop(at, piece);
                 self.rooms_version += 1;

@@ -17,6 +17,8 @@ pub mod material {
     pub const MEAT: MaterialId = 10;
     /// Smoked meat, which does not rot.
     pub const CURED: MaterialId = 11;
+    pub const SUNROOT: MaterialId = 12;
+    pub const DIMCAP: MaterialId = 13;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

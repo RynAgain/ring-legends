@@ -233,6 +233,7 @@ impl World {
             && !self.furniture.contains_key(&p)
             && !self.sites.contains_key(&p)
             && !self.trees.contains_key(&p)
+            && !self.farms.contains_key(&p)
     }
 
     pub(super) fn add_site(&mut self, p: Pos, piece: Piece) {

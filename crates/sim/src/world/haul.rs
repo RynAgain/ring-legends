@@ -158,6 +158,7 @@ impl World {
                 self.map
                     .get(p)
                     .is_some_and(|t| t.walkable() && t.revealed())
+                    && !self.farms.contains_key(&p)
                     && self.stockpile.insert(p)
             } else {
                 self.stockpile.remove(&p)

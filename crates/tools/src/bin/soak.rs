@@ -7,8 +7,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use sim::{
-    Area, CHUNK, Command, DigKind, DigOrder, Event, Furniture, Housing, HousingRule, Labors, Link,
-    Map, Pos, Priority, Rng, Select, Species, Stamp, WorkshopKind, World, ZoneKind, material,
+    Area, CHUNK, Command, CropKind, DigKind, DigOrder, Event, Furniture, Housing, HousingRule,
+    Labors, Link, Map, Pos, Priority, Rng, Select, Species, Stamp, WorkshopKind, World, ZoneKind,
+    material,
 };
 
 struct Args {
@@ -56,6 +57,9 @@ struct Report {
     crafted: u64,
     felled: u64,
     killed: u64,
+    /// Crop units harvested under the sky and underground.
+    sunroot: u64,
+    dimcap: u64,
     /// Cured meat in the colony at the end.
     cured: u32,
     made: u64,
@@ -90,6 +94,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut housing_rng = Rng::new(seed ^ 0x9e37_79b9_7f4a_7c15);
     let mut shop_rng = Rng::new(seed ^ 0x2545_f491_4f6c_dd1d);
     let mut hunt_rng = Rng::new(seed ^ 0xa076_1d64_78bd_642f);
+    let mut farm_rng = Rng::new(seed ^ 0xe703_7ed1_a0b4_28db);
     let map = Map::layered(CHUNKS.0, CHUNKS.1, CHUNKS.2, SURFACE, &mut rng);
     let (sx, sy) = (CHUNKS.0 * CHUNK, CHUNKS.1 * CHUNK);
     let mut world = World::new(map);
@@ -122,6 +127,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut crafted = 0;
     let mut felled = 0;
     let mut killed = 0;
+    let mut sunroot = 0;
+    let mut dimcap = 0;
     let mut made = 0;
     let mut stored = 0;
     for tick in 0..args.ticks {
@@ -225,6 +232,34 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                     Labors::default()
                 };
                 world.submit(Command::SetLabors { citizen, labors });
+            }
+        }
+        if tick % 1200 == 600 {
+            // One plot box under the sky and one around a citizen below
+            // the surface, as only dug floor can be farmed there.
+            let below: Vec<Pos> = world
+                .citizens()
+                .iter()
+                .map(|(_, c)| c.pos)
+                .filter(|p| p.z < SURFACE)
+                .collect();
+            let surface = Pos::new(
+                farm_rng.range_i32(0, sx),
+                farm_rng.range_i32(0, sy),
+                SURFACE,
+            );
+            let under = (!below.is_empty()).then(|| {
+                below[farm_rng.range_i32(0, below.len() as i32) as usize].offset(-3, -3, 0)
+            });
+            for a in std::iter::once(surface).chain(under) {
+                let area = Area::new(
+                    a,
+                    a.offset(farm_rng.range_i32(1, 8), farm_rng.range_i32(1, 8), 0),
+                );
+                world.submit(Command::SetFarm {
+                    area,
+                    on: farm_rng.chance(0.85),
+                });
             }
         }
         if tick % 1100 == 550 {
@@ -399,6 +434,10 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 Event::Crafted { .. } => crafted += 1,
                 Event::TreeFelled { .. } => felled += 1,
                 Event::AnimalKilled { .. } => killed += 1,
+                Event::Harvested { crop, amount, .. } => match crop {
+                    CropKind::Sunroot => sunroot += u64::from(*amount),
+                    CropKind::Dimcap => dimcap += u64::from(*amount),
+                },
                 Event::ItemMade { .. } => made += 1,
                 Event::ItemStored { .. } => stored += 1,
                 _ => {}
@@ -425,6 +464,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         crafted,
         felled,
         killed,
+        sunroot,
+        dimcap,
         cured: world.stock(material::CURED),
         made,
         stored,
@@ -455,7 +496,7 @@ fn main() -> ExitCode {
         eprintln!("note: debug build, timings are not meaningful. Use --release.");
     }
     println!(
-        "seed      dug   hauled      met   died  rooms  built  crafts  felled  killed  cured  items  stored  trees  below  open_jobs   p50_us   p99_us   max_us"
+        "seed      dug   hauled      met   died  rooms  built  crafts  felled  killed  sunroot  dimcap  cured  items  stored  trees  below  open_jobs   p50_us   p99_us   max_us"
     );
     let mut failed = false;
     for seed in 0..args.seeds {
@@ -466,7 +507,7 @@ fn main() -> ExitCode {
                     .is_some_and(|limit| r.p99_us / 1000.0 > limit);
                 failed |= over;
                 println!(
-                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>7} {:>6} {:>6} {:>7} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
+                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>7} {:>8} {:>7} {:>6} {:>6} {:>7} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
                     r.dug,
                     r.hauled,
                     r.met,
@@ -476,6 +517,8 @@ fn main() -> ExitCode {
                     r.crafted,
                     r.felled,
                     r.killed,
+                    r.sunroot,
+                    r.dimcap,
                     r.cured,
                     r.made,
                     r.stored,

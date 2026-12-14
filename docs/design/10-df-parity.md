@@ -102,7 +102,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Stockpiles feeding each other in a loop | Improve | M2 | Store priorities move goods only to a higher priority, so loops cannot form. The soak checks it |
 | Trade goods hauling crowding out other work | Improve | M5 | Trade hauling has its own cap |
 | Minecarts and tracks | Match | M8 | Part of machines |
-| Farming above and below ground, seeds, fertilizer, seasons | Match | M2 | Below-ground plots need soil or mud. Season and crop rules shown on the plot |
+| Farming above and below ground, seeds, fertilizer, seasons | Match | M2 | Below-ground plots need soil or mud. Season and crop rules shown on the plot. Started: plots grow sunroot under the sky and dimcap under a roof; until there is mud, roofed stone farms too. No seeds, seasons or fertilizer yet |
 | Seed management (keep seeds, do not cook them) | Improve | M2 | Seeds are never cooked by default |
 | Cooking, brewing, food and drink preferences | Match | M2 | Eating the same food again and again gets boring. Liked ingredients and better meals give good thoughts |
 | Meal variety and ingredient count; drinks need barrels or pots | Match | M2 | Drink cooked into a meal no longer quenches thirst |

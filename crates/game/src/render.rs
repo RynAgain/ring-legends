@@ -2,8 +2,8 @@
 //! no Bevy types, so it is unit-tested directly.
 
 use sim::{
-    CHUNK, DigKind, Furniture, ItemKind, Map, MaterialId, Piece, Pos, Priority, Shape, Species,
-    Tile, WorkshopKind, ZoneKind, material,
+    CHUNK, CropKind, DigKind, Furniture, ItemKind, Map, MaterialId, Piece, Pos, Priority, Shape,
+    Species, Tile, WorkshopKind, ZoneKind, material,
 };
 
 /// Pixels per tile edge.
@@ -56,6 +56,7 @@ pub struct Decor {
     pub site: Option<Piece>,
     pub zone: Option<ZoneKind>,
     pub tree: Option<TreeLook>,
+    pub plot: Option<PlotLook>,
     pub item: Option<ItemLook>,
 }
 
@@ -67,6 +68,13 @@ pub struct ItemLook {
     pub more: bool,
 }
 
+/// A farm plot and what grows on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlotLook {
+    pub crop: Option<CropKind>,
+    pub ripe: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TreeLook {
     pub grown: bool,
@@ -74,6 +82,8 @@ pub struct TreeLook {
 }
 
 const STOCKPILE_HATCH: Rgb = [70, 120, 190];
+const FURROW: Rgb = [70, 50, 34];
+const SPROUT: Rgb = [96, 168, 72];
 const GOODS_EDGE: Rgb = [20, 18, 16];
 const BED_FRAME: Rgb = [92, 60, 38];
 const BED_PILLOW: Rgb = [232, 226, 210];
@@ -169,6 +179,8 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::CARCASS => "carcass",
         material::MEAT => "meat",
         material::CURED => "cured meat",
+        material::SUNROOT => "sunroot",
+        material::DIMCAP => "dimcap",
         _ => "unknown",
     }
 }
@@ -184,6 +196,8 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::CARCASS => [150, 70, 70],
         material::MEAT => [210, 80, 90],
         material::CURED => [150, 90, 60],
+        material::SUNROOT => [232, 176, 56],
+        material::DIMCAP => [178, 150, 214],
         m => scale(material_color(m), 1.3),
     }
 }
@@ -428,6 +442,39 @@ pub fn lay_rooms(
     }
 }
 
+/// Adds farm plots on level `z` to `decor`.
+pub fn lay_plots(
+    map: &Map,
+    decor: &mut [Decor],
+    plots: impl Iterator<Item = (Pos, PlotLook)>,
+    z: i32,
+) {
+    let sx = map.size().0;
+    for (p, look) in plots.filter(|(p, _)| p.z == z) {
+        decor[(p.y * sx + p.x) as usize].plot = Some(look);
+    }
+}
+
+/// Dark furrows every fourth row, with a plant on each furrow: a green
+/// sprout while growing, then the crop's colour once ripe.
+fn plot_pixel(look: PlotLook, px: i32, py: i32) -> Option<Rgb> {
+    let furrow = py % 4 == 1;
+    let plant = furrow && px % 4 == 2;
+    match look.crop {
+        Some(kind) if plant || (look.ripe && furrow && px % 4 == 1) => {
+            Some(if look.ripe { crop_color(kind) } else { SPROUT })
+        }
+        _ => furrow.then_some(FURROW),
+    }
+}
+
+pub fn crop_color(kind: CropKind) -> Rgb {
+    match kind {
+        CropKind::Sunroot => [232, 176, 56],
+        CropKind::Dimcap => [178, 150, 214],
+    }
+}
+
 /// Adds trees on level `z` to `decor`.
 pub fn lay_trees(
     map: &Map,
@@ -566,6 +613,9 @@ fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [u8], row: usize, ox: i3
             }
             if let Some(kind) = decor.zone {
                 c = mix(c, zone_color(kind), 0.25);
+            }
+            if let Some(t) = decor.plot.and_then(|l| plot_pixel(l, px, py)) {
+                c = t;
             }
             if let Some(t) = decor.tree.and_then(|t| tree_pixel(t, px, py)) {
                 c = t;

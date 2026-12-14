@@ -43,7 +43,13 @@ pub struct NeedDef {
 }
 
 /// Everything a hungry citizen eats. Raw meat is eaten as it is.
-pub const EDIBLE: &[MaterialId] = &[material::FOOD, material::CURED, material::MEAT];
+pub const EDIBLE: &[MaterialId] = &[
+    material::FOOD,
+    material::CURED,
+    material::MEAT,
+    material::SUNROOT,
+    material::DIMCAP,
+];
 
 pub const NEEDS: [NeedDef; 3] = [
     NeedDef {

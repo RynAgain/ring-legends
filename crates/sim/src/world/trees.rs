@@ -94,6 +94,7 @@ impl World {
     /// Nothing on `p` that a sapling would take the place of.
     fn bare(&self, p: Pos) -> bool {
         !self.trees.contains_key(&p)
+            && !self.farms.contains_key(&p)
             && !self.piles.contains_key(&p)
             && !self.item_at.contains_key(&p)
             && !self.stockpile.contains(&p)

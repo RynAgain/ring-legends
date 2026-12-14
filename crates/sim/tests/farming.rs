@@ -1,0 +1,134 @@
+use sim::{
+    Area, Command, CropKind, DigKind, DigOrder, Event, GROW_PERIOD, Map, MaterialId, Pos, Rng,
+    Shape, Tile, World, material,
+};
+
+fn on_ground(w: &World, m: MaterialId) -> u32 {
+    w.piles()
+        .values()
+        .filter(|p| p.material == m)
+        .map(|p| u32::from(p.amount))
+        .sum()
+}
+
+fn farm(w: &mut World, at: Pos) {
+    w.submit(Command::SetFarm {
+        area: Area::single(at),
+        on: true,
+    });
+    w.apply_pending();
+}
+
+fn harvested(e: &Event) -> bool {
+    matches!(e, Event::Harvested { .. })
+}
+
+fn run(w: &mut World, ticks: u64, done: fn(&Event) -> bool) -> Vec<Event> {
+    let mut events = Vec::new();
+    for _ in 0..ticks {
+        w.step();
+        w.check_invariants().unwrap();
+        let stop = w.events().iter().any(done);
+        events.extend_from_slice(w.events());
+        if stop {
+            break;
+        }
+    }
+    events
+}
+
+/// Stone with a closed pocket of stone floor at z 5 under a stone roof,
+/// plus floor at z 6 from (4, 5) to (6, 5) with nothing above it.
+fn cave() -> World {
+    let mut map = Map::new(1, 1, 1, Tile::new(material::AIR, Shape::Open));
+    let (sx, sy, _) = map.size();
+    for z in 0..=6 {
+        for y in 0..sy {
+            for x in 0..sx {
+                map.set(Pos::new(x, y, z), Tile::new(material::STONE, Shape::Wall));
+            }
+        }
+    }
+    for x in 4..=6 {
+        map.set(Pos::new(x, 5, 5), Tile::new(material::STONE, Shape::Floor));
+        map.set(Pos::new(x, 5, 6), Tile::new(material::STONE, Shape::Floor));
+    }
+    map.reveal_from([Pos::new(4, 5, 5), Pos::new(4, 5, 6)]);
+    World::new(map)
+}
+
+#[test]
+fn a_farmer_plants_a_surface_plot_and_harvests_sunroot() {
+    let z = 10;
+    let mut w = World::new(Map::layered(1, 1, 1, z, &mut Rng::new(1)));
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(0, 0, z),
+    });
+    let plot = Pos::new(6, 6, z);
+    farm(&mut w, plot);
+    assert_eq!(w.crop_for(plot), Some(CropKind::Sunroot));
+    w.submit(Command::SetStockpile {
+        area: Area::single(plot),
+        on: true,
+    });
+    w.apply_pending();
+    assert!(!w.stockpile().contains(&plot), "no stockpile on a plot");
+    let ripe = u64::from(CropKind::Sunroot.ripe_at()) * GROW_PERIOD;
+    let events = run(&mut w, ripe + 500, harvested);
+    let planted = events
+        .iter()
+        .any(|e| matches!(e, Event::Planted { at, crop: CropKind::Sunroot } if *at == plot));
+    assert!(planted);
+    assert!(events.iter().any(harvested), "harvested by {}", w.tick());
+    assert!(w.tick() >= ripe);
+    assert_eq!(
+        on_ground(&w, material::SUNROOT),
+        CropKind::Sunroot.harvest().into()
+    );
+    assert!(w.farms()[&plot].crop.is_none());
+}
+
+#[test]
+fn a_roofed_stone_plot_grows_dimcap() {
+    let mut w = cave();
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(4, 5, 5),
+    });
+    let plot = Pos::new(6, 5, 5);
+    farm(&mut w, plot);
+    assert_eq!(w.crop_for(plot), Some(CropKind::Dimcap));
+    let ripe = u64::from(CropKind::Dimcap.ripe_at()) * GROW_PERIOD;
+    run(&mut w, ripe + 500, harvested);
+    assert_eq!(
+        on_ground(&w, material::DIMCAP),
+        CropKind::Dimcap.harvest().into()
+    );
+}
+
+#[test]
+fn stone_under_the_sky_cannot_be_farmed() {
+    let mut w = cave();
+    let open = Pos::new(5, 5, 6);
+    farm(&mut w, open);
+    assert_eq!(w.crop_for(open), None);
+    assert!(w.farms().is_empty());
+}
+
+#[test]
+fn opening_the_roof_over_a_stone_plot_ends_it() {
+    let mut w = cave();
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(4, 5, 6),
+    });
+    let plot = Pos::new(5, 5, 5);
+    farm(&mut w, plot);
+    assert_eq!(w.farms().len(), 1);
+    w.submit(Command::Designate {
+        area: Area::single(plot.up()),
+        order: DigOrder::new(DigKind::Channel),
+    });
+    let dug = |e: &Event| matches!(e, Event::TileDug { .. });
+    run(&mut w, 500, dug);
+    assert_eq!(w.map().get(plot.up()).unwrap().shape(), Shape::Open);
+    assert!(w.farms().is_empty());
+}

@@ -1,6 +1,7 @@
 mod animals;
 mod build;
 mod craft;
+mod farm;
 mod haul;
 mod housing;
 mod hunt;
@@ -20,6 +21,7 @@ pub use build::{
 pub use craft::{
     CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Workshop, WorkshopKind,
 };
+pub use farm::{Crop, CropKind, FARM_TRIPS_PER_PASS, Farm, HARVEST_TICKS, PLANT_TICKS, Plot};
 pub use haul::{CARRY, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use housing::{Housing, HousingRule};
 pub use hunt::{
@@ -69,6 +71,7 @@ pub struct Citizen {
     pub fell: Option<Fell>,
     pub carry: Option<Carry>,
     pub hunt: Option<Hunt>,
+    pub farm: Option<Farm>,
     /// Arrival order, counting from 0 for the first citizen ever.
     pub arrived: u32,
 }
@@ -83,6 +86,7 @@ impl Citizen {
             && self.fell.is_none()
             && self.carry.is_none()
             && self.hunt.is_none()
+            && self.farm.is_none()
     }
 
     /// The item the citizen has claimed, and whether they carry it.
@@ -219,6 +223,8 @@ pub struct World {
     workshops: BTreeMap<Pos, Workshop>,
     trees: BTreeMap<Pos, Tree>,
     trees_version: u64,
+    farms: BTreeMap<Pos, Plot>,
+    farms_version: u64,
     items: Store<Item>,
     animals: Store<Animal>,
     /// Scratch list of citizen positions animals look out for.
@@ -274,6 +280,8 @@ impl World {
             workshops: BTreeMap::new(),
             trees: BTreeMap::new(),
             trees_version: 0,
+            farms: BTreeMap::new(),
+            farms_version: 0,
             items: Store::new(),
             animals: Store::new(),
             watchers: Vec::new(),
@@ -340,6 +348,7 @@ impl World {
         self.update_needs();
         if self.tick.is_multiple_of(GROW_PERIOD) {
             self.grow_trees();
+            self.grow_crops();
         }
         if self.tick.is_multiple_of(ROT_PERIOD) {
             self.rot();
@@ -355,6 +364,7 @@ impl World {
             self.assign_crafts();
             self.assign_fells();
             self.assign_hunts();
+            self.assign_farms();
             self.assign_housing();
             self.assign_errands();
         }
@@ -391,6 +401,7 @@ impl World {
                         fell: None,
                         carry: None,
                         hunt: None,
+                        farm: None,
                         arrived: self.spawned,
                     });
                     self.spawned += 1;
@@ -430,6 +441,9 @@ impl World {
                 if !labors.contains(Labors::HUNTING) {
                     self.drop_hunt(citizen);
                 }
+                if !labors.contains(Labors::FARMING) {
+                    self.drop_farm(citizen);
+                }
             }
             Command::AddGoods {
                 at,
@@ -450,6 +464,7 @@ impl World {
             Command::SetKeep { at, keep } => self.set_keep(at, keep),
             Command::SetRecipe { at, recipe } => self.set_recipe(at, recipe),
             Command::PlantTree { at, grown } => self.plant_tree(at, grown),
+            Command::SetFarm { area, on } => self.set_farm(area, on),
             Command::SpawnAnimal { at, species } => self.spawn_animal(at, species),
             Command::MarkTrees { area, on } => self.mark_trees(area, on),
             Command::SetAllowed {
@@ -758,6 +773,10 @@ impl World {
             if citizen.hunt.is_some() {
                 continue;
             }
+            if citizen.farm.is_some() {
+                self.work_farm(cid);
+                continue;
+            }
             let Some(job_id) = citizen.job else {
                 continue;
             };
@@ -862,6 +881,7 @@ impl World {
             self.drop_site(job.target);
             self.drop_tree(job.target);
         }
+        self.drop_unfit_plots(job.target);
         self.events.push(Event::TileDug {
             at: job.target,
             material: tile.material(),
@@ -904,6 +924,7 @@ impl World {
         self.drop_craft(cid);
         self.drop_fell(cid);
         self.drop_hunt(cid);
+        self.drop_farm(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         citizen.errand = None;
@@ -982,6 +1003,7 @@ impl World {
                 c.fell.is_some(),
                 c.carry.is_some(),
                 c.hunt.is_some(),
+                c.farm.is_some(),
             ];
             if roles.iter().filter(|&&r| r).count() > 1 {
                 return Err(Violation::CitizenBusyTwice { citizen: cid });
@@ -1020,6 +1042,7 @@ impl World {
             .and_then(|()| self.workshops_consistent())
             .and_then(|()| self.trees_consistent())
             .and_then(|()| self.hunts_consistent())
+            .and_then(|()| self.farms_consistent())
             .map_err(|at| Violation::RoomsMismatch { at })?;
         if let Some(&at) = self
             .planned_sites
@@ -1181,6 +1204,20 @@ impl World {
             }
             h.write(u64::from(a.move_cooldown) << 32 | u64::from(a.rest));
             h.write(a.hunter.map_or(u64::MAX, |c| u64::from(c.index())));
+        }
+        for (&p, plot) in &self.farms {
+            h.pos(p);
+            h.write(
+                plot.crop
+                    .map_or(u64::MAX, |c| (c.kind as u64) << 16 | u64::from(c.growth)),
+            );
+            h.write(plot.farmer.map_or(u64::MAX, |c| u64::from(c.index())));
+        }
+        for (_, c) in self.citizens.iter() {
+            if let Some(f) = c.farm {
+                h.pos(f.plot);
+                h.write(u64::from(f.progress));
+            }
         }
         for (&p, &i) in &self.placed {
             h.pos(p);

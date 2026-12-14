@@ -9,12 +9,12 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use render::{Goods, ItemLook, Mark, TILE, TreeLook};
+use render::{Goods, ItemLook, Mark, PlotLook, TILE, TreeLook};
 use sim::{
-    AnimalId, Area, BUILD_TICKS, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Furniture,
-    Housing, HousingRule, ItemKind, Labors, Link, Map, Need, Piece, Pos, Priority, Product,
-    Quality, Recipe, Rng, Select, Shape, Species, Stage, Stamp, WorkshopKind, World, ZoneKind,
-    material,
+    AnimalId, Area, BUILD_TICKS, CHUNK, CitizenId, Command, CropKind, DigKind, DigOrder, Event,
+    Furniture, Housing, HousingRule, ItemKind, Labors, Link, Map, Need, Piece, Pos, Priority,
+    Product, Quality, Recipe, Rng, Select, Shape, Species, Stage, Stamp, WorkshopKind, World,
+    ZoneKind, material,
 };
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
@@ -56,10 +56,11 @@ enum Tool {
     Zone(Option<ZoneKind>),
     /// Marks trees for felling, or unmarks them when false.
     Fell(bool),
+    Farm(bool),
 }
 
 impl Tool {
-    const BAR: [(Tool, &'static str); 16] = [
+    const BAR: [(Tool, &'static str); 17] = [
         (Tool::Select, "Select (Esc)"),
         (Tool::Dig(DigKind::Floor), "Mine (M)"),
         (Tool::Dig(DigKind::Stair), "Stairs (U)"),
@@ -75,6 +76,7 @@ impl Tool {
         (Tool::Build(BED), "Build (Q)"),
         (Tool::Zone(Some(ZoneKind::Bedroom)), "Zone (I)"),
         (Tool::Fell(true), "Fell trees (Shift X)"),
+        (Tool::Farm(true), "Farm plot (Shift F)"),
         (Tool::Cancel, "Cancel (X)"),
     ];
 
@@ -116,6 +118,8 @@ impl Tool {
             Tool::Zone(None) => "Clear zone (I for next)",
             Tool::Fell(true) => "Fell trees (Shift X to unmark)",
             Tool::Fell(false) => "Unmark trees (Shift X to fell)",
+            Tool::Farm(true) => "Farm plot (Shift F to clear)",
+            Tool::Farm(false) => "Clear farm plot (Shift F to farm)",
         }
     }
 
@@ -171,6 +175,13 @@ fn linked_text(tiles: usize) -> String {
         0 => "anywhere".to_string(),
         1 => "1 linked tile".to_string(),
         n => format!("{n} linked tiles"),
+    }
+}
+
+fn crop_name(kind: CropKind) -> &'static str {
+    match kind {
+        CropKind::Sunroot => "sunroot",
+        CropKind::Dimcap => "dimcap",
     }
 }
 
@@ -314,13 +325,14 @@ fn housing_index(h: &Housing) -> usize {
         .unwrap_or(0)
 }
 
-const LABORS: [(Labors, &str); 6] = [
+const LABORS: [(Labors, &str); 7] = [
     (Labors::MINING, "Mining"),
     (Labors::HAULING, "Hauling"),
     (Labors::BUILDING, "Building"),
     (Labors::CRAFTING, "Crafting"),
     (Labors::WOODCUTTING, "Woodcutting"),
     (Labors::HUNTING, "Hunting"),
+    (Labors::FARMING, "Farming"),
 ];
 
 fn select_name(select: Select) -> &'static str {
@@ -418,6 +430,7 @@ impl View {
             Tool::Build(Piece::Wall) => Command::PlanWall { area },
             Tool::Zone(zone) => Command::SetZone { area, zone },
             Tool::Fell(on) => Command::MarkTrees { area, on },
+            Tool::Farm(on) => Command::SetFarm { area, on },
             Tool::Select | Tool::Capture | Tool::Stamp => return None,
         })
     }
@@ -429,6 +442,7 @@ impl View {
                     (Tool::Zone(kind), Tool::Zone(_)) => Tool::Zone(Tool::next_zone(kind)),
                     (Tool::Build(piece), Tool::Build(_)) => Tool::Build(Tool::next_piece(piece)),
                     (Tool::Fell(on), Tool::Fell(_)) => Tool::Fell(!on),
+                    (Tool::Farm(on), Tool::Farm(_)) => Tool::Farm(!on),
                     _ => tool,
                 };
                 self.drag_start = None;
@@ -678,9 +692,9 @@ struct MapArt {
     chunks: Vec<Handle<Image>>,
     chunks_wide: i32,
     cache: render::LevelCache,
-    /// Map, orders, goods, reach, rooms and trees versions and level last
-    /// checked.
-    drawn: Option<(u64, u64, u64, u64, u64, u64, i32)>,
+    /// Map, orders, goods, reach, rooms, trees and farms versions and level
+    /// last checked.
+    drawn: Option<([u64; 7], i32)>,
 }
 
 #[derive(Component)]
@@ -1074,6 +1088,7 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
         (KeyCode::Minus, Action::FewerOrders),
         (KeyCode::KeyJ, Action::ToggleAllowed),
         (KeyCode::KeyX, Action::Tool(Tool::Fell(true))),
+        (KeyCode::KeyF, Action::Tool(Tool::Farm(true))),
         (KeyCode::BracketRight, Action::MoreKept),
         (KeyCode::BracketLeft, Action::FewerKept),
         (KeyCode::KeyK, Action::Link(Link::TakeFrom)),
@@ -1327,12 +1342,15 @@ fn draw_map(
     let map = sim.world.map();
     let world = &sim.world;
     let key = (
-        map.version(),
-        world.orders_version(),
-        world.goods_version(),
-        world.reach_version(),
-        world.rooms_version(),
-        world.trees_version(),
+        [
+            map.version(),
+            world.orders_version(),
+            world.goods_version(),
+            world.reach_version(),
+            world.rooms_version(),
+            world.trees_version(),
+            world.farms_version(),
+        ],
         view.z,
     );
     if art.drawn == Some(key) {
@@ -1382,6 +1400,18 @@ fn draw_map(
         Some((p, look))
     });
     render::lay_items(map, &mut marks, items, view.z);
+    render::lay_plots(
+        map,
+        &mut marks,
+        world.farms().iter().map(|(&p, plot)| {
+            let look = PlotLook {
+                crop: plot.crop.map(|c| c.kind),
+                ripe: plot.crop.is_some_and(|c| c.ripe()),
+            };
+            (p, look)
+        }),
+        view.z,
+    );
     render::lay_trees(
         map,
         &mut marks,
@@ -1527,6 +1557,7 @@ fn markers(
                     Tool::Dig(kind) => render::dig_color(kind),
                     Tool::Prioritize | Tool::Activate => [230, 230, 240],
                     Tool::Stockpile(true) => [70, 120, 190],
+                    Tool::Farm(true) => [96, 168, 72],
                     Tool::Capture | Tool::Stamp => [200, 200, 120],
                     Tool::Build(piece) => render::piece_color(piece),
                     Tool::Zone(Some(kind)) => render::zone_color(kind),
@@ -1655,11 +1686,13 @@ fn hud(
         .map(|pile| u32::from(pile.amount))
         .sum();
     s += &format!(
-        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Meat {}   Cured {}   Carcasses {}   Wood {}   Blocks {}   Metal {}   Items {}   Trees {}   Animals {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
+        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Crops {}   Plots {}   Meat {}   Cured {}   Carcasses {}   Wood {}   Blocks {}   Metal {}   Items {}   Trees {}   Animals {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
         world.loose_goods(),
         world.stockpile().len(),
         world.stock(material::FOOD),
         world.stock(material::DRINK),
+        world.stock(material::SUNROOT) + world.stock(material::DIMCAP),
+        world.farms().len(),
         world.stock(material::MEAT),
         world.stock(material::CURED),
         world.stock(material::CARCASS),
@@ -1748,6 +1781,21 @@ fn hud(
                 if a.fleeing { " running away" } else { "" },
                 if a.hunter.is_some() { ", hunted" } else { "" }
             );
+        }
+        if let Some(plot) = world.farms().get(&p) {
+            let crop = world.crop_for(p).map_or("", |k| crop_name(k));
+            s += &match plot.crop {
+                None => format!(", farm plot for {crop}, to plant"),
+                Some(c) if c.ripe() => format!(", ripe {}", crop_name(c.kind)),
+                Some(c) => format!(
+                    ", {} growing ({}%)",
+                    crop_name(c.kind),
+                    u32::from(c.growth) * 100 / u32::from(c.kind.ripe_at())
+                ),
+            };
+            if plot.farmer.is_some() {
+                s += ", being worked";
+            }
         }
         if let Some(tree) = world.trees().get(&p) {
             s += if tree.grown() { ", tree" } else { ", sapling" };
