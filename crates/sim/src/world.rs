@@ -1,3 +1,4 @@
+mod animals;
 mod build;
 mod craft;
 mod haul;
@@ -11,6 +12,7 @@ mod trees;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+pub use animals::{Animal, AnimalId, FLEE_STEPS, Habits, Species, THINK_PERIOD};
 pub use build::{
     BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, ItemFetch, Part, Piece, Site,
 };
@@ -133,6 +135,10 @@ pub enum Violation {
     RoomsMismatch {
         at: Pos,
     },
+    AnimalNotOnWalkable {
+        animal: AnimalId,
+        at: Pos,
+    },
 }
 
 impl fmt::Display for Violation {
@@ -169,6 +175,12 @@ impl fmt::Display for Violation {
             Violation::RoomsMismatch { at } => {
                 write!(f, "furniture or zones are inconsistent at {at:?}")
             }
+            Violation::AnimalNotOnWalkable { animal, at } => {
+                write!(
+                    f,
+                    "animal {animal:?} stands on a non-walkable tile at {at:?}"
+                )
+            }
             Violation::GoodsMismatch { at } => {
                 write!(
                     f,
@@ -201,6 +213,9 @@ pub struct World {
     trees: BTreeMap<Pos, Tree>,
     trees_version: u64,
     items: Store<Item>,
+    animals: Store<Animal>,
+    /// Scratch list of citizen positions animals look out for.
+    watchers: Vec<Pos>,
     /// Items lying on each tile, carried ones on none.
     item_at: BTreeMap<Pos, Vec<ItemId>>,
     /// Items haulers are bringing to each stockpile tile.
@@ -253,6 +268,8 @@ impl World {
             trees: BTreeMap::new(),
             trees_version: 0,
             items: Store::new(),
+            animals: Store::new(),
+            watchers: Vec::new(),
             item_at: BTreeMap::new(),
             items_bound: BTreeMap::new(),
             placed: BTreeMap::new(),
@@ -330,7 +347,9 @@ impl World {
             self.assign_housing();
             self.assign_errands();
         }
+        self.think_animals();
         self.move_citizens();
+        self.move_animals();
         self.work();
         self.tick += 1;
 
@@ -415,6 +434,7 @@ impl World {
             Command::SetKeep { at, keep } => self.set_keep(at, keep),
             Command::SetRecipe { at, recipe } => self.set_recipe(at, recipe),
             Command::PlantTree { at, grown } => self.plant_tree(at, grown),
+            Command::SpawnAnimal { at, species } => self.spawn_animal(at, species),
             Command::MarkTrees { area, on } => self.mark_trees(area, on),
             Command::SetAllowed {
                 at,
@@ -853,6 +873,7 @@ impl World {
                 self.abandon(cid);
             }
         }
+        self.displace_animals(at, landing);
     }
 
     /// Drops whatever the citizen is doing: a dig job goes back on the
@@ -943,6 +964,11 @@ impl World {
             ];
             if roles.iter().filter(|&&r| r).count() > 1 {
                 return Err(Violation::CitizenBusyTwice { citizen: cid });
+            }
+        }
+        for (animal, a) in self.animals.iter() {
+            if !self.map.walkable(a.pos) {
+                return Err(Violation::AnimalNotOnWalkable { animal, at: a.pos });
             }
         }
         let mut open = [0; Priority::LEVELS];
@@ -1119,6 +1145,15 @@ impl World {
             if let Some(f) = c.build.and_then(|b| b.item) {
                 h.write(u64::from(f.item.index()) << 1 | u64::from(f.carrying));
             }
+        }
+        for (id, a) in self.animals.iter() {
+            h.write(u64::from(id.index()) << 32 | u64::from(id.generation()));
+            h.write(a.species as u64 | u64::from(a.fleeing) << 8);
+            h.pos(a.pos);
+            for &p in &a.path {
+                h.pos(p);
+            }
+            h.write(u64::from(a.move_cooldown) << 32 | u64::from(a.rest));
         }
         for (&p, &i) in &self.placed {
             h.pos(p);

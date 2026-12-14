@@ -21,7 +21,7 @@ DF play slows badly in the low hundreds of creatures and with tens of thousands 
 - **Items cost nothing while still.** Items sit in a spatial index per chunk and are never iterated each tick. Only items being carried, decaying or burning are active, and decay runs on a slow period. Bulk goods are quantities (03 Storage), so 10,000 unique items means 10,000 real tools, clothes and furniture, not 10,000 stones.
 - **Rendering redraws only what changed.** The map is drawn per chunk and only dirty chunks are redrawn. Creatures and items on screen are batched sprites, and off-screen ones cost nothing to draw.
 
-Soak scenarios grow with the sim: `--citizens 250` now, then `--animals` and `--items` flags once those systems exist (M2 and M3), and a siege scenario in M7. Each one gates its milestone on the targets above.
+Soak scenarios grow with the sim: `--citizens 250` and `--animals 100` now (750 animals hold the budget with p99 unchanged), then an `--items` flag (M3), and a siege scenario in M7. Each one gates its milestone on the targets above.
 
 ## Why DF slows down, and our answer
 

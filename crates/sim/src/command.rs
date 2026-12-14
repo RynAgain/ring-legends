@@ -1,6 +1,6 @@
 use crate::{
-    CitizenId, Furniture, Housing, ItemId, ItemKind, JobId, Link, MaterialId, Need, Piece, Pos,
-    Quality, Stamp, ZoneId, ZoneKind,
+    AnimalId, CitizenId, Furniture, Housing, ItemId, ItemKind, JobId, Link, MaterialId, Need,
+    Piece, Pos, Quality, Species, Stamp, ZoneId, ZoneKind,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -271,6 +271,11 @@ pub enum Command {
         at: Pos,
         grown: bool,
     },
+    /// Puts a wild animal on a walkable tile.
+    SpawnAnimal {
+        at: Pos,
+        species: Species,
+    },
     /// Marks the trees in the area for felling, or unmarks them.
     MarkTrees {
         area: Area,
@@ -332,6 +337,10 @@ pub enum Event {
         at: Pos,
     },
     SpawnRejected {
+        at: Pos,
+    },
+    AnimalSpawned {
+        animal: AnimalId,
         at: Pos,
     },
     JobAssigned {

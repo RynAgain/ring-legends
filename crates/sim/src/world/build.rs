@@ -675,6 +675,7 @@ impl World {
             }
         }
         self.displace_goods(p, landing);
+        self.displace_animals(p, landing);
         self.reach.rebuild(&self.map);
         self.reach_version += 1;
     }

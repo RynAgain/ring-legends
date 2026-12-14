@@ -1,0 +1,141 @@
+use sim::{
+    Area, Command, DigKind, DigOrder, Event, Map, Pos, Rng, Shape, Species, THINK_PERIOD, Tile,
+    World, material,
+};
+
+const Z: i32 = 10;
+
+/// A 16 by 16 soil surface at z 10.
+fn surface() -> World {
+    World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)))
+}
+
+fn spawn(w: &mut World, at: Pos, species: Species) {
+    w.submit(Command::SpawnAnimal { at, species });
+    w.apply_pending();
+}
+
+fn run(w: &mut World, ticks: u64) -> Vec<Event> {
+    let mut events = Vec::new();
+    for _ in 0..ticks {
+        w.step();
+        events.extend_from_slice(w.events());
+        w.check_invariants().unwrap();
+    }
+    events
+}
+
+fn only_animal(w: &World) -> &sim::Animal {
+    assert_eq!(w.animals().len(), 1);
+    w.animals().iter().next().unwrap().1
+}
+
+fn distance(a: Pos, b: Pos) -> i32 {
+    (a.x - b.x).abs().max((a.y - b.y).abs())
+}
+
+#[test]
+fn animals_spawn_only_on_walkable_tiles() {
+    let mut w = surface();
+    w.submit(Command::SpawnAnimal {
+        at: Pos::new(3, 3, Z),
+        species: Species::Fernstag,
+    });
+    w.submit(Command::SpawnAnimal {
+        at: Pos::new(3, 3, Z - 2),
+        species: Species::Fernstag,
+    });
+    w.step();
+    assert!(matches!(w.events()[0], Event::AnimalSpawned { at, .. } if at == Pos::new(3, 3, Z)));
+    assert_eq!(
+        w.events()[1],
+        Event::SpawnRejected {
+            at: Pos::new(3, 3, Z - 2)
+        }
+    );
+    assert_eq!(w.animals().len(), 1);
+}
+
+#[test]
+fn a_wandering_animal_rests_between_walks_and_keeps_its_level() {
+    let mut w = surface();
+    let start = Pos::new(8, 8, Z);
+    spawn(&mut w, start, Species::Tuskhog);
+    let mut moved = false;
+    let mut rested = false;
+    let mut last = start;
+    for _ in 0..3_000 {
+        w.step();
+        w.check_invariants().unwrap();
+        let a = only_animal(&w);
+        assert_eq!(a.pos.z, Z);
+        assert!(distance(a.pos, last) <= 1, "one step at a time");
+        assert!(!a.fleeing);
+        moved |= a.pos != start;
+        rested |= a.path.is_empty() && a.rest > 0;
+        last = a.pos;
+    }
+    assert!(moved && rested);
+}
+
+#[test]
+fn a_shy_animal_runs_from_a_citizen_and_a_bold_one_does_not() {
+    for (species, runs) in [
+        (Species::Burrowhop, true),
+        (Species::Fernstag, true),
+        (Species::Tuskhog, false),
+    ] {
+        let mut w = surface();
+        let citizen = Pos::new(8, 8, Z);
+        w.submit(Command::SpawnCitizen { at: citizen });
+        spawn(&mut w, Pos::new(9, 8, Z), species);
+        run(&mut w, THINK_PERIOD);
+        let a = only_animal(&w);
+        assert_eq!(a.fleeing, runs, "{species:?}");
+        if runs {
+            run(&mut w, 30);
+            let a = only_animal(&w);
+            assert!(distance(a.pos, citizen) >= 4, "{species:?} at {:?}", a.pos);
+        }
+    }
+}
+
+#[test]
+fn a_channel_under_an_animal_moves_it_down_the_new_ramp() {
+    let wall = Tile::new(material::STONE, Shape::Wall).with_revealed(true);
+    let floor = Tile::new(material::STONE, Shape::Floor).with_revealed(true);
+    let mut map = Map::new(1, 1, 1, wall);
+    // Two floor tiles touching only at a corner: the citizen can dig the
+    // animal's tile, and the animal cannot step off it.
+    let (pen, dig_from) = (Pos::new(5, 5, Z), Pos::new(6, 6, Z));
+    map.set(pen, floor);
+    map.set(dig_from, floor);
+    let mut w = World::new(map);
+    w.submit(Command::SpawnCitizen { at: dig_from });
+    spawn(&mut w, pen, Species::Tuskhog);
+    w.submit(Command::Designate {
+        area: Area::single(pen),
+        order: DigOrder::new(DigKind::Channel),
+    });
+    run(&mut w, 200);
+    assert_eq!(w.map().get(pen).unwrap().shape(), Shape::Open);
+    let a = only_animal(&w);
+    assert_eq!(a.pos, pen.down());
+    assert_eq!(w.map().get(pen.down()).unwrap().shape(), Shape::Ramp);
+}
+
+#[test]
+fn animals_are_deterministic() {
+    let hash = || {
+        let mut w = surface();
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(2, 2, Z),
+        });
+        for (i, species) in Species::ALL.into_iter().cycle().take(9).enumerate() {
+            spawn(&mut w, Pos::new(3 + i as i32, 10, Z), species);
+        }
+        run(&mut w, 2_000);
+        w.state_hash()
+    };
+    assert_eq!(hash(), hash());
+}

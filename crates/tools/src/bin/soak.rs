@@ -8,13 +8,14 @@ use std::time::Instant;
 
 use sim::{
     Area, CHUNK, Command, DigKind, DigOrder, Event, Furniture, Housing, HousingRule, Labors, Link,
-    Map, Pos, Priority, Rng, Select, Stamp, WorkshopKind, World, ZoneKind, material,
+    Map, Pos, Priority, Rng, Select, Species, Stamp, WorkshopKind, World, ZoneKind, material,
 };
 
 struct Args {
     seeds: u64,
     ticks: u64,
     citizens: u32,
+    animals: u32,
     max_p99_ms: Option<f64>,
 }
 
@@ -23,6 +24,7 @@ fn parse_args() -> Result<Args, String> {
         seeds: 8,
         ticks: 20_000,
         citizens: 250,
+        animals: 100,
         max_p99_ms: None,
     };
     let mut it = std::env::args().skip(1);
@@ -33,6 +35,7 @@ fn parse_args() -> Result<Args, String> {
             "--seeds" => args.seeds = value.parse().map_err(|_| bad())?,
             "--ticks" => args.ticks = value.parse().map_err(|_| bad())?,
             "--citizens" => args.citizens = value.parse().map_err(|_| bad())?,
+            "--animals" => args.animals = value.parse().map_err(|_| bad())?,
             "--max-p99-ms" => args.max_p99_ms = Some(value.parse().map_err(|_| bad())?),
             _ => return Err(format!("unknown flag {flag}")),
         }
@@ -55,6 +58,8 @@ struct Report {
     made: u64,
     stored: u64,
     trees: usize,
+    /// Animals no longer on the surface level, moved down by channels.
+    below: usize,
     open_jobs: usize,
     p50_us: f64,
     p99_us: f64,
@@ -86,6 +91,15 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut world = World::new(map);
     let mut tree_rng = Rng::new(seed ^ 0x94d0_49bb_1331_11eb);
     plant_forest(&mut world, &mut tree_rng, sx, sy);
+    let mut herd_rng = Rng::new(seed ^ 0xd6e8_feb8_6659_fd93);
+    for species in Species::ALL.into_iter().cycle().take(args.animals as usize) {
+        let at = Pos::new(
+            herd_rng.range_i32(0, sx),
+            herd_rng.range_i32(0, sy),
+            SURFACE,
+        );
+        world.submit(Command::SpawnAnimal { at, species });
+    }
     for _ in 0..args.citizens {
         let at = Pos::new(rng.range_i32(0, sx), rng.range_i32(0, sy), SURFACE);
         world.submit(Command::SpawnCitizen { at });
@@ -394,6 +408,11 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         made,
         stored,
         trees: world.trees().len(),
+        below: world
+            .animals()
+            .iter()
+            .filter(|(_, a)| a.pos.z != SURFACE)
+            .count(),
         open_jobs: world.jobs().len(),
         p50_us: pct(0.50),
         p99_us: pct(0.99),
@@ -405,7 +424,9 @@ fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--max-p99-ms F]");
+            eprintln!(
+                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F]"
+            );
             return ExitCode::from(2);
         }
     };
@@ -413,7 +434,7 @@ fn main() -> ExitCode {
         eprintln!("note: debug build, timings are not meaningful. Use --release.");
     }
     println!(
-        "seed      dug   hauled      met   died  rooms  built  crafts  felled  items  stored  trees  open_jobs   p50_us   p99_us   max_us"
+        "seed      dug   hauled      met   died  rooms  built  crafts  felled  items  stored  trees  below  open_jobs   p50_us   p99_us   max_us"
     );
     let mut failed = false;
     for seed in 0..args.seeds {
@@ -424,7 +445,7 @@ fn main() -> ExitCode {
                     .is_some_and(|limit| r.p99_us / 1000.0 > limit);
                 failed |= over;
                 println!(
-                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>6} {:>7} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
+                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>6} {:>7} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
                     r.dug,
                     r.hauled,
                     r.met,
@@ -436,6 +457,7 @@ fn main() -> ExitCode {
                     r.made,
                     r.stored,
                     r.trees,
+                    r.below,
                     r.open_jobs,
                     r.p50_us,
                     r.p99_us,

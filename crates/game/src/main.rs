@@ -11,9 +11,10 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use render::{Goods, ItemLook, Mark, TILE, TreeLook};
 use sim::{
-    Area, BUILD_TICKS, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Furniture, Housing,
-    HousingRule, ItemKind, Labors, Link, Map, Need, Piece, Pos, Priority, Product, Quality, Recipe,
-    Rng, Select, Shape, Stage, Stamp, WorkshopKind, World, ZoneKind, material,
+    AnimalId, Area, BUILD_TICKS, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Furniture,
+    Housing, HousingRule, ItemKind, Labors, Link, Map, Need, Piece, Pos, Priority, Product,
+    Quality, Recipe, Rng, Select, Shape, Species, Stage, Stamp, WorkshopKind, World, ZoneKind,
+    material,
 };
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
@@ -21,6 +22,8 @@ const SURFACE: i32 = 20;
 /// Share of surface tiles that start with a grown tree.
 const START_TREES: f32 = 0.05;
 const START_CITIZENS: i32 = 7;
+/// Wild animals roaming the surface at embark.
+const START_ANIMALS: usize = 12;
 /// Food and drink brought along at embark, in units of one meal or drink.
 const START_SUPPLIES: u16 = 150;
 /// Ticks per real second at each speed.
@@ -674,6 +677,8 @@ struct MainCamera;
 #[derive(Component)]
 struct CitizenSprite(CitizenId);
 #[derive(Component)]
+struct AnimalSprite(AnimalId);
+#[derive(Component)]
 struct HoverMarker;
 #[derive(Component)]
 struct DragMarker;
@@ -715,6 +720,7 @@ fn main() {
                 step_sim,
                 draw_map,
                 sync_citizens,
+                sync_animals,
                 markers,
                 stamp_ghosts,
                 hud,
@@ -741,6 +747,14 @@ fn new_sim(seed: u64) -> Sim {
                 });
             }
         }
+    }
+    // Animals draw from their own stream too.
+    let mut herd = Rng::new(seed ^ 0xd6e8_feb8_6659_fd93);
+    for species in Species::ALL.into_iter().cycle().take(START_ANIMALS) {
+        world.submit(Command::SpawnAnimal {
+            at: Pos::new(herd.range_i32(0, sx), herd.range_i32(0, sy), SURFACE),
+            species,
+        });
     }
     for i in 0..START_CITIZENS {
         world.submit(Command::SpawnCitizen {
@@ -1416,6 +1430,40 @@ fn sync_citizens(
     }
 }
 
+fn sync_animals(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut sprites: Query<(Entity, &AnimalSprite, &mut Transform, &mut Visibility)>,
+) {
+    let size = sim.world.map().size();
+    let mut seen = Vec::with_capacity(sim.world.animals().len());
+    for (entity, sprite, mut transform, mut visibility) in &mut sprites {
+        let Some(animal) = sim.world.animals().get(sprite.0) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        seen.push(sprite.0);
+        let (x, y) = render::tile_center(size, animal.pos.x, animal.pos.y);
+        transform.translation = Vec3::new(x, y, 9.0);
+        *visibility = if animal.pos.z == view.z {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+    for (id, animal) in sim.world.animals().iter() {
+        if !seen.contains(&id) {
+            let [r, g, b] = render::animal_color(animal.species);
+            commands.spawn((
+                Sprite::from_color(Color::srgb_u8(r, g, b), Vec2::splat(TILE as f32 * 0.45)),
+                Transform::from_xyz(0.0, 0.0, 9.0),
+                AnimalSprite(id),
+            ));
+        }
+    }
+}
+
 #[allow(clippy::type_complexity)]
 fn markers(
     sim: Res<Sim>,
@@ -1596,7 +1644,7 @@ fn hud(
         .map(|pile| u32::from(pile.amount))
         .sum();
     s += &format!(
-        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Wood {}   Blocks {}   Metal {}   Items {}   Trees {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
+        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Wood {}   Blocks {}   Metal {}   Items {}   Trees {}   Animals {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
         world.loose_goods(),
         world.stockpile().len(),
         world.stock(material::FOOD),
@@ -1606,6 +1654,7 @@ fn hud(
         world.stock(material::METAL),
         world.items().len(),
         world.trees().len(),
+        world.animals().len(),
         sim.deaths,
         world
             .furniture()
@@ -1677,6 +1726,13 @@ fn hud(
         s += &format!("\n{what} at ({}, {}, {})", p.x, p.y, p.z);
         if world.stockpile().contains(&p) {
             s += ", stockpile";
+        }
+        for (_, a) in world.animals().iter().filter(|(_, a)| a.pos == p) {
+            s += &format!(
+                ", a {}{}",
+                a.species.name(),
+                if a.fleeing { " running away" } else { "" }
+            );
         }
         if let Some(tree) = world.trees().get(&p) {
             s += if tree.grown() { ", tree" } else { ", sapling" };
@@ -2204,6 +2260,17 @@ mod tests {
             Labors::ALL.toggle(Labors::HAULING)
         );
         assert_eq!(view.world_command(Action::PriorityUp, &sim.world), None);
+    }
+
+    #[test]
+    fn embark_brings_every_species_onto_the_surface() {
+        let sim = new_sim(1);
+        let animals = sim.world.animals();
+        assert_eq!(animals.len(), START_ANIMALS);
+        assert!(animals.iter().all(|(_, a)| a.pos.z == SURFACE));
+        for species in Species::ALL {
+            assert!(animals.iter().any(|(_, a)| a.species == species));
+        }
     }
 
     #[test]

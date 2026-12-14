@@ -194,6 +194,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
+| Wild animals roaming, resting and fleeing | Match | M3 | Started: three surface species wander, rest and run from citizens on cheap time-sliced behaviour (07) |
 | Domestic animals, pastures, grazing, breeding | Match | M3 | |
 | Milking, shearing, eggs | Match | M3 | |
 | Taming and training wild animals | Match | M3 | |
