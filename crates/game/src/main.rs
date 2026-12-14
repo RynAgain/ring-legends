@@ -292,8 +292,297 @@ enum Field {
     Zoom,
 }
 
+/// When a key in [`KEYS`] is live.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum When {
+    Stamping,
+    Shift,
+    Always,
+}
+
+/// Every key bound to an action. The first live match wins, so stamp keys
+/// come first, then Shift keys, then plain ones.
+const KEYS: [(When, KeyCode, Action, &str); 38] = [
+    (
+        When::Stamping,
+        KeyCode::KeyR,
+        Action::RotateStamp,
+        "Rotate the stamp",
+    ),
+    (
+        When::Stamping,
+        KeyCode::KeyF,
+        Action::MirrorStamp,
+        "Mirror the stamp",
+    ),
+    (
+        When::Shift,
+        KeyCode::Equal,
+        Action::MoreOrders,
+        "One more order at the workshop under the pointer",
+    ),
+    (
+        When::Shift,
+        KeyCode::Minus,
+        Action::FewerOrders,
+        "One fewer order at the workshop",
+    ),
+    (
+        When::Shift,
+        KeyCode::BracketRight,
+        Action::MoreKept,
+        "Keep 5 more of the workshop's product",
+    ),
+    (
+        When::Shift,
+        KeyCode::BracketLeft,
+        Action::FewerKept,
+        "Keep 5 fewer",
+    ),
+    (
+        When::Shift,
+        KeyCode::KeyR,
+        Action::NextRecipe,
+        "Next recipe at the workshop",
+    ),
+    (
+        When::Shift,
+        KeyCode::KeyJ,
+        Action::ToggleAllowed,
+        "Let the selected citizen work at the workshop, or not",
+    ),
+    (
+        When::Shift,
+        KeyCode::KeyK,
+        Action::Link(Link::TakeFrom),
+        "Pick a workshop, then a stockpile it takes input from",
+    ),
+    (
+        When::Shift,
+        KeyCode::KeyL,
+        Action::Link(Link::GiveTo),
+        "Pick a workshop, then a stockpile its products go to",
+    ),
+    (
+        When::Shift,
+        KeyCode::KeyX,
+        Action::Tool(Tool::Fell(true)),
+        "Fell trees (again to unmark)",
+    ),
+    (
+        When::Shift,
+        KeyCode::KeyF,
+        Action::Tool(Tool::Farm(true)),
+        "Farm plots (again to clear)",
+    ),
+    (
+        When::Shift,
+        KeyCode::KeyT,
+        Action::Tool(Tool::Animals(Some(AnimalOrder::Tame))),
+        "Animals: tame, slaughter tame ones, clear orders",
+    ),
+    (
+        When::Always,
+        KeyCode::F1,
+        Action::ToggleHelp,
+        "Show or hide this help",
+    ),
+    (
+        When::Always,
+        KeyCode::Escape,
+        Action::Tool(Tool::Select),
+        "Select a citizen",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyM,
+        Action::Tool(Tool::Dig(DigKind::Floor)),
+        "Mine",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyU,
+        Action::Tool(Tool::Dig(DigKind::Stair)),
+        "Dig stairs",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyH,
+        Action::Tool(Tool::Dig(DigKind::Channel)),
+        "Dig a channel",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyR,
+        Action::Tool(Tool::Dig(DigKind::Ramp)),
+        "Dig a ramp",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyE,
+        Action::Tool(Tool::Dig(DigKind::Remove)),
+        "Remove stairs and ramps",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyX,
+        Action::Tool(Tool::Cancel),
+        "Cancel designations and plans",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyP,
+        Action::Tool(Tool::Prioritize),
+        "Set the priority of existing designations",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyV,
+        Action::Tool(Tool::Activate),
+        "Activate plans",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyK,
+        Action::Tool(Tool::Stockpile(true)),
+        "Mark stockpile tiles",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyL,
+        Action::Tool(Tool::Stockpile(false)),
+        "Clear stockpile tiles",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyY,
+        Action::Tool(Tool::Stamp),
+        "Stamp tool: click to place, drag to repeat",
+    ),
+    (
+        When::Always,
+        KeyCode::BracketRight,
+        Action::NextStamp,
+        "Next stamp",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyC,
+        Action::Tool(Tool::Capture),
+        "Capture a box as a new stamp",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyQ,
+        Action::Tool(Tool::Build(BED)),
+        "Build: again for the next piece",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyI,
+        Action::Tool(Tool::Zone(Some(ZoneKind::Bedroom))),
+        "Zones: bedroom, dormitory, clear",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyJ,
+        Action::AssignRoom,
+        "Give the bedroom to the selected citizen, or free it",
+    ),
+    (
+        When::Always,
+        KeyCode::Minus,
+        Action::PriorityDown,
+        "Priority for new designations: sooner",
+    ),
+    (
+        When::Always,
+        KeyCode::Equal,
+        Action::PriorityUp,
+        "Priority for new designations: later",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyO,
+        Action::CycleSelect,
+        "Select all tiles, ore only, or follow a vein",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyB,
+        Action::ToggleBlueprint,
+        "Plan only: new designations wait to be activated",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyT,
+        Action::ToggleBrush,
+        "Shape: box or paint",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyG,
+        Action::Edit(Field::Level),
+        "Type a level",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyZ,
+        Action::Edit(Field::Zoom),
+        "Type a zoom percent",
+    ),
+];
+
+/// Keys handled outside [`KEYS`].
+const OTHER_KEYS: [(&str, &str); 8] = [
+    ("Space", "Pause"),
+    ("1 2 3", "Speed"),
+    ("WASD, arrows, middle drag", "Pan"),
+    ("Wheel", "Zoom"),
+    ("Shift wheel, PgUp PgDn, . ,", "Level up or down"),
+    ("Left drag", "Use the current tool"),
+    ("Right click", "Cancel the drag, or back to Select"),
+    ("N", "Spawn a citizen under the pointer (debug)"),
+];
+
+fn key_name(key: KeyCode) -> String {
+    let name = format!("{key:?}");
+    let name = name.strip_prefix("Key").unwrap_or(&name);
+    match name {
+        "Equal" => "=".into(),
+        "Minus" => "-".into(),
+        "BracketRight" => "]".into(),
+        "BracketLeft" => "[".into(),
+        "Escape" => "Esc".into(),
+        _ => name.into(),
+    }
+}
+
+/// The help overlay's text, built from the bindings themselves.
+fn help_text() -> String {
+    let mut out = String::from("Keys (F1 to close)\n");
+    for (when, title) in [
+        (When::Always, "\nTools and options"),
+        (When::Shift, "\nWith Shift held"),
+        (When::Stamping, "\nWith the stamp tool"),
+    ] {
+        out.push_str(title);
+        out.push('\n');
+        for &(_, key, _, what) in KEYS.iter().filter(|k| k.0 == when) {
+            out.push_str(&format!("  {:<6} {what}\n", key_name(key)));
+        }
+    }
+    out.push_str("\nView and time\n");
+    for (key, what) in OTHER_KEYS {
+        out.push_str(&format!("  {key:<28} {what}\n"));
+    }
+    out
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Action {
+    /// Shows or hides the key list.
+    ToggleHelp,
     Tool(Tool),
     PriorityDown,
     PriorityUp,
@@ -404,6 +693,8 @@ struct Sim {
 
 #[derive(Resource)]
 struct View {
+    /// The key list is open.
+    help: bool,
     z: i32,
     tool: Tool,
     hover: Option<Pos>,
@@ -532,6 +823,7 @@ impl View {
             | Action::FewerKept
             | Action::NextRecipe => {}
             Action::Link(_) => self.shop = self.hover,
+            Action::ToggleHelp => self.help = !self.help,
         }
     }
 
@@ -664,6 +956,7 @@ impl View {
             Action::ToggleBlueprint => self.blueprint,
             Action::ToggleBrush => self.brush,
             Action::Edit(field) => self.editing == Some(field),
+            Action::ToggleHelp => self.help,
             Action::PriorityDown
             | Action::PriorityUp
             | Action::PriorityCycle
@@ -752,6 +1045,8 @@ struct SelectMarker;
 struct StampGhost;
 #[derive(Component)]
 struct Hud;
+#[derive(Component)]
+struct HelpPanel;
 /// The row of labor toggles, shown while a citizen is selected.
 #[derive(Component)]
 struct LaborRow;
@@ -788,6 +1083,7 @@ fn main() {
                 stamp_ghosts,
                 hud,
                 labor_row,
+                help_panel,
             )
                 .chain(),
         )
@@ -885,6 +1181,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         drawn: None,
     });
     commands.insert_resource(View {
+        help: false,
         z: SURFACE,
         tool: Tool::Select,
         hover: None,
@@ -948,7 +1245,27 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         Hud,
     ));
 
+    commands.spawn((
+        Text::new(help_text()),
+        TextFont {
+            font_size: FontSize::Px(14.0),
+            ..default()
+        },
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(40.0),
+            left: Val::Px(40.0),
+            padding: UiRect::all(Val::Px(14.0)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.04, 0.04, 0.06, 0.94)),
+        GlobalZIndex(10),
+        Visibility::Hidden,
+        HelpPanel,
+    ));
+
     let options = [
+        (Action::ToggleHelp, "Help (F1)"),
         (Action::PriorityCycle, ""),
         (Action::CycleSelect, ""),
         (Action::ToggleBlueprint, ""),
@@ -993,6 +1310,19 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         ..default()
     };
     button_row(&mut commands, &corner, &fields);
+}
+
+fn help_panel(view: Res<View>, mut panel: Query<&mut Visibility, With<HelpPanel>>) {
+    if !view.is_changed() {
+        return;
+    }
+    for mut v in &mut panel {
+        *v = if view.help {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
 }
 
 fn wrapping_row() -> Node {
@@ -1124,61 +1454,16 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
     if view.keys_taken {
         return;
     }
-    let stamping = [(KeyCode::KeyR, Action::RotateStamp)]
-        .into_iter()
-        .filter(|_| view.tool == Tool::Stamp);
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    let orders = [
-        (KeyCode::Equal, Action::MoreOrders),
-        (KeyCode::Minus, Action::FewerOrders),
-        (KeyCode::KeyJ, Action::ToggleAllowed),
-        (KeyCode::KeyX, Action::Tool(Tool::Fell(true))),
-        (KeyCode::KeyF, Action::Tool(Tool::Farm(true))),
-        (
-            KeyCode::KeyT,
-            Action::Tool(Tool::Animals(Some(AnimalOrder::Tame))),
-        ),
-        (KeyCode::BracketRight, Action::MoreKept),
-        (KeyCode::BracketLeft, Action::FewerKept),
-        (KeyCode::KeyK, Action::Link(Link::TakeFrom)),
-        (KeyCode::KeyL, Action::Link(Link::GiveTo)),
-        (KeyCode::KeyR, Action::NextRecipe),
-    ]
-    .into_iter()
-    .filter(|_| shift);
-    let action = stamping
-        .chain(orders)
-        .chain([
-            (KeyCode::Escape, Action::Tool(Tool::Select)),
-            (KeyCode::KeyM, Action::Tool(Tool::Dig(DigKind::Floor))),
-            (KeyCode::KeyU, Action::Tool(Tool::Dig(DigKind::Stair))),
-            (KeyCode::KeyH, Action::Tool(Tool::Dig(DigKind::Channel))),
-            (KeyCode::KeyR, Action::Tool(Tool::Dig(DigKind::Ramp))),
-            (KeyCode::KeyE, Action::Tool(Tool::Dig(DigKind::Remove))),
-            (KeyCode::KeyP, Action::Tool(Tool::Prioritize)),
-            (KeyCode::KeyV, Action::Tool(Tool::Activate)),
-            (KeyCode::KeyX, Action::Tool(Tool::Cancel)),
-            (KeyCode::KeyK, Action::Tool(Tool::Stockpile(true))),
-            (KeyCode::KeyL, Action::Tool(Tool::Stockpile(false))),
-            (KeyCode::KeyY, Action::Tool(Tool::Stamp)),
-            (KeyCode::KeyC, Action::Tool(Tool::Capture)),
-            (KeyCode::KeyQ, Action::Tool(Tool::Build(BED))),
-            (
-                KeyCode::KeyI,
-                Action::Tool(Tool::Zone(Some(ZoneKind::Bedroom))),
-            ),
-            (KeyCode::BracketRight, Action::NextStamp),
-            (KeyCode::KeyF, Action::MirrorStamp),
-            (KeyCode::Minus, Action::PriorityDown),
-            (KeyCode::Equal, Action::PriorityUp),
-            (KeyCode::KeyO, Action::CycleSelect),
-            (KeyCode::KeyB, Action::ToggleBlueprint),
-            (KeyCode::KeyT, Action::ToggleBrush),
-            (KeyCode::KeyG, Action::Edit(Field::Level)),
-            (KeyCode::KeyZ, Action::Edit(Field::Zoom)),
-            (KeyCode::KeyJ, Action::AssignRoom),
-        ])
-        .find(|(k, _)| keys.just_pressed(*k));
+    let action = KEYS
+        .iter()
+        .filter(|&&(when, ..)| match when {
+            When::Stamping => view.tool == Tool::Stamp,
+            When::Shift => shift,
+            When::Always => true,
+        })
+        .find(|&&(_, key, ..)| keys.just_pressed(key))
+        .map(|&(_, key, action, _)| (key, action));
     if let Some((_, action)) = action {
         match view.world_command(action, &sim.world) {
             Some(command) => sim.world.submit(command),
@@ -1704,6 +1989,7 @@ fn hud(
             | Action::MoreKept
             | Action::FewerKept
             | Action::NextRecipe
+            | Action::ToggleHelp
             | Action::Link(_) => continue,
         };
         if text.0 != s {
@@ -2308,8 +2594,56 @@ mod tests {
         assert_eq!(zoom_percent(0.5), 200.0);
     }
 
+    #[test]
+    fn no_two_bindings_share_a_key_and_modifier() {
+        let mut seen = std::collections::BTreeSet::new();
+        for &(when, key, ..) in &KEYS {
+            assert!(seen.insert(format!("{when:?} {key:?}")), "{when:?} {key:?}");
+        }
+    }
+
+    #[test]
+    fn every_toolbar_tool_has_the_key_its_label_names() {
+        for (tool, label) in Tool::BAR {
+            let (when, key) = KEYS
+                .iter()
+                .find(|k| k.2 == Action::Tool(tool))
+                .map(|k| (k.0, k.1))
+                .unwrap_or_else(|| panic!("{label} has no key"));
+            let shown = match when {
+                When::Shift => format!("(Shift {})", key_name(key)),
+                _ => format!("({})", key_name(key)),
+            };
+            assert!(label.ends_with(&shown), "{label} is bound to {shown}");
+        }
+    }
+
+    #[test]
+    fn the_help_lists_every_binding() {
+        let help = help_text();
+        for &(_, key, _, what) in &KEYS {
+            assert!(
+                help.contains(&format!("{:<6} {what}", key_name(key))),
+                "{what}"
+            );
+        }
+        for (key, what) in OTHER_KEYS {
+            assert!(help.contains(key) && help.contains(what), "{what}");
+        }
+    }
+
+    #[test]
+    fn f1_toggles_the_help() {
+        let mut view = test_view();
+        view.act(Action::ToggleHelp);
+        assert!(view.help);
+        view.act(Action::ToggleHelp);
+        assert!(!view.help);
+    }
+
     fn test_view() -> View {
         View {
+            help: false,
             z: 0,
             tool: Tool::Select,
             hover: None,
