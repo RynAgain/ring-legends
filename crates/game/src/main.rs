@@ -133,6 +133,9 @@ const PIECES: [Piece; 4] = [
     Piece::Wall,
 ];
 
+/// Units one press changes a standing order by.
+const KEEP_STEP: u16 = 5;
+
 fn linked_text(tiles: usize) -> String {
     match tiles {
         0 => "anywhere".to_string(),
@@ -201,6 +204,10 @@ enum Action {
     /// Adds the selected citizen to the profile of the workshop under the
     /// pointer, or takes them off.
     ToggleAllowed,
+    /// Raises or lowers the standing order of the workshop under the
+    /// pointer by [`KEEP_STEP`] units.
+    MoreKept,
+    FewerKept,
     /// Over a workshop, picks it for linking. Over a stockpile, links
     /// that stockpile to the picked workshop, or unlinks it.
     Link(Link),
@@ -389,7 +396,9 @@ impl View {
             | Action::AssignRoom
             | Action::MoreOrders
             | Action::FewerOrders
-            | Action::ToggleAllowed => {}
+            | Action::ToggleAllowed
+            | Action::MoreKept
+            | Action::FewerKept => {}
             Action::Link(_) => self.shop = self.hover,
         }
     }
@@ -428,6 +437,18 @@ impl View {
                     tile,
                     link,
                     on: !shop.links(link).contains(&tile),
+                })
+            }
+            Action::MoreKept | Action::FewerKept => {
+                let at = self.hover?;
+                let keep = world.workshops().get(&at)?.keep;
+                Some(Command::SetKeep {
+                    at,
+                    keep: if action == Action::MoreKept {
+                        keep.saturating_add(KEEP_STEP)
+                    } else {
+                        keep.saturating_sub(KEEP_STEP)
+                    },
                 })
             }
             Action::ToggleAllowed => {
@@ -515,6 +536,8 @@ impl View {
             | Action::MoreOrders
             | Action::FewerOrders
             | Action::ToggleAllowed
+            | Action::MoreKept
+            | Action::FewerKept
             | Action::Link(_) => false,
         }
     }
@@ -936,6 +959,8 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
         (KeyCode::Equal, Action::MoreOrders),
         (KeyCode::Minus, Action::FewerOrders),
         (KeyCode::KeyJ, Action::ToggleAllowed),
+        (KeyCode::BracketRight, Action::MoreKept),
+        (KeyCode::BracketLeft, Action::FewerKept),
         (KeyCode::KeyK, Action::Link(Link::TakeFrom)),
         (KeyCode::KeyL, Action::Link(Link::GiveTo)),
     ]
@@ -1412,6 +1437,8 @@ fn hud(
             | Action::MoreOrders
             | Action::FewerOrders
             | Action::ToggleAllowed
+            | Action::MoreKept
+            | Action::FewerKept
             | Action::Link(_) => continue,
         };
         if text.0 != s {
@@ -1536,13 +1563,17 @@ fn hud(
             (Some(&piece), Some(shop)) => {
                 let recipe = shop.kind.recipe();
                 s += &format!(
-                    ", {}: {} {} from {} {}, {} orders (Shift = / Shift -), {} (Shift J), input from {}, products to {} (Shift K / Shift L picks it for linking){}",
+                    ", {}: {} {} from {} {}, {} orders (Shift = / Shift -), {} (Shift ] / Shift [), {} (Shift J), input from {}, products to {} (Shift K / Shift L picks it for linking){}",
                     piece_name(Piece::Furniture(piece)),
                     recipe.makes,
                     render::material_name(recipe.output),
                     recipe.cost,
                     render::material_name(recipe.input),
                     shop.orders,
+                    match shop.keep {
+                        0 => "no standing order".to_string(),
+                        n => format!("keep {n} {}", render::material_name(recipe.output)),
+                    },
                     match shop.allowed.len() {
                         0 => "any crafter".to_string(),
                         1 => "1 citizen allowed".to_string(),
@@ -2179,6 +2210,34 @@ mod tests {
                 allowed: false
             })
         );
+    }
+
+    #[test]
+    fn shift_brackets_change_the_standing_order() {
+        let mut sim = new_sim(0);
+        let mut view = test_view();
+        let at = Pos::new(1, 1, SURFACE);
+        sim.world.submit(Command::PlaceFurniture {
+            area: Area::single(at),
+            furniture: Furniture::Workshop(WorkshopKind::Stonecutter),
+        });
+        sim.world.apply_pending();
+        view.hover = Some(at);
+        assert_eq!(
+            view.world_command(Action::FewerKept, &sim.world),
+            Some(Command::SetKeep { at, keep: 0 })
+        );
+        let more = view.world_command(Action::MoreKept, &sim.world).unwrap();
+        assert_eq!(
+            more,
+            Command::SetKeep {
+                at,
+                keep: KEEP_STEP
+            }
+        );
+        sim.world.submit(more);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.workshops()[&at].keep, KEEP_STEP);
     }
 
     #[test]

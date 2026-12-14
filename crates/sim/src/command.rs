@@ -264,6 +264,12 @@ pub enum Command {
         at: Pos,
         orders: u16,
     },
+    /// Sets the standing order of the workshop at `at`: how many units of
+    /// its product the colony keeps. 0 ends it.
+    SetKeep {
+        at: Pos,
+        keep: u16,
+    },
     /// Adds a citizen to the profile of the workshop at `at`, or takes
     /// them off. While the profile names anyone, only they work there.
     SetAllowed {

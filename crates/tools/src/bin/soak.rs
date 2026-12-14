@@ -220,6 +220,10 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 let at = shops[shop_rng.range_i32(0, shops.len() as i32) as usize];
                 let orders = shop_rng.range_i32(0, 9) as u16;
                 world.submit(Command::SetOrders { at, orders });
+                if shop_rng.chance(0.4) {
+                    let keep = shop_rng.range_i32(0, 5) as u16 * 5;
+                    world.submit(Command::SetKeep { at, keep });
+                }
                 let ids: Vec<_> = world.citizens().iter().map(|(id, _)| id).collect();
                 if !ids.is_empty() && shop_rng.chance(0.3) {
                     let citizen = ids[shop_rng.range_i32(0, ids.len() as i32) as usize];

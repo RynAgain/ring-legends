@@ -3,7 +3,9 @@
 //! recipe's input a load at a time, works it at the bench and leaves the
 //! product there, where haulers pick it up like any loose goods. A
 //! workshop's profile can name who may work there, and links can tie
-//! it to stockpiles it takes input from or gives products to.
+//! it to stockpiles it takes input from or gives products to. A standing
+//! order keeps a stock of the product: whenever the colony has fewer
+//! units than that, the workshop gets orders to make up the gap.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -77,6 +79,8 @@ pub struct Workshop {
     pub take_from: BTreeSet<Pos>,
     /// Stockpile tiles products go to. Empty sends them anywhere.
     pub give_to: BTreeSet<Pos>,
+    /// Units of the product to keep. 0 is no standing order.
+    pub keep: u16,
 }
 
 impl Workshop {
@@ -90,6 +94,7 @@ impl Workshop {
             allowed: BTreeSet::new(),
             take_from: BTreeSet::new(),
             give_to: BTreeSet::new(),
+            keep: 0,
         }
     }
 
@@ -266,6 +271,47 @@ impl World {
             .filter(|g| !g.is_empty())
     }
 
+    pub(super) fn set_keep(&mut self, at: Pos, keep: u16) {
+        if let Some(shop) = self.workshops.get_mut(&at) {
+            shop.keep = keep;
+            self.rooms_version += 1;
+        }
+    }
+
+    /// Raises the orders of each workshop with a standing order until
+    /// what it will make covers the gap between the colony's stock and
+    /// what it should keep. Orders are never lowered, so a workshop
+    /// finishes what it started even if stock comes back another way.
+    fn top_up_orders(&mut self) {
+        if self.workshops.values().all(|w| w.keep == 0) {
+            return;
+        }
+        let mut stock: BTreeMap<MaterialId, u32> = BTreeMap::new();
+        for pile in self.piles.values() {
+            *stock.entry(pile.material).or_default() += u32::from(pile.amount);
+        }
+        for (_, c) in self.citizens.iter() {
+            if let Some(h) = c.haul.filter(|h| h.carrying) {
+                *stock.entry(h.material).or_default() += u32::from(h.amount);
+            }
+        }
+        for shop in self.workshops.values_mut().filter(|w| w.keep > 0) {
+            let recipe = shop.kind.recipe();
+            let have = stock.get(&recipe.output).copied().unwrap_or(0);
+            let gap = u32::from(shop.keep).saturating_sub(have);
+            let needed = gap
+                .div_ceil(u32::from(recipe.makes))
+                .min(u32::from(u16::MAX)) as u16;
+            if shop.orders < needed {
+                shop.orders = needed;
+                self.rooms_version += 1;
+            }
+            // Two workshops making the same product share one gap.
+            *stock.entry(recipe.output).or_default() +=
+                u32::from(shop.orders) * u32::from(recipe.makes);
+        }
+    }
+
     /// Takes a citizen who is gone off every workshop profile.
     pub(super) fn forget_crafter(&mut self, cid: CitizenId) {
         for shop in self.workshops.values_mut() {
@@ -313,6 +359,7 @@ impl World {
         if self.workshops.is_empty() {
             return;
         }
+        self.top_up_orders();
         let open: Vec<Pos> = self
             .workshops
             .iter()

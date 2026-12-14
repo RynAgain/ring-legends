@@ -87,7 +87,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Food workshops: quern, millstone, screw press, nest box, hive | Match | M3 (millstone in M8) | |
 | Kitchen permissions (which ingredients may be cooked or brewed) | Match | M2 | |
 | Stone use rules (keep valuable stone out of construction) | Improve | M2 | Valuable stone is protected by default, overridable |
-| Work orders and manager | Improve | M2 | Standing orders ("keep 20 meals") with conditions. No manager noble required to use them. Started: an order count per workshop |
+| Work orders and manager | Improve | M2 | Standing orders ("keep 20 meals") with conditions. No manager noble required to use them. Started: an order count per workshop, and a standing "keep N of the product" per workshop |
 | Work details (only selected, everyone, nobody) and specialists | Improve | M2 | The priorities grid plus a "specialist" toggle. Started: per-citizen mining and hauling labors |
 | Fortress standing orders (auto-collect, refuse handling, auto-forbid, cleaning, trap reset) | Match | M2 (trap reset in M8) | |
 | Stockpiles, bins, barrels, wheelbarrows | Improve | M2 | Filters like RimWorld, containers count as one entity. Started: floor stockpile tiles, one material per tile |

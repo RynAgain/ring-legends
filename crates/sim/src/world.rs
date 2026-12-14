@@ -368,6 +368,7 @@ impl World {
             }
             Command::PlanWall { area } => self.plan(area, Piece::Wall),
             Command::SetOrders { at, orders } => self.set_orders(at, orders),
+            Command::SetKeep { at, keep } => self.set_keep(at, keep),
             Command::SetAllowed {
                 at,
                 citizen,
@@ -1022,7 +1023,7 @@ impl World {
         }
         for (&p, w) in &self.workshops {
             h.pos(p);
-            h.write(u64::from(w.orders) << 16 | u64::from(w.held));
+            h.write(u64::from(w.keep) << 32 | u64::from(w.orders) << 16 | u64::from(w.held));
             h.write(w.worker.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(w.progress));
             h.write(w.allowed.len() as u64);

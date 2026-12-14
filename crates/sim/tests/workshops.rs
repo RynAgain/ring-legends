@@ -458,3 +458,54 @@ fn a_give_to_link_sends_products_past_nearer_stockpiles() {
     assert_eq!(metal_in(&w, far), 2);
     assert_eq!(metal_in(&w, near), 0);
 }
+
+fn keep(w: &mut World, keep: u16) {
+    w.submit(Command::SetKeep { at: SHOP, keep });
+}
+
+#[test]
+fn a_standing_order_makes_up_the_stock_and_stops() {
+    let mut w = room(1, 8);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    keep(&mut w, 3);
+    let events = run(&mut w, 5_000, |w| on_ground(w, material::BLOCK) >= 3);
+    assert_eq!(crafted(&events), 2);
+    let events = run(&mut w, 1_000, |_| false);
+    assert_eq!(crafted(&events), 0);
+    assert_eq!(on_ground(&w, material::BLOCK), 4);
+    assert_eq!(w.workshops()[&SHOP].orders, 0);
+}
+
+#[test]
+fn a_standing_order_replaces_what_builders_use() {
+    let mut w = room(1, 8);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    keep(&mut w, 2);
+    run(&mut w, 5_000, |w| on_ground(w, material::BLOCK) == 2);
+    w.submit(Command::PlanWall {
+        area: Area::new(Pos::new(5, 2, 5), Pos::new(6, 2, 5)),
+    });
+    let events = run(&mut w, 8_000, |w| {
+        w.sites().is_empty() && on_ground(w, material::BLOCK) == 2
+    });
+    assert_eq!(crafted(&events), 1);
+    assert!(w.sites().is_empty());
+    assert_eq!(on_ground(&w, material::BLOCK), 2);
+}
+
+#[test]
+fn ending_a_standing_order_keeps_its_orders_and_manual_orders_stay() {
+    let mut w = room(1, 0);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    orders(&mut w, 4);
+    keep(&mut w, 2);
+    run(&mut w, 20, |_| false);
+    assert_eq!(w.workshops()[&SHOP].orders, 4);
+    orders(&mut w, 0);
+    run(&mut w, 20, |_| false);
+    assert_eq!(w.workshops()[&SHOP].orders, 1);
+    keep(&mut w, 0);
+    orders(&mut w, 0);
+    run(&mut w, 20, |_| false);
+    assert_eq!(w.workshops()[&SHOP].orders, 0);
+}
