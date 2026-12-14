@@ -1,5 +1,6 @@
 mod alerts;
 mod hud;
+mod motion;
 mod render;
 mod saves;
 mod stamps;
@@ -12,12 +13,13 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use motion::Glide;
 use render::{Goods, ItemLook, Mark, PlotLook, TILE, TreeLook};
 use sim::{
     AnimalId, AnimalOrder, Area, BUILD_TICKS, CHUNK, CitizenId, Command, CropKind, DigKind,
-    DigOrder, Event, Furniture, Housing, HousingRule, ItemKind, Labors, Link, Map, Need, Piece,
-    Pos, Priority, Product, Quality, Recipe, Rng, Season, Select, Shape, Species, Stage, Stamp,
-    WorkshopKind, World, ZoneKind, material,
+    DigOrder, Event, Furniture, Housing, HousingRule, ItemKind, Labors, Link, MOVE_TICKS, Map,
+    Need, Piece, Pos, Priority, Product, Quality, Recipe, Rng, Season, Select, Shape, Species,
+    Stage, Stamp, WorkshopKind, World, ZoneKind, material,
 };
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
@@ -2058,15 +2060,18 @@ fn pointer(
     mouse: Res<ButtonInput<MouseButton>>,
     mut view: ResMut<View>,
     mut sim: ResMut<Sim>,
+    citizens: Query<(&CitizenSprite, &Transform, &Visibility)>,
 ) {
     let size = sim.world.map().size();
-    view.hover = (|| {
+    let cursor = (|| {
         let cursor = windows.single().ok()?.cursor_position()?;
         let (camera, transform) = camera.single().ok()?;
-        let world = camera.viewport_to_world_2d(transform, cursor).ok()?;
-        let (x, y) = render::tile_at(size, world.x, world.y)?;
-        Some(Pos::new(x, y, view.z))
+        camera.viewport_to_world_2d(transform, cursor).ok()
     })();
+    view.hover = cursor.and_then(|at| {
+        let (x, y) = render::tile_at(size, at.x, at.y)?;
+        Some(Pos::new(x, y, view.z))
+    });
 
     if !mouse.pressed(MouseButton::Left) {
         view.painted = None;
@@ -2086,13 +2091,11 @@ fn pointer(
     if mouse.just_pressed(MouseButton::Left) {
         match view.tool {
             Tool::Select => {
-                view.selected = view.hover.and_then(|at| {
-                    sim.world
-                        .citizens()
-                        .iter()
-                        .find(|(_, c)| c.pos == at)
-                        .map(|(id, _)| id)
-                });
+                let drawn = citizens
+                    .iter()
+                    .filter(|(.., v)| **v != Visibility::Hidden)
+                    .map(|(id, t, _)| (id.0, t.translation.truncate()));
+                view.selected = cursor.and_then(|at| nearest(at, drawn));
             }
             tool if tool.paints() && view.brush => {
                 if let Some(at) = view.hover {
@@ -2132,6 +2135,16 @@ fn pointer(
 
 /// Applies the current tool to each tile on the brush stroke from `from`
 /// to `to`.
+/// The creature drawn nearest `at`, if one is within reach of a click.
+fn nearest<I: Copy>(at: Vec2, drawn: impl Iterator<Item = (I, Vec2)>) -> Option<I> {
+    let reach = TILE as f32 * 0.75;
+    drawn
+        .map(|(id, p)| (id, p.distance(at)))
+        .filter(|&(_, d)| d <= reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(id, _)| id)
+}
+
 fn paint(view: &View, world: &mut World, from: Pos, to: Pos) {
     for p in line(from, to) {
         if let Some(command) = view.command(Area::single(p)) {
@@ -2290,34 +2303,76 @@ fn draw_map(
     art.drawn = Some(key);
 }
 
+/// Sim time in ticks, with the fraction of the tick under way.
+fn sim_time(sim: &Sim) -> f32 {
+    sim.world.tick() as f32 + sim.accumulator
+}
+
+fn visible_on(z: i32, view: &View) -> Visibility {
+    if z == view.z {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    }
+}
+
+#[allow(clippy::type_complexity)]
 fn sync_citizens(
     mut commands: Commands,
     sim: Res<Sim>,
     looks: Res<Looks>,
     view: Res<View>,
-    mut sprites: Query<(Entity, &CitizenSprite, &mut Transform, &mut Visibility)>,
+    mut sprites: Query<
+        (
+            Entity,
+            &CitizenSprite,
+            &mut Glide,
+            &mut Sprite,
+            &mut Transform,
+            &mut Visibility,
+        ),
+        Without<SelectMarker>,
+    >,
+    mut select: Query<(&mut Transform, &mut Visibility), With<SelectMarker>>,
 ) {
     let size = sim.world.map().size();
+    let now = sim_time(&sim);
     let mut seen = Vec::with_capacity(sim.world.citizens().len());
-    for (entity, sprite, mut transform, mut visibility) in &mut sprites {
-        let Some(citizen) = sim.world.citizens().get(sprite.0) else {
+    let mut selected = None;
+    for (entity, id, mut glide, mut sprite, mut transform, mut visibility) in &mut sprites {
+        let Some(citizen) = sim.world.citizens().get(id.0) else {
             commands.entity(entity).despawn();
             continue;
         };
-        seen.push(sprite.0);
-        let (x, y) = render::tile_center(size, citizen.pos.x, citizen.pos.y);
-        transform.translation = Vec3::new(x, y, 10.0);
-        *visibility = if citizen.pos.z == view.z {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
+        seen.push(id.0);
+        let p = citizen.pos;
+        let to = motion::spot(render::tile_center(size, p.x, p.y), id.0);
+        glide.follow(p, to, now, MOVE_TICKS as f32);
+        let at = glide.drawn(now);
+        transform.translation = at.extend(10.0);
+        sprite.flip_x = glide.facing_left;
+        *visibility = visible_on(p.z, &view);
+        if view.selected == Some(id.0) && p.z == view.z {
+            selected = Some(glide.at(now));
+        }
     }
-    for (id, _) in sim.world.citizens().iter() {
+    if let Ok((mut transform, mut visibility)) = select.single_mut() {
+        match selected {
+            Some(at) => {
+                transform.translation = at.extend(9.0);
+                *visibility = Visibility::Inherited;
+            }
+            None => *visibility = Visibility::Hidden,
+        }
+    }
+    for (id, c) in sim.world.citizens().iter() {
         if !seen.contains(&id) {
+            let at = motion::spot(render::tile_center(size, c.pos.x, c.pos.y), id);
             commands.spawn((
                 creature(looks.citizen.clone(), 1.0),
-                Transform::from_xyz(0.0, 0.0, 10.0),
+                Transform::from_translation(at.extend(10.0)),
+                visible_on(c.pos.z, &view),
+                Glide::standing(c.pos, at),
                 CitizenSprite(id),
             ));
         }
@@ -2332,14 +2387,16 @@ fn sync_animals(
     mut sprites: Query<(
         Entity,
         &AnimalSprite,
+        &mut Glide,
         &mut Sprite,
         &mut Transform,
         &mut Visibility,
     )>,
 ) {
     let size = sim.world.map().size();
+    let now = sim_time(&sim);
     let mut seen = Vec::with_capacity(sim.world.animals().len());
-    for (entity, id, mut sprite, mut transform, mut visibility) in &mut sprites {
+    for (entity, id, mut glide, mut sprite, mut transform, mut visibility) in &mut sprites {
         let Some(animal) = sim.world.animals().get(id.0) else {
             commands.entity(entity).despawn();
             continue;
@@ -2349,19 +2406,28 @@ fn sync_animals(
         if sprite.image != look {
             sprite.image = look;
         }
-        let (x, y) = render::tile_center(size, animal.pos.x, animal.pos.y);
-        transform.translation = Vec3::new(x, y, 9.0);
-        *visibility = if animal.pos.z == view.z {
-            Visibility::Inherited
+        let habits = animal.species.habits();
+        let ticks = if animal.fleeing {
+            habits.run_ticks
         } else {
-            Visibility::Hidden
+            habits.walk_ticks
         };
+        let p = animal.pos;
+        let to = motion::spot(render::tile_center(size, p.x, p.y), id.0);
+        glide.follow(p, to, now, ticks as f32);
+        transform.translation = glide.drawn(now).extend(9.0);
+        sprite.flip_x = glide.facing_left;
+        *visibility = visible_on(p.z, &view);
     }
     for (id, animal) in sim.world.animals().iter() {
         if !seen.contains(&id) {
+            let p = animal.pos;
+            let at = motion::spot(render::tile_center(size, p.x, p.y), id);
             commands.spawn((
                 creature(looks.animal(animal.species, animal.tame()), 0.9),
-                Transform::from_xyz(0.0, 0.0, 9.0),
+                Transform::from_translation(at.extend(9.0)),
+                visible_on(p.z, &view),
+                Glide::standing(p, at),
                 AnimalSprite(id),
             ));
         }
@@ -2386,14 +2452,6 @@ fn markers(
             With<DragMarker>,
             Without<HoverMarker>,
             Without<SelectMarker>,
-        ),
-    >,
-    mut select: Query<
-        (&mut Transform, &mut Visibility),
-        (
-            With<SelectMarker>,
-            Without<HoverMarker>,
-            Without<DragMarker>,
         ),
     >,
 ) {
@@ -2428,16 +2486,6 @@ fn markers(
                     _ => [220, 70, 70],
                 };
                 sprite.color = Color::srgba_u8(r, g, b, 70);
-                *visibility = Visibility::Inherited;
-            }
-            _ => *visibility = Visibility::Hidden,
-        }
-    }
-    if let Ok((mut transform, mut visibility)) = select.single_mut() {
-        match view.selected.and_then(|id| sim.world.citizens().get(id)) {
-            Some(c) if c.pos.z == view.z => {
-                let (x, y) = render::tile_center(size, c.pos.x, c.pos.y);
-                transform.translation = Vec3::new(x, y, 9.0);
                 *visibility = Visibility::Inherited;
             }
             _ => *visibility = Visibility::Hidden,
@@ -2704,6 +2752,14 @@ fn side_panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_picks_the_nearest_creature_within_reach() {
+        let drawn = [(1, Vec2::new(0.0, 0.0)), (2, Vec2::new(10.0, 0.0))];
+        assert_eq!(nearest(Vec2::new(6.0, 0.0), drawn.into_iter()), Some(2));
+        assert_eq!(nearest(Vec2::new(4.0, 1.0), drawn.into_iter()), Some(1));
+        assert_eq!(nearest(Vec2::new(40.0, 0.0), drawn.into_iter()), None);
+    }
 
     #[test]
     fn brush_line_has_no_gaps() {
