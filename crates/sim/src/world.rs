@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub use build::{
-    BUILD_COST, BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, Site,
+    BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, Part, Piece, Site,
 };
 pub use craft::{CRAFT_TRIPS_PER_PASS, Craft, Recipe, Workshop, WorkshopKind};
 pub use haul::{CARRY, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
@@ -363,7 +363,10 @@ impl World {
                 }
             }
             Command::PlaceFurniture { area, furniture } => self.place_furniture(area, furniture),
-            Command::PlanFurniture { area, furniture } => self.plan_furniture(area, furniture),
+            Command::PlanFurniture { area, furniture } => {
+                self.plan(area, Piece::Furniture(furniture))
+            }
+            Command::PlanWall { area } => self.plan(area, Piece::Wall),
             Command::SetOrders { at, orders } => self.set_orders(at, orders),
             Command::SetZone { area, zone } => self.set_zone(area, zone),
             Command::AssignBedroom { zone, citizen } => self.assign_bedroom(zone, citizen),
@@ -675,7 +678,10 @@ impl World {
         self.orders_version += 1;
         let tile = self.map.get(job.target).expect("jobs are inside the map");
         let yields = tile.shape() == Shape::Wall
-            && matches!(tile.material(), material::STONE | material::ORE);
+            && matches!(
+                tile.material(),
+                material::STONE | material::ORE | material::BLOCK
+            );
         match job.kind {
             DigKind::Floor | DigKind::Remove => self
                 .map
@@ -999,7 +1005,7 @@ impl World {
         }
         for (&p, s) in &self.sites {
             h.pos(p);
-            h.write(s.furniture.code());
+            h.write(s.piece.code());
             for d in s.delivered {
                 h.write(u64::from(d));
             }

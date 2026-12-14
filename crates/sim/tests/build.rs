@@ -1,7 +1,9 @@
 use sim::{
-    Area, BUILD_COST, Command, DigKind, DigOrder, Event, Furniture, Labors, Map, MaterialId, Pos,
-    Shape, Tile, World, material,
+    Area, Command, DigKind, DigOrder, Event, Furniture, Labors, Map, MaterialId, Piece, Pos, Shape,
+    Tile, WorkshopKind, World, material,
 };
+
+const BED: Piece = Piece::Furniture(Furniture::Bed);
 
 /// A walled-in 8 by 5 floor room at z 5 with citizens along the bottom
 /// row, food and drink in the corners, and `stone` single units of stone
@@ -82,10 +84,10 @@ fn a_builder_fetches_stone_load_by_load_and_builds_the_bed() {
     let events = run(&mut w, 3000, |w| !w.furniture().is_empty());
     assert_eq!(w.furniture().get(&SITE), Some(&Furniture::Bed));
     assert!(w.sites().is_empty());
-    assert_eq!(on_ground(&w, material::STONE), 5 - u32::from(BUILD_COST));
+    assert_eq!(on_ground(&w, material::STONE), 5 - u32::from(BED.units()));
     assert!(events.contains(&Event::Built {
         at: SITE,
-        furniture: Furniture::Bed
+        piece: BED
     }));
     let c = w.citizens().iter().next().unwrap().1;
     assert!(c.build.is_none());
@@ -156,7 +158,7 @@ fn cancelling_a_mixed_site_gives_back_each_material() {
     goods(&mut w, Pos::new(7, 4, 5), material::ORE, 1);
     plan_bed(&mut w, SITE);
     run(&mut w, 3000, |w| w.sites()[&SITE].brought() == 2);
-    assert_eq!(w.sites()[&SITE].delivered, [1, 1]);
+    assert_eq!(w.sites()[&SITE].delivered, [1, 1, 0, 0]);
     w.submit(Command::CancelDesignation {
         area: Area::single(SITE),
     });
@@ -197,7 +199,7 @@ fn several_builders_finish_several_beds() {
     assert_eq!(w.furniture().len(), 3);
     assert_eq!(
         on_ground(&w, material::STONE),
-        10 - 3 * u32::from(BUILD_COST)
+        10 - 3 * u32::from(BED.units())
     );
 }
 
@@ -240,4 +242,106 @@ fn plain_floor_only() {
         w.sites().keys().copied().collect::<Vec<_>>(),
         [Pos::new(4, 2, 5)]
     );
+}
+
+fn plan_wall(w: &mut World, at: Pos) {
+    w.submit(Command::PlanWall {
+        area: Area::single(at),
+    });
+}
+
+#[test]
+fn a_wall_takes_a_block_and_turns_the_floor_to_wall() {
+    let mut w = room(1, 3);
+    goods(&mut w, Pos::new(6, 4, 5), material::BLOCK, 2);
+    let wall = Pos::new(3, 3, 5);
+    goods(&mut w, wall, material::FOOD, 4);
+    plan_wall(&mut w, wall);
+    let events = run(&mut w, 3_000, |w| w.sites().is_empty());
+    assert!(events.contains(&Event::Built {
+        at: wall,
+        piece: Piece::Wall
+    }));
+    let tile = w.map().get(wall).unwrap();
+    assert_eq!(
+        (tile.shape(), tile.material()),
+        (Shape::Wall, material::BLOCK)
+    );
+    assert_eq!(on_ground(&w, material::BLOCK), 1);
+    assert_eq!(on_ground(&w, material::STONE), 3, "stone is not a wall");
+    assert_eq!(
+        on_ground(&w, material::FOOD),
+        100 + 4,
+        "the goods moved off"
+    );
+    assert!(w.piles().get(&wall).is_none());
+    let c = w.citizens().iter().next().unwrap().1;
+    assert_ne!(c.pos, wall, "the builder stepped off");
+    assert!(c.build.is_none());
+}
+
+#[test]
+fn digging_out_a_built_wall_gives_the_block_back() {
+    let mut w = room(1, 0);
+    let wall = Pos::new(3, 3, 5);
+    goods(&mut w, Pos::new(6, 4, 5), material::BLOCK, 1);
+    plan_wall(&mut w, wall);
+    run(&mut w, 3_000, |w| w.sites().is_empty());
+    assert_eq!(on_ground(&w, material::BLOCK), 0);
+    w.submit(Command::Designate {
+        area: Area::single(wall),
+        order: DigOrder::new(DigKind::Floor),
+    });
+    run(&mut w, 2_000, |w| on_ground(w, material::BLOCK) == 1);
+    assert_eq!(w.map().get(wall).unwrap().shape(), Shape::Floor);
+    assert_eq!(on_ground(&w, material::BLOCK), 1);
+}
+
+#[test]
+fn a_wall_that_would_shut_its_builder_in_is_not_raised() {
+    let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+    let at = Pos::new(2, 2, 5);
+    map.set(at, Tile::new(material::STONE, Shape::Floor));
+    map.reveal_from([at]);
+    let mut w = World::new(map);
+    w.submit(Command::SpawnCitizen { at });
+    goods(&mut w, at, material::BLOCK, 1);
+    plan_wall(&mut w, at);
+    let events = run(&mut w, 1_000, |w| w.sites().is_empty());
+    assert!(!events.iter().any(|e| matches!(e, Event::Built { .. })));
+    assert_eq!(w.map().get(at).unwrap().shape(), Shape::Floor);
+    assert_eq!(on_ground(&w, material::BLOCK), 1);
+}
+
+#[test]
+fn a_stonecutter_waits_for_metal() {
+    let mut w = room(1, 4);
+    let piece = Furniture::Workshop(WorkshopKind::Stonecutter);
+    w.submit(Command::PlanFurniture {
+        area: Area::single(SITE),
+        furniture: piece,
+    });
+    run(&mut w, 2_000, |_| false);
+    let site = w.sites()[&SITE];
+    assert_eq!(site.brought(), 2, "the stone part only");
+    assert!(!site.supplied());
+    assert_eq!(site.wanted(material::METAL), 1);
+    assert_eq!(site.wanted(material::STONE), 0);
+    goods(&mut w, Pos::new(6, 4, 5), material::METAL, 3);
+    run(&mut w, 2_000, |w| w.sites().is_empty());
+    assert!(w.workshops().contains_key(&SITE));
+    assert_eq!(on_ground(&w, material::METAL), 2);
+    assert_eq!(on_ground(&w, material::STONE), 2);
+}
+
+#[test]
+fn beds_can_be_built_from_blocks() {
+    let mut w = room(1, 0);
+    goods(&mut w, Pos::new(6, 4, 5), material::BLOCK, 3);
+    goods(&mut w, Pos::new(5, 4, 5), material::METAL, 3);
+    plan_bed(&mut w, SITE);
+    run(&mut w, 3_000, |w| w.sites().is_empty());
+    assert_eq!(w.furniture().get(&SITE), Some(&Furniture::Bed));
+    assert_eq!(on_ground(&w, material::BLOCK), 0);
+    assert_eq!(on_ground(&w, material::METAL), 3, "beds take no metal");
 }

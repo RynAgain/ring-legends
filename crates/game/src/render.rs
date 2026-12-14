@@ -2,8 +2,8 @@
 //! no Bevy types, so it is unit-tested directly.
 
 use sim::{
-    CHUNK, DigKind, Furniture, Map, MaterialId, Pos, Priority, Shape, Tile, WorkshopKind, ZoneKind,
-    material,
+    CHUNK, DigKind, Furniture, Map, MaterialId, Piece, Pos, Priority, Shape, Tile, WorkshopKind,
+    ZoneKind, material,
 };
 
 /// Pixels per tile edge.
@@ -53,7 +53,7 @@ pub struct Decor {
     pub goods: Option<Goods>,
     pub piece: Option<Furniture>,
     /// A piece still to be built.
-    pub site: Option<Furniture>,
+    pub site: Option<Piece>,
     pub zone: Option<ZoneKind>,
 }
 
@@ -98,6 +98,7 @@ pub fn material_color(m: MaterialId) -> Rgb {
         material::SOIL => [128, 92, 60],
         material::STONE => [126, 126, 134],
         material::ORE => [112, 104, 100],
+        material::BLOCK => [150, 146, 138],
         _ => [200, 0, 200],
     }
 }
@@ -110,7 +111,7 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::ORE => "ore",
         material::FOOD => "food",
         material::DRINK => "drink",
-        material::BLOCK => "blocks",
+        material::BLOCK => "block",
         material::METAL => "metal",
         _ => "unknown",
     }
@@ -173,11 +174,12 @@ fn piece_frame(piece: Furniture) -> Rgb {
     }
 }
 
-/// Colour of a piece's plan: its blanket or bench mark.
-pub fn piece_color(piece: Furniture) -> Rgb {
+/// Colour of a piece's plan: its blanket, bench or block.
+pub fn piece_color(piece: Piece) -> Rgb {
     match piece {
-        Furniture::Bed => BED_BLANKET,
-        Furniture::Workshop(_) => BENCH_TOP,
+        Piece::Furniture(Furniture::Bed) => BED_BLANKET,
+        Piece::Furniture(Furniture::Workshop(_)) => BENCH_TOP,
+        Piece::Wall => goods_color(material::BLOCK),
     }
 }
 
@@ -309,7 +311,7 @@ pub fn lay_rooms(
     map: &Map,
     decor: &mut [Decor],
     pieces: impl Iterator<Item = (Pos, Furniture)>,
-    sites: impl Iterator<Item = (Pos, Furniture)>,
+    sites: impl Iterator<Item = (Pos, Piece)>,
     zones: impl Iterator<Item = (sim::Area, ZoneKind)>,
     z: i32,
 ) {
@@ -425,11 +427,19 @@ fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [u8], row: usize, ox: i3
             if let Some(b) = decor.piece.and_then(|f| piece_pixel(f, px, py)) {
                 c = b;
             }
-            if let Some(f) = decor.site
-                && piece_pixel(f, px, py) == Some(piece_frame(f))
-                && (px + py) % 4 < 2
-            {
-                c = mix(c, piece_frame(f), 0.7);
+            match decor.site {
+                Some(Piece::Furniture(f))
+                    if piece_pixel(f, px, py) == Some(piece_frame(f)) && (px + py) % 4 < 2 =>
+                {
+                    c = mix(c, piece_frame(f), 0.7);
+                }
+                Some(Piece::Wall) if (1..TILE - 1).contains(&px) && (1..TILE - 1).contains(&py) => {
+                    let ring = px == 1 || py == 1 || px == TILE - 2 || py == TILE - 2;
+                    if ring && (px + py) % 4 < 2 {
+                        c = mix(c, goods_color(material::BLOCK), 0.8);
+                    }
+                }
+                _ => {}
             }
             if let Some(g) = decor.goods.and_then(|g| goods_pixel(g, px, py)) {
                 c = g;
@@ -827,7 +837,16 @@ mod tests {
                     .iter()
                     .enumerate()
                     .map(|(i, &p)| (p, if i == 0 { Furniture::Bed } else { shop })),
-                sites.iter().map(|&p| (p, Furniture::Bed)),
+                sites.iter().enumerate().map(|(i, &p)| {
+                    (
+                        p,
+                        if i == 0 {
+                            Piece::Furniture(Furniture::Bed)
+                        } else {
+                            Piece::Wall
+                        },
+                    )
+                }),
                 zones.iter().copied(),
                 8,
             );
@@ -840,7 +859,7 @@ mod tests {
         let below = sim::Area::new(Pos::new(5, 5, 7), Pos::new(6, 6, 7));
         let zoned = draw(
             &[Pos::new(2, 1, 8), Pos::new(6, 1, 8)],
-            &[Pos::new(4, 4, 8)],
+            &[Pos::new(4, 4, 8), Pos::new(1, 5, 8)],
             &[(room, ZoneKind::Bedroom), (below, ZoneKind::Dormitory)],
         );
         assert_ne!(
@@ -866,5 +885,13 @@ mod tests {
         assert_eq!(pixel(&map, &zoned, 6, 1, 2, 8), BENCH_FRAME);
         assert_eq!(pixel(&map, &zoned, 6, 1, 4, 8), BENCH_TOP);
         assert_eq!(pixel(&map, &zoned, 6, 1, 7, 7), [230, 120, 40]);
+        assert_ne!(
+            pixel(&map, &zoned, 1, 5, 1, 4),
+            pixel(&map, &plain, 1, 5, 1, 4)
+        );
+        assert_eq!(
+            pixel(&map, &zoned, 1, 5, 7, 7),
+            pixel(&map, &plain, 1, 5, 7, 7)
+        );
     }
 }

@@ -49,7 +49,7 @@ impl World {
                     self.rooms_version += 1;
                 }
             } else {
-                self.add_site(p, piece);
+                self.add_site(p, crate::Piece::Furniture(piece));
             }
         }
         for (area, kind) in stamp.zones(at) {
@@ -71,7 +71,7 @@ impl World {
         }
         if let Some(piece) = self.planned_sites.remove(&p) {
             self.rooms_version += 1;
-            self.add_site(p, piece);
+            self.add_site(p, crate::Piece::Furniture(piece));
         }
     }
 
@@ -106,7 +106,10 @@ impl World {
                     .furniture
                     .get(&p)
                     .copied()
-                    .or(self.sites.get(&p).map(|s| s.furniture))
+                    .or(self.sites.get(&p).and_then(|s| match s.piece {
+                        crate::Piece::Furniture(f) => Some(f),
+                        crate::Piece::Wall => None,
+                    }))
                     .or(self.planned_sites.get(&p).copied())
                     .filter(|&f| f == crate::Furniture::Bed),
                 zone: self.zone_at(p).map(|(_, z)| z.kind),

@@ -1,24 +1,85 @@
-//! Constructions. Planned furniture is a site. A builder fetches stone or
-//! ore to it a load at a time, in any mix, reserving each load at its
-//! pile like a haul, then puts the piece together standing on the site.
+//! Constructions. Planned furniture or a planned wall is a site. A builder
+//! fetches what the piece costs a load at a time, reserving each load at
+//! its pile like a haul, then puts the piece together standing on the
+//! site. A finished wall turns the floor tile into a wall of blocks.
 
 use std::collections::BTreeMap;
 
-use super::{CARRY, CitizenId, Furniture, World};
-use crate::{Area, Event, Labors, MaterialId, Pos, Shape, material};
+use super::{CARRY, CitizenId, Furniture, WorkshopKind, World};
+use crate::{Area, Event, Labors, MaterialId, Pos, Shape, Tile, material};
 
-/// Units a piece takes.
-pub const BUILD_COST: u16 = 3;
 /// What pieces are built from.
-pub const BUILD_MATERIALS: [MaterialId; 2] = [material::STONE, material::ORE];
+pub const BUILD_MATERIALS: [MaterialId; 4] = [
+    material::STONE,
+    material::ORE,
+    material::BLOCK,
+    material::METAL,
+];
 /// Ticks of work to put a supplied piece together.
 pub const BUILD_TICKS: u32 = 40;
 /// Builders one assignment pass sends out.
 pub const BUILD_TRIPS_PER_PASS: usize = 8;
 
+/// Something builders put up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Piece {
+    Furniture(Furniture),
+    Wall,
+}
+
+/// Part of a piece's cost: `amount` units of `materials` in any mix.
+/// The parts of one piece share no material.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Part {
+    pub materials: &'static [MaterialId],
+    pub amount: u16,
+}
+
+const ROUGH: &[MaterialId] = &[material::STONE, material::ORE, material::BLOCK];
+
+impl Piece {
+    pub fn cost(self) -> &'static [Part] {
+        match self {
+            Piece::Furniture(Furniture::Bed | Furniture::Workshop(WorkshopKind::Smelter)) => {
+                &[Part {
+                    materials: ROUGH,
+                    amount: 3,
+                }]
+            }
+            // The saw is metal, so stonecutting waits for the first smelt.
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)) => &[
+                Part {
+                    materials: &[material::STONE, material::ORE],
+                    amount: 2,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 1,
+                },
+            ],
+            Piece::Wall => &[Part {
+                materials: &[material::BLOCK],
+                amount: 1,
+            }],
+        }
+    }
+
+    /// Units the piece takes in all.
+    pub fn units(self) -> u16 {
+        self.cost().iter().map(|p| p.amount).sum()
+    }
+
+    pub fn code(self) -> u64 {
+        match self {
+            Piece::Furniture(f) => f.code(),
+            Piece::Wall => u64::MAX,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Site {
-    pub furniture: Furniture,
+    pub piece: Piece,
     /// Units brought of each of [`BUILD_MATERIALS`].
     pub delivered: [u16; BUILD_MATERIALS.len()],
     pub builder: Option<CitizenId>,
@@ -30,12 +91,31 @@ impl Site {
         self.delivered.iter().sum()
     }
 
-    pub fn supplied(&self) -> bool {
-        self.brought() >= BUILD_COST
+    fn has(&self, part: &Part) -> u16 {
+        part.materials
+            .iter()
+            .map(|&m| self.delivered[slot(m).expect("parts use building materials")])
+            .sum()
     }
 
-    fn wanted(&self) -> u16 {
-        BUILD_COST - self.brought()
+    pub fn supplied(&self) -> bool {
+        self.piece.cost().iter().all(|p| self.has(p) >= p.amount)
+    }
+
+    /// Units of `m` the site still takes.
+    pub fn wanted(&self, m: MaterialId) -> u16 {
+        self.piece
+            .cost()
+            .iter()
+            .find(|p| p.materials.contains(&m))
+            .map_or(0, |p| p.amount.saturating_sub(self.has(p)))
+    }
+
+    /// No part over its amount and nothing outside the cost.
+    fn sound(&self) -> bool {
+        let cost = self.piece.cost();
+        let counted: u16 = cost.iter().map(|p| self.has(p)).sum();
+        counted == self.brought() && cost.iter().all(|p| self.has(p) <= p.amount)
     }
 }
 
@@ -58,10 +138,6 @@ fn slot(m: MaterialId) -> Option<usize> {
     BUILD_MATERIALS.iter().position(|&b| b == m)
 }
 
-fn is_build_material(m: MaterialId) -> bool {
-    slot(m).is_some()
-}
-
 impl World {
     pub fn sites(&self) -> &std::collections::BTreeMap<Pos, Site> {
         &self.sites
@@ -75,12 +151,12 @@ impl World {
             && !self.sites.contains_key(&p)
     }
 
-    pub(super) fn add_site(&mut self, p: Pos, furniture: Furniture) {
+    pub(super) fn add_site(&mut self, p: Pos, piece: Piece) {
         if self.fits_site(p) {
             self.sites.insert(
                 p,
                 Site {
-                    furniture,
+                    piece,
                     delivered: [0; BUILD_MATERIALS.len()],
                     builder: None,
                     progress: 0,
@@ -91,7 +167,7 @@ impl World {
     }
 
     /// A site on every free plain floor tile of the area.
-    pub(super) fn plan_furniture(&mut self, area: Area, piece: Furniture) {
+    pub(super) fn plan(&mut self, area: Area, piece: Piece) {
         let Some(area) = area.clamped(self.map.size()) else {
             return;
         };
@@ -169,19 +245,19 @@ impl World {
         }
     }
 
-    /// A load of up to `want` units from the nearest pile from `start`
-    /// whose material `accepts` takes, with the path to it.
+    /// A load from the nearest pile from `start` of a material `want`
+    /// takes some units of, at most that many, with the path to it.
     pub(super) fn supply_for(
         &mut self,
         start: Pos,
-        want: u16,
-        accepts: impl Fn(MaterialId) -> bool,
+        want: impl Fn(MaterialId) -> u16,
         path: &mut Vec<Pos>,
     ) -> Option<Fetch> {
         let piles = &self.piles;
         let found = self.search.best(&self.map, start, path, 0, |p| {
             let pile = piles.get(&p)?;
-            (accepts(pile.material) && pile.amount > pile.reserved).then_some((
+            let want = want(pile.material);
+            (want > 0 && pile.amount > pile.reserved).then_some((
                 0,
                 (
                     pile.material,
@@ -274,13 +350,14 @@ impl World {
             } else {
                 let left: u32 = BUILD_MATERIALS
                     .iter()
+                    .filter(|&&m| site.wanted(m) > 0)
                     .filter_map(|&m| supplies.get(&(region, m)))
                     .sum();
                 if left == 0 {
                     continue;
                 }
                 let mut path = std::mem::take(&mut self.scratch_path);
-                let found = self.supply_for(p, site.wanted(), is_build_material, &mut path);
+                let found = self.supply_for(p, |m| site.wanted(m), &mut path);
                 self.scratch_path = path;
                 let fetch = found.expect("the region has unreserved material");
                 *supplies
@@ -345,7 +422,7 @@ impl World {
                 if !site.supplied() {
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-                    let found = self.supply_for(at, site.wanted(), is_build_material, &mut path);
+                    let found = self.supply_for(at, |m| site.wanted(m), &mut path);
                     let citizen = self.citizens.get_mut(cid).expect("live");
                     citizen.path = path;
                     match found {
@@ -365,18 +442,70 @@ impl World {
                 if site.progress < BUILD_TICKS {
                     return;
                 }
-                let furniture = site.furniture;
+                let piece = site.piece;
+                let landing = match piece {
+                    Piece::Wall => match self.landing_beside(build.site) {
+                        Some(landing) => Some(landing),
+                        None => {
+                            // Raising it would wall someone in.
+                            self.drop_site(build.site);
+                            return;
+                        }
+                    },
+                    Piece::Furniture(_) => None,
+                };
                 self.sites.remove(&build.site);
-                self.furniture.insert(build.site, furniture);
-                self.add_workshop(build.site, furniture);
                 self.rooms_version += 1;
                 self.citizens.get_mut(cid).expect("live").build = None;
+                match piece {
+                    Piece::Furniture(furniture) => {
+                        self.furniture.insert(build.site, furniture);
+                        self.add_workshop(build.site, furniture);
+                    }
+                    Piece::Wall => self.raise_wall(build.site, landing.expect("found above")),
+                }
                 self.events.push(Event::Built {
                     at: build.site,
-                    furniture,
+                    piece,
                 });
             }
         }
+    }
+
+    /// The nearest tile someone standing on `p` can step to.
+    fn landing_beside(&mut self, p: Pos) -> Option<Pos> {
+        let mut path = std::mem::take(&mut self.scratch_path);
+        let map = &self.map;
+        let landing = self
+            .search
+            .best(map, p, &mut path, 0, |q| {
+                (q != p && map.walkable(q)).then_some((0, ()))
+            })
+            .map(|(q, _)| q);
+        self.scratch_path = path;
+        landing
+    }
+
+    /// Turns the floor at `p` into a wall of blocks. Anyone on it steps to
+    /// `landing`, and so do the goods there.
+    fn raise_wall(&mut self, p: Pos, landing: Pos) {
+        if self.job_at.contains_key(&p) {
+            self.cancel(Area::single(p));
+        }
+        self.map.set(p, Tile::new(material::BLOCK, Shape::Wall));
+        self.map.reveal_from([p]);
+        for index in 0..self.citizens.slot_count() {
+            let Some(cid) = self.citizens.id_at(index) else {
+                continue;
+            };
+            if self.citizens.get(cid).expect("live").pos == p {
+                self.citizens.get_mut(cid).expect("live").pos = landing;
+                self.abandon(cid);
+            }
+        }
+        self.displace_goods(p, landing);
+        self.reach.rebuild(&self.map);
+        self.reach_version += 1;
     }
 
     /// Sites on free plain floor with sound supplies, each builder and
@@ -384,7 +513,7 @@ impl World {
     pub(super) fn sites_consistent(&self) -> Result<(), Pos> {
         for (&p, site) in &self.sites {
             let on_floor = self.map.get(p).is_some_and(|t| t.shape() == Shape::Floor);
-            let supplies = site.brought() <= BUILD_COST;
+            let supplies = site.sound();
             let builder = site.builder.is_none_or(|cid| {
                 self.citizens
                     .get(cid)
@@ -400,11 +529,8 @@ impl World {
             let site = self.sites.get(&b.site);
             let fits = site.is_some_and(|s| {
                 s.builder == Some(cid)
-                    && b.fetch.is_none_or(|f| {
-                        f.amount > 0
-                            && slot(f.material).is_some()
-                            && s.brought() + f.amount <= BUILD_COST
-                    })
+                    && b.fetch
+                        .is_none_or(|f| f.amount > 0 && f.amount <= s.wanted(f.material))
             });
             if !fits {
                 return Err(b.site);

@@ -60,7 +60,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Cave-ins and structural support, falling terrain, dust, using cave-ins as traps | Match | M2 | Visible support overlay before you dig |
 | Smoothing, engraving (engravings depict history) | Match | M3 + M4 | Engravings pull real history events |
 | Constructions (walls, floors, ramps, stairs, fortifications) | Match | M2 | Templates and drag-build (see 06) |
-| More constructions: reinforced walls, roads, grates, bars, windows, supports | Match | M2 (walls, roads, supports), M3 (rest) | |
+| More constructions: reinforced walls, roads, grates, bars, windows, supports | Match | M2 (walls, roads, supports), M3 (rest) | Started: walls built from blocks |
 | Construction build order | Improve | M2 | DF builds last-ordered first, which can leave tiles unreachable. We order by dependency, so a wall never seals its builder in |
 | Constructions vs dug terrain (smoothable or not, by material form) | Match | M2 | |
 | Doors, hatches, bridges (raising, drawbridge), floodgates, grates | Match | M2 (doors, hatches), M8 (bridges, floodgates) | |

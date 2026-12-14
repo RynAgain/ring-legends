@@ -195,7 +195,8 @@ impl World {
                 };
                 let mut path = std::mem::take(&mut self.scratch_path);
                 let input = recipe.input;
-                let found = self.supply_for(p, recipe.cost - shop.held, |m| m == input, &mut path);
+                let want = recipe.cost - shop.held;
+                let found = self.supply_for(p, |m| if m == input { want } else { 0 }, &mut path);
                 self.scratch_path = path;
                 let fetch = found.expect("the region has unreserved input");
                 *left -= u32::from(fetch.amount);
@@ -258,8 +259,9 @@ impl World {
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
                     let input = recipe.input;
+                    let want = recipe.cost - shop.held;
                     let found =
-                        self.supply_for(at, recipe.cost - shop.held, |m| m == input, &mut path);
+                        self.supply_for(at, |m| if m == input { want } else { 0 }, &mut path);
                     self.citizens.get_mut(cid).expect("live").path = path;
                     match found {
                         Some(fetch) => {

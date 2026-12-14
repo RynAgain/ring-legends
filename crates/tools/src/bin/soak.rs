@@ -205,6 +205,16 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                     furniture: Furniture::Workshop(kind),
                 });
             }
+            if shop_rng.chance(0.5) {
+                let at = Pos::new(
+                    shop_rng.range_i32(0, sx),
+                    shop_rng.range_i32(0, sy),
+                    SURFACE,
+                );
+                world.submit(Command::PlanWall {
+                    area: Area::new(at, at.offset(shop_rng.range_i32(0, 3), 0, 0)),
+                });
+            }
             let shops: Vec<Pos> = world.workshops().keys().copied().collect();
             if !shops.is_empty() {
                 let at = shops[shop_rng.range_i32(0, shops.len() as i32) as usize];

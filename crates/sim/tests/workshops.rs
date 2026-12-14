@@ -1,6 +1,6 @@
 use sim::{
-    Area, BUILD_COST, Command, DigKind, DigOrder, Event, Furniture, Labors, Map, MaterialId, Pos,
-    Shape, Tile, WorkshopKind, World, material,
+    Area, Command, DigKind, DigOrder, Event, Furniture, Labors, Map, MaterialId, Piece, Pos, Shape,
+    Tile, WorkshopKind, World, material,
 };
 
 /// A walled-in 8 by 5 floor room at z 5 with citizens along the bottom
@@ -150,13 +150,11 @@ fn a_planned_workshop_is_built_like_a_bed() {
         furniture,
     });
     let events = run(&mut w, 3_000, |w| !w.workshops().is_empty());
-    assert!(events.contains(&Event::Built {
-        at: SHOP,
-        furniture
-    }));
+    let piece = Piece::Furniture(furniture);
+    assert!(events.contains(&Event::Built { at: SHOP, piece }));
     assert_eq!(w.workshops()[&SHOP].kind, WorkshopKind::Smelter);
     assert_eq!(w.workshops()[&SHOP].orders, 0);
-    assert_eq!(on_ground(&w, material::STONE), 5 - u32::from(BUILD_COST));
+    assert_eq!(on_ground(&w, material::STONE), 5 - u32::from(piece.units()));
 }
 
 #[test]

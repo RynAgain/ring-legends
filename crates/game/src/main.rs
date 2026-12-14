@@ -11,8 +11,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use render::{Goods, Mark, TILE};
 use sim::{
-    Area, BUILD_COST, BUILD_TICKS, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Furniture,
-    Housing, HousingRule, Labors, Map, Need, Pos, Priority, Rng, Select, Shape, Stage, Stamp,
+    Area, BUILD_TICKS, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Furniture, Housing,
+    HousingRule, Labors, Map, Need, Piece, Pos, Priority, Rng, Select, Shape, Stage, Stamp,
     WorkshopKind, World, ZoneKind, material,
 };
 
@@ -46,7 +46,7 @@ enum Tool {
     /// Places the current stamp, repeated across a drag.
     Stamp,
     /// Plans a piece on every floor tile dragged over.
-    Furniture(Furniture),
+    Build(Piece),
     /// Draws a bedroom or dormitory, or clears zones when `None`.
     Zone(Option<ZoneKind>),
 }
@@ -65,7 +65,7 @@ impl Tool {
         (Tool::Stockpile(false), "Clear stockpile (L)"),
         (Tool::Stamp, "Stamp (Y)"),
         (Tool::Capture, "Capture stamp (C)"),
-        (Tool::Furniture(Furniture::Bed), "Furniture (Q)"),
+        (Tool::Build(BED), "Build (Q)"),
         (Tool::Zone(Some(ZoneKind::Bedroom)), "Zone (I)"),
         (Tool::Cancel, "Cancel (X)"),
     ];
@@ -81,13 +81,14 @@ impl Tool {
             Tool::Stockpile(false) => "Clear stockpile",
             Tool::Capture => "Capture stamp",
             Tool::Stamp => "Stamp",
-            Tool::Furniture(Furniture::Bed) => "Furniture: bed (Q for next)",
-            Tool::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)) => {
-                "Furniture: stonecutter (Q for next)"
+            Tool::Build(BED) => "Build: bed (Q for next)",
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter))) => {
+                "Build: stonecutter (Q for next)"
             }
-            Tool::Furniture(Furniture::Workshop(WorkshopKind::Smelter)) => {
-                "Furniture: smelter (Q for next)"
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter))) => {
+                "Build: smelter (Q for next)"
             }
+            Tool::Build(Piece::Wall) => "Build: wall (Q for next)",
             Tool::Zone(Some(ZoneKind::Bedroom)) => "Zone: bedroom (I for next)",
             Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory (I for next)",
             Tool::Zone(None) => "Clear zone (I for next)",
@@ -95,7 +96,7 @@ impl Tool {
     }
 
     /// Pressing the furniture tool again moves to the next piece.
-    fn next_piece(piece: Furniture) -> Furniture {
+    fn next_piece(piece: Piece) -> Piece {
         let at = PIECES.iter().position(|&p| p == piece).unwrap_or(0);
         PIECES[(at + 1) % PIECES.len()]
     }
@@ -123,18 +124,39 @@ impl Tool {
     }
 }
 
-const PIECES: [Furniture; 3] = [
-    Furniture::Bed,
-    Furniture::Workshop(WorkshopKind::Stonecutter),
-    Furniture::Workshop(WorkshopKind::Smelter),
+const BED: Piece = Piece::Furniture(Furniture::Bed);
+
+const PIECES: [Piece; 4] = [
+    BED,
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
+    Piece::Wall,
 ];
 
-fn piece_name(piece: Furniture) -> &'static str {
+fn piece_name(piece: Piece) -> &'static str {
     match piece {
-        Furniture::Bed => "bed",
-        Furniture::Workshop(WorkshopKind::Stonecutter) => "stonecutter",
-        Furniture::Workshop(WorkshopKind::Smelter) => "smelter",
+        Piece::Furniture(Furniture::Bed) => "bed",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)) => "stonecutter",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)) => "smelter",
+        Piece::Wall => "wall",
     }
+}
+
+/// What a piece costs, for example "2 stone or ore + 1 metal".
+fn cost_text(piece: Piece) -> String {
+    piece
+        .cost()
+        .iter()
+        .map(|part| {
+            let names: Vec<_> = part
+                .materials
+                .iter()
+                .map(|&m| render::material_name(m))
+                .collect();
+            format!("{} {}", part.amount, names.join(" or "))
+        })
+        .collect::<Vec<_>>()
+        .join(" + ")
 }
 
 /// A HUD number the player can click and type into.
@@ -292,7 +314,8 @@ impl View {
                 blueprint: false,
             },
             Tool::Stockpile(on) => Command::SetStockpile { area, on },
-            Tool::Furniture(furniture) => Command::PlanFurniture { area, furniture },
+            Tool::Build(Piece::Furniture(furniture)) => Command::PlanFurniture { area, furniture },
+            Tool::Build(Piece::Wall) => Command::PlanWall { area },
             Tool::Zone(zone) => Command::SetZone { area, zone },
             Tool::Select | Tool::Capture | Tool::Stamp => return None,
         })
@@ -303,9 +326,7 @@ impl View {
             Action::Tool(tool) => {
                 self.tool = match (self.tool, tool) {
                     (Tool::Zone(kind), Tool::Zone(_)) => Tool::Zone(Tool::next_zone(kind)),
-                    (Tool::Furniture(piece), Tool::Furniture(_)) => {
-                        Tool::Furniture(Tool::next_piece(piece))
-                    }
+                    (Tool::Build(piece), Tool::Build(_)) => Tool::Build(Tool::next_piece(piece)),
                     _ => tool,
                 };
                 self.drag_start = None;
@@ -435,7 +456,7 @@ impl View {
     fn active(&self, action: Action) -> bool {
         match action {
             Action::Tool(Tool::Zone(_)) => matches!(self.tool, Tool::Zone(_)),
-            Action::Tool(Tool::Furniture(_)) => matches!(self.tool, Tool::Furniture(_)),
+            Action::Tool(Tool::Build(_)) => matches!(self.tool, Tool::Build(_)),
             Action::Tool(tool) => tool == self.tool,
             Action::ToggleBlueprint => self.blueprint,
             Action::ToggleBrush => self.brush,
@@ -889,7 +910,7 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
             (KeyCode::KeyL, Action::Tool(Tool::Stockpile(false))),
             (KeyCode::KeyY, Action::Tool(Tool::Stamp)),
             (KeyCode::KeyC, Action::Tool(Tool::Capture)),
-            (KeyCode::KeyQ, Action::Tool(Tool::Furniture(Furniture::Bed))),
+            (KeyCode::KeyQ, Action::Tool(Tool::Build(BED))),
             (
                 KeyCode::KeyI,
                 Action::Tool(Tool::Zone(Some(ZoneKind::Bedroom))),
@@ -1158,7 +1179,7 @@ fn draw_map(
         map,
         &mut marks,
         world.furniture().iter().map(|(&p, &f)| (p, f)),
-        world.sites().iter().map(|(&p, s)| (p, s.furniture)),
+        world.sites().iter().map(|(&p, s)| (p, s.piece)),
         world.zones().iter().map(|(_, z)| (z.area, z.kind)),
         view.z,
     );
@@ -1260,7 +1281,7 @@ fn markers(
                     Tool::Prioritize | Tool::Activate => [230, 230, 240],
                     Tool::Stockpile(true) => [70, 120, 190],
                     Tool::Capture | Tool::Stamp => [200, 200, 120],
-                    Tool::Furniture(piece) => render::piece_color(piece),
+                    Tool::Build(piece) => render::piece_color(piece),
                     Tool::Zone(Some(kind)) => render::zone_color(kind),
                     _ => [220, 70, 70],
                 };
@@ -1395,11 +1416,7 @@ fn hud(
             .values()
             .filter(|&&f| f == Furniture::Bed)
             .count(),
-        world
-            .sites()
-            .values()
-            .filter(|s| s.furniture == Furniture::Bed)
-            .count(),
+        world.sites().values().filter(|s| s.piece == BED).count(),
         world.workshops().len(),
         world
             .workshops()
@@ -1471,7 +1488,7 @@ fn hud(
                 let recipe = shop.kind.recipe();
                 s += &format!(
                     ", {}: {} {} from {} {}, {} orders (Shift = / Shift -){}",
-                    piece_name(piece),
+                    piece_name(Piece::Furniture(piece)),
                     recipe.makes,
                     render::material_name(recipe.output),
                     recipe.cost,
@@ -1488,9 +1505,11 @@ fn hud(
         }
         if let Some(site) = world.sites().get(&p) {
             s += &format!(
-                ", {} to build ({} of {BUILD_COST} stone or ore brought{})",
-                piece_name(site.furniture),
+                ", {} to build ({} of {} brought: {}{})",
+                piece_name(site.piece),
                 site.brought(),
+                site.piece.units(),
+                cost_text(site.piece),
                 if site.builder.is_some() {
                     ", being worked"
                 } else {
@@ -1606,7 +1625,7 @@ fn hud(
                         let piece = world
                             .sites()
                             .get(&site)
-                            .map_or("piece", |s| piece_name(s.furniture));
+                            .map_or("piece", |s| piece_name(s.piece));
                         s += &match b.fetch {
                             Some(f) => format!(
                                 "{} {} {} for a {piece} at ({}, {}, {})",
@@ -1637,7 +1656,7 @@ fn hud(
                     ) {
                         (Some(k), Some(shop)) => {
                             let at = k.shop;
-                            let name = piece_name(Furniture::Workshop(shop.kind));
+                            let name = piece_name(Piece::Furniture(Furniture::Workshop(shop.kind)));
                             s += &match k.fetch {
                                 Some(f) => format!(
                                     "{} {} {} for the {name} at ({}, {}, {})",
@@ -1995,9 +2014,9 @@ mod tests {
     }
 
     #[test]
-    fn the_furniture_tool_cycles_through_beds_and_workshops() {
+    fn the_build_tool_cycles_through_beds_workshops_and_walls() {
         let mut view = test_view();
-        let tool = Action::Tool(Tool::Furniture(Furniture::Bed));
+        let tool = Action::Tool(Tool::Build(BED));
         let area = Area::single(Pos::new(1, 1, SURFACE));
         view.act(tool);
         assert_eq!(
@@ -2009,11 +2028,17 @@ mod tests {
         );
         view.act(tool);
         let shop = Furniture::Workshop(WorkshopKind::Stonecutter);
-        assert_eq!(view.tool, Tool::Furniture(shop));
+        assert_eq!(view.tool, Tool::Build(Piece::Furniture(shop)));
         assert!(view.active(tool));
         view.act(tool);
         view.act(tool);
-        assert_eq!(view.tool, Tool::Furniture(Furniture::Bed));
+        assert_eq!(view.command(area), Some(Command::PlanWall { area }));
+        view.act(tool);
+        assert_eq!(view.tool, Tool::Build(BED));
+        assert_eq!(
+            cost_text(Piece::Furniture(shop)),
+            "2 stone or ore + 1 metal"
+        );
     }
 
     #[test]

@@ -1,4 +1,6 @@
-use crate::{CitizenId, Furniture, Housing, JobId, MaterialId, Need, Pos, Stamp, ZoneId, ZoneKind};
+use crate::{
+    CitizenId, Furniture, Housing, JobId, MaterialId, Need, Piece, Pos, Stamp, ZoneId, ZoneKind,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DigKind {
@@ -251,6 +253,11 @@ pub enum Command {
         area: Area,
         furniture: Furniture,
     },
+    /// Plans a wall of blocks on every free plain floor tile of the area.
+    /// Builders bring the blocks and raise it.
+    PlanWall {
+        area: Area,
+    },
     /// Sets how many orders the workshop at `at` still has to make.
     SetOrders {
         at: Pos,
@@ -323,7 +330,7 @@ pub enum Event {
     },
     Built {
         at: Pos,
-        furniture: Furniture,
+        piece: Piece,
     },
     /// A workshop finished an order and left its product on the bench.
     Crafted {
