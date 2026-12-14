@@ -74,7 +74,8 @@ impl Labors {
     pub const MINING: Labors = Labors(1);
     pub const HAULING: Labors = Labors(1 << 1);
     pub const BUILDING: Labors = Labors(1 << 2);
-    pub const ALL: Labors = Labors(0b111);
+    pub const CRAFTING: Labors = Labors(1 << 3);
+    pub const ALL: Labors = Labors(0b1111);
 
     pub fn contains(self, other: Labors) -> bool {
         self.0 & other.0 == other.0
@@ -250,6 +251,11 @@ pub enum Command {
         area: Area,
         furniture: Furniture,
     },
+    /// Sets how many orders the workshop at `at` still has to make.
+    SetOrders {
+        at: Pos,
+        orders: u16,
+    },
     /// Replaces the zones the area touches with one zone, or none.
     SetZone {
         area: Area,
@@ -318,6 +324,12 @@ pub enum Event {
     Built {
         at: Pos,
         furniture: Furniture,
+    },
+    /// A workshop finished an order and left its product on the bench.
+    Crafted {
+        at: Pos,
+        material: MaterialId,
+        amount: u16,
     },
 }
 

@@ -33,6 +33,10 @@ impl Site {
     pub fn supplied(&self) -> bool {
         self.brought() >= BUILD_COST
     }
+
+    fn wanted(&self) -> u16 {
+        BUILD_COST - self.brought()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +56,10 @@ pub struct Fetch {
 
 fn slot(m: MaterialId) -> Option<usize> {
     BUILD_MATERIALS.iter().position(|&b| b == m)
+}
+
+fn is_build_material(m: MaterialId) -> bool {
+    slot(m).is_some()
 }
 
 impl World {
@@ -132,9 +140,14 @@ impl World {
         if let Some(site) = self.sites.get_mut(&build.site) {
             site.builder = None;
         }
-        let Some(fetch) = build.fetch else {
-            return;
-        };
+        if let Some(fetch) = build.fetch {
+            self.release_fetch(at, fetch);
+        }
+    }
+
+    /// Puts a carried load down at `at`, or frees the units a load still
+    /// to be picked up reserved.
+    pub(super) fn release_fetch(&mut self, at: Pos, fetch: Fetch) {
         if fetch.carrying {
             self.drop_goods(at, fetch.material, fetch.amount);
         } else if let Some(src) = self.piles.get_mut(&fetch.from) {
@@ -156,14 +169,19 @@ impl World {
         }
     }
 
-    /// The nearest pile from `start` the site at `site` can use, with the
-    /// path to it, its material and the load to take.
-    fn supply_for(&mut self, start: Pos, site: Site, path: &mut Vec<Pos>) -> Option<(Pos, Fetch)> {
-        let want = BUILD_COST - site.brought();
+    /// A load of up to `want` units from the nearest pile from `start`
+    /// whose material `accepts` takes, with the path to it.
+    pub(super) fn supply_for(
+        &mut self,
+        start: Pos,
+        want: u16,
+        accepts: impl Fn(MaterialId) -> bool,
+        path: &mut Vec<Pos>,
+    ) -> Option<Fetch> {
         let piles = &self.piles;
         let found = self.search.best(&self.map, start, path, 0, |p| {
             let pile = piles.get(&p)?;
-            (slot(pile.material).is_some() && pile.amount > pile.reserved).then_some((
+            (accepts(pile.material) && pile.amount > pile.reserved).then_some((
                 0,
                 (
                     pile.material,
@@ -171,34 +189,50 @@ impl World {
                 ),
             ))
         });
-        found.map(|(from, (_, (material, amount)))| {
-            (
-                from,
-                Fetch {
-                    from,
-                    material,
-                    amount,
-                    carrying: false,
-                },
-            )
+        found.map(|(from, (_, (material, amount)))| Fetch {
+            from,
+            material,
+            amount,
+            carrying: false,
         })
     }
 
-    /// Unreserved building material by region label.
-    fn supplies_by_region(&self) -> BTreeMap<u32, u32> {
+    /// Unreserved goods by region label and material.
+    pub(super) fn unreserved_by_region(&self) -> BTreeMap<(u32, MaterialId), u32> {
         let mut out = BTreeMap::new();
         for (&p, pile) in &self.piles {
-            if slot(pile.material).is_some()
-                && pile.amount > pile.reserved
+            if pile.amount > pile.reserved
                 && let Some(region) = self.reach.region(&self.map, p)
             {
-                *out.entry(region).or_default() += u32::from(pile.amount - pile.reserved);
+                *out.entry((region, pile.material)).or_default() +=
+                    u32::from(pile.amount - pile.reserved);
             }
         }
         out
     }
 
-    fn reserve(&mut self, fetch: Fetch) {
+    /// Takes a reserved load off its pile and sends the citizen with it to
+    /// `to`. False if `to` cannot be reached from here.
+    pub(super) fn pick_up(&mut self, cid: CitizenId, fetch: Fetch, to: Pos) -> bool {
+        let src = self
+            .piles
+            .get_mut(&fetch.from)
+            .expect("reserved piles stay");
+        src.amount -= fetch.amount;
+        src.reserved -= fetch.amount;
+        self.prune(fetch.from);
+        self.goods_version += 1;
+        let citizen = self.citizens.get_mut(cid).expect("live");
+        let at = citizen.pos;
+        let mut path = std::mem::take(&mut citizen.path);
+        let found = self.search.best(&self.map, at, &mut path, 0, |p| {
+            (p == to).then_some((0, ()))
+        });
+        self.citizens.get_mut(cid).expect("live").path = path;
+        found.is_some()
+    }
+
+    pub(super) fn reserve(&mut self, fetch: Fetch) {
         self.piles.get_mut(&fetch.from).expect("found").reserved += fetch.amount;
         self.goods_version += 1;
     }
@@ -216,7 +250,7 @@ impl World {
         if waiting.is_empty() {
             return;
         }
-        let mut supplies = self.supplies_by_region();
+        let mut supplies = self.unreserved_by_region();
         let open: Vec<Pos> = self
             .sites
             .iter()
@@ -238,16 +272,21 @@ impl World {
             let (meet, fetch) = if site.supplied() {
                 (p, None)
             } else {
-                let left = supplies.entry(region).or_default();
-                if *left == 0 {
+                let left: u32 = BUILD_MATERIALS
+                    .iter()
+                    .filter_map(|&m| supplies.get(&(region, m)))
+                    .sum();
+                if left == 0 {
                     continue;
                 }
                 let mut path = std::mem::take(&mut self.scratch_path);
-                let found = self.supply_for(p, site, &mut path);
+                let found = self.supply_for(p, site.wanted(), is_build_material, &mut path);
                 self.scratch_path = path;
-                let (from, fetch) = found.expect("the region has unreserved material");
-                *supplies.get_mut(&region).expect("counted") -= u32::from(fetch.amount);
-                (from, Some(fetch))
+                let fetch = found.expect("the region has unreserved material");
+                *supplies
+                    .get_mut(&(region, fetch.material))
+                    .expect("counted") -= u32::from(fetch.amount);
+                (fetch.from, Some(fetch))
             };
             let (cid, path) = self
                 .nearest_waiting(meet, 1, &mut waiting)
@@ -275,29 +314,15 @@ impl World {
                     self.drop_build(cid);
                     return;
                 }
-                let src = self
-                    .piles
-                    .get_mut(&fetch.from)
-                    .expect("reserved piles stay");
-                src.amount -= fetch.amount;
-                src.reserved -= fetch.amount;
-                self.prune(fetch.from);
-                self.goods_version += 1;
-                let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-                let to = build.site;
-                let found = self.search.best(&self.map, at, &mut path, 0, |p| {
-                    (p == to).then_some((0, ()))
-                });
-                let citizen = self.citizens.get_mut(cid).expect("live");
-                citizen.path = path;
-                citizen.build = Some(Build {
+                let found = self.pick_up(cid, fetch, build.site);
+                self.citizens.get_mut(cid).expect("live").build = Some(Build {
                     fetch: Some(Fetch {
                         carrying: true,
                         ..fetch
                     }),
                     ..build
                 });
-                if found.is_none() {
+                if !found {
                     self.drop_build(cid);
                 }
             }
@@ -320,11 +345,11 @@ impl World {
                 if !site.supplied() {
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-                    let found = self.supply_for(at, site, &mut path);
+                    let found = self.supply_for(at, site.wanted(), is_build_material, &mut path);
                     let citizen = self.citizens.get_mut(cid).expect("live");
                     citizen.path = path;
                     match found {
-                        Some((_, fetch)) => {
+                        Some(fetch) => {
                             self.reserve(fetch);
                             self.citizens.get_mut(cid).expect("live").build = Some(Build {
                                 fetch: Some(fetch),
@@ -343,6 +368,7 @@ impl World {
                 let furniture = site.furniture;
                 self.sites.remove(&build.site);
                 self.furniture.insert(build.site, furniture);
+                self.add_workshop(build.site, furniture);
                 self.rooms_version += 1;
                 self.citizens.get_mut(cid).expect("live").build = None;
                 self.events.push(Event::Built {

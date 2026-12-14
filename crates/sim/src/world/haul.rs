@@ -205,6 +205,7 @@ impl World {
     pub(super) fn displace_goods(&mut self, p: Pos, to: Pos) {
         self.release_hauls(|h| h.from == p || h.to == p);
         self.release_builds(|b| b.fetch.is_some_and(|f| !f.carrying && f.from == p));
+        self.release_crafts(|c| c.fetch.is_some_and(|f| !f.carrying && f.from == p));
         if self.stockpile.remove(&p) {
             self.goods_version += 1;
         }
@@ -489,7 +490,11 @@ impl World {
             }
         }
         for (_, c) in self.citizens.iter() {
-            let Some(f) = c.build.and_then(|b| b.fetch) else {
+            let Some(f) = c
+                .build
+                .and_then(|b| b.fetch)
+                .or(c.craft.and_then(|c| c.fetch))
+            else {
                 continue;
             };
             if !f.carrying {

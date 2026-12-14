@@ -23,8 +23,8 @@ pub use store::{Id, Store};
 pub use tile::{MaterialId, Shape, Tile, material};
 pub use world::{
     ASSIGN_PERIOD, BED_REST_PER_TICK, BUILD_COST, BUILD_MATERIALS, BUILD_TICKS,
-    BUILD_TRIPS_PER_PASS, Build, CARRY, Citizen, CitizenId, DIG_TICKS, Errand, Fetch, Furniture,
-    HAUL_TRIPS_PER_PASS, Haul, Housing, HousingRule, Job, JobId, MOVE_TICKS, NEEDS, Need, NeedDef,
-    Needs, Pile, REST_PER_TICK, STOCKPILE_CAPACITY, Site, Stage, Violation, World, Zone, ZoneId,
-    ZoneKind,
+    BUILD_TRIPS_PER_PASS, Build, CARRY, CRAFT_TRIPS_PER_PASS, Citizen, CitizenId, Craft, DIG_TICKS,
+    Errand, Fetch, Furniture, HAUL_TRIPS_PER_PASS, Haul, Housing, HousingRule, Job, JobId,
+    MOVE_TICKS, NEEDS, Need, NeedDef, Needs, Pile, REST_PER_TICK, Recipe, STOCKPILE_CAPACITY, Site,
+    Stage, Violation, Workshop, WorkshopKind, World, Zone, ZoneId, ZoneKind,
 };

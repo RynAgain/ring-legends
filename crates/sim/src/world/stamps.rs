@@ -101,12 +101,14 @@ impl World {
                 dz: p.z - max.z,
                 dig: planned.or(dug),
                 stockpile: self.stockpile.contains(&p) || self.planned_stockpile.contains(&p),
+                // Stamps only carry beds so far.
                 furniture: self
                     .furniture
                     .get(&p)
                     .copied()
                     .or(self.sites.get(&p).map(|s| s.furniture))
-                    .or(self.planned_sites.get(&p).copied()),
+                    .or(self.planned_sites.get(&p).copied())
+                    .filter(|&f| f == crate::Furniture::Bed),
                 zone: self.zone_at(p).map(|(_, z)| z.kind),
             }
         });

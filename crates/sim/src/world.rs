@@ -1,4 +1,5 @@
 mod build;
+mod craft;
 mod haul;
 mod housing;
 mod needs;
@@ -11,6 +12,7 @@ use std::fmt;
 pub use build::{
     BUILD_COST, BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, Site,
 };
+pub use craft::{CRAFT_TRIPS_PER_PASS, Craft, Recipe, Workshop, WorkshopKind};
 pub use haul::{CARRY, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use housing::{Housing, HousingRule};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
@@ -47,13 +49,18 @@ pub struct Citizen {
     pub needs: Needs,
     pub errand: Option<Errand>,
     pub build: Option<Build>,
+    pub craft: Option<Craft>,
     /// Arrival order, counting from 0 for the first citizen ever.
     pub arrived: u32,
 }
 
 impl Citizen {
     pub fn idle(&self) -> bool {
-        self.job.is_none() && self.haul.is_none() && self.errand.is_none() && self.build.is_none()
+        self.job.is_none()
+            && self.haul.is_none()
+            && self.errand.is_none()
+            && self.build.is_none()
+            && self.craft.is_none()
     }
 }
 
@@ -169,6 +176,7 @@ pub struct World {
     zones: Store<Zone>,
     rooms_version: u64,
     sites: BTreeMap<Pos, Site>,
+    workshops: BTreeMap<Pos, Workshop>,
     housing: Housing,
     /// Rooms and reach versions housing was last assigned at.
     housed: Option<(u64, u64)>,
@@ -211,6 +219,7 @@ impl World {
             zones: Store::new(),
             rooms_version: 0,
             sites: BTreeMap::new(),
+            workshops: BTreeMap::new(),
             housing: Housing::default(),
             housed: None,
             planned_sites: BTreeMap::new(),
@@ -276,6 +285,7 @@ impl World {
             self.assign_jobs();
             self.assign_hauls();
             self.assign_builds();
+            self.assign_crafts();
             self.assign_housing();
             self.assign_errands();
         }
@@ -305,6 +315,7 @@ impl World {
                         needs: Needs::staggered(self.spawned),
                         errand: None,
                         build: None,
+                        craft: None,
                         arrived: self.spawned,
                     });
                     self.spawned += 1;
@@ -337,6 +348,9 @@ impl World {
                 if !labors.contains(Labors::BUILDING) {
                     self.drop_build(citizen);
                 }
+                if !labors.contains(Labors::CRAFTING) {
+                    self.drop_craft(citizen);
+                }
             }
             Command::AddGoods {
                 at,
@@ -350,6 +364,7 @@ impl World {
             }
             Command::PlaceFurniture { area, furniture } => self.place_furniture(area, furniture),
             Command::PlanFurniture { area, furniture } => self.plan_furniture(area, furniture),
+            Command::SetOrders { at, orders } => self.set_orders(at, orders),
             Command::SetZone { area, zone } => self.set_zone(area, zone),
             Command::AssignBedroom { zone, citizen } => self.assign_bedroom(zone, citizen),
             Command::SetHousing { housing } => self.set_housing(housing),
@@ -633,6 +648,10 @@ impl World {
                 self.work_build(cid);
                 continue;
             }
+            if citizen.craft.is_some() {
+                self.work_craft(cid);
+                continue;
+            }
             let Some(job_id) = citizen.job else {
                 continue;
             };
@@ -770,6 +789,7 @@ impl World {
     fn abandon(&mut self, cid: CitizenId) {
         self.drop_haul(cid);
         self.drop_build(cid);
+        self.drop_craft(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         citizen.errand = None;
@@ -844,6 +864,7 @@ impl World {
                 c.haul.is_some(),
                 c.errand.is_some(),
                 c.build.is_some(),
+                c.craft.is_some(),
             ];
             if roles.iter().filter(|&&r| r).count() > 1 {
                 return Err(Violation::CitizenBusyTwice { citizen: cid });
@@ -873,6 +894,7 @@ impl World {
         }
         self.rooms_consistent()
             .and_then(|()| self.sites_consistent())
+            .and_then(|()| self.workshops_consistent())
             .map_err(|at| Violation::RoomsMismatch { at })?;
         if let Some(&at) = self
             .planned_sites
@@ -934,9 +956,10 @@ impl World {
                 h.write(u64::from(haul.material));
                 h.write(u64::from(haul.amount) << 1 | u64::from(haul.carrying));
             }
-            if let Some(b) = c.build {
-                h.pos(b.site);
-                if let Some(f) = b.fetch {
+            let fetch = c.build.map(|b| (b.site, b.fetch));
+            for (at, fetch) in fetch.into_iter().chain(c.craft.map(|c| (c.shop, c.fetch))) {
+                h.pos(at);
+                if let Some(f) = fetch {
                     h.pos(f.from);
                     h.write(u64::from(f.material));
                     h.write(u64::from(f.amount) << 1 | u64::from(f.carrying));
@@ -958,7 +981,7 @@ impl World {
         }
         for (&p, &f) in &self.furniture {
             h.pos(p);
-            h.write(f as u64);
+            h.write(f.code());
         }
         for (id, z) in self.zones.iter() {
             h.write(u64::from(id.index()));
@@ -976,16 +999,22 @@ impl World {
         }
         for (&p, s) in &self.sites {
             h.pos(p);
-            h.write(s.furniture as u64);
+            h.write(s.furniture.code());
             for d in s.delivered {
                 h.write(u64::from(d));
             }
             h.write(s.builder.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(s.progress));
         }
+        for (&p, w) in &self.workshops {
+            h.pos(p);
+            h.write(u64::from(w.orders) << 16 | u64::from(w.held));
+            h.write(w.worker.map_or(u64::MAX, |c| u64::from(c.index())));
+            h.write(u64::from(w.progress));
+        }
         for (&p, &f) in &self.planned_sites {
             h.pos(p);
-            h.write(f as u64);
+            h.write(f.code());
         }
         for (id, j) in self.jobs.iter() {
             h.write(u64::from(id.index()));

@@ -82,12 +82,12 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
-| Workshops (carpentry, masonry, craft, jeweler, mechanic, kitchen, still, loom, clothier, tannery, butcher, farmer, fishery, ashery, kiln, glass, smelter, forge, siege) | Match | M2 (5 core), M3 (rest) | Same roles, our own names |
+| Workshops (carpentry, masonry, craft, jeweler, mechanic, kitchen, still, loom, clothier, tannery, butcher, farmer, fishery, ashery, kiln, glass, smelter, forge, siege) | Match | M2 (5 core), M3 (rest) | Same roles, our own names. Started: stonecutter and smelter, one tile each, built like furniture |
 | Workshop profiles (who may work there, skill limits) and linked stockpiles | Improve | M2 | Set from the workshop panel |
 | Food workshops: quern, millstone, screw press, nest box, hive | Match | M3 (millstone in M8) | |
 | Kitchen permissions (which ingredients may be cooked or brewed) | Match | M2 | |
 | Stone use rules (keep valuable stone out of construction) | Improve | M2 | Valuable stone is protected by default, overridable |
-| Work orders and manager | Improve | M2 | Standing orders ("keep 20 meals") with conditions. No manager noble required to use them |
+| Work orders and manager | Improve | M2 | Standing orders ("keep 20 meals") with conditions. No manager noble required to use them. Started: an order count per workshop |
 | Work details (only selected, everyone, nobody) and specialists | Improve | M2 | The priorities grid plus a "specialist" toggle. Started: per-citizen mining and hauling labors |
 | Fortress standing orders (auto-collect, refuse handling, auto-forbid, cleaning, trap reset) | Match | M2 (trap reset in M8) | |
 | Stockpiles, bins, barrels, wheelbarrows | Improve | M2 | Filters like RimWorld, containers count as one entity. Started: floor stockpile tiles, one material per tile |
@@ -97,7 +97,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Stocks screen | Improve | M2 | Location, reservations and trend per good |
 | Hauling | Improve | M2 | Batched; machines take fixed routes (09). Started: haulers reserve source units and stockpile room, carry 10 units per trip |
 | Hauling kinds (stone, wood, food, refuse, burial, furniture, animals, trade goods) | Improve | M2 | Toggles inside the hauler role (11). Refuse and burial can be limited to safe areas |
-| Workers fetch their own inputs; finished goods become haul jobs | Match | M2 | Workshops never clutter, since every output is queued for hauling |
+| Workers fetch their own inputs; finished goods become haul jobs | Match | M2 | Workshops never clutter, since every output is queued for hauling. Started: crafters fetch input load by load, products are loose goods on the bench |
 | Heavy loads and wheelbarrows | Improve | M2 | Heavy goods slow the carrier unless a barrow is used. A barrow is part of the load, never a tile that blocks storage |
 | Stockpiles feeding each other in a loop | Improve | M2 | Store priorities move goods only to a higher priority, so loops cannot form. The soak checks it |
 | Trade goods hauling crowding out other work | Improve | M5 | Trade hauling has its own cap |

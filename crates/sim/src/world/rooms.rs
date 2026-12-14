@@ -5,12 +5,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{CitizenId, World};
+use super::{CitizenId, WorkshopKind, World};
 use crate::{Area, Id, Need, Pos, Shape};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Furniture {
     Bed,
+    Workshop(WorkshopKind),
+}
+
+impl Furniture {
+    /// A number for each piece, for hashing.
+    pub fn code(self) -> u64 {
+        match self {
+            Furniture::Bed => 0,
+            Furniture::Workshop(kind) => 1 + kind as u64,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -77,6 +88,7 @@ impl World {
                 .is_some_and(|t| t.revealed() && t.shape() == Shape::Floor);
             if fits && !self.furniture.contains_key(&at) {
                 self.furniture.insert(at, piece);
+                self.add_workshop(at, piece);
                 self.rooms_version += 1;
             }
         }
@@ -84,6 +96,7 @@ impl World {
 
     /// Removes furniture from a tile that is no longer plain floor.
     pub(super) fn drop_furniture(&mut self, at: Pos) {
+        self.drop_workshop(at);
         if self.furniture.remove(&at).is_some() {
             self.rooms_version += 1;
         }

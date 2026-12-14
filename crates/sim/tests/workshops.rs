@@ -1,0 +1,226 @@
+use sim::{
+    Area, BUILD_COST, Command, DigKind, DigOrder, Event, Furniture, Labors, Map, MaterialId, Pos,
+    Shape, Tile, WorkshopKind, World, material,
+};
+
+/// A walled-in 8 by 5 floor room at z 5 with citizens along the bottom
+/// row, food and drink in the corners, and `stone` single units of stone
+/// along the top row.
+fn room(citizens: i32, stone: i32) -> World {
+    let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+    for y in 0..5 {
+        for x in 0..8 {
+            map.set(Pos::new(x, y, 5), Tile::new(material::STONE, Shape::Floor));
+        }
+    }
+    map.reveal_from([Pos::new(0, 0, 5)]);
+    let mut w = World::new(map);
+    for x in 0..citizens {
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(x, 0, 5),
+        });
+    }
+    for (at, material) in [
+        (Pos::new(7, 0, 5), material::FOOD),
+        (Pos::new(7, 1, 5), material::DRINK),
+    ] {
+        goods(&mut w, at, material, 100);
+    }
+    for x in 0..stone {
+        goods(&mut w, Pos::new(x, 4, 5), material::STONE, 1);
+    }
+    w
+}
+
+fn goods(w: &mut World, at: Pos, material: MaterialId, amount: u16) {
+    w.submit(Command::AddGoods {
+        at,
+        material,
+        amount,
+    });
+}
+
+fn place_shop(w: &mut World, kind: WorkshopKind) {
+    w.submit(Command::PlaceFurniture {
+        area: Area::single(SHOP),
+        furniture: Furniture::Workshop(kind),
+    });
+}
+
+fn orders(w: &mut World, orders: u16) {
+    w.submit(Command::SetOrders { at: SHOP, orders });
+}
+
+/// Stone on the ground, held at workshops and carried by crafters.
+fn stone(w: &World) -> u32 {
+    let held: u32 = w.workshops().values().map(|s| u32::from(s.held)).sum();
+    let carried: u32 = w
+        .citizens()
+        .iter()
+        .filter_map(|(_, c)| c.craft.and_then(|c| c.fetch))
+        .filter(|f| f.carrying)
+        .map(|f| u32::from(f.amount))
+        .sum();
+    on_ground(w, material::STONE) + held + carried
+}
+
+fn on_ground(w: &World, m: MaterialId) -> u32 {
+    w.piles()
+        .values()
+        .filter(|p| p.material == m)
+        .map(|p| u32::from(p.amount))
+        .sum()
+}
+
+/// Steps the world until `done` or `ticks` run out, checking invariants
+/// every tick.
+fn run(w: &mut World, ticks: u64, mut done: impl FnMut(&World) -> bool) -> Vec<Event> {
+    let mut events = Vec::new();
+    for _ in 0..ticks {
+        w.step();
+        events.extend_from_slice(w.events());
+        w.check_invariants().unwrap();
+        if done(w) {
+            break;
+        }
+    }
+    events
+}
+
+const SHOP: Pos = Pos::new(3, 2, 5);
+
+fn crafted(events: &[Event]) -> usize {
+    events
+        .iter()
+        .filter(|e| matches!(e, Event::Crafted { .. }))
+        .count()
+}
+
+#[test]
+fn a_crafter_fetches_input_and_makes_each_order() {
+    let mut w = room(1, 5);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    orders(&mut w, 2);
+    let events = run(&mut w, 5_000, |w| w.workshops()[&SHOP].orders == 0);
+    assert_eq!(crafted(&events), 2);
+    assert!(events.contains(&Event::Crafted {
+        at: SHOP,
+        material: material::BLOCK,
+        amount: 2
+    }));
+    assert_eq!(on_ground(&w, material::STONE), 1);
+    assert_eq!(on_ground(&w, material::BLOCK), 4);
+    let shop = w.workshops()[&SHOP];
+    assert_eq!((shop.held, shop.worker, shop.progress), (0, None, 0));
+    let c = w.citizens().iter().next().unwrap().1;
+    assert!(c.idle());
+}
+
+#[test]
+fn products_are_hauled_to_a_stockpile() {
+    let mut w = room(2, 0);
+    goods(&mut w, Pos::new(0, 4, 5), material::ORE, 4);
+    place_shop(&mut w, WorkshopKind::Smelter);
+    orders(&mut w, 2);
+    // Room for the food and drink too.
+    let stockpile = Area::new(Pos::new(0, 3, 5), Pos::new(7, 4, 5));
+    w.submit(Command::SetStockpile {
+        area: stockpile,
+        on: true,
+    });
+    let stocked = |w: &World| -> u32 {
+        w.piles()
+            .iter()
+            .filter(|(p, pile)| stockpile.contains(**p) && pile.material == material::METAL)
+            .map(|(_, pile)| u32::from(pile.amount))
+            .sum()
+    };
+    run(&mut w, 5_000, |w| stocked(w) == 2);
+    assert_eq!(stocked(&w), 2);
+    assert_eq!(on_ground(&w, material::METAL), 2);
+    assert_eq!(on_ground(&w, material::ORE), 0);
+}
+
+#[test]
+fn a_planned_workshop_is_built_like_a_bed() {
+    let mut w = room(1, 5);
+    let furniture = Furniture::Workshop(WorkshopKind::Smelter);
+    w.submit(Command::PlanFurniture {
+        area: Area::single(SHOP),
+        furniture,
+    });
+    let events = run(&mut w, 3_000, |w| !w.workshops().is_empty());
+    assert!(events.contains(&Event::Built {
+        at: SHOP,
+        furniture
+    }));
+    assert_eq!(w.workshops()[&SHOP].kind, WorkshopKind::Smelter);
+    assert_eq!(w.workshops()[&SHOP].orders, 0);
+    assert_eq!(on_ground(&w, material::STONE), 5 - u32::from(BUILD_COST));
+}
+
+#[test]
+fn nobody_crafts_without_orders_or_the_labor() {
+    let mut w = room(1, 5);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    run(&mut w, 300, |_| false);
+    assert_eq!(stone(&w), 5);
+    assert!(w.workshops()[&SHOP].worker.is_none());
+
+    let cid = w.citizens().iter().next().unwrap().0;
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: Labors::ALL.toggle(Labors::CRAFTING),
+    });
+    orders(&mut w, 1);
+    run(&mut w, 300, |_| false);
+    assert!(w.workshops()[&SHOP].worker.is_none());
+    assert_eq!(w.workshops()[&SHOP].held, 0);
+
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: Labors::ALL,
+    });
+    let events = run(&mut w, 3_000, |w| w.workshops()[&SHOP].orders == 0);
+    assert_eq!(crafted(&events), 1);
+}
+
+#[test]
+fn clearing_orders_mid_craft_frees_the_crafter_and_keeps_every_unit() {
+    let mut w = room(1, 5);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    orders(&mut w, 3);
+    run(&mut w, 3_000, |w| {
+        w.citizens()
+            .iter()
+            .any(|(_, c)| c.craft.and_then(|c| c.fetch).is_some_and(|f| f.carrying))
+    });
+    orders(&mut w, 0);
+    run(&mut w, 1, |_| false);
+    let c = w.citizens().iter().next().unwrap().1;
+    assert!(c.craft.is_none());
+    assert!(w.workshops()[&SHOP].worker.is_none());
+    assert_eq!(stone(&w), 5);
+    run(&mut w, 300, |_| false);
+    assert_eq!(stone(&w), 5);
+}
+
+#[test]
+fn digging_out_a_workshop_puts_its_input_back_down() {
+    let mut w = room(1, 5);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    orders(&mut w, 1);
+    run(&mut w, 3_000, |w| w.workshops()[&SHOP].held > 0);
+    let cid = w.citizens().iter().next().unwrap().0;
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: Labors::MINING,
+    });
+    w.submit(Command::Designate {
+        area: Area::single(SHOP),
+        order: DigOrder::new(DigKind::Channel),
+    });
+    run(&mut w, 3_000, |w| w.workshops().is_empty());
+    assert!(w.furniture().is_empty());
+    assert_eq!(stone(&w), 5);
+}

@@ -1,7 +1,10 @@
 //! Draws one z-level of the map into an RGBA pixel buffer. Pure code with
 //! no Bevy types, so it is unit-tested directly.
 
-use sim::{CHUNK, DigKind, Map, MaterialId, Pos, Priority, Shape, Tile, ZoneKind, material};
+use sim::{
+    CHUNK, DigKind, Furniture, Map, MaterialId, Pos, Priority, Shape, Tile, WorkshopKind, ZoneKind,
+    material,
+};
 
 /// Pixels per tile edge.
 pub const TILE: i32 = 16;
@@ -48,9 +51,9 @@ pub struct Decor {
     pub mark: Option<Mark>,
     pub stockpile: bool,
     pub goods: Option<Goods>,
-    pub bed: bool,
-    /// A bed still to be built.
-    pub site: bool,
+    pub piece: Option<Furniture>,
+    /// A piece still to be built.
+    pub site: Option<Furniture>,
     pub zone: Option<ZoneKind>,
 }
 
@@ -61,6 +64,8 @@ const BED_PILLOW: Rgb = [232, 226, 210];
 const BED_BLANKET: Rgb = [170, 52, 58];
 /// Stamp preview colour of a cell with a bed.
 pub const BED_GHOST: Rgb = BED_BLANKET;
+const BENCH_FRAME: Rgb = [70, 50, 34];
+const BENCH_TOP: Rgb = [140, 104, 66];
 /// Top-left corners of the goods blocks, filled in this order.
 const GOODS_SLOTS: [(i32, i32); 4] = [(9, 9), (3, 9), (9, 3), (3, 3)];
 
@@ -105,6 +110,8 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::ORE => "ore",
         material::FOOD => "food",
         material::DRINK => "drink",
+        material::BLOCK => "blocks",
+        material::METAL => "metal",
         _ => "unknown",
     }
 }
@@ -114,6 +121,8 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::ORE => [222, 182, 64],
         material::FOOD => [196, 120, 64],
         material::DRINK => [80, 150, 230],
+        material::BLOCK => [176, 176, 186],
+        material::METAL => [196, 206, 220],
         m => scale(material_color(m), 1.3),
     }
 }
@@ -130,6 +139,46 @@ fn bed_pixel(px: i32, py: i32) -> Option<Rgb> {
     } else {
         BED_BLANKET
     })
+}
+
+/// A workbench with a mark for what it makes in the middle.
+fn bench_pixel(kind: WorkshopKind, px: i32, py: i32) -> Option<Rgb> {
+    if !(2..=13).contains(&px) || !(4..=11).contains(&py) {
+        return None;
+    }
+    let mark = match kind {
+        WorkshopKind::Stonecutter => [176, 176, 186],
+        WorkshopKind::Smelter => [230, 120, 40],
+    };
+    Some(if px == 2 || px == 13 || py == 4 || py == 11 {
+        BENCH_FRAME
+    } else if (6..=9).contains(&px) && (6..=9).contains(&py) {
+        mark
+    } else {
+        BENCH_TOP
+    })
+}
+
+fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
+    match piece {
+        Furniture::Bed => bed_pixel(px, py),
+        Furniture::Workshop(kind) => bench_pixel(kind, px, py),
+    }
+}
+
+fn piece_frame(piece: Furniture) -> Rgb {
+    match piece {
+        Furniture::Bed => BED_FRAME,
+        Furniture::Workshop(_) => BENCH_FRAME,
+    }
+}
+
+/// Colour of a piece's plan: its blanket or bench mark.
+pub fn piece_color(piece: Furniture) -> Rgb {
+    match piece {
+        Furniture::Bed => BED_BLANKET,
+        Furniture::Workshop(_) => BENCH_TOP,
+    }
 }
 
 pub fn zone_color(kind: ZoneKind) -> Rgb {
@@ -255,12 +304,12 @@ pub fn designations(map: &Map, jobs: impl Iterator<Item = (Pos, Mark)>, z: i32) 
     out
 }
 
-/// Adds beds and zone tiles on level `z` to `decor`.
+/// Adds furniture, sites and zone tiles on level `z` to `decor`.
 pub fn lay_rooms(
     map: &Map,
     decor: &mut [Decor],
-    beds: impl Iterator<Item = Pos>,
-    sites: impl Iterator<Item = Pos>,
+    pieces: impl Iterator<Item = (Pos, Furniture)>,
+    sites: impl Iterator<Item = (Pos, Furniture)>,
     zones: impl Iterator<Item = (sim::Area, ZoneKind)>,
     z: i32,
 ) {
@@ -279,11 +328,11 @@ pub fn lay_rooms(
             decor[(p.y * sx + p.x) as usize].zone = Some(kind);
         }
     }
-    for p in beds.filter(|p| p.z == z) {
-        decor[(p.y * sx + p.x) as usize].bed = true;
+    for (p, piece) in pieces.filter(|(p, _)| p.z == z) {
+        decor[(p.y * sx + p.x) as usize].piece = Some(piece);
     }
-    for p in sites.filter(|p| p.z == z) {
-        decor[(p.y * sx + p.x) as usize].site = true;
+    for (p, piece) in sites.filter(|(p, _)| p.z == z) {
+        decor[(p.y * sx + p.x) as usize].site = Some(piece);
     }
 }
 
@@ -352,7 +401,7 @@ pub fn draw_chunk(map: &Map, decor: &[Decor], z: i32, (cx, cy): (i32, i32), out:
 /// Draws the tile at `p` with its top-left pixel at (`ox`, `oy`) in `out`,
 /// whose rows are `row` pixels wide.
 /// Unrevealed tiles are drawn as unknown rock. Stockpile tiles are
-/// hatched, zones tinted, beds drawn on top and goods are blocks, one per
+/// hatched, zones tinted, furniture drawn on top and goods are blocks, one per
 /// ten units. Designations get a
 /// dashed border in their kind's colour and a priority digit; live ones are
 /// also tinted, blueprints are not.
@@ -373,13 +422,14 @@ fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [u8], row: usize, ox: i3
             if let Some(kind) = decor.zone {
                 c = mix(c, zone_color(kind), 0.25);
             }
-            if decor.bed
-                && let Some(b) = bed_pixel(px, py)
-            {
+            if let Some(b) = decor.piece.and_then(|f| piece_pixel(f, px, py)) {
                 c = b;
             }
-            if decor.site && bed_pixel(px, py) == Some(BED_FRAME) && (px + py) % 4 < 2 {
-                c = mix(c, BED_FRAME, 0.7);
+            if let Some(f) = decor.site
+                && piece_pixel(f, px, py) == Some(piece_frame(f))
+                && (px + py) % 4 < 2
+            {
+                c = mix(c, piece_frame(f), 0.7);
             }
             if let Some(g) = decor.goods.and_then(|g| goods_pixel(g, px, py)) {
                 c = g;
@@ -764,16 +814,20 @@ mod tests {
     }
 
     #[test]
-    fn beds_and_sites_draw_over_a_zone_tint_that_covers_only_its_level() {
+    fn furniture_and_sites_draw_over_a_zone_tint_that_covers_only_its_level() {
         let map = seen_map(8);
         let (sx, sy, _) = map.size();
-        let draw = |beds: &[Pos], sites: &[Pos], zones: &[(sim::Area, ZoneKind)]| {
+        let draw = |pieces: &[Pos], sites: &[Pos], zones: &[(sim::Area, ZoneKind)]| {
             let mut decor = designations(&map, std::iter::empty(), 8);
+            let shop = Furniture::Workshop(WorkshopKind::Smelter);
             lay_rooms(
                 &map,
                 &mut decor,
-                beds.iter().copied(),
-                sites.iter().copied(),
+                pieces
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &p)| (p, if i == 0 { Furniture::Bed } else { shop })),
+                sites.iter().map(|&p| (p, Furniture::Bed)),
                 zones.iter().copied(),
                 8,
             );
@@ -785,7 +839,7 @@ mod tests {
         let room = sim::Area::new(Pos::new(1, 1, 8), Pos::new(3, 2, 8));
         let below = sim::Area::new(Pos::new(5, 5, 7), Pos::new(6, 6, 7));
         let zoned = draw(
-            &[Pos::new(2, 1, 8)],
+            &[Pos::new(2, 1, 8), Pos::new(6, 1, 8)],
             &[Pos::new(4, 4, 8)],
             &[(room, ZoneKind::Bedroom), (below, ZoneKind::Dormitory)],
         );
@@ -809,5 +863,8 @@ mod tests {
             pixel(&map, &plain, 4, 4, 3, 5)
         );
         assert_ne!(pixel(&map, &zoned, 4, 4, 6, 4), BED_PILLOW);
+        assert_eq!(pixel(&map, &zoned, 6, 1, 2, 8), BENCH_FRAME);
+        assert_eq!(pixel(&map, &zoned, 6, 1, 4, 8), BENCH_TOP);
+        assert_eq!(pixel(&map, &zoned, 6, 1, 7, 7), [230, 120, 40]);
     }
 }

@@ -10,6 +10,8 @@ pub mod material {
     /// Goods only, never a tile.
     pub const FOOD: MaterialId = 4;
     pub const DRINK: MaterialId = 5;
+    pub const BLOCK: MaterialId = 6;
+    pub const METAL: MaterialId = 7;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use sim::{
     Area, CHUNK, Command, DigKind, DigOrder, Event, Furniture, Housing, HousingRule, Labors, Map,
-    Pos, Priority, Rng, Select, Stamp, World, ZoneKind, material,
+    Pos, Priority, Rng, Select, Stamp, WorkshopKind, World, ZoneKind, material,
 };
 
 struct Args {
@@ -50,6 +50,7 @@ struct Report {
     died: u64,
     claimed: u64,
     built: u64,
+    crafted: u64,
     open_jobs: usize,
     p50_us: f64,
     p99_us: f64,
@@ -61,6 +62,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     // Housing orders draw from their own stream, so adding them leaves
     // every other order the same as before.
     let mut housing_rng = Rng::new(seed ^ 0x9e37_79b9_7f4a_7c15);
+    let mut shop_rng = Rng::new(seed ^ 0x2545_f491_4f6c_dd1d);
     let map = Map::layered(CHUNKS.0, CHUNKS.1, CHUNKS.2, SURFACE, &mut rng);
     let (sx, sy) = (CHUNKS.0 * CHUNK, CHUNKS.1 * CHUNK);
     let mut world = World::new(map);
@@ -79,6 +81,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut died = 0;
     let mut claimed = 0;
     let mut built = 0;
+    let mut crafted = 0;
     for tick in 0..args.ticks {
         if tick % 1_000 == 0 {
             for material in [material::FOOD, material::DRINK] {
@@ -188,6 +191,27 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 world.submit(Command::AssignBedroom { zone, citizen });
             }
         }
+        if tick % 1300 == 650 {
+            if shop_rng.chance(0.5) {
+                let at = Pos::new(
+                    shop_rng.range_i32(0, sx),
+                    shop_rng.range_i32(0, sy),
+                    SURFACE,
+                );
+                let kind = WorkshopKind::ALL
+                    [shop_rng.range_i32(0, WorkshopKind::ALL.len() as i32) as usize];
+                world.submit(Command::PlanFurniture {
+                    area: Area::single(at),
+                    furniture: Furniture::Workshop(kind),
+                });
+            }
+            let shops: Vec<Pos> = world.workshops().keys().copied().collect();
+            if !shops.is_empty() {
+                let at = shops[shop_rng.range_i32(0, shops.len() as i32) as usize];
+                let orders = shop_rng.range_i32(0, 9) as u16;
+                world.submit(Command::SetOrders { at, orders });
+            }
+        }
         if tick % 800 == 400 {
             let mut stamp = base.clone();
             for _ in 0..rng.range_i32(0, 4) {
@@ -247,6 +271,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 Event::CitizenDied { .. } => died += 1,
                 Event::BedroomAssigned { .. } => claimed += 1,
                 Event::Built { .. } => built += 1,
+                Event::Crafted { .. } => crafted += 1,
                 _ => {}
             }
         }
@@ -268,6 +293,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         died,
         claimed,
         built,
+        crafted,
         open_jobs: world.jobs().len(),
         p50_us: pct(0.50),
         p99_us: pct(0.99),
@@ -287,7 +313,7 @@ fn main() -> ExitCode {
         eprintln!("note: debug build, timings are not meaningful. Use --release.");
     }
     println!(
-        "seed      dug   hauled      met   died  rooms  built  open_jobs   p50_us   p99_us   max_us"
+        "seed      dug   hauled      met   died  rooms  built  crafts  open_jobs   p50_us   p99_us   max_us"
     );
     let mut failed = false;
     for seed in 0..args.seeds {
@@ -298,13 +324,14 @@ fn main() -> ExitCode {
                     .is_some_and(|limit| r.p99_us / 1000.0 > limit);
                 failed |= over;
                 println!(
-                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
+                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
                     r.dug,
                     r.hauled,
                     r.met,
                     r.died,
                     r.claimed,
                     r.built,
+                    r.crafted,
                     r.open_jobs,
                     r.p50_us,
                     r.p99_us,

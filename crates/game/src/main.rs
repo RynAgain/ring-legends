@@ -13,7 +13,7 @@ use render::{Goods, Mark, TILE};
 use sim::{
     Area, BUILD_COST, BUILD_TICKS, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Furniture,
     Housing, HousingRule, Labors, Map, Need, Pos, Priority, Rng, Select, Shape, Stage, Stamp,
-    World, ZoneKind, material,
+    WorkshopKind, World, ZoneKind, material,
 };
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
@@ -45,8 +45,8 @@ enum Tool {
     Capture,
     /// Places the current stamp, repeated across a drag.
     Stamp,
-    /// Puts a bed on every floor tile dragged over.
-    Bed,
+    /// Plans a piece on every floor tile dragged over.
+    Furniture(Furniture),
     /// Draws a bedroom or dormitory, or clears zones when `None`.
     Zone(Option<ZoneKind>),
 }
@@ -65,7 +65,7 @@ impl Tool {
         (Tool::Stockpile(false), "Clear stockpile (L)"),
         (Tool::Stamp, "Stamp (Y)"),
         (Tool::Capture, "Capture stamp (C)"),
-        (Tool::Bed, "Bed (Q)"),
+        (Tool::Furniture(Furniture::Bed), "Furniture (Q)"),
         (Tool::Zone(Some(ZoneKind::Bedroom)), "Zone (I)"),
         (Tool::Cancel, "Cancel (X)"),
     ];
@@ -81,11 +81,23 @@ impl Tool {
             Tool::Stockpile(false) => "Clear stockpile",
             Tool::Capture => "Capture stamp",
             Tool::Stamp => "Stamp",
-            Tool::Bed => "Bed",
+            Tool::Furniture(Furniture::Bed) => "Furniture: bed (Q for next)",
+            Tool::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)) => {
+                "Furniture: stonecutter (Q for next)"
+            }
+            Tool::Furniture(Furniture::Workshop(WorkshopKind::Smelter)) => {
+                "Furniture: smelter (Q for next)"
+            }
             Tool::Zone(Some(ZoneKind::Bedroom)) => "Zone: bedroom (I for next)",
             Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory (I for next)",
             Tool::Zone(None) => "Clear zone (I for next)",
         }
+    }
+
+    /// Pressing the furniture tool again moves to the next piece.
+    fn next_piece(piece: Furniture) -> Furniture {
+        let at = PIECES.iter().position(|&p| p == piece).unwrap_or(0);
+        PIECES[(at + 1) % PIECES.len()]
     }
 
     /// Pressing the zone tool again moves to the next zone kind.
@@ -108,6 +120,20 @@ impl Tool {
             self,
             Tool::Select | Tool::Capture | Tool::Stamp | Tool::Zone(_)
         )
+    }
+}
+
+const PIECES: [Furniture; 3] = [
+    Furniture::Bed,
+    Furniture::Workshop(WorkshopKind::Stonecutter),
+    Furniture::Workshop(WorkshopKind::Smelter),
+];
+
+fn piece_name(piece: Furniture) -> &'static str {
+    match piece {
+        Furniture::Bed => "bed",
+        Furniture::Workshop(WorkshopKind::Stonecutter) => "stonecutter",
+        Furniture::Workshop(WorkshopKind::Smelter) => "smelter",
     }
 }
 
@@ -139,6 +165,9 @@ enum Action {
     /// Locks the bedroom under the pointer to the selected citizen, or
     /// frees it when nobody is selected.
     AssignRoom,
+    /// One more or one fewer order at the workshop under the pointer.
+    MoreOrders,
+    FewerOrders,
 }
 
 /// Housing policies the client offers, each a labor first and then
@@ -167,10 +196,11 @@ fn housing_index(h: &Housing) -> usize {
         .unwrap_or(0)
 }
 
-const LABORS: [(Labors, &str); 3] = [
+const LABORS: [(Labors, &str); 4] = [
     (Labors::MINING, "Mining"),
     (Labors::HAULING, "Hauling"),
     (Labors::BUILDING, "Building"),
+    (Labors::CRAFTING, "Crafting"),
 ];
 
 fn select_name(select: Select) -> &'static str {
@@ -262,10 +292,7 @@ impl View {
                 blueprint: false,
             },
             Tool::Stockpile(on) => Command::SetStockpile { area, on },
-            Tool::Bed => Command::PlanFurniture {
-                area,
-                furniture: Furniture::Bed,
-            },
+            Tool::Furniture(furniture) => Command::PlanFurniture { area, furniture },
             Tool::Zone(zone) => Command::SetZone { area, zone },
             Tool::Select | Tool::Capture | Tool::Stamp => return None,
         })
@@ -276,6 +303,9 @@ impl View {
             Action::Tool(tool) => {
                 self.tool = match (self.tool, tool) {
                     (Tool::Zone(kind), Tool::Zone(_)) => Tool::Zone(Tool::next_zone(kind)),
+                    (Tool::Furniture(piece), Tool::Furniture(_)) => {
+                        Tool::Furniture(Tool::next_piece(piece))
+                    }
                     _ => tool,
                 };
                 self.drag_start = None;
@@ -317,7 +347,11 @@ impl View {
                 self.editing = Some(field);
                 self.typed.clear();
             }
-            Action::ToggleLabor(_) | Action::CycleHousing | Action::AssignRoom => {}
+            Action::ToggleLabor(_)
+            | Action::CycleHousing
+            | Action::AssignRoom
+            | Action::MoreOrders
+            | Action::FewerOrders => {}
         }
     }
 
@@ -341,6 +375,18 @@ impl View {
                 (z.kind == ZoneKind::Bedroom).then_some(Command::AssignBedroom {
                     zone,
                     citizen: self.selected,
+                })
+            }
+            Action::MoreOrders | Action::FewerOrders => {
+                let at = self.hover?;
+                let orders = world.workshops().get(&at)?.orders;
+                Some(Command::SetOrders {
+                    at,
+                    orders: if action == Action::MoreOrders {
+                        orders.saturating_add(1)
+                    } else {
+                        orders.saturating_sub(1)
+                    },
                 })
             }
             _ => None,
@@ -389,6 +435,7 @@ impl View {
     fn active(&self, action: Action) -> bool {
         match action {
             Action::Tool(Tool::Zone(_)) => matches!(self.tool, Tool::Zone(_)),
+            Action::Tool(Tool::Furniture(_)) => matches!(self.tool, Tool::Furniture(_)),
             Action::Tool(tool) => tool == self.tool,
             Action::ToggleBlueprint => self.blueprint,
             Action::ToggleBrush => self.brush,
@@ -402,7 +449,9 @@ impl View {
             | Action::RotateStamp
             | Action::MirrorStamp
             | Action::CycleHousing
-            | Action::AssignRoom => false,
+            | Action::AssignRoom
+            | Action::MoreOrders
+            | Action::FewerOrders => false,
         }
     }
 }
@@ -817,7 +866,15 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
     let stamping = [(KeyCode::KeyR, Action::RotateStamp)]
         .into_iter()
         .filter(|_| view.tool == Tool::Stamp);
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let orders = [
+        (KeyCode::Equal, Action::MoreOrders),
+        (KeyCode::Minus, Action::FewerOrders),
+    ]
+    .into_iter()
+    .filter(|_| shift);
     let action = stamping
+        .chain(orders)
         .chain([
             (KeyCode::Escape, Action::Tool(Tool::Select)),
             (KeyCode::KeyM, Action::Tool(Tool::Dig(DigKind::Floor))),
@@ -832,7 +889,7 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
             (KeyCode::KeyL, Action::Tool(Tool::Stockpile(false))),
             (KeyCode::KeyY, Action::Tool(Tool::Stamp)),
             (KeyCode::KeyC, Action::Tool(Tool::Capture)),
-            (KeyCode::KeyQ, Action::Tool(Tool::Bed)),
+            (KeyCode::KeyQ, Action::Tool(Tool::Furniture(Furniture::Bed))),
             (
                 KeyCode::KeyI,
                 Action::Tool(Tool::Zone(Some(ZoneKind::Bedroom))),
@@ -1100,8 +1157,8 @@ fn draw_map(
     render::lay_rooms(
         map,
         &mut marks,
-        world.furniture().keys().copied(),
-        world.sites().keys().copied(),
+        world.furniture().iter().map(|(&p, &f)| (p, f)),
+        world.sites().iter().map(|(&p, s)| (p, s.furniture)),
         world.zones().iter().map(|(_, z)| (z.area, z.kind)),
         view.z,
     );
@@ -1203,7 +1260,7 @@ fn markers(
                     Tool::Prioritize | Tool::Activate => [230, 230, 240],
                     Tool::Stockpile(true) => [70, 120, 190],
                     Tool::Capture | Tool::Stamp => [200, 200, 120],
-                    Tool::Bed => [170, 52, 58],
+                    Tool::Furniture(piece) => render::piece_color(piece),
                     Tool::Zone(Some(kind)) => render::zone_color(kind),
                     _ => [220, 70, 70],
                 };
@@ -1283,7 +1340,9 @@ fn hud(
             | Action::PriorityUp
             | Action::RotateStamp
             | Action::MirrorStamp
-            | Action::AssignRoom => continue,
+            | Action::AssignRoom
+            | Action::MoreOrders
+            | Action::FewerOrders => continue,
         };
         if text.0 != s {
             text.0 = s;
@@ -1323,14 +1382,30 @@ fn hud(
         .map(|pile| u32::from(pile.amount))
         .sum();
     s += &format!(
-        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Deaths {}   Beds {} built, {} to build   Bedrooms {} of {} taken",
+        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Blocks {}   Metal {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
         world.loose_goods(),
         world.stockpile().len(),
         world.stock(material::FOOD),
         world.stock(material::DRINK),
+        world.stock(material::BLOCK),
+        world.stock(material::METAL),
         sim.deaths,
-        world.furniture().len(),
-        world.sites().len(),
+        world
+            .furniture()
+            .values()
+            .filter(|&&f| f == Furniture::Bed)
+            .count(),
+        world
+            .sites()
+            .values()
+            .filter(|s| s.furniture == Furniture::Bed)
+            .count(),
+        world.workshops().len(),
+        world
+            .workshops()
+            .values()
+            .map(|w| u32::from(w.orders))
+            .sum::<u32>(),
         world
             .zones()
             .iter()
@@ -1390,12 +1465,31 @@ fn hud(
         if world.stockpile().contains(&p) {
             s += ", stockpile";
         }
-        if world.furniture().contains_key(&p) {
-            s += ", bed";
+        match (world.furniture().get(&p), world.workshops().get(&p)) {
+            (Some(&Furniture::Bed), _) => s += ", bed",
+            (Some(&piece), Some(shop)) => {
+                let recipe = shop.kind.recipe();
+                s += &format!(
+                    ", {}: {} {} from {} {}, {} orders (Shift = / Shift -){}",
+                    piece_name(piece),
+                    recipe.makes,
+                    render::material_name(recipe.output),
+                    recipe.cost,
+                    render::material_name(recipe.input),
+                    shop.orders,
+                    if shop.worker.is_some() {
+                        ", being worked"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            _ => {}
         }
         if let Some(site) = world.sites().get(&p) {
             s += &format!(
-                ", bed to build ({} of {BUILD_COST} stone or ore brought{})",
+                ", {} to build ({} of {BUILD_COST} stone or ore brought{})",
+                piece_name(site.furniture),
                 site.brought(),
                 if site.builder.is_some() {
                     ", being worked"
@@ -1418,7 +1512,7 @@ fn hud(
                 (ZoneKind::Bedroom, None) => ", bedroom (free)",
                 (ZoneKind::Dormitory, _) => ", dormitory",
             };
-        } else if world.furniture().contains_key(&p) {
+        } else if world.furniture().get(&p) == Some(&Furniture::Bed) {
             s += " (not in a bedroom or dormitory, so unused)";
         }
         if let Some(pile) = world.piles().get(&p).filter(|pile| pile.amount > 0) {
@@ -1455,7 +1549,7 @@ fn hud(
         );
         match c.job.and_then(|j| world.jobs().get(j)) {
             _ if world.asleep(id) => {
-                s += if world.furniture().contains_key(&c.pos) {
+                s += if world.furniture().get(&c.pos) == Some(&Furniture::Bed) {
                     "Sleeping in a bed"
                 } else {
                     "Sleeping on the ground"
@@ -1509,9 +1603,13 @@ fn hud(
                 None => match c.build {
                     Some(b) => {
                         let site = b.site;
+                        let piece = world
+                            .sites()
+                            .get(&site)
+                            .map_or("piece", |s| piece_name(s.furniture));
                         s += &match b.fetch {
                             Some(f) => format!(
-                                "{} {} {} for a bed at ({}, {}, {})",
+                                "{} {} {} for a {piece} at ({}, {}, {})",
                                 if f.carrying { "Carrying" } else { "Fetching" },
                                 f.amount,
                                 render::material_name(f.material),
@@ -1520,7 +1618,7 @@ fn hud(
                                 site.z
                             ),
                             None => format!(
-                                "Building a bed at ({}, {}, {}), {}",
+                                "Building a {piece} at ({}, {}, {}), {}",
                                 site.x,
                                 site.y,
                                 site.z,
@@ -1533,7 +1631,41 @@ fn hud(
                             ),
                         };
                     }
-                    None => s += "idle",
+                    None => match (
+                        c.craft,
+                        c.craft.and_then(|k| world.workshops().get(&k.shop)),
+                    ) {
+                        (Some(k), Some(shop)) => {
+                            let at = k.shop;
+                            let name = piece_name(Furniture::Workshop(shop.kind));
+                            s += &match k.fetch {
+                                Some(f) => format!(
+                                    "{} {} {} for the {name} at ({}, {}, {})",
+                                    if f.carrying { "Carrying" } else { "Fetching" },
+                                    f.amount,
+                                    render::material_name(f.material),
+                                    at.x,
+                                    at.y,
+                                    at.z
+                                ),
+                                None if c.path.is_empty() => format!(
+                                    "Working at the {name} at ({}, {}, {}), {}%",
+                                    at.x,
+                                    at.y,
+                                    at.z,
+                                    shop.progress * 100 / shop.kind.recipe().ticks
+                                ),
+                                None => format!(
+                                    "Going to the {name} at ({}, {}, {}), {} steps away",
+                                    at.x,
+                                    at.y,
+                                    at.z,
+                                    c.path.len()
+                                ),
+                            };
+                        }
+                        _ => s += "idle",
+                    },
                 },
             },
         }
@@ -1761,14 +1893,14 @@ mod tests {
             command,
             Command::SetLabors {
                 citizen: id,
-                labors: Labors::MINING.with(Labors::BUILDING)
+                labors: Labors::ALL.toggle(Labors::HAULING)
             }
         );
         sim.world.submit(command);
         sim.world.apply_pending();
         assert_eq!(
             sim.world.citizens().get(id).unwrap().labors,
-            Labors::MINING.with(Labors::BUILDING)
+            Labors::ALL.toggle(Labors::HAULING)
         );
         assert_eq!(view.world_command(Action::PriorityUp, &sim.world), None);
     }
@@ -1860,7 +1992,14 @@ mod tests {
         assert!(!view.tool.paints());
         view.act(zone);
         assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Bedroom)));
-        view.act(Action::Tool(Tool::Bed));
+    }
+
+    #[test]
+    fn the_furniture_tool_cycles_through_beds_and_workshops() {
+        let mut view = test_view();
+        let tool = Action::Tool(Tool::Furniture(Furniture::Bed));
+        let area = Area::single(Pos::new(1, 1, SURFACE));
+        view.act(tool);
         assert_eq!(
             view.command(area),
             Some(Command::PlanFurniture {
@@ -1868,5 +2007,35 @@ mod tests {
                 furniture: Furniture::Bed
             })
         );
+        view.act(tool);
+        let shop = Furniture::Workshop(WorkshopKind::Stonecutter);
+        assert_eq!(view.tool, Tool::Furniture(shop));
+        assert!(view.active(tool));
+        view.act(tool);
+        view.act(tool);
+        assert_eq!(view.tool, Tool::Furniture(Furniture::Bed));
+    }
+
+    #[test]
+    fn order_keys_change_the_workshop_under_the_pointer() {
+        let mut sim = new_sim(0);
+        let mut view = test_view();
+        let at = Pos::new(1, 1, SURFACE);
+        assert_eq!(view.world_command(Action::MoreOrders, &sim.world), None);
+        sim.world.submit(Command::PlaceFurniture {
+            area: Area::single(at),
+            furniture: Furniture::Workshop(WorkshopKind::Smelter),
+        });
+        sim.world.apply_pending();
+        view.hover = Some(at);
+        assert_eq!(
+            view.world_command(Action::FewerOrders, &sim.world),
+            Some(Command::SetOrders { at, orders: 0 })
+        );
+        let more = view.world_command(Action::MoreOrders, &sim.world).unwrap();
+        assert_eq!(more, Command::SetOrders { at, orders: 1 });
+        sim.world.submit(more);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.workshops()[&at].orders, 1);
     }
 }
