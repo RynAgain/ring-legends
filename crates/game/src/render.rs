@@ -356,32 +356,163 @@ fn is_ramp_glyph(px: i32, py: i32) -> bool {
         && (py == 11 || (2 * px - 15).abs() >= 2 * (py - 4) - 1)
 }
 
+/// Noise that varies smoothly over `cell` pixels, in 0..1, so ground
+/// shades in patches that run across tile edges.
+fn patches(wx: i32, wy: i32, z: i32, cell: i32) -> f32 {
+    let (gx, gy) = (wx.div_euclid(cell), wy.div_euclid(cell));
+    let (fx, fy) = (
+        wx.rem_euclid(cell) as f32 / cell as f32,
+        wy.rem_euclid(cell) as f32 / cell as f32,
+    );
+    let corner = |x, y| (noise(x, y, z ^ 0x5bd1) % 1024) as f32 / 1023.0;
+    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (sx, sy) = (smooth(fx), smooth(fy));
+    let top = corner(gx, gy) * (1.0 - sx) + corner(gx + 1, gy) * sx;
+    let bottom = corner(gx, gy + 1) * (1.0 - sx) + corner(gx + 1, gy + 1) * sx;
+    top * (1.0 - sy) + bottom * sy
+}
+
+/// What a tile's look depends on besides itself: open sky above it, and
+/// which sides (north, east, south, west) border a wall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Around {
+    pub sky: bool,
+    pub walls: [bool; 4],
+}
+
+const SIDES: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+
+impl Around {
+    pub fn of(map: &Map, p: Pos) -> Around {
+        let top = map.size().2;
+        let sky = (p.z + 1..top).all(|z| {
+            map.get(Pos::new(p.x, p.y, z))
+                .is_some_and(|t| t.shape() == Shape::Open)
+        });
+        let walls = SIDES.map(|(dx, dy)| {
+            map.get(p.offset(dx, dy, 0))
+                .is_some_and(|t| t.shape() == Shape::Wall)
+        });
+        Around { sky, walls }
+    }
+
+    fn bits(self) -> u32 {
+        self.walls
+            .iter()
+            .enumerate()
+            .fold(u32::from(self.sky), |b, (i, &w)| {
+                b | u32::from(w) << (i + 1)
+            })
+    }
+
+    /// Pixels from (`px`, `py`) to the nearest side that borders a wall.
+    fn wall_distance(self, px: i32, py: i32) -> Option<i32> {
+        let to = [py, TILE - 1 - px, TILE - 1 - py, px];
+        (0..4).filter(|&i| self.walls[i]).map(|i| to[i]).min()
+    }
+}
+
+const GRASS: [Rgb; 3] = [[58, 104, 46], [74, 124, 54], [92, 138, 62]];
+const GRASS_BLADE: Rgb = [128, 168, 80];
+const FLOWERS: [Rgb; 3] = [[232, 214, 110], [214, 128, 160], [236, 236, 228]];
+
+fn grass_pixel(wx: i32, wy: i32, z: i32) -> Rgb {
+    let t = patches(wx, wy, z, 24) * 0.7 + patches(wx, wy, z + 7, 7) * 0.3;
+    let base = if t < 0.5 {
+        mix(GRASS[0], GRASS[1], t * 2.0)
+    } else {
+        mix(GRASS[1], GRASS[2], (t - 0.5) * 2.0)
+    };
+    let n = noise(wx, wy, z);
+    match n % 701 {
+        0..=2 => FLOWERS[(n as usize / 701) % FLOWERS.len()],
+        3..=36 => mix(base, GRASS_BLADE, 0.55),
+        37..=60 => scale(base, 0.82),
+        _ => scale(base, 0.95 + (n % 11) as f32 / 100.0),
+    }
+}
+
+/// Natural rock seen from above: mottled, with darker cracks.
+fn rock_pixel(base: Rgb, wx: i32, wy: i32, z: i32) -> Rgb {
+    let t = patches(wx, wy, z, 10) * 0.6 + patches(wx, wy, z + 3, 4) * 0.4;
+    let crack = (patches(wx, wy, z + 11, 6) - 0.5).abs() < 0.025;
+    let n = noise(wx, wy, z);
+    let c = scale(base, 0.78 + t * 0.34 + (n % 7) as f32 / 100.0);
+    if crack { scale(c, 0.7) } else { c }
+}
+
+/// Dug floor of `base`: packed earth for soil, worn rock otherwise.
+fn floor_pixel(base: Rgb, material: MaterialId, wx: i32, wy: i32, z: i32) -> Rgb {
+    let n = noise(wx, wy, z);
+    let grain = 0.93 + (n % 13) as f32 / 100.0;
+    if material == material::SOIL {
+        let t = patches(wx, wy, z, 9);
+        return scale(base, (0.5 + t * 0.16) * grain);
+    }
+    let t = patches(wx, wy, z, 12);
+    scale(base, (0.5 + t * 0.14) * grain)
+}
+
 /// Colour of pixel (`px`, `py`) inside a tile that is seen directly.
-fn solid_pixel(tile: Tile, p: Pos, px: i32, py: i32) -> Rgb {
+fn solid_pixel(tile: Tile, p: Pos, px: i32, py: i32, around: Around) -> Rgb {
     let base = material_color(tile.material());
-    let n = noise(p.x * TILE + px, p.y * TILE + py, p.z);
-    let grain = 0.92 + (n % 17) as f32 / 100.0;
+    let (wx, wy) = (p.x * TILE + px, p.y * TILE + py);
+    let n = noise(wx, wy, p.z);
+    let ground = || {
+        let c = if tile.material() == material::SOIL && around.sky {
+            grass_pixel(wx, wy, p.z)
+        } else {
+            floor_pixel(base, tile.material(), wx, wy, p.z)
+        };
+        // Walls cast a short shadow over the floor beside them.
+        match around.wall_distance(px, py) {
+            Some(d) if d < 4 => scale(c, 0.62 + 0.095 * d as f32),
+            _ => c,
+        }
+    };
     match tile.shape() {
         Shape::Wall => {
-            if tile.material() == material::ORE && n.is_multiple_of(11) {
-                return [222, 182, 64];
+            let c = if tile.material() == material::BLOCK {
+                let mortar = py % 8 == 0 || (px + if (py / 8) % 2 == 0 { 0 } else { 8 }) % 16 == 0;
+                scale(
+                    base,
+                    if mortar {
+                        0.72
+                    } else {
+                        0.92 + (n % 17) as f32 / 100.0
+                    },
+                )
+            } else if tile.material() == material::ORE && n % 37 < 2 {
+                [222, 182, 64]
+            } else {
+                rock_pixel(base, wx, wy, p.z)
+            };
+            // Lit from the north: a bright lip where the wall meets open
+            // floor above it, a dark one below.
+            let [north, east, south, west] = around.walls;
+            if !north && py < 2 {
+                scale(c, 1.28)
+            } else if !south && py >= TILE - 3 {
+                scale(c, 0.55)
+            } else if (!west && px < 1) || (!east && px >= TILE - 1) {
+                scale(c, 0.8)
+            } else {
+                c
             }
-            let mortar = py % 8 == 0 || (px + if (py / 8) % 2 == 0 { 0 } else { 8 }) % 16 == 0;
-            scale(base, if mortar { 0.72 } else { grain })
         }
-        Shape::Floor => scale(base, 0.55 * grain),
+        Shape::Floor => ground(),
         Shape::Stair => {
             if is_stair_glyph(px, py) {
                 GLYPH
             } else {
-                scale(base, 0.55 * grain)
+                ground()
             }
         }
         Shape::Ramp => {
             if is_ramp_glyph(px, py) {
                 GLYPH
             } else {
-                scale(base, 0.6 * grain)
+                scale(ground(), 1.08)
             }
         }
         Shape::Open => OPEN_DARK,
@@ -402,7 +533,15 @@ fn open_pixel(map: &Map, p: Pos, px: i32, py: i32) -> Rgb {
             scale(base, 0.42)
         }
         Some(below) if below.shape() != Shape::Open => {
-            mix(solid_pixel(below, p.down(), px, py), OPEN_DARK, 0.6)
+            let around = Around {
+                sky: true,
+                walls: [false; 4],
+            };
+            mix(
+                solid_pixel(below, p.down(), px, py, around),
+                OPEN_DARK,
+                0.45,
+            )
         }
         _ => OPEN_DARK,
     }
@@ -510,19 +649,39 @@ fn tree_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
     let d2 = dx * dx + dy * dy;
     if look.grown {
         if d2 <= 13 * 13 {
-            Some(if (px + py) % 5 == 0 {
-                LEAVES_DARK
-            } else {
-                LEAVES
-            })
+            Some(if d2 > 11 * 11 { LEAVES_DARK } else { LEAVES })
         } else if (7..=8).contains(&px) && py >= 13 {
             Some(TRUNK)
         } else {
             None
         }
+    } else if d2 <= 5 * 5 {
+        Some(LEAVES)
     } else {
-        (d2 <= 5 * 5).then_some(LEAVES)
+        ((7..=8).contains(&px) && (11..=12).contains(&py)).then_some(TRUNK)
     }
+}
+
+/// The ground a grown tree's crown shades, offset down and to the right.
+fn tree_shadow(px: i32, py: i32) -> bool {
+    let (dx, dy) = (px * 2 - (TILE + 2), py * 2 - (TILE + 2));
+    dx * dx + dy * dy <= 13 * 13
+}
+
+/// Lights a crown from the top left and clumps its leaves, varied per tree.
+fn shade_leaf(c: Rgb, seed: u32, px: i32, py: i32) -> Rgb {
+    if c != LEAVES && c != LEAVES_DARK {
+        return c;
+    }
+    let hue = [[52, 118, 58], [62, 126, 50], [44, 108, 66]][(seed % 3) as usize];
+    let base = if c == LEAVES_DARK {
+        scale(hue, 0.62)
+    } else {
+        hue
+    };
+    let light = 1.18 - (px + py) as f32 / (2 * TILE) as f32 * 0.42;
+    let clump = noise(px / 3 + seed as i32, py / 3, 9) % 4;
+    scale(base, light * (0.9 + clump as f32 * 0.06))
 }
 
 /// Adds items on level `z` to `decor`.
@@ -609,6 +768,8 @@ pub fn draw_chunk(map: &Map, decor: &[Decor], z: i32, (cx, cy): (i32, i32), out:
 /// also tinted, blueprints are not.
 fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [u8], row: usize, ox: i32, oy: i32) {
     let tile = map.get(p).expect("inside the map");
+    let around = Around::of(map, p);
+    let tree_seed = noise(p.x, p.y, p.z ^ 0x7ee);
     for py in 0..TILE {
         for px in 0..TILE {
             let mut c = if !tile.revealed() {
@@ -616,7 +777,7 @@ fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [u8], row: usize, ox: i3
             } else if tile.shape() == Shape::Open {
                 open_pixel(map, p, px, py)
             } else {
-                solid_pixel(tile, p, px, py)
+                solid_pixel(tile, p, px, py, around)
             };
             if decor.stockpile && (px + py) % 4 == 0 {
                 c = mix(c, STOCKPILE_HATCH, 0.5);
@@ -627,8 +788,13 @@ fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [u8], row: usize, ox: i3
             if let Some(t) = decor.plot.and_then(|l| plot_pixel(l, px, py)) {
                 c = t;
             }
-            if let Some(t) = decor.tree.and_then(|t| tree_pixel(t, px, py)) {
-                c = t;
+            if let Some(t) = decor.tree {
+                if t.grown && tree_shadow(px, py) {
+                    c = scale(c, 0.68);
+                }
+                if let Some(t) = tree_pixel(t, px, py) {
+                    c = shade_leaf(t, tree_seed, px, py);
+                }
             }
             if let Some(b) = decor.piece.and_then(|f| piece_pixel(f, px, py)) {
                 c = b;
@@ -680,7 +846,7 @@ fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [u8], row: usize, ox: i3
 
 /// What a tile's pixels depend on: the tile, the tile below (seen through
 /// open space) and what lies over it. Equal keys draw equal pixels.
-type TileKey = (u32, u32, Decor);
+type TileKey = (u32, u32, u32, Decor);
 
 /// Remembers what each tile of one level looked like when last drawn, so
 /// only chunks with a changed tile are redrawn.
@@ -698,7 +864,7 @@ impl LevelCache {
         let fresh = self.z != Some(z) || self.keys.len() != (sx * sy) as usize;
         if fresh {
             self.z = Some(z);
-            self.keys = vec![(u32::MAX, u32::MAX, Decor::default()); (sx * sy) as usize];
+            self.keys = vec![(u32::MAX, u32::MAX, u32::MAX, Decor::default()); (sx * sy) as usize];
         }
         let (cw, ch) = (sx / CHUNK, sy / CHUNK);
         let mut dirty = vec![fresh; (cw * ch) as usize];
@@ -707,7 +873,7 @@ impl LevelCache {
                 let i = (ty * sx + tx) as usize;
                 let p = Pos::new(tx, ty, z);
                 let bits = |p| map.get(p).map_or(0, |t: Tile| t.bits());
-                let key = (bits(p), bits(p.down()), decor[i]);
+                let key = (bits(p), bits(p.down()), Around::of(map, p).bits(), decor[i]);
                 if self.keys[i] != key {
                     self.keys[i] = key;
                     dirty[((ty / CHUNK) * cw + tx / CHUNK) as usize] = true;
@@ -740,6 +906,139 @@ pub fn animal_color(species: Species, tame: bool) -> [u8; 3] {
     } else {
         wild
     }
+}
+
+/// Sprites are drawn on a grid of this many pixels a side.
+pub const SPRITE: usize = 16;
+
+const CITIZEN: [&str; SPRITE] = [
+    "................",
+    "......oooo......",
+    ".....ohhhho.....",
+    ".....ohsshho....",
+    ".....osssso.....",
+    "......osso......",
+    "....oottttoo....",
+    "...otttttttto...",
+    "...otdttttdto...",
+    "...osottttoso...",
+    "....oddddddo....",
+    ".....otddto.....",
+    ".....ot..to.....",
+    ".....ob..bo.....",
+    ".....oo..oo.....",
+    "................",
+];
+
+const FERNSTAG: [&str; SPRITE] = [
+    "................",
+    "..........a..a..",
+    "..........aa.a..",
+    "...........aaa..",
+    "...........obbo.",
+    "..........obbbeo",
+    "..oooooooobbboo.",
+    ".obbbbbbbbbbbo..",
+    ".obbbbbbbbbbo...",
+    "..obwwwwwwbbo...",
+    "..obo.....obo...",
+    "..obo.....obo...",
+    "..obo.....obo...",
+    "..oo......oo....",
+    "................",
+    "................",
+];
+
+const BURROWHOP: [&str; SPRITE] = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "..........oo....",
+    ".........owo....",
+    "........owo.....",
+    "....oooooobbo...",
+    "...obbbbbbbbeo..",
+    "..obbbbbbbbbbo..",
+    "..wbbbbbbbbbo...",
+    "...obwwwwwbo....",
+    "....oo...oo.....",
+    "................",
+    "................",
+    "................",
+];
+
+const TUSKHOG: [&str; SPRITE] = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "...oooooooooo...",
+    "..obbbbbbbbbbo..",
+    ".obbbbbbbbbbbbo.",
+    ".obbbbbbbbbbbebo",
+    ".obbbbbbbbbbbbwo",
+    "..obbbbbbbbbbwo.",
+    "..obo..obo.obo..",
+    "..obo..obo.obo..",
+    "..oo...oo..oo...",
+    "................",
+    "................",
+    "................",
+];
+
+/// RGBA pixels of a sprite drawn from `art`, one character a pixel; `.`
+/// and space are clear and unknown characters fall back to `body`.
+fn sprite(art: &[&str; SPRITE], palette: &[(char, Rgb)], body: Rgb) -> Vec<u8> {
+    let mut out = Vec::with_capacity(SPRITE * SPRITE * 4);
+    for row in art {
+        debug_assert_eq!(row.len(), SPRITE);
+        for ch in row.chars() {
+            if ch == '.' || ch == ' ' {
+                out.extend_from_slice(&[0, 0, 0, 0]);
+                continue;
+            }
+            let c = palette.iter().find(|(k, _)| *k == ch).map_or(body, |p| p.1);
+            out.extend_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+    out
+}
+
+pub fn citizen_sprite() -> Vec<u8> {
+    let tunic: Rgb = [70, 130, 210];
+    sprite(
+        &CITIZEN,
+        &[
+            ('o', [24, 20, 26]),
+            ('h', [92, 58, 34]),
+            ('s', [232, 186, 150]),
+            ('t', tunic),
+            ('d', scale(tunic, 0.62)),
+            ('b', [70, 48, 32]),
+        ],
+        tunic,
+    )
+}
+
+pub fn animal_sprite(species: Species, tame: bool) -> Vec<u8> {
+    let body = animal_color(species, tame);
+    let art = match species {
+        Species::Fernstag => &FERNSTAG,
+        Species::Burrowhop => &BURROWHOP,
+        Species::Tuskhog => &TUSKHOG,
+    };
+    sprite(
+        art,
+        &[
+            ('o', scale(body, 0.35)),
+            ('b', body),
+            ('w', mix(body, [250, 244, 230], 0.6)),
+            ('e', [16, 14, 14]),
+            ('a', [226, 208, 170]),
+        ],
+        body,
+    )
 }
 
 /// World-space centre of a tile, with the map image centred on the origin
@@ -781,6 +1080,44 @@ mod tests {
         assert!(tree_pixel(sapling, 7, 7).is_some());
         assert_eq!(tree_pixel(sapling, 0, 0), Some(FELL_MARK));
         assert_eq!(tree_pixel(grown, 0, 0), None);
+    }
+
+    #[test]
+    fn sprites_are_full_rows_and_tame_animals_differ() {
+        for art in [&CITIZEN, &FERNSTAG, &BURROWHOP, &TUSKHOG] {
+            assert!(art.iter().all(|row| row.chars().count() == SPRITE));
+        }
+        assert_eq!(citizen_sprite().len(), SPRITE * SPRITE * 4);
+        for species in Species::ALL {
+            assert_ne!(animal_sprite(species, false), animal_sprite(species, true));
+        }
+    }
+
+    #[test]
+    fn soil_under_the_sky_is_grass_and_walls_shade_the_floor_beside_them() {
+        let mut map = Map::layered(1, 1, 1, 8, &mut Rng::new(1));
+        let green = |c: Rgb| c[1] > c[0] && c[1] > c[2];
+        let open = Pos::new(4, 4, 8);
+        let soil = map.get(open).unwrap();
+        let pixel = |map: &Map, p: Pos, px, py| solid_pixel(soil, p, px, py, Around::of(map, p));
+        assert!(green(pixel(&map, open, 8, 8)));
+
+        let roofed = Pos::new(10, 10, 8);
+        map.set(roofed.up(), Tile::new(material::STONE, Shape::Wall));
+        assert!(
+            !green(pixel(&map, roofed, 8, 8)),
+            "a roof turns grass to earth"
+        );
+
+        let beside = Pos::new(4, 10, 8);
+        map.set(
+            beside.offset(-1, 0, 0),
+            Tile::new(material::STONE, Shape::Wall),
+        );
+        let near = pixel(&map, beside, 0, 8);
+        let far = pixel(&map, beside, 15, 8);
+        let lum = |c: Rgb| c.iter().map(|&v| u32::from(v)).sum::<u32>();
+        assert!(lum(near) < lum(far) * 8 / 10, "{near:?} against {far:?}");
     }
 
     #[test]

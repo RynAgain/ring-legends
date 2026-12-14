@@ -1059,6 +1059,46 @@ struct MapArt {
     drawn: Option<([u64; 8], i32)>,
 }
 
+/// Sprite images for creatures, made once at start.
+#[derive(Resource)]
+struct Looks {
+    citizen: Handle<Image>,
+    /// Indexed by species, then tame.
+    animals: Vec<[Handle<Image>; 2]>,
+}
+
+impl Looks {
+    fn animal(&self, species: Species, tame: bool) -> Handle<Image> {
+        let i = Species::ALL.iter().position(|&s| s == species).unwrap_or(0);
+        self.animals[i][usize::from(tame)].clone()
+    }
+}
+
+fn sprite_image(images: &mut Assets<Image>, rgba: Vec<u8>) -> Handle<Image> {
+    let side = render::SPRITE as u32;
+    let mut image = Image::new(
+        Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        rgba,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::nearest();
+    images.add(image)
+}
+
+fn creature(image: Handle<Image>, scale: f32) -> Sprite {
+    Sprite {
+        image,
+        custom_size: Some(Vec2::splat(TILE as f32 * scale)),
+        ..default()
+    }
+}
+
 #[derive(Component)]
 struct MainCamera;
 #[derive(Component)]
@@ -1255,6 +1295,14 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
             chunks.push(image);
         }
     }
+    let citizen = sprite_image(&mut images, render::citizen_sprite());
+    let animals = Species::ALL
+        .iter()
+        .map(|&s| {
+            [false, true].map(|tame| sprite_image(&mut images, render::animal_sprite(s, tame)))
+        })
+        .collect();
+    commands.insert_resource(Looks { citizen, animals });
     commands.insert_resource(MapArt {
         chunks,
         chunks_wide: sx / CHUNK,
@@ -1890,6 +1938,82 @@ fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>, mut view: ResMut<View>) {
     }
 }
 
+/// Everything drawn over the tiles of level `z`.
+fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
+    let map = world.map();
+    let lost = world.unreachable_jobs();
+    let jobs = world.jobs().iter().map(|(id, j)| {
+        let mark = Mark {
+            kind: j.kind,
+            priority: j.priority,
+            blueprint: j.blueprint,
+            unreachable: lost.contains(&id),
+        };
+        (j.target, mark)
+    });
+    let mut marks = render::designations(map, jobs, z);
+    let piles = world
+        .piles()
+        .iter()
+        .filter_map(|(&p, pile)| Some((p, Goods::new(pile.material, pile.amount)?)));
+    render::lay_ground(
+        map,
+        &mut marks,
+        world
+            .stockpile()
+            .iter()
+            .chain(world.planned_stockpile())
+            .copied(),
+        piles,
+        z,
+    );
+    render::lay_rooms(
+        map,
+        &mut marks,
+        world.furniture().iter().map(|(&p, &f)| (p, f)),
+        world.sites().iter().map(|(&p, s)| (p, s.piece)),
+        world.zones().iter().map(|(_, z)| (z.area, z.kind)),
+        z,
+    );
+    let items = world.item_tiles().iter().filter_map(|(&p, ids)| {
+        let item = world.items().get(*ids.first()?)?;
+        let look = ItemLook {
+            kind: item.kind,
+            material: item.material,
+            more: ids.len() > 1,
+        };
+        Some((p, look))
+    });
+    render::lay_items(map, &mut marks, items, z);
+    render::lay_plots(
+        map,
+        &mut marks,
+        world.farms().iter().map(|(&p, plot)| {
+            let look = PlotLook {
+                crop: plot.crop.map(|c| c.kind),
+                ripe: plot.crop.is_some_and(|c| c.ripe()),
+            };
+            (p, look)
+        }),
+        z,
+    );
+    render::lay_trees(
+        map,
+        &mut marks,
+        world.trees().iter().map(|(&p, t)| {
+            (
+                p,
+                TreeLook {
+                    grown: t.grown(),
+                    marked: t.marked,
+                },
+            )
+        }),
+        z,
+    );
+    marks
+}
+
 fn draw_map(
     sim: Res<Sim>,
     view: Res<View>,
@@ -1914,76 +2038,7 @@ fn draw_map(
     if art.drawn == Some(key) {
         return;
     }
-    let lost = world.unreachable_jobs();
-    let jobs = sim.world.jobs().iter().map(|(id, j)| {
-        let mark = Mark {
-            kind: j.kind,
-            priority: j.priority,
-            blueprint: j.blueprint,
-            unreachable: lost.contains(&id),
-        };
-        (j.target, mark)
-    });
-    let mut marks = render::designations(map, jobs, view.z);
-    let piles = world
-        .piles()
-        .iter()
-        .filter_map(|(&p, pile)| Some((p, Goods::new(pile.material, pile.amount)?)));
-    render::lay_ground(
-        map,
-        &mut marks,
-        world
-            .stockpile()
-            .iter()
-            .chain(world.planned_stockpile())
-            .copied(),
-        piles,
-        view.z,
-    );
-    render::lay_rooms(
-        map,
-        &mut marks,
-        world.furniture().iter().map(|(&p, &f)| (p, f)),
-        world.sites().iter().map(|(&p, s)| (p, s.piece)),
-        world.zones().iter().map(|(_, z)| (z.area, z.kind)),
-        view.z,
-    );
-    let items = world.item_tiles().iter().filter_map(|(&p, ids)| {
-        let item = world.items().get(*ids.first()?)?;
-        let look = ItemLook {
-            kind: item.kind,
-            material: item.material,
-            more: ids.len() > 1,
-        };
-        Some((p, look))
-    });
-    render::lay_items(map, &mut marks, items, view.z);
-    render::lay_plots(
-        map,
-        &mut marks,
-        world.farms().iter().map(|(&p, plot)| {
-            let look = PlotLook {
-                crop: plot.crop.map(|c| c.kind),
-                ripe: plot.crop.is_some_and(|c| c.ripe()),
-            };
-            (p, look)
-        }),
-        view.z,
-    );
-    render::lay_trees(
-        map,
-        &mut marks,
-        world.trees().iter().map(|(&p, t)| {
-            (
-                p,
-                TreeLook {
-                    grown: t.grown(),
-                    marked: t.marked,
-                },
-            )
-        }),
-        view.z,
-    );
+    let marks = level_decor(world, view.z);
     let art = &mut *art;
     for (cx, cy) in art.cache.dirty_chunks(map, &marks, view.z) {
         let handle = &art.chunks[(cy * art.chunks_wide + cx) as usize];
@@ -1999,6 +2054,7 @@ fn draw_map(
 fn sync_citizens(
     mut commands: Commands,
     sim: Res<Sim>,
+    looks: Res<Looks>,
     view: Res<View>,
     mut sprites: Query<(Entity, &CitizenSprite, &mut Transform, &mut Visibility)>,
 ) {
@@ -2021,7 +2077,7 @@ fn sync_citizens(
     for (id, _) in sim.world.citizens().iter() {
         if !seen.contains(&id) {
             commands.spawn((
-                Sprite::from_color(Color::srgb_u8(90, 170, 255), Vec2::splat(TILE as f32 * 0.6)),
+                creature(looks.citizen.clone(), 1.0),
                 Transform::from_xyz(0.0, 0.0, 10.0),
                 CitizenSprite(id),
             ));
@@ -2032,6 +2088,7 @@ fn sync_citizens(
 fn sync_animals(
     mut commands: Commands,
     sim: Res<Sim>,
+    looks: Res<Looks>,
     view: Res<View>,
     mut sprites: Query<(
         Entity,
@@ -2049,8 +2106,10 @@ fn sync_animals(
             continue;
         };
         seen.push(id.0);
-        let [r, g, b] = render::animal_color(animal.species, animal.tame());
-        sprite.color = Color::srgb_u8(r, g, b);
+        let look = looks.animal(animal.species, animal.tame());
+        if sprite.image != look {
+            sprite.image = look;
+        }
         let (x, y) = render::tile_center(size, animal.pos.x, animal.pos.y);
         transform.translation = Vec3::new(x, y, 9.0);
         *visibility = if animal.pos.z == view.z {
@@ -2061,9 +2120,8 @@ fn sync_animals(
     }
     for (id, animal) in sim.world.animals().iter() {
         if !seen.contains(&id) {
-            let [r, g, b] = render::animal_color(animal.species, animal.tame());
             commands.spawn((
-                Sprite::from_color(Color::srgb_u8(r, g, b), Vec2::splat(TILE as f32 * 0.45)),
+                creature(looks.animal(animal.species, animal.tame()), 0.9),
                 Transform::from_xyz(0.0, 0.0, 9.0),
                 AnimalSprite(id),
             ));
@@ -2864,6 +2922,77 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ring-legends-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// Renders the surface and the level below a short-played colony to
+    /// raw RGBA files, for looking at the art without opening a window.
+    /// `cargo test -p game preview -- --ignored`
+    #[test]
+    #[ignore]
+    fn preview() {
+        let mut sim = new_sim(1);
+        let (sx, sy, _) = sim.world.map().size();
+        let (cx, cy) = (sx / 2, sy / 2);
+        let w = &mut sim.world;
+        w.submit(Command::Designate {
+            area: Area::single(Pos::new(cx + 6, cy, SURFACE)),
+            order: DigOrder::new(DigKind::Stair),
+        });
+        w.submit(Command::Designate {
+            area: Area::single(Pos::new(cx + 6, cy, SURFACE - 1)),
+            order: DigOrder::new(DigKind::Stair),
+        });
+        w.submit(Command::Designate {
+            area: Area::new(
+                Pos::new(cx + 2, cy - 4, SURFACE - 1),
+                Pos::new(cx + 12, cy + 3, SURFACE - 1),
+            ),
+            order: DigOrder::new(DigKind::Floor),
+        });
+        w.submit(Command::SetStockpile {
+            area: Area::new(
+                Pos::new(cx - 6, cy + 4, SURFACE),
+                Pos::new(cx - 2, cy + 7, SURFACE),
+            ),
+            on: true,
+        });
+        w.submit(Command::SetFarm {
+            area: Area::new(
+                Pos::new(cx - 12, cy - 6, SURFACE),
+                Pos::new(cx - 6, cy - 2, SURFACE),
+            ),
+            on: true,
+        });
+        for _ in 0..2_500 {
+            sim.world.step();
+        }
+        let world = &sim.world;
+        let side = (render::TILE * sx) as usize;
+        for z in [SURFACE, SURFACE - 1] {
+            let mut out = vec![0; side * side * 4];
+            render::draw_level(world.map(), &level_decor(world, z), z, &mut out);
+            let mut stamp = |at: Pos, rgba: &[u8]| {
+                if at.z != z {
+                    return;
+                }
+                for (i, px) in rgba.chunks(4).enumerate() {
+                    if px[3] == 0 {
+                        continue;
+                    }
+                    let (x, y) = (i % render::SPRITE, i / render::SPRITE);
+                    let o = ((at.y as usize * 16 + y) * side + at.x as usize * 16 + x) * 4;
+                    out[o..o + 4].copy_from_slice(px);
+                }
+            };
+            let person = render::citizen_sprite();
+            for (_, c) in world.citizens().iter() {
+                stamp(c.pos, &person);
+            }
+            for (_, a) in world.animals().iter() {
+                stamp(a.pos, &render::animal_sprite(a.species, a.tame()));
+            }
+            std::fs::write(format!("/tmp/rl_preview_{z}.rgba"), out).unwrap();
+        }
     }
 
     #[test]
