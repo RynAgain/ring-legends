@@ -55,6 +55,13 @@ pub struct Decor {
     /// A piece still to be built.
     pub site: Option<Piece>,
     pub zone: Option<ZoneKind>,
+    pub tree: Option<TreeLook>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TreeLook {
+    pub grown: bool,
+    pub marked: bool,
 }
 
 const STOCKPILE_HATCH: Rgb = [70, 120, 190];
@@ -66,6 +73,10 @@ const BED_BLANKET: Rgb = [170, 52, 58];
 pub const BED_GHOST: Rgb = BED_BLANKET;
 const BENCH_FRAME: Rgb = [70, 50, 34];
 const BENCH_TOP: Rgb = [140, 104, 66];
+const LEAVES: Rgb = [52, 118, 58];
+const LEAVES_DARK: Rgb = [34, 84, 40];
+const TRUNK: Rgb = [96, 66, 40];
+const FELL_MARK: Rgb = [236, 176, 48];
 /// Top-left corners of the goods blocks, filled in this order.
 const GOODS_SLOTS: [(i32, i32); 4] = [(9, 9), (3, 9), (9, 3), (3, 3)];
 
@@ -99,6 +110,7 @@ pub fn material_color(m: MaterialId) -> Rgb {
         material::STONE => [126, 126, 134],
         material::ORE => [112, 104, 100],
         material::BLOCK => [150, 146, 138],
+        material::WOOD => [120, 84, 50],
         _ => [200, 0, 200],
     }
 }
@@ -113,6 +125,7 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::DRINK => "drink",
         material::BLOCK => "block",
         material::METAL => "metal",
+        material::WOOD => "wood",
         _ => "unknown",
     }
 }
@@ -124,6 +137,7 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::DRINK => [80, 150, 230],
         material::BLOCK => [176, 176, 186],
         material::METAL => [196, 206, 220],
+        material::WOOD => [168, 118, 70],
         m => scale(material_color(m), 1.3),
     }
 }
@@ -338,6 +352,46 @@ pub fn lay_rooms(
     }
 }
 
+/// Adds trees on level `z` to `decor`.
+pub fn lay_trees(
+    map: &Map,
+    decor: &mut [Decor],
+    trees: impl Iterator<Item = (Pos, TreeLook)>,
+    z: i32,
+) {
+    let sx = map.size().0;
+    for (p, look) in trees.filter(|(p, _)| p.z == z) {
+        decor[(p.y * sx + p.x) as usize].tree = Some(look);
+    }
+}
+
+/// A sapling is a small tuft, a grown tree a round crown over a trunk.
+/// Trees marked for felling get notched corners.
+fn tree_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
+    let edge = |v: i32| !(2..=TILE - 3).contains(&v);
+    let corner = edge(px) && edge(py);
+    if look.marked && corner {
+        return Some(FELL_MARK);
+    }
+    let (dx, dy) = (px * 2 - (TILE - 1), py * 2 - (TILE - 1));
+    let d2 = dx * dx + dy * dy;
+    if look.grown {
+        if d2 <= 13 * 13 {
+            Some(if (px + py) % 5 == 0 {
+                LEAVES_DARK
+            } else {
+                LEAVES
+            })
+        } else if (7..=8).contains(&px) && py >= 13 {
+            Some(TRUNK)
+        } else {
+            None
+        }
+    } else {
+        (d2 <= 5 * 5).then_some(LEAVES)
+    }
+}
+
 /// Adds stockpile tiles and goods on level `z` to `decor`.
 pub fn lay_ground(
     map: &Map,
@@ -423,6 +477,9 @@ fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [u8], row: usize, ox: i3
             }
             if let Some(kind) = decor.zone {
                 c = mix(c, zone_color(kind), 0.25);
+            }
+            if let Some(t) = decor.tree.and_then(|t| tree_pixel(t, px, py)) {
+                c = t;
             }
             if let Some(b) = decor.piece.and_then(|f| piece_pixel(f, px, py)) {
                 c = b;
@@ -542,6 +599,23 @@ pub fn tile_at(map_size: (i32, i32, i32), wx: f32, wy: f32) -> Option<(i32, i32)
 mod tests {
     use super::*;
     use sim::Rng;
+
+    #[test]
+    fn trees_draw_a_crown_or_a_tuft_and_marked_corners() {
+        let grown = TreeLook {
+            grown: true,
+            marked: false,
+        };
+        let sapling = TreeLook {
+            grown: false,
+            marked: true,
+        };
+        assert!(tree_pixel(grown, 4, 7).is_some());
+        assert_eq!(tree_pixel(sapling, 4, 7), None);
+        assert!(tree_pixel(sapling, 7, 7).is_some());
+        assert_eq!(tree_pixel(sapling, 0, 0), Some(FELL_MARK));
+        assert_eq!(tree_pixel(grown, 0, 0), None);
+    }
 
     fn mark(kind: DigKind) -> Mark {
         Mark {

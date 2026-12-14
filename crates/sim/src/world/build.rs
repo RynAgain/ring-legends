@@ -9,11 +9,12 @@ use super::{CARRY, CitizenId, Furniture, WorkshopKind, World};
 use crate::{Area, Event, Labors, MaterialId, Pos, Shape, Tile, material};
 
 /// What pieces are built from.
-pub const BUILD_MATERIALS: [MaterialId; 4] = [
+pub const BUILD_MATERIALS: [MaterialId; 5] = [
     material::STONE,
     material::ORE,
     material::BLOCK,
     material::METAL,
+    material::WOOD,
 ];
 /// Ticks of work to put a supplied piece together.
 pub const BUILD_TICKS: u32 = 40;
@@ -36,16 +37,24 @@ pub struct Part {
 }
 
 const ROUGH: &[MaterialId] = &[material::STONE, material::ORE, material::BLOCK];
+const BED_STUFF: &[MaterialId] = &[
+    material::STONE,
+    material::ORE,
+    material::BLOCK,
+    material::WOOD,
+];
 
 impl Piece {
     pub fn cost(self) -> &'static [Part] {
         match self {
-            Piece::Furniture(Furniture::Bed | Furniture::Workshop(WorkshopKind::Smelter)) => {
-                &[Part {
-                    materials: ROUGH,
-                    amount: 3,
-                }]
-            }
+            Piece::Furniture(Furniture::Bed) => &[Part {
+                materials: BED_STUFF,
+                amount: 3,
+            }],
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)) => &[Part {
+                materials: ROUGH,
+                amount: 3,
+            }],
             // The saw is metal, so stonecutting waits for the first smelt.
             Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)) => &[
                 Part {
@@ -149,6 +158,7 @@ impl World {
             .is_some_and(|t| t.revealed() && t.shape() == Shape::Floor)
             && !self.furniture.contains_key(&p)
             && !self.sites.contains_key(&p)
+            && !self.trees.contains_key(&p)
     }
 
     pub(super) fn add_site(&mut self, p: Pos, piece: Piece) {

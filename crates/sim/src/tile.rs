@@ -12,6 +12,7 @@ pub mod material {
     pub const DRINK: MaterialId = 5;
     pub const BLOCK: MaterialId = 6;
     pub const METAL: MaterialId = 7;
+    pub const WOOD: MaterialId = 8;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

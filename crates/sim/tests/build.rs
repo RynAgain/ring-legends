@@ -158,7 +158,7 @@ fn cancelling_a_mixed_site_gives_back_each_material() {
     goods(&mut w, Pos::new(7, 4, 5), material::ORE, 1);
     plan_bed(&mut w, SITE);
     run(&mut w, 3000, |w| w.sites()[&SITE].brought() == 2);
-    assert_eq!(w.sites()[&SITE].delivered, [1, 1, 0, 0]);
+    assert_eq!(w.sites()[&SITE].delivered, [1, 1, 0, 0, 0]);
     w.submit(Command::CancelDesignation {
         area: Area::single(SITE),
     });

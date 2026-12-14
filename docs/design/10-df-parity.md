@@ -76,7 +76,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Room value from furniture, floors and walls; overlapping rooms | Improve | M2 | Value shown live while you build |
 | Burrows: assign citizens, limit workshop material sourcing to a burrow | Match | M2 | Also used for civilian alerts |
 | Forbid and dump designations | Match | M2 | Plus auto-junk (see 07) |
-| Tree cutting, plant gathering | Match | M2 | |
+| Tree cutting, plant gathering | Match | M2 | Started: trees on open soil that spread from grown trees, felled for wood by woodcutters |
 
 ## Economy and production
 

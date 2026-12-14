@@ -9,7 +9,7 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use render::{Goods, Mark, TILE};
+use render::{Goods, Mark, TILE, TreeLook};
 use sim::{
     Area, BUILD_TICKS, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Furniture, Housing,
     HousingRule, Labors, Link, Map, Need, Piece, Pos, Priority, Rng, Select, Shape, Stage, Stamp,
@@ -18,6 +18,8 @@ use sim::{
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
 const SURFACE: i32 = 20;
+/// Share of surface tiles that start with a grown tree.
+const START_TREES: f32 = 0.05;
 const START_CITIZENS: i32 = 7;
 /// Food and drink brought along at embark, in units of one meal or drink.
 const START_SUPPLIES: u16 = 150;
@@ -49,10 +51,12 @@ enum Tool {
     Build(Piece),
     /// Draws a bedroom or dormitory, or clears zones when `None`.
     Zone(Option<ZoneKind>),
+    /// Marks trees for felling, or unmarks them when false.
+    Fell(bool),
 }
 
 impl Tool {
-    const BAR: [(Tool, &'static str); 15] = [
+    const BAR: [(Tool, &'static str); 16] = [
         (Tool::Select, "Select (Esc)"),
         (Tool::Dig(DigKind::Floor), "Mine (M)"),
         (Tool::Dig(DigKind::Stair), "Stairs (U)"),
@@ -67,6 +71,7 @@ impl Tool {
         (Tool::Capture, "Capture stamp (C)"),
         (Tool::Build(BED), "Build (Q)"),
         (Tool::Zone(Some(ZoneKind::Bedroom)), "Zone (I)"),
+        (Tool::Fell(true), "Fell trees (Shift X)"),
         (Tool::Cancel, "Cancel (X)"),
     ];
 
@@ -92,6 +97,8 @@ impl Tool {
             Tool::Zone(Some(ZoneKind::Bedroom)) => "Zone: bedroom (I for next)",
             Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory (I for next)",
             Tool::Zone(None) => "Clear zone (I for next)",
+            Tool::Fell(true) => "Fell trees (Shift X to unmark)",
+            Tool::Fell(false) => "Unmark trees (Shift X to fell)",
         }
     }
 
@@ -239,11 +246,12 @@ fn housing_index(h: &Housing) -> usize {
         .unwrap_or(0)
 }
 
-const LABORS: [(Labors, &str); 4] = [
+const LABORS: [(Labors, &str); 5] = [
     (Labors::MINING, "Mining"),
     (Labors::HAULING, "Hauling"),
     (Labors::BUILDING, "Building"),
     (Labors::CRAFTING, "Crafting"),
+    (Labors::WOODCUTTING, "Woodcutting"),
 ];
 
 fn select_name(select: Select) -> &'static str {
@@ -340,6 +348,7 @@ impl View {
             Tool::Build(Piece::Furniture(furniture)) => Command::PlanFurniture { area, furniture },
             Tool::Build(Piece::Wall) => Command::PlanWall { area },
             Tool::Zone(zone) => Command::SetZone { area, zone },
+            Tool::Fell(on) => Command::MarkTrees { area, on },
             Tool::Select | Tool::Capture | Tool::Stamp => return None,
         })
     }
@@ -350,6 +359,7 @@ impl View {
                 self.tool = match (self.tool, tool) {
                     (Tool::Zone(kind), Tool::Zone(_)) => Tool::Zone(Tool::next_zone(kind)),
                     (Tool::Build(piece), Tool::Build(_)) => Tool::Build(Tool::next_piece(piece)),
+                    (Tool::Fell(on), Tool::Fell(_)) => Tool::Fell(!on),
                     _ => tool,
                 };
                 self.drag_start = None;
@@ -588,8 +598,9 @@ struct MapArt {
     chunks: Vec<Handle<Image>>,
     chunks_wide: i32,
     cache: render::LevelCache,
-    /// Map, orders, goods and reach versions and level last checked.
-    drawn: Option<(u64, u64, u64, u64, u64, i32)>,
+    /// Map, orders, goods, reach, rooms and trees versions and level last
+    /// checked.
+    drawn: Option<(u64, u64, u64, u64, u64, u64, i32)>,
 }
 
 #[derive(Component)]
@@ -653,6 +664,18 @@ fn new_sim(seed: u64) -> Sim {
     let map = Map::layered(CHUNKS.0, CHUNKS.1, CHUNKS.2, SURFACE, &mut rng);
     let (sx, sy, _) = map.size();
     let mut world = World::new(map);
+    // Trees draw from their own stream, so the map stays the same.
+    let mut trees = Rng::new(seed ^ 0x94d0_49bb_1331_11eb);
+    for y in 0..sy {
+        for x in 0..sx {
+            if trees.chance(START_TREES) {
+                world.submit(Command::PlantTree {
+                    at: Pos::new(x, y, SURFACE),
+                    grown: true,
+                });
+            }
+        }
+    }
     for i in 0..START_CITIZENS {
         world.submit(Command::SpawnCitizen {
             at: Pos::new(sx / 2 - START_CITIZENS / 2 + i, sy / 2, SURFACE),
@@ -959,6 +982,7 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
         (KeyCode::Equal, Action::MoreOrders),
         (KeyCode::Minus, Action::FewerOrders),
         (KeyCode::KeyJ, Action::ToggleAllowed),
+        (KeyCode::KeyX, Action::Tool(Tool::Fell(true))),
         (KeyCode::BracketRight, Action::MoreKept),
         (KeyCode::BracketLeft, Action::FewerKept),
         (KeyCode::KeyK, Action::Link(Link::TakeFrom)),
@@ -1216,6 +1240,7 @@ fn draw_map(
         world.goods_version(),
         world.reach_version(),
         world.rooms_version(),
+        world.trees_version(),
         view.z,
     );
     if art.drawn == Some(key) {
@@ -1253,6 +1278,20 @@ fn draw_map(
         world.furniture().iter().map(|(&p, &f)| (p, f)),
         world.sites().iter().map(|(&p, s)| (p, s.piece)),
         world.zones().iter().map(|(_, z)| (z.area, z.kind)),
+        view.z,
+    );
+    render::lay_trees(
+        map,
+        &mut marks,
+        world.trees().iter().map(|(&p, t)| {
+            (
+                p,
+                TreeLook {
+                    grown: t.grown(),
+                    marked: t.marked,
+                },
+            )
+        }),
         view.z,
     );
     let art = &mut *art;
@@ -1479,13 +1518,15 @@ fn hud(
         .map(|pile| u32::from(pile.amount))
         .sum();
     s += &format!(
-        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Blocks {}   Metal {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
+        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Wood {}   Blocks {}   Metal {}   Trees {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
         world.loose_goods(),
         world.stockpile().len(),
         world.stock(material::FOOD),
         world.stock(material::DRINK),
+        world.stock(material::WOOD),
         world.stock(material::BLOCK),
         world.stock(material::METAL),
+        world.trees().len(),
         sim.deaths,
         world
             .furniture()
@@ -1557,6 +1598,16 @@ fn hud(
         s += &format!("\n{what} at ({}, {}, {})", p.x, p.y, p.z);
         if world.stockpile().contains(&p) {
             s += ", stockpile";
+        }
+        if let Some(tree) = world.trees().get(&p) {
+            s += if tree.grown() { ", tree" } else { ", sapling" };
+            if tree.marked {
+                s += if tree.feller.is_some() {
+                    " being felled"
+                } else {
+                    " marked for felling"
+                };
+            }
         }
         match (world.furniture().get(&p), world.workshops().get(&p)) {
             (Some(&Furniture::Bed), _) => s += ", bed",

@@ -51,10 +51,26 @@ struct Report {
     claimed: u64,
     built: u64,
     crafted: u64,
+    felled: u64,
+    trees: usize,
     open_jobs: usize,
     p50_us: f64,
     p99_us: f64,
     max_us: f64,
+}
+
+/// Grown trees on about one surface tile in twenty.
+fn plant_forest(world: &mut World, rng: &mut Rng, sx: i32, sy: i32) {
+    for y in 0..sy {
+        for x in 0..sx {
+            if rng.chance(0.05) {
+                world.submit(Command::PlantTree {
+                    at: Pos::new(x, y, SURFACE),
+                    grown: true,
+                });
+            }
+        }
+    }
 }
 
 fn soak(seed: u64, args: &Args) -> Result<Report, String> {
@@ -66,6 +82,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let map = Map::layered(CHUNKS.0, CHUNKS.1, CHUNKS.2, SURFACE, &mut rng);
     let (sx, sy) = (CHUNKS.0 * CHUNK, CHUNKS.1 * CHUNK);
     let mut world = World::new(map);
+    let mut tree_rng = Rng::new(seed ^ 0x94d0_49bb_1331_11eb);
+    plant_forest(&mut world, &mut tree_rng, sx, sy);
     for _ in 0..args.citizens {
         let at = Pos::new(rng.range_i32(0, sx), rng.range_i32(0, sy), SURFACE);
         world.submit(Command::SpawnCitizen { at });
@@ -82,6 +100,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut claimed = 0;
     let mut built = 0;
     let mut crafted = 0;
+    let mut felled = 0;
     for tick in 0..args.ticks {
         if tick % 1_000 == 0 {
             for material in [material::FOOD, material::DRINK] {
@@ -250,6 +269,17 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 }
             }
         }
+        if tick % 700 == 350 {
+            let a = Pos::new(
+                tree_rng.range_i32(0, sx),
+                tree_rng.range_i32(0, sy),
+                SURFACE,
+            );
+            world.submit(Command::MarkTrees {
+                area: Area::new(a, a.offset(5, 5, 0)),
+                on: tree_rng.chance(0.85),
+            });
+        }
         if tick % 800 == 400 {
             let mut stamp = base.clone();
             for _ in 0..rng.range_i32(0, 4) {
@@ -310,6 +340,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 Event::BedroomAssigned { .. } => claimed += 1,
                 Event::Built { .. } => built += 1,
                 Event::Crafted { .. } => crafted += 1,
+                Event::TreeFelled { .. } => felled += 1,
                 _ => {}
             }
         }
@@ -332,6 +363,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         claimed,
         built,
         crafted,
+        felled,
+        trees: world.trees().len(),
         open_jobs: world.jobs().len(),
         p50_us: pct(0.50),
         p99_us: pct(0.99),
@@ -351,7 +384,7 @@ fn main() -> ExitCode {
         eprintln!("note: debug build, timings are not meaningful. Use --release.");
     }
     println!(
-        "seed      dug   hauled      met   died  rooms  built  crafts  open_jobs   p50_us   p99_us   max_us"
+        "seed      dug   hauled      met   died  rooms  built  crafts  felled  trees  open_jobs   p50_us   p99_us   max_us"
     );
     let mut failed = false;
     for seed in 0..args.seeds {
@@ -362,7 +395,7 @@ fn main() -> ExitCode {
                     .is_some_and(|limit| r.p99_us / 1000.0 > limit);
                 failed |= over;
                 println!(
-                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
+                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
                     r.dug,
                     r.hauled,
                     r.met,
@@ -370,6 +403,8 @@ fn main() -> ExitCode {
                     r.claimed,
                     r.built,
                     r.crafted,
+                    r.felled,
+                    r.trees,
                     r.open_jobs,
                     r.p50_us,
                     r.p99_us,

@@ -5,6 +5,7 @@ mod housing;
 mod needs;
 mod rooms;
 mod stamps;
+mod trees;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -17,6 +18,10 @@ pub use haul::{CARRY, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use housing::{Housing, HousingRule};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
+pub use trees::{
+    CROWDED, FELL_TICKS, FELL_TRIPS_PER_PASS, Fell, GROW_PERIOD, GROWN_AT, SAPLING_WOOD,
+    SEED_RANGE, SPROUT_TRIES, TREE_WOOD, Tree,
+};
 
 use crate::path::Search;
 use crate::reach::Reach;
@@ -50,6 +55,7 @@ pub struct Citizen {
     pub errand: Option<Errand>,
     pub build: Option<Build>,
     pub craft: Option<Craft>,
+    pub fell: Option<Fell>,
     /// Arrival order, counting from 0 for the first citizen ever.
     pub arrived: u32,
 }
@@ -61,6 +67,7 @@ impl Citizen {
             && self.errand.is_none()
             && self.build.is_none()
             && self.craft.is_none()
+            && self.fell.is_none()
     }
 }
 
@@ -177,6 +184,8 @@ pub struct World {
     rooms_version: u64,
     sites: BTreeMap<Pos, Site>,
     workshops: BTreeMap<Pos, Workshop>,
+    trees: BTreeMap<Pos, Tree>,
+    trees_version: u64,
     housing: Housing,
     /// Rooms and reach versions housing was last assigned at.
     housed: Option<(u64, u64)>,
@@ -220,6 +229,8 @@ impl World {
             rooms_version: 0,
             sites: BTreeMap::new(),
             workshops: BTreeMap::new(),
+            trees: BTreeMap::new(),
+            trees_version: 0,
             housing: Housing::default(),
             housed: None,
             planned_sites: BTreeMap::new(),
@@ -278,6 +289,9 @@ impl World {
         self.events.clear();
         self.apply_pending();
         self.update_needs();
+        if self.tick.is_multiple_of(GROW_PERIOD) {
+            self.grow_trees();
+        }
 
         if self.tick.is_multiple_of(ASSIGN_PERIOD) {
             // Work first, so a citizen between jobs only breaks off once
@@ -286,6 +300,7 @@ impl World {
             self.assign_hauls();
             self.assign_builds();
             self.assign_crafts();
+            self.assign_fells();
             self.assign_housing();
             self.assign_errands();
         }
@@ -316,6 +331,7 @@ impl World {
                         errand: None,
                         build: None,
                         craft: None,
+                        fell: None,
                         arrived: self.spawned,
                     });
                     self.spawned += 1;
@@ -369,6 +385,8 @@ impl World {
             Command::PlanWall { area } => self.plan(area, Piece::Wall),
             Command::SetOrders { at, orders } => self.set_orders(at, orders),
             Command::SetKeep { at, keep } => self.set_keep(at, keep),
+            Command::PlantTree { at, grown } => self.plant_tree(at, grown),
+            Command::MarkTrees { area, on } => self.mark_trees(area, on),
             Command::SetAllowed {
                 at,
                 citizen,
@@ -664,6 +682,10 @@ impl World {
                 self.work_craft(cid);
                 continue;
             }
+            if citizen.fell.is_some() {
+                self.work_fell(cid);
+                continue;
+            }
             let Some(job_id) = citizen.job else {
                 continue;
             };
@@ -766,6 +788,7 @@ impl World {
         {
             self.drop_furniture(job.target);
             self.drop_site(job.target);
+            self.drop_tree(job.target);
         }
         self.events.push(Event::TileDug {
             at: job.target,
@@ -805,6 +828,7 @@ impl World {
         self.drop_haul(cid);
         self.drop_build(cid);
         self.drop_craft(cid);
+        self.drop_fell(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         citizen.errand = None;
@@ -880,6 +904,7 @@ impl World {
                 c.errand.is_some(),
                 c.build.is_some(),
                 c.craft.is_some(),
+                c.fell.is_some(),
             ];
             if roles.iter().filter(|&&r| r).count() > 1 {
                 return Err(Violation::CitizenBusyTwice { citizen: cid });
@@ -910,6 +935,7 @@ impl World {
         self.rooms_consistent()
             .and_then(|()| self.sites_consistent())
             .and_then(|()| self.workshops_consistent())
+            .and_then(|()| self.trees_consistent())
             .map_err(|at| Violation::RoomsMismatch { at })?;
         if let Some(&at) = self
             .planned_sites
@@ -1036,6 +1062,11 @@ impl World {
                     h.pos(p);
                 }
             }
+        }
+        for (&p, t) in &self.trees {
+            h.pos(p);
+            h.write(u64::from(t.growth) << 1 | u64::from(t.marked));
+            h.write(t.feller.map_or(u64::MAX, |c| u64::from(c.index())));
         }
         for (&p, &f) in &self.planned_sites {
             h.pos(p);

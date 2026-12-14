@@ -78,7 +78,8 @@ impl Labors {
     pub const HAULING: Labors = Labors(1 << 1);
     pub const BUILDING: Labors = Labors(1 << 2);
     pub const CRAFTING: Labors = Labors(1 << 3);
-    pub const ALL: Labors = Labors(0b1111);
+    pub const WOODCUTTING: Labors = Labors(1 << 4);
+    pub const ALL: Labors = Labors(0b1_1111);
 
     pub fn contains(self, other: Labors) -> bool {
         self.0 & other.0 == other.0
@@ -264,6 +265,17 @@ pub enum Command {
         at: Pos,
         orders: u16,
     },
+    /// Plants a sapling, or a grown tree, on soil open to the sky with
+    /// nothing on it.
+    PlantTree {
+        at: Pos,
+        grown: bool,
+    },
+    /// Marks the trees in the area for felling, or unmarks them.
+    MarkTrees {
+        area: Area,
+        on: bool,
+    },
     /// Sets the standing order of the workshop at `at`: how many units of
     /// its product the colony keeps. 0 ends it.
     SetKeep {
@@ -359,6 +371,10 @@ pub enum Event {
         at: Pos,
         material: MaterialId,
         amount: u16,
+    },
+    TreeFelled {
+        at: Pos,
+        wood: u16,
     },
 }
 
