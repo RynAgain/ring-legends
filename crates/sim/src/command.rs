@@ -79,7 +79,8 @@ impl Labors {
     pub const BUILDING: Labors = Labors(1 << 2);
     pub const CRAFTING: Labors = Labors(1 << 3);
     pub const WOODCUTTING: Labors = Labors(1 << 4);
-    pub const ALL: Labors = Labors(0b1_1111);
+    pub const HUNTING: Labors = Labors(1 << 5);
+    pub const ALL: Labors = Labors(0b11_1111);
 
     pub fn contains(self, other: Labors) -> bool {
         self.0 & other.0 == other.0
@@ -100,8 +101,10 @@ impl Labors {
 }
 
 impl Default for Labors {
+    /// Every labor but hunting, which would send citizens after any
+    /// animal on the map.
     fn default() -> Labors {
-        Labors::ALL
+        Labors::ALL.toggle(Labors::HUNTING)
     }
 }
 
@@ -342,6 +345,11 @@ pub enum Event {
     AnimalSpawned {
         animal: AnimalId,
         at: Pos,
+    },
+    AnimalKilled {
+        species: Species,
+        at: Pos,
+        by: CitizenId,
     },
     JobAssigned {
         job: JobId,

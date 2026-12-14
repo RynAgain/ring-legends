@@ -22,13 +22,14 @@ pub use stamp::{Cell, Stamp};
 pub use store::{Id, Store};
 pub use tile::{MaterialId, Shape, Tile, material};
 pub use world::{
-    ASSIGN_PERIOD, Animal, AnimalId, BED_REST_PER_TICK, BUILD_MATERIALS, BUILD_TICKS,
+    AIM_TICKS, ASSIGN_PERIOD, Animal, AnimalId, BED_REST_PER_TICK, BUILD_MATERIALS, BUILD_TICKS,
     BUILD_TRIPS_PER_PASS, Build, CARRY, CARRY_TRIPS_PER_PASS, CRAFT_TRIPS_PER_PASS, CROWDED, Carry,
     Citizen, CitizenId, Craft, DIG_TICKS, Errand, FELL_TICKS, FELL_TRIPS_PER_PASS, FLEE_STEPS,
-    Fell, Fetch, Furniture, GROW_PERIOD, GROWN_AT, HAUL_TRIPS_PER_PASS, Habits, Haul, Housing,
-    HousingRule, ITEMS_PER_TILE, Item, ItemFetch, ItemId, ItemKind, Job, JobId, Link, MOVE_TICKS,
-    NEEDS, Need, NeedDef, Needs, Part, Piece, Pile, Product, Quality, REST_PER_TICK, Recipe,
-    SAPLING_WOOD, SEED_RANGE, SPROUT_TRIES, STOCKPILE_CAPACITY, Site, Species, Stage, Stock,
+    FRESH_PASSES, Fell, Fetch, Furniture, GROW_PERIOD, GROWN_AT, HAUL_TRIPS_PER_PASS,
+    HUNT_TRIPS_PER_PASS, Habits, Haul, Housing, HousingRule, Hunt, ITEMS_PER_TILE, Item, ItemFetch,
+    ItemId, ItemKind, Job, JobId, Link, MOVE_TICKS, NEEDS, Need, NeedDef, Needs, PERISHABLE, Part,
+    Piece, Pile, Product, Quality, REST_PER_TICK, ROT_PERIOD, ROT_SHARE, Recipe, SAPLING_WOOD,
+    SEED_RANGE, SHOT_RANGE, SPROUT_TRIES, STOCKPILE_CAPACITY, Site, Species, Stage, Stock,
     THINK_PERIOD, TREE_WOOD, Tree, Violation, Workshop, WorkshopKind, World, Zone, ZoneId,
     ZoneKind,
 };

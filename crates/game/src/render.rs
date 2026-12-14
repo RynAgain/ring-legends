@@ -166,6 +166,9 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::BLOCK => "block",
         material::METAL => "metal",
         material::WOOD => "wood",
+        material::CARCASS => "carcass",
+        material::MEAT => "meat",
+        material::CURED => "cured meat",
         _ => "unknown",
     }
 }
@@ -178,6 +181,9 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::BLOCK => [176, 176, 186],
         material::METAL => [196, 206, 220],
         material::WOOD => [168, 118, 70],
+        material::CARCASS => [150, 70, 70],
+        material::MEAT => [210, 80, 90],
+        material::CURED => [150, 90, 60],
         m => scale(material_color(m), 1.3),
     }
 }
@@ -206,6 +212,8 @@ fn bench_pixel(kind: WorkshopKind, px: i32, py: i32) -> Option<Rgb> {
         WorkshopKind::Smelter => [230, 120, 40],
         WorkshopKind::Carpenter => [168, 118, 70],
         WorkshopKind::Forge => [200, 60, 40],
+        WorkshopKind::Butcher => [178, 40, 48],
+        WorkshopKind::Smokehouse => [96, 88, 84],
     };
     Some(if px == 2 || px == 13 || py == 4 || py == 11 {
         BENCH_FRAME

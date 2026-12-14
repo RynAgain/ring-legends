@@ -28,6 +28,8 @@ pub struct Pile {
     pub reserved: u16,
     /// Units haulers are bringing here.
     pub incoming: u16,
+    /// Rot passes since the oldest goods here were laid down.
+    pub age: u16,
 }
 
 impl Pile {
@@ -112,6 +114,7 @@ impl World {
             amount: 0,
             reserved: 0,
             incoming: 0,
+            age: 0,
         });
         if !pile.accepts(material) {
             return false;
@@ -303,15 +306,21 @@ impl World {
             let haulers = self.nearest_waiting(from, plan.len(), &mut waiting);
             for ((to, amount), (cid, path)) in plan.into_iter().zip(haulers) {
                 trips += 1;
-                self.piles.get_mut(&from).expect("source").reserved += amount;
+                let source = self.piles.get_mut(&from).expect("source");
+                source.reserved += amount;
+                let age = source.age;
                 let pile = self.piles.entry(to).or_insert(Pile {
                     material,
                     amount: 0,
                     reserved: 0,
                     incoming: 0,
+                    age: 0,
                 });
                 pile.material = material;
                 pile.incoming += amount;
+                // Goods keep their age when moved, so hauling does not
+                // freshen them.
+                pile.age = pile.age.max(age);
                 let citizen = self.citizens.get_mut(cid).expect("live");
                 citizen.path = path;
                 citizen.haul = Some(Haul {

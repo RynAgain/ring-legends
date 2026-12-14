@@ -13,6 +13,10 @@ pub mod material {
     pub const BLOCK: MaterialId = 6;
     pub const METAL: MaterialId = 7;
     pub const WOOD: MaterialId = 8;
+    pub const CARCASS: MaterialId = 9;
+    pub const MEAT: MaterialId = 10;
+    /// Smoked meat, which does not rot.
+    pub const CURED: MaterialId = 11;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

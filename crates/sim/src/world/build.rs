@@ -88,6 +88,28 @@ impl Piece {
                     amount: 2,
                 },
             ],
+            // A butcher's block needs a metal knife, a smokehouse a stone
+            // hearth under a wooden rack.
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Butcher)) => &[
+                Part {
+                    materials: ROUGH,
+                    amount: 2,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 1,
+                },
+            ],
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Smokehouse)) => &[
+                Part {
+                    materials: ROUGH,
+                    amount: 2,
+                },
+                Part {
+                    materials: &[material::WOOD],
+                    amount: 2,
+                },
+            ],
             Piece::Wall => &[Part {
                 materials: &[material::BLOCK],
                 amount: 1,

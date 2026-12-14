@@ -13,7 +13,7 @@
 //! herds stay on the surface. A tile that stops being walkable under one
 //! (a channel, a raised wall) moves it aside like a citizen.
 
-use super::World;
+use super::{CitizenId, World};
 use crate::path::for_each_step;
 use crate::{Event, Id, Pos, Rng};
 
@@ -80,6 +80,15 @@ impl Species {
         }
     }
 
+    /// Carcass units a kill leaves.
+    pub fn carcass(self) -> u16 {
+        match self {
+            Species::Fernstag => 3,
+            Species::Burrowhop => 1,
+            Species::Tuskhog => 4,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Species::Fernstag => "fernstag",
@@ -100,6 +109,7 @@ pub struct Animal {
     pub rest: u32,
     /// Running from a citizen, at the running pace.
     pub fleeing: bool,
+    pub hunter: Option<CitizenId>,
 }
 
 const DIRECTIONS: [(i32, i32); 8] = [
@@ -137,6 +147,7 @@ impl World {
             move_cooldown: 0,
             rest: 0,
             fleeing: false,
+            hunter: None,
         });
         self.events.push(Event::AnimalSpawned { animal, at });
     }

@@ -102,6 +102,12 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge))) => {
                 "Build: forge (Q for next)"
             }
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Butcher))) => {
+                "Build: butcher (Q for next)"
+            }
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Smokehouse))) => {
+                "Build: smokehouse (Q for next)"
+            }
             Tool::Build(Piece::Furniture(Furniture::Chair)) => "Set up: chair (Q for next)",
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table (Q for next)",
             Tool::Build(Piece::Wall) => "Build: wall (Q for next)",
@@ -144,12 +150,14 @@ impl Tool {
 
 const BED: Piece = Piece::Furniture(Furniture::Bed);
 
-const PIECES: [Piece; 8] = [
+const PIECES: [Piece; 10] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Carpenter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::Butcher)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::Smokehouse)),
     Piece::Furniture(Furniture::Chair),
     Piece::Furniture(Furniture::Table),
     Piece::Wall,
@@ -173,6 +181,8 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)) => "smelter",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Carpenter)) => "carpenter",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge)) => "forge",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Butcher)) => "butcher",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Smokehouse)) => "smokehouse",
         Piece::Furniture(Furniture::Chair) => "chair",
         Piece::Furniture(Furniture::Table) => "table",
         Piece::Wall => "wall",
@@ -304,12 +314,13 @@ fn housing_index(h: &Housing) -> usize {
         .unwrap_or(0)
 }
 
-const LABORS: [(Labors, &str); 5] = [
+const LABORS: [(Labors, &str); 6] = [
     (Labors::MINING, "Mining"),
     (Labors::HAULING, "Hauling"),
     (Labors::BUILDING, "Building"),
     (Labors::CRAFTING, "Crafting"),
     (Labors::WOODCUTTING, "Woodcutting"),
+    (Labors::HUNTING, "Hunting"),
 ];
 
 fn select_name(select: Select) -> &'static str {
@@ -1644,11 +1655,14 @@ fn hud(
         .map(|pile| u32::from(pile.amount))
         .sum();
     s += &format!(
-        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Wood {}   Blocks {}   Metal {}   Items {}   Trees {}   Animals {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
+        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Meat {}   Cured {}   Carcasses {}   Wood {}   Blocks {}   Metal {}   Items {}   Trees {}   Animals {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
         world.loose_goods(),
         world.stockpile().len(),
         world.stock(material::FOOD),
         world.stock(material::DRINK),
+        world.stock(material::MEAT),
+        world.stock(material::CURED),
+        world.stock(material::CARCASS),
         world.stock(material::WOOD),
         world.stock(material::BLOCK),
         world.stock(material::METAL),
@@ -1729,9 +1743,10 @@ fn hud(
         }
         for (_, a) in world.animals().iter().filter(|(_, a)| a.pos == p) {
             s += &format!(
-                ", a {}{}",
+                ", a {}{}{}",
                 a.species.name(),
-                if a.fleeing { " running away" } else { "" }
+                if a.fleeing { " running away" } else { "" },
+                if a.hunter.is_some() { ", hunted" } else { "" }
             );
         }
         if let Some(tree) = world.trees().get(&p) {
@@ -2250,14 +2265,14 @@ mod tests {
             command,
             Command::SetLabors {
                 citizen: id,
-                labors: Labors::ALL.toggle(Labors::HAULING)
+                labors: Labors::default().toggle(Labors::HAULING)
             }
         );
         sim.world.submit(command);
         sim.world.apply_pending();
         assert_eq!(
             sim.world.citizens().get(id).unwrap().labors,
-            Labors::ALL.toggle(Labors::HAULING)
+            Labors::default().toggle(Labors::HAULING)
         );
         assert_eq!(view.world_command(Action::PriorityUp, &sim.world), None);
     }
@@ -2379,7 +2394,7 @@ mod tests {
         let shop = Furniture::Workshop(WorkshopKind::Stonecutter);
         assert_eq!(view.tool, Tool::Build(Piece::Furniture(shop)));
         assert!(view.active(tool));
-        for _ in 0..6 {
+        for _ in 0..8 {
             view.act(tool);
         }
         assert_eq!(view.command(area), Some(Command::PlanWall { area }));

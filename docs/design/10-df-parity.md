@@ -82,7 +82,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
-| Workshops (carpentry, masonry, craft, jeweler, mechanic, kitchen, still, loom, clothier, tannery, butcher, farmer, fishery, ashery, kiln, glass, smelter, forge, siege) | Match | M2 (5 core), M3 (rest) | Same roles, our own names. Started: stonecutter, smelter, carpenter and forge, one tile each, built like furniture, each with a list of recipes (Shift R) |
+| Workshops (carpentry, masonry, craft, jeweler, mechanic, kitchen, still, loom, clothier, tannery, butcher, farmer, fishery, ashery, kiln, glass, smelter, forge, siege) | Match | M2 (5 core), M3 (rest) | Same roles, our own names. Started: stonecutter, smelter, carpenter, forge, butcher and smokehouse, one tile each, built like furniture, each with a list of recipes (Shift R) |
 | Workshop profiles (who may work there, skill limits) and linked stockpiles | Improve | M2 | Set from the workshop panel. Started: who may work there (Shift J), linked input and product stockpiles (Shift K / Shift L) |
 | Food workshops: quern, millstone, screw press, nest box, hive | Match | M3 (millstone in M8) | |
 | Kitchen permissions (which ingredients may be cooked or brewed) | Match | M2 | |
@@ -106,7 +106,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Seed management (keep seeds, do not cook them) | Improve | M2 | Seeds are never cooked by default |
 | Cooking, brewing, food and drink preferences | Match | M2 | Eating the same food again and again gets boring. Liked ingredients and better meals give good thoughts |
 | Meal variety and ingredient count; drinks need barrels or pots | Match | M2 | Drink cooked into a meal no longer quenches thirst |
-| Fishing, hunting, trapping vermin | Match | M3 | |
+| Fishing, hunting, trapping vermin | Match | M3 | Started: hunters shoot wild animals from range, carcasses go to the butcher and meat to the smokehouse; raw meat rots |
 | Butchery, tanning, rendering fat, soap | Match | M3 | |
 | Mining ores, gems, smelting, alloys, metallurgy | Match | M2 (ores), M3 (alloys) | |
 | Glass, ceramics, ash, lye, potash | Match | M3 | |

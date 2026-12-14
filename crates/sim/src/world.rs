@@ -3,6 +3,7 @@ mod build;
 mod craft;
 mod haul;
 mod housing;
+mod hunt;
 mod items;
 mod needs;
 mod rooms;
@@ -21,6 +22,10 @@ pub use craft::{
 };
 pub use haul::{CARRY, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use housing::{Housing, HousingRule};
+pub use hunt::{
+    AIM_TICKS, FRESH_PASSES, HUNT_TRIPS_PER_PASS, Hunt, PERISHABLE, ROT_PERIOD, ROT_SHARE,
+    SHOT_RANGE,
+};
 pub use items::{CARRY_TRIPS_PER_PASS, Carry, ITEMS_PER_TILE, Item, ItemId, ItemKind, Quality};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
@@ -63,6 +68,7 @@ pub struct Citizen {
     pub craft: Option<Craft>,
     pub fell: Option<Fell>,
     pub carry: Option<Carry>,
+    pub hunt: Option<Hunt>,
     /// Arrival order, counting from 0 for the first citizen ever.
     pub arrived: u32,
 }
@@ -76,6 +82,7 @@ impl Citizen {
             && self.craft.is_none()
             && self.fell.is_none()
             && self.carry.is_none()
+            && self.hunt.is_none()
     }
 
     /// The item the citizen has claimed, and whether they carry it.
@@ -334,6 +341,9 @@ impl World {
         if self.tick.is_multiple_of(GROW_PERIOD) {
             self.grow_trees();
         }
+        if self.tick.is_multiple_of(ROT_PERIOD) {
+            self.rot();
+        }
 
         if self.tick.is_multiple_of(ASSIGN_PERIOD) {
             // Work first, so a citizen between jobs only breaks off once
@@ -344,10 +354,12 @@ impl World {
             self.assign_builds();
             self.assign_crafts();
             self.assign_fells();
+            self.assign_hunts();
             self.assign_housing();
             self.assign_errands();
         }
         self.think_animals();
+        self.track_hunts();
         self.move_citizens();
         self.move_animals();
         self.work();
@@ -378,6 +390,7 @@ impl World {
                         craft: None,
                         fell: None,
                         carry: None,
+                        hunt: None,
                         arrived: self.spawned,
                     });
                     self.spawned += 1;
@@ -413,6 +426,9 @@ impl World {
                 }
                 if !labors.contains(Labors::CRAFTING) {
                     self.drop_craft(citizen);
+                }
+                if !labors.contains(Labors::HUNTING) {
+                    self.drop_hunt(citizen);
                 }
             }
             Command::AddGoods {
@@ -739,6 +755,9 @@ impl World {
                 self.work_fell(cid);
                 continue;
             }
+            if citizen.hunt.is_some() {
+                continue;
+            }
             let Some(job_id) = citizen.job else {
                 continue;
             };
@@ -884,6 +903,7 @@ impl World {
         self.drop_build(cid);
         self.drop_craft(cid);
         self.drop_fell(cid);
+        self.drop_hunt(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         citizen.errand = None;
@@ -961,6 +981,7 @@ impl World {
                 c.craft.is_some(),
                 c.fell.is_some(),
                 c.carry.is_some(),
+                c.hunt.is_some(),
             ];
             if roles.iter().filter(|&&r| r).count() > 1 {
                 return Err(Violation::CitizenBusyTwice { citizen: cid });
@@ -998,6 +1019,7 @@ impl World {
             .and_then(|()| self.sites_consistent())
             .and_then(|()| self.workshops_consistent())
             .and_then(|()| self.trees_consistent())
+            .and_then(|()| self.hunts_consistent())
             .map_err(|at| Violation::RoomsMismatch { at })?;
         if let Some(&at) = self
             .planned_sites
@@ -1074,6 +1096,7 @@ impl World {
             h.write(u64::from(pile.material));
             h.write(u64::from(pile.amount));
             h.write(u64::from(pile.reserved) << 16 | u64::from(pile.incoming));
+            h.write(u64::from(pile.age));
         }
         for &p in &self.stockpile {
             h.pos(p);
@@ -1142,6 +1165,9 @@ impl World {
                 h.write(u64::from(k.item.index()) << 1 | u64::from(k.carrying));
                 h.pos(k.to);
             }
+            if let Some(hunt) = c.hunt {
+                h.write(u64::from(hunt.animal.index()) << 32 | u64::from(hunt.aim));
+            }
             if let Some(f) = c.build.and_then(|b| b.item) {
                 h.write(u64::from(f.item.index()) << 1 | u64::from(f.carrying));
             }
@@ -1154,6 +1180,7 @@ impl World {
                 h.pos(p);
             }
             h.write(u64::from(a.move_cooldown) << 32 | u64::from(a.rest));
+            h.write(a.hunter.map_or(u64::MAX, |c| u64::from(c.index())));
         }
         for (&p, &i) in &self.placed {
             h.pos(p);

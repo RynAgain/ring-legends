@@ -1,0 +1,230 @@
+//! Hunting and spoiling food. A citizen with the hunting labor (off by
+//! default, since hunters go after any wild animal) is sent to the
+//! nearest animal nobody hunts. Each tick the hunter checks the animal:
+//! within [`SHOT_RANGE`] tiles on the same level with nothing solid in
+//! between, they stop and aim, and after [`AIM_TICKS`] the shot kills it
+//! and the carcass drops where it stood. Out of range, the hunter walks
+//! after it, finding a new path when the animal has moved off the end of
+//! the old one. Shy animals run once a hunter comes close, so hunters
+//! shoot from beyond that.
+//!
+//! Carcasses and raw meat rot on the ground. Every [`ROT_PERIOD`] ticks a
+//! pile of them ages, and once older than [`FRESH_PASSES`] it loses a
+//! share of its free units each pass. Goods hauled to a pile bring their
+//! age along. Cured meat keeps.
+
+use super::animals::AnimalId;
+use super::{ASSIGN_PERIOD, CitizenId, World};
+use crate::{Event, Labors, MaterialId, Pos, Shape, material};
+
+pub const SHOT_RANGE: i32 = 6;
+pub const AIM_TICKS: u32 = 10;
+/// Hunters one assignment pass sends out.
+pub const HUNT_TRIPS_PER_PASS: usize = 4;
+/// Ticks between rot passes.
+pub const ROT_PERIOD: u64 = 500;
+/// Rot passes a pile stays whole.
+pub const FRESH_PASSES: u16 = 2;
+/// A rot pass takes one unit in this many, and at least one.
+pub const ROT_SHARE: u16 = 10;
+pub const PERISHABLE: [MaterialId; 2] = [material::CARCASS, material::MEAT];
+
+/// A hunter's chase of one animal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hunt {
+    pub animal: AnimalId,
+    /// Ticks aimed so far; any tick out of sight starts over.
+    pub aim: u32,
+}
+
+impl World {
+    /// Sends idle hunters to the nearest animals nobody hunts. Regions
+    /// with no hunter waiting are skipped without a search.
+    pub(super) fn assign_hunts(&mut self) {
+        let prey: Vec<(AnimalId, Pos)> = self
+            .animals
+            .iter()
+            .filter(|(_, a)| a.hunter.is_none())
+            .map(|(id, a)| (id, a.pos))
+            .collect();
+        if prey.is_empty() {
+            return;
+        }
+        let mut waiting = self.waiting(Labors::HUNTING);
+        let mut trips = 0;
+        for (id, p) in prey {
+            if waiting.is_empty() || trips == HUNT_TRIPS_PER_PASS {
+                break;
+            }
+            let Some(region) = self.reach.region(&self.map, p) else {
+                continue;
+            };
+            if !waiting.any_in(region) {
+                continue;
+            }
+            let Some((cid, path)) = self.nearest_waiting(p, 1, &mut waiting).pop() else {
+                continue;
+            };
+            trips += 1;
+            self.animals.get_mut(id).expect("listed").hunter = Some(cid);
+            let citizen = self.citizens.get_mut(cid).expect("live");
+            citizen.path = path;
+            citizen.hunt = Some(Hunt { animal: id, aim: 0 });
+        }
+    }
+
+    /// Aims, shoots or follows for every hunter. Runs each tick before
+    /// anyone moves, so a hunter stops as soon as the animal is in sight.
+    pub(super) fn track_hunts(&mut self) {
+        for index in 0..self.citizens.slot_count() {
+            let Some(cid) = self.citizens.id_at(index) else {
+                continue;
+            };
+            let c = self.citizens.get(cid).expect("live");
+            let Some(hunt) = c.hunt else {
+                continue;
+            };
+            let Some(prey) = self.animals.get(hunt.animal).map(|a| a.pos) else {
+                self.drop_hunt(cid);
+                continue;
+            };
+            let at = c.pos;
+            if self.in_shot(at, prey) {
+                let c = self.citizens.get_mut(cid).expect("live");
+                c.path.clear();
+                if hunt.aim + 1 < AIM_TICKS {
+                    c.hunt = Some(Hunt {
+                        aim: hunt.aim + 1,
+                        ..hunt
+                    });
+                } else {
+                    self.shoot(cid, hunt.animal);
+                }
+                continue;
+            }
+            let stale = c.path.first().is_none_or(|&end| {
+                self.tick.is_multiple_of(ASSIGN_PERIOD) && chebyshev(end, prey) > 2
+            });
+            self.citizens.get_mut(cid).expect("live").hunt = Some(Hunt { aim: 0, ..hunt });
+            if stale && !self.chase(cid, at, prey) {
+                self.drop_hunt(cid);
+            }
+        }
+    }
+
+    /// A new path from `at` to the animal's tile, if it can be reached.
+    fn chase(&mut self, cid: CitizenId, at: Pos, prey: Pos) -> bool {
+        let same = self.reach.region(&self.map, at).is_some()
+            && self.reach.region(&self.map, at) == self.reach.region(&self.map, prey);
+        if !same {
+            return false;
+        }
+        let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
+        let found = self.search.best(&self.map, at, &mut path, 0, |p| {
+            (p == prey).then_some((0, ()))
+        });
+        if found.is_none() {
+            path.clear();
+        }
+        self.citizens.get_mut(cid).expect("live").path = path;
+        found.is_some()
+    }
+
+    /// Within range on the same level, with no wall on the line between.
+    fn in_shot(&self, from: Pos, to: Pos) -> bool {
+        if from.z != to.z || chebyshev(from, to) > SHOT_RANGE {
+            return false;
+        }
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        let steps = dx.abs().max(dy.abs());
+        (1..steps).all(|i| {
+            // Rounded to the nearest tile along the line.
+            let x = from.x + (2 * dx * i + steps * dx.signum()) / (2 * steps);
+            let y = from.y + (2 * dy * i + steps * dy.signum()) / (2 * steps);
+            self.map
+                .get(Pos::new(x, y, from.z))
+                .is_some_and(|t| t.shape() != Shape::Wall)
+        })
+    }
+
+    fn shoot(&mut self, cid: CitizenId, id: AnimalId) {
+        self.citizens.get_mut(cid).expect("live").hunt = None;
+        let animal = self.animals.remove(id).expect("hunts keep their animal");
+        let units = animal.species.carcass();
+        self.drop_goods(animal.pos, material::CARCASS, units);
+        self.goods_version += 1;
+        self.events.push(Event::AnimalKilled {
+            species: animal.species,
+            at: animal.pos,
+            by: cid,
+        });
+    }
+
+    pub(super) fn drop_hunt(&mut self, cid: CitizenId) {
+        let citizen = self.citizens.get_mut(cid).expect("live");
+        let Some(hunt) = citizen.hunt.take() else {
+            return;
+        };
+        citizen.path.clear();
+        if let Some(a) = self.animals.get_mut(hunt.animal) {
+            a.hunter = None;
+        }
+    }
+
+    /// Takes a share of the free units of every perishable pile.
+    pub(super) fn rot(&mut self) {
+        let mut emptied = Vec::new();
+        for (&p, pile) in self.piles.iter_mut() {
+            if !PERISHABLE.contains(&pile.material) {
+                continue;
+            }
+            pile.age = pile.age.saturating_add(1);
+            if pile.age <= FRESH_PASSES {
+                continue;
+            }
+            let lost = (pile.amount / ROT_SHARE)
+                .max(1)
+                .min(pile.amount - pile.reserved);
+            if lost > 0 {
+                pile.amount -= lost;
+                emptied.push(p);
+            }
+        }
+        if !emptied.is_empty() {
+            self.goods_version += 1;
+        }
+        for p in emptied {
+            self.prune(p);
+        }
+    }
+
+    /// Hunters and their animals point at each other.
+    pub(super) fn hunts_consistent(&self) -> Result<(), Pos> {
+        for (id, a) in self.animals.iter() {
+            if let Some(cid) = a.hunter
+                && self
+                    .citizens
+                    .get(cid)
+                    .and_then(|c| c.hunt)
+                    .is_none_or(|h| h.animal != id)
+            {
+                return Err(a.pos);
+            }
+        }
+        for (cid, c) in self.citizens.iter() {
+            if let Some(h) = c.hunt
+                && self
+                    .animals
+                    .get(h.animal)
+                    .is_none_or(|a| a.hunter != Some(cid))
+            {
+                return Err(c.pos);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn chebyshev(a: Pos, b: Pos) -> i32 {
+    (a.x - b.x).abs().max((a.y - b.y).abs())
+}

@@ -24,11 +24,11 @@ impl Need {
     }
 
     /// Goods that meet this need, one unit at a time. Sleep needs none.
-    pub fn relief(self) -> Option<MaterialId> {
+    pub fn relief(self) -> &'static [MaterialId] {
         match self {
-            Need::Hunger => Some(material::FOOD),
-            Need::Thirst => Some(material::DRINK),
-            Need::Sleep => None,
+            Need::Hunger => EDIBLE,
+            Need::Thirst => &[material::DRINK],
+            Need::Sleep => &[],
         }
     }
 }
@@ -41,6 +41,9 @@ pub struct NeedDef {
     pub critical: u16,
     pub limit: u16,
 }
+
+/// Everything a hungry citizen eats. Raw meat is eaten as it is.
+pub const EDIBLE: &[MaterialId] = &[material::FOOD, material::CURED, material::MEAT];
 
 pub const NEEDS: [NeedDef; 3] = [
     NeedDef {
@@ -215,17 +218,17 @@ impl World {
     /// once a need is past `seek`, busy ones drop their work past
     /// `urgent`. Nobody leaves work for relief they cannot reach.
     pub(super) fn assign_errands(&mut self) {
-        let relief_in = |w: &World, m: MaterialId| {
+        let relief_in = |w: &World, m: &[MaterialId]| {
             w.regions_with(|w, mark| {
                 for (&p, pile) in &w.piles {
-                    if pile.material == m && pile.amount > pile.reserved {
+                    if m.contains(&pile.material) && pile.amount > pile.reserved {
                         mark(p);
                     }
                 }
             })
         };
-        let food = relief_in(self, material::FOOD);
-        let drink = relief_in(self, material::DRINK);
+        let food = relief_in(self, Need::Hunger.relief());
+        let drink = relief_in(self, Need::Thirst.relief());
         for index in 0..self.citizens.slot_count() {
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
@@ -239,7 +242,8 @@ impl World {
                 if busy && stage < Stage::Urgent {
                     continue;
                 }
-                let Some(m) = need.relief() else {
+                let m = need.relief();
+                if m.is_empty() {
                     self.abandon(cid);
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
@@ -254,8 +258,8 @@ impl World {
                         at: at.unwrap_or(start),
                     });
                     break;
-                };
-                let table = if m == material::FOOD { &food } else { &drink };
+                }
+                let table = if need == Need::Hunger { &food } else { &drink };
                 if !self.in_regions(table, start) {
                     continue;
                 }
@@ -265,7 +269,7 @@ impl World {
                 let found = self.search.best(&self.map, start, &mut path, 0, |p| {
                     piles
                         .get(&p)
-                        .filter(|pile| pile.material == m && pile.amount > pile.reserved)
+                        .filter(|pile| m.contains(&pile.material) && pile.amount > pile.reserved)
                         .map(|_| (0, ()))
                 });
                 let c = self.citizens.get_mut(cid).expect("live");
@@ -283,12 +287,13 @@ impl World {
     pub(super) fn work_errand(&mut self, cid: CitizenId) {
         let c = self.citizens.get(cid).expect("live");
         let (at, errand) = (c.pos, c.errand.expect("called for errands"));
-        let Some(m) = errand.need.relief() else {
+        let m = errand.need.relief();
+        if m.is_empty() {
             if at != errand.at {
                 self.citizens.get_mut(cid).expect("live").errand = None;
             }
             return;
-        };
+        }
         let c = self.citizens.get_mut(cid).expect("live");
         c.errand = None;
         if at != errand.at {
@@ -297,7 +302,7 @@ impl World {
         let Some(pile) = self
             .piles
             .get_mut(&at)
-            .filter(|p| p.material == m && p.amount > p.reserved)
+            .filter(|p| m.contains(&p.material) && p.amount > p.reserved)
         else {
             return;
         };

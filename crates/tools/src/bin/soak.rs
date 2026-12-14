@@ -55,6 +55,9 @@ struct Report {
     built: u64,
     crafted: u64,
     felled: u64,
+    killed: u64,
+    /// Cured meat in the colony at the end.
+    cured: u32,
     made: u64,
     stored: u64,
     trees: usize,
@@ -86,6 +89,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     // every other order the same as before.
     let mut housing_rng = Rng::new(seed ^ 0x9e37_79b9_7f4a_7c15);
     let mut shop_rng = Rng::new(seed ^ 0x2545_f491_4f6c_dd1d);
+    let mut hunt_rng = Rng::new(seed ^ 0xa076_1d64_78bd_642f);
     let map = Map::layered(CHUNKS.0, CHUNKS.1, CHUNKS.2, SURFACE, &mut rng);
     let (sx, sy) = (CHUNKS.0 * CHUNK, CHUNKS.1 * CHUNK);
     let mut world = World::new(map);
@@ -117,6 +121,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut built = 0;
     let mut crafted = 0;
     let mut felled = 0;
+    let mut killed = 0;
     let mut made = 0;
     let mut stored = 0;
     for tick in 0..args.ticks {
@@ -206,6 +211,19 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                     Labors::BUILDING,
                     Labors::NONE,
                 ][rng.range_i32(0, 5) as usize];
+                world.submit(Command::SetLabors { citizen, labors });
+            }
+        }
+        if tick % 900 == 300 {
+            let ids: Vec<_> = world.citizens().iter().map(|(id, _)| id).collect();
+            if !ids.is_empty() {
+                let citizen = ids[hunt_rng.range_i32(0, ids.len() as i32) as usize];
+                let labors = world.citizens().get(citizen).expect("listed").labors;
+                let labors = if hunt_rng.chance(0.67) {
+                    labors.with(Labors::HUNTING)
+                } else {
+                    Labors::default()
+                };
                 world.submit(Command::SetLabors { citizen, labors });
             }
         }
@@ -380,6 +398,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 Event::Built { .. } => built += 1,
                 Event::Crafted { .. } => crafted += 1,
                 Event::TreeFelled { .. } => felled += 1,
+                Event::AnimalKilled { .. } => killed += 1,
                 Event::ItemMade { .. } => made += 1,
                 Event::ItemStored { .. } => stored += 1,
                 _ => {}
@@ -405,6 +424,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         built,
         crafted,
         felled,
+        killed,
+        cured: world.stock(material::CURED),
         made,
         stored,
         trees: world.trees().len(),
@@ -434,7 +455,7 @@ fn main() -> ExitCode {
         eprintln!("note: debug build, timings are not meaningful. Use --release.");
     }
     println!(
-        "seed      dug   hauled      met   died  rooms  built  crafts  felled  items  stored  trees  below  open_jobs   p50_us   p99_us   max_us"
+        "seed      dug   hauled      met   died  rooms  built  crafts  felled  killed  cured  items  stored  trees  below  open_jobs   p50_us   p99_us   max_us"
     );
     let mut failed = false;
     for seed in 0..args.seeds {
@@ -445,7 +466,7 @@ fn main() -> ExitCode {
                     .is_some_and(|limit| r.p99_us / 1000.0 > limit);
                 failed |= over;
                 println!(
-                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>6} {:>7} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
+                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>7} {:>6} {:>6} {:>7} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
                     r.dug,
                     r.hauled,
                     r.met,
@@ -454,6 +475,8 @@ fn main() -> ExitCode {
                     r.built,
                     r.crafted,
                     r.felled,
+                    r.killed,
+                    r.cured,
                     r.made,
                     r.stored,
                     r.trees,

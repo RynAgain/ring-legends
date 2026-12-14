@@ -24,6 +24,8 @@ pub enum WorkshopKind {
     Smelter,
     Carpenter,
     Forge,
+    Butcher,
+    Smokehouse,
 }
 
 /// What an order makes.
@@ -113,12 +115,17 @@ const FORGE: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 90, ItemKind::Axe),
 ];
 
+const BUTCHER: &[Recipe] = &[Recipe::bulk(material::CARCASS, 1, 50, material::MEAT, 3)];
+const SMOKEHOUSE: &[Recipe] = &[Recipe::bulk(material::MEAT, 3, 80, material::CURED, 3)];
+
 impl WorkshopKind {
-    pub const ALL: [WorkshopKind; 4] = [
+    pub const ALL: [WorkshopKind; 6] = [
         WorkshopKind::Stonecutter,
         WorkshopKind::Smelter,
         WorkshopKind::Carpenter,
         WorkshopKind::Forge,
+        WorkshopKind::Butcher,
+        WorkshopKind::Smokehouse,
     ];
 
     /// What the workshop can make. The first is what a new one works.
@@ -128,6 +135,8 @@ impl WorkshopKind {
             WorkshopKind::Smelter => SMELTER,
             WorkshopKind::Carpenter => CARPENTER,
             WorkshopKind::Forge => FORGE,
+            WorkshopKind::Butcher => BUTCHER,
+            WorkshopKind::Smokehouse => SMOKEHOUSE,
         }
     }
 }
