@@ -22,7 +22,7 @@ pub use craft::{
     CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Workshop, WorkshopKind,
 };
 pub use farm::{Crop, CropKind, FARM_TRIPS_PER_PASS, Farm, HARVEST_TICKS, PLANT_TICKS, Plot};
-pub use haul::{CARRY, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
+pub use haul::{CARRY, GATHER, GATHER_REACH, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use housing::{Housing, HousingRule};
 pub use hunt::{
     AIM_TICKS, FRESH_PASSES, HUNT_TRIPS_PER_PASS, Hunt, PERISHABLE, ROT_PERIOD, ROT_SHARE,

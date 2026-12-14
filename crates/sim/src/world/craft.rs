@@ -410,8 +410,9 @@ impl World {
             *stock.entry(Stock::Bulk(pile.material)).or_default() += u32::from(pile.amount);
         }
         for (_, c) in self.citizens.iter() {
-            if let Some(h) = c.haul.filter(|h| h.carrying) {
-                *stock.entry(Stock::Bulk(h.material)).or_default() += u32::from(h.amount);
+            if let Some(h) = c.haul {
+                let in_hand = if h.carrying { h.amount } else { h.held };
+                *stock.entry(Stock::Bulk(h.material)).or_default() += u32::from(in_hand);
             }
         }
         let used = self.items_in_use();

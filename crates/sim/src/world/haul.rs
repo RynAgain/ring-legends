@@ -18,6 +18,11 @@ pub const STOCKPILE_CAPACITY: u16 = 40;
 /// Trips one assignment pass hands out. When a lot of goods appear at
 /// once, the rest wait for the next pass rather than spike one tick.
 pub const HAUL_TRIPS_PER_PASS: usize = 12;
+/// Further piles a hauler with a light load picks up on the way.
+pub const GATHER: usize = 3;
+/// How far, in tiles either way on the same level, those piles may lie
+/// from the first. Close enough that the walk between them is short.
+pub const GATHER_REACH: i32 = 3;
 
 /// Bulk goods of one material lying on a tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,12 +76,49 @@ impl Waiting {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Haul {
+    /// The next pile to pick up from, while not yet carrying.
     pub from: Pos,
     pub to: Pos,
     pub material: MaterialId,
+    /// Units bound for `to`, all of them in hand once carrying.
     pub amount: u16,
+    /// Units reserved at `from`.
+    pub take: u16,
+    /// Units already in hand from earlier piles.
+    pub held: u16,
+    /// Piles to pick up from after `from`, in order, with the units
+    /// reserved at each.
+    pub stops: [Option<(Pos, u16)>; GATHER],
     /// Picked up and on the way to `to`.
     pub carrying: bool,
+}
+
+impl Haul {
+    /// A haul from one pile.
+    pub fn single(from: Pos, to: Pos, material: MaterialId, amount: u16) -> Haul {
+        Haul {
+            from,
+            to,
+            material,
+            amount,
+            take: amount,
+            held: 0,
+            stops: [None; GATHER],
+            carrying: false,
+        }
+    }
+
+    /// The piles this haul still has units reserved at.
+    pub fn pickups(&self) -> impl Iterator<Item = (Pos, u16)> + '_ {
+        let first = (!self.carrying).then_some((self.from, self.take));
+        first
+            .into_iter()
+            .chain(self.stops.iter().flatten().copied())
+    }
+
+    pub fn touches(&self, p: Pos) -> bool {
+        self.to == p || self.pickups().any(|(q, _)| q == p)
+    }
 }
 
 impl World {
@@ -200,14 +242,18 @@ impl World {
             dest.incoming -= haul.amount;
         }
         self.prune(haul.to);
-        if haul.carrying {
-            self.drop_goods(at, haul.material, haul.amount);
-        } else {
-            if let Some(src) = self.piles.get_mut(&haul.from) {
-                src.reserved -= haul.amount;
+        for (p, n) in haul.pickups() {
+            if let Some(src) = self.piles.get_mut(&p) {
+                src.reserved -= n;
             }
-            self.prune(haul.from);
+            self.prune(p);
         }
+        let held = if haul.carrying {
+            haul.amount
+        } else {
+            haul.held
+        };
+        self.drop_goods(at, haul.material, held);
         self.goods_version += 1;
     }
 
@@ -215,7 +261,7 @@ impl World {
     /// touch `p`.
     /// Used when the tile under them disappears.
     pub(super) fn displace_goods(&mut self, p: Pos, to: Pos) {
-        self.release_hauls(|h| h.from == p || h.to == p);
+        self.release_hauls(|h| h.touches(p));
         self.release_builds(|b| b.fetch.is_some_and(|f| !f.carrying && f.from == p));
         self.release_crafts(|c| c.fetch.is_some_and(|f| !f.carrying && f.from == p));
         if self.stockpile.remove(&p) {
@@ -293,6 +339,10 @@ impl World {
                 continue;
             }
             let pile = self.piles[&from];
+            // Gathered into an earlier trip this pass.
+            if pile.amount == pile.reserved {
+                continue;
+            }
             let most = (HAUL_TRIPS_PER_PASS - trips).min(waiting.left_in(region));
             let (plan, full) = self.plan_trips(
                 from,
@@ -307,9 +357,16 @@ impl World {
             let haulers = self.nearest_waiting(from, plan.len(), &mut waiting);
             for ((to, amount), (cid, path)) in plan.into_iter().zip(haulers) {
                 trips += 1;
-                let source = self.piles.get_mut(&from).expect("source");
-                source.reserved += amount;
-                let age = source.age;
+                let mut haul = Haul::single(from, to, material, amount);
+                if only.is_none() {
+                    self.gather(&mut haul, region);
+                }
+                let mut age = 0;
+                for (p, n) in haul.pickups() {
+                    let source = self.piles.get_mut(&p).expect("source");
+                    source.reserved += n;
+                    age = age.max(source.age);
+                }
                 let pile = self.piles.entry(to).or_insert(Pile {
                     material,
                     amount: 0,
@@ -318,19 +375,13 @@ impl World {
                     age: 0,
                 });
                 pile.material = material;
-                pile.incoming += amount;
+                pile.incoming += haul.amount;
                 // Goods keep their age when moved, so hauling does not
                 // freshen them.
                 pile.age = pile.age.max(age);
                 let citizen = self.citizens.get_mut(cid).expect("live");
                 citizen.path = path;
-                citizen.haul = Some(Haul {
-                    from,
-                    to,
-                    material,
-                    amount,
-                    carrying: false,
-                });
+                citizen.haul = Some(haul);
             }
             if waiting.is_empty() || trips == HAUL_TRIPS_PER_PASS {
                 break;
@@ -374,6 +425,50 @@ impl World {
         });
         self.scratch_path = path;
         (plan, done.is_none())
+    }
+
+    /// Tops up a light load from piles of the same material close to
+    /// its first, nearest first, as far as a load and the room at its
+    /// stockpile tile allow. Looks the tiles up directly, so it costs no
+    /// search; the short walks between piles are found on the way.
+    fn gather(&self, haul: &mut Haul, region: u32) {
+        let room = self.piles.get(&haul.to).map_or(STOCKPILE_CAPACITY, |p| {
+            STOCKPILE_CAPACITY.saturating_sub(p.amount + p.incoming)
+        });
+        let mut most = CARRY.min(room).saturating_sub(haul.amount);
+        if most == 0 {
+            return;
+        }
+        let from = haul.from;
+        let mut near: Vec<(i32, Pos, u16)> = Vec::new();
+        for dy in -GATHER_REACH..=GATHER_REACH {
+            for dx in -GATHER_REACH..=GATHER_REACH {
+                let q = from.offset(dx, dy, 0);
+                let Some(pile) = self.piles.get(&q) else {
+                    continue;
+                };
+                let free = pile.amount - pile.reserved;
+                if q != from
+                    && free > 0
+                    && pile.material == haul.material
+                    && !self.stockpile.contains(&q)
+                    && self.gives_to(q).is_none()
+                    && self.reach.region(&self.map, q) == Some(region)
+                {
+                    near.push((dx.abs().max(dy.abs()), q, free));
+                }
+            }
+        }
+        near.sort_unstable();
+        for (stop, (_, q, free)) in haul.stops.iter_mut().zip(near) {
+            if most == 0 {
+                break;
+            }
+            let n = free.min(most);
+            *stop = Some((q, n));
+            haul.amount += n;
+            most -= n;
+        }
     }
 
     /// Whether one of `tiles` in `region` has room for `material`.
@@ -498,21 +593,32 @@ impl World {
                 return;
             }
             let src = self.piles.get_mut(&haul.from).expect("reserved piles stay");
-            src.amount -= haul.amount;
-            src.reserved -= haul.amount;
+            src.amount -= haul.take;
+            src.reserved -= haul.take;
             self.prune(haul.from);
             self.goods_version += 1;
+            let mut next = haul;
+            next.held += haul.take;
+            match haul.stops[0] {
+                Some((p, n)) => {
+                    next.from = p;
+                    next.take = n;
+                    next.stops.rotate_left(1);
+                    next.stops[GATHER - 1] = None;
+                }
+                None => {
+                    next.take = 0;
+                    next.carrying = true;
+                }
+            }
             let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-            let to = haul.to;
+            let to = if next.carrying { next.to } else { next.from };
             let found = self.search.best(&self.map, at, &mut path, 0, |p| {
                 (p == to).then_some((0, ()))
             });
             let citizen = self.citizens.get_mut(cid).expect("live");
             citizen.path = path;
-            citizen.haul = Some(Haul {
-                carrying: true,
-                ..haul
-            });
+            citizen.haul = Some(next);
             if found.is_none() {
                 self.drop_haul(cid);
             }
@@ -540,8 +646,18 @@ impl World {
             if c.job.is_some() || h.amount == 0 {
                 return Err(c.pos);
             }
-            if !h.carrying {
-                expect.entry(h.from).or_default().0 += h.amount;
+            let picking: u16 = h.pickups().map(|(_, n)| n).sum();
+            let in_hand = if h.carrying { h.amount } else { h.held };
+            if in_hand + picking != h.amount
+                || (h.carrying && (h.held != h.amount || h.stops.iter().any(Option::is_some)))
+            {
+                return Err(c.pos);
+            }
+            for (p, n) in h.pickups() {
+                expect.entry(p).or_default().0 += n;
+                if self.piles.get(&p).is_none_or(|q| q.material != h.material) {
+                    return Err(p);
+                }
             }
             expect.entry(h.to).or_default().1 += h.amount;
             if c.build.is_some() {
@@ -551,11 +667,6 @@ impl World {
                 .piles
                 .get(&h.to)
                 .is_none_or(|p| p.material != h.material)
-                || (!h.carrying
-                    && self
-                        .piles
-                        .get(&h.from)
-                        .is_none_or(|p| p.material != h.material))
             {
                 return Err(h.to);
             }
