@@ -1338,7 +1338,7 @@ fn hud(
         if let Some(site) = world.sites().get(&p) {
             s += &format!(
                 ", bed to build ({} of {BUILD_COST} stone or ore brought{})",
-                site.delivered,
+                site.brought(),
                 if site.builder.is_some() {
                     ", being worked"
                 } else {

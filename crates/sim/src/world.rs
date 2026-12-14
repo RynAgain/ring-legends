@@ -7,7 +7,9 @@ mod stamps;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub use build::{BUILD_COST, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, Site};
+pub use build::{
+    BUILD_COST, BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, Site,
+};
 pub use haul::{CARRY, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
@@ -954,8 +956,9 @@ impl World {
         for (&p, s) in &self.sites {
             h.pos(p);
             h.write(s.furniture as u64);
-            h.write(s.material.map_or(u64::MAX, u64::from));
-            h.write(u64::from(s.delivered));
+            for d in s.delivered {
+                h.write(u64::from(d));
+            }
             h.write(s.builder.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(s.progress));
         }

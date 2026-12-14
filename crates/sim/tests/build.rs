@@ -97,7 +97,7 @@ fn food_and_drink_do_not_build_anything() {
     plan_bed(&mut w, SITE);
     run(&mut w, 800, |_| false);
     let site = w.sites()[&SITE];
-    assert_eq!((site.delivered, site.builder), (0, None));
+    assert_eq!((site.brought(), site.builder), (0, None));
     assert!(w.furniture().is_empty());
 }
 
@@ -112,7 +112,7 @@ fn only_citizens_with_the_building_labor_build() {
     });
     plan_bed(&mut w, SITE);
     run(&mut w, 800, |_| false);
-    assert_eq!(w.sites()[&SITE].delivered, 0);
+    assert_eq!(w.sites()[&SITE].brought(), 0);
     w.submit(Command::SetLabors {
         citizen: cid,
         labors: Labors::ALL,
@@ -126,9 +126,9 @@ fn cancelling_a_site_gives_back_what_it_was_brought() {
     let mut w = room(1, 5);
     plan_bed(&mut w, SITE);
     run(&mut w, 3000, |w| {
-        w.sites().get(&SITE).is_some_and(|s| s.delivered >= 2)
+        w.sites().get(&SITE).is_some_and(|s| s.brought() >= 2)
     });
-    assert!(w.sites()[&SITE].delivered >= 2);
+    assert!(w.sites()[&SITE].brought() >= 2);
     w.submit(Command::CancelDesignation {
         area: Area::single(SITE),
     });
@@ -140,15 +140,50 @@ fn cancelling_a_site_gives_back_what_it_was_brought() {
 }
 
 #[test]
-fn a_site_keeps_to_the_material_it_started_with() {
+fn a_site_takes_stone_and_ore_in_any_mix() {
     let mut w = room(1, 1);
     goods(&mut w, Pos::new(7, 4, 5), material::ORE, 10);
     plan_bed(&mut w, SITE);
-    run(&mut w, 3000, |_| false);
-    let site = w.sites()[&SITE];
-    assert_eq!(site.material, Some(material::STONE));
-    assert_eq!(site.delivered, 1);
-    assert_eq!(on_ground(&w, material::ORE), 10);
+    run(&mut w, 3000, |w| !w.furniture().is_empty());
+    assert_eq!(w.furniture().get(&SITE), Some(&Furniture::Bed));
+    assert_eq!(on_ground(&w, material::STONE), 0);
+    assert_eq!(on_ground(&w, material::ORE), 8);
+}
+
+#[test]
+fn cancelling_a_mixed_site_gives_back_each_material() {
+    let mut w = room(1, 1);
+    goods(&mut w, Pos::new(7, 4, 5), material::ORE, 1);
+    plan_bed(&mut w, SITE);
+    run(&mut w, 3000, |w| w.sites()[&SITE].brought() == 2);
+    assert_eq!(w.sites()[&SITE].delivered, [1, 1]);
+    w.submit(Command::CancelDesignation {
+        area: Area::single(SITE),
+    });
+    run(&mut w, 1, |_| false);
+    assert_eq!(on_ground(&w, material::STONE), 1);
+    assert_eq!(on_ground(&w, material::ORE), 1);
+}
+
+#[test]
+fn sites_wait_without_searching_once_the_material_is_spoken_for() {
+    // One unit of stone, many sites: the first takes it, the rest wait
+    // and nobody is sent anywhere.
+    let mut w = room(3, 1);
+    for x in 0..6 {
+        plan_bed(&mut w, Pos::new(x, 2, 5));
+    }
+    run(&mut w, 10, |_| false);
+    let builders = w
+        .citizens()
+        .iter()
+        .filter(|(_, c)| c.build.is_some())
+        .count();
+    assert_eq!(builders, 1);
+    assert_eq!(
+        w.sites().values().filter(|s| s.builder.is_some()).count(),
+        1
+    );
 }
 
 #[test]
@@ -172,7 +207,7 @@ fn digging_out_the_floor_under_a_site_drops_it() {
     let mut w = room(1, 2);
     plan_bed(&mut w, SITE);
     run(&mut w, 3000, |w| {
-        w.sites().get(&SITE).is_some_and(|s| s.delivered >= 1)
+        w.sites().get(&SITE).is_some_and(|s| s.brought() >= 1)
     });
     w.submit(Command::Designate {
         area: Area::single(SITE),

@@ -1,14 +1,16 @@
 //! Constructions. Planned furniture is a site. A builder fetches stone or
-//! ore to it a load at a time, reserving each load at its pile like a
-//! haul, then puts the piece together standing on the site.
+//! ore to it a load at a time, in any mix, reserving each load at its
+//! pile like a haul, then puts the piece together standing on the site.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use super::{CARRY, CitizenId, Furniture, World};
 use crate::{Area, Event, Labors, MaterialId, Pos, Shape, material};
 
-/// Units of one material a piece takes.
+/// Units a piece takes.
 pub const BUILD_COST: u16 = 3;
+/// What pieces are built from.
+pub const BUILD_MATERIALS: [MaterialId; 2] = [material::STONE, material::ORE];
 /// Ticks of work to put a supplied piece together.
 pub const BUILD_TICKS: u32 = 40;
 /// Builders one assignment pass sends out.
@@ -17,20 +19,19 @@ pub const BUILD_TRIPS_PER_PASS: usize = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Site {
     pub furniture: Furniture,
-    /// Set by the first load delivered. Later loads match it.
-    pub material: Option<MaterialId>,
-    pub delivered: u16,
+    /// Units brought of each of [`BUILD_MATERIALS`].
+    pub delivered: [u16; BUILD_MATERIALS.len()],
     pub builder: Option<CitizenId>,
     pub progress: u32,
 }
 
 impl Site {
-    pub fn supplied(&self) -> bool {
-        self.delivered >= BUILD_COST
+    pub fn brought(&self) -> u16 {
+        self.delivered.iter().sum()
     }
 
-    fn takes(&self, m: MaterialId) -> bool {
-        builds_with(m) && self.material.is_none_or(|own| own == m)
+    pub fn supplied(&self) -> bool {
+        self.brought() >= BUILD_COST
     }
 }
 
@@ -49,8 +50,8 @@ pub struct Fetch {
     pub carrying: bool,
 }
 
-fn builds_with(m: MaterialId) -> bool {
-    matches!(m, material::STONE | material::ORE)
+fn slot(m: MaterialId) -> Option<usize> {
+    BUILD_MATERIALS.iter().position(|&b| b == m)
 }
 
 impl World {
@@ -72,8 +73,7 @@ impl World {
                 p,
                 Site {
                     furniture,
-                    material: None,
-                    delivered: 0,
+                    delivered: [0; BUILD_MATERIALS.len()],
                     builder: None,
                     progress: 0,
                 },
@@ -115,8 +115,8 @@ impl World {
         }
         self.sites.remove(&p);
         self.rooms_version += 1;
-        if let Some(m) = site.material {
-            self.drop_goods(p, m, site.delivered);
+        for (m, amount) in BUILD_MATERIALS.into_iter().zip(site.delivered) {
+            self.drop_goods(p, m, amount);
         }
     }
 
@@ -159,11 +159,11 @@ impl World {
     /// The nearest pile from `start` the site at `site` can use, with the
     /// path to it, its material and the load to take.
     fn supply_for(&mut self, start: Pos, site: Site, path: &mut Vec<Pos>) -> Option<(Pos, Fetch)> {
-        let want = BUILD_COST - site.delivered;
+        let want = BUILD_COST - site.brought();
         let piles = &self.piles;
         let found = self.search.best(&self.map, start, path, 0, |p| {
             let pile = piles.get(&p)?;
-            (site.takes(pile.material) && pile.amount > pile.reserved).then_some((
+            (slot(pile.material).is_some() && pile.amount > pile.reserved).then_some((
                 0,
                 (
                     pile.material,
@@ -184,6 +184,20 @@ impl World {
         })
     }
 
+    /// Unreserved building material by region label.
+    fn supplies_by_region(&self) -> BTreeMap<u32, u32> {
+        let mut out = BTreeMap::new();
+        for (&p, pile) in &self.piles {
+            if slot(pile.material).is_some()
+                && pile.amount > pile.reserved
+                && let Some(region) = self.reach.region(&self.map, p)
+            {
+                *out.entry(region).or_default() += u32::from(pile.amount - pile.reserved);
+            }
+        }
+        out
+    }
+
     fn reserve(&mut self, fetch: Fetch) {
         self.piles.get_mut(&fetch.from).expect("found").reserved += fetch.amount;
         self.goods_version += 1;
@@ -191,40 +205,23 @@ impl World {
 
     /// Sends idle builders to sites nobody works. A supplied site gets its
     /// nearest builder. One still short looks for its nearest usable pile,
-    /// and the builder nearest that pile fetches from it.
+    /// and the builder nearest that pile fetches from it. Regions with no
+    /// builder or no material left are skipped without a search, so a
+    /// pass costs a few short searches however many sites wait.
     pub(super) fn assign_builds(&mut self) {
         if self.sites.is_empty() {
             return;
         }
-        let mut waiting = std::collections::BTreeMap::<Pos, Vec<CitizenId>>::new();
-        for (cid, c) in self.citizens.iter() {
-            if c.idle() && c.labors.contains(Labors::BUILDING) {
-                waiting.entry(c.pos).or_default().push(cid);
-            }
-        }
+        let mut waiting = self.waiting(Labors::BUILDING);
         if waiting.is_empty() {
             return;
         }
-        let has_builder = self.regions_with(|_, mark| {
-            for &p in waiting.keys() {
-                mark(p);
-            }
-        });
-        let mut stocked: BTreeSet<(u32, MaterialId)> = BTreeSet::new();
-        for (&p, pile) in &self.piles {
-            if builds_with(pile.material)
-                && pile.amount > pile.reserved
-                && let Some(region) = self.reach.region(&self.map, p)
-            {
-                stocked.insert((region, pile.material));
-            }
-        }
+        let mut supplies = self.supplies_by_region();
         let open: Vec<Pos> = self
             .sites
             .iter()
             .filter(|(_, s)| s.builder.is_none())
             .map(|(&p, _)| p)
-            .filter(|&p| self.in_regions(&has_builder, p))
             .collect();
         let mut trips = 0;
         for p in open {
@@ -232,25 +229,29 @@ impl World {
                 break;
             }
             let site = self.sites[&p];
-            let region = self.reach.region(&self.map, p).expect("in a region");
+            let Some(region) = self.reach.region(&self.map, p) else {
+                continue;
+            };
+            if !waiting.any_in(region) {
+                continue;
+            }
             let (meet, fetch) = if site.supplied() {
                 (p, None)
             } else {
-                let can = stocked.iter().any(|&(r, m)| r == region && site.takes(m));
-                if !can {
+                let left = supplies.entry(region).or_default();
+                if *left == 0 {
                     continue;
                 }
                 let mut path = std::mem::take(&mut self.scratch_path);
                 let found = self.supply_for(p, site, &mut path);
                 self.scratch_path = path;
-                let Some((from, fetch)) = found else {
-                    continue;
-                };
+                let (from, fetch) = found.expect("the region has unreserved material");
+                *supplies.get_mut(&region).expect("counted") -= u32::from(fetch.amount);
                 (from, Some(fetch))
             };
-            let Some((cid, path)) = self.nearest_waiting(meet, &mut waiting) else {
-                continue;
-            };
+            let (cid, path) = self
+                .nearest_waiting(meet, &mut waiting)
+                .expect("the region has a builder waiting");
             trips += 1;
             if let Some(fetch) = fetch {
                 self.reserve(fetch);
@@ -305,8 +306,8 @@ impl World {
                     .sites
                     .get_mut(&build.site)
                     .expect("builds keep their site");
-                site.delivered += fetch.amount;
-                site.material = Some(fetch.material);
+                site.delivered[slot(fetch.material).expect("fetches carry building material")] +=
+                    fetch.amount;
                 self.rooms_version += 1;
                 self.citizens.get_mut(cid).expect("live").build = Some(Build {
                     fetch: None,
@@ -356,9 +357,7 @@ impl World {
     pub(super) fn sites_consistent(&self) -> Result<(), Pos> {
         for (&p, site) in &self.sites {
             let on_floor = self.map.get(p).is_some_and(|t| t.shape() == Shape::Floor);
-            let supplies = site.delivered <= BUILD_COST
-                && site.material.is_some() == (site.delivered > 0)
-                && site.material.is_none_or(builds_with);
+            let supplies = site.brought() <= BUILD_COST;
             let builder = site.builder.is_none_or(|cid| {
                 self.citizens
                     .get(cid)
@@ -375,7 +374,9 @@ impl World {
             let fits = site.is_some_and(|s| {
                 s.builder == Some(cid)
                     && b.fetch.is_none_or(|f| {
-                        f.amount > 0 && s.takes(f.material) && s.delivered + f.amount <= BUILD_COST
+                        f.amount > 0
+                            && slot(f.material).is_some()
+                            && s.brought() + f.amount <= BUILD_COST
                     })
             });
             if !fits {

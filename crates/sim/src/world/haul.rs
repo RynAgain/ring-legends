@@ -39,6 +39,25 @@ impl Pile {
     }
 }
 
+/// Idle citizens with one labor, by tile and by region, for one
+/// assignment pass.
+pub(super) struct Waiting {
+    at: BTreeMap<Pos, Vec<CitizenId>>,
+    /// Citizens left per region label. A search for one in a region with
+    /// none left would cover the whole region for nothing.
+    left: Vec<u32>,
+}
+
+impl Waiting {
+    pub(super) fn is_empty(&self) -> bool {
+        self.at.is_empty()
+    }
+
+    pub(super) fn any_in(&self, region: u32) -> bool {
+        self.left[region as usize] > 0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Haul {
     pub from: Pos,
@@ -200,20 +219,10 @@ impl World {
         if self.stockpile.is_empty() || self.piles.is_empty() {
             return;
         }
-        let mut waiting: BTreeMap<Pos, Vec<CitizenId>> = BTreeMap::new();
-        for (cid, c) in self.citizens.iter() {
-            if c.idle() && c.labors.contains(Labors::HAULING) {
-                waiting.entry(c.pos).or_default().push(cid);
-            }
-        }
+        let mut waiting = self.waiting(Labors::HAULING);
         if waiting.is_empty() {
             return;
         }
-        let has_hauler = self.regions_with(|_, mark| {
-            for &p in waiting.keys() {
-                mark(p);
-            }
-        });
         // An empty stockpile tile takes any material, a used one only its
         // own while it has room. Knowing this up front spares a search of
         // a whole region to learn its stockpiles are full.
@@ -240,7 +249,11 @@ impl World {
             .iter()
             .filter(|&(p, pile)| pile.amount > pile.reserved && !self.stockpile.contains(p))
             .map(|(&p, _)| p)
-            .filter(|&p| self.in_regions(&has_hauler, p))
+            .filter(|&p| {
+                self.reach
+                    .region(&self.map, p)
+                    .is_some_and(|r| waiting.any_in(r))
+            })
             .collect();
         let mut no_room: Vec<(u32, MaterialId)> = Vec::new();
         let mut trips = 0;
@@ -250,11 +263,14 @@ impl World {
         for &from in sources[first..].iter().chain(&sources[..first]) {
             let material = self.piles[&from].material;
             let region = self.reach.region(&self.map, from).expect("walkable");
-            if !has_room(region, material) || no_room.contains(&(region, material)) {
+            if !has_room(region, material)
+                || no_room.contains(&(region, material))
+                || !waiting.any_in(region)
+            {
                 continue;
             }
             let mut dest = None;
-            while !waiting.is_empty() && trips < HAUL_TRIPS_PER_PASS {
+            while waiting.any_in(region) && trips < HAUL_TRIPS_PER_PASS {
                 let pile = self.piles[&from];
                 if pile.amount <= pile.reserved {
                     break;
@@ -320,17 +336,39 @@ impl World {
         found.map(|(to, (_, room))| (to, room))
     }
 
+    pub(super) fn waiting(&self, labor: Labors) -> Waiting {
+        let mut waiting = Waiting {
+            at: BTreeMap::new(),
+            left: vec![0; self.reach.labels()],
+        };
+        for (cid, c) in self.citizens.iter() {
+            if c.idle()
+                && c.labors.contains(labor)
+                && let Some(r) = self.reach.region(&self.map, c.pos)
+            {
+                waiting.at.entry(c.pos).or_default().push(cid);
+                waiting.left[r as usize] += 1;
+            }
+        }
+        waiting
+    }
+
     /// Takes the waiting citizen nearest to `pile` off `waiting`, with
     /// their path to it. Steps are symmetric, so the search runs from the
     /// pile and its path is turned around.
     pub(super) fn nearest_waiting(
         &mut self,
         pile: Pos,
-        waiting: &mut BTreeMap<Pos, Vec<CitizenId>>,
+        waiting: &mut Waiting,
     ) -> Option<(CitizenId, Vec<Pos>)> {
+        let region = self.reach.region(&self.map, pile)?;
+        if !waiting.any_in(region) {
+            return None;
+        }
         let mut back = std::mem::take(&mut self.scratch_path);
+        let at = &waiting.at;
         let found = self.search.best(&self.map, pile, &mut back, 0, |p| {
-            waiting.contains_key(&p).then_some((0, ()))
+            at.contains_key(&p).then_some((0, ()))
         });
         let at = found.map(|(at, _)| at);
         let path = at.map(|_| {
@@ -344,11 +382,12 @@ impl World {
         });
         self.scratch_path = back;
         let at = at?;
-        let here = waiting.get_mut(&at).expect("found");
+        let here = waiting.at.get_mut(&at).expect("found");
         let cid = here.remove(0);
         if here.is_empty() {
-            waiting.remove(&at);
+            waiting.at.remove(&at);
         }
+        waiting.left[region as usize] -= 1;
         Some((cid, path.expect("found")))
     }
 
