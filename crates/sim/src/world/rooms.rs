@@ -1,12 +1,12 @@
 //! Beds and the zones that make them usable. A bedroom belongs to one
-//! citizen, who claims a free one the first time they go to sleep. A
-//! dormitory's beds are shared, one sleeper each. Beds outside both are
+//! citizen, given by the housing policy or by hand. A dormitory's beds
+//! are shared, one sleeper each. Beds outside both are
 //! not slept in, and citizens without a bed sleep on the ground.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{CitizenId, World};
-use crate::{Area, Event, Id, Need, Pos, Shape};
+use crate::{Area, Id, Need, Pos, Shape};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Furniture {
@@ -25,6 +25,8 @@ pub struct Zone {
     pub area: Area,
     /// The citizen a bedroom belongs to. Dormitories have none.
     pub owner: Option<CitizenId>,
+    /// Assigned by hand, so the housing policy leaves it alone.
+    pub locked: bool,
 }
 
 pub type ZoneId = Id<Zone>;
@@ -107,6 +109,7 @@ impl World {
                 kind,
                 area,
                 owner: None,
+                locked: false,
             });
         }
         self.rooms_version += 1;
@@ -114,14 +117,16 @@ impl World {
 
     pub(super) fn disown(&mut self, cid: CitizenId) {
         if let Some(id) = self.bedroom_of(cid) {
-            self.zones.get_mut(id).expect("live").owner = None;
+            let z = self.zones.get_mut(id).expect("live");
+            z.owner = None;
+            z.locked = false;
             self.rooms_version += 1;
         }
     }
 
     /// The nearest bed `cid` may sleep in from `start`, with the path to
-    /// it in `path`. Their own bedroom comes first, then claiming a free
-    /// bedroom, then a free dormitory bed.
+    /// it in `path`. Their own bedroom comes first, then a free dormitory
+    /// bed.
     pub(super) fn find_bed(
         &mut self,
         cid: CitizenId,
@@ -138,17 +143,15 @@ impl World {
             .filter_map(|(_, c)| c.errand.filter(|e| e.need == Need::Sleep))
             .map(|e| e.at)
             .collect();
-        let owns = self.bedroom_of(cid);
-        let mut beds: BTreeMap<Pos, (u8, Option<ZoneId>)> = BTreeMap::new();
+        let mut beds: BTreeMap<Pos, u8> = BTreeMap::new();
         for (&p, _) in self.furniture.iter().filter(|(_, f)| **f == Furniture::Bed) {
-            let Some((zid, zone)) = self.zone_at(p) else {
+            let Some((_, zone)) = self.zone_at(p) else {
                 continue;
             };
-            let rank = match (zone.kind, zone.owner) {
-                (ZoneKind::Bedroom, Some(owner)) if owner == cid => (0, None),
-                (ZoneKind::Bedroom, None) if owns.is_none() => (1, Some(zid)),
-                (ZoneKind::Dormitory, _) => (2, None),
-                _ => continue,
+            let rank = match zone.kind {
+                ZoneKind::Bedroom if zone.owner == Some(cid) => 0,
+                ZoneKind::Dormitory => 1,
+                ZoneKind::Bedroom => continue,
             };
             if !taken.contains(&p) && self.connected(start, p) {
                 beds.insert(p, rank);
@@ -157,19 +160,10 @@ impl World {
         if beds.is_empty() {
             return None;
         }
-        let found = self
-            .search
-            .best(&self.map, start, path, 0, |p| beds.get(&p).copied());
-        let (at, (_, claim)) = found?;
-        if let Some(zid) = claim {
-            self.zones.get_mut(zid).expect("live").owner = Some(cid);
-            self.rooms_version += 1;
-            self.events.push(Event::BedroomClaimed {
-                citizen: cid,
-                zone: zid,
-            });
-        }
-        Some(at)
+        let found = self.search.best(&self.map, start, path, 0, |p| {
+            beds.get(&p).map(|&r| (r, ()))
+        });
+        found.map(|(at, _)| at)
     }
 
     /// Furniture on plain floor, zones apart, owners alive and owning one
@@ -184,11 +178,12 @@ impl World {
         }
         let zones: Vec<&Zone> = self.zones.iter().map(|(_, z)| z).collect();
         for (i, z) in zones.iter().enumerate() {
-            let bad_owner = z.owner.is_some_and(|o| {
-                z.kind != ZoneKind::Bedroom
-                    || !self.citizens.contains(o)
-                    || zones[..i].iter().any(|y| y.owner == Some(o))
-            });
+            let bad_owner = (z.locked && z.owner.is_none())
+                || z.owner.is_some_and(|o| {
+                    z.kind != ZoneKind::Bedroom
+                        || !self.citizens.contains(o)
+                        || zones[..i].iter().any(|y| y.owner == Some(o))
+                });
             if bad_owner || zones[..i].iter().any(|y| overlaps(y.area, z.area)) {
                 return Err(z.area.min());
             }

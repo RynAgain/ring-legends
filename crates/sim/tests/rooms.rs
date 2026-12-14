@@ -140,34 +140,6 @@ fn a_bed_rests_faster_than_the_ground() {
 }
 
 #[test]
-fn the_first_sleeper_claims_a_free_bedroom_and_keeps_it() {
-    let mut w = room(2);
-    bed(&mut w, Pos::new(6, 4, 5));
-    zone(
-        &mut w,
-        Pos::new(5, 3, 5),
-        Pos::new(7, 4, 5),
-        Some(ZoneKind::Bedroom),
-    );
-    // Citizen 1 is sleepy first, at about tick 2000; citizen 0 at 4000.
-    let events = run(&mut w, SLEEP_SEEK + 100, |_| {});
-    let first = ids(&w)[1];
-    let claims: Vec<_> = events
-        .iter()
-        .filter_map(|e| match e {
-            Event::BedroomClaimed { citizen, .. } => Some(*citizen),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(claims, vec![first]);
-    let (zid, _) = w.zone_at(Pos::new(6, 4, 5)).unwrap();
-    assert_eq!(w.bedroom_of(first), Some(zid));
-    let other = ids(&w)[0];
-    assert!(w.asleep(other));
-    assert_ne!(w.citizens().get(other).unwrap().pos, Pos::new(6, 4, 5));
-}
-
-#[test]
 fn beds_outside_any_zone_are_not_slept_in() {
     let mut w = room(1);
     bed(&mut w, Pos::new(3, 4, 5));

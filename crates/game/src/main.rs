@@ -12,7 +12,8 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use render::{Goods, Mark, TILE};
 use sim::{
     Area, BUILD_COST, BUILD_TICKS, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Furniture,
-    Labors, Map, Need, Pos, Priority, Rng, Select, Shape, Stage, Stamp, World, ZoneKind, material,
+    Housing, HousingRule, Labors, Map, Need, Pos, Priority, Rng, Select, Shape, Stage, Stamp,
+    World, ZoneKind, material,
 };
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
@@ -133,6 +134,37 @@ enum Action {
     NextStamp,
     RotateStamp,
     MirrorStamp,
+    /// Next of [`HOUSING`].
+    CycleHousing,
+    /// Locks the bedroom under the pointer to the selected citizen, or
+    /// frees it when nobody is selected.
+    AssignRoom,
+}
+
+/// Housing policies the client offers, each a labor first and then
+/// seniority, or seniority alone.
+const HOUSING: [(Option<Labors>, &str); 4] = [
+    (None, "Earliest arrivals"),
+    (Some(Labors::MINING), "Miners first"),
+    (Some(Labors::HAULING), "Haulers first"),
+    (Some(Labors::BUILDING), "Builders first"),
+];
+
+fn housing(labor: Option<Labors>) -> Housing {
+    Housing {
+        rules: labor
+            .map(HousingRule::Labor)
+            .into_iter()
+            .chain([HousingRule::Seniority])
+            .collect(),
+    }
+}
+
+fn housing_index(h: &Housing) -> usize {
+    HOUSING
+        .iter()
+        .position(|&(labor, _)| housing(labor) == *h)
+        .unwrap_or(0)
 }
 
 const LABORS: [(Labors, &str); 3] = [
@@ -285,19 +317,34 @@ impl View {
                 self.editing = Some(field);
                 self.typed.clear();
             }
-            Action::ToggleLabor(_) => {}
+            Action::ToggleLabor(_) | Action::CycleHousing | Action::AssignRoom => {}
         }
     }
 
     /// The order an action sends to the world, if it changes the world
     /// rather than the view.
     fn world_command(&self, action: Action, world: &World) -> Option<Command> {
-        let Action::ToggleLabor(labor) = action else {
-            return None;
-        };
-        let citizen = self.selected?;
-        let labors = world.citizens().get(citizen)?.labors.toggle(labor);
-        Some(Command::SetLabors { citizen, labors })
+        match action {
+            Action::ToggleLabor(labor) => {
+                let citizen = self.selected?;
+                let labors = world.citizens().get(citizen)?.labors.toggle(labor);
+                Some(Command::SetLabors { citizen, labors })
+            }
+            Action::CycleHousing => {
+                let next = (housing_index(world.housing()) + 1) % HOUSING.len();
+                Some(Command::SetHousing {
+                    housing: housing(HOUSING[next].0),
+                })
+            }
+            Action::AssignRoom => {
+                let (zone, z) = world.zone_at(self.hover?)?;
+                (z.kind == ZoneKind::Bedroom).then_some(Command::AssignBedroom {
+                    zone,
+                    citizen: self.selected,
+                })
+            }
+            _ => None,
+        }
     }
 
     fn current_stamp(&self) -> Option<&Stamp> {
@@ -353,7 +400,9 @@ impl View {
             | Action::ToggleLabor(_)
             | Action::NextStamp
             | Action::RotateStamp
-            | Action::MirrorStamp => false,
+            | Action::MirrorStamp
+            | Action::CycleHousing
+            | Action::AssignRoom => false,
         }
     }
 }
@@ -597,6 +646,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         (Action::NextStamp, ""),
         (Action::RotateStamp, "Rotate (R)"),
         (Action::MirrorStamp, "Mirror (F)"),
+        (Action::CycleHousing, ""),
     ];
     let tools = Tool::BAR.map(|(tool, label)| (Action::Tool(tool), label));
     let fields = [
@@ -796,10 +846,14 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
             (KeyCode::KeyT, Action::ToggleBrush),
             (KeyCode::KeyG, Action::Edit(Field::Level)),
             (KeyCode::KeyZ, Action::Edit(Field::Zoom)),
+            (KeyCode::KeyJ, Action::AssignRoom),
         ])
         .find(|(k, _)| keys.just_pressed(*k));
     if let Some((_, action)) = action {
-        view.act(action);
+        match view.world_command(action, &sim.world) {
+            Some(command) => sim.world.submit(command),
+            None => view.act(action),
+        }
     }
     if keys.just_pressed(KeyCode::Space) {
         sim.paused = !sim.paused;
@@ -1221,11 +1275,15 @@ fn hud(
                 "Stamp: {} (])",
                 view.current_stamp().map_or("none", |s| s.name())
             ),
+            Action::CycleHousing => {
+                format!("Housing: {}", HOUSING[housing_index(sim.world.housing())].1)
+            }
             Action::Tool(_)
             | Action::PriorityDown
             | Action::PriorityUp
             | Action::RotateStamp
-            | Action::MirrorStamp => continue,
+            | Action::MirrorStamp
+            | Action::AssignRoom => continue,
         };
         if text.0 != s {
             text.0 = s;
@@ -1348,6 +1406,14 @@ fn hud(
         }
         if let Some((_, zone)) = world.zone_at(p) {
             s += match (zone.kind, zone.owner) {
+                (ZoneKind::Bedroom, Some(o)) if view.selected == Some(o) => {
+                    if zone.locked {
+                        ", bedroom (selected citizen's, given by hand)"
+                    } else {
+                        ", bedroom (selected citizen's)"
+                    }
+                }
+                (ZoneKind::Bedroom, Some(_)) if zone.locked => ", bedroom (taken, given by hand)",
                 (ZoneKind::Bedroom, Some(_)) => ", bedroom (taken)",
                 (ZoneKind::Bedroom, None) => ", bedroom (free)",
                 (ZoneKind::Dormitory, _) => ", dormitory",
@@ -1647,6 +1713,39 @@ mod tests {
         assert_eq!(order.select, Select::Ore);
         assert!(order.blueprint);
         assert_eq!(order.priority, Priority::HIGHEST);
+    }
+
+    #[test]
+    fn housing_cycles_its_presets_and_j_gives_the_hovered_bedroom() {
+        let mut sim = new_sim(1);
+        let mut view = test_view();
+        for expect in [1, 2, 3, 0] {
+            let command = view
+                .world_command(Action::CycleHousing, &sim.world)
+                .unwrap();
+            sim.world.submit(command);
+            sim.world.apply_pending();
+            assert_eq!(housing_index(sim.world.housing()), expect);
+        }
+        let (sx, sy, _) = sim.world.map().size();
+        let at = Pos::new(sx / 2, sy / 2 + 3, SURFACE);
+        sim.world.submit(Command::SetZone {
+            area: Area::single(at),
+            zone: Some(ZoneKind::Bedroom),
+        });
+        sim.world.apply_pending();
+        assert_eq!(view.world_command(Action::AssignRoom, &sim.world), None);
+        view.hover = Some(at);
+        let zone = sim.world.zone_at(at).unwrap().0;
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        view.selected = Some(id);
+        assert_eq!(
+            view.world_command(Action::AssignRoom, &sim.world),
+            Some(Command::AssignBedroom {
+                zone,
+                citizen: Some(id)
+            })
+        );
     }
 
     #[test]

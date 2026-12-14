@@ -7,8 +7,8 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use sim::{
-    Area, CHUNK, Command, DigKind, DigOrder, Event, Furniture, Labors, Map, Pos, Priority, Rng,
-    Select, Stamp, World, ZoneKind, material,
+    Area, CHUNK, Command, DigKind, DigOrder, Event, Furniture, Housing, HousingRule, Labors, Map,
+    Pos, Priority, Rng, Select, Stamp, World, ZoneKind, material,
 };
 
 struct Args {
@@ -58,6 +58,9 @@ struct Report {
 
 fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut rng = Rng::new(seed);
+    // Housing orders draw from their own stream, so adding them leaves
+    // every other order the same as before.
+    let mut housing_rng = Rng::new(seed ^ 0x9e37_79b9_7f4a_7c15);
     let map = Map::layered(CHUNKS.0, CHUNKS.1, CHUNKS.2, SURFACE, &mut rng);
     let (sx, sy) = (CHUNKS.0 * CHUNK, CHUNKS.1 * CHUNK);
     let mut world = World::new(map);
@@ -166,6 +169,25 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 world.submit(Command::SetLabors { citizen, labors });
             }
         }
+        if tick % 1100 == 550 {
+            let rules = match housing_rng.range_i32(0, 3) {
+                0 => vec![HousingRule::Seniority],
+                1 => vec![HousingRule::Labor(Labors::MINING), HousingRule::Seniority],
+                _ => vec![HousingRule::Labor(Labors::BUILDING)],
+            };
+            world.submit(Command::SetHousing {
+                housing: Housing { rules },
+            });
+            let rooms: Vec<_> = world.zones().iter().map(|(id, _)| id).collect();
+            let ids: Vec<_> = world.citizens().iter().map(|(id, _)| id).collect();
+            if !rooms.is_empty() && !ids.is_empty() {
+                let zone = rooms[housing_rng.range_i32(0, rooms.len() as i32) as usize];
+                let citizen = rng
+                    .chance(0.7)
+                    .then(|| ids[housing_rng.range_i32(0, ids.len() as i32) as usize]);
+                world.submit(Command::AssignBedroom { zone, citizen });
+            }
+        }
         if tick % 800 == 400 {
             let mut stamp = base.clone();
             for _ in 0..rng.range_i32(0, 4) {
@@ -223,7 +245,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             match e {
                 Event::NeedMet { .. } => met += 1,
                 Event::CitizenDied { .. } => died += 1,
-                Event::BedroomClaimed { .. } => claimed += 1,
+                Event::BedroomAssigned { .. } => claimed += 1,
                 Event::Built { .. } => built += 1,
                 _ => {}
             }

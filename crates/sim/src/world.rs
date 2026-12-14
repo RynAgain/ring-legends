@@ -1,5 +1,6 @@
 mod build;
 mod haul;
+mod housing;
 mod needs;
 mod rooms;
 mod stamps;
@@ -11,6 +12,7 @@ pub use build::{
     BUILD_COST, BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, Site,
 };
 pub use haul::{CARRY, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
+pub use housing::{Housing, HousingRule};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
 
@@ -45,6 +47,8 @@ pub struct Citizen {
     pub needs: Needs,
     pub errand: Option<Errand>,
     pub build: Option<Build>,
+    /// Arrival order, counting from 0 for the first citizen ever.
+    pub arrived: u32,
 }
 
 impl Citizen {
@@ -165,6 +169,9 @@ pub struct World {
     zones: Store<Zone>,
     rooms_version: u64,
     sites: BTreeMap<Pos, Site>,
+    housing: Housing,
+    /// Rooms and reach versions housing was last assigned at.
+    housed: Option<(u64, u64)>,
     /// Sites of placed stamps, waiting for their dig.
     planned_sites: BTreeMap<Pos, Furniture>,
     scratch_path: Vec<Pos>,
@@ -204,6 +211,8 @@ impl World {
             zones: Store::new(),
             rooms_version: 0,
             sites: BTreeMap::new(),
+            housing: Housing::default(),
+            housed: None,
             planned_sites: BTreeMap::new(),
             scratch_path: Vec::new(),
             pending: Vec::new(),
@@ -267,6 +276,7 @@ impl World {
             self.assign_jobs();
             self.assign_hauls();
             self.assign_builds();
+            self.assign_housing();
             self.assign_errands();
         }
         self.move_citizens();
@@ -295,6 +305,7 @@ impl World {
                         needs: Needs::staggered(self.spawned),
                         errand: None,
                         build: None,
+                        arrived: self.spawned,
                     });
                     self.spawned += 1;
                     self.reach_version += 1;
@@ -340,6 +351,8 @@ impl World {
             Command::PlaceFurniture { area, furniture } => self.place_furniture(area, furniture),
             Command::PlanFurniture { area, furniture } => self.plan_furniture(area, furniture),
             Command::SetZone { area, zone } => self.set_zone(area, zone),
+            Command::AssignBedroom { zone, citizen } => self.assign_bedroom(zone, citizen),
+            Command::SetHousing { housing } => self.set_housing(housing),
             Command::PlaceStamp {
                 stamp,
                 at,
@@ -907,6 +920,7 @@ impl World {
             h.write(c.path.len() as u64);
             h.write(u64::from(c.move_cooldown));
             h.write(u64::from(c.labors.bits()));
+            h.write(u64::from(c.arrived));
             for need in Need::ALL {
                 h.write(u64::from(c.needs.get(need)));
             }
@@ -952,6 +966,13 @@ impl World {
             h.pos(z.area.min());
             h.pos(z.area.max());
             h.write(z.owner.map_or(u64::MAX, |o| u64::from(o.index())));
+            h.write(u64::from(z.locked));
+        }
+        for rule in &self.housing.rules {
+            h.write(match *rule {
+                HousingRule::Labor(l) => u64::from(l.bits()),
+                HousingRule::Seniority => u64::MAX,
+            });
         }
         for (&p, s) in &self.sites {
             h.pos(p);

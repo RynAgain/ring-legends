@@ -1,4 +1,4 @@
-use crate::{CitizenId, Furniture, JobId, MaterialId, Need, Pos, Stamp, ZoneId, ZoneKind};
+use crate::{CitizenId, Furniture, Housing, JobId, MaterialId, Need, Pos, Stamp, ZoneId, ZoneKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DigKind {
@@ -255,6 +255,15 @@ pub enum Command {
         area: Area,
         zone: Option<ZoneKind>,
     },
+    /// Locks a bedroom to a citizen, who leaves any other bedroom. `None`
+    /// frees it and hands it back to the housing policy.
+    AssignBedroom {
+        zone: ZoneId,
+        citizen: Option<CitizenId>,
+    },
+    SetHousing {
+        housing: Housing,
+    },
     PlaceStamp {
         stamp: Stamp,
         at: Pos,
@@ -302,7 +311,7 @@ pub enum Event {
         at: Pos,
         need: Need,
     },
-    BedroomClaimed {
+    BedroomAssigned {
         citizen: CitizenId,
         zone: ZoneId,
     },
