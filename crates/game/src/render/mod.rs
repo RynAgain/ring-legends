@@ -2,9 +2,11 @@
 //! it into pixels. Pure code with no Bevy types, so it is unit-tested
 //! directly.
 
+mod baked;
 mod pixel;
 
-pub use pixel::{BED_GHOST, Pixel, dig_color, piece_color, zone_color};
+pub use baked::Baked;
+pub use pixel::{BED_GHOST, dig_color, piece_color, zone_color};
 use sim::{
     CHUNK, CropKind, DigKind, Furniture, ItemKind, Map, MaterialId, Piece, Pos, Priority, Shape,
     Species, Tile, ZoneKind, material,
@@ -12,7 +14,7 @@ use sim::{
 
 /// A look for the map. Tiles and creatures are drawn only from what the
 /// scene says is there, so a tile set or an ASCII look can stand in for
-/// [`Pixel`].
+/// [`Baked`].
 pub trait Art: Send + Sync {
     /// Pixels per tile edge in this art's images.
     fn px(&self) -> i32;
@@ -27,12 +29,12 @@ pub trait Art: Send + Sync {
 
 /// World units per tile edge. The camera, sprites and picking use these,
 /// whatever an art's pixel size.
-pub const TILE: i32 = 16;
+pub const TILE: i32 = 32;
 
 pub type Rgb = [u8; 3];
 
 /// A designation as drawn: what, how urgent, and whether it is only planned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Mark {
     pub kind: DigKind,
     pub priority: Priority,
@@ -42,7 +44,7 @@ pub struct Mark {
 
 /// Goods lying on a tile as drawn: the material and how full the tile
 /// looks, 1 to 4.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Goods {
     pub material: MaterialId,
     pub fill: u8,
@@ -74,7 +76,7 @@ pub struct Decor {
 }
 
 /// The first item lying on a tile, and whether more lie under it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ItemLook {
     pub kind: ItemKind,
     pub material: MaterialId,
@@ -82,13 +84,13 @@ pub struct ItemLook {
 }
 
 /// A farm plot and what grows on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PlotLook {
     pub crop: Option<CropKind>,
     pub ripe: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TreeLook {
     pub grown: bool,
     pub marked: bool,

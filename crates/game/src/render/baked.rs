@@ -1,0 +1,498 @@
+//! The look as drawn: 32 pixels a tile, baked from the code art in
+//! [`super::pixel`]. Ground is baked once into seamless sheets, and each
+//! thing drawn over a tile into an overlay, so painting a tile copies and
+//! blends pixels instead of working each one out.
+
+use super::pixel::{
+    DIGIT_BACK, GLYPH, GRID, OPEN_DARK, SPRITE, STOCKPILE_HATCH, UNKNOWN, UNREACHABLE_BACK,
+    animal_sprite, citizen_sprite, dig_color, digit_pixel, goods_color, goods_pixel, is_ramp_glyph,
+    is_stair_glyph, item_pixel, material_color, mix, noise, piece_frame, piece_pixel, plot_pixel,
+    scale, shade_leaf, tree_pixel, tree_shadow, zone_color,
+};
+use super::{Around, Art, Decor, Goods, ItemLook, Mark, PlotLook, Rgb, TreeLook};
+use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Species, Tile, ZoneKind, material};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+/// Pixels per tile edge.
+pub const PX: i32 = 32;
+const AREA: usize = (PX * PX) as usize;
+/// Ground sheets repeat every this many tiles.
+const SHEET_TILES: i32 = 16;
+const SHEET: i32 = SHEET_TILES * PX;
+/// Tree crowns come in this many shadings.
+const TREE_SEEDS: u32 = 6;
+
+/// A seamless sheet of ground, `SHEET` pixels square.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Ground {
+    Grass,
+    Floor(MaterialId),
+    Rock(MaterialId),
+    Unknown,
+}
+
+/// One thing drawn over a tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Layer {
+    Stockpile,
+    Zone(ZoneKind),
+    Plot(PlotLook),
+    Tree(TreeLook, u32),
+    Piece(Furniture),
+    Site(Piece),
+    Goods(Goods),
+    Item(ItemLook),
+    Mark(Mark),
+}
+
+/// The pixels a layer changes: index, colour and how much of it to blend
+/// in, where 255 replaces.
+type Overlay = Vec<(u16, Rgb, u8)>;
+
+/// Brightness per pixel, 256 leaves a pixel as it is.
+type Shade = [u16; AREA];
+
+pub struct Baked {
+    sheets: Mutex<HashMap<Ground, Arc<Vec<Rgb>>>>,
+    layers: Mutex<HashMap<Layer, Arc<Overlay>>>,
+    /// Floor shading by which sides border a wall, indexed by [`side_bits`].
+    shadows: Vec<Shade>,
+    /// Wall edge lighting by which sides border a wall.
+    lips: Vec<Shade>,
+    stair: Overlay,
+    ramp: Overlay,
+}
+
+impl Default for Baked {
+    fn default() -> Baked {
+        Baked::new()
+    }
+}
+
+impl Baked {
+    pub fn new() -> Baked {
+        let walls = |bits: usize| [0, 1, 2, 3].map(|i| bits >> i & 1 == 1);
+        let glyph =
+            |on: fn(i32, i32) -> bool| overlay(|_, _, dx, dy| on(dx, dy).then_some((GLYPH, 255)));
+        Baked {
+            sheets: Mutex::default(),
+            layers: Mutex::default(),
+            shadows: (0..16).map(|b| shadow(walls(b))).collect(),
+            lips: (0..16).map(|b| lip(walls(b))).collect(),
+            stair: glyph(is_stair_glyph),
+            ramp: glyph(is_ramp_glyph),
+        }
+    }
+
+    fn sheet(&self, ground: Ground) -> Arc<Vec<Rgb>> {
+        let mut sheets = self.sheets.lock().expect("sheet cache");
+        sheets
+            .entry(ground)
+            .or_insert_with(|| Arc::new(bake_sheet(ground)))
+            .clone()
+    }
+
+    fn layer(&self, layer: Layer) -> Arc<Overlay> {
+        let mut layers = self.layers.lock().expect("layer cache");
+        layers
+            .entry(layer)
+            .or_insert_with(|| Arc::new(bake_layer(layer)))
+            .clone()
+    }
+
+    /// Copies the tile at `p`'s square of a ground sheet into `out`. Each
+    /// level starts at its own place in the sheet so levels differ.
+    fn copy_ground(&self, ground: Ground, p: Pos, out: &mut [Rgb]) {
+        let sheet = self.sheet(ground);
+        let sx = (p.x + 5 * p.z).rem_euclid(SHEET_TILES) * PX;
+        let sy = (p.y + 11 * p.z).rem_euclid(SHEET_TILES) * PX;
+        for y in 0..PX {
+            let from = ((sy + y) * SHEET + sx) as usize;
+            out[(y * PX) as usize..((y + 1) * PX) as usize]
+                .copy_from_slice(&sheet[from..from + PX as usize]);
+        }
+    }
+
+    /// A floor, stair or ramp of `tile` seen directly.
+    fn ground(&self, tile: Tile, p: Pos, around: Around, out: &mut [Rgb]) {
+        let m = tile.material();
+        let ground = if m == material::SOIL && around.sky {
+            Ground::Grass
+        } else {
+            Ground::Floor(m)
+        };
+        self.copy_ground(ground, p, out);
+        if around.walls.contains(&true) {
+            apply_shade(out, &self.shadows[side_bits(around)]);
+        }
+        match tile.shape() {
+            Shape::Stair => apply(out, &self.stair),
+            Shape::Ramp => {
+                for c in out.iter_mut() {
+                    *c = scale(*c, 1.08);
+                }
+                apply(out, &self.ramp);
+            }
+            _ => {}
+        }
+    }
+
+    /// The tile itself, before anything over it.
+    fn base(&self, map: &Map, tile: Tile, p: Pos, out: &mut [Rgb]) {
+        if !tile.revealed() {
+            return self.copy_ground(Ground::Unknown, p, out);
+        }
+        match tile.shape() {
+            Shape::Open => match map.get(p.down()) {
+                Some(below) if !below.revealed() => {
+                    self.copy_ground(Ground::Unknown, p, out);
+                    blend_all(out, [0; 3], 102);
+                }
+                Some(below) if below.shape() == Shape::Wall => {
+                    out.fill(scale(material_color(below.material()), 0.42));
+                }
+                Some(below) if below.shape() != Shape::Open => {
+                    let around = Around {
+                        sky: true,
+                        walls: [false; 4],
+                    };
+                    self.ground(below, p.down(), around, out);
+                    blend_all(out, OPEN_DARK, 115);
+                }
+                _ => out.fill(OPEN_DARK),
+            },
+            Shape::Wall => {
+                let m = tile.material();
+                self.copy_ground(Ground::Rock(m), p, out);
+                apply_shade(out, &self.lips[side_bits(Around::of(map, p))]);
+            }
+            _ => self.ground(tile, p, Around::of(map, p), out),
+        }
+    }
+}
+
+impl Art for Baked {
+    fn px(&self) -> i32 {
+        PX
+    }
+
+    /// Unrevealed tiles are unknown rock and open tiles a dim view of what
+    /// is below. Over the tile come, in order: stockpile hatching, zone
+    /// tint, plot, tree, furniture, site, goods, item and designation.
+    fn paint(&self, map: &Map, decor: Decor, p: Pos, out: &mut [Rgb]) {
+        let tile = map.get(p).expect("inside the map");
+        self.base(map, tile, p, out);
+        let seed = noise(p.x, p.y, p.z ^ 0x7ee) % TREE_SEEDS;
+        let layers = [
+            decor.stockpile.then_some(Layer::Stockpile),
+            decor.zone.map(Layer::Zone),
+            decor.plot.map(Layer::Plot),
+            decor.tree.map(|t| Layer::Tree(t, seed)),
+            decor.piece.map(Layer::Piece),
+            decor.site.map(Layer::Site),
+            decor.goods.map(Layer::Goods),
+            decor.item.map(Layer::Item),
+            decor.mark.map(Layer::Mark),
+        ];
+        for layer in layers.into_iter().flatten() {
+            apply(out, &self.layer(layer));
+        }
+    }
+
+    fn sprite_px(&self) -> usize {
+        SPRITE * (PX / GRID) as usize
+    }
+
+    fn citizen(&self) -> Vec<u8> {
+        upscale(&citizen_sprite(), SPRITE, (PX / GRID) as usize)
+    }
+
+    fn animal(&self, species: Species, tame: bool) -> Vec<u8> {
+        upscale(&animal_sprite(species, tame), SPRITE, (PX / GRID) as usize)
+    }
+}
+
+fn side_bits(around: Around) -> usize {
+    (0..4).fold(0, |b, i| b | usize::from(around.walls[i]) << i)
+}
+
+fn blend(c: Rgb, over: Rgb, alpha: u8) -> Rgb {
+    if alpha == 255 {
+        return over;
+    }
+    let (a, keep) = (u16::from(alpha), 255 - u16::from(alpha));
+    [0, 1, 2].map(|i| ((u16::from(c[i]) * keep + u16::from(over[i]) * a + 127) / 255) as u8)
+}
+
+fn blend_all(out: &mut [Rgb], over: Rgb, alpha: u8) {
+    for c in out.iter_mut() {
+        *c = blend(*c, over, alpha);
+    }
+}
+
+fn apply(out: &mut [Rgb], overlay: &Overlay) {
+    for &(i, c, a) in overlay {
+        out[usize::from(i)] = blend(out[usize::from(i)], c, a);
+    }
+}
+
+fn apply_shade(out: &mut [Rgb], shade: &Shade) {
+    for (c, &s) in out.iter_mut().zip(shade) {
+        if s != 256 {
+            *c = c.map(|v| (u32::from(v) * u32::from(s) / 256).min(255) as u8);
+        }
+    }
+}
+
+/// An overlay from what each pixel shows, given its tile pixel (`x`, `y`)
+/// and the same place on the shapes' design grid (`dx`, `dy`).
+fn overlay(at: impl Fn(i32, i32, i32, i32) -> Option<(Rgb, u8)>) -> Overlay {
+    let mut out = Vec::new();
+    for y in 0..PX {
+        for x in 0..PX {
+            if let Some((c, a)) = at(x, y, x * GRID / PX, y * GRID / PX) {
+                out.push(((y * PX + x) as u16, c, a));
+            }
+        }
+    }
+    out
+}
+
+fn bake_layer(layer: Layer) -> Overlay {
+    match layer {
+        Layer::Stockpile => {
+            overlay(|x, y, _, _| ((x + y) % 8 < 2).then_some((STOCKPILE_HATCH, 128)))
+        }
+        Layer::Zone(kind) => overlay(|_, _, _, _| Some((zone_color(kind), 64))),
+        Layer::Plot(look) => overlay(|_, _, dx, dy| plot_pixel(look, dx, dy).map(|c| (c, 255))),
+        Layer::Tree(look, seed) => overlay(|_, _, dx, dy| {
+            tree_pixel(look, dx, dy)
+                .map(|c| (shade_leaf(c, seed, dx, dy), 255))
+                .or((look.grown && tree_shadow(dx, dy)).then_some(([0; 3], 82)))
+        }),
+        Layer::Piece(piece) => overlay(|_, _, dx, dy| piece_pixel(piece, dx, dy).map(|c| (c, 255))),
+        Layer::Site(Piece::Furniture(f)) => overlay(|_, _, dx, dy| {
+            let frame = piece_frame(f);
+            (piece_pixel(f, dx, dy) == Some(frame) && (dx + dy) % 4 < 2).then_some((frame, 179))
+        }),
+        Layer::Site(Piece::Wall) => overlay(|_, _, dx, dy| {
+            let inside = (1..GRID - 1).contains(&dx) && (1..GRID - 1).contains(&dy);
+            let ring = dx == 1 || dy == 1 || dx == GRID - 2 || dy == GRID - 2;
+            (inside && ring && (dx + dy) % 4 < 2).then_some((goods_color(material::BLOCK), 204))
+        }),
+        Layer::Goods(goods) => overlay(|_, _, dx, dy| goods_pixel(goods, dx, dy).map(|c| (c, 255))),
+        Layer::Item(item) => overlay(|_, _, dx, dy| item_pixel(item, dx, dy).map(|c| (c, 255))),
+        Layer::Mark(mark) => {
+            let back = if mark.unreachable {
+                UNREACHABLE_BACK
+            } else {
+                DIGIT_BACK
+            };
+            let color = dig_color(mark.kind);
+            overlay(move |_, _, dx, dy| {
+                let edge = dx == 0 || dy == 0 || dx == GRID - 1 || dy == GRID - 1;
+                if let Some(d) = digit_pixel(mark.priority.level(), dx, dy, color, back) {
+                    Some((d, 255))
+                } else if edge && (dx + dy) % 6 < 3 {
+                    Some((color, 255))
+                } else {
+                    (!mark.blueprint).then_some((color, 77))
+                }
+            })
+        }
+    }
+}
+
+fn to_shade(f: f32) -> u16 {
+    (f * 256.0).round() as u16
+}
+
+/// Walls cast a short shadow over the floor beside them.
+fn shadow(walls: [bool; 4]) -> Shade {
+    let mut out = [256; AREA];
+    for (i, s) in out.iter_mut().enumerate() {
+        let (x, y) = (i as i32 % PX, i as i32 / PX);
+        let to = [y, PX - 1 - x, PX - 1 - y, x];
+        if let Some(d) = (0..4).filter(|&i| walls[i]).map(|i| to[i]).min()
+            && d < 7
+        {
+            *s = to_shade(0.62 + 0.054 * d as f32);
+        }
+    }
+    out
+}
+
+/// Walls are lit from the north: a bright lip where a wall meets open
+/// floor above it, a dark one below, dimmer ones at the sides.
+fn lip([north, east, south, west]: [bool; 4]) -> Shade {
+    let mut out = [256; AREA];
+    for (i, s) in out.iter_mut().enumerate() {
+        let (x, y) = (i as i32 % PX, i as i32 / PX);
+        if !north && y < 3 {
+            *s = to_shade(1.28);
+        } else if !south && y >= PX - 5 {
+            *s = to_shade(0.55);
+        } else if (!west && x < 2) || (!east && x >= PX - 2) {
+            *s = to_shade(0.8);
+        }
+    }
+    out
+}
+
+/// Noise that varies smoothly over `cell` pixels, in 0..1, wrapping at the
+/// sheet's edges so the sheet tiles without a seam. `cell` divides `SHEET`.
+fn patches(wx: i32, wy: i32, seed: i32, cell: i32) -> f32 {
+    debug_assert_eq!(SHEET % cell, 0);
+    let n = SHEET / cell;
+    let (gx, gy) = (wx.div_euclid(cell), wy.div_euclid(cell));
+    let (fx, fy) = (
+        wx.rem_euclid(cell) as f32 / cell as f32,
+        wy.rem_euclid(cell) as f32 / cell as f32,
+    );
+    let corner = |x: i32, y: i32| {
+        (noise(x.rem_euclid(n), y.rem_euclid(n), seed ^ 0x5bd1) % 1024) as f32 / 1023.0
+    };
+    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (sx, sy) = (smooth(fx), smooth(fy));
+    let top = corner(gx, gy) * (1.0 - sx) + corner(gx + 1, gy) * sx;
+    let bottom = corner(gx, gy + 1) * (1.0 - sx) + corner(gx + 1, gy + 1) * sx;
+    top * (1.0 - sy) + bottom * sy
+}
+
+const GRASS: [Rgb; 3] = [[58, 104, 46], [74, 124, 54], [92, 138, 62]];
+const GRASS_BLADE: Rgb = [128, 168, 80];
+const FLOWERS: [Rgb; 3] = [[232, 214, 110], [214, 128, 160], [236, 236, 228]];
+
+fn grass_pixel(wx: i32, wy: i32) -> Rgb {
+    let t = patches(wx, wy, 0, 64) * 0.7 + patches(wx, wy, 7, 16) * 0.3;
+    let base = if t < 0.5 {
+        mix(GRASS[0], GRASS[1], t * 2.0)
+    } else {
+        mix(GRASS[1], GRASS[2], (t - 0.5) * 2.0)
+    };
+    let n = noise(wx, wy, 0);
+    match n % 701 {
+        0..=2 => FLOWERS[(n as usize / 701) % FLOWERS.len()],
+        3..=36 => mix(base, GRASS_BLADE, 0.55),
+        37..=60 => scale(base, 0.82),
+        _ => scale(base, 0.95 + (n % 11) as f32 / 100.0),
+    }
+}
+
+/// Natural rock seen from above: mottled, with darker cracks.
+fn rock_pixel(base: Rgb, wx: i32, wy: i32) -> Rgb {
+    let t = patches(wx, wy, 1, 16) * 0.6 + patches(wx, wy, 3, 8) * 0.4;
+    let crack = (patches(wx, wy, 11, 16) - 0.5).abs() < 0.02;
+    let n = noise(wx, wy, 1);
+    let c = scale(base, 0.78 + t * 0.34 + (n % 7) as f32 / 100.0);
+    if crack { scale(c, 0.7) } else { c }
+}
+
+/// Dug floor: packed earth for soil, worn rock otherwise.
+fn floor_pixel(base: Rgb, m: MaterialId, wx: i32, wy: i32) -> Rgb {
+    let n = noise(wx, wy, 2);
+    let grain = 0.93 + (n % 13) as f32 / 100.0;
+    let (cell, depth) = if m == material::SOIL {
+        (16, 0.16)
+    } else {
+        (32, 0.14)
+    };
+    scale(base, (0.5 + patches(wx, wy, 2, cell) * depth) * grain)
+}
+
+/// Cut blocks in courses of four a tile, every other course offset.
+fn block_pixel(base: Rgb, wx: i32, wy: i32) -> Rgb {
+    let (x, y) = (wx % PX, wy % PX);
+    let offset = if (y / 8) % 2 == 0 { 0 } else { 8 };
+    let mortar = y % 8 == 0 || (x + offset) % 16 == 0;
+    let n = noise(wx, wy, 4);
+    scale(
+        base,
+        if mortar {
+            0.72
+        } else {
+            0.92 + (n % 17) as f32 / 100.0
+        },
+    )
+}
+
+fn bake_sheet(ground: Ground) -> Vec<Rgb> {
+    let at = |wx: i32, wy: i32| match ground {
+        Ground::Grass => grass_pixel(wx, wy),
+        Ground::Floor(m) => floor_pixel(material_color(m), m, wx, wy),
+        Ground::Rock(material::BLOCK) => block_pixel(material_color(material::BLOCK), wx, wy),
+        Ground::Rock(material::ORE) if noise(wx, wy, 5) % 37 < 2 => [222, 182, 64],
+        Ground::Rock(m) => rock_pixel(material_color(m), wx, wy),
+        Ground::Unknown => scale(UNKNOWN, 0.9 + (noise(wx, wy, 6) % 9) as f32 / 50.0),
+    };
+    (0..SHEET)
+        .flat_map(|wy| (0..SHEET).map(move |wx| (wx, wy)))
+        .map(|(wx, wy)| at(wx, wy))
+        .collect()
+}
+
+/// RGBA pixels `side` square, each grown into a `by` square block.
+fn upscale(rgba: &[u8], side: usize, by: usize) -> Vec<u8> {
+    let big = side * by;
+    let mut out = vec![0; big * big * 4];
+    for y in 0..big {
+        for x in 0..big {
+            let from = ((y / by) * side + x / by) * 4;
+            out[(y * big + x) * 4..][..4].copy_from_slice(&rgba[from..from + 4]);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ground_noise_wraps_at_the_sheet_edge() {
+        for cell in [8, 16, 32, 64] {
+            for (x, y) in [(0, 0), (5, 300), (SHEET - 1, 17)] {
+                assert_eq!(
+                    patches(x, y, 3, cell),
+                    patches(x + SHEET, y - SHEET, 3, cell)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn layers_are_baked_once_and_blend_by_their_alpha() {
+        let art = Baked::new();
+        let a = art.layer(Layer::Stockpile);
+        assert!(Arc::ptr_eq(&a, &art.layer(Layer::Stockpile)));
+        assert!(!a.is_empty() && a.len() < AREA);
+        assert_eq!(blend([10, 20, 30], [200; 3], 255), [200; 3]);
+        assert_eq!(blend([10, 20, 30], [200; 3], 0), [10, 20, 30]);
+        assert_eq!(blend([0; 3], [200; 3], 128), [100; 3]);
+        assert_eq!(blend([0; 3], [1; 3], 128), [1; 3], "rounds to nearest");
+    }
+
+    #[test]
+    fn levels_take_different_squares_of_the_sheet() {
+        let art = Baked::new();
+        let mut tiles = [vec![[0; 3]; AREA], vec![[0; 3]; AREA]];
+        for (z, out) in tiles.iter_mut().enumerate() {
+            art.copy_ground(Ground::Unknown, Pos::new(3, 3, z as i32), out);
+        }
+        assert_ne!(tiles[0], tiles[1]);
+    }
+
+    #[test]
+    fn sprites_grow_to_the_tile_size_one_block_per_pixel() {
+        let art = Baked::new();
+        let side = art.sprite_px();
+        assert_eq!(side, PX as usize);
+        assert_eq!(art.citizen().len(), side * side * 4);
+        let small: Vec<u8> = (0..16).collect();
+        let big = upscale(&small, 2, 2);
+        assert_eq!(&big[0..8], &[0, 1, 2, 3, 0, 1, 2, 3]);
+        assert_eq!(&big[16..24], &[0, 1, 2, 3, 0, 1, 2, 3]);
+        assert_eq!(&big[56..64], &[12, 13, 14, 15, 12, 13, 14, 15]);
+    }
+}

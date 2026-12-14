@@ -1,47 +1,24 @@
-//! The hand-made pixel look: 16 pixels a tile, every pixel worked out in
-//! code from the tile, its neighbours and what lies on it.
+//! The hand-made code art: palette, tile shapes on a 16 pixel design grid
+//! and creature sprites. [`super::baked`] bakes these into the tiles drawn.
 
-use super::{Around, Art, Decor, Goods, ItemLook, PlotLook, Rgb, TreeLook};
+use super::{Goods, ItemLook, PlotLook, Rgb, TreeLook};
 use sim::{
-    CropKind, DigKind, Furniture, ItemKind, Map, MaterialId, Piece, Pos, Shape, Species, Tile,
-    WorkshopKind, ZoneKind, material,
+    CropKind, DigKind, Furniture, ItemKind, MaterialId, Piece, Species, WorkshopKind, ZoneKind,
+    material,
 };
 
-/// Pixels per tile edge.
-const PX: i32 = 16;
+/// Edge of the grid the tile shapes are drawn on; the baked art scales
+/// it up to its own pixel size.
+pub(super) const GRID: i32 = 16;
 
-pub struct Pixel;
-
-impl Art for Pixel {
-    fn px(&self) -> i32 {
-        PX
-    }
-
-    fn paint(&self, map: &Map, decor: Decor, p: Pos, tile: &mut [Rgb]) {
-        draw_tile(map, decor, p, tile);
-    }
-
-    fn sprite_px(&self) -> usize {
-        SPRITE
-    }
-
-    fn citizen(&self) -> Vec<u8> {
-        citizen_sprite()
-    }
-
-    fn animal(&self, species: Species, tame: bool) -> Vec<u8> {
-        animal_sprite(species, tame)
-    }
-}
-
-const OPEN_DARK: Rgb = [18, 20, 28];
-const GLYPH: Rgb = [235, 225, 195];
-const UNKNOWN: Rgb = [34, 32, 38];
-const DIGIT_BACK: Rgb = [16, 16, 20];
+pub(super) const OPEN_DARK: Rgb = [18, 20, 28];
+pub(super) const GLYPH: Rgb = [235, 225, 195];
+pub(super) const UNKNOWN: Rgb = [34, 32, 38];
+pub(super) const DIGIT_BACK: Rgb = [16, 16, 20];
 /// Digit plate of a designation no citizen can reach.
-const UNREACHABLE_BACK: Rgb = [150, 24, 24];
+pub(super) const UNREACHABLE_BACK: Rgb = [150, 24, 24];
 
-const STOCKPILE_HATCH: Rgb = [70, 120, 190];
+pub(super) const STOCKPILE_HATCH: Rgb = [70, 120, 190];
 const FURROW: Rgb = [70, 50, 34];
 const SPROUT: Rgb = [96, 168, 72];
 const GOODS_EDGE: Rgb = [20, 18, 16];
@@ -69,7 +46,7 @@ fn item_glyph(kind: ItemKind) -> [u8; 5] {
 
 /// An item is its shape in its material's colour on a dark plate in the
 /// middle of the tile, with a dot in the corner when more lie under it.
-fn item_pixel(look: ItemLook, px: i32, py: i32) -> Option<Rgb> {
+pub(super) fn item_pixel(look: ItemLook, px: i32, py: i32) -> Option<Rgb> {
     if look.more && (11..=12).contains(&px) && (11..=12).contains(&py) {
         return Some(goods_color(look.material));
     }
@@ -103,7 +80,7 @@ const DIGITS: [[u8; 5]; 7] = [
 
 /// Colour of the priority digit in the tile's top-left corner, if this
 /// pixel belongs to it: a dark plate with the digit on top.
-fn digit_pixel(level: u8, px: i32, py: i32, ink: Rgb, back: Rgb) -> Option<Rgb> {
+pub(super) fn digit_pixel(level: u8, px: i32, py: i32, ink: Rgb, back: Rgb) -> Option<Rgb> {
     if !(1..=5).contains(&px) || !(1..=7).contains(&py) {
         return None;
     }
@@ -207,7 +184,7 @@ fn table_pixel(px: i32, py: i32) -> Option<Rgb> {
     })
 }
 
-fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
+pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
     match piece {
         Furniture::Bed => bed_pixel(px, py),
         Furniture::Workshop(kind) => bench_pixel(kind, px, py),
@@ -216,7 +193,7 @@ fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
     }
 }
 
-fn piece_frame(piece: Furniture) -> Rgb {
+pub(super) fn piece_frame(piece: Furniture) -> Rgb {
     match piece {
         Furniture::Bed => BED_FRAME,
         Furniture::Workshop(_) | Furniture::Chair | Furniture::Table => BENCH_FRAME,
@@ -240,7 +217,7 @@ pub fn zone_color(kind: ZoneKind) -> Rgb {
 }
 
 /// Colour of a goods block if this pixel belongs to one.
-fn goods_pixel(goods: Goods, px: i32, py: i32) -> Option<Rgb> {
+pub(super) fn goods_pixel(goods: Goods, px: i32, py: i32) -> Option<Rgb> {
     GOODS_SLOTS[..usize::from(goods.fill)]
         .iter()
         .find(|&&(x, y)| (x..x + 4).contains(&px) && (y..y + 4).contains(&py))
@@ -263,15 +240,15 @@ pub fn dig_color(kind: DigKind) -> Rgb {
     }
 }
 
-fn scale(c: Rgb, f: f32) -> Rgb {
+pub(super) fn scale(c: Rgb, f: f32) -> Rgb {
     c.map(|v| (f32::from(v) * f).clamp(0.0, 255.0) as u8)
 }
 
-fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+pub(super) fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     [0, 1, 2].map(|i| (f32::from(a[i]) * (1.0 - t) + f32::from(b[i]) * t) as u8)
 }
 
-fn noise(x: i32, y: i32, z: i32) -> u32 {
+pub(super) fn noise(x: i32, y: i32, z: i32) -> u32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1)
         ^ (y as u32).wrapping_mul(0x85EB_CA77)
         ^ (z as u32).wrapping_mul(0xC2B2_AE3D);
@@ -280,172 +257,21 @@ fn noise(x: i32, y: i32, z: i32) -> u32 {
     h ^ (h >> 12)
 }
 
-fn is_stair_glyph(px: i32, py: i32) -> bool {
+pub(super) fn is_stair_glyph(px: i32, py: i32) -> bool {
     (3..=12).contains(&px)
         && (3..=12).contains(&py)
         && ((px - py).abs() <= 0 || (px + py - 15).abs() <= 0)
 }
 
-fn is_ramp_glyph(px: i32, py: i32) -> bool {
+pub(super) fn is_ramp_glyph(px: i32, py: i32) -> bool {
     (4..=11).contains(&py)
         && (2 * px - 15).abs() <= 2 * (py - 4) + 1
         && (py == 11 || (2 * px - 15).abs() >= 2 * (py - 4) - 1)
 }
 
-/// Noise that varies smoothly over `cell` pixels, in 0..1, so ground
-/// shades in patches that run across tile edges.
-fn patches(wx: i32, wy: i32, z: i32, cell: i32) -> f32 {
-    let (gx, gy) = (wx.div_euclid(cell), wy.div_euclid(cell));
-    let (fx, fy) = (
-        wx.rem_euclid(cell) as f32 / cell as f32,
-        wy.rem_euclid(cell) as f32 / cell as f32,
-    );
-    let corner = |x, y| (noise(x, y, z ^ 0x5bd1) % 1024) as f32 / 1023.0;
-    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
-    let (sx, sy) = (smooth(fx), smooth(fy));
-    let top = corner(gx, gy) * (1.0 - sx) + corner(gx + 1, gy) * sx;
-    let bottom = corner(gx, gy + 1) * (1.0 - sx) + corner(gx + 1, gy + 1) * sx;
-    top * (1.0 - sy) + bottom * sy
-}
-
-const GRASS: [Rgb; 3] = [[58, 104, 46], [74, 124, 54], [92, 138, 62]];
-const GRASS_BLADE: Rgb = [128, 168, 80];
-const FLOWERS: [Rgb; 3] = [[232, 214, 110], [214, 128, 160], [236, 236, 228]];
-
-fn grass_pixel(wx: i32, wy: i32, z: i32) -> Rgb {
-    let t = patches(wx, wy, z, 24) * 0.7 + patches(wx, wy, z + 7, 7) * 0.3;
-    let base = if t < 0.5 {
-        mix(GRASS[0], GRASS[1], t * 2.0)
-    } else {
-        mix(GRASS[1], GRASS[2], (t - 0.5) * 2.0)
-    };
-    let n = noise(wx, wy, z);
-    match n % 701 {
-        0..=2 => FLOWERS[(n as usize / 701) % FLOWERS.len()],
-        3..=36 => mix(base, GRASS_BLADE, 0.55),
-        37..=60 => scale(base, 0.82),
-        _ => scale(base, 0.95 + (n % 11) as f32 / 100.0),
-    }
-}
-
-/// Natural rock seen from above: mottled, with darker cracks.
-fn rock_pixel(base: Rgb, wx: i32, wy: i32, z: i32) -> Rgb {
-    let t = patches(wx, wy, z, 10) * 0.6 + patches(wx, wy, z + 3, 4) * 0.4;
-    let crack = (patches(wx, wy, z + 11, 6) - 0.5).abs() < 0.025;
-    let n = noise(wx, wy, z);
-    let c = scale(base, 0.78 + t * 0.34 + (n % 7) as f32 / 100.0);
-    if crack { scale(c, 0.7) } else { c }
-}
-
-/// Dug floor of `base`: packed earth for soil, worn rock otherwise.
-fn floor_pixel(base: Rgb, material: MaterialId, wx: i32, wy: i32, z: i32) -> Rgb {
-    let n = noise(wx, wy, z);
-    let grain = 0.93 + (n % 13) as f32 / 100.0;
-    if material == material::SOIL {
-        let t = patches(wx, wy, z, 9);
-        return scale(base, (0.5 + t * 0.16) * grain);
-    }
-    let t = patches(wx, wy, z, 12);
-    scale(base, (0.5 + t * 0.14) * grain)
-}
-
-/// Colour of pixel (`px`, `py`) inside a tile that is seen directly.
-fn solid_pixel(tile: Tile, p: Pos, px: i32, py: i32, around: Around) -> Rgb {
-    let base = material_color(tile.material());
-    let (wx, wy) = (p.x * PX + px, p.y * PX + py);
-    let n = noise(wx, wy, p.z);
-    let ground = || {
-        let c = if tile.material() == material::SOIL && around.sky {
-            grass_pixel(wx, wy, p.z)
-        } else {
-            floor_pixel(base, tile.material(), wx, wy, p.z)
-        };
-        // Walls cast a short shadow over the floor beside them.
-        match wall_distance(around, px, py) {
-            Some(d) if d < 4 => scale(c, 0.62 + 0.095 * d as f32),
-            _ => c,
-        }
-    };
-    match tile.shape() {
-        Shape::Wall => {
-            let c = if tile.material() == material::BLOCK {
-                let mortar = py % 8 == 0 || (px + if (py / 8) % 2 == 0 { 0 } else { 8 }) % 16 == 0;
-                scale(
-                    base,
-                    if mortar {
-                        0.72
-                    } else {
-                        0.92 + (n % 17) as f32 / 100.0
-                    },
-                )
-            } else if tile.material() == material::ORE && n % 37 < 2 {
-                [222, 182, 64]
-            } else {
-                rock_pixel(base, wx, wy, p.z)
-            };
-            // Lit from the north: a bright lip where the wall meets open
-            // floor above it, a dark one below.
-            let [north, east, south, west] = around.walls;
-            if !north && py < 2 {
-                scale(c, 1.28)
-            } else if !south && py >= PX - 3 {
-                scale(c, 0.55)
-            } else if (!west && px < 1) || (!east && px >= PX - 1) {
-                scale(c, 0.8)
-            } else {
-                c
-            }
-        }
-        Shape::Floor => ground(),
-        Shape::Stair => {
-            if is_stair_glyph(px, py) {
-                GLYPH
-            } else {
-                ground()
-            }
-        }
-        Shape::Ramp => {
-            if is_ramp_glyph(px, py) {
-                GLYPH
-            } else {
-                scale(ground(), 1.08)
-            }
-        }
-        Shape::Open => OPEN_DARK,
-    }
-}
-
-fn unknown_pixel(p: Pos, px: i32, py: i32) -> Rgb {
-    let n = noise(p.x * PX + px, p.y * PX + py, p.z);
-    scale(UNKNOWN, 0.9 + (n % 9) as f32 / 50.0)
-}
-
-/// Colour of an open tile: a faded view of what is below it.
-fn open_pixel(map: &Map, p: Pos, px: i32, py: i32) -> Rgb {
-    match map.get(p.down()) {
-        Some(below) if !below.revealed() => scale(unknown_pixel(p, px, py), 0.6),
-        Some(below) if below.shape() == Shape::Wall => {
-            let base = material_color(below.material());
-            scale(base, 0.42)
-        }
-        Some(below) if below.shape() != Shape::Open => {
-            let around = Around {
-                sky: true,
-                walls: [false; 4],
-            };
-            mix(
-                solid_pixel(below, p.down(), px, py, around),
-                OPEN_DARK,
-                0.45,
-            )
-        }
-        _ => OPEN_DARK,
-    }
-}
-
 /// Dark furrows every fourth row, with a plant on each furrow: a green
 /// sprout while growing, then the crop's colour once ripe.
-fn plot_pixel(look: PlotLook, px: i32, py: i32) -> Option<Rgb> {
+pub(super) fn plot_pixel(look: PlotLook, px: i32, py: i32) -> Option<Rgb> {
     let furrow = py % 4 == 1;
     let plant = furrow && px % 4 == 2;
     match look.crop {
@@ -465,13 +291,13 @@ pub fn crop_color(kind: CropKind) -> Rgb {
 
 /// A sapling is a small tuft, a grown tree a round crown over a trunk.
 /// Trees marked for felling get notched corners.
-fn tree_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
-    let edge = |v: i32| !(2..=PX - 3).contains(&v);
+pub(super) fn tree_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
+    let edge = |v: i32| !(2..=GRID - 3).contains(&v);
     let corner = edge(px) && edge(py);
     if look.marked && corner {
         return Some(FELL_MARK);
     }
-    let (dx, dy) = (px * 2 - (PX - 1), py * 2 - (PX - 1));
+    let (dx, dy) = (px * 2 - (GRID - 1), py * 2 - (GRID - 1));
     let d2 = dx * dx + dy * dy;
     if look.grown {
         if d2 <= 13 * 13 {
@@ -489,13 +315,13 @@ fn tree_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
 }
 
 /// The ground a grown tree's crown shades, offset down and to the right.
-fn tree_shadow(px: i32, py: i32) -> bool {
-    let (dx, dy) = (px * 2 - (PX + 2), py * 2 - (PX + 2));
+pub(super) fn tree_shadow(px: i32, py: i32) -> bool {
+    let (dx, dy) = (px * 2 - (GRID + 2), py * 2 - (GRID + 2));
     dx * dx + dy * dy <= 13 * 13
 }
 
 /// Lights a crown from the top left and clumps its leaves, varied per tree.
-fn shade_leaf(c: Rgb, seed: u32, px: i32, py: i32) -> Rgb {
+pub(super) fn shade_leaf(c: Rgb, seed: u32, px: i32, py: i32) -> Rgb {
     if c != LEAVES && c != LEAVES_DARK {
         return c;
     }
@@ -505,92 +331,9 @@ fn shade_leaf(c: Rgb, seed: u32, px: i32, py: i32) -> Rgb {
     } else {
         hue
     };
-    let light = 1.18 - (px + py) as f32 / (2 * PX) as f32 * 0.42;
+    let light = 1.18 - (px + py) as f32 / (2 * GRID) as f32 * 0.42;
     let clump = noise(px / 3 + seed as i32, py / 3, 9) % 4;
     scale(base, light * (0.9 + clump as f32 * 0.06))
-}
-
-/// Paints the tile at `p` into `out`, `PX` by `PX`, top row first.
-/// Unrevealed tiles are drawn as unknown rock. Stockpile tiles are
-/// hatched, zones tinted, furniture drawn on top and goods are blocks, one per
-/// ten units. Designations get a
-/// dashed border in their kind's colour and a priority digit; live ones are
-/// also tinted, blueprints are not.
-fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [Rgb]) {
-    let tile = map.get(p).expect("inside the map");
-    let around = Around::of(map, p);
-    let tree_seed = noise(p.x, p.y, p.z ^ 0x7ee);
-    for py in 0..PX {
-        for px in 0..PX {
-            let mut c = if !tile.revealed() {
-                unknown_pixel(p, px, py)
-            } else if tile.shape() == Shape::Open {
-                open_pixel(map, p, px, py)
-            } else {
-                solid_pixel(tile, p, px, py, around)
-            };
-            if decor.stockpile && (px + py) % 4 == 0 {
-                c = mix(c, STOCKPILE_HATCH, 0.5);
-            }
-            if let Some(kind) = decor.zone {
-                c = mix(c, zone_color(kind), 0.25);
-            }
-            if let Some(t) = decor.plot.and_then(|l| plot_pixel(l, px, py)) {
-                c = t;
-            }
-            if let Some(t) = decor.tree {
-                if t.grown && tree_shadow(px, py) {
-                    c = scale(c, 0.68);
-                }
-                if let Some(t) = tree_pixel(t, px, py) {
-                    c = shade_leaf(t, tree_seed, px, py);
-                }
-            }
-            if let Some(b) = decor.piece.and_then(|f| piece_pixel(f, px, py)) {
-                c = b;
-            }
-            match decor.site {
-                Some(Piece::Furniture(f))
-                    if piece_pixel(f, px, py) == Some(piece_frame(f)) && (px + py) % 4 < 2 =>
-                {
-                    c = mix(c, piece_frame(f), 0.7);
-                }
-                Some(Piece::Wall) if (1..PX - 1).contains(&px) && (1..PX - 1).contains(&py) => {
-                    let ring = px == 1 || py == 1 || px == PX - 2 || py == PX - 2;
-                    if ring && (px + py) % 4 < 2 {
-                        c = mix(c, goods_color(material::BLOCK), 0.8);
-                    }
-                }
-                _ => {}
-            }
-            if let Some(g) = decor.goods.and_then(|g| goods_pixel(g, px, py)) {
-                c = g;
-            }
-            if let Some(i) = decor.item.and_then(|i| item_pixel(i, px, py)) {
-                c = i;
-            }
-            if let Some(mark) = decor.mark {
-                let back = if mark.unreachable {
-                    UNREACHABLE_BACK
-                } else {
-                    DIGIT_BACK
-                };
-                let color = dig_color(mark.kind);
-                let edge = px == 0 || py == 0 || px == PX - 1 || py == PX - 1;
-                let dash = (px + py) % 6 < 3;
-                c = if let Some(d) = digit_pixel(mark.priority.level(), px, py, color, back) {
-                    d
-                } else if edge && dash {
-                    color
-                } else if mark.blueprint {
-                    c
-                } else {
-                    mix(c, color, 0.3)
-                };
-            }
-            out[(py * PX + px) as usize] = c;
-        }
-    }
 }
 
 /// Tame animals are drawn paler than their wild kin.
@@ -740,17 +483,19 @@ pub fn animal_sprite(species: Species, tame: bool) -> Vec<u8> {
     )
 }
 
-/// Pixels from (`px`, `py`) to the nearest side that borders a wall.
-fn wall_distance(around: Around, px: i32, py: i32) -> Option<i32> {
-    let to = [py, PX - 1 - px, PX - 1 - py, px];
-    (0..4).filter(|&i| around.walls[i]).map(|i| to[i]).min()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::render::*;
-    use sim::Rng;
+    use sim::{Map, Pos, Rng, Shape, Tile};
+    use std::sync::OnceLock;
+
+    const PX: i32 = baked::PX;
+
+    fn art() -> &'static Baked {
+        static ART: OnceLock<Baked> = OnceLock::new();
+        ART.get_or_init(Baked::new)
+    }
 
     #[test]
     fn trees_draw_a_crown_or_a_tuft_and_marked_corners() {
@@ -782,29 +527,24 @@ mod tests {
 
     #[test]
     fn soil_under_the_sky_is_grass_and_walls_shade_the_floor_beside_them() {
-        let mut map = Map::layered(1, 1, 1, 8, &mut Rng::new(1));
+        let mut map = seen_map(8);
+        let stone = Tile::new(material::STONE, Shape::Wall).with_revealed(true);
+        let (roofed, beside) = (Pos::new(10, 10, 8), Pos::new(4, 10, 8));
+        map.set(roofed.up(), stone);
+        map.set(beside.offset(-1, 0, 0), stone);
+        let out = level(&map, 8, &[]);
         let green = |c: Rgb| c[1] > c[0] && c[1] > c[2];
-        let open = Pos::new(4, 4, 8);
-        let soil = map.get(open).unwrap();
-        let pixel = |map: &Map, p: Pos, px, py| solid_pixel(soil, p, px, py, Around::of(map, p));
-        assert!(green(pixel(&map, open, 8, 8)));
-
-        let roofed = Pos::new(10, 10, 8);
-        map.set(roofed.up(), Tile::new(material::STONE, Shape::Wall));
+        assert!(green(pixel(&map, &out, 4, 4, 8, 8)));
         assert!(
-            !green(pixel(&map, roofed, 8, 8)),
+            !green(pixel(&map, &out, 10, 10, 8, 8)),
             "a roof turns grass to earth"
         );
-
-        let beside = Pos::new(4, 10, 8);
-        map.set(
-            beside.offset(-1, 0, 0),
-            Tile::new(material::STONE, Shape::Wall),
+        let near = pixel(&map, &out, 4, 10, 0, 8);
+        let far = pixel(&map, &out, 4, 10, 15, 8);
+        assert!(
+            brightness(near) < brightness(far) * 8 / 10,
+            "{near:?} against {far:?}"
         );
-        let near = pixel(&map, beside, 0, 8);
-        let far = pixel(&map, beside, 15, 8);
-        let lum = |c: Rgb| c.iter().map(|&v| u32::from(v)).sum::<u32>();
-        assert!(lum(near) < lum(far) * 8 / 10, "{near:?} against {far:?}");
     }
 
     #[test]
@@ -865,11 +605,13 @@ mod tests {
         let (sx, sy, _) = map.size();
         let mut out = vec![0; (sx * PX * sy * PX * 4) as usize];
         let d = designations(map, marks.iter().copied(), z);
-        draw_level(&Pixel, map, &d, z, &mut out);
+        draw_level(art(), map, &d, z, &mut out);
         out
     }
 
+    /// The pixel at (`px`, `py`) on the design grid of tile (`x`, `y`).
     fn pixel(map: &Map, out: &[u8], x: i32, y: i32, px: i32, py: i32) -> Rgb {
+        let (px, py) = (px * PX / GRID, py * PX / GRID);
         let row = (map.size().0 * PX) as usize;
         let i = ((y * PX + py) as usize * row + (x * PX + px) as usize) * 4;
         [out[i], out[i + 1], out[i + 2]]
@@ -888,10 +630,10 @@ mod tests {
             7,
         );
         let mut whole = vec![0; (map.size().0 * PX * map.size().1 * PX * 4) as usize];
-        draw_level(&Pixel, &map, &marks, 7, &mut whole);
+        draw_level(art(), &map, &marks, 7, &mut whole);
         let side = (CHUNK * PX) as usize;
         let mut chunk = vec![0; side * side * 4];
-        draw_chunk(&Pixel, &map, &marks, 7, (0, 0), &mut chunk);
+        draw_chunk(art(), &map, &marks, 7, (0, 0), &mut chunk);
         let row = (map.size().0 * PX) as usize;
         for y in 0..side {
             assert_eq!(
@@ -1010,8 +752,8 @@ mod tests {
         let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
         map.set(Pos::new(2, 2, 3), Tile::new(material::ORE, Shape::Wall));
         let out = level(&map, 3, &[]);
-        let ore: Vec<Rgb> = (0..PX)
-            .flat_map(|py| (0..PX).map(move |px| (px, py)))
+        let ore: Vec<Rgb> = (0..GRID)
+            .flat_map(|py| (0..GRID).map(move |px| (px, py)))
             .map(|(px, py)| pixel(&map, &out, 2, 2, px, py))
             .collect();
         assert!(
@@ -1031,7 +773,7 @@ mod tests {
             z,
         );
         let mut out = vec![0; (sx * PX * sy * PX * 4) as usize];
-        draw_level(&Pixel, map, &decor, z, &mut out);
+        draw_level(art(), map, &decor, z, &mut out);
         out
     }
 
@@ -1116,7 +858,7 @@ mod tests {
                 8,
             );
             let mut out = vec![0; (sx * PX * sy * PX * 4) as usize];
-            draw_level(&Pixel, &map, &decor, 8, &mut out);
+            draw_level(art(), &map, &decor, 8, &mut out);
             out
         };
         let plain = draw(&[], &[], &[]);

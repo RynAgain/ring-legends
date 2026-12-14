@@ -2,6 +2,7 @@
 //! the client glides each sprite across the step over the ticks the step
 //! takes, so movement reads as walking rather than hopping.
 
+use crate::render::TILE;
 use bevy::prelude::*;
 use sim::Pos;
 use std::hash::{Hash, Hasher};
@@ -10,9 +11,9 @@ use std::hash::{Hash, Hasher};
 /// wall) jump instead of sliding across the map.
 const MAX_GLIDE: i32 = 3;
 /// How far a creature stands from its tile's centre, in world units.
-const SPREAD: f32 = 3.0;
+const SPREAD: f32 = TILE as f32 * 3.0 / 16.0;
 /// Height of the walking bob, in world units.
-const BOB: f32 = 1.5;
+const BOB: f32 = TILE as f32 * 1.5 / 16.0;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct Glide {

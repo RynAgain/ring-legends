@@ -1432,7 +1432,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
     commands.spawn((Camera2d, MainCamera));
 
     let size = sim.world.map().size();
-    let art: Box<dyn render::Art> = Box::new(render::Pixel);
+    let art: Box<dyn render::Art> = Box::new(render::Baked::new());
     let side = (CHUNK * art.px()) as u32;
     let mut chunks = Vec::new();
     for cy in 0..sy / CHUNK {
@@ -3032,7 +3032,7 @@ mod tests {
         }
         let world = &sim.world;
         use render::Art;
-        let art = render::Pixel;
+        let art = render::Baked::new();
         let (tile, sprite) = (art.px() as usize, art.sprite_px());
         let side = tile * sx as usize;
         for z in [SURFACE, SURFACE - 1] {
