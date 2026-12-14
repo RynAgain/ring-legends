@@ -201,6 +201,7 @@ impl World {
     fn kill(&mut self, cid: CitizenId, need: Need) {
         self.abandon(cid);
         self.disown(cid);
+        self.forget_crafter(cid);
         let citizen = self.citizens.remove(cid).expect("live");
         self.reach_version += 1;
         self.events.push(Event::CitizenDied {

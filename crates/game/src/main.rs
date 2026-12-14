@@ -190,6 +190,9 @@ enum Action {
     /// One more or one fewer order at the workshop under the pointer.
     MoreOrders,
     FewerOrders,
+    /// Adds the selected citizen to the profile of the workshop under the
+    /// pointer, or takes them off.
+    ToggleAllowed,
 }
 
 /// Housing policies the client offers, each a labor first and then
@@ -372,7 +375,8 @@ impl View {
             | Action::CycleHousing
             | Action::AssignRoom
             | Action::MoreOrders
-            | Action::FewerOrders => {}
+            | Action::FewerOrders
+            | Action::ToggleAllowed => {}
         }
     }
 
@@ -396,6 +400,15 @@ impl View {
                 (z.kind == ZoneKind::Bedroom).then_some(Command::AssignBedroom {
                     zone,
                     citizen: self.selected,
+                })
+            }
+            Action::ToggleAllowed => {
+                let (at, citizen) = (self.hover?, self.selected?);
+                let shop = world.workshops().get(&at)?;
+                Some(Command::SetAllowed {
+                    at,
+                    citizen,
+                    allowed: !shop.allowed.contains(&citizen),
                 })
             }
             Action::MoreOrders | Action::FewerOrders => {
@@ -472,7 +485,8 @@ impl View {
             | Action::CycleHousing
             | Action::AssignRoom
             | Action::MoreOrders
-            | Action::FewerOrders => false,
+            | Action::FewerOrders
+            | Action::ToggleAllowed => false,
         }
     }
 }
@@ -891,6 +905,7 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
     let orders = [
         (KeyCode::Equal, Action::MoreOrders),
         (KeyCode::Minus, Action::FewerOrders),
+        (KeyCode::KeyJ, Action::ToggleAllowed),
     ]
     .into_iter()
     .filter(|_| shift);
@@ -1363,7 +1378,8 @@ fn hud(
             | Action::MirrorStamp
             | Action::AssignRoom
             | Action::MoreOrders
-            | Action::FewerOrders => continue,
+            | Action::FewerOrders
+            | Action::ToggleAllowed => continue,
         };
         if text.0 != s {
             text.0 = s;
@@ -1487,13 +1503,18 @@ fn hud(
             (Some(&piece), Some(shop)) => {
                 let recipe = shop.kind.recipe();
                 s += &format!(
-                    ", {}: {} {} from {} {}, {} orders (Shift = / Shift -){}",
+                    ", {}: {} {} from {} {}, {} orders (Shift = / Shift -), {} (Shift J){}",
                     piece_name(Piece::Furniture(piece)),
                     recipe.makes,
                     render::material_name(recipe.output),
                     recipe.cost,
                     render::material_name(recipe.input),
                     shop.orders,
+                    match shop.allowed.len() {
+                        0 => "any crafter".to_string(),
+                        1 => "1 citizen allowed".to_string(),
+                        n => format!("{n} citizens allowed"),
+                    },
                     if shop.worker.is_some() {
                         ", being worked"
                     } else {
@@ -2062,5 +2083,43 @@ mod tests {
         sim.world.submit(more);
         sim.world.apply_pending();
         assert_eq!(sim.world.workshops()[&at].orders, 1);
+    }
+
+    #[test]
+    fn shift_j_toggles_the_selected_citizen_at_the_workshop() {
+        let mut sim = new_sim(0);
+        let mut view = test_view();
+        let at = Pos::new(1, 1, SURFACE);
+        sim.world.submit(Command::PlaceFurniture {
+            area: Area::single(at),
+            furniture: Furniture::Workshop(WorkshopKind::Stonecutter),
+        });
+        sim.world.apply_pending();
+        view.hover = Some(at);
+        assert_eq!(view.world_command(Action::ToggleAllowed, &sim.world), None);
+        let citizen = sim.world.citizens().iter().next().unwrap().0;
+        view.selected = Some(citizen);
+        let add = view
+            .world_command(Action::ToggleAllowed, &sim.world)
+            .unwrap();
+        assert_eq!(
+            add,
+            Command::SetAllowed {
+                at,
+                citizen,
+                allowed: true
+            }
+        );
+        sim.world.submit(add);
+        sim.world.apply_pending();
+        assert!(sim.world.workshops()[&at].allowed.contains(&citizen));
+        assert_eq!(
+            view.world_command(Action::ToggleAllowed, &sim.world),
+            Some(Command::SetAllowed {
+                at,
+                citizen,
+                allowed: false
+            })
+        );
     }
 }

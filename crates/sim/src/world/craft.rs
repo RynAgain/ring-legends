@@ -1,10 +1,12 @@
 //! Workshops. A workshop is furniture, planned and built like a bed. It
 //! holds a count of orders. A citizen with the crafting labor fetches the
 //! recipe's input a load at a time, works it at the bench and leaves the
-//! product there, where haulers pick it up like any loose goods.
+//! product there, where haulers pick it up like any loose goods. A
+//! workshop's profile can name who may work there.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::haul::Waiting;
 use super::{CitizenId, Fetch, Furniture, World};
 use crate::{Event, Labors, MaterialId, Pos, material};
 
@@ -50,7 +52,7 @@ impl WorkshopKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workshop {
     pub kind: WorkshopKind,
     /// Orders still to make.
@@ -59,6 +61,8 @@ pub struct Workshop {
     pub held: u16,
     pub worker: Option<CitizenId>,
     pub progress: u32,
+    /// The citizens who may work here. Empty lets in every crafter.
+    pub allowed: BTreeSet<CitizenId>,
 }
 
 impl Workshop {
@@ -69,11 +73,16 @@ impl Workshop {
             held: 0,
             worker: None,
             progress: 0,
+            allowed: BTreeSet::new(),
         }
     }
 
     pub fn supplied(&self) -> bool {
         self.held >= self.kind.recipe().cost
+    }
+
+    pub fn admits(&self, cid: CitizenId) -> bool {
+        self.allowed.is_empty() || self.allowed.contains(&cid)
     }
 }
 
@@ -98,13 +107,13 @@ impl World {
     /// Removes the workshop at `at`, sending its crafter off and putting
     /// the input it held back on the ground.
     pub(super) fn drop_workshop(&mut self, at: Pos) {
-        let Some(shop) = self.workshops.get(&at).copied() else {
+        let Some(worker) = self.workshops.get(&at).map(|w| w.worker) else {
             return;
         };
-        if let Some(cid) = shop.worker {
+        if let Some(cid) = worker {
             self.drop_craft(cid);
         }
-        self.workshops.remove(&at);
+        let shop = self.workshops.remove(&at).expect("checked");
         self.drop_goods(at, shop.kind.recipe().input, shop.held);
     }
 
@@ -117,6 +126,35 @@ impl World {
         self.rooms_version += 1;
         if let Some(cid) = worker {
             self.drop_craft(cid);
+        }
+    }
+
+    /// Adds `citizen` to or takes them off the profile of the workshop at
+    /// `at`. A crafter the profile no longer admits stops.
+    pub(super) fn set_allowed(&mut self, at: Pos, citizen: CitizenId, allowed: bool) {
+        if allowed && self.citizens.get(citizen).is_none() {
+            return;
+        }
+        let Some(shop) = self.workshops.get_mut(&at) else {
+            return;
+        };
+        if allowed {
+            shop.allowed.insert(citizen);
+        } else {
+            shop.allowed.remove(&citizen);
+        }
+        self.rooms_version += 1;
+        if let Some(cid) = shop.worker.filter(|&cid| !shop.admits(cid)) {
+            self.drop_craft(cid);
+        }
+    }
+
+    /// Takes a citizen who is gone off every workshop profile.
+    pub(super) fn forget_crafter(&mut self, cid: CitizenId) {
+        for shop in self.workshops.values_mut() {
+            if shop.allowed.remove(&cid) {
+                self.rooms_version += 1;
+            }
         }
     }
 
@@ -152,7 +190,8 @@ impl World {
     /// A supplied workshop gets its nearest crafter. One still short
     /// looks for its nearest pile of input, and the crafter nearest that
     /// pile fetches from it. As with builds, regions with no crafter or
-    /// no input left are skipped without a search.
+    /// no input left are skipped without a search, and so are workshops
+    /// whose profile admits nobody waiting there.
     pub(super) fn assign_crafts(&mut self) {
         if self.workshops.is_empty() {
             return;
@@ -176,15 +215,16 @@ impl World {
             if waiting.is_empty() || trips == CRAFT_TRIPS_PER_PASS {
                 break;
             }
-            let shop = self.workshops[&p];
+            let shop = &self.workshops[&p];
+            let (recipe, supplied, held) = (shop.kind.recipe(), shop.supplied(), shop.held);
+            let allowed = shop.allowed.clone();
             let Some(region) = self.reach.region(&self.map, p) else {
                 continue;
             };
-            if !waiting.any_in(region) {
+            if !waiting.any_in(region) || !self.admits_waiting(&allowed, region, &waiting) {
                 continue;
             }
-            let recipe = shop.kind.recipe();
-            let (meet, fetch) = if shop.supplied() {
+            let (meet, fetch) = if supplied {
                 (p, None)
             } else {
                 let Some(left) = supplies
@@ -195,17 +235,19 @@ impl World {
                 };
                 let mut path = std::mem::take(&mut self.scratch_path);
                 let input = recipe.input;
-                let want = recipe.cost - shop.held;
+                let want = recipe.cost - held;
                 let found = self.supply_for(p, |m| if m == input { want } else { 0 }, &mut path);
                 self.scratch_path = path;
                 let fetch = found.expect("the region has unreserved input");
                 *left -= u32::from(fetch.amount);
                 (fetch.from, Some(fetch))
             };
-            let (cid, path) = self
-                .nearest_waiting(meet, 1, &mut waiting)
-                .pop()
-                .expect("the region has a crafter waiting");
+            let found = if allowed.is_empty() {
+                self.nearest_waiting(meet, 1, &mut waiting).pop()
+            } else {
+                self.nearest_allowed(meet, &allowed, &mut waiting)
+            };
+            let (cid, path) = found.expect("the region has a crafter waiting");
             trips += 1;
             if let Some(fetch) = fetch {
                 self.reserve(fetch);
@@ -253,13 +295,13 @@ impl World {
                 });
             }
             None => {
-                let shop = self.workshops[&craft.shop];
-                let recipe = shop.kind.recipe();
+                let shop = &self.workshops[&craft.shop];
+                let (recipe, held) = (shop.kind.recipe(), shop.held);
                 if !shop.supplied() {
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
                     let input = recipe.input;
-                    let want = recipe.cost - shop.held;
+                    let want = recipe.cost - held;
                     let found =
                         self.supply_for(at, |m| if m == input { want } else { 0 }, &mut path);
                     self.citizens.get_mut(cid).expect("live").path = path;
@@ -297,9 +339,26 @@ impl World {
         }
     }
 
+    /// Whether a citizen the profile admits waits in `region`. An open
+    /// profile admits anyone.
+    fn admits_waiting(
+        &self,
+        allowed: &BTreeSet<CitizenId>,
+        region: u32,
+        waiting: &Waiting,
+    ) -> bool {
+        allowed.is_empty()
+            || allowed.iter().any(|&cid| {
+                self.citizens.get(cid).is_some_and(|c| {
+                    waiting.holds(c.pos, cid) && self.reach.region(&self.map, c.pos) == Some(region)
+                })
+            })
+    }
+
     /// A workshop record for every workshop piece and no other, input
     /// within the recipe, each crafter and workshop pointing at each
-    /// other.
+    /// other, profiles naming only live citizens and admitting the
+    /// crafter.
     pub(super) fn workshops_consistent(&self) -> Result<(), Pos> {
         for (&p, piece) in &self.furniture {
             let kind = match piece {
@@ -318,7 +377,12 @@ impl World {
                     .and_then(|c| c.craft)
                     .is_some_and(|c| c.shop == p)
             });
-            if !self.furniture.contains_key(&p) || shop.held > recipe.cost || !worker {
+            let admitted = shop.worker.is_none_or(|cid| shop.admits(cid))
+                && shop
+                    .allowed
+                    .iter()
+                    .all(|&cid| self.citizens.get(cid).is_some());
+            if !self.furniture.contains_key(&p) || shop.held > recipe.cost || !worker || !admitted {
                 return Err(p);
             }
         }

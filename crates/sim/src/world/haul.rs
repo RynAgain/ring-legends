@@ -57,6 +57,10 @@ impl Waiting {
         self.left[region as usize] > 0
     }
 
+    pub(super) fn holds(&self, at: Pos, cid: CitizenId) -> bool {
+        self.at.get(&at).is_some_and(|ids| ids.contains(&cid))
+    }
+
     fn left_in(&self, region: u32) -> usize {
         self.left[region as usize] as usize
     }
@@ -376,6 +380,31 @@ impl World {
             return Vec::new();
         };
         let n = n.min(waiting.left_in(region));
+        self.take_nearest(pile, region, n, waiting, |_| true)
+    }
+
+    /// The waiting citizen out of `allowed` nearest to `pile`, taken off
+    /// `waiting`, with their path to it. Callers check one of them waits
+    /// in the pile's region first, or the search covers all of it.
+    pub(super) fn nearest_allowed(
+        &mut self,
+        pile: Pos,
+        allowed: &BTreeSet<CitizenId>,
+        waiting: &mut Waiting,
+    ) -> Option<(CitizenId, Vec<Pos>)> {
+        let region = self.reach.region(&self.map, pile)?;
+        self.take_nearest(pile, region, 1, waiting, |cid| allowed.contains(&cid))
+            .pop()
+    }
+
+    fn take_nearest(
+        &mut self,
+        pile: Pos,
+        region: u32,
+        n: usize,
+        waiting: &mut Waiting,
+        keep: impl Fn(CitizenId) -> bool,
+    ) -> Vec<(CitizenId, Vec<Pos>)> {
         if n == 0 {
             return Vec::new();
         }
@@ -384,8 +413,13 @@ impl World {
         let at = &mut waiting.at;
         self.search.best(&self.map, pile, &mut back, 0, |p| {
             let here = at.get_mut(&p)?;
-            while !here.is_empty() && taken.len() < n {
-                taken.push((here.remove(0), p));
+            let mut i = 0;
+            while i < here.len() && taken.len() < n {
+                if keep(here[i]) {
+                    taken.push((here.remove(i), p));
+                } else {
+                    i += 1;
+                }
             }
             if here.is_empty() {
                 at.remove(&p);

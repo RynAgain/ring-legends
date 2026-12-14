@@ -368,6 +368,11 @@ impl World {
             }
             Command::PlanWall { area } => self.plan(area, Piece::Wall),
             Command::SetOrders { at, orders } => self.set_orders(at, orders),
+            Command::SetAllowed {
+                at,
+                citizen,
+                allowed,
+            } => self.set_allowed(at, citizen, allowed),
             Command::SetZone { area, zone } => self.set_zone(area, zone),
             Command::AssignBedroom { zone, citizen } => self.assign_bedroom(zone, citizen),
             Command::SetHousing { housing } => self.set_housing(housing),
@@ -1017,6 +1022,10 @@ impl World {
             h.write(u64::from(w.orders) << 16 | u64::from(w.held));
             h.write(w.worker.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(w.progress));
+            h.write(w.allowed.len() as u64);
+            for c in &w.allowed {
+                h.write(u64::from(c.index()) << 32 | u64::from(c.generation()));
+            }
         }
         for (&p, &f) in &self.planned_sites {
             h.pos(p);

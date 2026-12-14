@@ -220,6 +220,15 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 let at = shops[shop_rng.range_i32(0, shops.len() as i32) as usize];
                 let orders = shop_rng.range_i32(0, 9) as u16;
                 world.submit(Command::SetOrders { at, orders });
+                let ids: Vec<_> = world.citizens().iter().map(|(id, _)| id).collect();
+                if !ids.is_empty() && shop_rng.chance(0.3) {
+                    let citizen = ids[shop_rng.range_i32(0, ids.len() as i32) as usize];
+                    world.submit(Command::SetAllowed {
+                        at,
+                        citizen,
+                        allowed: shop_rng.chance(0.6),
+                    });
+                }
             }
         }
         if tick % 800 == 400 {

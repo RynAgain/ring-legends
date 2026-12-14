@@ -263,6 +263,13 @@ pub enum Command {
         at: Pos,
         orders: u16,
     },
+    /// Adds a citizen to the profile of the workshop at `at`, or takes
+    /// them off. While the profile names anyone, only they work there.
+    SetAllowed {
+        at: Pos,
+        citizen: CitizenId,
+        allowed: bool,
+    },
     /// Replaces the zones the area touches with one zone, or none.
     SetZone {
         area: Area,

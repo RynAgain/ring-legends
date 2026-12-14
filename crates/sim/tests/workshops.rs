@@ -110,7 +110,7 @@ fn a_crafter_fetches_input_and_makes_each_order() {
     }));
     assert_eq!(on_ground(&w, material::STONE), 1);
     assert_eq!(on_ground(&w, material::BLOCK), 4);
-    let shop = w.workshops()[&SHOP];
+    let shop = &w.workshops()[&SHOP];
     assert_eq!((shop.held, shop.worker, shop.progress), (0, None, 0));
     let c = w.citizens().iter().next().unwrap().1;
     assert!(c.idle());
@@ -221,4 +221,127 @@ fn digging_out_a_workshop_puts_its_input_back_down() {
     run(&mut w, 3_000, |w| w.workshops().is_empty());
     assert!(w.furniture().is_empty());
     assert_eq!(stone(&w), 5);
+}
+
+fn citizen(w: &World, x: i32) -> sim::CitizenId {
+    w.citizens()
+        .iter()
+        .find(|(_, c)| c.pos == Pos::new(x, 0, 5))
+        .unwrap()
+        .0
+}
+
+fn allow(w: &mut World, citizen: sim::CitizenId, allowed: bool) {
+    w.submit(Command::SetAllowed {
+        at: SHOP,
+        citizen,
+        allowed,
+    });
+}
+
+#[test]
+fn only_citizens_on_the_profile_work_the_shop() {
+    let mut w = room(2, 5);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    w.apply_pending();
+    let (near, far) = (citizen(&w, 1), citizen(&w, 0));
+    allow(&mut w, far, true);
+    orders(&mut w, 2);
+    let mut workers = Vec::new();
+    let events = run(&mut w, 5_000, |w| {
+        workers.extend(w.workshops()[&SHOP].worker);
+        w.workshops()[&SHOP].orders == 0
+    });
+    assert_eq!(crafted(&events), 2);
+    assert!(!workers.is_empty());
+    assert!(workers.iter().all(|&c| c == far), "{workers:?} vs {near:?}");
+}
+
+#[test]
+fn taking_the_crafter_off_the_profile_stops_them_and_keeps_every_unit() {
+    let mut w = room(2, 5);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    w.apply_pending();
+    let (a, b) = (citizen(&w, 0), citizen(&w, 1));
+    allow(&mut w, a, true);
+    orders(&mut w, 2);
+    run(&mut w, 3_000, |w| w.workshops()[&SHOP].worker == Some(a));
+    allow(&mut w, b, true);
+    allow(&mut w, a, false);
+    run(&mut w, 1, |_| false);
+    let held = w.citizens().get(a).unwrap();
+    assert!(held.craft.is_none());
+    assert_ne!(w.workshops()[&SHOP].worker, Some(a));
+    assert_eq!(stone(&w), 5);
+    let mut workers = Vec::new();
+    let events = run(&mut w, 5_000, |w| {
+        workers.extend(w.workshops()[&SHOP].worker);
+        w.workshops()[&SHOP].orders == 0
+    });
+    assert_eq!(crafted(&events), 2);
+    assert!(workers.iter().all(|&c| c == b));
+}
+
+#[test]
+fn a_profile_of_nobody_waiting_leaves_the_shop_idle_and_emptying_it_reopens() {
+    let mut w = room(1, 5);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    w.apply_pending();
+    let cid = citizen(&w, 0);
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: Labors::MINING,
+    });
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(1, 0, 5),
+    });
+    w.apply_pending();
+    allow(&mut w, cid, true);
+    orders(&mut w, 1);
+    run(&mut w, 500, |_| false);
+    assert!(w.workshops()[&SHOP].worker.is_none());
+    assert_eq!(w.workshops()[&SHOP].held, 0);
+    allow(&mut w, cid, false);
+    let events = run(&mut w, 3_000, |w| w.workshops()[&SHOP].orders == 0);
+    assert_eq!(crafted(&events), 1);
+}
+
+#[test]
+fn the_dead_leave_every_profile() {
+    let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+    for x in 0..8 {
+        map.set(Pos::new(x, 0, 5), Tile::new(material::STONE, Shape::Floor));
+    }
+    map.reveal_from([Pos::new(0, 0, 5)]);
+    let mut w = World::new(map);
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(0, 0, 5),
+    });
+    w.submit(Command::PlaceFurniture {
+        area: Area::single(Pos::new(3, 0, 5)),
+        furniture: Furniture::Workshop(WorkshopKind::Smelter),
+    });
+    w.apply_pending();
+    let cid = w.citizens().iter().next().unwrap().0;
+    w.submit(Command::SetAllowed {
+        at: Pos::new(3, 0, 5),
+        citizen: cid,
+        allowed: true,
+    });
+    w.apply_pending();
+    assert_eq!(w.workshops()[&Pos::new(3, 0, 5)].allowed.len(), 1);
+    let events = run(&mut w, 200_000, |w| w.citizens().is_empty());
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::CitizenDied { citizen, .. } if *citizen == cid))
+    );
+    assert!(w.workshops()[&Pos::new(3, 0, 5)].allowed.is_empty());
+    w.submit(Command::SetAllowed {
+        at: Pos::new(3, 0, 5),
+        citizen: cid,
+        allowed: true,
+    });
+    w.apply_pending();
+    assert!(w.workshops()[&Pos::new(3, 0, 5)].allowed.is_empty());
 }
