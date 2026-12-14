@@ -264,6 +264,7 @@ impl World {
         self.release_hauls(|h| h.touches(p));
         self.release_builds(|b| b.fetch.is_some_and(|f| !f.carrying && f.from == p));
         self.release_crafts(|c| c.fetch.is_some_and(|f| !f.carrying && f.from == p));
+        self.release_farms(|f| f.seed.is_some_and(|s| !s.carrying && s.from == p));
         if self.stockpile.remove(&p) {
             self.goods_version += 1;
             self.prune_links();
@@ -676,6 +677,7 @@ impl World {
                 .build
                 .and_then(|b| b.fetch)
                 .or(c.craft.and_then(|c| c.fetch))
+                .or(c.farm.and_then(|f| f.seed))
             else {
                 continue;
             };

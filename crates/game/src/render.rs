@@ -181,6 +181,8 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::CURED => "cured meat",
         material::SUNROOT => "sunroot",
         material::DIMCAP => "dimcap",
+        material::SUNROOT_SEED => "sunroot seed",
+        material::DIMCAP_SEED => "dimcap spore",
         _ => "unknown",
     }
 }
@@ -198,6 +200,8 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::CURED => [150, 90, 60],
         material::SUNROOT => [232, 176, 56],
         material::DIMCAP => [178, 150, 214],
+        material::SUNROOT_SEED => [196, 168, 108],
+        material::DIMCAP_SEED => [140, 128, 160],
         m => scale(material_color(m), 1.3),
     }
 }

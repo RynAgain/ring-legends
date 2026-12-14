@@ -19,6 +19,8 @@ pub mod material {
     pub const CURED: MaterialId = 11;
     pub const SUNROOT: MaterialId = 12;
     pub const DIMCAP: MaterialId = 13;
+    pub const SUNROOT_SEED: MaterialId = 14;
+    pub const DIMCAP_SEED: MaterialId = 15;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

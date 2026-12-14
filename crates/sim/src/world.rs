@@ -21,7 +21,10 @@ pub use build::{
 pub use craft::{
     CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Workshop, WorkshopKind,
 };
-pub use farm::{Crop, CropKind, FARM_TRIPS_PER_PASS, Farm, HARVEST_TICKS, PLANT_TICKS, Plot};
+pub use farm::{
+    Crop, CropKind, FARM_TRIPS_PER_PASS, Farm, HARVEST_TICKS, PLANT_TICKS, Plot, SEASON_TICKS,
+    Season,
+};
 pub use haul::{CARRY, GATHER, GATHER_REACH, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use housing::{Housing, HousingRule};
 pub use hunt::{
@@ -1217,6 +1220,10 @@ impl World {
             if let Some(f) = c.farm {
                 h.pos(f.plot);
                 h.write(u64::from(f.progress));
+                if let Some(s) = f.seed {
+                    h.pos(s.from);
+                    h.write(u64::from(s.carrying));
+                }
             }
         }
         for (&p, &i) in &self.placed {

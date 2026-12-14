@@ -13,8 +13,8 @@ use render::{Goods, ItemLook, Mark, PlotLook, TILE, TreeLook};
 use sim::{
     AnimalId, Area, BUILD_TICKS, CHUNK, CitizenId, Command, CropKind, DigKind, DigOrder, Event,
     Furniture, Housing, HousingRule, ItemKind, Labors, Link, Map, Need, Piece, Pos, Priority,
-    Product, Quality, Recipe, Rng, Select, Shape, Species, Stage, Stamp, WorkshopKind, World,
-    ZoneKind, material,
+    Product, Quality, Recipe, Rng, Season, Select, Shape, Species, Stage, Stamp, WorkshopKind,
+    World, ZoneKind, material,
 };
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
@@ -26,6 +26,8 @@ const START_CITIZENS: i32 = 7;
 const START_ANIMALS: usize = 12;
 /// Food and drink brought along at embark, in units of one meal or drink.
 const START_SUPPLIES: u16 = 150;
+/// Seeds of each crop brought along at embark.
+const START_SEEDS: u16 = 20;
 /// Ticks per real second at each speed.
 const SPEEDS: [f32; 3] = [10.0, 30.0, 90.0];
 /// Longest frame the simulation catches up on, so a stall does not turn
@@ -175,6 +177,15 @@ fn linked_text(tiles: usize) -> String {
         0 => "anywhere".to_string(),
         1 => "1 linked tile".to_string(),
         n => format!("{n} linked tiles"),
+    }
+}
+
+fn season_name(season: Season) -> &'static str {
+    match season {
+        Season::Spring => "Spring",
+        Season::Summer => "Summer",
+        Season::Autumn => "Autumn",
+        Season::Winter => "Winter",
     }
 }
 
@@ -791,6 +802,13 @@ fn new_sim(seed: u64) -> Sim {
             at: Pos::new(sx / 2 + dx, sy / 2 + 2, SURFACE),
             material,
             amount: START_SUPPLIES,
+        });
+    }
+    for (dx, material) in [(-1, material::SUNROOT_SEED), (1, material::DIMCAP_SEED)] {
+        world.submit(Command::AddGoods {
+            at: Pos::new(sx / 2 + dx, sy / 2 + 3, SURFACE),
+            material,
+            amount: START_SEEDS,
         });
     }
     world.apply_pending();
@@ -1669,10 +1687,12 @@ fn hud(
         format!("{}x", sim.speed + 1)
     };
     let mut s = format!(
-        "z {} ({depth})   Tool: {}   Speed: {speed}   Tick {}\nCitizens {}   Dig jobs {} ({} waiting, {} planned, {} unreachable)",
+        "z {} ({depth})   Tool: {}   Speed: {speed}   Tick {}   {}, year {}\nCitizens {}   Dig jobs {} ({} waiting, {} planned, {} unreachable)",
         view.z,
         view.tool.name(),
         world.tick(),
+        season_name(world.season()),
+        Season::year(world.tick()),
         world.citizens().len(),
         world.jobs().len(),
         world.open_jobs(),
@@ -1686,12 +1706,13 @@ fn hud(
         .map(|pile| u32::from(pile.amount))
         .sum();
     s += &format!(
-        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Crops {}   Plots {}   Meat {}   Cured {}   Carcasses {}   Wood {}   Blocks {}   Metal {}   Items {}   Trees {}   Animals {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
+        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Crops {}   Seeds {}   Plots {}   Meat {}   Cured {}   Carcasses {}   Wood {}   Blocks {}   Metal {}   Items {}   Trees {}   Animals {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
         world.loose_goods(),
         world.stockpile().len(),
         world.stock(material::FOOD),
         world.stock(material::DRINK),
         world.stock(material::SUNROOT) + world.stock(material::DIMCAP),
+        world.stock(material::SUNROOT_SEED) + world.stock(material::DIMCAP_SEED),
         world.farms().len(),
         world.stock(material::MEAT),
         world.stock(material::CURED),
@@ -1783,8 +1804,15 @@ fn hud(
             );
         }
         if let Some(plot) = world.farms().get(&p) {
-            let crop = world.crop_for(p).map_or("", |k| crop_name(k));
+            let kind = world.crop_for(p);
+            let crop = kind.map_or("", crop_name);
             s += &match plot.crop {
+                None if kind.is_some_and(|k| !k.plants_in(world.season())) => {
+                    format!(", farm plot for {crop}, planted in spring and summer")
+                }
+                None if kind.is_some_and(|k| world.stock(k.seed()) == 0) => {
+                    format!(", farm plot for {crop}, no seed")
+                }
                 None => format!(", farm plot for {crop}, to plant"),
                 Some(c) if c.ripe() => format!(", ripe {}", crop_name(c.kind)),
                 Some(c) => format!(

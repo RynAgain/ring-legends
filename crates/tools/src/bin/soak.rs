@@ -109,6 +109,20 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         );
         world.submit(Command::SpawnAnimal { at, species });
     }
+    for material in [material::SUNROOT_SEED, material::DIMCAP_SEED] {
+        for _ in 0..4 {
+            let at = Pos::new(
+                farm_rng.range_i32(0, sx),
+                farm_rng.range_i32(0, sy),
+                SURFACE,
+            );
+            world.submit(Command::AddGoods {
+                at,
+                material,
+                amount: 10,
+            });
+        }
+    }
     for _ in 0..args.citizens {
         let at = Pos::new(rng.range_i32(0, sx), rng.range_i32(0, sy), SURFACE);
         world.submit(Command::SpawnCitizen { at });

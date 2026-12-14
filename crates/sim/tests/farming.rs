@@ -1,6 +1,6 @@
 use sim::{
     Area, Command, CropKind, DigKind, DigOrder, Event, GROW_PERIOD, Map, MaterialId, Pos, Rng,
-    Shape, Tile, World, material,
+    SEASON_TICKS, Season, Shape, Tile, World, material,
 };
 
 fn on_ground(w: &World, m: MaterialId) -> u32 {
@@ -17,6 +17,19 @@ fn farm(w: &mut World, at: Pos) {
         on: true,
     });
     w.apply_pending();
+}
+
+fn goods(w: &mut World, at: Pos, material: MaterialId, amount: u16) {
+    w.submit(Command::AddGoods {
+        at,
+        material,
+        amount,
+    });
+    w.apply_pending();
+}
+
+fn planted(e: &Event) -> bool {
+    matches!(e, Event::Planted { .. })
 }
 
 fn harvested(e: &Event) -> bool {
@@ -66,6 +79,7 @@ fn a_farmer_plants_a_surface_plot_and_harvests_sunroot() {
     });
     let plot = Pos::new(6, 6, z);
     farm(&mut w, plot);
+    goods(&mut w, Pos::new(3, 3, z), material::SUNROOT_SEED, 1);
     assert_eq!(w.crop_for(plot), Some(CropKind::Sunroot));
     w.submit(Command::SetStockpile {
         area: Area::single(plot),
@@ -86,6 +100,64 @@ fn a_farmer_plants_a_surface_plot_and_harvests_sunroot() {
         CropKind::Sunroot.harvest().into()
     );
     assert!(w.farms()[&plot].crop.is_none());
+    assert_eq!(
+        on_ground(&w, material::SUNROOT_SEED),
+        CropKind::Sunroot.seeds().into()
+    );
+}
+
+#[test]
+fn without_a_seed_nothing_is_planted() {
+    let z = 10;
+    let mut w = World::new(Map::layered(1, 1, 1, z, &mut Rng::new(1)));
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(0, 0, z),
+    });
+    farm(&mut w, Pos::new(6, 6, z));
+    goods(&mut w, Pos::new(3, 3, z), material::DIMCAP_SEED, 5);
+    assert!(!run(&mut w, 600, planted).iter().any(planted));
+    assert!(
+        w.farms()
+            .values()
+            .all(|p| p.crop.is_none() && p.farmer.is_none())
+    );
+    assert_eq!(on_ground(&w, material::DIMCAP_SEED), 5);
+}
+
+#[test]
+fn sunroot_waits_for_spring_while_dimcap_is_planted_in_winter() {
+    assert_eq!(Season::at(3 * SEASON_TICKS), Season::Winter);
+    let z = 10;
+    let mut w = World::new(Map::layered(1, 1, 1, z, &mut Rng::new(1)));
+    while w.tick() < 3 * SEASON_TICKS {
+        w.step();
+    }
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(0, 0, z),
+    });
+    for material in [material::FOOD, material::DRINK] {
+        goods(&mut w, Pos::new(1, i32::from(material), z), material, 200);
+    }
+    let plot = Pos::new(6, 6, z);
+    farm(&mut w, plot);
+    goods(&mut w, Pos::new(3, 3, z), material::SUNROOT_SEED, 1);
+    let events = run(&mut w, SEASON_TICKS - 100, planted);
+    assert!(!events.iter().any(planted), "planted at {}", w.tick());
+    let events = run(&mut w, 600, planted);
+    assert!(events.iter().any(planted));
+    assert_eq!(w.season(), Season::Spring);
+
+    let mut w = cave();
+    while w.tick() < 3 * SEASON_TICKS {
+        w.step();
+    }
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(4, 5, 5),
+    });
+    farm(&mut w, Pos::new(6, 5, 5));
+    goods(&mut w, Pos::new(5, 5, 5), material::DIMCAP_SEED, 1);
+    assert!(run(&mut w, 300, planted).iter().any(planted));
+    assert_eq!(w.season(), Season::Winter);
 }
 
 #[test]
@@ -96,6 +168,7 @@ fn a_roofed_stone_plot_grows_dimcap() {
     });
     let plot = Pos::new(6, 5, 5);
     farm(&mut w, plot);
+    goods(&mut w, Pos::new(5, 5, 5), material::DIMCAP_SEED, 1);
     assert_eq!(w.crop_for(plot), Some(CropKind::Dimcap));
     let ripe = u64::from(CropKind::Dimcap.ripe_at()) * GROW_PERIOD;
     run(&mut w, ripe + 500, harvested);

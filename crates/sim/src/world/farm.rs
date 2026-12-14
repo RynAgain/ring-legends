@@ -4,19 +4,49 @@
 //! - under the open sky, on soil, a plot grows sunroot,
 //! - under a roof, on soil or stone, it grows dimcap, a cave crop.
 //!
-//! A citizen with the farming labor plants an empty plot, and once the
-//! crop is ripe harvests it, leaving the crop on the plot for haulers.
-//! Crops grow one step every growth pass, with the trees. Both crops are
-//! eaten as they are. Seeds and seasons come later, so planting needs
-//! nothing and a plot grows all year.
+//! A citizen with the farming labor fetches a seed and plants an empty
+//! plot, and once the crop is ripe harvests it, leaving the crop on the
+//! plot and its seeds nearby for haulers. Crops grow one step every
+//! growth pass, with the trees. Both crops are eaten as they are.
+//!
+//! The year has four seasons. Sunroot is planted in spring and summer,
+//! and ripens well before winter; dimcap, out of the weather, is planted
+//! all year.
 
-use super::{CitizenId, World};
+use super::{CitizenId, Fetch, World};
 use crate::{Area, Event, Labors, MaterialId, Pos, Shape, material};
 
 pub const PLANT_TICKS: u32 = 15;
 pub const HARVEST_TICKS: u32 = 15;
 /// Farmers one assignment pass sends out.
 pub const FARM_TRIPS_PER_PASS: usize = 4;
+pub const SEASON_TICKS: u64 = 5_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Season {
+    Spring,
+    Summer,
+    Autumn,
+    Winter,
+}
+
+impl Season {
+    pub const ALL: [Season; 4] = [
+        Season::Spring,
+        Season::Summer,
+        Season::Autumn,
+        Season::Winter,
+    ];
+
+    pub fn at(tick: u64) -> Season {
+        Season::ALL[(tick / SEASON_TICKS % 4) as usize]
+    }
+
+    /// The year a tick falls in, from 1.
+    pub fn year(tick: u64) -> u64 {
+        tick / (SEASON_TICKS * 4) + 1
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CropKind {
@@ -37,6 +67,26 @@ impl CropKind {
         match self {
             CropKind::Sunroot => material::SUNROOT,
             CropKind::Dimcap => material::DIMCAP,
+        }
+    }
+
+    pub fn seed(self) -> MaterialId {
+        match self {
+            CropKind::Sunroot => material::SUNROOT_SEED,
+            CropKind::Dimcap => material::DIMCAP_SEED,
+        }
+    }
+
+    /// Seeds one harvest gives, more than the one planted, so a farm can
+    /// spread.
+    pub fn seeds(self) -> u16 {
+        2
+    }
+
+    pub fn plants_in(self, season: Season) -> bool {
+        match self {
+            CropKind::Sunroot => matches!(season, Season::Spring | Season::Summer),
+            CropKind::Dimcap => true,
         }
     }
 
@@ -67,17 +117,13 @@ pub struct Plot {
     pub farmer: Option<CitizenId>,
 }
 
-impl Plot {
-    fn needs_work(&self) -> bool {
-        self.farmer.is_none() && self.crop.is_none_or(|c| c.ripe())
-    }
-}
-
 /// A farmer's work on one plot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Farm {
     pub plot: Pos,
     pub progress: u32,
+    /// The seed being fetched or carried to an empty plot.
+    pub seed: Option<Fetch>,
 }
 
 impl World {
@@ -89,6 +135,10 @@ impl World {
     /// harvested, so clients know when to redraw.
     pub fn farms_version(&self) -> u64 {
         self.farms_version
+    }
+
+    pub fn season(&self) -> Season {
+        Season::at(self.tick)
     }
 
     /// The crop a plot on `p` would grow, if `p` can be farmed at all.
@@ -150,9 +200,7 @@ impl World {
         };
         self.farms_version += 1;
         if let Some(cid) = plot.farmer {
-            let c = self.citizens.get_mut(cid).expect("farmers are live");
-            c.farm = None;
-            c.path.clear();
+            self.drop_farm(cid);
         }
     }
 
@@ -169,21 +217,34 @@ impl World {
         }
     }
 
-    /// Sends idle farmers to the nearest plots to plant or harvest.
-    /// Regions with no farmer waiting are skipped without a search.
+    /// Sends idle farmers to harvest ripe plots, and to fetch a seed for
+    /// empty plots whose crop is planted this season. Regions with no
+    /// farmer waiting, or no seed for the crop, are skipped without a
+    /// search.
     pub(super) fn assign_farms(&mut self) {
-        let work: Vec<Pos> = self
+        let season = self.season();
+        let work: Vec<(Pos, Option<CropKind>)> = self
             .farms
             .iter()
-            .filter(|(_, plot)| plot.needs_work())
-            .map(|(&p, _)| p)
+            .filter(|(_, plot)| plot.farmer.is_none())
+            .filter_map(|(&p, plot)| match plot.crop {
+                Some(c) => c.ripe().then_some((p, None)),
+                None => self
+                    .crop_for(p)
+                    .filter(|k| k.plants_in(season))
+                    .map(|k| (p, Some(k))),
+            })
             .collect();
         if work.is_empty() {
             return;
         }
         let mut waiting = self.waiting(Labors::FARMING);
+        if waiting.is_empty() {
+            return;
+        }
+        let mut supplies = None;
         let mut trips = 0;
-        for p in work {
+        for (p, sow) in work {
             if waiting.is_empty() || trips == FARM_TRIPS_PER_PASS {
                 break;
             }
@@ -193,24 +254,66 @@ impl World {
             if !waiting.any_in(region) {
                 continue;
             }
-            let Some((cid, path)) = self.nearest_waiting(p, 1, &mut waiting).pop() else {
+            let seed = match sow {
+                None => None,
+                Some(kind) => {
+                    let supplies = supplies.get_or_insert_with(|| self.unreserved_by_region());
+                    let left = supplies.entry((region, kind.seed())).or_default();
+                    if *left == 0 {
+                        continue;
+                    }
+                    *left -= 1;
+                    let mut path = std::mem::take(&mut self.scratch_path);
+                    let want = kind.seed();
+                    let found = self.supply_for(p, |m| u16::from(m == want), |_| true, &mut path);
+                    self.scratch_path = path;
+                    Some(found.expect("the region has a seed"))
+                }
+            };
+            let meet = seed.map_or(p, |s| s.from);
+            let Some((cid, path)) = self.nearest_waiting(meet, 1, &mut waiting).pop() else {
                 continue;
             };
             trips += 1;
+            if let Some(seed) = seed {
+                self.reserve(seed);
+            }
             self.farms.get_mut(&p).expect("listed").farmer = Some(cid);
             let c = self.citizens.get_mut(cid).expect("live");
             c.path = path;
             c.farm = Some(Farm {
                 plot: p,
                 progress: 0,
+                seed,
             });
         }
     }
 
-    /// Plants or harvests the plot under a farmer.
+    /// Picks up a seed, or plants or harvests the plot under a farmer.
     pub(super) fn work_farm(&mut self, cid: CitizenId) {
         let c = self.citizens.get_mut(cid).expect("live");
         let (at, farm) = (c.pos, c.farm.expect("called for farmers"));
+        if let Some(seed) = farm.seed
+            && !seed.carrying
+        {
+            if at != seed.from {
+                self.drop_farm(cid);
+                return;
+            }
+            let found = self.pick_up(cid, seed, farm.plot);
+            self.citizens.get_mut(cid).expect("live").farm = Some(Farm {
+                seed: Some(Fetch {
+                    carrying: true,
+                    ..seed
+                }),
+                ..farm
+            });
+            if !found {
+                self.drop_farm(cid);
+            }
+            return;
+        }
+        let c = self.citizens.get_mut(cid).expect("live");
         if at != farm.plot {
             self.drop_farm(cid);
             return;
@@ -229,6 +332,11 @@ impl World {
             return;
         }
         c.farm = None;
+        if crop.is_none() && farm.seed.is_none() {
+            // Assigned to harvest, but the crop is gone.
+            self.farms.get_mut(&at).expect("listed").farmer = None;
+            return;
+        }
         let kind = self.crop_for(at).expect("unfarmable plots are dropped");
         let plot = self.farms.get_mut(&at).expect("listed");
         plot.farmer = None;
@@ -242,6 +350,7 @@ impl World {
                 plot.crop = None;
                 let amount = crop.kind.harvest();
                 self.drop_goods(at, crop.kind.material(), amount);
+                self.drop_goods(at, crop.kind.seed(), crop.kind.seeds());
                 self.goods_version += 1;
                 self.events.push(Event::Harvested {
                     at,
@@ -258,8 +367,24 @@ impl World {
             return;
         };
         c.path.clear();
+        let at = c.pos;
         if let Some(plot) = self.farms.get_mut(&farm.plot) {
             plot.farmer = None;
+        }
+        if let Some(seed) = farm.seed {
+            self.release_fetch(at, seed);
+        }
+    }
+
+    pub(super) fn release_farms(&mut self, affected: impl Fn(&Farm) -> bool) {
+        let hit: Vec<CitizenId> = self
+            .citizens
+            .iter()
+            .filter(|(_, c)| c.farm.as_ref().is_some_and(&affected))
+            .map(|(id, _)| id)
+            .collect();
+        for cid in hit {
+            self.drop_farm(cid);
         }
     }
 
