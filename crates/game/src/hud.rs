@@ -1,0 +1,581 @@
+//! Text the HUD shows: the top line, the box about what is under the
+//! pointer and who is selected, and the side panels.
+
+use super::*;
+use sim::{Citizen, MaterialId, Tile};
+
+/// The one line along the top of the window.
+pub(crate) fn top_line(sim: &Sim, view: &View) -> String {
+    let world = &sim.world;
+    let speed = if sim.paused {
+        "PAUSED".to_string()
+    } else {
+        format!("Speed {}", sim.speed + 1)
+    };
+    let depth = match view.z - SURFACE {
+        0 => "Surface".to_string(),
+        d if d < 0 => format!("{} below the surface", -d),
+        d => format!("{d} above the surface"),
+    };
+    let supply = |need: Need| -> u32 { need.relief().iter().map(|&m| world.stock(m)).sum() };
+    format!(
+        "{}, year {}     {speed}     {depth}     Citizens {}     Food {}     Drink {}",
+        season_name(world.season()),
+        Season::year(world.tick()),
+        world.citizens().len(),
+        supply(Need::Hunger),
+        supply(Need::Thirst),
+    )
+}
+
+/// What the box above the toolbar says, or nothing when it has nothing
+/// to say.
+pub(crate) fn info_text(sim: &Sim, view: &View) -> String {
+    let world = &sim.world;
+    let mut lines = Vec::new();
+    if view.tool != Tool::Select {
+        lines.push(view.tool.name().to_string());
+    }
+    if let (Some(a), Some(b)) = (view.drag_start, view.hover) {
+        let size = |a: i32, b: i32| (a - b).abs() + 1;
+        lines.push(format!(
+            "Box {} x {} x {} levels",
+            size(a.x, b.x),
+            size(a.y, b.y),
+            size(a.z, b.z)
+        ));
+    }
+    if view.tool == Tool::Stamp
+        && let Some(stamp) = view.current_stamp()
+    {
+        let (w, h, d) = stamp.size();
+        let n = match (view.drag_start, view.hover) {
+            (Some(a), Some(b)) => stamps::copies(stamp, Area::new(a, b)).len(),
+            _ => 1,
+        };
+        lines.push(format!(
+            "Stamp {}: {w} x {h}, {d} level{}, {n} cop{}",
+            stamp.name(),
+            if d == 1 { "" } else { "s" },
+            if n == 1 { "y" } else { "ies" }
+        ));
+    }
+    if let Some(status) = &view.status {
+        lines.push(status.clone());
+    }
+    if let Some(p) = view.hover
+        && let Some(tile) = world.map().get(p)
+    {
+        lines.push(tile_text(world, view, p, tile));
+    }
+    if let Some((id, c)) = view
+        .selected
+        .and_then(|id| world.citizens().get(id).map(|c| (id, c)))
+    {
+        lines.push(format!(
+            "Citizen {} at ({}, {}, {}): {}",
+            c.arrived + 1,
+            c.pos.x,
+            c.pos.y,
+            c.pos.z,
+            doing(world, id, c)
+        ));
+        lines.push(format!(
+            "{}   {}",
+            if world.bedroom_of(id).is_some() {
+                "Has a bedroom"
+            } else {
+                "No bedroom"
+            },
+            Need::ALL
+                .map(|need| {
+                    format!(
+                        "{} {} ({} ticks to next)",
+                        need_name(need),
+                        stage_name(c.needs.stage(need)),
+                        c.needs.ticks_to_next(need)
+                    )
+                })
+                .join("   ")
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Everything known about one tile.
+fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
+    let lost = world.unreachable_jobs();
+    let mut s = String::new();
+    let shape = match tile.shape() {
+        Shape::Open => "open space",
+        Shape::Wall => "wall",
+        Shape::Floor => "floor",
+        Shape::Stair => "stairs",
+        Shape::Ramp => "ramp",
+    };
+    let what = if !tile.revealed() {
+        "unexplored rock".to_string()
+    } else if tile.shape() == Shape::Open {
+        shape.to_string()
+    } else {
+        format!("{} {shape}", render::material_name(tile.material()))
+    };
+    s += &format!("{what} at ({}, {}, {})", p.x, p.y, p.z);
+    if world.stockpile().contains(&p) {
+        s += ", stockpile";
+    }
+    for (_, a) in world.animals().iter().filter(|(_, a)| a.pos == p) {
+        s += &format!(
+            ", a {}{}{}{}{}",
+            if a.tame() { "tame " } else { "" },
+            a.species.name(),
+            if a.fleeing { " running away" } else { "" },
+            match a.order {
+                Some(AnimalOrder::Tame) => ", to tame",
+                Some(AnimalOrder::Slaughter) => ", to slaughter",
+                None => "",
+            },
+            match (a.hunter, a.lured()) {
+                (Some(_), true) => ", being tamed",
+                (Some(_), false) => ", hunted",
+                (None, _) => "",
+            }
+        );
+    }
+    if let Some(plot) = world.farms().get(&p) {
+        let kind = world.crop_for(p);
+        let crop = kind.map_or("", crop_name);
+        s += &match plot.crop {
+            None if kind.is_some_and(|k| !k.plants_in(world.season())) => {
+                format!(", farm plot for {crop}, planted in spring and summer")
+            }
+            None if kind.is_some_and(|k| world.stock(k.seed()) == 0) => {
+                format!(", farm plot for {crop}, no seed")
+            }
+            None => format!(", farm plot for {crop}, to plant"),
+            Some(c) if c.ripe() => format!(", ripe {}", crop_name(c.kind)),
+            Some(c) => format!(
+                ", {} growing ({}%)",
+                crop_name(c.kind),
+                u32::from(c.growth) * 100 / u32::from(c.kind.ripe_at())
+            ),
+        };
+        if plot.farmer.is_some() {
+            s += ", being worked";
+        }
+    }
+    if let Some(tree) = world.trees().get(&p) {
+        s += if tree.grown() { ", tree" } else { ", sapling" };
+        if tree.marked {
+            s += if tree.feller.is_some() {
+                " being felled"
+            } else {
+                " marked for felling"
+            };
+        }
+    }
+    let items: Vec<String> = world
+        .items_at(p)
+        .iter()
+        .filter_map(|&id| world.items().get(id))
+        .map(|i| {
+            format!(
+                "{} {} {}",
+                quality_name(i.quality),
+                render::material_name(i.material),
+                item_name(i.kind)
+            )
+        })
+        .collect();
+    if !items.is_empty() {
+        s += &format!(", {}", items.join(", "));
+    }
+    match (world.furniture().get(&p), world.workshops().get(&p)) {
+        (Some(&Furniture::Bed), _) => s += ", bed",
+        (Some(&piece @ (Furniture::Chair | Furniture::Table)), _) => {
+            let made = world
+                .placed_items()
+                .get(&p)
+                .and_then(|&id| world.items().get(id))
+                .map_or(String::new(), |i| {
+                    format!(
+                        " ({} {})",
+                        quality_name(i.quality),
+                        render::material_name(i.material)
+                    )
+                });
+            s += &format!(", {}{made}", piece_name(Piece::Furniture(piece)));
+        }
+        (Some(&piece), Some(shop)) => {
+            let recipe = shop.recipe();
+            let recipes = shop.kind.recipes().len();
+            let product = product_text(recipe);
+            let (_, kept) = product.split_once(' ').expect("count then name");
+            s += &format!(
+                ", {}: {product} from {} {}{}, {} orders (Shift = / Shift -), {} (Shift ] / Shift [), {} (Shift J), input from {}, products to {} (Shift K / Shift L picks it for linking){}",
+                piece_name(Piece::Furniture(piece)),
+                recipe.cost,
+                render::material_name(recipe.input),
+                if recipes > 1 {
+                    format!(
+                        " (recipe {} of {recipes}, Shift R for next)",
+                        shop.recipe + 1
+                    )
+                } else {
+                    String::new()
+                },
+                shop.orders,
+                match shop.keep {
+                    0 => "no standing order".to_string(),
+                    n => format!("keep {n} {kept}"),
+                },
+                match shop.allowed.len() {
+                    0 => "any crafter".to_string(),
+                    1 => "1 citizen allowed".to_string(),
+                    n => format!("{n} citizens allowed"),
+                },
+                linked_text(shop.links(Link::TakeFrom).len()),
+                linked_text(shop.links(Link::GiveTo).len()),
+                if shop.worker.is_some() {
+                    ", being worked"
+                } else {
+                    ""
+                }
+            );
+        }
+        _ => {}
+    }
+    if world.stockpile().contains(&p)
+        && let Some(at) = view.shop
+        && let (Some(&piece), Some(shop)) = (world.furniture().get(&at), world.workshops().get(&at))
+    {
+        let state = |link| {
+            if shop.links(link).contains(&p) {
+                "unlink"
+            } else {
+                "link"
+            }
+        };
+        s += &format!(
+            ", Shift K to {} as input, Shift L to {} for products of the {} at ({}, {}, {})",
+            state(Link::TakeFrom),
+            state(Link::GiveTo),
+            piece_name(Piece::Furniture(piece)),
+            at.x,
+            at.y,
+            at.z
+        );
+    }
+    if let Some(site) = world.sites().get(&p) {
+        let brought = match (site.piece.item(), site.item) {
+            (Some(_), Some(_)) => "brought".to_string(),
+            (Some(_), None) => "waiting".to_string(),
+            (None, _) => format!("{} of {} brought", site.brought(), site.piece.units()),
+        };
+        s += &format!(
+            ", {} to build ({brought}: {}{})",
+            piece_name(site.piece),
+            cost_text(site.piece),
+            if site.builder.is_some() {
+                ", being worked"
+            } else {
+                ""
+            }
+        );
+    }
+    if let Some((_, zone)) = world.zone_at(p) {
+        s += match (zone.kind, zone.owner) {
+            (ZoneKind::Bedroom, Some(o)) if view.selected == Some(o) => {
+                if zone.locked {
+                    ", bedroom (selected citizen's, given by hand)"
+                } else {
+                    ", bedroom (selected citizen's)"
+                }
+            }
+            (ZoneKind::Bedroom, Some(_)) if zone.locked => ", bedroom (taken, given by hand)",
+            (ZoneKind::Bedroom, Some(_)) => ", bedroom (taken)",
+            (ZoneKind::Bedroom, None) => ", bedroom (free)",
+            (ZoneKind::Dormitory, _) => ", dormitory",
+        };
+    } else if world.furniture().get(&p) == Some(&Furniture::Bed) {
+        s += " (not in a bedroom or dormitory, so unused)";
+    }
+    if let Some(pile) = world.piles().get(&p).filter(|pile| pile.amount > 0) {
+        s += &format!(
+            "   {} {} on the ground",
+            pile.amount,
+            render::material_name(pile.material)
+        );
+    }
+    if let Some((id, job)) = world.jobs().iter().find(|(_, j)| j.target == p) {
+        s += &format!(
+            "   designated: {}, priority {}{}",
+            dig_name(job.kind),
+            job.priority.level(),
+            if lost.contains(&id) {
+                ", no citizen can reach it"
+            } else if job.blueprint {
+                ", planned only"
+            } else if job.worker.is_some() {
+                ", being worked"
+            } else {
+                ""
+            }
+        );
+    }
+    s
+}
+
+/// What a citizen is busy with, in a few words.
+pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
+    let mut s = String::new();
+    match c.job.and_then(|j| world.jobs().get(j)) {
+        _ if world.asleep(id) => {
+            s += if world.furniture().get(&c.pos) == Some(&Furniture::Bed) {
+                "Sleeping in a bed"
+            } else {
+                "Sleeping on the ground"
+            }
+        }
+        _ if c.errand.is_some() => {
+            let e = c.errand.expect("checked");
+            let verb = match e.need {
+                Need::Hunger => "eat",
+                Need::Thirst => "drink",
+                Need::Sleep => "sleep",
+            };
+            s += &format!(
+                "Going to {verb} at ({}, {}, {}), {} steps away",
+                e.at.x,
+                e.at.y,
+                e.at.z,
+                c.path.len()
+            );
+        }
+        Some(job) => {
+            s += &format!(
+                "{} at ({}, {}, {}), {}",
+                dig_name(job.kind),
+                job.target.x,
+                job.target.y,
+                job.target.z,
+                if c.path.is_empty() {
+                    format!("working {}%", job.progress * 100 / sim::DIG_TICKS)
+                } else {
+                    format!("{} steps away", c.path.len())
+                }
+            );
+        }
+        None => match c.haul {
+            Some(h) => {
+                let (verb, at) = if h.carrying {
+                    ("Carrying", h.to)
+                } else {
+                    ("Fetching", h.from)
+                };
+                s += &format!(
+                    "{verb} {} {} to ({}, {}, {})",
+                    h.amount,
+                    render::material_name(h.material),
+                    at.x,
+                    at.y,
+                    at.z
+                );
+            }
+            None => match c.build {
+                Some(b) => {
+                    let site = b.site;
+                    let piece = world
+                        .sites()
+                        .get(&site)
+                        .map_or("piece", |s| piece_name(s.piece));
+                    s += &match b.fetch {
+                        Some(f) => format!(
+                            "{} {} {} for a {piece} at ({}, {}, {})",
+                            if f.carrying { "Carrying" } else { "Fetching" },
+                            f.amount,
+                            render::material_name(f.material),
+                            site.x,
+                            site.y,
+                            site.z
+                        ),
+                        None => format!(
+                            "Building a {piece} at ({}, {}, {}), {}",
+                            site.x,
+                            site.y,
+                            site.z,
+                            match world.sites().get(&site) {
+                                Some(st) if c.path.is_empty() => {
+                                    format!("{}%", st.progress * 100 / BUILD_TICKS)
+                                }
+                                _ => format!("{} steps away", c.path.len()),
+                            }
+                        ),
+                    };
+                }
+                None => match (
+                    c.craft,
+                    c.craft.and_then(|k| world.workshops().get(&k.shop)),
+                ) {
+                    (Some(k), Some(shop)) => {
+                        let at = k.shop;
+                        let name = piece_name(Piece::Furniture(Furniture::Workshop(shop.kind)));
+                        s += &match k.fetch {
+                            Some(f) => format!(
+                                "{} {} {} for the {name} at ({}, {}, {})",
+                                if f.carrying { "Carrying" } else { "Fetching" },
+                                f.amount,
+                                render::material_name(f.material),
+                                at.x,
+                                at.y,
+                                at.z
+                            ),
+                            None if c.path.is_empty() => format!(
+                                "Working at the {name} at ({}, {}, {}), {}%",
+                                at.x,
+                                at.y,
+                                at.z,
+                                shop.progress * 100 / shop.recipe().ticks
+                            ),
+                            None => format!(
+                                "Going to the {name} at ({}, {}, {}), {} steps away",
+                                at.x,
+                                at.y,
+                                at.z,
+                                c.path.len()
+                            ),
+                        };
+                    }
+                    _ => s += "idle",
+                },
+            },
+        },
+    }
+    s
+}
+
+/// One line per citizen for the citizen panel, in arrival order.
+pub(crate) fn citizen_lines(world: &World) -> Vec<(CitizenId, String)> {
+    let mut all: Vec<_> = world.citizens().iter().collect();
+    all.sort_by_key(|(_, c)| c.arrived);
+    all.into_iter()
+        .map(|(id, c)| {
+            let mut line = format!("Citizen {}: {}", c.arrived + 1, doing(world, id, c));
+            for need in Need::ALL {
+                let stage = c.needs.stage(need);
+                if stage != Stage::Fine {
+                    line += &format!(", {} {}", need_name(need), stage_name(stage));
+                }
+            }
+            (id, line)
+        })
+        .collect()
+}
+
+/// The stock panel: goods first, then the state of the colony.
+pub(crate) fn stock_text(sim: &Sim) -> String {
+    let world = &sim.world;
+    let count = |list: &[(&str, &[MaterialId])]| {
+        list.iter()
+            .map(|(name, ms)| {
+                let n: u32 = ms.iter().map(|&m| world.stock(m)).sum();
+                format!("  {name:<12} {n:>5}")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let food = count(&[
+        ("Meals", &[material::MEAL]),
+        ("Food", &[material::FOOD]),
+        ("Cured meat", &[material::CURED]),
+        ("Meat", &[material::MEAT]),
+        ("Carcasses", &[material::CARCASS]),
+        ("Crops", &[material::SUNROOT, material::DIMCAP]),
+        ("Seeds", &[material::SUNROOT_SEED, material::DIMCAP_SEED]),
+        ("Drink", &[material::DRINK]),
+        ("Brew", &[material::BREW]),
+    ]);
+    let goods = count(&[
+        ("Wood", &[material::WOOD]),
+        ("Blocks", &[material::BLOCK]),
+        ("Metal", &[material::METAL]),
+    ]);
+    let stored: u32 = world
+        .stockpile()
+        .iter()
+        .filter_map(|p| world.piles().get(p))
+        .map(|pile| u32::from(pile.amount))
+        .sum();
+    let beds = world
+        .furniture()
+        .values()
+        .filter(|&&f| f == Furniture::Bed)
+        .count();
+    let rooms = world
+        .zones()
+        .iter()
+        .filter(|(_, z)| z.kind == ZoneKind::Bedroom);
+    let (bedrooms, taken) = rooms.fold((0, 0), |(n, t), (_, z)| {
+        (n + 1, t + usize::from(z.owner.is_some()))
+    });
+    let lines = [
+        "Food and drink".to_string(),
+        food,
+        "\nMaterials".to_string(),
+        goods,
+        format!("  {:<12} {:>5}", "Items", world.items().len()),
+        format!(
+            "  {:<12} {:>5}   {stored} in {} stockpile tiles",
+            "Loose goods",
+            world.loose_goods(),
+            world.stockpile().len()
+        ),
+        "\nColony".to_string(),
+        format!(
+            "  Dig jobs {} ({} waiting, {} planned, {} unreachable)",
+            world.jobs().len(),
+            world.open_jobs(),
+            world.jobs().iter().filter(|(_, j)| j.blueprint).count(),
+            world.unreachable_jobs().len()
+        ),
+        format!(
+            "  Beds {beds} built, {} to build   Bedrooms {taken} of {bedrooms} taken",
+            world.sites().values().filter(|s| s.piece == BED).count()
+        ),
+        format!(
+            "  Workshops {}, {} orders   Farm plots {}",
+            world.workshops().len(),
+            world
+                .workshops()
+                .values()
+                .map(|w| u32::from(w.orders))
+                .sum::<u32>(),
+            world.farms().len()
+        ),
+        format!(
+            "  Trees {}   Animals {} ({} tame)   Deaths {}",
+            world.trees().len(),
+            world.animals().len(),
+            world.animals().iter().filter(|(_, a)| a.tame()).count(),
+            sim.deaths
+        ),
+    ];
+    lines.join("\n")
+}
+
+pub(crate) fn need_name(need: Need) -> &'static str {
+    match need {
+        Need::Hunger => "hunger",
+        Need::Thirst => "thirst",
+        Need::Sleep => "exhaustion",
+    }
+}
+
+pub(crate) fn stage_name(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Fine => "fine",
+        Stage::Seek => "rising",
+        Stage::Urgent => "urgent",
+        Stage::Critical => "critical",
+    }
+}

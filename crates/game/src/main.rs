@@ -1,4 +1,5 @@
 mod alerts;
+mod hud;
 mod render;
 mod saves;
 mod stamps;
@@ -68,29 +69,17 @@ enum Tool {
 }
 
 impl Tool {
-    const BAR: [(Tool, &'static str); 18] = [
-        (Tool::Select, "Select (Esc)"),
-        (Tool::Dig(DigKind::Floor), "Mine (M)"),
-        (Tool::Dig(DigKind::Stair), "Stairs (U)"),
-        (Tool::Dig(DigKind::Channel), "Channel (H)"),
-        (Tool::Dig(DigKind::Ramp), "Ramp (R)"),
-        (Tool::Dig(DigKind::Remove), "Remove stairs (E)"),
-        (Tool::Prioritize, "Set priority (P)"),
-        (Tool::Activate, "Activate plans (V)"),
-        (Tool::Stockpile(true), "Stockpile (K)"),
-        (Tool::Stockpile(false), "Clear stockpile (L)"),
-        (Tool::Stamp, "Stamp (Y)"),
-        (Tool::Capture, "Capture stamp (C)"),
-        (Tool::Build(BED), "Build (Q)"),
-        (Tool::Zone(Some(ZoneKind::Bedroom)), "Zone (I)"),
-        (Tool::Fell(true), "Fell trees (Shift X)"),
-        (Tool::Farm(true), "Farm plot (Shift F)"),
-        (
-            Tool::Animals(Some(AnimalOrder::Tame)),
-            "Tame animals (Shift T)",
-        ),
-        (Tool::Cancel, "Cancel (X)"),
-    ];
+    fn category(self) -> Option<Category> {
+        CATEGORIES
+            .iter()
+            .find(|(_, _, tools)| tools.iter().any(|&(t, _)| t == self))
+            .map(|&(c, ..)| c)
+    }
+
+    /// Whether the priority applies to what this tool orders.
+    fn uses_priority(self) -> bool {
+        matches!(self, Tool::Dig(_) | Tool::Prioritize | Tool::Stamp)
+    }
 
     fn name(self) -> &'static str {
         match self {
@@ -176,6 +165,104 @@ impl Tool {
 }
 
 const BED: Piece = Piece::Furniture(Furniture::Bed);
+
+/// A toolbar button that opens a row of related tools.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Category {
+    Dig,
+    Zones,
+    Build,
+    Orders,
+    Animals,
+    Stamps,
+}
+
+const fn shop(kind: WorkshopKind) -> Tool {
+    Tool::Build(Piece::Furniture(Furniture::Workshop(kind)))
+}
+
+type ToolButtons = &'static [(Tool, &'static str)];
+
+/// Every tool by category, as the toolbar lists them.
+const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
+    (
+        Category::Dig,
+        "Dig",
+        &[
+            (Tool::Dig(DigKind::Floor), "Mine (M)"),
+            (Tool::Dig(DigKind::Stair), "Stairs (U)"),
+            (Tool::Dig(DigKind::Channel), "Channel (H)"),
+            (Tool::Dig(DigKind::Ramp), "Ramp (R)"),
+            (Tool::Dig(DigKind::Remove), "Remove stairs (E)"),
+        ],
+    ),
+    (
+        Category::Zones,
+        "Zones",
+        &[
+            (Tool::Stockpile(true), "Stockpile (K)"),
+            (Tool::Stockpile(false), "Clear stockpile (L)"),
+            (Tool::Zone(Some(ZoneKind::Bedroom)), "Bedroom (I)"),
+            (Tool::Zone(Some(ZoneKind::Dormitory)), "Dormitory"),
+            (Tool::Zone(None), "Clear zone"),
+            (Tool::Farm(true), "Farm plot (Shift F)"),
+            (Tool::Farm(false), "Clear farm plot"),
+        ],
+    ),
+    (
+        Category::Build,
+        "Build",
+        &[
+            (Tool::Build(BED), "Bed (Q)"),
+            (Tool::Build(Piece::Furniture(Furniture::Chair)), "Chair"),
+            (Tool::Build(Piece::Furniture(Furniture::Table)), "Table"),
+            (Tool::Build(Piece::Wall), "Wall"),
+            (shop(WorkshopKind::Stonecutter), "Stonecutter"),
+            (shop(WorkshopKind::Smelter), "Smelter"),
+            (shop(WorkshopKind::Carpenter), "Carpenter"),
+            (shop(WorkshopKind::Forge), "Forge"),
+            (shop(WorkshopKind::Butcher), "Butcher"),
+            (shop(WorkshopKind::Smokehouse), "Smokehouse"),
+            (shop(WorkshopKind::Kitchen), "Kitchen"),
+            (shop(WorkshopKind::Brewery), "Brewery"),
+        ],
+    ),
+    (
+        Category::Orders,
+        "Orders",
+        &[
+            (Tool::Fell(true), "Fell trees (Shift X)"),
+            (Tool::Fell(false), "Unmark trees"),
+            (Tool::Prioritize, "Set priority (P)"),
+            (Tool::Activate, "Activate plans (V)"),
+            (Tool::Cancel, "Cancel (X)"),
+        ],
+    ),
+    (
+        Category::Animals,
+        "Animals",
+        &[
+            (Tool::Animals(Some(AnimalOrder::Tame)), "Tame (Shift T)"),
+            (Tool::Animals(Some(AnimalOrder::Slaughter)), "Slaughter"),
+            (Tool::Animals(None), "Clear animal orders"),
+        ],
+    ),
+    (
+        Category::Stamps,
+        "Stamps",
+        &[
+            (Tool::Stamp, "Stamp (Y)"),
+            (Tool::Capture, "Capture stamp (C)"),
+        ],
+    ),
+];
+
+/// Side panels the player opens and closes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Panel {
+    Citizens,
+    Stock,
+}
 
 const PIECES: [Piece; 12] = [
     BED,
@@ -307,7 +394,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 40] = [
+const KEYS: [(When, KeyCode, Action, &str); 42] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -391,6 +478,18 @@ const KEYS: [(When, KeyCode, Action, &str); 40] = [
         KeyCode::F1,
         Action::ToggleHelp,
         "Show or hide this help",
+    ),
+    (
+        When::Always,
+        KeyCode::F2,
+        Action::Panel(Panel::Citizens),
+        "Show or hide the citizen list",
+    ),
+    (
+        When::Always,
+        KeyCode::F3,
+        Action::Panel(Panel::Stock),
+        "Show or hide the stock",
     ),
     (When::Always, KeyCode::F5, Action::QuickSave, "Quicksave"),
     (
@@ -601,7 +700,15 @@ enum Action {
     Goto(Pos),
     QuickSave,
     QuickLoad,
+    /// A tool key: pressing it again moves to the tool's next kind.
     Tool(Tool),
+    /// A tool button: always that exact tool.
+    Pick(Tool),
+    /// Opens a category's tools, or closes them.
+    Category(Category),
+    Panel(Panel),
+    /// Selects a citizen and centres on them.
+    SelectCitizen(CitizenId),
     PriorityDown,
     PriorityUp,
     /// Next priority number, wrapping from 7 back to 1.
@@ -746,6 +853,9 @@ struct View {
     status: Option<String>,
     /// Workshop picked for linking stockpiles to.
     shop: Option<Pos>,
+    /// Category whose tools the toolbar shows.
+    category: Option<Category>,
+    panel: Option<Panel>,
 }
 
 impl View {
@@ -784,6 +894,14 @@ impl View {
     }
 
     fn act(&mut self, action: Action) {
+        let before = self.tool;
+        self.apply(action);
+        if self.tool != before {
+            self.category = self.tool.category();
+        }
+    }
+
+    fn apply(&mut self, action: Action) {
         match action {
             Action::Tool(tool) => {
                 self.tool = match (self.tool, tool) {
@@ -801,6 +919,16 @@ impl View {
                 self.drag_start = None;
                 self.status = None;
             }
+            Action::Pick(tool) => {
+                self.tool = tool;
+                self.drag_start = None;
+                self.status = None;
+            }
+            Action::Category(c) => {
+                self.category = (self.category != Some(c)).then_some(c);
+            }
+            Action::Panel(p) => self.panel = (self.panel != Some(p)).then_some(p),
+            Action::SelectCitizen(id) => self.selected = Some(id),
             Action::NextStamp => {
                 self.stamp = (self.stamp + 1) % self.stamps.len().max(1);
                 self.tool = Tool::Stamp;
@@ -978,11 +1106,35 @@ impl View {
         self.tool = Tool::Stamp;
     }
 
+    /// Whether the toolbar shows a button for `action` now. Options show
+    /// only while the current tool uses them.
+    fn shown(&self, world: &World, action: Action) -> bool {
+        let tool = self.tool;
+        match action {
+            Action::Pick(t) => t.category().is_some_and(|c| self.category == Some(c)),
+            Action::PriorityCycle => tool.uses_priority(),
+            Action::CycleSelect => matches!(tool, Tool::Dig(_)),
+            Action::ToggleBlueprint => matches!(tool, Tool::Dig(_) | Tool::Stamp),
+            Action::ToggleBrush => tool.paints(),
+            Action::NextStamp | Action::RotateStamp | Action::MirrorStamp => tool == Tool::Stamp,
+            Action::CycleHousing => {
+                matches!(tool, Tool::Zone(_)) || self.category == Some(Category::Zones)
+            }
+            Action::ToggleLabor(_) => self
+                .selected
+                .is_some_and(|id| world.citizens().contains(id)),
+            _ => true,
+        }
+    }
+
     fn active(&self, action: Action) -> bool {
         match action {
             Action::Tool(Tool::Zone(_)) => matches!(self.tool, Tool::Zone(_)),
             Action::Tool(Tool::Build(_)) => matches!(self.tool, Tool::Build(_)),
-            Action::Tool(tool) => tool == self.tool,
+            Action::Tool(tool) | Action::Pick(tool) => tool == self.tool,
+            Action::Category(c) => self.category == Some(c),
+            Action::Panel(p) => self.panel == Some(p),
+            Action::SelectCitizen(id) => self.selected == Some(id),
             Action::ToggleBlueprint => self.blueprint,
             Action::ToggleBrush => self.brush,
             Action::Edit(field) => self.editing == Some(field),
@@ -1122,9 +1274,15 @@ struct HelpPanel;
 struct LossPanel;
 #[derive(Component)]
 struct AlertList;
-/// The row of labor toggles, shown while a citizen is selected.
+/// The text of the box about the pointer and the selected citizen.
 #[derive(Component)]
-struct LaborRow;
+struct Info;
+/// The open citizen list or stock panel.
+#[derive(Component)]
+struct SidePanel;
+/// The actions of a row's buttons, so a row with none showing hides.
+#[derive(Component)]
+struct ButtonRow(Vec<Action>);
 #[derive(Component)]
 struct UiButton(Action);
 #[derive(Component)]
@@ -1157,7 +1315,8 @@ fn main() {
                 markers,
                 stamp_ghosts,
                 hud,
-                labor_row,
+                toolbar,
+                side_panel,
                 help_panel,
                 loss_panel,
                 alert_list,
@@ -1338,6 +1497,8 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         stamp: 0,
         status: None,
         shop: None,
+        category: None,
+        panel: None,
     });
 
     let t = TILE as f32;
@@ -1360,19 +1521,58 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         SelectMarker,
     ));
 
-    commands.spawn((
-        Text::new(""),
-        TextFont {
-            font_size: FontSize::Px(15.0),
+    let fields = [
+        (Action::Edit(Field::Level), ""),
+        (Action::Edit(Field::Zoom), ""),
+    ];
+    let fields = button_row(
+        &mut commands,
+        &Node {
+            column_gap: Val::Px(6.0),
             ..default()
         },
+        &fields,
+    );
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(0.0),
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                padding: UiRect::axes(Val::Px(12.0), Val::Px(5.0)),
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(PANEL),
+        ))
+        .with_child((
+            Text::new(""),
+            TextFont {
+                font_size: FontSize::Px(15.0),
+                ..default()
+            },
+            Hud,
+        ))
+        .add_child(fields);
+
+    commands.spawn((
         Node {
             position_type: PositionType::Absolute,
-            top: Val::Px(8.0),
-            left: Val::Px(10.0),
+            top: Val::Px(BELOW_TOP),
+            left: Val::Px(8.0),
+            max_width: Val::Px(460.0),
+            max_height: Val::Percent(70.0),
+            overflow: Overflow::clip(),
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(3.0),
+            padding: UiRect::all(Val::Px(10.0)),
+            display: Display::None,
             ..default()
         },
-        Hud,
+        BackgroundColor(PANEL),
+        SidePanel,
     ));
 
     commands.spawn((
@@ -1397,7 +1597,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
-            top: Val::Px(52.0),
+            top: Val::Px(BELOW_TOP),
             right: Val::Px(10.0),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::FlexEnd,
@@ -1443,10 +1643,24 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
     );
     commands.entity(loss).add_child(row);
 
-    let options = [
+    let mut bar = vec![(Action::Tool(Tool::Select), "Select (Esc)")];
+    bar.extend(
+        CATEGORIES
+            .iter()
+            .map(|&(c, label, _)| (Action::Category(c), label)),
+    );
+    bar.extend([
+        (Action::Panel(Panel::Citizens), "Citizens (F2)"),
+        (Action::Panel(Panel::Stock), "Stock (F3)"),
         (Action::ToggleHelp, "Help (F1)"),
         (Action::QuickSave, "Save (F5)"),
         (Action::QuickLoad, "Load (F9)"),
+    ]);
+    let tools: Vec<_> = CATEGORIES
+        .iter()
+        .flat_map(|(_, _, tools)| tools.iter().map(|&(t, label)| (Action::Pick(t), label)))
+        .collect();
+    let options = [
         (Action::PriorityCycle, ""),
         (Action::CycleSelect, ""),
         (Action::ToggleBlueprint, ""),
@@ -1455,11 +1669,6 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         (Action::RotateStamp, "Rotate (R)"),
         (Action::MirrorStamp, "Mirror (F)"),
         (Action::CycleHousing, ""),
-    ];
-    let tools = Tool::BAR.map(|(tool, label)| (Action::Tool(tool), label));
-    let fields = [
-        (Action::Edit(Field::Level), ""),
-        (Action::Edit(Field::Zoom), ""),
     ];
     let labors = LABORS.map(|(labor, _)| (Action::ToggleLabor(labor), ""));
     // Rows stack up from the bottom edge and wrap inside the window, so a
@@ -1471,26 +1680,35 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
             left: Val::Px(8.0),
             right: Val::Px(8.0),
             flex_direction: FlexDirection::ColumnReverse,
-            row_gap: Val::Px(8.0),
+            row_gap: Val::Px(6.0),
             ..default()
         })
         .id();
-    for buttons in [&tools[..], &options[..]] {
+    for buttons in [&bar[..], &tools[..], &options[..], &labors[..]] {
         let row = button_row(&mut commands, &wrapping_row(), buttons);
         commands.entity(dock).add_child(row);
     }
-    let row = button_row(&mut commands, &wrapping_row(), &labors);
-    commands.entity(row).insert(LaborRow);
-    commands.entity(dock).add_child(row);
-    let corner = Node {
-        position_type: PositionType::Absolute,
-        top: Val::Px(8.0),
-        right: Val::Px(10.0),
-        column_gap: Val::Px(6.0),
-        align_items: AlignItems::Center,
-        ..default()
-    };
-    button_row(&mut commands, &corner, &fields);
+    let info = commands
+        .spawn((
+            Node {
+                align_self: AlignSelf::FlexStart,
+                max_width: Val::Px(560.0),
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(PANEL),
+        ))
+        .with_child((
+            Text::new(""),
+            TextFont {
+                font_size: FontSize::Px(14.0),
+                ..default()
+            },
+            Info,
+        ))
+        .id();
+    commands.entity(dock).add_child(info);
 }
 
 /// Rebuilds the alert stack when what it says changes. An alert with a
@@ -1578,7 +1796,10 @@ fn wrapping_row() -> Node {
 /// A row of buttons laid out by `node`.
 fn button_row(commands: &mut Commands, node: &Node, buttons: &[(Action, &str)]) -> Entity {
     commands
-        .spawn(node.clone())
+        .spawn((
+            node.clone(),
+            ButtonRow(buttons.iter().map(|&(a, _)| a).collect()),
+        ))
         .with_children(|row| {
             for &(action, label) in buttons {
                 row.spawn((
@@ -1605,6 +1826,11 @@ fn button_row(commands: &mut Commands, node: &Node, buttons: &[(Action, &str)]) 
         .id()
 }
 
+/// Backing of the top bar, the info box and the side panels.
+const PANEL: Color = Color::srgba(0.05, 0.05, 0.07, 0.88);
+/// Top edge of things that sit under the top bar.
+const BELOW_TOP: f32 = 44.0;
+
 fn button_color(active: bool, hovered: bool) -> Color {
     match (active, hovered) {
         (true, _) => Color::srgb_u8(150, 110, 40),
@@ -1616,6 +1842,11 @@ fn button_color(active: bool, hovered: bool) -> Color {
 /// Carries out an action from a key or a button. Saving and loading touch
 /// the disk, so they are handled here rather than in the view.
 fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
+    if let Action::SelectCitizen(id) = action
+        && let Some(c) = sim.world.citizens().get(id)
+    {
+        view.act(Action::Goto(c.pos));
+    }
     if !matches!(action, Action::QuickSave | Action::QuickLoad) {
         match view.world_command(action, &sim.world) {
             Some(command) => sim.world.submit(command),
@@ -1921,7 +2152,7 @@ fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>, mut view: ResMut<View>) {
                     sim.deaths += 1;
                     view.status = Some(format!(
                         "A citizen died of {} at ({}, {}, {})",
-                        need_name(*need),
+                        hud::need_name(*need),
                         at.x,
                         at.y,
                         at.z
@@ -2210,8 +2441,10 @@ fn markers(
 fn hud(
     sim: Res<Sim>,
     view: Res<View>,
-    mut text: Query<&mut Text, (With<Hud>, Without<ButtonLabel>)>,
-    mut labels: Query<(&ButtonLabel, &mut Text), Without<Hud>>,
+    mut top: Query<&mut Text, (With<Hud>, Without<ButtonLabel>, Without<Info>)>,
+    mut info: Query<(&mut Text, &ChildOf), (With<Info>, Without<ButtonLabel>, Without<Hud>)>,
+    mut boxes: Query<&mut Node>,
+    mut labels: Query<(&ButtonLabel, &mut Text), (Without<Hud>, Without<Info>)>,
 ) {
     for (label, mut text) in &mut labels {
         let editing = |field, shown: String| {
@@ -2260,6 +2493,10 @@ fn hud(
                 format!("Housing: {}", HOUSING[housing_index(sim.world.housing())].1)
             }
             Action::Tool(_)
+            | Action::Pick(_)
+            | Action::Category(_)
+            | Action::Panel(_)
+            | Action::SelectCitizen(_)
             | Action::PriorityDown
             | Action::PriorityUp
             | Action::RotateStamp
@@ -2283,497 +2520,27 @@ fn hud(
         }
     }
 
-    let Ok(mut text) = text.single_mut() else {
-        return;
+    let set = |text: &mut Text, s: String| {
+        if text.0 != s {
+            text.0 = s;
+        }
     };
-    let world = &sim.world;
-    let lost = world.unreachable_jobs();
-    let depth = match view.z - SURFACE {
-        0 => "surface".to_string(),
-        d if d < 0 => format!("{} below surface", -d),
-        d => format!("{d} above surface"),
-    };
-    let speed = if sim.paused {
-        "PAUSED".to_string()
-    } else {
-        format!("{}x", sim.speed + 1)
-    };
-    let mut s = format!(
-        "z {} ({depth})   Tool: {}   Speed: {speed}   Tick {}   {}, year {}\nCitizens {}   Dig jobs {} ({} waiting, {} planned, {} unreachable)",
-        view.z,
-        view.tool.name(),
-        world.tick(),
-        season_name(world.season()),
-        Season::year(world.tick()),
-        world.citizens().len(),
-        world.jobs().len(),
-        world.open_jobs(),
-        world.jobs().iter().filter(|(_, j)| j.blueprint).count(),
-        lost.len(),
-    );
-    let stored: u32 = world
-        .stockpile()
-        .iter()
-        .filter_map(|p| world.piles().get(p))
-        .map(|pile| u32::from(pile.amount))
-        .sum();
-    s += &format!(
-        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Meals {}   Drink {}   Brew {}   Crops {}   Seeds {}   Plots {}   Meat {}   Cured {}   Carcasses {}   Wood {}   Blocks {}   Metal {}   Items {}   Trees {}   Animals {} ({} tame)   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
-        world.loose_goods(),
-        world.stockpile().len(),
-        world.stock(material::FOOD),
-        world.stock(material::MEAL),
-        world.stock(material::DRINK),
-        world.stock(material::BREW),
-        world.stock(material::SUNROOT) + world.stock(material::DIMCAP),
-        world.stock(material::SUNROOT_SEED) + world.stock(material::DIMCAP_SEED),
-        world.farms().len(),
-        world.stock(material::MEAT),
-        world.stock(material::CURED),
-        world.stock(material::CARCASS),
-        world.stock(material::WOOD),
-        world.stock(material::BLOCK),
-        world.stock(material::METAL),
-        world.items().len(),
-        world.trees().len(),
-        world.animals().len(),
-        world.animals().iter().filter(|(_, a)| a.tame()).count(),
-        sim.deaths,
-        world
-            .furniture()
-            .values()
-            .filter(|&&f| f == Furniture::Bed)
-            .count(),
-        world.sites().values().filter(|s| s.piece == BED).count(),
-        world.workshops().len(),
-        world
-            .workshops()
-            .values()
-            .map(|w| u32::from(w.orders))
-            .sum::<u32>(),
-        world
-            .zones()
-            .iter()
-            .filter(|(_, z)| z.owner.is_some())
-            .count(),
-        world
-            .zones()
-            .iter()
-            .filter(|(_, z)| z.kind == ZoneKind::Bedroom)
-            .count(),
-    );
-    if let (Some(a), Some(b)) = (view.drag_start, view.hover) {
-        let size = |a: i32, b: i32| (a - b).abs() + 1;
-        s += &format!(
-            "\nBox {} x {} x {} levels",
-            size(a.x, b.x),
-            size(a.y, b.y),
-            size(a.z, b.z)
-        );
+    if let Ok(mut text) = top.single_mut() {
+        set(&mut text, hud::top_line(&sim, &view));
     }
-    if view.tool == Tool::Stamp
-        && let Some(stamp) = view.current_stamp()
-    {
-        let (w, h, d) = stamp.size();
-        let n = match (view.drag_start, view.hover) {
-            (Some(a), Some(b)) => stamps::copies(stamp, Area::new(a, b)).len(),
-            _ => 1,
-        };
-        s += &format!(
-            "\nStamp {}: {w} x {h}, {d} level{}, {n} cop{}",
-            stamp.name(),
-            if d == 1 { "" } else { "s" },
-            if n == 1 { "y" } else { "ies" }
-        );
-    }
-    if let Some(status) = &view.status {
-        s += &format!("\n{status}");
-    }
-    if let Some(p) = view.hover
-        && let Some(tile) = world.map().get(p)
-    {
-        let shape = match tile.shape() {
-            Shape::Open => "open space",
-            Shape::Wall => "wall",
-            Shape::Floor => "floor",
-            Shape::Stair => "stairs",
-            Shape::Ramp => "ramp",
-        };
-        let what = if !tile.revealed() {
-            "unexplored rock".to_string()
-        } else if tile.shape() == Shape::Open {
-            shape.to_string()
+    if let Ok((mut text, parent)) = info.single_mut() {
+        let s = hud::info_text(&sim, &view);
+        let display = if s.is_empty() {
+            Display::None
         } else {
-            format!("{} {shape}", render::material_name(tile.material()))
+            Display::Flex
         };
-        s += &format!("\n{what} at ({}, {}, {})", p.x, p.y, p.z);
-        if world.stockpile().contains(&p) {
-            s += ", stockpile";
-        }
-        for (_, a) in world.animals().iter().filter(|(_, a)| a.pos == p) {
-            s += &format!(
-                ", a {}{}{}{}{}",
-                if a.tame() { "tame " } else { "" },
-                a.species.name(),
-                if a.fleeing { " running away" } else { "" },
-                match a.order {
-                    Some(AnimalOrder::Tame) => ", to tame",
-                    Some(AnimalOrder::Slaughter) => ", to slaughter",
-                    None => "",
-                },
-                match (a.hunter, a.lured()) {
-                    (Some(_), true) => ", being tamed",
-                    (Some(_), false) => ", hunted",
-                    (None, _) => "",
-                }
-            );
-        }
-        if let Some(plot) = world.farms().get(&p) {
-            let kind = world.crop_for(p);
-            let crop = kind.map_or("", crop_name);
-            s += &match plot.crop {
-                None if kind.is_some_and(|k| !k.plants_in(world.season())) => {
-                    format!(", farm plot for {crop}, planted in spring and summer")
-                }
-                None if kind.is_some_and(|k| world.stock(k.seed()) == 0) => {
-                    format!(", farm plot for {crop}, no seed")
-                }
-                None => format!(", farm plot for {crop}, to plant"),
-                Some(c) if c.ripe() => format!(", ripe {}", crop_name(c.kind)),
-                Some(c) => format!(
-                    ", {} growing ({}%)",
-                    crop_name(c.kind),
-                    u32::from(c.growth) * 100 / u32::from(c.kind.ripe_at())
-                ),
-            };
-            if plot.farmer.is_some() {
-                s += ", being worked";
-            }
-        }
-        if let Some(tree) = world.trees().get(&p) {
-            s += if tree.grown() { ", tree" } else { ", sapling" };
-            if tree.marked {
-                s += if tree.feller.is_some() {
-                    " being felled"
-                } else {
-                    " marked for felling"
-                };
-            }
-        }
-        let items: Vec<String> = world
-            .items_at(p)
-            .iter()
-            .filter_map(|&id| world.items().get(id))
-            .map(|i| {
-                format!(
-                    "{} {} {}",
-                    quality_name(i.quality),
-                    render::material_name(i.material),
-                    item_name(i.kind)
-                )
-            })
-            .collect();
-        if !items.is_empty() {
-            s += &format!(", {}", items.join(", "));
-        }
-        match (world.furniture().get(&p), world.workshops().get(&p)) {
-            (Some(&Furniture::Bed), _) => s += ", bed",
-            (Some(&piece @ (Furniture::Chair | Furniture::Table)), _) => {
-                let made = world
-                    .placed_items()
-                    .get(&p)
-                    .and_then(|&id| world.items().get(id))
-                    .map_or(String::new(), |i| {
-                        format!(
-                            " ({} {})",
-                            quality_name(i.quality),
-                            render::material_name(i.material)
-                        )
-                    });
-                s += &format!(", {}{made}", piece_name(Piece::Furniture(piece)));
-            }
-            (Some(&piece), Some(shop)) => {
-                let recipe = shop.recipe();
-                let recipes = shop.kind.recipes().len();
-                let product = product_text(recipe);
-                let (_, kept) = product.split_once(' ').expect("count then name");
-                s += &format!(
-                    ", {}: {product} from {} {}{}, {} orders (Shift = / Shift -), {} (Shift ] / Shift [), {} (Shift J), input from {}, products to {} (Shift K / Shift L picks it for linking){}",
-                    piece_name(Piece::Furniture(piece)),
-                    recipe.cost,
-                    render::material_name(recipe.input),
-                    if recipes > 1 {
-                        format!(
-                            " (recipe {} of {recipes}, Shift R for next)",
-                            shop.recipe + 1
-                        )
-                    } else {
-                        String::new()
-                    },
-                    shop.orders,
-                    match shop.keep {
-                        0 => "no standing order".to_string(),
-                        n => format!("keep {n} {kept}"),
-                    },
-                    match shop.allowed.len() {
-                        0 => "any crafter".to_string(),
-                        1 => "1 citizen allowed".to_string(),
-                        n => format!("{n} citizens allowed"),
-                    },
-                    linked_text(shop.links(Link::TakeFrom).len()),
-                    linked_text(shop.links(Link::GiveTo).len()),
-                    if shop.worker.is_some() {
-                        ", being worked"
-                    } else {
-                        ""
-                    }
-                );
-            }
-            _ => {}
-        }
-        if world.stockpile().contains(&p)
-            && let Some(at) = view.shop
-            && let (Some(&piece), Some(shop)) =
-                (world.furniture().get(&at), world.workshops().get(&at))
+        set(&mut text, s);
+        if let Ok(mut node) = boxes.get_mut(parent.parent())
+            && node.display != display
         {
-            let state = |link| {
-                if shop.links(link).contains(&p) {
-                    "unlink"
-                } else {
-                    "link"
-                }
-            };
-            s += &format!(
-                ", Shift K to {} as input, Shift L to {} for products of the {} at ({}, {}, {})",
-                state(Link::TakeFrom),
-                state(Link::GiveTo),
-                piece_name(Piece::Furniture(piece)),
-                at.x,
-                at.y,
-                at.z
-            );
+            node.display = display;
         }
-        if let Some(site) = world.sites().get(&p) {
-            let brought = match (site.piece.item(), site.item) {
-                (Some(_), Some(_)) => "brought".to_string(),
-                (Some(_), None) => "waiting".to_string(),
-                (None, _) => format!("{} of {} brought", site.brought(), site.piece.units()),
-            };
-            s += &format!(
-                ", {} to build ({brought}: {}{})",
-                piece_name(site.piece),
-                cost_text(site.piece),
-                if site.builder.is_some() {
-                    ", being worked"
-                } else {
-                    ""
-                }
-            );
-        }
-        if let Some((_, zone)) = world.zone_at(p) {
-            s += match (zone.kind, zone.owner) {
-                (ZoneKind::Bedroom, Some(o)) if view.selected == Some(o) => {
-                    if zone.locked {
-                        ", bedroom (selected citizen's, given by hand)"
-                    } else {
-                        ", bedroom (selected citizen's)"
-                    }
-                }
-                (ZoneKind::Bedroom, Some(_)) if zone.locked => ", bedroom (taken, given by hand)",
-                (ZoneKind::Bedroom, Some(_)) => ", bedroom (taken)",
-                (ZoneKind::Bedroom, None) => ", bedroom (free)",
-                (ZoneKind::Dormitory, _) => ", dormitory",
-            };
-        } else if world.furniture().get(&p) == Some(&Furniture::Bed) {
-            s += " (not in a bedroom or dormitory, so unused)";
-        }
-        if let Some(pile) = world.piles().get(&p).filter(|pile| pile.amount > 0) {
-            s += &format!(
-                "   {} {} on the ground",
-                pile.amount,
-                render::material_name(pile.material)
-            );
-        }
-        if let Some((id, job)) = world.jobs().iter().find(|(_, j)| j.target == p) {
-            s += &format!(
-                "   designated: {}, priority {}{}",
-                dig_name(job.kind),
-                job.priority.level(),
-                if lost.contains(&id) {
-                    ", no citizen can reach it"
-                } else if job.blueprint {
-                    ", planned only"
-                } else if job.worker.is_some() {
-                    ", being worked"
-                } else {
-                    ""
-                }
-            );
-        }
-    }
-    if let Some((id, c)) = view
-        .selected
-        .and_then(|id| world.citizens().get(id).map(|c| (id, c)))
-    {
-        s += &format!(
-            "\nSelected citizen at ({}, {}, {})   ",
-            c.pos.x, c.pos.y, c.pos.z
-        );
-        match c.job.and_then(|j| world.jobs().get(j)) {
-            _ if world.asleep(id) => {
-                s += if world.furniture().get(&c.pos) == Some(&Furniture::Bed) {
-                    "Sleeping in a bed"
-                } else {
-                    "Sleeping on the ground"
-                }
-            }
-            _ if c.errand.is_some() => {
-                let e = c.errand.expect("checked");
-                let verb = match e.need {
-                    Need::Hunger => "eat",
-                    Need::Thirst => "drink",
-                    Need::Sleep => "sleep",
-                };
-                s += &format!(
-                    "Going to {verb} at ({}, {}, {}), {} steps away",
-                    e.at.x,
-                    e.at.y,
-                    e.at.z,
-                    c.path.len()
-                );
-            }
-            Some(job) => {
-                s += &format!(
-                    "{} at ({}, {}, {}), {}",
-                    dig_name(job.kind),
-                    job.target.x,
-                    job.target.y,
-                    job.target.z,
-                    if c.path.is_empty() {
-                        format!("working {}%", job.progress * 100 / sim::DIG_TICKS)
-                    } else {
-                        format!("{} steps away", c.path.len())
-                    }
-                );
-            }
-            None => match c.haul {
-                Some(h) => {
-                    let (verb, at) = if h.carrying {
-                        ("Carrying", h.to)
-                    } else {
-                        ("Fetching", h.from)
-                    };
-                    s += &format!(
-                        "{verb} {} {} to ({}, {}, {})",
-                        h.amount,
-                        render::material_name(h.material),
-                        at.x,
-                        at.y,
-                        at.z
-                    );
-                }
-                None => match c.build {
-                    Some(b) => {
-                        let site = b.site;
-                        let piece = world
-                            .sites()
-                            .get(&site)
-                            .map_or("piece", |s| piece_name(s.piece));
-                        s += &match b.fetch {
-                            Some(f) => format!(
-                                "{} {} {} for a {piece} at ({}, {}, {})",
-                                if f.carrying { "Carrying" } else { "Fetching" },
-                                f.amount,
-                                render::material_name(f.material),
-                                site.x,
-                                site.y,
-                                site.z
-                            ),
-                            None => format!(
-                                "Building a {piece} at ({}, {}, {}), {}",
-                                site.x,
-                                site.y,
-                                site.z,
-                                match world.sites().get(&site) {
-                                    Some(st) if c.path.is_empty() => {
-                                        format!("{}%", st.progress * 100 / BUILD_TICKS)
-                                    }
-                                    _ => format!("{} steps away", c.path.len()),
-                                }
-                            ),
-                        };
-                    }
-                    None => match (
-                        c.craft,
-                        c.craft.and_then(|k| world.workshops().get(&k.shop)),
-                    ) {
-                        (Some(k), Some(shop)) => {
-                            let at = k.shop;
-                            let name = piece_name(Piece::Furniture(Furniture::Workshop(shop.kind)));
-                            s += &match k.fetch {
-                                Some(f) => format!(
-                                    "{} {} {} for the {name} at ({}, {}, {})",
-                                    if f.carrying { "Carrying" } else { "Fetching" },
-                                    f.amount,
-                                    render::material_name(f.material),
-                                    at.x,
-                                    at.y,
-                                    at.z
-                                ),
-                                None if c.path.is_empty() => format!(
-                                    "Working at the {name} at ({}, {}, {}), {}%",
-                                    at.x,
-                                    at.y,
-                                    at.z,
-                                    shop.progress * 100 / shop.recipe().ticks
-                                ),
-                                None => format!(
-                                    "Going to the {name} at ({}, {}, {}), {} steps away",
-                                    at.x,
-                                    at.y,
-                                    at.z,
-                                    c.path.len()
-                                ),
-                            };
-                        }
-                        _ => s += "idle",
-                    },
-                },
-            },
-        }
-        s += if world.bedroom_of(id).is_some() {
-            "   Has a bedroom\n"
-        } else {
-            "   No bedroom\n"
-        };
-        s += &Need::ALL
-            .map(|need| {
-                format!(
-                    "{} {} ({} ticks to next)",
-                    need_name(need),
-                    stage_name(c.needs.stage(need)),
-                    c.needs.ticks_to_next(need)
-                )
-            })
-            .join("   ");
-    }
-    text.0 = s;
-}
-
-fn need_name(need: Need) -> &'static str {
-    match need {
-        Need::Hunger => "hunger",
-        Need::Thirst => "thirst",
-        Need::Sleep => "exhaustion",
-    }
-}
-
-fn stage_name(stage: Stage) -> &'static str {
-    match stage {
-        Stage::Fine => "fine",
-        Stage::Seek => "rising",
-        Stage::Urgent => "urgent",
-        Stage::Critical => "critical",
     }
 }
 
@@ -2833,16 +2600,97 @@ fn stamp_ghosts(
     }
 }
 
-fn labor_row(view: Res<View>, sim: Res<Sim>, mut row: Query<&mut Node, With<LaborRow>>) {
-    let shown = view
-        .selected
-        .is_some_and(|id| sim.world.citizens().contains(id));
-    let display = if shown { Display::Flex } else { Display::None };
-    for mut node in &mut row {
-        if node.display != display {
-            node.display = display;
+/// Shows only the buttons that apply now, and hides rows left empty.
+fn toolbar(
+    view: Res<View>,
+    sim: Res<Sim>,
+    mut buttons: Query<(&UiButton, &mut Node), Without<ButtonRow>>,
+    mut rows: Query<(&ButtonRow, &mut Node), Without<UiButton>>,
+) {
+    let display = |on: bool| if on { Display::Flex } else { Display::None };
+    for (button, mut node) in &mut buttons {
+        let d = display(view.shown(&sim.world, button.0));
+        if node.display != d {
+            node.display = d;
         }
     }
+    for (row, mut node) in &mut rows {
+        let d = display(row.0.iter().any(|&a| view.shown(&sim.world, a)));
+        if node.display != d {
+            node.display = d;
+        }
+    }
+}
+
+/// Lines of the open side panel, each a button when it has an action.
+fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
+    match panel {
+        Panel::Citizens => {
+            let mut lines = vec![(None, "Citizens (F2 to close)".to_string())];
+            lines.extend(
+                hud::citizen_lines(&sim.world)
+                    .into_iter()
+                    .map(|(id, line)| (Some(Action::SelectCitizen(id)), line)),
+            );
+            lines
+        }
+        Panel::Stock => vec![
+            (None, "Stock (F3 to close)".to_string()),
+            (None, hud::stock_text(sim)),
+        ],
+    }
+}
+
+/// Rebuilds the side panel when what it says changes.
+fn side_panel(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut shown: Local<Vec<(Option<Action>, String)>>,
+    mut panel: Query<(Entity, &mut Node), With<SidePanel>>,
+) {
+    let Ok((entity, mut node)) = panel.single_mut() else {
+        return;
+    };
+    let now = view.panel.map_or_else(Vec::new, |p| panel_lines(&sim, p));
+    let display = if now.is_empty() {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    if node.display != display {
+        node.display = display;
+    }
+    if *shown == now {
+        return;
+    }
+    commands.entity(entity).despawn_related::<Children>();
+    for (i, (action, line)) in now.iter().enumerate() {
+        let text = (
+            Text::new(line.clone()),
+            TextFont {
+                font_size: FontSize::Px(if i == 0 { 15.0 } else { 14.0 }),
+                ..default()
+            },
+        );
+        let child = match action {
+            Some(action) => commands
+                .spawn((
+                    Hovered::default(),
+                    Node {
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                        ..default()
+                    },
+                    BackgroundColor(button_color(false, false)),
+                    UiButton(*action),
+                ))
+                .with_child(text)
+                .id(),
+            None => commands.spawn(text).id(),
+        };
+        commands.entity(entity).add_child(child);
+    }
+    *shown = now;
 }
 
 #[cfg(test)]
@@ -2889,19 +2737,171 @@ mod tests {
     }
 
     #[test]
-    fn every_toolbar_tool_has_the_key_its_label_names() {
-        for (tool, label) in Tool::BAR {
-            let (when, key) = KEYS
-                .iter()
-                .find(|k| k.2 == Action::Tool(tool))
-                .map(|k| (k.0, k.1))
-                .unwrap_or_else(|| panic!("{label} has no key"));
-            let shown = match when {
-                When::Shift => format!("(Shift {})", key_name(key)),
-                _ => format!("({})", key_name(key)),
-            };
-            assert!(label.ends_with(&shown), "{label} is bound to {shown}");
+    fn every_tool_button_names_the_key_that_picks_it_and_no_other() {
+        let select = [(Tool::Select, "Select (Esc)")];
+        let buttons = CATEGORIES.iter().flat_map(|c| c.2.iter()).chain(&select);
+        for &(tool, label) in buttons {
+            match KEYS.iter().find(|k| k.2 == Action::Tool(tool)) {
+                Some(&(when, key, ..)) => {
+                    let shown = match when {
+                        When::Shift => format!("(Shift {})", key_name(key)),
+                        _ => format!("({})", key_name(key)),
+                    };
+                    assert!(label.ends_with(&shown), "{label} is bound to {shown}");
+                }
+                None => assert!(!label.contains('('), "{label} names a key it lacks"),
+            }
         }
+    }
+
+    #[test]
+    fn every_tool_the_keys_reach_opens_its_category() {
+        for &(_, _, action, _) in &KEYS {
+            let Action::Tool(_) = action else {
+                continue;
+            };
+            let mut view = test_view();
+            for _ in 0..=PIECES.len() {
+                view.act(action);
+                assert!(
+                    view.tool == Tool::Select || view.tool.category().is_some(),
+                    "{:?} is on no toolbar row",
+                    view.tool
+                );
+                assert_eq!(view.category, view.tool.category());
+            }
+        }
+    }
+
+    #[test]
+    fn a_tool_button_picks_its_tool_where_the_key_cycles() {
+        let mut view = test_view();
+        view.act(Action::Pick(Tool::Build(BED)));
+        view.act(Action::Pick(Tool::Build(BED)));
+        assert_eq!(view.tool, Tool::Build(BED));
+        view.act(Action::Tool(Tool::Build(BED)));
+        assert_eq!(view.tool, Tool::Build(PIECES[1]));
+    }
+
+    #[test]
+    fn options_show_only_while_the_tool_uses_them() {
+        let world = new_sim(1).world;
+        let mut view = test_view();
+        let mine = Action::Pick(Tool::Dig(DigKind::Floor));
+        assert!(!view.shown(&world, mine));
+        assert!(!view.shown(&world, Action::PriorityCycle));
+        view.act(Action::Category(Category::Dig));
+        assert!(view.shown(&world, mine));
+        assert!(!view.shown(&world, Action::Pick(Tool::Stamp)));
+
+        view.act(mine);
+        for a in [
+            Action::PriorityCycle,
+            Action::CycleSelect,
+            Action::ToggleBlueprint,
+            Action::ToggleBrush,
+        ] {
+            assert!(view.shown(&world, a), "{a:?}");
+        }
+        assert!(!view.shown(&world, Action::RotateStamp));
+        assert!(!view.shown(&world, Action::CycleHousing));
+
+        view.act(Action::Pick(Tool::Build(BED)));
+        assert!(!view.shown(&world, Action::PriorityCycle));
+        assert!(view.shown(&world, Action::ToggleBrush));
+
+        view.act(Action::Tool(Tool::Stamp));
+        assert!(view.shown(&world, Action::RotateStamp));
+        assert!(view.shown(&world, Action::PriorityCycle));
+        assert!(!view.shown(&world, Action::CycleSelect));
+        assert!(!view.shown(&world, Action::ToggleBrush));
+
+        view.act(Action::Pick(Tool::Zone(None)));
+        assert!(view.shown(&world, Action::CycleHousing));
+
+        let labor = Action::ToggleLabor(Labors::MINING);
+        assert!(!view.shown(&world, labor));
+        view.selected = world.citizens().iter().next().map(|(id, _)| id);
+        assert!(view.shown(&world, labor));
+
+        view.act(Action::Category(Category::Zones));
+        assert_eq!(view.category, None);
+        assert!(!view.shown(&world, Action::Pick(Tool::Zone(None))));
+    }
+
+    #[test]
+    fn a_citizen_list_click_selects_and_centres_on_them() {
+        let mut sim = new_sim(1);
+        let mut view = test_view();
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::Citizens));
+        assert_eq!(view.panel, Some(Panel::Citizens));
+        let lines = panel_lines(&sim, Panel::Citizens);
+        assert_eq!(lines.len(), START_CITIZENS as usize + 1);
+        assert!(lines[1].1.starts_with("Citizen 1: "), "{}", lines[1].1);
+        let Some(click @ Action::SelectCitizen(id)) = lines[2].0 else {
+            panic!("{:?}", lines[2]);
+        };
+        dispatch(&mut view, &mut sim, click);
+        let pos = sim.world.citizens().get(id).expect("alive").pos;
+        assert_eq!(view.selected, Some(id));
+        assert_eq!((view.look_at, view.z), (Some(pos), pos.z));
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::Stock));
+        assert_eq!(view.panel, Some(Panel::Stock));
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::Stock));
+        assert_eq!(view.panel, None);
+    }
+
+    #[test]
+    fn the_top_line_counts_food_and_drink_by_what_relieves_each_need() {
+        let mut sim = new_sim(1);
+        let at = Pos::new(2, 2, SURFACE);
+        sim.world.submit(Command::AddGoods {
+            at,
+            material: material::MEAL,
+            amount: 7,
+        });
+        sim.world.apply_pending();
+        let view = test_view();
+        let sum = |sim: &Sim, need: Need| -> u32 {
+            need.relief().iter().map(|&m| sim.world.stock(m)).sum()
+        };
+        let (food, drink) = (sum(&sim, Need::Hunger), sum(&sim, Need::Thirst));
+        assert_ne!(food, drink);
+        let line = hud::top_line(&sim, &view);
+        assert!(line.contains(&format!("Food {food} ")), "{line}");
+        assert!(line.ends_with(&format!("Drink {drink}")), "{line}");
+        assert!(
+            line.contains(&format!("Citizens {START_CITIZENS} ")),
+            "{line}"
+        );
+        assert!(!line.contains('\n'));
+    }
+
+    #[test]
+    fn the_info_box_is_empty_until_there_is_something_to_say() {
+        let sim = new_sim(1);
+        let mut view = test_view();
+        assert_eq!(hud::info_text(&sim, &view), "");
+        view.hover = Some(Pos::new(3, 3, SURFACE));
+        assert!(hud::info_text(&sim, &view).contains(&format!("at (3, 3, {SURFACE})")));
+        view.hover = None;
+        view.act(Action::Pick(Tool::Build(BED)));
+        assert_eq!(hud::info_text(&sim, &view), Tool::Build(BED).name());
+    }
+
+    #[test]
+    fn the_stock_panel_sums_both_kinds_of_seed() {
+        let sim = new_sim(1);
+        let seeds =
+            sim.world.stock(material::SUNROOT_SEED) + sim.world.stock(material::DIMCAP_SEED);
+        assert!(seeds > 0);
+        let text = hud::stock_text(&sim);
+        let seeds = seeds.to_string();
+        assert!(
+            text.lines()
+                .any(|l| l.split_whitespace().eq(["Seeds", seeds.as_str()])),
+            "{text}"
+        );
     }
 
     #[test]
@@ -3103,6 +3103,8 @@ mod tests {
             stamp: 0,
             status: None,
             shop: None,
+            category: None,
+            panel: None,
         }
     }
 
