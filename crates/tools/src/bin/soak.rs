@@ -2,7 +2,13 @@
 //! Fails on any invariant violation or when tick p99 exceeds the budget.
 //!
 //! cargo run --release -p tools --bin soak -- --seeds 8 --ticks 20000
+//!
+//! `--save-every N` saves and reloads the world every N ticks and goes on
+//! with the loaded copy; the final hash must match a run without it.
+//! `--csv DIR` writes per-window tick timings and save timings there.
 
+use std::fmt::Write as _;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -18,6 +24,8 @@ struct Args {
     citizens: u32,
     animals: u32,
     max_p99_ms: Option<f64>,
+    save_every: Option<u64>,
+    csv: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -27,6 +35,8 @@ fn parse_args() -> Result<Args, String> {
         citizens: 250,
         animals: 100,
         max_p99_ms: None,
+        save_every: None,
+        csv: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -38,6 +48,10 @@ fn parse_args() -> Result<Args, String> {
             "--citizens" => args.citizens = value.parse().map_err(|_| bad())?,
             "--animals" => args.animals = value.parse().map_err(|_| bad())?,
             "--max-p99-ms" => args.max_p99_ms = Some(value.parse().map_err(|_| bad())?),
+            "--save-every" => {
+                args.save_every = Some(value.parse().ok().filter(|&n| n > 0).ok_or_else(bad)?)
+            }
+            "--csv" => args.csv = Some(PathBuf::from(value)),
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
@@ -46,6 +60,8 @@ fn parse_args() -> Result<Args, String> {
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 1);
 const SURFACE: i32 = 12;
+/// Ticks per row of the timings CSV.
+const WINDOW: u64 = 100;
 
 struct Report {
     dug: u64,
@@ -78,6 +94,17 @@ struct Report {
     p50_us: f64,
     p99_us: f64,
     max_us: f64,
+    hash: u64,
+    saves: Vec<Save>,
+    /// CSV rows of tick timings, one per window.
+    windows: String,
+}
+
+struct Save {
+    tick: u64,
+    bytes: usize,
+    save_us: f64,
+    load_us: f64,
 }
 
 /// Grown trees on about one surface tile in twenty.
@@ -140,6 +167,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         Stamp::from_text("stamp Soak\nlevel 0\nmmmm.\nmMMMh\nmMMMr\nrooms 0\nBb..d\nbb..D\nx...d\nlevel -1\n...u.\n....e\n")
             .expect("valid stamp");
     let mut times = Vec::with_capacity(args.ticks as usize);
+    let mut windows = String::new();
+    let mut saves = Vec::new();
     let mut dug = 0;
     let mut hauled = 0;
     let mut met = 0;
@@ -458,6 +487,43 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         let start = Instant::now();
         world.step();
         times.push(start.elapsed().as_secs_f64() * 1e6);
+        if (tick + 1) % WINDOW == 0 {
+            let mut window = times[times.len() - WINDOW as usize..].to_vec();
+            window.sort_by(f64::total_cmp);
+            let at = |p: f64| window[((window.len() - 1) as f64 * p) as usize];
+            let _ = writeln!(
+                windows,
+                "{seed},{},{:.1},{:.1},{:.1},{},{},{},{}",
+                tick + 1,
+                at(0.50),
+                at(0.99),
+                window[window.len() - 1],
+                world.citizens().len(),
+                world.animals().len(),
+                world.items().len(),
+                world.jobs().len(),
+            );
+        }
+        if args.save_every.is_some_and(|n| (tick + 1) % n == 0) {
+            let start = Instant::now();
+            let bytes = world.save_bytes();
+            let save_us = start.elapsed().as_secs_f64() * 1e6;
+            let start = Instant::now();
+            let loaded = World::load_bytes(&bytes).map_err(|e| format!("tick {tick}: {e}"))?;
+            let load_us = start.elapsed().as_secs_f64() * 1e6;
+            if loaded.state_hash() != world.state_hash() {
+                return Err(format!(
+                    "tick {tick}: loaded world differs from the saved one"
+                ));
+            }
+            saves.push(Save {
+                tick: tick + 1,
+                bytes: bytes.len(),
+                save_us,
+                load_us,
+            });
+            world = loaded;
+        }
         dug += world
             .events()
             .iter()
@@ -539,6 +605,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         p50_us: pct(0.50),
         p99_us: pct(0.99),
         max_us: *times.last().unwrap_or(&0.0),
+        hash: world.state_hash(),
+        saves,
+        windows,
     })
 }
 
@@ -547,7 +616,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F]"
+                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR]"
             );
             return ExitCode::from(2);
         }
@@ -556,18 +625,39 @@ fn main() -> ExitCode {
         eprintln!("note: debug build, timings are not meaningful. Use --release.");
     }
     println!(
-        "seed      dug   hauled      met   died  rooms  built  crafts  felled  killed  tamed  born  arrived  sunroot  dimcap  meals  brew  cured  items  stored  trees  below  open_jobs   p50_us   p99_us   max_us"
+        "seed      dug   hauled      met   died  rooms  built  crafts  felled  killed  tamed  born  arrived  sunroot  dimcap  meals  brew  cured  items  stored  trees  below  open_jobs   p50_us   p99_us   max_us  hash"
     );
     let mut failed = false;
+    let mut windows = String::from("seed,tick,p50_us,p99_us,max_us,citizens,animals,items,jobs\n");
+    let mut saves = String::from("seed,tick,bytes,save_us,load_us\n");
     for seed in 0..args.seeds {
         match soak(seed, &args) {
             Ok(r) => {
+                windows.push_str(&r.windows);
+                for s in &r.saves {
+                    let _ = writeln!(
+                        saves,
+                        "{seed},{},{},{:.1},{:.1}",
+                        s.tick, s.bytes, s.save_us, s.load_us
+                    );
+                }
+                if let Some(last) = r.saves.iter().max_by_key(|s| s.bytes) {
+                    let slowest =
+                        |f: fn(&Save) -> f64| r.saves.iter().map(f).fold(0.0, f64::max) / 1000.0;
+                    eprintln!(
+                        "seed {seed}: {} saves, largest {} KB, slowest save {:.1} ms, load {:.1} ms",
+                        r.saves.len(),
+                        last.bytes / 1024,
+                        slowest(|s| s.save_us),
+                        slowest(|s| s.load_us),
+                    );
+                }
                 let over = args
                     .max_p99_ms
                     .is_some_and(|limit| r.p99_us / 1000.0 > limit);
                 failed |= over;
                 println!(
-                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>7} {:>6} {:>5} {:>8} {:>8} {:>7} {:>6} {:>5} {:>6} {:>6} {:>7} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
+                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>7} {:>6} {:>5} {:>8} {:>8} {:>7} {:>6} {:>5} {:>6} {:>6} {:>7} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}  {:016x}{}",
                     r.dug,
                     r.hauled,
                     r.met,
@@ -593,6 +683,7 @@ fn main() -> ExitCode {
                     r.p50_us,
                     r.p99_us,
                     r.max_us,
+                    r.hash,
                     if over { "  OVER BUDGET" } else { "" }
                 );
             }
@@ -600,6 +691,15 @@ fn main() -> ExitCode {
                 failed = true;
                 println!("{seed:>4} FAILED: {e}");
             }
+        }
+    }
+    if let Some(dir) = &args.csv {
+        let written = std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(dir.join("ticks.csv"), &windows))
+            .and_then(|()| std::fs::write(dir.join("saves.csv"), &saves));
+        if let Err(e) = written {
+            eprintln!("could not write CSV to {}: {e}", dir.display());
+            failed = true;
         }
     }
     if failed {

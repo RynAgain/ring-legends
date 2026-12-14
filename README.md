@@ -37,6 +37,7 @@ Press `F1` in the game for the full key list; it is built from the same table th
 | Shift `X`, Shift `F`, Shift `T` | Fell trees, farm plots, animal orders (tame, slaughter, clear) |
 | Shift `=` / `-`, Shift `]` / `[`, Shift `R` | Workshop orders, standing order, next recipe |
 | Shift `J`, Shift `K` / `L` | Workshop profile; link input or product stockpiles |
+| `F5`, `F9` | Quicksave, load the quicksave. The game also autosaves every season. Saves live in `~/.ring-legends/saves/` |
 | `N` | Spawn a citizen (debug) |
 
 ## Build and test

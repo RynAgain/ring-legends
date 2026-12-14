@@ -22,7 +22,9 @@ pub const BUILD_TICKS: u32 = 40;
 pub const BUILD_TRIPS_PER_PASS: usize = 8;
 
 /// Something builders put up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Piece {
     Furniture(Furniture),
     Wall,
@@ -156,7 +158,7 @@ impl Piece {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Site {
     pub piece: Piece,
     /// Units brought of each of [`BUILD_MATERIALS`].
@@ -209,7 +211,7 @@ impl Site {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Build {
     pub site: Pos,
     pub fetch: Option<Fetch>,
@@ -218,14 +220,14 @@ pub struct Build {
     pub item: Option<ItemFetch>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ItemFetch {
     pub item: ItemId,
     pub carrying: bool,
 }
 
 /// A load on its way from a pile to a site.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Fetch {
     pub from: Pos,
     pub material: MaterialId,

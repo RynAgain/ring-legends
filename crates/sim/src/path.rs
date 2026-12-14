@@ -53,6 +53,7 @@ fn is_stair(map: &Map, p: Pos) -> bool {
 
 /// Breadth-first search with buffers reused between calls, so searches do
 /// not allocate once warmed up.
+#[derive(Default)]
 pub struct Search {
     stamp: Vec<u32>,
     parent: Vec<u32>,

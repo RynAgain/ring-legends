@@ -2,7 +2,7 @@ use crate::{Command, World};
 
 /// Commands stamped with the tick they were submitted on. Replaying them on
 /// an identical starting world reproduces the same world.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Replay {
     pub commands: Vec<(u64, Command)>,
 }

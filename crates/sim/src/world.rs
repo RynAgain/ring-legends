@@ -60,7 +60,7 @@ pub const ASSIGN_PERIOD: u64 = 10;
 pub type CitizenId = Id<Citizen>;
 pub type JobId = Id<Job>;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Citizen {
     pub pos: Pos,
     pub job: Option<JobId>,
@@ -105,7 +105,7 @@ impl Citizen {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Job {
     pub target: Pos,
     pub kind: DigKind,
@@ -126,7 +126,7 @@ impl Job {
 }
 
 /// A broken rule of the world state. Soak tests fail on any of these.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Violation {
     CitizenNotOnWalkable {
         citizen: CitizenId,
@@ -209,6 +209,7 @@ impl fmt::Display for Violation {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct World {
     tick: u64,
     map: Map,
@@ -235,6 +236,7 @@ pub struct World {
     items: Store<Item>,
     animals: Store<Animal>,
     /// Scratch list of citizen positions animals look out for.
+    #[serde(skip)]
     watchers: Vec<Pos>,
     /// Items lying on each tile, carried ones on none.
     item_at: BTreeMap<Pos, Vec<ItemId>>,
@@ -247,11 +249,16 @@ pub struct World {
     housed: Option<(u64, u64)>,
     /// Sites of placed stamps, waiting for their dig.
     planned_sites: BTreeMap<Pos, Furniture>,
+    #[serde(skip)]
     scratch_path: Vec<Pos>,
     pending: Vec<Command>,
+    #[serde(skip)]
     applying: Vec<Command>,
+    #[serde(skip)]
     events: Vec<Event>,
+    #[serde(skip)]
     search: Search,
+    #[serde(skip)]
     reach: Reach,
     /// Changes when regions change or citizens come or go, so clients know
     /// when reachability may differ.
@@ -259,8 +266,10 @@ pub struct World {
     /// Citizens ever spawned, to spread their starting needs.
     spawned: u32,
     /// Regions searched to the end in this assignment round.
+    #[serde(skip)]
     regions: Vec<Region>,
     /// Scratch list of the open jobs a search passed.
+    #[serde(skip)]
     passed: Vec<(u8, JobId)>,
     /// Whether wild herds wander in from the map edge.
     migration: bool,
@@ -315,6 +324,12 @@ impl World {
             migration: true,
             lost: false,
         }
+    }
+
+    /// Restores what a save leaves out, which all follows from the map.
+    pub(crate) fn rebuild_scratch(&mut self) {
+        self.search = Search::new(self.map.volume());
+        self.reach = Reach::new(&self.map);
     }
 
     /// Turns wild herds arriving from the map edge on or off.

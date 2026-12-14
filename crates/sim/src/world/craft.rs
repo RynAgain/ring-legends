@@ -18,7 +18,9 @@ use crate::{Event, Labors, MaterialId, Pos, material};
 /// Crafters one assignment pass sends out.
 pub const CRAFT_TRIPS_PER_PASS: usize = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum WorkshopKind {
     Stonecutter,
     Smelter,
@@ -31,7 +33,9 @@ pub enum WorkshopKind {
 }
 
 /// What an order makes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Product {
     Bulk {
         material: MaterialId,
@@ -42,14 +46,16 @@ pub enum Product {
 }
 
 /// A kind of thing the colony keeps a count of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Stock {
     Bulk(MaterialId),
     Item(ItemKind, MaterialId),
 }
 
 /// What one order takes and makes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Recipe {
     pub input: MaterialId,
     pub cost: u16,
@@ -157,7 +163,9 @@ impl WorkshopKind {
 }
 
 /// Which way a stockpile is linked to a workshop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Link {
     /// Input comes only from linked tiles.
     TakeFrom,
@@ -165,7 +173,7 @@ pub enum Link {
     GiveTo,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Workshop {
     pub kind: WorkshopKind,
     /// Index into the kind's recipes of the one it works.
@@ -233,7 +241,7 @@ impl Workshop {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Craft {
     pub shop: Pos,
     pub fetch: Option<Fetch>,

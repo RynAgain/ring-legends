@@ -9,7 +9,9 @@
 use super::{CitizenId, World};
 use crate::{Event, MaterialId, Pos, material};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Need {
     Hunger,
     Thirst,
@@ -45,7 +47,7 @@ impl Need {
 }
 
 /// Stage thresholds of one need, in ticks since it was last met.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct NeedDef {
     pub seek: u16,
     pub urgent: u16,
@@ -87,7 +89,9 @@ pub const NEEDS: [NeedDef; 3] = [
 /// Sleepiness a sleeping citizen loses each tick.
 pub const REST_PER_TICK: u16 = 10;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Stage {
     Fine,
     Seek,
@@ -95,7 +99,9 @@ pub enum Stage {
     Critical,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct Needs([u16; 3]);
 
 impl Needs {
@@ -150,7 +156,7 @@ impl Needs {
 }
 
 /// A trip to meet a need: to a pile of relief goods, or a spot to sleep.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Errand {
     pub need: Need,
     pub at: Pos,

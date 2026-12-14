@@ -19,7 +19,9 @@ pub const CARRY_TRIPS_PER_PASS: usize = 8;
 /// Mixed into the tick and place to seed each quality roll.
 const QUALITY_SALT: u64 = 0x3c6e_f372_fe94_f82b;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum ItemKind {
     Chair,
     Table,
@@ -38,7 +40,9 @@ impl ItemKind {
     ];
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Quality {
     Plain,
     Good,
@@ -71,7 +75,7 @@ impl Quality {
 
 pub type ItemId = Id<Item>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Item {
     pub kind: ItemKind,
     pub material: MaterialId,
@@ -83,7 +87,7 @@ pub struct Item {
 }
 
 /// One item on its way to a stockpile tile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Carry {
     pub item: ItemId,
     pub to: Pos,

@@ -1,6 +1,6 @@
 /// Xorshift generator so the simulation stays dependency-free and a seed
 /// always replays the same world.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Rng {
     state: u64,
 }

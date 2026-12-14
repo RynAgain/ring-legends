@@ -27,7 +27,7 @@ const AROUND: [(i32, i32); 8] = [
 ];
 
 /// 3D tile map stored chunk by chunk, so a chunk's tiles are contiguous.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Map {
     chunks: (i32, i32, i32),
     tiles: Vec<Tile>,

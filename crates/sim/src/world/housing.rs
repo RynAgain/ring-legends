@@ -6,7 +6,7 @@
 use super::{CitizenId, Furniture, World, ZoneId, ZoneKind};
 use crate::{Event, Labors, Pos};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum HousingRule {
     /// Citizens with this labor first.
     Labor(Labors),
@@ -14,7 +14,7 @@ pub enum HousingRule {
     Seniority,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Housing {
     /// Applied in order. A later rule only decides between citizens every
     /// earlier rule ranks alike.

@@ -38,7 +38,7 @@ pub const FELL_TRIPS_PER_PASS: usize = 8;
 /// Mixed into the tick to seed each growth pass.
 const GROW_SALT: u64 = 0x7f4a_7c15_9e37_79b9;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Tree {
     pub growth: u16,
     /// Marked for felling.
@@ -61,7 +61,7 @@ impl Tree {
 }
 
 /// A woodcutter's work on one tree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Fell {
     pub tree: Pos,
     pub progress: u32,

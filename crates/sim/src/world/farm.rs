@@ -22,7 +22,7 @@ pub const HARVEST_TICKS: u32 = 15;
 pub const FARM_TRIPS_PER_PASS: usize = 4;
 pub const SEASON_TICKS: u64 = 5_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Season {
     Spring,
     Summer,
@@ -48,7 +48,9 @@ impl Season {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum CropKind {
     Sunroot,
     Dimcap,
@@ -99,7 +101,7 @@ impl CropKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Crop {
     pub kind: CropKind,
     pub growth: u16,
@@ -111,14 +113,14 @@ impl Crop {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Plot {
     pub crop: Option<Crop>,
     pub farmer: Option<CitizenId>,
 }
 
 /// A farmer's work on one plot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Farm {
     pub plot: Pos,
     pub progress: u32,

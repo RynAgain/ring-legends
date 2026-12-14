@@ -27,7 +27,7 @@ pub mod material {
     pub const BREW: MaterialId = 17;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum Shape {
     #[default]
@@ -60,7 +60,7 @@ const DESIGNATED: u32 = 1 << 16;
 const REVEALED: u32 = 1 << 17;
 
 /// One map cell packed into a `u32`: material (12 bits), shape (4 bits), flags.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Tile(u32);
 
 impl Tile {

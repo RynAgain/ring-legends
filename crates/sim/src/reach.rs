@@ -8,6 +8,7 @@
 use crate::path::for_each_step;
 use crate::{Map, Pos};
 
+#[derive(Default)]
 pub struct Reach {
     /// Region of each tile, 0 for tiles nobody can stand on.
     label: Vec<u32>,

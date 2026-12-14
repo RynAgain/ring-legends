@@ -55,12 +55,30 @@ impl<T> Hash for Id<T> {
     }
 }
 
+impl<T> serde::Serialize for Id<T> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        (self.index, self.generation).serialize(s)
+    }
+}
+
+impl<'de, T> serde::Deserialize<'de> for Id<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let (index, generation) = <(u32, u32)>::deserialize(d)?;
+        Ok(Id {
+            index,
+            generation,
+            _marker: PhantomData,
+        })
+    }
+}
+
 impl<T> fmt::Debug for Id<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "#{}v{}", self.index, self.generation)
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Slot<T> {
     generation: u32,
     value: Option<T>,
@@ -68,6 +86,7 @@ struct Slot<T> {
 
 /// Slot storage with generational ids. Iteration is always in slot order,
 /// which keeps the simulation deterministic.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Store<T> {
     slots: Vec<Slot<T>>,
     free: Vec<u32>,

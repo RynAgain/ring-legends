@@ -1,5 +1,6 @@
 mod alerts;
 mod render;
+mod saves;
 mod stamps;
 
 use bevy::asset::RenderAssetUsages;
@@ -31,6 +32,9 @@ const START_SUPPLIES: u16 = 150;
 const START_SEEDS: u16 = 20;
 /// Ticks per real second at each speed.
 const SPEEDS: [f32; 3] = [10.0, 30.0, 90.0];
+/// A season of play between autosaves. A save takes well under a
+/// millisecond, so it runs between steps without a pause.
+const AUTOSAVE_TICKS: u64 = sim::SEASON_TICKS;
 /// Longest frame the simulation catches up on, so a stall does not turn
 /// into a burst of fast-forwarded play.
 const MAX_CATCH_UP: f32 = 0.1;
@@ -303,7 +307,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 38] = [
+const KEYS: [(When, KeyCode, Action, &str); 40] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -387,6 +391,13 @@ const KEYS: [(When, KeyCode, Action, &str); 38] = [
         KeyCode::F1,
         Action::ToggleHelp,
         "Show or hide this help",
+    ),
+    (When::Always, KeyCode::F5, Action::QuickSave, "Quicksave"),
+    (
+        When::Always,
+        KeyCode::F9,
+        Action::QuickLoad,
+        "Load the quicksave",
     ),
     (
         When::Always,
@@ -588,6 +599,8 @@ enum Action {
     Reclaim,
     /// Centres the camera on a tile and shows its level.
     Goto(Pos),
+    QuickSave,
+    QuickLoad,
     Tool(Tool),
     PriorityDown,
     PriorityUp,
@@ -695,6 +708,9 @@ struct Sim {
     accumulator: f32,
     deaths: u32,
     watch: alerts::Watch,
+    /// Counts colonies loaded or started, so caches keyed by world
+    /// versions are not fooled by another world with the same numbers.
+    era: u64,
 }
 
 #[derive(Resource)]
@@ -832,7 +848,7 @@ impl View {
             | Action::NextRecipe => {}
             Action::Link(_) => self.shop = self.hover,
             Action::ToggleHelp => self.help = !self.help,
-            Action::Reclaim => {}
+            Action::Reclaim | Action::QuickSave | Action::QuickLoad => {}
             Action::Goto(p) => {
                 self.z = p.z;
                 self.look_at = Some(p);
@@ -971,7 +987,7 @@ impl View {
             Action::ToggleBrush => self.brush,
             Action::Edit(field) => self.editing == Some(field),
             Action::ToggleHelp => self.help,
-            Action::Reclaim | Action::Goto(_) => false,
+            Action::Reclaim | Action::Goto(_) | Action::QuickSave | Action::QuickLoad => false,
             Action::PriorityDown
             | Action::PriorityUp
             | Action::PriorityCycle
@@ -1038,9 +1054,9 @@ struct MapArt {
     chunks: Vec<Handle<Image>>,
     chunks_wide: i32,
     cache: render::LevelCache,
-    /// Map, orders, goods, reach, rooms, trees and farms versions and level
-    /// last checked.
-    drawn: Option<([u64; 7], i32)>,
+    /// Era, then map, orders, goods, reach, rooms, trees and farms versions,
+    /// and level last checked.
+    drawn: Option<([u64; 8], i32)>,
 }
 
 #[derive(Component)]
@@ -1163,6 +1179,36 @@ fn new_sim(seed: u64) -> Sim {
         accumulator: 0.0,
         deaths: 0,
         watch: alerts::Watch::default(),
+        era: 0,
+    }
+}
+
+impl Sim {
+    fn save(&self, dir: &std::path::Path, name: &str) -> String {
+        match saves::write(dir, name, &self.world) {
+            Ok(path) => format!("Saved to {}", path.display()),
+            Err(e) => format!("Could not save: {e}"),
+        }
+    }
+
+    /// Replaces the running colony with a saved one. On failure the
+    /// running colony carries on untouched.
+    fn load(&mut self, dir: &std::path::Path, name: &str, view: &mut View) -> String {
+        match saves::read(dir, name) {
+            Ok(world) => {
+                self.world = world;
+                self.accumulator = 0.0;
+                self.deaths = 0;
+                self.watch = alerts::Watch::default();
+                self.era += 1;
+                view.selected = None;
+                view.drag_start = None;
+                view.shop = None;
+                view.z = view.z.clamp(0, self.world.map().size().2 - 1);
+                format!("Loaded the {name} save at tick {}", self.world.tick())
+            }
+            Err(e) => format!("Could not load: {e}"),
+        }
     }
 }
 
@@ -1351,6 +1397,8 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
 
     let options = [
         (Action::ToggleHelp, "Help (F1)"),
+        (Action::QuickSave, "Save (F5)"),
+        (Action::QuickLoad, "Load (F9)"),
         (Action::PriorityCycle, ""),
         (Action::CycleSelect, ""),
         (Action::ToggleBlueprint, ""),
@@ -1517,6 +1565,27 @@ fn button_color(active: bool, hovered: bool) -> Color {
     }
 }
 
+/// Carries out an action from a key or a button. Saving and loading touch
+/// the disk, so they are handled here rather than in the view.
+fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
+    if !matches!(action, Action::QuickSave | Action::QuickLoad) {
+        match view.world_command(action, &sim.world) {
+            Some(command) => sim.world.submit(command),
+            None => view.act(action),
+        }
+        return;
+    }
+    let Some(dir) = saves::user_dir() else {
+        view.status = Some("No home folder to keep saves in".into());
+        return;
+    };
+    view.status = Some(if action == Action::QuickSave {
+        sim.save(&dir, saves::QUICK)
+    } else {
+        sim.load(&dir, saves::QUICK, view)
+    });
+}
+
 fn ui_buttons(
     mouse: Res<ButtonInput<MouseButton>>,
     mut view: ResMut<View>,
@@ -1537,10 +1606,7 @@ fn ui_buttons(
         view.editing = None;
     }
     if let Some(action) = clicked {
-        match view.world_command(action, &sim.world) {
-            Some(command) => sim.world.submit(command),
-            None => view.act(action),
-        }
+        dispatch(&mut view, &mut sim, action);
     }
     // Alerts keep their own warning colours.
     for (hovered, button, mut color) in &mut buttons {
@@ -1613,10 +1679,7 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
         .find(|&&(_, key, ..)| keys.just_pressed(key))
         .map(|&(_, key, action, _)| (key, action));
     if let Some((_, action)) = action {
-        match view.world_command(action, &sim.world) {
-            Some(command) => sim.world.submit(command),
-            None => view.act(action),
-        }
+        dispatch(&mut view, &mut sim, action);
     }
     if keys.just_pressed(KeyCode::Space) {
         sim.paused = !sim.paused;
@@ -1798,6 +1861,12 @@ fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>, mut view: ResMut<View>) {
         while sim.accumulator >= 1.0 {
             sim.world.step();
             sim.watch.observe(&sim.world);
+            if sim.world.tick().is_multiple_of(AUTOSAVE_TICKS)
+                && let Some(dir) = saves::user_dir()
+                && let Err(e) = saves::write(&dir, saves::AUTO, &sim.world)
+            {
+                view.status = Some(format!("Autosave failed: {e}"));
+            }
             sim.accumulator -= 1.0;
             for e in sim.world.events() {
                 if let Event::CitizenDied { at, need, .. } = e {
@@ -1831,6 +1900,7 @@ fn draw_map(
     let world = &sim.world;
     let key = (
         [
+            sim.era,
             map.version(),
             world.orders_version(),
             world.goods_version(),
@@ -2146,6 +2216,8 @@ fn hud(
             | Action::ToggleHelp
             | Action::Reclaim
             | Action::Goto(_)
+            | Action::QuickSave
+            | Action::QuickLoad
             | Action::Link(_) => continue,
         };
         if text.0 != s {
@@ -2786,6 +2858,54 @@ mod tests {
         for (key, what) in OTHER_KEYS {
             assert!(help.contains(key) && help.contains(what), "{what}");
         }
+    }
+
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ring-legends-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_quicksave_loads_back_the_same_colony() {
+        let dir = scratch_dir("quicksave");
+        let mut sim = new_sim(3);
+        for _ in 0..200 {
+            sim.world.step();
+        }
+        let saved = (sim.world.tick(), sim.world.state_hash());
+        assert!(sim.save(&dir, saves::QUICK).starts_with("Saved to"));
+        for _ in 0..50 {
+            sim.world.step();
+        }
+        let mut view = test_view();
+        view.z = 999;
+        let status = sim.load(&dir, saves::QUICK, &mut view);
+        assert!(status.starts_with("Loaded"), "{status}");
+        assert_eq!((sim.world.tick(), sim.world.state_hash()), saved);
+        assert_eq!(sim.era, 1, "the map is redrawn even if versions match");
+        assert!(view.z < sim.world.map().size().2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_load_leaves_the_running_colony_alone() {
+        let dir = scratch_dir("noload");
+        let mut sim = new_sim(3);
+        sim.world.step();
+        let before = sim.world.state_hash();
+        let mut view = test_view();
+        assert!(
+            sim.load(&dir, saves::QUICK, &mut view)
+                .starts_with("Could not load")
+        );
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(saves::path(&dir, saves::QUICK), b"not a save").unwrap();
+        let status = sim.load(&dir, saves::QUICK, &mut view);
+        assert!(status.contains("not a Ring Legends save"), "{status}");
+        assert_eq!(sim.world.state_hash(), before);
+        assert_eq!(sim.era, 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -47,7 +47,7 @@ pub const PASTURE_RANGE: i32 = 8;
 const MIGRATE_SALT: u64 = 0x2127_599b_f432_5c37;
 
 /// What the colony wants done with an animal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AnimalOrder {
     /// A wild animal to tame.
     Tame,
@@ -57,7 +57,9 @@ pub enum AnimalOrder {
 
 pub type AnimalId = Id<Animal>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Species {
     /// A tall grazer that rests long and bolts from people.
     Fernstag,
@@ -68,7 +70,7 @@ pub enum Species {
 }
 
 /// How a species moves. Ranges are `(min, max)` with `max` excluded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Habits {
     pub walk_ticks: u32,
     pub run_ticks: u32,
@@ -127,7 +129,7 @@ impl Species {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Animal {
     pub species: Species,
     pub pos: Pos,

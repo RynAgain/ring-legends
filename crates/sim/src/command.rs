@@ -3,7 +3,9 @@ use crate::{
     MaterialId, Need, Piece, Pos, Quality, Species, Stamp, ZoneId, ZoneKind,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum DigKind {
     /// Wall becomes floor.
     Floor,
@@ -38,7 +40,9 @@ impl DigKind {
 }
 
 /// Job priority: 1 is done first, 7 last.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct Priority(u8);
 
 impl Priority {
@@ -69,7 +73,7 @@ impl Default for Priority {
 }
 
 /// Kinds of work a citizen will take.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Labors(u8);
 
 impl Labors {
@@ -111,7 +115,9 @@ impl Default for Labors {
 }
 
 /// Which tiles in an area a designation takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Select {
     #[default]
     All,
@@ -123,7 +129,7 @@ pub enum Select {
 }
 
 /// What a designation asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DigOrder {
     pub kind: DigKind,
     pub priority: Priority,
@@ -156,7 +162,7 @@ impl DigOrder {
 }
 
 /// Inclusive box of tiles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Area {
     min: Pos,
     max: Pos,
@@ -209,7 +215,7 @@ impl Area {
 }
 
 /// Everything a player (or a script, or a test) can do to the world.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Command {
     SpawnCitizen {
         at: Pos,
@@ -353,7 +359,7 @@ pub enum Command {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Event {
     CitizenSpawned {
         citizen: CitizenId,

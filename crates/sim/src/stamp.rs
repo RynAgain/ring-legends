@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 
 use crate::{Area, DigKind, Furniture, Pos, ZoneKind};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Cell {
     pub dx: i32,
     pub dy: i32,
@@ -67,7 +67,7 @@ impl Cell {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Stamp {
     name: String,
     /// Sorted top level first, then by row and column.

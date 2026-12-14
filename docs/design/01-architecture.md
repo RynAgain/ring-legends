@@ -39,7 +39,9 @@ Content lives in RON files under `assets/defs/`: materials, creatures, plants, i
 
 ## Saves
 
-`serde` + `postcard`, chunk-compressed with `zstd`, carrying a format version and migrations. Autosave runs on a background thread from a snapshot copy so play never stops.
+`serde` + `postcard`, carrying a format version and migrations. Autosave runs on a background thread from a snapshot copy so play never stops.
+
+Now: a save is the bytes `RLSV`, a little-endian format version, then the whole `World` in postcard. Scratch buffers and walkable regions are left out and rebuilt from the map on load, and a load is checked against the world invariants before it replaces the running colony. A version other than the current one is refused; migrations come once a save format has shipped. A soak colony of 250 citizens saves to about 170 KB in 0.2 ms and loads in 1.4 ms, so autosave (every season, 5,000 ticks) runs between steps; the background thread waits until saves are big enough to need it. `zstd` waits for the same reason.
 
 ## Testing
 

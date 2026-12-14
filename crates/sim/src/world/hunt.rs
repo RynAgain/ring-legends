@@ -37,7 +37,7 @@ pub const ROT_SHARE: u16 = 10;
 pub const PERISHABLE: [MaterialId; 2] = [material::CARCASS, material::MEAT];
 
 /// A hunter's chase of one animal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Hunt {
     pub animal: AnimalId,
     /// Ticks aimed, or spent taming, so far; any tick out of reach

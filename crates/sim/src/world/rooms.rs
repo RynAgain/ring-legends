@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{CitizenId, WorkshopKind, World};
 use crate::{Area, Id, Need, Pos, Shape};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Furniture {
     Bed,
     Workshop(WorkshopKind),
@@ -30,13 +32,15 @@ impl Furniture {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum ZoneKind {
     Bedroom,
     Dormitory,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Zone {
     pub kind: ZoneKind,
     pub area: Area,

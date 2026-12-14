@@ -25,7 +25,7 @@ pub const GATHER: usize = 3;
 pub const GATHER_REACH: i32 = 3;
 
 /// Bulk goods of one material lying on a tile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Pile {
     pub material: MaterialId,
     pub amount: u16,
@@ -74,7 +74,7 @@ impl Waiting {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Haul {
     /// The next pile to pick up from, while not yet carrying.
     pub from: Pos,
