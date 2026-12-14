@@ -283,3 +283,93 @@ fn quality_rolls_follow_the_table_and_vary_between_items() {
     let first = w.items().iter().next().unwrap().1.quality;
     assert!(w.items().iter().any(|(_, i)| i.quality != first));
 }
+
+fn plan(w: &mut World, at: Pos, furniture: Furniture) {
+    w.submit(Command::PlanFurniture {
+        area: Area::single(at),
+        furniture,
+    });
+}
+
+#[test]
+fn a_builder_sets_up_a_chair_from_a_chair_item_which_stays_with_it() {
+    let mut w = room(2, 1);
+    shop(&mut w, WorkshopKind::Carpenter);
+    w.submit(Command::SetOrders {
+        at: SHOP,
+        orders: 1,
+    });
+    let seat = Pos::new(6, 3, 5);
+    plan(&mut w, seat, Furniture::Chair);
+    let events = run(&mut w, 10_000, |w| w.furniture().get(&seat).is_some());
+    assert_eq!(w.furniture().get(&seat), Some(&Furniture::Chair));
+    assert!(events.contains(&Event::Built {
+        at: seat,
+        piece: sim::Piece::Furniture(Furniture::Chair)
+    }));
+    let id = w.placed_items()[&seat];
+    let item = w.items().get(id).unwrap();
+    assert_eq!(
+        (item.kind, item.at, item.carrier),
+        (ItemKind::Chair, seat, None)
+    );
+    assert!(w.items_at(seat).is_empty());
+    assert_eq!(w.item_count(ItemKind::Chair, material::WOOD), 0);
+
+    // Digging the floor out gives the chair back.
+    w.submit(Command::Designate {
+        area: Area::single(seat),
+        order: sim::DigOrder::new(sim::DigKind::Channel),
+    });
+    run(&mut w, 5_000, |w| !w.furniture().contains_key(&seat));
+    assert!(w.placed_items().is_empty());
+    assert_eq!(w.items().len(), 1);
+    assert_eq!(w.item_count(ItemKind::Chair, material::WOOD), 1);
+}
+
+#[test]
+fn a_table_site_waits_for_a_table_and_cancelling_gives_it_back() {
+    let mut w = room(2, 0);
+    let spot = Pos::new(6, 3, 5);
+    plan(&mut w, spot, Furniture::Table);
+    plan(&mut w, Pos::new(5, 3, 5), Furniture::Chair);
+    run(&mut w, 2_000, |_| false);
+    assert!(w.furniture().is_empty());
+    assert_eq!(w.sites().len(), 2);
+
+    goods(&mut w, Pos::new(0, 4, 5), material::STONE, 2);
+    shop(&mut w, WorkshopKind::Stonecutter);
+    w.submit(Command::SetRecipe {
+        at: SHOP,
+        recipe: 2,
+    });
+    w.submit(Command::SetOrders {
+        at: SHOP,
+        orders: 1,
+    });
+    run(&mut w, 10_000, |w| w.sites()[&spot].item.is_some());
+    assert!(!w.furniture().contains_key(&spot));
+    // The chair site never got the table.
+    assert!(w.sites()[&Pos::new(5, 3, 5)].item.is_none());
+    w.submit(Command::CancelDesignation {
+        area: Area::single(spot),
+    });
+    run(&mut w, 1, |_| false);
+    assert!(!w.sites().contains_key(&spot));
+    assert_eq!(w.items_at(spot).len(), 1);
+    assert_eq!(w.item_count(ItemKind::Table, material::STONE), 1);
+}
+
+#[test]
+fn a_standing_order_does_not_count_chairs_set_up_as_furniture() {
+    let mut w = room(2, 10);
+    shop(&mut w, WorkshopKind::Carpenter);
+    w.submit(Command::SetKeep { at: SHOP, keep: 1 });
+    let seat = Pos::new(6, 3, 5);
+    plan(&mut w, seat, Furniture::Chair);
+    run(&mut w, 20_000, |w| {
+        w.furniture().contains_key(&seat) && w.item_count(ItemKind::Chair, material::WOOD) == 1
+    });
+    assert_eq!(w.items().len(), 2);
+    assert_eq!(w.item_count(ItemKind::Chair, material::WOOD), 1);
+}

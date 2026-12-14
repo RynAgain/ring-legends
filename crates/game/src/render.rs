@@ -216,17 +216,43 @@ fn bench_pixel(kind: WorkshopKind, px: i32, py: i32) -> Option<Rgb> {
     })
 }
 
+/// A chair seen from above: a seat with a back along the top.
+fn chair_pixel(px: i32, py: i32) -> Option<Rgb> {
+    if !(4..=11).contains(&px) || !(3..=12).contains(&py) {
+        return None;
+    }
+    Some(if py <= 4 || px == 4 || px == 11 || py == 12 {
+        BENCH_FRAME
+    } else {
+        BENCH_TOP
+    })
+}
+
+/// A table seen from above: a wide top with a dark rim.
+fn table_pixel(px: i32, py: i32) -> Option<Rgb> {
+    if !(1..=14).contains(&px) || !(3..=12).contains(&py) {
+        return None;
+    }
+    Some(if px == 1 || px == 14 || py == 3 || py == 12 {
+        BENCH_FRAME
+    } else {
+        BENCH_TOP
+    })
+}
+
 fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
     match piece {
         Furniture::Bed => bed_pixel(px, py),
         Furniture::Workshop(kind) => bench_pixel(kind, px, py),
+        Furniture::Chair => chair_pixel(px, py),
+        Furniture::Table => table_pixel(px, py),
     }
 }
 
 fn piece_frame(piece: Furniture) -> Rgb {
     match piece {
         Furniture::Bed => BED_FRAME,
-        Furniture::Workshop(_) => BENCH_FRAME,
+        Furniture::Workshop(_) | Furniture::Chair | Furniture::Table => BENCH_FRAME,
     }
 }
 
@@ -234,7 +260,7 @@ fn piece_frame(piece: Furniture) -> Rgb {
 pub fn piece_color(piece: Piece) -> Rgb {
     match piece {
         Piece::Furniture(Furniture::Bed) => BED_BLANKET,
-        Piece::Furniture(Furniture::Workshop(_)) => BENCH_TOP,
+        Piece::Furniture(Furniture::Workshop(_) | Furniture::Chair | Furniture::Table) => BENCH_TOP,
         Piece::Wall => goods_color(material::BLOCK),
     }
 }

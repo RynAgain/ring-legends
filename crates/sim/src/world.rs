@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub use build::{
-    BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, Part, Piece, Site,
+    BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, ItemFetch, Part, Piece, Site,
 };
 pub use craft::{
     CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Workshop, WorkshopKind,
@@ -74,6 +74,14 @@ impl Citizen {
             && self.craft.is_none()
             && self.fell.is_none()
             && self.carry.is_none()
+    }
+
+    /// The item the citizen has claimed, and whether they carry it.
+    pub fn item_claim(&self) -> Option<(ItemId, bool)> {
+        self.carry.map(|k| (k.item, k.carrying)).or(self
+            .build
+            .and_then(|b| b.item)
+            .map(|f| (f.item, f.carrying)))
     }
 }
 
@@ -197,6 +205,8 @@ pub struct World {
     item_at: BTreeMap<Pos, Vec<ItemId>>,
     /// Items haulers are bringing to each stockpile tile.
     items_bound: BTreeMap<Pos, usize>,
+    /// The item each piece of furniture set up from one holds.
+    placed: BTreeMap<Pos, ItemId>,
     housing: Housing,
     /// Rooms and reach versions housing was last assigned at.
     housed: Option<(u64, u64)>,
@@ -245,6 +255,7 @@ impl World {
             items: Store::new(),
             item_at: BTreeMap::new(),
             items_bound: BTreeMap::new(),
+            placed: BTreeMap::new(),
             housing: Housing::default(),
             housed: None,
             planned_sites: BTreeMap::new(),
@@ -1071,6 +1082,7 @@ impl World {
             }
             h.write(s.builder.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(s.progress));
+            h.write(s.item.map_or(u64::MAX, |i| u64::from(i.index())));
         }
         for (&p, w) in &self.workshops {
             h.pos(p);
@@ -1104,6 +1116,13 @@ impl World {
                 h.write(u64::from(k.item.index()) << 1 | u64::from(k.carrying));
                 h.pos(k.to);
             }
+            if let Some(f) = c.build.and_then(|b| b.item) {
+                h.write(u64::from(f.item.index()) << 1 | u64::from(f.carrying));
+            }
+        }
+        for (&p, &i) in &self.placed {
+            h.pos(p);
+            h.write(u64::from(i.index()));
         }
         for (&p, t) in &self.trees {
             h.pos(p);

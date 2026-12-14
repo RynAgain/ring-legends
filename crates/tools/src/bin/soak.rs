@@ -223,7 +223,12 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 );
                 let kind = WorkshopKind::ALL
                     [shop_rng.range_i32(0, WorkshopKind::ALL.len() as i32) as usize];
-                let (area, furniture) = (Area::single(at), Furniture::Workshop(kind));
+                let furniture = match shop_rng.range_i32(0, 4) {
+                    0 => Furniture::Chair,
+                    1 => Furniture::Table,
+                    _ => Furniture::Workshop(kind),
+                };
+                let area = Area::single(at);
                 // Most workshops cost metal, so some appear ready built
                 // for their products to be exercised at all.
                 world.submit(if shop_rng.chance(0.5) {

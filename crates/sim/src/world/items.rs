@@ -3,7 +3,9 @@
 //! material and a quality rolled when it is made. Items lie on tiles,
 //! any number on open ground and up to [`ITEMS_PER_TILE`] on a stockpile
 //! tile, beside whatever pile is there. Haulers carry them one at a time
-//! to stockpiles, like bulk goods.
+//! to stockpiles, like bulk goods. A chair or table can be set up as
+//! furniture: a builder brings the item to the site, and the item stays
+//! with the piece, given back when the piece goes.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -104,12 +106,83 @@ impl World {
         self.item_at.get(&p).map_or(&[], Vec::as_slice)
     }
 
-    /// Items on the ground or carried, of one kind and material.
+    /// Items on the ground or carried, of one kind and material. Items
+    /// set up as furniture or brought to a site are not counted.
     pub fn item_count(&self, kind: ItemKind, material: MaterialId) -> usize {
+        let used = self.items_in_use();
         self.items
             .iter()
-            .filter(|(_, i)| i.kind == kind && i.material == material)
+            .filter(|(id, i)| i.kind == kind && i.material == material && !used.contains(id))
             .count()
+    }
+
+    /// The item each piece of furniture was set up from.
+    pub fn placed_items(&self) -> &BTreeMap<Pos, ItemId> {
+        &self.placed
+    }
+
+    /// Items set up as furniture or brought to a site.
+    pub(super) fn items_in_use(&self) -> BTreeSet<ItemId> {
+        self.placed
+            .values()
+            .copied()
+            .chain(self.sites.values().filter_map(|s| s.item))
+            .collect()
+    }
+
+    /// Unclaimed items lying on the ground, by region and kind.
+    pub(super) fn free_items_by_region(&self) -> BTreeMap<(u32, ItemKind), u32> {
+        let mut out = BTreeMap::new();
+        for (&p, ids) in &self.item_at {
+            let Some(region) = self.reach.region(&self.map, p) else {
+                continue;
+            };
+            for &i in ids {
+                let item = self.items.get(i).expect("listed items are live");
+                if item.carrier.is_none() {
+                    *out.entry((region, item.kind)).or_default() += 1;
+                }
+            }
+        }
+        out
+    }
+
+    /// The nearest unclaimed item of `kind` from `start`, with its tile and
+    /// the path to it.
+    pub(super) fn item_for(
+        &mut self,
+        start: Pos,
+        kind: ItemKind,
+        path: &mut Vec<Pos>,
+    ) -> Option<(Pos, ItemId)> {
+        let (items, item_at) = (&self.items, &self.item_at);
+        let found = self.search.best(&self.map, start, path, 0, |p| {
+            let ids = item_at.get(&p)?;
+            ids.iter()
+                .copied()
+                .find(|&i| {
+                    let item = items.get(i).expect("listed items are live");
+                    item.kind == kind && item.carrier.is_none()
+                })
+                .map(|i| (0, i))
+        });
+        found.map(|(p, (_, i))| (p, i))
+    }
+
+    pub(super) fn claim_item(&mut self, item: ItemId, cid: CitizenId) {
+        self.items.get_mut(item).expect("live").carrier = Some(cid);
+        self.goods_version += 1;
+    }
+
+    /// Puts down an item carried to `at`, or frees one still to be
+    /// picked up.
+    pub(super) fn release_item(&mut self, item: ItemId, at: Pos, carrying: bool) {
+        if carrying {
+            self.place_item(item, at);
+        } else {
+            self.items.get_mut(item).expect("live").carrier = None;
+            self.goods_version += 1;
+        }
     }
 
     /// Makes an item at `at` with a quality rolled from the tick and place.
@@ -140,7 +213,7 @@ impl World {
 
     /// Lays an item on `p`, or on the nearest tile that takes it when `p`
     /// is a full stockpile tile or cannot be stood on.
-    fn place_item(&mut self, item: ItemId, p: Pos) {
+    pub(super) fn place_item(&mut self, item: ItemId, p: Pos) {
         let (map, stockpile) = (&self.map, &self.stockpile);
         let (item_at, bound) = (&self.item_at, &self.items_bound);
         let fits =
@@ -161,7 +234,7 @@ impl World {
         self.goods_version += 1;
     }
 
-    fn lift_item(&mut self, item: ItemId) {
+    pub(super) fn lift_item(&mut self, item: ItemId) {
         let at = self.items.get(item).expect("live").at;
         let here = self
             .item_at
@@ -190,12 +263,7 @@ impl World {
         if *bound == 0 {
             self.items_bound.remove(&carry.to);
         }
-        if carry.carrying {
-            self.place_item(carry.item, at);
-        } else {
-            self.items.get_mut(carry.item).expect("live").carrier = None;
-        }
-        self.goods_version += 1;
+        self.release_item(carry.item, at, carry.carrying);
     }
 
     pub(super) fn release_carries(&mut self, affected: impl Fn(&World, &Carry) -> bool) {
@@ -215,6 +283,20 @@ impl World {
         self.release_carries(|w, k| {
             k.to == p || (!k.carrying && w.items.get(k.item).expect("live").at == p)
         });
+        let items = &self.items;
+        let fetching: Vec<CitizenId> = self
+            .citizens
+            .iter()
+            .filter(|(_, c)| {
+                c.build
+                    .and_then(|b| b.item)
+                    .is_some_and(|f| !f.carrying && items.get(f.item).expect("live").at == p)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for cid in fetching {
+            self.drop_build(cid);
+        }
         for item in self.item_at.remove(&p).unwrap_or_default() {
             self.place_item(item, to);
         }
@@ -363,29 +445,60 @@ impl World {
         }
         let mut bound: BTreeMap<Pos, usize> = BTreeMap::new();
         for (cid, c) in self.citizens.iter() {
-            let Some(k) = c.carry else { continue };
-            *bound.entry(k.to).or_default() += 1;
-            let fits = self.items.get(k.item).is_some_and(|i| {
-                i.carrier == Some(cid) && listed.contains_key(&k.item) != k.carrying
+            if let Some(k) = c.carry {
+                *bound.entry(k.to).or_default() += 1;
+                if !self.stockpile.contains(&k.to) {
+                    return Err(k.to);
+                }
+            }
+            if let Some(b) = c.build
+                && let Some(f) = b.item
+            {
+                let wanted = self.sites.get(&b.site).and_then(|s| s.wanted_item());
+                let kind = self.items.get(f.item).map(|i| i.kind);
+                if b.fetch.is_some() || wanted.is_none() || wanted != kind {
+                    return Err(b.site);
+                }
+            }
+            if let Some((item, carrying)) = c.item_claim() {
+                let fits = self.items.get(item).is_some_and(|i| i.carrier == Some(cid))
+                    && listed.contains_key(&item) != carrying;
+                if !fits {
+                    return Err(c.pos);
+                }
+            }
+        }
+        // Items set up as furniture or brought to a site sit on its tile,
+        // unlisted and unclaimed, and are of the kind the piece takes.
+        let mut used: BTreeMap<ItemId, Pos> = BTreeMap::new();
+        let sites = self
+            .sites
+            .iter()
+            .filter_map(|(&p, s)| Some((p, s.item?, s.piece)));
+        let placed = self.placed.iter().map(|(&p, &i)| {
+            let piece = self.furniture.get(&p).map(|&f| crate::Piece::Furniture(f));
+            (p, i, piece.unwrap_or(crate::Piece::Wall))
+        });
+        for (p, i, piece) in sites.chain(placed) {
+            let fits = self.items.get(i).is_some_and(|item| {
+                item.at == p && item.carrier.is_none() && piece.item() == Some(item.kind)
             });
-            if !fits || !self.stockpile.contains(&k.to) {
-                return Err(k.to);
+            if !fits || used.insert(i, p).is_some() {
+                return Err(p);
             }
         }
         for (id, item) in self.items.iter() {
-            let carried = item.carrier.is_some_and(|cid| {
-                self.citizens
-                    .get(cid)
-                    .and_then(|c| c.carry)
-                    .is_some_and(|k| k.item == id && k.carrying)
-            });
-            let claimed = item.carrier.is_none_or(|cid| {
-                self.citizens
-                    .get(cid)
-                    .and_then(|c| c.carry)
-                    .is_some_and(|k| k.item == id)
-            });
-            if !claimed || listed.contains_key(&id) == carried {
+            let claim = item
+                .carrier
+                .and_then(|cid| self.citizens.get(cid))
+                .and_then(|c| c.item_claim())
+                .filter(|&(i, _)| i == id);
+            if item.carrier.is_some() && claim.is_none() {
+                return Err(item.at);
+            }
+            let carried = claim.is_some_and(|(_, carrying)| carrying);
+            let places = [listed.contains_key(&id), carried, used.contains_key(&id)];
+            if places.iter().filter(|&&b| b).count() != 1 {
                 return Err(item.at);
             }
         }

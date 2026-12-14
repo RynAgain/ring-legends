@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{CARRY, CitizenId, Furniture, WorkshopKind, World};
+use super::{CARRY, CitizenId, Furniture, ItemId, ItemKind, WorkshopKind, World};
 use crate::{Area, Event, Labors, MaterialId, Pos, Shape, Tile, material};
 
 /// What pieces are built from.
@@ -92,6 +92,16 @@ impl Piece {
                 materials: &[material::BLOCK],
                 amount: 1,
             }],
+            Piece::Furniture(Furniture::Chair | Furniture::Table) => &[],
+        }
+    }
+
+    /// The item the piece is set up from, of any material.
+    pub fn item(self) -> Option<ItemKind> {
+        match self {
+            Piece::Furniture(Furniture::Chair) => Some(ItemKind::Chair),
+            Piece::Furniture(Furniture::Table) => Some(ItemKind::Table),
+            _ => None,
         }
     }
 
@@ -115,6 +125,8 @@ pub struct Site {
     pub delivered: [u16; BUILD_MATERIALS.len()],
     pub builder: Option<CitizenId>,
     pub progress: u32,
+    /// The item brought, for pieces set up from one.
+    pub item: Option<ItemId>,
 }
 
 impl Site {
@@ -130,7 +142,16 @@ impl Site {
     }
 
     pub fn supplied(&self) -> bool {
-        self.piece.cost().iter().all(|p| self.has(p) >= p.amount)
+        self.piece.cost().iter().all(|p| self.has(p) >= p.amount) && self.wanted_item().is_none()
+    }
+
+    /// The kind of item the site still waits for.
+    pub fn wanted_item(&self) -> Option<ItemKind> {
+        self.piece.item().filter(|_| self.item.is_none())
+    }
+
+    fn wants_bulk(&self) -> bool {
+        BUILD_MATERIALS.iter().any(|&m| self.wanted(m) > 0)
     }
 
     /// Units of `m` the site still takes.
@@ -154,6 +175,15 @@ impl Site {
 pub struct Build {
     pub site: Pos,
     pub fetch: Option<Fetch>,
+    /// An item on its way to the site. A build has at most one of a
+    /// fetch and an item.
+    pub item: Option<ItemFetch>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemFetch {
+    pub item: ItemId,
+    pub carrying: bool,
 }
 
 /// A load on its way from a pile to a site.
@@ -192,6 +222,7 @@ impl World {
                     delivered: [0; BUILD_MATERIALS.len()],
                     builder: None,
                     progress: 0,
+                    item: None,
                 },
             );
             self.rooms_version += 1;
@@ -234,6 +265,9 @@ impl World {
         for (m, amount) in BUILD_MATERIALS.into_iter().zip(site.delivered) {
             self.drop_goods(p, m, amount);
         }
+        if let Some(item) = site.item {
+            self.place_item(item, p);
+        }
     }
 
     /// Ends a citizen's build, releasing the site and any load. A carried
@@ -250,6 +284,9 @@ impl World {
         }
         if let Some(fetch) = build.fetch {
             self.release_fetch(at, fetch);
+        }
+        if let Some(f) = build.item {
+            self.release_item(f.item, at, f.carrying);
         }
     }
 
@@ -360,6 +397,7 @@ impl World {
             return;
         }
         let mut supplies = self.unreserved_by_region();
+        let mut free = self.free_items_by_region();
         let open: Vec<Pos> = self
             .sites
             .iter()
@@ -378,8 +416,27 @@ impl World {
             if !waiting.any_in(region) {
                 continue;
             }
-            let (meet, fetch) = if site.supplied() {
-                (p, None)
+            let (meet, fetch, item) = if site.supplied() {
+                (p, None, None)
+            } else if !site.wants_bulk() {
+                let kind = site.wanted_item().expect("not supplied");
+                let left = free.get_mut(&(region, kind));
+                let Some(left) = left.filter(|l| **l > 0) else {
+                    continue;
+                };
+                *left -= 1;
+                let mut path = std::mem::take(&mut self.scratch_path);
+                let found = self.item_for(p, kind, &mut path);
+                self.scratch_path = path;
+                let (at, item) = found.expect("the region has a free item");
+                (
+                    at,
+                    None,
+                    Some(ItemFetch {
+                        item,
+                        carrying: false,
+                    }),
+                )
             } else {
                 let left: u32 = BUILD_MATERIALS
                     .iter()
@@ -396,7 +453,7 @@ impl World {
                 *supplies
                     .get_mut(&(region, fetch.material))
                     .expect("counted") -= u32::from(fetch.amount);
-                (fetch.from, Some(fetch))
+                (fetch.from, Some(fetch), None)
             };
             let (cid, path) = self
                 .nearest_waiting(meet, 1, &mut waiting)
@@ -406,10 +463,17 @@ impl World {
             if let Some(fetch) = fetch {
                 self.reserve(fetch);
             }
+            if let Some(f) = item {
+                self.claim_item(f.item, cid);
+            }
             self.sites.get_mut(&p).expect("open").builder = Some(cid);
             let citizen = self.citizens.get_mut(cid).expect("live");
             citizen.path = path;
-            citizen.build = Some(Build { site: p, fetch });
+            citizen.build = Some(Build {
+                site: p,
+                fetch,
+                item,
+            });
         }
     }
 
@@ -418,6 +482,10 @@ impl World {
     pub(super) fn work_build(&mut self, cid: CitizenId) {
         let citizen = self.citizens.get(cid).expect("live");
         let (at, build) = (citizen.pos, citizen.build.expect("called for builders"));
+        if let Some(f) = build.item {
+            self.work_build_item(cid, at, build, f);
+            return;
+        }
         match build.fetch {
             Some(fetch) if !fetch.carrying => {
                 if at != fetch.from {
@@ -452,6 +520,28 @@ impl World {
             }
             None => {
                 let site = self.sites[&build.site];
+                if !site.wants_bulk()
+                    && let Some(kind) = site.wanted_item()
+                {
+                    let mut path =
+                        std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
+                    let found = self.item_for(at, kind, &mut path);
+                    self.citizens.get_mut(cid).expect("live").path = path;
+                    match found {
+                        Some((_, item)) => {
+                            self.claim_item(item, cid);
+                            self.citizens.get_mut(cid).expect("live").build = Some(Build {
+                                item: Some(ItemFetch {
+                                    item,
+                                    carrying: false,
+                                }),
+                                ..build
+                            });
+                        }
+                        None => self.drop_build(cid),
+                    }
+                    return;
+                }
                 if !site.supplied() {
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
@@ -475,7 +565,7 @@ impl World {
                 if site.progress < BUILD_TICKS {
                     return;
                 }
-                let piece = site.piece;
+                let (piece, item) = (site.piece, site.item);
                 let landing = match piece {
                     Piece::Wall => match self.landing_beside(build.site) {
                         Some(landing) => Some(landing),
@@ -494,6 +584,9 @@ impl World {
                     Piece::Furniture(furniture) => {
                         self.furniture.insert(build.site, furniture);
                         self.add_workshop(build.site, furniture);
+                        if let Some(item) = item {
+                            self.placed.insert(build.site, item);
+                        }
                     }
                     Piece::Wall => self.raise_wall(build.site, landing.expect("found above")),
                 }
@@ -502,6 +595,51 @@ impl World {
                     piece,
                 });
             }
+        }
+    }
+
+    /// Picks up or delivers the item a builder fetches.
+    fn work_build_item(&mut self, cid: CitizenId, at: Pos, build: Build, f: ItemFetch) {
+        let item_at = self.items.get(f.item).expect("claimed items stay").at;
+        if !f.carrying {
+            if at != item_at {
+                self.drop_build(cid);
+                return;
+            }
+            self.lift_item(f.item);
+            let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
+            let to = build.site;
+            let found = self.search.best(&self.map, at, &mut path, 0, |p| {
+                (p == to).then_some((0, ()))
+            });
+            let citizen = self.citizens.get_mut(cid).expect("live");
+            citizen.path = path;
+            citizen.build = Some(Build {
+                item: Some(ItemFetch {
+                    carrying: true,
+                    ..f
+                }),
+                ..build
+            });
+            if found.is_none() {
+                self.drop_build(cid);
+            }
+        } else if at == build.site {
+            let item = self.items.get_mut(f.item).expect("live");
+            item.at = at;
+            item.carrier = None;
+            self.sites
+                .get_mut(&at)
+                .expect("builds keep their site")
+                .item = Some(f.item);
+            self.rooms_version += 1;
+            self.goods_version += 1;
+            self.citizens.get_mut(cid).expect("live").build = Some(Build {
+                item: None,
+                ..build
+            });
+        } else {
+            self.drop_build(cid);
         }
     }
 

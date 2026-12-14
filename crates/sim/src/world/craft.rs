@@ -405,7 +405,8 @@ impl World {
                 *stock.entry(Stock::Bulk(h.material)).or_default() += u32::from(h.amount);
             }
         }
-        for (_, item) in self.items.iter() {
+        let used = self.items_in_use();
+        for (_, item) in self.items.iter().filter(|(id, _)| !used.contains(id)) {
             *stock
                 .entry(Stock::Item(item.kind, item.material))
                 .or_default() += 1;

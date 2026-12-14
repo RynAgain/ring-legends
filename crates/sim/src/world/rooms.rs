@@ -12,6 +12,10 @@ use crate::{Area, Id, Need, Pos, Shape};
 pub enum Furniture {
     Bed,
     Workshop(WorkshopKind),
+    /// Set up from a chair item.
+    Chair,
+    /// Set up from a table item.
+    Table,
 }
 
 impl Furniture {
@@ -20,6 +24,8 @@ impl Furniture {
         match self {
             Furniture::Bed => 0,
             Furniture::Workshop(kind) => 1 + kind as u64,
+            Furniture::Chair => 100,
+            Furniture::Table => 101,
         }
     }
 }
@@ -99,6 +105,9 @@ impl World {
         self.drop_workshop(at);
         if self.furniture.remove(&at).is_some() {
             self.rooms_version += 1;
+        }
+        if let Some(item) = self.placed.remove(&at) {
+            self.place_item(item, at);
         }
     }
 

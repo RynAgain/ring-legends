@@ -99,6 +99,8 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge))) => {
                 "Build: forge (Q for next)"
             }
+            Tool::Build(Piece::Furniture(Furniture::Chair)) => "Set up: chair (Q for next)",
+            Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table (Q for next)",
             Tool::Build(Piece::Wall) => "Build: wall (Q for next)",
             Tool::Zone(Some(ZoneKind::Bedroom)) => "Zone: bedroom (I for next)",
             Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory (I for next)",
@@ -139,12 +141,14 @@ impl Tool {
 
 const BED: Piece = Piece::Furniture(Furniture::Bed);
 
-const PIECES: [Piece; 6] = [
+const PIECES: [Piece; 8] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Carpenter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge)),
+    Piece::Furniture(Furniture::Chair),
+    Piece::Furniture(Furniture::Table),
     Piece::Wall,
 ];
 
@@ -166,6 +170,8 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)) => "smelter",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Carpenter)) => "carpenter",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge)) => "forge",
+        Piece::Furniture(Furniture::Chair) => "chair",
+        Piece::Furniture(Furniture::Table) => "table",
         Piece::Wall => "wall",
     }
 }
@@ -206,6 +212,9 @@ fn product_text(recipe: Recipe) -> String {
 
 /// What a piece costs, for example "2 stone or ore + 1 metal".
 fn cost_text(piece: Piece) -> String {
+    if let Some(kind) = piece.item() {
+        return format!("1 {} of any material", item_name(kind));
+    }
     piece
         .cost()
         .iter()
@@ -1697,6 +1706,20 @@ fn hud(
         }
         match (world.furniture().get(&p), world.workshops().get(&p)) {
             (Some(&Furniture::Bed), _) => s += ", bed",
+            (Some(&piece @ (Furniture::Chair | Furniture::Table)), _) => {
+                let made = world
+                    .placed_items()
+                    .get(&p)
+                    .and_then(|&id| world.items().get(id))
+                    .map_or(String::new(), |i| {
+                        format!(
+                            " ({} {})",
+                            quality_name(i.quality),
+                            render::material_name(i.material)
+                        )
+                    });
+                s += &format!(", {}{made}", piece_name(Piece::Furniture(piece)));
+            }
             (Some(&piece), Some(shop)) => {
                 let recipe = shop.recipe();
                 let recipes = shop.kind.recipes().len();
@@ -1759,11 +1782,14 @@ fn hud(
             );
         }
         if let Some(site) = world.sites().get(&p) {
+            let brought = match (site.piece.item(), site.item) {
+                (Some(_), Some(_)) => "brought".to_string(),
+                (Some(_), None) => "waiting".to_string(),
+                (None, _) => format!("{} of {} brought", site.brought(), site.piece.units()),
+            };
             s += &format!(
-                ", {} to build ({} of {} brought: {}{})",
+                ", {} to build ({brought}: {}{})",
                 piece_name(site.piece),
-                site.brought(),
-                site.piece.units(),
                 cost_text(site.piece),
                 if site.builder.is_some() {
                     ", being worked"
@@ -2286,7 +2312,7 @@ mod tests {
         let shop = Furniture::Workshop(WorkshopKind::Stonecutter);
         assert_eq!(view.tool, Tool::Build(Piece::Furniture(shop)));
         assert!(view.active(tool));
-        for _ in 0..4 {
+        for _ in 0..6 {
             view.act(tool);
         }
         assert_eq!(view.command(area), Some(Command::PlanWall { area }));
@@ -2295,6 +2321,10 @@ mod tests {
         assert_eq!(
             cost_text(Piece::Furniture(shop)),
             "2 stone or ore + 1 metal"
+        );
+        assert_eq!(
+            cost_text(Piece::Furniture(Furniture::Table)),
+            "1 table of any material"
         );
     }
 

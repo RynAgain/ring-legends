@@ -65,7 +65,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Constructions vs dug terrain (smoothable or not, by material form) | Match | M2 | |
 | Doors, hatches, bridges (raising, drawbridge), floodgates, grates | Match | M2 (doors, hatches), M8 (bridges, floodgates) | |
 | Furniture: beds, tables, chairs, cabinets, chests, statues, wells | Match | M2 | Cabinets and chests are the owner's storage. Furniture never blocks walking |
-| Placing furniture waits for a free item | Improve | M2 | The placement shows where its item is (being made, being hauled, no path) instead of silently waiting |
+| Placing furniture waits for a free item | Improve | M2 | The placement shows where its item is (being made, being hauled, no path) instead of silently waiting. Started: chairs and tables are set up from items, and hovering the site says whether its item is brought or still waiting |
 | Moving furniture | Improve | M2 | One move command keeps the item. DF needs remove, store, then place again |
 | Dining: a table and a chair per diner, thoughts for eating without them | Match | M2 | The needs planner (11) counts seats. Bedroom tables pull diners away from the hall, and the housing policy warns about it |
 | More furniture: bookcases, displays, offering places, slabs, traction benches | Match | M3 (slabs, traction), M5 (offering), M6 (bookcase, display) | |
