@@ -43,6 +43,10 @@ Content lives in RON files under `assets/defs/`: materials, creatures, plants, i
 
 Now: a save is the bytes `RLSV`, a little-endian format version, then the whole `World` in postcard. Scratch buffers and walkable regions are left out and rebuilt from the map on load, and a load is checked against the world invariants before it replaces the running colony. A version other than the current one is refused; migrations come once a save format has shipped. A soak colony of 250 citizens saves to about 170 KB in 0.2 ms and loads in 1.4 ms, so autosave (every season, 5,000 ticks) runs between steps; the background thread waits until saves are big enough to need it. `zstd` waits for the same reason.
 
+## Client
+
+The Bevy client keeps what a tile shows apart from how it is drawn. `render/mod.rs` turns the world into a `Decor` per tile (designation, goods, furniture, tree, zone and so on), caches what each tile depends on so only changed chunks are redrawn, and hands each tile to an `Art`. An `Art` says how many pixels a tile has and paints one tile from the map and its `Decor`; it also makes the creature images. `render::Pixel` is the only art now: 16 pixels a tile, all made in code. Chunk images are sized by the art and shown at 16 world units a tile, so a 32-pixel tile set or an HD ASCII look plugs in without touching the camera, picking or sprites. HUD text (top line, the box about the pointer and the selected citizen, the side panels) is built in `hud.rs` as plain strings, so it is tested without Bevy.
+
 ## Testing
 
 - Unit tests in each crate.

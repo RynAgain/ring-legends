@@ -8,7 +8,7 @@ A colony simulation game written in Rust: a deep colony loop in a living, simula
 |---|---|
 | `crates/sim` | Headless, deterministic simulation: chunked 3D map with hidden rock and ore veins, citizens with labors, prioritised dig jobs and blueprints, bulk goods, floor stockpiles and hauling, stamps, walkable regions, hunger, thirst and sleep, constructions, beds, bedrooms and dormitories, a housing policy, workshops and items, trees, farming with seasons, cooking and brewing, wild animals, hunting, taming and herds, commands, invariants |
 | `crates/tools` | `soak` harness: many seeds and ticks with random orders, invariant checks, tick-time percentiles |
-| `crates/game` | Bevy client: map rendering with z-slicing, camera, selection, drag-to-designate, a toolbar and a key help overlay (`F1`) |
+| `crates/game` | Bevy client: map rendering with z-slicing behind an `Art` trait, camera, selection, drag-to-designate, a one-line top bar, a toolbar by category, citizen and stock panels and a key help overlay (`F1`) |
 
 ## Play
 
@@ -22,6 +22,8 @@ Press `F1` in the game for the full key list; it is built from the same table th
 |---|---|
 | Left drag | Use the current tool. Change level mid-drag for a 3D box |
 | Left click (Select) | Select a citizen; their labor buttons appear |
+| Toolbar | Pick a category (Dig, Zones, Build, Orders, Animals, Stamps) to show its tools. Options such as priority show only for tools that use them |
+| `F2`, `F3` | Citizen list (click a citizen to select and centre on them), stock |
 | Right click | Cancel the drag, or back to Select |
 | Wheel, `G` / `Z` | Zoom; type a level or zoom percent |
 | Shift + wheel, PgUp / PgDn, `.` / `,` | Change level |

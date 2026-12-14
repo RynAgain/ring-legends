@@ -30,6 +30,8 @@ Goal: a DF-depth game you can play with a mouse within 10 minutes.
 - Undo for designations and build orders until work starts.
 - Controller support later (Bevy input makes this feasible, see Wizard Ball).
 
+Status: the HUD is one line along the top: season and year, speed or PAUSED, depth, citizens, food and drink (every good that meets each need), with the level and zoom fields at its right. The bottom toolbar is one row: Select, six categories (Dig, Zones, Build, Orders, Animals, Stamps), the citizen list (`F2`), stock (`F3`), help, save and load. A category opens its tools in a row above it; a tool button picks that exact tool, while its key still cycles kinds as before, and picking a tool by key opens its category. Options show only while the current tool uses them: priority for digs, set priority and stamps; ore or vein selection for digs; plan only for digs and stamps; box or paint for tools that paint; stamp, rotate and mirror for stamps; housing for zones. A box above the toolbar describes the tile under the pointer and the selected citizen, and hides when there is nothing to say. The citizen list shows what each citizen is doing and any need past fine; clicking one selects them and centres on them. The stock panel lists food and drink, materials and the state of the colony.
+
 ## Alerts and logs
 
 - Alert stack (RimWorld-style) for things needing action: starving, raid, idle, artifact inspired.
@@ -44,3 +46,5 @@ Status: a first alert stack is in, top right. It lists recent deaths (for 1,500 
 - HD ASCII is a second render mode the player can switch to: the same map drawn as crisp glyphs, one per tile, coloured by material and state. Both modes read the same sim state, so the renderer has to keep what a tile shows separate from how it is drawn.
 - Citizens are small, but equipment and state (wounded, drafted, inspired) read at a glance.
 - Built on the `pixel-art` crate approach from Wizard Ball (procedural sprites and themes) until hand-drawn assets exist.
+
+Status: the pixel look is made in code. Soil under open sky is grass with blades and flowers, roofed soil is packed earth, rock walls are mottled with cracks and lit from the north, and walls shade the floor beside them. Trees cast a shadow and vary in hue, saplings have a trunk, and citizens and each animal species have 16 by 16 sprites, tame animals paler. The renderer draws through an `Art` trait (see 01), so HD ASCII or a tile set is a second implementation. Tile size (16 or 32 pixels) and whether the art stays code-made or moves to a tile set are open.
