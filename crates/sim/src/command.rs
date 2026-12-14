@@ -1,6 +1,6 @@
 use crate::{
-    CitizenId, Furniture, Housing, JobId, Link, MaterialId, Need, Piece, Pos, Stamp, ZoneId,
-    ZoneKind,
+    CitizenId, Furniture, Housing, ItemId, ItemKind, JobId, Link, MaterialId, Need, Piece, Pos,
+    Quality, Stamp, ZoneId, ZoneKind,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -282,6 +282,12 @@ pub enum Command {
         at: Pos,
         keep: u16,
     },
+    /// Switches the workshop at `at` to recipe `recipe` of its kind. Its
+    /// orders end and the input it held goes back on the ground.
+    SetRecipe {
+        at: Pos,
+        recipe: u8,
+    },
     /// Adds a citizen to the profile of the workshop at `at`, or takes
     /// them off. While the profile names anyone, only they work there.
     SetAllowed {
@@ -375,6 +381,18 @@ pub enum Event {
     TreeFelled {
         at: Pos,
         wood: u16,
+    },
+    /// A workshop finished an item and left it on the bench.
+    ItemMade {
+        at: Pos,
+        item: ItemId,
+        kind: ItemKind,
+        quality: Quality,
+    },
+    /// A hauler put an item down on a stockpile.
+    ItemStored {
+        item: ItemId,
+        at: Pos,
     },
 }
 

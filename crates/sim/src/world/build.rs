@@ -66,6 +66,28 @@ impl Piece {
                     amount: 1,
                 },
             ],
+            // A carpenter's bench is wood with a metal saw, a forge a
+            // stone hearth with a metal anvil.
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Carpenter)) => &[
+                Part {
+                    materials: &[material::WOOD],
+                    amount: 2,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 1,
+                },
+            ],
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge)) => &[
+                Part {
+                    materials: ROUGH,
+                    amount: 2,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 2,
+                },
+            ],
             Piece::Wall => &[Part {
                 materials: &[material::BLOCK],
                 amount: 1,

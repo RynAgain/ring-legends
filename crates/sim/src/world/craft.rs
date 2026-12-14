@@ -5,12 +5,14 @@
 //! workshop's profile can name who may work there, and links can tie
 //! it to stockpiles it takes input from or gives products to. A standing
 //! order keeps a stock of the product: whenever the colony has fewer
-//! units than that, the workshop gets orders to make up the gap.
+//! units than that, the workshop gets orders to make up the gap. A
+//! workshop knows a few recipes and works one at a time. Some make bulk
+//! goods, others finished items.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::haul::Waiting;
-use super::{CitizenId, Fetch, Furniture, World};
+use super::{CitizenId, Fetch, Furniture, ItemKind, World};
 use crate::{Event, Labors, MaterialId, Pos, material};
 
 /// Crafters one assignment pass sends out.
@@ -20,6 +22,26 @@ pub const CRAFT_TRIPS_PER_PASS: usize = 8;
 pub enum WorkshopKind {
     Stonecutter,
     Smelter,
+    Carpenter,
+    Forge,
+}
+
+/// What an order makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Product {
+    Bulk {
+        material: MaterialId,
+        makes: u16,
+    },
+    /// One item made of the recipe's input.
+    Item(ItemKind),
+}
+
+/// A kind of thing the colony keeps a count of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Stock {
+    Bulk(MaterialId),
+    Item(ItemKind, MaterialId),
 }
 
 /// What one order takes and makes.
@@ -28,29 +50,84 @@ pub struct Recipe {
     pub input: MaterialId,
     pub cost: u16,
     pub ticks: u32,
-    pub output: MaterialId,
-    pub makes: u16,
+    pub product: Product,
 }
 
-impl WorkshopKind {
-    pub const ALL: [WorkshopKind; 2] = [WorkshopKind::Stonecutter, WorkshopKind::Smelter];
+impl Recipe {
+    const fn bulk(
+        input: MaterialId,
+        cost: u16,
+        ticks: u32,
+        output: MaterialId,
+        makes: u16,
+    ) -> Recipe {
+        Recipe {
+            input,
+            cost,
+            ticks,
+            product: Product::Bulk {
+                material: output,
+                makes,
+            },
+        }
+    }
 
-    pub fn recipe(self) -> Recipe {
+    const fn item(input: MaterialId, cost: u16, ticks: u32, kind: ItemKind) -> Recipe {
+        Recipe {
+            input,
+            cost,
+            ticks,
+            product: Product::Item(kind),
+        }
+    }
+
+    pub fn stock(&self) -> Stock {
+        match self.product {
+            Product::Bulk { material, .. } => Stock::Bulk(material),
+            Product::Item(kind) => Stock::Item(kind, self.input),
+        }
+    }
+
+    /// Units one order makes.
+    pub fn makes(&self) -> u16 {
+        match self.product {
+            Product::Bulk { makes, .. } => makes,
+            Product::Item(_) => 1,
+        }
+    }
+}
+
+const STONECUTTER: &[Recipe] = &[
+    Recipe::bulk(material::STONE, 2, 60, material::BLOCK, 2),
+    Recipe::item(material::STONE, 1, 80, ItemKind::Chair),
+    Recipe::item(material::STONE, 2, 100, ItemKind::Table),
+];
+const SMELTER: &[Recipe] = &[Recipe::bulk(material::ORE, 2, 80, material::METAL, 1)];
+const CARPENTER: &[Recipe] = &[
+    Recipe::item(material::WOOD, 1, 60, ItemKind::Chair),
+    Recipe::item(material::WOOD, 2, 80, ItemKind::Table),
+    Recipe::item(material::WOOD, 2, 70, ItemKind::Barrel),
+];
+const FORGE: &[Recipe] = &[
+    Recipe::item(material::METAL, 1, 90, ItemKind::Pick),
+    Recipe::item(material::METAL, 1, 90, ItemKind::Axe),
+];
+
+impl WorkshopKind {
+    pub const ALL: [WorkshopKind; 4] = [
+        WorkshopKind::Stonecutter,
+        WorkshopKind::Smelter,
+        WorkshopKind::Carpenter,
+        WorkshopKind::Forge,
+    ];
+
+    /// What the workshop can make. The first is what a new one works.
+    pub fn recipes(self) -> &'static [Recipe] {
         match self {
-            WorkshopKind::Stonecutter => Recipe {
-                input: material::STONE,
-                cost: 2,
-                ticks: 60,
-                output: material::BLOCK,
-                makes: 2,
-            },
-            WorkshopKind::Smelter => Recipe {
-                input: material::ORE,
-                cost: 2,
-                ticks: 80,
-                output: material::METAL,
-                makes: 1,
-            },
+            WorkshopKind::Stonecutter => STONECUTTER,
+            WorkshopKind::Smelter => SMELTER,
+            WorkshopKind::Carpenter => CARPENTER,
+            WorkshopKind::Forge => FORGE,
         }
     }
 }
@@ -67,6 +144,8 @@ pub enum Link {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workshop {
     pub kind: WorkshopKind,
+    /// Index into the kind's recipes of the one it works.
+    pub recipe: u8,
     /// Orders still to make.
     pub orders: u16,
     /// Input brought for the current order.
@@ -87,6 +166,7 @@ impl Workshop {
     fn new(kind: WorkshopKind) -> Workshop {
         Workshop {
             kind,
+            recipe: 0,
             orders: 0,
             held: 0,
             worker: None,
@@ -96,6 +176,10 @@ impl Workshop {
             give_to: BTreeSet::new(),
             keep: 0,
         }
+    }
+
+    pub fn recipe(&self) -> Recipe {
+        self.kind.recipes()[usize::from(self.recipe)]
     }
 
     pub fn links(&self, link: Link) -> &BTreeSet<Pos> {
@@ -117,7 +201,7 @@ impl Workshop {
     }
 
     pub fn supplied(&self) -> bool {
-        self.held >= self.kind.recipe().cost
+        self.held >= self.recipe().cost
     }
 
     pub fn admits(&self, cid: CitizenId) -> bool {
@@ -153,7 +237,7 @@ impl World {
             self.drop_craft(cid);
         }
         let shop = self.workshops.remove(&at).expect("checked");
-        self.drop_goods(at, shop.kind.recipe().input, shop.held);
+        self.drop_goods(at, shop.recipe().input, shop.held);
     }
 
     pub(super) fn set_orders(&mut self, at: Pos, orders: u16) {
@@ -271,6 +355,32 @@ impl World {
             .filter(|g| !g.is_empty())
     }
 
+    /// Switches the workshop at `at` to another of its recipes. Its
+    /// orders were for the old product, so they end, and the input it
+    /// held goes back on the ground.
+    pub(super) fn set_recipe(&mut self, at: Pos, recipe: u8) {
+        let Some(shop) = self.workshops.get(&at) else {
+            return;
+        };
+        if shop.recipe == recipe || usize::from(recipe) >= shop.kind.recipes().len() {
+            return;
+        }
+        if let Some(cid) = shop.worker {
+            self.drop_craft(cid);
+        }
+        let shop = self.workshops.get_mut(&at).expect("checked");
+        let (input, held) = (shop.recipe().input, shop.held);
+        shop.recipe = recipe;
+        shop.orders = 0;
+        shop.held = 0;
+        shop.progress = 0;
+        self.rooms_version += 1;
+        if held > 0 {
+            self.goods_version += 1;
+            self.drop_goods(at, input, held);
+        }
+    }
+
     pub(super) fn set_keep(&mut self, at: Pos, keep: u16) {
         if let Some(shop) = self.workshops.get_mut(&at) {
             shop.keep = keep;
@@ -286,29 +396,34 @@ impl World {
         if self.workshops.values().all(|w| w.keep == 0) {
             return;
         }
-        let mut stock: BTreeMap<MaterialId, u32> = BTreeMap::new();
+        let mut stock: BTreeMap<Stock, u32> = BTreeMap::new();
         for pile in self.piles.values() {
-            *stock.entry(pile.material).or_default() += u32::from(pile.amount);
+            *stock.entry(Stock::Bulk(pile.material)).or_default() += u32::from(pile.amount);
         }
         for (_, c) in self.citizens.iter() {
             if let Some(h) = c.haul.filter(|h| h.carrying) {
-                *stock.entry(h.material).or_default() += u32::from(h.amount);
+                *stock.entry(Stock::Bulk(h.material)).or_default() += u32::from(h.amount);
             }
         }
+        for (_, item) in self.items.iter() {
+            *stock
+                .entry(Stock::Item(item.kind, item.material))
+                .or_default() += 1;
+        }
         for shop in self.workshops.values_mut().filter(|w| w.keep > 0) {
-            let recipe = shop.kind.recipe();
-            let have = stock.get(&recipe.output).copied().unwrap_or(0);
+            let recipe = shop.recipe();
+            let have = stock.get(&recipe.stock()).copied().unwrap_or(0);
             let gap = u32::from(shop.keep).saturating_sub(have);
             let needed = gap
-                .div_ceil(u32::from(recipe.makes))
+                .div_ceil(u32::from(recipe.makes()))
                 .min(u32::from(u16::MAX)) as u16;
             if shop.orders < needed {
                 shop.orders = needed;
                 self.rooms_version += 1;
             }
             // Two workshops making the same product share one gap.
-            *stock.entry(recipe.output).or_default() +=
-                u32::from(shop.orders) * u32::from(recipe.makes);
+            *stock.entry(recipe.stock()).or_default() +=
+                u32::from(shop.orders) * u32::from(recipe.makes());
         }
     }
 
@@ -380,7 +495,7 @@ impl World {
                 break;
             }
             let shop = &self.workshops[&p];
-            let (recipe, supplied, held) = (shop.kind.recipe(), shop.supplied(), shop.held);
+            let (recipe, supplied, held) = (shop.recipe(), shop.supplied(), shop.held);
             let allowed = shop.allowed.clone();
             let take_from = shop.take_from.clone();
             let Some(region) = self.reach.region(&self.map, p) else {
@@ -472,7 +587,7 @@ impl World {
             }
             None => {
                 let shop = &self.workshops[&craft.shop];
-                let (recipe, held) = (shop.kind.recipe(), shop.held);
+                let (recipe, held) = (shop.recipe(), shop.held);
                 if !shop.supplied() {
                     let take_from = shop.take_from.clone();
                     let mut path =
@@ -509,13 +624,20 @@ impl World {
                 shop.worker = None;
                 self.rooms_version += 1;
                 self.citizens.get_mut(cid).expect("live").craft = None;
-                self.goods_version += 1;
-                self.drop_goods(craft.shop, recipe.output, recipe.makes);
-                self.events.push(Event::Crafted {
-                    at: craft.shop,
-                    material: recipe.output,
-                    amount: recipe.makes,
-                });
+                match recipe.product {
+                    Product::Bulk { material, makes } => {
+                        self.goods_version += 1;
+                        self.drop_goods(craft.shop, material, makes);
+                        self.events.push(Event::Crafted {
+                            at: craft.shop,
+                            material,
+                            amount: makes,
+                        });
+                    }
+                    Product::Item(kind) => {
+                        self.make_item(craft.shop, kind, recipe.input);
+                    }
+                }
             }
         }
     }
@@ -552,7 +674,9 @@ impl World {
             }
         }
         for (&p, shop) in &self.workshops {
-            let recipe = shop.kind.recipe();
+            let Some(&recipe) = shop.kind.recipes().get(usize::from(shop.recipe)) else {
+                return Err(p);
+            };
             let worker = shop.worker.is_none_or(|cid| {
                 self.citizens
                     .get(cid)
@@ -569,14 +693,20 @@ impl World {
                     .iter()
                     .chain(&shop.give_to)
                     .all(|p| self.stockpile.contains(p));
-            if !self.furniture.contains_key(&p) || shop.held > recipe.cost || !worker || !admitted {
+            let known = usize::from(shop.recipe) < shop.kind.recipes().len();
+            if !self.furniture.contains_key(&p)
+                || !known
+                || shop.held > recipe.cost
+                || !worker
+                || !admitted
+            {
                 return Err(p);
             }
         }
         for (cid, c) in self.citizens.iter() {
             let Some(craft) = c.craft else { continue };
             let fits = self.workshops.get(&craft.shop).is_some_and(|w| {
-                let recipe = w.kind.recipe();
+                let recipe = w.recipe();
                 w.worker == Some(cid)
                     && w.orders > 0
                     && craft.fetch.is_none_or(|f| {

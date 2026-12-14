@@ -2,8 +2,8 @@
 //! no Bevy types, so it is unit-tested directly.
 
 use sim::{
-    CHUNK, DigKind, Furniture, Map, MaterialId, Piece, Pos, Priority, Shape, Tile, WorkshopKind,
-    ZoneKind, material,
+    CHUNK, DigKind, Furniture, ItemKind, Map, MaterialId, Piece, Pos, Priority, Shape, Tile,
+    WorkshopKind, ZoneKind, material,
 };
 
 /// Pixels per tile edge.
@@ -56,6 +56,15 @@ pub struct Decor {
     pub site: Option<Piece>,
     pub zone: Option<ZoneKind>,
     pub tree: Option<TreeLook>,
+    pub item: Option<ItemLook>,
+}
+
+/// The first item lying on a tile, and whether more lie under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemLook {
+    pub kind: ItemKind,
+    pub material: MaterialId,
+    pub more: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +86,37 @@ const LEAVES: Rgb = [52, 118, 58];
 const LEAVES_DARK: Rgb = [34, 84, 40];
 const TRUNK: Rgb = [96, 66, 40];
 const FELL_MARK: Rgb = [236, 176, 48];
+/// 5x5 item shapes, one row per entry, high bit on the left.
+fn item_glyph(kind: ItemKind) -> [u8; 5] {
+    match kind {
+        ItemKind::Chair => [0b10000, 0b10000, 0b11111, 0b10001, 0b10001],
+        ItemKind::Table => [0b11111, 0b11111, 0b01010, 0b01010, 0b01010],
+        ItemKind::Barrel => [0b01110, 0b10001, 0b11111, 0b10001, 0b01110],
+        ItemKind::Pick => [0b11111, 0b10101, 0b00100, 0b00100, 0b00100],
+        ItemKind::Axe => [0b11010, 0b11110, 0b11010, 0b00010, 0b00010],
+    }
+}
+
+/// An item is its shape in its material's colour on a dark plate in the
+/// middle of the tile, with a dot in the corner when more lie under it.
+fn item_pixel(look: ItemLook, px: i32, py: i32) -> Option<Rgb> {
+    if look.more && (11..=12).contains(&px) && (11..=12).contains(&py) {
+        return Some(goods_color(look.material));
+    }
+    if !(4..=10).contains(&px) || !(4..=10).contains(&py) {
+        return None;
+    }
+    let (dx, dy) = (px - 5, py - 5);
+    let on = (0..5).contains(&dx)
+        && (0..5).contains(&dy)
+        && item_glyph(look.kind)[dy as usize] >> (4 - dx) & 1 == 1;
+    Some(if on {
+        goods_color(look.material)
+    } else {
+        GOODS_EDGE
+    })
+}
+
 /// Top-left corners of the goods blocks, filled in this order.
 const GOODS_SLOTS: [(i32, i32); 4] = [(9, 9), (3, 9), (9, 3), (3, 3)];
 
@@ -164,6 +204,8 @@ fn bench_pixel(kind: WorkshopKind, px: i32, py: i32) -> Option<Rgb> {
     let mark = match kind {
         WorkshopKind::Stonecutter => [176, 176, 186],
         WorkshopKind::Smelter => [230, 120, 40],
+        WorkshopKind::Carpenter => [168, 118, 70],
+        WorkshopKind::Forge => [200, 60, 40],
     };
     Some(if px == 2 || px == 13 || py == 4 || py == 11 {
         BENCH_FRAME
@@ -392,6 +434,19 @@ fn tree_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
     }
 }
 
+/// Adds items on level `z` to `decor`.
+pub fn lay_items(
+    map: &Map,
+    decor: &mut [Decor],
+    items: impl Iterator<Item = (Pos, ItemLook)>,
+    z: i32,
+) {
+    let sx = map.size().0;
+    for (p, look) in items.filter(|(p, _)| p.z == z) {
+        decor[(p.y * sx + p.x) as usize].item = Some(look);
+    }
+}
+
 /// Adds stockpile tiles and goods on level `z` to `decor`.
 pub fn lay_ground(
     map: &Map,
@@ -500,6 +555,9 @@ fn draw_tile(map: &Map, decor: Decor, p: Pos, out: &mut [u8], row: usize, ox: i3
             }
             if let Some(g) = decor.goods.and_then(|g| goods_pixel(g, px, py)) {
                 c = g;
+            }
+            if let Some(i) = decor.item.and_then(|i| item_pixel(i, px, py)) {
+                c = i;
             }
             if let Some(mark) = decor.mark {
                 let back = if mark.unreachable {
@@ -615,6 +673,28 @@ mod tests {
         assert!(tree_pixel(sapling, 7, 7).is_some());
         assert_eq!(tree_pixel(sapling, 0, 0), Some(FELL_MARK));
         assert_eq!(tree_pixel(grown, 0, 0), None);
+    }
+
+    #[test]
+    fn items_draw_their_shape_in_their_material_and_a_dot_for_more() {
+        let chair = ItemLook {
+            kind: ItemKind::Chair,
+            material: material::WOOD,
+            more: false,
+        };
+        let wood = goods_color(material::WOOD);
+        assert_eq!(item_pixel(chair, 5, 5), Some(wood));
+        assert_eq!(item_pixel(chair, 6, 5), Some(GOODS_EDGE));
+        assert_eq!(item_pixel(chair, 4, 4), Some(GOODS_EDGE));
+        assert_eq!(item_pixel(chair, 12, 12), None);
+        let pile = ItemLook {
+            more: true,
+            ..chair
+        };
+        assert_eq!(item_pixel(pile, 12, 12), Some(wood));
+        let shapes: std::collections::BTreeSet<_> =
+            ItemKind::ALL.into_iter().map(item_glyph).collect();
+        assert_eq!(shapes.len(), ItemKind::ALL.len());
     }
 
     fn mark(kind: DigKind) -> Mark {

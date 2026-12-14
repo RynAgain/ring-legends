@@ -2,6 +2,7 @@ mod build;
 mod craft;
 mod haul;
 mod housing;
+mod items;
 mod needs;
 mod rooms;
 mod stamps;
@@ -13,9 +14,12 @@ use std::fmt;
 pub use build::{
     BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, Part, Piece, Site,
 };
-pub use craft::{CRAFT_TRIPS_PER_PASS, Craft, Link, Recipe, Workshop, WorkshopKind};
+pub use craft::{
+    CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Workshop, WorkshopKind,
+};
 pub use haul::{CARRY, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use housing::{Housing, HousingRule};
+pub use items::{CARRY_TRIPS_PER_PASS, Carry, ITEMS_PER_TILE, Item, ItemId, ItemKind, Quality};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
 pub use trees::{
@@ -56,6 +60,7 @@ pub struct Citizen {
     pub build: Option<Build>,
     pub craft: Option<Craft>,
     pub fell: Option<Fell>,
+    pub carry: Option<Carry>,
     /// Arrival order, counting from 0 for the first citizen ever.
     pub arrived: u32,
 }
@@ -68,6 +73,7 @@ impl Citizen {
             && self.build.is_none()
             && self.craft.is_none()
             && self.fell.is_none()
+            && self.carry.is_none()
     }
 }
 
@@ -186,6 +192,11 @@ pub struct World {
     workshops: BTreeMap<Pos, Workshop>,
     trees: BTreeMap<Pos, Tree>,
     trees_version: u64,
+    items: Store<Item>,
+    /// Items lying on each tile, carried ones on none.
+    item_at: BTreeMap<Pos, Vec<ItemId>>,
+    /// Items haulers are bringing to each stockpile tile.
+    items_bound: BTreeMap<Pos, usize>,
     housing: Housing,
     /// Rooms and reach versions housing was last assigned at.
     housed: Option<(u64, u64)>,
@@ -231,6 +242,9 @@ impl World {
             workshops: BTreeMap::new(),
             trees: BTreeMap::new(),
             trees_version: 0,
+            items: Store::new(),
+            item_at: BTreeMap::new(),
+            items_bound: BTreeMap::new(),
             housing: Housing::default(),
             housed: None,
             planned_sites: BTreeMap::new(),
@@ -298,6 +312,7 @@ impl World {
             // a need is urgent, not at every pause.
             self.assign_jobs();
             self.assign_hauls();
+            self.assign_carries();
             self.assign_builds();
             self.assign_crafts();
             self.assign_fells();
@@ -332,6 +347,7 @@ impl World {
                         build: None,
                         craft: None,
                         fell: None,
+                        carry: None,
                         arrived: self.spawned,
                     });
                     self.spawned += 1;
@@ -360,6 +376,7 @@ impl World {
                 }
                 if !labors.contains(Labors::HAULING) {
                     self.drop_haul(citizen);
+                    self.drop_carry(citizen);
                 }
                 if !labors.contains(Labors::BUILDING) {
                     self.drop_build(citizen);
@@ -385,6 +402,7 @@ impl World {
             Command::PlanWall { area } => self.plan(area, Piece::Wall),
             Command::SetOrders { at, orders } => self.set_orders(at, orders),
             Command::SetKeep { at, keep } => self.set_keep(at, keep),
+            Command::SetRecipe { at, recipe } => self.set_recipe(at, recipe),
             Command::PlantTree { at, grown } => self.plant_tree(at, grown),
             Command::MarkTrees { area, on } => self.mark_trees(area, on),
             Command::SetAllowed {
@@ -670,6 +688,10 @@ impl World {
                 self.work_haul(cid);
                 continue;
             }
+            if citizen.carry.is_some() {
+                self.work_carry(cid);
+                continue;
+            }
             if citizen.errand.is_some() {
                 self.work_errand(cid);
                 continue;
@@ -826,6 +848,7 @@ impl World {
     /// board, a haul releases its reservations.
     fn abandon(&mut self, cid: CitizenId) {
         self.drop_haul(cid);
+        self.drop_carry(cid);
         self.drop_build(cid);
         self.drop_craft(cid);
         self.drop_fell(cid);
@@ -905,6 +928,7 @@ impl World {
                 c.build.is_some(),
                 c.craft.is_some(),
                 c.fell.is_some(),
+                c.carry.is_some(),
             ];
             if roles.iter().filter(|&&r| r).count() > 1 {
                 return Err(Violation::CitizenBusyTwice { citizen: cid });
@@ -928,6 +952,7 @@ impl World {
             }
         }
         self.goods_consistent()
+            .and_then(|()| self.items_consistent())
             .map_err(|at| Violation::GoodsMismatch { at })?;
         if !self.reach.matches(&self.map) {
             return Err(Violation::RegionMismatch);
@@ -1049,7 +1074,12 @@ impl World {
         }
         for (&p, w) in &self.workshops {
             h.pos(p);
-            h.write(u64::from(w.keep) << 32 | u64::from(w.orders) << 16 | u64::from(w.held));
+            h.write(
+                u64::from(w.recipe) << 48
+                    | u64::from(w.keep) << 32
+                    | u64::from(w.orders) << 16
+                    | u64::from(w.held),
+            );
             h.write(w.worker.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(w.progress));
             h.write(w.allowed.len() as u64);
@@ -1061,6 +1091,18 @@ impl World {
                 for &p in link {
                     h.pos(p);
                 }
+            }
+        }
+        for (id, item) in self.items.iter() {
+            h.write(u64::from(id.index()) << 32 | u64::from(id.generation()));
+            h.write(item.kind as u64 | (item.quality as u64) << 8 | u64::from(item.material) << 16);
+            h.pos(item.at);
+            h.write(item.carrier.map_or(u64::MAX, |c| u64::from(c.index())));
+        }
+        for (_, c) in self.citizens.iter() {
+            if let Some(k) = c.carry {
+                h.write(u64::from(k.item.index()) << 1 | u64::from(k.carrying));
+                h.pos(k.to);
             }
         }
         for (&p, t) in &self.trees {

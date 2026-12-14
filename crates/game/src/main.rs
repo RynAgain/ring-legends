@@ -9,11 +9,11 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use render::{Goods, Mark, TILE, TreeLook};
+use render::{Goods, ItemLook, Mark, TILE, TreeLook};
 use sim::{
     Area, BUILD_TICKS, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Furniture, Housing,
-    HousingRule, Labors, Link, Map, Need, Piece, Pos, Priority, Rng, Select, Shape, Stage, Stamp,
-    WorkshopKind, World, ZoneKind, material,
+    HousingRule, ItemKind, Labors, Link, Map, Need, Piece, Pos, Priority, Product, Quality, Recipe,
+    Rng, Select, Shape, Stage, Stamp, WorkshopKind, World, ZoneKind, material,
 };
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
@@ -93,6 +93,12 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter))) => {
                 "Build: smelter (Q for next)"
             }
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Carpenter))) => {
+                "Build: carpenter (Q for next)"
+            }
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge))) => {
+                "Build: forge (Q for next)"
+            }
             Tool::Build(Piece::Wall) => "Build: wall (Q for next)",
             Tool::Zone(Some(ZoneKind::Bedroom)) => "Zone: bedroom (I for next)",
             Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory (I for next)",
@@ -133,10 +139,12 @@ impl Tool {
 
 const BED: Piece = Piece::Furniture(Furniture::Bed);
 
-const PIECES: [Piece; 4] = [
+const PIECES: [Piece; 6] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::Carpenter)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge)),
     Piece::Wall,
 ];
 
@@ -156,7 +164,43 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Bed) => "bed",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)) => "stonecutter",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)) => "smelter",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Carpenter)) => "carpenter",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge)) => "forge",
         Piece::Wall => "wall",
+    }
+}
+
+fn item_name(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Chair => "chair",
+        ItemKind::Table => "table",
+        ItemKind::Barrel => "barrel",
+        ItemKind::Pick => "pick",
+        ItemKind::Axe => "axe",
+    }
+}
+
+fn quality_name(q: Quality) -> &'static str {
+    match q {
+        Quality::Plain => "plain",
+        Quality::Good => "good",
+        Quality::Fine => "fine",
+        Quality::Superior => "superior",
+        Quality::Masterwork => "masterwork",
+    }
+}
+
+/// What one order makes, for example "2 block" or "1 wood chair".
+fn product_text(recipe: Recipe) -> String {
+    match recipe.product {
+        Product::Bulk { material, makes } => {
+            format!("{makes} {}", render::material_name(material))
+        }
+        Product::Item(kind) => format!(
+            "1 {} {}",
+            render::material_name(recipe.input),
+            item_name(kind)
+        ),
     }
 }
 
@@ -215,6 +259,8 @@ enum Action {
     /// pointer by [`KEEP_STEP`] units.
     MoreKept,
     FewerKept,
+    /// Switches the workshop under the pointer to its next recipe.
+    NextRecipe,
     /// Over a workshop, picks it for linking. Over a stockpile, links
     /// that stockpile to the picked workshop, or unlinks it.
     Link(Link),
@@ -408,7 +454,8 @@ impl View {
             | Action::FewerOrders
             | Action::ToggleAllowed
             | Action::MoreKept
-            | Action::FewerKept => {}
+            | Action::FewerKept
+            | Action::NextRecipe => {}
             Action::Link(_) => self.shop = self.hover,
         }
     }
@@ -459,6 +506,15 @@ impl View {
                     } else {
                         keep.saturating_sub(KEEP_STEP)
                     },
+                })
+            }
+            Action::NextRecipe => {
+                let at = self.hover?;
+                let shop = world.workshops().get(&at)?;
+                let count = shop.kind.recipes().len();
+                (count > 1).then(|| Command::SetRecipe {
+                    at,
+                    recipe: ((usize::from(shop.recipe) + 1) % count) as u8,
                 })
             }
             Action::ToggleAllowed => {
@@ -548,6 +604,7 @@ impl View {
             | Action::ToggleAllowed
             | Action::MoreKept
             | Action::FewerKept
+            | Action::NextRecipe
             | Action::Link(_) => false,
         }
     }
@@ -987,6 +1044,7 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
         (KeyCode::BracketLeft, Action::FewerKept),
         (KeyCode::KeyK, Action::Link(Link::TakeFrom)),
         (KeyCode::KeyL, Action::Link(Link::GiveTo)),
+        (KeyCode::KeyR, Action::NextRecipe),
     ]
     .into_iter()
     .filter(|_| shift);
@@ -1280,6 +1338,16 @@ fn draw_map(
         world.zones().iter().map(|(_, z)| (z.area, z.kind)),
         view.z,
     );
+    let items = world.item_tiles().iter().filter_map(|(&p, ids)| {
+        let item = world.items().get(*ids.first()?)?;
+        let look = ItemLook {
+            kind: item.kind,
+            material: item.material,
+            more: ids.len() > 1,
+        };
+        Some((p, look))
+    });
+    render::lay_items(map, &mut marks, items, view.z);
     render::lay_trees(
         map,
         &mut marks,
@@ -1478,6 +1546,7 @@ fn hud(
             | Action::ToggleAllowed
             | Action::MoreKept
             | Action::FewerKept
+            | Action::NextRecipe
             | Action::Link(_) => continue,
         };
         if text.0 != s {
@@ -1518,7 +1587,7 @@ fn hud(
         .map(|pile| u32::from(pile.amount))
         .sum();
     s += &format!(
-        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Wood {}   Blocks {}   Metal {}   Trees {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
+        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Wood {}   Blocks {}   Metal {}   Items {}   Trees {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
         world.loose_goods(),
         world.stockpile().len(),
         world.stock(material::FOOD),
@@ -1526,6 +1595,7 @@ fn hud(
         world.stock(material::WOOD),
         world.stock(material::BLOCK),
         world.stock(material::METAL),
+        world.items().len(),
         world.trees().len(),
         sim.deaths,
         world
@@ -1609,21 +1679,46 @@ fn hud(
                 };
             }
         }
+        let items: Vec<String> = world
+            .items_at(p)
+            .iter()
+            .filter_map(|&id| world.items().get(id))
+            .map(|i| {
+                format!(
+                    "{} {} {}",
+                    quality_name(i.quality),
+                    render::material_name(i.material),
+                    item_name(i.kind)
+                )
+            })
+            .collect();
+        if !items.is_empty() {
+            s += &format!(", {}", items.join(", "));
+        }
         match (world.furniture().get(&p), world.workshops().get(&p)) {
             (Some(&Furniture::Bed), _) => s += ", bed",
             (Some(&piece), Some(shop)) => {
-                let recipe = shop.kind.recipe();
+                let recipe = shop.recipe();
+                let recipes = shop.kind.recipes().len();
+                let product = product_text(recipe);
+                let (_, kept) = product.split_once(' ').expect("count then name");
                 s += &format!(
-                    ", {}: {} {} from {} {}, {} orders (Shift = / Shift -), {} (Shift ] / Shift [), {} (Shift J), input from {}, products to {} (Shift K / Shift L picks it for linking){}",
+                    ", {}: {product} from {} {}{}, {} orders (Shift = / Shift -), {} (Shift ] / Shift [), {} (Shift J), input from {}, products to {} (Shift K / Shift L picks it for linking){}",
                     piece_name(Piece::Furniture(piece)),
-                    recipe.makes,
-                    render::material_name(recipe.output),
                     recipe.cost,
                     render::material_name(recipe.input),
+                    if recipes > 1 {
+                        format!(
+                            " (recipe {} of {recipes}, Shift R for next)",
+                            shop.recipe + 1
+                        )
+                    } else {
+                        String::new()
+                    },
                     shop.orders,
                     match shop.keep {
                         0 => "no standing order".to_string(),
-                        n => format!("keep {n} {}", render::material_name(recipe.output)),
+                        n => format!("keep {n} {kept}"),
                     },
                     match shop.allowed.len() {
                         0 => "any crafter".to_string(),
@@ -1832,7 +1927,7 @@ fn hud(
                                     at.x,
                                     at.y,
                                     at.z,
-                                    shop.progress * 100 / shop.kind.recipe().ticks
+                                    shop.progress * 100 / shop.recipe().ticks
                                 ),
                                 None => format!(
                                     "Going to the {name} at ({}, {}, {}), {} steps away",
@@ -2191,8 +2286,9 @@ mod tests {
         let shop = Furniture::Workshop(WorkshopKind::Stonecutter);
         assert_eq!(view.tool, Tool::Build(Piece::Furniture(shop)));
         assert!(view.active(tool));
-        view.act(tool);
-        view.act(tool);
+        for _ in 0..4 {
+            view.act(tool);
+        }
         assert_eq!(view.command(area), Some(Command::PlanWall { area }));
         view.act(tool);
         assert_eq!(view.tool, Tool::Build(BED));
@@ -2289,6 +2385,35 @@ mod tests {
         sim.world.submit(more);
         sim.world.apply_pending();
         assert_eq!(sim.world.workshops()[&at].keep, KEEP_STEP);
+    }
+
+    #[test]
+    fn shift_r_cycles_the_recipe_of_the_workshop_under_the_pointer() {
+        let mut sim = new_sim(0);
+        let mut view = test_view();
+        let (at, smelter) = (Pos::new(1, 1, SURFACE), Pos::new(2, 1, SURFACE));
+        for (p, kind) in [(at, WorkshopKind::Forge), (smelter, WorkshopKind::Smelter)] {
+            sim.world.submit(Command::PlaceFurniture {
+                area: Area::single(p),
+                furniture: Furniture::Workshop(kind),
+            });
+        }
+        sim.world.apply_pending();
+        view.hover = Some(at);
+        let next = view.world_command(Action::NextRecipe, &sim.world).unwrap();
+        assert_eq!(next, Command::SetRecipe { at, recipe: 1 });
+        sim.world.submit(next);
+        sim.world.apply_pending();
+        assert_eq!(
+            view.world_command(Action::NextRecipe, &sim.world),
+            Some(Command::SetRecipe { at, recipe: 0 })
+        );
+        assert_eq!(
+            product_text(sim.world.workshops()[&at].recipe()),
+            "1 metal axe"
+        );
+        view.hover = Some(smelter);
+        assert_eq!(view.world_command(Action::NextRecipe, &sim.world), None);
     }
 
     #[test]

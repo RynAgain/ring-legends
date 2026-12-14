@@ -23,9 +23,11 @@ pub use store::{Id, Store};
 pub use tile::{MaterialId, Shape, Tile, material};
 pub use world::{
     ASSIGN_PERIOD, BED_REST_PER_TICK, BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build,
-    CARRY, CRAFT_TRIPS_PER_PASS, CROWDED, Citizen, CitizenId, Craft, DIG_TICKS, Errand, FELL_TICKS,
-    FELL_TRIPS_PER_PASS, Fell, Fetch, Furniture, GROW_PERIOD, GROWN_AT, HAUL_TRIPS_PER_PASS, Haul,
-    Housing, HousingRule, Job, JobId, Link, MOVE_TICKS, NEEDS, Need, NeedDef, Needs, Part, Piece,
-    Pile, REST_PER_TICK, Recipe, SAPLING_WOOD, SEED_RANGE, SPROUT_TRIES, STOCKPILE_CAPACITY, Site,
-    Stage, TREE_WOOD, Tree, Violation, Workshop, WorkshopKind, World, Zone, ZoneId, ZoneKind,
+    CARRY, CARRY_TRIPS_PER_PASS, CRAFT_TRIPS_PER_PASS, CROWDED, Carry, Citizen, CitizenId, Craft,
+    DIG_TICKS, Errand, FELL_TICKS, FELL_TRIPS_PER_PASS, Fell, Fetch, Furniture, GROW_PERIOD,
+    GROWN_AT, HAUL_TRIPS_PER_PASS, Haul, Housing, HousingRule, ITEMS_PER_TILE, Item, ItemId,
+    ItemKind, Job, JobId, Link, MOVE_TICKS, NEEDS, Need, NeedDef, Needs, Part, Piece, Pile,
+    Product, Quality, REST_PER_TICK, Recipe, SAPLING_WOOD, SEED_RANGE, SPROUT_TRIES,
+    STOCKPILE_CAPACITY, Site, Stage, Stock, TREE_WOOD, Tree, Violation, Workshop, WorkshopKind,
+    World, Zone, ZoneId, ZoneKind,
 };

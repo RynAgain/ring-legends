@@ -52,6 +52,8 @@ struct Report {
     built: u64,
     crafted: u64,
     felled: u64,
+    made: u64,
+    stored: u64,
     trees: usize,
     open_jobs: usize,
     p50_us: f64,
@@ -101,6 +103,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut built = 0;
     let mut crafted = 0;
     let mut felled = 0;
+    let mut made = 0;
+    let mut stored = 0;
     for tick in 0..args.ticks {
         if tick % 1_000 == 0 {
             for material in [material::FOOD, material::DRINK] {
@@ -219,9 +223,13 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 );
                 let kind = WorkshopKind::ALL
                     [shop_rng.range_i32(0, WorkshopKind::ALL.len() as i32) as usize];
-                world.submit(Command::PlanFurniture {
-                    area: Area::single(at),
-                    furniture: Furniture::Workshop(kind),
+                let (area, furniture) = (Area::single(at), Furniture::Workshop(kind));
+                // Most workshops cost metal, so some appear ready built
+                // for their products to be exercised at all.
+                world.submit(if shop_rng.chance(0.5) {
+                    Command::PlaceFurniture { area, furniture }
+                } else {
+                    Command::PlanFurniture { area, furniture }
                 });
             }
             if shop_rng.chance(0.5) {
@@ -238,6 +246,18 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             if !shops.is_empty() {
                 let at = shops[shop_rng.range_i32(0, shops.len() as i32) as usize];
                 let orders = shop_rng.range_i32(0, 9) as u16;
+                if shop_rng.chance(0.25) {
+                    let recipe = shop_rng.range_i32(0, 4) as u8;
+                    world.submit(Command::SetRecipe { at, recipe });
+                }
+                if shop_rng.chance(0.5) {
+                    let input = world.workshops()[&at].recipe().input;
+                    world.submit(Command::AddGoods {
+                        at: at.offset(1, 0, 0),
+                        material: input,
+                        amount: 10,
+                    });
+                }
                 world.submit(Command::SetOrders { at, orders });
                 if shop_rng.chance(0.4) {
                     let keep = shop_rng.range_i32(0, 5) as u16 * 5;
@@ -341,6 +361,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 Event::Built { .. } => built += 1,
                 Event::Crafted { .. } => crafted += 1,
                 Event::TreeFelled { .. } => felled += 1,
+                Event::ItemMade { .. } => made += 1,
+                Event::ItemStored { .. } => stored += 1,
                 _ => {}
             }
         }
@@ -364,6 +386,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         built,
         crafted,
         felled,
+        made,
+        stored,
         trees: world.trees().len(),
         open_jobs: world.jobs().len(),
         p50_us: pct(0.50),
@@ -384,7 +408,7 @@ fn main() -> ExitCode {
         eprintln!("note: debug build, timings are not meaningful. Use --release.");
     }
     println!(
-        "seed      dug   hauled      met   died  rooms  built  crafts  felled  trees  open_jobs   p50_us   p99_us   max_us"
+        "seed      dug   hauled      met   died  rooms  built  crafts  felled  items  stored  trees  open_jobs   p50_us   p99_us   max_us"
     );
     let mut failed = false;
     for seed in 0..args.seeds {
@@ -395,7 +419,7 @@ fn main() -> ExitCode {
                     .is_some_and(|limit| r.p99_us / 1000.0 > limit);
                 failed |= over;
                 println!(
-                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
+                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>6} {:>7} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
                     r.dug,
                     r.hauled,
                     r.met,
@@ -404,6 +428,8 @@ fn main() -> ExitCode {
                     r.built,
                     r.crafted,
                     r.felled,
+                    r.made,
+                    r.stored,
                     r.trees,
                     r.open_jobs,
                     r.p50_us,

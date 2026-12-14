@@ -4,7 +4,7 @@
 //! tiles, and a sapling takes root on one when:
 //!
 //! - it is soil floor with nothing but air above it,
-//! - nothing is on it: no tree, goods, stockpile, furniture, site,
+//! - nothing is on it: no tree, goods, item, stockpile, furniture, site,
 //!   designation or citizen,
 //! - none of its eight neighbours has a tree, so trees keep room to grow,
 //! - the box within [`SEED_RANGE`] tiles holds fewer than [`CROWDED`]
@@ -95,6 +95,7 @@ impl World {
     fn bare(&self, p: Pos) -> bool {
         !self.trees.contains_key(&p)
             && !self.piles.contains_key(&p)
+            && !self.item_at.contains_key(&p)
             && !self.stockpile.contains(&p)
             && !self.furniture.contains_key(&p)
             && !self.sites.contains_key(&p)

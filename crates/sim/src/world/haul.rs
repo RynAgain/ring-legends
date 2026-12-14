@@ -1,6 +1,7 @@
 //! Bulk goods on the ground, floor stockpiles and hauling.
 //!
-//! Goods are quantities of one material per tile, not items. A haul is
+//! Goods are quantities of one material per tile, not items (see
+//! `items.rs` for those). A haul is
 //! owned by the citizen doing it. It reserves the amount it will take at
 //! the source and the room it will fill at the stockpile, so two haulers
 //! never plan on the same units or the same space.
@@ -164,6 +165,7 @@ impl World {
         }
         if !on {
             self.release_hauls(|h| area.contains(h.to));
+            self.release_carries(|_, k| area.contains(k.to));
             self.prune_links();
         }
     }
@@ -205,7 +207,8 @@ impl World {
         self.goods_version += 1;
     }
 
-    /// Moves the goods on `p` to `to`, cancelling hauls that touch `p`.
+    /// Moves the goods and items on `p` to `to`, cancelling hauls that
+    /// touch `p`.
     /// Used when the tile under them disappears.
     pub(super) fn displace_goods(&mut self, p: Pos, to: Pos) {
         self.release_hauls(|h| h.from == p || h.to == p);
@@ -219,6 +222,7 @@ impl World {
             self.goods_version += 1;
             self.drop_goods(to, pile.material, pile.amount);
         }
+        self.displace_items(p, to);
     }
 
     /// Gives idle haulers hauls. Each loose pile with unclaimed goods
