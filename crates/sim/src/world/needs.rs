@@ -27,8 +27,19 @@ impl Need {
     pub fn relief(self) -> &'static [MaterialId] {
         match self {
             Need::Hunger => EDIBLE,
-            Need::Thirst => &[material::DRINK],
+            Need::Thirst => &[material::DRINK, material::BREW],
             Need::Sleep => &[],
+        }
+    }
+
+    /// Where the need stands after one unit of `m`. Meals and rations
+    /// meet hunger in full; cured meat and raw food leave a citizen
+    /// hungry again sooner.
+    pub fn left_after(self, m: MaterialId) -> u16 {
+        match m {
+            material::CURED => 1_000,
+            material::MEAT | material::SUNROOT | material::DIMCAP => 1_500,
+            _ => 0,
         }
     }
 }
@@ -44,6 +55,7 @@ pub struct NeedDef {
 
 /// Everything a hungry citizen eats. Raw meat is eaten as it is.
 pub const EDIBLE: &[MaterialId] = &[
+    material::MEAL,
     material::FOOD,
     material::CURED,
     material::MEAT,
@@ -313,7 +325,8 @@ impl World {
             return;
         };
         pile.amount -= 1;
-        c.needs.set(errand.need, 0);
+        c.needs
+            .set(errand.need, errand.need.left_after(pile.material));
         self.prune(at);
         self.goods_version += 1;
         self.events.push(Event::NeedMet {

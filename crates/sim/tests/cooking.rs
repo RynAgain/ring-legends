@@ -1,0 +1,132 @@
+use sim::{
+    Area, Command, Event, Furniture, Map, MaterialId, Need, Pos, Rng, WorkshopKind, World, material,
+};
+
+const Z: i32 = 10;
+
+fn world() -> World {
+    let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(0, 0, Z),
+    });
+    w.apply_pending();
+    w
+}
+
+fn goods(w: &mut World, at: Pos, material: MaterialId, amount: u16) {
+    w.submit(Command::AddGoods {
+        at,
+        material,
+        amount,
+    });
+    w.apply_pending();
+}
+
+fn on_ground(w: &World, m: MaterialId) -> u32 {
+    w.piles()
+        .values()
+        .filter(|p| p.material == m)
+        .map(|p| u32::from(p.amount))
+        .sum()
+}
+
+fn run(w: &mut World, ticks: u64, done: impl Fn(&Event) -> bool) -> bool {
+    for _ in 0..ticks {
+        w.step();
+        w.check_invariants().unwrap();
+        if w.events().iter().any(&done) {
+            return true;
+        }
+    }
+    false
+}
+
+fn workshop(w: &mut World, at: Pos, kind: WorkshopKind, recipe: u8) {
+    w.submit(Command::PlaceFurniture {
+        area: Area::single(at),
+        furniture: Furniture::Workshop(kind),
+    });
+    w.submit(Command::SetRecipe { at, recipe });
+    w.submit(Command::SetOrders { at, orders: 1 });
+    w.apply_pending();
+}
+
+fn crafted(e: &Event) -> bool {
+    matches!(e, Event::Crafted { .. })
+}
+
+#[test]
+fn a_kitchen_cooks_crops_and_meat_into_meals() {
+    let mut w = world();
+    goods(&mut w, Pos::new(2, 2, Z), material::DIMCAP, 2);
+    workshop(&mut w, Pos::new(5, 5, Z), WorkshopKind::Kitchen, 1);
+    assert!(run(&mut w, 1_000, crafted));
+    assert_eq!(on_ground(&w, material::MEAL), 2);
+    assert_eq!(on_ground(&w, material::DIMCAP), 0);
+
+    goods(&mut w, Pos::new(2, 2, Z), material::MEAT, 2);
+    w.submit(Command::SetRecipe {
+        at: Pos::new(5, 5, Z),
+        recipe: 2,
+    });
+    w.submit(Command::SetOrders {
+        at: Pos::new(5, 5, Z),
+        orders: 1,
+    });
+    assert!(run(&mut w, 1_000, crafted));
+    assert_eq!(on_ground(&w, material::MEAL), 5);
+}
+
+#[test]
+fn a_brewery_brews_sunroot() {
+    let mut w = world();
+    goods(&mut w, Pos::new(2, 2, Z), material::SUNROOT, 2);
+    workshop(&mut w, Pos::new(5, 5, Z), WorkshopKind::Brewery, 0);
+    assert!(run(&mut w, 1_000, crafted));
+    assert_eq!(on_ground(&w, material::BREW), 3);
+}
+
+/// Hunger right after the citizen's first meal of `food`.
+fn hunger_after(food: MaterialId) -> u16 {
+    let mut w = world();
+    goods(&mut w, Pos::new(6, 6, Z), food, 5);
+    goods(&mut w, Pos::new(6, 0, Z), material::DRINK, 20);
+    let ate = |e: &Event| {
+        matches!(
+            e,
+            Event::NeedMet {
+                need: Need::Hunger,
+                ..
+            }
+        )
+    };
+    assert!(run(&mut w, 8_000, ate));
+    assert_eq!(on_ground(&w, food), 4);
+    let (_, c) = w.citizens().iter().next().unwrap();
+    c.needs.get(Need::Hunger)
+}
+
+#[test]
+fn a_meal_fills_a_citizen_for_longer_than_raw_food() {
+    assert_eq!(hunger_after(material::MEAL), 0);
+    let raw = hunger_after(material::SUNROOT);
+    assert_eq!(raw, Need::Hunger.left_after(material::SUNROOT));
+    assert!(raw > 0);
+}
+
+#[test]
+fn thirsty_citizens_drink_brew() {
+    let mut w = world();
+    goods(&mut w, Pos::new(6, 6, Z), material::BREW, 5);
+    let drank = |e: &Event| {
+        matches!(
+            e,
+            Event::NeedMet {
+                need: Need::Thirst,
+                ..
+            }
+        )
+    };
+    assert!(run(&mut w, 6_000, drank));
+    assert_eq!(on_ground(&w, material::BREW), 4);
+}

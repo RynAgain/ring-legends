@@ -183,6 +183,8 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::DIMCAP => "dimcap",
         material::SUNROOT_SEED => "sunroot seed",
         material::DIMCAP_SEED => "dimcap spore",
+        material::MEAL => "meal",
+        material::BREW => "brew",
         _ => "unknown",
     }
 }
@@ -202,6 +204,8 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::DIMCAP => [178, 150, 214],
         material::SUNROOT_SEED => [196, 168, 108],
         material::DIMCAP_SEED => [140, 128, 160],
+        material::MEAL => [226, 140, 90],
+        material::BREW => [190, 130, 40],
         m => scale(material_color(m), 1.3),
     }
 }
@@ -232,6 +236,8 @@ fn bench_pixel(kind: WorkshopKind, px: i32, py: i32) -> Option<Rgb> {
         WorkshopKind::Forge => [200, 60, 40],
         WorkshopKind::Butcher => [178, 40, 48],
         WorkshopKind::Smokehouse => [96, 88, 84],
+        WorkshopKind::Kitchen => [236, 160, 64],
+        WorkshopKind::Brewery => [150, 100, 40],
     };
     Some(if px == 2 || px == 13 || py == 4 || py == 11 {
         BENCH_FRAME

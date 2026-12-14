@@ -112,6 +112,12 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Smokehouse))) => {
                 "Build: smokehouse (Q for next)"
             }
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Kitchen))) => {
+                "Build: kitchen (Q for next)"
+            }
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Brewery))) => {
+                "Build: brewery (Q for next)"
+            }
             Tool::Build(Piece::Furniture(Furniture::Chair)) => "Set up: chair (Q for next)",
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table (Q for next)",
             Tool::Build(Piece::Wall) => "Build: wall (Q for next)",
@@ -156,7 +162,7 @@ impl Tool {
 
 const BED: Piece = Piece::Furniture(Furniture::Bed);
 
-const PIECES: [Piece; 10] = [
+const PIECES: [Piece; 12] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -164,6 +170,8 @@ const PIECES: [Piece; 10] = [
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Butcher)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smokehouse)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::Kitchen)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::Brewery)),
     Piece::Furniture(Furniture::Chair),
     Piece::Furniture(Furniture::Table),
     Piece::Wall,
@@ -205,6 +213,8 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge)) => "forge",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Butcher)) => "butcher",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Smokehouse)) => "smokehouse",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Kitchen)) => "kitchen",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Brewery)) => "brewery",
         Piece::Furniture(Furniture::Chair) => "chair",
         Piece::Furniture(Furniture::Table) => "table",
         Piece::Wall => "wall",
@@ -1706,11 +1716,13 @@ fn hud(
         .map(|pile| u32::from(pile.amount))
         .sum();
     s += &format!(
-        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Drink {}   Crops {}   Seeds {}   Plots {}   Meat {}   Cured {}   Carcasses {}   Wood {}   Blocks {}   Metal {}   Items {}   Trees {}   Animals {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
+        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Meals {}   Drink {}   Brew {}   Crops {}   Seeds {}   Plots {}   Meat {}   Cured {}   Carcasses {}   Wood {}   Blocks {}   Metal {}   Items {}   Trees {}   Animals {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
         world.loose_goods(),
         world.stockpile().len(),
         world.stock(material::FOOD),
+        world.stock(material::MEAL),
         world.stock(material::DRINK),
+        world.stock(material::BREW),
         world.stock(material::SUNROOT) + world.stock(material::DIMCAP),
         world.stock(material::SUNROOT_SEED) + world.stock(material::DIMCAP_SEED),
         world.farms().len(),
@@ -2470,7 +2482,7 @@ mod tests {
         let shop = Furniture::Workshop(WorkshopKind::Stonecutter);
         assert_eq!(view.tool, Tool::Build(Piece::Furniture(shop)));
         assert!(view.active(tool));
-        for _ in 0..8 {
+        for _ in 0..10 {
             view.act(tool);
         }
         assert_eq!(view.command(area), Some(Command::PlanWall { area }));

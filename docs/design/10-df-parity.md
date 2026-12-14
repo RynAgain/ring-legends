@@ -82,7 +82,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
-| Workshops (carpentry, masonry, craft, jeweler, mechanic, kitchen, still, loom, clothier, tannery, butcher, farmer, fishery, ashery, kiln, glass, smelter, forge, siege) | Match | M2 (5 core), M3 (rest) | Same roles, our own names. Started: stonecutter, smelter, carpenter, forge, butcher and smokehouse, one tile each, built like furniture, each with a list of recipes (Shift R) |
+| Workshops (carpentry, masonry, craft, jeweler, mechanic, kitchen, still, loom, clothier, tannery, butcher, farmer, fishery, ashery, kiln, glass, smelter, forge, siege) | Match | M2 (5 core), M3 (rest) | Same roles, our own names. Started: stonecutter, smelter, carpenter, forge, butcher, smokehouse, kitchen and brewery, one tile each, built like furniture, each with a list of recipes (Shift R) |
 | Workshop profiles (who may work there, skill limits) and linked stockpiles | Improve | M2 | Set from the workshop panel. Started: who may work there (Shift J), linked input and product stockpiles (Shift K / Shift L) |
 | Food workshops: quern, millstone, screw press, nest box, hive | Match | M3 (millstone in M8) | |
 | Kitchen permissions (which ingredients may be cooked or brewed) | Match | M2 | |
@@ -104,7 +104,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Minecarts and tracks | Match | M8 | Part of machines |
 | Farming above and below ground, seeds, fertilizer, seasons | Match | M2 | Below-ground plots need soil or mud. Season and crop rules shown on the plot. Started: plots grow sunroot under the sky and dimcap under a roof; until there is mud, roofed stone farms too. Seeds are fetched to plant and come back two for one at harvest; sunroot is planted in spring and summer only, dimcap all year. No fertilizer yet |
 | Seed management (keep seeds, do not cook them) | Improve | M2 | Seeds are never cooked by default |
-| Cooking, brewing, food and drink preferences | Match | M2 | Eating the same food again and again gets boring. Liked ingredients and better meals give good thoughts |
+| Cooking, brewing, food and drink preferences | Match | M2 | Eating the same food again and again gets boring. Liked ingredients and better meals give good thoughts. Started: a kitchen cooks crops or meat into meals, which keep hunger off longer than raw food; a brewery brews crops into brew, drunk like drink. No preferences or thoughts yet |
 | Meal variety and ingredient count; drinks need barrels or pots | Match | M2 | Drink cooked into a meal no longer quenches thirst |
 | Fishing, hunting, trapping vermin | Match | M3 | Started: hunters shoot wild animals from range, carcasses go to the butcher and meat to the smokehouse; raw meat rots |
 | Butchery, tanning, rendering fat, soap | Match | M3 | |

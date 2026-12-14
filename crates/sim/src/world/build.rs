@@ -110,6 +110,22 @@ impl Piece {
                     amount: 2,
                 },
             ],
+            // A kitchen is a stone hearth with a metal pot, a brewery
+            // wooden vats.
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Kitchen)) => &[
+                Part {
+                    materials: ROUGH,
+                    amount: 2,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 1,
+                },
+            ],
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Brewery)) => &[Part {
+                materials: &[material::WOOD],
+                amount: 3,
+            }],
             Piece::Wall => &[Part {
                 materials: &[material::BLOCK],
                 amount: 1,

@@ -60,6 +60,9 @@ struct Report {
     /// Crop units harvested under the sky and underground.
     sunroot: u64,
     dimcap: u64,
+    /// Meals cooked and brew brewed.
+    meals: u64,
+    brew: u64,
     /// Cured meat in the colony at the end.
     cured: u32,
     made: u64,
@@ -143,6 +146,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut killed = 0;
     let mut sunroot = 0;
     let mut dimcap = 0;
+    let mut meals = 0;
+    let mut brew = 0;
     let mut made = 0;
     let mut stored = 0;
     for tick in 0..args.ticks {
@@ -445,7 +450,16 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 Event::CitizenDied { .. } => died += 1,
                 Event::BedroomAssigned { .. } => claimed += 1,
                 Event::Built { .. } => built += 1,
-                Event::Crafted { .. } => crafted += 1,
+                Event::Crafted {
+                    material, amount, ..
+                } => {
+                    crafted += 1;
+                    match *material {
+                        material::MEAL => meals += u64::from(*amount),
+                        material::BREW => brew += u64::from(*amount),
+                        _ => {}
+                    }
+                }
                 Event::TreeFelled { .. } => felled += 1,
                 Event::AnimalKilled { .. } => killed += 1,
                 Event::Harvested { crop, amount, .. } => match crop {
@@ -480,6 +494,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         killed,
         sunroot,
         dimcap,
+        meals,
+        brew,
         cured: world.stock(material::CURED),
         made,
         stored,
@@ -510,7 +526,7 @@ fn main() -> ExitCode {
         eprintln!("note: debug build, timings are not meaningful. Use --release.");
     }
     println!(
-        "seed      dug   hauled      met   died  rooms  built  crafts  felled  killed  sunroot  dimcap  cured  items  stored  trees  below  open_jobs   p50_us   p99_us   max_us"
+        "seed      dug   hauled      met   died  rooms  built  crafts  felled  killed  sunroot  dimcap  meals  brew  cured  items  stored  trees  below  open_jobs   p50_us   p99_us   max_us"
     );
     let mut failed = false;
     for seed in 0..args.seeds {
@@ -521,7 +537,7 @@ fn main() -> ExitCode {
                     .is_some_and(|limit| r.p99_us / 1000.0 > limit);
                 failed |= over;
                 println!(
-                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>7} {:>8} {:>7} {:>6} {:>6} {:>7} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
+                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>7} {:>8} {:>7} {:>6} {:>5} {:>6} {:>6} {:>7} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
                     r.dug,
                     r.hauled,
                     r.met,
@@ -533,6 +549,8 @@ fn main() -> ExitCode {
                     r.killed,
                     r.sunroot,
                     r.dimcap,
+                    r.meals,
+                    r.brew,
                     r.cured,
                     r.made,
                     r.stored,

@@ -21,6 +21,10 @@ pub mod material {
     pub const DIMCAP: MaterialId = 13;
     pub const SUNROOT_SEED: MaterialId = 14;
     pub const DIMCAP_SEED: MaterialId = 15;
+    /// Cooked at a kitchen.
+    pub const MEAL: MaterialId = 16;
+    /// Brewed from crops, drunk like drink.
+    pub const BREW: MaterialId = 17;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
