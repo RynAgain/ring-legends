@@ -36,6 +36,8 @@ Goal: a DF-depth game you can play with a mouse within 10 minutes.
 - Event log filterable by type, with every line linked to its entity.
 - Combat log collapsed to one summary line per fight, expandable to blow-by-blow.
 
+Status: a first alert stack is in, top right. It lists recent deaths (for 1,500 ticks), citizens urgently or critically hungry, thirsty or tired, food or drink below 10 units a citizen, and citizens idle for 300 ticks or more, so the gaps between jobs do not raise it. Urgent alerts are red, others amber, and clicking one with a place moves the camera and level there. The event log comes later.
+
 ## Art direction
 
 - HD pixel art is the main look: 16x16 pixel tiles, readable silhouettes, a limited palette per biome.

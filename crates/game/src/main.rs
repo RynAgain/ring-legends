@@ -1,3 +1,4 @@
+mod alerts;
 mod render;
 mod stamps;
 
@@ -585,6 +586,8 @@ enum Action {
     ToggleHelp,
     /// Sends a new group of settlers to a lost colony.
     Reclaim,
+    /// Centres the camera on a tile and shows its level.
+    Goto(Pos),
     Tool(Tool),
     PriorityDown,
     PriorityUp,
@@ -691,12 +694,15 @@ struct Sim {
     speed: usize,
     accumulator: f32,
     deaths: u32,
+    watch: alerts::Watch,
 }
 
 #[derive(Resource)]
 struct View {
     /// The key list is open.
     help: bool,
+    /// A tile for the camera to centre on next frame.
+    look_at: Option<Pos>,
     z: i32,
     tool: Tool,
     hover: Option<Pos>,
@@ -827,6 +833,10 @@ impl View {
             Action::Link(_) => self.shop = self.hover,
             Action::ToggleHelp => self.help = !self.help,
             Action::Reclaim => {}
+            Action::Goto(p) => {
+                self.z = p.z;
+                self.look_at = Some(p);
+            }
         }
     }
 
@@ -961,7 +971,7 @@ impl View {
             Action::ToggleBrush => self.brush,
             Action::Edit(field) => self.editing == Some(field),
             Action::ToggleHelp => self.help,
-            Action::Reclaim => false,
+            Action::Reclaim | Action::Goto(_) => false,
             Action::PriorityDown
             | Action::PriorityUp
             | Action::PriorityCycle
@@ -1054,6 +1064,8 @@ struct Hud;
 struct HelpPanel;
 #[derive(Component)]
 struct LossPanel;
+#[derive(Component)]
+struct AlertList;
 /// The row of labor toggles, shown while a citizen is selected.
 #[derive(Component)]
 struct LaborRow;
@@ -1092,6 +1104,7 @@ fn main() {
                 labor_row,
                 help_panel,
                 loss_panel,
+                alert_list,
             )
                 .chain(),
         )
@@ -1149,6 +1162,7 @@ fn new_sim(seed: u64) -> Sim {
         speed: 0,
         accumulator: 0.0,
         deaths: 0,
+        watch: alerts::Watch::default(),
     }
 }
 
@@ -1203,6 +1217,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
     });
     commands.insert_resource(View {
         help: false,
+        look_at: None,
         z: SURFACE,
         tool: Tool::Select,
         hover: None,
@@ -1283,6 +1298,19 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         GlobalZIndex(10),
         Visibility::Hidden,
         HelpPanel,
+    ));
+
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(52.0),
+            right: Val::Px(10.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::FlexEnd,
+            row_gap: Val::Px(4.0),
+            ..default()
+        },
+        AlertList,
     ));
 
     let loss = commands
@@ -1367,6 +1395,52 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         ..default()
     };
     button_row(&mut commands, &corner, &fields);
+}
+
+/// Rebuilds the alert stack when what it says changes. An alert with a
+/// place is a button that looks there.
+fn alert_list(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    mut shown: Local<Vec<alerts::Alert>>,
+    list: Query<Entity, With<AlertList>>,
+) {
+    let Ok(list) = list.single() else {
+        return;
+    };
+    let now = sim.watch.alerts(&sim.world);
+    if *shown == now {
+        return;
+    }
+    commands.entity(list).despawn_related::<Children>();
+    for alert in &now {
+        let color = if alert.urgent {
+            Color::srgb_u8(120, 30, 30)
+        } else {
+            Color::srgb_u8(110, 80, 20)
+        };
+        let mut entry = commands.spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                ..default()
+            },
+            BackgroundColor(color),
+        ));
+        if let Some(at) = alert.at {
+            entry.insert((Hovered::default(), UiButton(Action::Goto(at))));
+        }
+        let entry = entry
+            .with_child((
+                Text::new(alert.text.clone()),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+            ))
+            .id();
+        commands.entity(list).add_child(entry);
+    }
+    *shown = now;
 }
 
 fn loss_panel(sim: Res<Sim>, mut panel: Query<&mut Visibility, With<LossPanel>>) {
@@ -1468,7 +1542,11 @@ fn ui_buttons(
             None => view.act(action),
         }
     }
+    // Alerts keep their own warning colours.
     for (hovered, button, mut color) in &mut buttons {
+        if matches!(button.0, Action::Goto(_)) {
+            continue;
+        }
         *color = BackgroundColor(button_color(view.active(button.0), hovered.get()));
     }
 }
@@ -1585,6 +1663,11 @@ fn camera_controls(
     };
     if let Some(scale) = view.zoom_request.take() {
         ortho.scale = scale;
+    }
+    if let Some(p) = view.look_at.take() {
+        let (x, y) = render::tile_center(sim.world.map().size(), p.x, p.y);
+        transform.translation.x = x;
+        transform.translation.y = y;
     }
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if scroll.delta.y != 0.0 && !view.pointer_on_ui {
@@ -1714,6 +1797,7 @@ fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>, mut view: ResMut<View>) {
         sim.accumulator += time.delta_secs().min(MAX_CATCH_UP) * SPEEDS[sim.speed];
         while sim.accumulator >= 1.0 {
             sim.world.step();
+            sim.watch.observe(&sim.world);
             sim.accumulator -= 1.0;
             for e in sim.world.events() {
                 if let Event::CitizenDied { at, need, .. } = e {
@@ -2061,6 +2145,7 @@ fn hud(
             | Action::NextRecipe
             | Action::ToggleHelp
             | Action::Reclaim
+            | Action::Goto(_)
             | Action::Link(_) => continue,
         };
         if text.0 != s {
@@ -2728,6 +2813,15 @@ mod tests {
     }
 
     #[test]
+    fn an_alert_click_shows_its_level_and_centres_on_it() {
+        let mut view = test_view();
+        let at = Pos::new(3, 4, 7);
+        view.act(Action::Goto(at));
+        assert_eq!(view.z, 7);
+        assert_eq!(view.look_at, Some(at));
+    }
+
+    #[test]
     fn f1_toggles_the_help() {
         let mut view = test_view();
         view.act(Action::ToggleHelp);
@@ -2739,6 +2833,7 @@ mod tests {
     fn test_view() -> View {
         View {
             help: false,
+            look_at: None,
             z: 0,
             tool: Tool::Select,
             hover: None,
