@@ -258,7 +258,7 @@ impl World {
     }
 
     /// The walkable tile open to the sky in a column, if any.
-    fn ground(&self, x: i32, y: i32) -> Option<Pos> {
+    pub(super) fn ground(&self, x: i32, y: i32) -> Option<Pos> {
         let (_, _, sz) = self.map.size();
         let top = (0..sz)
             .rev()

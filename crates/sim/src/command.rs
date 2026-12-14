@@ -287,6 +287,12 @@ pub enum Command {
         at: Pos,
         species: Species,
     },
+    /// Settlers who walk in together at the map edge, with provisions
+    /// dropped where they arrive. Sent to reclaim a lost colony.
+    SendSettlers {
+        count: u16,
+        provisions: Vec<(MaterialId, u16)>,
+    },
     /// Gives the animals now in the area an order: wild ones to tame,
     /// tame ones to slaughter, or none.
     MarkAnimals {
@@ -420,6 +426,14 @@ pub enum Event {
         at: Pos,
         need: Need,
     },
+    /// The last citizen died.
+    ColonyLost,
+    SettlersArrived {
+        at: Pos,
+        count: u16,
+    },
+    /// No edge of the map could be walked onto.
+    SettlersTurnedBack,
     BedroomAssigned {
         citizen: CitizenId,
         zone: ZoneId,

@@ -12,6 +12,12 @@
 - **Skills:** learned by doing, reading or being taught. Skills rust when unused.
 - **Needs:** food, drink, sleep, social, faith, beauty, *knowledge* (scholarly types get unhappy without books).
 
+## Losing and reclaiming
+
+The colony is lost when no citizen the player directs is left alive. Founders grow old and die, so outliving them is expected; only an empty colony is a loss. The map, buildings and goods stay. The player can then send a new group of settlers, who walk in at a random edge of the map with the embark's provisions and carry on from what is left, or start a new colony.
+
+Status: in. `World::lost`, `Event::ColonyLost` at the last death and `Command::SendSettlers` (a group with provisions at the first walkable edge tile from a random point). The client shows a panel with "Send settlers to reclaim it" while the colony is lost; starting a new colony comes with the title screen.
+
 ## Jobs
 
 - A **job board** of open jobs (dig, haul, craft, cook, write, ...). Each job has requirements, a location and a priority.

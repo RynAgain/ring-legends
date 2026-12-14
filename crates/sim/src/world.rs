@@ -1,5 +1,6 @@
 mod animals;
 mod build;
+mod colony;
 mod craft;
 mod farm;
 mod haul;
@@ -263,6 +264,8 @@ pub struct World {
     passed: Vec<(u8, JobId)>,
     /// Whether wild herds wander in from the map edge.
     migration: bool,
+    /// No citizen is left alive.
+    lost: bool,
 }
 
 impl World {
@@ -310,6 +313,7 @@ impl World {
             regions: Vec::new(),
             passed: Vec::new(),
             migration: true,
+            lost: false,
         }
     }
 
@@ -408,25 +412,7 @@ impl World {
         match command {
             Command::SpawnCitizen { at } => {
                 if self.map.walkable(at) {
-                    let citizen = self.citizens.insert(Citizen {
-                        pos: at,
-                        job: None,
-                        path: Vec::new(),
-                        move_cooldown: 0,
-                        labors: Labors::default(),
-                        haul: None,
-                        needs: Needs::staggered(self.spawned),
-                        errand: None,
-                        build: None,
-                        craft: None,
-                        fell: None,
-                        carry: None,
-                        hunt: None,
-                        farm: None,
-                        arrived: self.spawned,
-                    });
-                    self.spawned += 1;
-                    self.reach_version += 1;
+                    let citizen = self.add_citizen(at);
                     self.events.push(Event::CitizenSpawned { citizen, at });
                 } else {
                     self.events.push(Event::SpawnRejected { at });
@@ -441,6 +427,7 @@ impl World {
                 self.edit_jobs(area, |job| job.blueprint = blueprint);
             }
             Command::SetStockpile { area, on } => self.set_stockpile(area, on),
+            Command::SendSettlers { count, provisions } => self.send_settlers(count, &provisions),
             Command::SetLabors { citizen, labors } => {
                 let Some(c) = self.citizens.get_mut(citizen) else {
                     return;
@@ -1110,6 +1097,7 @@ impl World {
         let mut h = Fnv::new();
         h.write(self.tick);
         h.write(u64::from(self.migration));
+        h.write(u64::from(self.lost));
         for t in self.map.tiles() {
             h.write(u64::from(t.bits()));
         }

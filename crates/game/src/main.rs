@@ -583,6 +583,8 @@ fn help_text() -> String {
 enum Action {
     /// Shows or hides the key list.
     ToggleHelp,
+    /// Sends a new group of settlers to a lost colony.
+    Reclaim,
     Tool(Tool),
     PriorityDown,
     PriorityUp,
@@ -824,6 +826,7 @@ impl View {
             | Action::NextRecipe => {}
             Action::Link(_) => self.shop = self.hover,
             Action::ToggleHelp => self.help = !self.help,
+            Action::Reclaim => {}
         }
     }
 
@@ -831,6 +834,7 @@ impl View {
     /// rather than the view.
     fn world_command(&self, action: Action, world: &World) -> Option<Command> {
         match action {
+            Action::Reclaim => world.lost().then(reclaim),
             Action::ToggleLabor(labor) => {
                 let citizen = self.selected?;
                 let labors = world.citizens().get(citizen)?.labors.toggle(labor);
@@ -957,6 +961,7 @@ impl View {
             Action::ToggleBrush => self.brush,
             Action::Edit(field) => self.editing == Some(field),
             Action::ToggleHelp => self.help,
+            Action::Reclaim => false,
             Action::PriorityDown
             | Action::PriorityUp
             | Action::PriorityCycle
@@ -1047,6 +1052,8 @@ struct StampGhost;
 struct Hud;
 #[derive(Component)]
 struct HelpPanel;
+#[derive(Component)]
+struct LossPanel;
 /// The row of labor toggles, shown while a citizen is selected.
 #[derive(Component)]
 struct LaborRow;
@@ -1084,6 +1091,7 @@ fn main() {
                 hud,
                 labor_row,
                 help_panel,
+                loss_panel,
             )
                 .chain(),
         )
@@ -1141,6 +1149,19 @@ fn new_sim(seed: u64) -> Sim {
         speed: 0,
         accumulator: 0.0,
         deaths: 0,
+    }
+}
+
+/// A group the size of the embark, carrying the embark's supplies.
+fn reclaim() -> Command {
+    Command::SendSettlers {
+        count: START_CITIZENS as u16,
+        provisions: vec![
+            (material::FOOD, START_SUPPLIES),
+            (material::DRINK, START_SUPPLIES),
+            (material::SUNROOT_SEED, START_SEEDS),
+            (material::DIMCAP_SEED, START_SEEDS),
+        ],
     }
 }
 
@@ -1264,6 +1285,42 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         HelpPanel,
     ));
 
+    let loss = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Percent(30.0),
+                left: Val::Percent(30.0),
+                right: Val::Percent(30.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(12.0),
+                padding: UiRect::all(Val::Px(18.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.10, 0.03, 0.03, 0.94)),
+            GlobalZIndex(11),
+            Visibility::Hidden,
+            LossPanel,
+        ))
+        .with_child((
+            Text::new(
+                "The colony has fallen\n\nNo one is left alive. What was built and stored is still here.",
+            ),
+            TextFont {
+                font_size: FontSize::Px(16.0),
+                ..default()
+            },
+            TextLayout::justify(Justify::Center),
+        ))
+        .id();
+    let row = button_row(
+        &mut commands,
+        &Node::default(),
+        &[(Action::Reclaim, "Send settlers to reclaim it")],
+    );
+    commands.entity(loss).add_child(row);
+
     let options = [
         (Action::ToggleHelp, "Help (F1)"),
         (Action::PriorityCycle, ""),
@@ -1310,6 +1367,19 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         ..default()
     };
     button_row(&mut commands, &corner, &fields);
+}
+
+fn loss_panel(sim: Res<Sim>, mut panel: Query<&mut Visibility, With<LossPanel>>) {
+    let shown = if sim.world.lost() {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
+    for mut v in &mut panel {
+        if *v != shown {
+            *v = shown;
+        }
+    }
 }
 
 fn help_panel(view: Res<View>, mut panel: Query<&mut Visibility, With<HelpPanel>>) {
@@ -1990,6 +2060,7 @@ fn hud(
             | Action::FewerKept
             | Action::NextRecipe
             | Action::ToggleHelp
+            | Action::Reclaim
             | Action::Link(_) => continue,
         };
         if text.0 != s {
@@ -2630,6 +2701,30 @@ mod tests {
         for (key, what) in OTHER_KEYS {
             assert!(help.contains(key) && help.contains(what), "{what}");
         }
+    }
+
+    #[test]
+    fn reclaiming_is_offered_only_once_the_colony_is_lost() {
+        let mut world = World::new(Map::layered(1, 1, 2, SURFACE, &mut Rng::new(1)));
+        world.set_migration(false);
+        world.submit(Command::SpawnCitizen {
+            at: Pos::new(8, 8, SURFACE),
+        });
+        world.apply_pending();
+        let view = test_view();
+        assert_eq!(view.world_command(Action::Reclaim, &world), None);
+        let limit = u64::from(sim::NEEDS[sim::Need::Thirst as usize].limit);
+        for _ in 0..limit + 50 {
+            world.step();
+        }
+        assert!(world.lost());
+        let Some(Command::SendSettlers { count, provisions }) =
+            view.world_command(Action::Reclaim, &world)
+        else {
+            panic!("no reclaim offered");
+        };
+        assert_eq!(i32::from(count), START_CITIZENS);
+        assert!(provisions.contains(&(material::DRINK, START_SUPPLIES)));
     }
 
     #[test]

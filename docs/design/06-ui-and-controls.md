@@ -38,6 +38,7 @@ Goal: a DF-depth game you can play with a mouse within 10 minutes.
 
 ## Art direction
 
-- 16x16 pixel tiles, readable silhouettes, a limited palette per biome.
+- HD pixel art is the main look: 16x16 pixel tiles, readable silhouettes, a limited palette per biome.
+- HD ASCII is a second render mode the player can switch to: the same map drawn as crisp glyphs, one per tile, coloured by material and state. Both modes read the same sim state, so the renderer has to keep what a tile shows separate from how it is drawn.
 - Citizens are small, but equipment and state (wounded, drafted, inspired) read at a glance.
 - Built on the `pixel-art` crate approach from Wizard Ball (procedural sprites and themes) until hand-drawn assets exist.

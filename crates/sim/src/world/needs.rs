@@ -230,6 +230,7 @@ impl World {
             at: citizen.pos,
             need,
         });
+        self.note_death();
     }
 
     /// Sends citizens with a pressing need to meet it. Idle citizens go
