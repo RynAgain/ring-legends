@@ -59,6 +59,7 @@ pub struct Search {
     current: u32,
     queue: VecDeque<u32>,
     exhausted: bool,
+    start: usize,
 }
 
 impl Search {
@@ -69,6 +70,7 @@ impl Search {
             current: 0,
             queue: VecDeque::new(),
             exhausted: false,
+            start: 0,
         }
     }
 
@@ -115,6 +117,7 @@ impl Search {
             return None;
         };
         self.stamp[start_index] = self.current;
+        self.start = start_index;
         self.queue.push_back(start_index as u32);
 
         let mut found: Option<(usize, u8, R)> = None;
@@ -148,12 +151,20 @@ impl Search {
                 .as_ref()
                 .is_none_or(|(_, rank, _)| *rank > good_enough);
         let (end, rank, r) = found?;
-        let mut at = end;
-        while at != start_index {
+        self.path_to(map, map.pos_of(end), path);
+        Some((map.pos_of(end), (rank, r)))
+    }
+
+    /// The path from the most recent search's start to `to`, a tile it
+    /// visited, in the same order as [`Search::best`] gives it.
+    pub fn path_to(&self, map: &Map, to: Pos, path: &mut Vec<Pos>) {
+        path.clear();
+        let mut at = map.index(to).expect("inside the map");
+        assert_eq!(self.stamp[at], self.current, "the last search reached it");
+        while at != self.start {
             path.push(map.pos_of(at));
             at = self.parent[at] as usize;
         }
-        Some((map.pos_of(end), (rank, r)))
     }
 }
 
@@ -218,6 +229,24 @@ mod tests {
         });
         assert_eq!(found, Some((near, (3, "near"))));
         assert!(!search.exhausted());
+    }
+
+    #[test]
+    fn path_to_any_tile_the_last_search_reached() {
+        let map = open_floor();
+        let mut search = Search::new(map.volume());
+        let mut path = Vec::new();
+        let start = Pos::new(0, 0, 0);
+        let (near, far) = (Pos::new(2, 0, 0), Pos::new(6, 3, 0));
+        let found = nearest(&mut search, &map, start, &mut path, far);
+        assert_eq!(found, Some(far));
+        let to_far = path.clone();
+        search.path_to(&map, near, &mut path);
+        assert_eq!(path, [near, Pos::new(1, 0, 0)]);
+        search.path_to(&map, far, &mut path);
+        assert_eq!(path, to_far);
+        search.path_to(&map, start, &mut path);
+        assert!(path.is_empty());
     }
 
     #[test]

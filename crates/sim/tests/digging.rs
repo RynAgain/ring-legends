@@ -661,6 +661,51 @@ fn a_flood_of_goods_is_handed_out_over_passes_from_pile_to_hauler() {
 }
 
 #[test]
+fn one_pile_sends_haulers_to_the_nearest_tiles_with_room() {
+    let mut w = world(4);
+    for x in 0..5 {
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(x, 1, SURFACE),
+        });
+    }
+    let from = Pos::new(2, 10, SURFACE);
+    w.submit(Command::AddGoods {
+        at: from,
+        material: material::STONE,
+        amount: 50,
+    });
+    let (near, next) = (Pos::new(2, 12, SURFACE), Pos::new(2, 13, SURFACE));
+    w.submit(Command::SetStockpile {
+        area: Area::new(near, next),
+        on: true,
+    });
+    run(&mut w, 1);
+    let mut trips: Vec<(Pos, u16)> = w
+        .citizens()
+        .iter()
+        .filter_map(|(_, c)| c.haul)
+        .inspect(|h| assert_eq!(h.from, from))
+        .map(|h| (h.to, h.amount))
+        .collect();
+    trips.sort();
+    assert_eq!(
+        trips,
+        [
+            (near, CARRY),
+            (near, CARRY),
+            (near, CARRY),
+            (near, CARRY),
+            (next, CARRY)
+        ],
+        "the nearest tile fills before the next"
+    );
+    run(&mut w, 1_000);
+    assert_eq!(w.loose_goods(), 0);
+    assert_eq!(w.piles()[&near].amount, 40);
+    assert_eq!(w.piles()[&next].amount, 10);
+}
+
+#[test]
 fn a_hauler_standing_on_goods_takes_them_without_moving() {
     let mut w = world(4);
     let at = Pos::new(3, 3, SURFACE);

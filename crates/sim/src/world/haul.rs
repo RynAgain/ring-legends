@@ -56,6 +56,10 @@ impl Waiting {
     pub(super) fn any_in(&self, region: u32) -> bool {
         self.left[region as usize] > 0
     }
+
+    fn left_in(&self, region: u32) -> usize {
+        self.left[region as usize] as usize
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,28 +273,15 @@ impl World {
             {
                 continue;
             }
-            let mut dest = None;
-            while waiting.any_in(region) && trips < HAUL_TRIPS_PER_PASS {
-                let pile = self.piles[&from];
-                if pile.amount <= pile.reserved {
-                    break;
-                }
-                let (to, room) = match dest {
-                    Some((to, room)) if room > 0 => (to, room),
-                    _ => match self.room_for(from, material) {
-                        Some(found) => found,
-                        None => {
-                            no_room.push((region, material));
-                            break;
-                        }
-                    },
-                };
-                let Some((cid, path)) = self.nearest_waiting(from, &mut waiting) else {
-                    break;
-                };
+            let pile = self.piles[&from];
+            let most = (HAUL_TRIPS_PER_PASS - trips).min(waiting.left_in(region));
+            let (plan, full) = self.plan_trips(from, material, pile.amount - pile.reserved, most);
+            if full {
+                no_room.push((region, material));
+            }
+            let haulers = self.nearest_waiting(from, plan.len(), &mut waiting);
+            for ((to, amount), (cid, path)) in plan.into_iter().zip(haulers) {
                 trips += 1;
-                let amount = (pile.amount - pile.reserved).min(room).min(CARRY);
-                dest = Some((to, room - amount));
                 self.piles.get_mut(&from).expect("source").reserved += amount;
                 let pile = self.piles.entry(to).or_insert(Pile {
                     material,
@@ -316,24 +307,41 @@ impl World {
         }
     }
 
-    /// The nearest stockpile tile from `from` with room for `material`,
-    /// and how much room it has.
-    fn room_for(&mut self, from: Pos, material: MaterialId) -> Option<(Pos, u16)> {
+    /// Up to `most` trips taking `amount` of `material` from `from`, each
+    /// at most a load, to the nearest stockpile tiles with room, nearest
+    /// first, from one search. Also whether the search ran out of room in
+    /// the region before the goods ran out.
+    fn plan_trips(
+        &mut self,
+        from: Pos,
+        material: MaterialId,
+        mut amount: u16,
+        most: usize,
+    ) -> (Vec<(Pos, u16)>, bool) {
+        let mut plan = Vec::new();
+        if most == 0 {
+            return (plan, false);
+        }
         let mut path = std::mem::take(&mut self.scratch_path);
         let (piles, stockpile) = (&self.piles, &self.stockpile);
-        let found = self.search.best(&self.map, from, &mut path, 0, |p| {
+        let done = self.search.best(&self.map, from, &mut path, 0, |p| {
             if !stockpile.contains(&p) {
                 return None;
             }
-            let room = match piles.get(&p) {
+            let mut room = match piles.get(&p) {
                 Some(pile) if !pile.accepts(material) => 0,
                 Some(pile) => STOCKPILE_CAPACITY.saturating_sub(pile.amount + pile.incoming),
                 None => STOCKPILE_CAPACITY,
             };
-            (room > 0).then_some((0, room))
+            while room > 0 && amount > 0 && plan.len() < most {
+                let load = amount.min(room).min(CARRY);
+                plan.push((p, load));
+                (room, amount) = (room - load, amount - load);
+            }
+            (amount == 0 || plan.len() == most).then_some((0, ()))
         });
         self.scratch_path = path;
-        found.map(|(to, (_, room))| (to, room))
+        (plan, done.is_none())
     }
 
     pub(super) fn waiting(&self, labor: Labors) -> Waiting {
@@ -353,44 +361,61 @@ impl World {
         waiting
     }
 
-    /// Takes the waiting citizen nearest to `pile` off `waiting`, with
-    /// their path to it. Steps are symmetric, so the search runs from the
-    /// pile and its path is turned around.
+    /// Takes up to `n` waiting citizens nearest to `pile` off `waiting`,
+    /// nearest first, with their paths to it, from one search. Steps are
+    /// symmetric, so the search runs from the pile and each path is
+    /// turned around.
     pub(super) fn nearest_waiting(
         &mut self,
         pile: Pos,
+        n: usize,
         waiting: &mut Waiting,
-    ) -> Option<(CitizenId, Vec<Pos>)> {
-        let region = self.reach.region(&self.map, pile)?;
-        if !waiting.any_in(region) {
-            return None;
+    ) -> Vec<(CitizenId, Vec<Pos>)> {
+        let Some(region) = self.reach.region(&self.map, pile) else {
+            return Vec::new();
+        };
+        let n = n.min(waiting.left_in(region));
+        if n == 0 {
+            return Vec::new();
         }
         let mut back = std::mem::take(&mut self.scratch_path);
-        let at = &waiting.at;
-        let found = self.search.best(&self.map, pile, &mut back, 0, |p| {
-            at.contains_key(&p).then_some((0, ()))
-        });
-        let at = found.map(|(at, _)| at);
-        let path = at.map(|_| {
-            // `back` runs citizen first, pile excluded. They want pile
-            // first, their own tile excluded.
-            let mut path: Vec<Pos> = back.iter().skip(1).rev().copied().collect();
-            if !back.is_empty() {
-                path.insert(0, pile);
+        let mut taken: Vec<(CitizenId, Pos)> = Vec::new();
+        let at = &mut waiting.at;
+        self.search.best(&self.map, pile, &mut back, 0, |p| {
+            let here = at.get_mut(&p)?;
+            while !here.is_empty() && taken.len() < n {
+                taken.push((here.remove(0), p));
             }
-            path
+            if here.is_empty() {
+                at.remove(&p);
+            }
+            (taken.len() == n).then_some((0, ()))
         });
+        waiting.left[region as usize] -= taken.len() as u32;
+        let out = taken
+            .into_iter()
+            .map(|(cid, from)| {
+                self.search.path_to(&self.map, from, &mut back);
+                (cid, walk_back(pile, &back))
+            })
+            .collect();
         self.scratch_path = back;
-        let at = at?;
-        let here = waiting.at.get_mut(&at).expect("found");
-        let cid = here.remove(0);
-        if here.is_empty() {
-            waiting.at.remove(&at);
-        }
-        waiting.left[region as usize] -= 1;
-        Some((cid, path.expect("found")))
+        out
     }
+}
 
+/// A citizen's path to `pile` from `back`, the path the other way: `back`
+/// runs from their tile to the step next to the pile, and they want the
+/// pile first and their own tile left out.
+fn walk_back(pile: Pos, back: &[Pos]) -> Vec<Pos> {
+    let mut path: Vec<Pos> = back.iter().skip(1).rev().copied().collect();
+    if !back.is_empty() {
+        path.insert(0, pile);
+    }
+    path
+}
+
+impl World {
     /// Picks up or delivers for a hauler who has reached the end of a path.
     pub(super) fn work_haul(&mut self, cid: CitizenId) {
         let citizen = self.citizens.get(cid).expect("live");

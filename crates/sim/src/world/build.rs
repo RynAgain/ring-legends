@@ -250,7 +250,8 @@ impl World {
                 (from, Some(fetch))
             };
             let (cid, path) = self
-                .nearest_waiting(meet, &mut waiting)
+                .nearest_waiting(meet, 1, &mut waiting)
+                .pop()
                 .expect("the region has a builder waiting");
             trips += 1;
             if let Some(fetch) = fetch {
