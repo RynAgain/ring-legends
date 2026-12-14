@@ -728,16 +728,22 @@ pub fn chunk_center(map_size: (i32, i32, i32), cx: i32, cy: i32) -> (f32, f32) {
     ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
 }
 
-/// World-space centre of a tile, with the map image centred on the origin
-/// and y pointing up on screen.
-pub fn animal_color(species: Species) -> [u8; 3] {
-    match species {
+/// Tame animals are drawn paler than their wild kin.
+pub fn animal_color(species: Species, tame: bool) -> [u8; 3] {
+    let wild = match species {
         Species::Fernstag => [184, 136, 84],
         Species::Burrowhop => [214, 204, 180],
         Species::Tuskhog => [104, 70, 52],
+    };
+    if tame {
+        wild.map(|c| c + (255 - c) / 3)
+    } else {
+        wild
     }
 }
 
+/// World-space centre of a tile, with the map image centred on the origin
+/// and y pointing up on screen.
 pub fn tile_center(map_size: (i32, i32, i32), x: i32, y: i32) -> (f32, f32) {
     let (w, h) = ((map_size.0 * TILE) as f32, (map_size.1 * TILE) as f32);
     let t = TILE as f32;

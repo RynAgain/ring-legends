@@ -7,9 +7,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use sim::{
-    Area, CHUNK, Command, CropKind, DigKind, DigOrder, Event, Furniture, Housing, HousingRule,
-    Labors, Link, Map, Pos, Priority, Rng, Select, Species, Stamp, WorkshopKind, World, ZoneKind,
-    material,
+    AnimalOrder, Area, CHUNK, Command, CropKind, DigKind, DigOrder, Event, Furniture, Housing,
+    HousingRule, Labors, Link, Map, Pos, Priority, Rng, Select, Species, Stamp, WorkshopKind,
+    World, ZoneKind, material,
 };
 
 struct Args {
@@ -57,6 +57,10 @@ struct Report {
     crafted: u64,
     felled: u64,
     killed: u64,
+    tamed: u64,
+    born: u64,
+    /// Animals that wandered in from the map edge.
+    arrived: u64,
     /// Crop units harvested under the sky and underground.
     sunroot: u64,
     dimcap: u64,
@@ -98,6 +102,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut shop_rng = Rng::new(seed ^ 0x2545_f491_4f6c_dd1d);
     let mut hunt_rng = Rng::new(seed ^ 0xa076_1d64_78bd_642f);
     let mut farm_rng = Rng::new(seed ^ 0xe703_7ed1_a0b4_28db);
+    let mut animal_rng = Rng::new(seed ^ 0x8ebc_6af0_9c88_c6e3);
     let map = Map::layered(CHUNKS.0, CHUNKS.1, CHUNKS.2, SURFACE, &mut rng);
     let (sx, sy) = (CHUNKS.0 * CHUNK, CHUNKS.1 * CHUNK);
     let mut world = World::new(map);
@@ -144,6 +149,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut crafted = 0;
     let mut felled = 0;
     let mut killed = 0;
+    let mut tamed = 0;
+    let mut born = 0;
+    let mut arrived = 0;
     let mut sunroot = 0;
     let mut dimcap = 0;
     let mut meals = 0;
@@ -252,6 +260,22 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 };
                 world.submit(Command::SetLabors { citizen, labors });
             }
+        }
+        if tick % 1500 == 750 {
+            let a = Pos::new(
+                animal_rng.range_i32(0, sx),
+                animal_rng.range_i32(0, sy),
+                SURFACE,
+            );
+            let order = match animal_rng.range_i32(0, 8) {
+                0..5 => Some(AnimalOrder::Tame),
+                5..7 => Some(AnimalOrder::Slaughter),
+                _ => None,
+            };
+            world.submit(Command::MarkAnimals {
+                area: Area::new(a, a.offset(12, 12, 0)),
+                order,
+            });
         }
         if tick % 1200 == 600 {
             // One plot box under the sky and one around a citizen below
@@ -462,6 +486,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 }
                 Event::TreeFelled { .. } => felled += 1,
                 Event::AnimalKilled { .. } => killed += 1,
+                Event::AnimalTamed { .. } => tamed += 1,
+                Event::AnimalBorn { .. } => born += 1,
+                Event::AnimalsArrived { count, .. } => arrived += u64::from(*count),
                 Event::Harvested { crop, amount, .. } => match crop {
                     CropKind::Sunroot => sunroot += u64::from(*amount),
                     CropKind::Dimcap => dimcap += u64::from(*amount),
@@ -492,6 +519,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         crafted,
         felled,
         killed,
+        tamed,
+        born,
+        arrived,
         sunroot,
         dimcap,
         meals,
@@ -526,7 +556,7 @@ fn main() -> ExitCode {
         eprintln!("note: debug build, timings are not meaningful. Use --release.");
     }
     println!(
-        "seed      dug   hauled      met   died  rooms  built  crafts  felled  killed  sunroot  dimcap  meals  brew  cured  items  stored  trees  below  open_jobs   p50_us   p99_us   max_us"
+        "seed      dug   hauled      met   died  rooms  built  crafts  felled  killed  tamed  born  arrived  sunroot  dimcap  meals  brew  cured  items  stored  trees  below  open_jobs   p50_us   p99_us   max_us"
     );
     let mut failed = false;
     for seed in 0..args.seeds {
@@ -537,7 +567,7 @@ fn main() -> ExitCode {
                     .is_some_and(|limit| r.p99_us / 1000.0 > limit);
                 failed |= over;
                 println!(
-                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>7} {:>8} {:>7} {:>6} {:>5} {:>6} {:>6} {:>7} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
+                    "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>7} {:>6} {:>5} {:>8} {:>8} {:>7} {:>6} {:>5} {:>6} {:>6} {:>7} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}{}",
                     r.dug,
                     r.hauled,
                     r.met,
@@ -547,6 +577,9 @@ fn main() -> ExitCode {
                     r.crafted,
                     r.felled,
                     r.killed,
+                    r.tamed,
+                    r.born,
+                    r.arrived,
                     r.sunroot,
                     r.dimcap,
                     r.meals,

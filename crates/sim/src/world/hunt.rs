@@ -8,17 +8,24 @@
 //! the old one. Shy animals run once a hunter comes close, so hunters
 //! shoot from beyond that.
 //!
+//! Taming works the same way for a citizen with the taming labor, sent
+//! to a wild animal marked for taming: the animal waits, lured, and the
+//! tamer walks up beside it and works [`TAME_TICKS`] to tame it. Hunters
+//! leave animals marked for taming and tame animals alone, unless a tame
+//! one is marked for slaughter.
+//!
 //! Carcasses and raw meat rot on the ground. Every [`ROT_PERIOD`] ticks a
 //! pile of them ages, and once older than [`FRESH_PASSES`] it loses a
 //! share of its free units each pass. Goods hauled to a pile bring their
 //! age along. Cured meat keeps.
 
-use super::animals::AnimalId;
+use super::animals::{AnimalId, AnimalOrder};
 use super::{ASSIGN_PERIOD, CitizenId, World};
 use crate::{Event, Labors, MaterialId, Pos, Shape, material};
 
 pub const SHOT_RANGE: i32 = 6;
 pub const AIM_TICKS: u32 = 10;
+pub const TAME_TICKS: u32 = 60;
 /// Hunters one assignment pass sends out.
 pub const HUNT_TRIPS_PER_PASS: usize = 4;
 /// Ticks between rot passes.
@@ -33,24 +40,45 @@ pub const PERISHABLE: [MaterialId; 2] = [material::CARCASS, material::MEAT];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hunt {
     pub animal: AnimalId,
-    /// Ticks aimed so far; any tick out of sight starts over.
+    /// Ticks aimed, or spent taming, so far; any tick out of reach
+    /// starts over.
     pub aim: u32,
+    /// Out to tame the animal rather than kill it.
+    pub tame: bool,
 }
 
 impl World {
-    /// Sends idle hunters to the nearest animals nobody hunts. Regions
-    /// with no hunter waiting are skipped without a search.
+    /// Sends idle hunters to the nearest animals nobody hunts, and idle
+    /// tamers to animals marked for taming. Regions with no one waiting
+    /// are skipped without a search.
     pub(super) fn assign_hunts(&mut self) {
+        self.assign_chases(false);
+        self.assign_chases(true);
+    }
+
+    fn assign_chases(&mut self, tame: bool) {
         let prey: Vec<(AnimalId, Pos)> = self
             .animals
             .iter()
-            .filter(|(_, a)| a.hunter.is_none())
+            .filter(|(_, a)| {
+                a.hunter.is_none()
+                    && match a.order {
+                        Some(AnimalOrder::Tame) => tame,
+                        Some(AnimalOrder::Slaughter) => !tame,
+                        None => !tame && !a.tame(),
+                    }
+            })
             .map(|(id, a)| (id, a.pos))
             .collect();
         if prey.is_empty() {
             return;
         }
-        let mut waiting = self.waiting(Labors::HUNTING);
+        let labor = if tame {
+            Labors::TAMING
+        } else {
+            Labors::HUNTING
+        };
+        let mut waiting = self.waiting(labor);
         let mut trips = 0;
         for (id, p) in prey {
             if waiting.is_empty() || trips == HUNT_TRIPS_PER_PASS {
@@ -69,7 +97,11 @@ impl World {
             self.animals.get_mut(id).expect("listed").hunter = Some(cid);
             let citizen = self.citizens.get_mut(cid).expect("live");
             citizen.path = path;
-            citizen.hunt = Some(Hunt { animal: id, aim: 0 });
+            citizen.hunt = Some(Hunt {
+                animal: id,
+                aim: 0,
+                tame,
+            });
         }
     }
 
@@ -89,14 +121,21 @@ impl World {
                 continue;
             };
             let at = c.pos;
-            if self.in_shot(at, prey) {
+            let (reached, ticks) = if hunt.tame {
+                (at.z == prey.z && chebyshev(at, prey) <= 1, TAME_TICKS)
+            } else {
+                (self.in_shot(at, prey), AIM_TICKS)
+            };
+            if reached {
                 let c = self.citizens.get_mut(cid).expect("live");
                 c.path.clear();
-                if hunt.aim + 1 < AIM_TICKS {
+                if hunt.aim + 1 < ticks {
                     c.hunt = Some(Hunt {
                         aim: hunt.aim + 1,
                         ..hunt
                     });
+                } else if hunt.tame {
+                    self.tame(cid, hunt.animal);
                 } else {
                     self.shoot(cid, hunt.animal);
                 }
@@ -160,6 +199,19 @@ impl World {
         });
     }
 
+    fn tame(&mut self, cid: CitizenId, id: AnimalId) {
+        self.citizens.get_mut(cid).expect("live").hunt = None;
+        let a = self.animals.get_mut(id).expect("hunts keep their animal");
+        a.hunter = None;
+        a.order = None;
+        a.home = Some(a.pos);
+        self.events.push(Event::AnimalTamed {
+            species: a.species,
+            at: a.pos,
+            by: cid,
+        });
+    }
+
     pub(super) fn drop_hunt(&mut self, cid: CitizenId) {
         let citizen = self.citizens.get_mut(cid).expect("live");
         let Some(hunt) = citizen.hunt.take() else {
@@ -198,9 +250,23 @@ impl World {
         }
     }
 
-    /// Hunters and their animals point at each other.
+    /// Hunters and their animals point at each other, and orders fit
+    /// the animals they are on.
     pub(super) fn hunts_consistent(&self) -> Result<(), Pos> {
         for (id, a) in self.animals.iter() {
+            let fits = match a.order {
+                Some(AnimalOrder::Tame) => !a.tame(),
+                Some(AnimalOrder::Slaughter) => a.tame(),
+                None => true,
+            };
+            let chase = a.hunter.and_then(|cid| self.citizens.get(cid)?.hunt);
+            let wants = |h: Hunt| {
+                h.tame == (a.order == Some(AnimalOrder::Tame))
+                    && (h.tame || !a.tame() || a.order == Some(AnimalOrder::Slaughter))
+            };
+            if !fits || chase.is_some_and(|h| !wants(h)) {
+                return Err(a.pos);
+            }
             if let Some(cid) = a.hunter
                 && self
                     .citizens

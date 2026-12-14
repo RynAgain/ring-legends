@@ -188,14 +188,14 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Werebeasts, vampires, necromancers, undead | Replace | M9 | Curses and the Rot school (see 05): slower to spread, visible, curable in part |
 | Traps: cage, stone-fall, weapon, upright spikes | Improve | M8 | Logic network can arm and disarm them |
 | Siege engines (ballista, catapult) | Match | M7 | |
-| War, hunting and pet animals | Match | M3 + M7 | |
+| War, hunting and pet animals | Match | M3 + M7 | Started: tamers tame marked wild animals, which hunters then spare unless they are marked for slaughter |
 
 ## Animals
 
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
 | Wild animals roaming, resting and fleeing | Match | M3 | Started: three surface species wander, rest and run from citizens on cheap time-sliced behaviour (07) |
-| Domestic animals, pastures, grazing, breeding | Match | M3 | |
+| Domestic animals, pastures, grazing, breeding | Match | M3 | Started: tame animals graze within 8 tiles of where they were tamed and a tame pair has young up to a herd of 10; wild herds wander in at the map edge |
 | Milking, shearing, eggs | Match | M3 | |
 | Taming and training wild animals | Match | M3 | |
 | Cages, chains, zoos | Match | M3 | |

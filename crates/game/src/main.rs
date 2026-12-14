@@ -11,10 +11,10 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use render::{Goods, ItemLook, Mark, PlotLook, TILE, TreeLook};
 use sim::{
-    AnimalId, Area, BUILD_TICKS, CHUNK, CitizenId, Command, CropKind, DigKind, DigOrder, Event,
-    Furniture, Housing, HousingRule, ItemKind, Labors, Link, Map, Need, Piece, Pos, Priority,
-    Product, Quality, Recipe, Rng, Season, Select, Shape, Species, Stage, Stamp, WorkshopKind,
-    World, ZoneKind, material,
+    AnimalId, AnimalOrder, Area, BUILD_TICKS, CHUNK, CitizenId, Command, CropKind, DigKind,
+    DigOrder, Event, Furniture, Housing, HousingRule, ItemKind, Labors, Link, Map, Need, Piece,
+    Pos, Priority, Product, Quality, Recipe, Rng, Season, Select, Shape, Species, Stage, Stamp,
+    WorkshopKind, World, ZoneKind, material,
 };
 
 const CHUNKS: (i32, i32, i32) = (4, 4, 2);
@@ -59,10 +59,11 @@ enum Tool {
     /// Marks trees for felling, or unmarks them when false.
     Fell(bool),
     Farm(bool),
+    Animals(Option<AnimalOrder>),
 }
 
 impl Tool {
-    const BAR: [(Tool, &'static str); 17] = [
+    const BAR: [(Tool, &'static str); 18] = [
         (Tool::Select, "Select (Esc)"),
         (Tool::Dig(DigKind::Floor), "Mine (M)"),
         (Tool::Dig(DigKind::Stair), "Stairs (U)"),
@@ -79,6 +80,10 @@ impl Tool {
         (Tool::Zone(Some(ZoneKind::Bedroom)), "Zone (I)"),
         (Tool::Fell(true), "Fell trees (Shift X)"),
         (Tool::Farm(true), "Farm plot (Shift F)"),
+        (
+            Tool::Animals(Some(AnimalOrder::Tame)),
+            "Tame animals (Shift T)",
+        ),
         (Tool::Cancel, "Cancel (X)"),
     ];
 
@@ -128,6 +133,11 @@ impl Tool {
             Tool::Fell(false) => "Unmark trees (Shift X to fell)",
             Tool::Farm(true) => "Farm plot (Shift F to clear)",
             Tool::Farm(false) => "Clear farm plot (Shift F to farm)",
+            Tool::Animals(Some(AnimalOrder::Tame)) => "Tame animals (Shift T for next)",
+            Tool::Animals(Some(AnimalOrder::Slaughter)) => {
+                "Slaughter tame animals (Shift T for next)"
+            }
+            Tool::Animals(None) => "Clear animal orders (Shift T for next)",
         }
     }
 
@@ -346,7 +356,7 @@ fn housing_index(h: &Housing) -> usize {
         .unwrap_or(0)
 }
 
-const LABORS: [(Labors, &str); 7] = [
+const LABORS: [(Labors, &str); 8] = [
     (Labors::MINING, "Mining"),
     (Labors::HAULING, "Hauling"),
     (Labors::BUILDING, "Building"),
@@ -354,6 +364,7 @@ const LABORS: [(Labors, &str); 7] = [
     (Labors::WOODCUTTING, "Woodcutting"),
     (Labors::HUNTING, "Hunting"),
     (Labors::FARMING, "Farming"),
+    (Labors::TAMING, "Taming"),
 ];
 
 fn select_name(select: Select) -> &'static str {
@@ -452,6 +463,7 @@ impl View {
             Tool::Zone(zone) => Command::SetZone { area, zone },
             Tool::Fell(on) => Command::MarkTrees { area, on },
             Tool::Farm(on) => Command::SetFarm { area, on },
+            Tool::Animals(order) => Command::MarkAnimals { area, order },
             Tool::Select | Tool::Capture | Tool::Stamp => return None,
         })
     }
@@ -464,6 +476,11 @@ impl View {
                     (Tool::Build(piece), Tool::Build(_)) => Tool::Build(Tool::next_piece(piece)),
                     (Tool::Fell(on), Tool::Fell(_)) => Tool::Fell(!on),
                     (Tool::Farm(on), Tool::Farm(_)) => Tool::Farm(!on),
+                    (Tool::Animals(order), Tool::Animals(_)) => Tool::Animals(match order {
+                        Some(AnimalOrder::Tame) => Some(AnimalOrder::Slaughter),
+                        Some(AnimalOrder::Slaughter) => None,
+                        None => Some(AnimalOrder::Tame),
+                    }),
                     _ => tool,
                 };
                 self.drag_start = None;
@@ -1117,6 +1134,10 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
         (KeyCode::KeyJ, Action::ToggleAllowed),
         (KeyCode::KeyX, Action::Tool(Tool::Fell(true))),
         (KeyCode::KeyF, Action::Tool(Tool::Farm(true))),
+        (
+            KeyCode::KeyT,
+            Action::Tool(Tool::Animals(Some(AnimalOrder::Tame))),
+        ),
         (KeyCode::BracketRight, Action::MoreKept),
         (KeyCode::BracketLeft, Action::FewerKept),
         (KeyCode::KeyK, Action::Link(Link::TakeFrom)),
@@ -1503,16 +1524,24 @@ fn sync_animals(
     mut commands: Commands,
     sim: Res<Sim>,
     view: Res<View>,
-    mut sprites: Query<(Entity, &AnimalSprite, &mut Transform, &mut Visibility)>,
+    mut sprites: Query<(
+        Entity,
+        &AnimalSprite,
+        &mut Sprite,
+        &mut Transform,
+        &mut Visibility,
+    )>,
 ) {
     let size = sim.world.map().size();
     let mut seen = Vec::with_capacity(sim.world.animals().len());
-    for (entity, sprite, mut transform, mut visibility) in &mut sprites {
-        let Some(animal) = sim.world.animals().get(sprite.0) else {
+    for (entity, id, mut sprite, mut transform, mut visibility) in &mut sprites {
+        let Some(animal) = sim.world.animals().get(id.0) else {
             commands.entity(entity).despawn();
             continue;
         };
-        seen.push(sprite.0);
+        seen.push(id.0);
+        let [r, g, b] = render::animal_color(animal.species, animal.tame());
+        sprite.color = Color::srgb_u8(r, g, b);
         let (x, y) = render::tile_center(size, animal.pos.x, animal.pos.y);
         transform.translation = Vec3::new(x, y, 9.0);
         *visibility = if animal.pos.z == view.z {
@@ -1523,7 +1552,7 @@ fn sync_animals(
     }
     for (id, animal) in sim.world.animals().iter() {
         if !seen.contains(&id) {
-            let [r, g, b] = render::animal_color(animal.species);
+            let [r, g, b] = render::animal_color(animal.species, animal.tame());
             commands.spawn((
                 Sprite::from_color(Color::srgb_u8(r, g, b), Vec2::splat(TILE as f32 * 0.45)),
                 Transform::from_xyz(0.0, 0.0, 9.0),
@@ -1586,6 +1615,7 @@ fn markers(
                     Tool::Prioritize | Tool::Activate => [230, 230, 240],
                     Tool::Stockpile(true) => [70, 120, 190],
                     Tool::Farm(true) => [96, 168, 72],
+                    Tool::Animals(Some(AnimalOrder::Tame)) => [210, 180, 96],
                     Tool::Capture | Tool::Stamp => [200, 200, 120],
                     Tool::Build(piece) => render::piece_color(piece),
                     Tool::Zone(Some(kind)) => render::zone_color(kind),
@@ -1716,7 +1746,7 @@ fn hud(
         .map(|pile| u32::from(pile.amount))
         .sum();
     s += &format!(
-        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Meals {}   Drink {}   Brew {}   Crops {}   Seeds {}   Plots {}   Meat {}   Cured {}   Carcasses {}   Wood {}   Blocks {}   Metal {}   Items {}   Trees {}   Animals {}   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
+        "   Goods {} loose, {stored} stockpiled ({} stockpile tiles)\nFood {}   Meals {}   Drink {}   Brew {}   Crops {}   Seeds {}   Plots {}   Meat {}   Cured {}   Carcasses {}   Wood {}   Blocks {}   Metal {}   Items {}   Trees {}   Animals {} ({} tame)   Deaths {}   Beds {} built, {} to build   Workshops {}, {} orders   Bedrooms {} of {} taken",
         world.loose_goods(),
         world.stockpile().len(),
         world.stock(material::FOOD),
@@ -1735,6 +1765,7 @@ fn hud(
         world.items().len(),
         world.trees().len(),
         world.animals().len(),
+        world.animals().iter().filter(|(_, a)| a.tame()).count(),
         sim.deaths,
         world
             .furniture()
@@ -1809,10 +1840,20 @@ fn hud(
         }
         for (_, a) in world.animals().iter().filter(|(_, a)| a.pos == p) {
             s += &format!(
-                ", a {}{}{}",
+                ", a {}{}{}{}{}",
+                if a.tame() { "tame " } else { "" },
                 a.species.name(),
                 if a.fleeing { " running away" } else { "" },
-                if a.hunter.is_some() { ", hunted" } else { "" }
+                match a.order {
+                    Some(AnimalOrder::Tame) => ", to tame",
+                    Some(AnimalOrder::Slaughter) => ", to slaughter",
+                    None => "",
+                },
+                match (a.hunter, a.lured()) {
+                    (Some(_), true) => ", being tamed",
+                    (Some(_), false) => ", hunted",
+                    (None, _) => "",
+                }
             );
         }
         if let Some(plot) = world.farms().get(&p) {

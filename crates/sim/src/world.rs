@@ -14,7 +14,10 @@ mod trees;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub use animals::{Animal, AnimalId, FLEE_STEPS, Habits, Species, THINK_PERIOD};
+pub use animals::{
+    Animal, AnimalId, AnimalOrder, BREED_PERIOD, FLEE_STEPS, HERD_CAP, Habits, MIGRATE_PERIOD,
+    PASTURE_RANGE, Species, THINK_PERIOD, WILD_CAP,
+};
 pub use build::{
     BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, ItemFetch, Part, Piece, Site,
 };
@@ -29,7 +32,7 @@ pub use haul::{CARRY, GATHER, GATHER_REACH, HAUL_TRIPS_PER_PASS, Haul, Pile, STO
 pub use housing::{Housing, HousingRule};
 pub use hunt::{
     AIM_TICKS, FRESH_PASSES, HUNT_TRIPS_PER_PASS, Hunt, PERISHABLE, ROT_PERIOD, ROT_SHARE,
-    SHOT_RANGE,
+    SHOT_RANGE, TAME_TICKS,
 };
 pub use items::{CARRY_TRIPS_PER_PASS, Carry, ITEMS_PER_TILE, Item, ItemId, ItemKind, Quality};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
@@ -258,6 +261,8 @@ pub struct World {
     regions: Vec<Region>,
     /// Scratch list of the open jobs a search passed.
     passed: Vec<(u8, JobId)>,
+    /// Whether wild herds wander in from the map edge.
+    migration: bool,
 }
 
 impl World {
@@ -304,7 +309,13 @@ impl World {
             spawned: 0,
             regions: Vec::new(),
             passed: Vec::new(),
+            migration: true,
         }
+    }
+
+    /// Turns wild herds arriving from the map edge on or off.
+    pub fn set_migration(&mut self, on: bool) {
+        self.migration = on;
     }
 
     pub fn tick(&self) -> u64 {
@@ -370,6 +381,13 @@ impl World {
             self.assign_farms();
             self.assign_housing();
             self.assign_errands();
+        }
+        // Off the assignment and look-around ticks.
+        if self.migration && self.tick % MIGRATE_PERIOD == 3 {
+            self.migrate();
+        }
+        if self.tick % BREED_PERIOD == 7 {
+            self.breed();
         }
         self.think_animals();
         self.track_hunts();
@@ -441,8 +459,16 @@ impl World {
                 if !labors.contains(Labors::CRAFTING) {
                     self.drop_craft(citizen);
                 }
-                if !labors.contains(Labors::HUNTING) {
-                    self.drop_hunt(citizen);
+                let chase = self.citizens.get(citizen).and_then(|c| c.hunt);
+                if let Some(h) = chase {
+                    let labor = if h.tame {
+                        Labors::TAMING
+                    } else {
+                        Labors::HUNTING
+                    };
+                    if !labors.contains(labor) {
+                        self.drop_hunt(citizen);
+                    }
                 }
                 if !labors.contains(Labors::FARMING) {
                     self.drop_farm(citizen);
@@ -470,6 +496,7 @@ impl World {
             Command::SetFarm { area, on } => self.set_farm(area, on),
             Command::SpawnAnimal { at, species } => self.spawn_animal(at, species),
             Command::MarkTrees { area, on } => self.mark_trees(area, on),
+            Command::MarkAnimals { area, order } => self.mark_animals(area, order),
             Command::SetAllowed {
                 at,
                 citizen,
@@ -1082,6 +1109,7 @@ impl World {
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv::new();
         h.write(self.tick);
+        h.write(u64::from(self.migration));
         for t in self.map.tiles() {
             h.write(u64::from(t.bits()));
         }
@@ -1192,7 +1220,11 @@ impl World {
                 h.pos(k.to);
             }
             if let Some(hunt) = c.hunt {
-                h.write(u64::from(hunt.animal.index()) << 32 | u64::from(hunt.aim));
+                h.write(
+                    u64::from(hunt.animal.index()) << 32
+                        | u64::from(hunt.tame) << 31
+                        | u64::from(hunt.aim),
+                );
             }
             if let Some(f) = c.build.and_then(|b| b.item) {
                 h.write(u64::from(f.item.index()) << 1 | u64::from(f.carrying));
@@ -1207,6 +1239,10 @@ impl World {
             }
             h.write(u64::from(a.move_cooldown) << 32 | u64::from(a.rest));
             h.write(a.hunter.map_or(u64::MAX, |c| u64::from(c.index())));
+            if let Some(home) = a.home {
+                h.pos(home);
+            }
+            h.write(a.order.map_or(0, |o| o as u64 + 1));
         }
         for (&p, plot) in &self.farms {
             h.pos(p);

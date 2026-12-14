@@ -7,7 +7,9 @@ const Z: i32 = 10;
 
 /// A 16 by 16 soil surface at z 10.
 fn surface() -> World {
-    World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)))
+    let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
+    w.set_migration(false);
+    w
 }
 
 fn spawn(w: &mut World, at: Pos, species: Species) {

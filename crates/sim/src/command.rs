@@ -1,6 +1,6 @@
 use crate::{
-    AnimalId, CitizenId, CropKind, Furniture, Housing, ItemId, ItemKind, JobId, Link, MaterialId,
-    Need, Piece, Pos, Quality, Species, Stamp, ZoneId, ZoneKind,
+    AnimalId, AnimalOrder, CitizenId, CropKind, Furniture, Housing, ItemId, ItemKind, JobId, Link,
+    MaterialId, Need, Piece, Pos, Quality, Species, Stamp, ZoneId, ZoneKind,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -81,7 +81,8 @@ impl Labors {
     pub const WOODCUTTING: Labors = Labors(1 << 4);
     pub const HUNTING: Labors = Labors(1 << 5);
     pub const FARMING: Labors = Labors(1 << 6);
-    pub const ALL: Labors = Labors(0b111_1111);
+    pub const TAMING: Labors = Labors(1 << 7);
+    pub const ALL: Labors = Labors(0b1111_1111);
 
     pub fn contains(self, other: Labors) -> bool {
         self.0 & other.0 == other.0
@@ -286,6 +287,12 @@ pub enum Command {
         at: Pos,
         species: Species,
     },
+    /// Gives the animals now in the area an order: wild ones to tame,
+    /// tame ones to slaughter, or none.
+    MarkAnimals {
+        area: Area,
+        order: Option<AnimalOrder>,
+    },
     /// Marks the trees in the area for felling, or unmarks them.
     MarkTrees {
         area: Area,
@@ -366,6 +373,22 @@ pub enum Event {
         species: Species,
         at: Pos,
         by: CitizenId,
+    },
+    AnimalTamed {
+        species: Species,
+        at: Pos,
+        by: CitizenId,
+    },
+    /// A tame animal had young.
+    AnimalBorn {
+        species: Species,
+        at: Pos,
+    },
+    /// Wild animals wandered in from the edge of the map.
+    AnimalsArrived {
+        species: Species,
+        at: Pos,
+        count: u16,
     },
     JobAssigned {
         job: JobId,

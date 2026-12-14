@@ -12,10 +12,21 @@
 //! Animals step like citizens but never change level, so the surface
 //! herds stay on the surface. A tile that stops being walkable under one
 //! (a channel, a raised wall) moves it aside like a citizen.
+//!
+//! Hunting would empty the map, so while there are fewer than
+//! [`WILD_CAP`] wild animals a small herd wanders in at the map edge
+//! every [`MIGRATE_PERIOD`] ticks.
+//!
+//! A wild animal marked for taming waits, lured, while a tamer walks up
+//! to it (see `hunt.rs`). A tame animal runs from no one and grazes
+//! within [`PASTURE_RANGE`] tiles of where it was tamed. Every
+//! [`BREED_PERIOD`] ticks each species with two or more tame animals,
+//! and fewer than [`HERD_CAP`], has one young beside one of them. Tame
+//! animals are hunted only once marked for slaughter.
 
 use super::{CitizenId, World};
 use crate::path::for_each_step;
-use crate::{Event, Id, Pos, Rng};
+use crate::{Area, Event, Id, Pos, Rng, Shape};
 
 /// Ticks between looks around.
 pub const THINK_PERIOD: u64 = 10;
@@ -25,6 +36,24 @@ const THINK_PHASE: u64 = 5;
 pub const FLEE_STEPS: usize = 6;
 /// Mixed into the tick to seed each look around.
 const THINK_SALT: u64 = 0x5851_f42d_4c95_7f2d;
+pub const MIGRATE_PERIOD: u64 = 2_000;
+/// Wild animals below which new ones wander in.
+pub const WILD_CAP: usize = 24;
+pub const BREED_PERIOD: u64 = 4_000;
+/// Tame animals of one species past which they have no more young.
+pub const HERD_CAP: usize = 10;
+/// How far a tame animal grazes from its home tile.
+pub const PASTURE_RANGE: i32 = 8;
+const MIGRATE_SALT: u64 = 0x2127_599b_f432_5c37;
+
+/// What the colony wants done with an animal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnimalOrder {
+    /// A wild animal to tame.
+    Tame,
+    /// A tame animal to kill for its carcass.
+    Slaughter,
+}
 
 pub type AnimalId = Id<Animal>;
 
@@ -109,7 +138,22 @@ pub struct Animal {
     pub rest: u32,
     /// Running from a citizen, at the running pace.
     pub fleeing: bool,
+    /// The hunter or tamer after it.
     pub hunter: Option<CitizenId>,
+    /// Where a tame animal grazes around; wild animals have none.
+    pub home: Option<Pos>,
+    pub order: Option<AnimalOrder>,
+}
+
+impl Animal {
+    pub fn tame(&self) -> bool {
+        self.home.is_some()
+    }
+
+    /// Held still by a tamer on the way.
+    pub fn lured(&self) -> bool {
+        self.order == Some(AnimalOrder::Tame) && self.hunter.is_some()
+    }
 }
 
 const DIRECTIONS: [(i32, i32); 8] = [
@@ -140,7 +184,12 @@ impl World {
             self.events.push(Event::SpawnRejected { at });
             return;
         }
-        let animal = self.animals.insert(Animal {
+        let animal = self.add_animal(at, species, None);
+        self.events.push(Event::AnimalSpawned { animal, at });
+    }
+
+    fn add_animal(&mut self, at: Pos, species: Species, home: Option<Pos>) -> AnimalId {
+        self.animals.insert(Animal {
             species,
             pos: at,
             path: Vec::new(),
@@ -148,8 +197,93 @@ impl World {
             rest: 0,
             fleeing: false,
             hunter: None,
-        });
-        self.events.push(Event::AnimalSpawned { animal, at });
+            home,
+            order: None,
+        })
+    }
+
+    pub(super) fn mark_animals(&mut self, area: Area, order: Option<AnimalOrder>) {
+        let hit: Vec<AnimalId> = self
+            .animals
+            .iter()
+            .filter(|(_, a)| area.contains(a.pos))
+            .map(|(id, _)| id)
+            .collect();
+        for id in hit {
+            let a = self.animals.get_mut(id).expect("listed");
+            let fits = match order {
+                Some(AnimalOrder::Tame) => !a.tame(),
+                Some(AnimalOrder::Slaughter) => a.tame(),
+                None => true,
+            };
+            if !fits || a.order == order {
+                continue;
+            }
+            a.order = order;
+            // Whoever was after it worked the old order.
+            if let Some(cid) = a.hunter {
+                self.drop_hunt(cid);
+            }
+        }
+    }
+
+    /// Brings a herd in at the map edge while wild animals are few.
+    pub(super) fn migrate(&mut self) {
+        let wild = self.animals.iter().filter(|(_, a)| !a.tame()).count();
+        if wild >= WILD_CAP {
+            return;
+        }
+        let mut rng = Rng::mixed(self.tick ^ MIGRATE_SALT);
+        let (sx, sy, _) = self.map.size();
+        let edge = rng.range_i32(0, 2 * (sx + sy));
+        let (x, y) = if edge < sx {
+            (edge, 0)
+        } else if edge < 2 * sx {
+            (edge - sx, sy - 1)
+        } else if edge < 2 * sx + sy {
+            (0, edge - 2 * sx)
+        } else {
+            (sx - 1, edge - 2 * sx - sy)
+        };
+        let Some(at) = self.ground(x, y) else {
+            return;
+        };
+        let species = Species::ALL[rng.range_i32(0, Species::ALL.len() as i32) as usize];
+        let count = rng.range_i32(2, 5) as u16;
+        for _ in 0..count {
+            self.add_animal(at, species, None);
+        }
+        self.events
+            .push(Event::AnimalsArrived { species, at, count });
+    }
+
+    /// The walkable tile open to the sky in a column, if any.
+    fn ground(&self, x: i32, y: i32) -> Option<Pos> {
+        let (_, _, sz) = self.map.size();
+        let top = (0..sz)
+            .rev()
+            .map(|z| Pos::new(x, y, z))
+            .find(|&p| self.map.get(p).is_some_and(|t| t.shape() != Shape::Open))?;
+        self.map.walkable(top).then_some(top)
+    }
+
+    /// One young for each species with a tame pair and room in its herd.
+    pub(super) fn breed(&mut self) {
+        let mut rng = Rng::mixed(self.tick ^ MIGRATE_SALT.rotate_left(17));
+        for species in Species::ALL {
+            let herd: Vec<(Pos, Pos)> = self
+                .animals
+                .iter()
+                .filter(|(_, a)| a.species == species)
+                .filter_map(|(_, a)| a.home.map(|h| (a.pos, h)))
+                .collect();
+            if herd.len() < 2 || herd.len() >= HERD_CAP {
+                continue;
+            }
+            let (at, home) = herd[rng.range_i32(0, herd.len() as i32) as usize];
+            self.add_animal(at, species, Some(home));
+            self.events.push(Event::AnimalBorn { species, at });
+        }
     }
 
     pub(super) fn think_animals(&mut self) {
@@ -165,8 +299,14 @@ impl World {
                 continue;
             };
             let a = self.animals.get(id).expect("live");
+            if a.lured() {
+                let a = self.animals.get_mut(id).expect("live");
+                a.path.clear();
+                a.fleeing = false;
+                continue;
+            }
             let habits = a.species.habits();
-            let threat = (habits.shy > 0)
+            let threat = (habits.shy > 0 && !a.tame())
                 .then(|| {
                     watchers
                         .iter()
@@ -194,12 +334,17 @@ impl World {
             let steps = rng.range_i32(habits.roam.0, habits.roam.1);
             let rest = rng.range_i32(habits.rest.0, habits.rest.1) as u32;
             let mut dir = DIRECTIONS[rng.range_i32(0, 8) as usize];
+            let home = a.home;
             let mut path = std::mem::take(&mut a.path);
             let mut at = a.pos;
             let mut turns = 0;
             while path.len() < steps as usize && turns < 3 {
                 let next = at.offset(dir.0, dir.1, 0);
-                if can_step(&self.map, at, next) {
+                // A tame animal left outside its pasture may still head back.
+                let grazes = home.is_none_or(|h| {
+                    chebyshev(h, next) <= PASTURE_RANGE || chebyshev(h, next) < chebyshev(h, at)
+                });
+                if grazes && can_step(&self.map, at, next) {
                     path.push(next);
                     at = next;
                 } else {

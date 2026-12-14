@@ -13,6 +13,15 @@ impl Rng {
         }
     }
 
+    /// Like [`Rng::new`], but seeds that differ in a few bits, such as
+    /// nearby ticks, start far apart.
+    pub fn mixed(seed: u64) -> Rng {
+        let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        Rng::new(z ^ (z >> 31))
+    }
+
     pub fn next_u64(&mut self) -> u64 {
         let mut x = self.state;
         x ^= x << 13;
@@ -38,5 +47,19 @@ impl Rng {
 
     pub fn chance(&mut self, p: f32) -> bool {
         self.next_f32() < p
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Rng;
+
+    #[test]
+    fn mixed_seeds_a_period_apart_reach_every_side_of_a_map() {
+        let mut sides = [0; 4];
+        for i in 0..20u64 {
+            sides[Rng::mixed(3 + 2_000 * i).range_i32(0, 64) as usize / 16] += 1;
+        }
+        assert!(sides.iter().all(|&n| n >= 2), "{sides:?}");
     }
 }
