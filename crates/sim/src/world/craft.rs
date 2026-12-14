@@ -2,7 +2,8 @@
 //! holds a count of orders. A citizen with the crafting labor fetches the
 //! recipe's input a load at a time, works it at the bench and leaves the
 //! product there, where haulers pick it up like any loose goods. A
-//! workshop's profile can name who may work there.
+//! workshop's profile can name who may work there, and links can tie
+//! it to stockpiles it takes input from or gives products to.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,6 +53,15 @@ impl WorkshopKind {
     }
 }
 
+/// Which way a stockpile is linked to a workshop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Link {
+    /// Input comes only from linked tiles.
+    TakeFrom,
+    /// Products lying on the workshop go only to linked tiles.
+    GiveTo,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workshop {
     pub kind: WorkshopKind,
@@ -63,6 +73,10 @@ pub struct Workshop {
     pub progress: u32,
     /// The citizens who may work here. Empty lets in every crafter.
     pub allowed: BTreeSet<CitizenId>,
+    /// Stockpile tiles input comes from. Empty takes from anywhere.
+    pub take_from: BTreeSet<Pos>,
+    /// Stockpile tiles products go to. Empty sends them anywhere.
+    pub give_to: BTreeSet<Pos>,
 }
 
 impl Workshop {
@@ -74,7 +88,27 @@ impl Workshop {
             worker: None,
             progress: 0,
             allowed: BTreeSet::new(),
+            take_from: BTreeSet::new(),
+            give_to: BTreeSet::new(),
         }
+    }
+
+    pub fn links(&self, link: Link) -> &BTreeSet<Pos> {
+        match link {
+            Link::TakeFrom => &self.take_from,
+            Link::GiveTo => &self.give_to,
+        }
+    }
+
+    fn links_mut(&mut self, link: Link) -> &mut BTreeSet<Pos> {
+        match link {
+            Link::TakeFrom => &mut self.take_from,
+            Link::GiveTo => &mut self.give_to,
+        }
+    }
+
+    pub fn takes_from(&self, p: Pos) -> bool {
+        self.take_from.is_empty() || self.take_from.contains(&p)
     }
 
     pub fn supplied(&self) -> bool {
@@ -149,6 +183,89 @@ impl World {
         }
     }
 
+    /// The stockpile tiles joined to `p` side by side on its level, or
+    /// none when `p` is not stockpile.
+    pub fn stockpile_patch(&self, p: Pos) -> BTreeSet<Pos> {
+        let mut patch = BTreeSet::new();
+        let mut open = vec![p];
+        while let Some(q) = open.pop() {
+            if self.stockpile.contains(&q) && patch.insert(q) {
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    open.push(q.offset(dx, dy, 0));
+                }
+            }
+        }
+        patch
+    }
+
+    /// Links the stockpile joined to `tile` to the workshop at `at`, or
+    /// unlinks it. Tiles added to the stockpile later are not linked
+    /// until it is linked again.
+    pub(super) fn link_stockpile(&mut self, at: Pos, tile: Pos, link: Link, on: bool) {
+        let patch = self.stockpile_patch(tile);
+        let Some(shop) = self.workshops.get_mut(&at) else {
+            return;
+        };
+        if patch.is_empty() {
+            return;
+        }
+        let links = shop.links_mut(link);
+        if on {
+            links.extend(patch);
+        } else {
+            links.retain(|p| !patch.contains(p));
+        }
+        self.rooms_version += 1;
+        self.release_unlinked_fetches();
+    }
+
+    /// Unlinks tiles that are no longer stockpile.
+    pub(super) fn prune_links(&mut self) {
+        let stockpile = &self.stockpile;
+        let mut changed = false;
+        for shop in self.workshops.values_mut() {
+            for link in [Link::TakeFrom, Link::GiveTo] {
+                let links = shop.links_mut(link);
+                let before = links.len();
+                links.retain(|p| stockpile.contains(p));
+                changed |= links.len() != before;
+            }
+        }
+        if changed {
+            self.rooms_version += 1;
+            self.release_unlinked_fetches();
+        }
+    }
+
+    /// Drops crafts still on the way to input their workshop no longer
+    /// takes from.
+    fn release_unlinked_fetches(&mut self) {
+        let hit: Vec<CitizenId> = self
+            .citizens
+            .iter()
+            .filter(|(_, c)| {
+                c.craft.is_some_and(|craft| {
+                    craft.fetch.is_some_and(|f| {
+                        !f.carrying && !self.workshops[&craft.shop].takes_from(f.from)
+                    })
+                })
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for cid in hit {
+            self.drop_craft(cid);
+        }
+    }
+
+    /// The tiles goods lying on a workshop at `from` must go to, when it
+    /// gives only to linked stockpiles.
+    pub(super) fn gives_to(&self, from: Pos) -> Option<&BTreeSet<Pos>> {
+        self.workshops
+            .get(&from)
+            .map(|w| &w.give_to)
+            .filter(|g| !g.is_empty())
+    }
+
     /// Takes a citizen who is gone off every workshop profile.
     pub(super) fn forget_crafter(&mut self, cid: CitizenId) {
         for shop in self.workshops.values_mut() {
@@ -218,6 +335,7 @@ impl World {
             let shop = &self.workshops[&p];
             let (recipe, supplied, held) = (shop.kind.recipe(), shop.supplied(), shop.held);
             let allowed = shop.allowed.clone();
+            let take_from = shop.take_from.clone();
             let Some(region) = self.reach.region(&self.map, p) else {
                 continue;
             };
@@ -227,19 +345,30 @@ impl World {
             let (meet, fetch) = if supplied {
                 (p, None)
             } else {
-                let Some(left) = supplies
-                    .get_mut(&(region, recipe.input))
-                    .filter(|l| **l > 0)
-                else {
-                    continue;
-                };
-                let mut path = std::mem::take(&mut self.scratch_path);
                 let input = recipe.input;
+                let short = if take_from.is_empty() {
+                    supplies.get(&(region, input)).is_none_or(|&l| l == 0)
+                } else {
+                    !take_from.iter().any(|q| {
+                        self.piles.get(q).is_some_and(|pile| {
+                            pile.material == input && pile.amount > pile.reserved
+                        }) && self.reach.region(&self.map, *q) == Some(region)
+                    })
+                };
+                if short {
+                    continue;
+                }
+                let mut path = std::mem::take(&mut self.scratch_path);
                 let want = recipe.cost - held;
-                let found = self.supply_for(p, |m| if m == input { want } else { 0 }, &mut path);
+                let found = self.supply_for(
+                    p,
+                    |m| if m == input { want } else { 0 },
+                    |q| take_from.is_empty() || take_from.contains(&q),
+                    &mut path,
+                );
                 self.scratch_path = path;
                 let fetch = found.expect("the region has unreserved input");
-                *left -= u32::from(fetch.amount);
+                *supplies.get_mut(&(region, input)).expect("counted") -= u32::from(fetch.amount);
                 (fetch.from, Some(fetch))
             };
             let found = if allowed.is_empty() {
@@ -298,12 +427,17 @@ impl World {
                 let shop = &self.workshops[&craft.shop];
                 let (recipe, held) = (shop.kind.recipe(), shop.held);
                 if !shop.supplied() {
+                    let take_from = shop.take_from.clone();
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
                     let input = recipe.input;
                     let want = recipe.cost - held;
-                    let found =
-                        self.supply_for(at, |m| if m == input { want } else { 0 }, &mut path);
+                    let found = self.supply_for(
+                        at,
+                        |m| if m == input { want } else { 0 },
+                        |q| take_from.is_empty() || take_from.contains(&q),
+                        &mut path,
+                    );
                     self.citizens.get_mut(cid).expect("live").path = path;
                     match found {
                         Some(fetch) => {
@@ -358,7 +492,8 @@ impl World {
     /// A workshop record for every workshop piece and no other, input
     /// within the recipe, each crafter and workshop pointing at each
     /// other, profiles naming only live citizens and admitting the
-    /// crafter.
+    /// crafter, links naming only stockpile tiles and input on the way
+    /// coming from a linked one.
     pub(super) fn workshops_consistent(&self) -> Result<(), Pos> {
         for (&p, piece) in &self.furniture {
             let kind = match piece {
@@ -381,7 +516,12 @@ impl World {
                 && shop
                     .allowed
                     .iter()
-                    .all(|&cid| self.citizens.get(cid).is_some());
+                    .all(|&cid| self.citizens.get(cid).is_some())
+                && shop
+                    .take_from
+                    .iter()
+                    .chain(&shop.give_to)
+                    .all(|p| self.stockpile.contains(p));
             if !self.furniture.contains_key(&p) || shop.held > recipe.cost || !worker || !admitted {
                 return Err(p);
             }
@@ -393,7 +533,8 @@ impl World {
                 w.worker == Some(cid)
                     && w.orders > 0
                     && craft.fetch.is_none_or(|f| {
-                        f.amount > 0
+                        (f.carrying || w.takes_from(f.from))
+                            && f.amount > 0
                             && f.material == recipe.input
                             && w.held + f.amount <= recipe.cost
                     })

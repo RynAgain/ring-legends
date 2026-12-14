@@ -12,7 +12,7 @@ use std::fmt;
 pub use build::{
     BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, Part, Piece, Site,
 };
-pub use craft::{CRAFT_TRIPS_PER_PASS, Craft, Recipe, Workshop, WorkshopKind};
+pub use craft::{CRAFT_TRIPS_PER_PASS, Craft, Link, Recipe, Workshop, WorkshopKind};
 pub use haul::{CARRY, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use housing::{Housing, HousingRule};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
@@ -373,6 +373,9 @@ impl World {
                 citizen,
                 allowed,
             } => self.set_allowed(at, citizen, allowed),
+            Command::LinkStockpile { at, tile, link, on } => {
+                self.link_stockpile(at, tile, link, on)
+            }
             Command::SetZone { area, zone } => self.set_zone(area, zone),
             Command::AssignBedroom { zone, citizen } => self.assign_bedroom(zone, citizen),
             Command::SetHousing { housing } => self.set_housing(housing),
@@ -1025,6 +1028,12 @@ impl World {
             h.write(w.allowed.len() as u64);
             for c in &w.allowed {
                 h.write(u64::from(c.index()) << 32 | u64::from(c.generation()));
+            }
+            for link in [&w.take_from, &w.give_to] {
+                h.write(link.len() as u64);
+                for &p in link {
+                    h.pos(p);
+                }
             }
         }
         for (&p, &f) in &self.planned_sites {

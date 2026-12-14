@@ -12,7 +12,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use render::{Goods, Mark, TILE};
 use sim::{
     Area, BUILD_TICKS, CHUNK, CitizenId, Command, DigKind, DigOrder, Event, Furniture, Housing,
-    HousingRule, Labors, Map, Need, Piece, Pos, Priority, Rng, Select, Shape, Stage, Stamp,
+    HousingRule, Labors, Link, Map, Need, Piece, Pos, Priority, Rng, Select, Shape, Stage, Stamp,
     WorkshopKind, World, ZoneKind, material,
 };
 
@@ -133,6 +133,14 @@ const PIECES: [Piece; 4] = [
     Piece::Wall,
 ];
 
+fn linked_text(tiles: usize) -> String {
+    match tiles {
+        0 => "anywhere".to_string(),
+        1 => "1 linked tile".to_string(),
+        n => format!("{n} linked tiles"),
+    }
+}
+
 fn piece_name(piece: Piece) -> &'static str {
     match piece {
         Piece::Furniture(Furniture::Bed) => "bed",
@@ -193,6 +201,9 @@ enum Action {
     /// Adds the selected citizen to the profile of the workshop under the
     /// pointer, or takes them off.
     ToggleAllowed,
+    /// Over a workshop, picks it for linking. Over a stockpile, links
+    /// that stockpile to the picked workshop, or unlinks it.
+    Link(Link),
 }
 
 /// Housing policies the client offers, each a labor first and then
@@ -290,6 +301,8 @@ struct View {
     stamp: usize,
     /// Result of the last capture, shown until the tool changes.
     status: Option<String>,
+    /// Workshop picked for linking stockpiles to.
+    shop: Option<Pos>,
 }
 
 impl View {
@@ -377,6 +390,7 @@ impl View {
             | Action::MoreOrders
             | Action::FewerOrders
             | Action::ToggleAllowed => {}
+            Action::Link(_) => self.shop = self.hover,
         }
     }
 
@@ -400,6 +414,20 @@ impl View {
                 (z.kind == ZoneKind::Bedroom).then_some(Command::AssignBedroom {
                     zone,
                     citizen: self.selected,
+                })
+            }
+            Action::Link(link) => {
+                let tile = self.hover?;
+                if world.workshops().contains_key(&tile) || !world.stockpile().contains(&tile) {
+                    return None;
+                }
+                let at = self.shop?;
+                let shop = world.workshops().get(&at)?;
+                Some(Command::LinkStockpile {
+                    at,
+                    tile,
+                    link,
+                    on: !shop.links(link).contains(&tile),
                 })
             }
             Action::ToggleAllowed => {
@@ -486,7 +514,8 @@ impl View {
             | Action::AssignRoom
             | Action::MoreOrders
             | Action::FewerOrders
-            | Action::ToggleAllowed => false,
+            | Action::ToggleAllowed
+            | Action::Link(_) => false,
         }
     }
 }
@@ -685,6 +714,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         },
         stamp: 0,
         status: None,
+        shop: None,
     });
 
     let t = TILE as f32;
@@ -906,6 +936,8 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
         (KeyCode::Equal, Action::MoreOrders),
         (KeyCode::Minus, Action::FewerOrders),
         (KeyCode::KeyJ, Action::ToggleAllowed),
+        (KeyCode::KeyK, Action::Link(Link::TakeFrom)),
+        (KeyCode::KeyL, Action::Link(Link::GiveTo)),
     ]
     .into_iter()
     .filter(|_| shift);
@@ -1379,7 +1411,8 @@ fn hud(
             | Action::AssignRoom
             | Action::MoreOrders
             | Action::FewerOrders
-            | Action::ToggleAllowed => continue,
+            | Action::ToggleAllowed
+            | Action::Link(_) => continue,
         };
         if text.0 != s {
             text.0 = s;
@@ -1503,7 +1536,7 @@ fn hud(
             (Some(&piece), Some(shop)) => {
                 let recipe = shop.kind.recipe();
                 s += &format!(
-                    ", {}: {} {} from {} {}, {} orders (Shift = / Shift -), {} (Shift J){}",
+                    ", {}: {} {} from {} {}, {} orders (Shift = / Shift -), {} (Shift J), input from {}, products to {} (Shift K / Shift L picks it for linking){}",
                     piece_name(Piece::Furniture(piece)),
                     recipe.makes,
                     render::material_name(recipe.output),
@@ -1515,6 +1548,8 @@ fn hud(
                         1 => "1 citizen allowed".to_string(),
                         n => format!("{n} citizens allowed"),
                     },
+                    linked_text(shop.links(Link::TakeFrom).len()),
+                    linked_text(shop.links(Link::GiveTo).len()),
                     if shop.worker.is_some() {
                         ", being worked"
                     } else {
@@ -1523,6 +1558,28 @@ fn hud(
                 );
             }
             _ => {}
+        }
+        if world.stockpile().contains(&p)
+            && let Some(at) = view.shop
+            && let (Some(&piece), Some(shop)) =
+                (world.furniture().get(&at), world.workshops().get(&at))
+        {
+            let state = |link| {
+                if shop.links(link).contains(&p) {
+                    "unlink"
+                } else {
+                    "link"
+                }
+            };
+            s += &format!(
+                ", Shift K to {} as input, Shift L to {} for products of the {} at ({}, {}, {})",
+                state(Link::TakeFrom),
+                state(Link::GiveTo),
+                piece_name(Piece::Furniture(piece)),
+                at.x,
+                at.y,
+                at.z
+            );
         }
         if let Some(site) = world.sites().get(&p) {
             s += &format!(
@@ -1869,6 +1926,7 @@ mod tests {
             stamps: stamps::starter(),
             stamp: 0,
             status: None,
+            shop: None,
         }
     }
 
@@ -2121,5 +2179,47 @@ mod tests {
                 allowed: false
             })
         );
+    }
+
+    #[test]
+    fn shift_k_picks_a_workshop_then_links_a_stockpile() {
+        let mut sim = new_sim(0);
+        let mut view = test_view();
+        let at = Pos::new(1, 1, SURFACE);
+        let tile = Pos::new(4, 1, SURFACE);
+        sim.world.submit(Command::PlaceFurniture {
+            area: Area::single(at),
+            furniture: Furniture::Workshop(WorkshopKind::Stonecutter),
+        });
+        sim.world.submit(Command::SetStockpile {
+            area: Area::new(tile, tile.offset(1, 0, 0)),
+            on: true,
+        });
+        sim.world.apply_pending();
+        let take = Action::Link(Link::TakeFrom);
+        view.hover = Some(tile);
+        assert_eq!(view.world_command(take, &sim.world), None);
+        view.hover = Some(at);
+        assert_eq!(view.world_command(take, &sim.world), None);
+        view.act(take);
+        assert_eq!(view.shop, Some(at));
+        view.hover = Some(tile);
+        let link = view.world_command(take, &sim.world).unwrap();
+        assert_eq!(
+            link,
+            Command::LinkStockpile {
+                at,
+                tile,
+                link: Link::TakeFrom,
+                on: true
+            }
+        );
+        sim.world.submit(link);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.workshops()[&at].take_from.len(), 2);
+        let Some(Command::LinkStockpile { on, .. }) = view.world_command(take, &sim.world) else {
+            panic!("links");
+        };
+        assert!(!on);
     }
 }

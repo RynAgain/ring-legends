@@ -1,6 +1,6 @@
 use sim::{
-    Area, Command, DigKind, DigOrder, Event, Furniture, Labors, Map, MaterialId, Piece, Pos, Shape,
-    Tile, WorkshopKind, World, material,
+    Area, Command, DigKind, DigOrder, Event, Furniture, Labors, Link, Map, MaterialId, Piece, Pos,
+    Shape, Tile, WorkshopKind, World, material,
 };
 
 /// A walled-in 8 by 5 floor room at z 5 with citizens along the bottom
@@ -344,4 +344,117 @@ fn the_dead_leave_every_profile() {
     });
     w.apply_pending();
     assert!(w.workshops()[&Pos::new(3, 0, 5)].allowed.is_empty());
+}
+
+fn stockpile(w: &mut World, area: Area, on: bool) {
+    w.submit(Command::SetStockpile { area, on });
+}
+
+fn link(w: &mut World, tile: Pos, link: Link, on: bool) {
+    w.submit(Command::LinkStockpile {
+        at: SHOP,
+        tile,
+        link,
+        on,
+    });
+}
+
+fn amount_at(w: &World, p: Pos) -> u16 {
+    w.piles().get(&p).map_or(0, |pile| pile.amount)
+}
+
+#[test]
+fn a_take_from_link_keeps_the_crafter_to_linked_input() {
+    let mut w = room(1, 0);
+    w.apply_pending();
+    let cid = citizen(&w, 0);
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: Labors::CRAFTING,
+    });
+    let (near, far) = (Pos::new(3, 3, 5), Pos::new(0, 4, 5));
+    goods(&mut w, near, material::STONE, 5);
+    goods(&mut w, far, material::STONE, 2);
+    stockpile(&mut w, Area::new(far, far.offset(1, 0, 0)), true);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    w.apply_pending();
+    link(&mut w, far.offset(1, 0, 0), Link::TakeFrom, true);
+    w.apply_pending();
+    assert_eq!(w.workshops()[&SHOP].take_from.len(), 2);
+    orders(&mut w, 2);
+    let events = run(&mut w, 5_000, |_| false);
+    assert_eq!(crafted(&events), 1);
+    assert_eq!(amount_at(&w, near), 5);
+    assert_eq!(amount_at(&w, far), 0);
+    assert_eq!(w.workshops()[&SHOP].orders, 1);
+}
+
+#[test]
+fn relinking_mid_fetch_sends_the_crafter_to_the_new_stockpile() {
+    let mut w = room(1, 0);
+    w.apply_pending();
+    let cid = citizen(&w, 0);
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: Labors::CRAFTING,
+    });
+    let (a, b) = (Pos::new(7, 4, 5), Pos::new(0, 4, 5));
+    goods(&mut w, a, material::STONE, 2);
+    goods(&mut w, b, material::STONE, 2);
+    stockpile(&mut w, Area::single(a), true);
+    stockpile(&mut w, Area::single(b), true);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    w.apply_pending();
+    link(&mut w, a, Link::TakeFrom, true);
+    orders(&mut w, 1);
+    run(&mut w, 3_000, |w| {
+        w.citizens()
+            .iter()
+            .any(|(_, c)| c.craft.and_then(|c| c.fetch).is_some_and(|f| f.from == a))
+    });
+    link(&mut w, b, Link::TakeFrom, true);
+    link(&mut w, a, Link::TakeFrom, false);
+    run(&mut w, 1, |_| false);
+    assert!(
+        w.citizens()
+            .iter()
+            .all(|(_, c)| c.craft.and_then(|c| c.fetch).is_none_or(|f| f.from != a))
+    );
+    let events = run(&mut w, 3_000, |w| w.workshops()[&SHOP].orders == 0);
+    assert_eq!(crafted(&events), 1);
+    assert_eq!((amount_at(&w, a), amount_at(&w, b)), (2, 0));
+
+    stockpile(&mut w, Area::single(b), false);
+    run(&mut w, 1, |_| false);
+    assert!(w.workshops()[&SHOP].take_from.is_empty());
+}
+
+#[test]
+fn a_give_to_link_sends_products_past_nearer_stockpiles() {
+    let mut w = room(2, 0);
+    goods(&mut w, Pos::new(0, 4, 5), material::ORE, 4);
+    let near = Area::new(Pos::new(2, 3, 5), Pos::new(3, 3, 5));
+    let far = Area::new(Pos::new(5, 4, 5), Pos::new(6, 4, 5));
+    // Food and drink stay put, so they fill neither.
+    stockpile(
+        &mut w,
+        Area::new(Pos::new(7, 0, 5), Pos::new(7, 1, 5)),
+        true,
+    );
+    stockpile(&mut w, near, true);
+    stockpile(&mut w, far, true);
+    place_shop(&mut w, WorkshopKind::Smelter);
+    w.apply_pending();
+    link(&mut w, Pos::new(5, 4, 5), Link::GiveTo, true);
+    orders(&mut w, 2);
+    let metal_in = |w: &World, area: Area| -> u32 {
+        w.piles()
+            .iter()
+            .filter(|(p, pile)| area.contains(**p) && pile.material == material::METAL)
+            .map(|(_, pile)| u32::from(pile.amount))
+            .sum()
+    };
+    run(&mut w, 8_000, |w| metal_in(w, far) == 2);
+    assert_eq!(metal_in(&w, far), 2);
+    assert_eq!(metal_in(&w, near), 0);
 }

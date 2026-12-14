@@ -164,6 +164,7 @@ impl World {
         }
         if !on {
             self.release_hauls(|h| area.contains(h.to));
+            self.prune_links();
         }
     }
 
@@ -212,6 +213,7 @@ impl World {
         self.release_crafts(|c| c.fetch.is_some_and(|f| !f.carrying && f.from == p));
         if self.stockpile.remove(&p) {
             self.goods_version += 1;
+            self.prune_links();
         }
         if let Some(pile) = self.piles.remove(&p) {
             self.goods_version += 1;
@@ -272,16 +274,26 @@ impl World {
         for &from in sources[first..].iter().chain(&sources[..first]) {
             let material = self.piles[&from].material;
             let region = self.reach.region(&self.map, from).expect("walkable");
-            if !has_room(region, material)
-                || no_room.contains(&(region, material))
-                || !waiting.any_in(region)
-            {
+            // Products bound for linked tiles do not tell whether the
+            // rest of the region has room.
+            let only = self.gives_to(from).cloned();
+            let room = match &only {
+                Some(to) => self.room_in(to, material, region),
+                None => has_room(region, material) && !no_room.contains(&(region, material)),
+            };
+            if !room || !waiting.any_in(region) {
                 continue;
             }
             let pile = self.piles[&from];
             let most = (HAUL_TRIPS_PER_PASS - trips).min(waiting.left_in(region));
-            let (plan, full) = self.plan_trips(from, material, pile.amount - pile.reserved, most);
-            if full {
+            let (plan, full) = self.plan_trips(
+                from,
+                material,
+                pile.amount - pile.reserved,
+                most,
+                only.as_ref(),
+            );
+            if full && only.is_none() {
                 no_room.push((region, material));
             }
             let haulers = self.nearest_waiting(from, plan.len(), &mut waiting);
@@ -322,6 +334,7 @@ impl World {
         material: MaterialId,
         mut amount: u16,
         most: usize,
+        only: Option<&BTreeSet<Pos>>,
     ) -> (Vec<(Pos, u16)>, bool) {
         let mut plan = Vec::new();
         if most == 0 {
@@ -330,7 +343,7 @@ impl World {
         let mut path = std::mem::take(&mut self.scratch_path);
         let (piles, stockpile) = (&self.piles, &self.stockpile);
         let done = self.search.best(&self.map, from, &mut path, 0, |p| {
-            if !stockpile.contains(&p) {
+            if !stockpile.contains(&p) || only.is_some_and(|o| !o.contains(&p)) {
                 return None;
             }
             let mut room = match piles.get(&p) {
@@ -347,6 +360,16 @@ impl World {
         });
         self.scratch_path = path;
         (plan, done.is_none())
+    }
+
+    /// Whether one of `tiles` in `region` has room for `material`.
+    fn room_in(&self, tiles: &BTreeSet<Pos>, material: MaterialId, region: u32) -> bool {
+        tiles.iter().any(|&p| {
+            let room = self.piles.get(&p).is_none_or(|pile| {
+                pile.accepts(material) && pile.amount + pile.incoming < STOCKPILE_CAPACITY
+            });
+            room && self.reach.region(&self.map, p) == Some(region)
+        })
     }
 
     pub(super) fn waiting(&self, labor: Labors) -> Waiting {

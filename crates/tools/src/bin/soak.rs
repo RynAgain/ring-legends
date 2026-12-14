@@ -7,8 +7,8 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use sim::{
-    Area, CHUNK, Command, DigKind, DigOrder, Event, Furniture, Housing, HousingRule, Labors, Map,
-    Pos, Priority, Rng, Select, Stamp, WorkshopKind, World, ZoneKind, material,
+    Area, CHUNK, Command, DigKind, DigOrder, Event, Furniture, Housing, HousingRule, Labors, Link,
+    Map, Pos, Priority, Rng, Select, Stamp, WorkshopKind, World, ZoneKind, material,
 };
 
 struct Args {
@@ -227,6 +227,21 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                         at,
                         citizen,
                         allowed: shop_rng.chance(0.6),
+                    });
+                }
+                let tiles = world.stockpile().len();
+                if tiles > 0 && shop_rng.chance(0.3) {
+                    let pick = shop_rng.range_i32(0, tiles as i32) as usize;
+                    let tile = *world.stockpile().iter().nth(pick).expect("in range");
+                    world.submit(Command::LinkStockpile {
+                        at,
+                        tile,
+                        link: if shop_rng.chance(0.5) {
+                            Link::TakeFrom
+                        } else {
+                            Link::GiveTo
+                        },
+                        on: shop_rng.chance(0.7),
                     });
                 }
             }

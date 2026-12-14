@@ -251,11 +251,12 @@ impl World {
         &mut self,
         start: Pos,
         want: impl Fn(MaterialId) -> u16,
+        from: impl Fn(Pos) -> bool,
         path: &mut Vec<Pos>,
     ) -> Option<Fetch> {
         let piles = &self.piles;
         let found = self.search.best(&self.map, start, path, 0, |p| {
-            let pile = piles.get(&p)?;
+            let pile = piles.get(&p).filter(|_| from(p))?;
             let want = want(pile.material);
             (want > 0 && pile.amount > pile.reserved).then_some((
                 0,
@@ -357,7 +358,7 @@ impl World {
                     continue;
                 }
                 let mut path = std::mem::take(&mut self.scratch_path);
-                let found = self.supply_for(p, |m| site.wanted(m), &mut path);
+                let found = self.supply_for(p, |m| site.wanted(m), |_| true, &mut path);
                 self.scratch_path = path;
                 let fetch = found.expect("the region has unreserved material");
                 *supplies
@@ -422,7 +423,7 @@ impl World {
                 if !site.supplied() {
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-                    let found = self.supply_for(at, |m| site.wanted(m), &mut path);
+                    let found = self.supply_for(at, |m| site.wanted(m), |_| true, &mut path);
                     let citizen = self.citizens.get_mut(cid).expect("live");
                     citizen.path = path;
                     match found {

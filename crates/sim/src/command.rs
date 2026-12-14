@@ -1,5 +1,6 @@
 use crate::{
-    CitizenId, Furniture, Housing, JobId, MaterialId, Need, Piece, Pos, Stamp, ZoneId, ZoneKind,
+    CitizenId, Furniture, Housing, JobId, Link, MaterialId, Need, Piece, Pos, Stamp, ZoneId,
+    ZoneKind,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -269,6 +270,14 @@ pub enum Command {
         at: Pos,
         citizen: CitizenId,
         allowed: bool,
+    },
+    /// Links the stockpile `tile` belongs to (its tiles joined side by
+    /// side on that level) to the workshop at `at`, or unlinks it.
+    LinkStockpile {
+        at: Pos,
+        tile: Pos,
+        link: Link,
+        on: bool,
     },
     /// Replaces the zones the area touches with one zone, or none.
     SetZone {
