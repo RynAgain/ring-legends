@@ -1202,6 +1202,7 @@ fn parse_zoom(typed: &str) -> Option<f32> {
 /// chunks it touches.
 #[derive(Resource)]
 struct MapArt {
+    art: Box<dyn render::Art>,
     /// Indexed by `cy * chunks_wide + cx`.
     chunks: Vec<Handle<Image>>,
     chunks_wide: i32,
@@ -1226,8 +1227,8 @@ impl Looks {
     }
 }
 
-fn sprite_image(images: &mut Assets<Image>, rgba: Vec<u8>) -> Handle<Image> {
-    let side = render::SPRITE as u32;
+fn sprite_image(images: &mut Assets<Image>, side: usize, rgba: Vec<u8>) -> Handle<Image> {
+    let side = side as u32;
     let mut image = Image::new(
         Extent3d {
             width: side,
@@ -1429,7 +1430,8 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
     commands.spawn((Camera2d, MainCamera));
 
     let size = sim.world.map().size();
-    let side = (CHUNK * TILE) as u32;
+    let art: Box<dyn render::Art> = Box::new(render::Pixel);
+    let side = (CHUNK * art.px()) as u32;
     let mut chunks = Vec::new();
     for cy in 0..sy / CHUNK {
         for cx in 0..sx / CHUNK {
@@ -1448,21 +1450,27 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
             let image = images.add(image);
             let (x, y) = render::chunk_center(size, cx, cy);
             commands.spawn((
-                Sprite::from_image(image.clone()),
+                Sprite {
+                    image: image.clone(),
+                    custom_size: Some(Vec2::splat((CHUNK * TILE) as f32)),
+                    ..default()
+                },
                 Transform::from_xyz(x, y, 0.0),
             ));
             chunks.push(image);
         }
     }
-    let citizen = sprite_image(&mut images, render::citizen_sprite());
+    let citizen = sprite_image(&mut images, art.sprite_px(), art.citizen());
     let animals = Species::ALL
         .iter()
         .map(|&s| {
-            [false, true].map(|tame| sprite_image(&mut images, render::animal_sprite(s, tame)))
+            [false, true]
+                .map(|tame| sprite_image(&mut images, art.sprite_px(), art.animal(s, tame)))
         })
         .collect();
     commands.insert_resource(Looks { citizen, animals });
     commands.insert_resource(MapArt {
+        art,
         chunks,
         chunks_wide: sx / CHUNK,
         cache: render::LevelCache::default(),
@@ -2276,7 +2284,7 @@ fn draw_map(
         if let Some(mut image) = images.get_mut(handle)
             && let Some(data) = &mut image.data
         {
-            render::draw_chunk(map, &marks, view.z, (cx, cy), data);
+            render::draw_chunk(&*art.art, map, &marks, view.z, (cx, cy), data);
         }
     }
     art.drawn = Some(key);
@@ -2967,10 +2975,13 @@ mod tests {
             sim.world.step();
         }
         let world = &sim.world;
-        let side = (render::TILE * sx) as usize;
+        use render::Art;
+        let art = render::Pixel;
+        let (tile, sprite) = (art.px() as usize, art.sprite_px());
+        let side = tile * sx as usize;
         for z in [SURFACE, SURFACE - 1] {
             let mut out = vec![0; side * side * 4];
-            render::draw_level(world.map(), &level_decor(world, z), z, &mut out);
+            render::draw_level(&art, world.map(), &level_decor(world, z), z, &mut out);
             let mut stamp = |at: Pos, rgba: &[u8]| {
                 if at.z != z {
                     return;
@@ -2979,17 +2990,17 @@ mod tests {
                     if px[3] == 0 {
                         continue;
                     }
-                    let (x, y) = (i % render::SPRITE, i / render::SPRITE);
-                    let o = ((at.y as usize * 16 + y) * side + at.x as usize * 16 + x) * 4;
+                    let (x, y) = (i % sprite, i / sprite);
+                    let o = ((at.y as usize * tile + y) * side + at.x as usize * tile + x) * 4;
                     out[o..o + 4].copy_from_slice(px);
                 }
             };
-            let person = render::citizen_sprite();
+            let person = art.citizen();
             for (_, c) in world.citizens().iter() {
                 stamp(c.pos, &person);
             }
             for (_, a) in world.animals().iter() {
-                stamp(a.pos, &render::animal_sprite(a.species, a.tame()));
+                stamp(a.pos, &art.animal(a.species, a.tame()));
             }
             std::fs::write(format!("/tmp/rl_preview_{z}.rgba"), out).unwrap();
         }
