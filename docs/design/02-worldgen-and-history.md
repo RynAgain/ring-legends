@@ -11,6 +11,10 @@ The setting is not written. It is generated and simulated, and the player's sett
 5. **History.** Run the simulation for a player-chosen length (100 to 1000+ years) at coarse resolution.
 6. **Freeze.** Write the final state and the full event log, then let the player pick a site to settle.
 
+## The world map
+
+Status: built as `sim::Atlas` (steps 1 and 2 of the pipeline, without strata or ley lines). Every region has a height (0 to 1000, sea at 400), the water level over it, a temperature, rain, a biome and where it drains. Height is layered value noise, warped and pulled down towards the map edge into a continent, with ridged noise raising mountain chains, then shifted so 55% of each world starts under the sea; the outer ring is always sea. Water floods in from the edge lowest first, and each region drains into the one the flood reached it from, so basins fill into lakes and every river reaches the sea. Regions that enough rain drains through carry a river. Wind carries wet air west to east, picking it up over the sea and losing it over land, most where the land climbs, so the lee of a range is dry. Temperature falls from the middle row to the top and bottom edges and with height. Biomes: ocean, lake, meadow, forest, wetland, steppe, desert, tundra, hills and mountains. Only `+ - * /` and square roots are used on floats, so a seed makes the same world on every machine. Release timings on an M4: 2 ms for 65 by 65, 7 ms for 129 by 129, 19 ms for 257 by 257, so the preview is redrawn on every change. The play area is not yet taken from the map: Start colony still builds the flat test map at the chosen size. The play area offers the four presets so far; the custom size and the cost estimate come with site picking.
+
 ## Sizes
 
 Two sizes are chosen apart, both on the new world screen:

@@ -14,7 +14,7 @@ crates/
   tools/      headless runner, soak tests, legends exporter, profiling harness
 ```
 
-M0 has `sim` and `tools`. The other crates are added in the milestone that needs them.
+M0 has `sim` and `tools`. The other crates are added in the milestone that needs them. The world map (`sim::Atlas`, see 02) lives in `sim` for now and moves to `worldgen` when history arrives.
 
 Rules:
 - `sim` and `worldgen` never depend on `game`. The client sends `Command`s (designate, prioritise, draft, build) and reads snapshots and `Event`s.

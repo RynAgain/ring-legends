@@ -1,7 +1,7 @@
 //! The title screen: start a colony, carry on from the newest save, load
 //! another one, or quit.
 
-use crate::{Screen, Sim, button_color, new_sim, saves};
+use crate::{Screen, Sim, button_color, saves};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use std::time::SystemTime;
@@ -28,7 +28,7 @@ pub fn entries(page: Page, saved: &[saves::Saved], now: SystemTime) -> Vec<(Choi
     let when = |s: &saves::Saved| format!("{}, {}", label(&s.name), saves::age(now, s.written));
     match page {
         Page::Main => {
-            let mut out = vec![(Choice::New, "New colony".to_owned())];
+            let mut out = vec![(Choice::New, "New world".to_owned())];
             if let Some(newest) = saved.first() {
                 out.push((
                     Choice::Continue(newest.name.clone()),
@@ -138,7 +138,7 @@ fn fill(commands: &mut Commands, menu: Entity, page: Page) {
     }
 }
 
-fn seed_from_clock() -> u64 {
+pub fn seed_from_clock() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(1, |d| d.as_nanos() as u64)
@@ -164,10 +164,7 @@ fn click(
         return;
     };
     match choice {
-        Choice::New => {
-            commands.insert_resource(new_sim(seed_from_clock()));
-            next.set(Screen::Playing);
-        }
+        Choice::New => next.set(Screen::NewWorld),
         Choice::Continue(name) | Choice::Load(name) => {
             let loaded = saves::user_dir()
                 .ok_or_else(|| "No home folder to keep saves in".to_owned())

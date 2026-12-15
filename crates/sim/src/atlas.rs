@@ -1,0 +1,459 @@
+//! The world map: one region per cell, generated from a seed. Height comes
+//! from layered noise shaped into a continent, rivers from draining that
+//! height to the sea, rain from wind carried west to east over the land, and
+//! temperature from latitude and height. Only `+ - * /` and `sqrt` are used
+//! on floats, so a seed gives the same map on every machine.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+/// World map widths offered at worldgen. Odd, so the map has a centre row
+/// and column.
+pub const ATLAS_SIZES: [u32; 3] = [65, 129, 257];
+/// Height of the sea surface, on the 0 to 1000 height scale.
+pub const SEA_LEVEL: u16 = 400;
+pub const HILLS_AT: u16 = 680;
+pub const MOUNTAINS_AT: u16 = 800;
+/// A land cell this far below the water drained over it holds a lake.
+const LAKE_DEPTH: u16 = 8;
+/// Share of the map below the sea before basins fill.
+const SEA_SHARE: f32 = 0.55;
+/// Land cells this many cells' worth of rain drain through carry a river,
+/// per 129 cells of map width.
+const RIVER_FLOW: f32 = 40.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Biome {
+    Ocean,
+    Lake,
+    Meadow,
+    Forest,
+    Wetland,
+    Steppe,
+    Desert,
+    Tundra,
+    Hills,
+    Mountains,
+}
+
+impl Biome {
+    pub const ALL: [Biome; 10] = [
+        Biome::Ocean,
+        Biome::Lake,
+        Biome::Meadow,
+        Biome::Forest,
+        Biome::Wetland,
+        Biome::Steppe,
+        Biome::Desert,
+        Biome::Tundra,
+        Biome::Hills,
+        Biome::Mountains,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Biome::Ocean => "ocean",
+            Biome::Lake => "lake",
+            Biome::Meadow => "meadow",
+            Biome::Forest => "forest",
+            Biome::Wetland => "wetland",
+            Biome::Steppe => "steppe",
+            Biome::Desert => "desert",
+            Biome::Tundra => "tundra",
+            Biome::Hills => "hills",
+            Biome::Mountains => "mountains",
+        }
+    }
+
+    pub fn is_water(self) -> bool {
+        matches!(self, Biome::Ocean | Biome::Lake)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Region {
+    /// 0 to 1000; the sea is at [`SEA_LEVEL`].
+    pub height: u16,
+    /// The surface of the water over this cell: its height on dry land,
+    /// higher over a lake, and never lower downstream.
+    pub water: u16,
+    /// Average temperature in degrees Celsius.
+    pub temperature: i8,
+    /// 0 (none) to 100 (soaked).
+    pub rain: u8,
+    pub biome: Biome,
+    pub river: bool,
+    /// The cell this one drains into; ocean cells drain into themselves.
+    pub down: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Atlas {
+    pub seed: u64,
+    pub size: u32,
+    regions: Vec<Region>,
+}
+
+impl Atlas {
+    pub fn generate(seed: u64, size: u32) -> Atlas {
+        assert!(size >= 3, "a world needs at least 3 by 3 regions");
+        let n = size as usize;
+        let heights = shape(seed, size);
+        let (water, down, order) = drain(&heights, size);
+        let rain = rainfall(seed, size, &heights);
+        let mut flow: Vec<f32> = rain.iter().map(|&r| 0.2 + r).collect();
+        for &i in order.iter().rev() {
+            let d = down[i] as usize;
+            if d != i {
+                flow[d] += flow[i];
+            }
+        }
+        let river_flow = RIVER_FLOW * size as f32 / 129.0;
+        let mut regions = Vec::with_capacity(n * n);
+        for i in 0..n * n {
+            let (h, y) = (heights[i], (i / n) as u32);
+            let temperature = temperature(seed, size, i, h, y);
+            let ocean = water[i] < SEA_LEVEL;
+            let lake = !ocean && water[i] >= h + LAKE_DEPTH;
+            let biome = match () {
+                _ if ocean => Biome::Ocean,
+                _ if lake => Biome::Lake,
+                _ => land_biome(h, temperature, rain[i]),
+            };
+            regions.push(Region {
+                height: h,
+                water: water[i],
+                temperature,
+                rain: (rain[i] * 100.0) as u8,
+                biome,
+                river: !biome.is_water() && flow[i] >= river_flow,
+                down: down[i],
+            });
+        }
+        Atlas {
+            seed,
+            size,
+            regions,
+        }
+    }
+
+    pub fn get(&self, x: u32, y: u32) -> &Region {
+        &self.regions[(y * self.size + x) as usize]
+    }
+
+    pub fn regions(&self) -> &[Region] {
+        &self.regions
+    }
+}
+
+fn land_biome(height: u16, temperature: i8, rain: f32) -> Biome {
+    match () {
+        _ if height >= MOUNTAINS_AT => Biome::Mountains,
+        _ if height >= HILLS_AT => Biome::Hills,
+        _ if temperature < -4 => Biome::Tundra,
+        _ if rain < 0.2 => Biome::Desert,
+        _ if rain < 0.36 => Biome::Steppe,
+        _ if rain > 0.72 && height < SEA_LEVEL + 60 => Biome::Wetland,
+        _ if rain > 0.52 => Biome::Forest,
+        _ => Biome::Meadow,
+    }
+}
+
+fn hash(seed: u64, layer: u64, x: i64, y: i64) -> u64 {
+    let mut z = seed
+        ^ layer.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (x as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ (y as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+fn lattice(seed: u64, layer: u64, x: i64, y: i64) -> f32 {
+    (hash(seed, layer, x, y) >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// Smooth value noise, 0 to 1, with lattice points `cell` apart.
+fn value(seed: u64, layer: u64, x: f32, y: f32, cell: f32) -> f32 {
+    let (fx, fy) = (x / cell, y / cell);
+    let (ix, iy) = (fx.floor(), fy.floor());
+    let (tx, ty) = (fx - ix, fy - iy);
+    let (sx, sy) = (tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty));
+    let (ix, iy) = (ix as i64, iy as i64);
+    let at = |dx, dy| lattice(seed, layer, ix + dx, iy + dy);
+    let top = at(0, 0) + (at(1, 0) - at(0, 0)) * sx;
+    let bottom = at(0, 1) + (at(1, 1) - at(0, 1)) * sx;
+    top + (bottom - top) * sy
+}
+
+/// Octaves of value noise, each half the size and weight of the last.
+fn layered(seed: u64, layer: u64, x: f32, y: f32, cell: f32, octaves: u32) -> f32 {
+    let (mut sum, mut weight, mut total, mut cell) = (0.0, 1.0, 0.0, cell);
+    for octave in 0..octaves {
+        sum += weight * value(seed, layer * 16 + octave as u64, x, y, cell);
+        total += weight;
+        weight *= 0.5;
+        cell *= 0.5;
+    }
+    sum / total
+}
+
+/// Heights 0 to 1000: noise, pulled down towards the map edge so the land
+/// is a continent in a sea, with ridged noise raising mountain chains. The
+/// outermost ring is always sea, so every river has somewhere to end.
+fn shape(seed: u64, size: u32) -> Vec<u16> {
+    let n = size as usize;
+    let scale = size as f32 / 129.0;
+    let mid = (size - 1) as f32 / 2.0;
+    let mut out = Vec::with_capacity(n * n);
+    for y in 0..n {
+        for x in 0..n {
+            let (fx, fy) = (x as f32, y as f32);
+            let base = layered(seed, 1, fx, fy, 40.0 * scale, 5);
+            let ridge = 1.0 - (2.0 * layered(seed, 2, fx, fy, 36.0 * scale, 4) - 1.0).abs();
+            // Warping the distance to the edge keeps the coast from tracing a circle.
+            let wx = layered(seed, 5, fx, fy, 56.0 * scale, 2) - 0.5;
+            let wy = layered(seed, 6, fx, fy, 56.0 * scale, 2) - 0.5;
+            let (dx, dy) = ((fx - mid) / mid + wx * 0.5, (fy - mid) / mid + wy * 0.5);
+            let edge = (dx * dx + dy * dy).sqrt().min(1.0);
+            let land = 0.66 + (base - 0.5) * 1.5 - edge * edge * 0.5;
+            let lift = ((land - 0.42) * 4.0).clamp(0.0, 1.0);
+            let h = land * 0.8 + 0.04 + ridge * ridge * ridge * ridge * 0.4 * lift;
+            out.push((h.clamp(0.0, 0.999) * 1000.0) as i32);
+        }
+    }
+    // Shift every height so the same share of each world is sea, however
+    // high or low its noise came out.
+    let mut sorted = out.clone();
+    sorted.sort_unstable();
+    let shift = SEA_LEVEL as i32 - sorted[(sorted.len() as f32 * SEA_SHARE) as usize];
+    out.iter()
+        .enumerate()
+        .map(|(i, &h)| {
+            let h = (h + shift).clamp(0, 999) as u16;
+            let (x, y) = (i % n, i / n);
+            let rim = x == 0 || y == 0 || x == n - 1 || y == n - 1;
+            if rim { h.min(SEA_LEVEL - 1) } else { h }
+        })
+        .collect()
+}
+
+/// Floods inward from the map edge, lowest first, ties in a scattered order
+/// so rivers wander across flats instead of running in straight lines. Each cell drains into
+/// the cell the flood reached it from, so every cell drains to the edge,
+/// and a basin fills up to the rim it overflows at. Returns the water
+/// level over each cell, where it drains and the order cells were reached.
+fn drain(heights: &[u16], size: u32) -> (Vec<u16>, Vec<u32>, Vec<usize>) {
+    let n = size as usize;
+    let mut water = vec![u16::MAX; n * n];
+    let mut down = vec![u32::MAX; n * n];
+    let mut order = Vec::with_capacity(n * n);
+    let mut open = BinaryHeap::new();
+    for i in 0..n * n {
+        let (x, y) = (i % n, i / n);
+        if x == 0 || y == 0 || x == n - 1 || y == n - 1 {
+            water[i] = heights[i];
+            down[i] = i as u32;
+            open.push(Reverse((heights[i], hash(0, 7, i as i64, 0), i)));
+        }
+    }
+    while let Some(Reverse((level, _, i))) = open.pop() {
+        if level > water[i] {
+            continue;
+        }
+        order.push(i);
+        let (x, y) = ((i % n) as i64, (i / n) as i64);
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let (nx, ny) = (x + dx, y + dy);
+            if nx < 0 || ny < 0 || nx >= n as i64 || ny >= n as i64 {
+                continue;
+            }
+            let j = ny as usize * n + nx as usize;
+            if down[j] != u32::MAX {
+                continue;
+            }
+            water[j] = heights[j].max(level);
+            down[j] = if water[i] < SEA_LEVEL && water[j] < SEA_LEVEL {
+                j as u32
+            } else {
+                i as u32
+            };
+            open.push(Reverse((water[j], hash(0, 7, j as i64, 0), j)));
+        }
+    }
+    (water, down, order)
+}
+
+/// Rain 0 to 1. Wind blows west to east: it picks up wet air over the sea
+/// and loses it over land, most where the land climbs, so the far side of
+/// a range is dry.
+fn rainfall(seed: u64, size: u32, heights: &[u16]) -> Vec<f32> {
+    let n = size as usize;
+    let scale = size as f32 / 129.0;
+    let mut wind = vec![0.0f32; n * n];
+    for y in 0..n {
+        let mut air: f32 = 1.0;
+        let mut last = heights[y * n];
+        for x in 0..n {
+            let i = y * n + x;
+            let h = heights[i];
+            if h < SEA_LEVEL {
+                air = (air + 0.08 / scale).min(1.0);
+            } else {
+                let climb = h.saturating_sub(last) as f32 / 1000.0;
+                air = (air * (1.0 - 0.01 / scale) - climb * 1.1).max(0.0);
+            }
+            last = h;
+            wind[i] = air;
+        }
+    }
+    // Rows are carried apart, so air from a few rows either side is mixed
+    // in to keep one row's ridge from striping the map.
+    let mut out = vec![0.0; n * n];
+    for y in 0..n {
+        for x in 0..n {
+            let rows = y.saturating_sub(3)..(y + 4).min(n);
+            let count = rows.len() as f32;
+            let air = rows.map(|r| wind[r * n + x]).sum::<f32>() / count;
+            let local = layered(seed, 3, x as f32, y as f32, 24.0 * scale, 3);
+            out[y * n + x] = (air * 0.6 + local * 0.55 - 0.1).clamp(0.0, 1.0);
+        }
+    }
+    out
+}
+
+/// Warm at the middle row, cold at the top and bottom edges, 5 degrees
+/// colder for every 100 height above the sea.
+fn temperature(seed: u64, size: u32, i: usize, height: u16, y: u32) -> i8 {
+    let mid = (size - 1) as f32 / 2.0;
+    let from_pole = 1.0 - (y as f32 - mid).abs() / mid;
+    let above = height.saturating_sub(SEA_LEVEL) as f32;
+    let n = size as usize;
+    let jitter = layered(
+        seed,
+        4,
+        (i % n) as f32,
+        y as f32,
+        16.0 * size as f32 / 129.0,
+        2,
+    ) * 6.0
+        - 3.0;
+    (-16.0 + 46.0 * from_pole - above * 0.05 + jitter).clamp(-60.0, 60.0) as i8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_seed_always_makes_the_same_map_and_another_seed_a_different_one() {
+        let a = Atlas::generate(7, 65);
+        assert_eq!(a, Atlas::generate(7, 65));
+        assert_ne!(a.regions, Atlas::generate(8, 65).regions);
+        assert_eq!(a.regions().len(), 65 * 65);
+    }
+
+    #[test]
+    fn the_edge_is_sea_and_the_land_is_a_continent() {
+        for seed in 1..=8 {
+            let atlas = Atlas::generate(seed, 129);
+            let s = atlas.size;
+            for k in 0..s {
+                for (x, y) in [(k, 0), (0, k), (k, s - 1), (s - 1, k)] {
+                    assert_eq!(atlas.get(x, y).biome, Biome::Ocean, "seed {seed}");
+                }
+            }
+            let land = atlas
+                .regions()
+                .iter()
+                .filter(|r| !r.biome.is_water())
+                .count();
+            let share = land as f32 / atlas.regions().len() as f32;
+            assert!((0.3..0.75).contains(&share), "seed {seed}: land {share}");
+        }
+    }
+
+    #[test]
+    fn water_runs_downhill_to_the_sea_and_rivers_join_on_the_way() {
+        let atlas = Atlas::generate(3, 129);
+        let rivers = atlas.regions().iter().filter(|r| r.river).count();
+        assert!(rivers > 30, "{rivers} river cells");
+        for start in 0..atlas.regions().len() {
+            let (mut i, mut steps) = (start, 0);
+            while atlas.regions[i].biome != Biome::Ocean {
+                let next = atlas.regions[i].down as usize;
+                assert_ne!(next, i, "a land cell drains into itself");
+                let d = i.abs_diff(next);
+                assert!(d == 1 || d == atlas.size as usize, "drains to a neighbour");
+                assert!(atlas.regions[next].water <= atlas.regions[i].water);
+                assert!(atlas.regions[i].water >= atlas.regions[i].height);
+                i = next;
+                steps += 1;
+                assert!(steps < atlas.regions().len(), "drain loops");
+            }
+        }
+        let fed = atlas
+            .regions()
+            .iter()
+            .filter(|r| r.river)
+            .filter(|r| {
+                let d = &atlas.regions[r.down as usize];
+                d.river || d.biome.is_water()
+            })
+            .count();
+        assert_eq!(fed, rivers, "a river flows into a river, a lake or the sea");
+    }
+
+    #[test]
+    fn the_poles_are_cold_the_middle_warm_and_peaks_colder_than_shores() {
+        let atlas = Atlas::generate(5, 129);
+        let row = |y: u32| -> f32 {
+            (0..atlas.size)
+                .map(|x| atlas.get(x, y).temperature as f32)
+                .sum::<f32>()
+                / atlas.size as f32
+        };
+        assert!(row(64) > row(10) + 25.0, "{} vs {}", row(64), row(10));
+        assert!(row(64) > row(118) + 25.0);
+        let polar = (0..atlas.size).flat_map(|x| [(x, 8), (x, 120)]);
+        assert!(
+            polar
+                .clone()
+                .all(|(x, y)| atlas.get(x, y).biome != Biome::Desert)
+        );
+        let peak = atlas.regions().iter().max_by_key(|r| r.height).unwrap();
+        assert!(peak.biome == Biome::Mountains && peak.temperature < 20);
+    }
+
+    #[test]
+    fn every_biome_turns_up_across_a_few_worlds() {
+        let mut seen = std::collections::HashSet::new();
+        for seed in 1..=6 {
+            seen.extend(Atlas::generate(seed, 129).regions().iter().map(|r| r.biome));
+        }
+        for biome in Biome::ALL {
+            assert!(seen.contains(&biome), "no {}", biome.name());
+        }
+    }
+
+    #[test]
+    fn land_far_downwind_of_a_range_is_drier_than_its_windward_side() {
+        let heights = {
+            let mut h = vec![300; 64 * 64];
+            for y in 0..64 {
+                for x in 4..60 {
+                    h[y * 64 + x] = if (28..32).contains(&x) { 950 } else { 450 };
+                }
+            }
+            h
+        };
+        let rain = rainfall(1, 64, &heights);
+        let side = |x0: usize| -> f32 {
+            (0..64)
+                .flat_map(|y| (x0..x0 + 6).map(move |x| y * 64 + x))
+                .map(|i| rain[i])
+                .sum::<f32>()
+        };
+        assert!(side(20) > side(34) * 1.5, "{} vs {}", side(20), side(34));
+    }
+}

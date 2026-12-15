@@ -1,6 +1,7 @@
 mod alerts;
 mod hud;
 mod motion;
+mod newworld;
 mod render;
 mod saves;
 mod stamps;
@@ -23,12 +24,17 @@ use sim::{
     Stage, Stamp, WorkshopKind, World, ZoneKind, material,
 };
 
-const CHUNKS: (i32, i32, i32) = (4, 4, 2);
+/// Levels of chunks under a new colony.
+const DEPTH: i32 = 2;
+/// Play area chunks a side the tests build on.
+#[cfg(test)]
+const AREA: i32 = 4;
 const SURFACE: i32 = 20;
 /// Share of surface tiles that start with a grown tree.
 const START_TREES: f32 = 0.05;
 const START_CITIZENS: i32 = 7;
-/// Wild animals roaming the surface at embark.
+/// Wild animals roaming the surface at embark on a 4 by 4 chunk play
+/// area; larger areas get more in step.
 const START_ANIMALS: usize = 12;
 /// Food and drink brought along at embark, in units of one meal or drink.
 const START_SUPPLIES: u16 = 150;
@@ -1309,7 +1315,7 @@ fn main() {
         }))
         .insert_resource(ClearColor(Color::srgb_u8(10, 10, 14)))
         .init_state::<Screen>()
-        .add_plugins(title::plugin)
+        .add_plugins((title::plugin, newworld::plugin))
         .add_systems(OnEnter(Screen::Playing), setup)
         .add_systems(OnExit(Screen::Playing), leave_play)
         .add_systems(
@@ -1343,6 +1349,7 @@ fn main() {
 enum Screen {
     #[default]
     Title,
+    NewWorld,
     Playing,
 }
 
@@ -1356,9 +1363,9 @@ fn leave_play(mut commands: Commands, drawn: Query<Entity, (Drawn, Without<Child
     }
 }
 
-fn new_sim(seed: u64) -> Sim {
+fn new_sim(seed: u64, chunks: i32) -> Sim {
     let mut rng = Rng::new(seed);
-    let map = Map::layered(CHUNKS.0, CHUNKS.1, CHUNKS.2, SURFACE, &mut rng);
+    let map = Map::layered(chunks, chunks, DEPTH, SURFACE, &mut rng);
     let (sx, sy, _) = map.size();
     let mut world = World::new(map);
     // Trees draw from their own stream, so the map stays the same.
@@ -1375,7 +1382,8 @@ fn new_sim(seed: u64) -> Sim {
     }
     // Animals draw from their own stream too.
     let mut herd = Rng::new(seed ^ 0xd6e8_feb8_6659_fd93);
-    for species in Species::ALL.into_iter().cycle().take(START_ANIMALS) {
+    let animals = START_ANIMALS * (chunks * chunks) as usize / 16;
+    for species in Species::ALL.into_iter().cycle().take(animals) {
         world.submit(Command::SpawnAnimal {
             at: Pos::new(herd.range_i32(0, sx), herd.range_i32(0, sy), SURFACE),
             species,
@@ -2895,7 +2903,7 @@ mod tests {
 
     #[test]
     fn options_show_only_while_the_tool_uses_them() {
-        let world = new_sim(1).world;
+        let world = new_sim(1, AREA).world;
         let mut view = test_view();
         let mine = Action::Pick(Tool::Dig(DigKind::Floor));
         assert!(!view.shown(&world, mine));
@@ -2941,7 +2949,7 @@ mod tests {
 
     #[test]
     fn a_citizen_list_click_selects_and_centres_on_them() {
-        let mut sim = new_sim(1);
+        let mut sim = new_sim(1, AREA);
         let mut view = test_view();
         dispatch(&mut view, &mut sim, Action::Panel(Panel::Citizens));
         assert_eq!(view.panel, Some(Panel::Citizens));
@@ -2963,7 +2971,7 @@ mod tests {
 
     #[test]
     fn the_top_line_counts_food_and_drink_by_what_relieves_each_need() {
-        let mut sim = new_sim(1);
+        let mut sim = new_sim(1, AREA);
         let at = Pos::new(2, 2, SURFACE);
         sim.world.submit(Command::AddGoods {
             at,
@@ -2989,7 +2997,7 @@ mod tests {
 
     #[test]
     fn the_info_box_is_empty_until_there_is_something_to_say() {
-        let sim = new_sim(1);
+        let sim = new_sim(1, AREA);
         let mut view = test_view();
         assert_eq!(hud::info_text(&sim, &view), "");
         view.hover = Some(Pos::new(3, 3, SURFACE));
@@ -3001,7 +3009,7 @@ mod tests {
 
     #[test]
     fn the_stock_panel_sums_both_kinds_of_seed() {
-        let sim = new_sim(1);
+        let sim = new_sim(1, AREA);
         let seeds =
             sim.world.stock(material::SUNROOT_SEED) + sim.world.stock(material::DIMCAP_SEED);
         assert!(seeds > 0);
@@ -3040,7 +3048,7 @@ mod tests {
     #[test]
     #[ignore]
     fn preview() {
-        let mut sim = new_sim(1);
+        let mut sim = new_sim(1, AREA);
         let (sx, sy, _) = sim.world.map().size();
         let (cx, cy) = (sx / 2, sy / 2);
         let w = &mut sim.world;
@@ -3111,7 +3119,7 @@ mod tests {
     #[test]
     fn a_quicksave_loads_back_the_same_colony() {
         let dir = scratch_dir("quicksave");
-        let mut sim = new_sim(3);
+        let mut sim = new_sim(3, AREA);
         for _ in 0..200 {
             sim.world.step();
         }
@@ -3133,7 +3141,7 @@ mod tests {
     #[test]
     fn a_failed_load_leaves_the_running_colony_alone() {
         let dir = scratch_dir("noload");
-        let mut sim = new_sim(3);
+        let mut sim = new_sim(3, AREA);
         sim.world.step();
         let before = sim.world.state_hash();
         let mut view = test_view();
@@ -3238,7 +3246,7 @@ mod tests {
 
     #[test]
     fn housing_cycles_its_presets_and_j_gives_the_hovered_bedroom() {
-        let mut sim = new_sim(1);
+        let mut sim = new_sim(1, AREA);
         let mut view = test_view();
         for expect in [1, 2, 3, 0] {
             let command = view
@@ -3271,7 +3279,7 @@ mod tests {
 
     #[test]
     fn labor_buttons_flip_the_selected_citizens_labor() {
-        let mut sim = new_sim(1);
+        let mut sim = new_sim(1, AREA);
         let mut view = test_view();
         let toggle = Action::ToggleLabor(Labors::HAULING);
         assert_eq!(view.world_command(toggle, &sim.world), None);
@@ -3296,7 +3304,7 @@ mod tests {
 
     #[test]
     fn embark_brings_every_species_onto_the_surface() {
-        let sim = new_sim(1);
+        let sim = new_sim(1, AREA);
         let animals = sim.world.animals();
         assert_eq!(animals.len(), START_ANIMALS);
         assert!(animals.iter().all(|(_, a)| a.pos.z == SURFACE));
@@ -3350,7 +3358,7 @@ mod tests {
 
     #[test]
     fn capturing_nothing_keeps_the_library() {
-        let sim = new_sim(1);
+        let sim = new_sim(1, AREA);
         let mut view = test_view();
         let n = view.stamps.len();
         view.capture(&sim.world, Area::single(Pos::new(0, 0, 0)));
@@ -3360,7 +3368,7 @@ mod tests {
 
     #[test]
     fn the_embark_brings_food_and_drink_that_keeps_everyone_alive() {
-        let mut sim = new_sim(1);
+        let mut sim = new_sim(1, AREA);
         assert_eq!(sim.world.stock(material::FOOD), u32::from(START_SUPPLIES));
         assert_eq!(sim.world.stock(material::DRINK), u32::from(START_SUPPLIES));
         let limit = u64::from(sim::NEEDS[Need::Thirst as usize].limit);
@@ -3429,7 +3437,7 @@ mod tests {
 
     #[test]
     fn order_keys_change_the_workshop_under_the_pointer() {
-        let mut sim = new_sim(0);
+        let mut sim = new_sim(0, AREA);
         let mut view = test_view();
         let at = Pos::new(1, 1, SURFACE);
         assert_eq!(view.world_command(Action::MoreOrders, &sim.world), None);
@@ -3452,7 +3460,7 @@ mod tests {
 
     #[test]
     fn shift_j_toggles_the_selected_citizen_at_the_workshop() {
-        let mut sim = new_sim(0);
+        let mut sim = new_sim(0, AREA);
         let mut view = test_view();
         let at = Pos::new(1, 1, SURFACE);
         sim.world.submit(Command::PlaceFurniture {
@@ -3490,7 +3498,7 @@ mod tests {
 
     #[test]
     fn shift_brackets_change_the_standing_order() {
-        let mut sim = new_sim(0);
+        let mut sim = new_sim(0, AREA);
         let mut view = test_view();
         let at = Pos::new(1, 1, SURFACE);
         sim.world.submit(Command::PlaceFurniture {
@@ -3518,7 +3526,7 @@ mod tests {
 
     #[test]
     fn shift_r_cycles_the_recipe_of_the_workshop_under_the_pointer() {
-        let mut sim = new_sim(0);
+        let mut sim = new_sim(0, AREA);
         let mut view = test_view();
         let (at, smelter) = (Pos::new(1, 1, SURFACE), Pos::new(2, 1, SURFACE));
         for (p, kind) in [(at, WorkshopKind::Forge), (smelter, WorkshopKind::Smelter)] {
@@ -3547,7 +3555,7 @@ mod tests {
 
     #[test]
     fn shift_k_picks_a_workshop_then_links_a_stockpile() {
-        let mut sim = new_sim(0);
+        let mut sim = new_sim(0, AREA);
         let mut view = test_view();
         let at = Pos::new(1, 1, SURFACE);
         let tile = Pos::new(4, 1, SURFACE);
