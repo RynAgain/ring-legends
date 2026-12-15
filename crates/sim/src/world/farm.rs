@@ -44,7 +44,7 @@ impl Season {
 
     /// The year a tick falls in, from 1.
     pub fn year(tick: u64) -> u64 {
-        tick / (SEASON_TICKS * 4) + 1
+        tick / crate::YEAR_TICKS + 1
     }
 }
 

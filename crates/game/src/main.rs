@@ -1,4 +1,5 @@
 mod alerts;
+mod founding;
 mod hud;
 mod motion;
 mod newworld;
@@ -1326,7 +1327,12 @@ fn main() {
         }))
         .insert_resource(ClearColor(Color::srgb_u8(10, 10, 14)))
         .init_state::<Screen>()
-        .add_plugins((title::plugin, newworld::plugin, site::plugin))
+        .add_plugins((
+            title::plugin,
+            newworld::plugin,
+            site::plugin,
+            founding::plugin,
+        ))
         .add_systems(OnEnter(Screen::Playing), setup)
         .add_systems(OnExit(Screen::Playing), leave_play)
         .add_systems(
@@ -1362,6 +1368,7 @@ enum Screen {
     Title,
     NewWorld,
     Site,
+    Founding,
     Playing,
 }
 
@@ -1400,21 +1407,30 @@ fn new_sim(seed: u64, chunks: i32) -> Sim {
             (at, species)
         })
         .collect();
-    found(sim::Ground {
+    let people = sim::Register::lineage(seed);
+    let plan = founding::Plan::standard(&people, seed);
+    let ground = sim::Ground {
         map,
         start: Pos::new(sx / 2, sy / 2, SURFACE),
         trees,
         animals,
-    })
+    };
+    found(ground, people, &plan)
 }
 
 /// A colony on the ground of a world map site.
-fn site_sim(atlas: &sim::Atlas, (x, y): (u32, u32), chunks: i32) -> Sim {
-    found(atlas.ground(x, y, chunks, DEPTH))
+fn site_sim(atlas: &sim::Atlas, (x, y): (u32, u32), chunks: i32, plan: &founding::Plan) -> Sim {
+    found(
+        atlas.ground(x, y, chunks, DEPTH),
+        atlas.people.clone(),
+        plan,
+    )
 }
 
-/// The embark: its citizens in a row at the start, supplies below them.
-fn found(ground: sim::Ground) -> Sim {
+/// The embark: the founders in a row at the start, supplies below them,
+/// tame animals above.
+fn found(ground: sim::Ground, people: sim::Register, plan: &founding::Plan) -> Sim {
+    use founding::Supply;
     let sim::Ground {
         map,
         start,
@@ -1422,25 +1438,55 @@ fn found(ground: sim::Ground) -> Sim {
         animals,
     } = ground;
     let spot = |x: i32, y: i32| map.top(x, y).unwrap_or(Pos::new(x, y, start.z));
-    let citizens: Vec<Pos> = (0..START_CITIZENS)
-        .map(|i| spot(start.x - START_CITIZENS / 2 + i, start.y))
+    let row = |n: usize, i: usize, dy: i32| spot(start.x - n as i32 / 2 + i as i32, start.y + dy);
+    let n = plan.founders.len();
+    let mut goods = Vec::new();
+    let mut items = Vec::new();
+    let mut tame = Vec::new();
+    for (supply, amount) in plan.supplies().filter(|&(_, n)| n > 0) {
+        match supply {
+            Supply::Goods(m) => goods.push((m, amount)),
+            Supply::Item(kind) => items.extend((0..amount).map(|_| kind)),
+            Supply::Tame(species) => tame.extend((0..amount).map(|_| species)),
+        }
+    }
+    // Two piles a row, as the embark always laid food and drink, then seed.
+    let goods: Vec<(Pos, sim::MaterialId, u16)> = goods
+        .into_iter()
+        .enumerate()
+        .map(|(i, (m, amount))| {
+            let dx = if i % 2 == 0 { -1 } else { 1 };
+            (spot(start.x + dx, start.y + 2 + i as i32 / 2), m, amount)
+        })
         .collect();
-    let goods = [
-        (-1, 2, material::FOOD, START_SUPPLIES),
-        (1, 2, material::DRINK, START_SUPPLIES),
-        (-1, 3, material::SUNROOT_SEED, START_SEEDS),
-        (1, 3, material::DIMCAP_SEED, START_SEEDS),
-    ]
-    .map(|(dx, dy, material, amount)| (spot(start.x + dx, start.y + dy), material, amount));
+    let item_row = 2 + goods.len().div_ceil(2) as i32;
+    let founders: Vec<Pos> = (0..n).map(|i| row(n, i, 0)).collect();
+    let tame: Vec<(Pos, Species)> = (tame.iter().enumerate())
+        .map(|(i, &species)| (row(tame.len(), i, -2), species))
+        .collect();
+    let items: Vec<(Pos, sim::ItemKind)> = (items.iter().enumerate())
+        .map(|(i, &kind)| (row(items.len(), i, item_row), kind))
+        .collect();
     let mut world = World::new(map);
+    world.set_people(people);
     for at in trees {
         world.submit(Command::PlantTree { at, grown: true });
     }
     for (at, species) in animals {
         world.submit(Command::SpawnAnimal { at, species });
     }
-    for at in citizens {
-        world.submit(Command::SpawnCitizen { at });
+    for (at, &person) in founders.into_iter().zip(&plan.founders) {
+        world.submit(Command::SpawnPerson { at, person });
+    }
+    for (at, species) in tame {
+        world.submit(Command::SpawnTame { at, species });
+    }
+    for (at, kind) in items {
+        world.submit(Command::AddItem {
+            at,
+            kind,
+            material: material::METAL,
+        });
     }
     for (at, material, amount) in goods {
         world.submit(Command::AddGoods {
@@ -2896,7 +2942,8 @@ mod tests {
             .find(|&(x, y)| atlas.get(x, y).biome == sim::Biome::Hills)
             .expect("hills in world 5");
         let ground = atlas.ground(hills.0, hills.1, AREA, DEPTH);
-        let sim = site_sim(&atlas, hills, AREA);
+        let plan = founding::Plan::standard(&atlas.people, atlas.site_seed(hills.0, hills.1));
+        let sim = site_sim(&atlas, hills, AREA, &plan);
         let start = ground.start;
         let at: Vec<Pos> = sim.world.citizens().iter().map(|(_, c)| c.pos).collect();
         assert_eq!(at.len(), START_CITIZENS as usize);
@@ -2912,6 +2959,46 @@ mod tests {
             sim.surface, SURFACE,
             "hills ground is not the flat test map"
         );
+    }
+
+    #[test]
+    fn a_colony_is_founded_with_the_plan_and_the_world_register() {
+        use founding::Supply;
+        let atlas = sim::Atlas::generate(5, 65);
+        let site = site::start(&atlas);
+        let mut plan = founding::Plan::standard(&atlas.people, 3);
+        plan.founders.truncate(4);
+        for (i, supply) in Supply::ALL.into_iter().enumerate() {
+            plan.amounts[i] = match supply {
+                Supply::Goods(_) => 30,
+                Supply::Item(_) => 2,
+                Supply::Tame(_) => 1,
+            };
+        }
+        let sim = site_sim(&atlas, site, AREA, &plan);
+        let world = &sim.world;
+        assert_eq!(world.people(), &atlas.people);
+        let mut people: Vec<_> = world.citizens().iter().map(|(_, c)| c.person).collect();
+        people.sort();
+        let mut want: Vec<_> = plan.founders.iter().copied().map(Some).collect();
+        want.sort();
+        assert_eq!(people, want);
+        for m in [
+            material::WOOD,
+            material::STONE,
+            material::METAL,
+            material::DIMCAP_SEED,
+        ] {
+            assert_eq!(world.stock(m), 30, "{}", render::material_name(m));
+        }
+        let picks = world
+            .items()
+            .iter()
+            .filter(|(_, i)| i.kind == sim::ItemKind::Pick);
+        assert_eq!(picks.count(), 2);
+        assert_eq!(world.items().len(), 4);
+        let tame: Vec<_> = world.animals().iter().filter(|(_, a)| a.tame()).collect();
+        assert_eq!(tame.len(), 3);
     }
 
     #[test]
@@ -3062,7 +3149,14 @@ mod tests {
         assert_eq!(view.panel, Some(Panel::Citizens));
         let lines = panel_lines(&sim, Panel::Citizens);
         assert_eq!(lines.len(), START_CITIZENS as usize + 1);
-        assert!(lines[1].1.starts_with("Citizen 1: "), "{}", lines[1].1);
+        let first = sim.world.citizens().iter().find(|(_, c)| c.arrived == 0);
+        let person = first.and_then(|(_, c)| c.person).expect("a person");
+        let name = sim.world.people().get(person).name();
+        assert!(
+            lines[1].1.starts_with(&format!("{name}: ")),
+            "{}",
+            lines[1].1
+        );
         let Some(click @ Action::SelectCitizen(id)) = lines[2].0 else {
             panic!("{:?}", lines[2]);
         };
@@ -3070,6 +3164,29 @@ mod tests {
         let pos = sim.world.citizens().get(id).expect("alive").pos;
         assert_eq!(view.selected, Some(id));
         assert_eq!((view.look_at, view.z), (Some(pos), pos.z));
+        let c = sim.world.citizens().get(id).unwrap();
+        let p = sim.world.people().get(c.person.unwrap());
+        let info = hud::info_text(&sim, &view);
+        let head = format!("{}, {} at (", p.name(), p.age(sim.world.year()));
+        assert!(info.contains(&head), "{info}");
+        let kin = hud::kin_line(&sim.world, c).unwrap();
+        assert!(info.contains(&kin), "{info}");
+        let mother = sim.world.people().get(p.mother.unwrap()).name();
+        let child = if p.sex == sim::Sex::Female {
+            "Daughter"
+        } else {
+            "Son"
+        };
+        assert!(
+            kin.starts_with(&format!("{child} of {mother} and ")),
+            "{kin}"
+        );
+        view.hover = Some(pos);
+        assert!(hud::info_text(&sim, &view).contains(&format!(
+            ", {} ({})",
+            p.name(),
+            p.age(sim.world.year())
+        )));
         dispatch(&mut view, &mut sim, Action::Panel(Panel::Stock));
         assert_eq!(view.panel, Some(Panel::Stock));
         dispatch(&mut view, &mut sim, Action::Panel(Panel::Stock));

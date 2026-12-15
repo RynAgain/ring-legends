@@ -190,12 +190,12 @@ impl World {
         &self.animals
     }
 
-    pub(super) fn spawn_animal(&mut self, at: Pos, species: Species) {
+    pub(super) fn spawn_animal(&mut self, at: Pos, species: Species, tame: bool) {
         if !self.map.walkable(at) {
             self.events.push(Event::SpawnRejected { at });
             return;
         }
-        let animal = self.add_animal(at, species, None);
+        let animal = self.add_animal(at, species, tame.then_some(at));
         self.events.push(Event::AnimalSpawned { animal, at });
     }
 

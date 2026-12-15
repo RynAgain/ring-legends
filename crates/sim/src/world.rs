@@ -46,8 +46,8 @@ pub use trees::{
 use crate::path::Search;
 use crate::reach::Reach;
 use crate::{
-    Area, Command, DigKind, DigOrder, Event, Id, Labors, Map, Pos, Priority, Select, Shape, Store,
-    Tile, material,
+    Area, Command, DigKind, DigOrder, Event, Id, Labors, Map, PersonId, Pos, Priority, Register,
+    Select, Shape, Store, Tile, YEAR_TICKS, material,
 };
 
 /// Ticks a citizen waits between steps.
@@ -81,6 +81,8 @@ pub struct Citizen {
     pub farm: Option<Farm>,
     /// Arrival order, counting from 0 for the first citizen ever.
     pub arrived: u32,
+    /// Who they are in the register; none for test colonies.
+    pub person: Option<PersonId>,
 }
 
 impl Citizen {
@@ -275,6 +277,8 @@ pub struct World {
     migration: bool,
     /// No citizen is left alive.
     lost: bool,
+    /// The colony's copy of the world's register.
+    people: Register,
 }
 
 impl World {
@@ -323,6 +327,7 @@ impl World {
             passed: Vec::new(),
             migration: true,
             lost: false,
+            people: Register::default(),
         }
     }
 
@@ -335,6 +340,19 @@ impl World {
     /// Turns wild herds arriving from the map edge on or off.
     pub fn set_migration(&mut self, on: bool) {
         self.migration = on;
+    }
+
+    /// Gives the colony its copy of the register, before anyone arrives.
+    pub fn set_people(&mut self, people: Register) {
+        self.people = people;
+    }
+
+    pub fn people(&self) -> &Register {
+        &self.people
+    }
+
+    pub fn year(&self) -> i32 {
+        self.people.year
     }
 
     pub fn tick(&self) -> u64 {
@@ -414,6 +432,9 @@ impl World {
         self.move_animals();
         self.work();
         self.tick += 1;
+        if self.tick.is_multiple_of(YEAR_TICKS) {
+            self.people.year += 1;
+        }
 
         #[cfg(debug_assertions)]
         if self.tick.is_multiple_of(100)
@@ -427,7 +448,7 @@ impl World {
         match command {
             Command::SpawnCitizen { at } => {
                 if self.map.walkable(at) {
-                    let citizen = self.add_citizen(at);
+                    let citizen = self.add_citizen(at, None);
                     self.events.push(Event::CitizenSpawned { citizen, at });
                 } else {
                     self.events.push(Event::SpawnRejected { at });
@@ -496,7 +517,14 @@ impl World {
             Command::SetRecipe { at, recipe } => self.set_recipe(at, recipe),
             Command::PlantTree { at, grown } => self.plant_tree(at, grown),
             Command::SetFarm { area, on } => self.set_farm(area, on),
-            Command::SpawnAnimal { at, species } => self.spawn_animal(at, species),
+            Command::SpawnPerson { at, person } => self.spawn_person(at, person),
+            Command::SpawnAnimal { at, species } => self.spawn_animal(at, species, false),
+            Command::SpawnTame { at, species } => self.spawn_animal(at, species, true),
+            Command::AddItem { at, kind, material } => {
+                if self.map.walkable(at) {
+                    self.make_item(at, kind, material);
+                }
+            }
             Command::MarkTrees { area, on } => self.mark_trees(area, on),
             Command::MarkAnimals { area, order } => self.mark_animals(area, order),
             Command::SetAllowed {
@@ -1108,6 +1136,8 @@ impl World {
         h.write(self.tick);
         h.write(u64::from(self.migration));
         h.write(u64::from(self.lost));
+        h.write(self.people.year as u64);
+        h.write(self.people.len() as u64);
         for t in self.map.tiles() {
             h.write(u64::from(t.bits()));
         }
@@ -1120,6 +1150,7 @@ impl World {
             h.write(u64::from(c.move_cooldown));
             h.write(u64::from(c.labors.bits()));
             h.write(u64::from(c.arrived));
+            h.write(c.person.map_or(u64::MAX, u64::from));
             for need in Need::ALL {
                 h.write(u64::from(c.needs.get(need)));
             }

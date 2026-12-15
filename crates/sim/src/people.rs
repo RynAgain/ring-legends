@@ -20,6 +20,8 @@ pub const PAIRING_AGE: i32 = 18;
 pub const LAST_CHILD_AGE: i32 = 45;
 /// Most children a couple has.
 pub const CHILDREN_PER_FAMILY: u32 = 4;
+/// Four seasons of 5,000 ticks.
+pub const YEAR_TICKS: u64 = crate::SEASON_TICKS * 4;
 /// Living people the world's lands hold before births slow to nothing.
 const ROOM: usize = 600;
 /// Yearly odds that an unpaired adult finds a partner.
@@ -85,7 +87,7 @@ impl Person {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Register {
     people: Vec<Person>,
     /// The year it is now.
@@ -244,6 +246,37 @@ impl Register {
         (0..self.people.len() as PersonId)
             .filter(|&id| self.people[id as usize].alive())
             .collect()
+    }
+
+    /// A person and their partner, if they have one.
+    pub fn household(&self, id: PersonId) -> Vec<PersonId> {
+        std::iter::once(id).chain(self.get(id).partner).collect()
+    }
+
+    /// Up to `count` living adults under old age, none of them `taken`,
+    /// picked at random with partners kept together where they fit.
+    pub fn party(&self, count: usize, rng: &mut Rng, taken: &[PersonId]) -> Vec<PersonId> {
+        let year = self.year;
+        let mut pool: Vec<PersonId> = (0..self.people.len() as PersonId)
+            .filter(|&id| {
+                let p = self.get(id);
+                p.alive() && (ADULT_AGE..OLD_AGE).contains(&p.age(year))
+            })
+            .collect();
+        let mut out = Vec::new();
+        while out.len() < count && !pool.is_empty() {
+            let id = pool.swap_remove(rng.range_i32(0, pool.len() as i32) as usize);
+            let group: Vec<PersonId> = self
+                .household(id)
+                .into_iter()
+                .filter(|p| !taken.contains(p) && !out.contains(p))
+                .collect();
+            if out.len() + group.len() <= count {
+                pool.retain(|p| !group.contains(p));
+                out.extend(group);
+            }
+        }
+        out
     }
 
     pub fn children(&self, id: PersonId) -> impl Iterator<Item = PersonId> + '_ {

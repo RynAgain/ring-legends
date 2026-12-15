@@ -1,6 +1,6 @@
 use crate::{
     AnimalId, AnimalOrder, CitizenId, CropKind, Furniture, Housing, ItemId, ItemKind, JobId, Link,
-    MaterialId, Need, Piece, Pos, Quality, Species, Stamp, ZoneId, ZoneKind,
+    MaterialId, Need, PersonId, Piece, Pos, Quality, Species, Stamp, ZoneId, ZoneKind,
 };
 
 #[derive(
@@ -219,6 +219,23 @@ impl Area {
 pub enum Command {
     SpawnCitizen {
         at: Pos,
+    },
+    /// A citizen who is `person` from the register, if they live and are
+    /// not one already.
+    SpawnPerson {
+        at: Pos,
+        person: PersonId,
+    },
+    /// A tame animal grazing around `at`, as embark stock.
+    SpawnTame {
+        at: Pos,
+        species: Species,
+    },
+    /// Makes an item at `at`, as embark supplies or for testing.
+    AddItem {
+        at: Pos,
+        kind: ItemKind,
+        material: MaterialId,
     },
     Designate {
         area: Area,

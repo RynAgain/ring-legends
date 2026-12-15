@@ -21,7 +21,7 @@ pub(crate) fn top_line(sim: &Sim, view: &View) -> String {
     format!(
         "{}, year {}     {speed}     {depth}     Citizens {}     Food {}     Drink {}",
         season_name(world.season()),
-        Season::year(world.tick()),
+        world.year(),
         world.citizens().len(),
         supply(Need::Hunger),
         supply(Need::Thirst),
@@ -72,14 +72,20 @@ pub(crate) fn info_text(sim: &Sim, view: &View) -> String {
         .selected
         .and_then(|id| world.citizens().get(id).map(|c| (id, c)))
     {
+        let age = c.person.map_or(String::new(), |p| {
+            format!(", {}", world.people().get(p).age(world.year()))
+        });
         lines.push(format!(
-            "Citizen {} at ({}, {}, {}): {}",
-            c.arrived + 1,
+            "{}{age} at ({}, {}, {}): {}",
+            citizen_name(world, c),
             c.pos.x,
             c.pos.y,
             c.pos.z,
             doing(world, id, c)
         ));
+        if let Some(kin) = kin_line(world, c) {
+            lines.push(kin);
+        }
         lines.push(format!(
             "{}   {}",
             if world.bedroom_of(id).is_some() {
@@ -124,6 +130,12 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     s += &format!("{what} at ({}, {}, {})", p.x, p.y, p.z);
     if world.stockpile().contains(&p) {
         s += ", stockpile";
+    }
+    for (_, c) in world.citizens().iter().filter(|(_, c)| c.pos == p) {
+        s += &format!(", {}", citizen_name(world, c));
+        if let Some(person) = c.person {
+            s += &format!(" ({})", world.people().get(person).age(world.year()));
+        }
     }
     for (_, a) in world.animals().iter().filter(|(_, a)| a.pos == p) {
         s += &format!(
@@ -455,13 +467,42 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
     s
 }
 
+/// The register name, or the arrival number for a colony without people.
+pub(crate) fn citizen_name(world: &World, c: &Citizen) -> String {
+    c.person.map_or_else(
+        || format!("Citizen {}", c.arrived + 1),
+        |p| world.people().get(p).name(),
+    )
+}
+
+/// Parents and partner, from the register.
+pub(crate) fn kin_line(world: &World, c: &Citizen) -> Option<String> {
+    let people = world.people();
+    let p = people.get(c.person?);
+    let child = match p.sex {
+        sim::Sex::Female => "Daughter",
+        sim::Sex::Male => "Son",
+    };
+    let name =
+        |id: Option<sim::PersonId>| id.map_or("unknown".to_owned(), |id| people.get(id).name());
+    let mut line = if p.genesis() {
+        "Of the first people".to_owned()
+    } else {
+        format!("{child} of {} and {}", name(p.mother), name(p.father))
+    };
+    if let Some(partner) = p.partner {
+        line += &format!(", partner of {}", people.get(partner).name());
+    }
+    Some(line)
+}
+
 /// One line per citizen for the citizen panel, in arrival order.
 pub(crate) fn citizen_lines(world: &World) -> Vec<(CitizenId, String)> {
     let mut all: Vec<_> = world.citizens().iter().collect();
     all.sort_by_key(|(_, c)| c.arrived);
     all.into_iter()
         .map(|(id, c)| {
-            let mut line = format!("Citizen {}: {}", c.arrived + 1, doing(world, id, c));
+            let mut line = format!("{}: {}", citizen_name(world, c), doing(world, id, c));
             for need in Need::ALL {
                 let stage = c.needs.stage(need);
                 if stage != Stage::Fine {

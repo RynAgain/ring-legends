@@ -3,12 +3,13 @@
 
 use std::path::PathBuf;
 
+use crate::founding::Founding;
 use crate::newworld::{MAP_PX, button, describe, map_image, row, text};
-use crate::{Screen, button_color, saves, site_sim};
+use crate::{Screen, button_color};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
-use sim::{Atlas, SEA_LEVEL, Water, place_name};
+use sim::{Atlas, SEA_LEVEL, Water};
 
 /// Play area presets, in chunks a side.
 pub const AREAS: [(&str, i32); 4] = [("Small", 3), ("Medium", 4), ("Large", 6), ("Huge", 10)];
@@ -113,10 +114,11 @@ pub fn step(atlas: &Atlas, (x, y): (u32, u32), dx: i32, dy: i32) -> (u32, u32) {
     )
 }
 
+/// The marker and play area. Kept while founding, so Back returns to them.
 #[derive(Resource)]
-struct Picking {
-    at: (u32, u32),
-    chunks: i32,
+pub struct Picking {
+    pub at: (u32, u32),
+    pub chunks: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,13 +152,22 @@ struct AreaNote;
 struct Status;
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(OnEnter(Screen::Site), open).add_systems(
-        Update,
-        (keys, click, show).chain().run_if(in_state(Screen::Site)),
-    );
+    app.add_systems(OnEnter(Screen::Site), open)
+        .add_systems(OnExit(Screen::Site), |mut commands: Commands| {
+            commands.remove_resource::<Picking>();
+        })
+        .add_systems(
+            Update,
+            (keys, click, show).chain().run_if(in_state(Screen::Site)),
+        );
 }
 
-fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>, chosen: Res<Chosen>) {
+fn open(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    chosen: Res<Chosen>,
+    picking: Option<Res<Picking>>,
+) {
     let atlas = &chosen.atlas;
     commands.spawn((Camera2d, DespawnOnExit(Screen::Site)));
     let cell = (MAP_PX / atlas.size as f32).max(6.0);
@@ -237,10 +248,12 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>, chosen: Res<C
             DespawnOnExit(Screen::Site),
         ))
         .add_children(&[map, right]);
-    commands.insert_resource(Picking {
-        at: start(atlas),
-        chunks: AREAS[1].1,
-    });
+    if picking.is_none() {
+        commands.insert_resource(Picking {
+            at: start(atlas),
+            chunks: AREAS[1].1,
+        });
+    }
 }
 
 fn keys(keyboard: Res<ButtonInput<KeyCode>>, chosen: Res<Chosen>, mut picking: ResMut<Picking>) {
@@ -303,17 +316,8 @@ fn click(
                 }
                 return;
             }
-            let seed = atlas.site_seed(x, y);
-            let colony = saves::free_colony(&chosen.dir, &place_name(seed));
-            let sim = site_sim(atlas, (x, y), picking.chunks).in_dir(chosen.dir.clone(), &colony);
-            if let Err(e) = sim.autosave() {
-                for mut text in &mut status {
-                    text.0 = format!("Could not save the new colony: {e}");
-                }
-                return;
-            }
-            commands.insert_resource(sim);
-            next.set(Screen::Playing);
+            commands.insert_resource(Founding::new(&chosen, (x, y), picking.chunks));
+            next.set(Screen::Founding);
         }
         Some(Pick::Back) => next.set(Screen::Title),
         None => {}

@@ -7,7 +7,7 @@
 //! spot until beds exist.
 
 use super::{CitizenId, World};
-use crate::{Event, MaterialId, Pos, material};
+use crate::{Event, Gone, MaterialId, Pos, material};
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -230,6 +230,9 @@ impl World {
         self.disown(cid);
         self.forget_crafter(cid);
         let citizen = self.citizens.remove(cid).expect("live");
+        if let Some(person) = citizen.person {
+            self.people.end(person, Gone::Died);
+        }
         self.reach_version += 1;
         self.events.push(Event::CitizenDied {
             citizen: cid,
