@@ -1,14 +1,67 @@
 # Ring Legends
 
-A colony simulation game written in Rust: a deep colony loop in a living, simulated world.
+A colony simulation game in a living, simulated world, written in Rust. Run a settlement in a world with real history: every person has parents and a past, every raider comes from a real home and walks there and back, and every story comes from things that happened in the simulation. The game shows all of it on a clear, mouse-first screen.
 
-## Layout
+Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
 
-| Crate | Purpose |
-|---|---|
-| `crates/sim` | Headless, deterministic simulation: chunked 3D map with hidden rock and ore veins, citizens with labors, prioritised dig jobs and blueprints, bulk goods, floor stockpiles and hauling, stamps, walkable regions, hunger, thirst and sleep, constructions, beds, bedrooms and dormitories, a housing policy, workshops and items, trees, farming with seasons, cooking and brewing, wild animals, hunting, taming and herds, commands, invariants |
-| `crates/tools` | `soak` harness: many seeds and ticks with random orders, invariant checks, tick-time percentiles |
-| `crates/game` | Bevy client: map rendering with z-slicing behind an `Art` trait, camera, selection, drag-to-designate, a one-line top bar, a toolbar by category, citizen and stock panels and a key help overlay (`F1`) |
+> **Status: early development.** The colony loop and the first parts of the world are in, and the game runs. It is not yet a finished game: there are no threats yet, and save formats change often. See [Roadmap](#roadmap).
+
+## Why another colony game?
+
+| | Dwarf Fortress | RimWorld | Ring Legends |
+|---|---|---|---|
+| World | Deep generated history | One map, little history | Generated history that keeps running during play: settlements, families and parties on the move |
+| Reading the game | Hidden mechanics, menu mazes | Clear and direct | DF's depth, but every system answers "what is happening and why" in one click |
+| Controls | Keyboard menus | Mouse, direct orders | Mouse first, direct selection, context orders, rebindable keys |
+| Scale and speed | Slows to a crawl late in a fortress | Small colonies | 250 citizens and decades of play inside a fixed tick budget, checked by soak tests on every change |
+| Long games | Worlds and sieges break the longer they run | Short arcs | Year 50 as stable as year 1: every army and party has timeouts and fallbacks, and invariants are checked in tests |
+| Tedium | Lots of repeated orders | Some | Standing orders, stamps for whole rooms, a housing policy, machines that do real work |
+| Threats | History-driven, but often stall | Storyteller events from nowhere | Raids are real bands from real places: a goblin warren that knows of you, marching for days, coming home with loot or not at all |
+
+The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
+
+## What is in now
+
+- **World:** a world map from a seed (continent, rivers, lakes, rain, temperature, 10 biomes), with 250 years of family history for its people at worldgen.
+- **Sites:** pick a site and play area size. The ground follows its biome, with banded named stone, ores, precious metals, gems, mythril thread at the bottom, and rivers and shores.
+- **Founding:** name the colony, pick founders from the world's living people (couples come together) and spend a points budget on supplies, tools and tame animals.
+- **Colony:** digging, stairs, channels and ramps, hidden rock, priorities and blueprints, stockpiles and hauling, constructions and walls, furniture, 8 workshops with recipes, orders, profiles and linked stockpiles, items with quality, trees and woodcutting, farming above and below ground with seeds and seasons, cooking and brewing, hunger, thirst and sleep, bedrooms, dormitories and a housing policy, and stamps for whole layouts.
+- **People:** every citizen is a person with a name, age, parents and partner. People age; elders die of old age, and the rest of the world lives on off the map.
+- **Animals:** wild herds that roam and migrate, hunting, butchering and curing, taming, grazing around home and breeding.
+- **Saves:** quicksave, autosave and load, by world and colony.
+
+## Roadmap
+
+The full plan, with exit criteria for each milestone, is in [docs/design/08-roadmap.md](docs/design/08-roadmap.md). Every Dwarf Fortress fortress-mode system is mapped to a milestone in [10-df-parity.md](docs/design/10-df-parity.md).
+
+| # | Milestone | State |
+|---|---|---|
+| M0 | Headless core | Done |
+| M1 | First pixels | Done |
+| M2 | Colony loop | Mostly done; still to come: priorities grid, burrows, cave-ins, fire, fluids |
+| M3 | Living people: skills, moods, relationships, children and aging, health | Started |
+| M4 | Worldgen and history: five peoples, history, migrants, weather | Started |
+| M5 | Society: nobles, justice, religion, taverns, trade and diplomacy | |
+| M6 | Books: writing, copying, libraries, lost knowledge | |
+| M7 | Threats and war: squads, raids and sieges that never stall | |
+| M8 | Machines and fluids: power, conveyors, mills, lifts, logic | |
+| M9 | Artifacts and magic: learned magic, forging tiers, The One | |
+| M10 | Polish | |
+
+**Next: a playable first loop** ([14-living-world.md](docs/design/14-living-world.md)): births and families, settlements of Men and a world clock, migrants who walk in from real towns, drinking from rivers, skills, then goblin warrens and the raids they send, and the M2 leftovers.
+
+## Fortress mode
+
+Fortress mode is the main game, and everything above serves it. You found a settlement on a site you pick, and you dig, build, farm, craft and defend it through the years, while the world around it carries on. The plan for 1.0 is parity with DF's fortress mode, plus what it never had: legible systems, a stable long game, real machines, books that carry knowledge, and learned magic. A lost colony is not the end: new settlers can be sent to reclaim the site, and the ruins of the old one stay where they fell.
+
+## Adventure mode
+
+Adventure mode, playing one person in the world, is planned for after 1.0. The world is built for it from the start:
+
+- **Same world, same people.** You play someone from the register, with real parents, a home town and grudges, in the world your fortresses lived in.
+- **Travel like everyone else.** You cross the world map over days by the same travel rules as migrants and raiding parties, and meet those parties on the road.
+- **Your fortresses are places.** Retire a fortress and it lives on as a settlement in the world. Later you can walk into it as an adventurer, meet the grandchildren of its founders and read the books its scholars wrote.
+- **Stories carry over.** What you do as an adventurer goes into the same history, so a later fortress may be raided by the warren you robbed, or welcomed by the town you saved.
 
 ## Play
 
@@ -16,7 +69,7 @@ A colony simulation game written in Rust: a deep colony loop in a living, simula
 cargo run --release -p game
 ```
 
-Press `F1` in the game for the full key list; it is built from the same table the game reads keys from.
+The title screen starts a **New world**: pick a seed and a world size, then a site and play area, then name the colony and choose its founders. **Continue** and **Load** pick up a saved colony. Press `F1` in the game for the full key list; it is built from the same table the game reads keys from.
 
 | Input | Action |
 |---|---|
@@ -39,21 +92,31 @@ Press `F1` in the game for the full key list; it is built from the same table th
 | Shift `X`, Shift `F`, Shift `T` | Fell trees, farm plots, animal orders (tame, slaughter, clear) |
 | Shift `=` / `-`, Shift `]` / `[`, Shift `R` | Workshop orders, standing order, next recipe |
 | Shift `J`, Shift `K` / `L` | Workshop profile; link input or product stockpiles |
-| `F5`, `F9` | Quicksave, load the quicksave. The game also autosaves every season. Saves live in `~/.ring-legends/saves/` |
+| `F5`, `F9` | Quicksave, load the quicksave. The game also autosaves every season. Worlds and their colonies live in `~/.ring-legends/worlds/` |
 | `N` | Spawn a citizen (debug) |
 
 ## Build and test
 
 ```sh
-cargo test
-cargo clippy --all-targets -- -D warnings
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 cargo run --release -p tools --bin soak -- --seeds 8 --ticks 20000 --max-p99-ms 4
 ```
 
+| Crate | Purpose |
+|---|---|
+| `crates/sim` | Headless, deterministic simulation: world map, ground, people, the colony, commands and invariants. No graphics |
+| `crates/game` | Bevy client: title, world, site and founding screens, map rendering with z-slicing, HUD, panels and tools |
+| `crates/tools` | `soak` harness: many seeds and ticks with random orders, invariant checks and tick-time percentiles |
+
 ## Design
 
-See [docs/design](docs/design/README.md).
+The design docs are in [docs/design](docs/design/README.md). Each one is a living proposal, updated in the same commit as the code that changes it.
+
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first: it has the contribution terms, the rules the code keeps and the checks every pull request passes.
 
 ## License
 
-MIT
+Copyright (c) 2026 Ryan Satterfield. All rights reserved. You may build and run the game for personal use and prepare contributions; anything else needs permission. See [LICENSE](LICENSE).
