@@ -1,6 +1,6 @@
 use sim::{
-    Area, Command, DigKind, DigOrder, Event, Map, NEEDS, Need, Pos, Shape, Stage, Tile, World,
-    material,
+    Area, Command, Death, DigKind, DigOrder, Event, Map, NEEDS, Need, Pos, Shape, Stage, Tile,
+    World, material,
 };
 
 /// A walled-in floor room 5 by 5 at z 5 with one citizen at the origin.
@@ -92,7 +92,7 @@ fn citizens_without_drink_die_of_thirst() {
     assert!(events.iter().any(|(t, e)| matches!(
         e,
         Event::CitizenDied {
-            need: Need::Thirst,
+            cause: Death::Need(Need::Thirst),
             ..
         }
     ) && *t <= limit + 1));

@@ -22,6 +22,9 @@ pub const LAST_CHILD_AGE: i32 = 45;
 pub const CHILDREN_PER_FAMILY: u32 = 4;
 /// Four seasons of 5,000 ticks.
 pub const YEAR_TICKS: u64 = crate::SEASON_TICKS * 4;
+/// The world steps once a day: 20 days a season (see 14).
+pub const DAY_TICKS: u64 = 250;
+pub const DAYS_PER_YEAR: u64 = YEAR_TICKS / DAY_TICKS;
 /// Living people the world's lands hold before births slow to nothing.
 const ROOM: usize = 600;
 /// Yearly odds that an unpaired adult finds a partner.
@@ -36,6 +39,15 @@ const BIRTH_CHANCE: f32 = 0.3;
 const EARLY_DEATH: f32 = 0.004;
 /// Yearly odds of dying of age rise by this much each year past old age.
 const AGE_DEATH_STEP: f32 = 0.05;
+
+/// Where a person is in their life, by their people's ages (see 13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LifeStage {
+    Baby,
+    Child,
+    Adult,
+    Elder,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Sex {
@@ -78,6 +90,15 @@ impl Person {
         year - self.born
     }
 
+    pub fn stage(&self, year: i32) -> LifeStage {
+        match self.age(year) {
+            ..1 => LifeStage::Baby,
+            1..ADULT_AGE => LifeStage::Child,
+            ADULT_AGE..OLD_AGE => LifeStage::Adult,
+            _ => LifeStage::Elder,
+        }
+    }
+
     pub fn genesis(&self) -> bool {
         self.mother.is_none() && self.father.is_none()
     }
@@ -90,6 +111,8 @@ impl Person {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Register {
     people: Vec<Person>,
+    /// Children each mother has had with her present partner.
+    kids: Vec<u32>,
     /// The year it is now.
     pub year: i32,
 }
@@ -98,10 +121,7 @@ impl Register {
     /// The genesis set and its descendants over [`HISTORY_YEARS`].
     pub fn lineage(seed: u64) -> Register {
         let mut rng = Rng::mixed(hash(seed, 20, 0, 0));
-        let mut reg = Register {
-            people: Vec::new(),
-            year: 0,
-        };
+        let mut reg = Register::default();
         for i in 0..GENESIS {
             let sex = if i % 2 == 0 { Sex::Female } else { Sex::Male };
             let syllables = 2 + rng.range_i32(0, 2) as usize;
@@ -118,23 +138,33 @@ impl Register {
                 father: None,
                 partner: None,
             });
+            reg.kids.push(0);
         }
-        let mut kids = vec![0; reg.people.len()];
         for _ in 0..HISTORY_YEARS {
-            reg.pass_year(&mut rng, &mut kids);
+            reg.pass_year(&mut rng, &[]);
         }
         reg
     }
 
-    /// One year of deaths, pairings and births. `kids` counts each
-    /// mother's children with her present partner.
-    fn pass_year(&mut self, rng: &mut Rng, kids: &mut Vec<u32>) {
+    /// Yearly odds of dying of age, nothing under old age.
+    pub fn age_death_odds(age: i32) -> f32 {
+        if age >= OLD_AGE {
+            (age - OLD_AGE + 1) as f32 * AGE_DEATH_STEP
+        } else {
+            0.0
+        }
+    }
+
+    /// One year of deaths, pairings and births for everyone but `kept`,
+    /// whose lives a colony runs itself.
+    pub fn pass_year(&mut self, rng: &mut Rng, kept: &[PersonId]) {
         self.year += 1;
         let year = self.year;
-        for id in self.living() {
+        let free = |id: &PersonId| !kept.contains(id);
+        for id in self.living().into_iter().filter(free) {
             let age = self.people[id as usize].age(year);
             let odds = if age >= OLD_AGE {
-                (age - OLD_AGE + 1) as f32 * AGE_DEATH_STEP
+                Register::age_death_odds(age)
             } else if age >= ADULT_AGE {
                 EARLY_DEATH
             } else {
@@ -149,7 +179,7 @@ impl Register {
             .into_iter()
             .filter(|&id| {
                 let p = &self.people[id as usize];
-                p.partner.is_none() && p.age(year) >= PAIRING_AGE
+                free(&id) && p.partner.is_none() && p.age(year) >= PAIRING_AGE
             })
             .collect();
         for &a in &single {
@@ -162,8 +192,8 @@ impl Register {
             {
                 self.people[a as usize].partner = Some(b);
                 self.people[b as usize].partner = Some(a);
-                kids[a as usize] = 0;
-                kids[b as usize] = 0;
+                self.kids[a as usize] = 0;
+                self.kids[b as usize] = 0;
             }
         }
         let living = self.living().len();
@@ -175,18 +205,18 @@ impl Register {
                 let p = &self.people[id as usize];
                 let father = p.partner?;
                 (p.sex == Sex::Female
+                    && free(&id)
+                    && free(&father)
                     && self.people[father as usize].sex == Sex::Male
                     && p.age(year) <= LAST_CHILD_AGE)
                     .then_some((id, father))
             })
             .collect();
         for (mother, father) in mothers {
-            let had = kids[mother as usize];
+            let had = self.kids[mother as usize];
             let odds = BIRTH_CHANCE * room * (1.0 - had as f32 / CHILDREN_PER_FAMILY as f32);
             if rng.chance(odds) {
                 self.birth(mother, father, rng);
-                kids[mother as usize] += 1;
-                kids.push(0);
             }
         }
     }
@@ -211,6 +241,8 @@ impl Register {
             partner: None,
         };
         self.people.push(person);
+        self.kids.push(0);
+        self.kids[mother as usize] += 1;
         (self.people.len() - 1) as PersonId
     }
 
@@ -431,10 +463,7 @@ mod tests {
     #[test]
     fn close_kin_covers_siblings_and_cousins_but_not_second_cousins() {
         let mut rng = Rng::new(1);
-        let mut r = Register {
-            people: Vec::new(),
-            year: 0,
-        };
+        let mut r = Register::default();
         let mut person = |r: &mut Register, sex, mother, father| {
             r.people.push(Person {
                 given: given_name(&mut rng, sex),
@@ -571,6 +600,7 @@ mod tests {
         };
         let mut r = Register {
             people: vec![person(Sex::Female, 0), person(Sex::Male, -30)],
+            kids: vec![0, 0],
             year: PAIRING_AGE - 1,
         };
         assert!(!r.can_pair(0, 1));

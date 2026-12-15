@@ -21,10 +21,13 @@ pub use atlas::{
     ATLAS_SIZES, Atlas, Biome, HILLS_AT, MOUNTAINS_AT, Region, SEA_LEVEL, SiteInfo, WATER_REACH,
     Water, place_name,
 };
-pub use command::{Area, Command, DigKind, DigOrder, Event, Labors, Priority, Select};
+pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
 pub use ground::{Ground, SKY, Terrain};
 pub use map::{CHUNK, Map};
-pub use people::{ADULT_AGE, Gone, OLD_AGE, Person, PersonId, Register, Sex, YEAR_TICKS};
+pub use people::{
+    ADULT_AGE, DAY_TICKS, DAYS_PER_YEAR, Gone, LifeStage, OLD_AGE, Person, PersonId, Register, Sex,
+    YEAR_TICKS,
+};
 pub use pos::Pos;
 pub use replay::Replay;
 pub use rng::Rng;

@@ -1,6 +1,6 @@
 use sim::{
-    ADULT_AGE, Command, Event, Gone, ItemKind, Map, NEEDS, Need, OLD_AGE, PersonId, Pos, Register,
-    Rng, Species, World, YEAR_TICKS, material,
+    ADULT_AGE, Command, DAY_TICKS, Death, Event, Gone, ItemKind, LifeStage, Map, NEEDS, Need,
+    OLD_AGE, PersonId, Pos, Register, Rng, Sex, Species, World, YEAR_TICKS, material,
 };
 
 const Z: i32 = 10;
@@ -213,4 +213,204 @@ fn settlers_never_bring_someone_already_in_the_colony() {
     people.sort();
     people.dedup();
     assert_eq!(people.len(), n);
+}
+
+#[test]
+fn life_stages_follow_the_ages_of_men() {
+    let reg = Register::lineage(3);
+    let p = reg.get(0);
+    let at = |age: i32| p.stage(p.born + age);
+    assert_eq!(at(0), LifeStage::Baby);
+    assert_eq!(at(1), LifeStage::Child);
+    assert_eq!(at(ADULT_AGE - 1), LifeStage::Child);
+    assert_eq!(at(ADULT_AGE), LifeStage::Adult);
+    assert_eq!(at(OLD_AGE - 1), LifeStage::Adult);
+    assert_eq!(at(OLD_AGE), LifeStage::Elder);
+    assert_eq!(Register::age_death_odds(OLD_AGE - 1), 0.0);
+    assert!(Register::age_death_odds(OLD_AGE) > 0.0);
+    assert!(Register::age_death_odds(OLD_AGE + 10) > Register::age_death_odds(OLD_AGE));
+}
+
+#[test]
+fn the_world_off_the_map_lives_on_but_leaves_citizens_to_the_colony() {
+    let mut reg = Register::lineage(3);
+    // Every third person, so some kept women have partners who are not.
+    let kept: Vec<PersonId> = reg.living().into_iter().step_by(3).collect();
+    let before: Vec<_> = kept.iter().map(|&id| reg.get(id).clone()).collect();
+    let (len, living) = (reg.len(), reg.living().len());
+    let mut rng = Rng::new(9);
+    for _ in 0..60 {
+        reg.pass_year(&mut rng, &kept);
+    }
+    for (&id, was) in kept.iter().zip(&before) {
+        let p = reg.get(id);
+        assert!(p.alive(), "{p:?}");
+        let partner_left = was.partner.is_some_and(|q| !reg.get(q).alive());
+        if !partner_left {
+            assert_eq!(p.partner, was.partner);
+        }
+    }
+    let born: Vec<PersonId> = (len as PersonId..reg.len() as PersonId).collect();
+    assert!(!born.is_empty());
+    for id in born {
+        let p = reg.get(id);
+        assert!(!kept.contains(&p.mother.unwrap()) && !kept.contains(&p.father.unwrap()));
+    }
+    let died = (0..len as PersonId)
+        .filter(|&id| !kept.contains(&id) && !reg.get(id).alive())
+        .count();
+    assert!(died > len - living);
+}
+
+#[test]
+fn elders_in_the_colony_die_of_old_age_and_younger_citizens_do_not() {
+    let mut w = surface();
+    let mut people = w.people().clone();
+    let living = people.living();
+    let old = *living
+        .iter()
+        .min_by_key(|&&id| people.get(id).born)
+        .unwrap();
+    let young = *living
+        .iter()
+        .max_by_key(|&&id| people.get(id).born)
+        .unwrap();
+    // The youngest just short of old age, which leaves the oldest past 120.
+    people.year = people.get(young).born + OLD_AGE - 2;
+    assert!(people.get(old).age(people.year) > 120);
+    let year = people.year;
+    w.set_people(people);
+    for (x, person) in [(6, old), (10, young)] {
+        w.submit(Command::SpawnPerson {
+            at: Pos::new(x, 8, Z),
+            person,
+        });
+    }
+    for (m, x) in [(material::FOOD, 7), (material::DRINK, 9)] {
+        w.submit(Command::AddGoods {
+            at: Pos::new(x, 9, Z),
+            material: m,
+            amount: 400,
+        });
+    }
+    w.apply_pending();
+    let events = run(&mut w, YEAR_TICKS - DAY_TICKS);
+    let deaths: Vec<Death> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::CitizenDied { cause, .. } => Some(*cause),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(deaths, [Death::OldAge]);
+    assert_eq!(w.people().get(old).gone, Some((year, Gone::Died)));
+    let (_, left) = w.citizens().iter().next().unwrap();
+    assert_eq!(left.person, Some(young));
+    assert_eq!(w.year(), year);
+}
+
+#[test]
+fn old_age_odds_are_spread_over_the_days_of_the_year() {
+    let mut w = surface();
+    let mut people = w.people().clone();
+    let living = people.living();
+    let near_old = |reg: &Register| -> Vec<PersonId> {
+        living
+            .iter()
+            .copied()
+            .filter(|&id| (OLD_AGE..OLD_AGE + 3).contains(&reg.get(id).age(reg.year)))
+            .collect()
+    };
+    let start = people.year;
+    people.year = (start..start + 80)
+        .max_by_key(|&y| {
+            people.year = y;
+            near_old(&people).len()
+        })
+        .unwrap();
+    let elders = near_old(&people);
+    assert!(elders.len() >= 10, "{}", elders.len());
+    w.set_people(people);
+    for (i, &person) in elders.iter().enumerate() {
+        w.submit(Command::SpawnPerson {
+            at: Pos::new(i as i32 % 16, 4 + i as i32 / 16, Z),
+            person,
+        });
+    }
+    for (m, x) in [(material::FOOD, 3), (material::DRINK, 12)] {
+        w.submit(Command::AddGoods {
+            at: Pos::new(x, 12, Z),
+            material: m,
+            amount: 3000,
+        });
+    }
+    w.apply_pending();
+    let old_age = run(&mut w, YEAR_TICKS - DAY_TICKS)
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                Event::CitizenDied {
+                    cause: Death::OldAge,
+                    ..
+                }
+            )
+        })
+        .count();
+    // At 5 to 15% a year each, a few die; at the yearly odds every day, nearly all.
+    assert!(old_age < elders.len() / 2, "{old_age} of {}", elders.len());
+}
+
+#[test]
+fn the_turn_of_the_year_leaves_citizens_to_the_colony() {
+    let mut w = surface();
+    // Singles of pairing age and young couples, whom the off-map year
+    // would pair and give children if it reached them.
+    let reg = w.people();
+    let year = reg.year;
+    let young = |id: &PersonId| (20..40).contains(&reg.get(*id).age(year));
+    let mut party: Vec<PersonId> = reg
+        .living()
+        .into_iter()
+        .filter(|id| young(id) && reg.get(*id).partner.is_none())
+        .take(8)
+        .collect();
+    for id in reg.living().into_iter().filter(young) {
+        if let Some(q) = reg.get(id).partner
+            && reg.get(id).sex == Sex::Female
+            && reg.get(q).sex == Sex::Male
+            && party.len() + 2 <= 14
+        {
+            party.extend([id, q]);
+        }
+    }
+    let before: Vec<_> = party.iter().map(|&id| w.people().get(id).clone()).collect();
+    for (i, &person) in party.iter().enumerate() {
+        w.submit(Command::SpawnPerson {
+            at: Pos::new(2 + i as i32, 8, Z),
+            person,
+        });
+    }
+    for (m, x) in [(material::FOOD, 3), (material::DRINK, 12)] {
+        w.submit(Command::AddGoods {
+            at: Pos::new(x, 12, Z),
+            material: m,
+            amount: 3000,
+        });
+    }
+    w.apply_pending();
+    let len = w.people().len() as PersonId;
+    run(&mut w, 3 * YEAR_TICKS);
+    assert_eq!(w.citizens().len(), party.len());
+    let reg = w.people();
+    for (&id, was) in party.iter().zip(&before) {
+        let partner_left = was.partner.is_some_and(|q| !reg.get(q).alive());
+        if !partner_left {
+            assert_eq!(reg.get(id).partner, was.partner, "{}", was.name());
+        }
+    }
+    for id in len..reg.len() as PersonId {
+        let p = reg.get(id);
+        assert!(!party.contains(&p.mother.unwrap()) && !party.contains(&p.father.unwrap()));
+    }
 }

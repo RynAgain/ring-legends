@@ -376,6 +376,12 @@ pub enum Command {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Death {
+    Need(Need),
+    OldAge,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Event {
     CitizenSpawned {
@@ -447,7 +453,7 @@ pub enum Event {
     CitizenDied {
         citizen: CitizenId,
         at: Pos,
-        need: Need,
+        cause: Death,
     },
     /// The last citizen died.
     ColonyLost,

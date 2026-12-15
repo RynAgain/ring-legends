@@ -37,7 +37,7 @@ Ring Legends plans feature parity with DF fortress mode. Every DF system is list
 
 ## Non-goals for 1.0
 
-- Adventure mode (playing one character in the world). Planned after 1.0, so keep the data model ready for it.
+- Adventure mode (playing one person from the register in the same world). Planned after 1.0, so keep the data model ready for it: people, settlements and travelling parties (see 14) are what an adventurer walks among, and a retired fortress becomes a settlement they can visit.
 - Multiplayer.
 - 3D rendering. It is a 2D pixel game with z-level slicing.
 - Hand-authored campaigns or quests.

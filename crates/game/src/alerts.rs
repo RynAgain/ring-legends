@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use sim::{CitizenId, Event, Need, Pos, Stage, World};
+use sim::{CitizenId, Death, Event, Need, Pos, Stage, World};
 
 /// Ticks a death stays on the list.
 pub const DEATH_SHOWN: u64 = 1_500;
@@ -27,7 +27,7 @@ pub struct Alert {
 
 #[derive(Debug, Default)]
 pub struct Watch {
-    deaths: Vec<(u64, Pos, Need)>,
+    deaths: Vec<(u64, Pos, Death)>,
     idle_since: BTreeMap<CitizenId, u64>,
 }
 
@@ -36,8 +36,8 @@ impl Watch {
     pub fn observe(&mut self, world: &World) {
         let now = world.tick();
         for e in world.events() {
-            if let Event::CitizenDied { at, need, .. } = *e {
-                self.deaths.push((now, at, need));
+            if let Event::CitizenDied { at, cause, .. } = *e {
+                self.deaths.push((now, at, cause));
             }
         }
         self.deaths.retain(|&(t, ..)| now - t < DEATH_SHOWN);
@@ -55,9 +55,9 @@ impl Watch {
         if world.lost() {
             return out;
         }
-        for &(_, at, need) in self.deaths.iter().rev().take(DEATHS_LISTED) {
+        for &(_, at, cause) in self.deaths.iter().rev().take(DEATHS_LISTED) {
             out.push(Alert {
-                text: format!("Died of {}", died_of(need)),
+                text: format!("Died of {}", died_of(cause)),
                 at: Some(at),
                 urgent: true,
             });
@@ -123,11 +123,12 @@ fn citizens(n: usize) -> String {
     }
 }
 
-fn died_of(need: Need) -> &'static str {
-    match need {
-        Need::Hunger => "hunger",
-        Need::Thirst => "thirst",
-        Need::Sleep => "exhaustion",
+pub fn died_of(cause: Death) -> &'static str {
+    match cause {
+        Death::Need(Need::Hunger) => "hunger",
+        Death::Need(Need::Thirst) => "thirst",
+        Death::Need(Need::Sleep) => "exhaustion",
+        Death::OldAge => "old age",
     }
 }
 
@@ -283,5 +284,7 @@ mod tests {
         assert_eq!(deaths(&watch, &w), 2);
         run(&mut w, &mut watch, DEATH_SHOWN);
         assert_eq!(deaths(&watch, &w), 0);
+        assert_eq!(died_of(Death::OldAge), "old age");
+        assert_eq!(died_of(Death::Need(Need::Sleep)), "exhaustion");
     }
 }

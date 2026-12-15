@@ -3,9 +3,14 @@
 //! a random edge of the map with the provisions they carry.
 
 use super::{Citizen, CitizenId, World};
-use crate::{Event, Labors, MaterialId, Needs, PersonId, Pos, Rng};
+use crate::{
+    DAYS_PER_YEAR, Death, Event, Labors, MaterialId, Needs, PersonId, Pos, Register, Rng,
+    YEAR_TICKS,
+};
 
 const SETTLE_SALT: u64 = 0x6a09_e667_f3bc_c909;
+const YEAR_SALT: u64 = 0xbb67_ae85_84ca_a73b;
+const AGE_SALT: u64 = 0x3c6e_f372_fe94_f82b;
 
 impl World {
     /// No citizen is left alive.
@@ -48,6 +53,30 @@ impl World {
             self.events.push(Event::CitizenSpawned { citizen, at });
         } else {
             self.events.push(Event::SpawnRejected { at });
+        }
+    }
+
+    /// The world's daily step. Elders may die of age on any day, at the
+    /// yearly odds spread over the year. At the turn of the year the rest
+    /// of the register lives a year off the map.
+    pub(super) fn pass_day(&mut self) {
+        let year = self.people.year;
+        let mut rng = Rng::mixed(self.tick ^ AGE_SALT);
+        let mut dying = Vec::new();
+        for (id, c) in self.citizens.iter() {
+            let Some(person) = c.person else { continue };
+            let odds = Register::age_death_odds(self.people.get(person).age(year));
+            if odds > 0.0 && rng.chance(odds / DAYS_PER_YEAR as f32) {
+                dying.push(id);
+            }
+        }
+        for id in dying {
+            self.kill(id, Death::OldAge);
+        }
+        if self.tick.is_multiple_of(YEAR_TICKS) {
+            let kept: Vec<PersonId> = self.citizens.iter().filter_map(|(_, c)| c.person).collect();
+            self.people
+                .pass_year(&mut Rng::mixed(self.tick ^ YEAR_SALT), &kept);
         }
     }
 

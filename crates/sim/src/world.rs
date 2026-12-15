@@ -46,8 +46,8 @@ pub use trees::{
 use crate::path::Search;
 use crate::reach::Reach;
 use crate::{
-    Area, Command, DigKind, DigOrder, Event, Id, Labors, Map, PersonId, Pos, Priority, Register,
-    Select, Shape, Store, Tile, YEAR_TICKS, material,
+    Area, Command, DAY_TICKS, DigKind, DigOrder, Event, Id, Labors, Map, PersonId, Pos, Priority,
+    Register, Select, Shape, Store, Tile, material,
 };
 
 /// Ticks a citizen waits between steps.
@@ -432,8 +432,8 @@ impl World {
         self.move_animals();
         self.work();
         self.tick += 1;
-        if self.tick.is_multiple_of(YEAR_TICKS) {
-            self.people.year += 1;
+        if self.tick.is_multiple_of(DAY_TICKS) {
+            self.pass_day();
         }
 
         #[cfg(debug_assertions)]

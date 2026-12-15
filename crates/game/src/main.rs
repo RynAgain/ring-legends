@@ -2345,11 +2345,11 @@ fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>, mut view: ResMut<View>) {
             }
             sim.accumulator -= 1.0;
             for e in sim.world.events() {
-                if let Event::CitizenDied { at, need, .. } = e {
+                if let Event::CitizenDied { at, cause, .. } = e {
                     sim.deaths += 1;
                     view.status = Some(format!(
                         "A citizen died of {} at ({}, {}, {})",
-                        hud::need_name(*need),
+                        alerts::died_of(*cause),
                         at.x,
                         at.y,
                         at.z
@@ -3139,6 +3139,26 @@ mod tests {
         view.act(Action::Category(Category::Zones));
         assert_eq!(view.category, None);
         assert!(!view.shown(&world, Action::Pick(Tool::Zone(None))));
+    }
+
+    #[test]
+    fn the_selected_citizen_reads_as_an_elder_past_old_age() {
+        let mut sim = new_sim(1, AREA);
+        let mut view = test_view();
+        let (id, c) = sim.world.citizens().iter().next().unwrap();
+        let born = sim.world.people().get(c.person.unwrap()).born;
+        view.selected = Some(id);
+        let mut people = sim.world.people().clone();
+        people.year = born + sim::OLD_AGE - 1;
+        sim.world.set_people(people.clone());
+        assert!(!hud::info_text(&sim, &view).contains("elder"));
+        people.year += 1;
+        sim.world.set_people(people);
+        let info = hud::info_text(&sim, &view);
+        assert!(
+            info.contains(&format!(", {}, elder at (", sim::OLD_AGE)),
+            "{info}"
+        );
     }
 
     #[test]

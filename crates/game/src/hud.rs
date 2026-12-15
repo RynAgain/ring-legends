@@ -73,7 +73,13 @@ pub(crate) fn info_text(sim: &Sim, view: &View) -> String {
         .and_then(|id| world.citizens().get(id).map(|c| (id, c)))
     {
         let age = c.person.map_or(String::new(), |p| {
-            format!(", {}", world.people().get(p).age(world.year()))
+            let p = world.people().get(p);
+            let elder = if p.stage(world.year()) == sim::LifeStage::Elder {
+                ", elder"
+            } else {
+                ""
+            };
+            format!(", {}{elder}", p.age(world.year()))
         });
         lines.push(format!(
             "{}{age} at ({}, {}, {}): {}",

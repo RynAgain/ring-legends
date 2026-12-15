@@ -7,7 +7,7 @@
 //! spot until beds exist.
 
 use super::{CitizenId, World};
-use crate::{Event, Gone, MaterialId, Pos, material};
+use crate::{Death, Event, Gone, MaterialId, Pos, material};
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -221,11 +221,11 @@ impl World {
         }
         dead.dedup_by_key(|(cid, _)| *cid);
         for (cid, need) in dead {
-            self.kill(cid, need);
+            self.kill(cid, Death::Need(need));
         }
     }
 
-    fn kill(&mut self, cid: CitizenId, need: Need) {
+    pub(super) fn kill(&mut self, cid: CitizenId, cause: Death) {
         self.abandon(cid);
         self.disown(cid);
         self.forget_crafter(cid);
@@ -237,7 +237,7 @@ impl World {
         self.events.push(Event::CitizenDied {
             citizen: cid,
             at: citizen.pos,
-            need,
+            cause,
         });
         self.note_death();
     }
