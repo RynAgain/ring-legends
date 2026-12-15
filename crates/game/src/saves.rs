@@ -2,6 +2,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use sim::World;
 
@@ -34,4 +35,79 @@ pub fn read(dir: &Path, name: &str) -> Result<World, String> {
         _ => format!("could not read {}: {e}", path.display()),
     })?;
     World::load_bytes(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// A save on disk and when it was last written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Saved {
+    pub name: String,
+    pub written: SystemTime,
+}
+
+/// Saves in `dir`, newest first. A missing folder holds none.
+pub fn list(dir: &Path) -> Vec<Saved> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Saved> = entries
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            (path.extension()? == "rlsave").then_some(())?;
+            Some(Saved {
+                name: path.file_stem()?.to_str()?.to_owned(),
+                written: e.metadata().ok()?.modified().ok()?,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.written.cmp(&a.written).then(a.name.cmp(&b.name)));
+    out
+}
+
+/// How long ago `then` was, in the largest whole unit.
+pub fn age(now: SystemTime, then: SystemTime) -> String {
+    let secs = now.duration_since(then).map_or(0, |d| d.as_secs());
+    let (n, unit) = match secs {
+        0..60 => return "just now".into(),
+        60..3_600 => (secs / 60, "minute"),
+        3_600..86_400 => (secs / 3_600, "hour"),
+        _ => (secs / 86_400, "day"),
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn saves_list_newest_first_and_skip_other_files() {
+        let dir = std::env::temp_dir().join(format!("rl-saves-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(list(&dir).is_empty());
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(600);
+        for (name, at) in [("old", old), ("new", SystemTime::now())] {
+            let f = std::fs::File::create(path(&dir, name)).unwrap();
+            f.set_modified(at).unwrap();
+        }
+        std::fs::write(dir.join("auto.rlsave.partial"), b"").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"").unwrap();
+        let names: Vec<_> = list(&dir).into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["new", "old"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ages_read_in_the_largest_whole_unit() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let ago = |s| age(now, now - Duration::from_secs(s));
+        assert_eq!(ago(59), "just now");
+        assert_eq!(ago(60), "1 minute ago");
+        assert_eq!(ago(7_199), "1 hour ago");
+        assert_eq!(ago(7_200), "2 hours ago");
+        assert_eq!(ago(3 * 86_400), "3 days ago");
+        assert_eq!(age(now, now + Duration::from_secs(5)), "just now");
+    }
 }

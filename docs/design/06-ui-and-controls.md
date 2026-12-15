@@ -13,6 +13,7 @@ Goal: a DF-depth game you can play with a mouse within 10 minutes.
 
 | View | Purpose |
 |---|---|
+| Title | New colony, continue the newest save, load any save, quit |
 | Map | Main play. Z-level slicing with a faded ghost of the level below and above, a toggle for x-ray cut-away |
 | Work grid | Citizens x job types priority grid |
 | Knowledge | Library catalogue, what the settlement knows, who knows what, what is lost |
@@ -30,7 +31,7 @@ Goal: a DF-depth game you can play with a mouse within 10 minutes.
 - Undo for designations and build orders until work starts.
 - Controller support later (Bevy input makes this feasible, see Wizard Ball).
 
-Status: the HUD is one line along the top: season and year, speed or PAUSED, depth, citizens, food and drink (every good that meets each need), with the level and zoom fields at its right. The bottom toolbar is one row: Select, six categories (Dig, Zones, Build, Orders, Animals, Stamps), the citizen list (`F2`), stock (`F3`), help, save and load. A category opens its tools in a row above it; a tool button picks that exact tool, while its key still cycles kinds as before, and picking a tool by key opens its category. Options show only while the current tool uses them: priority for digs, set priority and stamps; ore or vein selection for digs; plan only for digs and stamps; box or paint for tools that paint; stamp, rotate and mirror for stamps; housing for zones. A box above the toolbar describes the tile under the pointer and the selected citizen, and hides when there is nothing to say. The citizen list shows what each citizen is doing and any need past fine; clicking one selects them and centres on them. The stock panel lists food and drink, materials and the state of the colony.
+Status: the HUD is one line along the top: season and year, speed or PAUSED, depth, citizens, food and drink (every good that meets each need), with the level and zoom fields at its right. The bottom toolbar is one row: Select, six categories (Dig, Zones, Build, Orders, Animals, Stamps), the citizen list (`F2`), stock (`F3`), help, save, load and Menu, which autosaves and goes back to the title screen (if the save fails it says so and stays). A category opens its tools in a row above it; a tool button picks that exact tool, while its key still cycles kinds as before, and picking a tool by key opens its category. Options show only while the current tool uses them: priority for digs, set priority and stamps; ore or vein selection for digs; plan only for digs and stamps; box or paint for tools that paint; stamp, rotate and mirror for stamps; housing for zones. A box above the toolbar describes the tile under the pointer and the selected citizen, and hides when there is nothing to say. The citizen list shows what each citizen is doing and any need past fine; clicking one selects them and centres on them. The stock panel lists food and drink, materials and the state of the colony.
 
 ## Alerts and logs
 

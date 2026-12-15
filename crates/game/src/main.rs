@@ -4,6 +4,7 @@ mod motion;
 mod render;
 mod saves;
 mod stamps;
+mod title;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -702,6 +703,8 @@ enum Action {
     Goto(Pos),
     QuickSave,
     QuickLoad,
+    /// Autosaves and goes back to the title screen.
+    Menu,
     /// A tool key: pressing it again moves to the tool's next kind.
     Tool(Tool),
     /// A tool button: always that exact tool.
@@ -978,7 +981,7 @@ impl View {
             | Action::NextRecipe => {}
             Action::Link(_) => self.shop = self.hover,
             Action::ToggleHelp => self.help = !self.help,
-            Action::Reclaim | Action::QuickSave | Action::QuickLoad => {}
+            Action::Reclaim | Action::QuickSave | Action::QuickLoad | Action::Menu => {}
             Action::Goto(p) => {
                 self.z = p.z;
                 self.look_at = Some(p);
@@ -1141,7 +1144,11 @@ impl View {
             Action::ToggleBrush => self.brush,
             Action::Edit(field) => self.editing == Some(field),
             Action::ToggleHelp => self.help,
-            Action::Reclaim | Action::Goto(_) | Action::QuickSave | Action::QuickLoad => false,
+            Action::Reclaim
+            | Action::Goto(_)
+            | Action::QuickSave
+            | Action::QuickLoad
+            | Action::Menu => false,
             Action::PriorityDown
             | Action::PriorityUp
             | Action::PriorityCycle
@@ -1301,8 +1308,10 @@ fn main() {
             ..default()
         }))
         .insert_resource(ClearColor(Color::srgb_u8(10, 10, 14)))
-        .insert_resource(new_sim(1))
-        .add_systems(Startup, setup)
+        .init_state::<Screen>()
+        .add_plugins(title::plugin)
+        .add_systems(OnEnter(Screen::Playing), setup)
+        .add_systems(OnExit(Screen::Playing), leave_play)
         .add_systems(
             Update,
             (
@@ -1324,9 +1333,27 @@ fn main() {
                 loss_panel,
                 alert_list,
             )
-                .chain(),
+                .chain()
+                .run_if(in_state(Screen::Playing)),
         )
         .run();
+}
+
+#[derive(States, Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Screen {
+    #[default]
+    Title,
+    Playing,
+}
+
+type Drawn = Or<(With<Sprite>, With<Node>, With<Camera>)>;
+
+/// Clears everything play drew, including sprites and panels spawned
+/// after setup, so the next colony starts from an empty scene.
+fn leave_play(mut commands: Commands, drawn: Query<Entity, (Drawn, Without<ChildOf>)>) {
+    for entity in &drawn {
+        commands.entity(entity).despawn();
+    }
 }
 
 fn new_sim(seed: u64) -> Sim {
@@ -1374,18 +1401,22 @@ fn new_sim(seed: u64) -> Sim {
         });
     }
     world.apply_pending();
-    Sim {
-        world,
-        paused: false,
-        speed: 0,
-        accumulator: 0.0,
-        deaths: 0,
-        watch: alerts::Watch::default(),
-        era: 0,
-    }
+    Sim::running(world)
 }
 
 impl Sim {
+    fn running(world: World) -> Sim {
+        Sim {
+            world,
+            paused: false,
+            speed: 0,
+            accumulator: 0.0,
+            deaths: 0,
+            watch: alerts::Watch::default(),
+            era: 0,
+        }
+    }
+
     fn save(&self, dir: &std::path::Path, name: &str) -> String {
         match saves::write(dir, name, &self.world) {
             Ok(path) => format!("Saved to {}", path.display()),
@@ -1665,6 +1696,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         (Action::ToggleHelp, "Help (F1)"),
         (Action::QuickSave, "Save (F5)"),
         (Action::QuickLoad, "Load (F9)"),
+        (Action::Menu, "Menu"),
     ]);
     let tools: Vec<_> = CATEGORIES
         .iter()
@@ -1726,14 +1758,15 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
 fn alert_list(
     mut commands: Commands,
     sim: Res<Sim>,
-    mut shown: Local<Vec<alerts::Alert>>,
+    mut shown: Local<(Option<Entity>, Vec<alerts::Alert>)>,
     list: Query<Entity, With<AlertList>>,
 ) {
     let Ok(list) = list.single() else {
         return;
     };
     let now = sim.watch.alerts(&sim.world);
-    if *shown == now {
+    // A new game brings a new, empty list, which needs filling.
+    if shown.0 == Some(list) && shown.1 == now {
         return;
     }
     commands.entity(list).despawn_related::<Children>();
@@ -1764,7 +1797,7 @@ fn alert_list(
             .id();
         commands.entity(list).add_child(entry);
     }
-    *shown = now;
+    *shown = (Some(list), now);
 }
 
 fn loss_panel(sim: Res<Sim>, mut panel: Query<&mut Visibility, With<LossPanel>>) {
@@ -1879,6 +1912,7 @@ fn ui_buttons(
     mouse: Res<ButtonInput<MouseButton>>,
     mut view: ResMut<View>,
     mut sim: ResMut<Sim>,
+    mut next: ResMut<NextState<Screen>>,
     mut buttons: Query<(&Hovered, &UiButton, &mut BackgroundColor)>,
 ) {
     view.pointer_on_ui = false;
@@ -1894,8 +1928,16 @@ fn ui_buttons(
     if mouse.just_pressed(MouseButton::Left) || mouse.just_pressed(MouseButton::Right) {
         view.editing = None;
     }
-    if let Some(action) = clicked {
-        dispatch(&mut view, &mut sim, action);
+    match clicked {
+        Some(Action::Menu) => match saves::user_dir()
+            .ok_or_else(|| "no home folder".to_owned())
+            .and_then(|dir| saves::write(&dir, saves::AUTO, &sim.world).map_err(|e| e.to_string()))
+        {
+            Ok(_) => next.set(Screen::Title),
+            Err(e) => view.status = Some(format!("Could not save, so staying: {e}")),
+        },
+        Some(action) => dispatch(&mut view, &mut sim, action),
+        None => {}
     }
     // Alerts keep their own warning colours.
     for (hovered, button, mut color) in &mut buttons {
@@ -2569,6 +2611,7 @@ fn hud(
             | Action::Goto(_)
             | Action::QuickSave
             | Action::QuickLoad
+            | Action::Menu
             | Action::Link(_) => continue,
         };
         if text.0 != s {
@@ -2697,12 +2740,15 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
     }
 }
 
+/// A side panel line, and what clicking it does.
+type PanelLine = (Option<Action>, String);
+
 /// Rebuilds the side panel when what it says changes.
 fn side_panel(
     mut commands: Commands,
     sim: Res<Sim>,
     view: Res<View>,
-    mut shown: Local<Vec<(Option<Action>, String)>>,
+    mut shown: Local<(Option<Entity>, Vec<PanelLine>)>,
     mut panel: Query<(Entity, &mut Node), With<SidePanel>>,
 ) {
     let Ok((entity, mut node)) = panel.single_mut() else {
@@ -2717,7 +2763,7 @@ fn side_panel(
     if node.display != display {
         node.display = display;
     }
-    if *shown == now {
+    if shown.0 == Some(entity) && shown.1 == now {
         return;
     }
     commands.entity(entity).despawn_related::<Children>();
@@ -2746,7 +2792,7 @@ fn side_panel(
         };
         commands.entity(entity).add_child(child);
     }
-    *shown = now;
+    *shown = (Some(entity), now);
 }
 
 #[cfg(test)]
