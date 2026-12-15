@@ -4,7 +4,7 @@
 |---|---|---|---|
 | 1 | ~~What is the "Ring"?~~ | Decided: every world starts with The One, an indestructible ring. Other rings can be forged (see 05) | Done |
 | 2 | Sim storage | Own generational stores (M0 uses these, `sim::Store`) / `bevy_ecs` standalone | Keep own stores until M2, then run the 10k-entity benchmark before components multiply |
-| 3 | Map size per embark | Fixed (e.g. 192x192x128) / player-chosen | Player-chosen within perf limits |
+| 3 | ~~Map size per embark~~ | Decided: player-chosen in chunks, presets plus custom, a warning past the tested size (see 02) | Done |
 | 4 | Single settlement or several | One / several later | One for 1.0 |
 | 5 | Sprite pipeline | Procedural (Wizard Ball style) / hand-drawn sheets / both | Procedural first, swap in hand-drawn |
 | 6 | Repo visibility and license | Private now / public MIT | Private until M1 |

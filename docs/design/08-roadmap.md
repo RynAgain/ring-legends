@@ -10,7 +10,7 @@ Every DF fortress-mode system is assigned to a milestone in [10-df-parity.md](10
 | M1 | First pixels (done) | Bevy client renders the map, z-slicing, camera, selection, drag-to-designate digging, channels and ramps |
 | M2 | Colony loop | Needs (food, drink, sleep), job board, priorities grid, stockpiles, hauling, constructions, furniture, cave-ins, zones and burrows, stamps and housing policy (see 11), 5 core workshops with profiles, farming, cooking, brewing, basic fluids and fire, save and load. A colony survives a year in a soak test, and 250 citizens hold the 07 tick budget |
 | M3 | Living people | Attributes, skills, personality, thoughts and stress, relationships, children and aging, body and health with hospitals, remaining workshops and industries, animals and husbandry |
-| M4 | Worldgen + history | Terrain, biomes, caverns, 3 species, 250-year history, in-game legends view, embark picker, migrants with real pasts, weather |
+| M4 | Worldgen + history | Terrain, biomes, caverns, five folk and beastfolk (see 12), world map and play area sizes, 250-year history, in-game legends view, embark picker, migrants with real pasts, weather |
 | M5 | Society | Positions and nobles, justice, religion and temples, taverns and performances, guilds, visitors, trade and diplomacy |
 | M6 | Books | Writing, copying with drift, reading, libraries, translation, loss. History books reveal map sites |
 | M7 | Threats + war | Military squads, history-driven raids and sieges, combat, deep threats, world missions, storyteller. Siege soak: no stalled army across 50 seeds, and 1000+ creatures with 10,000+ items hold the 07 budget |

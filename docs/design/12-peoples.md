@@ -1,0 +1,115 @@
+# Peoples
+
+A world holds several peoples. Each is a set of data in defs (see 01), so a mod can add one without code. Every people can found a civilization in history (see 02), and every people the player has met can be played.
+
+The five folk kinds below are common fantasy words, not anyone's property. Their looks, cultures, languages and names are ours (see the IP rules in 00): nothing is taken from Tolkien, Dwarf Fortress or any other work.
+
+## What a people sets
+
+| Field | Meaning |
+|---|---|
+| Attributes | A modifier per attribute against men, in steps (one step = 10% of the base) |
+| Body | Size class (small, medium, large), which sets carry load, food eaten and door/bed fit |
+| Lifespan | Adult age and old age, in years |
+| Growth | Years from birth to adult, and children per family over a life |
+| Senses | Sight in the dark (none, dim, full) |
+| Needs | Changes to hunger, thirst and sleep rates, and what counts as food |
+| Home | Preferred biomes and whether they live above or below ground |
+| Temperament | Starting weights for personality traits (see 03), and values the civ starts with |
+| Skills | A learning bonus on a few skills, never a ban on any |
+| Language | Phoneme set and grammar for names (see 02) |
+| Look | Body template, head shape, skin, hair and eye colours for the sprite |
+
+## Attributes
+
+Attributes come with M3 (living people). Eight, each an integer around 10:
+
+| Attribute | Drives |
+|---|---|
+| Strength | Carry load, mining and melee damage |
+| Agility | Walk speed, dodging, fine crafts |
+| Toughness | Wound and sickness resistance |
+| Endurance | How fast need for sleep builds, long work |
+| Focus | Work speed on skilled jobs, study |
+| Wits | Learning speed, noticing danger |
+| Will | Stress resistance, resisting fear |
+| Presence | Leading, trading, teaching |
+
+Balance rule: each people's modifiers add up to zero. A people is better at some things and worse at others, never better overall. Men are the exception, with all zero and a flat learning bonus instead.
+
+## The five folk
+
+| | Men | Dwarves | Elves | Orcs | Goblins |
+|---|---|---|---|---|---|
+| Attributes | All 0 | Toughness +2, Strength +1, Endurance +1, Agility −2, Presence −2 | Agility +2, Focus +2, Strength −2, Toughness −2 | Strength +2, Endurance +2, Toughness +1, Focus −2, Presence −1, Wits −2 | Agility +2, Wits +2, Strength −2, Toughness −1, Will −1 |
+| Body | Medium | Small, broad | Medium, slight | Large | Small |
+| Lifespan (adult / old) | 16 / 70 | 30 / 200 | 60 / 600 | 12 / 50 | 10 / 40 |
+| Children per family | 4 | 3 | 2 | 6 | 8 |
+| Dark sight | None | Dim | None | Dim | Full |
+| Needs | Base | Sleep builds slower; drink need +25% | Hunger −25%, sleep builds slower | Hunger +25%; raw meat and spoiled food count as full meals | Hunger −25%; eat what orcs eat; hate daylight (mood) |
+| Home | Plains, coasts, river valleys | Mountains, under ground | Old forest | Steppe, badlands | Caverns, under ground |
+| Learn faster | Every skill +10% | Mining, masonry, smithing | Farming, animals, music, archery | Fighting, hauling, butchery | Traps, machines, theft |
+| Temperament | Spread wide | Stubborn, loyal, holds grudges | Patient, proud, slow to trust | Bold, quick to fight, loyal to the strong | Curious, greedy, easily scared |
+| Civ starts valuing | Trade, law | Craft, ancestors | Living things, memory | Strength, glory | Cleverness, wealth |
+
+The numbers are a first pass, to be tuned against the soak once attributes do work.
+
+Design notes:
+
+- **Men** are the even choice and spread everywhere, so most histories are full of them.
+- **Dwarves** live long enough that one citizen can master three or four skills, and their grudges last as long.
+- **Elves** live so long that a death is rare and remembered for centuries. Few children means each loss weighs more. They are not banned from felling trees, but cutting old trees angers them (a mood, and a grudge against whoever did it).
+- **Orcs** grow up fast and come in numbers. Strong workers and fighters with a short life, so skills are spread over many hands. They are not evil by default: a civ's values come from its history.
+- **Goblins** are small, quick and clever, see in full dark and dislike the sun, which makes them natural cavern settlers. Daylight is a mood penalty, not damage.
+
+## Beastfolk
+
+Beastfolk are men mixed with an animal. They have a man's body plan, needs, lifespan, children and skills, so every system treats them as men. The animal only changes their attributes, one or two senses or perks, and their look (head, ears, tail, fur colour).
+
+Each mix is one def: an animal stock plus its modifiers, still adding up to zero. Worldgen makes beastfolk tribes from animals that actually live in the world, so the beastfolk you meet fit the land.
+
+| Stock | Attributes | Perk |
+|---|---|---|
+| Bear | Strength +2, Toughness +2, Agility −2, Wits −2 | Sleeps long in winter, needs less food then |
+| Wolf | Agility +1, Endurance +2, Focus −2, Presence −1 | Mood bonus when working near others of their tribe |
+| Fox | Agility +2, Wits +2, Strength −2, Will −2 | Dim dark sight |
+| Boar (tuskhog) | Toughness +2, Strength +1, Agility −1, Presence −2 | Eats raw food without a mood penalty |
+| Stag (fernstag) | Agility +2, Endurance +1, Strength −1, Will −2 | Walks 20% faster on open ground |
+| Hare (burrowhop) | Agility +3, Strength −2, Toughness −1 | Notices danger from further off |
+| Owl | Focus +2, Wits +1, Strength −2, Toughness −1 | Full dark sight, sleeps by day |
+| Ox | Strength +3, Endurance +1, Agility −2, Wits −2 | Carries 50% more |
+| Tortoise | Toughness +3, Will +1, Agility −3, Endurance −1 | Lifespan ×2 |
+| Cat | Agility +2, Focus +1, Endurance −2, Presence −1 | Lands falls with no injury from one level |
+
+A mod adds a stock with one more def. Perks come from a fixed list in code (dark sight, speed on a ground kind, carry factor, sleep pattern, diet, lifespan factor, fall safety, warning range), so a new stock reuses them without new code.
+
+## Mixed families
+
+Children take their mother's or father's people (chosen at birth, half and half). There are no half-people. Beastfolk children of one beastfolk parent and one man are beastfolk of the parent's stock half the time and men the other half.
+
+## Look
+
+Every people shares one 32 by 32 body sheet (see 06), so poses and animation are drawn once:
+
+| People | Sprite change from the base |
+|---|---|
+| Men | Base body, the widest range of skin and hair |
+| Dwarves | Body 4 rows shorter and 2 columns wider, beards on most adults |
+| Elves | Body 2 rows taller and 1 column narrower, pointed ears |
+| Orcs | Body 2 rows taller and 3 columns wider, green to grey skin, tusks |
+| Goblins | Body 8 rows shorter, large ears, green to yellow skin |
+| Beastfolk | Base body with a head, ears and tail layer per stock, fur in the animal's colours |
+
+## Playing a people
+
+The embark picker (M4) offers any people with a civ in the generated world. Migrants come mostly from the player's own people, with others according to which civs are at peace with them. A colony can hold several peoples; moods track how each feels about the others, from history, not from a fixed table.
+
+## Roadmap
+
+| Milestone | Peoples work |
+|---|---|
+| M3 | Attributes on citizens, with all citizens as men. Attributes drive work speed, carry load and walk speed. A `People` def with only the men entry |
+| M3 | Body size, lifespan, aging and death of old age |
+| M4 | All five folk and the ten beastfolk stocks as defs, sprites from the shared body sheet |
+| M4 | Worldgen seeds civs from the peoples whose home biomes exist, history runs them, embark picks one |
+| M5+ | Mixed colonies tuned: moods between peoples, migrants from allied civs |

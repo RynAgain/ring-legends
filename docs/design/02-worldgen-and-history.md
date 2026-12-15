@@ -7,9 +7,20 @@ The setting is not written. It is generated and simulated, and the player's sett
 1. **Shape.** Heightmap (noise + tectonic plates), then erosion, rivers, lakes and seas.
 2. **Climate.** Latitude temperature, prevailing winds, a rain shadow, then biomes.
 3. **Deep layers.** Stone strata, mineral veins, caverns, magma, and **ley lines**: the world's magic network, feeding sites of power (see 05).
-4. **Peoples.** Seed species (defined in defs, all original) with traits, values, languages and preferred biomes.
+4. **Peoples.** Seed civilizations from the peoples whose home biomes exist (see 12), with traits, values, languages and preferred biomes.
 5. **History.** Run the simulation for a player-chosen length (100 to 1000+ years) at coarse resolution.
 6. **Freeze.** Write the final state and the full event log, then let the player pick a site to settle.
+
+## Sizes
+
+Two sizes are chosen apart, both on the new world screen:
+
+| Size | What it is | Choices | Cost |
+|---|---|---|---|
+| World map | The whole generated world, one cell per region | 65, 129 (default) or 257 regions square | Worldgen and history time only; the background world in play is coarse and budgeted (see 07) |
+| Play area | The embark, the part of the world simulated tile by tile | Width and length in 16 tile chunks (3 to 16, default 4 by 4) and depth in levels | Every tick, so it is what a slow machine feels |
+
+The play area picker shows presets (small 3 by 3, medium 4 by 4, large 6 by 6, huge 10 by 10) and a custom size up to 16 by 16 chunks, with an estimate of tick cost from the soak's measured cost per tile. Sizes past the tested limit are allowed with a warning, not refused, so a fast machine can go bigger.
 
 ## The history simulation
 
