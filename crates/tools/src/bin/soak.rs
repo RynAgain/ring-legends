@@ -6,6 +6,7 @@
 //! `--save-every N` saves and reloads the world every N ticks and goes on
 //! with the loaded copy; the final hash must match a run without it.
 //! `--csv DIR` writes per-window tick timings and save timings there.
+//! `--chunks N` sets the map to N by N chunks a level (default 4).
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -26,6 +27,7 @@ struct Args {
     max_p99_ms: Option<f64>,
     save_every: Option<u64>,
     csv: Option<PathBuf>,
+    chunks: i32,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -37,6 +39,7 @@ fn parse_args() -> Result<Args, String> {
         max_p99_ms: None,
         save_every: None,
         csv: None,
+        chunks: 4,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -52,13 +55,13 @@ fn parse_args() -> Result<Args, String> {
                 args.save_every = Some(value.parse().ok().filter(|&n| n > 0).ok_or_else(bad)?)
             }
             "--csv" => args.csv = Some(PathBuf::from(value)),
+            "--chunks" => args.chunks = value.parse().ok().filter(|&n| n > 0).ok_or_else(bad)?,
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
     Ok(args)
 }
 
-const CHUNKS: (i32, i32, i32) = (4, 4, 1);
 const SURFACE: i32 = 12;
 /// Ticks per row of the timings CSV.
 const WINDOW: u64 = 100;
@@ -130,8 +133,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut hunt_rng = Rng::new(seed ^ 0xa076_1d64_78bd_642f);
     let mut farm_rng = Rng::new(seed ^ 0xe703_7ed1_a0b4_28db);
     let mut animal_rng = Rng::new(seed ^ 0x8ebc_6af0_9c88_c6e3);
-    let map = Map::layered(CHUNKS.0, CHUNKS.1, CHUNKS.2, SURFACE, &mut rng);
-    let (sx, sy) = (CHUNKS.0 * CHUNK, CHUNKS.1 * CHUNK);
+    let map = Map::layered(args.chunks, args.chunks, 1, SURFACE, &mut rng);
+    let (sx, sy) = (args.chunks * CHUNK, args.chunks * CHUNK);
     let mut world = World::new(map);
     let mut tree_rng = Rng::new(seed ^ 0x94d0_49bb_1331_11eb);
     plant_forest(&mut world, &mut tree_rng, sx, sy);

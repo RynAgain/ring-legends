@@ -1,7 +1,8 @@
-//! The new world screen: choose a seed, a world map size and a play area
-//! size, see the map, then start a colony.
+//! The new world screen: choose a seed and a world map size, see the map,
+//! then make the world and go on to pick a site in it.
 
-use crate::{Screen, button_color, new_sim, title};
+use crate::site::Chosen;
+use crate::{Screen, button_color, title, worlds};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::picking::hover::Hovered;
@@ -11,16 +12,13 @@ use bevy::ui::RelativeCursorPosition;
 use sim::{ATLAS_SIZES, Atlas, Biome, Region, SEA_LEVEL};
 
 pub const WORLDS: [&str; 3] = ["Small", "Medium", "Large"];
-/// Play area presets, in chunks a side.
-pub const AREAS: [(&str, i32); 4] = [("Small", 3), ("Medium", 4), ("Large", 6), ("Huge", 10)];
 const MAX_SEED_DIGITS: usize = 18;
-const MAP_PX: f32 = 514.0;
+pub const MAP_PX: f32 = 514.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setup {
     pub seed: u64,
     pub world: usize,
-    pub area: usize,
 }
 
 impl Setup {
@@ -28,16 +26,11 @@ impl Setup {
         Setup {
             seed: seed % 10u64.pow(MAX_SEED_DIGITS as u32),
             world: 1,
-            area: 1,
         }
     }
 
     pub fn world_size(self) -> u32 {
         ATLAS_SIZES[self.world]
-    }
-
-    pub fn area_chunks(self) -> i32 {
-        AREAS[self.area].1
     }
 
     pub fn type_digit(&mut self, digit: u8) {
@@ -115,8 +108,7 @@ struct Shown {
 enum Pick {
     NewSeed,
     World(usize),
-    Area(usize),
-    Start,
+    Create,
     Back,
 }
 
@@ -132,6 +124,9 @@ struct SeedText;
 #[derive(Component)]
 struct HoverText;
 
+#[derive(Component)]
+struct Status;
+
 pub fn plugin(app: &mut App) {
     app.add_systems(OnEnter(Screen::NewWorld), open)
         .add_systems(
@@ -140,7 +135,7 @@ pub fn plugin(app: &mut App) {
         );
 }
 
-fn map_image(images: &mut Assets<Image>, atlas: &Atlas) -> Handle<Image> {
+pub fn map_image(images: &mut Assets<Image>, atlas: &Atlas) -> Handle<Image> {
     let mut image = Image::new(
         Extent3d {
             width: atlas.size,
@@ -156,7 +151,7 @@ fn map_image(images: &mut Assets<Image>, atlas: &Atlas) -> Handle<Image> {
     images.add(image)
 }
 
-fn text(s: impl Into<String>, size: f32) -> impl Bundle {
+pub fn text(s: impl Into<String>, size: f32) -> impl Bundle {
     (
         Text::new(s),
         TextFont {
@@ -166,7 +161,7 @@ fn text(s: impl Into<String>, size: f32) -> impl Bundle {
     )
 }
 
-fn button(commands: &mut Commands, pick: Pick, label: &str) -> Entity {
+pub fn button(commands: &mut Commands, label: &str, tag: impl Component) -> Entity {
     commands
         .spawn((
             Hovered::default(),
@@ -176,13 +171,13 @@ fn button(commands: &mut Commands, pick: Pick, label: &str) -> Entity {
                 ..default()
             },
             BackgroundColor(button_color(false, false)),
-            PickButton(pick),
+            tag,
         ))
         .with_child(text(label, 16.0))
         .id()
 }
 
-fn row(commands: &mut Commands, label: &str, buttons: Vec<Entity>) -> Entity {
+pub fn row(commands: &mut Commands, label: &str, buttons: Vec<Entity>) -> Entity {
     let row = commands
         .spawn(Node {
             column_gap: Val::Px(6.0),
@@ -230,7 +225,7 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let seed = commands
         .spawn((text(format!("Seed {}", setup.seed), 17.0), SeedText))
         .id();
-    let new_seed = button(&mut commands, Pick::NewSeed, "New seed");
+    let new_seed = button(&mut commands, "New seed", PickButton(Pick::NewSeed));
     let seed_row = commands
         .spawn(Node {
             column_gap: Val::Px(12.0),
@@ -244,25 +239,23 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         .enumerate()
         .map(|(i, name)| {
             let s = ATLAS_SIZES[i];
-            button(&mut commands, Pick::World(i), &format!("{name} {s}x{s}"))
+            button(
+                &mut commands,
+                &format!("{name} {s}x{s}"),
+                PickButton(Pick::World(i)),
+            )
         })
         .collect();
     let worlds = row(&mut commands, "World map", worlds);
-    let areas = AREAS
-        .iter()
-        .enumerate()
-        .map(|(i, (name, c))| button(&mut commands, Pick::Area(i), &format!("{name} {c}x{c}")))
-        .collect();
-    let areas = row(&mut commands, "Play area (chunks of 16 tiles)", areas);
-    let start = button(&mut commands, Pick::Start, "Start colony");
-    let back = button(&mut commands, Pick::Back, "Back");
+    let create = button(&mut commands, "Create world", PickButton(Pick::Create));
+    let back = button(&mut commands, "Back", PickButton(Pick::Back));
     let actions = commands
         .spawn(Node {
             column_gap: Val::Px(8.0),
             margin: UiRect::top(Val::Px(12.0)),
             ..default()
         })
-        .add_children(&[start, back])
+        .add_children(&[create, back])
         .id();
     let right = commands
         .spawn(Node {
@@ -271,7 +264,8 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             ..default()
         })
         .with_child(text("New world", 32.0))
-        .add_children(&[seed_row, worlds, areas, actions])
+        .add_children(&[seed_row, worlds, actions])
+        .with_child((text("", 15.0), Status))
         .id();
     commands
         .spawn((
@@ -325,7 +319,8 @@ fn click(
     mut images: ResMut<Assets<Image>>,
     mut buttons: Query<(&Hovered, &PickButton, &mut BackgroundColor)>,
     mut map: Query<&mut ImageNode, With<MapImage>>,
-    mut seed_text: Query<&mut Text, With<SeedText>>,
+    mut seed_text: Query<&mut Text, (With<SeedText>, Without<Status>)>,
+    mut status: Query<&mut Text, With<Status>>,
     mut next: ResMut<NextState<Screen>>,
 ) {
     let setup = shown.setup;
@@ -333,7 +328,6 @@ fn click(
     for (hovered, button, mut color) in &mut buttons {
         let active = match button.0 {
             Pick::World(i) => i == setup.world,
-            Pick::Area(i) => i == setup.area,
             _ => false,
         };
         *color = BackgroundColor(button_color(active, hovered.get()));
@@ -345,10 +339,22 @@ fn click(
     match chosen {
         Some(Pick::NewSeed) => changed.seed = Setup::new(title::seed_from_clock()).seed,
         Some(Pick::World(i)) => changed.world = i,
-        Some(Pick::Area(i)) => changed.area = i,
-        Some(Pick::Start) => {
-            commands.insert_resource(new_sim(setup.seed, setup.area_chunks()));
-            next.set(Screen::Playing);
+        Some(Pick::Create) => {
+            let made = worlds::root()
+                .ok_or_else(|| "no home folder to keep worlds in".to_owned())
+                .and_then(|root| worlds::create(&root, &shown.atlas).map_err(|e| e.to_string()));
+            match made {
+                Ok(dir) => {
+                    let atlas = shown.atlas.clone();
+                    commands.insert_resource(Chosen { dir, atlas });
+                    next.set(Screen::Site);
+                }
+                Err(e) => {
+                    for mut text in &mut status {
+                        text.0 = format!("Could not make the world: {e}");
+                    }
+                }
+            }
             return;
         }
         Some(Pick::Back) => {
@@ -416,10 +422,8 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_are_the_medium_world_and_the_medium_play_area() {
-        let setup = Setup::new(1);
-        assert_eq!(setup.world_size(), 129);
-        assert_eq!(setup.area_chunks(), 4);
+    fn the_default_is_the_medium_world() {
+        assert_eq!(Setup::new(1).world_size(), 129);
     }
 
     #[test]

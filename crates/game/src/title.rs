@@ -1,58 +1,106 @@
 //! The title screen: start a colony, carry on from the newest save, load
 //! another one, or quit.
 
+use crate::site::Chosen;
+use crate::worlds::{self, Known};
 use crate::{Screen, Sim, button_color, saves};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
-    New,
-    Continue(String),
-    Saves,
-    Load(String),
-    Back,
+    NewWorld,
+    Load(PathBuf, String),
+    Open(Page),
+    Settle(PathBuf),
     Quit,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Page {
     Main,
-    Saves,
+    Worlds,
+    World(PathBuf),
 }
 
 /// The buttons on a page, top to bottom. Continue and Load only show when
-/// there is a save to carry on from.
-pub fn entries(page: Page, saved: &[saves::Saved], now: SystemTime) -> Vec<(Choice, String)> {
-    let when = |s: &saves::Saved| format!("{}, {}", label(&s.name), saves::age(now, s.written));
+/// there is something to carry on from.
+pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, String)> {
+    let ago = |at| saves::age(now, at);
     match page {
         Page::Main => {
-            let mut out = vec![(Choice::New, "New world".to_owned())];
-            if let Some(newest) = saved.first() {
+            let mut out = vec![(Choice::NewWorld, "New world".to_owned())];
+            if let Some((world, save)) = worlds::newest(known) {
                 out.push((
-                    Choice::Continue(newest.name.clone()),
-                    format!("Continue ({})", when(newest)),
+                    Choice::Load(world.dir.clone(), save.name.clone()),
+                    format!(
+                        "Continue ({} in {}, {})",
+                        label(&save.name),
+                        world.name,
+                        ago(save.written)
+                    ),
                 ));
-                out.push((Choice::Saves, "Load".to_owned()));
+            }
+            if !known.is_empty() {
+                out.push((Choice::Open(Page::Worlds), "Load".to_owned()));
             }
             out.push((Choice::Quit, "Quit".to_owned()));
             out
         }
-        Page::Saves => saved
+        Page::Worlds => known
             .iter()
-            .map(|s| (Choice::Load(s.name.clone()), when(s)))
-            .chain([(Choice::Back, "Back".to_owned())])
+            .map(|k| {
+                let saved = match k.saves.len() {
+                    0 => "no saves".to_owned(),
+                    1 => "1 save".to_owned(),
+                    n => format!("{n} saves"),
+                };
+                (
+                    Choice::Open(Page::World(k.dir.clone())),
+                    format!("{}, {saved}, {}", k.name, ago(k.written)),
+                )
+            })
+            .chain([(Choice::Open(Page::Main), "Back".to_owned())])
             .collect(),
+        Page::World(dir) => {
+            let Some(world) = known.iter().find(|k| &k.dir == dir) else {
+                return vec![(Choice::Open(Page::Worlds), "Back".to_owned())];
+            };
+            let settle = world
+                .has_map
+                .then(|| (Choice::Settle(dir.clone()), "New colony here".to_owned()));
+            settle
+                .into_iter()
+                .chain(world.saves.iter().map(|s| {
+                    (
+                        Choice::Load(dir.clone(), s.name.clone()),
+                        format!("{}, {}", label(&s.name), ago(s.written)),
+                    )
+                }))
+                .chain([(Choice::Open(Page::Worlds), "Back".to_owned())])
+                .collect()
+        }
     }
 }
 
-fn label(name: &str) -> &str {
-    match name {
-        saves::AUTO => "Autosave",
-        saves::QUICK => "Quicksave",
+fn label(name: &str) -> String {
+    let (colony, kind) = saves::split(name);
+    let kind = match kind {
+        saves::AUTO => "autosave",
+        saves::QUICK => "quicksave",
         other => other,
-    }
+    };
+    let mut out = saves::named(colony, kind);
+    out[..1].make_ascii_uppercase();
+    out
+}
+
+pub fn known() -> Vec<Known> {
+    worlds::root().map_or_else(Vec::new, |root| {
+        worlds::list(&root, saves::user_dir().as_deref())
+    })
 }
 
 #[derive(Component)]
@@ -108,13 +156,12 @@ fn open(mut commands: Commands) {
         .with_child(text("Ring Legends", 44.0))
         .add_child(menu)
         .with_child((text("", 14.0), Status));
-    fill(&mut commands, menu, Page::Main);
+    fill(&mut commands, menu, &Page::Main);
 }
 
-fn fill(commands: &mut Commands, menu: Entity, page: Page) {
-    let saved = saves::user_dir().map_or_else(Vec::new, |d| saves::list(&d));
+fn fill(commands: &mut Commands, menu: Entity, page: &Page) {
     commands.entity(menu).despawn_related::<Children>();
-    for (choice, label) in entries(page, &saved, SystemTime::now()) {
+    for (choice, label) in entries(page, &known(), SystemTime::now()) {
         let button = commands
             .spawn((
                 Hovered::default(),
@@ -163,26 +210,29 @@ fn click(
     let (Some(choice), Ok(menu)) = (chosen, menu.single()) else {
         return;
     };
-    match choice {
-        Choice::New => next.set(Screen::NewWorld),
-        Choice::Continue(name) | Choice::Load(name) => {
-            let loaded = saves::user_dir()
-                .ok_or_else(|| "No home folder to keep saves in".to_owned())
-                .and_then(|dir| saves::read(&dir, &name));
-            match loaded {
-                Ok(world) => {
-                    commands.insert_resource(Sim::running(world));
-                    next.set(Screen::Playing);
-                }
-                Err(e) => {
-                    for mut text in &mut status {
-                        text.0 = format!("Could not load: {e}");
-                    }
-                }
-            }
+    let mut say = |e: String| {
+        for mut text in &mut status {
+            text.0.clone_from(&e);
         }
-        Choice::Saves => fill(&mut commands, menu, Page::Saves),
-        Choice::Back => fill(&mut commands, menu, Page::Main),
+    };
+    match choice {
+        Choice::NewWorld => next.set(Screen::NewWorld),
+        Choice::Load(dir, name) => match saves::read(&dir, &name) {
+            Ok(world) => {
+                let colony = saves::split(&name).0.to_owned();
+                commands.insert_resource(Sim::running(world).in_dir(dir, &colony));
+                next.set(Screen::Playing);
+            }
+            Err(e) => say(format!("Could not load: {e}")),
+        },
+        Choice::Settle(dir) => match worlds::read(&dir) {
+            Ok(atlas) => {
+                commands.insert_resource(Chosen { dir, atlas });
+                next.set(Screen::Site);
+            }
+            Err(e) => say(format!("Could not open the world: {e}")),
+        },
+        Choice::Open(page) => fill(&mut commands, menu, &page),
         Choice::Quit => {
             exit.write(AppExit::Success);
         }
@@ -194,38 +244,74 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    fn known_world(dir: &str, saves: &[(&str, u64)], has_map: bool, now: SystemTime) -> Known {
+        let saves: Vec<_> = saves
+            .iter()
+            .map(|&(name, ago)| saves::Saved {
+                name: name.into(),
+                written: now - Duration::from_secs(ago),
+            })
+            .collect();
+        Known {
+            dir: PathBuf::from(dir),
+            name: dir.into(),
+            has_map,
+            written: saves
+                .first()
+                .map_or(now - Duration::from_secs(5_000), |s| s.written),
+            saves,
+        }
+    }
+
     #[test]
-    fn continue_and_load_show_only_with_a_save_and_continue_takes_the_newest() {
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000);
-        let choices = |page, saved: &[saves::Saved]| -> Vec<Choice> {
-            entries(page, saved, now).into_iter().map(|e| e.0).collect()
+    fn continue_takes_the_newest_save_of_any_world_and_load_lists_worlds() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(100_000);
+        let choices = |page: &Page, known: &[Known]| -> Vec<Choice> {
+            entries(page, known, now).into_iter().map(|e| e.0).collect()
         };
-        assert_eq!(choices(Page::Main, &[]), [Choice::New, Choice::Quit]);
-        let saved = [
-            saves::Saved {
-                name: saves::AUTO.into(),
-                written: now - Duration::from_secs(120),
-            },
-            saves::Saved {
-                name: saves::QUICK.into(),
-                written: now - Duration::from_secs(7_200),
-            },
-        ];
-        let main = entries(Page::Main, &saved, now);
-        assert_eq!(main[1].0, Choice::Continue(saves::AUTO.into()));
-        assert_eq!(main[1].1, "Continue (Autosave, 2 minutes ago)");
-        assert_eq!(main[2].0, Choice::Saves);
+        assert_eq!(choices(&Page::Main, &[]), [Choice::NewWorld, Choice::Quit]);
+        let fresh = known_world("Vaeth", &[], true, now);
         assert_eq!(
-            choices(Page::Saves, &saved),
-            [
-                Choice::Load(saves::AUTO.into()),
-                Choice::Load(saves::QUICK.into()),
-                Choice::Back
-            ]
+            choices(&Page::Main, std::slice::from_ref(&fresh)),
+            [Choice::NewWorld, Choice::Open(Page::Worlds), Choice::Quit],
+            "a world with no colony yet has nothing to continue"
+        );
+        let known = [
+            known_world(
+                "Draen",
+                &[("Kelmor auto", 120), (saves::QUICK, 7_200)],
+                true,
+                now,
+            ),
+            fresh,
+            known_world(worlds::OLDER, &[(saves::QUICK, 600)], false, now),
+        ];
+        let main = entries(&Page::Main, &known, now);
+        assert_eq!(
+            main[1].0,
+            Choice::Load("Draen".into(), "Kelmor auto".into())
         );
         assert_eq!(
-            entries(Page::Saves, &saved, now)[1].1,
-            "Quicksave, 2 hours ago"
+            main[1].1,
+            "Continue (Kelmor autosave in Draen, 2 minutes ago)"
+        );
+        let listed = entries(&Page::Worlds, &known, now);
+        assert_eq!(listed[0].1, "Draen, 2 saves, 2 minutes ago");
+        assert_eq!(listed[1].1, "Vaeth, no saves, 1 hour ago");
+        assert_eq!(listed[3].0, Choice::Open(Page::Main));
+        assert_eq!(
+            choices(&Page::World("Draen".into()), &known),
+            [
+                Choice::Settle("Draen".into()),
+                Choice::Load("Draen".into(), "Kelmor auto".into()),
+                Choice::Load("Draen".into(), saves::QUICK.into()),
+                Choice::Open(Page::Worlds),
+            ]
+        );
+        let older = entries(&Page::World(worlds::OLDER.into()), &known, now);
+        assert_eq!(
+            older[0].1, "Quicksave, 10 minutes ago",
+            "older saves cannot be settled"
         );
     }
 }

@@ -4,8 +4,10 @@ mod motion;
 mod newworld;
 mod render;
 mod saves;
+mod site;
 mod stamps;
 mod title;
+mod worlds;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -829,6 +831,10 @@ struct Sim {
     /// Counts colonies loaded or started, so caches keyed by world
     /// versions are not fooled by another world with the same numbers.
     era: u64,
+    /// The world folder the colony saves into.
+    dir: Option<std::path::PathBuf>,
+    /// Names this colony's saves, so colonies in one world keep apart.
+    colony: String,
 }
 
 #[derive(Resource)]
@@ -1315,7 +1321,7 @@ fn main() {
         }))
         .insert_resource(ClearColor(Color::srgb_u8(10, 10, 14)))
         .init_state::<Screen>()
-        .add_plugins((title::plugin, newworld::plugin))
+        .add_plugins((title::plugin, newworld::plugin, site::plugin))
         .add_systems(OnEnter(Screen::Playing), setup)
         .add_systems(OnExit(Screen::Playing), leave_play)
         .add_systems(
@@ -1350,6 +1356,7 @@ enum Screen {
     #[default]
     Title,
     NewWorld,
+    Site,
     Playing,
 }
 
@@ -1422,7 +1429,24 @@ impl Sim {
             deaths: 0,
             watch: alerts::Watch::default(),
             era: 0,
+            dir: None,
+            colony: String::new(),
         }
+    }
+
+    fn in_dir(self, dir: std::path::PathBuf, colony: &str) -> Sim {
+        Sim {
+            dir: Some(dir),
+            colony: colony.to_owned(),
+            ..self
+        }
+    }
+
+    fn autosave(&self) -> Result<(), String> {
+        let dir = self.dir.as_ref().ok_or("no folder to save into")?;
+        saves::write(dir, &saves::named(&self.colony, saves::AUTO), &self.world)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     fn save(&self, dir: &std::path::Path, name: &str) -> String {
@@ -1905,14 +1929,15 @@ fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
         }
         return;
     }
-    let Some(dir) = saves::user_dir() else {
-        view.status = Some("No home folder to keep saves in".into());
+    let Some(dir) = sim.dir.clone() else {
+        view.status = Some("No folder to keep saves in".into());
         return;
     };
+    let quick = saves::named(&sim.colony, saves::QUICK);
     view.status = Some(if action == Action::QuickSave {
-        sim.save(&dir, saves::QUICK)
+        sim.save(&dir, &quick)
     } else {
-        sim.load(&dir, saves::QUICK, view)
+        sim.load(&dir, &quick, view)
     });
 }
 
@@ -1937,10 +1962,7 @@ fn ui_buttons(
         view.editing = None;
     }
     match clicked {
-        Some(Action::Menu) => match saves::user_dir()
-            .ok_or_else(|| "no home folder".to_owned())
-            .and_then(|dir| saves::write(&dir, saves::AUTO, &sim.world).map_err(|e| e.to_string()))
-        {
+        Some(Action::Menu) => match sim.autosave() {
             Ok(_) => next.set(Screen::Title),
             Err(e) => view.status = Some(format!("Could not save, so staying: {e}")),
         },
@@ -2212,8 +2234,7 @@ fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>, mut view: ResMut<View>) {
             sim.world.step();
             sim.watch.observe(&sim.world);
             if sim.world.tick().is_multiple_of(AUTOSAVE_TICKS)
-                && let Some(dir) = saves::user_dir()
-                && let Err(e) = saves::write(&dir, saves::AUTO, &sim.world)
+                && let Err(e) = sim.autosave()
             {
                 view.status = Some(format!("Autosave failed: {e}"));
             }

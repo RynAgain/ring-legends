@@ -164,3 +164,14 @@ fn damaged_or_foreign_saves_are_refused() {
         Err(LoadError::Corrupt(_))
     ));
 }
+
+#[test]
+fn a_world_map_saves_and_loads_back_whole() {
+    let atlas = sim::Atlas::generate(5, 65);
+    let bytes = atlas.save_bytes();
+    assert_eq!(sim::Atlas::load_bytes(&bytes), Ok(atlas));
+    let cut = sim::Atlas::load_bytes(&bytes[..bytes.len() - 1]);
+    assert!(matches!(cut, Err(LoadError::Corrupt(_))), "{cut:?}");
+    let colony = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1))).save_bytes();
+    assert_eq!(sim::Atlas::load_bytes(&colony), Err(LoadError::NotASave));
+}

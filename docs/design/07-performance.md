@@ -23,6 +23,19 @@ DF play slows badly in the low hundreds of creatures and with tens of thousands 
 
 Soak scenarios grow with the sim: `--citizens 250` and `--animals 100` now (750 animals hold the budget with p99 unchanged), then an `--items` flag (M3), and a siege scenario in M7. Each one gates its milestone on the targets above.
 
+### Play area cost
+
+`--chunks N` sets the soak's play area. Four seeds of 10,000 ticks with 250 citizens on an M4:
+
+| Play area | Tiles | Tick p99 | Worst tick |
+|---|---|---|---|
+| 4 by 4 chunks | 64 by 64 | 0.59 to 0.91 ms | 1.8 to 3.0 ms |
+| 6 by 6 | 96 by 96 | 0.96 to 1.84 ms | 3.0 to 5.6 ms |
+| 10 by 10 | 160 by 160 | 4.6 to 5.4 ms | 10 to 21 ms |
+| 16 by 16 | 256 by 256 | 7.7 to 11.8 ms | 21 to 31 ms |
+
+The site picker's estimate uses the mean of the four seeds' p99 at each size and scales by tile count between them, so 9 by 9 still fits the 4 ms budget (about 3.8 ms) and 10 by 10 and up are shown over it.
+
 ## Why DF slows down, and our answer
 
 | Cause in DF (as widely reported by players) | Our answer |

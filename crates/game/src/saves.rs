@@ -9,6 +9,37 @@ use sim::World;
 pub const QUICK: &str = "quick";
 pub const AUTO: &str = "auto";
 
+/// The save name for a kind of save of a colony. Saves from before
+/// colonies had names are the bare kind.
+pub fn named(colony: &str, kind: &str) -> String {
+    match colony {
+        "" => kind.to_owned(),
+        _ => format!("{colony} {kind}"),
+    }
+}
+
+/// The colony and kind of a save name, the other way from [`named`].
+pub fn split(name: &str) -> (&str, &str) {
+    name.rsplit_once(' ').unwrap_or(("", name))
+}
+
+/// A colony name not yet used by any save in `dir`: `base`, else `base 2`
+/// and so on.
+pub fn free_colony(dir: &Path, base: &str) -> String {
+    let taken: Vec<String> = list(dir)
+        .into_iter()
+        .map(|s| split(&s.name).0.to_owned())
+        .collect();
+    (1..)
+        .map(|n| match n {
+            1 => base.to_owned(),
+            n => format!("{base} {n}"),
+        })
+        .find(|c| !taken.contains(c))
+        .expect("some name is free")
+}
+
+/// The folder saves went to before worlds had folders.
 pub fn user_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|h| Path::new(&h).join(".ring-legends").join("saves"))
 }
@@ -96,6 +127,23 @@ mod tests {
         std::fs::write(dir.join("notes.txt"), b"").unwrap();
         let names: Vec<_> = list(&dir).into_iter().map(|s| s.name).collect();
         assert_eq!(names, ["new", "old"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_names_carry_the_colony_and_a_second_colony_gets_a_number() {
+        assert_eq!(named("Kelmor", AUTO), "Kelmor auto");
+        assert_eq!(named("", QUICK), QUICK);
+        assert_eq!(split("Kelmor 2 auto"), ("Kelmor 2", AUTO));
+        assert_eq!(split(AUTO), ("", AUTO));
+        let dir = std::env::temp_dir().join(format!("rl-saves-free-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(free_colony(&dir, "Kelmor"), "Kelmor");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(path(&dir, &named("Kelmor", AUTO)), b"").unwrap();
+        std::fs::write(path(&dir, &named("Kelmor 2", QUICK)), b"").unwrap();
+        assert_eq!(free_colony(&dir, "Kelmor"), "Kelmor 3");
+        assert_eq!(free_colony(&dir, "Vaen"), "Vaen");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

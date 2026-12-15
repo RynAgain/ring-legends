@@ -4,13 +4,15 @@
 
 use std::fmt;
 
-use crate::World;
+use crate::{Atlas, World};
 
 const MAGIC: &[u8; 4] = b"RLSV";
 /// Bump whenever a saved type changes shape, so old saves are refused
 /// instead of misread.
 pub const SAVE_VERSION: u32 = 1;
 const HEADER: usize = MAGIC.len() + 4;
+const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
+pub const ATLAS_VERSION: u32 = 1;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum LoadError {
@@ -62,5 +64,30 @@ impl World {
             .check_invariants()
             .map_err(|v| LoadError::Corrupt(v.to_string()))?;
         Ok(world)
+    }
+}
+
+impl Atlas {
+    pub fn save_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(HEADER);
+        out.extend_from_slice(ATLAS_MAGIC);
+        out.extend_from_slice(&ATLAS_VERSION.to_le_bytes());
+        postcard::to_extend(self, out).expect("an atlas always serializes")
+    }
+
+    pub fn load_bytes(bytes: &[u8]) -> Result<Atlas, LoadError> {
+        if bytes.len() < HEADER || &bytes[..ATLAS_MAGIC.len()] != ATLAS_MAGIC {
+            return Err(LoadError::NotASave);
+        }
+        let version = u32::from_le_bytes(bytes[ATLAS_MAGIC.len()..HEADER].try_into().unwrap());
+        if version != ATLAS_VERSION {
+            return Err(LoadError::Version(version));
+        }
+        let (atlas, rest): (Atlas, _) = postcard::take_from_bytes(&bytes[HEADER..])
+            .map_err(|e| LoadError::Corrupt(e.to_string()))?;
+        if !rest.is_empty() || atlas.regions().len() != (atlas.size * atlas.size) as usize {
+            return Err(LoadError::Corrupt("world map has the wrong size".into()));
+        }
+        Ok(atlas)
     }
 }

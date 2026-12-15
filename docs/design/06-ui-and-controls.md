@@ -13,8 +13,10 @@ Goal: a DF-depth game you can play with a mouse within 10 minutes.
 
 | View | Purpose |
 |---|---|
-| Title | New world, continue the newest save, load any save, quit |
-| New world | The world map preview with the region under the pointer named; seed (type digits, Backspace, or New seed), world map size and play area size; Start colony |
+| Title | New world, continue the newest save (named with its colony and world), load, quit |
+| Load | Worlds newest first with their save counts and age, then Older saves; a world lists New colony here and its saves |
+| New world | The world map preview with the region under the pointer named; seed (type digits, Backspace, or New seed) and world map size; Create world |
+| Site | The world map with a marker (arrow keys, Shift for 8, or click); what the site offers; play area presets, - and +, and the expected tick cost; Settle here |
 | Map | Main play. Z-level slicing with a faded ghost of the level below and above, a toggle for x-ray cut-away |
 | Work grid | Citizens x job types priority grid |
 | Knowledge | Library catalogue, what the settlement knows, who knows what, what is lost |

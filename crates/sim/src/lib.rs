@@ -15,7 +15,10 @@ mod store;
 mod tile;
 mod world;
 
-pub use atlas::{ATLAS_SIZES, Atlas, Biome, HILLS_AT, MOUNTAINS_AT, Region, SEA_LEVEL};
+pub use atlas::{
+    ATLAS_SIZES, Atlas, Biome, HILLS_AT, MOUNTAINS_AT, Region, SEA_LEVEL, SiteInfo, WATER_REACH,
+    Water, place_name,
+};
 pub use command::{Area, Command, DigKind, DigOrder, Event, Labors, Priority, Select};
 pub use map::{CHUNK, Map};
 pub use pos::Pos;

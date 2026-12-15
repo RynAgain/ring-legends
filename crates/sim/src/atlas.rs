@@ -91,8 +91,32 @@ pub struct Region {
 pub struct Atlas {
     pub seed: u64,
     pub size: u32,
+    pub name: String,
     regions: Vec<Region>,
 }
+
+/// What a site to settle offers, from its region and the ones around it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SiteInfo {
+    /// Share of the ground under trees, 0 to 100.
+    pub trees: u8,
+    /// How much ore the stone holds, 0 to 100.
+    pub ore: u8,
+    pub water: Water,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Water {
+    River,
+    /// Within [`WATER_REACH`] regions.
+    Lake,
+    Coast,
+    NearRiver,
+    Dry,
+}
+
+/// How far, in regions, a site looks for water nearby.
+pub const WATER_REACH: i64 = 2;
 
 impl Atlas {
     pub fn generate(seed: u64, size: u32) -> Atlas {
@@ -133,8 +157,61 @@ impl Atlas {
         Atlas {
             seed,
             size,
+            name: place_name(seed),
             regions,
         }
+    }
+
+    /// Settling on water is refused; everything else can be settled.
+    pub fn can_settle(&self, x: u32, y: u32) -> bool {
+        x < self.size && y < self.size && !self.get(x, y).biome.is_water()
+    }
+
+    pub fn site(&self, x: u32, y: u32) -> SiteInfo {
+        let here = self.get(x, y);
+        let cover = match here.biome {
+            Biome::Forest => 55,
+            Biome::Wetland => 30,
+            Biome::Hills => 20,
+            Biome::Meadow => 10,
+            Biome::Steppe | Biome::Mountains => 4,
+            Biome::Tundra => 2,
+            Biome::Desert | Biome::Ocean | Biome::Lake => 0,
+        };
+        let trees = (cover as f32 * (0.5 + here.rain as f32 / 100.0)).min(100.0) as u8;
+        let above = here.height.saturating_sub(SEA_LEVEL) as f32 / 600.0;
+        let veins = layered(self.seed, 8, x as f32, y as f32, 6.0, 2);
+        let ore = if here.biome.is_water() {
+            0
+        } else {
+            ((veins * 0.6 + above * 0.5) * 100.0).clamp(0.0, 100.0) as u8
+        };
+        let mut water = if here.river { Water::River } else { Water::Dry };
+        for dy in -WATER_REACH..=WATER_REACH {
+            for dx in -WATER_REACH..=WATER_REACH {
+                let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                if nx < 0 || ny < 0 || nx >= self.size as i64 || ny >= self.size as i64 {
+                    continue;
+                }
+                let other = self.get(nx as u32, ny as u32);
+                let found = match other.biome {
+                    Biome::Lake => Water::Lake,
+                    Biome::Ocean => Water::Coast,
+                    _ if other.river => Water::NearRiver,
+                    _ => Water::Dry,
+                };
+                if rank(found) < rank(water) {
+                    water = found;
+                }
+            }
+        }
+        SiteInfo { trees, ore, water }
+    }
+
+    /// The seed for a colony settled at a site, so the same site of the
+    /// same world always starts the same way.
+    pub fn site_seed(&self, x: u32, y: u32) -> u64 {
+        hash(self.seed, 9, x as i64, y as i64)
     }
 
     pub fn get(&self, x: u32, y: u32) -> &Region {
@@ -144,6 +221,38 @@ impl Atlas {
     pub fn regions(&self) -> &[Region] {
         &self.regions
     }
+}
+
+fn rank(water: Water) -> u8 {
+    match water {
+        Water::River => 0,
+        Water::Lake => 1,
+        Water::Coast => 2,
+        Water::NearRiver => 3,
+        Water::Dry => 4,
+    }
+}
+
+const ONSETS: [&str; 16] = [
+    "b", "d", "g", "k", "l", "m", "n", "r", "s", "t", "v", "th", "dr", "br", "kh", "sk",
+];
+const VOWELS: [&str; 9] = ["a", "e", "i", "o", "u", "ae", "ai", "ou", "y"];
+const CODAS: [&str; 9] = ["", "", "n", "r", "l", "th", "nd", "m", "st"];
+
+/// A name of two or three syllables from our own syllable tables.
+pub fn place_name(seed: u64) -> String {
+    let pick = |k: i64, n: usize| (hash(seed, 10, k, 0) % n as u64) as usize;
+    let syllables = 2 + pick(0, 2);
+    let mut out = String::new();
+    for i in 0..syllables as i64 {
+        out.push_str(ONSETS[pick(1 + i * 3, ONSETS.len())]);
+        out.push_str(VOWELS[pick(2 + i * 3, VOWELS.len())]);
+        if i == syllables as i64 - 1 || pick(3 + i * 3, 3) == 0 {
+            out.push_str(CODAS[pick(3 + i * 3, CODAS.len())]);
+        }
+    }
+    out[..1].make_ascii_uppercase();
+    out
 }
 
 fn land_biome(height: u16, temperature: i8, rain: f32) -> Biome {
@@ -434,6 +543,50 @@ mod tests {
         for biome in Biome::ALL {
             assert!(seen.contains(&biome), "no {}", biome.name());
         }
+    }
+
+    #[test]
+    fn worlds_are_named_from_the_seed_in_letters_only() {
+        let a = Atlas::generate(11, 65);
+        assert_eq!(a.name, Atlas::generate(11, 65).name);
+        let names: std::collections::HashSet<_> = (0..40).map(place_name).collect();
+        assert!(names.len() > 35, "{} distinct of 40", names.len());
+        for n in &names {
+            assert!(
+                n.len() >= 3 && n.chars().all(|c| c.is_ascii_alphabetic()),
+                "{n}"
+            );
+            assert!(n.starts_with(|c: char| c.is_ascii_uppercase()));
+        }
+    }
+
+    #[test]
+    fn sites_read_trees_ore_and_water_from_the_land_around() {
+        let atlas = Atlas::generate(4, 129);
+        let all = || (0..atlas.size).flat_map(|y| (0..atlas.size).map(move |x| (x, y)));
+        let land: Vec<_> = all().filter(|&(x, y)| atlas.can_settle(x, y)).collect();
+        assert!(!atlas.can_settle(0, 0), "the sea cannot be settled");
+        let mean = |biome: Biome, f: &dyn Fn(SiteInfo) -> u32| {
+            let at: Vec<_> = land
+                .iter()
+                .filter(|&&(x, y)| atlas.get(x, y).biome == biome)
+                .collect();
+            at.iter().map(|&&(x, y)| f(atlas.site(x, y))).sum::<u32>() / at.len().max(1) as u32
+        };
+        let trees = |s: SiteInfo| s.trees as u32;
+        assert!(mean(Biome::Forest, &trees) > 3 * mean(Biome::Steppe, &trees).max(1));
+        let ore = |s: SiteInfo| s.ore as u32;
+        assert!(mean(Biome::Mountains, &ore) > mean(Biome::Meadow, &ore) + 10);
+        for &(x, y) in &land {
+            let site = atlas.site(x, y);
+            assert_eq!(site.water == Water::River, atlas.get(x, y).river);
+        }
+        let coast = land.iter().find(|&&(x, y)| {
+            !atlas.get(x, y).river && (x > 0 && atlas.get(x - 1, y).biome == Biome::Ocean)
+        });
+        let &(x, y) = coast.unwrap();
+        assert!(matches!(atlas.site(x, y).water, Water::Lake | Water::Coast));
+        assert_ne!(atlas.site_seed(x, y), atlas.site_seed(x + 1, y));
     }
 
     #[test]
