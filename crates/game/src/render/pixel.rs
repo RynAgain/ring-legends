@@ -1,5 +1,5 @@
-//! The hand-made code art: palette, tile shapes on a 16 pixel design grid
-//! and creature sprites. [`super::baked`] bakes these into the tiles drawn.
+//! The hand-made code art: palette, tile shapes and creature sprites, all
+//! 32 pixels a tile. [`super::baked`] bakes these into the tiles drawn.
 
 use super::{Goods, ItemLook, PlotLook, Rgb, TreeLook};
 use sim::{
@@ -7,9 +7,8 @@ use sim::{
     material,
 };
 
-/// Edge of the grid the tile shapes are drawn on; the baked art scales
-/// it up to its own pixel size.
-pub(super) const GRID: i32 = 16;
+/// Pixels per tile edge.
+pub const PX: i32 = 32;
 
 pub(super) const OPEN_DARK: Rgb = [18, 20, 28];
 pub(super) const GLYPH: Rgb = [235, 225, 195];
@@ -20,7 +19,7 @@ pub(super) const UNREACHABLE_BACK: Rgb = [150, 24, 24];
 
 pub(super) const STOCKPILE_HATCH: Rgb = [70, 120, 190];
 const FURROW: Rgb = [70, 50, 34];
-const SPROUT: Rgb = [96, 168, 72];
+const SPROUT: Rgb = [150, 214, 96];
 const GOODS_EDGE: Rgb = [20, 18, 16];
 const BED_FRAME: Rgb = [92, 60, 38];
 const BED_PILLOW: Rgb = [232, 226, 210];
@@ -44,28 +43,40 @@ fn item_glyph(kind: ItemKind) -> [u8; 5] {
     }
 }
 
-/// An item is its shape in its material's colour on a dark plate in the
-/// middle of the tile, with a dot in the corner when more lie under it.
+/// An item is its shape, drawn two pixels to a dot, in its material's
+/// colour on a dark plate in the middle of the tile, with a block in the
+/// corner when more lie under it.
 pub(super) fn item_pixel(look: ItemLook, px: i32, py: i32) -> Option<Rgb> {
-    if look.more && (11..=12).contains(&px) && (11..=12).contains(&py) {
-        return Some(goods_color(look.material));
+    let color = goods_color(look.material);
+    if look.more && (23..=27).contains(&px) && (23..=27).contains(&py) {
+        let edge = px == 23 || py == 23 || px == 27 || py == 27;
+        return Some(if edge { GOODS_EDGE } else { color });
     }
-    if !(4..=10).contains(&px) || !(4..=10).contains(&py) {
+    if !(9..=22).contains(&px) || !(9..=22).contains(&py) {
         return None;
     }
-    let (dx, dy) = (px - 5, py - 5);
-    let on = (0..5).contains(&dx)
-        && (0..5).contains(&dy)
-        && item_glyph(look.kind)[dy as usize] >> (4 - dx) & 1 == 1;
-    Some(if on {
-        goods_color(look.material)
+    let dot = |x: i32, y: i32| {
+        let (dx, dy) = ((x - 11).div_euclid(2), (y - 11).div_euclid(2));
+        (0..5).contains(&dx)
+            && (0..5).contains(&dy)
+            && item_glyph(look.kind)[dy as usize] >> (4 - dx) & 1 == 1
+    };
+    Some(if dot(px, py) {
+        if !dot(px, py - 1) || !dot(px - 1, py) {
+            scale(color, 1.18)
+        } else {
+            color
+        }
+    } else if dot(px - 1, py - 1) {
+        scale(GOODS_EDGE, 2.2)
     } else {
         GOODS_EDGE
     })
 }
 
 /// Top-left corners of the goods blocks, filled in this order.
-const GOODS_SLOTS: [(i32, i32); 4] = [(9, 9), (3, 9), (9, 3), (3, 3)];
+const GOODS_SLOTS: [(i32, i32); 4] = [(18, 18), (6, 18), (18, 6), (6, 6)];
+const GOODS_SIDE: i32 = 8;
 
 /// 3x5 digits 1 to 7, one row per entry, high bit on the left.
 const DIGITS: [[u8; 5]; 7] = [
@@ -79,12 +90,13 @@ const DIGITS: [[u8; 5]; 7] = [
 ];
 
 /// Colour of the priority digit in the tile's top-left corner, if this
-/// pixel belongs to it: a dark plate with the digit on top.
+/// pixel belongs to it: a dark plate with the digit on top, two pixels to
+/// a dot.
 pub(super) fn digit_pixel(level: u8, px: i32, py: i32, ink: Rgb, back: Rgb) -> Option<Rgb> {
-    if !(1..=5).contains(&px) || !(1..=7).contains(&py) {
+    if !(1..=9).contains(&px) || !(1..=13).contains(&py) {
         return None;
     }
-    let (dx, dy) = (px - 2, py - 2);
+    let (dx, dy) = ((px - 2).div_euclid(2), (py - 2).div_euclid(2));
     let on = (0..3).contains(&dx)
         && (0..5).contains(&dy)
         && DIGITS[usize::from(level - 1)][dy as usize] >> (2 - dx) & 1 == 1;
@@ -123,22 +135,37 @@ pub fn goods_color(m: MaterialId) -> Rgb {
     }
 }
 
+/// A bed seen from above: a wooden frame and headboard, a pillow, the
+/// sheet turned down and a striped blanket.
 fn bed_pixel(px: i32, py: i32) -> Option<Rgb> {
-    if !(3..=12).contains(&px) || !(2..=13).contains(&py) {
+    if !(6..=25).contains(&px) || !(3..=28).contains(&py) {
         return None;
     }
-    Some(if px == 3 || px == 12 || py == 2 || py == 13 {
+    Some(if px == 6 || px == 25 || py == 3 || py == 28 {
         BED_FRAME
     } else if py <= 5 {
-        BED_PILLOW
+        scale(BED_FRAME, 1.3)
+    } else if py <= 11 {
+        let pillow = (9..=22).contains(&px) && (6..=10).contains(&py);
+        match pillow {
+            true if px == 22 || py == 10 => scale(BED_PILLOW, 0.84),
+            true => BED_PILLOW,
+            false => scale(BED_PILLOW, 0.76),
+        }
+    } else if py <= 13 {
+        scale(BED_PILLOW, 0.94)
+    } else if py == 14 || px == 24 || py == 27 {
+        scale(BED_BLANKET, 0.72)
+    } else if py % 6 == 2 {
+        scale(BED_BLANKET, 1.22)
     } else {
         BED_BLANKET
     })
 }
 
-/// A workbench with a mark for what it makes in the middle.
+/// A workbench of planks with a mark for what it makes in the middle.
 fn bench_pixel(kind: WorkshopKind, px: i32, py: i32) -> Option<Rgb> {
-    if !(2..=13).contains(&px) || !(4..=11).contains(&py) {
+    if !(4..=27).contains(&px) || !(8..=23).contains(&py) {
         return None;
     }
     let mark = match kind {
@@ -151,10 +178,19 @@ fn bench_pixel(kind: WorkshopKind, px: i32, py: i32) -> Option<Rgb> {
         WorkshopKind::Kitchen => [236, 160, 64],
         WorkshopKind::Brewery => [150, 100, 40],
     };
-    Some(if px == 2 || px == 13 || py == 4 || py == 11 {
+    let in_mark = (12..=19).contains(&px) && (12..=19).contains(&py);
+    Some(if px == 4 || px == 27 || py == 8 || py == 23 {
         BENCH_FRAME
-    } else if (6..=9).contains(&px) && (6..=9).contains(&py) {
+    } else if in_mark && (px == 12 || px == 19 || py == 12 || py == 19) {
+        scale(mark, 0.62)
+    } else if in_mark && py == 13 {
+        scale(mark, 1.2)
+    } else if in_mark {
         mark
+    } else if py == 13 || py == 18 {
+        scale(BENCH_TOP, 0.84)
+    } else if py == 22 {
+        scale(BENCH_TOP, 0.7)
     } else {
         BENCH_TOP
     })
@@ -162,23 +198,31 @@ fn bench_pixel(kind: WorkshopKind, px: i32, py: i32) -> Option<Rgb> {
 
 /// A chair seen from above: a seat with a back along the top.
 fn chair_pixel(px: i32, py: i32) -> Option<Rgb> {
-    if !(4..=11).contains(&px) || !(3..=12).contains(&py) {
+    if !(9..=22).contains(&px) || !(6..=25).contains(&py) {
         return None;
     }
-    Some(if py <= 4 || px == 4 || px == 11 || py == 12 {
+    Some(if py <= 9 || px == 9 || px == 22 || py == 25 {
         BENCH_FRAME
+    } else if py == 10 {
+        scale(BENCH_TOP, 0.72)
+    } else if py == 17 {
+        scale(BENCH_TOP, 0.86)
     } else {
         BENCH_TOP
     })
 }
 
-/// A table seen from above: a wide top with a dark rim.
+/// A table seen from above: a wide plank top with a dark rim.
 fn table_pixel(px: i32, py: i32) -> Option<Rgb> {
-    if !(1..=14).contains(&px) || !(3..=12).contains(&py) {
+    if !(2..=29).contains(&px) || !(6..=25).contains(&py) {
         return None;
     }
-    Some(if px == 1 || px == 14 || py == 3 || py == 12 {
+    Some(if px == 2 || px == 29 || py == 6 || py == 25 {
         BENCH_FRAME
+    } else if py == 12 || py == 19 {
+        scale(BENCH_TOP, 0.86)
+    } else if py == 24 {
+        scale(BENCH_TOP, 0.72)
     } else {
         BENCH_TOP
     })
@@ -216,16 +260,24 @@ pub fn zone_color(kind: ZoneKind) -> Rgb {
     }
 }
 
-/// Colour of a goods block if this pixel belongs to one.
+/// Colour of a goods block if this pixel belongs to one, lit from the top
+/// left.
 pub(super) fn goods_pixel(goods: Goods, px: i32, py: i32) -> Option<Rgb> {
+    let last = GOODS_SIDE - 1;
     GOODS_SLOTS[..usize::from(goods.fill)]
         .iter()
-        .find(|&&(x, y)| (x..x + 4).contains(&px) && (y..y + 4).contains(&py))
+        .find(|&&(x, y)| (x..x + GOODS_SIDE).contains(&px) && (y..y + GOODS_SIDE).contains(&py))
         .map(|&(x, y)| {
-            if px == x || py == y || px == x + 3 || py == y + 3 {
+            let (dx, dy) = (px - x, py - y);
+            let c = goods_color(goods.material);
+            if dx == 0 || dy == 0 || dx == last || dy == last {
                 GOODS_EDGE
+            } else if dx == 1 || dy == 1 {
+                scale(c, 1.2)
+            } else if dx == last - 1 || dy == last - 1 {
+                scale(c, 0.76)
             } else {
-                goods_color(goods.material)
+                c
             }
         })
 }
@@ -258,27 +310,41 @@ pub(super) fn noise(x: i32, y: i32, z: i32) -> u32 {
 }
 
 pub(super) fn is_stair_glyph(px: i32, py: i32) -> bool {
-    (3..=12).contains(&px)
-        && (3..=12).contains(&py)
-        && ((px - py).abs() <= 0 || (px + py - 15).abs() <= 0)
+    (6..=25).contains(&px)
+        && (6..=25).contains(&py)
+        && ((px - py).abs() <= 1 || (px + py - (PX - 1)).abs() <= 1)
 }
 
+/// The outline of a triangle pointing up, two pixels thick.
 pub(super) fn is_ramp_glyph(px: i32, py: i32) -> bool {
-    (4..=11).contains(&py)
-        && (2 * px - 15).abs() <= 2 * (py - 4) + 1
-        && (py == 11 || (2 * px - 15).abs() >= 2 * (py - 4) - 1)
+    let w = (2 * px - (PX - 1)).abs();
+    (8..=23).contains(&py) && w <= 2 * (py - 8) + 1 && (py >= 22 || w >= 2 * (py - 8) - 3)
 }
 
-/// Dark furrows every fourth row, with a plant on each furrow: a green
-/// sprout while growing, then the crop's colour once ripe.
+/// Dark furrows every eighth row, with a plant on each furrow: a green
+/// sprout while growing, then a round crop in its colour once ripe.
 pub(super) fn plot_pixel(look: PlotLook, px: i32, py: i32) -> Option<Rgb> {
-    let furrow = py % 4 == 1;
-    let plant = furrow && px % 4 == 2;
-    match look.crop {
-        Some(kind) if plant || (look.ripe && furrow && px % 4 == 1) => {
-            Some(if look.ripe { crop_color(kind) } else { SPROUT })
-        }
-        _ => furrow.then_some(FURROW),
+    let (fx, fy) = (px % 8, py % 8);
+    let furrow = match fy {
+        2 => Some(FURROW),
+        3 => Some(scale(FURROW, 0.78)),
+        _ => None,
+    };
+    let Some(kind) = look.crop else {
+        return furrow;
+    };
+    if look.ripe {
+        let crop = crop_color(kind);
+        return match (fx, fy) {
+            (3, 0) | (4, 0) | (3..=5, 1) => Some(scale(crop, 1.18)),
+            (2..=5, 2) | (3..=4, 3) => Some(crop),
+            _ => furrow,
+        };
+    }
+    match (fx, fy) {
+        (2, 0) | (6, 0) | (3, 0) | (5, 0) | (4, 1) | (4, 2) => Some(SPROUT),
+        (3, 1) | (5, 1) => Some(scale(SPROUT, 0.7)),
+        _ => furrow,
     }
 }
 
@@ -292,32 +358,31 @@ pub fn crop_color(kind: CropKind) -> Rgb {
 /// A sapling is a small tuft, a grown tree a round crown over a trunk.
 /// Trees marked for felling get notched corners.
 pub(super) fn tree_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
-    let edge = |v: i32| !(2..=GRID - 3).contains(&v);
-    let corner = edge(px) && edge(py);
-    if look.marked && corner {
+    let edge = |v: i32| !(4..=PX - 5).contains(&v);
+    if look.marked && edge(px) && edge(py) {
         return Some(FELL_MARK);
     }
-    let (dx, dy) = (px * 2 - (GRID - 1), py * 2 - (GRID - 1));
+    let (dx, dy) = (px * 2 - (PX - 1), py * 2 - (PX - 1));
     let d2 = dx * dx + dy * dy;
     if look.grown {
-        if d2 <= 13 * 13 {
-            Some(if d2 > 11 * 11 { LEAVES_DARK } else { LEAVES })
-        } else if (7..=8).contains(&px) && py >= 13 {
+        if d2 <= 26 * 26 {
+            Some(if d2 > 22 * 22 { LEAVES_DARK } else { LEAVES })
+        } else if (14..=17).contains(&px) && py >= 26 {
             Some(TRUNK)
         } else {
             None
         }
-    } else if d2 <= 5 * 5 {
+    } else if d2 <= 10 * 10 {
         Some(LEAVES)
     } else {
-        ((7..=8).contains(&px) && (11..=12).contains(&py)).then_some(TRUNK)
+        ((15..=16).contains(&px) && (21..=25).contains(&py)).then_some(TRUNK)
     }
 }
 
 /// The ground a grown tree's crown shades, offset down and to the right.
 pub(super) fn tree_shadow(px: i32, py: i32) -> bool {
-    let (dx, dy) = (px * 2 - (GRID + 2), py * 2 - (GRID + 2));
-    dx * dx + dy * dy <= 13 * 13
+    let (dx, dy) = (px * 2 - (PX + 5), py * 2 - (PX + 5));
+    dx * dx + dy * dy <= 26 * 26
 }
 
 /// Lights a crown from the top left and clumps its leaves, varied per tree.
@@ -331,9 +396,11 @@ pub(super) fn shade_leaf(c: Rgb, seed: u32, px: i32, py: i32) -> Rgb {
     } else {
         hue
     };
-    let light = 1.18 - (px + py) as f32 / (2 * GRID) as f32 * 0.42;
-    let clump = noise(px / 3 + seed as i32, py / 3, 9) % 4;
-    scale(base, light * (0.9 + clump as f32 * 0.06))
+    let light = 1.18 - (px + py) as f32 / (2 * PX) as f32 * 0.42;
+    let clump = noise(px / 4 + seed as i32, py / 4, 9) % 4;
+    let glint = noise(px + seed as i32, py, 13).is_multiple_of(17) && c == LEAVES;
+    let c = scale(base, light * (0.88 + clump as f32 * 0.07));
+    if glint { scale(c, 1.25) } else { c }
 }
 
 /// Tame animals are drawn paler than their wild kin.
@@ -351,82 +418,146 @@ pub fn animal_color(species: Species, tame: bool) -> [u8; 3] {
 }
 
 /// Sprites are drawn on a grid of this many pixels a side.
-pub const SPRITE: usize = 16;
+pub const SPRITE: usize = 32;
 
 const CITIZEN: [&str; SPRITE] = [
-    "................",
-    "......oooo......",
-    ".....ohhhho.....",
-    ".....ohsshho....",
-    ".....osssso.....",
-    "......osso......",
-    "....oottttoo....",
-    "...otttttttto...",
-    "...otdttttdto...",
-    "...osottttoso...",
-    "....oddddddo....",
-    ".....otddto.....",
-    ".....ot..to.....",
-    ".....ob..bo.....",
-    ".....oo..oo.....",
-    "................",
+    "................................",
+    "................................",
+    "...........oooooooooo...........",
+    ".........oohhhhhhhhhhoo.........",
+    "........ohhhHHhhhhHHhhho........",
+    "........ohhHHhhhhhhHHhho........",
+    ".......ohhhhhhhhhhhhhhhho.......",
+    ".......ohhhhsssssssshhhho.......",
+    ".......ohssssssssssssssho.......",
+    ".......ohssessssssssessho.......",
+    ".......oSssessssssssessSo.......",
+    "........oSssssssssssssSo........",
+    ".........oSSssssssssSSo.........",
+    "..........ooSSSSSSSSoo..........",
+    ".......ooooottttttttooooo.......",
+    "......ottttttTTttTTtttttto......",
+    ".....otttttttTttttTttttttto.....",
+    ".....ottdttttttttttttttdtto.....",
+    "....ottdotttttdttdtttttodtto....",
+    "....otddotttttdttdtttttoddto....",
+    "....otdoottttddttddttttoodto....",
+    "....ossollllllkkkkllllllosso....",
+    "....oSSoopppppPppPpppppooSSo....",
+    ".....oo.oppppPppppPppppo.oo.....",
+    "........oppppppooppppppo........",
+    "........opppppo..opppppo........",
+    "........oppPppo..oppPppo........",
+    "........obbbbbo..obbbbbo........",
+    ".......obbbbbbo..obbbbbbo.......",
+    ".......oooooooo..oooooooo.......",
+    "................................",
+    "................................",
 ];
 
 const FERNSTAG: [&str; SPRITE] = [
-    "................",
-    "..........a..a..",
-    "..........aa.a..",
-    "...........aaa..",
-    "...........obbo.",
-    "..........obbbeo",
-    "..oooooooobbboo.",
-    ".obbbbbbbbbbbo..",
-    ".obbbbbbbbbbo...",
-    "..obwwwwwwbbo...",
-    "..obo.....obo...",
-    "..obo.....obo...",
-    "..obo.....obo...",
-    "..oo......oo....",
-    "................",
-    "................",
+    "................................",
+    "....................a.....a.....",
+    "....................a..a..a.a...",
+    ".....................a.a.a.a....",
+    "......................aaaa......",
+    ".......................aa.......",
+    "......................oooo......",
+    ".....................obbbbo.....",
+    "....................obbbbebo....",
+    "....................obbbbbbbo...",
+    "...................obbbbbbbbbo..",
+    "...................obbbbboooo...",
+    "..................obbbbbo.......",
+    ".....oo..........obbbbbo........",
+    "....owwooooooooooobbbbbo........",
+    "....owbbbbbbbbbbbbbbbbbo........",
+    "...obbbbbbbbbbbbbbbbbbbo........",
+    "...obbbbbbbbbbbbbbbbbbo.........",
+    "...obbbbbbbbbbbbbbbbbbo.........",
+    "...obbdbbbbbbbbbbbbbbbo.........",
+    "....obddwwwwwwwwwwdbbo..........",
+    ".....obbooooooooooobbo..........",
+    ".....obbo.......obbobo..........",
+    ".....obo........obo.obo.........",
+    ".....obo........obo..obo........",
+    "....obo.........obo..obo........",
+    "....obo.........obo...obo.......",
+    "....obo.........obo...obo.......",
+    "....oko.........oko...oko.......",
+    "....ooo.........ooo...ooo.......",
+    "................................",
+    "................................",
 ];
 
 const BURROWHOP: [&str; SPRITE] = [
-    "................",
-    "................",
-    "................",
-    "................",
-    "..........oo....",
-    ".........owo....",
-    "........owo.....",
-    "....oooooobbo...",
-    "...obbbbbbbbeo..",
-    "..obbbbbbbbbbo..",
-    "..wbbbbbbbbbo...",
-    "...obwwwwwbo....",
-    "....oo...oo.....",
-    "................",
-    "................",
-    "................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "..................oo.oo.........",
+    ".................owwoowo........",
+    ".................owwoowo........",
+    ".................owbowbo........",
+    ".................obbobbo........",
+    "................obbbbbbbo.......",
+    "...............obbbbbbebo.......",
+    "..........oooooobbbbbbbbbo......",
+    "........oobbbbbbbbbbbbbbpo......",
+    ".......obbbbbbbbbbbbbbbbo.......",
+    "......obbbbbbbbbbbbbbbbo........",
+    ".....wwbbbbbbbbbbbbbbbbo........",
+    "....owwwbbbbbbbbbbbbbbo.........",
+    ".....wwbbbbbbbbbbbbbbbo.........",
+    "......obdbbbbwwwwwwbbo..........",
+    ".......obbbbooooooobbo..........",
+    "......obbbbbo.....obbo..........",
+    "......ooooooo.....oooo..........",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
 ];
 
 const TUSKHOG: [&str; SPRITE] = [
-    "................",
-    "................",
-    "................",
-    "................",
-    "...oooooooooo...",
-    "..obbbbbbbbbbo..",
-    ".obbbbbbbbbbbbo.",
-    ".obbbbbbbbbbbebo",
-    ".obbbbbbbbbbbbwo",
-    "..obbbbbbbbbbwo.",
-    "..obo..obo.obo..",
-    "..obo..obo.obo..",
-    "..oo...oo..oo...",
-    "................",
-    "................",
-    "................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "........o.o.o.o.................",
+    ".......oooooooooooooo...........",
+    ".....oobbbbbbbbbbbbbboo.........",
+    "....obbbbbbbbbbbbbbbbbboo.......",
+    "...obbbbbbbbbbbbbbbbbbbbboo.....",
+    "..obbbbbbbbbbbbbbbbbbbbbbbbo....",
+    "..obbbbbbbbbbbbbbbbbbbbbbebo....",
+    ".obbbbbbbbbbbbbbbbbbbbbbbbbboo..",
+    ".obbbbbbbbbbbbbbbbbbbbbbbbbbbpo.",
+    ".obbbbbbbbbbbbbbbbbbbbbbbbbbbpo.",
+    "..obbbbbbbbbbbbbbbbbbbbbbbbwwo..",
+    "..obdbbbbbbbbbbbbbbbbbbbbbbwo...",
+    "...obddbbbbbbbbbbbbbbbbbbdbo....",
+    "....obbddddddddddddddddddbo.....",
+    ".....obbboooooooooooobbbbo......",
+    ".....obbbo.........obbbbo.......",
+    ".....obbbo.........obbbo........",
+    ".....obbbo.........obbbo........",
+    ".....obbbo.........obbbo........",
+    ".....okkko.........okkko........",
+    ".....ooooo.........ooooo........",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
 ];
 
 /// RGBA pixels of a sprite drawn from `art`, one character a pixel; `.`
@@ -454,9 +585,17 @@ pub fn citizen_sprite() -> Vec<u8> {
         &[
             ('o', [24, 20, 26]),
             ('h', [92, 58, 34]),
+            ('H', [132, 90, 54]),
             ('s', [232, 186, 150]),
+            ('S', [196, 146, 114]),
+            ('e', [30, 24, 24]),
             ('t', tunic),
+            ('T', mix(tunic, [255; 3], 0.3)),
             ('d', scale(tunic, 0.62)),
+            ('l', [70, 48, 32]),
+            ('k', [200, 170, 80]),
+            ('p', [64, 60, 70]),
+            ('P', [92, 88, 100]),
             ('b', [70, 48, 32]),
         ],
         tunic,
@@ -475,6 +614,9 @@ pub fn animal_sprite(species: Species, tame: bool) -> Vec<u8> {
         &[
             ('o', scale(body, 0.35)),
             ('b', body),
+            ('d', scale(body, 0.72)),
+            ('k', scale(body, 0.5)),
+            ('p', [70, 40, 40]),
             ('w', mix(body, [250, 244, 230], 0.6)),
             ('e', [16, 14, 14]),
             ('a', [226, 208, 170]),
@@ -489,8 +631,6 @@ mod tests {
     use crate::render::*;
     use sim::{Map, Pos, Rng, Shape, Tile};
     use std::sync::OnceLock;
-
-    const PX: i32 = baked::PX;
 
     fn art() -> &'static Baked {
         static ART: OnceLock<Baked> = OnceLock::new();
@@ -507,9 +647,9 @@ mod tests {
             grown: false,
             marked: true,
         };
-        assert!(tree_pixel(grown, 4, 7).is_some());
-        assert_eq!(tree_pixel(sapling, 4, 7), None);
-        assert!(tree_pixel(sapling, 7, 7).is_some());
+        assert!(tree_pixel(grown, 8, 14).is_some());
+        assert_eq!(tree_pixel(sapling, 8, 14), None);
+        assert!(tree_pixel(sapling, 15, 15).is_some());
         assert_eq!(tree_pixel(sapling, 0, 0), Some(FELL_MARK));
         assert_eq!(tree_pixel(grown, 0, 0), None);
     }
@@ -540,7 +680,7 @@ mod tests {
             "a roof turns grass to earth"
         );
         let near = pixel(&map, &out, 4, 10, 0, 8);
-        let far = pixel(&map, &out, 4, 10, 15, 8);
+        let far = pixel(&map, &out, 4, 10, PX - 1, 8);
         assert!(
             brightness(near) < brightness(far) * 8 / 10,
             "{near:?} against {far:?}"
@@ -555,15 +695,15 @@ mod tests {
             more: false,
         };
         let wood = goods_color(material::WOOD);
-        assert_eq!(item_pixel(chair, 5, 5), Some(wood));
-        assert_eq!(item_pixel(chair, 6, 5), Some(GOODS_EDGE));
-        assert_eq!(item_pixel(chair, 4, 4), Some(GOODS_EDGE));
-        assert_eq!(item_pixel(chair, 12, 12), None);
+        assert_eq!(item_pixel(chair, 12, 12), Some(wood));
+        assert_eq!(item_pixel(chair, 14, 11), Some(GOODS_EDGE));
+        assert_eq!(item_pixel(chair, 9, 9), Some(GOODS_EDGE));
+        assert_eq!(item_pixel(chair, 25, 25), None);
         let pile = ItemLook {
             more: true,
             ..chair
         };
-        assert_eq!(item_pixel(pile, 12, 12), Some(wood));
+        assert_eq!(item_pixel(pile, 25, 25), Some(wood));
         let shapes: std::collections::BTreeSet<_> =
             ItemKind::ALL.into_iter().map(item_glyph).collect();
         assert_eq!(shapes.len(), ItemKind::ALL.len());
@@ -609,9 +749,7 @@ mod tests {
         out
     }
 
-    /// The pixel at (`px`, `py`) on the design grid of tile (`x`, `y`).
     fn pixel(map: &Map, out: &[u8], x: i32, y: i32, px: i32, py: i32) -> Rgb {
-        let (px, py) = (px * PX / GRID, py * PX / GRID);
         let row = (map.size().0 * PX) as usize;
         let i = ((y * PX + py) as usize * row + (x * PX + px) as usize) * 4;
         [out[i], out[i + 1], out[i + 2]]
@@ -686,12 +824,12 @@ mod tests {
         let plain = level(&map, 7, &[]);
         let marked = level(&map, 7, &[(p, mark(DigKind::Channel))]);
         assert_ne!(
-            pixel(&map, &plain, 3, 3, 9, 9),
-            pixel(&map, &marked, 3, 3, 9, 9)
+            pixel(&map, &plain, 3, 3, 16, 16),
+            pixel(&map, &marked, 3, 3, 16, 16)
         );
         assert_eq!(
-            pixel(&map, &plain, 4, 3, 9, 9),
-            pixel(&map, &marked, 4, 3, 9, 9)
+            pixel(&map, &plain, 4, 3, 16, 16),
+            pixel(&map, &marked, 4, 3, 16, 16)
         );
         assert_eq!(
             pixel(&map, &marked, 3, 3, 0, 0),
@@ -710,8 +848,8 @@ mod tests {
         };
         let planned = level(&map, 7, &[(p, plan)]);
         assert_eq!(
-            pixel(&map, &plain, 3, 3, 9, 9),
-            pixel(&map, &planned, 3, 3, 9, 9)
+            pixel(&map, &plain, 3, 3, 16, 16),
+            pixel(&map, &planned, 3, 3, 16, 16)
         );
         assert_eq!(pixel(&map, &planned, 3, 3, 0, 0), dig_color(DigKind::Floor));
     }
@@ -742,7 +880,7 @@ mod tests {
                 },
             )],
         );
-        assert_eq!(pixel(&map, &one, 3, 3, 3, 2), dig_color(DigKind::Floor));
+        assert_eq!(pixel(&map, &one, 3, 3, 4, 2), dig_color(DigKind::Floor));
         assert_eq!(pixel(&map, &one, 3, 3, 2, 2), DIGIT_BACK);
         assert_eq!(pixel(&map, &seven, 3, 3, 2, 2), dig_color(DigKind::Floor));
     }
@@ -752,8 +890,8 @@ mod tests {
         let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
         map.set(Pos::new(2, 2, 3), Tile::new(material::ORE, Shape::Wall));
         let out = level(&map, 3, &[]);
-        let ore: Vec<Rgb> = (0..GRID)
-            .flat_map(|py| (0..GRID).map(move |px| (px, py)))
+        let ore: Vec<Rgb> = (0..PX)
+            .flat_map(|py| (0..PX).map(move |px| (px, py)))
             .map(|(px, py)| pixel(&map, &out, 2, 2, px, py))
             .collect();
         assert!(
@@ -795,10 +933,10 @@ mod tests {
         let two = Goods::new(material::ORE, 15).unwrap();
         let out = ground(&map, 8, &[], &[(p, two)]);
         let ore = goods_color(material::ORE);
-        assert_eq!(pixel(&map, &out, 3, 3, 10, 10), ore);
-        assert_eq!(pixel(&map, &out, 3, 3, 4, 10), ore);
-        assert_eq!(pixel(&map, &out, 3, 3, 9, 9), GOODS_EDGE);
-        assert_ne!(pixel(&map, &out, 3, 3, 10, 4), ore, "third slot is empty");
+        assert_eq!(pixel(&map, &out, 3, 3, 21, 21), ore);
+        assert_eq!(pixel(&map, &out, 3, 3, 9, 21), ore);
+        assert_eq!(pixel(&map, &out, 3, 3, 18, 18), GOODS_EDGE);
+        assert_ne!(pixel(&map, &out, 3, 3, 21, 9), ore, "third slot is empty");
     }
 
     #[test]
@@ -825,9 +963,10 @@ mod tests {
         map.set(Pos::new(2, 2, 8), seen(Shape::Stair));
         map.set(Pos::new(5, 2, 8), seen(Shape::Ramp));
         let out = level(&map, 8, &[]);
-        assert_eq!(pixel(&map, &out, 2, 2, 3, 3), GLYPH);
-        assert_eq!(pixel(&map, &out, 5, 2, 7, 4), GLYPH);
-        assert_ne!(pixel(&map, &out, 6, 2, 3, 3), GLYPH);
+        assert_eq!(pixel(&map, &out, 2, 2, 6, 6), GLYPH);
+        assert_eq!(pixel(&map, &out, 5, 2, 15, 8), GLYPH);
+        assert_ne!(pixel(&map, &out, 5, 2, 15, 15), GLYPH, "ramps are hollow");
+        assert_ne!(pixel(&map, &out, 6, 2, 6, 6), GLYPH);
     }
 
     #[test]
@@ -881,24 +1020,24 @@ mod tests {
             pixel(&map, &plain, 5, 5, 1, 1),
             pixel(&map, &zoned, 5, 5, 1, 1)
         );
-        assert_eq!(pixel(&map, &zoned, 2, 1, 6, 4), BED_PILLOW);
-        assert_eq!(pixel(&map, &zoned, 2, 1, 6, 9), BED_BLANKET);
-        assert_eq!(pixel(&map, &zoned, 2, 1, 3, 9), BED_FRAME);
+        assert_eq!(pixel(&map, &zoned, 2, 1, 12, 8), BED_PILLOW);
+        assert_eq!(pixel(&map, &zoned, 2, 1, 12, 21), BED_BLANKET);
+        assert_eq!(pixel(&map, &zoned, 2, 1, 6, 20), BED_FRAME);
         assert_ne!(
-            pixel(&map, &zoned, 4, 4, 3, 5),
-            pixel(&map, &plain, 4, 4, 3, 5)
+            pixel(&map, &zoned, 4, 4, 6, 12),
+            pixel(&map, &plain, 4, 4, 6, 12)
         );
-        assert_ne!(pixel(&map, &zoned, 4, 4, 6, 4), BED_PILLOW);
-        assert_eq!(pixel(&map, &zoned, 6, 1, 2, 8), BENCH_FRAME);
-        assert_eq!(pixel(&map, &zoned, 6, 1, 4, 8), BENCH_TOP);
-        assert_eq!(pixel(&map, &zoned, 6, 1, 7, 7), [230, 120, 40]);
+        assert_ne!(pixel(&map, &zoned, 4, 4, 12, 8), BED_PILLOW);
+        assert_eq!(pixel(&map, &zoned, 6, 1, 4, 16), BENCH_FRAME);
+        assert_eq!(pixel(&map, &zoned, 6, 1, 8, 16), BENCH_TOP);
+        assert_eq!(pixel(&map, &zoned, 6, 1, 15, 15), [230, 120, 40]);
         assert_ne!(
-            pixel(&map, &zoned, 1, 5, 1, 4),
-            pixel(&map, &plain, 1, 5, 1, 4)
+            pixel(&map, &zoned, 1, 5, 2, 6),
+            pixel(&map, &plain, 1, 5, 2, 6)
         );
         assert_eq!(
-            pixel(&map, &zoned, 1, 5, 7, 7),
-            pixel(&map, &plain, 1, 5, 7, 7)
+            pixel(&map, &zoned, 1, 5, 15, 15),
+            pixel(&map, &plain, 1, 5, 15, 15)
         );
     }
 }

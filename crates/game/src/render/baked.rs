@@ -4,7 +4,7 @@
 //! blends pixels instead of working each one out.
 
 use super::pixel::{
-    DIGIT_BACK, GLYPH, GRID, OPEN_DARK, SPRITE, STOCKPILE_HATCH, UNKNOWN, UNREACHABLE_BACK,
+    DIGIT_BACK, GLYPH, OPEN_DARK, PX, SPRITE, STOCKPILE_HATCH, UNKNOWN, UNREACHABLE_BACK,
     animal_sprite, citizen_sprite, dig_color, digit_pixel, goods_color, goods_pixel, is_ramp_glyph,
     is_stair_glyph, item_pixel, material_color, mix, noise, piece_frame, piece_pixel, plot_pixel,
     scale, shade_leaf, tree_pixel, tree_shadow, zone_color,
@@ -14,8 +14,6 @@ use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Species, Tile, ZoneKind
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-/// Pixels per tile edge.
-pub const PX: i32 = 32;
 const AREA: usize = (PX * PX) as usize;
 /// Ground sheets repeat every this many tiles.
 const SHEET_TILES: i32 = 16;
@@ -73,8 +71,7 @@ impl Default for Baked {
 impl Baked {
     pub fn new() -> Baked {
         let walls = |bits: usize| [0, 1, 2, 3].map(|i| bits >> i & 1 == 1);
-        let glyph =
-            |on: fn(i32, i32) -> bool| overlay(|_, _, dx, dy| on(dx, dy).then_some((GLYPH, 255)));
+        let glyph = |on: fn(i32, i32) -> bool| overlay(|dx, dy| on(dx, dy).then_some((GLYPH, 255)));
         Baked {
             sheets: Mutex::default(),
             layers: Mutex::default(),
@@ -201,15 +198,15 @@ impl Art for Baked {
     }
 
     fn sprite_px(&self) -> usize {
-        SPRITE * (PX / GRID) as usize
+        SPRITE
     }
 
     fn citizen(&self) -> Vec<u8> {
-        upscale(&citizen_sprite(), SPRITE, (PX / GRID) as usize)
+        citizen_sprite()
     }
 
     fn animal(&self, species: Species, tame: bool) -> Vec<u8> {
-        upscale(&animal_sprite(species, tame), SPRITE, (PX / GRID) as usize)
+        animal_sprite(species, tame)
     }
 }
 
@@ -245,13 +242,12 @@ fn apply_shade(out: &mut [Rgb], shade: &Shade) {
     }
 }
 
-/// An overlay from what each pixel shows, given its tile pixel (`x`, `y`)
-/// and the same place on the shapes' design grid (`dx`, `dy`).
-fn overlay(at: impl Fn(i32, i32, i32, i32) -> Option<(Rgb, u8)>) -> Overlay {
+/// An overlay from what each pixel (`x`, `y`) of a tile shows.
+fn overlay(at: impl Fn(i32, i32) -> Option<(Rgb, u8)>) -> Overlay {
     let mut out = Vec::new();
     for y in 0..PX {
         for x in 0..PX {
-            if let Some((c, a)) = at(x, y, x * GRID / PX, y * GRID / PX) {
+            if let Some((c, a)) = at(x, y) {
                 out.push(((y * PX + x) as u16, c, a));
             }
         }
@@ -261,28 +257,26 @@ fn overlay(at: impl Fn(i32, i32, i32, i32) -> Option<(Rgb, u8)>) -> Overlay {
 
 fn bake_layer(layer: Layer) -> Overlay {
     match layer {
-        Layer::Stockpile => {
-            overlay(|x, y, _, _| ((x + y) % 8 < 2).then_some((STOCKPILE_HATCH, 128)))
-        }
-        Layer::Zone(kind) => overlay(|_, _, _, _| Some((zone_color(kind), 64))),
-        Layer::Plot(look) => overlay(|_, _, dx, dy| plot_pixel(look, dx, dy).map(|c| (c, 255))),
-        Layer::Tree(look, seed) => overlay(|_, _, dx, dy| {
+        Layer::Stockpile => overlay(|x, y| ((x + y) % 8 < 2).then_some((STOCKPILE_HATCH, 128))),
+        Layer::Zone(kind) => overlay(|_, _| Some((zone_color(kind), 64))),
+        Layer::Plot(look) => overlay(|dx, dy| plot_pixel(look, dx, dy).map(|c| (c, 255))),
+        Layer::Tree(look, seed) => overlay(|dx, dy| {
             tree_pixel(look, dx, dy)
                 .map(|c| (shade_leaf(c, seed, dx, dy), 255))
                 .or((look.grown && tree_shadow(dx, dy)).then_some(([0; 3], 82)))
         }),
-        Layer::Piece(piece) => overlay(|_, _, dx, dy| piece_pixel(piece, dx, dy).map(|c| (c, 255))),
-        Layer::Site(Piece::Furniture(f)) => overlay(|_, _, dx, dy| {
+        Layer::Piece(piece) => overlay(|dx, dy| piece_pixel(piece, dx, dy).map(|c| (c, 255))),
+        Layer::Site(Piece::Furniture(f)) => overlay(|dx, dy| {
             let frame = piece_frame(f);
-            (piece_pixel(f, dx, dy) == Some(frame) && (dx + dy) % 4 < 2).then_some((frame, 179))
+            (piece_pixel(f, dx, dy) == Some(frame) && (dx + dy) % 6 < 3).then_some((frame, 179))
         }),
-        Layer::Site(Piece::Wall) => overlay(|_, _, dx, dy| {
-            let inside = (1..GRID - 1).contains(&dx) && (1..GRID - 1).contains(&dy);
-            let ring = dx == 1 || dy == 1 || dx == GRID - 2 || dy == GRID - 2;
+        Layer::Site(Piece::Wall) => overlay(|dx, dy| {
+            let inside = (2..PX - 2).contains(&dx) && (2..PX - 2).contains(&dy);
+            let ring = dx <= 3 || dy <= 3 || dx >= PX - 4 || dy >= PX - 4;
             (inside && ring && (dx + dy) % 4 < 2).then_some((goods_color(material::BLOCK), 204))
         }),
-        Layer::Goods(goods) => overlay(|_, _, dx, dy| goods_pixel(goods, dx, dy).map(|c| (c, 255))),
-        Layer::Item(item) => overlay(|_, _, dx, dy| item_pixel(item, dx, dy).map(|c| (c, 255))),
+        Layer::Goods(goods) => overlay(|dx, dy| goods_pixel(goods, dx, dy).map(|c| (c, 255))),
+        Layer::Item(item) => overlay(|dx, dy| item_pixel(item, dx, dy).map(|c| (c, 255))),
         Layer::Mark(mark) => {
             let back = if mark.unreachable {
                 UNREACHABLE_BACK
@@ -290,11 +284,11 @@ fn bake_layer(layer: Layer) -> Overlay {
                 DIGIT_BACK
             };
             let color = dig_color(mark.kind);
-            overlay(move |_, _, dx, dy| {
-                let edge = dx == 0 || dy == 0 || dx == GRID - 1 || dy == GRID - 1;
+            overlay(move |dx, dy| {
+                let edge = dx <= 1 || dy <= 1 || dx >= PX - 2 || dy >= PX - 2;
                 if let Some(d) = digit_pixel(mark.priority.level(), dx, dy, color, back) {
                     Some((d, 255))
-                } else if edge && (dx + dy) % 6 < 3 {
+                } else if edge && (dx + dy) % 8 < 4 {
                     Some((color, 255))
                 } else {
                     (!mark.blueprint).then_some((color, 77))
@@ -380,10 +374,11 @@ fn grass_pixel(wx: i32, wy: i32) -> Rgb {
     }
 }
 
-/// Natural rock seen from above: mottled, with darker cracks.
+/// Natural rock seen from above: mottled, with darker cracks that break
+/// off rather than closing into loops.
 fn rock_pixel(base: Rgb, wx: i32, wy: i32) -> Rgb {
     let t = patches(wx, wy, 1, 16) * 0.6 + patches(wx, wy, 3, 8) * 0.4;
-    let crack = (patches(wx, wy, 11, 16) - 0.5).abs() < 0.02;
+    let crack = (patches(wx, wy, 11, 32) - 0.5).abs() < 0.018 && patches(wx, wy, 17, 16) > 0.5;
     let n = noise(wx, wy, 1);
     let c = scale(base, 0.78 + t * 0.34 + (n % 7) as f32 / 100.0);
     if crack { scale(c, 0.7) } else { c }
@@ -432,19 +427,6 @@ fn bake_sheet(ground: Ground) -> Vec<Rgb> {
         .collect()
 }
 
-/// RGBA pixels `side` square, each grown into a `by` square block.
-fn upscale(rgba: &[u8], side: usize, by: usize) -> Vec<u8> {
-    let big = side * by;
-    let mut out = vec![0; big * big * 4];
-    for y in 0..big {
-        for x in 0..big {
-            let from = ((y / by) * side + x / by) * 4;
-            out[(y * big + x) * 4..][..4].copy_from_slice(&rgba[from..from + 4]);
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -481,18 +463,5 @@ mod tests {
             art.copy_ground(Ground::Unknown, Pos::new(3, 3, z as i32), out);
         }
         assert_ne!(tiles[0], tiles[1]);
-    }
-
-    #[test]
-    fn sprites_grow_to_the_tile_size_one_block_per_pixel() {
-        let art = Baked::new();
-        let side = art.sprite_px();
-        assert_eq!(side, PX as usize);
-        assert_eq!(art.citizen().len(), side * side * 4);
-        let small: Vec<u8> = (0..16).collect();
-        let big = upscale(&small, 2, 2);
-        assert_eq!(&big[0..8], &[0, 1, 2, 3, 0, 1, 2, 3]);
-        assert_eq!(&big[16..24], &[0, 1, 2, 3, 0, 1, 2, 3]);
-        assert_eq!(&big[56..64], &[12, 13, 14, 15, 12, 13, 14, 15]);
     }
 }
