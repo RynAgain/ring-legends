@@ -1,0 +1,552 @@
+//! The register of people: everyone in the world with a name, parents and
+//! a life. The genesis set has no parents; everyone else descends from it
+//! through a lineage pass run a year at a time when the world is made.
+
+use crate::Rng;
+use crate::atlas::{CODAS, ONSETS, VOWELS, hash};
+
+pub type PersonId = u32;
+
+/// People in the genesis set, half of them women.
+pub const GENESIS: u32 = 40;
+/// Years the lineage pass runs, about ten generations.
+pub const HISTORY_YEARS: i32 = 250;
+/// Ages for men (see 12). Other peoples come with attributes.
+pub const ADULT_AGE: i32 = 16;
+pub const OLD_AGE: i32 = 70;
+/// Nobody pairs younger.
+pub const PAIRING_AGE: i32 = 18;
+/// A woman has no children past this age.
+pub const LAST_CHILD_AGE: i32 = 45;
+/// Most children a couple has.
+pub const CHILDREN_PER_FAMILY: u32 = 4;
+/// Living people the world's lands hold before births slow to nothing.
+const ROOM: usize = 600;
+/// Yearly odds that an unpaired adult finds a partner.
+const PAIRING_CHANCE: f32 = 0.35;
+/// Partners tried for each unpaired adult each year.
+const PAIRING_TRIES: usize = 12;
+/// Share of couples of one sex.
+const SAME_SEX_SHARE: f32 = 0.05;
+/// Yearly odds of a child for a couple with none, with room to spare.
+const BIRTH_CHANCE: f32 = 0.3;
+/// Yearly odds that an adult under old age dies early.
+const EARLY_DEATH: f32 = 0.004;
+/// Yearly odds of dying of age rise by this much each year past old age.
+const AGE_DEATH_STEP: f32 = 0.05;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Sex {
+    Female,
+    Male,
+}
+
+/// How a person left the living.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Gone {
+    Died,
+    /// What happens to a baby or child in place of dying. They never
+    /// come back.
+    SpiritedAway,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Person {
+    pub given: String,
+    pub family: String,
+    pub sex: Sex,
+    /// Year of birth; the genesis set is born before year 0.
+    pub born: i32,
+    pub gone: Option<(i32, Gone)>,
+    pub mother: Option<PersonId>,
+    pub father: Option<PersonId>,
+    pub partner: Option<PersonId>,
+}
+
+impl Person {
+    pub fn name(&self) -> String {
+        format!("{} {}", self.given, self.family)
+    }
+
+    pub fn alive(&self) -> bool {
+        self.gone.is_none()
+    }
+
+    pub fn age(&self, year: i32) -> i32 {
+        year - self.born
+    }
+
+    pub fn genesis(&self) -> bool {
+        self.mother.is_none() && self.father.is_none()
+    }
+
+    fn parents(&self) -> impl Iterator<Item = PersonId> {
+        self.mother.into_iter().chain(self.father)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Register {
+    people: Vec<Person>,
+    /// The year it is now.
+    pub year: i32,
+}
+
+impl Register {
+    /// The genesis set and its descendants over [`HISTORY_YEARS`].
+    pub fn lineage(seed: u64) -> Register {
+        let mut rng = Rng::mixed(hash(seed, 20, 0, 0));
+        let mut reg = Register {
+            people: Vec::new(),
+            year: 0,
+        };
+        for i in 0..GENESIS {
+            let sex = if i % 2 == 0 { Sex::Female } else { Sex::Male };
+            let syllables = 2 + rng.range_i32(0, 2) as usize;
+            let family = word(&mut rng, syllables, None);
+            let given = given_name(&mut rng, sex);
+            let born = -rng.range_i32(PAIRING_AGE, 35);
+            reg.people.push(Person {
+                given,
+                family,
+                sex,
+                born,
+                gone: None,
+                mother: None,
+                father: None,
+                partner: None,
+            });
+        }
+        let mut kids = vec![0; reg.people.len()];
+        for _ in 0..HISTORY_YEARS {
+            reg.pass_year(&mut rng, &mut kids);
+        }
+        reg
+    }
+
+    /// One year of deaths, pairings and births. `kids` counts each
+    /// mother's children with her present partner.
+    fn pass_year(&mut self, rng: &mut Rng, kids: &mut Vec<u32>) {
+        self.year += 1;
+        let year = self.year;
+        for id in self.living() {
+            let age = self.people[id as usize].age(year);
+            let odds = if age >= OLD_AGE {
+                (age - OLD_AGE + 1) as f32 * AGE_DEATH_STEP
+            } else if age >= ADULT_AGE {
+                EARLY_DEATH
+            } else {
+                0.0
+            };
+            if rng.chance(odds) {
+                self.end(id, Gone::Died);
+            }
+        }
+        let single: Vec<PersonId> = self
+            .living()
+            .into_iter()
+            .filter(|&id| {
+                let p = &self.people[id as usize];
+                p.partner.is_none() && p.age(year) >= PAIRING_AGE
+            })
+            .collect();
+        for &a in &single {
+            let same = rng.chance(SAME_SEX_SHARE);
+            let sex = self.people[a as usize].sex;
+            if rng.chance(PAIRING_CHANCE)
+                && let Some(b) = (0..PAIRING_TRIES)
+                    .map(|_| single[rng.range_i32(0, single.len() as i32) as usize])
+                    .find(|&b| (self.people[b as usize].sex == sex) == same && self.can_pair(a, b))
+            {
+                self.people[a as usize].partner = Some(b);
+                self.people[b as usize].partner = Some(a);
+                kids[a as usize] = 0;
+                kids[b as usize] = 0;
+            }
+        }
+        let living = self.living().len();
+        let room = 1.0 - (living as f32 / ROOM as f32).min(1.0);
+        let mothers: Vec<(PersonId, PersonId)> = self
+            .living()
+            .into_iter()
+            .filter_map(|id| {
+                let p = &self.people[id as usize];
+                let father = p.partner?;
+                (p.sex == Sex::Female
+                    && self.people[father as usize].sex == Sex::Male
+                    && p.age(year) <= LAST_CHILD_AGE)
+                    .then_some((id, father))
+            })
+            .collect();
+        for (mother, father) in mothers {
+            let had = kids[mother as usize];
+            let odds = BIRTH_CHANCE * room * (1.0 - had as f32 / CHILDREN_PER_FAMILY as f32);
+            if rng.chance(odds) {
+                self.birth(mother, father, rng);
+                kids[mother as usize] += 1;
+                kids.push(0);
+            }
+        }
+    }
+
+    /// A child born now to `mother` and `father`, taking either's family
+    /// name.
+    pub fn birth(&mut self, mother: PersonId, father: PersonId, rng: &mut Rng) -> PersonId {
+        let sex = if rng.chance(0.5) {
+            Sex::Female
+        } else {
+            Sex::Male
+        };
+        let family = if rng.chance(0.5) { mother } else { father };
+        let person = Person {
+            given: given_name(rng, sex),
+            family: self.people[family as usize].family.clone(),
+            sex,
+            born: self.year,
+            gone: None,
+            mother: Some(mother),
+            father: Some(father),
+            partner: None,
+        };
+        self.people.push(person);
+        (self.people.len() - 1) as PersonId
+    }
+
+    /// Takes a person from the living. A baby or child is spirited away,
+    /// whatever `how` says: children never die.
+    pub fn end(&mut self, id: PersonId, how: Gone) {
+        let year = self.year;
+        let p = &mut self.people[id as usize];
+        let how = if p.age(year) < ADULT_AGE {
+            Gone::SpiritedAway
+        } else {
+            how
+        };
+        p.gone = Some((year, how));
+        if let Some(partner) = p.partner.take() {
+            self.people[partner as usize].partner = None;
+        }
+    }
+
+    pub fn get(&self, id: PersonId) -> &Person {
+        &self.people[id as usize]
+    }
+
+    pub fn len(&self) -> usize {
+        self.people.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.people.is_empty()
+    }
+
+    pub fn living(&self) -> Vec<PersonId> {
+        (0..self.people.len() as PersonId)
+            .filter(|&id| self.people[id as usize].alive())
+            .collect()
+    }
+
+    pub fn children(&self, id: PersonId) -> impl Iterator<Item = PersonId> + '_ {
+        (0..self.people.len() as PersonId).filter(move |&c| {
+            let p = &self.people[c as usize];
+            p.mother == Some(id) || p.father == Some(id)
+        })
+    }
+
+    /// Unpaired, both of pairing age and not close kin.
+    pub fn can_pair(&self, a: PersonId, b: PersonId) -> bool {
+        let ok = |id: PersonId| {
+            let p = &self.people[id as usize];
+            p.alive() && p.partner.is_none() && p.age(self.year) >= PAIRING_AGE
+        };
+        a != b && ok(a) && ok(b) && !self.close_kin(a, b)
+    }
+
+    /// Parents, children, siblings, grandparents, grandchildren, aunts and
+    /// uncles, nieces and nephews, and first cousins.
+    pub fn close_kin(&self, a: PersonId, b: PersonId) -> bool {
+        let up = |id: PersonId| {
+            let mut out = [None; 7];
+            out[0] = Some(id);
+            for (i, p) in self.people[id as usize].parents().enumerate() {
+                out[1 + i * 3] = Some(p);
+                for (j, g) in self.people[p as usize].parents().enumerate() {
+                    out[2 + i * 3 + j] = Some(g);
+                }
+            }
+            out
+        };
+        let (a, b) = (up(a), up(b));
+        a.iter().flatten().any(|p| b.contains(&Some(*p)))
+    }
+}
+
+fn given_name(rng: &mut Rng, sex: Sex) -> String {
+    let syllables = 1 + rng.range_i32(0, 2) as usize;
+    word(rng, syllables, Some(sex))
+}
+
+/// A word from the shared syllable tables. Women's given names end on a
+/// vowel, men's on a consonant.
+fn word(rng: &mut Rng, syllables: usize, sex: Option<Sex>) -> String {
+    let mut pick = |n: usize| rng.range_i32(0, n as i32) as usize;
+    let mut out = String::new();
+    for i in 0..syllables {
+        out.push_str(ONSETS[pick(ONSETS.len())]);
+        out.push_str(VOWELS[pick(VOWELS.len())]);
+        let last = i == syllables - 1;
+        let coda = match (last, sex) {
+            (true, Some(Sex::Female)) => "",
+            (true, Some(Sex::Male)) => CODAS[2 + pick(CODAS.len() - 2)],
+            (true, None) => CODAS[pick(CODAS.len())],
+            (false, _) if pick(3) == 0 => CODAS[pick(CODAS.len())],
+            _ => "",
+        };
+        out.push_str(coda);
+    }
+    out[..1].make_ascii_uppercase();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reg() -> Register {
+        Register::lineage(5)
+    }
+
+    #[test]
+    fn the_same_seed_gives_the_same_people() {
+        assert_eq!(reg(), reg());
+        assert_ne!(reg(), Register::lineage(6));
+    }
+
+    #[test]
+    fn everyone_but_the_genesis_set_has_two_parents_born_before_them() {
+        let r = reg();
+        assert!(r.len() > 1_000, "{}", r.len());
+        for id in 0..r.len() as PersonId {
+            let p = r.get(id);
+            assert_eq!(p.genesis(), id < GENESIS, "{id}");
+            if let (Some(m), Some(f)) = (p.mother, p.father) {
+                let (m, f) = (r.get(m), r.get(f));
+                assert_eq!((m.sex, f.sex), (Sex::Female, Sex::Male));
+                for parent in [m, f] {
+                    assert!(
+                        p.born - parent.born >= PAIRING_AGE,
+                        "{} at {}",
+                        parent.name(),
+                        p.born
+                    );
+                }
+                assert!(p.born - m.born <= LAST_CHILD_AGE);
+            } else {
+                assert!(p.mother.is_none() && p.father.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn the_world_ends_with_a_living_people_of_every_age() {
+        let r = reg();
+        let living = r.living();
+        assert!(
+            (200..=ROOM + 100).contains(&living.len()),
+            "{}",
+            living.len()
+        );
+        let ages: Vec<i32> = living.iter().map(|&id| r.get(id).age(r.year)).collect();
+        assert!(ages.iter().any(|&a| a < ADULT_AGE));
+        assert!(ages.iter().filter(|&&a| a >= ADULT_AGE).count() > 100);
+        assert!(ages.iter().any(|&a| a >= OLD_AGE - 10));
+        assert!(ages.iter().all(|&a| a < OLD_AGE + 30));
+        let deepest = (0..r.len() as PersonId)
+            .map(|id| generation(&r, id))
+            .max()
+            .unwrap();
+        assert!(deepest >= 7, "{deepest}");
+    }
+
+    #[test]
+    fn partners_are_adults_of_pairing_age_and_never_close_kin() {
+        let r = reg();
+        let mut couples = 0;
+        for id in r.living() {
+            let p = r.get(id);
+            if let Some(q) = p.partner {
+                couples += 1;
+                assert_eq!(r.get(q).partner, Some(id));
+                assert!(r.get(q).alive());
+                assert!(!r.close_kin(id, q));
+                assert!(p.age(r.year) >= PAIRING_AGE);
+            }
+        }
+        assert!(couples > 50, "{couples}");
+        let kids_with_parents: Vec<PersonId> = (GENESIS..r.len() as PersonId).collect();
+        for &c in kids_with_parents.iter().take(200) {
+            let p = r.get(c);
+            for parent in p.parents() {
+                assert!(r.close_kin(c, parent));
+                if let Some(g) = r.get(parent).mother {
+                    assert!(r.close_kin(c, g));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn close_kin_covers_siblings_and_cousins_but_not_second_cousins() {
+        let mut rng = Rng::new(1);
+        let mut r = Register {
+            people: Vec::new(),
+            year: 0,
+        };
+        let mut person = |r: &mut Register, sex, mother, father| {
+            r.people.push(Person {
+                given: given_name(&mut rng, sex),
+                family: "Test".into(),
+                sex,
+                born: 0,
+                gone: None,
+                mother,
+                father,
+                partner: None,
+            });
+            (r.people.len() - 1) as PersonId
+        };
+        let (gm, gf) = (
+            person(&mut r, Sex::Female, None, None),
+            person(&mut r, Sex::Male, None, None),
+        );
+        let (a, b) = (
+            person(&mut r, Sex::Female, Some(gm), Some(gf)),
+            person(&mut r, Sex::Male, Some(gm), Some(gf)),
+        );
+        let (x, y) = (
+            person(&mut r, Sex::Male, None, None),
+            person(&mut r, Sex::Female, None, None),
+        );
+        let c1 = person(&mut r, Sex::Female, Some(a), Some(x));
+        let c2 = person(&mut r, Sex::Male, Some(y), Some(b));
+        let (z, w) = (
+            person(&mut r, Sex::Male, None, None),
+            person(&mut r, Sex::Female, None, None),
+        );
+        let s1 = person(&mut r, Sex::Female, Some(c1), Some(z));
+        let s2 = person(&mut r, Sex::Male, Some(w), Some(c2));
+        assert!(r.close_kin(a, b), "siblings");
+        assert!(r.close_kin(c1, c2), "first cousins");
+        assert!(r.close_kin(c1, gm), "grandparent");
+        assert!(r.close_kin(c1, b), "uncle");
+        assert!(!r.close_kin(s1, s2), "second cousins");
+        assert!(!r.close_kin(x, y));
+    }
+
+    #[test]
+    fn children_are_spirited_away_never_killed() {
+        let mut r = reg();
+        let child = r
+            .living()
+            .into_iter()
+            .find(|&id| r.get(id).age(r.year) < ADULT_AGE)
+            .unwrap();
+        r.end(child, Gone::Died);
+        assert_eq!(r.get(child).gone, Some((r.year, Gone::SpiritedAway)));
+        let adult = r
+            .living()
+            .into_iter()
+            .find(|&id| r.get(id).partner.is_some())
+            .unwrap();
+        let partner = r.get(adult).partner.unwrap();
+        r.end(adult, Gone::Died);
+        assert_eq!(r.get(adult).gone, Some((r.year, Gone::Died)));
+        assert_eq!(r.get(partner).partner, None);
+        let all = Register::lineage(5);
+        assert!((0..all.len() as PersonId).all(|id| {
+            let p = all.get(id);
+            match p.gone {
+                Some((y, Gone::Died)) => y - p.born >= ADULT_AGE,
+                _ => true,
+            }
+        }));
+    }
+
+    #[test]
+    fn names_follow_the_syllable_rules() {
+        let r = reg();
+        for id in 0..r.len() as PersonId {
+            let p = r.get(id);
+            assert!(p.given.is_ascii() && p.family.is_ascii());
+            let last = p.given.chars().last().unwrap();
+            assert_eq!("aeiouy".contains(last), p.sex == Sex::Female, "{}", p.given);
+            if let Some(f) = p.father {
+                let m = p.mother.unwrap();
+                assert!(
+                    [r.get(f).family.as_str(), r.get(m).family.as_str()]
+                        .contains(&p.family.as_str())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn history_takes_only_adults_keeps_families_small_and_uses_both_family_names() {
+        let r = reg();
+        assert!(
+            (0..r.len() as PersonId).all(|id| r.get(id).gone.is_none_or(|(_, g)| g == Gone::Died))
+        );
+        let mut from_mother = 0;
+        let mut from_father = 0;
+        for id in GENESIS..r.len() as PersonId {
+            let p = r.get(id);
+            let (m, f) = (p.mother.unwrap(), p.father.unwrap());
+            let full = r
+                .children(m)
+                .filter(|&c| r.get(c).father == Some(f))
+                .count() as u32;
+            assert!(
+                full <= CHILDREN_PER_FAMILY,
+                "{} has {full}",
+                r.get(m).name()
+            );
+            if r.get(m).family != r.get(f).family {
+                if p.family == r.get(m).family {
+                    from_mother += 1;
+                } else {
+                    from_father += 1;
+                }
+            }
+        }
+        assert!(
+            from_mother > 100 && from_father > 100,
+            "{from_mother} {from_father}"
+        );
+    }
+
+    #[test]
+    fn nobody_pairs_before_eighteen() {
+        let person = |sex, born| Person {
+            given: "Test".into(),
+            family: "Test".into(),
+            sex,
+            born,
+            gone: None,
+            mother: None,
+            father: None,
+            partner: None,
+        };
+        let mut r = Register {
+            people: vec![person(Sex::Female, 0), person(Sex::Male, -30)],
+            year: PAIRING_AGE - 1,
+        };
+        assert!(!r.can_pair(0, 1));
+        r.year += 1;
+        assert!(r.can_pair(0, 1));
+    }
+
+    fn generation(r: &Register, id: PersonId) -> u32 {
+        let p = r.get(id);
+        p.parents().map(|q| generation(r, q) + 1).max().unwrap_or(0)
+    }
+}

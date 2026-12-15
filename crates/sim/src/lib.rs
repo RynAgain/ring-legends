@@ -6,6 +6,7 @@ mod command;
 mod ground;
 mod map;
 mod path;
+mod people;
 mod pos;
 mod reach;
 mod replay;
@@ -23,6 +24,7 @@ pub use atlas::{
 pub use command::{Area, Command, DigKind, DigOrder, Event, Labors, Priority, Select};
 pub use ground::{Ground, SKY, Terrain};
 pub use map::{CHUNK, Map};
+pub use people::{Gone, Person, PersonId, Register, Sex};
 pub use pos::Pos;
 pub use replay::Replay;
 pub use rng::Rng;

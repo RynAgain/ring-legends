@@ -12,7 +12,7 @@ const MAGIC: &[u8; 4] = b"RLSV";
 pub const SAVE_VERSION: u32 = 1;
 const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
-pub const ATLAS_VERSION: u32 = 1;
+pub const ATLAS_VERSION: u32 = 2;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum LoadError {

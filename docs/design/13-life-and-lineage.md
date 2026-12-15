@@ -1,6 +1,6 @@
 # Life and lineage
 
-Status: plan, nothing built yet.
+Status: step 1 is built (`sim::Register`, kept in `Atlas.people`). A world starts with 40 genesis Men, half of them women, aged 18 to 34, each with a family name of their own, and runs 250 years: adults die early at 0.4% a year and of age at 5% a year more for each year past 70; unpaired adults of 18 and over pair with someone not close kin (one couple in twenty of one sex); a woman of 45 or under with a man for a partner has a child at 30% a year, less for each child they already have (up to 4) and less as the living near 600. A child takes its mother's or father's family name, half and half; women's given names end on a vowel, men's on a consonant. A world ends with about 1,100 to 1,200 people, 330 to 420 alive, 11 to 12 generations deep, in about 4 ms on an M4. The world save is now version 2, so worlds made before it must be made again.
 
 Every humanoid in the world is a person with a name, a people, a birth year and two parents. The exception is the genesis set: the first people of each species, who exist when the world starts and have no parents. Colony citizens are people from this register, so a founder's parents, siblings and cousins may be alive somewhere in the world, and children born in the colony join the same family trees.
 
@@ -30,7 +30,7 @@ Ages come from the people's lifespan in 12 (men: adult at 16, old at 70).
 | Stage | Men | Does |
 |---|---|---|
 | Baby | 0 to 1 | Needs no food or drink. Carried by its mother, or laid in a cradle (built furniture) when she works and one is free; a carer takes her place if she is gone. Cannot be ordered |
-| Child | 1 to 16 | Walks on its own, eats and drinks, sleeps more. Plays near adults. From 12, light labors only (hauling, farming), off by default and switched on per child by the player |
+| Child | 1 to 16 | Walks on its own, eats and drinks, sleeps more. Plays near adults. Works from 6, gaining labors with age: hauling at 6, farming at 10, then the rest at adulthood. Each is off by default and switched on per child by the player |
 | Adult | 16 to 70 | Everything citizens do now |
 | Elder | 70 on | Works slower (once skills and attributes exist). Each year past old age a rising chance of dying of age |
 
@@ -38,13 +38,13 @@ Founders and settlers are adults. A reclaim party can bring a family.
 
 ## No child deaths
 
-Babies and children never die. Anything that would kill one (hunger, thirst, a cave-in, a fall, an attack, a lost colony) instead has them **spirited away by a higher power**: they vanish where they stand, the register marks them spirited away, not dead, and the colony gets a notice. Nothing is shown of the cause. This keeps the game clear of depicted child death for ratings, Australia's included. Whether the spirited away come back, and from where, is left for the magic and history work (see 05 and 02).
+Babies and children never die. Anything that would kill one (hunger, thirst, a cave-in, a fall, an attack, a lost colony) instead has them **spirited away by a higher power**: they vanish where they stand, the register marks them spirited away, not dead, and the colony gets a notice. Nothing is shown of the cause. This keeps the game clear of depicted child death for ratings, Australia's included. The spirited away never come back: for the colony and the register they are gone for good, like the dead.
 
 The same rule holds in the lineage pass: early deaths only take adults.
 
 ## Couples and births
 
-- Two unpaired adults who spend time near each other may pair. Until relationships exist (M3), pairing is a yearly roll between adults of the colony, weighted by age gap.
+- Nobody pairs before 18. Two unpaired adults of 18 or more who spend time near each other may pair. Until relationships exist (M3), pairing is a yearly roll between adults of the colony, weighted by age gap.
 - A woman and man who are partners, she under 45, have a yearly chance of a child, falling as the family grows, up to the people's children per family (men: 4). Couples of any kind can pair; only a woman and a man have children.
 - Pregnancy lasts three seasons. Close to the end the mother works less.
 - A baby is born beside the mother, named, added to the register with both parents, and starts as a citizen in the baby stage.

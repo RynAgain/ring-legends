@@ -4,6 +4,7 @@
 //! temperature from latitude and height. Only `+ - * /` and `sqrt` are used
 //! on floats, so a seed gives the same map on every machine.
 
+use crate::people::Register;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -93,6 +94,8 @@ pub struct Atlas {
     pub size: u32,
     pub name: String,
     regions: Vec<Region>,
+    /// Everyone who has lived in the world.
+    pub people: Register,
 }
 
 /// What a site to settle offers, from its region and the ones around it.
@@ -159,6 +162,7 @@ impl Atlas {
             size,
             name: place_name(seed),
             regions,
+            people: Register::lineage(seed),
         }
     }
 
@@ -233,11 +237,11 @@ fn rank(water: Water) -> u8 {
     }
 }
 
-const ONSETS: [&str; 16] = [
+pub(crate) const ONSETS: [&str; 16] = [
     "b", "d", "g", "k", "l", "m", "n", "r", "s", "t", "v", "th", "dr", "br", "kh", "sk",
 ];
-const VOWELS: [&str; 9] = ["a", "e", "i", "o", "u", "ae", "ai", "ou", "y"];
-const CODAS: [&str; 9] = ["", "", "n", "r", "l", "th", "nd", "m", "st"];
+pub(crate) const VOWELS: [&str; 9] = ["a", "e", "i", "o", "u", "ae", "ai", "ou", "y"];
+pub(crate) const CODAS: [&str; 9] = ["", "", "n", "r", "l", "th", "nd", "m", "st"];
 
 /// A name of two or three syllables from our own syllable tables.
 pub fn place_name(seed: u64) -> String {
