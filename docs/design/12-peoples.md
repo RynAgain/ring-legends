@@ -62,11 +62,11 @@ Design notes:
 - **Orcs** grow up fast and come in numbers. Strong workers and fighters with a short life, so skills are spread over many hands. They are not evil by default: a civ's values come from its history.
 - **Goblins** are small, quick and clever, see in full dark and dislike the sun, which makes them natural cavern settlers. Daylight is a mood penalty, not damage.
 
-## Beastfolk
+## Wildblood
 
-Beastfolk are men mixed with an animal. They have a man's body plan, needs, lifespan, children and skills, so every system treats them as men. The animal only changes their attributes, one or two senses or perks, and their look (head, ears, tail, fur colour).
+The wildblood are men mixed with an animal (one of them is a wildblood). They have a man's body plan, needs, lifespan, children and skills, so every system treats them as men. The animal only changes their attributes, one or two senses or perks, and their look (head, ears, tail, fur colour).
 
-Each mix is one def: an animal stock plus its modifiers, still adding up to zero. Worldgen makes beastfolk tribes from animals that actually live in the world, so the beastfolk you meet fit the land.
+Each mix is one def: an animal stock plus its modifiers, still adding up to zero. Worldgen makes wildblood tribes from animals that actually live in the world, so the wildblood you meet fit the land.
 
 | Stock | Attributes | Perk |
 |---|---|---|
@@ -85,7 +85,7 @@ A mod adds a stock with one more def. Perks come from a fixed list in code (dark
 
 ## Mixed families
 
-Children take their mother's or father's people (chosen at birth, half and half). There are no half-people. Beastfolk children of one beastfolk parent and one man are beastfolk of the parent's stock half the time and men the other half.
+Children take their mother's or father's people (chosen at birth, half and half). There are no half-people. Wildblood children of one wildblood parent and one man are wildblood of the parent's stock half the time and men the other half.
 
 ## Look
 
@@ -98,7 +98,7 @@ Every people shares one 32 by 32 body sheet (see 06), so poses and animation are
 | Elves | Body 2 rows taller and 1 column narrower, pointed ears |
 | Orcs | Body 2 rows taller and 3 columns wider, green to grey skin, tusks |
 | Goblins | Body 8 rows shorter, large ears, green to yellow skin |
-| Beastfolk | Base body with a head, ears and tail layer per stock, fur in the animal's colours |
+| Wildblood | Base body with a head, ears and tail layer per stock, fur in the animal's colours |
 
 ## Playing a people
 
@@ -110,6 +110,6 @@ The embark picker (M4) offers any people with a civ in the generated world. Migr
 |---|---|
 | M3 | Attributes on citizens, with all citizens as men. Attributes drive work speed, carry load and walk speed. A `People` def with only the men entry |
 | M3 | Body size, lifespan, aging and death of old age |
-| M4 | All five folk and the ten beastfolk stocks as defs, sprites from the shared body sheet |
+| M4 | All five folk and the ten wildblood stocks as defs, sprites from the shared body sheet |
 | M4 | Worldgen seeds civs from the peoples whose home biomes exist, history runs them, embark picks one |
 | M5+ | Mixed colonies tuned: moods between peoples, migrants from allied civs |

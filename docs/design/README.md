@@ -15,7 +15,7 @@ Ring Legends is a colony simulation in the spirit of Dwarf Fortress: a deep colo
 | [08-roadmap.md](08-roadmap.md) | Milestones with exit criteria |
 | [09-machines-and-automation.md](09-machines-and-automation.md) | Power, machines that do real work, logic and sensors |
 | [11-management-scaling.md](11-management-scaling.md) | Running 250 citizens with the effort of 20: stamps, housing policy, needs planner, roles |
-| [12-peoples.md](12-peoples.md) | Men, dwarves, elves, orcs, goblins and beastfolk: attributes, bodies, lifespans, looks |
+| [12-peoples.md](12-peoples.md) | Men, dwarves, elves, orcs, goblins and wildblood: attributes, bodies, lifespans, looks |
 | [10-df-parity.md](10-df-parity.md) | Every DF fortress-mode system mapped to a milestone, and how parity is tracked |
 | [parity-backlog.md](parity-backlog.md) | DF flavour features for later, and DF behaviour we skip on purpose |
 | [open-questions.md](open-questions.md) | Decisions not made yet |
