@@ -25,6 +25,98 @@ pub mod material {
     pub const MEAL: MaterialId = 16;
     /// Brewed from crops, drunk like drink.
     pub const BREW: MaterialId = 17;
+    pub const WATER: MaterialId = 18;
+
+    // Layer stones. Dug, they give plain stone.
+    pub const SANDSTONE: MaterialId = 19;
+    pub const LIMESTONE: MaterialId = 20;
+    pub const SHALE: MaterialId = 21;
+    pub const SLATE: MaterialId = 22;
+    pub const QUARTZITE: MaterialId = 23;
+    pub const GRANITE: MaterialId = 24;
+    pub const BASALT: MaterialId = 25;
+    // Fine stones, kept whole when dug.
+    pub const ALABASTER: MaterialId = 26;
+    pub const MARBLE: MaterialId = 27;
+    pub const OBSIDIAN: MaterialId = 28;
+    // Common metal ores. Dug, they give ore for the smelter.
+    pub const COPPER_ORE: MaterialId = 29;
+    pub const TIN_ORE: MaterialId = 30;
+    pub const IRON_ORE: MaterialId = 31;
+    // Precious metals, kept whole when dug.
+    pub const SILVER: MaterialId = 32;
+    pub const GOLD: MaterialId = 33;
+    /// The most precious metal, in small pockets near the bottom.
+    pub const MYTHRIL: MaterialId = 34;
+    // Gems, kept whole when dug.
+    pub const AMETHYST: MaterialId = 35;
+    pub const GARNET: MaterialId = 36;
+    pub const SAPPHIRE: MaterialId = 37;
+    pub const RUBY: MaterialId = 38;
+    pub const DIAMOND: MaterialId = 39;
+
+    /// What a material is, for digging, drawing and stock.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Kind {
+        Air,
+        Soil,
+        Stone,
+        FineStone,
+        Ore,
+        Precious,
+        Gem,
+        Water,
+        /// Goods only, never a tile.
+        Goods,
+    }
+
+    pub fn kind(m: MaterialId) -> Kind {
+        match m {
+            AIR => Kind::Air,
+            SOIL => Kind::Soil,
+            STONE | SANDSTONE | LIMESTONE | SHALE | SLATE | QUARTZITE | GRANITE | BASALT => {
+                Kind::Stone
+            }
+            ALABASTER | MARBLE | OBSIDIAN => Kind::FineStone,
+            ORE | COPPER_ORE | TIN_ORE | IRON_ORE => Kind::Ore,
+            SILVER | GOLD | MYTHRIL => Kind::Precious,
+            AMETHYST | GARNET | SAPPHIRE | RUBY | DIAMOND => Kind::Gem,
+            WATER => Kind::Water,
+            _ => Kind::Goods,
+        }
+    }
+
+    /// The goods a dug wall of `m` gives, if any. Layer stones and common
+    /// ores give plain stone and ore, which every recipe takes; the rare
+    /// finds keep their own material.
+    pub fn dug(m: MaterialId) -> Option<MaterialId> {
+        match kind(m) {
+            Kind::Stone => Some(STONE),
+            Kind::Ore => Some(ORE),
+            Kind::FineStone | Kind::Precious | Kind::Gem => Some(m),
+            _ if m == BLOCK => Some(BLOCK),
+            _ => None,
+        }
+    }
+
+    /// What the floor, stair or ramp dug out of a wall of `m` is made of:
+    /// a vein dug out leaves plain stone behind.
+    pub fn left(m: MaterialId) -> MaterialId {
+        if is_vein(m) { STONE } else { m }
+    }
+
+    /// Natural rock: stone, fine stone, ores, metals and gems.
+    pub fn is_rock(m: MaterialId) -> bool {
+        matches!(
+            kind(m),
+            Kind::Stone | Kind::FineStone | Kind::Ore | Kind::Precious | Kind::Gem
+        )
+    }
+
+    /// Worth following when digging: ores, metals and gems.
+    pub fn is_vein(m: MaterialId) -> bool {
+        matches!(kind(m), Kind::Ore | Kind::Precious | Kind::Gem)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -38,6 +130,9 @@ pub enum Shape {
     /// Slope up to the next z-level. Walkers step from a ramp onto the
     /// walkable tile one level up and one tile over.
     Ramp = 4,
+    /// Standing water. Nothing walks, digs or builds on it, and it hides
+    /// what lies under it.
+    Liquid = 5,
 }
 
 impl Shape {
@@ -47,6 +142,7 @@ impl Shape {
             2 => Shape::Floor,
             3 => Shape::Stair,
             4 => Shape::Ramp,
+            5 => Shape::Liquid,
             _ => Shape::Open,
         }
     }
@@ -139,6 +235,28 @@ mod tests {
         assert_eq!(t.shape(), Shape::Wall);
         assert!(!t.designated() && t.revealed());
         assert!(!t.with_revealed(false).revealed());
+    }
+
+    #[test]
+    fn digging_gives_plain_stone_and_ore_but_keeps_rare_finds() {
+        use material::*;
+        assert_eq!(dug(GRANITE), Some(STONE));
+        assert_eq!(dug(STONE), Some(STONE));
+        assert_eq!(dug(IRON_ORE), Some(ORE));
+        assert_eq!(dug(ORE), Some(ORE));
+        for m in [MARBLE, GOLD, MYTHRIL, RUBY, BLOCK] {
+            assert_eq!(dug(m), Some(m));
+        }
+        for m in [SOIL, AIR, WATER, WOOD] {
+            assert_eq!(dug(m), None);
+        }
+        assert!(is_vein(MYTHRIL) && is_vein(DIAMOND) && is_vein(COPPER_ORE));
+        assert_eq!((left(GOLD), left(IRON_ORE)), (STONE, STONE));
+        assert_eq!((left(MARBLE), left(GRANITE)), (MARBLE, GRANITE));
+        assert!(!is_vein(MARBLE) && is_rock(MARBLE) && !is_rock(SOIL) && !is_rock(BLOCK));
+        assert_eq!(Tile::new(WATER, Shape::Liquid).shape(), Shape::Liquid);
+        assert!(!Tile::new(WATER, Shape::Liquid).walkable());
+        assert!(!Tile::new(WATER, Shape::Liquid).see_through_down());
     }
 
     #[test]

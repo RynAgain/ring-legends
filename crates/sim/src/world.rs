@@ -831,21 +831,16 @@ impl World {
         self.job_at.remove(&job.target);
         self.orders_version += 1;
         let tile = self.map.get(job.target).expect("jobs are inside the map");
-        let yields = tile.shape() == Shape::Wall
-            && matches!(
-                tile.material(),
-                material::STONE | material::ORE | material::BLOCK
-            );
+        let yields = (tile.shape() == Shape::Wall)
+            .then(|| material::dug(tile.material()))
+            .flatten();
+        let left = material::left(tile.material());
         match job.kind {
-            DigKind::Floor | DigKind::Remove => self
-                .map
-                .set(job.target, Tile::new(tile.material(), Shape::Floor)),
-            DigKind::Stair => self
-                .map
-                .set(job.target, Tile::new(tile.material(), Shape::Stair)),
-            DigKind::Ramp => self
-                .map
-                .set(job.target, Tile::new(tile.material(), Shape::Ramp)),
+            DigKind::Floor | DigKind::Remove => {
+                self.map.set(job.target, Tile::new(left, Shape::Floor))
+            }
+            DigKind::Stair => self.map.set(job.target, Tile::new(left, Shape::Stair)),
+            DigKind::Ramp => self.map.set(job.target, Tile::new(left, Shape::Ramp)),
             DigKind::Channel => {
                 self.map
                     .set(job.target, Tile::new(material::AIR, Shape::Open));
@@ -878,13 +873,13 @@ impl World {
             DigKind::Channel | DigKind::Remove => self.reach.rebuild(&self.map),
         }
         self.reach_version += 1;
-        if yields {
+        if let Some(goods) = yields {
             let drop_at = if job.kind == DigKind::Channel {
                 job.target.down()
             } else {
                 job.target
             };
-            self.drop_goods(drop_at, tile.material(), 1);
+            self.drop_goods(drop_at, goods, 1);
         }
         self.citizens.get_mut(cid).expect("live").job = None;
         self.map
@@ -1340,7 +1335,7 @@ impl Region {
 }
 
 fn known_ore(tile: Tile) -> bool {
-    tile.revealed() && tile.material() == material::ORE
+    tile.revealed() && material::is_vein(tile.material())
 }
 
 /// Where a vein is followed from `p`: up and down only by stairs, which

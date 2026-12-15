@@ -1,4 +1,4 @@
-use crate::{Pos, Rng, Shape, Tile, material};
+use crate::{MaterialId, Pos, Rng, Shape, Tile, material};
 
 /// Chunk edge length in tiles. Chunks are 16x16x16.
 pub const CHUNK: i32 = 16;
@@ -95,7 +95,7 @@ impl Map {
 
     /// Winding ore veins: each starts at `start` and wanders into tiles
     /// `inside` allows.
-    pub(crate) fn carve_veins(
+    fn carve_veins(
         &mut self,
         veins: i32,
         rng: &mut Rng,
@@ -103,14 +103,28 @@ impl Map {
         inside: impl Fn(&Map, Pos) -> bool,
     ) {
         for _ in 0..veins {
-            let mut p = start(rng);
-            for _ in 0..rng.range_i32(VEIN_LENGTH.0, VEIN_LENGTH.1) {
-                self.set(p, Tile::new(material::ORE, Shape::Wall));
-                let (dx, dy, dz) = VEIN_STEPS[rng.range_i32(0, VEIN_STEPS.len() as i32) as usize];
-                let next = p.offset(dx, dy, dz);
-                if inside(self, next) {
-                    p = next;
-                }
+            let p = start(rng);
+            let length = rng.range_i32(VEIN_LENGTH.0, VEIN_LENGTH.1);
+            self.carve_vein(p, material::ORE, length, rng, &inside);
+        }
+    }
+
+    /// One winding vein of `m`, `length` steps from `p` into tiles `inside`
+    /// allows.
+    pub(crate) fn carve_vein(
+        &mut self,
+        mut p: Pos,
+        m: MaterialId,
+        length: i32,
+        rng: &mut Rng,
+        inside: impl Fn(&Map, Pos) -> bool,
+    ) {
+        for _ in 0..length {
+            self.set(p, Tile::new(m, Shape::Wall));
+            let (dx, dy, dz) = VEIN_STEPS[rng.range_i32(0, VEIN_STEPS.len() as i32) as usize];
+            let next = p.offset(dx, dy, dz);
+            if inside(self, next) {
+                p = next;
             }
         }
     }

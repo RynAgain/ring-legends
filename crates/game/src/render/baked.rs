@@ -5,9 +5,9 @@
 
 use super::pixel::{
     DIGIT_BACK, GLYPH, OPEN_DARK, PX, SPRITE, STOCKPILE_HATCH, UNKNOWN, UNREACHABLE_BACK,
-    animal_sprite, citizen_sprite, dig_color, digit_pixel, goods_color, goods_pixel, is_ramp_glyph,
-    is_stair_glyph, item_pixel, material_color, mix, noise, piece_frame, piece_pixel, plot_pixel,
-    scale, shade_leaf, tree_pixel, tree_shadow, zone_color,
+    animal_sprite, citizen_sprite, dig_color, digit_pixel, fleck, goods_color, goods_pixel,
+    is_ramp_glyph, is_stair_glyph, item_pixel, material_color, mix, noise, piece_frame,
+    piece_pixel, plot_pixel, scale, shade_leaf, tree_pixel, tree_shadow, zone_color,
 };
 use super::{Around, Art, Decor, Goods, ItemLook, Mark, PlotLook, Rgb, TreeLook};
 use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Species, Tile, ZoneKind, material};
@@ -27,6 +27,7 @@ enum Ground {
     Grass,
     Floor(MaterialId),
     Rock(MaterialId),
+    Water,
     Unknown,
 }
 
@@ -113,6 +114,9 @@ impl Baked {
 
     /// A floor, stair or ramp of `tile` seen directly.
     fn ground(&self, tile: Tile, p: Pos, around: Around, out: &mut [Rgb]) {
+        if tile.shape() == Shape::Liquid {
+            return self.copy_ground(Ground::Water, p, out);
+        }
         let m = tile.material();
         let ground = if m == material::SOIL && around.sky {
             Ground::Grass
@@ -376,6 +380,17 @@ fn grass_pixel(wx: i32, wy: i32) -> Rgb {
 
 /// Natural rock seen from above: mottled, with darker cracks that break
 /// off rather than closing into loops.
+fn water_pixel(wx: i32, wy: i32) -> Rgb {
+    let t = patches(wx, wy, 13, 32) * 0.6 + patches(wx, wy, 19, 8) * 0.4;
+    let ripple = (patches(wx, wy, 23, 16) - 0.5).abs() < 0.03;
+    let c = scale(material_color(material::WATER), 0.8 + t * 0.4);
+    if ripple {
+        mix(c, [190, 220, 240], 0.35)
+    } else {
+        c
+    }
+}
+
 fn rock_pixel(base: Rgb, wx: i32, wy: i32) -> Rgb {
     let t = patches(wx, wy, 1, 16) * 0.6 + patches(wx, wy, 3, 8) * 0.4;
     let crack = (patches(wx, wy, 11, 32) - 0.5).abs() < 0.018 && patches(wx, wy, 17, 16) > 0.5;
@@ -417,8 +432,11 @@ fn bake_sheet(ground: Ground) -> Vec<Rgb> {
         Ground::Grass => grass_pixel(wx, wy),
         Ground::Floor(m) => floor_pixel(material_color(m), m, wx, wy),
         Ground::Rock(material::BLOCK) => block_pixel(material_color(material::BLOCK), wx, wy),
-        Ground::Rock(material::ORE) if noise(wx, wy, 5) % 37 < 2 => [222, 182, 64],
-        Ground::Rock(m) => rock_pixel(material_color(m), wx, wy),
+        Ground::Rock(m) => match fleck(m) {
+            Some((c, rate)) if noise(wx, wy, 5) % 37 < rate => c,
+            _ => rock_pixel(material_color(m), wx, wy),
+        },
+        Ground::Water => water_pixel(wx, wy),
         Ground::Unknown => scale(UNKNOWN, 0.9 + (noise(wx, wy, 6) % 9) as f32 / 50.0),
     };
     (0..SHEET)
@@ -430,6 +448,43 @@ fn bake_sheet(ground: Ground) -> Vec<Rgb> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_natural_material_has_a_name_a_colour_and_veins_have_flecks() {
+        let natural = (0..=material::DIAMOND).filter(|&m| {
+            !matches!(
+                material::kind(m),
+                material::Kind::Goods | material::Kind::Air
+            )
+        });
+        for m in natural {
+            assert_ne!(super::super::material_name(m), "unknown", "{m}");
+            assert_ne!(material_color(m), [200, 0, 200], "{m}");
+            let sheet = bake_sheet(Ground::Rock(m));
+            match fleck(m) {
+                Some((c, _)) => assert!(sheet.contains(&c), "{m} shows no flecks"),
+                None => assert!(!material::is_vein(m), "{m}"),
+            }
+        }
+        assert_eq!(
+            super::super::material_name(material::MYTHRIL),
+            "mythril thread"
+        );
+    }
+
+    #[test]
+    fn water_is_drawn_blue() {
+        let water = Tile::new(material::WATER, Shape::Liquid).with_revealed(true);
+        let map = Map::new(1, 1, 1, water);
+        let (art, p) = (Baked::new(), Pos::new(3, 3, 3));
+        let mut out = vec![[0; 3]; AREA];
+        art.base(&map, water, p, &mut out);
+        let mut sheet = vec![[0; 3]; AREA];
+        art.copy_ground(Ground::Water, p, &mut sheet);
+        assert_eq!(out, sheet);
+        assert!(out.iter().all(|&[r, g, b]| b > r + 40 && b > g + 20));
+        assert!(out.windows(2).any(|w| w[0] != w[1]));
+    }
 
     #[test]
     fn ground_noise_wraps_at_the_sheet_edge() {

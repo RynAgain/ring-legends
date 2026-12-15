@@ -1,10 +1,14 @@
 //! The ground of a play area, made from the world map region it is
-//! settled in: hills in whole levels joined by ramps, soil over stone,
-//! ore veins as rich as the site, and trees and animals by biome.
+//! settled in: hills in whole levels joined by ramps, soil over layers of
+//! stone, veins of ore, metal and gems as rich as the site, mythril
+//! thread at the bottom, water by the site's river or shore, and trees
+//! and animals by biome.
 
-use crate::atlas::{hash, layered};
+use crate::atlas::{Water, hash, layered};
 use crate::map::VEIN_EVERY;
-use crate::{Atlas, Biome, CHUNK, Map, Pos, Rng, Shape, Species, Tile, material};
+use crate::material::*;
+use crate::{Atlas, Biome, CHUNK, Map, MaterialId, Pos, Rng, Shape, Species, Tile, material};
+use std::collections::VecDeque;
 
 /// Open levels kept over the highest ground.
 pub const SKY: i32 = 4;
@@ -15,6 +19,64 @@ const MAX_TREE_CHANCE: f32 = 0.3;
 /// The flat ground the embark needs around its start: citizens stand on
 /// the first row, supplies on the rows below.
 const CAMP: (i32, i32, i32) = (3, 0, 3);
+/// Bands of layer stone, from the top: two sedimentary, two metamorphic,
+/// two igneous.
+const BANDS: usize = 6;
+/// How far band edges rise and fall, as a share of the ground's depth.
+const BAND_WOBBLE: f32 = 0.12;
+/// Levels at the bottom of the map that mythril thread runs in.
+pub const MYTHRIL_LEVELS: i32 = 3;
+/// Mythril pockets on a 4 by 4 chunk area of an ore-poor site.
+const MYTHRIL_POCKETS: f32 = 2.0;
+/// Mythril pocket length range in tiles, upper bound exclusive.
+const MYTHRIL_LENGTH: (i32, i32) = (2, 5);
+/// Places tried for each animal before it is left out, as all may be water.
+const ANIMAL_TRIES: usize = 16;
+/// Tiles between the bends of a river.
+const RIVER_BEND: f32 = 28.0;
+/// Most of the play area a shore reaches in from its edge.
+const SHORE: f32 = 0.25;
+
+/// Something found in the stone: its material, the share of the ground's
+/// depth it lies in (0 the bottom of the map, 1 the lowest ground), how
+/// often it turns up and how long its veins run.
+struct Find {
+    m: MaterialId,
+    depth: (f32, f32),
+    odds: u32,
+    length: (i32, i32),
+}
+
+const fn find(m: MaterialId, depth: (f32, f32), odds: u32, length: (i32, i32)) -> Find {
+    Find {
+        m,
+        depth,
+        odds,
+        length,
+    }
+}
+
+/// Ores, metals and gems: common ore near the top, precious metal in the
+/// deep middle and the best gems at the bottom.
+const VEINS: [Find; 10] = [
+    find(COPPER_ORE, (0.6, 9.0), 8, (5, 14)),
+    find(TIN_ORE, (0.5, 0.9), 5, (4, 10)),
+    find(IRON_ORE, (0.3, 0.7), 8, (6, 16)),
+    find(SILVER, (0.2, 0.5), 3, (3, 8)),
+    find(GOLD, (0.1, 0.4), 2, (2, 6)),
+    find(AMETHYST, (0.35, 0.65), 2, (1, 4)),
+    find(GARNET, (0.25, 0.55), 2, (1, 4)),
+    find(SAPPHIRE, (0.05, 0.35), 1, (1, 3)),
+    find(RUBY, (0.05, 0.35), 1, (1, 3)),
+    find(DIAMOND, (0.0, 0.2), 1, (1, 2)),
+];
+
+/// Fine stone in clumps, one to each kind of layer.
+const FINE: [Find; 3] = [
+    find(ALABASTER, (0.67, 9.0), 1, (6, 16)),
+    find(MARBLE, (0.33, 0.67), 1, (6, 16)),
+    find(OBSIDIAN, (0.0, 0.33), 1, (6, 16)),
+];
 
 /// How a biome's ground is made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +143,8 @@ impl Atlas {
         );
         let heights = heights(seed, sx, sy, low, terrain.relief);
         let at = |x: i32, y: i32| heights[(y * sx + x) as usize];
+        let wet = water(seed, self.site(x, y).water, &heights, sx, sy);
+        let strata = strata(seed);
         let soil = |h: i32| {
             if terrain.bare_tops && h > low + terrain.relief / 2 {
                 0
@@ -92,25 +156,30 @@ impl Atlas {
             for x in 0..sx {
                 let h = at(x, y);
                 let soil = soil(h);
+                let wobble = (layered(seed, 13, x as f32, y as f32, 24.0, 2) - 0.5) * BAND_WOBBLE;
                 for z in 0..h {
                     let m = if z >= h - soil {
-                        material::SOIL
+                        SOIL
                     } else {
-                        material::STONE
+                        let from_top = 1.0 - z as f32 / low as f32 + wobble;
+                        strata[((from_top * BANDS as f32) as usize).min(BANDS - 1)]
                     };
                     map.set(Pos::new(x, y, z), Tile::new(m, Shape::Wall));
                 }
                 let higher = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| {
                     let (nx, ny) = (x + dx, y + dy);
-                    (0..sx).contains(&nx) && (0..sy).contains(&ny) && at(nx, ny) > h
+                    (0..sx).contains(&nx)
+                        && (0..sy).contains(&ny)
+                        && at(nx, ny) > h
+                        && !wet[(ny * sx + nx) as usize]
                 });
-                let m = if soil > 0 {
-                    material::SOIL
+                let tile = if wet[(y * sx + x) as usize] {
+                    Tile::new(WATER, Shape::Liquid)
                 } else {
-                    material::STONE
+                    let m = if soil > 0 { SOIL } else { strata[0] };
+                    Tile::new(m, if higher { Shape::Ramp } else { Shape::Floor })
                 };
-                let shape = if higher { Shape::Ramp } else { Shape::Floor };
-                map.set(Pos::new(x, y, h), Tile::new(m, shape));
+                map.set(Pos::new(x, y, h), tile);
             }
         }
         let mut rng = Rng::mixed(seed);
@@ -119,21 +188,56 @@ impl Atlas {
             .map(|(x, y)| at(x, y) - soil(at(x, y)))
             .sum();
         let richness = (self.site(x, y).ore as f32 / 35.0).clamp(0.2, 3.0);
+        let rock_top = |x: i32, y: i32| at(x, y) - soil(at(x, y));
+        let mut carve =
+            |map: &mut Map, finds: &[Find], count: i32, host: fn(MaterialId) -> bool| {
+                let total: u32 = finds.iter().map(|f| f.odds).sum();
+                for _ in 0..count {
+                    let mut roll = rng.range_i32(0, total as i32) as u32;
+                    let f = finds
+                        .iter()
+                        .find(|f| {
+                            let hit = roll < f.odds;
+                            roll = roll.saturating_sub(f.odds);
+                            hit
+                        })
+                        .expect("the roll is under the total");
+                    let (lo, hi) = (
+                        (f.depth.0 * low as f32) as i32,
+                        (f.depth.1 * low as f32) as i32,
+                    );
+                    let (x, y) = (rng.range_i32(0, sx), rng.range_i32(0, sy));
+                    let (lo, hi) = (lo, hi.min(rock_top(x, y)));
+                    let length = rng.range_i32(f.length.0, f.length.1);
+                    if lo >= hi {
+                        continue;
+                    }
+                    let start = Pos::new(x, y, rng.range_i32(lo, hi));
+                    map.carve_vein(start, f.m, length, &mut rng, |map, next| {
+                        (lo..hi).contains(&next.z)
+                            && map
+                                .get(next)
+                                .is_some_and(|t| t.shape() == Shape::Wall && host(t.material()))
+                    });
+                }
+            };
+        let is_stone = |m| kind(m) == Kind::Stone;
+        carve(&mut map, &FINE, (stone / VEIN_EVERY / 2).max(1), is_stone);
         let veins = ((stone / VEIN_EVERY) as f32 * richness) as i32;
-        map.carve_veins(
-            veins.max(1),
-            &mut rng,
-            |rng| {
-                let (x, y) = (rng.range_i32(0, sx), rng.range_i32(0, sy));
-                Pos::new(x, y, rng.range_i32(0, at(x, y) - soil(at(x, y))))
-            },
-            |map, next| {
-                map.get(next).is_some_and(|t| {
-                    t.shape() == Shape::Wall
-                        && matches!(t.material(), material::STONE | material::ORE)
-                })
-            },
-        );
+        carve(&mut map, &VEINS, veins.max(1), is_rock);
+        let area = (sx * sy) as f32 / (4 * CHUNK * 4 * CHUNK) as f32;
+        let pockets = ((MYTHRIL_POCKETS * area * richness.max(1.0)) as i32).max(1);
+        for _ in 0..pockets {
+            let (x, y) = (rng.range_i32(0, sx), rng.range_i32(0, sy));
+            let start = Pos::new(x, y, rng.range_i32(0, MYTHRIL_LEVELS));
+            let length = rng.range_i32(MYTHRIL_LENGTH.0, MYTHRIL_LENGTH.1);
+            map.carve_vein(start, MYTHRIL, length, &mut rng, |map, next| {
+                next.z < MYTHRIL_LEVELS
+                    && map
+                        .get(next)
+                        .is_some_and(|t| t.shape() == Shape::Wall && is_rock(t.material()))
+            });
+        }
         map.reveal_from_sky();
         let start = camp(&map);
         let in_camp = |p: Pos| {
@@ -166,7 +270,8 @@ impl Atlas {
                         hit
                     })
                     .map(|(s, _)| s)?;
-                let at = map.top(rng.range_i32(0, sx), rng.range_i32(0, sy))?;
+                let at = (0..ANIMAL_TRIES)
+                    .find_map(|_| map.top(rng.range_i32(0, sx), rng.range_i32(0, sy)))?;
                 Some((at, species))
             })
             .collect();
@@ -234,8 +339,143 @@ fn camp(map: &Map) -> Pos {
         .filter_map(|(x, y)| map.top(x, y))
         .filter(|&p| flat(p))
         .min_by_key(|p| middle(p.x, p.y))
-        .or_else(|| map.top(sx / 2, sy / 2))
-        .expect("every column has ground")
+        .or_else(|| {
+            (0..sy)
+                .flat_map(|y| (0..sx).map(move |x| (x, y)))
+                .filter_map(|(x, y)| map.top(x, y))
+                .min_by_key(|p| middle(p.x, p.y))
+        })
+        .expect("some ground is dry")
+}
+
+/// The layer stones of a site, from the top down.
+fn strata(seed: u64) -> [MaterialId; BANDS] {
+    let roll = hash(seed, 15, 0, 0);
+    let pair = |bit: u64, a, b| if roll >> bit & 1 == 1 { [b, a] } else { [a, b] };
+    let sedimentary = [SANDSTONE, LIMESTONE, SHALE];
+    let first = (roll % 3) as usize;
+    let second = (first + 1 + (roll >> 10 & 1) as usize) % 3;
+    let [m1, m2] = pair(8, SLATE, QUARTZITE);
+    let [i1, i2] = pair(9, GRANITE, BASALT);
+    [sedimentary[first], sedimentary[second], m1, m2, i1, i2]
+}
+
+/// Which columns are under water: a winding river across a river site,
+/// the low ground along one edge of a lake or coast site.
+fn water(seed: u64, water: Water, heights: &[i32], sx: i32, sy: i32) -> Vec<bool> {
+    let mut wet = vec![false; (sx * sy) as usize];
+    let roll = hash(seed, 16, 0, 0);
+    match water {
+        Water::River => {
+            let across = roll & 1 == 1;
+            let (length, width) = if across { (sy, sx) } else { (sx, sy) };
+            let mut last = None;
+            for t in 0..length {
+                let n = layered(seed, 17, t as f32, 0.0, RIVER_BEND, 2);
+                let c = (((n - 0.5) * 1.4 + 0.5) * width as f32) as i32;
+                let c = c.clamp(1, width - 2);
+                let (a, b) = last.map_or((c, c), |l: i32| (l.min(c), l.max(c)));
+                for w in (a - 1).max(0)..=(b + 1).min(width - 1) {
+                    let (x, y) = if across { (w, t) } else { (t, w) };
+                    wet[(y * sx + x) as usize] = true;
+                }
+                last = Some(c);
+            }
+        }
+        Water::Lake | Water::Coast => {
+            let edge = roll % 4;
+            let from_edge = |x: i32, y: i32| match edge {
+                0 => x,
+                1 => sx - 1 - x,
+                2 => y,
+                _ => sy - 1 - y,
+            };
+            let reach = |x: i32, y: i32| {
+                let along = if edge < 2 { y } else { x };
+                let n = layered(seed, 18, along as f32, 0.0, 20.0, 2);
+                (n * SHORE * sx.min(sy) as f32) as i32 + 2
+            };
+            let shore = |i: usize| {
+                let (x, y) = (i as i32 % sx, i as i32 / sx);
+                from_edge(x, y) < reach(x, y)
+            };
+            let lowest = (0..wet.len())
+                .filter(|&i| shore(i))
+                .map(|i| heights[i])
+                .min()
+                .unwrap_or(0);
+            for (i, w) in wet.iter_mut().enumerate() {
+                *w = shore(i) && heights[i] <= lowest + 1;
+            }
+        }
+        Water::NearRiver | Water::Dry => {}
+    }
+    ford(&mut wet, sx, sy);
+    wet
+}
+
+/// Dries a path across the water from each stretch of ground it cuts off,
+/// so all the dry ground is one piece. Neighbouring dry columns are never
+/// more than a level apart, so dry ground that touches can be walked.
+fn ford(wet: &mut [bool], sx: i32, sy: i32) {
+    let beside = |i: usize| {
+        let (x, y) = (i as i32 % sx, i as i32 / sx);
+        [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .map(move |(dx, dy)| (x + dx, y + dy))
+            .filter(|&(x, y)| (0..sx).contains(&x) && (0..sy).contains(&y))
+            .map(move |(x, y)| (y * sx + x) as usize)
+    };
+    loop {
+        let mut part = vec![usize::MAX; wet.len()];
+        let mut sizes = Vec::new();
+        for i in 0..wet.len() {
+            if wet[i] || part[i] != usize::MAX {
+                continue;
+            }
+            let label = sizes.len();
+            let (mut stack, mut size) = (vec![i], 0);
+            part[i] = label;
+            while let Some(j) = stack.pop() {
+                size += 1;
+                for n in beside(j) {
+                    if !wet[n] && part[n] == usize::MAX {
+                        part[n] = label;
+                        stack.push(n);
+                    }
+                }
+            }
+            sizes.push(size);
+        }
+        let Some(cut) = (sizes.len() > 1)
+            .then(|| (0..sizes.len()).min_by_key(|&l| sizes[l]))
+            .flatten()
+        else {
+            return;
+        };
+        let mut from = vec![usize::MAX; wet.len()];
+        let mut queue: VecDeque<usize> = (0..wet.len()).filter(|&i| part[i] == cut).collect();
+        for &i in &queue {
+            from[i] = i;
+        }
+        let shore = loop {
+            let i = queue.pop_front().expect("the water has another side");
+            if !wet[i] && part[i] != cut {
+                break i;
+            }
+            for n in beside(i) {
+                if from[n] == usize::MAX && (wet[n] || part[n] != cut) {
+                    from[n] = i;
+                    queue.push_back(n);
+                }
+            }
+        };
+        let mut i = from[shore];
+        while wet[i] {
+            wet[i] = false;
+            i = from[i];
+        }
+    }
 }
 
 #[cfg(test)]
@@ -244,18 +484,39 @@ mod tests {
     use crate::path::for_each_step;
     use std::collections::HashSet;
 
-    fn site(biome: Biome) -> (Atlas, u32, u32) {
+    fn site_where(fits: impl Fn(&Atlas, u32, u32) -> bool) -> (Atlas, u32, u32) {
         for seed in 0..40 {
             let atlas = Atlas::generate(seed, 65);
             for y in 0..atlas.size {
                 for x in 0..atlas.size {
-                    if atlas.get(x, y).biome == biome {
+                    if atlas.can_settle(x, y) && fits(&atlas, x, y) {
                         return (atlas, x, y);
                     }
                 }
             }
         }
-        panic!("no {biome:?} site in 40 worlds");
+        panic!("no such site in 40 worlds");
+    }
+
+    fn site(biome: Biome) -> (Atlas, u32, u32) {
+        site_where(|atlas, x, y| atlas.get(x, y).biome == biome)
+    }
+
+    fn watered(water: Water) -> Ground {
+        let (atlas, x, y) = site_where(|atlas, x, y| atlas.site(x, y).water == water);
+        atlas.ground(x, y, 3, 2)
+    }
+
+    fn count(g: &Ground, m: MaterialId) -> usize {
+        g.map.tiles().iter().filter(|t| t.material() == m).count()
+    }
+
+    fn all(map: &Map, m: MaterialId) -> Vec<Pos> {
+        let (sx, sy, sz) = map.size();
+        (0..sz)
+            .flat_map(|z| (0..sy).flat_map(move |y| (0..sx).map(move |x| Pos::new(x, y, z))))
+            .filter(|&p| map.get(p).unwrap().material() == m)
+            .collect()
     }
 
     fn ground(biome: Biome) -> Ground {
@@ -263,11 +524,12 @@ mod tests {
         atlas.ground(x, y, 3, 2)
     }
 
+    /// The dry ground of each column.
     fn tops(map: &Map) -> Vec<Pos> {
         let (sx, sy, _) = map.size();
         (0..sy)
             .flat_map(|y| (0..sx).map(move |x| (x, y)))
-            .map(|(x, y)| map.top(x, y).expect("ground in every column"))
+            .filter_map(|(x, y)| map.top(x, y))
             .collect()
     }
 
@@ -286,20 +548,24 @@ mod tests {
 
     #[test]
     fn every_slope_is_a_ramp_and_all_the_ground_can_be_walked() {
-        for biome in [Biome::Mountains, Biome::Hills, Biome::Meadow] {
-            let g = ground(biome);
+        let sites = [Biome::Mountains, Biome::Hills, Biome::Meadow]
+            .map(|b| (format!("{b:?}"), ground(b)))
+            .into_iter()
+            .chain(
+                [Water::River, Water::Coast, Water::Lake].map(|w| (format!("{w:?}"), watered(w))),
+            );
+        for (biome, g) in sites {
             let tops = tops(&g.map);
-            let (sx, _, _) = g.map.size();
-            for (i, &p) in tops.iter().enumerate() {
-                let (x, y) = (i as i32 % sx, i as i32 / sx);
+            for &p in &tops {
+                let (x, y) = (p.x, p.y);
                 let higher = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| {
                     g.map.top(x + dx, y + dy).is_some_and(|q| {
-                        assert!((q.z - p.z).abs() <= 1, "{biome:?} cliff at {p:?}");
+                        assert!((q.z - p.z).abs() <= 1, "{biome} cliff at {p:?}");
                         q.z > p.z
                     })
                 });
                 let shape = g.map.get(p).unwrap().shape();
-                assert_eq!(shape == Shape::Ramp, higher, "{biome:?} at {p:?}");
+                assert_eq!(shape == Shape::Ramp, higher, "{biome} at {p:?}");
             }
             let mut seen = HashSet::from([g.start]);
             let mut stack = vec![g.start];
@@ -312,7 +578,7 @@ mod tests {
             }
             assert!(
                 tops.iter().all(|p| seen.contains(p)),
-                "{biome:?} has unreachable ground"
+                "{biome} has unreachable ground"
             );
         }
     }
@@ -353,16 +619,14 @@ mod tests {
         let at = |z| meadow.map.get(Pos::new(p.x, p.y, z)).unwrap().material();
         assert_eq!(at(p.z), material::SOIL);
         assert_eq!(at(p.z - soil), material::SOIL);
-        assert!(matches!(
-            at(p.z - soil - 1),
-            material::STONE | material::ORE
-        ));
+        assert!(material::is_rock(at(p.z - soil - 1)));
         let mountains = ground(Biome::Mountains);
         let peak = tops(&mountains.map)
             .into_iter()
             .max_by_key(|p| p.z)
             .unwrap();
-        assert_eq!(mountains.map.get(peak).unwrap().material(), material::STONE);
+        let peak = mountains.map.get(peak).unwrap().material();
+        assert_eq!(material::kind(peak), material::Kind::Stone);
     }
 
     #[test]
@@ -404,13 +668,12 @@ mod tests {
             let tiles = atlas.ground(x, y, 3, 2).map.tiles().to_vec();
             let ore = tiles
                 .iter()
-                .filter(|t| t.material() == material::ORE)
+                .filter(|t| material::is_vein(t.material()))
                 .count();
             let rock = tiles
                 .iter()
-                .filter(|t| t.material() == material::STONE)
-                .count()
-                + ore;
+                .filter(|t| material::is_rock(t.material()))
+                .count();
             ore as f32 / rock as f32
         };
         let atlas = Atlas::generate(3, 65);
@@ -444,5 +707,144 @@ mod tests {
                 || t.y > g.start.y + CAMP.2
                 || t.y < g.start.y));
         }
+    }
+
+    #[test]
+    fn stone_lies_in_layers_sedimentary_over_igneous() {
+        let g = ground(Biome::Meadow);
+        let (sx, sy, _) = g.map.size();
+        let layer = |z: i32| -> Vec<MaterialId> {
+            (0..sy)
+                .flat_map(|y| (0..sx).map(move |x| (x, y)))
+                .map(|(x, y)| g.map.get(Pos::new(x, y, z)).unwrap().material())
+                .filter(|&m| kind(m) == Kind::Stone)
+                .collect()
+        };
+        let share = |ms: &[MaterialId], of: &[MaterialId]| {
+            ms.iter().filter(|m| of.contains(m)).count() as f32 / ms.len() as f32
+        };
+        let top = g.start.z - Biome::Meadow.terrain().soil - 1;
+        assert!(share(&layer(top), &[SANDSTONE, LIMESTONE, SHALE]) > 0.9);
+        assert!(share(&layer(top / 2), &[SLATE, QUARTZITE]) > 0.9);
+        assert!(share(&layer(0), &[GRANITE, BASALT]) > 0.9);
+        for biome in [Biome::Meadow, Biome::Hills, Biome::Forest, Biome::Desert] {
+            let (atlas, x, y) = site(biome);
+            let g = atlas.ground(x, y, 3, 2);
+            let own = strata(atlas.site_seed(x, y));
+            let bottom: Vec<MaterialId> = (0..sy)
+                .flat_map(|y| (0..sx).map(move |x| (x, y)))
+                .map(|(x, y)| g.map.get(Pos::new(x, y, 0)).unwrap().material())
+                .filter(|&m| kind(m) == Kind::Stone)
+                .collect();
+            assert!(share(&bottom, &[own[BANDS - 1]]) > 0.9, "{biome:?}");
+        }
+        let (atlas, x, y) = site(Biome::Meadow);
+        let own = strata(atlas.site_seed(x, y));
+        assert!(share(&layer(top), &[own[0]]) > 0.9);
+        let seven = strata(7);
+        assert_ne!(seven[0], seven[1]);
+        let all_strata: Vec<_> = (0..40).map(strata).collect();
+        for m in [SANDSTONE, LIMESTONE, SHALE] {
+            assert!(all_strata.iter().any(|s| s[0] == m), "{m} never on top");
+        }
+        for m in [SLATE, QUARTZITE] {
+            assert!(all_strata.iter().any(|s| s[2] == m), "{m} never first");
+        }
+        for m in [GRANITE, BASALT] {
+            assert!(
+                all_strata.iter().any(|s| s[5] == m),
+                "{m} never at the bottom"
+            );
+        }
+    }
+
+    #[test]
+    fn mythril_lies_in_small_pockets_at_the_bottom_of_every_site() {
+        for biome in [
+            Biome::Meadow,
+            Biome::Desert,
+            Biome::Mountains,
+            Biome::Tundra,
+        ] {
+            let g = ground(biome);
+            let mythril: Vec<i32> = all(&g.map, MYTHRIL).iter().map(|p| p.z).collect();
+            assert!(!mythril.is_empty(), "{biome:?} has no mythril");
+            assert!(mythril.iter().all(|&z| z < MYTHRIL_LEVELS), "{biome:?}");
+            assert!(mythril.len() < 40, "{biome:?} has {}", mythril.len());
+        }
+        let (atlas, x, y) = site(Biome::Mountains);
+        let big = atlas.ground(x, y, 16, 2);
+        let mythril = all(&big.map, MYTHRIL);
+        assert!(mythril.len() > 20, "{}", mythril.len());
+        assert!(mythril.iter().all(|p| p.z < MYTHRIL_LEVELS));
+    }
+
+    #[test]
+    fn gems_and_gold_lie_deeper_than_copper_and_fine_stone_turns_up() {
+        let (atlas, x, y) = site(Biome::Hills);
+        let g = atlas.ground(x, y, 6, 2);
+        let mean_z = |of: &[MaterialId]| {
+            let zs: Vec<i32> = of
+                .iter()
+                .flat_map(|&m| all(&g.map, m))
+                .map(|p| p.z)
+                .collect();
+            assert!(!zs.is_empty(), "none of {of:?}");
+            zs.iter().sum::<i32>() as f32 / zs.len() as f32
+        };
+        let copper = mean_z(&[COPPER_ORE]);
+        assert!(mean_z(&[GOLD]) + 4.0 < copper);
+        assert!(mean_z(&[SAPPHIRE, RUBY, DIAMOND]) + 6.0 < copper);
+        assert!(mean_z(&[DIAMOND]) + 8.0 < copper);
+        assert!(mean_z(&[IRON_ORE]) < copper);
+        for m in [ALABASTER, MARBLE, OBSIDIAN] {
+            assert!(count(&g, m) > 0, "no {m}");
+        }
+    }
+
+    #[test]
+    fn rivers_and_shores_lie_on_the_ground_and_dry_sites_have_none() {
+        for water in [Water::River, Water::Coast, Water::Lake] {
+            let g = watered(water);
+            let wet = all(&g.map, WATER);
+            let (sx, sy, _) = g.map.size();
+            assert!(wet.len() as i32 > sx.max(sy), "{water:?} has {}", wet.len());
+            assert!(
+                wet.len() as i32 <= sx * sy / 3,
+                "{water:?} has {}",
+                wet.len()
+            );
+            for &p in &wet {
+                let t = g.map.get(p).unwrap();
+                assert_eq!(t.shape(), Shape::Liquid);
+                assert_eq!(g.map.get(p.up()).unwrap().shape(), Shape::Open);
+                assert_eq!(g.map.get(p.down()).unwrap().shape(), Shape::Wall);
+            }
+            assert!(
+                g.trees
+                    .iter()
+                    .chain(g.animals.iter().map(|(p, _)| p))
+                    .all(|p| { g.map.get(*p).unwrap().material() != WATER })
+            );
+        }
+        assert_eq!(count(&watered(Water::Dry), WATER), 0);
+    }
+
+    #[test]
+    fn fords_join_ground_the_water_cuts_off() {
+        let (sx, sy) = (10, 6);
+        let mut wet = vec![false; (sx * sy) as usize];
+        for y in 0..sy {
+            wet[(y * sx + 4) as usize] = true;
+            wet[(y * sx + 5) as usize] = true;
+        }
+        wet[(2 * sx + 8) as usize] = true;
+        let before = wet.iter().filter(|&&w| w).count();
+        ford(&mut wet, sx, sy);
+        assert_eq!(wet.iter().filter(|&&w| w).count(), before - 2);
+        assert!(wet[(2 * sx + 8) as usize]);
+        let crossing: Vec<i32> = (0..sy).filter(|y| !wet[(y * sx + 4) as usize]).collect();
+        assert_eq!(crossing.len(), 1);
+        assert!(!wet[(crossing[0] * sx + 5) as usize]);
     }
 }

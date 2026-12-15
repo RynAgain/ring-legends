@@ -112,10 +112,11 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         Shape::Floor => "floor",
         Shape::Stair => "stairs",
         Shape::Ramp => "ramp",
+        Shape::Liquid => "water",
     };
     let what = if !tile.revealed() {
         "unexplored rock".to_string()
-    } else if tile.shape() == Shape::Open {
+    } else if matches!(tile.shape(), Shape::Open | Shape::Liquid) {
         shape.to_string()
     } else {
         format!("{} {shape}", render::material_name(tile.material()))
@@ -499,6 +500,23 @@ pub(crate) fn stock_text(sim: &Sim) -> String {
         ("Wood", &[material::WOOD]),
         ("Blocks", &[material::BLOCK]),
         ("Metal", &[material::METAL]),
+        (
+            "Fine stone",
+            &[material::ALABASTER, material::MARBLE, material::OBSIDIAN],
+        ),
+        (
+            "Gems",
+            &[
+                material::AMETHYST,
+                material::GARNET,
+                material::SAPPHIRE,
+                material::RUBY,
+                material::DIAMOND,
+            ],
+        ),
+        ("Silver", &[material::SILVER]),
+        ("Gold", &[material::GOLD]),
+        ("Mythril", &[material::MYTHRIL]),
     ]);
     let stored: u32 = world
         .stockpile()

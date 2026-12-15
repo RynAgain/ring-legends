@@ -534,6 +534,54 @@ fn digging_rock_leaves_goods_and_haulers_stock_them() {
 }
 
 #[test]
+fn layer_stone_digs_to_stone_and_a_vein_leaves_a_stone_floor() {
+    let mut map = Map::new(1, 1, 1, Tile::new(material::GRANITE, Shape::Wall));
+    for x in 0..5 {
+        map.set(
+            Pos::new(x, 0, 5),
+            Tile::new(material::GRANITE, Shape::Floor),
+        );
+    }
+    map.set(Pos::new(5, 0, 5), Tile::new(material::GOLD, Shape::Wall));
+    map.set(
+        Pos::new(6, 0, 5),
+        Tile::new(material::IRON_ORE, Shape::Wall),
+    );
+    map.set(Pos::new(7, 0, 5), Tile::new(material::MARBLE, Shape::Wall));
+    map.reveal_from([Pos::new(0, 0, 5)]);
+    let mut w = World::new(map);
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(0, 0, 5),
+    });
+    w.submit(Command::Designate {
+        area: Area::new(Pos::new(5, 0, 5), Pos::new(8, 0, 5)),
+        order: DigOrder::new(DigKind::Floor),
+    });
+    run(&mut w, 1_500);
+    let floor = |x| w.map().get(Pos::new(x, 0, 5)).unwrap();
+    assert!((5..9).all(|x| floor(x).shape() == Shape::Floor));
+    assert_eq!(
+        (5..9).map(|x| floor(x).material()).collect::<Vec<_>>(),
+        [
+            material::STONE,
+            material::STONE,
+            material::MARBLE,
+            material::GRANITE
+        ]
+    );
+    let mut got: Vec<_> = w.piles().values().map(|p| (p.material, p.amount)).collect();
+    got.sort();
+    let mut want = vec![
+        (material::STONE, 1),
+        (material::ORE, 1),
+        (material::MARBLE, 1),
+        (material::GOLD, 1),
+    ];
+    want.sort();
+    assert_eq!(got, want);
+}
+
+#[test]
 fn stockpile_tiles_hold_one_material() {
     let mut w = room_with_vein();
     for p in [Pos::new(0, 5, 5), Pos::new(5, 2, 5)] {

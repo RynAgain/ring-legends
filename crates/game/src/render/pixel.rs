@@ -110,8 +110,36 @@ pub fn material_color(m: MaterialId) -> Rgb {
         material::ORE => [112, 104, 100],
         material::BLOCK => [150, 146, 138],
         material::WOOD => [120, 84, 50],
+        material::WATER => [44, 92, 160],
+        material::SANDSTONE => [172, 144, 102],
+        material::LIMESTONE => [176, 172, 156],
+        material::SHALE => [96, 96, 104],
+        material::SLATE => [78, 86, 100],
+        material::QUARTZITE => [192, 182, 176],
+        material::GRANITE => [148, 128, 124],
+        material::BASALT => [64, 64, 70],
+        material::ALABASTER => [226, 222, 208],
+        material::MARBLE => [208, 206, 214],
+        material::OBSIDIAN => [40, 32, 50],
+        material::COPPER_ORE | material::TIN_ORE | material::IRON_ORE => [112, 104, 100],
+        material::SILVER | material::GOLD => [106, 100, 96],
+        material::MYTHRIL => [70, 80, 96],
+        m if material::kind(m) == material::Kind::Gem => [96, 92, 102],
         _ => [200, 0, 200],
     }
+}
+
+/// The bright bits in a wall of ore, metal or gem, and how many in 37
+/// pixels show them.
+pub fn fleck(m: MaterialId) -> Option<(Rgb, u32)> {
+    let rate = match material::kind(m) {
+        material::Kind::Ore => 2,
+        material::Kind::Precious => 3,
+        material::Kind::Gem => 4,
+        _ => return None,
+    };
+    let rate = if m == material::MYTHRIL { 6 } else { rate };
+    Some((goods_color(m), rate))
 }
 
 pub fn goods_color(m: MaterialId) -> Rgb {
@@ -131,6 +159,18 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::DIMCAP_SEED => [140, 128, 160],
         material::MEAL => [226, 140, 90],
         material::BREW => [190, 130, 40],
+        material::COPPER_ORE => [200, 112, 58],
+        material::TIN_ORE => [188, 194, 198],
+        material::IRON_ORE => [170, 86, 62],
+        material::SILVER => [214, 218, 226],
+        material::GOLD => [238, 198, 68],
+        material::MYTHRIL => [150, 228, 242],
+        material::AMETHYST => [164, 98, 214],
+        material::GARNET => [156, 32, 54],
+        material::SAPPHIRE => [52, 92, 224],
+        material::RUBY => [224, 32, 62],
+        material::DIAMOND => [232, 246, 255],
+        material::OBSIDIAN => [88, 70, 112],
         m => scale(material_color(m), 1.3),
     }
 }

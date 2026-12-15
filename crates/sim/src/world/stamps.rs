@@ -89,7 +89,7 @@ impl World {
                 Shape::Floor => Some(DigKind::Floor),
                 Shape::Stair => Some(DigKind::Stair),
                 Shape::Ramp => Some(DigKind::Ramp),
-                Shape::Wall | Shape::Open => None,
+                Shape::Wall | Shape::Open | Shape::Liquid => None,
             };
             let planned = self
                 .job_at

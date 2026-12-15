@@ -157,7 +157,9 @@ impl World {
         });
         match (sky, t.material()) {
             (true, material::SOIL) => Some(CropKind::Sunroot),
-            (false, material::SOIL | material::STONE) => Some(CropKind::Dimcap),
+            (false, m) if m == material::SOIL || material::kind(m) == material::Kind::Stone => {
+                Some(CropKind::Dimcap)
+            }
             _ => None,
         }
     }
