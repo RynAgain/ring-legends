@@ -3,6 +3,7 @@
 
 mod atlas;
 mod command;
+mod ground;
 mod map;
 mod path;
 mod pos;
@@ -20,6 +21,7 @@ pub use atlas::{
     Water, place_name,
 };
 pub use command::{Area, Command, DigKind, DigOrder, Event, Labors, Priority, Select};
+pub use ground::{Ground, SKY, Terrain};
 pub use map::{CHUNK, Map};
 pub use pos::Pos;
 pub use replay::Replay;

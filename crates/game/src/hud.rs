@@ -12,7 +12,7 @@ pub(crate) fn top_line(sim: &Sim, view: &View) -> String {
     } else {
         format!("Speed {}", sim.speed + 1)
     };
-    let depth = match view.z - SURFACE {
+    let depth = match view.z - sim.surface {
         0 => "Surface".to_string(),
         d if d < 0 => format!("{} below the surface", -d),
         d => format!("{d} above the surface"),

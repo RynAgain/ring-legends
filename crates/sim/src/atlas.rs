@@ -268,7 +268,7 @@ fn land_biome(height: u16, temperature: i8, rain: f32) -> Biome {
     }
 }
 
-fn hash(seed: u64, layer: u64, x: i64, y: i64) -> u64 {
+pub(crate) fn hash(seed: u64, layer: u64, x: i64, y: i64) -> u64 {
     let mut z = seed
         ^ layer.wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (x as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
@@ -296,7 +296,7 @@ fn value(seed: u64, layer: u64, x: f32, y: f32, cell: f32) -> f32 {
 }
 
 /// Octaves of value noise, each half the size and weight of the last.
-fn layered(seed: u64, layer: u64, x: f32, y: f32, cell: f32, octaves: u32) -> f32 {
+pub(crate) fn layered(seed: u64, layer: u64, x: f32, y: f32, cell: f32, octaves: u32) -> f32 {
     let (mut sum, mut weight, mut total, mut cell) = (0.0, 1.0, 0.0, cell);
     for octave in 0..octaves {
         sum += weight * value(seed, layer * 16 + octave as u64, x, y, cell);

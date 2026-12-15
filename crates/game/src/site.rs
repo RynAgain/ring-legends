@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use crate::newworld::{MAP_PX, button, describe, map_image, row, text};
-use crate::{Screen, button_color, new_sim, saves};
+use crate::{Screen, button_color, saves, site_sim};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
@@ -305,7 +305,7 @@ fn click(
             }
             let seed = atlas.site_seed(x, y);
             let colony = saves::free_colony(&chosen.dir, &place_name(seed));
-            let sim = new_sim(seed, picking.chunks).in_dir(chosen.dir.clone(), &colony);
+            let sim = site_sim(atlas, (x, y), picking.chunks).in_dir(chosen.dir.clone(), &colony);
             if let Err(e) = sim.autosave() {
                 for mut text in &mut status {
                     text.0 = format!("Could not save the new colony: {e}");

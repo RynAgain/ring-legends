@@ -22,8 +22,8 @@ use render::{Goods, ItemLook, Mark, PlotLook, TILE, TreeLook};
 use sim::{
     AnimalId, AnimalOrder, Area, BUILD_TICKS, CHUNK, CitizenId, Command, CropKind, DigKind,
     DigOrder, Event, Furniture, Housing, HousingRule, ItemKind, Labors, Link, MOVE_TICKS, Map,
-    Need, Piece, Pos, Priority, Product, Quality, Recipe, Rng, Season, Select, Shape, Species,
-    Stage, Stamp, WorkshopKind, World, ZoneKind, material,
+    Need, Piece, Pos, Priority, Product, Quality, Recipe, Season, Select, Shape, Species, Stage,
+    Stamp, WorkshopKind, World, ZoneKind, material,
 };
 
 /// Levels of chunks under a new colony.
@@ -31,12 +31,15 @@ const DEPTH: i32 = 2;
 /// Play area chunks a side the tests build on.
 #[cfg(test)]
 const AREA: i32 = 4;
+/// Ground level of the flat test map.
 const SURFACE: i32 = 20;
-/// Share of surface tiles that start with a grown tree.
+/// Share of surface tiles that start with a grown tree on the test map.
+#[cfg(test)]
 const START_TREES: f32 = 0.05;
 const START_CITIZENS: i32 = 7;
-/// Wild animals roaming the surface at embark on a 4 by 4 chunk play
-/// area; larger areas get more in step.
+/// Wild animals roaming the test map on a 4 by 4 chunk play area;
+/// larger areas get more in step.
+#[cfg(test)]
 const START_ANIMALS: usize = 12;
 /// Food and drink brought along at embark, in units of one meal or drink.
 const START_SUPPLIES: u16 = 150;
@@ -835,6 +838,8 @@ struct Sim {
     dir: Option<std::path::PathBuf>,
     /// Names this colony's saves, so colonies in one world keep apart.
     colony: String,
+    /// The most common ground level, which the top line counts depth from.
+    surface: i32,
 }
 
 #[derive(Resource)]
@@ -1370,58 +1375,104 @@ fn leave_play(mut commands: Commands, drawn: Query<Entity, (Drawn, Without<Child
     }
 }
 
+/// A colony on the flat test map.
+#[cfg(test)]
 fn new_sim(seed: u64, chunks: i32) -> Sim {
+    use sim::Rng;
     let mut rng = Rng::new(seed);
     let map = Map::layered(chunks, chunks, DEPTH, SURFACE, &mut rng);
     let (sx, sy, _) = map.size();
-    let mut world = World::new(map);
     // Trees draw from their own stream, so the map stays the same.
     let mut trees = Rng::new(seed ^ 0x94d0_49bb_1331_11eb);
-    for y in 0..sy {
-        for x in 0..sx {
-            if trees.chance(START_TREES) {
-                world.submit(Command::PlantTree {
-                    at: Pos::new(x, y, SURFACE),
-                    grown: true,
-                });
-            }
-        }
-    }
+    let trees = (0..sy)
+        .flat_map(|y| (0..sx).map(move |x| Pos::new(x, y, SURFACE)))
+        .filter(|_| trees.chance(START_TREES))
+        .collect();
     // Animals draw from their own stream too.
     let mut herd = Rng::new(seed ^ 0xd6e8_feb8_6659_fd93);
-    let animals = START_ANIMALS * (chunks * chunks) as usize / 16;
-    for species in Species::ALL.into_iter().cycle().take(animals) {
-        world.submit(Command::SpawnAnimal {
-            at: Pos::new(herd.range_i32(0, sx), herd.range_i32(0, sy), SURFACE),
-            species,
-        });
+    let count = START_ANIMALS * (chunks * chunks) as usize / 16;
+    let animals = Species::ALL
+        .into_iter()
+        .cycle()
+        .take(count)
+        .map(|species| {
+            let at = Pos::new(herd.range_i32(0, sx), herd.range_i32(0, sy), SURFACE);
+            (at, species)
+        })
+        .collect();
+    found(sim::Ground {
+        map,
+        start: Pos::new(sx / 2, sy / 2, SURFACE),
+        trees,
+        animals,
+    })
+}
+
+/// A colony on the ground of a world map site.
+fn site_sim(atlas: &sim::Atlas, (x, y): (u32, u32), chunks: i32) -> Sim {
+    found(atlas.ground(x, y, chunks, DEPTH))
+}
+
+/// The embark: its citizens in a row at the start, supplies below them.
+fn found(ground: sim::Ground) -> Sim {
+    let sim::Ground {
+        map,
+        start,
+        trees,
+        animals,
+    } = ground;
+    let spot = |x: i32, y: i32| map.top(x, y).unwrap_or(Pos::new(x, y, start.z));
+    let citizens: Vec<Pos> = (0..START_CITIZENS)
+        .map(|i| spot(start.x - START_CITIZENS / 2 + i, start.y))
+        .collect();
+    let goods = [
+        (-1, 2, material::FOOD, START_SUPPLIES),
+        (1, 2, material::DRINK, START_SUPPLIES),
+        (-1, 3, material::SUNROOT_SEED, START_SEEDS),
+        (1, 3, material::DIMCAP_SEED, START_SEEDS),
+    ]
+    .map(|(dx, dy, material, amount)| (spot(start.x + dx, start.y + dy), material, amount));
+    let mut world = World::new(map);
+    for at in trees {
+        world.submit(Command::PlantTree { at, grown: true });
     }
-    for i in 0..START_CITIZENS {
-        world.submit(Command::SpawnCitizen {
-            at: Pos::new(sx / 2 - START_CITIZENS / 2 + i, sy / 2, SURFACE),
-        });
+    for (at, species) in animals {
+        world.submit(Command::SpawnAnimal { at, species });
     }
-    for (dx, material) in [(-1, material::FOOD), (1, material::DRINK)] {
+    for at in citizens {
+        world.submit(Command::SpawnCitizen { at });
+    }
+    for (at, material, amount) in goods {
         world.submit(Command::AddGoods {
-            at: Pos::new(sx / 2 + dx, sy / 2 + 2, SURFACE),
+            at,
             material,
-            amount: START_SUPPLIES,
-        });
-    }
-    for (dx, material) in [(-1, material::SUNROOT_SEED), (1, material::DIMCAP_SEED)] {
-        world.submit(Command::AddGoods {
-            at: Pos::new(sx / 2 + dx, sy / 2 + 3, SURFACE),
-            material,
-            amount: START_SEEDS,
+            amount,
         });
     }
     world.apply_pending();
     Sim::running(world)
 }
 
+/// The ground level most columns have.
+fn surface(map: &Map) -> i32 {
+    let (sx, sy, sz) = map.size();
+    let mut count = vec![0; sz as usize];
+    for y in 0..sy {
+        for x in 0..sx {
+            if let Some(p) = map.top(x, y) {
+                count[p.z as usize] += 1;
+            }
+        }
+    }
+    (0..sz)
+        .max_by_key(|&z| (count[z as usize], -z))
+        .unwrap_or(SURFACE)
+}
+
 impl Sim {
     fn running(world: World) -> Sim {
         Sim {
+            surface: surface(world.map()),
             world,
             paused: false,
             speed: 0,
@@ -1461,6 +1512,7 @@ impl Sim {
     fn load(&mut self, dir: &std::path::Path, name: &str, view: &mut View) -> String {
         match saves::read(dir, name) {
             Ok(world) => {
+                self.surface = surface(world.map());
                 self.world = world;
                 self.accumulator = 0.0;
                 self.deaths = 0;
@@ -1541,10 +1593,17 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         cache: render::LevelCache::default(),
         drawn: None,
     });
+    let start = sim
+        .world
+        .citizens()
+        .iter()
+        .next()
+        .map(|(_, c)| c.pos)
+        .unwrap_or(Pos::new(sx / 2, sy / 2, sim.surface));
     commands.insert_resource(View {
         help: false,
-        look_at: None,
-        z: SURFACE,
+        look_at: Some(start),
+        z: start.z,
         tool: Tool::Select,
         hover: None,
         drag_start: None,
@@ -2827,6 +2886,33 @@ fn side_panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sim::Rng;
+
+    #[test]
+    fn a_site_colony_camps_on_its_own_ground() {
+        let atlas = sim::Atlas::generate(5, 65);
+        let hills = (0..65)
+            .flat_map(|y| (0..65).map(move |x| (x, y)))
+            .find(|&(x, y)| atlas.get(x, y).biome == sim::Biome::Hills)
+            .expect("hills in world 5");
+        let ground = atlas.ground(hills.0, hills.1, AREA, DEPTH);
+        let sim = site_sim(&atlas, hills, AREA);
+        let start = ground.start;
+        let at: Vec<Pos> = sim.world.citizens().iter().map(|(_, c)| c.pos).collect();
+        assert_eq!(at.len(), START_CITIZENS as usize);
+        assert!(
+            at.iter().all(|p| p.y == start.y && p.z == start.z),
+            "{at:?}"
+        );
+        assert_eq!(sim.world.stock(material::FOOD), u32::from(START_SUPPLIES));
+        assert_eq!(sim.world.trees().len(), ground.trees.len());
+        assert_eq!(sim.world.animals().len(), ground.animals.len());
+        assert_eq!(sim.surface, surface(&ground.map));
+        assert_ne!(
+            sim.surface, SURFACE,
+            "hills ground is not the flat test map"
+        );
+    }
 
     #[test]
     fn a_click_picks_the_nearest_creature_within_reach() {

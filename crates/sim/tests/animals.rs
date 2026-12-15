@@ -141,3 +141,36 @@ fn animals_are_deterministic() {
     };
     assert_eq!(hash(), hash());
 }
+
+#[test]
+fn animals_climb_ramps_but_never_take_stairs() {
+    let wall = Tile::new(material::STONE, Shape::Wall).with_revealed(true);
+    let tile = |shape| Tile::new(material::STONE, shape).with_revealed(true);
+    let mut map = Map::new(1, 1, 1, wall);
+    for x in 2..8 {
+        map.set(Pos::new(x, 5, Z), tile(Shape::Floor));
+    }
+    map.set(Pos::new(8, 5, Z), tile(Shape::Ramp));
+    map.set(Pos::new(8, 5, Z + 1), tile(Shape::Open));
+    for x in 9..14 {
+        map.set(Pos::new(x, 5, Z + 1), tile(Shape::Floor));
+    }
+    map.set(Pos::new(3, 5, Z), tile(Shape::Stair));
+    map.set(Pos::new(3, 5, Z - 1), tile(Shape::Stair));
+    for x in 1..6 {
+        if x != 3 {
+            map.set(Pos::new(x, 5, Z - 1), tile(Shape::Floor));
+        }
+    }
+    let mut w = World::new(map);
+    w.set_migration(false);
+    spawn(&mut w, Pos::new(5, 5, Z), Species::Tuskhog);
+    let mut climbed = false;
+    for _ in 0..20_000 {
+        w.step();
+        let a = only_animal(&w);
+        assert!(a.pos.z >= Z, "took the stairs to {:?}", a.pos);
+        climbed |= a.pos.z == Z + 1;
+    }
+    assert!(climbed, "never went up the ramp");
+}

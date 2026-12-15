@@ -9,8 +9,8 @@
 //! - otherwise it picks a random direction, walks a few steps in it and
 //!   then rests a while.
 //!
-//! Animals step like citizens but never change level, so the surface
-//! herds stay on the surface. A tile that stops being walkable under one
+//! Animals step like citizens and climb ramps but never take stairs, so
+//! the surface herds roam hills and stay out of the halls below. A tile that stops being walkable under one
 //! (a channel, a raised wall) moves it aside like a citizen.
 //!
 //! Hunting would empty the map, so while there are fewer than
@@ -26,7 +26,7 @@
 
 use super::{CitizenId, World};
 use crate::path::for_each_step;
-use crate::{Area, Event, Id, Pos, Rng, Shape};
+use crate::{Area, Event, Id, Pos, Rng};
 
 /// Ticks between looks around.
 pub const THINK_PERIOD: u64 = 10;
@@ -169,11 +169,20 @@ const DIRECTIONS: [(i32, i32); 8] = [
     (1, -1),
 ];
 
-/// A legal step from `from` to `to` on the same level.
+/// A legal step from `from` to `to`. Animals only ever head across the
+/// map, so a stair, which stays in its column, is never one they try.
 fn can_step(map: &crate::Map, from: Pos, to: Pos) -> bool {
     let mut ok = false;
-    for_each_step(map, from, |n| ok |= n == to && n.z == from.z);
+    for_each_step(map, from, |n| ok |= n == to);
     ok
+}
+
+/// The tile one step from `at` in a direction: level, or up or down a ramp.
+fn step_toward(map: &crate::Map, at: Pos, (dx, dy): (i32, i32)) -> Option<Pos> {
+    [0, 1, -1]
+        .into_iter()
+        .map(|dz| at.offset(dx, dy, dz))
+        .find(|&next| can_step(map, at, next))
 }
 
 impl World {
@@ -261,12 +270,7 @@ impl World {
 
     /// The walkable tile open to the sky in a column, if any.
     pub(super) fn ground(&self, x: i32, y: i32) -> Option<Pos> {
-        let (_, _, sz) = self.map.size();
-        let top = (0..sz)
-            .rev()
-            .map(|z| Pos::new(x, y, z))
-            .find(|&p| self.map.get(p).is_some_and(|t| t.shape() != Shape::Open))?;
-        self.map.walkable(top).then_some(top)
+        self.map.top(x, y)
     }
 
     /// One young for each species with a tame pair and room in its herd.
@@ -341,12 +345,14 @@ impl World {
             let mut at = a.pos;
             let mut turns = 0;
             while path.len() < steps as usize && turns < 3 {
-                let next = at.offset(dir.0, dir.1, 0);
+                let next = step_toward(&self.map, at, dir);
                 // A tame animal left outside its pasture may still head back.
-                let grazes = home.is_none_or(|h| {
-                    chebyshev(h, next) <= PASTURE_RANGE || chebyshev(h, next) < chebyshev(h, at)
-                });
-                if grazes && can_step(&self.map, at, next) {
+                let grazes = |next: Pos| {
+                    home.is_none_or(|h| {
+                        chebyshev(h, next) <= PASTURE_RANGE || chebyshev(h, next) < chebyshev(h, at)
+                    })
+                };
+                if let Some(next) = next.filter(|&n| grazes(n)) {
                     path.push(next);
                     at = next;
                 } else {
@@ -376,7 +382,7 @@ impl World {
         while path.len() < FLEE_STEPS {
             let mut best = (far(at), at);
             for_each_step(&self.map, at, |n| {
-                if n.z == at.z && far(n) > best.0 {
+                if far(n) > best.0 {
                     best = (far(n), n);
                 }
             });

@@ -4,7 +4,7 @@ use crate::{Pos, Rng, Shape, Tile, material};
 pub const CHUNK: i32 = 16;
 const CHUNK_VOLUME: usize = (CHUNK * CHUNK * CHUNK) as usize;
 /// One ore vein per this many underground tiles.
-const VEIN_EVERY: i32 = 300;
+pub(crate) const VEIN_EVERY: i32 = 300;
 /// Vein length range in tiles, upper bound exclusive.
 const VEIN_LENGTH: (i32, i32) = (5, 18);
 const VEIN_STEPS: [(i32, i32, i32); 6] = [
@@ -76,29 +76,63 @@ impl Map {
         }
         if surface_z > 0 {
             let veins = (sx * sy * surface_z / VEIN_EVERY).max(1);
-            for _ in 0..veins {
-                let mut p = Pos::new(
-                    rng.range_i32(0, sx),
-                    rng.range_i32(0, sy),
-                    rng.range_i32(0, surface_z),
-                );
-                for _ in 0..rng.range_i32(VEIN_LENGTH.0, VEIN_LENGTH.1) {
-                    map.set(p, Tile::new(material::ORE, Shape::Wall));
-                    let (dx, dy, dz) =
-                        VEIN_STEPS[rng.range_i32(0, VEIN_STEPS.len() as i32) as usize];
-                    let next = p.offset(dx, dy, dz);
-                    if map.contains(next) && next.z < surface_z {
-                        p = next;
-                    }
+            map.carve_veins(
+                veins,
+                rng,
+                |rng| {
+                    Pos::new(
+                        rng.range_i32(0, sx),
+                        rng.range_i32(0, sy),
+                        rng.range_i32(0, surface_z),
+                    )
+                },
+                |map, next| map.contains(next) && next.z < surface_z,
+            );
+        }
+        map.reveal_from_sky();
+        map
+    }
+
+    /// Winding ore veins: each starts at `start` and wanders into tiles
+    /// `inside` allows.
+    pub(crate) fn carve_veins(
+        &mut self,
+        veins: i32,
+        rng: &mut Rng,
+        start: impl Fn(&mut Rng) -> Pos,
+        inside: impl Fn(&Map, Pos) -> bool,
+    ) {
+        for _ in 0..veins {
+            let mut p = start(rng);
+            for _ in 0..rng.range_i32(VEIN_LENGTH.0, VEIN_LENGTH.1) {
+                self.set(p, Tile::new(material::ORE, Shape::Wall));
+                let (dx, dy, dz) = VEIN_STEPS[rng.range_i32(0, VEIN_STEPS.len() as i32) as usize];
+                let next = p.offset(dx, dy, dz);
+                if inside(self, next) {
+                    p = next;
                 }
             }
         }
-        let top = sz - 1;
+    }
+
+    /// Reveals what can be seen from the top level down.
+    pub(crate) fn reveal_from_sky(&mut self) {
+        let (sx, sy, sz) = self.size();
         let sky: Vec<Pos> = (0..sy)
-            .flat_map(|y| (0..sx).map(move |x| Pos::new(x, y, top)))
+            .flat_map(|y| (0..sx).map(move |x| Pos::new(x, y, sz - 1)))
             .collect();
-        map.reveal_from(sky);
-        map
+        self.reveal_from(sky);
+    }
+
+    /// The highest tile in a column that is not open air, if it can be
+    /// walked on.
+    pub fn top(&self, x: i32, y: i32) -> Option<Pos> {
+        let (_, _, sz) = self.size();
+        let top = (0..sz)
+            .rev()
+            .map(|z| Pos::new(x, y, z))
+            .find(|&p| self.get(p).is_some_and(|t| t.shape() != Shape::Open))?;
+        self.walkable(top).then_some(top)
     }
 
     /// Reveals each start tile, then floods through the open space that can
