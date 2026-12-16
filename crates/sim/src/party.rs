@@ -13,6 +13,8 @@ pub enum Purpose {
     Migrants,
     /// Independent travellers seeking a new home.
     Defectors(Shelter),
+    /// Fighters out to loot the colony.
+    Raid,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

@@ -4,7 +4,7 @@
 //! more it has grown over the past year (see 14 and 15).
 
 use super::World;
-use crate::{Furniture, MaterialId, material as m};
+use crate::{Furniture, MaterialId, Quality, material as m};
 
 /// Wealth records kept: this season and the four before it.
 const LOG_LEN: usize = 5;
@@ -23,6 +23,11 @@ const ITEM_UNITS: u64 = 10;
 const BED_VALUE: u64 = 10;
 const WORKSHOP_VALUE: u64 = 30;
 const WELL_VALUE: u64 = 20;
+
+/// What an item of a material and quality is worth.
+pub fn item_value(material: MaterialId, quality: Quality) -> u64 {
+    ITEM_UNITS * unit_value(material) * (quality as u64 + 1)
+}
 
 /// What one unit of a material is worth.
 pub fn unit_value(material: MaterialId) -> u64 {
@@ -58,7 +63,7 @@ impl World {
         let items: u64 = self
             .items
             .iter()
-            .map(|(_, i)| ITEM_UNITS * unit_value(i.material) * (i.quality as u64 + 1))
+            .map(|(_, i)| item_value(i.material, i.quality))
             .sum();
         let built: u64 = self
             .furniture

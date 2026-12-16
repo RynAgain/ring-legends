@@ -62,3 +62,8 @@ pub use world::{
     WEALTH_FACTOR_MAX, WEALTH_FACTOR_MIN, WELL_DEPTH, WELL_REACH, WILD_CAP, Workshop, WorkshopKind,
     World, Zone, ZoneId, ZoneKind, unit_value,
 };
+pub use world::{
+    Band, HEALTH, HURT_AT, Loot, RAID_CHANCE, RAID_GRACE, RAID_LOAD, RAID_MAX, RAID_MIN_ADULTS,
+    RAID_SHARE, RAID_STANDING, RAID_STAY, RAID_WARNING_DAYS, RAID_WEALTH, Raider, RaiderId, SIGHT,
+    STRIKE_TICKS,
+};
