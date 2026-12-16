@@ -39,9 +39,11 @@ pub use replay::Replay;
 pub use rng::Rng;
 pub use save::{LoadError, SAVE_VERSION};
 pub use settlement::{
-    FOUNDER_GOODWILL, Faction, FactionId, LAND_PER_TOWN, MAX_FACTIONS, MAX_TOWNS, MIN_FACTIONS,
-    MIN_TOWNS, MOST_GOODWILL, Relations, Settlement, SettlementId, SettlementKind, TOWN_SPACING,
-    TOWNS_PER_FACTION, WorldMap, crossing_days, direction, form_factions, standing,
+    FAME_WEALTH, FORGET_YEARS, FOUNDER_GOODWILL, Faction, FactionId, LAND_PER_TOWN, MAX_FACTIONS,
+    MAX_TOWNS, MAX_WARRENS, MIN_FACTIONS, MIN_TOWNS, MOST_GOODWILL, Relations, Settlement,
+    SettlementId, SettlementKind, SuccessionLaw, TOWN_SPACING, TOWNS_PER_FACTION,
+    UPLAND_PER_WARREN, WARREN_SPACING, WARREN_STANDING, WORD_SLOWNESS, WorldMap, crossing_days,
+    direction, form_factions, form_warren_factions, place_warrens, standing,
 };
 pub use skills::{LABORS, MAX_LEVEL, Skills, shift_roll, slowness, trade, work_ticks};
 pub use stamp::{Cell, Stamp};

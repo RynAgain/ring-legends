@@ -53,6 +53,14 @@ impl World {
         if self.citizens.len() < 2 {
             return Some("Needs another citizen to stay");
         }
+        let map = &self.world_map;
+        if map
+            .settlements
+            .get(usize::from(town))
+            .is_some_and(|s| map.factions[usize::from(s.faction)].is_warren())
+        {
+            return Some("Goblins do not treat");
+        }
         match self.world_map.days_away.get(usize::from(town)) {
             Some(Some(_)) => {}
             _ => return Some("Across water"),
@@ -185,6 +193,9 @@ impl World {
     }
 
     fn add_standing(&mut self, faction: FactionId, by: i8) {
+        if self.world_map.factions[usize::from(faction)].is_warren() {
+            return;
+        }
         let s = &mut self.world_map.standing[usize::from(faction)];
         *s = s.saturating_add(by).min(100);
     }

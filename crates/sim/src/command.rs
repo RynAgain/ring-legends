@@ -571,6 +571,12 @@ pub enum Event {
         to: SettlementId,
         count: u16,
     },
+    /// A faction's ruler died and the heir took over the same day.
+    RulerSucceeded {
+        faction: FactionId,
+        old: PersonId,
+        new: PersonId,
+    },
     /// A party reached the town it set out from, or the one it passed on to.
     PartyHome {
         party: PartyId,

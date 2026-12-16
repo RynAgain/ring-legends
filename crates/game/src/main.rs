@@ -3419,12 +3419,52 @@ mod tests {
         let heads: Vec<String> = panel_lines(&sim, Panel::World)
             .into_iter()
             .map(|(_, l)| l)
-            .filter(|l| l.starts_with("Realm of "))
+            .filter(|l| l.starts_with("Realm of ") || l.starts_with("Warrens of "))
             .collect();
         assert_eq!(heads.len(), want.len());
         for (head, f) in heads.iter().zip(want) {
             assert!(head.starts_with(&format!("{}:", f.name)), "{head}");
         }
+    }
+
+    #[test]
+    fn the_world_panel_shows_each_ruler_and_lists_warrens_under_goblin_factions() {
+        let atlas = sim::Atlas::generate(5, 65);
+        let site = site::start(&atlas);
+        let plan = founding::Plan::standard(&atlas.people, 3);
+        let sim = site_sim(&atlas, site, AREA, &plan);
+        let lines: Vec<String> = panel_lines(&sim, Panel::World)
+            .into_iter()
+            .map(|(_, l)| l)
+            .collect();
+        for faction in &atlas.factions {
+            let ruler = atlas.people.get(faction.ruler.unwrap());
+            let head = lines
+                .iter()
+                .find(|l| l.starts_with(&format!("{}:", faction.name)))
+                .unwrap();
+            assert!(
+                head.contains(&format!(", ruled by {}", ruler.name())),
+                "{head}"
+            );
+            assert_eq!(head.ends_with(", a demon"), ruler.demon, "{head}");
+            let noun = if faction.is_warren() {
+                "warren"
+            } else {
+                "town"
+            };
+            assert!(head.contains(&format!(" {noun}")), "{head}");
+        }
+        let warren = atlas
+            .settlements
+            .iter()
+            .find(|s| s.kind == sim::SettlementKind::Warren)
+            .unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with(&format!("  Warren of {}:", warren.name)))
+        );
     }
 
     #[test]
@@ -3473,10 +3513,11 @@ mod tests {
         assert_eq!(
             lines[1].1,
             format!(
-                "{}: {}, {n} town{}",
+                "{}: {}, {n} town{}, ruled by {}",
                 faction.name,
                 sim::standing(standing),
-                if n == 1 { "" } else { "s" }
+                if n == 1 { "" } else { "s" },
+                atlas.people.get(faction.ruler.unwrap()).name()
             )
         );
         assert_eq!(

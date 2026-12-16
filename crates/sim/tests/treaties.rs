@@ -75,8 +75,30 @@ fn stock(world: &World, material: sim::MaterialId) -> u32 {
 fn town(world: &World) -> SettlementId {
     let map = world.world_map();
     (0..map.settlements.len() as SettlementId)
-        .find(|&t| map.days_away[usize::from(t)].is_some())
+        .find(|&t| {
+            map.days_away[usize::from(t)].is_some()
+                && !map.factions[usize::from(map.settlements[usize::from(t)].faction)].is_warren()
+        })
         .unwrap()
+}
+
+#[test]
+fn no_envoy_goes_to_a_warren() {
+    let a = (0..40)
+        .map(|seed| Atlas::generate(seed, ATLAS_SIZES[1]))
+        .find(|a| a.factions.iter().any(|f| f.is_warren()))
+        .expect("a world with warrens");
+    let world = colony(&a, 60, vec![]);
+    let map = world.world_map();
+    let warren = (0..map.settlements.len() as SettlementId)
+        .find(|&t| map.factions[usize::from(map.settlements[usize::from(t)].faction)].is_warren())
+        .unwrap();
+    let (cid, _) = world.citizens().iter().next().unwrap();
+    assert_eq!(
+        world.envoy_blocked(cid, warren),
+        Some("Goblins do not treat")
+    );
+    assert_eq!(world.envoy_blocked(cid, town(&world)), None);
 }
 
 fn send(world: &mut World, town: SettlementId, treaty: TreatyKind) -> u32 {

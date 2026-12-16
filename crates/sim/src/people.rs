@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 
 use crate::Rng;
 use crate::atlas::{CODAS, ONSETS, VOWELS, hash};
-use crate::settlement::{FactionId, SettlementId};
+use crate::settlement::{FactionId, SettlementId, SuccessionLaw};
+use crate::skills::Skills;
 
 pub type PersonId = u32;
 
@@ -86,6 +87,12 @@ pub enum Folk {
 }
 
 impl Folk {
+    /// Whether the peoples of the world generally dislike this folk. A seam
+    /// only: no opinion system reads it yet (see 14, step 7).
+    pub fn disliked(self) -> bool {
+        self == Folk::Goblin
+    }
+
     pub const ALL: [Self; 8] = [
         Self::Men,
         Self::Dwarf,
@@ -155,6 +162,8 @@ pub struct Person {
     pub father: Option<PersonId>,
     pub partner: Option<PersonId>,
     pub home: Home,
+    /// A demon does not age and dies only by violence (see 15, Rulers).
+    pub demon: bool,
 }
 
 impl Person {
@@ -197,6 +206,10 @@ pub struct Register {
     pub year: i32,
     /// The world's seed, for what is drawn from a person's id.
     pub seed: u64,
+    /// Settlements that are goblin warrens: nobody whose home is one may
+    /// be picked as a founder (see 14).
+    #[serde(default)]
+    pub warrens: Vec<SettlementId>,
 }
 
 impl Register {
@@ -236,6 +249,7 @@ impl Register {
                 father: None,
                 partner: None,
                 home: Home::Town(town),
+                demon: false,
             });
             reg.kids.push(0);
         }
@@ -262,7 +276,9 @@ impl Register {
         let free = |id: &PersonId| !kept.contains(id);
         for id in self.living().into_iter().filter(free) {
             let age = self.people[id as usize].age(year);
-            let odds = if age >= OLD_AGE {
+            let odds = if self.people[id as usize].demon {
+                0.0
+            } else if age >= OLD_AGE {
                 Register::age_death_odds(age)
             } else if age >= ADULT_AGE {
                 EARLY_DEATH
@@ -285,9 +301,25 @@ impl Register {
                 .or_default()
                 .push(id);
         }
+        let goblins: Vec<PersonId> = single
+            .iter()
+            .copied()
+            .filter(|&id| self.people[id as usize].folk == Folk::Goblin)
+            .collect();
+        let others: Vec<PersonId> = single
+            .iter()
+            .copied()
+            .filter(|&id| self.people[id as usize].folk != Folk::Goblin)
+            .collect();
         for &a in &single {
+            // Goblins pair among goblins, so the warrens stay goblin.
+            let away = if self.people[a as usize].folk == Folk::Goblin {
+                &goblins
+            } else {
+                &others
+            };
             let pool = if rng.chance(AWAY_SHARE) {
-                &single
+                away
             } else {
                 &by_home[&self.people[a as usize].home]
             };
@@ -380,6 +412,7 @@ impl Register {
             father: Some(father),
             partner: None,
             home: self.people[mother as usize].home,
+            demon: false,
         };
         self.people.push(person);
         self.kids.push(0);
@@ -401,6 +434,133 @@ impl Register {
         if let Some(partner) = p.partner.take() {
             self.people[partner as usize].partner = None;
         }
+    }
+
+    /// A demon of ages past, living at `home` and ruling there. It has no
+    /// kin and never pairs.
+    pub(crate) fn add_demon(
+        &mut self,
+        rng: &mut Rng,
+        home: Home,
+        allegiance: Allegiance,
+    ) -> PersonId {
+        let syllables = 2 + rng.range_i32(0, 2) as usize;
+        let given = word(rng, syllables, Some(Sex::Male));
+        self.people.push(Person {
+            given,
+            family: "the Undying".to_owned(),
+            sex: Sex::Male,
+            folk: Folk::Goblin,
+            allegiance,
+            born: -1000,
+            gone: None,
+            mother: None,
+            father: None,
+            partner: None,
+            home,
+            demon: true,
+        });
+        self.kids.push(0);
+        (self.people.len() - 1) as PersonId
+    }
+
+    /// Living adults of `folk`'s seat, oldest first, ties by id. Demons
+    /// do not count.
+    fn seat_adults(&self, seat: SettlementId) -> Vec<PersonId> {
+        let year = self.year;
+        let mut out: Vec<PersonId> = (0..self.people.len() as PersonId)
+            .filter(|&id| {
+                let p = self.get(id);
+                p.alive() && !p.demon && p.home == Home::Town(seat) && p.age(year) >= ADULT_AGE
+            })
+            .collect();
+        out.sort_by_key(|&id| (self.get(id).born, id));
+        out
+    }
+
+    /// Years of skill someone has, the stand-in for what they have learned:
+    /// skills of those off the map are reckoned from their years.
+    fn skill_total(&self, id: PersonId) -> u32 {
+        Skills::from_years(self.seed, id, self.get(id).age(self.year)).total()
+    }
+
+    /// The adult of the seat with the most skill in total, the oldest if
+    /// tied; never `not`.
+    pub fn most_skilled(&self, seat: SettlementId, not: PersonId) -> Option<PersonId> {
+        self.seat_adults(seat)
+            .into_iter()
+            .filter(|&id| id != not)
+            .max_by_key(|&id| {
+                (
+                    self.skill_total(id),
+                    std::cmp::Reverse((self.get(id).born, id)),
+                )
+            })
+    }
+
+    /// Who rules `faction` (seated at `seat`) after `old` under `law`.
+    /// `named` is the heir the ruler named. The strongest is the oldest of
+    /// the faction's own folk at the seat, until strength and martial skill
+    /// exist for people off the map.
+    pub fn heir(
+        &self,
+        law: SuccessionLaw,
+        old: PersonId,
+        faction: FactionId,
+        seat: SettlementId,
+        named: Option<PersonId>,
+    ) -> Option<PersonId> {
+        let adults = self.seat_adults(seat);
+        let year = self.year;
+        let grown = |c: &PersonId| {
+            let p = self.get(*c);
+            p.alive() && *c != old && p.age(year) >= ADULT_AGE
+        };
+        let eldest = |mut kin: Vec<PersonId>| {
+            kin.retain(grown);
+            kin.into_iter().min_by_key(|&c| (self.get(c).born, c))
+        };
+        let oldest = adults.first().copied();
+        match law {
+            SuccessionLaw::Bloodline => {
+                let in_faction =
+                    |c: &PersonId| self.get(*c).allegiance == Allegiance::Faction(faction);
+                let kids: Vec<_> = self.children(old).filter(in_faction).collect();
+                let siblings: Vec<_> = self
+                    .get(old)
+                    .parents()
+                    .flat_map(|p| self.children(p))
+                    .filter(in_faction)
+                    .collect();
+                eldest(kids).or_else(|| eldest(siblings)).or(oldest)
+            }
+            SuccessionLaw::NamedHeir => named.filter(grown).or(oldest),
+            SuccessionLaw::EldersChoose => self.most_skilled(seat, old).or(oldest),
+            SuccessionLaw::Strongest => {
+                let folk = self.get(old).folk;
+                adults
+                    .iter()
+                    .copied()
+                    .find(|&id| id != old && self.get(id).folk == folk)
+                    .or(oldest)
+            }
+        }
+    }
+
+    /// A first ruler for a seat: its oldest adult of `folk`, a man when
+    /// `man` asks, else the oldest adult.
+    pub(crate) fn first_ruler(
+        &self,
+        seat: SettlementId,
+        folk: Folk,
+        man: bool,
+    ) -> Option<PersonId> {
+        let adults = self.seat_adults(seat);
+        let fits = |id: &&PersonId| {
+            let p = self.get(**id);
+            p.folk == folk && (!man || p.sex == Sex::Male)
+        };
+        adults.iter().find(fits).or(adults.first()).copied()
     }
 
     pub fn set_home(&mut self, id: PersonId, home: Home) {
@@ -451,7 +611,10 @@ impl Register {
         let mut pool: Vec<PersonId> = (0..self.people.len() as PersonId)
             .filter(|&id| {
                 let p = self.get(id);
-                p.alive() && (ADULT_AGE..OLD_AGE).contains(&p.age(year))
+                p.alive()
+                    && !p.demon
+                    && !matches!(p.home, Home::Town(t) if self.warrens.contains(&t))
+                    && (ADULT_AGE..OLD_AGE).contains(&p.age(year))
             })
             .collect();
         let mut out = Vec::new();
@@ -514,7 +677,7 @@ impl Register {
     /// Alive, unpaired and of pairing age.
     pub fn single(&self, id: PersonId) -> bool {
         let p = &self.people[id as usize];
-        p.alive() && p.partner.is_none() && p.age(self.year) >= PAIRING_AGE
+        p.alive() && !p.demon && p.partner.is_none() && p.age(self.year) >= PAIRING_AGE
     }
 
     /// Both single and not close kin.
@@ -679,6 +842,7 @@ mod tests {
                 father,
                 partner: None,
                 home: Home::Town(0),
+                demon: false,
             });
             (r.people.len() - 1) as PersonId
         };
@@ -805,12 +969,14 @@ mod tests {
             father: None,
             partner: None,
             home: Home::Town(0),
+            demon: false,
         };
         let mut r = Register {
             people: vec![person(Sex::Female, 0), person(Sex::Male, -30)],
             kids: vec![0, 0],
             year: PAIRING_AGE - 1,
             seed: 0,
+            warrens: Vec::new(),
         };
         assert!(!r.can_pair(0, 1));
         r.year += 1;

@@ -530,13 +530,19 @@ pub(crate) fn world_lines(world: &World) -> Vec<(Option<WorldPage>, String)> {
         party_lines(world).into_iter().map(|l| (None, l)).collect();
     for (f, towns) in factions {
         let n = towns.len();
+        let noun = if map.factions[f].is_warren() {
+            "warren"
+        } else {
+            "town"
+        };
         lines.push((
             Some(WorldPage::Faction(f as sim::FactionId)),
             format!(
-                "{}: {}, {n} town{}",
+                "{}: {}, {n} {noun}{}{}",
                 map.factions[f].name,
                 sim::standing(map.standing[f]),
-                if n == 1 { "" } else { "s" }
+                if n == 1 { "" } else { "s" },
+                ruler_words(world, map.factions[f].ruler)
             ),
         ));
         for t in towns {
@@ -546,12 +552,14 @@ pub(crate) fn world_lines(world: &World) -> Vec<(Option<WorldPage>, String)> {
     lines
 }
 
-/// "  Town of Name: 8 days north, 40 living".
+/// "  Town of Name: 8 days north, 40 living", or "Warren of Name".
 pub(crate) fn town_row(world: &World, t: sim::SettlementId) -> String {
     let map = world.world_map();
+    let town = &map.settlements[usize::from(t)];
     format!(
-        "  Town of {}: {}, {} living",
-        map.settlements[usize::from(t)].name,
+        "  {} of {}: {}, {} living",
+        town.kind.name(),
+        town.name,
         way_text(map, t),
         world.people().living_at(sim::Home::Town(t))
     )
@@ -561,6 +569,16 @@ pub(crate) fn town_row(world: &World, t: sim::SettlementId) -> String {
 pub(crate) fn time_left(world: &World, treaty: &sim::Treaty) -> String {
     let days = treaty.ends.saturating_sub(world.tick()) / sim::DAY_TICKS;
     format!("{days} day{} left", if days == 1 { "" } else { "s" })
+}
+
+/// ", ruled by Name" for a faction's ruler, a demon marked as one.
+fn ruler_words(world: &World, ruler: Option<sim::PersonId>) -> String {
+    let Some(id) = ruler else {
+        return String::new();
+    };
+    let person = world.people().get(id);
+    let demon = if person.demon { ", a demon" } else { "" };
+    format!(", ruled by {}{demon}", person.name())
 }
 
 /// Parties on the road, soonest there first.

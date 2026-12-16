@@ -8,7 +8,7 @@ use std::collections::BinaryHeap;
 
 use crate::atlas::{Atlas, Biome, hash, place_name};
 use crate::party::Party;
-use crate::people::Home;
+use crate::people::{Folk, Home, PersonId};
 use crate::treaty::{Treaty, TreatyKind};
 
 pub type SettlementId = u16;
@@ -30,10 +30,39 @@ pub const LAND_PER_TOWN: usize = 300;
 pub const MIN_TOWNS: usize = 3;
 pub const MAX_TOWNS: usize = 24;
 
+/// No two warrens stand this many regions apart or closer.
+pub const WARREN_SPACING: u32 = 3;
+/// Hill and mountain regions for each warren a world starts with.
+pub const UPLAND_PER_WARREN: usize = 120;
+pub const MAX_WARRENS: usize = 12;
+/// About one goblin faction for this many warrens.
+pub const WARRENS_PER_FACTION: usize = 3;
+/// How a goblin faction stands with the colony, and with the realms of Men.
+pub const WARREN_STANDING: i8 = -80;
+/// Days of word travelling for each day of walking, so word is slower than
+/// a party on the road.
+pub const WORD_SLOWNESS: u32 = 3;
+/// Wealth the colony needs before anyone far off speaks of it.
+pub const FAME_WEALTH: u64 = 600;
+/// A settlement that hears nothing for this many years forgets the colony.
+pub const FORGET_YEARS: u64 = 5;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SettlementKind {
     /// A town of Men.
     Town,
+    /// A goblin warren, under hills and mountains.
+    Warren,
+}
+
+impl SettlementKind {
+    /// "Town" or "Warren", for panels.
+    pub fn name(self) -> &'static str {
+        match self {
+            SettlementKind::Town => "Town",
+            SettlementKind::Warren => "Warren",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -45,12 +74,66 @@ pub struct Settlement {
     pub faction: FactionId,
 }
 
+/// Who takes over when a ruler dies (see 15, Rulers).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum SuccessionLaw {
+    Bloodline,
+    NamedHeir,
+    EldersChoose,
+    Strongest,
+}
+
+impl SuccessionLaw {
+    pub const ALL: [SuccessionLaw; 4] = [
+        SuccessionLaw::Bloodline,
+        SuccessionLaw::NamedHeir,
+        SuccessionLaw::EldersChoose,
+        SuccessionLaw::Strongest,
+    ];
+
+    /// The law a people usually keeps.
+    pub fn usual(folk: Folk) -> SuccessionLaw {
+        match folk {
+            Folk::Men => SuccessionLaw::Bloodline,
+            Folk::Elf => SuccessionLaw::NamedHeir,
+            Folk::Orc | Folk::Goblin => SuccessionLaw::Strongest,
+            Folk::Dwarf | Folk::StagWildblood | Folk::HareWildblood | Folk::BoarWildblood => {
+                SuccessionLaw::EldersChoose
+            }
+        }
+    }
+
+    /// The law in words.
+    pub fn name(self) -> &'static str {
+        match self {
+            SuccessionLaw::Bloodline => "bloodline",
+            SuccessionLaw::NamedHeir => "named heir",
+            SuccessionLaw::EldersChoose => "elders choose",
+            SuccessionLaw::Strongest => "the strongest",
+        }
+    }
+}
+
 /// A realm of towns.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Faction {
     pub name: String,
+    /// The people who founded it; a faction of warrens is goblin.
+    pub folk: Folk,
     /// Its seat first.
     pub towns: Vec<SettlementId>,
+    /// Who rules it: a living adult of the seat, or a demon (see 15).
+    pub ruler: Option<PersonId>,
+    pub law: SuccessionLaw,
+    /// Under the named heir law, who the ruler named.
+    pub named_heir: Option<PersonId>,
+}
+
+impl Faction {
+    /// Warren factions start hostile to the colony and hold their grudge.
+    pub fn is_warren(&self) -> bool {
+        self.folk == Folk::Goblin
+    }
 }
 
 /// How factions stand with each other, -100 to 100, the same both ways.
@@ -107,7 +190,11 @@ pub fn form_factions(seed: u64, towns: &mut [Settlement]) -> (Vec<Faction>, Rela
     let mut factions: Vec<Faction> = (0..count)
         .map(|f| Faction {
             name: format!("Realm of {}", place_name(hash(seed, 23, f as i64, 0))),
+            folk: Folk::Men,
             towns: Vec::new(),
+            ruler: None,
+            law: SuccessionLaw::Bloodline,
+            named_heir: None,
         })
         .collect();
     for (i, town) in towns.iter_mut().enumerate() {
@@ -168,6 +255,122 @@ pub fn place_towns(atlas: &Atlas) -> Vec<Settlement> {
     towns
 }
 
+/// Goblin warrens for a world, best sites first: hills, with mountains and
+/// more hills around them. Goblins dislike the sun and the world map has no
+/// caverns yet, so they live under the high ground. Warrens keep clear of
+/// `towns` and of each other.
+pub fn place_warrens(atlas: &Atlas, towns: &[Settlement]) -> Vec<Settlement> {
+    let size = atlas.size;
+    let upland = atlas
+        .regions()
+        .iter()
+        .filter(|r| matches!(r.biome, Biome::Hills | Biome::Mountains))
+        .count();
+    let want = (upland / UPLAND_PER_WARREN).clamp(1, MAX_WARRENS);
+    let mut sites: Vec<(u32, u64, u32, u32)> = (0..size)
+        .flat_map(|y| (0..size).map(move |x| (x, y)))
+        .filter_map(|(x, y)| {
+            let score = warren_score(atlas, x, y)?;
+            Some((score, hash(atlas.seed, 26, x as i64, y as i64), x, y))
+        })
+        .collect();
+    sites.sort_by_key(|&(score, tie, ..)| (Reverse(score), tie));
+    let apart = |t: &Settlement, x: u32, y: u32| t.x.abs_diff(x).max(t.y.abs_diff(y));
+    let mut warrens: Vec<Settlement> = Vec::new();
+    for (_, _, x, y) in sites {
+        if warrens.len() == want {
+            break;
+        }
+        let clear = warrens.iter().all(|w| apart(w, x, y) > WARREN_SPACING)
+            && towns.iter().all(|t| apart(t, x, y) > 1);
+        if clear {
+            warrens.push(Settlement {
+                name: place_name(hash(atlas.seed, 27, warrens.len() as i64, 0)),
+                kind: SettlementKind::Warren,
+                x,
+                y,
+                faction: 0,
+            });
+        }
+    }
+    warrens
+}
+
+/// How well a region suits a warren; none below the hills.
+fn warren_score(atlas: &Atlas, x: u32, y: u32) -> Option<u32> {
+    let base = match atlas.get(x, y).biome {
+        Biome::Hills => 3,
+        Biome::Mountains => 2,
+        _ => return None,
+    };
+    let high = neighbours(atlas.size, x, y)
+        .filter(|&(nx, ny)| matches!(atlas.get(nx, ny).biome, Biome::Hills | Biome::Mountains))
+        .count() as u32;
+    Some(base + high)
+}
+
+/// Groups warrens into goblin factions the way [`form_factions`] groups
+/// towns, numbering them from `first`. Every goblin faction starts hostile to
+/// every realm of Men; goblin factions feel little about each other.
+/// `relations` grows to hold them.
+pub fn form_warren_factions(
+    seed: u64,
+    warrens: &mut [Settlement],
+    first_settlement: usize,
+    first: usize,
+    relations: &Relations,
+) -> (Vec<Faction>, Relations) {
+    if warrens.is_empty() {
+        return (Vec::new(), relations.clone());
+    }
+    let count = warrens
+        .len()
+        .div_ceil(WARRENS_PER_FACTION)
+        .min(warrens.len());
+    let apart = |a: &Settlement, b: &Settlement| a.x.abs_diff(b.x).max(a.y.abs_diff(b.y));
+    let seats: Vec<Settlement> = warrens[..count].to_vec();
+    let mut factions: Vec<Faction> = (0..count)
+        .map(|f| Faction {
+            name: format!("Warrens of {}", place_name(hash(seed, 28, f as i64, 0))),
+            folk: Folk::Goblin,
+            towns: Vec::new(),
+            ruler: None,
+            law: SuccessionLaw::Bloodline,
+            named_heir: None,
+        })
+        .collect();
+    for (i, warren) in warrens.iter_mut().enumerate() {
+        let f = (0..count)
+            .min_by_key(|&f| apart(&seats[f], warren))
+            .expect("at least one faction");
+        warren.faction = (first + f) as FactionId;
+        factions[f]
+            .towns
+            .push((first_settlement + i) as SettlementId);
+    }
+    let total = first + count;
+    let mut grown = Relations::new(total as u16);
+    for a in 0..first {
+        for b in 0..first {
+            grown.set(
+                a as FactionId,
+                b as FactionId,
+                relations.get(a as FactionId, b as FactionId),
+            );
+        }
+        for g in first..total {
+            grown.set(a as FactionId, g as FactionId, WARREN_STANDING);
+        }
+    }
+    for a in first..total {
+        for b in a + 1..total {
+            let feeling = (hash(seed, 29, a as i64, b as i64) % 41) as i32 - 20;
+            grown.set(a as FactionId, b as FactionId, feeling as i8);
+        }
+    }
+    (factions, grown)
+}
+
 /// How well a region suits a town of Men; none for water, hills and
 /// mountains.
 fn town_score(atlas: &Atlas, x: u32, y: u32) -> Option<u32> {
@@ -222,6 +425,14 @@ pub struct WorldMap {
     pub relations: Relations,
     /// How each faction stands with the colony, -100 to 100.
     pub standing: Vec<i8>,
+    /// The ruler of the first elf realm, who holds The One at the start of
+    /// history (see 05); none in a world with no elf realm.
+    pub first_elven_king: Option<PersonId>,
+    /// The tick each settlement last heard word of the colony, if it knows
+    /// of it (see 14, "Word spreads").
+    pub heard: Vec<Option<u64>>,
+    /// The tick the colony became worth speaking of, while it is.
+    pub famous_since: Option<u64>,
     /// Parties on their way to the colony or home from it.
     pub parties: Vec<Party>,
     pub next_party: u32,
@@ -243,7 +454,14 @@ impl WorldMap {
             days_away: Vec::new(),
             factions: atlas.factions.clone(),
             relations: atlas.relations.clone(),
-            standing: vec![0; atlas.factions.len()],
+            standing: atlas
+                .factions
+                .iter()
+                .map(|f| if f.is_warren() { WARREN_STANDING } else { 0 })
+                .collect(),
+            first_elven_king: atlas.first_elven_king,
+            heard: vec![None; atlas.settlements.len()],
+            famous_since: None,
             parties: Vec::new(),
             next_party: 0,
             treaties: Vec::new(),
@@ -262,6 +480,7 @@ impl WorldMap {
         for home in homes {
             if let Home::Town(t) = home
                 && let Some(town) = self.settlements.get(usize::from(t))
+                && !self.factions[usize::from(town.faction)].is_warren()
             {
                 let s = &mut self.standing[usize::from(town.faction)];
                 *s = (*s + FOUNDER_GOODWILL).min(MOST_GOODWILL.max(*s));
@@ -270,11 +489,63 @@ impl WorldMap {
     }
 
     /// With no news, every standing eases one step toward neutral, but an
-    /// ally's does not.
+    /// ally's does not, and goblin factions hold their grudge.
     pub fn drift(&mut self) {
         for f in 0..self.standing.len() {
-            if !self.holds(f as FactionId, TreatyKind::Alliance) {
+            if !self.factions[f].is_warren() && !self.holds(f as FactionId, TreatyKind::Alliance) {
                 self.standing[f] -= self.standing[f].signum();
+            }
+        }
+    }
+
+    /// The faction stands so ill with the colony that its people mean it
+    /// harm.
+    pub fn hostile(&self, faction: FactionId) -> bool {
+        self.standing[usize::from(faction)] < -50
+    }
+
+    /// Whether the settlement has heard of the colony and not forgotten it.
+    pub fn knows_of_colony(&self, settlement: SettlementId) -> bool {
+        self.heard
+            .get(usize::from(settlement))
+            .is_some_and(Option::is_some)
+    }
+
+    /// Settlements that know of the colony and whose faction means it harm,
+    /// nearest first: where raids come from (see 14).
+    pub fn hostile_who_know(&self) -> Vec<SettlementId> {
+        let mut out: Vec<SettlementId> = (0..self.settlements.len() as SettlementId)
+            .filter(|&t| {
+                self.knows_of_colony(t) && self.hostile(self.settlements[usize::from(t)].faction)
+            })
+            .collect();
+        out.sort_by_key(|&t| (self.days_away[usize::from(t)].unwrap_or(u32::MAX), t));
+        out
+    }
+
+    /// Word of the colony, once a day (see 14). While its wealth is
+    /// [`FAME_WEALTH`] or more, word spreads outward: a settlement hears
+    /// [`WORD_SLOWNESS`] days for every day's walk away it is, counted from
+    /// when the colony became worth speaking of, and keeps hearing while
+    /// that holds. One that hears nothing for [`FORGET_YEARS`] forgets.
+    /// None can hear across water.
+    pub fn spread_word(&mut self, tick: u64, wealth: u64) {
+        if wealth >= FAME_WEALTH {
+            let since = *self.famous_since.get_or_insert(tick);
+            for (heard, days) in self.heard.iter_mut().zip(&self.days_away) {
+                let Some(days) = days else { continue };
+                let wait = u64::from(*days * WORD_SLOWNESS) * crate::DAY_TICKS;
+                if tick - since >= wait {
+                    *heard = Some(tick);
+                }
+            }
+        } else {
+            self.famous_since = None;
+        }
+        let forget = FORGET_YEARS * crate::YEAR_TICKS;
+        for heard in &mut self.heard {
+            if heard.is_some_and(|at| tick - at >= forget) {
+                *heard = None;
             }
         }
     }

@@ -5,7 +5,10 @@
 //! on floats, so a seed gives the same map on every machine.
 
 use crate::people::Register;
-use crate::settlement::{Faction, Relations, Settlement, form_factions, place_towns};
+use crate::settlement::{
+    Faction, Relations, Settlement, SuccessionLaw, form_factions, form_warren_factions,
+    place_towns, place_warrens,
+};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -100,6 +103,8 @@ pub struct Atlas {
     pub relations: Relations,
     /// Everyone who has lived in the world.
     pub people: Register,
+    /// The ruler of the first elf realm (see 15, Rulers).
+    pub first_elven_king: Option<crate::PersonId>,
 }
 
 /// What a site to settle offers, from its region and the ones around it.
@@ -170,25 +175,94 @@ impl Atlas {
             factions: Vec::new(),
             relations: Relations::default(),
             people: Register::default(),
+            first_elven_king: None,
         };
-        atlas.settlements = place_towns(&atlas);
-        (atlas.factions, atlas.relations) = form_factions(seed, &mut atlas.settlements);
-        let others = &crate::Folk::ALL[1..];
-        let offset = (hash(seed, 25, 0, 0) % others.len() as u64) as usize;
-        let founders: Vec<_> = atlas
-            .settlements
+        let mut towns = place_towns(&atlas);
+        let (mut factions, relations) = form_factions(seed, &mut towns);
+        let mut warrens = place_warrens(&atlas, &towns);
+        let (goblin_factions, relations) =
+            form_warren_factions(seed, &mut warrens, towns.len(), factions.len(), &relations);
+        factions.extend(goblin_factions);
+        atlas.relations = relations;
+        atlas.factions = factions;
+        // Goblins live in warrens, so the realms of Men's neighbours are the
+        // other peoples.
+        let others: Vec<crate::Folk> = crate::Folk::ALL[1..]
             .iter()
+            .copied()
+            .filter(|&f| f != crate::Folk::Goblin)
+            .collect();
+        let offset = (hash(seed, 25, 0, 0) % others.len() as u64) as usize;
+        let realms = atlas.factions.iter().filter(|f| !f.is_warren()).count();
+        for (f, faction) in atlas.factions.iter_mut().enumerate().take(realms).skip(1) {
+            faction.folk = others[(offset + f - 1) % others.len()];
+        }
+        // A world with two or more realms always has an elf realm.
+        if realms >= 2 && !atlas.factions.iter().any(|f| f.folk == crate::Folk::Elf) {
+            atlas.factions[1].folk = crate::Folk::Elf;
+        }
+        let founders: Vec<_> = towns
+            .iter()
+            .chain(&warrens)
             .map(|town| {
-                let folk = if town.faction == 0 {
-                    crate::Folk::Men
-                } else {
-                    others[(offset + usize::from(town.faction) - 1) % others.len()]
-                };
+                let folk = atlas.factions[usize::from(town.faction)].folk;
                 (folk, crate::Allegiance::Faction(town.faction))
             })
             .collect();
+        atlas.settlements = towns.into_iter().chain(warrens).collect();
         atlas.people = Register::seeded_lineage(seed, &founders);
+        atlas.people.warrens = atlas
+            .settlements
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.kind == crate::SettlementKind::Warren)
+            .map(|(i, _)| i as crate::SettlementId)
+            .collect();
+        atlas.choose_laws();
+        atlas.crown_rulers();
         atlas
+    }
+
+    /// Each faction keeps its people's law, one time in ten another. Goblin
+    /// realms are ruled by a demon and keep theirs.
+    fn choose_laws(&mut self) {
+        for f in 0..self.factions.len() {
+            let usual = SuccessionLaw::usual(self.factions[f].folk);
+            let mut rng = crate::Rng::mixed(hash(self.seed, 31, f as i64, 0));
+            let other = rng.chance(0.1) && !self.factions[f].is_warren();
+            let others: Vec<_> = SuccessionLaw::ALL
+                .into_iter()
+                .filter(|&l| l != usual)
+                .collect();
+            let pick = rng.range_i32(0, others.len() as i32) as usize;
+            self.factions[f].law = if other { others[pick] } else { usual };
+        }
+    }
+
+    /// Gives every faction its first ruler: a demon for each goblin
+    /// faction, an adult of the seat for the rest; the first elf realm's
+    /// is a man, the First Elven King.
+    fn crown_rulers(&mut self) {
+        let mut rng = crate::Rng::mixed(hash(self.seed, 30, 0, 0));
+        for f in 0..self.factions.len() {
+            let seat = self.factions[f].towns[0];
+            let allegiance = crate::Allegiance::Faction(f as crate::FactionId);
+            let ruler = if self.factions[f].is_warren() {
+                Some(
+                    self.people
+                        .add_demon(&mut rng, crate::Home::Town(seat), allegiance),
+                )
+            } else {
+                let king =
+                    self.first_elven_king.is_none() && self.factions[f].folk == crate::Folk::Elf;
+                let ruler = self.people.first_ruler(seat, self.factions[f].folk, king);
+                if king {
+                    self.first_elven_king = ruler;
+                }
+                ruler
+            };
+            self.factions[f].ruler = ruler;
+        }
     }
 
     /// Settling on water is refused; everything else can be settled.

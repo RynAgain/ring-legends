@@ -70,6 +70,11 @@ impl Skills {
         skills
     }
 
+    /// Every level added up.
+    pub fn total(&self) -> u32 {
+        self.level.iter().map(|&l| u32::from(l)).sum()
+    }
+
     fn index(labor: Labors) -> usize {
         labor.bits().trailing_zeros() as usize
     }

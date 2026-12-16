@@ -7,7 +7,8 @@
 
 use super::World;
 use crate::{
-    Allegiance, Event, Home, Party, PersonId, Pos, Purpose, Rng, SettlementId, Shelter, TOWN_ROOM,
+    Allegiance, Event, Home, Party, PersonId, Pos, Purpose, Rng, SettlementId, SettlementKind,
+    Shelter, TOWN_ROOM,
 };
 
 const MIGRANT_SALT: u64 = 0x510e_527f_ade6_82d1;
@@ -79,10 +80,24 @@ impl World {
         }
     }
 
+    /// Whether the settlement is a warren whose faction a demon rules: its
+    /// people do not leave while the demon lives (see 14, step 7).
+    fn demon_rules(&self, settlement: SettlementId) -> bool {
+        let town = &self.world_map.settlements[usize::from(settlement)];
+        town.kind == SettlementKind::Warren
+            && self.world_map.factions[usize::from(town.faction)]
+                .ruler
+                .filter(|&r| (r as usize) < self.people.len())
+                .is_some_and(|r| self.people.get(r).demon && self.people.get(r).alive())
+    }
+
     pub(super) fn send_defectors(&mut self) {
         let mut rng = Rng::mixed(self.tick ^ DEFECTION_SALT);
         for from in 0..self.world_map.settlements.len() as SettlementId {
             let home = Home::Town(from);
+            if self.demon_rules(from) {
+                continue;
+            }
             let population = self.people.living_at(home);
             if population < 10
                 || !rng.chance(
@@ -91,7 +106,12 @@ impl World {
             {
                 continue;
             }
-            let adults = self.people.adults_at(home);
+            let adults: Vec<PersonId> = self
+                .people
+                .adults_at(home)
+                .into_iter()
+                .filter(|id| !self.people.get(*id).demon)
+                .collect();
             if adults.is_empty() {
                 continue;
             }
@@ -246,8 +266,10 @@ impl World {
         let event = match party.purpose {
             Purpose::Migrants => {
                 let faction = self.world_map.settlements[usize::from(party.from)].faction;
-                let standing = &mut self.world_map.standing[usize::from(faction)];
-                *standing = standing.saturating_add(MIGRANT_GOODWILL).min(100);
+                if !self.world_map.factions[usize::from(faction)].is_warren() {
+                    let standing = &mut self.world_map.standing[usize::from(faction)];
+                    *standing = standing.saturating_add(MIGRANT_GOODWILL).min(100);
+                }
                 Event::MigrantsArrived {
                     from: party.from,
                     at,
@@ -318,7 +340,11 @@ impl World {
             .settlements
             .iter()
             .enumerate()
-            .filter(|(_, town)| town.faction != old_faction && (town.x, town.y) != at)
+            .filter(|(_, town)| {
+                town.kind == SettlementKind::Town
+                    && town.faction != old_faction
+                    && (town.x, town.y) != at
+            })
             .map(|(id, town)| (id as SettlementId, (town.x, town.y)))
             .collect();
         towns.sort_by_key(|&(_, (x, y))| x.abs_diff(at.0).max(y.abs_diff(at.1)));

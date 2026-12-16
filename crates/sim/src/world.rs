@@ -9,12 +9,14 @@ mod hunt;
 mod items;
 mod needs;
 mod rooms;
+mod rulers;
 mod stamps;
 mod travel;
 mod treaties;
 mod trees;
 mod water;
 mod wealth;
+mod word;
 
 pub use travel::{MIGRANT_CHANCE, MIGRANT_GOODWILL, MIGRANT_MAX, MIGRANT_STANDING};
 pub use treaties::{CARAVAN_GOODWILL, CARAVAN_LOAD, ENVOY_GOODWILL, EnvoyOrder};
@@ -1270,6 +1272,16 @@ impl World {
         h.write(self.world_map.settlements.len() as u64);
         for &s in &self.world_map.standing {
             h.write(s as u64);
+        }
+        for heard in &self.world_map.heard {
+            h.write(heard.unwrap_or(u64::MAX));
+        }
+        h.write(self.world_map.famous_since.unwrap_or(u64::MAX));
+        h.write(self.world_map.first_elven_king.map_or(u64::MAX, u64::from));
+        for faction in &self.world_map.factions {
+            h.write(faction.ruler.map_or(u64::MAX, u64::from));
+            h.write(faction.law as u64);
+            h.write(faction.named_heir.map_or(u64::MAX, u64::from));
         }
         h.write(u64::from(self.world_map.next_party));
         for party in &self.world_map.parties {

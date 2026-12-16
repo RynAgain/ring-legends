@@ -136,6 +136,7 @@ impl World {
         }
         self.travel();
         self.expire_treaties();
+        self.spread_word();
         if self.tick.is_multiple_of(SEASON_TICKS) {
             self.world_map.drift();
             self.record_wealth();
@@ -160,6 +161,7 @@ impl World {
             self.come_of_age();
         }
         self.live_together(&mut Rng::mixed(self.tick ^ LIFE_SALT));
+        self.succeed_rulers();
     }
 
     /// Children who turned adult this year take up the usual labors.
