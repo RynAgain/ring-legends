@@ -513,7 +513,21 @@ impl World {
             return Vec::new();
         };
         let n = n.min(waiting.left_in(region));
-        self.take_nearest(pile, region, n, waiting, |_| true)
+        self.take_nearest(pile, pile, region, n, waiting, |_| true)
+    }
+
+    /// Like [`World::nearest_waiting`], for work at `spot` that the
+    /// citizens meet at `pile`.
+    pub(super) fn nearest_waiting_for(
+        &mut self,
+        spot: Pos,
+        pile: Pos,
+        waiting: &mut Waiting,
+    ) -> Option<(CitizenId, Vec<Pos>)> {
+        let region = self.reach.region(&self.map, pile)?;
+        let n = 1.min(waiting.left_in(region));
+        self.take_nearest(spot, pile, region, n, waiting, |_| true)
+            .pop()
     }
 
     /// The waiting citizen out of `allowed` nearest to `pile`, taken off
@@ -521,17 +535,21 @@ impl World {
     /// in the pile's region first, or the search covers all of it.
     pub(super) fn nearest_allowed(
         &mut self,
+        spot: Pos,
         pile: Pos,
         allowed: &BTreeSet<CitizenId>,
         waiting: &mut Waiting,
     ) -> Option<(CitizenId, Vec<Pos>)> {
         let region = self.reach.region(&self.map, pile)?;
-        self.take_nearest(pile, region, 1, waiting, |cid| allowed.contains(&cid))
+        self.take_nearest(spot, pile, region, 1, waiting, |cid| allowed.contains(&cid))
             .pop()
     }
 
+    /// `spot` is where the work is, which a burrow must hold; `pile` is
+    /// where the citizens are sent first.
     fn take_nearest(
         &mut self,
+        spot: Pos,
         pile: Pos,
         region: u32,
         n: usize,
@@ -544,11 +562,15 @@ impl World {
         let mut back = std::mem::take(&mut self.scratch_path);
         let mut taken: Vec<(CitizenId, Pos)> = Vec::new();
         let at = &mut waiting.at;
+        let (citizens, burrows) = (&self.citizens, &self.burrows);
         self.search.best(&self.map, pile, &mut back, 0, |p| {
             let here = at.get_mut(&p)?;
             let mut i = 0;
             while i < here.len() && taken.len() < n {
-                if keep(here[i]) {
+                let free = citizens
+                    .get(here[i])
+                    .is_some_and(|c| c.may_work_at(burrows, spot));
+                if free && keep(here[i]) {
                     taken.push((here.remove(i), p));
                 } else {
                     i += 1;

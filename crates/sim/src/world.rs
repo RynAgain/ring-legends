@@ -1,5 +1,6 @@
 mod animals;
 mod build;
+mod burrow;
 mod colony;
 mod craft;
 mod farm;
@@ -28,6 +29,7 @@ pub use animals::{
 pub use build::{
     BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, ItemFetch, Part, Piece, Site,
 };
+pub use burrow::{Burrow, BurrowId};
 pub use craft::{
     CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Workshop, WorkshopKind,
 };
@@ -98,6 +100,8 @@ pub struct Citizen {
     /// How soon each labor is taken, one per labor bit (see [`crate::LABORS`]).
     /// Only labors the citizen holds count.
     pub priorities: [Priority; 8],
+    /// The burrow they are held to, if any.
+    pub burrow: Option<BurrowId>,
 }
 
 /// A child on the way.
@@ -293,6 +297,8 @@ pub struct World {
     /// The item each piece of furniture set up from one holds.
     placed: BTreeMap<Pos, ItemId>,
     housing: Housing,
+    burrows: BTreeMap<BurrowId, Burrow>,
+    next_burrow: BurrowId,
     /// Rooms and reach versions housing was last assigned at.
     housed: Option<(u64, u64)>,
     #[serde(skip)]
@@ -371,6 +377,8 @@ impl World {
             items_bound: BTreeMap::new(),
             placed: BTreeMap::new(),
             housing: Housing::default(),
+            burrows: BTreeMap::new(),
+            next_burrow: 0,
             housed: None,
             water: water::Water::default(),
             planned_sites: BTreeMap::new(),
@@ -536,6 +544,10 @@ impl World {
             }
             Command::SetStockpile { area, on } => self.set_stockpile(area, on),
             Command::SendSettlers { count, provisions } => self.send_settlers(count, &provisions),
+            Command::AddBurrow => self.add_burrow(),
+            Command::RemoveBurrow { burrow } => self.remove_burrow(burrow),
+            Command::PaintBurrow { burrow, area, on } => self.paint_burrow(burrow, area, on),
+            Command::AssignBurrow { citizen, burrow } => self.assign_burrow(citizen, burrow),
             Command::SetLaborPriority {
                 citizen,
                 labor,
@@ -858,20 +870,35 @@ impl World {
                 None => top as u8,
             };
 
+            let burrow = citizen.burrow;
             let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
+            let held = burrow.and_then(|b| self.burrows.get(&b));
             let (map, jobs, job_at, passed) =
                 (&self.map, &self.jobs, &self.job_at, &mut self.passed);
             passed.clear();
             let found = self.search.best(map, start, &mut path, good_enough, |p| {
                 let before = passed.len();
                 open_jobs_workable_from(map, jobs, job_at, p, passed);
+                if let Some(b) = held {
+                    let mut i = before;
+                    while i < passed.len() {
+                        if jobs
+                            .get(passed[i].1)
+                            .is_some_and(|j| b.tiles.contains(&j.target))
+                        {
+                            i += 1;
+                        } else {
+                            passed.remove(i);
+                        }
+                    }
+                }
                 passed[before..]
                     .iter()
                     .min_by_key(|(rank, _)| *rank)
                     .copied()
             });
             let region = match region {
-                None if self.search.exhausted() => {
+                None if self.search.exhausted() && held.is_none() => {
                     let mut left = [0; Priority::LEVELS];
                     self.passed.sort_unstable_by_key(|(_, id)| id.index());
                     self.passed.dedup_by_key(|(_, id)| id.index());
@@ -1346,6 +1373,12 @@ impl World {
             h.write(party.bound_for.map_or(u64::MAX, u64::from));
         }
         h.write(u64::from(self.raid));
+        for (id, b) in &self.burrows {
+            h.write(u64::from(*id));
+            for &p in &b.tiles {
+                h.pos(p);
+            }
+        }
         for &w in &self.wealth_log {
             h.write(w);
         }
@@ -1363,6 +1396,7 @@ impl World {
             for p in c.priorities {
                 h.write(u64::from(p.level()));
             }
+            h.write(c.burrow.map_or(u64::MAX, u64::from));
             h.write(u64::from(c.arrived));
             h.write(c.person.map_or(u64::MAX, u64::from));
             if let Some(e) = c.expecting {

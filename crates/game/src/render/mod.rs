@@ -161,6 +161,8 @@ impl Goods {
 pub struct Decor {
     pub mark: Option<Mark>,
     pub stockpile: bool,
+    /// Inside a burrow citizens are held to.
+    pub burrow: bool,
     pub goods: Option<Goods>,
     pub piece: Option<Furniture>,
     /// A piece still to be built.

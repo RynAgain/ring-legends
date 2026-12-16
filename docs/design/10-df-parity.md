@@ -74,7 +74,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Zones: pen and pasture, pit and pond, garbage dump, water source, fishing, fruit gathering, sand and clay collection | Match | M2 (garbage, water, fruit), M3 (rest) | |
 | Zones: hospital, tomb, barracks, archery range, dungeon, animal training | Match | M3 (hospital, tomb, training), M5 (dungeon), M7 (barracks, archery) | |
 | Room value from furniture, floors and walls; overlapping rooms | Improve | M2 | Value shown live while you build |
-| Burrows: assign citizens, limit workshop material sourcing to a burrow | Match | M2 | Also used for civilian alerts |
+| Burrows: assign citizens, limit workshop material sourcing to a burrow | Match | M2 | Also used for civilian alerts. In: painting, assigning, work and bed limits. Material sourcing limit still to do |
 | Forbid and dump designations | Match | M2 | Plus auto-junk (see 07) |
 | Tree cutting, plant gathering | Match | M2 | Started: trees on open soil that spread from grown trees, felled for wood by woodcutters |
 

@@ -38,6 +38,7 @@ enum Ground {
 enum Layer {
     Shore(u8),
     Stockpile,
+    Burrow,
     Zone(ZoneKind),
     Plot(PlotLook),
     Tree(TreeLook, u32),
@@ -200,6 +201,7 @@ impl Art for Baked {
         let seed = noise(p.x, p.y, p.z ^ 0x7ee) % TREE_SEEDS;
         let layers = [
             decor.stockpile.then_some(Layer::Stockpile),
+            decor.burrow.then_some(Layer::Burrow),
             decor.zone.map(Layer::Zone),
             decor.plot.map(Layer::Plot),
             decor.tree.map(|t| Layer::Tree(t, seed)),
@@ -276,6 +278,7 @@ fn bake_layer(layer: Layer) -> Overlay {
     match layer {
         Layer::Shore(banks) => shore(banks),
         Layer::Stockpile => overlay(|x, y| ((x + y) % 8 < 2).then_some((STOCKPILE_HATCH, 128))),
+        Layer::Burrow => overlay(|x, y| ((x + 8 - y % 8) % 8 < 2).then_some(([90, 200, 120], 140))),
         Layer::Zone(kind) => overlay(|_, _| Some((zone_color(kind), 64))),
         Layer::Plot(look) => overlay(|dx, dy| plot_pixel(look, dx, dy).map(|c| (c, 255))),
         Layer::Tree(look, seed) => overlay(|dx, dy| {

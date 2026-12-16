@@ -90,6 +90,7 @@ impl World {
             expecting: None,
             skills,
             priorities: [crate::Priority::DEFAULT; 8],
+            burrow: None,
         });
         self.spawned += 1;
         self.reach_version += 1;

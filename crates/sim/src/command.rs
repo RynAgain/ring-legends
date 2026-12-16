@@ -289,6 +289,23 @@ pub enum Command {
         citizen: CitizenId,
         labors: Labors,
     },
+    /// Makes a new, empty burrow.
+    AddBurrow,
+    /// Removes a burrow; its citizens are free again.
+    RemoveBurrow {
+        burrow: u32,
+    },
+    /// Adds the tiles of the area to a burrow, or takes them out.
+    PaintBurrow {
+        burrow: u32,
+        area: Area,
+        on: bool,
+    },
+    /// Holds a citizen to a burrow, or frees them for `None`.
+    AssignBurrow {
+        citizen: CitizenId,
+        burrow: Option<u32>,
+    },
     /// How soon the citizen takes one labor (1 first, 7 last). Also turns
     /// the labor on, if they are old enough for it.
     SetLaborPriority {
