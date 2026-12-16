@@ -104,6 +104,14 @@ DF sieges were notoriously unreliable: armies stalling at the map edge, broken p
 - Wars end. Peace, tribute, surrender and exhaustion are real outcomes, recorded in history.
 - Soak tests run sieges headless across seeds and fail if an army stalls for more than one in-game day without a state change.
 
+## Defences and mechanisms
+
+The colony is a fortress and will be besieged, so it needs ways to hold.
+
+- **Defences are self-contained systems** fed like workshops. A ballista takes wood; one citizen at its workshop side makes ammunition, and an operator loads and fires it. No ammunition, no shots; no operator, no shots.
+- **Mechanisms** are built pieces wired to a lever: bridges that raise and lower, spike traps, and more later. Pulling a lever is a job a citizen walks to.
+- Not built yet. They come after the first playtest, with sieges.
+
 ## Threats and combat
 
 - Raids, sieges and monsters are driven by history: who hates you, who wants your artifacts, who knows where The One is.

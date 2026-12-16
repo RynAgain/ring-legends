@@ -86,7 +86,6 @@ These steps sit in the playability path agreed on 2026-12-15, between the milest
 | 6 | Skills: learned by doing, founders start with some from their years | M3 |
 | 7 | Goblins: a second people in the register, warrens, word spreading; a ruler for every realm, demons for goblins (see 15) | M4 |
 | 8 | Raids: will, size and march; simple combat, looting, retreat, going home | M3/M7 |
-| 8b | Wizards and dark wizards: towers as sites on the world map, each with a named wizard who studies a school (05); dark wizards study the Rot. A tower is a real place that envoys, apprentices and raids walk to and from | M4/M9 |
 | 9 | M2 leftovers: priorities grid, burrows, cave-ins, fire, fluids | M2 |
 
 The soak grows with it: `--births` (step 2), a world clock run that steps settlements and parties for a century with invariants (step 4b), and a raid scenario that fails on any stalled party (step 8).
@@ -94,6 +93,7 @@ The soak grows with it: `--births` (step 2), a world clock run that steps settle
 ### Later
 
 - **Travelers.** Single people who wander onto the map on their own: a peddler, a pilgrim, a wanderer. They do not act like migrants. How defectors bound for the colony behave during a raid is decided with this.
+- **Wizard towers (was step 8b).** Moved to a new phase after the first playtest (Ryan): towers as sites on the world map, each with a named wizard who studies a school (05); dark wizards study the Rot. A tower is a real place that envoys, apprentices and raids walk to and from.
 - **Cave-ins.** Left out of step 9 on purpose, to be rethought rather than copied from Dwarf Fortress.
 - Rulers, demons and the underworld: see 15, Later.
 - **Alerts and announcements.** Raids are seen, arrive and leave with news lines only for now. Urgent events (a raid seen coming, raiders on the map, a ruler dead) need an alert that stands out and can pause the game, as 06 describes.
