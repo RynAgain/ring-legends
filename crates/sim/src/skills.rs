@@ -32,6 +32,11 @@ pub const LABORS: [Labors; 8] = [
     Labors::TAMING,
 ];
 
+/// Which of the eight labor slots `labor` is (the position in [`LABORS`]).
+pub fn labor_index(labor: Labors) -> usize {
+    labor.bits().trailing_zeros() as usize
+}
+
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -71,7 +76,7 @@ impl Skills {
     }
 
     fn index(labor: Labors) -> usize {
-        labor.bits().trailing_zeros() as usize
+        labor_index(labor)
     }
 
     pub fn level(&self, labor: Labors) -> u8 {

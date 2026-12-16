@@ -84,6 +84,6 @@ These steps sit in the playability path agreed on 2026-12-15, between the milest
 | 6 | Skills: learned by doing, founders start with some from their years | M3 |
 | 7 | Goblins: a second people in the register, warrens, word spreading | M4 |
 | 8 | Raids: will, size and march; simple combat, looting, retreat, going home | M3/M7 |
-| 9 | M2 leftovers: priorities grid, burrows, cave-ins, fire, fluids | M2 |
+| 9 | M2 leftovers: priorities grid, burrows, fire, fluids (cave-ins are deferred for a rethink) | M2 |
 
 The soak grows with it: `--births` (step 2), a world clock run that steps settlements and parties for a century with invariants (step 4b), and a raid scenario that fails on any stalled party (step 8).

@@ -489,7 +489,7 @@ impl World {
         };
         for (cid, c) in self.citizens.iter() {
             if c.idle()
-                && c.labors.contains(labor)
+                && self.takes(c, labor)
                 && let Some(r) = self.reach.region(&self.map, c.pos)
             {
                 waiting.at.entry(c.pos).or_default().push(cid);

@@ -281,6 +281,8 @@ enum Panel {
     Citizens,
     Stock,
     World,
+    /// Citizens by labors, each cell a priority.
+    Work,
 }
 
 const PIECES: [Piece; 13] = [
@@ -415,7 +417,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 43] = [
+const KEYS: [(When, KeyCode, Action, &str); 44] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -517,6 +519,12 @@ const KEYS: [(When, KeyCode, Action, &str); 43] = [
         KeyCode::F4,
         Action::Panel(Panel::World),
         "Show or hide the world: towns and how far they are",
+    ),
+    (
+        When::Always,
+        KeyCode::F6,
+        Action::Panel(Panel::Work),
+        "Show or hide the work grid: each citizen's labor priorities",
     ),
     (When::Always, KeyCode::F5, Action::QuickSave, "Quicksave"),
     (
@@ -751,6 +759,8 @@ enum Action {
     Edit(Field),
     /// Turns a labor on or off for the selected citizen.
     ToggleLabor(Labors),
+    /// Next priority of one labor for one citizen: off, then 1 to 7.
+    WorkCell(CitizenId, Labors),
     NextStamp,
     RotateStamp,
     MirrorStamp,
@@ -1022,6 +1032,7 @@ impl View {
                 self.typed.clear();
             }
             Action::ToggleLabor(_)
+            | Action::WorkCell(..)
             | Action::CycleHousing
             | Action::AssignRoom
             | Action::MoreOrders
@@ -1051,6 +1062,7 @@ impl View {
                 let labors = world.citizens().get(citizen)?.labors.toggle(labor);
                 Some(Command::SetLabors { citizen, labors })
             }
+            Action::WorkCell(citizen, labor) => work_cell_command(world, citizen, labor),
             Action::CycleHousing => {
                 let next = (housing_index(world.housing()) + 1) % HOUSING.len();
                 Some(Command::SetHousing {
@@ -1207,6 +1219,7 @@ impl View {
             | Action::PriorityCycle
             | Action::CycleSelect
             | Action::ToggleLabor(_)
+            | Action::WorkCell(..)
             | Action::NextStamp
             | Action::RotateStamp
             | Action::MirrorStamp
@@ -1921,6 +1934,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         (Action::Panel(Panel::Citizens), "Citizens (F2)"),
         (Action::Panel(Panel::Stock), "Stock (F3)"),
         (Action::Panel(Panel::World), "World (F4)"),
+        (Action::Panel(Panel::Work), "Work (F6)"),
         (Action::ToggleHelp, "Help (F1)"),
         (Action::QuickSave, "Save (F5)"),
         (Action::QuickLoad, "Load (F9)"),
@@ -2946,6 +2960,7 @@ fn hud(
             | Action::Category(_)
             | Action::Panel(_)
             | Action::SelectCitizen(_)
+            | Action::WorkCell(..)
             | Action::PriorityDown
             | Action::PriorityUp
             | Action::RotateStamp
@@ -3089,6 +3104,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
             (None, "Stock (F3)".to_string()),
             (None, hud::stock_text(sim)),
         ],
+        Panel::Work => work_lines(&sim.world),
         Panel::World => std::iter::once("World (F4)".to_string())
             .chain(hud::world_lines(&sim.world))
             .map(|line| (None, line))
@@ -3096,8 +3112,82 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
     }
 }
 
-/// A side panel line, and what clicking it does.
-type PanelLine = (Option<Action>, String);
+/// A side panel row: one or more cells, each with what clicking it does.
+type PanelLine = Vec<(Option<Action>, String)>;
+
+/// The rows of the open panel. The work grid has a button per labor; the
+/// other panels have one cell a row.
+fn panel_rows(sim: &Sim, panel: Panel) -> Vec<PanelLine> {
+    if panel == Panel::Work {
+        return work_rows(&sim.world);
+    }
+    panel_lines(sim, panel)
+        .into_iter()
+        .map(|l| vec![l])
+        .collect()
+}
+
+/// The cell text for a labor a citizen holds at `level`, or does not.
+fn work_cell_text(on: bool, level: u8) -> String {
+    if on { level.to_string() } else { "-".into() }
+}
+
+const WORK_HEADS: [&str; 8] = ["Min", "Hau", "Bui", "Cra", "Woo", "Hun", "Far", "Tam"];
+
+/// Header, then a row for each citizen with name and a priority per labor.
+fn work_rows(world: &World) -> Vec<PanelLine> {
+    let mut head: PanelLine = vec![(None, "Work (F6)".to_string())];
+    head.extend(WORK_HEADS.iter().map(|h| (None, h.to_string())));
+    let mut rows = vec![head];
+    let mut all: Vec<_> = world.citizens().iter().collect();
+    all.sort_by_key(|(_, c)| c.arrived);
+    for (id, c) in all {
+        let mut row: PanelLine =
+            vec![(Some(Action::SelectCitizen(id)), hud::citizen_name(world, c))];
+        for (labor, _) in LABORS {
+            let text = work_cell_text(c.labors.contains(labor), c.priority(labor).level());
+            let open = world.allowed_labors(id).contains(labor);
+            row.push((open.then_some(Action::WorkCell(id, labor)), text));
+        }
+        rows.push(row);
+    }
+    rows
+}
+
+fn work_lines(world: &World) -> Vec<(Option<Action>, String)> {
+    work_rows(world)
+        .into_iter()
+        .map(|row| row.into_iter().map(|c| c.1).collect::<Vec<_>>().join(" "))
+        .map(|l| (None, l))
+        .collect()
+}
+
+/// Off goes to priority 1, a number to the next, and 7 to off.
+fn work_cell_command(world: &World, citizen: CitizenId, labor: Labors) -> Option<Command> {
+    let c = world.citizens().get(citizen)?;
+    if !world.allowed_labors(citizen).contains(labor) {
+        return None;
+    }
+    if !c.labors.contains(labor) {
+        return Some(Command::SetLaborPriority {
+            citizen,
+            labor,
+            priority: Priority::HIGHEST,
+        });
+    }
+    let level = c.priority(labor).level();
+    if level == Priority::LOWEST.level() {
+        return Some(Command::SetLabors {
+            citizen,
+            labors: c.labors.toggle(labor),
+        });
+    }
+    Some(Command::SetLaborPriority {
+        citizen,
+        labor,
+        priority: Priority::new(level + 1),
+    })
+}
 
 /// Rebuilds the side panel when what it says changes.
 fn side_panel(
@@ -3110,7 +3200,7 @@ fn side_panel(
     let Ok((entity, mut node)) = panel.single_mut() else {
         return;
     };
-    let now = view.panel.map_or_else(Vec::new, |p| panel_lines(&sim, p));
+    let now = view.panel.map_or_else(Vec::new, |p| panel_rows(&sim, p));
     let display = if now.is_empty() {
         Display::None
     } else {
@@ -3123,30 +3213,49 @@ fn side_panel(
         return;
     }
     commands.entity(entity).despawn_related::<Children>();
-    for (i, (action, line)) in now.iter().enumerate() {
-        let text = (
-            Text::new(line.clone()),
-            TextFont {
-                font_size: FontSize::Px(if i == 0 { 15.0 } else { 14.0 }),
-                ..default()
-            },
-        );
-        let child = match action {
-            Some(action) => commands
-                .spawn((
-                    Hovered::default(),
-                    Node {
-                        padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+    for (i, row) in now.iter().enumerate() {
+        let cells: Vec<Entity> = row
+            .iter()
+            .enumerate()
+            .map(|(j, (action, line))| {
+                let text = (
+                    Text::new(line.clone()),
+                    TextFont {
+                        font_size: FontSize::Px(if i == 0 { 15.0 } else { 14.0 }),
                         ..default()
                     },
-                    BackgroundColor(button_color(false, false)),
-                    UiButton(*action),
-                ))
-                .with_child(text)
-                .id(),
-            None => commands.spawn(text).id(),
-        };
-        commands.entity(entity).add_child(child);
+                );
+                let width = if row.len() > 1 {
+                    Val::Px(if j == 0 { 150.0 } else { 38.0 })
+                } else {
+                    Val::Auto
+                };
+                match action {
+                    Some(action) => commands
+                        .spawn((
+                            Hovered::default(),
+                            Node {
+                                padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                                width,
+                                ..default()
+                            },
+                            BackgroundColor(button_color(false, false)),
+                            UiButton(*action),
+                        ))
+                        .with_child(text)
+                        .id(),
+                    None => commands.spawn((Node { width, ..default() }, text)).id(),
+                }
+            })
+            .collect();
+        let line = commands
+            .spawn(Node {
+                flex_direction: FlexDirection::Row,
+                ..default()
+            })
+            .add_children(&cells)
+            .id();
+        commands.entity(entity).add_child(line);
     }
     *shown = (Some(entity), now);
 }
@@ -3378,6 +3487,35 @@ mod tests {
         assert_eq!(parse_zoom("0"), None);
         assert_eq!(parse_zoom("abc"), None);
         assert_eq!(zoom_percent(0.5), 200.0);
+    }
+
+    #[test]
+    fn a_work_cell_cycles_off_then_one_to_seven_then_off() {
+        let mut w = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(2, 2, 10),
+        });
+        w.apply_pending();
+        let id = w.citizens().iter().next().unwrap().0;
+        let step = |w: &mut World| {
+            let c = work_cell_command(w, id, Labors::MINING).unwrap();
+            w.submit(c);
+            w.apply_pending();
+            let c = w.citizens().get(id).unwrap();
+            (
+                c.labors.contains(Labors::MINING),
+                c.priority(Labors::MINING).level(),
+            )
+        };
+        assert_eq!(step(&mut w), (true, 5));
+        for level in 6..=7 {
+            assert_eq!(step(&mut w), (true, level));
+        }
+        assert!(!step(&mut w).0);
+        assert_eq!(step(&mut w), (true, 1));
+        let rows = work_rows(&w);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].len(), 9);
     }
 
     #[test]

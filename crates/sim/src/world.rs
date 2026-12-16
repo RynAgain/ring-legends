@@ -95,6 +95,9 @@ pub struct Citizen {
     pub person: Option<PersonId>,
     pub expecting: Option<Expecting>,
     pub skills: Skills,
+    /// How soon each labor is taken, one per labor bit (see [`crate::LABORS`]).
+    /// Only labors the citizen holds count.
+    pub priorities: [Priority; 8],
 }
 
 /// A child on the way.
@@ -106,6 +109,11 @@ pub struct Expecting {
 }
 
 impl Citizen {
+    /// How soon this citizen takes `labor`: 1 first, 7 last.
+    pub fn priority(&self, labor: Labors) -> Priority {
+        self.priorities[crate::skills::labor_index(labor)]
+    }
+
     pub fn idle(&self) -> bool {
         self.job.is_none()
             && self.haul.is_none()
@@ -313,6 +321,9 @@ pub struct World {
     /// Scratch list of the open jobs a search passed.
     #[serde(skip)]
     passed: Vec<(u8, JobId)>,
+    /// While work is handed out in priority rounds, the level taken now.
+    #[serde(skip)]
+    labor_round: Option<Priority>,
     /// Whether wild herds wander in from the map edge.
     migration: bool,
     /// No citizen is left alive.
@@ -373,6 +384,7 @@ impl World {
             spawned: 0,
             regions: Vec::new(),
             passed: Vec::new(),
+            labor_round: None,
             migration: true,
             lost: false,
             raid: false,
@@ -474,14 +486,7 @@ impl World {
         if self.tick.is_multiple_of(ASSIGN_PERIOD) {
             // Work first, so a citizen between jobs only breaks off once
             // a need is urgent, not at every pause.
-            self.assign_jobs();
-            self.assign_hauls();
-            self.assign_carries();
-            self.assign_builds();
-            self.assign_crafts();
-            self.assign_fells();
-            self.assign_hunts();
-            self.assign_farms();
+            self.assign_work();
             self.assign_housing();
             self.assign_errands();
         }
@@ -531,6 +536,17 @@ impl World {
             }
             Command::SetStockpile { area, on } => self.set_stockpile(area, on),
             Command::SendSettlers { count, provisions } => self.send_settlers(count, &provisions),
+            Command::SetLaborPriority {
+                citizen,
+                labor,
+                priority,
+            } => {
+                let allowed = self.allowed_labors(citizen);
+                if let Some(c) = self.citizens.get_mut(citizen) {
+                    c.priorities[crate::skills::labor_index(labor)] = priority;
+                    c.labors = c.labors.with(labor.and(allowed));
+                }
+            }
             Command::SetLabors { citizen, labors } => {
                 let labors = labors.and(self.allowed_labors(citizen));
                 let Some(c) = self.citizens.get_mut(citizen) else {
@@ -746,6 +762,55 @@ impl World {
         }
     }
 
+    /// Hands out every kind of work. With one priority level among the
+    /// idle citizens' labors this is a single pass. With several, each
+    /// level gets a pass in turn, best first, and in a pass a citizen only
+    /// takes work of a labor they hold at that level, so a citizen's
+    /// first priority is served before their second.
+    fn assign_work(&mut self) {
+        for level in self.priority_rounds() {
+            self.labor_round = level;
+            self.assign_jobs();
+            self.assign_hauls();
+            self.assign_carries();
+            self.assign_builds();
+            self.assign_crafts();
+            self.assign_fells();
+            self.assign_hunts();
+            self.assign_farms();
+        }
+        self.labor_round = None;
+    }
+
+    /// The priority levels to run passes for: one unrestricted pass when
+    /// idle citizens all use one level, else a pass per level in use.
+    fn priority_rounds(&self) -> Vec<Option<Priority>> {
+        let mut used = 0u8;
+        for (_, c) in self.citizens.iter().filter(|(_, c)| c.idle()) {
+            for labor in crate::LABORS {
+                if c.labors.contains(labor) {
+                    used |= 1 << c.priority(labor).index();
+                }
+            }
+        }
+        if used.count_ones() <= 1 {
+            return vec![None];
+        }
+        (1..=Priority::LEVELS as u8)
+            .filter(|l| used & (1 << (l - 1)) != 0)
+            .map(|l| Some(Priority::new(l)))
+            .collect()
+    }
+
+    /// Whether `citizen` holds `labor` and, in a priority pass, holds it at
+    /// the level of that pass.
+    pub(super) fn takes(&self, citizen: &Citizen, labor: Labors) -> bool {
+        citizen.labors.contains(labor)
+            && self
+                .labor_round
+                .is_none_or(|level| citizen.priority(labor) == level)
+    }
+
     /// Each idle citizen, in id order, takes the reachable open job with the
     /// highest priority, the nearest one among equals.
     ///
@@ -774,7 +839,7 @@ impl World {
                 continue;
             };
             let citizen = self.citizens.get(cid).expect("id_at returns live ids");
-            if !citizen.idle() || !citizen.labors.contains(Labors::MINING) {
+            if !citizen.idle() || !self.takes(citizen, Labors::MINING) {
                 continue;
             }
             let start = citizen.pos;
@@ -1295,6 +1360,9 @@ impl World {
             h.write(c.path.len() as u64);
             h.write(u64::from(c.move_cooldown));
             h.write(u64::from(c.labors.bits()));
+            for p in c.priorities {
+                h.write(u64::from(p.level()));
+            }
             h.write(u64::from(c.arrived));
             h.write(c.person.map_or(u64::MAX, u64::from));
             if let Some(e) = c.expecting {

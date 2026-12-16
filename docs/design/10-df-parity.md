@@ -57,7 +57,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Traffic designations (high, normal, low, restricted) | Match | M2 | Feeds pathing costs |
 | Item designations: claim, forbid, dump, melt, hide | Match | M2 (claim, forbid, dump), M3 (melt) | |
 | Dug stone and ore drop as items | Match | M2 | Auto-junk and stacking keep counts low (see 07). Started: dug stone and ore drop as bulk goods |
-| Cave-ins and structural support, falling terrain, dust, using cave-ins as traps | Match | M2 | Visible support overlay before you dig |
+| Cave-ins and structural support, falling terrain, dust, using cave-ins as traps | Deferred | M2 | Cave-ins are deferred for a rethink; nothing is built |
 | Smoothing, engraving (engravings depict history) | Match | M3 + M4 | Engravings pull real history events |
 | Constructions (walls, floors, ramps, stairs, fortifications) | Match | M2 | Templates and drag-build (see 06) |
 | More constructions: reinforced walls, roads, grates, bars, windows, supports | Match | M2 (walls, roads, supports), M3 (rest) | Started: walls built from blocks |

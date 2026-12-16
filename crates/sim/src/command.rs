@@ -289,6 +289,13 @@ pub enum Command {
         citizen: CitizenId,
         labors: Labors,
     },
+    /// How soon the citizen takes one labor (1 first, 7 last). Also turns
+    /// the labor on, if they are old enough for it.
+    SetLaborPriority {
+        citizen: CitizenId,
+        labor: Labors,
+        priority: Priority,
+    },
     /// Every layer of `stamp` with its anchor at `at`. Stockpile cells on
     /// tiles still to be dug become stockpile when the dig is done.
     /// Drops goods at `at`, or on the nearest tile that takes them, as
