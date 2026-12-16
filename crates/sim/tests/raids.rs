@@ -1,6 +1,6 @@
 use sim::{
     ATLAS_SIZES, Atlas, CHUNK, Command, DAY_TICKS, Event, Gone, Home, Map, Pos, Purpose, RAID_MAX,
-    RAID_STANDING, RAID_WARNING_DAYS, Rng, Violation, World, WorldMap, material,
+    RAID_SHARE, RAID_STANDING, RAID_WARNING_DAYS, Rng, Violation, World, WorldMap, material,
 };
 
 const SURFACE: i32 = 10;
@@ -140,6 +140,7 @@ fn a_raid_marches_arrives_fights_and_goes_home_smaller() {
     let t = run_one_raid(&mut world);
     assert!(t.set_out >= 1, "{t:?}");
     assert!(t.seen >= 1, "the colony was warned: {t:?}");
+    assert!(t.seen <= t.set_out, "warned once a raid: {t:?}");
     assert!(t.arrived >= 1, "{t:?}");
     assert!(t.left >= 1, "{t:?}");
     assert!(t.arrived_count >= 2 && t.arrived_count <= RAID_MAX as u32 * t.arrived);
@@ -239,4 +240,31 @@ fn a_misplaced_raider_is_a_violation() {
             .to_string()
             .contains("band")
     );
+}
+
+#[test]
+fn a_band_is_a_quarter_of_the_adults_at_least_two_and_at_most_the_cap() {
+    let a = atlas();
+    let mut world = colony(&a, HOSTILE, 8);
+    let mut checked = 0;
+    for _ in 0..60_000 {
+        let before: Vec<usize> = (0..world.world_map().settlements.len() as u16)
+            .map(|t| world.people().adults_at(Home::Town(t)).len())
+            .collect();
+        world.step();
+        for e in world.events() {
+            if let Event::PartySetOut {
+                purpose: Purpose::Raid,
+                from,
+                count,
+                ..
+            } = *e
+            {
+                let want = (before[usize::from(from)] / RAID_SHARE).clamp(2, RAID_MAX);
+                assert_eq!(usize::from(count), want);
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 2);
 }

@@ -719,4 +719,42 @@ mod tests {
         };
         assert!(steps(6) < steps(0), "{} {}", steps(6), steps(0));
     }
+
+    fn leaving_after_thinking(w: &mut World) -> bool {
+        for _ in 0..RAIDER_THINK {
+            w.tick += 1;
+            w.raiders_decide();
+        }
+        w.raiders.iter().next().unwrap().1.leaving
+    }
+
+    #[test]
+    fn a_raider_leaves_when_outnumbered_two_to_one_and_not_before() {
+        assert!(leaving_after_thinking(&mut scene(7, 1)));
+        assert!(!leaving_after_thinking(&mut scene(2, 1)));
+    }
+
+    #[test]
+    fn a_raider_leaves_when_hurt_to_the_flight_point_and_not_before() {
+        let hurt = |health| {
+            let mut w = scene(0, 1);
+            let id = w.raiders.id_at(0).unwrap();
+            w.raiders.get_mut(id).unwrap().health = health;
+            leaving_after_thinking(&mut w)
+        };
+        assert!(hurt(RAIDER_FLEES_AT));
+        assert!(!hurt(RAIDER_FLEES_AT + 1));
+    }
+
+    #[test]
+    fn a_band_that_stays_past_its_time_is_a_violation() {
+        let mut w = scene(0, 1);
+        w.bands[0].age = RAID_STAY + RAID_GRACE;
+        assert_eq!(w.check_invariants(), Ok(()));
+        w.bands[0].age += 1;
+        assert_eq!(
+            w.check_invariants(),
+            Err(crate::Violation::RaidStalled { party: 77 })
+        );
+    }
 }
