@@ -1455,7 +1455,9 @@ fn site_sim(atlas: &sim::Atlas, (x, y): (u32, u32), chunks: i32, plan: &founding
         atlas.people.clone(),
         plan,
     );
-    sim.world.set_world_map(sim::WorldMap::new(atlas, (x, y)));
+    let mut map = sim::WorldMap::new(atlas, (x, y));
+    map.welcome(plan.founders.iter().map(|&p| atlas.people.get(p).home));
+    sim.world.set_world_map(map);
     sim
 }
 
@@ -3043,7 +3045,10 @@ mod tests {
         let sim = site_sim(&atlas, site, AREA, &plan);
         let lines = panel_lines(&sim, Panel::World);
         assert_eq!(lines[0].1, "World (F4)");
-        assert_eq!(lines.len(), atlas.settlements.len() + 1);
+        assert_eq!(
+            lines.len(),
+            atlas.settlements.len() + atlas.factions.len() + 1
+        );
         let map = sim.world.world_map();
         let mut days: Vec<_> = map
             .days_away
@@ -3062,10 +3067,32 @@ mod tests {
             .people()
             .living_at(sim::Home::Town(i as sim::SettlementId));
         assert!(living > 0);
+        let f = usize::from(town.faction);
+        let faction = &atlas.factions[f];
+        let from_there = plan
+            .founders
+            .iter()
+            .filter(|&&p| {
+                matches!(atlas.people.get(p).home,
+                    sim::Home::Town(t) if atlas.settlements[usize::from(t)].faction == town.faction)
+            })
+            .count() as i8;
+        let standing = (from_there * sim::FOUNDER_GOODWILL).min(sim::MOST_GOODWILL);
+        assert_eq!(sim.world.world_map().standing[f], standing);
+        let n = faction.towns.len();
         assert_eq!(
             lines[1].1,
             format!(
-                "Town of {}: {} day{} {}, {living} living",
+                "{}: {}, {n} town{}",
+                faction.name,
+                sim::standing(standing),
+                if n == 1 { "" } else { "s" }
+            )
+        );
+        assert_eq!(
+            lines[2].1,
+            format!(
+                "  Town of {}: {} day{} {}, {living} living",
                 town.name,
                 days[0],
                 if days[0] == 1 { "" } else { "s" },
@@ -3101,7 +3128,10 @@ mod tests {
             moved.set_home(p, sim::Home::Colony);
         }
         assert_eq!(world.people(), &moved);
-        assert_eq!(world.world_map(), &sim::WorldMap::new(&atlas, site));
+        let mut map = sim::WorldMap::new(&atlas, site);
+        map.welcome(plan.founders.iter().map(|&p| atlas.people.get(p).home));
+        assert_eq!(world.world_map(), &map);
+        assert_ne!(map.standing, vec![0; map.factions.len()]);
         let mut people: Vec<_> = world.citizens().iter().map(|(_, c)| c.person).collect();
         people.sort();
         let mut want: Vec<_> = plan.founders.iter().copied().map(Some).collect();

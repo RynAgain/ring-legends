@@ -1,14 +1,25 @@
 //! Settlements: places on the world map where a people lives, and the
 //! coarse map a colony keeps of the world around it to reckon travel by
 //! (see 14). Towns of Men stand on meadows, river valleys and coasts,
-//! never two close together.
+//! never two close together, and each belongs to a faction (see 15).
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use crate::atlas::{Atlas, Biome, hash, place_name};
+use crate::people::Home;
 
 pub type SettlementId = u16;
+pub type FactionId = u16;
+
+/// About one faction for this many towns.
+pub const TOWNS_PER_FACTION: usize = 3;
+pub const MIN_FACTIONS: usize = 2;
+pub const MAX_FACTIONS: usize = 8;
+/// What each founder adds to the colony's standing with their faction,
+/// and the most founders can add together.
+pub const FOUNDER_GOODWILL: i8 = 10;
+pub const MOST_GOODWILL: i8 = 50;
 
 /// No two towns stand this many regions apart or closer.
 pub const TOWN_SPACING: u32 = 4;
@@ -29,6 +40,90 @@ pub struct Settlement {
     pub kind: SettlementKind,
     pub x: u32,
     pub y: u32,
+    pub faction: FactionId,
+}
+
+/// A realm of towns.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Faction {
+    pub name: String,
+    /// Its seat first.
+    pub towns: Vec<SettlementId>,
+}
+
+/// How factions stand with each other, -100 to 100, the same both ways.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Relations {
+    count: u16,
+    scores: Vec<i8>,
+}
+
+impl Relations {
+    pub fn new(count: u16) -> Relations {
+        Relations {
+            count,
+            scores: vec![0; usize::from(count) * usize::from(count)],
+        }
+    }
+
+    pub fn get(&self, a: FactionId, b: FactionId) -> i8 {
+        self.scores[usize::from(a) * usize::from(self.count) + usize::from(b)]
+    }
+
+    pub fn set(&mut self, a: FactionId, b: FactionId, score: i8) {
+        let n = usize::from(self.count);
+        self.scores[usize::from(a) * n + usize::from(b)] = score;
+        self.scores[usize::from(b) * n + usize::from(a)] = score;
+    }
+}
+
+/// A relation in words (see 15).
+pub fn standing(score: i8) -> &'static str {
+    match score {
+        ..=-51 => "hostile",
+        -50..=-11 => "wary",
+        -10..=10 => "neutral",
+        11..=50 => "friendly",
+        _ => "warm",
+    }
+}
+
+/// Groups towns into factions by nearness: the best-placed towns seed
+/// them and every other town joins the nearest seat. Neighbouring
+/// factions feel more strongly about each other, either way.
+pub fn form_factions(seed: u64, towns: &mut [Settlement]) -> (Vec<Faction>, Relations) {
+    if towns.is_empty() {
+        return (Vec::new(), Relations::default());
+    }
+    let count = towns
+        .len()
+        .div_ceil(TOWNS_PER_FACTION)
+        .clamp(MIN_FACTIONS, MAX_FACTIONS)
+        .min(towns.len());
+    let seats: Vec<(u32, u32)> = towns[..count].iter().map(|t| (t.x, t.y)).collect();
+    let apart = |a: (u32, u32), b: (u32, u32)| a.0.abs_diff(b.0).max(a.1.abs_diff(b.1));
+    let mut factions: Vec<Faction> = (0..count)
+        .map(|f| Faction {
+            name: format!("Realm of {}", place_name(hash(seed, 23, f as i64, 0))),
+            towns: Vec::new(),
+        })
+        .collect();
+    for (i, town) in towns.iter_mut().enumerate() {
+        let f = (0..count)
+            .min_by_key(|&f| apart(seats[f], (town.x, town.y)))
+            .expect("at least one faction");
+        town.faction = f as FactionId;
+        factions[f].towns.push(i as SettlementId);
+    }
+    let mut relations = Relations::new(count as u16);
+    for a in 0..count {
+        for b in a + 1..count {
+            let feeling = (hash(seed, 24, a as i64, b as i64) % 121) as i32 - 60;
+            let near = feeling * 30 / (10 + apart(seats[a], seats[b]) as i32);
+            relations.set(a as FactionId, b as FactionId, near.clamp(-100, 100) as i8);
+        }
+    }
+    (factions, relations)
 }
 
 /// Towns of Men for a world, best sites first: meadows, then river
@@ -64,6 +159,7 @@ pub fn place_towns(atlas: &Atlas) -> Vec<Settlement> {
                 kind: SettlementKind::Town,
                 x,
                 y,
+                faction: 0,
             });
         }
     }
@@ -120,6 +216,10 @@ pub struct WorldMap {
     pub site: (u32, u32),
     /// Days from the colony to each settlement, reckoned at founding.
     pub days_away: Vec<Option<u32>>,
+    pub factions: Vec<Faction>,
+    pub relations: Relations,
+    /// How each faction stands with the colony, -100 to 100.
+    pub standing: Vec<i8>,
 }
 
 impl WorldMap {
@@ -134,6 +234,9 @@ impl WorldMap {
             settlements: atlas.settlements.clone(),
             site,
             days_away: Vec::new(),
+            factions: atlas.factions.clone(),
+            relations: atlas.relations.clone(),
+            standing: vec![0; atlas.factions.len()],
         };
         map.days_away = map
             .settlements
@@ -141,6 +244,26 @@ impl WorldMap {
             .map(|s| map.travel_days(site, (s.x, s.y)))
             .collect();
         map
+    }
+
+    /// Founders who came from a town bring the colony goodwill with its
+    /// faction.
+    pub fn welcome(&mut self, homes: impl IntoIterator<Item = Home>) {
+        for home in homes {
+            if let Home::Town(t) = home
+                && let Some(town) = self.settlements.get(usize::from(t))
+            {
+                let s = &mut self.standing[usize::from(town.faction)];
+                *s = (*s + FOUNDER_GOODWILL).min(MOST_GOODWILL.max(*s));
+            }
+        }
+    }
+
+    /// With no news, every standing eases one step toward neutral.
+    pub fn drift(&mut self) {
+        for s in &mut self.standing {
+            *s -= s.signum();
+        }
     }
 
     pub fn crossing(&self, x: u32, y: u32) -> u8 {

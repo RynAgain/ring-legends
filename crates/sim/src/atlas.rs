@@ -5,7 +5,7 @@
 //! on floats, so a seed gives the same map on every machine.
 
 use crate::people::Register;
-use crate::settlement::{Settlement, place_towns};
+use crate::settlement::{Faction, Relations, Settlement, form_factions, place_towns};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -96,6 +96,8 @@ pub struct Atlas {
     pub name: String,
     regions: Vec<Region>,
     pub settlements: Vec<Settlement>,
+    pub factions: Vec<Faction>,
+    pub relations: Relations,
     /// Everyone who has lived in the world.
     pub people: Register,
 }
@@ -165,9 +167,12 @@ impl Atlas {
             name: place_name(seed),
             regions,
             settlements: Vec::new(),
+            factions: Vec::new(),
+            relations: Relations::default(),
             people: Register::default(),
         };
         atlas.settlements = place_towns(&atlas);
+        (atlas.factions, atlas.relations) = form_factions(seed, &mut atlas.settlements);
         atlas.people = Register::lineage(seed, atlas.settlements.len() as u16);
         atlas
     }

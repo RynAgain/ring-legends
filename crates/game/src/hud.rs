@@ -487,30 +487,42 @@ pub(crate) fn world_lines(world: &World) -> Vec<String> {
     if map.settlements.is_empty() {
         return vec!["This colony has no map of the world".to_owned()];
     }
-    let mut towns: Vec<_> = map
-        .settlements
+    let days = |t: &sim::SettlementId| map.days_away[usize::from(*t)].unwrap_or(u32::MAX);
+    let mut factions: Vec<(usize, Vec<sim::SettlementId>)> = map
+        .factions
         .iter()
-        .zip(&map.days_away)
         .enumerate()
+        .map(|(f, faction)| {
+            let mut towns = faction.towns.clone();
+            towns.sort_by_key(days);
+            (f, towns)
+        })
         .collect();
-    towns.sort_by_key(|(_, (_, days))| days.unwrap_or(u32::MAX));
-    towns
-        .into_iter()
-        .map(|(i, (town, days))| {
-            let living = world
-                .people()
-                .living_at(sim::Home::Town(i as sim::SettlementId));
-            let way = match days {
+    factions.sort_by_key(|(_, towns)| towns.first().map_or(u32::MAX, days));
+    let mut lines = Vec::new();
+    for (f, towns) in factions {
+        let n = towns.len();
+        lines.push(format!(
+            "{}: {}, {n} town{}",
+            map.factions[f].name,
+            sim::standing(map.standing[f]),
+            if n == 1 { "" } else { "s" }
+        ));
+        for t in towns {
+            let town = &map.settlements[usize::from(t)];
+            let living = world.people().living_at(sim::Home::Town(t));
+            let way = match map.days_away[usize::from(t)] {
                 Some(d) => format!(
                     "{d} day{} {}",
-                    if *d == 1 { "" } else { "s" },
+                    if d == 1 { "" } else { "s" },
                     sim::direction(map.site, (town.x, town.y))
                 ),
                 None => "across water".to_owned(),
             };
-            format!("Town of {}: {way}, {living} living", town.name)
-        })
-        .collect()
+            lines.push(format!("  Town of {}: {way}, {living} living", town.name));
+        }
+    }
+    lines
 }
 
 /// The register name, or the arrival number for a colony without people.

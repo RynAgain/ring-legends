@@ -18,6 +18,7 @@ Ring Legends is a colony simulation in the spirit of Dwarf Fortress: a deep colo
 | [12-peoples.md](12-peoples.md) | Men, dwarves, elves, orcs, goblins and wildblood: attributes, bodies, lifespans, looks |
 | [13-life-and-lineage.md](13-life-and-lineage.md) | The register of people, genesis and lineage, life stages, couples and births |
 | [14-living-world.md](14-living-world.md) | Settlements, the world clock, parties that travel, word spreading, raids and migrants from real places |
+| [15-factions-and-treaties.md](15-factions-and-treaties.md) | Factions of towns, relations, envoys, treaties for trade caravans, migration and alliance |
 | [16-ui-style-guide.md](16-ui-style-guide.md) | Rules for every panel, menu and key: two levels, one way back, fixed layout, the checklist |
 | [10-df-parity.md](10-df-parity.md) | Every DF fortress-mode system mapped to a milestone, and how parity is tracked |
 | [parity-backlog.md](parity-backlog.md) | DF flavour features for later, and DF behaviour we skip on purpose |

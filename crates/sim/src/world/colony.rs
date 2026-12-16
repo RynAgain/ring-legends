@@ -8,7 +8,7 @@ use super::{Citizen, CitizenId, Expecting, World};
 use crate::people::PAIRING_CHANCE;
 use crate::{
     ADULT_AGE, DAYS_PER_YEAR, Death, Event, Home, Labors, LifeStage, MaterialId, Needs,
-    PREGNANCY_TICKS, PersonId, Pos, Register, Rng, YEAR_TICKS,
+    PREGNANCY_TICKS, PersonId, Pos, Register, Rng, SEASON_TICKS, YEAR_TICKS,
 };
 
 const SETTLE_SALT: u64 = 0x6a09_e667_f3bc_c909;
@@ -90,8 +90,9 @@ impl World {
     }
 
     /// The world's daily step. Elders may die of age on any day, at the
-    /// yearly odds spread over the year. At the turn of the year the rest
-    /// of the register lives a year off the map.
+    /// yearly odds spread over the year. Each season the colony's standing
+    /// with every faction eases toward neutral. At the turn of the year
+    /// the rest of the register lives a year off the map.
     pub(super) fn pass_day(&mut self) {
         let year = self.people.year;
         let mut rng = Rng::mixed(self.tick ^ AGE_SALT);
@@ -105,6 +106,9 @@ impl World {
         }
         for id in dying {
             self.kill(id, Death::OldAge);
+        }
+        if self.tick.is_multiple_of(SEASON_TICKS) {
+            self.world_map.drift();
         }
         if self.tick.is_multiple_of(YEAR_TICKS) {
             let kept: Vec<PersonId> = self.citizens.iter().filter_map(|(_, c)| c.person).collect();

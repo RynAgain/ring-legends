@@ -71,11 +71,13 @@ These steps sit in the playability path agreed on 2026-12-15, between the milest
 | 1 | Ages in the colony: life stages, elders, death of old age (13 step 3) | M3 |
 | 2 | Couples, pregnancy, births, babies and children (13 step 4) | M3 |
 | 3 | Settlements of Men, homes for people, the world clock, a world map panel in play | M4 |
-| 4 | Parties and travel; migrants from towns, arriving from their side of the map | M4 |
+| 4a | Factions of towns, relations between them and with the colony (see 15) | M4 |
+| 4b | Parties and travel; migrants from towns, arriving from their side of the map | M4 |
+| 4c | Envoys and treaties: trade caravans, migration, alliance (see 15) | M4 |
 | 5 | Drinking from rivers and lakes; wells | M2 |
 | 6 | Skills: learned by doing, founders start with some from their years | M3 |
 | 7 | Goblins: a second people in the register, warrens, word spreading | M4 |
 | 8 | Raids: will, size and march; simple combat, looting, retreat, going home | M3/M7 |
 | 9 | M2 leftovers: priorities grid, burrows, cave-ins, fire, fluids | M2 |
 
-The soak grows with it: `--births` (step 2), a world clock run that steps settlements and parties for a century with invariants (step 4), and a raid scenario that fails on any stalled party (step 8).
+The soak grows with it: `--births` (step 2), a world clock run that steps settlements and parties for a century with invariants (step 4b), and a raid scenario that fails on any stalled party (step 8).

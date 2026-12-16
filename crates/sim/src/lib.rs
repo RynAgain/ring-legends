@@ -34,8 +34,9 @@ pub use replay::Replay;
 pub use rng::Rng;
 pub use save::{LoadError, SAVE_VERSION};
 pub use settlement::{
-    LAND_PER_TOWN, MAX_TOWNS, MIN_TOWNS, Settlement, SettlementId, SettlementKind, TOWN_SPACING,
-    WorldMap, crossing_days, direction,
+    FOUNDER_GOODWILL, Faction, FactionId, LAND_PER_TOWN, MAX_FACTIONS, MAX_TOWNS, MIN_FACTIONS,
+    MIN_TOWNS, MOST_GOODWILL, Relations, Settlement, SettlementId, SettlementKind, TOWN_SPACING,
+    TOWNS_PER_FACTION, WorldMap, crossing_days, direction, form_factions, standing,
 };
 pub use stamp::{Cell, Stamp};
 pub use store::{Id, Store};

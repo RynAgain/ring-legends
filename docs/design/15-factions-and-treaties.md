@@ -1,0 +1,65 @@
+# Factions and treaties
+
+Status: this doc is step 4 of the playability path (see 14), split in three: 4a factions, 4b parties and migrants, 4c envoys and treaties. 4a is built: worldgen groups towns into factions (`sim::form_factions`), the first towns placed are the seats, every town joins the faction with the nearest seat, and each pair of factions gets a relation that is stronger the closer their seats are. A colony's `WorldMap` holds the factions, their relations and its standing with each; every founder adds 10 with their town's faction, up to 50, and each season every standing eases one point toward neutral. The world panel lists factions with their standing and town count, nearest first, and their towns under them. World version 4, save version 5. 4b and 4c are not built yet.
+
+Towns do not stand alone. Each belongs to a **faction**, a realm of Men with a name, and factions get on with each other and with the colony well or badly. The colony deals with them through people it sends and people they send: envoys, migrants and caravans are all parties (14) that walk the world map and take days to arrive. Nothing is agreed at a distance by a menu.
+
+## Factions
+
+| Field | Meaning |
+|---|---|
+| Id, name | "Realm of" a name from the people's syllables |
+| People | Men for now; goblin warrens form their own factions in step 7 |
+| Towns | The settlements it holds; its seat is the first |
+| Relations | How it stands with every other faction, and with the colony |
+| Treaties | What it has agreed with the colony, and until when |
+
+- **At worldgen.** Towns are grouped by nearness: about one faction for every 3 towns (at least 2, at most 8). The best-placed towns seed the factions and every other town joins the nearest seed.
+- **Founded later.** When the lineage pass founds a new town (14), it joins the faction of the town it came from. A town far from its seat may break away as a new faction; that comes with history in M4.
+- **The colony** is not a faction member. It starts friendly with the factions its founders came from and neutral with the rest.
+
+## Relations
+
+A relation is a number from -100 to 100, shown in words:
+
+| Score | Shown as |
+|---|---|
+| -100 to -51 | hostile |
+| -50 to -11 | wary |
+| -10 to 10 | neutral |
+| 11 to 50 | friendly |
+| 51 to 100 | warm |
+
+- **Between factions.** Set at worldgen: neighbours have stronger feelings either way, distant factions are near neutral.
+- **With the colony.** Each founder from a faction adds 10, up to 50. After that it moves with what happens: migrants who arrive safely, envoys well received, caravans that trade, treaties kept, and (later) raids and broken treaties, which pull it down. With no news it drifts back toward neutral by 1 a season.
+
+## Envoys
+
+The player sends an envoy from the world panel: pick a town, pick a citizen (an adult), and what to offer. The citizen walks off the map as a party of one and walks to the town.
+
+- On arrival the faction answers. It agrees if the relation is at least the treaty's need, and the odds rise the more it is above that. The answer is known only when the envoy walks back in.
+- An envoy to a hostile faction may not come back (step 8, when there is combat).
+- Every envoy, whatever the answer, raises the relation a little if it gets there.
+
+## Treaties
+
+| Treaty | Needs | Terms | Lasts |
+|---|---|---|---|
+| Trade caravans | friendly | A caravan from the nearest of their towns every season, carrying food and goods to trade | 2 years |
+| Migration | friendly | Migrants from their towns come twice as often and stay; the colony takes them in | 2 years |
+| Alliance | warm | Relation held up; later they send help against raids and refuse to raid | 5 years |
+
+- A treaty runs out at its end date unless renewed by another envoy.
+- A broken term (turning away their migrants, raiding them later) ends the treaty and costs relation.
+
+## Caravans
+
+A caravan is a party with goods. It walks in from the edge facing its town, waits at the colony's trade depot (or the map edge until there is one) for a few days, and walks home. Trading itself needs a depot and values for goods (M5); until then a caravan brings goods the colony may take for nothing in return, which raises the relation less than a real trade.
+
+## Order of work
+
+| Step | What |
+|---|---|
+| 4a | Factions at worldgen, town membership, relations between factions and with the colony; the world panel shows each town's faction and each faction's standing |
+| 4b | Parties: route, daily travel, arrival at the edge facing home; migrants from crowded towns that know of the colony; known parties in the world panel; the soak fails any stalled party |
+| 4c | Envoys sent by the player, the faction's answer, treaties with terms and expiry, trade caravans and migration agreements, relation changes; world panel pages for a town and its faction |

@@ -1182,6 +1182,9 @@ impl World {
         h.write(u64::from(self.world_map.site.0));
         h.write(u64::from(self.world_map.site.1));
         h.write(self.world_map.settlements.len() as u64);
+        for &s in &self.world_map.standing {
+            h.write(s as u64);
+        }
         for t in self.map.tiles() {
             h.write(u64::from(t.bits()));
         }

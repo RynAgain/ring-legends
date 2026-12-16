@@ -1,6 +1,7 @@
 use sim::{
-    ATLAS_SIZES, Atlas, Biome, Command, Home, MAX_TOWNS, MIN_TOWNS, Map, Pos, Rng, TOWN_ROOM,
-    TOWN_SPACING, World, WorldMap, crossing_days, direction,
+    ATLAS_SIZES, Atlas, Biome, Command, FOUNDER_GOODWILL, Faction, Home, MAX_FACTIONS, MAX_TOWNS,
+    MIN_FACTIONS, MIN_TOWNS, MOST_GOODWILL, Map, Pos, Rng, TOWN_ROOM, TOWN_SPACING,
+    TOWNS_PER_FACTION, World, WorldMap, crossing_days, direction, form_factions, standing,
 };
 
 fn atlas(seed: u64) -> Atlas {
@@ -124,4 +125,109 @@ fn directions_read_north_up() {
     assert_eq!(direction(c, (4, 4)), "north-west");
     assert_eq!(direction(c, (16, 17)), "south-east");
     assert_eq!(direction(c, (3, 18)), "south-west");
+}
+
+#[test]
+fn every_town_belongs_to_the_faction_with_the_nearest_seat() {
+    for seed in 0..6 {
+        let a = atlas(seed);
+        let want = a
+            .settlements
+            .len()
+            .div_ceil(TOWNS_PER_FACTION)
+            .clamp(MIN_FACTIONS, MAX_FACTIONS)
+            .min(a.settlements.len());
+        assert_eq!(a.factions.len(), want);
+        let seat = |f: &Faction| &a.settlements[usize::from(f.towns[0])];
+        let apart =
+            |s: &sim::Settlement, t: &sim::Settlement| s.x.abs_diff(t.x).max(s.y.abs_diff(t.y));
+        let mut seen = 0;
+        for (f, faction) in a.factions.iter().enumerate() {
+            assert!(faction.name.starts_with("Realm of "));
+            assert_eq!(seat(faction), &a.settlements[f], "seats are the best towns");
+            for &t in &faction.towns {
+                let town = &a.settlements[usize::from(t)];
+                assert_eq!(usize::from(town.faction), f);
+                let mine = apart(seat(faction), town);
+                assert!(a.factions.iter().all(|g| apart(seat(g), town) >= mine));
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, a.settlements.len());
+        for x in 0..a.factions.len() as u16 {
+            assert_eq!(a.relations.get(x, x), 0);
+            for y in 0..a.factions.len() as u16 {
+                assert_eq!(a.relations.get(x, y), a.relations.get(y, x));
+            }
+        }
+    }
+}
+
+#[test]
+fn near_neighbours_feel_more_strongly_than_far_ones() {
+    let feeling = |apart: u32| -> i32 {
+        let mut towns: Vec<sim::Settlement> = [0, apart]
+            .into_iter()
+            .map(|x| sim::Settlement {
+                name: String::new(),
+                kind: sim::SettlementKind::Town,
+                x,
+                y: 0,
+                faction: 0,
+            })
+            .collect();
+        (0..200)
+            .map(|seed| {
+                let (factions, relations) = form_factions(seed, &mut towns);
+                assert_eq!(factions.len(), 2);
+                i32::from(relations.get(0, 1)).abs()
+            })
+            .sum()
+    };
+    let (near, far) = (feeling(6), feeling(200));
+    assert!(far > 0, "far factions still have feelings");
+    assert!(near > far * 5, "{near} {far}");
+}
+
+#[test]
+fn standing_reads_in_words_at_the_bounds() {
+    for (score, word) in [
+        (-100, "hostile"),
+        (-51, "hostile"),
+        (-50, "wary"),
+        (-11, "wary"),
+        (-10, "neutral"),
+        (10, "neutral"),
+        (11, "friendly"),
+        (50, "friendly"),
+        (51, "warm"),
+        (100, "warm"),
+    ] {
+        assert_eq!(standing(score), word, "{score}");
+    }
+}
+
+#[test]
+fn founders_bring_goodwill_up_to_a_cap_and_it_fades_each_season() {
+    let a = atlas(3);
+    let mut map = WorldMap::new(&a, (a.settlements[0].x, a.settlements[0].y));
+    assert_eq!(map.standing, vec![0; a.factions.len()]);
+    let first = a.factions[0].towns[0];
+    map.welcome([Home::Town(first), Home::Town(first), Home::Colony]);
+    assert_eq!(map.standing[0], 2 * FOUNDER_GOODWILL);
+    map.welcome((0..10).map(|_| Home::Town(first)));
+    assert_eq!(map.standing[0], MOST_GOODWILL);
+    assert!(map.standing[1..].iter().all(|&s| s == 0));
+    map.standing[1] = -3;
+    map.drift();
+    assert_eq!(map.standing[0], MOST_GOODWILL - 1);
+    assert_eq!(map.standing[1], -2);
+
+    let mut world = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
+    world.set_world_map(map.clone());
+    for _ in 0..sim::SEASON_TICKS {
+        world.step();
+    }
+    assert_eq!(world.world_map().standing[0], MOST_GOODWILL - 2);
+    assert_eq!(world.world_map().standing[1], -1);
 }
