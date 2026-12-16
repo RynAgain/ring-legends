@@ -2330,6 +2330,55 @@ fn paint(view: &View, world: &mut World, from: Pos, to: Pos) {
     }
 }
 
+/// A labor button for the selected citizen: on, off, or too young.
+fn labor_label(world: &World, id: CitizenId, labor: Labors) -> Option<String> {
+    let c = world.citizens().get(id)?;
+    let name = LABORS.iter().find(|(l, _)| *l == labor).map_or("", |l| l.1);
+    let on = if !world.allowed_labors(id).contains(labor) {
+        "too young"
+    } else if c.labors.contains(labor) {
+        "on"
+    } else {
+        "off"
+    };
+    Some(format!("{name}: {on}"))
+}
+
+/// The status line for a death, a loss, a birth or a new couple.
+fn life_news(world: &World, e: &Event) -> Option<String> {
+    let name = |id| {
+        world
+            .citizens()
+            .get(id)
+            .map_or("A citizen".to_owned(), |c| hud::citizen_name(world, c))
+    };
+    let place = |at: Pos| format!("at ({}, {}, {})", at.x, at.y, at.z);
+    Some(match *e {
+        Event::CitizenDied { at, cause, .. } => {
+            format!("A citizen died of {} {}", alerts::died_of(cause), place(at))
+        }
+        Event::CitizenSpiritedAway { at, .. } => {
+            format!(
+                "A child was {} {}",
+                alerts::SPIRITED.to_lowercase(),
+                place(at)
+            )
+        }
+        Event::CitizenBorn {
+            citizen,
+            mother,
+            at,
+        } => format!(
+            "{} was born to {} {}",
+            name(citizen),
+            name(mother),
+            place(at)
+        ),
+        Event::Paired { a, b } => format!("{} and {} are now partners", name(a), name(b)),
+        _ => return None,
+    })
+}
+
 fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>, mut view: ResMut<View>) {
     let sim = &mut *sim;
     sim.world.apply_pending();
@@ -2345,15 +2394,11 @@ fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>, mut view: ResMut<View>) {
             }
             sim.accumulator -= 1.0;
             for e in sim.world.events() {
-                if let Event::CitizenDied { at, cause, .. } = e {
+                if let Some(line) = life_news(&sim.world, e) {
+                    view.status = Some(line);
+                }
+                if let Event::CitizenDied { .. } = e {
                     sim.deaths += 1;
-                    view.status = Some(format!(
-                        "A citizen died of {} at ({}, {}, {})",
-                        alerts::died_of(*cause),
-                        at.x,
-                        at.y,
-                        at.z
-                    ));
                 }
             }
         }
@@ -2706,16 +2751,13 @@ fn hud(
                 editing(Field::Zoom, format!("{:.0}%", zoom_percent(view.zoom)))
             ),
             Action::ToggleLabor(labor) => {
-                let Some(c) = view.selected.and_then(|id| sim.world.citizens().get(id)) else {
+                let Some(label) = view
+                    .selected
+                    .and_then(|id| labor_label(&sim.world, id, labor))
+                else {
                     continue;
                 };
-                let name = LABORS.iter().find(|(l, _)| *l == labor).map_or("", |l| l.1);
-                let on = if c.labors.contains(labor) {
-                    "on"
-                } else {
-                    "off"
-                };
-                format!("{name}: {on}")
+                label
             }
             Action::NextStamp => format!(
                 "Stamp: {} (])",
@@ -3159,6 +3201,76 @@ mod tests {
             info.contains(&format!(", {}, elder at (", sim::OLD_AGE)),
             "{info}"
         );
+    }
+
+    #[test]
+    fn a_child_reads_as_one_and_labors_past_their_age_read_too_young() {
+        let mut sim = new_sim(1, AREA);
+        let mut view = test_view();
+        let (id, c) = sim.world.citizens().iter().next().unwrap();
+        let born = sim.world.people().get(c.person.unwrap()).born;
+        view.selected = Some(id);
+        let label = |sim: &Sim, labor| labor_label(&sim.world, id, labor).unwrap();
+        assert_eq!(label(&sim, Labors::MINING), "Mining: on");
+        assert_eq!(label(&sim, Labors::HUNTING), "Hunting: off");
+        let mut people = sim.world.people().clone();
+        people.year = born + sim::HAULING_AGE;
+        sim.world.set_people(people.clone());
+        let info = hud::info_text(&sim, &view);
+        assert!(
+            info.contains(&format!(", {}, child at (", sim::HAULING_AGE)),
+            "{info}"
+        );
+        assert_eq!(label(&sim, Labors::MINING), "Mining: too young");
+        assert_eq!(label(&sim, Labors::HAULING), "Hauling: on");
+        assert_eq!(label(&sim, Labors::FARMING), "Farming: too young");
+        people.year = born;
+        sim.world.set_people(people);
+        assert!(hud::info_text(&sim, &view).contains(", 0, baby at ("));
+        assert_eq!(label(&sim, Labors::HAULING), "Hauling: too young");
+    }
+
+    #[test]
+    fn births_couples_and_losses_make_the_news() {
+        let sim = new_sim(1, AREA);
+        let w = &sim.world;
+        let mut ids = w.citizens().iter().map(|(id, _)| id);
+        let (a, b) = (ids.next().unwrap(), ids.next().unwrap());
+        let name = |id| hud::citizen_name(w, w.citizens().get(id).unwrap());
+        let at = Pos::new(1, 2, 3);
+        assert_eq!(
+            life_news(w, &Event::Paired { a, b }).unwrap(),
+            format!("{} and {} are now partners", name(a), name(b))
+        );
+        assert_eq!(
+            life_news(
+                w,
+                &Event::CitizenBorn {
+                    citizen: a,
+                    mother: b,
+                    at
+                }
+            )
+            .unwrap(),
+            format!("{} was born to {} at (1, 2, 3)", name(a), name(b))
+        );
+        assert_eq!(
+            life_news(w, &Event::CitizenSpiritedAway { citizen: a, at }).unwrap(),
+            "A child was spirited away by a higher power at (1, 2, 3)"
+        );
+        assert_eq!(
+            life_news(
+                w,
+                &Event::CitizenDied {
+                    citizen: a,
+                    at,
+                    cause: sim::Death::OldAge
+                }
+            )
+            .unwrap(),
+            "A citizen died of old age at (1, 2, 3)"
+        );
+        assert_eq!(life_news(w, &Event::ColonyLost), None);
     }
 
     #[test]

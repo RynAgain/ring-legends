@@ -26,7 +26,7 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 - **Sites:** pick a site and play area size. The ground follows its biome, with banded named stone, ores, precious metals, gems, mythril thread at the bottom, and rivers and shores.
 - **Founding:** name the colony, pick founders from the world's living people (couples come together) and spend a points budget on supplies, tools and tame animals.
 - **Colony:** digging, stairs, channels and ramps, hidden rock, priorities and blueprints, stockpiles and hauling, constructions and walls, furniture, 8 workshops with recipes, orders, profiles and linked stockpiles, items with quality, trees and woodcutting, farming above and below ground with seeds and seasons, cooking and brewing, hunger, thirst and sleep, bedrooms, dormitories and a housing policy, and stamps for whole layouts.
-- **People:** every citizen is a person with a name, age, parents and partner. People age; elders die of old age, and the rest of the world lives on off the map.
+- **People:** every citizen is a person with a name, age, parents and partner. People age; elders die of old age, and the rest of the world lives on off the map. Citizens pair and have children; babies are carried by their mothers, children take on hauling and farming as they grow, and a child is never shown dying.
 - **Animals:** wild herds that roam and migrate, hunting, butchering and curing, taming, grazing around home and breeding.
 - **Saves:** quicksave, autosave and load, by world and colony.
 
@@ -48,7 +48,7 @@ The full plan, with exit criteria for each milestone, is in [docs/design/08-road
 | M9 | Artifacts and magic: learned magic, forging tiers, The One | |
 | M10 | Polish | |
 
-**Next: a playable first loop** ([14-living-world.md](docs/design/14-living-world.md)): births and families, settlements of Men and a world clock, migrants who walk in from real towns, drinking from rivers, skills, then goblin warrens and the raids they send, and the M2 leftovers.
+**Next: a playable first loop** ([14-living-world.md](docs/design/14-living-world.md)): settlements of Men and a world clock, migrants who walk in from real towns, drinking from rivers, skills, then goblin warrens and the raids they send, and the M2 leftovers.
 
 ## Fortress mode
 

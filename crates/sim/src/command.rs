@@ -96,6 +96,32 @@ impl Labors {
         Labors(self.0 | other.0)
     }
 
+    /// The labors in both.
+    pub fn and(self, other: Labors) -> Labors {
+        Labors(self.0 & other.0)
+    }
+
+    /// The labors open to someone of `age`: hauling and farming for older
+    /// children, everything for adults (see 13).
+    pub fn for_age(age: i32) -> Labors {
+        match age {
+            ..crate::HAULING_AGE => Labors::NONE,
+            crate::HAULING_AGE..crate::FARMING_AGE => Labors::HAULING,
+            crate::FARMING_AGE..crate::ADULT_AGE => Labors::HAULING.with(Labors::FARMING),
+            _ => Labors::ALL,
+        }
+    }
+
+    /// What a new citizen of `age` starts with: nothing for a child, who
+    /// is set to work by hand.
+    pub fn starting(age: i32) -> Labors {
+        if age < crate::ADULT_AGE {
+            Labors::NONE
+        } else {
+            Labors::default()
+        }
+    }
+
     /// `self` with each labor in `other` flipped.
     pub fn toggle(self, other: Labors) -> Labors {
         Labors(self.0 ^ other.0)
@@ -454,6 +480,21 @@ pub enum Event {
         citizen: CitizenId,
         at: Pos,
         cause: Death,
+    },
+    /// A baby or child taken in place of dying.
+    CitizenSpiritedAway {
+        citizen: CitizenId,
+        at: Pos,
+    },
+    /// Two citizens became partners.
+    Paired {
+        a: CitizenId,
+        b: CitizenId,
+    },
+    CitizenBorn {
+        citizen: CitizenId,
+        mother: CitizenId,
+        at: Pos,
     },
     /// The last citizen died.
     ColonyLost,

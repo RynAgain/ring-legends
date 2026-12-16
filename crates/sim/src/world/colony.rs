@@ -1,16 +1,20 @@
 //! The colony as a whole. It is lost once no citizen is left alive; the
 //! map, buildings and goods stay. Settlers sent to reclaim it walk in at
-//! a random edge of the map with the provisions they carry.
+//! a random edge of the map with the provisions they carry. Its people
+//! pair, have children and grow up at the register's odds, spread over
+//! the days of the year.
 
-use super::{Citizen, CitizenId, World};
+use super::{Citizen, CitizenId, Expecting, World};
+use crate::people::PAIRING_CHANCE;
 use crate::{
-    DAYS_PER_YEAR, Death, Event, Labors, MaterialId, Needs, PersonId, Pos, Register, Rng,
-    YEAR_TICKS,
+    ADULT_AGE, DAYS_PER_YEAR, Death, Event, Labors, LifeStage, MaterialId, Needs, PREGNANCY_TICKS,
+    PersonId, Pos, Register, Rng, YEAR_TICKS,
 };
 
 const SETTLE_SALT: u64 = 0x6a09_e667_f3bc_c909;
 const YEAR_SALT: u64 = 0xbb67_ae85_84ca_a73b;
 const AGE_SALT: u64 = 0x3c6e_f372_fe94_f82b;
+const LIFE_SALT: u64 = 0xa54f_f53a_5f1d_36f1;
 
 impl World {
     /// No citizen is left alive.
@@ -18,13 +22,38 @@ impl World {
         self.lost
     }
 
+    /// Where a citizen is in their life; citizens with no register
+    /// entry are adults.
+    pub fn stage_of(&self, cid: CitizenId) -> LifeStage {
+        self.citizens
+            .get(cid)
+            .and_then(|c| c.person)
+            .map_or(LifeStage::Adult, |p| {
+                self.people.get(p).stage(self.people.year)
+            })
+    }
+
+    /// Age in whole years, for citizens in the register.
+    pub fn age_of(&self, cid: CitizenId) -> Option<i32> {
+        let person = self.citizens.get(cid)?.person?;
+        Some(self.people.get(person).age(self.people.year))
+    }
+
+    /// The labors a citizen is old enough for.
+    pub fn allowed_labors(&self, cid: CitizenId) -> Labors {
+        self.age_of(cid).map_or(Labors::ALL, Labors::for_age)
+    }
+
     pub(super) fn add_citizen(&mut self, at: Pos, person: Option<PersonId>) -> CitizenId {
+        let labors = person.map_or(Labors::default(), |p| {
+            Labors::starting(self.people.get(p).age(self.people.year))
+        });
         let citizen = self.citizens.insert(Citizen {
             pos: at,
             job: None,
             path: Vec::new(),
             move_cooldown: 0,
-            labors: Labors::default(),
+            labors,
             haul: None,
             needs: Needs::staggered(self.spawned),
             errand: None,
@@ -36,6 +65,7 @@ impl World {
             farm: None,
             arrived: self.spawned,
             person,
+            expecting: None,
         });
         self.spawned += 1;
         self.reach_version += 1;
@@ -77,6 +107,113 @@ impl World {
             let kept: Vec<PersonId> = self.citizens.iter().filter_map(|(_, c)| c.person).collect();
             self.people
                 .pass_year(&mut Rng::mixed(self.tick ^ YEAR_SALT), &kept);
+            self.come_of_age();
+        }
+        self.live_together(&mut Rng::mixed(self.tick ^ LIFE_SALT));
+    }
+
+    /// Children who turned adult this year take up the usual labors.
+    fn come_of_age(&mut self) {
+        let year = self.people.year;
+        for index in 0..self.citizens.slot_count() {
+            let Some(cid) = self.citizens.id_at(index) else {
+                continue;
+            };
+            let c = self.citizens.get_mut(cid).expect("live");
+            if let Some(p) = c.person
+                && self.people.get(p).age(year) == ADULT_AGE
+            {
+                c.labors = Labors::default();
+            }
+        }
+    }
+
+    /// One day of colony life: children due are born, single adults may
+    /// pair and couples may conceive, each at the yearly odds over the
+    /// days of the year. Both parents must live in the colony.
+    fn live_together(&mut self, rng: &mut Rng) {
+        let folk: Vec<(CitizenId, PersonId)> = self
+            .citizens
+            .iter()
+            .filter_map(|(id, c)| Some((id, c.person?)))
+            .collect();
+        let due: Vec<(CitizenId, PersonId, Expecting)> = folk
+            .iter()
+            .filter_map(|&(id, p)| {
+                let e = self.citizens.get(id).expect("live").expecting?;
+                (e.due <= self.tick).then_some((id, p, e))
+            })
+            .collect();
+        for (mother, person, e) in due {
+            self.citizens.get_mut(mother).expect("live").expecting = None;
+            let baby = self.people.birth(person, e.father, rng);
+            let at = self.citizens.get(mother).expect("live").pos;
+            let citizen = self.add_citizen(at, Some(baby));
+            self.events.push(Event::CitizenBorn {
+                citizen,
+                mother,
+                at,
+            });
+        }
+        let citizen_of = |p: PersonId| folk.iter().find(|f| f.1 == p).map(|f| f.0);
+        let single: Vec<PersonId> = folk
+            .iter()
+            .map(|f| f.1)
+            .filter(|&p| self.people.single(p))
+            .collect();
+        for &a in &single {
+            if rng.chance(PAIRING_CHANCE / DAYS_PER_YEAR as f32)
+                && let Some(b) = self.people.find_partner(a, &single, rng)
+            {
+                self.people.pair(a, b);
+                self.events.push(Event::Paired {
+                    a: citizen_of(a).expect("in the colony"),
+                    b: citizen_of(b).expect("in the colony"),
+                });
+            }
+        }
+        for &(mother, person) in &folk {
+            let Some(father) = self.people.father_for(person) else {
+                continue;
+            };
+            let c = self.citizens.get(mother).expect("live");
+            let odds = self.people.birth_odds(person) / DAYS_PER_YEAR as f32;
+            if c.expecting.is_none() && citizen_of(father).is_some() && rng.chance(odds) {
+                self.citizens.get_mut(mother).expect("live").expecting = Some(Expecting {
+                    father,
+                    due: self.tick + PREGNANCY_TICKS,
+                });
+            }
+        }
+    }
+
+    /// Babies are carried: each stays with their mother if she is in the
+    /// colony.
+    pub(super) fn carry_babies(&mut self) {
+        for index in 0..self.citizens.slot_count() {
+            let Some(cid) = self.citizens.id_at(index) else {
+                continue;
+            };
+            if self.stage_of(cid) != LifeStage::Baby {
+                continue;
+            }
+            let person = self
+                .citizens
+                .get(cid)
+                .expect("live")
+                .person
+                .expect("babies are people");
+            let Some(mother) = self.people.get(person).mother else {
+                continue;
+            };
+            let held = self
+                .citizens
+                .iter()
+                .find(|(_, c)| c.person == Some(mother))
+                .map(|(_, m)| m.pos);
+            if let Some(at) = held {
+                self.citizens.get_mut(cid).expect("live").pos = at;
+            }
         }
     }
 

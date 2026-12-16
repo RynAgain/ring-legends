@@ -1,6 +1,7 @@
 use sim::{
-    ADULT_AGE, Command, DAY_TICKS, Death, Event, Gone, ItemKind, LifeStage, Map, NEEDS, Need,
-    OLD_AGE, PersonId, Pos, Register, Rng, Sex, Species, World, YEAR_TICKS, material,
+    ADULT_AGE, Command, DAY_TICKS, Death, Event, Gone, ItemKind, Labors, LifeStage, Map, NEEDS,
+    Need, OLD_AGE, PAIRING_AGE, PREGNANCY_TICKS, Person, PersonId, Pos, Register, Rng, Sex,
+    Species, World, YEAR_TICKS, material,
 };
 
 const Z: i32 = 10;
@@ -361,11 +362,12 @@ fn old_age_odds_are_spread_over_the_days_of_the_year() {
     assert!(old_age < elders.len() / 2, "{old_age} of {}", elders.len());
 }
 
-#[test]
-fn the_turn_of_the_year_leaves_citizens_to_the_colony() {
+/// Young singles and couples with food and drink for years, who would
+/// pair and have children off the map if the register's year reached
+/// them. Returns the party, the register length before and the events of
+/// three years.
+fn young_colony() -> (World, Vec<PersonId>, Vec<Person>, PersonId, Vec<Event>) {
     let mut w = surface();
-    // Singles of pairing age and young couples, whom the off-map year
-    // would pair and give children if it reached them.
     let reg = w.people();
     let year = reg.year;
     let young = |id: &PersonId| (20..40).contains(&reg.get(*id).age(year));
@@ -400,17 +402,274 @@ fn the_turn_of_the_year_leaves_citizens_to_the_colony() {
     }
     w.apply_pending();
     let len = w.people().len() as PersonId;
-    run(&mut w, 3 * YEAR_TICKS);
-    assert_eq!(w.citizens().len(), party.len());
+    let events = run(&mut w, 3 * YEAR_TICKS);
+    (w, party, before, len, events)
+}
+
+#[test]
+fn the_turn_of_the_year_leaves_citizens_to_the_colony() {
+    let (w, party, before, len, events) = young_colony();
+    let born = events
+        .iter()
+        .filter(|e| matches!(e, Event::CitizenBorn { .. }))
+        .count();
+    assert_eq!(w.citizens().len(), party.len() + born);
+    let person_of = |c| w.citizens().get(c).unwrap().person.unwrap();
+    let paired: Vec<PersonId> = events
+        .iter()
+        .filter_map(|e| match *e {
+            Event::Paired { a, b } => Some([person_of(a), person_of(b)]),
+            _ => None,
+        })
+        .flatten()
+        .collect();
     let reg = w.people();
     for (&id, was) in party.iter().zip(&before) {
         let partner_left = was.partner.is_some_and(|q| !reg.get(q).alive());
-        if !partner_left {
+        if !partner_left && !paired.contains(&id) {
             assert_eq!(reg.get(id).partner, was.partner, "{}", was.name());
         }
     }
+    let in_colony: Vec<PersonId> = w.citizens().iter().filter_map(|(_, c)| c.person).collect();
     for id in len..reg.len() as PersonId {
         let p = reg.get(id);
-        assert!(!party.contains(&p.mother.unwrap()) && !party.contains(&p.father.unwrap()));
+        let colony_born = party.contains(&p.mother.unwrap()) || party.contains(&p.father.unwrap());
+        assert_eq!(colony_born, in_colony.contains(&id), "{}", p.name());
     }
+}
+
+#[test]
+fn colony_couples_pair_and_have_babies_beside_the_mother() {
+    let (w, party, _, _, events) = young_colony();
+    let reg = w.people();
+    let mut born = 0;
+    let mut paired = 0;
+    for e in &events {
+        match *e {
+            Event::CitizenBorn {
+                citizen,
+                mother,
+                at,
+            } => {
+                born += 1;
+                let baby = w.citizens().get(citizen).unwrap();
+                let p = reg.get(baby.person.unwrap());
+                let m = w.citizens().get(mother).unwrap().person.unwrap();
+                assert_eq!(p.mother, Some(m));
+                assert!(party.contains(&p.father.unwrap()));
+                assert!(w.map().walkable(at));
+            }
+            Event::Paired { a, b } => {
+                paired += 1;
+                let (a, b) = (
+                    w.citizens().get(a).unwrap().person.unwrap(),
+                    w.citizens().get(b).unwrap().person.unwrap(),
+                );
+                assert!(!reg.close_kin(a, b));
+                assert!(reg.get(a).age(reg.year) >= PAIRING_AGE);
+            }
+            _ => {}
+        }
+    }
+    assert!(born >= 2, "{born} born");
+    assert!(paired >= 1, "{paired} paired");
+    for (id, c) in w.citizens().iter() {
+        if let Some(e) = c.expecting {
+            let p = reg.get(c.person.unwrap());
+            assert_eq!(p.sex, Sex::Female);
+            assert_eq!(p.partner, Some(e.father));
+            assert!(e.due > w.tick() && e.due <= w.tick() + PREGNANCY_TICKS);
+            assert_ne!(w.stage_of(id), LifeStage::Child);
+        }
+    }
+}
+
+/// Someone living whose age is in `ages`.
+fn aged(people: &Register, ages: std::ops::Range<i32>) -> PersonId {
+    people
+        .living()
+        .into_iter()
+        .find(|&id| ages.contains(&people.get(id).age(people.year)))
+        .expect("someone of that age")
+}
+
+#[test]
+fn children_take_only_the_labors_their_age_allows_and_start_with_none() {
+    let mut w = surface();
+    let ages = [
+        (0..1, Labors::NONE),
+        (1..6, Labors::NONE),
+        (6..10, Labors::HAULING),
+    ];
+    let older = [
+        (10..16, Labors::HAULING.with(Labors::FARMING)),
+        (20..60, Labors::ALL),
+    ];
+    let mut cases = Vec::new();
+    for (i, (range, allowed)) in ages.into_iter().chain(older).enumerate() {
+        let person = aged(w.people(), range);
+        w.submit(Command::SpawnPerson {
+            at: Pos::new(2 + i as i32, 4, Z),
+            person,
+        });
+        cases.push((person, allowed));
+    }
+    w.apply_pending();
+    let of = |w: &World, person| {
+        w.citizens()
+            .iter()
+            .find(|(_, c)| c.person == Some(person))
+            .map(|(id, c)| (id, c.labors))
+            .unwrap()
+    };
+    for &(person, allowed) in &cases {
+        let (id, labors) = of(&w, person);
+        let adult = allowed == Labors::ALL;
+        assert_eq!(
+            labors,
+            if adult {
+                Labors::default()
+            } else {
+                Labors::NONE
+            }
+        );
+        assert_eq!(w.allowed_labors(id), allowed);
+        w.submit(Command::SetLabors {
+            citizen: id,
+            labors: Labors::ALL,
+        });
+    }
+    w.apply_pending();
+    for &(person, allowed) in &cases {
+        assert_eq!(of(&w, person).1, allowed);
+    }
+    assert!(w.check_invariants().is_ok());
+}
+
+#[test]
+fn a_child_comes_of_age_with_the_usual_labors() {
+    let mut w = surface();
+    let person = aged(w.people(), ADULT_AGE - 1..ADULT_AGE);
+    w.submit(Command::SpawnPerson {
+        at: Pos::new(4, 4, Z),
+        person,
+    });
+    w.apply_pending();
+    let id = w.citizens().iter().next().unwrap().0;
+    w.submit(Command::SetLabors {
+        citizen: id,
+        labors: Labors::HAULING,
+    });
+    w.submit(Command::AddGoods {
+        at: Pos::new(4, 5, Z),
+        material: material::FOOD,
+        amount: 100,
+    });
+    w.submit(Command::AddGoods {
+        at: Pos::new(5, 4, Z),
+        material: material::DRINK,
+        amount: 100,
+    });
+    run(&mut w, YEAR_TICKS - 1);
+    assert_eq!(w.citizens().get(id).unwrap().labors, Labors::HAULING);
+    assert_eq!(w.stage_of(id), LifeStage::Child);
+    run(&mut w, 1);
+    assert_eq!(w.stage_of(id), LifeStage::Adult);
+    assert_eq!(w.citizens().get(id).unwrap().labors, Labors::default());
+}
+
+#[test]
+fn a_baby_is_carried_by_its_mother_and_needs_nothing() {
+    let mut w = surface();
+    let reg = w.people();
+    let baby = reg
+        .living()
+        .into_iter()
+        .find(|&id| {
+            let p = reg.get(id);
+            p.stage(reg.year) == LifeStage::Baby && p.mother.is_some_and(|m| reg.get(m).alive())
+        })
+        .expect("a baby with a living mother");
+    let mother = reg.get(baby).mother.unwrap();
+    w.submit(Command::SpawnPerson {
+        at: Pos::new(2, 2, Z),
+        person: baby,
+    });
+    w.submit(Command::SpawnPerson {
+        at: Pos::new(12, 12, Z),
+        person: mother,
+    });
+    w.submit(Command::AddGoods {
+        at: Pos::new(6, 2, Z),
+        material: material::FOOD,
+        amount: 50,
+    });
+    w.apply_pending();
+    let find = |w: &World, p| {
+        w.citizens()
+            .iter()
+            .find(|(_, c)| c.person == Some(p))
+            .unwrap()
+            .0
+    };
+    let (b, m) = (find(&w, baby), find(&w, mother));
+    let needs = w.citizens().get(b).unwrap().needs;
+    let mut moved = false;
+    for _ in 0..u64::from(NEEDS[Need::Hunger as usize].seek) + 2_000 {
+        w.step();
+        let (bc, mc) = (w.citizens().get(b).unwrap(), w.citizens().get(m).unwrap());
+        assert_eq!(bc.pos, mc.pos);
+        assert!(bc.idle());
+        moved |= mc.pos != Pos::new(12, 12, Z);
+    }
+    assert!(moved, "the mother went for food");
+    assert_eq!(w.citizens().get(b).unwrap().needs, needs);
+    assert_eq!(w.stage_of(b), LifeStage::Baby);
+}
+
+#[test]
+fn a_child_who_would_die_is_spirited_away_instead() {
+    let mut w = surface();
+    let child = aged(w.people(), 3..ADULT_AGE);
+    w.submit(Command::SpawnPerson {
+        at: Pos::new(4, 4, Z),
+        person: child,
+    });
+    w.apply_pending();
+    let year = w.year();
+    let events = run(&mut w, u64::from(NEEDS[Need::Thirst as usize].limit) + 50);
+    assert!(w.citizens().is_empty());
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, Event::CitizenDied { .. }))
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, Event::CitizenSpiritedAway { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(w.people().get(child).gone, Some((year, Gone::SpiritedAway)));
+}
+
+#[test]
+fn a_labor_past_a_citizens_age_breaks_an_invariant() {
+    let mut w = surface();
+    let person = aged(w.people(), 20..60);
+    w.submit(Command::SpawnPerson {
+        at: Pos::new(4, 4, Z),
+        person,
+    });
+    w.apply_pending();
+    assert!(w.check_invariants().is_ok());
+    let mut people = w.people().clone();
+    people.year = people.get(person).born + sim::FARMING_AGE;
+    w.set_people(people);
+    let id = w.citizens().iter().next().unwrap().0;
+    assert_eq!(
+        w.check_invariants(),
+        Err(sim::Violation::LaborTooYoung { citizen: id })
+    );
 }

@@ -16,6 +16,12 @@ pub const ADULT_AGE: i32 = 16;
 pub const OLD_AGE: i32 = 70;
 /// Nobody pairs younger.
 pub const PAIRING_AGE: i32 = 18;
+/// A child may haul from this age and farm from the next; every other
+/// labor waits for adulthood (see 13).
+pub const HAULING_AGE: i32 = 6;
+pub const FARMING_AGE: i32 = 10;
+/// Three seasons from conception to birth.
+pub const PREGNANCY_TICKS: u64 = crate::SEASON_TICKS * 3;
 /// A woman has no children past this age.
 pub const LAST_CHILD_AGE: i32 = 45;
 /// Most children a couple has.
@@ -28,7 +34,7 @@ pub const DAYS_PER_YEAR: u64 = YEAR_TICKS / DAY_TICKS;
 /// Living people the world's lands hold before births slow to nothing.
 const ROOM: usize = 600;
 /// Yearly odds that an unpaired adult finds a partner.
-const PAIRING_CHANCE: f32 = 0.35;
+pub const PAIRING_CHANCE: f32 = 0.35;
 /// Partners tried for each unpaired adult each year.
 const PAIRING_TRIES: usize = 12;
 /// Share of couples of one sex.
@@ -177,23 +183,13 @@ impl Register {
         let single: Vec<PersonId> = self
             .living()
             .into_iter()
-            .filter(|&id| {
-                let p = &self.people[id as usize];
-                free(&id) && p.partner.is_none() && p.age(year) >= PAIRING_AGE
-            })
+            .filter(|&id| free(&id) && self.single(id))
             .collect();
         for &a in &single {
-            let same = rng.chance(SAME_SEX_SHARE);
-            let sex = self.people[a as usize].sex;
             if rng.chance(PAIRING_CHANCE)
-                && let Some(b) = (0..PAIRING_TRIES)
-                    .map(|_| single[rng.range_i32(0, single.len() as i32) as usize])
-                    .find(|&b| (self.people[b as usize].sex == sex) == same && self.can_pair(a, b))
+                && let Some(b) = self.find_partner(a, &single, rng)
             {
-                self.people[a as usize].partner = Some(b);
-                self.people[b as usize].partner = Some(a);
-                self.kids[a as usize] = 0;
-                self.kids[b as usize] = 0;
+                self.pair(a, b);
             }
         }
         let living = self.living().len();
@@ -201,24 +197,54 @@ impl Register {
         let mothers: Vec<(PersonId, PersonId)> = self
             .living()
             .into_iter()
-            .filter_map(|id| {
-                let p = &self.people[id as usize];
-                let father = p.partner?;
-                (p.sex == Sex::Female
-                    && free(&id)
-                    && free(&father)
-                    && self.people[father as usize].sex == Sex::Male
-                    && p.age(year) <= LAST_CHILD_AGE)
-                    .then_some((id, father))
-            })
+            .filter(free)
+            .filter_map(|id| Some((id, self.father_for(id)?)))
+            .filter(|(_, father)| free(father))
             .collect();
         for (mother, father) in mothers {
-            let had = self.kids[mother as usize];
-            let odds = BIRTH_CHANCE * room * (1.0 - had as f32 / CHILDREN_PER_FAMILY as f32);
-            if rng.chance(odds) {
+            if rng.chance(self.birth_odds(mother) * room) {
                 self.birth(mother, father, rng);
             }
         }
+    }
+
+    /// Someone from `pool` who may pair with `a`, tried a few at random;
+    /// now and then one of the same sex.
+    pub fn find_partner(&self, a: PersonId, pool: &[PersonId], rng: &mut Rng) -> Option<PersonId> {
+        if pool.is_empty() {
+            return None;
+        }
+        let same = rng.chance(SAME_SEX_SHARE);
+        let sex = self.people[a as usize].sex;
+        (0..PAIRING_TRIES)
+            .map(|_| pool[rng.range_i32(0, pool.len() as i32) as usize])
+            .find(|&b| (self.people[b as usize].sex == sex) == same && self.can_pair(a, b))
+    }
+
+    /// Makes `a` and `b` partners, with no children together yet.
+    pub fn pair(&mut self, a: PersonId, b: PersonId) {
+        self.people[a as usize].partner = Some(b);
+        self.people[b as usize].partner = Some(a);
+        self.kids[a as usize] = 0;
+        self.kids[b as usize] = 0;
+    }
+
+    /// The partner of a woman young enough for children, if he is a man.
+    pub fn father_for(&self, mother: PersonId) -> Option<PersonId> {
+        let p = &self.people[mother as usize];
+        let father = p.partner?;
+        (p.alive()
+            && p.sex == Sex::Female
+            && self.people[father as usize].sex == Sex::Male
+            && p.age(self.year) <= LAST_CHILD_AGE)
+            .then_some(father)
+    }
+
+    /// Yearly odds of a child for a mother with room to spare, falling
+    /// with each child she already has with her partner.
+    pub fn birth_odds(&self, mother: PersonId) -> f32 {
+        let had = self.kids[mother as usize].min(CHILDREN_PER_FAMILY);
+        BIRTH_CHANCE * (1.0 - had as f32 / CHILDREN_PER_FAMILY as f32)
     }
 
     /// A child born now to `mother` and `father`, taking either's family
@@ -318,13 +344,15 @@ impl Register {
         })
     }
 
-    /// Unpaired, both of pairing age and not close kin.
+    /// Alive, unpaired and of pairing age.
+    pub fn single(&self, id: PersonId) -> bool {
+        let p = &self.people[id as usize];
+        p.alive() && p.partner.is_none() && p.age(self.year) >= PAIRING_AGE
+    }
+
+    /// Both single and not close kin.
     pub fn can_pair(&self, a: PersonId, b: PersonId) -> bool {
-        let ok = |id: PersonId| {
-            let p = &self.people[id as usize];
-            p.alive() && p.partner.is_none() && p.age(self.year) >= PAIRING_AGE
-        };
-        a != b && ok(a) && ok(b) && !self.close_kin(a, b)
+        a != b && self.single(a) && self.single(b) && !self.close_kin(a, b)
     }
 
     /// Parents, children, siblings, grandparents, grandchildren, aunts and

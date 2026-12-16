@@ -83,6 +83,15 @@ pub struct Citizen {
     pub arrived: u32,
     /// Who they are in the register; none for test colonies.
     pub person: Option<PersonId>,
+    pub expecting: Option<Expecting>,
+}
+
+/// A child on the way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Expecting {
+    pub father: PersonId,
+    /// The tick of the birth.
+    pub due: u64,
 }
 
 impl Citizen {
@@ -159,6 +168,10 @@ pub enum Violation {
         animal: AnimalId,
         at: Pos,
     },
+    /// A citizen holds a labor they are too young for.
+    LaborTooYoung {
+        citizen: CitizenId,
+    },
 }
 
 impl fmt::Display for Violation {
@@ -192,6 +205,12 @@ impl fmt::Display for Violation {
                 )
             }
             Violation::RegionMismatch => write!(f, "walkable regions are out of date"),
+            Violation::LaborTooYoung { citizen } => {
+                write!(
+                    f,
+                    "citizen {citizen:?} holds a labor they are too young for"
+                )
+            }
             Violation::RoomsMismatch { at } => {
                 write!(f, "furniture or zones are inconsistent at {at:?}")
             }
@@ -429,6 +448,7 @@ impl World {
         self.think_animals();
         self.track_hunts();
         self.move_citizens();
+        self.carry_babies();
         self.move_animals();
         self.work();
         self.tick += 1;
@@ -465,6 +485,7 @@ impl World {
             Command::SetStockpile { area, on } => self.set_stockpile(area, on),
             Command::SendSettlers { count, provisions } => self.send_settlers(count, &provisions),
             Command::SetLabors { citizen, labors } => {
+                let labors = labors.and(self.allowed_labors(citizen));
                 let Some(c) = self.citizens.get_mut(citizen) else {
                     return;
                 };
@@ -1038,6 +1059,9 @@ impl World {
 
     pub fn check_invariants(&self) -> Result<(), Violation> {
         for (cid, c) in self.citizens.iter() {
+            if self.allowed_labors(cid).and(c.labors) != c.labors {
+                return Err(Violation::LaborTooYoung { citizen: cid });
+            }
             if !self.map.walkable(c.pos) {
                 return Err(Violation::CitizenNotOnWalkable {
                     citizen: cid,
@@ -1151,6 +1175,10 @@ impl World {
             h.write(u64::from(c.labors.bits()));
             h.write(u64::from(c.arrived));
             h.write(c.person.map_or(u64::MAX, u64::from));
+            if let Some(e) = c.expecting {
+                h.write(u64::from(e.father));
+                h.write(e.due);
+            }
             for need in Need::ALL {
                 h.write(u64::from(c.needs.get(need)));
             }

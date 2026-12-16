@@ -74,12 +74,18 @@ pub(crate) fn info_text(sim: &Sim, view: &View) -> String {
     {
         let age = c.person.map_or(String::new(), |p| {
             let p = world.people().get(p);
-            let elder = if p.stage(world.year()) == sim::LifeStage::Elder {
-                ", elder"
+            let stage = match p.stage(world.year()) {
+                sim::LifeStage::Baby => ", baby",
+                sim::LifeStage::Child => ", child",
+                sim::LifeStage::Adult => "",
+                sim::LifeStage::Elder => ", elder",
+            };
+            let expecting = if c.expecting.is_some() {
+                ", expecting"
             } else {
                 ""
             };
-            format!(", {}{elder}", p.age(world.year()))
+            format!(", {}{stage}{expecting}", p.age(world.year()))
         });
         lines.push(format!(
             "{}{age} at ({}, {}, {}): {}",

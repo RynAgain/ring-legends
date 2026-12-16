@@ -86,7 +86,9 @@ impl World {
             let mut homeless: Vec<(Vec<u32>, CitizenId)> = self
                 .citizens
                 .iter()
-                .filter(|&(id, _)| self.bedroom_of(id).is_none())
+                .filter(|&(id, _)| {
+                    self.bedroom_of(id).is_none() && self.stage_of(id) != crate::LifeStage::Baby
+                })
                 .map(|(id, c)| {
                     let rank = self
                         .housing

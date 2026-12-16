@@ -7,6 +7,8 @@
 //! with the loaded copy; the final hash must match a run without it.
 //! `--csv DIR` writes per-window tick timings and save timings there.
 //! `--chunks N` sets the map to N by N chunks a level (default 4).
+//! `--births true` makes the citizens people of a register, so they age,
+//! pair and have children, and reports how many.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -15,8 +17,8 @@ use std::time::Instant;
 
 use sim::{
     AnimalOrder, Area, CHUNK, Command, CropKind, DigKind, DigOrder, Event, Furniture, Housing,
-    HousingRule, Labors, Link, Map, Pos, Priority, Rng, Select, Species, Stamp, WorkshopKind,
-    World, ZoneKind, material,
+    HousingRule, Labors, Link, Map, Pos, Priority, Register, Rng, Select, Species, Stamp,
+    WorkshopKind, World, ZoneKind, material,
 };
 
 struct Args {
@@ -28,6 +30,7 @@ struct Args {
     save_every: Option<u64>,
     csv: Option<PathBuf>,
     chunks: i32,
+    births: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -40,6 +43,7 @@ fn parse_args() -> Result<Args, String> {
         save_every: None,
         csv: None,
         chunks: 4,
+        births: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -56,6 +60,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--csv" => args.csv = Some(PathBuf::from(value)),
             "--chunks" => args.chunks = value.parse().ok().filter(|&n| n > 0).ok_or_else(bad)?,
+            "--births" => args.births = value.parse().map_err(|_| bad())?,
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
@@ -78,6 +83,10 @@ struct Report {
     killed: u64,
     tamed: u64,
     born: u64,
+    /// Citizens paired, born and spirited away, with `--births`.
+    paired: u64,
+    babies: u64,
+    away: u64,
     /// Animals that wandered in from the map edge.
     arrived: u64,
     /// Crop units harvested under the sky and underground.
@@ -161,9 +170,20 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             });
         }
     }
-    for _ in 0..args.citizens {
+    let people = if args.births {
+        let reg = Register::lineage(seed);
+        let party = reg.party(args.citizens as usize, &mut Rng::new(seed), &[]);
+        world.set_people(reg);
+        party
+    } else {
+        Vec::new()
+    };
+    for i in 0..args.citizens as usize {
         let at = Pos::new(rng.range_i32(0, sx), rng.range_i32(0, sy), SURFACE);
-        world.submit(Command::SpawnCitizen { at });
+        world.submit(match people.get(i) {
+            Some(&person) => Command::SpawnPerson { at, person },
+            None => Command::SpawnCitizen { at },
+        });
     }
 
     let base =
@@ -183,6 +203,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut killed = 0;
     let mut tamed = 0;
     let mut born = 0;
+    let mut paired = 0;
+    let mut babies = 0;
+    let mut away = 0;
     let mut arrived = 0;
     let mut sunroot = 0;
     let mut dimcap = 0;
@@ -541,6 +564,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             match e {
                 Event::NeedMet { .. } => met += 1,
                 Event::CitizenDied { .. } => died += 1,
+                Event::Paired { .. } => paired += 1,
+                Event::CitizenBorn { .. } => babies += 1,
+                Event::CitizenSpiritedAway { .. } => away += 1,
                 Event::BedroomAssigned { .. } => claimed += 1,
                 Event::Built { .. } => built += 1,
                 Event::Crafted {
@@ -590,6 +616,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         killed,
         tamed,
         born,
+        paired,
+        babies,
+        away,
         arrived,
         sunroot,
         dimcap,
@@ -619,7 +648,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR]"
+                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true]"
             );
             return ExitCode::from(2);
         }
@@ -653,6 +682,12 @@ fn main() -> ExitCode {
                         last.bytes / 1024,
                         slowest(|s| s.save_us),
                         slowest(|s| s.load_us),
+                    );
+                }
+                if args.births {
+                    eprintln!(
+                        "seed {seed}: {} paired, {} born, {} spirited away",
+                        r.paired, r.babies, r.away
                     );
                 }
                 let over = args

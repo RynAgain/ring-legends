@@ -7,7 +7,7 @@
 //! spot until beds exist.
 
 use super::{CitizenId, World};
-use crate::{Death, Event, Gone, MaterialId, Pos, material};
+use crate::{Death, Event, Gone, LifeStage, MaterialId, Pos, material};
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -181,6 +181,10 @@ impl World {
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
             };
+            // Babies are fed and rested by whoever carries them.
+            if self.stage_of(cid) == LifeStage::Baby {
+                continue;
+            }
             let asleep = self.asleep(cid);
             let rest = if asleep && self.in_bed(self.citizens.get(cid).expect("live").pos) {
                 super::BED_REST_PER_TICK
@@ -225,7 +229,10 @@ impl World {
         }
     }
 
+    /// Takes a citizen from the colony. A baby or child is spirited away
+    /// by a higher power instead of dying, and no cause is told.
     pub(super) fn kill(&mut self, cid: CitizenId, cause: Death) {
+        let young = self.stage_of(cid) < LifeStage::Adult;
         self.abandon(cid);
         self.disown(cid);
         self.forget_crafter(cid);
@@ -234,10 +241,15 @@ impl World {
             self.people.end(person, Gone::Died);
         }
         self.reach_version += 1;
-        self.events.push(Event::CitizenDied {
-            citizen: cid,
-            at: citizen.pos,
-            cause,
+        let at = citizen.pos;
+        self.events.push(if young {
+            Event::CitizenSpiritedAway { citizen: cid, at }
+        } else {
+            Event::CitizenDied {
+                citizen: cid,
+                at,
+                cause,
+            }
         });
         self.note_death();
     }

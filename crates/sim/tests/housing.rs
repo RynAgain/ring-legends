@@ -191,3 +191,30 @@ fn citizens_sleep_in_the_room_they_were_given() {
     }
     assert_eq!(slept, Some(Pos::new(2, 4, 5)));
 }
+
+#[test]
+fn babies_get_no_bedroom_of_their_own() {
+    let mut w = world(0, 2);
+    w.set_people(sim::Register::lineage(3));
+    let reg = w.people();
+    let baby = reg
+        .living()
+        .into_iter()
+        .find(|&id| reg.get(id).stage(reg.year) == sim::LifeStage::Baby)
+        .unwrap();
+    let child = reg
+        .living()
+        .into_iter()
+        .find(|&id| reg.get(id).stage(reg.year) == sim::LifeStage::Child)
+        .unwrap();
+    for (x, person) in [(0, baby), (1, child)] {
+        w.submit(Command::SpawnPerson {
+            at: Pos::new(x, 0, 5),
+            person,
+        });
+    }
+    w.apply_pending();
+    run(&mut w, 1);
+    let c = ids(&w);
+    assert_eq!(housed(&w), [c[1]]);
+}

@@ -25,8 +25,8 @@ pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priori
 pub use ground::{Ground, SKY, Terrain};
 pub use map::{CHUNK, Map};
 pub use people::{
-    ADULT_AGE, DAY_TICKS, DAYS_PER_YEAR, Gone, LifeStage, OLD_AGE, Person, PersonId, Register, Sex,
-    YEAR_TICKS,
+    ADULT_AGE, DAY_TICKS, DAYS_PER_YEAR, FARMING_AGE, Gone, HAULING_AGE, LifeStage, OLD_AGE,
+    PAIRING_AGE, PREGNANCY_TICKS, Person, PersonId, Register, Sex, YEAR_TICKS,
 };
 pub use pos::Pos;
 pub use replay::Replay;
@@ -39,13 +39,13 @@ pub use world::{
     AIM_TICKS, ASSIGN_PERIOD, Animal, AnimalId, AnimalOrder, BED_REST_PER_TICK, BREED_PERIOD,
     BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, CARRY, CARRY_TRIPS_PER_PASS,
     CRAFT_TRIPS_PER_PASS, CROWDED, Carry, Citizen, CitizenId, Craft, Crop, CropKind, DIG_TICKS,
-    Errand, FARM_TRIPS_PER_PASS, FELL_TICKS, FELL_TRIPS_PER_PASS, FLEE_STEPS, FRESH_PASSES, Farm,
-    Fell, Fetch, Furniture, GATHER, GATHER_REACH, GROW_PERIOD, GROWN_AT, HARVEST_TICKS,
-    HAUL_TRIPS_PER_PASS, HERD_CAP, HUNT_TRIPS_PER_PASS, Habits, Haul, Housing, HousingRule, Hunt,
-    ITEMS_PER_TILE, Item, ItemFetch, ItemId, ItemKind, Job, JobId, Link, MIGRATE_PERIOD,
-    MOVE_TICKS, NEEDS, Need, NeedDef, Needs, PASTURE_RANGE, PERISHABLE, PLANT_TICKS, Part, Piece,
-    Pile, Plot, Product, Quality, REST_PER_TICK, ROT_PERIOD, ROT_SHARE, Recipe, SAPLING_WOOD,
-    SEASON_TICKS, SEED_RANGE, SHOT_RANGE, SPROUT_TRIES, STOCKPILE_CAPACITY, Season, Site, Species,
-    Stage, Stock, TAME_TICKS, THINK_PERIOD, TREE_WOOD, Tree, Violation, WILD_CAP, Workshop,
-    WorkshopKind, World, Zone, ZoneId, ZoneKind,
+    Errand, Expecting, FARM_TRIPS_PER_PASS, FELL_TICKS, FELL_TRIPS_PER_PASS, FLEE_STEPS,
+    FRESH_PASSES, Farm, Fell, Fetch, Furniture, GATHER, GATHER_REACH, GROW_PERIOD, GROWN_AT,
+    HARVEST_TICKS, HAUL_TRIPS_PER_PASS, HERD_CAP, HUNT_TRIPS_PER_PASS, Habits, Haul, Housing,
+    HousingRule, Hunt, ITEMS_PER_TILE, Item, ItemFetch, ItemId, ItemKind, Job, JobId, Link,
+    MIGRATE_PERIOD, MOVE_TICKS, NEEDS, Need, NeedDef, Needs, PASTURE_RANGE, PERISHABLE,
+    PLANT_TICKS, Part, Piece, Pile, Plot, Product, Quality, REST_PER_TICK, ROT_PERIOD, ROT_SHARE,
+    Recipe, SAPLING_WOOD, SEASON_TICKS, SEED_RANGE, SHOT_RANGE, SPROUT_TRIES, STOCKPILE_CAPACITY,
+    Season, Site, Species, Stage, Stock, TAME_TICKS, THINK_PERIOD, TREE_WOOD, Tree, Violation,
+    WILD_CAP, Workshop, WorkshopKind, World, Zone, ZoneId, ZoneKind,
 };

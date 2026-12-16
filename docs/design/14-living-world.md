@@ -1,6 +1,6 @@
 # The living world
 
-Status: planned. The daily step is in (13 step 3); the rest is not built yet.
+Status: steps 1 and 2 are built: the daily step, ages and old age (13 step 3), and couples, pregnancy, births, babies and children (13 step 4). The rest is not built yet.
 
 Everyone who walks onto the play area comes from somewhere on the world map, and it takes them time to get there. Migrants leave a town of Men and walk to the colony. A goblin raid is a band of named goblins from a real warren, which marches region by region, arrives at the edge facing its home, and walks back afterwards carrying what it took and fewer people than it set out with. Nothing appears from nowhere. This is the background world sim promised in 02 and 07, built small first and grown with each milestone.
 

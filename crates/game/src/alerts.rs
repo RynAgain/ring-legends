@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use sim::{CitizenId, Death, Event, Need, Pos, Stage, World};
+use sim::{CitizenId, Death, Event, LifeStage, Need, Pos, Stage, World};
 
 /// Ticks a death stays on the list.
 pub const DEATH_SHOWN: u64 = 1_500;
@@ -16,6 +16,8 @@ pub const IDLE_AFTER: u64 = 300;
 pub const LOW_PER_CITIZEN: u32 = 10;
 /// Deaths listed one by one before the rest are summed up.
 const DEATHS_LISTED: usize = 3;
+/// What is said of a baby or child lost, in place of a death.
+pub const SPIRITED: &str = "Spirited away by a higher power";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alert {
@@ -27,7 +29,8 @@ pub struct Alert {
 
 #[derive(Debug, Default)]
 pub struct Watch {
-    deaths: Vec<(u64, Pos, Death)>,
+    /// No cause for a child spirited away.
+    deaths: Vec<(u64, Pos, Option<Death>)>,
     idle_since: BTreeMap<CitizenId, u64>,
 }
 
@@ -36,8 +39,10 @@ impl Watch {
     pub fn observe(&mut self, world: &World) {
         let now = world.tick();
         for e in world.events() {
-            if let Event::CitizenDied { at, cause, .. } = *e {
-                self.deaths.push((now, at, cause));
+            match *e {
+                Event::CitizenDied { at, cause, .. } => self.deaths.push((now, at, Some(cause))),
+                Event::CitizenSpiritedAway { at, .. } => self.deaths.push((now, at, None)),
+                _ => {}
             }
         }
         self.deaths.retain(|&(t, ..)| now - t < DEATH_SHOWN);
@@ -57,7 +62,7 @@ impl Watch {
         }
         for &(_, at, cause) in self.deaths.iter().rev().take(DEATHS_LISTED) {
             out.push(Alert {
-                text: format!("Died of {}", died_of(cause)),
+                text: cause.map_or(SPIRITED.to_owned(), |c| format!("Died of {}", died_of(c))),
                 at: Some(at),
                 urgent: true,
             });
@@ -101,7 +106,9 @@ impl Watch {
         let idle: Vec<Pos> = self
             .idle_since
             .iter()
-            .filter(|&(_, &since)| now - since >= IDLE_AFTER)
+            .filter(|&(&id, &since)| {
+                now - since >= IDLE_AFTER && world.stage_of(id) >= LifeStage::Adult
+            })
             .filter_map(|(&id, _)| world.citizens().get(id).map(|c| c.pos))
             .collect();
         if let Some(&at) = idle.first() {
@@ -286,5 +293,50 @@ mod tests {
         assert_eq!(deaths(&watch, &w), 0);
         assert_eq!(died_of(Death::OldAge), "old age");
         assert_eq!(died_of(Death::Need(Need::Sleep)), "exhaustion");
+    }
+
+    #[test]
+    fn a_lost_child_is_spirited_away_and_idle_children_raise_nothing() {
+        let mut w = world(1);
+        w.set_people(sim::Register::lineage(3));
+        let reg = w.people();
+        let child = reg
+            .living()
+            .into_iter()
+            .find(|&id| (3..sim::ADULT_AGE).contains(&reg.get(id).age(reg.year)))
+            .unwrap();
+        w.submit(Command::SpawnPerson {
+            at: Pos::new(10, 10, Z),
+            person: child,
+        });
+        w.apply_pending();
+        let mut watch = Watch::default();
+        run(&mut w, &mut watch, IDLE_AFTER + 10);
+        let idle = format!("{} with nothing to do", citizens(1));
+        assert!(texts(&watch.alerts(&w)).contains(&idle.as_str()));
+        let thirst = Need::Thirst.def();
+        run(
+            &mut w,
+            &mut watch,
+            u64::from(thirst.limit) - IDLE_AFTER - 500,
+        );
+        // Someone left alive, so the colony is not lost.
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(2, 2, Z),
+        });
+        run(&mut w, &mut watch, 600);
+        let shown = watch.alerts(&w);
+        assert_eq!(
+            texts(&shown).iter().filter(|t| **t == SPIRITED).count(),
+            1,
+            "{shown:?}"
+        );
+        assert_eq!(
+            texts(&shown)
+                .iter()
+                .filter(|t| **t == "Died of thirst")
+                .count(),
+            1
+        );
     }
 }
