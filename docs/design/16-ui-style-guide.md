@@ -16,6 +16,7 @@ Look and feel (colours, spacing, sizes, art) is settled by playtesting once the 
 8. **Labels are the instructions.** No helper text, banners or tooltips that explain obvious things. If a label needs explaining, change the label.
 9. **Plain words, plain ASCII.** Game words, not code words ("food", not "MaterialId"). The font has ASCII only.
 10. **Pausing changes nothing.** Every panel works while paused, and orders show at once (`apply_pending`).
+11. **The mouse can do everything.** Every action in the game has a button, a clickable row or a clickable field. Keys are shortcuts for players who want speed, never the only way. If something can only be done with a key, the screen is not finished. Hover text describes; it never lists keys as the way to act.
 
 ## Going back
 
@@ -64,6 +65,7 @@ Title, load, new world, site and founding screens put their choices in a column 
 
 ## Checklist for a new panel or screen
 
+- [ ] Everything on it can be done with the mouse alone; keys are only shortcuts.
 - [ ] Opens and closes with one key, named on its button and title.
 - [ ] `Esc` and right-click step back out of it.
 - [ ] No more than list and detail.
