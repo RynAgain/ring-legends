@@ -218,3 +218,21 @@ fn babies_get_no_bedroom_of_their_own() {
     let c = ids(&w);
     assert_eq!(housed(&w), [c[1]]);
 }
+
+#[test]
+fn furniture_is_not_placed_over_a_build_site() {
+    let mut w = world(0, 0);
+    let at = Pos::new(4, 2, 5);
+    w.submit(Command::PlanFurniture {
+        area: Area::single(at),
+        furniture: Furniture::Table,
+    });
+    w.submit(Command::PlaceFurniture {
+        area: Area::single(at),
+        furniture: Furniture::Bed,
+    });
+    w.apply_pending();
+    assert!(w.sites().contains_key(&at));
+    assert!(!w.furniture().contains_key(&at));
+    w.check_invariants().unwrap();
+}

@@ -101,6 +101,7 @@ impl World {
                 .is_some_and(|t| t.revealed() && t.shape() == Shape::Floor);
             let fits = fits && (piece != Furniture::Well || self.well_fits(at));
             let taken = self.furniture.contains_key(&at)
+                || self.sites.contains_key(&at)
                 || self.trees.contains_key(&at)
                 || self.farms.contains_key(&at);
             if fits && !taken {
