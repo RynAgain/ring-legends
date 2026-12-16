@@ -487,12 +487,32 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
     s
 }
 
+/// A page the world panel opens from its list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum WorldPage {
+    Faction(sim::FactionId),
+    Town(sim::SettlementId),
+}
+
+/// "8 days north-east", or "across water".
+pub(crate) fn way_text(map: &sim::WorldMap, t: sim::SettlementId) -> String {
+    let town = &map.settlements[usize::from(t)];
+    match map.days_away[usize::from(t)] {
+        Some(d) => format!(
+            "{d} day{} {}",
+            if d == 1 { "" } else { "s" },
+            sim::direction(map.site, (town.x, town.y))
+        ),
+        None => "across water".to_owned(),
+    }
+}
+
 /// Towns nearest first, with the days to walk there, which way and how
-/// many live there.
-pub(crate) fn world_lines(world: &World) -> Vec<String> {
+/// many live there; each faction and town opens its page.
+pub(crate) fn world_lines(world: &World) -> Vec<(Option<WorldPage>, String)> {
     let map = world.world_map();
     if map.settlements.is_empty() {
-        return vec!["This colony has no map of the world".to_owned()];
+        return vec![(None, "This colony has no map of the world".to_owned())];
     }
     let days = |t: &sim::SettlementId| map.days_away[usize::from(*t)].unwrap_or(u32::MAX);
     let mut factions: Vec<(usize, Vec<sim::SettlementId>)> = map
@@ -506,30 +526,41 @@ pub(crate) fn world_lines(world: &World) -> Vec<String> {
         })
         .collect();
     factions.sort_by_key(|(_, towns)| towns.first().map_or(u32::MAX, days));
-    let mut lines = party_lines(world);
+    let mut lines: Vec<(Option<WorldPage>, String)> =
+        party_lines(world).into_iter().map(|l| (None, l)).collect();
     for (f, towns) in factions {
         let n = towns.len();
-        lines.push(format!(
-            "{}: {}, {n} town{}",
-            map.factions[f].name,
-            sim::standing(map.standing[f]),
-            if n == 1 { "" } else { "s" }
+        lines.push((
+            Some(WorldPage::Faction(f as sim::FactionId)),
+            format!(
+                "{}: {}, {n} town{}",
+                map.factions[f].name,
+                sim::standing(map.standing[f]),
+                if n == 1 { "" } else { "s" }
+            ),
         ));
         for t in towns {
-            let town = &map.settlements[usize::from(t)];
-            let living = world.people().living_at(sim::Home::Town(t));
-            let way = match map.days_away[usize::from(t)] {
-                Some(d) => format!(
-                    "{d} day{} {}",
-                    if d == 1 { "" } else { "s" },
-                    sim::direction(map.site, (town.x, town.y))
-                ),
-                None => "across water".to_owned(),
-            };
-            lines.push(format!("  Town of {}: {way}, {living} living", town.name));
+            lines.push((Some(WorldPage::Town(t)), town_row(world, t)));
         }
     }
     lines
+}
+
+/// "  Town of Name: 8 days north, 40 living".
+pub(crate) fn town_row(world: &World, t: sim::SettlementId) -> String {
+    let map = world.world_map();
+    format!(
+        "  Town of {}: {}, {} living",
+        map.settlements[usize::from(t)].name,
+        way_text(map, t),
+        world.people().living_at(sim::Home::Town(t))
+    )
+}
+
+/// "40 days left" for a treaty.
+pub(crate) fn time_left(world: &World, treaty: &sim::Treaty) -> String {
+    let days = treaty.ends.saturating_sub(world.tick()) / sim::DAY_TICKS;
+    format!("{days} day{} left", if days == 1 { "" } else { "s" })
 }
 
 /// Parties on the road, soonest there first.
@@ -566,6 +597,22 @@ fn party_lines(world: &World) -> Vec<String> {
                     };
                     ("Defectors", format!("from {town}, {destination}"))
                 }
+                sim::Purpose::Envoy => (
+                    "Envoy",
+                    if p.homeward {
+                        format!("home from {town}")
+                    } else {
+                        format!("to {town}")
+                    },
+                ),
+                sim::Purpose::Caravan => (
+                    "Caravan",
+                    if p.homeward {
+                        format!("going home to {town}")
+                    } else {
+                        format!("from {town}")
+                    },
+                ),
             };
             let way = sim::direction(map.site, p.at());
             format!(

@@ -4,6 +4,7 @@
 
 use crate::people::PersonId;
 use crate::settlement::{SettlementId, WorldMap};
+use crate::treaty::TreatyKind;
 
 pub type PartyId = u32;
 
@@ -13,6 +14,11 @@ pub enum Purpose {
     Migrants,
     /// Independent travellers seeking a new home.
     Defectors(Shelter),
+    /// A citizen sent to a town to ask for a treaty. Its route runs from
+    /// the colony to the town.
+    Envoy,
+    /// A trader from a town with goods for the colony.
+    Caravan,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -40,6 +46,10 @@ pub struct Party {
     pub homeward: bool,
     /// The other town it walks on to when it passes the colony by.
     pub bound_for: Option<SettlementId>,
+    /// What an envoy asks for.
+    pub treaty: Option<TreatyKind>,
+    /// The town's answer to an envoy, once it has given it.
+    pub agreed: Option<bool>,
 }
 
 impl Party {
@@ -61,6 +71,8 @@ impl Party {
             days_left: 0,
             homeward: false,
             bound_for: None,
+            treaty: None,
+            agreed: None,
         };
         party.enter(1, map);
         party
@@ -74,6 +86,12 @@ impl Party {
     /// At the end of its route.
     pub fn arrived(&self) -> bool {
         self.leg >= self.route.len()
+    }
+
+    /// At the colony end of its walk: migrants and caravans when they
+    /// arrive, envoys when they come back.
+    pub fn bound_for_colony(&self) -> bool {
+        self.homeward == (self.purpose == Purpose::Envoy)
     }
 
     /// One day's walk.

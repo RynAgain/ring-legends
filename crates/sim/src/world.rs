@@ -11,11 +11,13 @@ mod needs;
 mod rooms;
 mod stamps;
 mod travel;
+mod treaties;
 mod trees;
 mod water;
 mod wealth;
 
 pub use travel::{MIGRANT_CHANCE, MIGRANT_GOODWILL, MIGRANT_MAX, MIGRANT_STANDING};
+pub use treaties::{CARAVAN_GOODWILL, CARAVAN_LOAD, ENVOY_GOODWILL, EnvoyOrder};
 pub use wealth::{WAVE_WEALTH, WAVES_MAX, WEALTH_FACTOR_MAX, WEALTH_FACTOR_MIN, unit_value};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -95,6 +97,9 @@ pub struct Citizen {
     pub person: Option<PersonId>,
     pub expecting: Option<Expecting>,
     pub skills: Skills,
+    /// Walking to the map edge to leave as an envoy. Kept through
+    /// errands, which come first.
+    pub envoy: Option<EnvoyOrder>,
 }
 
 /// A child on the way.
@@ -116,6 +121,7 @@ impl Citizen {
             && self.carry.is_none()
             && self.hunt.is_none()
             && self.farm.is_none()
+            && self.envoy.is_none()
     }
 
     /// The item the citizen has claimed, and whether they carry it.
@@ -586,6 +592,11 @@ impl World {
             Command::PlantTree { at, grown } => self.plant_tree(at, grown),
             Command::SetFarm { area, on } => self.set_farm(area, on),
             Command::SpawnPerson { at, person } => self.spawn_person(at, person),
+            Command::SendEnvoy {
+                citizen,
+                town,
+                treaty,
+            } => self.send_envoy(citizen, town, treaty),
             Command::SpawnAnimal { at, species } => self.spawn_animal(at, species, false),
             Command::SpawnTame { at, species } => self.spawn_animal(at, species, true),
             Command::AddItem { at, kind, material } => {
@@ -892,6 +903,10 @@ impl World {
             }
             if citizen.errand.is_some() {
                 self.work_errand(cid);
+                continue;
+            }
+            if citizen.envoy.is_some() {
+                self.work_envoy(cid);
                 continue;
             }
             if citizen.build.is_some() {
@@ -1265,6 +1280,8 @@ impl World {
                 Purpose::Defectors(Shelter::Wandering) => 1,
                 Purpose::Defectors(Shelter::Colony) => 2,
                 Purpose::Defectors(Shelter::Town(town)) => 3 + u64::from(town),
+                Purpose::Envoy => u64::MAX - 1,
+                Purpose::Caravan => u64::MAX - 2,
             });
             h.write(party.members.len() as u64);
             for &member in &party.members {
@@ -1279,6 +1296,13 @@ impl World {
             h.write(u64::from(party.days_left));
             h.write(u64::from(party.homeward));
             h.write(party.bound_for.map_or(u64::MAX, u64::from));
+            h.write(party.treaty.map_or(u64::MAX, |t| t as u64));
+            h.write(party.agreed.map_or(2, u64::from));
+        }
+        for t in &self.world_map.treaties {
+            h.write(u64::from(t.faction));
+            h.write(t.kind as u64);
+            h.write(t.ends);
         }
         h.write(u64::from(self.raid));
         for &w in &self.wealth_log {
@@ -1306,6 +1330,10 @@ impl World {
             }
             if let Some(e) = c.errand {
                 h.write(e.need as u64);
+                h.pos(e.at);
+            }
+            if let Some(e) = c.envoy {
+                h.write(u64::from(e.town) << 8 | e.treaty as u64);
                 h.pos(e.at);
             }
             if let Some(haul) = c.haul {
