@@ -1,0 +1,760 @@
+//! Fighting on the map, kept simple (see 14). Raiders and citizens each
+//! have [`HEALTH`]; a blow lands now and then on someone beside them for
+//! a point or three, and a wounded fighter walks slower. A citizen who
+//! sees raiders close by fights back when they are an adult in good
+//! health and there are at least as many defenders as raiders near;
+//! everyone else runs from the nearest raider. Raiders go for the
+//! nearest loot they can reach, or failing that for a citizen; they leave
+//! for the map edge once loaded, hurt, outnumbered, routed or out of
+//! time. A raider who dies drops what they carried.
+
+use std::collections::BTreeSet;
+
+use super::raid::{Loot, RAID_GRACE, RAID_LOAD, RAID_STAY};
+use super::{CitizenId, MOVE_TICKS, RaiderId, World};
+use crate::path::for_each_step;
+use crate::{Death, Event, Gone, Item, LifeStage, Pos, Rng};
+
+/// Health of a citizen or raider.
+pub const HEALTH: u8 = 10;
+/// A fighter with this much health or less is wounded: slower, and a
+/// citizen this hurt no longer fights.
+pub const HURT_AT: u8 = 5;
+/// A raider this hurt runs for the edge.
+const RAIDER_FLEES_AT: u8 = 4;
+/// Tiles across on a level within which fighters see each other, and
+/// levels up or down.
+pub const SIGHT: i32 = 8;
+const SIGHT_LEVELS: i32 = 2;
+/// Ticks between one fighter's blows.
+pub const STRIKE_TICKS: u64 = 8;
+const HIT_CHANCE: f32 = 0.6;
+/// Ticks between a raider's decisions.
+const RAIDER_THINK: u64 = 5;
+const BLOW_SALT: u64 = 0x5be0_cd19_137e_2179;
+
+fn near(a: Pos, b: Pos) -> bool {
+    (a.x - b.x).abs() <= SIGHT && (a.y - b.y).abs() <= SIGHT && (a.z - b.z).abs() <= SIGHT_LEVELS
+}
+
+fn beside(a: Pos, b: Pos) -> bool {
+    a.z == b.z && (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1
+}
+
+fn distance(a: Pos, b: Pos) -> i32 {
+    (a.x - b.x).pow(2) + (a.y - b.y).pow(2)
+}
+
+impl World {
+    /// Citizens mend a wound a day.
+    pub(super) fn heal_wounds(&mut self) {
+        for index in 0..self.citizens.slot_count() {
+            let Some(id) = self.citizens.id_at(index) else {
+                continue;
+            };
+            let c = self.citizens.get_mut(id).expect("live");
+            c.wounds = c.wounds.saturating_sub(1);
+        }
+    }
+
+    /// One tick of fighting, when raiders are on the map.
+    pub(super) fn fight(&mut self) {
+        if self.raiders.is_empty() {
+            return;
+        }
+        let foes: Vec<(RaiderId, Pos)> = self.raiders.iter().map(|(id, r)| (id, r.pos)).collect();
+        let fighters = self.citizens_react(&foes);
+        self.trade_blows(&foes, &fighters);
+        self.raiders_decide();
+        self.raiders_move();
+        for band in &mut self.bands {
+            band.age += 1;
+        }
+        self.rout_bands();
+        self.finish_bands();
+    }
+
+    /// Whether a citizen can fight: grown, not too old and not hurt.
+    fn can_fight(&self, cid: CitizenId) -> bool {
+        self.stage_of(cid) == LifeStage::Adult
+            && self
+                .citizens
+                .get(cid)
+                .is_some_and(|c| HEALTH - c.wounds > HURT_AT)
+    }
+
+    /// Citizens with raiders in sight fight or run. Returns those who
+    /// fight.
+    fn citizens_react(&mut self, foes: &[(RaiderId, Pos)]) -> Vec<CitizenId> {
+        let defenders: Vec<Pos> = self
+            .citizens
+            .iter()
+            .filter(|&(id, _)| self.can_fight(id))
+            .map(|(_, c)| c.pos)
+            .collect();
+        let mut fighting = Vec::new();
+        for index in 0..self.citizens.slot_count() {
+            let Some(cid) = self.citizens.id_at(index) else {
+                continue;
+            };
+            let at = self.citizens.get(cid).expect("live").pos;
+            let close: Vec<Pos> = foes
+                .iter()
+                .map(|&(_, p)| p)
+                .filter(|&p| near(at, p))
+                .collect();
+            if close.is_empty() || self.stage_of(cid) == LifeStage::Baby {
+                continue;
+            }
+            let c = self.citizens.get(cid).expect("live");
+            if !c.idle() || c.errand.is_some() {
+                self.abandon(cid);
+            }
+            let friends = defenders.iter().filter(|&&p| near(at, p)).count();
+            if self.can_fight(cid) && friends >= close.len() {
+                fighting.push(cid);
+                self.close_in(cid, foes);
+            } else {
+                self.run_from(cid, &close);
+            }
+        }
+        fighting
+    }
+
+    /// Walks a fighting citizen to the nearest raider.
+    fn close_in(&mut self, cid: CitizenId, foes: &[(RaiderId, Pos)]) {
+        let c = self.citizens.get_mut(cid).expect("live");
+        let at = c.pos;
+        if foes.iter().any(|&(_, p)| beside(at, p)) {
+            c.path.clear();
+            return;
+        }
+        if !c.path.is_empty() && !(self.tick + u64::from(cid.index())).is_multiple_of(RAIDER_THINK)
+        {
+            return;
+        }
+        let mut path = std::mem::take(&mut c.path);
+        self.search.best(&self.map, at, &mut path, 0, |p| {
+            foes.iter().any(|&(_, f)| f == p).then_some((0, ()))
+        });
+        // The path ends on the raider's tile: stop beside it.
+        if !path.is_empty() {
+            path.remove(0);
+        }
+        self.citizens.get_mut(cid).expect("live").path = path;
+    }
+
+    /// A step away from the nearest raider.
+    fn run_from(&mut self, cid: CitizenId, close: &[Pos]) {
+        let c = self.citizens.get_mut(cid).expect("live");
+        if !c.path.is_empty() {
+            return;
+        }
+        let at = c.pos;
+        let nearest = *close
+            .iter()
+            .min_by_key(|&&p| distance(at, p))
+            .expect("some");
+        let mut best: Option<(i32, Pos)> = None;
+        for_each_step(&self.map, at, |n| {
+            let d = distance(n, nearest);
+            if best.is_none_or(|(b, _)| d > b) {
+                best = Some((d, n));
+            }
+        });
+        if let Some((d, step)) = best
+            && d > distance(at, nearest)
+        {
+            self.citizens.get_mut(cid).expect("live").path = vec![step];
+        }
+    }
+
+    /// Everyone beside a foe may land a blow, each on their own beat.
+    fn trade_blows(&mut self, foes: &[(RaiderId, Pos)], fighters: &[CitizenId]) {
+        let mut rng = Rng::mixed(self.tick ^ BLOW_SALT);
+        let mut hurt_citizens: Vec<(CitizenId, u8)> = Vec::new();
+        let mut hurt_raiders: Vec<(RaiderId, u8)> = Vec::new();
+        for (i, &(_, at)) in foes.iter().enumerate() {
+            if !(self.tick + i as u64).is_multiple_of(STRIKE_TICKS) {
+                continue;
+            }
+            let target = self
+                .citizens
+                .iter()
+                .find(|&(id, c)| beside(at, c.pos) && self.stage_of(id) != LifeStage::Baby)
+                .map(|(id, _)| id);
+            if let Some(id) = target
+                && rng.chance(HIT_CHANCE)
+            {
+                hurt_citizens.push((id, rng.range_i32(1, 4) as u8));
+            }
+        }
+        for &cid in fighters {
+            if !(self.tick + u64::from(cid.index())).is_multiple_of(STRIKE_TICKS) {
+                continue;
+            }
+            let at = self.citizens.get(cid).expect("live").pos;
+            let target = foes.iter().find(|&&(_, p)| beside(at, p));
+            if let Some(&(id, _)) = target
+                && rng.chance(HIT_CHANCE)
+            {
+                hurt_raiders.push((id, rng.range_i32(1, 3) as u8));
+            }
+        }
+        let mut dead = Vec::new();
+        for (id, damage) in hurt_citizens {
+            let c = self.citizens.get_mut(id).expect("live");
+            c.wounds = (c.wounds + damage).min(HEALTH);
+            if c.wounds >= HEALTH && !dead.contains(&id) {
+                dead.push(id);
+            }
+        }
+        for id in dead {
+            self.kill(id, Death::Slain);
+        }
+        for (id, damage) in hurt_raiders {
+            let Some(r) = self.raiders.get_mut(id) else {
+                continue;
+            };
+            r.health = r.health.saturating_sub(damage);
+            if r.health == 0 {
+                self.slay_raider(id);
+            }
+        }
+    }
+
+    fn slay_raider(&mut self, id: RaiderId) {
+        let r = self.raiders.remove(id).expect("live");
+        self.people.end(r.person, Gone::Died);
+        match r.loot {
+            Some(Loot::Goods { material, amount }) => self.drop_goods(r.pos, material, amount),
+            Some(Loot::Piece {
+                kind,
+                material,
+                quality,
+            }) => {
+                let item = self.items.insert(Item {
+                    kind,
+                    material,
+                    quality,
+                    at: r.pos,
+                    carrier: None,
+                });
+                self.place_item(item, r.pos);
+            }
+            None => {}
+        }
+        self.events.push(Event::RaiderSlain { at: r.pos });
+    }
+
+    /// A band that has lost half its people breaks, and everyone runs.
+    fn rout_bands(&mut self) {
+        for i in 0..self.bands.len() {
+            let band = &self.bands[i];
+            let present = self
+                .raiders
+                .iter()
+                .filter(|(_, r)| r.band == band.party)
+                .count() as u16;
+            let lost = band.size - present - band.gone.len() as u16;
+            if !band.routed && lost * 2 >= band.size {
+                self.bands[i].routed = true;
+                self.events.push(Event::RaidFled {
+                    from: self.bands[i].from,
+                });
+            }
+        }
+    }
+
+    fn on_edge(&self, p: Pos) -> bool {
+        let (sx, sy, _) = self.map.size();
+        p.x == 0 || p.y == 0 || p.x == sx - 1 || p.y == sy - 1
+    }
+
+    /// Raiders choose where to go every few ticks: home, to loot, or
+    /// at the citizens.
+    fn raiders_decide(&mut self) {
+        for index in 0..self.raiders.slot_count() {
+            let Some(id) = self.raiders.id_at(index) else {
+                continue;
+            };
+            if !(self.tick + u64::from(id.index())).is_multiple_of(RAIDER_THINK) {
+                continue;
+            }
+            let r = self.raiders.get(id).expect("live");
+            let (pos, band) = (r.pos, r.band);
+            let (age, routed) = self
+                .bands
+                .iter()
+                .find(|b| b.party == band)
+                .map_or((u64::MAX, true), |b| (b.age, b.routed));
+            let leaving = r.loot.is_some()
+                || r.health <= RAIDER_FLEES_AT
+                || routed
+                || age >= RAID_STAY
+                || self.outnumbered(pos);
+            let r = self.raiders.get_mut(id).expect("live");
+            if leaving && !r.leaving {
+                r.path.clear();
+            }
+            r.leaving = leaving;
+            if leaving {
+                self.head_for_edge(id, age);
+            } else if !self.take_loot(id) && self.raiders.get(id).expect("live").path.is_empty() {
+                self.pick_target(id);
+            }
+        }
+    }
+
+    /// More than twice as many defenders as raiders in sight.
+    fn outnumbered(&self, at: Pos) -> bool {
+        let raiders = self.raiders.iter().filter(|(_, r)| near(at, r.pos)).count();
+        let defenders = self
+            .citizens
+            .iter()
+            .filter(|&(id, c)| near(at, c.pos) && self.can_fight(id))
+            .count();
+        defenders > 2 * raiders
+    }
+
+    fn head_for_edge(&mut self, id: RaiderId, age: u64) {
+        let r = self.raiders.get(id).expect("live");
+        let pos = r.pos;
+        if self.on_edge(pos) {
+            self.raider_leaves(id);
+            return;
+        }
+        if !r.path.is_empty() {
+            return;
+        }
+        let mut path = Vec::new();
+        let (map, size) = (&self.map, self.map.size());
+        let edge = |p: Pos| p.x == 0 || p.y == 0 || p.x == size.0 - 1 || p.y == size.1 - 1;
+        let found = self
+            .search
+            .best(map, pos, &mut path, 0, |p| edge(p).then_some((0, ())));
+        if found.is_some() {
+            self.raiders.get_mut(id).expect("live").path = path;
+        } else if age >= RAID_STAY + RAID_GRACE {
+            // Shut in with no way out: they slip away unseen.
+            self.raider_leaves(id);
+        }
+    }
+
+    fn raider_leaves(&mut self, id: RaiderId) {
+        let r = self.raiders.remove(id).expect("live");
+        let band = self
+            .bands
+            .iter_mut()
+            .find(|b| b.party == r.band)
+            .expect("raiders belong to a band");
+        band.gone.push(r.person);
+        band.loot += r.loot.map_or(0, Loot::value);
+    }
+
+    /// Picks up what lies where the raider stands, goods before items.
+    fn take_loot(&mut self, id: RaiderId) -> bool {
+        let r = self.raiders.get(id).expect("live");
+        let pos = r.pos;
+        if r.loot.is_some() {
+            return false;
+        }
+        let loot = if let Some(pile) = self.piles.get_mut(&pos)
+            && pile.amount > pile.reserved
+            && super::wealth::unit_value(pile.material) > 0
+        {
+            let amount = (pile.amount - pile.reserved).min(RAID_LOAD);
+            pile.amount -= amount;
+            let material = pile.material;
+            self.prune(pos);
+            self.goods_version += 1;
+            Loot::Goods { material, amount }
+        } else if let Some(item) = self.free_item_at(pos, &self.items_in_use()) {
+            let i = *self.items.get(item).expect("live");
+            self.lift_item(item);
+            self.items.remove(item);
+            Loot::Piece {
+                kind: i.kind,
+                material: i.material,
+                quality: i.quality,
+            }
+        } else {
+            return false;
+        };
+        let r = self.raiders.get_mut(id).expect("live");
+        r.loot = Some(loot);
+        r.leaving = true;
+        r.path.clear();
+        true
+    }
+
+    fn free_item_at(&self, p: Pos, used: &BTreeSet<crate::ItemId>) -> Option<crate::ItemId> {
+        self.items_at(p).iter().copied().find(|i| {
+            self.items.get(*i).is_some_and(|it| it.carrier.is_none()) && !used.contains(i)
+        })
+    }
+
+    /// The nearest loot they can reach, or failing that the nearest
+    /// citizen.
+    fn pick_target(&mut self, id: RaiderId) {
+        let pos = self.raiders.get(id).expect("live").pos;
+        let used = self.items_in_use();
+        let mut path = Vec::new();
+        let loose: BTreeSet<Pos> = self
+            .items
+            .iter()
+            .filter(|(i, it)| it.carrier.is_none() && !used.contains(i))
+            .map(|(_, it)| it.at)
+            .collect();
+        let (piles, map) = (&self.piles, &self.map);
+        let found = self.search.best(map, pos, &mut path, 0, |p| {
+            let goods = piles.get(&p).is_some_and(|pile| {
+                pile.amount > pile.reserved && super::wealth::unit_value(pile.material) > 0
+            });
+            (goods || loose.contains(&p)).then_some((0, ()))
+        });
+        if found.is_none() {
+            let folk: BTreeSet<Pos> = self.citizens.iter().map(|(_, c)| c.pos).collect();
+            let found = self.search.best(&self.map, pos, &mut path, 0, |p| {
+                folk.contains(&p).then_some((0, ()))
+            });
+            if found.is_some() && !path.is_empty() {
+                path.remove(0);
+            }
+        }
+        self.raiders.get_mut(id).expect("live").path = path;
+    }
+
+    fn raiders_move(&mut self) {
+        for index in 0..self.raiders.slot_count() {
+            let Some(id) = self.raiders.id_at(index) else {
+                continue;
+            };
+            let r = self.raiders.get_mut(id).expect("live");
+            let Some(&next) = r.path.last() else {
+                continue;
+            };
+            if r.move_cooldown > 0 {
+                r.move_cooldown -= 1;
+            } else if self.map.walkable(next) {
+                r.pos = next;
+                r.path.pop();
+                r.move_cooldown = MOVE_TICKS - 1 + u32::from(r.health <= HURT_AT);
+            } else {
+                r.path.clear();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::raid::Band;
+    use crate::{ATLAS_SIZES, Allegiance, Atlas, Command, Home, Map, Purpose, WorldMap, material};
+
+    const Z: i32 = 10;
+    /// Near the middle of the one-chunk map.
+    const M: i32 = crate::CHUNK / 2;
+
+    /// A colony of `folk` adults near the middle and `raiders` raiders
+    /// beside them, as one band that has just arrived.
+    fn scene(folk: usize, raiders: usize) -> World {
+        let a = Atlas::generate(3, ATLAS_SIZES[0]);
+        let site = (0..a.size * a.size)
+            .map(|i| (i % a.size, i / a.size))
+            .find(|&(x, y)| a.can_settle(x, y) && WorldMap::new(&a, (x, y)).days_away[0].is_some())
+            .expect("a site town 0 can reach");
+        let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
+        w.set_migration(false);
+        w.set_world_map(WorldMap::new(&a, site));
+        w.set_people(a.people.clone());
+        let adults = a.people.adults_at(Home::Town(1));
+        for (i, &person) in adults.iter().take(folk).enumerate() {
+            w.submit(Command::SpawnPerson {
+                at: Pos::new(M - 4 + i as i32, M, Z),
+                person,
+            });
+        }
+        w.step();
+        let band: Vec<_> = adults[folk..folk + raiders].to_vec();
+        for (i, &person) in band.iter().enumerate() {
+            w.people
+                .resettle(person, Home::Road, Allegiance::Faction(0));
+            w.raiders.insert(super::super::raid::Raider {
+                pos: Pos::new(M + i as i32, M, Z),
+                person,
+                band: 77,
+                health: HEALTH,
+                path: Vec::new(),
+                move_cooldown: 0,
+                loot: None,
+                leaving: false,
+            });
+        }
+        let town = &w.world_map.settlements[1];
+        let route = w
+            .world_map
+            .route((town.x, town.y), w.world_map.site)
+            .unwrap();
+        w.bands.push(Band {
+            party: 77,
+            from: 1,
+            route,
+            size: raiders as u16,
+            age: 0,
+            gone: Vec::new(),
+            loot: 0,
+            routed: false,
+        });
+        w
+    }
+
+    fn run(w: &mut World, ticks: u64) {
+        for _ in 0..ticks {
+            w.step();
+            assert_eq!(w.check_invariants(), Ok(()), "tick {}", w.tick);
+        }
+    }
+
+    #[test]
+    fn citizens_and_raiders_hurt_each_other() {
+        let mut w = scene(6, 3);
+        let mut harmed = false;
+        for _ in 0..600 {
+            w.step();
+            harmed |= w.raiders.iter().any(|(_, r)| r.health < HEALTH)
+                || w.citizens.iter().any(|(_, c)| c.wounds > 0)
+                || w.events
+                    .iter()
+                    .any(|e| matches!(e, Event::RaiderSlain { .. }));
+        }
+        assert!(harmed);
+    }
+
+    #[test]
+    fn a_slain_raider_dies_in_the_register_and_drops_out_of_the_band() {
+        let mut w = scene(8, 1);
+        let person = w.raiders.iter().next().unwrap().1.person;
+        for (_, r) in w
+            .raiders
+            .iter()
+            .map(|(i, r)| (i, r.clone()))
+            .collect::<Vec<_>>()
+        {
+            let id = w
+                .raiders
+                .iter()
+                .find(|(_, x)| x.person == r.person)
+                .unwrap()
+                .0;
+            w.raiders.get_mut(id).unwrap().health = 1;
+            w.raiders.get_mut(id).unwrap().pos = Pos::new(M - 3, M + 1, Z);
+        }
+        let mut slain = false;
+        for _ in 0..800 {
+            w.step();
+            slain |= w
+                .events
+                .iter()
+                .any(|e| matches!(e, Event::RaiderSlain { .. }));
+            if slain {
+                break;
+            }
+        }
+        assert!(slain);
+        assert!(matches!(w.people.get(person).gone, Some((_, Gone::Died))));
+        assert!(w.raiders.is_empty());
+    }
+
+    #[test]
+    fn a_hurt_raider_leaves_by_the_edge_and_walks_home() {
+        let mut w = scene(0, 2);
+        for index in 0..w.raiders.slot_count() {
+            let id = w.raiders.id_at(index).unwrap();
+            w.raiders.get_mut(id).unwrap().health = RAIDER_FLEES_AT;
+        }
+        let mut left = false;
+        for _ in 0..3000 {
+            w.step();
+            left |= w.events.iter().any(|e| matches!(e, Event::RaidLeft { .. }));
+            assert_eq!(w.check_invariants(), Ok(()));
+        }
+        assert!(left);
+        assert!(w.bands.is_empty());
+        let home = w
+            .world_map
+            .parties
+            .iter()
+            .find(|p| p.purpose == Purpose::Raid)
+            .expect("they walk home");
+        assert!(home.homeward);
+        assert_eq!(home.members.len(), 2);
+    }
+
+    #[test]
+    fn raiders_carry_goods_off_and_the_pile_shrinks() {
+        let mut w = scene(0, 1);
+        let at = Pos::new(M - 8, M, Z);
+        w.submit(Command::AddGoods {
+            at,
+            material: material::FOOD,
+            amount: 100,
+        });
+        w.step();
+        let before = w.piles.get(&at).map_or(0, |p| p.amount);
+        assert_eq!(before, 100);
+        let mut loot = 0;
+        for _ in 0..3000 {
+            w.step();
+            for e in w.events.iter() {
+                if let Event::RaidLeft { loot: l, .. } = e {
+                    loot = *l;
+                }
+            }
+        }
+        assert_eq!(loot, 20, "one raider carries one load");
+        assert_eq!(w.piles.get(&at).map_or(0, |p| p.amount), 80);
+    }
+
+    #[test]
+    fn a_band_that_loses_half_runs() {
+        let mut w = scene(0, 2);
+        let first = w.raiders.id_at(0).unwrap();
+        w.slay_raider(first);
+        w.rout_bands();
+        assert!(w.bands[0].routed);
+    }
+
+    #[test]
+    fn nobody_fights_without_raiders() {
+        let mut w = scene(4, 0);
+        run(&mut w, 200);
+        assert!(w.citizens.iter().all(|(_, c)| c.wounds == 0));
+    }
+
+    #[test]
+    fn wounds_mend_a_day_at_a_time() {
+        let mut w = scene(1, 0);
+        let id = w.citizens.id_at(0).unwrap();
+        w.citizens.get_mut(id).unwrap().wounds = 3;
+        w.heal_wounds();
+        assert_eq!(w.citizens.get(id).unwrap().wounds, 2);
+    }
+
+    #[test]
+    fn a_settlement_rests_longer_after_losing_half_its_band() {
+        let rest = |lost: bool| {
+            let mut w = scene(0, 2);
+            w.bands[0].size = if lost { 4 } else { 3 };
+            w.bands[0].gone = w.raiders.iter().map(|(_, r)| r.person).collect();
+            let band = w.bands.remove(0);
+            w.band_leaves(band);
+            w.raid_rest[&1] - w.tick
+        };
+        assert_eq!(rest(true), crate::YEAR_TICKS);
+        assert_eq!(rest(false), crate::SEASON_TICKS);
+    }
+
+    #[test]
+    fn raid_state_is_part_of_the_world_state() {
+        let hash = |edit: fn(&mut World)| {
+            let mut w = scene(2, 2);
+            edit(&mut w);
+            w.state_hash()
+        };
+        let base = hash(|_| {});
+        assert_ne!(
+            base,
+            hash(|w| w
+                .citizens
+                .get_mut(w.citizens.id_at(0).unwrap())
+                .unwrap()
+                .wounds = 2)
+        );
+        assert_ne!(
+            base,
+            hash(|w| w
+                .raiders
+                .get_mut(w.raiders.id_at(0).unwrap())
+                .unwrap()
+                .health = 3)
+        );
+        assert_ne!(base, hash(|w| w.bands[0].loot = 5));
+        assert_ne!(base, hash(|w| w.bands[0].routed = true));
+        assert_ne!(
+            base,
+            hash(|w| {
+                w.plunder.insert(1, 9);
+            })
+        );
+        assert_ne!(
+            base,
+            hash(|w| {
+                w.road_loot.insert(1, 9);
+            })
+        );
+        assert_ne!(
+            base,
+            hash(|w| {
+                w.raid_rest.insert(1, 9);
+            })
+        );
+    }
+
+    #[test]
+    fn a_wounded_citizen_walks_slower() {
+        let steps = |wounds: u8| {
+            let mut w = scene(1, 0);
+            let id = w.citizens.id_at(0).unwrap();
+            let c = w.citizens.get_mut(id).unwrap();
+            c.wounds = wounds;
+            c.path = (1..=14).rev().map(|x| Pos::new(x, M + 2, Z)).collect();
+            c.move_cooldown = 0;
+            let start = c.path.len();
+            for _ in 0..40 {
+                w.move_citizens();
+            }
+            start - w.citizens.get(id).unwrap().path.len()
+        };
+        assert!(steps(6) < steps(0), "{} {}", steps(6), steps(0));
+    }
+
+    fn leaving_after_thinking(w: &mut World) -> bool {
+        for _ in 0..RAIDER_THINK {
+            w.tick += 1;
+            w.raiders_decide();
+        }
+        w.raiders.iter().next().unwrap().1.leaving
+    }
+
+    #[test]
+    fn a_raider_leaves_when_outnumbered_two_to_one_and_not_before() {
+        assert!(leaving_after_thinking(&mut scene(7, 1)));
+        assert!(!leaving_after_thinking(&mut scene(2, 1)));
+    }
+
+    #[test]
+    fn a_raider_leaves_when_hurt_to_the_flight_point_and_not_before() {
+        let hurt = |health| {
+            let mut w = scene(0, 1);
+            let id = w.raiders.id_at(0).unwrap();
+            w.raiders.get_mut(id).unwrap().health = health;
+            leaving_after_thinking(&mut w)
+        };
+        assert!(hurt(RAIDER_FLEES_AT));
+        assert!(!hurt(RAIDER_FLEES_AT + 1));
+    }
+
+    #[test]
+    fn a_band_that_stays_past_its_time_is_a_violation() {
+        let mut w = scene(0, 1);
+        w.bands[0].age = RAID_STAY + RAID_GRACE;
+        assert_eq!(w.check_invariants(), Ok(()));
+        w.bands[0].age += 1;
+        assert_eq!(
+            w.check_invariants(),
+            Err(crate::Violation::RaidStalled { party: 77 })
+        );
+    }
+}

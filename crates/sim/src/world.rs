@@ -3,11 +3,13 @@ mod build;
 mod colony;
 mod craft;
 mod farm;
+mod fight;
 mod haul;
 mod housing;
 mod hunt;
 mod items;
 mod needs;
+mod raid;
 mod rooms;
 mod rulers;
 mod stamps;
@@ -18,6 +20,11 @@ mod water;
 mod wealth;
 mod word;
 
+pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
+pub use raid::{
+    Band, Loot, RAID_CHANCE, RAID_GRACE, RAID_LOAD, RAID_MAX, RAID_MIN_ADULTS, RAID_SHARE,
+    RAID_STANDING, RAID_STAY, RAID_WARNING_DAYS, RAID_WEALTH, Raider, RaiderId,
+};
 pub use travel::{MIGRANT_CHANCE, MIGRANT_GOODWILL, MIGRANT_MAX, MIGRANT_STANDING};
 pub use treaties::{CARAVAN_GOODWILL, CARAVAN_LOAD, ENVOY_GOODWILL, EnvoyOrder};
 pub use wealth::{WAVE_WEALTH, WAVES_MAX, WEALTH_FACTOR_MAX, WEALTH_FACTOR_MIN, unit_value};
@@ -58,8 +65,8 @@ use crate::path::Search;
 use crate::reach::Reach;
 use crate::{
     Allegiance, Area, Command, DAY_TICKS, DigKind, DigOrder, Event, Home, Id, Labors, Map, PartyId,
-    PersonId, Pos, Priority, Purpose, Register, Select, Shape, Shelter, Skills, Store, Tile,
-    WorldMap, material,
+    PersonId, Pos, Priority, Purpose, Register, Select, SettlementId, Shape, Shelter, Skills,
+    Store, Tile, WorldMap, material,
 };
 
 /// Ticks a citizen waits between steps.
@@ -102,6 +109,8 @@ pub struct Citizen {
     /// Walking to the map edge to leave as an envoy. Kept through
     /// errands, which come first.
     pub envoy: Option<EnvoyOrder>,
+    /// Hurt taken in a fight, healed a point a day; [`HEALTH`] kills.
+    pub wounds: u8,
 }
 
 /// A child on the way.
@@ -196,6 +205,15 @@ pub enum Violation {
     PartyStalled {
         party: PartyId,
     },
+    /// A raider stands on a tile nobody can walk, is dead, or is not on
+    /// the road.
+    RaiderMisplaced {
+        at: Pos,
+    },
+    /// A band has stayed on the map past its time.
+    RaidStalled {
+        party: PartyId,
+    },
 }
 
 impl fmt::Display for Violation {
@@ -231,6 +249,12 @@ impl fmt::Display for Violation {
             Violation::RegionMismatch => write!(f, "walkable regions are out of date"),
             Violation::PartyStalled { party } => {
                 write!(f, "party {party} is not on its way")
+            }
+            Violation::RaiderMisplaced { at } => {
+                write!(f, "a raider is misplaced at {at:?}")
+            }
+            Violation::RaidStalled { party } => {
+                write!(f, "raid band {party} has stayed past its time")
             }
             Violation::LaborTooYoung { citizen } => {
                 write!(
@@ -325,9 +349,18 @@ pub struct World {
     migration: bool,
     /// No citizen is left alive.
     lost: bool,
-    /// A raid is on the map or about to arrive. Nothing sets it yet; the
-    /// raids step will.
+    /// Stands in for a raid in tests: the colony counts as under raid.
     raid: bool,
+    /// Raiders on the map, one for each named person of a band.
+    raiders: Store<Raider>,
+    /// Raid parties that have walked onto the map.
+    bands: Vec<Band>,
+    /// Value of the loot each warring settlement has carried home.
+    plunder: BTreeMap<SettlementId, u64>,
+    /// Loot on its way home with a returning raid party.
+    road_loot: BTreeMap<PartyId, u64>,
+    /// Tick before which a settlement will not raid again.
+    raid_rest: BTreeMap<SettlementId, u64>,
     /// Colony wealth at the last few season turns, oldest first.
     wealth_log: Vec<u64>,
     /// The colony's copy of the world's register.
@@ -384,6 +417,11 @@ impl World {
             migration: true,
             lost: false,
             raid: false,
+            raiders: Store::new(),
+            bands: Vec::new(),
+            plunder: BTreeMap::new(),
+            road_loot: BTreeMap::new(),
+            raid_rest: BTreeMap::new(),
             wealth_log: Vec::new(),
             people: Register::default(),
             world_map: WorldMap::default(),
@@ -502,6 +540,7 @@ impl World {
         }
         self.think_animals();
         self.track_hunts();
+        self.fight();
         self.move_citizens();
         self.carry_babies();
         self.move_animals();
@@ -864,6 +903,7 @@ impl World {
             let Some(&next) = citizen.path.last() else {
                 continue;
             };
+            let wounded = HEALTH.saturating_sub(citizen.wounds) <= HURT_AT;
             if citizen.move_cooldown > 0 {
                 citizen.move_cooldown -= 1;
                 continue;
@@ -871,7 +911,7 @@ impl World {
             if self.map.walkable(next) {
                 citizen.pos = next;
                 citizen.path.pop();
-                citizen.move_cooldown = MOVE_TICKS - 1;
+                citizen.move_cooldown = MOVE_TICKS - 1 + u32::from(wounded);
                 if citizen.haul.is_some_and(|h| h.carrying)
                     || citizen.carry.is_some_and(|k| k.carrying)
                 {
@@ -1149,6 +1189,21 @@ impl World {
                 return Err(Violation::PartyStalled { party: party.id });
             }
         }
+        for (_, r) in self.raiders.iter() {
+            let ok = self.map.walkable(r.pos)
+                && r.person < self.people.len() as PersonId
+                && self.people.get(r.person).alive()
+                && self.people.get(r.person).home == Home::Road
+                && self.bands.iter().any(|b| b.party == r.band);
+            if !ok {
+                return Err(Violation::RaiderMisplaced { at: r.pos });
+            }
+        }
+        for band in &self.bands {
+            if band.age > RAID_STAY + RAID_GRACE {
+                return Err(Violation::RaidStalled { party: band.party });
+            }
+        }
         for (cid, c) in self.citizens.iter() {
             if self.allowed_labors(cid).and(c.labors) != c.labors {
                 return Err(Violation::LaborTooYoung { citizen: cid });
@@ -1289,6 +1344,7 @@ impl World {
             h.write(u64::from(party.from));
             h.write(match party.purpose {
                 Purpose::Migrants => 0,
+                Purpose::Raid => 1 << 40,
                 Purpose::Defectors(Shelter::Wandering) => 1,
                 Purpose::Defectors(Shelter::Colony) => 2,
                 Purpose::Defectors(Shelter::Town(town)) => 3 + u64::from(town),
@@ -1317,6 +1373,37 @@ impl World {
             h.write(t.ends);
         }
         h.write(u64::from(self.raid));
+        for (_, r) in self.raiders.iter() {
+            h.pos(r.pos);
+            h.write(u64::from(r.person));
+            h.write(u64::from(r.band));
+            h.write(u64::from(r.health));
+            h.write(r.path.len() as u64);
+            h.write(u64::from(r.move_cooldown));
+            h.write(u64::from(r.leaving));
+            h.write(r.loot.map_or(0, |l| 1 + l.value()));
+        }
+        for b in &self.bands {
+            h.write(u64::from(b.party));
+            h.write(u64::from(b.from));
+            h.write(u64::from(b.size));
+            h.write(b.age);
+            h.write(b.gone.len() as u64);
+            h.write(b.loot);
+            h.write(u64::from(b.routed));
+        }
+        for (&s, &v) in &self.plunder {
+            h.write(u64::from(s));
+            h.write(v);
+        }
+        for (&p, &v) in &self.road_loot {
+            h.write(u64::from(p));
+            h.write(v);
+        }
+        for (&s, &t) in &self.raid_rest {
+            h.write(u64::from(s));
+            h.write(t);
+        }
         for &w in &self.wealth_log {
             h.write(w);
         }
@@ -1330,6 +1417,7 @@ impl World {
             h.write(c.job.map_or(u64::MAX, |j| u64::from(j.index())));
             h.write(c.path.len() as u64);
             h.write(u64::from(c.move_cooldown));
+            h.write(u64::from(c.wounds));
             h.write(u64::from(c.labors.bits()));
             h.write(u64::from(c.arrived));
             h.write(c.person.map_or(u64::MAX, u64::from));

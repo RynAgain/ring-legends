@@ -413,6 +413,8 @@ pub enum Command {
 pub enum Death {
     Need(Need),
     OldAge,
+    /// Cut down by raiders.
+    Slain,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -614,6 +616,40 @@ pub enum Event {
     TreatyEnded {
         faction: FactionId,
         kind: TreatyKind,
+    },
+    /// A raid from `from` is within a few days of the colony.
+    RaidSeen {
+        party: PartyId,
+        from: SettlementId,
+        count: u16,
+        days: u32,
+    },
+    /// Raiders walked onto the map; the colony is under attack.
+    RaidArrived {
+        from: SettlementId,
+        at: Pos,
+        count: u16,
+    },
+    /// Too many raiders fell, so the rest broke and ran.
+    RaidFled {
+        from: SettlementId,
+    },
+    /// The last raider left the map, or died on it.
+    RaidLeft {
+        from: SettlementId,
+        survivors: u16,
+        loot: u32,
+    },
+    /// Surviving raiders reached the town they set out from.
+    RaidHome {
+        party: PartyId,
+        from: SettlementId,
+        survivors: u16,
+        loot: u32,
+    },
+    /// A raider was killed on the map.
+    RaiderSlain {
+        at: Pos,
     },
 }
 

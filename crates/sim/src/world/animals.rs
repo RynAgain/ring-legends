@@ -440,6 +440,16 @@ impl World {
                 a.path.clear();
             }
         }
+        for index in 0..self.raiders.slot_count() {
+            let Some(id) = self.raiders.id_at(index) else {
+                continue;
+            };
+            let r = self.raiders.get_mut(id).expect("live");
+            if r.pos == at {
+                r.pos = landing;
+                r.path.clear();
+            }
+        }
     }
 }
 

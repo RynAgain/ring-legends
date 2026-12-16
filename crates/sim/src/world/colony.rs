@@ -90,6 +90,7 @@ impl World {
             expecting: None,
             skills,
             envoy: None,
+            wounds: 0,
         });
         self.spawned += 1;
         self.reach_version += 1;
@@ -134,6 +135,7 @@ impl World {
         for id in dying {
             self.kill(id, Death::OldAge);
         }
+        self.heal_wounds();
         self.travel();
         self.expire_treaties();
         self.spread_word();
@@ -143,12 +145,14 @@ impl World {
             self.send_migrants();
             self.send_defectors();
             self.send_caravans();
+            self.send_raid();
         }
         if self.tick.is_multiple_of(YEAR_TICKS) {
             let kept: Vec<PersonId> = self
                 .citizens
                 .iter()
                 .filter_map(|(_, c)| c.person)
+                .chain(self.raiding_people())
                 .chain(
                     self.world_map
                         .parties

@@ -6,6 +6,7 @@
 //! come onto the play area at the edge facing the way they came.
 
 use super::World;
+use super::raid::RAID_WARNING_DAYS;
 use crate::{
     Allegiance, Event, Home, Party, PersonId, Pos, Purpose, Rng, SettlementId, SettlementKind,
     Shelter, TOWN_ROOM,
@@ -28,17 +29,6 @@ pub const MIGRANT_GOODWILL: i8 = 5;
 impl World {
     pub fn parties(&self) -> &[Party] {
         &self.world_map.parties
-    }
-
-    /// A raid is on the map or about to arrive. False until the raids
-    /// step makes it so.
-    pub fn under_raid(&self) -> bool {
-        self.raid
-    }
-
-    /// Stands in for the raids step in tests.
-    pub fn set_raid_for_tests(&mut self, on: bool) {
-        self.raid = on;
     }
 
     /// Each town whose faction is friendly may send families, a wave of
@@ -146,6 +136,9 @@ impl World {
                 Purpose::Migrants | Purpose::Envoy | Purpose::Caravan => {
                     self.people.get(p).allegiance
                 }
+                Purpose::Raid => {
+                    Allegiance::Faction(self.world_map.settlements[usize::from(from)].faction)
+                }
             };
             self.people.resettle(p, Home::Road, allegiance);
         }
@@ -168,12 +161,28 @@ impl World {
         for party in &mut parties {
             party.walk(&self.world_map);
         }
+        let world_map = &self.world_map;
+        let seen: Vec<Party> = parties
+            .iter()
+            .filter(|p| {
+                p.purpose == Purpose::Raid
+                    && !p.homeward
+                    && !p.arrived()
+                    && p.days_to_go(world_map) == RAID_WARNING_DAYS
+            })
+            .cloned()
+            .collect();
+        for party in &seen {
+            self.note_raid(party);
+        }
         let (done, walking): (Vec<Party>, Vec<Party>) =
             parties.into_iter().partition(|p| p.arrived());
         self.world_map.parties = walking;
         for mut party in done {
             let colony_bound = party.bound_for_colony();
-            if let Purpose::Defectors(destination) = party.purpose {
+            if party.purpose == Purpose::Raid {
+                self.raid_arrives(party);
+            } else if let Purpose::Defectors(destination) = party.purpose {
                 self.finish_defector_leg(party, destination);
             } else if party.purpose == Purpose::Envoy && !colony_bound {
                 self.envoy_at_town(&mut party);
@@ -276,6 +285,7 @@ impl World {
                     count,
                 }
             }
+            Purpose::Raid => return,
             Purpose::Defectors(_) => Event::DefectorsArrived {
                 from: party.from,
                 at,

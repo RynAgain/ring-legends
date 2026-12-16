@@ -19,6 +19,8 @@ pub enum Purpose {
     Envoy,
     /// A trader from a town with goods for the colony.
     Caravan,
+    /// Fighters out to loot the colony.
+    Raid,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
