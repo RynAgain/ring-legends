@@ -9,7 +9,9 @@ use super::pixel::{
     is_ramp_glyph, is_stair_glyph, item_pixel, material_color, mix, noise, piece_frame,
     piece_pixel, plot_pixel, scale, shade_leaf, tree_pixel, tree_shadow, zone_color,
 };
-use super::{Around, Art, Decor, Goods, ItemLook, Mark, PlotLook, Rgb, TreeLook};
+use super::{
+    Around, Art, CitizenLook, Decor, Goods, ItemLook, Mark, PlotLook, Rgb, TreeLook, shore_banks,
+};
 use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Species, Tile, ZoneKind, material};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -34,6 +36,7 @@ enum Ground {
 /// One thing drawn over a tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Layer {
+    Shore(u8),
     Stockpile,
     Zone(ZoneKind),
     Plot(PlotLook),
@@ -112,11 +115,16 @@ impl Baked {
         }
     }
 
+    fn water(&self, map: &Map, p: Pos, out: &mut [Rgb]) {
+        self.copy_ground(Ground::Water, p, out);
+        let banks = shore_banks(map, p);
+        if banks != 0 {
+            apply(out, &self.layer(Layer::Shore(banks)));
+        }
+    }
+
     /// A floor, stair or ramp of `tile` seen directly.
     fn ground(&self, tile: Tile, p: Pos, around: Around, out: &mut [Rgb]) {
-        if tile.shape() == Shape::Liquid {
-            return self.copy_ground(Ground::Water, p, out);
-        }
         let m = tile.material();
         let ground = if m == material::SOIL && around.sky {
             Ground::Grass
@@ -153,6 +161,10 @@ impl Baked {
                 Some(below) if below.shape() == Shape::Wall => {
                     out.fill(scale(material_color(below.material()), 0.42));
                 }
+                Some(below) if below.shape() == Shape::Liquid => {
+                    self.water(map, p.down(), out);
+                    blend_all(out, OPEN_DARK, 115);
+                }
                 Some(below) if below.shape() != Shape::Open => {
                     let around = Around {
                         sky: true,
@@ -168,6 +180,7 @@ impl Baked {
                 self.copy_ground(Ground::Rock(m), p, out);
                 apply_shade(out, &self.lips[side_bits(Around::of(map, p))]);
             }
+            Shape::Liquid => self.water(map, p, out),
             _ => self.ground(tile, p, Around::of(map, p), out),
         }
     }
@@ -205,8 +218,8 @@ impl Art for Baked {
         SPRITE
     }
 
-    fn citizen(&self) -> Vec<u8> {
-        citizen_sprite()
+    fn citizen(&self, look: CitizenLook) -> Vec<u8> {
+        citizen_sprite(look)
     }
 
     fn animal(&self, species: Species, tame: bool) -> Vec<u8> {
@@ -261,6 +274,7 @@ fn overlay(at: impl Fn(i32, i32) -> Option<(Rgb, u8)>) -> Overlay {
 
 fn bake_layer(layer: Layer) -> Overlay {
     match layer {
+        Layer::Shore(banks) => shore(banks),
         Layer::Stockpile => overlay(|x, y| ((x + y) % 8 < 2).then_some((STOCKPILE_HATCH, 128))),
         Layer::Zone(kind) => overlay(|_, _| Some((zone_color(kind), 64))),
         Layer::Plot(look) => overlay(|dx, dy| plot_pixel(look, dx, dy).map(|c| (c, 255))),
@@ -300,6 +314,36 @@ fn bake_layer(layer: Layer) -> Overlay {
             })
         }
     }
+}
+
+/// A narrow wet bank, broken foam and a band of shallow water. The
+/// repeating pattern wraps across tile edges. Diagonal banks soften the
+/// inside corners where two tiles of open water meet a bend in the shore.
+fn shore(banks: u8) -> Overlay {
+    overlay(|x, y| {
+        let sides = [y, PX - 1 - x, PX - 1 - y, x];
+        let along = [x, y, x, y];
+        let mut distance = PX * 2;
+        for i in 0..4 {
+            if banks & (1 << i) != 0 {
+                let ripple = [0, 0, 0, 1, 1, 1, 0, 0][(along[i] % 8) as usize];
+                distance = distance.min((sides[i] - ripple).max(0));
+            }
+            let next = (i + 1) % 4;
+            let corner = 1 << (i + 4);
+            if banks & corner != 0 && banks & ((1 << i) | (1 << next)) == 0 {
+                distance = distance.min(2 * (sides[i] + sides[next]) + 3);
+            }
+        }
+        let grain = noise(x, y, 41) % 8;
+        match distance {
+            0 => Some(([75, 93, 84], 228)),
+            1..=2 => Some(([145, 157, 123], 193)),
+            3..=4 if grain < 5 => Some(([184, 220, 200], 158)),
+            3..=10 => Some(([56, 145, 151], (11 - distance) as u8 * 20)),
+            _ => None,
+        }
+    })
 }
 
 fn to_shade(f: f32) -> u16 {
@@ -484,6 +528,39 @@ mod tests {
         assert_eq!(out, sheet);
         assert!(out.iter().all(|&[r, g, b]| b > r + 40 && b > g + 20));
         assert!(out.windows(2).any(|w| w[0] != w[1]));
+    }
+
+    #[test]
+    fn shore_shades_the_water_near_land_and_preserves_the_deep_center() {
+        let open = Tile::new(material::AIR, Shape::Open).with_revealed(true);
+        let water = Tile::new(material::WATER, Shape::Liquid).with_revealed(true);
+        let bank = Tile::new(material::SOIL, Shape::Floor).with_revealed(true);
+        let (art, p) = (Baked::new(), Pos::new(3, 3, 3));
+        let mut map = Map::new(1, 1, 1, open);
+        map.set(p, water);
+        let paint = |map: &Map, tile, at| {
+            let mut out = vec![[0; 3]; AREA];
+            art.base(map, tile, at, &mut out);
+            out
+        };
+        let deep = paint(&map, water, p);
+        let deep_below = paint(&map, open, p.up());
+        let north = p.offset(0, -1, 0);
+        map.set(north.down(), water);
+        assert_eq!(paint(&map, water, p), deep, "the river continues downhill");
+        map.set(north.down(), bank);
+        let shore = paint(&map, water, p);
+        let strip = PX as usize;
+        assert_ne!(&shore[..strip], &deep[..strip]);
+        assert_ne!(&shore[5 * strip..6 * strip], &deep[5 * strip..6 * strip]);
+        assert_eq!(&shore[12 * strip..], &deep[12 * strip..]);
+        assert_ne!(paint(&map, open, p.up()), deep_below);
+
+        map.set(north.down(), open);
+        map.set(p.offset(1, -1, 0), bank);
+        let corner = paint(&map, water, p);
+        assert_ne!(corner[strip - 1], deep[strip - 1]);
+        assert_eq!(corner[0], deep[0]);
     }
 
     #[test]

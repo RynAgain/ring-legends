@@ -1,0 +1,115 @@
+//! Parties: people on the move over the world map with a purpose (see
+//! 14). A party walks a fixed route region by region, a region taking its
+//! crossing days, and every day it is a day nearer, so it cannot stall.
+
+use crate::people::PersonId;
+use crate::settlement::{SettlementId, WorldMap};
+
+pub type PartyId = u32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Purpose {
+    /// Leaving a town to live in the colony.
+    Migrants,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Party {
+    pub id: PartyId,
+    pub purpose: Purpose,
+    pub members: Vec<PersonId>,
+    /// The town it set out from and goes back to.
+    pub from: SettlementId,
+    /// Regions from where it set out to where it is going, both included.
+    pub route: Vec<(u32, u32)>,
+    /// The region of the route it is crossing now.
+    pub leg: usize,
+    /// Days left to cross it.
+    pub days_left: u8,
+    /// Walking back to `from` rather than to the colony.
+    pub homeward: bool,
+}
+
+impl Party {
+    pub fn new(
+        id: PartyId,
+        purpose: Purpose,
+        members: Vec<PersonId>,
+        from: SettlementId,
+        route: Vec<(u32, u32)>,
+        map: &WorldMap,
+    ) -> Party {
+        let mut party = Party {
+            id,
+            purpose,
+            members,
+            from,
+            route,
+            leg: 0,
+            days_left: 0,
+            homeward: false,
+        };
+        party.enter(1, map);
+        party
+    }
+
+    fn enter(&mut self, leg: usize, map: &WorldMap) {
+        self.leg = leg;
+        self.days_left = self.route.get(leg).map_or(0, |&(x, y)| map.crossing(x, y));
+    }
+
+    /// At the end of its route.
+    pub fn arrived(&self) -> bool {
+        self.leg >= self.route.len()
+    }
+
+    /// One day's walk.
+    pub fn walk(&mut self, map: &WorldMap) {
+        if self.arrived() {
+            return;
+        }
+        self.days_left -= 1;
+        if self.days_left == 0 {
+            self.enter(self.leg + 1, map);
+        }
+    }
+
+    /// Turns round and walks the way it came.
+    pub fn turn_back(&mut self, map: &WorldMap) {
+        self.route.reverse();
+        self.homeward = !self.homeward;
+        self.enter(1, map);
+    }
+
+    pub fn days_to_go(&self, map: &WorldMap) -> u32 {
+        if self.arrived() {
+            return 0;
+        }
+        u32::from(self.days_left)
+            + self.route[self.leg + 1..]
+                .iter()
+                .map(|&(x, y)| u32::from(map.crossing(x, y)))
+                .sum::<u32>()
+    }
+
+    /// The region it walks in from at the end of its route.
+    pub fn last_step(&self) -> (u32, u32) {
+        let n = self.route.len();
+        self.route[n.saturating_sub(2)]
+    }
+
+    /// Where it is now.
+    pub fn at(&self) -> (u32, u32) {
+        self.route[self.leg.min(self.route.len() - 1)]
+    }
+
+    /// Walking a region it can cross, with days left that fit it.
+    pub fn moving(&self, map: &WorldMap) -> bool {
+        if self.arrived() {
+            return true;
+        }
+        let (x, y) = self.route[self.leg];
+        let cost = map.crossing(x, y);
+        self.leg >= 1 && self.days_left >= 1 && self.days_left <= cost
+    }
+}

@@ -19,13 +19,14 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use motion::Glide;
-use render::{Goods, ItemLook, Mark, PlotLook, TILE, TreeLook};
+use render::{CitizenLook, Goods, ItemLook, Mark, Outfit, PlotLook, TILE, TreeLook};
 use sim::{
     AnimalId, AnimalOrder, Area, BUILD_TICKS, CHUNK, CitizenId, Command, CropKind, DigKind,
-    DigOrder, Event, Furniture, Housing, HousingRule, ItemKind, Labors, Link, MOVE_TICKS, Map,
-    Need, Piece, Pos, Priority, Product, Quality, Recipe, Season, Select, Shape, Species, Stage,
-    Stamp, WorkshopKind, World, ZoneKind, material,
+    DigOrder, Event, Furniture, Housing, HousingRule, ItemKind, Labors, LifeStage, Link,
+    MOVE_TICKS, Map, Need, Piece, Pos, Priority, Product, Quality, Recipe, Season, Select, Shape,
+    Species, Stage, Stamp, WorkshopKind, World, ZoneKind, material,
 };
+use std::collections::{BTreeMap, HashMap};
 
 /// Levels of chunks under a new colony.
 const DEPTH: i32 = 2;
@@ -1272,7 +1273,7 @@ struct MapArt {
 /// Sprite images for creatures, made once at start.
 #[derive(Resource)]
 struct Looks {
-    citizen: Handle<Image>,
+    citizens: HashMap<CitizenLook, Handle<Image>>,
     /// Indexed by species, then tame.
     animals: Vec<[Handle<Image>; 2]>,
 }
@@ -1282,6 +1283,32 @@ impl Looks {
         let i = Species::ALL.iter().position(|&s| s == species).unwrap_or(0);
         self.animals[i][usize::from(tame)].clone()
     }
+}
+
+fn citizen_look(world: &World, id: CitizenId, citizen: &sim::Citizen) -> CitizenLook {
+    let sex = citizen
+        .person
+        .map_or(sim::Sex::Male, |person| world.people().get(person).sex);
+    let outfit = Outfit::CIVILIAN
+        [citizen.person.unwrap_or(citizen.arrived) as usize % Outfit::CIVILIAN.len()];
+    CitizenLook::colony(world.stage_of(id), sex, outfit)
+}
+
+fn export_citizen_sprites(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let (width, height, rgba) = render::citizen_sheet(&render::Baked::new());
+    let sheet = Image::new(
+        Extent3d {
+            width: width as u32,
+            height: height as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        rgba,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD,
+    );
+    sheet.try_into_dynamic()?.save(path)?;
+    Ok(())
 }
 
 fn sprite_image(images: &mut Assets<Image>, side: usize, rgba: Vec<u8>) -> Handle<Image> {
@@ -1347,6 +1374,21 @@ struct UiButton(Action);
 struct ButtonLabel(Action);
 
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args
+        .next()
+        .is_some_and(|arg| arg == "--export-citizen-sprites")
+    {
+        let Some(path) = args.next() else {
+            eprintln!("Usage: ring-legends --export-citizen-sprites <output.png>");
+            std::process::exit(2);
+        };
+        if let Err(error) = export_citizen_sprites(std::path::Path::new(&path)) {
+            eprintln!("Could not export citizen sprites: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -1657,7 +1699,14 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
             chunks.push(image);
         }
     }
-    let citizen = sprite_image(&mut images, art.sprite_px(), art.citizen());
+    let citizens = CitizenLook::colony_variants()
+        .map(|look| {
+            (
+                look,
+                sprite_image(&mut images, art.sprite_px(), art.citizen(look)),
+            )
+        })
+        .collect();
     let animals = Species::ALL
         .iter()
         .map(|&s| {
@@ -1665,7 +1714,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
                 .map(|tame| sprite_image(&mut images, art.sprite_px(), art.animal(s, tame)))
         })
         .collect();
-    commands.insert_resource(Looks { citizen, animals });
+    commands.insert_resource(Looks { citizens, animals });
     commands.insert_resource(MapArt {
         art,
         chunks,
@@ -2404,6 +2453,17 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
             place(at)
         ),
         Event::Paired { a, b } => format!("{} and {} are now partners", name(a), name(b)),
+        Event::MigrantsArrived { from, at, count } => format!(
+            "{count} migrant{} from {} arrived {}",
+            if count == 1 { "" } else { "s" },
+            world.world_map().settlements[usize::from(from)].name,
+            place(at)
+        ),
+        Event::PartySetOut { from, count, .. } => format!(
+            "{count} migrant{} set out from {} for the colony",
+            if count == 1 { "" } else { "s" },
+            world.world_map().settlements[usize::from(from)].name
+        ),
         _ => return None,
     })
 }
@@ -2585,25 +2645,81 @@ fn sync_citizens(
     >,
     mut select: Query<(&mut Transform, &mut Visibility), With<SelectMarker>>,
 ) {
-    let size = sim.world.map().size();
+    let world = &sim.world;
+    let size = world.map().size();
     let now = sim_time(&sim);
-    let mut seen = Vec::with_capacity(sim.world.citizens().len());
-    let mut selected = None;
-    for (entity, id, mut glide, mut sprite, mut transform, mut visibility) in &mut sprites {
-        let Some(citizen) = sim.world.citizens().get(id.0) else {
+    let mut glides = BTreeMap::new();
+    let spot = |p: Pos, id: CitizenId| motion::spot(render::tile_center(size, p.x, p.y), id);
+    for (entity, id, mut glide, ..) in &mut sprites {
+        let Some(citizen) = world.citizens().get(id.0) else {
             commands.entity(entity).despawn();
             continue;
         };
-        seen.push(id.0);
-        let p = citizen.pos;
-        let to = motion::spot(render::tile_center(size, p.x, p.y), id.0);
-        glide.follow(p, to, now, MOVE_TICKS as f32);
-        let at = glide.drawn(now);
-        transform.translation = at.extend(10.0);
-        sprite.flip_x = glide.facing_left;
-        *visibility = visible_on(p.z, &view);
-        if view.selected == Some(id.0) && p.z == view.z {
-            selected = Some(glide.at(now));
+        glide.follow(citizen.pos, spot(citizen.pos, id.0), now, MOVE_TICKS as f32);
+        glides.insert(id.0, *glide);
+    }
+
+    // Resolve all glides before drawing babies, so a bundle uses the
+    // carrier's current animation even if its entity is visited first.
+    let pose = |id, p, stage, glide: Glide| {
+        if stage == LifeStage::Baby {
+            if let Some(carrier) = world.baby_carrier(id) {
+                let at = world.citizens().get(carrier).expect("carrier is live").pos;
+                let carrier = glides
+                    .get(&carrier)
+                    .copied()
+                    .unwrap_or_else(|| Glide::standing(at, spot(at, carrier)));
+                let offset = Vec2::new(if carrier.facing_left { -7.0 } else { 7.0 }, 0.0);
+                return (
+                    carrier.drawn(now).extend(11.0) + offset.extend(0.0),
+                    carrier.facing_left,
+                    at.z,
+                );
+            }
+            return (
+                (glide.drawn(now) - Vec2::Y * 7.0).extend(10.0),
+                glide.facing_left,
+                p,
+            );
+        }
+        (glide.drawn(now).extend(10.0), glide.facing_left, p)
+    };
+    let mut selected = None;
+    for (_, id, glide, mut sprite, mut transform, mut visibility) in &mut sprites {
+        let Some(c) = world.citizens().get(id.0) else {
+            continue;
+        };
+        let look = citizen_look(world, id.0, c);
+        let (at, facing_left, z) = pose(id.0, c.pos.z, look.stage, *glide);
+        let image = &looks.citizens[&look];
+        if sprite.image != *image {
+            sprite.image = image.clone();
+        }
+        transform.translation = at;
+        sprite.flip_x = facing_left;
+        *visibility = visible_on(z, &view);
+        if view.selected == Some(id.0) && z == view.z {
+            selected = Some(if look.stage == LifeStage::Baby {
+                at.truncate()
+            } else {
+                glide.at(now)
+            });
+        }
+    }
+    for (id, c) in world.citizens().iter() {
+        if !glides.contains_key(&id) {
+            let look = citizen_look(world, id, c);
+            let glide = Glide::standing(c.pos, spot(c.pos, id));
+            let (at, facing_left, z) = pose(id, c.pos.z, look.stage, glide);
+            let mut sprite = creature(looks.citizens[&look].clone(), 1.0);
+            sprite.flip_x = facing_left;
+            commands.spawn((
+                sprite,
+                Transform::from_translation(at),
+                visible_on(z, &view),
+                glide,
+                CitizenSprite(id),
+            ));
         }
     }
     if let Ok((mut transform, mut visibility)) = select.single_mut() {
@@ -2613,18 +2729,6 @@ fn sync_citizens(
                 *visibility = Visibility::Inherited;
             }
             None => *visibility = Visibility::Hidden,
-        }
-    }
-    for (id, c) in sim.world.citizens().iter() {
-        if !seen.contains(&id) {
-            let at = motion::spot(render::tile_center(size, c.pos.x, c.pos.y), id);
-            commands.spawn((
-                creature(looks.citizen.clone(), 1.0),
-                Transform::from_translation(at.extend(10.0)),
-                visible_on(c.pos.z, &view),
-                Glide::standing(c.pos, at),
-                CitizenSprite(id),
-            ));
         }
     }
 }
@@ -3341,6 +3445,91 @@ mod tests {
     }
 
     #[test]
+    fn a_baby_sprite_follows_the_carrier_and_changes_when_the_child_grows() {
+        let mut sim = new_sim(1, AREA);
+        let mut people = sim.world.people().clone();
+        let (mother, p, baby) = {
+            let mut founders = sim.world.citizens().iter();
+            let (mother, carrier) = founders.next().unwrap();
+            let (_, father) = founders.next().unwrap();
+            let baby = people.birth(
+                carrier.person.unwrap(),
+                father.person.unwrap(),
+                &mut sim::Rng::new(1),
+            );
+            (mother, carrier.pos, baby)
+        };
+        sim.world.set_people(people);
+        sim.world.submit(Command::SpawnPerson {
+            at: p,
+            person: baby,
+        });
+        sim.world.apply_pending();
+        let baby = sim.world.citizens().iter().last().unwrap().0;
+        assert_eq!(sim.world.baby_carrier(baby), Some(mother));
+        let size = sim.world.map().size();
+
+        let mut view = test_view();
+        view.z = p.z;
+        let images = Assets::<Image>::default();
+        let citizens: HashMap<_, _> = CitizenLook::colony_variants()
+            .map(|look| (look, images.reserve_handle()))
+            .collect();
+        let look = citizen_look(&sim.world, baby, sim.world.citizens().get(baby).unwrap());
+        let baby_image = citizens[&look].clone();
+        let child_image = citizens[&CitizenLook {
+            stage: LifeStage::Child,
+            ..look
+        }]
+            .clone();
+        let mut app = App::new();
+        app.insert_resource(Looks {
+            citizens,
+            animals: Vec::new(),
+        })
+        .insert_resource(sim)
+        .insert_resource(view)
+        .add_systems(Update, sync_citizens);
+        app.update();
+
+        let world = app.world_mut();
+        let mut sprites = world.query::<(Entity, &CitizenSprite, &Sprite, &Transform)>();
+        let mother_entity = sprites
+            .iter(world)
+            .find(|(_, id, ..)| id.0 == mother)
+            .unwrap()
+            .0;
+        let baby_entity = sprites
+            .iter(world)
+            .find(|(_, id, ..)| id.0 == baby)
+            .unwrap()
+            .0;
+        assert_eq!(world.get::<Sprite>(baby_entity).unwrap().image, baby_image);
+
+        let from = p.offset(1, 0, 0);
+        let spot = |p: Pos| motion::spot(render::tile_center(size, p.x, p.y), mother);
+        let mut walking = Glide::standing(from, spot(from));
+        walking.follow(p, spot(p), 0.0, MOVE_TICKS as f32);
+        *world.get_mut::<Glide>(mother_entity).unwrap() = walking;
+        world.resource_mut::<Sim>().accumulator = 1.0;
+        app.update();
+
+        let world = app.world_mut();
+        let mother_at = world.get::<Transform>(mother_entity).unwrap().translation;
+        let baby_at = world.get::<Transform>(baby_entity).unwrap().translation;
+        assert_eq!(baby_at, mother_at + Vec3::new(-7.0, 0.0, 1.0));
+        assert!(world.get::<Sprite>(baby_entity).unwrap().flip_x);
+
+        let sim = &mut *world.resource_mut::<Sim>();
+        let mut people = sim.world.people().clone();
+        people.year += 1;
+        sim.world.set_people(people);
+        app.update();
+        let world = app.world();
+        assert_eq!(world.get::<Sprite>(baby_entity).unwrap().image, child_image);
+    }
+
+    #[test]
     fn births_couples_and_losses_make_the_news() {
         let sim = new_sim(1, AREA);
         let w = &sim.world;
@@ -3571,9 +3760,8 @@ mod tests {
                     out[o..o + 4].copy_from_slice(px);
                 }
             };
-            let person = art.citizen();
-            for (_, c) in world.citizens().iter() {
-                stamp(c.pos, &person);
+            for (id, c) in world.citizens().iter() {
+                stamp(c.pos, &art.citizen(citizen_look(world, id, c)));
             }
             for (_, a) in world.animals().iter() {
                 stamp(a.pos, &art.animal(a.species, a.tame()));

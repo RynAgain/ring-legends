@@ -499,7 +499,7 @@ pub(crate) fn world_lines(world: &World) -> Vec<String> {
         })
         .collect();
     factions.sort_by_key(|(_, towns)| towns.first().map_or(u32::MAX, days));
-    let mut lines = Vec::new();
+    let mut lines = party_lines(world);
     for (f, towns) in factions {
         let n = towns.len();
         lines.push(format!(
@@ -523,6 +523,34 @@ pub(crate) fn world_lines(world: &World) -> Vec<String> {
         }
     }
     lines
+}
+
+/// Parties on the road, soonest there first.
+fn party_lines(world: &World) -> Vec<String> {
+    let map = world.world_map();
+    let mut parties: Vec<_> = map.parties.iter().map(|p| (p.days_to_go(map), p)).collect();
+    parties.sort_by_key(|&(days, p)| (days, p.id));
+    parties
+        .into_iter()
+        .map(|(days, p)| {
+            let town = &map.settlements[usize::from(p.from)].name;
+            let n = p.members.len();
+            let who = match p.purpose {
+                sim::Purpose::Migrants => "Migrants",
+            };
+            let going = if p.homeward {
+                format!("going home to {town}")
+            } else {
+                format!("from {town}")
+            };
+            let way = sim::direction(map.site, p.at());
+            format!(
+                "{who} {going}: {n} {}, {days} day{} away, {way}",
+                if n == 1 { "person" } else { "people" },
+                if days == 1 { "" } else { "s" },
+            )
+        })
+        .collect()
 }
 
 /// The register name, or the arrival number for a colony without people.

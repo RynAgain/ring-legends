@@ -76,6 +76,8 @@ pub enum Sex {
 pub enum Home {
     Town(SettlementId),
     Colony,
+    /// Walking with a party; the lineage pass leaves them be.
+    Road,
 }
 
 /// How a person left the living.
@@ -385,6 +387,40 @@ impl Register {
             }
         }
         out
+    }
+
+    /// A living person, their partner and their children under adult age,
+    /// those of them who share the person's home.
+    pub fn family(&self, id: PersonId) -> Vec<PersonId> {
+        let year = self.year;
+        let home = self.get(id).home;
+        let mut out = self.household(id);
+        let kids: Vec<PersonId> = out
+            .iter()
+            .flat_map(|&p| self.children(p))
+            .filter(|&c| {
+                let k = self.get(c);
+                k.alive() && k.home == home && k.age(year) < ADULT_AGE
+            })
+            .collect();
+        for k in kids {
+            if !out.contains(&k) {
+                out.push(k);
+            }
+        }
+        out.retain(|&p| self.get(p).alive() && self.get(p).home == home);
+        out
+    }
+
+    /// Living adults under old age at `home`.
+    pub fn adults_at(&self, home: Home) -> Vec<PersonId> {
+        let year = self.year;
+        (0..self.people.len() as PersonId)
+            .filter(|&id| {
+                let p = self.get(id);
+                p.alive() && p.home == home && (ADULT_AGE..OLD_AGE).contains(&p.age(year))
+            })
+            .collect()
     }
 
     pub fn children(&self, id: PersonId) -> impl Iterator<Item = PersonId> + '_ {

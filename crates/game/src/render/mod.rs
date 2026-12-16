@@ -8,8 +8,8 @@ mod pixel;
 pub use baked::Baked;
 pub use pixel::{BED_GHOST, dig_color, piece_color, zone_color};
 use sim::{
-    CHUNK, CropKind, DigKind, Furniture, ItemKind, Map, MaterialId, Piece, Pos, Priority, Shape,
-    Species, Tile, ZoneKind, material,
+    CHUNK, CropKind, DigKind, Furniture, ItemKind, LifeStage, Map, MaterialId, Piece, Pos,
+    Priority, Sex, Shape, Species, Tile, ZoneKind, material,
 };
 
 /// A look for the map. Tiles and creatures are drawn only from what the
@@ -23,8 +23,122 @@ pub trait Art: Send + Sync {
     /// Pixels per creature image edge.
     fn sprite_px(&self) -> usize;
     /// RGBA pixels, `sprite_px` square, transparent around the figure.
-    fn citizen(&self) -> Vec<u8>;
+    fn citizen(&self, look: CitizenLook) -> Vec<u8>;
     fn animal(&self, species: Species, tame: bool) -> Vec<u8>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Folk {
+    Men,
+    Dwarf,
+    Elf,
+    Orc,
+    Goblin,
+    StagWildblood,
+    HareWildblood,
+    BoarWildblood,
+}
+
+impl Folk {
+    pub const ALL: [Self; 8] = [
+        Self::Men,
+        Self::Dwarf,
+        Self::Elf,
+        Self::Orc,
+        Self::Goblin,
+        Self::StagWildblood,
+        Self::HareWildblood,
+        Self::BoarWildblood,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Outfit {
+    Tunic,
+    Apron,
+    Coat,
+    Leather,
+    Mail,
+    Plate,
+}
+
+impl Outfit {
+    pub const CIVILIAN: [Self; 3] = [Self::Tunic, Self::Apron, Self::Coat];
+    pub const ALL: [Self; 6] = [
+        Self::Tunic,
+        Self::Apron,
+        Self::Coat,
+        Self::Leather,
+        Self::Mail,
+        Self::Plate,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CitizenLook {
+    pub stage: LifeStage,
+    pub folk: Folk,
+    pub sex: Sex,
+    pub outfit: Outfit,
+}
+
+impl CitizenLook {
+    pub const STAGES: [LifeStage; 4] = [
+        LifeStage::Baby,
+        LifeStage::Child,
+        LifeStage::Adult,
+        LifeStage::Elder,
+    ];
+
+    pub const SEXES: [Sex; 2] = [Sex::Female, Sex::Male];
+
+    pub fn colony(stage: LifeStage, sex: Sex, outfit: Outfit) -> Self {
+        Self {
+            stage,
+            sex,
+            outfit,
+            folk: Folk::Men,
+        }
+    }
+
+    pub fn colony_variants() -> impl Iterator<Item = Self> {
+        Self::STAGES.into_iter().flat_map(|stage| {
+            Self::SEXES.into_iter().flat_map(move |sex| {
+                Outfit::CIVILIAN
+                    .into_iter()
+                    .map(move |outfit| Self::colony(stage, sex, outfit))
+            })
+        })
+    }
+}
+
+/// Adult sprites as a transparent grid. Rows follow folk and sex, and
+/// columns follow outfit order. Each cell is one sprite at native size.
+pub fn citizen_sheet(art: &impl Art) -> (usize, usize, Vec<u8>) {
+    let side = art.sprite_px();
+    let width = Outfit::ALL.len() * side;
+    let height = Folk::ALL.len() * CitizenLook::SEXES.len() * side;
+    let mut sheet = vec![0; width * height * 4];
+
+    for (row, (folk, sex)) in Folk::ALL
+        .into_iter()
+        .flat_map(|folk| CitizenLook::SEXES.map(|sex| (folk, sex)))
+        .enumerate()
+    {
+        for (col, outfit) in Outfit::ALL.into_iter().enumerate() {
+            let image = art.citizen(CitizenLook {
+                stage: LifeStage::Adult,
+                folk,
+                sex,
+                outfit,
+            });
+            for (y, pixels) in image.chunks_exact(side * 4).enumerate() {
+                let start = ((row * side + y) * width + col * side) * 4;
+                sheet[start..start + pixels.len()].copy_from_slice(pixels);
+            }
+        }
+    }
+    (width, height, sheet)
 }
 
 /// World units per tile edge. The camera, sprites and picking use these,
@@ -174,6 +288,25 @@ impl Around {
                 b | u32::from(w) << (i + 1)
             })
     }
+}
+
+/// Shore edges clockwise from north, followed by the four corners
+/// clockwise from northeast. Nearby water at a different height still
+/// reads as open water when a river or coast crosses a slope.
+fn shore_banks(map: &Map, p: Pos) -> u8 {
+    SIDES
+        .into_iter()
+        .chain([(1, -1), (1, 1), (-1, 1), (-1, -1)])
+        .enumerate()
+        .fold(0, |mask, (i, (dx, dy))| {
+            let neighbor = p.offset(dx, dy, 0);
+            let bank = [neighbor.up(), neighbor, neighbor.down()]
+                .into_iter()
+                .filter_map(|at| map.get(at))
+                .find(|tile| tile.shape() != Shape::Open)
+                .is_some_and(|tile| tile.revealed() && tile.shape() != Shape::Liquid);
+            mask | (u8::from(bank) << i)
+        })
 }
 
 /// Designations on level `z`, indexed by `y * width + x`.
@@ -333,9 +466,9 @@ fn draw_tiles(
     }
 }
 
-/// What a tile's pixels depend on: the tile, the tile below (seen through
-/// open space) and what lies over it. Equal keys draw equal pixels.
-type TileKey = (u32, u32, u32, Decor);
+/// The tile, the tile below, their surroundings and the things drawn
+/// over them. Equal keys draw equal pixels.
+type TileKey = (u32, u32, u32, u8, Decor);
 
 /// Remembers what each tile of one level looked like when last drawn, so
 /// only chunks with a changed tile are redrawn.
@@ -353,7 +486,7 @@ impl LevelCache {
         let fresh = self.z != Some(z) || self.keys.len() != (sx * sy) as usize;
         if fresh {
             self.z = Some(z);
-            self.keys = vec![(u32::MAX, u32::MAX, u32::MAX, Decor::default()); (sx * sy) as usize];
+            self.keys = vec![(0, 0, 0, 0, Decor::default()); (sx * sy) as usize];
         }
         let (cw, ch) = (sx / CHUNK, sy / CHUNK);
         let mut dirty = vec![fresh; (cw * ch) as usize];
@@ -361,8 +494,25 @@ impl LevelCache {
             for tx in 0..sx {
                 let i = (ty * sx + tx) as usize;
                 let p = Pos::new(tx, ty, z);
-                let bits = |p| map.get(p).map_or(0, |t: Tile| t.bits());
-                let key = (bits(p), bits(p.down()), Around::of(map, p).bits(), decor[i]);
+                let tile = map.get(p).expect("inside the map");
+                let below = map.get(p.down());
+                let water = if tile.revealed() && tile.shape() == Shape::Liquid {
+                    shore_banks(map, p)
+                } else if tile.revealed()
+                    && tile.shape() == Shape::Open
+                    && below.is_some_and(|t| t.revealed() && t.shape() == Shape::Liquid)
+                {
+                    shore_banks(map, p.down())
+                } else {
+                    0
+                };
+                let key = (
+                    tile.bits(),
+                    below.map_or(0, Tile::bits),
+                    Around::of(map, p).bits(),
+                    water,
+                    decor[i],
+                );
                 if self.keys[i] != key {
                     self.keys[i] = key;
                     dirty[((ty / CHUNK) * cw + tx / CHUNK) as usize] = true;
@@ -421,7 +571,7 @@ mod tests {
         fn sprite_px(&self) -> usize {
             1
         }
-        fn citizen(&self) -> Vec<u8> {
+        fn citizen(&self, _: CitizenLook) -> Vec<u8> {
             vec![255; 4]
         }
         fn animal(&self, _: Species, _: bool) -> Vec<u8> {
@@ -449,6 +599,24 @@ mod tests {
         assert_eq!(at(lx + 2, ly), 0);
         assert_eq!(at(lx - 1, ly), 0);
         assert!(out.chunks(4).all(|p| p[3] == 255));
+    }
+
+    #[test]
+    fn shoreline_changes_invalidate_the_water_chunk_across_a_boundary() {
+        let open = Tile::new(material::AIR, Shape::Open).with_revealed(true);
+        let bank = Tile::new(material::SOIL, Shape::Floor);
+        let water = Tile::new(material::WATER, Shape::Liquid).with_revealed(true);
+        let mut map = Map::new(3, 1, 1, open);
+        let p = Pos::new(CHUNK - 1, 4, 2);
+        let east = p.offset(1, 0, 0);
+        map.set(p, water);
+        map.set(east, bank);
+        let decor = vec![Decor::default(); (3 * CHUNK * CHUNK) as usize];
+        let mut cache = LevelCache::default();
+        assert_eq!(cache.dirty_chunks(&map, &decor, p.z).len(), 3);
+        assert!(cache.dirty_chunks(&map, &decor, p.z).is_empty());
+        map.set(east, bank.with_revealed(true));
+        assert_eq!(cache.dirty_chunks(&map, &decor, p.z), [(0, 0), (1, 0)]);
     }
 
     #[test]

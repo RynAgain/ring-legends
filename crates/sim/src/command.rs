@@ -1,6 +1,7 @@
 use crate::{
     AnimalId, AnimalOrder, CitizenId, CropKind, Furniture, Housing, ItemId, ItemKind, JobId, Link,
-    MaterialId, Need, PersonId, Piece, Pos, Quality, Species, Stamp, ZoneId, ZoneKind,
+    MaterialId, Need, PartyId, PersonId, Piece, Pos, Purpose, Quality, SettlementId, Species,
+    Stamp, ZoneId, ZoneKind,
 };
 
 #[derive(
@@ -538,6 +539,28 @@ pub enum Event {
     ItemStored {
         item: ItemId,
         at: Pos,
+    },
+    /// A party left a town for the colony.
+    PartySetOut {
+        party: PartyId,
+        purpose: Purpose,
+        from: SettlementId,
+        count: u16,
+    },
+    /// Migrants walked onto the map; each also has a `CitizenSpawned`.
+    MigrantsArrived {
+        from: SettlementId,
+        at: Pos,
+        count: u16,
+    },
+    /// A party found no edge to walk onto and went home.
+    PartyTurnedBack {
+        party: PartyId,
+    },
+    /// A party reached the town it set out from.
+    PartyHome {
+        party: PartyId,
+        from: SettlementId,
     },
 }
 

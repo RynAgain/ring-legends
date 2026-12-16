@@ -10,7 +10,10 @@ mod items;
 mod needs;
 mod rooms;
 mod stamps;
+mod travel;
 mod trees;
+
+pub use travel::{MIGRANT_CHANCE, MIGRANT_GOODWILL, MIGRANT_MAX, MIGRANT_STANDING};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -46,8 +49,8 @@ pub use trees::{
 use crate::path::Search;
 use crate::reach::Reach;
 use crate::{
-    Area, Command, DAY_TICKS, DigKind, DigOrder, Event, Id, Labors, Map, PersonId, Pos, Priority,
-    Register, Select, Shape, Store, Tile, WorldMap, material,
+    Area, Command, DAY_TICKS, DigKind, DigOrder, Event, Home, Id, Labors, Map, PartyId, PersonId,
+    Pos, Priority, Register, Select, Shape, Store, Tile, WorldMap, material,
 };
 
 /// Ticks a citizen waits between steps.
@@ -172,6 +175,11 @@ pub enum Violation {
     LaborTooYoung {
         citizen: CitizenId,
     },
+    /// A party is not walking a region it can cross, or a member's home
+    /// is not the road.
+    PartyStalled {
+        party: PartyId,
+    },
 }
 
 impl fmt::Display for Violation {
@@ -205,6 +213,9 @@ impl fmt::Display for Violation {
                 )
             }
             Violation::RegionMismatch => write!(f, "walkable regions are out of date"),
+            Violation::PartyStalled { party } => {
+                write!(f, "party {party} is not on its way")
+            }
             Violation::LaborTooYoung { citizen } => {
                 write!(
                     f,
@@ -1075,6 +1086,15 @@ impl World {
     }
 
     pub fn check_invariants(&self) -> Result<(), Violation> {
+        for party in &self.world_map.parties {
+            let on_road = party
+                .members
+                .iter()
+                .all(|&m| self.people.get(m).home == Home::Road);
+            if !party.moving(&self.world_map) || party.arrived() || !on_road {
+                return Err(Violation::PartyStalled { party: party.id });
+            }
+        }
         for (cid, c) in self.citizens.iter() {
             if self.allowed_labors(cid).and(c.labors) != c.labors {
                 return Err(Violation::LaborTooYoung { citizen: cid });
@@ -1184,6 +1204,14 @@ impl World {
         h.write(self.world_map.settlements.len() as u64);
         for &s in &self.world_map.standing {
             h.write(s as u64);
+        }
+        h.write(u64::from(self.world_map.next_party));
+        for party in &self.world_map.parties {
+            h.write(u64::from(party.id));
+            h.write(party.members.len() as u64);
+            h.write(party.leg as u64);
+            h.write(u64::from(party.days_left));
+            h.write(u64::from(party.homeward));
         }
         for t in self.map.tiles() {
             h.write(u64::from(t.bits()));

@@ -7,8 +7,9 @@
 //! with the loaded copy; the final hash must match a run without it.
 //! `--csv DIR` writes per-window tick timings and save timings there.
 //! `--chunks N` sets the map to N by N chunks a level (default 4).
-//! `--births true` makes the citizens people of a register, so they age,
-//! pair and have children, and reports how many.
+//! `--births true` makes the citizens people of a world's towns, so they
+//! age, pair and have children, and friendly towns send migrants, and
+//! reports how many.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -16,9 +17,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use sim::{
-    AnimalOrder, Area, CHUNK, Command, CropKind, DigKind, DigOrder, Event, Furniture, Housing,
-    HousingRule, Labors, Link, Map, Pos, Priority, Register, Rng, Select, Species, Stamp,
-    WorkshopKind, World, ZoneKind, material,
+    ATLAS_SIZES, AnimalOrder, Area, Atlas, CHUNK, Command, CropKind, DigKind, DigOrder, Event,
+    Furniture, Housing, HousingRule, Labors, Link, Map, Pos, Priority, Rng, Select, Species, Stamp,
+    WorkshopKind, World, WorldMap, ZoneKind, material,
 };
 
 struct Args {
@@ -87,6 +88,7 @@ struct Report {
     paired: u64,
     babies: u64,
     away: u64,
+    migrants: u64,
     /// Animals that wandered in from the map edge.
     arrived: u64,
     /// Crop units harvested under the sky and underground.
@@ -171,9 +173,18 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         }
     }
     let people = if args.births {
-        let reg = Register::lineage(seed, 6);
-        let party = reg.party(args.citizens as usize, &mut Rng::new(seed), &[]);
-        world.set_people(reg);
+        let atlas = Atlas::generate(seed, ATLAS_SIZES[0]);
+        let site = (0..atlas.size * atlas.size)
+            .map(|i| (i % atlas.size, i / atlas.size))
+            .find(|&(x, y)| atlas.can_settle(x, y))
+            .expect("a site to settle");
+        let party = atlas
+            .people
+            .party(args.citizens as usize, &mut Rng::new(seed), &[]);
+        let mut map = WorldMap::new(&atlas, site);
+        map.welcome(party.iter().map(|&p| atlas.people.get(p).home));
+        world.set_world_map(map);
+        world.set_people(atlas.people);
         party
     } else {
         Vec::new()
@@ -206,6 +217,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut paired = 0;
     let mut babies = 0;
     let mut away = 0;
+    let mut migrants = 0;
     let mut arrived = 0;
     let mut sunroot = 0;
     let mut dimcap = 0;
@@ -567,6 +579,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 Event::Paired { .. } => paired += 1,
                 Event::CitizenBorn { .. } => babies += 1,
                 Event::CitizenSpiritedAway { .. } => away += 1,
+                Event::MigrantsArrived { count, .. } => migrants += u64::from(*count),
                 Event::BedroomAssigned { .. } => claimed += 1,
                 Event::Built { .. } => built += 1,
                 Event::Crafted {
@@ -619,6 +632,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         paired,
         babies,
         away,
+        migrants,
         arrived,
         sunroot,
         dimcap,
@@ -686,8 +700,8 @@ fn main() -> ExitCode {
                 }
                 if args.births {
                     eprintln!(
-                        "seed {seed}: {} paired, {} born, {} spirited away",
-                        r.paired, r.babies, r.away
+                        "seed {seed}: {} paired, {} born, {} spirited away, {} migrants",
+                        r.paired, r.babies, r.away, r.migrants
                     );
                 }
                 let over = args

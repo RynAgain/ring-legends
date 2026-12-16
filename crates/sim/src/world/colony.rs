@@ -91,7 +91,8 @@ impl World {
 
     /// The world's daily step. Elders may die of age on any day, at the
     /// yearly odds spread over the year. Each season the colony's standing
-    /// with every faction eases toward neutral. At the turn of the year
+    /// with every faction eases toward neutral and towns may send migrants.
+    /// Parties walk a day. At the turn of the year
     /// the rest of the register lives a year off the map.
     pub(super) fn pass_day(&mut self) {
         let year = self.people.year;
@@ -107,11 +108,23 @@ impl World {
         for id in dying {
             self.kill(id, Death::OldAge);
         }
+        self.travel();
         if self.tick.is_multiple_of(SEASON_TICKS) {
             self.world_map.drift();
+            self.send_migrants();
         }
         if self.tick.is_multiple_of(YEAR_TICKS) {
-            let kept: Vec<PersonId> = self.citizens.iter().filter_map(|(_, c)| c.person).collect();
+            let kept: Vec<PersonId> = self
+                .citizens
+                .iter()
+                .filter_map(|(_, c)| c.person)
+                .chain(
+                    self.world_map
+                        .parties
+                        .iter()
+                        .flat_map(|p| p.members.clone()),
+                )
+                .collect();
             self.people
                 .pass_year(&mut Rng::mixed(self.tick ^ YEAR_SALT), &kept);
             self.come_of_age();
@@ -201,34 +214,41 @@ impl World {
         }
     }
 
-    /// Babies are carried: each stays with their mother if she is in the
-    /// colony.
+    /// The mother carrying a baby, when both are in the colony.
+    pub fn baby_carrier(&self, citizen: CitizenId) -> Option<CitizenId> {
+        if self.stage_of(citizen) != LifeStage::Baby {
+            return None;
+        }
+        let person = self.citizens.get(citizen)?.person?;
+        let mother = self.people.get(person).mother?;
+        self.citizens
+            .iter()
+            .find(|(_, c)| c.person == Some(mother))
+            .map(|(id, _)| id)
+    }
+
     pub(super) fn carry_babies(&mut self) {
         for index in 0..self.citizens.slot_count() {
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
             };
-            if self.stage_of(cid) != LifeStage::Baby {
-                continue;
-            }
-            let person = self
-                .citizens
-                .get(cid)
-                .expect("live")
-                .person
-                .expect("babies are people");
-            let Some(mother) = self.people.get(person).mother else {
-                continue;
-            };
-            let held = self
-                .citizens
-                .iter()
-                .find(|(_, c)| c.person == Some(mother))
-                .map(|(_, m)| m.pos);
-            if let Some(at) = held {
+            if let Some(carrier) = self.baby_carrier(cid) {
+                let at = self.citizens.get(carrier).expect("live").pos;
                 self.citizens.get_mut(cid).expect("live").pos = at;
             }
         }
+    }
+
+    /// The tiles round the edge of the map, clockwise from the north-west
+    /// corner.
+    pub(super) fn edge(&self) -> Vec<(i32, i32)> {
+        let (sx, sy, _) = self.map.size();
+        (0..sx)
+            .map(|x| (x, 0))
+            .chain((1..sy).map(|y| (sx - 1, y)))
+            .chain((0..sx - 1).rev().map(|x| (x, sy - 1)))
+            .chain((1..sy - 1).rev().map(|y| (0, y)))
+            .collect()
     }
 
     /// Marks the colony lost when the last citizen is gone.
@@ -243,13 +263,7 @@ impl World {
     /// random point along the edge. They are people from the register
     /// not already in the colony, as many as it has.
     pub(super) fn send_settlers(&mut self, count: u16, provisions: &[(MaterialId, u16)]) {
-        let (sx, sy, _) = self.map.size();
-        let edge: Vec<(i32, i32)> = (0..sx)
-            .map(|x| (x, 0))
-            .chain((1..sy).map(|y| (sx - 1, y)))
-            .chain((0..sx - 1).rev().map(|x| (x, sy - 1)))
-            .chain((1..sy - 1).rev().map(|y| (0, y)))
-            .collect();
+        let edge = self.edge();
         let mut rng = Rng::mixed(self.tick ^ SETTLE_SALT);
         let start = rng.range_i32(0, edge.len() as i32) as usize;
         let Some(at) = (0..edge.len())

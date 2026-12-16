@@ -7,6 +7,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use crate::atlas::{Atlas, Biome, hash, place_name};
+use crate::party::Party;
 use crate::people::Home;
 
 pub type SettlementId = u16;
@@ -220,6 +221,9 @@ pub struct WorldMap {
     pub relations: Relations,
     /// How each faction stands with the colony, -100 to 100.
     pub standing: Vec<i8>,
+    /// Parties on their way to the colony or home from it.
+    pub parties: Vec<Party>,
+    pub next_party: u32,
 }
 
 impl WorldMap {
@@ -237,6 +241,8 @@ impl WorldMap {
             factions: atlas.factions.clone(),
             relations: atlas.relations.clone(),
             standing: vec![0; atlas.factions.len()],
+            parties: Vec::new(),
+            next_party: 0,
         };
         map.days_away = map
             .settlements
@@ -274,17 +280,34 @@ impl WorldMap {
     /// eight neighbouring regions and paying for each region entered. None
     /// when water cuts them off.
     pub fn travel_days(&self, from: (u32, u32), to: (u32, u32)) -> Option<u32> {
+        let route = self.route(from, to)?;
+        Some(
+            route[1..]
+                .iter()
+                .map(|&(x, y)| u32::from(self.crossing(x, y)))
+                .sum(),
+        )
+    }
+
+    /// The regions on the quickest way from `from` to `to`, both included.
+    pub fn route(&self, from: (u32, u32), to: (u32, u32)) -> Option<Vec<(u32, u32)>> {
         if self.days.is_empty() {
             return None;
         }
         let index = |(x, y): (u32, u32)| (y * self.size + x) as usize;
         let mut best = vec![u32::MAX; self.days.len()];
+        let mut came = vec![from; self.days.len()];
         let mut open = BinaryHeap::new();
         best[index(from)] = 0;
         open.push(Reverse((0, from)));
         while let Some(Reverse((d, at))) = open.pop() {
             if at == to {
-                return Some(d);
+                let mut route = vec![to];
+                while *route.last().expect("not empty") != from {
+                    route.push(came[index(*route.last().expect("not empty"))]);
+                }
+                route.reverse();
+                return Some(route);
             }
             if d > best[index(at)] {
                 continue;
@@ -294,6 +317,7 @@ impl WorldMap {
                 let next = d + u32::from(cost);
                 if cost > 0 && next < best[index(n)] {
                     best[index(n)] = next;
+                    came[index(n)] = at;
                     open.push(Reverse((next, n)));
                 }
             }
