@@ -283,3 +283,107 @@ impl World {
         edge.into_iter().find_map(|(x, y)| self.ground(x, y))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ATLAS_SIZES, Atlas, Folk, Gone, Map, Register, SEASON_TICKS, Violation, WorldMap};
+
+    fn world() -> (Atlas, World) {
+        let a = Atlas::generate(3, ATLAS_SIZES[0]);
+        let site = (0..a.size * a.size)
+            .map(|i| (i % a.size, i / a.size))
+            .find(|&(x, y)| a.can_settle(x, y) && WorldMap::new(&a, (x, y)).days_away[0].is_some())
+            .expect("a site town 0 can reach");
+        let mut w = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
+        w.set_migration(false);
+        w.set_world_map(WorldMap::new(&a, site));
+        w.set_people(a.people.clone());
+        (a, w)
+    }
+
+    fn defectors_from(w: &mut World, town: SettlementId) -> Party {
+        let t = &w.world_map.settlements[usize::from(town)];
+        let route = w.world_map.route((t.x, t.y), w.world_map.site).unwrap();
+        let pick = w.people.adults_at(Home::Town(town))[0];
+        w.people.resettle(pick, Home::Road, Allegiance::Independent);
+        Party::new(
+            0,
+            Purpose::Defectors(Shelter::Colony),
+            vec![pick],
+            town,
+            route,
+            &w.world_map,
+        )
+    }
+
+    #[test]
+    fn a_town_under_ten_loses_nobody() {
+        let (_, mut w) = world();
+        let mut adults = 0;
+        for p in w.people.living() {
+            if w.people.get(p).home != Home::Town(0) {
+                continue;
+            }
+            if adults < 9 && w.people.adults_at(Home::Town(0)).contains(&p) {
+                adults += 1;
+            } else {
+                w.people.end(p, Gone::Died);
+            }
+        }
+        assert_eq!(w.people.living_at(Home::Town(0)), 9);
+        for season in 1..300 {
+            w.tick = season * SEASON_TICKS;
+            w.send_defectors();
+        }
+        assert!(w.world_map.parties.iter().all(|p| p.from != 0));
+        assert!(w.world_map.parties.iter().any(|p| p.from != 0));
+    }
+
+    #[test]
+    fn a_town_takes_defectors_only_while_it_has_room() {
+        let (_, w) = world();
+        let room = TOWN_ROOM - w.people.living_at(Home::Town(1));
+        assert!(w.town_has_room(1, room));
+        assert!(!w.town_has_room(1, room + 1));
+    }
+
+    #[test]
+    fn folk_is_part_of_the_world_state() {
+        let hash = |folk| {
+            let mut w = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
+            w.set_people(Register::seeded_lineage(
+                7,
+                &[(folk, Allegiance::Independent); 3],
+            ));
+            w.state_hash()
+        };
+        assert_ne!(hash(Folk::Men), hash(Folk::Dwarf));
+    }
+
+    #[test]
+    fn defectors_on_the_road_belong_to_no_faction() {
+        let (_, mut w) = world();
+        let party = defectors_from(&mut w, 0);
+        let member = party.members[0];
+        w.world_map.parties.push(party);
+        assert_eq!(w.check_invariants(), Ok(()));
+        w.people
+            .resettle(member, Home::Road, Allegiance::Faction(0));
+        assert_eq!(
+            w.check_invariants(),
+            Err(Violation::PartyStalled { party: 0 })
+        );
+    }
+
+    #[test]
+    fn nobody_on_the_road_is_spawned_on_the_map() {
+        let (_, mut w) = world();
+        let party = defectors_from(&mut w, 0);
+        let member = party.members[0];
+        w.world_map.parties.push(party);
+        w.spawn_person(Pos::new(8, 8, 10), member);
+        assert!(w.citizens.is_empty());
+        assert_eq!(w.people.get(member).home, Home::Road);
+    }
+}
