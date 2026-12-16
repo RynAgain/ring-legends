@@ -231,3 +231,36 @@ fn founders_bring_goodwill_up_to_a_cap_and_it_fades_each_season() {
     assert_eq!(world.world_map().standing[0], MOST_GOODWILL - 2);
     assert_eq!(world.world_map().standing[1], -1);
 }
+
+#[test]
+fn about_one_faction_for_every_three_towns() {
+    for (n, want) in [(1, 1), (2, 2), (6, 2), (7, 3), (12, 4), (24, 8), (30, 8)] {
+        let mut towns: Vec<sim::Settlement> = (0..n)
+            .map(|i| sim::Settlement {
+                name: String::new(),
+                kind: sim::SettlementKind::Town,
+                x: i * 10,
+                y: 0,
+                faction: 0,
+            })
+            .collect();
+        let (factions, _) = form_factions(1, &mut towns);
+        assert_eq!(factions.len(), want, "{n} towns");
+    }
+}
+
+#[test]
+fn standing_is_part_of_the_world_state() {
+    let a = atlas(3);
+    let site = (0..a.size * a.size)
+        .map(|i| (i % a.size, i / a.size))
+        .find(|&(x, y)| a.can_settle(x, y))
+        .unwrap();
+    let mut world = World::new(sim::Map::layered(1, 1, 1, 10, &mut sim::Rng::new(1)));
+    world.set_world_map(WorldMap::new(&a, site));
+    let before = world.state_hash();
+    let mut map = world.world_map().clone();
+    map.standing[0] += 1;
+    world.set_world_map(map);
+    assert_ne!(world.state_hash(), before);
+}

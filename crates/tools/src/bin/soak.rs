@@ -173,11 +173,17 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         }
     }
     let people = if args.births {
-        let atlas = Atlas::generate(seed, ATLAS_SIZES[0]);
+        let atlas = Atlas::generate(seed, ATLAS_SIZES[2]);
         let site = (0..atlas.size * atlas.size)
             .map(|i| (i % atlas.size, i / atlas.size))
-            .find(|&(x, y)| atlas.can_settle(x, y))
-            .expect("a site to settle");
+            .find(|&(x, y)| {
+                atlas.can_settle(x, y)
+                    && WorldMap::new(&atlas, (x, y))
+                        .days_away
+                        .iter()
+                        .any(Option::is_some)
+            })
+            .expect("a site a town can reach");
         let party = atlas
             .people
             .party(args.citizens as usize, &mut Rng::new(seed), &[]);

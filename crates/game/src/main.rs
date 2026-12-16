@@ -3142,6 +3142,41 @@ mod tests {
     }
 
     #[test]
+    fn the_world_panel_lists_factions_by_their_nearest_town() {
+        let atlas = sim::Atlas::generate(5, 65);
+        let plan = founding::Plan::standard(&atlas.people, 3);
+        let nearest = |map: &sim::WorldMap, f: &sim::Faction| {
+            f.towns
+                .iter()
+                .filter_map(|&t| map.days_away[usize::from(t)])
+                .min()
+                .unwrap_or(u32::MAX)
+        };
+        let site = (0..atlas.size * atlas.size)
+            .map(|i| (i % atlas.size, i / atlas.size))
+            .filter(|&(x, y)| atlas.can_settle(x, y))
+            .find(|&s| {
+                let map = sim::WorldMap::new(&atlas, s);
+                let d: Vec<u32> = map.factions.iter().map(|f| nearest(&map, f)).collect();
+                d.windows(2).any(|w| w[0] > w[1])
+            })
+            .expect("a site nearer a later faction");
+        let sim = site_sim(&atlas, site, AREA, &plan);
+        let map = sim.world.world_map();
+        let mut want: Vec<&sim::Faction> = map.factions.iter().collect();
+        want.sort_by_key(|f| nearest(map, f));
+        let heads: Vec<String> = panel_lines(&sim, Panel::World)
+            .into_iter()
+            .map(|(_, l)| l)
+            .filter(|l| l.starts_with("Realm of "))
+            .collect();
+        assert_eq!(heads.len(), want.len());
+        for (head, f) in heads.iter().zip(want) {
+            assert!(head.starts_with(&format!("{}:", f.name)), "{head}");
+        }
+    }
+
+    #[test]
     fn the_world_panel_lists_towns_nearest_first() {
         let atlas = sim::Atlas::generate(5, 65);
         let site = site::start(&atlas);
