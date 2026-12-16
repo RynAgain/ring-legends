@@ -11,6 +11,7 @@ mod needs;
 mod rooms;
 mod stamps;
 mod trees;
+mod water;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -42,6 +43,7 @@ pub use trees::{
     CROWDED, FELL_TICKS, FELL_TRIPS_PER_PASS, Fell, GROW_PERIOD, GROWN_AT, SAPLING_WOOD,
     SEED_RANGE, SPROUT_TRIES, TREE_WOOD, Tree,
 };
+pub use water::{WELL_DEPTH, WELL_REACH};
 
 use crate::path::Search;
 use crate::reach::Reach;
@@ -268,6 +270,8 @@ pub struct World {
     housing: Housing,
     /// Rooms and reach versions housing was last assigned at.
     housed: Option<(u64, u64)>,
+    #[serde(skip)]
+    water: water::Water,
     /// Sites of placed stamps, waiting for their dig.
     planned_sites: BTreeMap<Pos, Furniture>,
     #[serde(skip)]
@@ -335,6 +339,7 @@ impl World {
             placed: BTreeMap::new(),
             housing: Housing::default(),
             housed: None,
+            water: water::Water::default(),
             planned_sites: BTreeMap::new(),
             scratch_path: Vec::new(),
             pending: Vec::new(),
@@ -357,6 +362,7 @@ impl World {
     pub(crate) fn rebuild_scratch(&mut self) {
         self.search = Search::new(self.map.volume());
         self.reach = Reach::new(&self.map);
+        self.water = water::Water::default();
     }
 
     /// Turns wild herds arriving from the map edge on or off.

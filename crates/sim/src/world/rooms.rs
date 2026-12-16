@@ -18,6 +18,8 @@ pub enum Furniture {
     Chair,
     /// Set up from a table item.
     Table,
+    /// Draws on water below. See [`super::WELL_REACH`].
+    Well,
 }
 
 impl Furniture {
@@ -28,6 +30,7 @@ impl Furniture {
             Furniture::Workshop(kind) => 1 + kind as u64,
             Furniture::Chair => 100,
             Furniture::Table => 101,
+            Furniture::Well => 102,
         }
     }
 }
@@ -96,6 +99,7 @@ impl World {
                 .map
                 .get(at)
                 .is_some_and(|t| t.revealed() && t.shape() == Shape::Floor);
+            let fits = fits && (piece != Furniture::Well || self.well_fits(at));
             let taken = self.furniture.contains_key(&at)
                 || self.trees.contains_key(&at)
                 || self.farms.contains_key(&at);

@@ -18,14 +18,17 @@ pub(crate) fn top_line(sim: &Sim, view: &View) -> String {
         d => format!("{d} above the surface"),
     };
     let supply = |need: Need| -> u32 { need.relief().iter().map(|&m| world.stock(m)).sum() };
+    let drink = match world.water_in_reach() {
+        true => format!("{} and water", supply(Need::Thirst)),
+        false => supply(Need::Thirst).to_string(),
+    };
     format!(
-        "{} day {}, year {}     {speed}     {depth}     Citizens {}     Food {}     Drink {}",
+        "{} day {}, year {}     {speed}     {depth}     Citizens {}     Food {}     Drink {drink}",
         season_name(world.season()),
         world.day(),
         world.year(),
         world.citizens().len(),
         supply(Need::Hunger),
-        supply(Need::Thirst),
     )
 }
 
@@ -595,6 +598,12 @@ pub(crate) fn stock_text(sim: &Sim) -> String {
         ("Drink", &[material::DRINK]),
         ("Brew", &[material::BREW]),
     ]);
+    let water = format!(
+        "  {:<12} {:>5}",
+        "Water",
+        if world.water_in_reach() { "yes" } else { "no" }
+    );
+    let food = format!("{food}\n{water}");
     let goods = count(&[
         ("Wood", &[material::WOOD]),
         ("Blocks", &[material::BLOCK]),

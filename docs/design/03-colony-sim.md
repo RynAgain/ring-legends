@@ -10,7 +10,7 @@
   - Citizens have thoughts about their prosthetic (proud of a fine one, ashamed of a crude one). Prosthetics wear, can break in combat, and keep their own history like any item.
 - **Mind:** personality traits, values, relationships, memories (tied to real events), and mood from recent thoughts. Every mood modifier is listed with its source.
 - **Skills:** learned by doing, reading or being taught. Skills rust when unused.
-- **Needs:** food, drink, sleep, social, faith, beauty, *knowledge* (scholarly types get unhappy without books).
+- **Needs** (drink is also met from rivers, lakes and wells, see 14 step 5): food, drink, sleep, social, faith, beauty, *knowledge* (scholarly types get unhappy without books).
 
 ## Losing and reclaiming
 

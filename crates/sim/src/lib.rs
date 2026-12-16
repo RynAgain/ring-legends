@@ -53,5 +53,5 @@ pub use world::{
     PLANT_TICKS, Part, Piece, Pile, Plot, Product, Quality, REST_PER_TICK, ROT_PERIOD, ROT_SHARE,
     Recipe, SAPLING_WOOD, SEASON_TICKS, SEED_RANGE, SHOT_RANGE, SPROUT_TRIES, STOCKPILE_CAPACITY,
     Season, Site, Species, Stage, Stock, TAME_TICKS, THINK_PERIOD, TREE_WOOD, Tree, Violation,
-    WILD_CAP, Workshop, WorkshopKind, World, Zone, ZoneId, ZoneKind,
+    WELL_DEPTH, WELL_REACH, WILD_CAP, Workshop, WorkshopKind, World, Zone, ZoneId, ZoneKind,
 };
