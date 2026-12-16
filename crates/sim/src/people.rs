@@ -87,6 +87,12 @@ pub enum Folk {
 }
 
 impl Folk {
+    /// Whether the peoples of the world generally dislike this folk. A seam
+    /// only: no opinion system reads it yet (see 14, step 7).
+    pub fn disliked(self) -> bool {
+        self == Folk::Goblin
+    }
+
     pub const ALL: [Self; 8] = [
         Self::Men,
         Self::Dwarf,
@@ -200,6 +206,10 @@ pub struct Register {
     pub year: i32,
     /// The world's seed, for what is drawn from a person's id.
     pub seed: u64,
+    /// Settlements that are goblin warrens: nobody whose home is one may
+    /// be picked as a founder (see 14).
+    #[serde(default)]
+    pub warrens: Vec<SettlementId>,
 }
 
 impl Register {
@@ -601,7 +611,10 @@ impl Register {
         let mut pool: Vec<PersonId> = (0..self.people.len() as PersonId)
             .filter(|&id| {
                 let p = self.get(id);
-                p.alive() && (ADULT_AGE..OLD_AGE).contains(&p.age(year))
+                p.alive()
+                    && !p.demon
+                    && !matches!(p.home, Home::Town(t) if self.warrens.contains(&t))
+                    && (ADULT_AGE..OLD_AGE).contains(&p.age(year))
             })
             .collect();
         let mut out = Vec::new();
@@ -963,6 +976,7 @@ mod tests {
             kids: vec![0, 0],
             year: PAIRING_AGE - 1,
             seed: 0,
+            warrens: Vec::new(),
         };
         assert!(!r.can_pair(0, 1));
         r.year += 1;

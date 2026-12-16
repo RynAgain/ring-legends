@@ -639,3 +639,192 @@ fn the_hash_sees_when_the_colony_became_famous() {
     world.set_world_map(map);
     assert_ne!(world.state_hash(), h);
 }
+
+#[test]
+fn only_goblins_not_demons_or_warren_dwellers_are_founders() {
+    for seed in 0..6 {
+        let a = Atlas::generate(seed, ATLAS_SIZES[0]);
+        assert!(!a.people.warrens.is_empty());
+        let warrens: Vec<u16> = a
+            .settlements
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.kind == SettlementKind::Warren)
+            .map(|(i, _)| i as u16)
+            .collect();
+        assert_eq!(a.people.warrens, warrens);
+        let all = a.people.party(100_000, &mut sim::Rng::new(seed), &[]);
+        assert!(!all.is_empty());
+        let mut goblin_elsewhere = false;
+        for &id in &all {
+            let p = a.people.get(id);
+            assert!(!p.demon, "a demon is a founder");
+            if let Home::Town(t) = p.home {
+                assert!(!warrens.contains(&t), "a warren goblin is a founder");
+            }
+            goblin_elsewhere |= p.folk == Folk::Goblin;
+        }
+        assert!(!goblin_elsewhere || all.len() > 1);
+        let mut reg = a.people.clone();
+        let g = warrens
+            .iter()
+            .flat_map(|&w| reg.adults_at(Home::Town(w)))
+            .find(|&id| !reg.get(id).demon)
+            .expect("a warren adult");
+        reg.set_home(g, Home::Town(0));
+        let all = reg.party(100_000, &mut sim::Rng::new(seed), &[]);
+        assert!(all.contains(&g), "a goblin living in a town may found");
+        reg.set_home(g, Home::Road);
+        assert!(
+            reg.party(100_000, &mut sim::Rng::new(seed), &[])
+                .contains(&g)
+        );
+    }
+}
+
+#[test]
+fn goblins_are_generally_disliked_and_nobody_else_is() {
+    for folk in [
+        Folk::Men,
+        Folk::Dwarf,
+        Folk::Elf,
+        Folk::Orc,
+        Folk::StagWildblood,
+        Folk::HareWildblood,
+        Folk::BoarWildblood,
+    ] {
+        assert!(!folk.disliked(), "{folk:?}");
+    }
+    assert!(Folk::Goblin.disliked());
+}
+
+#[test]
+fn founders_and_migrants_give_a_warren_faction_no_goodwill() {
+    let a = Atlas::generate(3, ATLAS_SIZES[0]);
+    let mut map = WorldMap::new(&a, (0, 0));
+    let before = map.standing.clone();
+    let homes: Vec<Home> = a
+        .settlements
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.kind == SettlementKind::Warren)
+        .map(|(i, _)| Home::Town(i as u16))
+        .collect();
+    assert!(!homes.is_empty());
+    map.welcome(homes.iter().copied().cycle().take(40));
+    assert_eq!(map.standing, before);
+    for (f, faction) in a.factions.iter().enumerate() {
+        if faction.is_warren() {
+            assert!(map.hostile(f as u16));
+        }
+    }
+}
+
+type Watched = (Vec<(u16, Vec<u32>)>, Vec<(u16, u16)>);
+
+/// A world with the colony far from the towns, running `seasons` seasons,
+/// returning the defector parties that set out (from, members).
+fn watch_defectors(
+    mut world: sim::World,
+    seasons: u64,
+    mut each_day: impl FnMut(&mut sim::World),
+) -> Watched {
+    let mut out = Vec::new();
+    let mut settled = Vec::new();
+    let mut last_day = u64::MAX;
+    for _ in 0..sim::SEASON_TICKS * seasons {
+        world.step();
+        let day = world.tick() / DAY_TICKS;
+        if day != last_day {
+            last_day = day;
+            each_day(&mut world);
+        }
+        for e in world.events().to_vec() {
+            if let sim::Event::DefectorsSettled { from, town, .. } = e {
+                settled.push((from, town));
+            }
+            if let sim::Event::PartySetOut {
+                party,
+                purpose: sim::Purpose::Defectors(_),
+                from,
+                ..
+            } = e
+                && let Some(p) = world.parties().iter().find(|p| p.id == party)
+            {
+                out.push((from, p.members.clone()));
+            }
+        }
+    }
+    (out, settled)
+}
+
+fn full_warren_world(a: &Atlas, f: usize) -> sim::World {
+    let mut world = ruled_world(a);
+    let mut reg = a.people.clone();
+    let seat = a.factions[f].towns[0];
+    let adults = reg.adults_at(Home::Town(seat));
+    assert!(adults.len() >= 2);
+    for &t in &a.factions[f].towns {
+        let have = reg.living_at(Home::Town(t));
+        assert!(have > 0);
+    }
+    world.set_people(std::mem::take(&mut reg));
+    world
+}
+
+#[test]
+fn no_goblin_defects_while_a_demon_rules_and_some_do_once_it_is_gone() {
+    let a = (0..8)
+        .map(|s| Atlas::generate(s, ATLAS_SIZES[0]))
+        .find(|a| {
+            a.factions.iter().any(|fa| {
+                fa.is_warren()
+                    && fa
+                        .towns
+                        .iter()
+                        .any(|&t| a.people.living_at(Home::Town(t)) >= 10)
+            })
+        })
+        .expect("a warren with 10 living");
+    let f = a.factions.iter().position(|f| f.is_warren()).unwrap();
+    let warren_towns = &a.factions[f].towns;
+    let demon = a.factions[f].ruler.unwrap();
+    assert!(a.people.get(demon).demon);
+
+    let world = full_warren_world(&a, f);
+    let (early, _) = watch_defectors(world, 60, |_| {});
+    assert!(
+        early.iter().all(|(from, _)| !a
+            .people
+            .warrens
+            .iter()
+            .any(|w| w == from && a.settlements[usize::from(*w)].faction == f as u16)),
+        "a goblin defected under a demon"
+    );
+
+    let mut world = full_warren_world(&a, f);
+    let mut reg = world.people().clone();
+    reg.end(demon, sim::Gone::Died);
+    world.set_people(reg);
+    let (late, settled) = watch_defectors(world, 120, |_| {});
+    let from_warrens: Vec<_> = late
+        .iter()
+        .filter(|(from, _)| warren_towns.contains(from))
+        .collect();
+    assert!(!from_warrens.is_empty(), "no goblin household defected");
+    for (_, members) in &from_warrens {
+        for &m in members {
+            assert!((m as usize) >= a.people.len() || !a.people.get(m).demon);
+        }
+    }
+    for &(from, town) in &settled {
+        assert_eq!(a.settlements[usize::from(town)].kind, SettlementKind::Town);
+        if warren_towns.contains(&from) {
+            assert_ne!(a.settlements[usize::from(town)].faction, f as u16);
+        }
+    }
+    assert!(
+        settled.iter().any(|(from, _)| warren_towns.contains(from)),
+        "no warren household settled in a town: {settled:?}"
+    );
+}

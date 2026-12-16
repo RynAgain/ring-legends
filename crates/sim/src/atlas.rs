@@ -211,6 +211,13 @@ impl Atlas {
             .collect();
         atlas.settlements = towns.into_iter().chain(warrens).collect();
         atlas.people = Register::seeded_lineage(seed, &founders);
+        atlas.people.warrens = atlas
+            .settlements
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.kind == crate::SettlementKind::Warren)
+            .map(|(i, _)| i as crate::SettlementId)
+            .collect();
         atlas.choose_laws();
         atlas.crown_rulers();
         atlas
