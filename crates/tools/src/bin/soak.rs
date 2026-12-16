@@ -10,6 +10,9 @@
 //! `--births true` makes the citizens people of a world's towns, so they
 //! age, pair and have children, and friendly towns send migrants, and
 //! reports how many.
+//! `--raids true` implies `--births` and makes every town hostile to the
+//! colony, so raids march in; any stalled party or band fails the run, and
+//! the raids are counted.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -32,6 +35,7 @@ struct Args {
     csv: Option<PathBuf>,
     chunks: i32,
     births: bool,
+    raids: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -45,6 +49,7 @@ fn parse_args() -> Result<Args, String> {
         csv: None,
         chunks: 4,
         births: false,
+        raids: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -62,6 +67,7 @@ fn parse_args() -> Result<Args, String> {
             "--csv" => args.csv = Some(PathBuf::from(value)),
             "--chunks" => args.chunks = value.parse().ok().filter(|&n| n > 0).ok_or_else(bad)?,
             "--births" => args.births = value.parse().map_err(|_| bad())?,
+            "--raids" => args.raids = value.parse().map_err(|_| bad())?,
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
@@ -89,6 +95,8 @@ struct Report {
     babies: u64,
     away: u64,
     migrants: u64,
+    /// Raids: sent, raiders arrived, raiders slain, survivors home, loot home.
+    raid: [u64; 5],
     /// Animals that wandered in from the map edge.
     arrived: u64,
     /// Crop units harvested under the sky and underground.
@@ -172,7 +180,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             });
         }
     }
-    let people = if args.births {
+    let people = if args.births || args.raids {
         let atlas = Atlas::generate(seed, ATLAS_SIZES[2]);
         let site = (0..atlas.size * atlas.size)
             .map(|i| (i % atlas.size, i / atlas.size))
@@ -188,6 +196,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             .people
             .party(args.citizens as usize, &mut Rng::new(seed), &[]);
         let mut map = WorldMap::new(&atlas, site);
+        if args.raids {
+            map.standing.iter_mut().for_each(|s| *s = -100);
+        }
         map.welcome(party.iter().map(|&p| atlas.people.get(p).home));
         world.set_world_map(map);
         world.set_people(atlas.people);
@@ -224,6 +235,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut babies = 0;
     let mut away = 0;
     let mut migrants = 0;
+    let mut raid = [0u64; 5];
     let mut arrived = 0;
     let mut sunroot = 0;
     let mut dimcap = 0;
@@ -586,6 +598,18 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 Event::CitizenBorn { .. } => babies += 1,
                 Event::CitizenSpiritedAway { .. } => away += 1,
                 Event::MigrantsArrived { count, .. } => migrants += u64::from(*count),
+                Event::PartySetOut {
+                    purpose: sim::Purpose::Raid,
+                    ..
+                } => raid[0] += 1,
+                Event::RaidArrived { count, .. } => raid[1] += u64::from(*count),
+                Event::RaiderSlain { .. } => raid[2] += 1,
+                Event::RaidHome {
+                    survivors, loot, ..
+                } => {
+                    raid[3] += u64::from(*survivors);
+                    raid[4] += u64::from(*loot);
+                }
                 Event::BedroomAssigned { .. } => claimed += 1,
                 Event::Built { .. } => built += 1,
                 Event::Crafted {
@@ -639,6 +663,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         babies,
         away,
         migrants,
+        raid,
         arrived,
         sunroot,
         dimcap,
@@ -668,7 +693,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true]"
+                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true]"
             );
             return ExitCode::from(2);
         }
@@ -702,6 +727,12 @@ fn main() -> ExitCode {
                         last.bytes / 1024,
                         slowest(|s| s.save_us),
                         slowest(|s| s.load_us),
+                    );
+                }
+                if args.raids {
+                    eprintln!(
+                        "seed {seed}: {} raids sent, {} raiders arrived, {} slain, {} home with loot worth {}",
+                        r.raid[0], r.raid[1], r.raid[2], r.raid[3], r.raid[4]
                     );
                 }
                 if args.births {
