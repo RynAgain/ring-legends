@@ -1684,6 +1684,27 @@ fn reclaim() -> Command {
     }
 }
 
+/// The buttons of the bottom row, in order.
+fn bar_buttons() -> Vec<(Action, &'static str)> {
+    let mut bar = vec![(Action::Tool(Tool::Select), "Select (Esc)")];
+    bar.extend(
+        CATEGORIES
+            .iter()
+            .map(|&(c, label, _)| (Action::Category(c), label)),
+    );
+    bar.extend([
+        (Action::Panel(Panel::Citizens), "Citizens (F2)"),
+        (Action::Panel(Panel::Stock), "Stock (F3)"),
+        (Action::Panel(Panel::World), "World (F4)"),
+        (Action::Panel(Panel::Work), "Work (F6)"),
+        (Action::ToggleHelp, "Help (F1)"),
+        (Action::QuickSave, "Save (F5)"),
+        (Action::QuickLoad, "Load (F9)"),
+        (Action::Menu, "Menu"),
+    ]);
+    bar
+}
+
 fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim>) {
     let (sx, sy, _) = sim.world.map().size();
     commands.spawn((Camera2d, MainCamera));
@@ -1924,22 +1945,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
     );
     commands.entity(loss).add_child(row);
 
-    let mut bar = vec![(Action::Tool(Tool::Select), "Select (Esc)")];
-    bar.extend(
-        CATEGORIES
-            .iter()
-            .map(|&(c, label, _)| (Action::Category(c), label)),
-    );
-    bar.extend([
-        (Action::Panel(Panel::Citizens), "Citizens (F2)"),
-        (Action::Panel(Panel::Stock), "Stock (F3)"),
-        (Action::Panel(Panel::World), "World (F4)"),
-        (Action::Panel(Panel::Work), "Work (F6)"),
-        (Action::ToggleHelp, "Help (F1)"),
-        (Action::QuickSave, "Save (F5)"),
-        (Action::QuickLoad, "Load (F9)"),
-        (Action::Menu, "Menu"),
-    ]);
+    let bar = bar_buttons();
     let tools: Vec<_> = CATEGORIES
         .iter()
         .flat_map(|(_, _, tools)| tools.iter().map(|&(t, label)| (Action::Pick(t), label)))
@@ -3516,6 +3522,37 @@ mod tests {
         let rows = work_rows(&w);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].len(), 9);
+    }
+
+    #[test]
+    fn the_work_grid_is_reachable_by_clicking() {
+        assert!(
+            bar_buttons()
+                .iter()
+                .any(|b| b.0 == Action::Panel(Panel::Work))
+        );
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1))));
+        sim.world.submit(Command::SpawnCitizen {
+            at: Pos::new(2, 2, 10),
+        });
+        sim.world.apply_pending();
+        let mut view = test_view();
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::Work));
+        assert_eq!(view.panel, Some(Panel::Work));
+        let rows = panel_rows(&sim, Panel::Work);
+        let cell = rows[1][1].0.expect("an adult's labor cell is a button");
+        dispatch(&mut view, &mut sim, cell);
+        sim.world.apply_pending();
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        assert_eq!(
+            sim.world
+                .citizens()
+                .get(id)
+                .unwrap()
+                .priority(Labors::MINING)
+                .level(),
+            5
+        );
     }
 
     #[test]
