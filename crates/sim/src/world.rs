@@ -51,8 +51,9 @@ pub use water::{WELL_DEPTH, WELL_REACH};
 use crate::path::Search;
 use crate::reach::Reach;
 use crate::{
-    Area, Command, DAY_TICKS, DigKind, DigOrder, Event, Home, Id, Labors, Map, PartyId, PersonId,
-    Pos, Priority, Register, Select, Shape, Skills, Store, Tile, WorldMap, material,
+    Allegiance, Area, Command, DAY_TICKS, DigKind, DigOrder, Event, Home, Id, Labors, Map, PartyId,
+    PersonId, Pos, Priority, Purpose, Register, Select, Shape, Shelter, Skills, Store, Tile,
+    WorldMap, material,
 };
 
 /// Ticks a citizen waits between steps.
@@ -1105,11 +1106,19 @@ impl World {
     }
 
     pub fn check_invariants(&self) -> Result<(), Violation> {
+        let mut travelers = BTreeSet::new();
         for party in &self.world_map.parties {
-            let on_road = party
-                .members
-                .iter()
-                .all(|&m| self.people.get(m).home == Home::Road);
+            let independent = matches!(party.purpose, Purpose::Defectors(_));
+            let on_road = party.members.iter().all(|&m| {
+                if m as usize >= self.people.len() {
+                    return false;
+                }
+                let person = self.people.get(m);
+                travelers.insert(m)
+                    && person.alive()
+                    && person.home == Home::Road
+                    && (!independent || person.allegiance == Allegiance::Independent)
+            });
             if !party.moving(&self.world_map) || party.arrived() || !on_road {
                 return Err(Violation::PartyStalled { party: party.id });
             }
@@ -1218,6 +1227,20 @@ impl World {
         h.write(u64::from(self.lost));
         h.write(self.people.year as u64);
         h.write(self.people.len() as u64);
+        for id in 0..self.people.len() as PersonId {
+            let person = self.people.get(id);
+            h.write(person.folk as u64);
+            h.write(match person.allegiance {
+                Allegiance::Independent => 0,
+                Allegiance::Colony => 1,
+                Allegiance::Faction(faction) => 2 + u64::from(faction),
+            });
+            h.write(match person.home {
+                Home::Road => 0,
+                Home::Colony => 1,
+                Home::Town(town) => 2 + u64::from(town),
+            });
+        }
         h.write(u64::from(self.world_map.site.0));
         h.write(u64::from(self.world_map.site.1));
         h.write(self.world_map.settlements.len() as u64);
@@ -1227,7 +1250,22 @@ impl World {
         h.write(u64::from(self.world_map.next_party));
         for party in &self.world_map.parties {
             h.write(u64::from(party.id));
+            h.write(u64::from(party.from));
+            h.write(match party.purpose {
+                Purpose::Migrants => 0,
+                Purpose::Defectors(Shelter::Wandering) => 1,
+                Purpose::Defectors(Shelter::Colony) => 2,
+                Purpose::Defectors(Shelter::Town(town)) => 3 + u64::from(town),
+            });
             h.write(party.members.len() as u64);
+            for &member in &party.members {
+                h.write(u64::from(member));
+            }
+            h.write(party.route.len() as u64);
+            for &(x, y) in &party.route {
+                h.write(u64::from(x));
+                h.write(u64::from(y));
+            }
             h.write(party.leg as u64);
             h.write(u64::from(party.days_left));
             h.write(u64::from(party.homeward));

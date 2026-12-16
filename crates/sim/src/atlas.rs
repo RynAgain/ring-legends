@@ -173,7 +173,21 @@ impl Atlas {
         };
         atlas.settlements = place_towns(&atlas);
         (atlas.factions, atlas.relations) = form_factions(seed, &mut atlas.settlements);
-        atlas.people = Register::lineage(seed, atlas.settlements.len() as u16);
+        let others = &crate::Folk::ALL[1..];
+        let offset = (hash(seed, 25, 0, 0) % others.len() as u64) as usize;
+        let founders: Vec<_> = atlas
+            .settlements
+            .iter()
+            .map(|town| {
+                let folk = if town.faction == 0 {
+                    crate::Folk::Men
+                } else {
+                    others[(offset + usize::from(town.faction) - 1) % others.len()]
+                };
+                (folk, crate::Allegiance::Faction(town.faction))
+            })
+            .collect();
+        atlas.people = Register::seeded_lineage(seed, &founders);
         atlas
     }
 

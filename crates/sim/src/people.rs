@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::Rng;
 use crate::atlas::{CODAS, ONSETS, VOWELS, hash};
-use crate::settlement::SettlementId;
+use crate::settlement::{FactionId, SettlementId};
 
 pub type PersonId = u32;
 
@@ -69,6 +69,58 @@ pub enum Sex {
     Male,
 }
 
+/// Ancestry stays with a person as they move between homes and factions.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum Folk {
+    #[default]
+    Men,
+    Dwarf,
+    Elf,
+    Orc,
+    Goblin,
+    StagWildblood,
+    HareWildblood,
+    BoarWildblood,
+}
+
+impl Folk {
+    pub const ALL: [Self; 8] = [
+        Self::Men,
+        Self::Dwarf,
+        Self::Elf,
+        Self::Orc,
+        Self::Goblin,
+        Self::StagWildblood,
+        Self::HareWildblood,
+        Self::BoarWildblood,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Men => "Human",
+            Self::Dwarf => "Dwarf",
+            Self::Elf => "Elf",
+            Self::Orc => "Orc",
+            Self::Goblin => "Goblin",
+            Self::StagWildblood => "Stag wildblood",
+            Self::HareWildblood => "Hare wildblood",
+            Self::BoarWildblood => "Boar wildblood",
+        }
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum Allegiance {
+    #[default]
+    Independent,
+    Faction(FactionId),
+    Colony,
+}
+
 /// Where a person lives.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -94,6 +146,8 @@ pub struct Person {
     pub given: String,
     pub family: String,
     pub sex: Sex,
+    pub folk: Folk,
+    pub allegiance: Allegiance,
     /// Year of birth; the genesis set is born before year 0.
     pub born: i32,
     pub gone: Option<(i32, Gone)>,
@@ -149,13 +203,22 @@ impl Register {
     /// The genesis set, spread over `towns`, and its descendants over
     /// [`HISTORY_YEARS`].
     pub fn lineage(seed: u64, towns: SettlementId) -> Register {
-        assert!(towns > 0, "people need a town");
+        Self::seeded_lineage(
+            seed,
+            &vec![(Folk::Men, Allegiance::Independent); usize::from(towns)],
+        )
+    }
+
+    pub(crate) fn seeded_lineage(seed: u64, towns: &[(Folk, Allegiance)]) -> Register {
+        assert!(!towns.is_empty(), "people need a town");
         let mut rng = Rng::mixed(hash(seed, 20, 0, 0));
         let mut reg = Register {
             seed,
             ..Register::default()
         };
-        for i in 0..GENESIS_PER_TOWN * u32::from(towns) {
+        for i in 0..GENESIS_PER_TOWN * towns.len() as u32 {
+            let town = (i / GENESIS_PER_TOWN) as SettlementId;
+            let (folk, allegiance) = towns[usize::from(town)];
             let sex = if i % 2 == 0 { Sex::Female } else { Sex::Male };
             let syllables = 2 + rng.range_i32(0, 2) as usize;
             let family = word(&mut rng, syllables, None);
@@ -165,12 +228,14 @@ impl Register {
                 given,
                 family,
                 sex,
+                folk,
+                allegiance,
                 born,
                 gone: None,
                 mother: None,
                 father: None,
                 partner: None,
-                home: Home::Town((i / GENESIS_PER_TOWN) as SettlementId),
+                home: Home::Town(town),
             });
             reg.kids.push(0);
         }
@@ -230,7 +295,8 @@ impl Register {
                 && let Some(b) = self.find_partner(a, pool, rng)
             {
                 self.pair(a, b);
-                self.people[b as usize].home = self.people[a as usize].home;
+                let (home, allegiance) = (self.get(a).home, self.get(a).allegiance);
+                self.resettle(b, home, allegiance);
             }
         }
         let mut living: BTreeMap<Home, usize> = BTreeMap::new();
@@ -300,10 +366,14 @@ impl Register {
             Sex::Male
         };
         let family = if rng.chance(0.5) { mother } else { father };
+        let ancestry = self.get(family).folk;
+        let allegiance = self.get(mother).allegiance;
         let person = Person {
             given: given_name(rng, sex),
             family: self.people[family as usize].family.clone(),
             sex,
+            folk: ancestry,
+            allegiance,
             born: self.year,
             gone: None,
             mother: Some(mother),
@@ -335,6 +405,12 @@ impl Register {
 
     pub fn set_home(&mut self, id: PersonId, home: Home) {
         self.people[id as usize].home = home;
+    }
+
+    pub(crate) fn resettle(&mut self, id: PersonId, home: Home, allegiance: Allegiance) {
+        let person = &mut self.people[id as usize];
+        person.home = home;
+        person.allegiance = allegiance;
     }
 
     /// The living who call `home` home.
@@ -595,6 +671,8 @@ mod tests {
                 given: given_name(&mut rng, sex),
                 family: "Test".into(),
                 sex,
+                folk: Folk::Men,
+                allegiance: Allegiance::Independent,
                 born: 0,
                 gone: None,
                 mother,
@@ -719,6 +797,8 @@ mod tests {
             given: "Test".into(),
             family: "Test".into(),
             sex,
+            folk: Folk::Men,
+            allegiance: Allegiance::Independent,
             born,
             gone: None,
             mother: None,

@@ -201,12 +201,17 @@ fn friendly_towns_send_families_who_walk_in_from_their_side() {
 }
 
 #[test]
-fn towns_send_nobody_while_the_colony_is_not_friends_with_them() {
+fn towns_send_no_faction_migrants_while_the_colony_is_not_friends_with_them() {
     let a = atlas();
     let mut world = colony(open_map(), &a, MIGRANT_STANDING - 1);
     for _ in 0..SEASON_TICKS * 8 {
         world.step();
-        assert!(world.parties().is_empty());
+        assert!(
+            world
+                .parties()
+                .iter()
+                .all(|p| p.purpose != Purpose::Migrants)
+        );
     }
 }
 
@@ -278,4 +283,100 @@ fn parties_survive_a_save() {
         back.step();
     }
     assert_eq!(back.state_hash(), world.state_hash());
+}
+
+#[test]
+fn defectors_keep_their_ancestry_and_join_the_colony_or_another_faction() {
+    use sim::{Allegiance, Folk, Shelter};
+
+    let a = atlas();
+    let mut world = World::new(open_map());
+    world.set_migration(false);
+    world.set_world_map(WorldMap::new(&a, site(&a)));
+    world.set_people(a.people.clone());
+    let founder = a
+        .people
+        .adults_at(Home::Town(0))
+        .into_iter()
+        .find(|&id| a.people.get(id).folk == Folk::Men)
+        .unwrap();
+    let camp = Pos::new(CHUNK / 2, CHUNK / 2, SURFACE);
+    world.submit(Command::SpawnPerson {
+        at: camp,
+        person: founder,
+    });
+    supply(&mut world, camp);
+    let mut travelers = std::collections::BTreeMap::new();
+    let mut mixed_colony = false;
+    let mut another_faction = false;
+    let mut saved_on_road = false;
+
+    for _ in 0..SEASON_TICKS * 24 {
+        world.step();
+        for event in world.events().to_vec() {
+            match event {
+                Event::PartySetOut {
+                    party,
+                    purpose: Purpose::Defectors(Shelter::Wandering),
+                    from,
+                    ..
+                } => {
+                    let party = world.parties().iter().find(|p| p.id == party).unwrap();
+                    for &member in &party.members {
+                        let person = world.people().get(member);
+                        assert_eq!(person.home, Home::Road);
+                        assert_eq!(person.allegiance, Allegiance::Independent);
+                        travelers.insert(member, (from, person.folk, person.mother, person.father));
+                    }
+                    if !saved_on_road {
+                        let snapshot = World::load_bytes(&world.save_bytes()).unwrap();
+                        assert_eq!(world.state_hash(), snapshot.state_hash());
+                        assert_eq!(world.parties(), snapshot.parties());
+                        world = snapshot;
+                        saved_on_road = true;
+                    }
+                }
+                Event::DefectorsArrived { from, count, .. } => {
+                    assert!(count > 0);
+                    for (_, citizen) in world.citizens().iter() {
+                        let Some(person) = citizen.person else {
+                            continue;
+                        };
+                        let Some(&(source, folk, mother, father)) = travelers.get(&person) else {
+                            continue;
+                        };
+                        if source != from {
+                            continue;
+                        }
+                        let p = world.people().get(person);
+                        assert_eq!(p.allegiance, Allegiance::Colony);
+                        assert_eq!((p.folk, p.mother, p.father), (folk, mother, father));
+                        mixed_colony |= folk != Folk::Men;
+                    }
+                }
+                Event::DefectorsSettled { from, town, count } => {
+                    let faction = a.settlements[usize::from(town)].faction;
+                    assert_ne!(a.settlements[usize::from(from)].faction, faction);
+                    let arrived = travelers.iter().filter(|(id, (source, ..))| {
+                        *source == from && world.people().get(**id).home == Home::Town(town)
+                    });
+                    assert!(arrived.count() >= usize::from(count));
+                    for (&id, &(source, folk, mother, father)) in &travelers {
+                        let p = world.people().get(id);
+                        if source == from && p.home == Home::Town(town) {
+                            assert_eq!(p.allegiance, Allegiance::Faction(faction));
+                            assert_eq!((p.folk, p.mother, p.father), (folk, mother, father));
+                            another_faction = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if mixed_colony && another_faction {
+            assert!(saved_on_road);
+            return;
+        }
+    }
+    panic!("outcomes: mixed colony {mixed_colony}, another faction {another_faction}");
 }

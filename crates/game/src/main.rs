@@ -1290,12 +1290,15 @@ impl Looks {
 }
 
 fn citizen_look(world: &World, id: CitizenId, citizen: &sim::Citizen) -> CitizenLook {
-    let sex = citizen
-        .person
-        .map_or(sim::Sex::Male, |person| world.people().get(person).sex);
+    let person = citizen.person.map(|id| world.people().get(id));
+    let sex = person.map_or(sim::Sex::Male, |p| p.sex);
+    let folk = person.map_or(sim::Folk::Men, |p| p.folk);
     let outfit = Outfit::CIVILIAN
         [citizen.person.unwrap_or(citizen.arrived) as usize % Outfit::CIVILIAN.len()];
-    CitizenLook::colony(world.stage_of(id), sex, outfit)
+    CitizenLook {
+        folk,
+        ..CitizenLook::colony(world.stage_of(id), sex, outfit)
+    }
 }
 
 fn export_citizen_sprites(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -2463,7 +2466,34 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
             world.world_map().settlements[usize::from(from)].name,
             place(at)
         ),
-        Event::PartySetOut { from, count, .. } => format!(
+        Event::DefectorsArrived { from, at, count } => format!(
+            "{count} independent settler{} from {} arrived {}",
+            if count == 1 { "" } else { "s" },
+            world.world_map().settlements[usize::from(from)].name,
+            place(at)
+        ),
+        Event::DefectorsSettled { from, town, count } => format!(
+            "{count} independent settler{} from {} joined {}",
+            if count == 1 { "" } else { "s" },
+            world.world_map().settlements[usize::from(from)].name,
+            world.world_map().settlements[usize::from(town)].name
+        ),
+        Event::PartySetOut {
+            from,
+            count,
+            purpose: sim::Purpose::Defectors(_),
+            ..
+        } => format!(
+            "{count} {} left {} to seek a new home",
+            if count == 1 { "person" } else { "people" },
+            world.world_map().settlements[usize::from(from)].name
+        ),
+        Event::PartySetOut {
+            from,
+            count,
+            purpose: sim::Purpose::Migrants,
+            ..
+        } => format!(
             "{count} migrant{} set out from {} for the colony",
             if count == 1 { "" } else { "s" },
             world.world_map().settlements[usize::from(from)].name
@@ -3266,11 +3296,16 @@ mod tests {
         }
         let sim = site_sim(&atlas, site, AREA, &plan);
         let world = &sim.world;
-        let mut moved = atlas.people.clone();
-        for &p in &plan.founders {
-            moved.set_home(p, sim::Home::Colony);
+        assert_eq!(world.people().len(), atlas.people.len());
+        assert_eq!(world.year(), atlas.people.year);
+        for id in 0..atlas.people.len() as sim::PersonId {
+            let mut expected = atlas.people.get(id).clone();
+            if plan.founders.contains(&id) {
+                expected.home = sim::Home::Colony;
+                expected.allegiance = sim::Allegiance::Colony;
+            }
+            assert_eq!(world.people().get(id), &expected);
         }
-        assert_eq!(world.people(), &moved);
         let mut map = sim::WorldMap::new(&atlas, site);
         map.welcome(plan.founders.iter().map(|&p| atlas.people.get(p).home));
         assert_eq!(world.world_map(), &map);

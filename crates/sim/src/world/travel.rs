@@ -4,9 +4,14 @@
 //! come onto the play area at the edge facing the way they came.
 
 use super::World;
-use crate::{Event, Home, Party, PersonId, Pos, Purpose, Rng, SettlementId, TOWN_ROOM};
+use crate::{
+    Allegiance, Event, Home, Party, PersonId, Pos, Purpose, Rng, SettlementId, Shelter, TOWN_ROOM,
+};
 
 const MIGRANT_SALT: u64 = 0x510e_527f_ade6_82d1;
+const DEFECTION_SALT: u64 = 0x2d18_5954_a0bd_a71f;
+/// Seasonal chance per town, with crowded towns up to twice as likely.
+const DEFECTION_CHANCE: f32 = 0.06;
 /// Seasonal odds that a full town sends migrants; a town half full sends
 /// half as often.
 pub const MIGRANT_CHANCE: f32 = 0.25;
@@ -45,17 +50,62 @@ impl World {
             let pick = adults[rng.range_i32(0, adults.len() as i32) as usize];
             let mut members = self.people.family(pick);
             members.truncate(MIGRANT_MAX);
-            self.set_out(Purpose::Migrants, members, t);
+            let Some(route) = self.world_map.route((town.x, town.y), self.world_map.site) else {
+                continue;
+            };
+            if route.len() > 1 {
+                self.set_out(Purpose::Migrants, members, t, route);
+            }
         }
     }
 
-    fn set_out(&mut self, purpose: Purpose, members: Vec<PersonId>, from: SettlementId) {
+    pub(super) fn send_defectors(&mut self) {
+        let mut rng = Rng::mixed(self.tick ^ DEFECTION_SALT);
+        for from in 0..self.world_map.settlements.len() as SettlementId {
+            let home = Home::Town(from);
+            let population = self.people.living_at(home);
+            if population < 10
+                || !rng.chance(
+                    DEFECTION_CHANCE * (1.0 + (population as f32 / TOWN_ROOM as f32).min(1.0)),
+                )
+            {
+                continue;
+            }
+            let adults = self.people.adults_at(home);
+            if adults.is_empty() {
+                continue;
+            }
+            let pick = adults[rng.range_i32(0, adults.len() as i32) as usize];
+            self.begin_defection(from, pick, rng.range_i32(0, i32::MAX) as u32);
+        }
+    }
+
+    fn begin_defection(&mut self, from: SettlementId, pick: PersonId, step: u32) {
         let town = &self.world_map.settlements[usize::from(from)];
-        let Some(route) = self.world_map.route((town.x, town.y), self.world_map.site) else {
-            return;
-        };
+        let start = (town.x, town.y);
+        if let Some(next) = self.world_map.step_from(start, step) {
+            self.set_out(
+                Purpose::Defectors(Shelter::Wandering),
+                self.people.family(pick),
+                from,
+                vec![start, next],
+            );
+        }
+    }
+
+    fn set_out(
+        &mut self,
+        purpose: Purpose,
+        members: Vec<PersonId>,
+        from: SettlementId,
+        route: Vec<(u32, u32)>,
+    ) {
         for &p in &members {
-            self.people.set_home(p, Home::Road);
+            let allegiance = match purpose {
+                Purpose::Defectors(_) => Allegiance::Independent,
+                Purpose::Migrants => self.people.get(p).allegiance,
+            };
+            self.people.resettle(p, Home::Road, allegiance);
         }
         let id = self.world_map.next_party;
         self.world_map.next_party += 1;
@@ -80,9 +130,13 @@ impl World {
             parties.into_iter().partition(|p| p.arrived());
         self.world_map.parties = walking;
         for mut party in done {
-            if party.homeward {
+            if let Purpose::Defectors(destination) = party.purpose {
+                self.finish_defector_leg(party, destination);
+            } else if party.homeward {
+                let faction = self.world_map.settlements[usize::from(party.from)].faction;
                 for &p in &party.members {
-                    self.people.set_home(p, Home::Town(party.from));
+                    self.people
+                        .resettle(p, Home::Town(party.from), Allegiance::Faction(faction));
                 }
                 self.events.push(Event::PartyHome {
                     party: party.id,
@@ -99,23 +153,118 @@ impl World {
     }
 
     fn welcome_party(&mut self, party: &Party, at: Pos) {
-        let living: Vec<PersonId> = party
-            .members
-            .iter()
-            .copied()
-            .filter(|&p| self.people.get(p).alive())
-            .collect();
-        for &p in &living {
-            self.spawn_person(at, p);
+        let mut count = 0;
+        for &p in &party.members {
+            if self.people.get(p).alive() {
+                self.spawn_person(at, p);
+                count += 1;
+            }
         }
-        let faction = self.world_map.settlements[usize::from(party.from)].faction;
-        let s = &mut self.world_map.standing[usize::from(faction)];
-        *s = s.saturating_add(MIGRANT_GOODWILL).min(100);
-        self.events.push(Event::MigrantsArrived {
-            from: party.from,
-            at,
-            count: living.len() as u16,
-        });
+        let event = match party.purpose {
+            Purpose::Migrants => {
+                let faction = self.world_map.settlements[usize::from(party.from)].faction;
+                let standing = &mut self.world_map.standing[usize::from(faction)];
+                *standing = standing.saturating_add(MIGRANT_GOODWILL).min(100);
+                Event::MigrantsArrived {
+                    from: party.from,
+                    at,
+                    count,
+                }
+            }
+            Purpose::Defectors(_) => Event::DefectorsArrived {
+                from: party.from,
+                at,
+                count,
+            },
+        };
+        self.events.push(event);
+    }
+
+    fn finish_defector_leg(&mut self, mut party: Party, destination: Shelter) {
+        match destination {
+            Shelter::Colony if !self.lost && !self.citizens.is_empty() => {
+                if let Some(at) = self.entry(party.last_step()) {
+                    self.welcome_party(&party, at);
+                    return;
+                }
+            }
+            Shelter::Town(town) if self.town_has_room(town, party.members.len()) => {
+                let faction = self.world_map.settlements[usize::from(town)].faction;
+                for &person in &party.members {
+                    self.people
+                        .resettle(person, Home::Town(town), Allegiance::Faction(faction));
+                }
+                self.events.push(Event::DefectorsSettled {
+                    from: party.from,
+                    town,
+                    count: party.members.len() as u16,
+                });
+                return;
+            }
+            _ => {}
+        }
+
+        let at = party.at();
+        let map = &self.world_map;
+        if let Some((next, route)) = self.find_shelter(&party) {
+            party.head_for(next, route, map);
+        } else {
+            // The region just entered has a path back to the previous
+            // one, so a family always has a place to wander next.
+            let next = map
+                .step_from(
+                    at,
+                    party.id.wrapping_add((self.tick / crate::DAY_TICKS) as u32),
+                )
+                .unwrap_or_else(|| party.last_step());
+            party.head_for(Shelter::Wandering, vec![at, next], map);
+        }
+        self.world_map.parties.push(party);
+    }
+
+    fn town_has_room(&self, town: SettlementId, count: usize) -> bool {
+        self.people.living_at(Home::Town(town)) + count <= TOWN_ROOM
+    }
+
+    fn find_shelter(&self, party: &Party) -> Option<(Shelter, Vec<(u32, u32)>)> {
+        let map = &self.world_map;
+        let at = party.at();
+        let old_faction = map.settlements[usize::from(party.from)].faction;
+        let mut towns: Vec<_> = map
+            .settlements
+            .iter()
+            .enumerate()
+            .filter(|(_, town)| town.faction != old_faction && (town.x, town.y) != at)
+            .map(|(id, town)| (id as SettlementId, (town.x, town.y)))
+            .collect();
+        towns.sort_by_key(|&(_, (x, y))| x.abs_diff(at.0).max(y.abs_diff(at.1)));
+        let town = || {
+            towns.iter().find_map(|&(id, site)| {
+                if self.town_has_room(id, party.members.len()) {
+                    map.route(at, site).map(|route| (Shelter::Town(id), route))
+                } else {
+                    None
+                }
+            })
+        };
+        let colony = || {
+            if !self.lost
+                && !self.citizens.is_empty()
+                && at != map.site
+                && let Some(route) = map.route(at, map.site)
+                && self.entry(route[route.len() - 2]).is_some()
+            {
+                return Some((Shelter::Colony, route));
+            }
+            None
+        };
+        // Some parties seek the player colony first. Others seek a
+        // nearby town, with the colony as a fallback.
+        if party.id.is_multiple_of(2) {
+            colony().or_else(town)
+        } else {
+            town().or_else(colony)
+        }
     }
 
     /// The first ground along the map edge nearest the side facing

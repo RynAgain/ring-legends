@@ -276,6 +276,13 @@ impl WorldMap {
         self.days[(y * self.size + x) as usize]
     }
 
+    pub(crate) fn step_from(&self, at: (u32, u32), pick: u32) -> Option<(u32, u32)> {
+        let steps: Vec<_> = neighbours(self.size, at.0, at.1)
+            .filter(|&(x, y)| self.crossing(x, y) > 0)
+            .collect();
+        (!steps.is_empty()).then(|| steps[pick as usize % steps.len()])
+    }
+
     /// Days on the quickest way from `from` to `to`, stepping to any of the
     /// eight neighbouring regions and paying for each region entered. None
     /// when water cuts them off.

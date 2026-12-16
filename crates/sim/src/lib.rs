@@ -27,10 +27,11 @@ pub use atlas::{
 pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
 pub use ground::{Ground, SKY, Terrain};
 pub use map::{CHUNK, Map};
-pub use party::{Party, PartyId, Purpose};
+pub use party::{Party, PartyId, Purpose, Shelter};
 pub use people::{
-    ADULT_AGE, DAY_TICKS, DAYS_PER_YEAR, FARMING_AGE, Gone, HAULING_AGE, Home, LifeStage, OLD_AGE,
-    PAIRING_AGE, PREGNANCY_TICKS, Person, PersonId, Register, Sex, TOWN_ROOM, YEAR_TICKS,
+    ADULT_AGE, Allegiance, DAY_TICKS, DAYS_PER_YEAR, FARMING_AGE, Folk, Gone, HAULING_AGE, Home,
+    LifeStage, OLD_AGE, PAIRING_AGE, PREGNANCY_TICKS, Person, PersonId, Register, Sex, TOWN_ROOM,
+    YEAR_TICKS,
 };
 pub use pos::Pos;
 pub use replay::Replay;

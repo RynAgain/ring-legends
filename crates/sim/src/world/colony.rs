@@ -8,7 +8,7 @@ use super::{Citizen, CitizenId, Expecting, World};
 use crate::Skills;
 use crate::people::PAIRING_CHANCE;
 use crate::{
-    ADULT_AGE, DAYS_PER_YEAR, Death, Event, Home, Labors, LifeStage, MaterialId, Needs,
+    ADULT_AGE, Allegiance, DAYS_PER_YEAR, Death, Event, Home, Labors, LifeStage, MaterialId, Needs,
     PREGNANCY_TICKS, PersonId, Pos, Register, Rng, SEASON_TICKS, YEAR_TICKS,
 };
 
@@ -68,7 +68,7 @@ impl World {
             Skills::from_years(self.people.seed, p, age)
         });
         if let Some(p) = person {
-            self.people.set_home(p, Home::Colony);
+            self.people.resettle(p, Home::Colony, Allegiance::Colony);
         }
         let citizen = self.citizens.insert(Citizen {
             pos: at,
@@ -100,6 +100,11 @@ impl World {
     pub(super) fn spawn_person(&mut self, at: Pos, person: PersonId) {
         let free = (person as usize) < self.people.len()
             && self.people.get(person).alive()
+            && !self
+                .world_map
+                .parties
+                .iter()
+                .any(|party| party.members.contains(&person))
             && !self.citizens.iter().any(|(_, c)| c.person == Some(person));
         if self.map.walkable(at) && free {
             let citizen = self.add_citizen(at, Some(person));
@@ -132,6 +137,7 @@ impl World {
         if self.tick.is_multiple_of(SEASON_TICKS) {
             self.world_map.drift();
             self.send_migrants();
+            self.send_defectors();
         }
         if self.tick.is_multiple_of(YEAR_TICKS) {
             let kept: Vec<PersonId> = self

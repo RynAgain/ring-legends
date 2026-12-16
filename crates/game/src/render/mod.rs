@@ -27,30 +27,7 @@ pub trait Art: Send + Sync {
     fn animal(&self, species: Species, tame: bool) -> Vec<u8>;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Folk {
-    Men,
-    Dwarf,
-    Elf,
-    Orc,
-    Goblin,
-    StagWildblood,
-    HareWildblood,
-    BoarWildblood,
-}
-
-impl Folk {
-    pub const ALL: [Self; 8] = [
-        Self::Men,
-        Self::Dwarf,
-        Self::Elf,
-        Self::Orc,
-        Self::Goblin,
-        Self::StagWildblood,
-        Self::HareWildblood,
-        Self::BoarWildblood,
-    ];
-}
+pub use sim::Folk;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Outfit {
@@ -102,11 +79,16 @@ impl CitizenLook {
     }
 
     pub fn colony_variants() -> impl Iterator<Item = Self> {
-        Self::STAGES.into_iter().flat_map(|stage| {
-            Self::SEXES.into_iter().flat_map(move |sex| {
-                Outfit::CIVILIAN
-                    .into_iter()
-                    .map(move |outfit| Self::colony(stage, sex, outfit))
+        Folk::ALL.into_iter().flat_map(|folk| {
+            Self::STAGES.into_iter().flat_map(move |stage| {
+                Self::SEXES.into_iter().flat_map(move |sex| {
+                    Outfit::CIVILIAN.into_iter().map(move |outfit| Self {
+                        stage,
+                        folk,
+                        sex,
+                        outfit,
+                    })
+                })
             })
         })
     }

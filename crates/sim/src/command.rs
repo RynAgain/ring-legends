@@ -562,6 +562,16 @@ pub enum Event {
         party: PartyId,
         from: SettlementId,
     },
+    DefectorsArrived {
+        from: SettlementId,
+        at: Pos,
+        count: u16,
+    },
+    DefectorsSettled {
+        from: SettlementId,
+        town: SettlementId,
+        count: u16,
+    },
 }
 
 #[cfg(test)]

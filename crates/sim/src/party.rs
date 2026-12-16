@@ -11,6 +11,15 @@ pub type PartyId = u32;
 pub enum Purpose {
     /// Leaving a town to live in the colony.
     Migrants,
+    /// Independent travellers seeking a new home.
+    Defectors(Shelter),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Shelter {
+    Wandering,
+    Colony,
+    Town(SettlementId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -18,7 +27,7 @@ pub struct Party {
     pub id: PartyId,
     pub purpose: Purpose,
     pub members: Vec<PersonId>,
-    /// The town it set out from and goes back to.
+    /// The town it set out from. Ordinary migrants may go back there.
     pub from: SettlementId,
     /// Regions from where it set out to where it is going, both included.
     pub route: Vec<(u32, u32)>,
@@ -26,7 +35,7 @@ pub struct Party {
     pub leg: usize,
     /// Days left to cross it.
     pub days_left: u8,
-    /// Walking back to `from` rather than to the colony.
+    /// Ordinary migrants walking back to `from`.
     pub homeward: bool,
 }
 
@@ -72,6 +81,12 @@ impl Party {
         if self.days_left == 0 {
             self.enter(self.leg + 1, map);
         }
+    }
+
+    pub(crate) fn head_for(&mut self, shelter: Shelter, route: Vec<(u32, u32)>, map: &WorldMap) {
+        self.purpose = Purpose::Defectors(shelter);
+        self.route = route;
+        self.enter(1, map);
     }
 
     /// Turns round and walks the way it came.

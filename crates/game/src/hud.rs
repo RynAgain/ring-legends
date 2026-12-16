@@ -99,6 +99,9 @@ pub(crate) fn info_text(sim: &Sim, view: &View) -> String {
             c.pos.z,
             doing(world, id, c)
         ));
+        if let Some(person) = c.person {
+            lines.push(world.people().get(person).folk.name().to_owned());
+        }
         if let Some(kin) = kin_line(world, c) {
             lines.push(kin);
         }
@@ -539,13 +542,21 @@ fn party_lines(world: &World) -> Vec<String> {
         .map(|(days, p)| {
             let town = &map.settlements[usize::from(p.from)].name;
             let n = p.members.len();
-            let who = match p.purpose {
-                sim::Purpose::Migrants => "Migrants",
-            };
-            let going = if p.homeward {
-                format!("going home to {town}")
-            } else {
-                format!("from {town}")
+            let (who, going) = match p.purpose {
+                sim::Purpose::Migrants if p.homeward => {
+                    ("Migrants", format!("going home to {town}"))
+                }
+                sim::Purpose::Migrants => ("Migrants", format!("from {town}")),
+                sim::Purpose::Defectors(shelter) => {
+                    let destination = match shelter {
+                        sim::Shelter::Wandering => "seeking a home".to_owned(),
+                        sim::Shelter::Colony => "heading here".to_owned(),
+                        sim::Shelter::Town(t) => {
+                            format!("heading to {}", map.settlements[usize::from(t)].name)
+                        }
+                    };
+                    ("Defectors", format!("from {town}, {destination}"))
+                }
             };
             let way = sim::direction(map.site, p.at());
             format!(
