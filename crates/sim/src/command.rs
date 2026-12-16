@@ -1,7 +1,7 @@
 use crate::{
-    AnimalId, AnimalOrder, CitizenId, CropKind, Furniture, Housing, ItemId, ItemKind, JobId, Link,
-    MaterialId, Need, PartyId, PersonId, Piece, Pos, Purpose, Quality, SettlementId, Species,
-    Stamp, ZoneId, ZoneKind,
+    AnimalId, AnimalOrder, CitizenId, CropKind, FactionId, Furniture, Housing, ItemId, ItemKind,
+    JobId, Link, MaterialId, Need, PartyId, PersonId, Piece, Pos, Purpose, Quality, SettlementId,
+    Species, Stamp, ZoneId, ZoneKind,
 };
 
 #[derive(
@@ -564,6 +564,12 @@ pub enum Event {
         from: SettlementId,
         to: SettlementId,
         count: u16,
+    },
+    /// A faction's ruler died and the heir took over the same day.
+    RulerSucceeded {
+        faction: FactionId,
+        old: PersonId,
+        new: PersonId,
     },
     /// A party reached the town it set out from, or the one it passed on to.
     PartyHome {

@@ -509,11 +509,17 @@ pub(crate) fn world_lines(world: &World) -> Vec<String> {
     let mut lines = party_lines(world);
     for (f, towns) in factions {
         let n = towns.len();
+        let noun = if map.factions[f].is_warren() {
+            "warren"
+        } else {
+            "town"
+        };
         lines.push(format!(
-            "{}: {}, {n} town{}",
+            "{}: {}, {n} {noun}{}{}",
             map.factions[f].name,
             sim::standing(map.standing[f]),
-            if n == 1 { "" } else { "s" }
+            if n == 1 { "" } else { "s" },
+            ruler_words(world, map.factions[f].ruler)
         ));
         for t in towns {
             let town = &map.settlements[usize::from(t)];
@@ -526,10 +532,24 @@ pub(crate) fn world_lines(world: &World) -> Vec<String> {
                 ),
                 None => "across water".to_owned(),
             };
-            lines.push(format!("  Town of {}: {way}, {living} living", town.name));
+            lines.push(format!(
+                "  {} of {}: {way}, {living} living",
+                town.kind.name(),
+                town.name
+            ));
         }
     }
     lines
+}
+
+/// ", ruled by Name" for a faction's ruler, a demon marked as one.
+fn ruler_words(world: &World, ruler: Option<sim::PersonId>) -> String {
+    let Some(id) = ruler else {
+        return String::new();
+    };
+    let person = world.people().get(id);
+    let demon = if person.demon { ", a demon" } else { "" };
+    format!(", ruled by {}{demon}", person.name())
 }
 
 /// Parties on the road, soonest there first.

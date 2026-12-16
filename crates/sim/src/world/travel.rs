@@ -7,7 +7,8 @@
 
 use super::World;
 use crate::{
-    Allegiance, Event, Home, Party, PersonId, Pos, Purpose, Rng, SettlementId, Shelter, TOWN_ROOM,
+    Allegiance, Event, Home, Party, PersonId, Pos, Purpose, Rng, SettlementId, SettlementKind,
+    Shelter, TOWN_ROOM,
 };
 
 const MIGRANT_SALT: u64 = 0x510e_527f_ade6_82d1;
@@ -81,6 +82,9 @@ impl World {
     pub(super) fn send_defectors(&mut self) {
         let mut rng = Rng::mixed(self.tick ^ DEFECTION_SALT);
         for from in 0..self.world_map.settlements.len() as SettlementId {
+            if self.world_map.settlements[usize::from(from)].kind != SettlementKind::Town {
+                continue;
+            }
             let home = Home::Town(from);
             let population = self.people.living_at(home);
             if population < 10
@@ -292,7 +296,11 @@ impl World {
             .settlements
             .iter()
             .enumerate()
-            .filter(|(_, town)| town.faction != old_faction && (town.x, town.y) != at)
+            .filter(|(_, town)| {
+                town.kind == SettlementKind::Town
+                    && town.faction != old_faction
+                    && (town.x, town.y) != at
+            })
             .map(|(id, town)| (id as SettlementId, (town.x, town.y)))
             .collect();
         towns.sort_by_key(|&(_, (x, y))| x.abs_diff(at.0).max(y.abs_diff(at.1)));
