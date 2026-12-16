@@ -83,7 +83,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
 | Workshops (carpentry, masonry, craft, jeweler, mechanic, kitchen, still, loom, clothier, tannery, butcher, farmer, fishery, ashery, kiln, glass, smelter, forge, siege) | Match | M2 (5 core), M3 (rest) | Same roles, our own names. Started: stonecutter, smelter, carpenter, forge, butcher, smokehouse, kitchen and brewery, one tile each, built like furniture, each with a list of recipes (Shift R) |
-| Workshop profiles (who may work there, skill limits) and linked stockpiles | Improve | M2 | Set from the workshop panel. Started: who may work there (Shift J), linked input and product stockpiles (Shift K / Shift L) |
+| Workshop profiles (who may work there, skill limits) and linked stockpiles | Improve | M2 | Set from the workshop's page (click the workshop). Started: who may work there, linked input and product stockpiles; keys are shortcuts |
 | Food workshops: quern, millstone, screw press, nest box, hive | Match | M3 (millstone in M8) | |
 | Kitchen permissions (which ingredients may be cooked or brewed) | Match | M2 | |
 | Stone use rules (keep valuable stone out of construction) | Improve | M2 | Valuable stone is protected by default, overridable |

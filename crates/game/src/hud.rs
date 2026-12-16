@@ -245,15 +245,12 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             let product = product_text(recipe);
             let (_, kept) = product.split_once(' ').expect("count then name");
             s += &format!(
-                ", {}: {product} from {} {}{}, {} orders (Shift = / Shift -), {} (Shift ] / Shift [), {} (Shift J), input from {}, products to {} (Shift K / Shift L picks it for linking){}",
+                ", {}: {product} from {} {}{}, {} orders, {}, {}, input from {}, products to {}{}",
                 piece_name(Piece::Furniture(piece)),
                 recipe.cost,
                 render::material_name(recipe.input),
                 if recipes > 1 {
-                    format!(
-                        " (recipe {} of {recipes}, Shift R for next)",
-                        shop.recipe + 1
-                    )
+                    format!(" (recipe {} of {recipes})", shop.recipe + 1)
                 } else {
                     String::new()
                 },
@@ -279,25 +276,16 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         _ => {}
     }
     if world.stockpile().contains(&p)
-        && let Some(at) = view.shop
+        && let Some(SitePage::Workshop(at)) = view.site_page
         && let (Some(&piece), Some(shop)) = (world.furniture().get(&at), world.workshops().get(&at))
     {
-        let state = |link| {
-            if shop.links(link).contains(&p) {
-                "unlink"
-            } else {
-                "link"
-            }
-        };
-        s += &format!(
-            ", Shift K to {} as input, Shift L to {} for products of the {} at ({}, {}, {})",
-            state(Link::TakeFrom),
-            state(Link::GiveTo),
-            piece_name(Piece::Furniture(piece)),
-            at.x,
-            at.y,
-            at.z
-        );
+        let name = piece_name(Piece::Furniture(piece));
+        if shop.links(Link::TakeFrom).contains(&p) {
+            s += &format!(", input for the {name} at ({}, {}, {})", at.x, at.y, at.z);
+        }
+        if shop.links(Link::GiveTo).contains(&p) {
+            s += &format!(", products of the {name} at ({}, {}, {})", at.x, at.y, at.z);
+        }
     }
     if let Some(site) = world.sites().get(&p) {
         let brought = match (site.piece.item(), site.item) {
@@ -492,6 +480,14 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
 pub(crate) enum WorldPage {
     Faction(sim::FactionId),
     Town(sim::SettlementId),
+}
+
+/// A page the side panel opens when a workshop or a bedroom is clicked
+/// on the map.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SitePage {
+    Workshop(Pos),
+    Bedroom(sim::ZoneId),
 }
 
 /// "8 days north-east", or "across water".

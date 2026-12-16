@@ -1,0 +1,196 @@
+//! The pages the side panel opens when a workshop or a bedroom is clicked
+//! on the map, and the order their citizen lists come in.
+
+use super::*;
+use std::cmp::Reverse;
+
+/// Citizens listed on a page: those allowed at no workshop (or with no
+/// bedroom) first, then everyone else.
+pub(crate) type Sections = (Vec<CitizenId>, Vec<CitizenId>);
+
+/// Who could work a bench: the unassigned first (allowed at no workshop),
+/// then the rest, each section with the best crafter first and ties by id.
+pub(crate) fn worker_sections(world: &World) -> Sections {
+    let assigned = |id: CitizenId| world.workshops().values().any(|w| w.allowed.contains(&id));
+    let mut crafters: Vec<(CitizenId, u8)> = world
+        .citizens()
+        .iter()
+        .filter(|&(id, _)| world.allowed_labors(id).contains(Labors::CRAFTING))
+        .map(|(id, c)| (id, c.skills.level(Labors::CRAFTING)))
+        .collect();
+    crafters.sort_by_key(|&(id, level)| (Reverse(level), id));
+    let (rest, unassigned): (Vec<_>, Vec<_>) =
+        crafters.into_iter().partition(|&(id, _)| assigned(id));
+    (
+        unassigned.into_iter().map(|(id, _)| id).collect(),
+        rest.into_iter().map(|(id, _)| id).collect(),
+    )
+}
+
+/// Everyone, in the order the citizens panel lists them, with those who
+/// have no bedroom first.
+pub(crate) fn sleeper_sections(world: &World) -> Sections {
+    let (rest, unassigned): (Vec<_>, Vec<_>) = hud::citizen_lines(world)
+        .into_iter()
+        .map(|(id, _)| id)
+        .partition(|&id| world.bedroom_of(id).is_some());
+    (unassigned, rest)
+}
+
+pub(crate) fn site_page_lines(world: &World, view: &View, page: hud::SitePage) -> Vec<PanelLine> {
+    let mut lines = match page {
+        hud::SitePage::Workshop(at) => workshop_page(world, view, at),
+        hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
+    };
+    if !lines.is_empty() {
+        lines.push((Some(Action::Back), "Back".to_string()));
+    }
+    lines
+}
+
+pub(crate) fn name_of(world: &World, id: CitizenId) -> String {
+    world
+        .citizens()
+        .get(id)
+        .map_or_else(String::new, |c| hud::citizen_name(world, c))
+}
+
+/// A heading, then one clickable row per citizen; nothing when empty.
+fn section(
+    lines: &mut Vec<PanelLine>,
+    title: &str,
+    ids: &[CitizenId],
+    row: impl Fn(CitizenId) -> PanelLine,
+) {
+    if ids.is_empty() {
+        return;
+    }
+    lines.push((None, title.to_string()));
+    lines.extend(ids.iter().map(|&id| row(id)));
+}
+
+fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
+    let Some(shop) = world.workshops().get(&at) else {
+        return Vec::new();
+    };
+    let recipe = shop.recipe();
+    let recipes = shop.kind.recipes().len();
+    let product = product_text(recipe);
+    let edit = |edit: ShopEdit, label: String| (Some(Action::Shop(at, edit)), label);
+    let link = |link: Link, name: &str| {
+        let label = if view.linking == Some(link) {
+            format!("{name}: click a stockpile")
+        } else {
+            format!("{name}: {}", linked_text(shop.links(link).len()))
+        };
+        (Some(Action::PickLink(at, link)), label)
+    };
+    let mut lines = vec![
+        (None, title_of(shop.kind)),
+        (
+            None,
+            format!(
+                "Makes {product} from {} {}",
+                recipe.cost,
+                render::material_name(recipe.input)
+            ),
+        ),
+        (None, format!("Orders: {}", shop.orders)),
+        edit(ShopEdit::MoreOrders, "More orders".to_string()),
+        edit(ShopEdit::FewerOrders, "Fewer orders".to_string()),
+        (
+            None,
+            match shop.keep {
+                0 => "No standing order".to_string(),
+                n => format!(
+                    "Keep {n} {}",
+                    product.split_once(' ').map_or("", |(_, name)| name)
+                ),
+            },
+        ),
+        edit(ShopEdit::MoreKept, format!("Keep {KEEP_STEP} more")),
+        edit(ShopEdit::FewerKept, format!("Keep {KEEP_STEP} fewer")),
+        if recipes > 1 {
+            edit(
+                ShopEdit::NextRecipe,
+                format!("Next recipe ({} of {recipes})", shop.recipe + 1),
+            )
+        } else {
+            (None, "Next recipe: only one recipe".to_string())
+        },
+        link(Link::TakeFrom, "Link input stockpile"),
+        link(Link::GiveTo, "Link product stockpile"),
+        (
+            None,
+            match shop.allowed.len() {
+                0 => "Workers: any crafter".to_string(),
+                n => format!("Workers: {n} allowed"),
+            },
+        ),
+    ];
+    let (unassigned, rest) = worker_sections(world);
+    let row = |id: CitizenId| {
+        let level = world
+            .citizens()
+            .get(id)
+            .map_or(0, |c| c.skills.level(Labors::CRAFTING));
+        let state = if shop.allowed.contains(&id) {
+            ", allowed"
+        } else {
+            ""
+        };
+        (
+            Some(Action::Shop(at, ShopEdit::Allow(id))),
+            format!("{}: crafter {level}{state}", name_of(world, id)),
+        )
+    };
+    section(&mut lines, "Unassigned", &unassigned, row);
+    section(&mut lines, "Assigned", &rest, row);
+    lines
+}
+
+fn title_of(kind: WorkshopKind) -> String {
+    let name = piece_name(Piece::Furniture(Furniture::Workshop(kind)));
+    let mut chars = name.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
+fn bedroom_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
+    let Some(room) = world
+        .zones()
+        .get(zone)
+        .filter(|z| z.kind == ZoneKind::Bedroom)
+    else {
+        return Vec::new();
+    };
+    let mut lines = vec![(None, "Bedroom".to_string())];
+    match room.owner {
+        Some(owner) => {
+            let by_hand = if room.locked { ", given by hand" } else { "" };
+            lines.push((None, format!("Owner: {}{by_hand}", name_of(world, owner))));
+            lines.push((
+                Some(Action::GiveRoom(zone, None)),
+                "Free the room".to_string(),
+            ));
+        }
+        None => lines.push((None, "Owner: nobody".to_string())),
+    }
+    lines.push((None, "Assign to...".to_string()));
+    let (unassigned, rest) = sleeper_sections(world);
+    let row = |id: CitizenId| {
+        let state = match world.bedroom_of(id) {
+            Some(z) if z == zone => ", sleeps here",
+            Some(_) => ", has a bedroom",
+            None => "",
+        };
+        (
+            Some(Action::GiveRoom(zone, Some(id))),
+            format!("{}{state}", name_of(world, id)),
+        )
+    };
+    section(&mut lines, "Unassigned", &unassigned, row);
+    section(&mut lines, "Assigned", &rest, row);
+    lines
+}
