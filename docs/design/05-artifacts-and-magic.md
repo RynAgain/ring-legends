@@ -72,7 +72,7 @@ An artifact's full nature is hidden until an arcane citizen studies it or someon
 
 ## The One
 
-Every world begins with exactly one ancient ring called **The One**. Worldgen places it, and history decides who made it, who held it and where it is at embark.
+Every world begins with exactly one ancient ring called **The One**. At the start of history it is held by the **First Elven King**, the ruler of the first elf realm (15, Rulers). It stays with him until something in history changes that: his death, a theft, a loss, or giving it away. From then on, history decides who holds it and where it is at embark. A world with no elves has no First Elven King, and history alone places the ring.
 
 | Property | Rule |
 |---|---|

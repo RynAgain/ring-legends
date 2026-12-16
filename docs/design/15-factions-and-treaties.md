@@ -33,6 +33,18 @@ A relation is a number from -100 to 100, shown in words:
 - **Between factions.** Set at worldgen: neighbours have stronger feelings either way, distant factions are near neutral.
 - **With the colony.** Each founder from a faction adds 10, up to 50. After that it moves with what happens: migrants who arrive safely, envoys well received, caravans that trade, treaties kept, and (later) raids and broken treaties, which pull it down. With no news it drifts back toward neutral by 1 a season.
 
+## Rulers
+
+Every faction has a ruler: one named person from the register who lives in the faction's seat. Worldgen picks the first ruler of each faction. When a ruler dies, the heir takes over the same day. The change is news and spreads like any other (14). The world panel shows each faction's ruler by name.
+
+| Realm | First ruler | When the ruler dies |
+|---|---|---|
+| Men, dwarves, orcs, wildblood | An adult of a founding family of the seat | Their eldest living child in the faction takes over, otherwise the oldest adult of the seat |
+| Elves | An elven king or queen. The ruler of the first elf realm is the **First Elven King**, who holds The One at the start of history (05) | As for Men |
+| Goblins | A **demon**: one named being that does not age and dies only by violence. A goblin realm exists because a demon rules it. A demon is not a folk that realms are founded by | The strongest goblin adult of the seat takes over (attributes, see 12; the oldest if tied). There is no line of heirs after the demon |
+
+Worldgen always makes at least one elf realm when the world has two or more factions, so the First Elven King always exists in those worlds. In a world with a single faction there is no First Elven King, and The One is placed by history alone (05).
+
 ## Envoys
 
 The player sends an envoy from the world panel: pick a town, pick a citizen (an adult), and what to offer. The citizen walks off the map as a party of one and walks to the town.
@@ -55,6 +67,15 @@ The player sends an envoy from the world panel: pick a town, pick a citizen (an 
 ## Caravans
 
 A caravan is a party with goods. It walks in from the edge facing its town, waits at the colony's trade depot (or the map edge until there is one) for a few days, and walks home. Trading itself needs a depot and values for goods (M5); until then a caravan brings goods the colony may take for nothing in return, which raises the relation less than a real trade.
+
+## Later
+
+These are agreed ideas, not yet in the order of work.
+
+- **Rulers shape raids.** A demon ruler makes a goblin realm raid more often and more boldly. A goblin who took over after the demon is more cowardly and raids less. A succession may split a faction or set its warrens against each other.
+- **Killing the demon.** The demon lives in its realm's seat warren. The player can send a party to kill it, which ends the demon's rule and the realm falls to a goblin heir. This needs combat (step 8 of the playability path) and parties sent out from the colony.
+- **The underworld.** Demons come from an underworld below the deepest caverns. Digging too deep can free more of them, and a freed demon founds a new goblin realm.
+- **Rulers act in person.** A ruler answers envoys in person, and a ruler's death is a major history event that books and rumours record.
 
 ## Order of work
 
