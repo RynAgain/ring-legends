@@ -166,3 +166,41 @@ fn a_well_gives_water_where_there_was_none() {
     );
     assert!(c.needs.stage(Need::Thirst) < Stage::Seek);
 }
+
+#[test]
+fn a_citizen_drinks_from_a_bank_a_step_above_the_water() {
+    let mut map = Map::new(2, 2, 1, Tile::new(material::STONE, Shape::Wall));
+    for y in 0..3 {
+        for x in 0..=4 {
+            map.set(Pos::new(x, y, Z), Tile::new(material::STONE, Shape::Floor));
+        }
+        for x in 5..=8 {
+            map.set(
+                Pos::new(x, y, Z - 1),
+                Tile::new(material::WATER, Shape::Liquid),
+            );
+        }
+    }
+    map.reveal_from([Pos::new(0, 0, Z)]);
+    let mut w = World::new(map);
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(0, 0, Z),
+    });
+    let met = run(&mut w, 3_000);
+    assert!(!met.is_empty());
+    assert!(w.water_in_reach());
+}
+
+#[test]
+fn drinking_meets_thirst_in_full() {
+    let mut w = bank(4, 5, 8);
+    let seek = u64::from(NEEDS[Need::Thirst as usize].seek);
+    let met = run(&mut w, seek + 200);
+    assert_eq!(met.len(), 1);
+    let c = w.citizens().iter().next().unwrap().1;
+    assert!(
+        c.needs.get(Need::Thirst) < 200,
+        "{}",
+        c.needs.get(Need::Thirst)
+    );
+}
