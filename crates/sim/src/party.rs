@@ -35,8 +35,11 @@ pub struct Party {
     pub leg: usize,
     /// Days left to cross it.
     pub days_left: u8,
-    /// Ordinary migrants walking back to `from`.
+    /// Ordinary migrants walking back to `from` or on to `bound_for`,
+    /// not to the colony.
     pub homeward: bool,
+    /// The other town it walks on to when it passes the colony by.
+    pub bound_for: Option<SettlementId>,
 }
 
 impl Party {
@@ -57,6 +60,7 @@ impl Party {
             leg: 0,
             days_left: 0,
             homeward: false,
+            bound_for: None,
         };
         party.enter(1, map);
         party
@@ -94,6 +98,19 @@ impl Party {
         self.route.reverse();
         self.homeward = !self.homeward;
         self.enter(1, map);
+    }
+
+    /// Walks on from the colony to settle in another town.
+    pub fn pass_on(&mut self, to: SettlementId, route: Vec<(u32, u32)>, map: &WorldMap) {
+        self.route = route;
+        self.homeward = true;
+        self.bound_for = Some(to);
+        self.enter(1, map);
+    }
+
+    /// The town it settles in when it arrives homeward.
+    pub fn destination(&self) -> SettlementId {
+        self.bound_for.unwrap_or(self.from)
     }
 
     pub fn days_to_go(&self, map: &WorldMap) -> u32 {

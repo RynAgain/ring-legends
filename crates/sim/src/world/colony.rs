@@ -136,6 +136,7 @@ impl World {
         self.travel();
         if self.tick.is_multiple_of(SEASON_TICKS) {
             self.world_map.drift();
+            self.record_wealth();
             self.send_migrants();
             self.send_defectors();
         }

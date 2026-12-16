@@ -543,10 +543,19 @@ fn party_lines(world: &World) -> Vec<String> {
             let town = &map.settlements[usize::from(p.from)].name;
             let n = p.members.len();
             let (who, going) = match p.purpose {
-                sim::Purpose::Migrants if p.homeward => {
-                    ("Migrants", format!("going home to {town}"))
+                sim::Purpose::Migrants => {
+                    let going = if let Some(to) = p.bound_for {
+                        format!(
+                            "from {town}, passing the colony on to {}",
+                            map.settlements[usize::from(to)].name
+                        )
+                    } else if p.homeward {
+                        format!("going home to {town}")
+                    } else {
+                        format!("from {town}")
+                    };
+                    ("Migrants", going)
                 }
-                sim::Purpose::Migrants => ("Migrants", format!("from {town}")),
                 sim::Purpose::Defectors(shelter) => {
                     let destination = match shelter {
                         sim::Shelter::Wandering => "seeking a home".to_owned(),
@@ -710,6 +719,7 @@ pub(crate) fn stock_text(sim: &Sim) -> String {
             world.stockpile().len()
         ),
         "\nColony".to_string(),
+        format!("  {:<12} {:>5}", "Wealth", world.wealth()),
         format!(
             "  Dig jobs {} ({} waiting, {} planned, {} unreachable)",
             world.jobs().len(),
