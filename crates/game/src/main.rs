@@ -84,6 +84,8 @@ enum Tool {
     Animals(Option<AnimalOrder>),
     /// Adds tiles to the current burrow, or takes them out when false.
     Burrow(bool),
+    /// Pours water that flows, or takes water off when false.
+    Water(bool),
 }
 
 impl Tool {
@@ -153,6 +155,8 @@ impl Tool {
             Tool::Animals(None) => "Clear animal orders (Shift T for next)",
             Tool::Burrow(true) => "Paint burrow",
             Tool::Burrow(false) => "Clear burrow",
+            Tool::Water(true) => "Pour water",
+            Tool::Water(false) => "Drain water",
         }
     }
 
@@ -230,6 +234,8 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Farm(false), "Clear farm plot"),
             (Tool::Burrow(true), "Paint burrow"),
             (Tool::Burrow(false), "Clear burrow"),
+            (Tool::Water(true), "Pour water"),
+            (Tool::Water(false), "Drain water"),
         ],
     ),
     (
@@ -965,6 +971,7 @@ impl View {
                 area,
                 on,
             },
+            Tool::Water(on) => Command::PourWater { area, on },
             Tool::Select | Tool::Capture | Tool::Stamp => return None,
         })
     }
@@ -2648,6 +2655,11 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
             marks[(tile.y * sx + tile.x) as usize].burrow = true;
         }
     }
+    for (p, &depth) in world.flowing_water() {
+        if p.z == z {
+            marks[(p.y * sx + p.x) as usize].water = depth;
+        }
+    }
     render::lay_rooms(
         map,
         &mut marks,
@@ -3748,6 +3760,23 @@ mod tests {
         sim.world.apply_pending();
         assert!(sim.world.burrows().is_empty());
         assert_eq!(sim.world.citizens().get(id).unwrap().burrow, None);
+    }
+
+    #[test]
+    fn the_water_tools_are_buttons_and_pour_and_drain() {
+        let area = Area::single(Pos::new(2, 2, 10));
+        for on in [true, false] {
+            assert!(
+                CATEGORIES
+                    .iter()
+                    .flat_map(|c| c.2.iter())
+                    .any(|t| t.0 == Tool::Water(on)),
+                "water tool {on} has a button"
+            );
+            let mut view = test_view();
+            view.act(Action::Tool(Tool::Water(on)));
+            assert_eq!(view.command(area), Some(Command::PourWater { area, on }));
+        }
     }
 
     #[test]

@@ -711,6 +711,7 @@ impl World {
             self.cancel(Area::single(p));
         }
         self.map.set(p, Tile::new(material::BLOCK, Shape::Wall));
+        self.drain_tile(p);
         self.map.reveal_from([p]);
         for index in 0..self.citizens.slot_count() {
             let Some(cid) = self.citizens.id_at(index) else {

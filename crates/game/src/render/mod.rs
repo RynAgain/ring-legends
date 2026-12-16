@@ -163,6 +163,8 @@ pub struct Decor {
     pub stockpile: bool,
     /// Inside a burrow citizens are held to.
     pub burrow: bool,
+    /// Poured water on the tile, 1 to 7, 0 for none.
+    pub water: u8,
     pub goods: Option<Goods>,
     pub piece: Option<Furniture>,
     /// A piece still to be built.

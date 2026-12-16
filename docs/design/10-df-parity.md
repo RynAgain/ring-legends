@@ -205,7 +205,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
-| Water and magma flow, pressure, depth | Improve | M2 (basic), M8 (pressure) | Sleep regions (see 07) |
+| Water and magma flow, pressure, depth | Improve | M2 (basic), M8 (pressure) | Sleep regions (see 07). Water flow in, depth 1 to 7, active tiles only; no magma in the map yet, no pressure |
 | Water states: evaporation, freezing and thawing, stagnant, salt, muddy, contaminated | Match | M2 (evaporation, freezing), M3 (rest) | |
 | Pumps, screw pumps, water wheels, windmills, axles, gears | Improve | M8 | Machines do real work (09) |
 | Levers, pressure plates, linkage | Improve | M8 | Sensors and simple logic (09) |

@@ -32,6 +32,8 @@ struct Args {
     csv: Option<PathBuf>,
     chunks: i32,
     births: bool,
+    /// Boxes of water poured on the surface every 1,000 ticks.
+    water: u32,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -45,6 +47,7 @@ fn parse_args() -> Result<Args, String> {
         csv: None,
         chunks: 4,
         births: false,
+        water: 0,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -61,6 +64,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--csv" => args.csv = Some(PathBuf::from(value)),
             "--chunks" => args.chunks = value.parse().ok().filter(|&n| n > 0).ok_or_else(bad)?,
+            "--water" => args.water = value.parse().map_err(|_| bad())?,
             "--births" => args.births = value.parse().map_err(|_| bad())?,
             _ => return Err(format!("unknown flag {flag}")),
         }
@@ -143,6 +147,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut shop_rng = Rng::new(seed ^ 0x2545_f491_4f6c_dd1d);
     let mut hunt_rng = Rng::new(seed ^ 0xa076_1d64_78bd_642f);
     let mut farm_rng = Rng::new(seed ^ 0xe703_7ed1_a0b4_28db);
+    let mut water_rng = Rng::new(seed ^ 0x3a7f_19c4_55d2_0b61);
     let mut animal_rng = Rng::new(seed ^ 0x8ebc_6af0_9c88_c6e3);
     let map = Map::layered(args.chunks, args.chunks, 1, SURFACE, &mut rng);
     let (sx, sy) = (args.chunks * CHUNK, args.chunks * CHUNK);
@@ -332,6 +337,19 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                     Labors::default()
                 };
                 world.submit(Command::SetLabors { citizen, labors });
+            }
+        }
+        if tick % 1000 == 500 {
+            for _ in 0..args.water {
+                let a = Pos::new(
+                    water_rng.range_i32(0, sx),
+                    water_rng.range_i32(0, sy),
+                    SURFACE,
+                );
+                world.submit(Command::PourWater {
+                    area: Area::new(a, a.offset(4, 4, 0)),
+                    on: true,
+                });
             }
         }
         if tick % 1500 == 750 {
@@ -668,7 +686,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true]"
+                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--water N]"
             );
             return ExitCode::from(2);
         }

@@ -4,6 +4,7 @@ mod burrow;
 mod colony;
 mod craft;
 mod farm;
+mod fluid;
 mod haul;
 mod housing;
 mod hunt;
@@ -187,6 +188,10 @@ pub enum Violation {
     RoomsMismatch {
         at: Pos,
     },
+    /// Water lies on a wall or lake, or in an amount outside 1 to 7.
+    WaterMismatch {
+        at: Pos,
+    },
     AnimalNotOnWalkable {
         animal: AnimalId,
         at: Pos,
@@ -242,6 +247,7 @@ impl fmt::Display for Violation {
                     "citizen {citizen:?} holds a labor they are too young for"
                 )
             }
+            Violation::WaterMismatch { at } => write!(f, "water is out of place at {at:?}"),
             Violation::RoomsMismatch { at } => {
                 write!(f, "furniture or zones are inconsistent at {at:?}")
             }
@@ -299,6 +305,7 @@ pub struct World {
     housing: Housing,
     burrows: BTreeMap<BurrowId, Burrow>,
     next_burrow: BurrowId,
+    fluid: fluid::Fluid,
     /// Rooms and reach versions housing was last assigned at.
     housed: Option<(u64, u64)>,
     #[serde(skip)]
@@ -379,6 +386,7 @@ impl World {
             housing: Housing::default(),
             burrows: BTreeMap::new(),
             next_burrow: 0,
+            fluid: fluid::Fluid::default(),
             housed: None,
             water: water::Water::default(),
             planned_sites: BTreeMap::new(),
@@ -505,6 +513,9 @@ impl World {
         if self.tick % BREED_PERIOD == 7 {
             self.breed();
         }
+        if self.tick % fluid::FLOW_PERIOD == 2 {
+            self.flow_water();
+        }
         self.think_animals();
         self.track_hunts();
         self.move_citizens();
@@ -544,6 +555,7 @@ impl World {
             }
             Command::SetStockpile { area, on } => self.set_stockpile(area, on),
             Command::SendSettlers { count, provisions } => self.send_settlers(count, &provisions),
+            Command::PourWater { area, on } => self.pour_water(area, on),
             Command::AddBurrow => self.add_burrow(),
             Command::RemoveBurrow { burrow } => self.remove_burrow(burrow),
             Command::PaintBurrow { burrow, area, on } => self.paint_burrow(burrow, area, on),
@@ -1289,6 +1301,8 @@ impl World {
             .and_then(|()| self.hunts_consistent())
             .and_then(|()| self.farms_consistent())
             .map_err(|at| Violation::RoomsMismatch { at })?;
+        self.water_ok()
+            .map_err(|at| Violation::WaterMismatch { at })?;
         if let Some(&at) = self
             .planned_sites
             .keys()
@@ -1373,6 +1387,10 @@ impl World {
             h.write(party.bound_for.map_or(u64::MAX, u64::from));
         }
         h.write(u64::from(self.raid));
+        for (&p, &d) in &self.fluid.depth {
+            h.pos(p);
+            h.write(u64::from(d));
+        }
         for (id, b) in &self.burrows {
             h.write(u64::from(*id));
             for &p in &b.tiles {

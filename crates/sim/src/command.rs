@@ -289,6 +289,12 @@ pub enum Command {
         citizen: CitizenId,
         labors: Labors,
     },
+    /// Pours water onto the open tiles of the area (7 deep), or takes the
+    /// water off them. It flows from there.
+    PourWater {
+        area: Area,
+        on: bool,
+    },
     /// Makes a new, empty burrow.
     AddBurrow,
     /// Removes a burrow; its citizens are free again.
