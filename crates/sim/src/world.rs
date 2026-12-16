@@ -4,6 +4,7 @@ mod burrow;
 mod colony;
 mod craft;
 mod farm;
+mod fire;
 mod fluid;
 mod haul;
 mod housing;
@@ -103,6 +104,8 @@ pub struct Citizen {
     pub priorities: [Priority; 8],
     /// The burrow they are held to, if any.
     pub burrow: Option<BurrowId>,
+    /// Fire steps spent standing in flames, healing when out of them.
+    pub burn: u8,
 }
 
 /// A child on the way.
@@ -192,6 +195,10 @@ pub enum Violation {
     WaterMismatch {
         at: Pos,
     },
+    /// Fire burns on a wall, or with no steps or too many left.
+    FireMismatch {
+        at: Pos,
+    },
     AnimalNotOnWalkable {
         animal: AnimalId,
         at: Pos,
@@ -247,6 +254,7 @@ impl fmt::Display for Violation {
                     "citizen {citizen:?} holds a labor they are too young for"
                 )
             }
+            Violation::FireMismatch { at } => write!(f, "fire is out of place at {at:?}"),
             Violation::WaterMismatch { at } => write!(f, "water is out of place at {at:?}"),
             Violation::RoomsMismatch { at } => {
                 write!(f, "furniture or zones are inconsistent at {at:?}")
@@ -306,6 +314,7 @@ pub struct World {
     burrows: BTreeMap<BurrowId, Burrow>,
     next_burrow: BurrowId,
     fluid: fluid::Fluid,
+    fires: fire::Fires,
     /// Rooms and reach versions housing was last assigned at.
     housed: Option<(u64, u64)>,
     #[serde(skip)]
@@ -387,6 +396,7 @@ impl World {
             burrows: BTreeMap::new(),
             next_burrow: 0,
             fluid: fluid::Fluid::default(),
+            fires: fire::Fires::default(),
             housed: None,
             water: water::Water::default(),
             planned_sites: BTreeMap::new(),
@@ -516,6 +526,9 @@ impl World {
         if self.tick % fluid::FLOW_PERIOD == 2 {
             self.flow_water();
         }
+        if self.tick % fire::FIRE_PERIOD == 5 {
+            self.burn();
+        }
         self.think_animals();
         self.track_hunts();
         self.move_citizens();
@@ -556,6 +569,7 @@ impl World {
             Command::SetStockpile { area, on } => self.set_stockpile(area, on),
             Command::SendSettlers { count, provisions } => self.send_settlers(count, &provisions),
             Command::PourWater { area, on } => self.pour_water(area, on),
+            Command::LightFire { area, on } => self.light_fire(area, on),
             Command::AddBurrow => self.add_burrow(),
             Command::RemoveBurrow { burrow } => self.remove_burrow(burrow),
             Command::PaintBurrow { burrow, area, on } => self.paint_burrow(burrow, area, on),
@@ -1303,6 +1317,8 @@ impl World {
             .map_err(|at| Violation::RoomsMismatch { at })?;
         self.water_ok()
             .map_err(|at| Violation::WaterMismatch { at })?;
+        self.fire_ok()
+            .map_err(|at| Violation::FireMismatch { at })?;
         if let Some(&at) = self
             .planned_sites
             .keys()
@@ -1391,6 +1407,10 @@ impl World {
             h.pos(p);
             h.write(u64::from(d));
         }
+        for (&p, &d) in &self.fires.left {
+            h.pos(p);
+            h.write(u64::from(d));
+        }
         for (id, b) in &self.burrows {
             h.write(u64::from(*id));
             for &p in &b.tiles {
@@ -1415,6 +1435,7 @@ impl World {
                 h.write(u64::from(p.level()));
             }
             h.write(c.burrow.map_or(u64::MAX, u64::from));
+            h.write(u64::from(c.burn));
             h.write(u64::from(c.arrived));
             h.write(c.person.map_or(u64::MAX, u64::from));
             if let Some(e) = c.expecting {

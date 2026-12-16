@@ -295,6 +295,11 @@ pub enum Command {
         area: Area,
         on: bool,
     },
+    /// Lights the open tiles of the area, or puts the fires out.
+    LightFire {
+        area: Area,
+        on: bool,
+    },
     /// Makes a new, empty burrow.
     AddBurrow,
     /// Removes a burrow; its citizens are free again.
@@ -437,6 +442,7 @@ pub enum Command {
 pub enum Death {
     Need(Need),
     OldAge,
+    Fire,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -460,6 +466,15 @@ pub enum Event {
         at: Pos,
         crop: CropKind,
         amount: u16,
+    },
+    /// A tree or piece of furniture burnt away.
+    BurntOut {
+        at: Pos,
+    },
+    /// An animal died in flames.
+    AnimalBurnt {
+        species: Species,
+        at: Pos,
     },
     AnimalKilled {
         species: Species,

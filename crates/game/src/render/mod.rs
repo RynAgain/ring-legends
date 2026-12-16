@@ -165,6 +165,7 @@ pub struct Decor {
     pub burrow: bool,
     /// Poured water on the tile, 1 to 7, 0 for none.
     pub water: u8,
+    pub fire: bool,
     pub goods: Option<Goods>,
     pub piece: Option<Furniture>,
     /// A piece still to be built.

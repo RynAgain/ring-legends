@@ -86,6 +86,8 @@ enum Tool {
     Burrow(bool),
     /// Pours water that flows, or takes water off when false.
     Water(bool),
+    /// Lights fires, or puts them out when false.
+    Fire(bool),
 }
 
 impl Tool {
@@ -157,6 +159,8 @@ impl Tool {
             Tool::Burrow(false) => "Clear burrow",
             Tool::Water(true) => "Pour water",
             Tool::Water(false) => "Drain water",
+            Tool::Fire(true) => "Light fire",
+            Tool::Fire(false) => "Put out fire",
         }
     }
 
@@ -236,6 +240,8 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Burrow(false), "Clear burrow"),
             (Tool::Water(true), "Pour water"),
             (Tool::Water(false), "Drain water"),
+            (Tool::Fire(true), "Light fire"),
+            (Tool::Fire(false), "Put out fire"),
         ],
     ),
     (
@@ -972,6 +978,7 @@ impl View {
                 on,
             },
             Tool::Water(on) => Command::PourWater { area, on },
+            Tool::Fire(on) => Command::LightFire { area, on },
             Tool::Select | Tool::Capture | Tool::Stamp => return None,
         })
     }
@@ -2655,6 +2662,11 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
             marks[(tile.y * sx + tile.x) as usize].burrow = true;
         }
     }
+    for p in world.fires().keys() {
+        if p.z == z {
+            marks[(p.y * sx + p.x) as usize].fire = true;
+        }
+    }
     for (p, &depth) in world.flowing_water() {
         if p.z == z {
             marks[(p.y * sx + p.x) as usize].water = depth;
@@ -3760,6 +3772,23 @@ mod tests {
         sim.world.apply_pending();
         assert!(sim.world.burrows().is_empty());
         assert_eq!(sim.world.citizens().get(id).unwrap().burrow, None);
+    }
+
+    #[test]
+    fn the_fire_tools_are_buttons_and_light_and_put_out() {
+        let area = Area::single(Pos::new(2, 2, 10));
+        for on in [true, false] {
+            assert!(
+                CATEGORIES
+                    .iter()
+                    .flat_map(|c| c.2.iter())
+                    .any(|t| t.0 == Tool::Fire(on)),
+                "fire tool {on} has a button"
+            );
+            let mut view = test_view();
+            view.act(Action::Tool(Tool::Fire(on)));
+            assert_eq!(view.command(area), Some(Command::LightFire { area, on }));
+        }
     }
 
     #[test]
