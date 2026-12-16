@@ -58,11 +58,12 @@ impl World {
             let Some(route) = self.world_map.route((town.x, town.y), self.world_map.site) else {
                 continue;
             };
+            let boost = self.world_map.migration_boost(town.faction);
             if route.len() < 2 {
                 continue;
             }
             for _ in 0..self.wave_size() {
-                let odds = (MIGRANT_CHANCE * full.min(1.0) * factor).min(1.0);
+                let odds = (MIGRANT_CHANCE * full.min(1.0) * factor * boost).min(1.0);
                 if !rng.chance(odds) {
                     continue;
                 }
@@ -112,7 +113,7 @@ impl World {
         }
     }
 
-    fn set_out(
+    pub(super) fn set_out(
         &mut self,
         purpose: Purpose,
         members: Vec<PersonId>,
@@ -122,7 +123,9 @@ impl World {
         for &p in &members {
             let allegiance = match purpose {
                 Purpose::Defectors(_) => Allegiance::Independent,
-                Purpose::Migrants => self.people.get(p).allegiance,
+                Purpose::Migrants | Purpose::Envoy | Purpose::Caravan => {
+                    self.people.get(p).allegiance
+                }
             };
             self.people.resettle(p, Home::Road, allegiance);
         }
@@ -149,14 +152,23 @@ impl World {
             parties.into_iter().partition(|p| p.arrived());
         self.world_map.parties = walking;
         for mut party in done {
+            let colony_bound = party.bound_for_colony();
             if let Purpose::Defectors(destination) = party.purpose {
                 self.finish_defector_leg(party, destination);
-            } else if party.homeward {
+            } else if party.purpose == Purpose::Envoy && !colony_bound {
+                self.envoy_at_town(&mut party);
+                self.world_map.parties.push(party);
+            } else if !colony_bound {
                 self.settle_party(&party);
-            } else if self.under_raid() {
-                self.pass_by(party);
+            } else if self.under_raid() && party.purpose != Purpose::Envoy {
+                if party.purpose == Purpose::Caravan {
+                    party.turn_back(&self.world_map);
+                    self.world_map.parties.push(party);
+                } else {
+                    self.pass_by(party);
+                }
             } else if let Some(at) = self.entry(party.last_step()) {
-                self.welcome_party(&party, at);
+                self.welcome_arrival(party, at);
             } else {
                 party.turn_back(&self.world_map);
                 self.events.push(Event::PartyTurnedBack { party: party.id });
@@ -210,6 +222,19 @@ impl World {
         });
     }
 
+    /// A party reaching the colony's edge: envoys come home, caravans
+    /// unload and turn back, everyone else settles.
+    fn welcome_arrival(&mut self, mut party: Party, at: Pos) {
+        match party.purpose {
+            Purpose::Envoy => self.envoy_returns(&party, at),
+            Purpose::Caravan => {
+                self.caravan_arrives(&mut party, at);
+                self.world_map.parties.push(party);
+            }
+            _ => self.welcome_party(&party, at),
+        }
+    }
+
     fn welcome_party(&mut self, party: &Party, at: Pos) {
         let mut count = 0;
         for &p in &party.members {
@@ -234,6 +259,7 @@ impl World {
                 at,
                 count,
             },
+            Purpose::Envoy | Purpose::Caravan => unreachable!("see welcome_arrival"),
         };
         self.events.push(event);
     }

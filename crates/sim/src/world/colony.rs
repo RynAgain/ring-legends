@@ -89,6 +89,7 @@ impl World {
             person,
             expecting: None,
             skills,
+            envoy: None,
         });
         self.spawned += 1;
         self.reach_version += 1;
@@ -134,11 +135,13 @@ impl World {
             self.kill(id, Death::OldAge);
         }
         self.travel();
+        self.expire_treaties();
         if self.tick.is_multiple_of(SEASON_TICKS) {
             self.world_map.drift();
             self.record_wealth();
             self.send_migrants();
             self.send_defectors();
+            self.send_caravans();
         }
         if self.tick.is_multiple_of(YEAR_TICKS) {
             let kept: Vec<PersonId> = self

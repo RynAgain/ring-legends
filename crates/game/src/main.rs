@@ -24,7 +24,7 @@ use sim::{
     AnimalId, AnimalOrder, Area, BUILD_TICKS, CHUNK, CitizenId, Command, CropKind, DigKind,
     DigOrder, Event, Furniture, Housing, HousingRule, ItemKind, Labors, LifeStage, Link,
     MOVE_TICKS, Map, Need, Piece, Pos, Priority, Product, Quality, Recipe, Season, Select, Shape,
-    Species, Stage, Stamp, WorkshopKind, World, ZoneKind, material,
+    Species, Stage, Stamp, TreatyKind, WorkshopKind, World, ZoneKind, material,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -774,6 +774,14 @@ enum Action {
     /// Over a workshop, picks it for linking. Over a stockpile, links
     /// that stockpile to the picked workshop, or unlinks it.
     Link(Link),
+    /// Opens a faction's or a town's page in the world panel.
+    Page(hud::WorldPage),
+    /// Next treaty to offer on a town's page.
+    CycleOffer,
+    /// Next adult citizen to send as envoy.
+    CycleEnvoy,
+    /// Sends the picked citizen to the town on the open page.
+    SendEnvoy,
 }
 
 /// Housing policies the client offers, each a labor first and then
@@ -894,6 +902,12 @@ struct View {
     /// Category whose tools the toolbar shows.
     category: Option<Category>,
     panel: Option<Panel>,
+    /// The page open in the world panel; none shows the list.
+    world_page: Option<hud::WorldPage>,
+    /// The treaty an envoy is sent to ask for.
+    offer: TreatyKind,
+    /// The citizen picked to go as envoy.
+    envoy: Option<CitizenId>,
 }
 
 impl View {
@@ -931,12 +945,35 @@ impl View {
         })
     }
 
+    /// Adult citizens who could go as envoy, in the order they arrived.
+    fn adults(world: &World) -> Vec<CitizenId> {
+        world
+            .citizens()
+            .iter()
+            .filter(|&(id, _)| world.stage_of(id) == sim::LifeStage::Adult)
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// The citizen who would go: the one picked, else the one selected,
+    /// else the first adult.
+    fn picked_envoy(&self, world: &World) -> Option<CitizenId> {
+        let adults = Self::adults(world);
+        [self.envoy, self.selected]
+            .into_iter()
+            .flatten()
+            .find(|c| adults.contains(c))
+            .or_else(|| adults.first().copied())
+    }
+
     fn back(&mut self) {
         if self.drag_start.is_some() || self.painted.is_some() {
             self.drag_start = None;
             self.painted = None;
         } else if self.help {
             self.help = false;
+        } else if self.world_page.is_some() {
+            self.world_page = None;
         } else if self.panel.is_some() {
             self.panel = None;
         } else if self.category.is_some() {
@@ -983,7 +1020,16 @@ impl View {
             Action::Category(c) => {
                 self.category = (self.category != Some(c)).then_some(c);
             }
-            Action::Panel(p) => self.panel = (self.panel != Some(p)).then_some(p),
+            Action::Panel(p) => {
+                self.panel = (self.panel != Some(p)).then_some(p);
+                self.world_page = None;
+            }
+            Action::Page(page) => self.world_page = Some(page),
+            Action::CycleOffer => {
+                let i = TreatyKind::ALL.iter().position(|&k| k == self.offer);
+                self.offer = TreatyKind::ALL[(i.unwrap_or(0) + 1) % TreatyKind::ALL.len()];
+            }
+            Action::CycleEnvoy | Action::SendEnvoy => {}
             Action::SelectCitizen(id) => self.selected = Some(id),
             Action::NextStamp => {
                 self.stamp = (self.stamp + 1) % self.stamps.len().max(1);
@@ -1046,6 +1092,20 @@ impl View {
     fn world_command(&self, action: Action, world: &World) -> Option<Command> {
         match action {
             Action::Reclaim => world.lost().then(reclaim),
+            Action::SendEnvoy => {
+                let Some(hud::WorldPage::Town(town)) = self.world_page else {
+                    return None;
+                };
+                let citizen = self.picked_envoy(world)?;
+                world
+                    .envoy_blocked(citizen, town)
+                    .is_none()
+                    .then_some(Command::SendEnvoy {
+                        citizen,
+                        town,
+                        treaty: self.offer,
+                    })
+            }
             Action::ToggleLabor(labor) => {
                 let citizen = self.selected?;
                 let labors = world.citizens().get(citizen)?.labors.toggle(labor);
@@ -1218,6 +1278,10 @@ impl View {
             | Action::MoreKept
             | Action::FewerKept
             | Action::NextRecipe
+            | Action::Page(_)
+            | Action::CycleOffer
+            | Action::CycleEnvoy
+            | Action::SendEnvoy
             | Action::Link(_) => false,
         }
     }
@@ -1767,6 +1831,9 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         shop: None,
         category: None,
         panel: None,
+        world_page: None,
+        offer: TreatyKind::Trade,
+        envoy: None,
     });
 
     let t = TILE as f32;
@@ -2113,6 +2180,14 @@ fn button_color(active: bool, hovered: bool) -> Color {
 /// Carries out an action from a key or a button. Saving and loading touch
 /// the disk, so they are handled here rather than in the view.
 fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
+    if action == Action::CycleEnvoy {
+        let adults = View::adults(&sim.world);
+        let at = view
+            .picked_envoy(&sim.world)
+            .and_then(|c| adults.iter().position(|&a| a == c));
+        view.envoy = at.and_then(|i| adults.get((i + 1) % adults.len()).copied());
+        return;
+    }
     if let Action::SelectCitizen(id) = action
         && let Some(c) = sim.world.citizens().get(id)
     {
@@ -2487,24 +2562,61 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
             world.world_map().settlements[usize::from(town)].name
         ),
         Event::PartySetOut {
+            party,
+            purpose,
             from,
             count,
-            purpose: sim::Purpose::Defectors(_),
-            ..
-        } => format!(
-            "{count} {} left {} to seek a new home",
-            if count == 1 { "person" } else { "people" },
-            world.world_map().settlements[usize::from(from)].name
+        } => {
+            let town = &world.world_map().settlements[usize::from(from)].name;
+            match purpose {
+                sim::Purpose::Migrants => format!(
+                    "{count} migrant{} set out from {town} for the colony",
+                    if count == 1 { "" } else { "s" },
+                ),
+                sim::Purpose::Defectors(_) => format!(
+                    "{count} {} left {town} to seek a new home",
+                    if count == 1 { "person" } else { "people" }
+                ),
+                sim::Purpose::Envoy => {
+                    let who = world
+                        .parties()
+                        .iter()
+                        .find(|p| p.id == party)
+                        .map_or("An envoy".to_owned(), |p| {
+                            world.people().get(p.members[0]).name()
+                        });
+                    format!("{who} set out for {town} as envoy")
+                }
+                sim::Purpose::Caravan => format!("A caravan set out from {town} for the colony"),
+            }
+        }
+        Event::EnvoyReturned {
+            from, kind, agreed, ..
+        } => {
+            let map = world.world_map();
+            let town = &map.settlements[usize::from(from)];
+            format!(
+                "The envoy is back from {}: {} {} a {} treaty",
+                town.name,
+                map.factions[usize::from(town.faction)].name,
+                if agreed { "agreed to" } else { "refused" },
+                kind.name().to_lowercase()
+            )
+        }
+        Event::EnvoyStopped { citizen, town } => format!(
+            "{} gave up the way to {}",
+            name(citizen),
+            world.world_map().settlements[usize::from(town)].name
         ),
-        Event::PartySetOut {
-            from,
-            count,
-            purpose: sim::Purpose::Migrants,
-            ..
-        } => format!(
-            "{count} migrant{} set out from {} for the colony",
-            if count == 1 { "" } else { "s" },
-            world.world_map().settlements[usize::from(from)].name
+        Event::CaravanArrived { from, at } => format!(
+            "A caravan from {} left goods {}",
+            world.world_map().settlements[usize::from(from)].name,
+            place(at)
+        ),
+        Event::TreatyEnded { faction, kind } => format!(
+            "The {} treaty with {} ended",
+            kind.name().to_lowercase(),
+            world.world_map().factions[usize::from(faction)].name
         ),
         _ => return None,
     })
@@ -2964,6 +3076,10 @@ fn hud(
             | Action::QuickSave
             | Action::QuickLoad
             | Action::Menu
+            | Action::Page(_)
+            | Action::CycleOffer
+            | Action::CycleEnvoy
+            | Action::SendEnvoy
             | Action::Link(_) => continue,
         };
         if text.0 != s {
@@ -3089,11 +3205,102 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
             (None, "Stock (F3)".to_string()),
             (None, hud::stock_text(sim)),
         ],
-        Panel::World => std::iter::once("World (F4)".to_string())
-            .chain(hud::world_lines(&sim.world))
-            .map(|line| (None, line))
+        Panel::World => std::iter::once((None, "World (F4)".to_string()))
+            .chain(
+                hud::world_lines(&sim.world)
+                    .into_iter()
+                    .map(|(page, line)| (page.map(Action::Page), line)),
+            )
             .collect(),
     }
+}
+
+/// Lines of the open panel, with a world page when one is open.
+fn shown_lines(sim: &Sim, view: &View, panel: Panel) -> Vec<PanelLine> {
+    match (panel, view.world_page) {
+        (Panel::World, Some(page)) => world_page_lines(sim, view, page),
+        _ => panel_lines(sim, panel),
+    }
+}
+
+/// A faction's or a town's page: its name, what is known, actions, Back.
+fn world_page_lines(sim: &Sim, view: &View, page: hud::WorldPage) -> Vec<PanelLine> {
+    let world = &sim.world;
+    let mut lines = match page {
+        hud::WorldPage::Faction(f) => faction_page(world, f),
+        hud::WorldPage::Town(t) => town_page(world, view, t),
+    };
+    lines.push((Some(Action::Back), "Back".to_string()));
+    lines
+}
+
+fn faction_page(world: &World, f: sim::FactionId) -> Vec<PanelLine> {
+    let map = world.world_map();
+    let faction = &map.factions[usize::from(f)];
+    let mut lines = vec![
+        (None, faction.name.clone()),
+        (
+            None,
+            format!("Standing: {}", sim::standing(map.standing[usize::from(f)])),
+        ),
+    ];
+    let mut towns = faction.towns.clone();
+    towns.sort_by_key(|&t| map.days_away[usize::from(t)].unwrap_or(u32::MAX));
+    for t in towns {
+        let row = hud::town_row(world, t);
+        lines.push((Some(Action::Page(hud::WorldPage::Town(t))), row));
+    }
+    let mut held = map.treaties.iter().filter(|t| t.faction == f).peekable();
+    if held.peek().is_none() {
+        lines.push((None, "No treaties".to_string()));
+    }
+    for t in held {
+        lines.push((
+            None,
+            format!("{}: {}", t.kind.name(), hud::time_left(world, t)),
+        ));
+    }
+    lines
+}
+
+fn town_page(world: &World, view: &View, t: sim::SettlementId) -> Vec<PanelLine> {
+    let map = world.world_map();
+    let town = &map.settlements[usize::from(t)];
+    let faction = &map.factions[usize::from(town.faction)];
+    let standing = sim::standing(map.standing[usize::from(town.faction)]);
+    let mut lines = vec![
+        (None, format!("Town of {}", town.name)),
+        (None, hud::way_text(map, t)),
+        (
+            None,
+            format!("{} living", world.people().living_at(sim::Home::Town(t))),
+        ),
+        (
+            Some(Action::Page(hud::WorldPage::Faction(town.faction))),
+            format!("{}: {standing}", faction.name),
+        ),
+        (
+            Some(Action::CycleOffer),
+            format!("Offer: {}", view.offer.name()),
+        ),
+    ];
+    let envoy = view.picked_envoy(world);
+    if let Some(c) = envoy.and_then(|c| world.citizens().get(c)) {
+        lines.push((
+            Some(Action::CycleEnvoy),
+            format!("Envoy: {}", hud::citizen_name(world, c)),
+        ));
+    }
+    let blocked = match envoy {
+        Some(c) => world.envoy_blocked(c, t),
+        None if map.days_away[usize::from(t)].is_none() => Some("Across water"),
+        None => Some("Needs an adult citizen"),
+    };
+    lines.push(match blocked {
+        Some(why) => (None, format!("Send envoy: {why}")),
+        None => (Some(Action::SendEnvoy), "Send envoy".to_string()),
+    });
+    lines
 }
 
 /// A side panel line, and what clicking it does.
@@ -3110,7 +3317,9 @@ fn side_panel(
     let Ok((entity, mut node)) = panel.single_mut() else {
         return;
     };
-    let now = view.panel.map_or_else(Vec::new, |p| panel_lines(&sim, p));
+    let now = view
+        .panel
+        .map_or_else(Vec::new, |p| shown_lines(&sim, &view, p));
     let display = if now.is_empty() {
         Display::None
     } else {
@@ -3286,6 +3495,187 @@ mod tests {
             "This colony has no map of the world"
         );
         assert!(hud::top_line(&bare, &test_view()).starts_with("Spring day 1, year "));
+    }
+
+    fn world_sim() -> Sim {
+        let atlas = sim::Atlas::generate(5, 65);
+        let site = site::start(&atlas);
+        let plan = founding::Plan::standard(&atlas.people, 3);
+        site_sim(&atlas, site, AREA, &plan)
+    }
+
+    /// The first town the colony can walk to.
+    fn near_town(sim: &Sim) -> sim::SettlementId {
+        let map = sim.world.world_map();
+        (0..map.settlements.len() as sim::SettlementId)
+            .find(|&t| map.days_away[usize::from(t)].is_some())
+            .unwrap()
+    }
+
+    #[test]
+    fn faction_and_town_rows_open_pages_and_esc_goes_back_to_the_list() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        view.act(Action::Panel(Panel::World));
+        let lines = shown_lines(&sim, &view, Panel::World);
+        let faction_row = lines
+            .iter()
+            .find(|(a, _)| matches!(a, Some(Action::Page(hud::WorldPage::Faction(_)))))
+            .unwrap();
+        let town_row = lines
+            .iter()
+            .find(|(a, _)| matches!(a, Some(Action::Page(hud::WorldPage::Town(_)))))
+            .unwrap();
+        let Some(Action::Page(hud::WorldPage::Town(t))) = town_row.0 else {
+            unreachable!()
+        };
+        dispatch(&mut view, &mut sim, town_row.0.unwrap());
+        let page = shown_lines(&sim, &view, Panel::World);
+        let town = &sim.world.world_map().settlements[usize::from(t)];
+        assert_eq!(page[0].1, format!("Town of {}", town.name));
+        assert!(page.iter().any(|(_, l)| l.ends_with(" living")));
+        assert_eq!(
+            page.last().unwrap(),
+            &(Some(Action::Back), "Back".to_string())
+        );
+        assert!(page.iter().any(|(a, _)| *a == Some(Action::SendEnvoy)));
+        let sideways = page
+            .iter()
+            .find_map(|(a, _)| match a {
+                Some(Action::Page(hud::WorldPage::Faction(f))) => Some(*f),
+                _ => None,
+            })
+            .expect("a link to the faction");
+        dispatch(
+            &mut view,
+            &mut sim,
+            Action::Page(hud::WorldPage::Faction(sideways)),
+        );
+        let page = shown_lines(&sim, &view, Panel::World);
+        assert_eq!(
+            page[0].1,
+            sim.world.world_map().factions[usize::from(sideways)].name
+        );
+        assert!(page.iter().any(|(_, l)| l == "No treaties"));
+        assert!(page.iter().any(|(_, l)| l.starts_with("  Town of ")));
+        assert!(faction_row.1.contains(&page[0].1));
+        view.act(Action::Back);
+        assert_eq!(view.world_page, None);
+        assert_eq!(view.panel, Some(Panel::World));
+        assert_eq!(shown_lines(&sim, &view, Panel::World)[0].1, "World (F4)");
+        view.act(Action::Back);
+        assert_eq!(view.panel, None);
+    }
+
+    #[test]
+    fn a_faction_page_shows_its_treaties_with_the_time_left() {
+        let mut sim = world_sim();
+        let mut map = sim.world.world_map().clone();
+        map.sign(0, TreatyKind::Trade, 7 * sim::DAY_TICKS + sim.world.tick());
+        sim.world.set_world_map(map);
+        let mut view = test_view();
+        view.act(Action::Panel(Panel::World));
+        view.act(Action::Page(hud::WorldPage::Faction(0)));
+        let page = shown_lines(&sim, &view, Panel::World);
+        assert!(
+            page.iter().any(|(_, l)| l == "Trade: 7 days left"),
+            "{page:?}"
+        );
+    }
+
+    #[test]
+    fn send_envoy_says_why_it_cannot_and_sends_when_it_can() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        view.act(Action::Panel(Panel::World));
+        let t = near_town(&sim);
+        view.act(Action::Page(hud::WorldPage::Town(t)));
+        let send = |sim: &Sim, view: &View| {
+            shown_lines(sim, view, Panel::World)
+                .into_iter()
+                .find(|(_, l)| l.starts_with("Send envoy"))
+                .unwrap()
+        };
+        assert_eq!(
+            send(&sim, &view),
+            (Some(Action::SendEnvoy), "Send envoy".into())
+        );
+        view.act(Action::CycleOffer);
+        assert_eq!(view.offer, TreatyKind::Migration);
+        let before = sim.world.citizens().len();
+        dispatch(&mut view, &mut sim, Action::SendEnvoy);
+        sim.world.apply_pending();
+        sim.world.step();
+        assert_eq!(sim.world.citizens().len(), before);
+        assert!(sim.world.parties().is_empty());
+        for _ in 0..20_000 {
+            if !sim.world.parties().is_empty() {
+                break;
+            }
+            sim.world.step();
+        }
+        assert_eq!(sim.world.citizens().len(), before - 1);
+        let party = &sim.world.parties()[0];
+        assert_eq!(party.purpose, sim::Purpose::Envoy);
+        assert_eq!(party.treaty, Some(TreatyKind::Migration));
+        let mut map = sim.world.world_map().clone();
+        map.days_away[usize::from(t)] = None;
+        sim.world.set_world_map(map);
+        assert_eq!(send(&sim, &view), (None, "Send envoy: Across water".into()));
+    }
+
+    #[test]
+    fn every_envoy_action_is_a_clickable_line() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        view.act(Action::Panel(Panel::World));
+        let list = shown_lines(&sim, &view, Panel::World);
+        assert!(
+            list.iter()
+                .any(|(a, _)| matches!(a, Some(Action::Page(hud::WorldPage::Faction(_))))),
+            "a faction row opens its page"
+        );
+        let t = near_town(&sim);
+        assert!(
+            list.iter()
+                .any(|(a, _)| *a == Some(Action::Page(hud::WorldPage::Town(t)))),
+            "a town row opens its page"
+        );
+        view.act(Action::Page(hud::WorldPage::Town(t)));
+        let page = shown_lines(&sim, &view, Panel::World);
+        for (label, action) in [
+            ("Offer", Action::CycleOffer),
+            ("Envoy", Action::CycleEnvoy),
+            ("Send envoy", Action::SendEnvoy),
+            ("Back", Action::Back),
+        ] {
+            assert!(
+                page.iter()
+                    .any(|(a, l)| *a == Some(action) && l.starts_with(label)),
+                "{label} is a button: {page:?}"
+            );
+        }
+        assert!(
+            page.iter()
+                .any(|(a, _)| matches!(a, Some(Action::Page(hud::WorldPage::Faction(_))))),
+            "the faction row opens its page"
+        );
+        dispatch(&mut view, &mut sim, Action::Back);
+        assert!(view.world_page.is_none());
+    }
+
+    #[test]
+    fn the_envoy_button_cycles_through_adults() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        view.act(Action::Panel(Panel::World));
+        view.act(Action::Page(hud::WorldPage::Town(near_town(&sim))));
+        let adults = View::adults(&sim.world);
+        assert!(adults.len() >= 2);
+        let first = view.picked_envoy(&sim.world).unwrap();
+        dispatch(&mut view, &mut sim, Action::CycleEnvoy);
+        assert_ne!(view.envoy, Some(first));
+        assert!(adults.contains(&view.envoy.unwrap()));
     }
 
     #[test]
@@ -3999,6 +4389,9 @@ mod tests {
             shop: None,
             category: None,
             panel: None,
+            world_page: None,
+            offer: TreatyKind::Trade,
+            envoy: None,
         }
     }
 

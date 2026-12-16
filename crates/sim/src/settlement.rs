@@ -9,6 +9,7 @@ use std::collections::BinaryHeap;
 use crate::atlas::{Atlas, Biome, hash, place_name};
 use crate::party::Party;
 use crate::people::Home;
+use crate::treaty::{Treaty, TreatyKind};
 
 pub type SettlementId = u16;
 pub type FactionId = u16;
@@ -224,6 +225,8 @@ pub struct WorldMap {
     /// Parties on their way to the colony or home from it.
     pub parties: Vec<Party>,
     pub next_party: u32,
+    /// What the colony has agreed with factions.
+    pub treaties: Vec<Treaty>,
 }
 
 impl WorldMap {
@@ -243,6 +246,7 @@ impl WorldMap {
             standing: vec![0; atlas.factions.len()],
             parties: Vec::new(),
             next_party: 0,
+            treaties: Vec::new(),
         };
         map.days_away = map
             .settlements
@@ -265,11 +269,40 @@ impl WorldMap {
         }
     }
 
-    /// With no news, every standing eases one step toward neutral.
+    /// With no news, every standing eases one step toward neutral, but an
+    /// ally's does not.
     pub fn drift(&mut self) {
-        for s in &mut self.standing {
-            *s -= s.signum();
+        for f in 0..self.standing.len() {
+            if !self.holds(f as FactionId, TreatyKind::Alliance) {
+                self.standing[f] -= self.standing[f].signum();
+            }
         }
+    }
+
+    pub fn holds(&self, faction: FactionId, kind: TreatyKind) -> bool {
+        self.treaties
+            .iter()
+            .any(|t| t.faction == faction && t.kind == kind)
+    }
+
+    /// How many times more often a faction's towns send migrants.
+    pub fn migration_boost(&self, faction: FactionId) -> f32 {
+        if self.holds(faction, TreatyKind::Migration) {
+            2.0
+        } else {
+            1.0
+        }
+    }
+
+    /// Signs a treaty, replacing one of the same kind with the faction.
+    pub fn sign(&mut self, faction: FactionId, kind: TreatyKind, ends: u64) {
+        self.treaties
+            .retain(|t| !(t.faction == faction && t.kind == kind));
+        self.treaties.push(Treaty {
+            faction,
+            kind,
+            ends,
+        });
     }
 
     pub fn crossing(&self, x: u32, y: u32) -> u8 {

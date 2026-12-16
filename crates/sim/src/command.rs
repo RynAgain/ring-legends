@@ -1,7 +1,7 @@
 use crate::{
-    AnimalId, AnimalOrder, CitizenId, CropKind, Furniture, Housing, ItemId, ItemKind, JobId, Link,
-    MaterialId, Need, PartyId, PersonId, Piece, Pos, Purpose, Quality, SettlementId, Species,
-    Stamp, ZoneId, ZoneKind,
+    AnimalId, AnimalOrder, CitizenId, CropKind, FactionId, Furniture, Housing, ItemId, ItemKind,
+    JobId, Link, MaterialId, Need, PartyId, PersonId, Piece, Pos, Purpose, Quality, SettlementId,
+    Species, Stamp, TreatyKind, ZoneId, ZoneKind,
 };
 
 #[derive(
@@ -252,6 +252,12 @@ pub enum Command {
     SpawnPerson {
         at: Pos,
         person: PersonId,
+    },
+    /// A citizen leaves to ask a town's faction for a treaty (see 15).
+    SendEnvoy {
+        citizen: CitizenId,
+        town: SettlementId,
+        treaty: TreatyKind,
     },
     /// A tame animal grazing around `at`, as embark stock.
     SpawnTame {
@@ -579,6 +585,29 @@ pub enum Event {
         from: SettlementId,
         town: SettlementId,
         count: u16,
+    },
+    /// An envoy walked back onto the map with the town's answer. The
+    /// envoy is a citizen again, with their own `CitizenSpawned`.
+    EnvoyReturned {
+        from: SettlementId,
+        kind: TreatyKind,
+        agreed: bool,
+        at: Pos,
+    },
+    /// A caravan left its goods at the map edge.
+    /// An envoy on the way to the edge lost their way and stays.
+    EnvoyStopped {
+        citizen: CitizenId,
+        town: SettlementId,
+    },
+    CaravanArrived {
+        from: SettlementId,
+        at: Pos,
+    },
+    /// A treaty ran out.
+    TreatyEnded {
+        faction: FactionId,
+        kind: TreatyKind,
     },
 }
 
