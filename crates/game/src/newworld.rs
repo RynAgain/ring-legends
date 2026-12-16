@@ -315,6 +315,7 @@ fn keys(keyboard: Res<ButtonInput<KeyCode>>, mut shown: ResMut<Shown>) {
 fn click(
     mut commands: Commands,
     mouse: Res<ButtonInput<MouseButton>>,
+    keyboard: Res<ButtonInput<KeyCode>>,
     mut shown: ResMut<Shown>,
     mut images: ResMut<Assets<Image>>,
     mut buttons: Query<(&Hovered, &PickButton, &mut BackgroundColor)>,
@@ -334,6 +335,9 @@ fn click(
         if hovered.get() && mouse.just_pressed(MouseButton::Left) {
             chosen = Some(button.0);
         }
+    }
+    if keyboard.just_pressed(KeyCode::Escape) {
+        chosen = Some(Pick::Back);
     }
     let mut changed = setup;
     match chosen {

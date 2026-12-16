@@ -85,6 +85,15 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
     }
 }
 
+/// The page a page's Back button goes to; none from the main page.
+pub fn back(page: &Page) -> Option<Page> {
+    match page {
+        Page::Main => None,
+        Page::Worlds => Some(Page::Main),
+        Page::World(_) => Some(Page::Worlds),
+    }
+}
+
 fn label(name: &str) -> String {
     let (colony, kind) = saves::split(name);
     let kind = match kind {
@@ -106,8 +115,9 @@ pub fn known() -> Vec<Known> {
 #[derive(Component)]
 struct TitleButton(Choice);
 
+/// The button column and the page it shows.
 #[derive(Component)]
-struct Menu;
+struct Menu(Page);
 
 #[derive(Component)]
 struct Status;
@@ -137,7 +147,7 @@ fn open(mut commands: Commands) {
                 min_width: Val::Px(280.0),
                 ..default()
             },
-            Menu,
+            Menu(Page::Main),
         ))
         .id();
     commands
@@ -160,6 +170,7 @@ fn open(mut commands: Commands) {
 }
 
 fn fill(commands: &mut Commands, menu: Entity, page: &Page) {
+    commands.entity(menu).insert(Menu(page.clone()));
     commands.entity(menu).despawn_related::<Children>();
     for (choice, label) in entries(page, &known(), SystemTime::now()) {
         let button = commands
@@ -191,11 +202,13 @@ pub fn seed_from_clock() -> u64 {
         .map_or(1, |d| d.as_nanos() as u64)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn click(
     mut commands: Commands,
     mouse: Res<ButtonInput<MouseButton>>,
+    keyboard: Res<ButtonInput<KeyCode>>,
     mut buttons: Query<(&Hovered, &TitleButton, &mut BackgroundColor)>,
-    menu: Query<Entity, With<Menu>>,
+    menu: Query<(Entity, &Menu)>,
     mut status: Query<&mut Text, With<Status>>,
     mut next: ResMut<NextState<Screen>>,
     mut exit: MessageWriter<AppExit>,
@@ -207,7 +220,13 @@ fn click(
             chosen = Some(button.0.clone());
         }
     }
-    let (Some(choice), Ok(menu)) = (chosen, menu.single()) else {
+    let Ok((menu, Menu(page))) = menu.single() else {
+        return;
+    };
+    if keyboard.just_pressed(KeyCode::Escape) {
+        chosen = back(page).map(Choice::Open);
+    }
+    let Some(choice) = chosen else {
         return;
     };
     let mut say = |e: String| {
@@ -260,6 +279,17 @@ mod tests {
                 .first()
                 .map_or(now - Duration::from_secs(5_000), |s| s.written),
             saves,
+        }
+    }
+
+    #[test]
+    fn esc_goes_where_the_back_button_does() {
+        let now = SystemTime::UNIX_EPOCH;
+        assert_eq!(back(&Page::Main), None);
+        for page in [Page::Worlds, Page::World(PathBuf::from("w"))] {
+            let last = entries(&page, &[], now).pop().unwrap();
+            assert_eq!(last.1, "Back");
+            assert_eq!(Some(last.0), back(&page).map(Choice::Open));
         }
     }
 

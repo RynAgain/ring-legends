@@ -1,13 +1,13 @@
 # UI and controls
 
-Goal: a DF-depth game you can play with a mouse within 10 minutes.
+Goal: a DF-depth game you can play with a mouse within 10 minutes. Every panel, menu and key follows the rules in [16-ui-style-guide.md](16-ui-style-guide.md).
 
 ## Principles
 
 1. **Click anything, learn everything.** Every tile, citizen, item and building opens an inspect panel. Deep details are one level in, never in a separate mode.
 2. **Every "no" explains itself.** Idle citizens, stalled jobs and unhappy moods all show their cause from the sim's own rejection logs and mood sources.
 3. **Direct control when you want it.** Select citizens and right-click for context orders (RimWorld-style). Draft for combat.
-4. **No menu mazes.** A bottom bar for the top-level categories (Orders, Build, Zones, Work, Knowledge, Legends). Designations are drag rectangles. Everything is searchable with `/`.
+4. **No menu mazes.** A bottom bar for the top-level categories (now Dig, Zones, Build, Orders, Animals and Stamps; Work, Knowledge and Legends later). Designations are drag rectangles. Search with `/` comes later. `Esc` always steps back one level (see 16).
 
 ## Views
 
@@ -34,7 +34,7 @@ Goal: a DF-depth game you can play with a mouse within 10 minutes.
 - Undo for designations and build orders until work starts.
 - Controller support later (Bevy input makes this feasible, see Wizard Ball).
 
-Status: the HUD is one line along the top: season, day of the season and year, speed or PAUSED, depth, citizens, food and drink (every good that meets each need), with the level and zoom fields at its right. The bottom toolbar is one row: Select, six categories (Dig, Zones, Build, Orders, Animals, Stamps), the citizen list (`F2`), stock (`F3`), world (`F4`), help, save, load and Menu, which autosaves and goes back to the title screen (if the save fails it says so and stays). A category opens its tools in a row above it; a tool button picks that exact tool, while its key still cycles kinds as before, and picking a tool by key opens its category. Options show only while the current tool uses them: priority for digs, set priority and stamps; ore or vein selection for digs; plan only for digs and stamps; box or paint for tools that paint; stamp, rotate and mirror for stamps; housing for zones. A box above the toolbar describes the tile under the pointer and the selected citizen, and hides when there is nothing to say. The citizen list shows what each citizen is doing and any need past fine; clicking one selects them and centres on them. The stock panel lists food and drink, materials and the state of the colony. The world panel lists the towns of the world, nearest first, with the days it takes to walk there, which way they lie and how many live there; a town cut off by water reads "across water".
+Status: the HUD is one line along the top: season, day of the season and year, speed or PAUSED, depth, citizens, food and drink (every good that meets each need), with the level and zoom fields at its right. The bottom toolbar is one row: Select, six categories (Dig, Zones, Build, Orders, Animals, Stamps), the citizen list (`F2`), stock (`F3`), world (`F4`), help, save, load and Menu. `Esc` and right-click step back one level at a time: drag, help, panel, tools, Select, selection; on the menu screens `Esc` is Back. Menu autosaves and goes back to the title screen (if the save fails it says so and stays). A category opens its tools in a row above it; a tool button picks that exact tool, while its key still cycles kinds as before, and picking a tool by key opens its category. Options show only while the current tool uses them: priority for digs, set priority and stamps; ore or vein selection for digs; plan only for digs and stamps; box or paint for tools that paint; stamp, rotate and mirror for stamps; housing for zones. A box above the toolbar describes the tile under the pointer and the selected citizen, and hides when there is nothing to say. The citizen list shows what each citizen is doing and any need past fine; clicking one selects them and centres on them. The stock panel lists food and drink, materials and the state of the colony. The world panel lists the towns of the world, nearest first, with the days it takes to walk there, which way they lie and how many live there; a town cut off by water reads "across water".
 
 ## Alerts and logs
 

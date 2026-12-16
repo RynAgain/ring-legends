@@ -278,6 +278,7 @@ fn keys(keyboard: Res<ButtonInput<KeyCode>>, chosen: Res<Chosen>, mut picking: R
 fn click(
     mut commands: Commands,
     mouse: Res<ButtonInput<MouseButton>>,
+    keyboard: Res<ButtonInput<KeyCode>>,
     chosen: Res<Chosen>,
     mut picking: ResMut<Picking>,
     map: Query<&RelativeCursorPosition, With<SiteMap>>,
@@ -303,6 +304,9 @@ fn click(
         if hovered.get() && pressed {
             chosen_pick = Some(button.0);
         }
+    }
+    if keyboard.just_pressed(KeyCode::Escape) {
+        chosen_pick = Some(Pick::Back);
     }
     match chosen_pick {
         Some(Pick::Area(c)) => picking.chunks = c,

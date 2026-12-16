@@ -523,8 +523,8 @@ const KEYS: [(When, KeyCode, Action, &str); 43] = [
     (
         When::Always,
         KeyCode::Escape,
-        Action::Tool(Tool::Select),
-        "Select a citizen",
+        Action::Back,
+        "Back: drop a drag, close help, the panel or tools, then Select",
     ),
     (
         When::Always,
@@ -693,7 +693,7 @@ fn key_name(key: KeyCode) -> String {
 
 /// The help overlay's text, built from the bindings themselves.
 fn help_text() -> String {
-    let mut out = String::from("Keys (F1 to close)\n");
+    let mut out = String::from("Keys (F1)\n");
     for (when, title) in [
         (When::Always, "\nTools and options"),
         (When::Shift, "\nWith Shift held"),
@@ -714,6 +714,9 @@ fn help_text() -> String {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Action {
+    /// Steps back one level: a drag, help, the side panel, a category's
+    /// tools, the tool, then the selection (see 16).
+    Back,
     /// Shows or hides the key list.
     ToggleHelp,
     /// Sends a new group of settlers to a lost colony.
@@ -923,6 +926,24 @@ impl View {
         })
     }
 
+    fn back(&mut self) {
+        if self.drag_start.is_some() || self.painted.is_some() {
+            self.drag_start = None;
+            self.painted = None;
+        } else if self.help {
+            self.help = false;
+        } else if self.panel.is_some() {
+            self.panel = None;
+        } else if self.category.is_some() {
+            self.category = None;
+        } else if self.tool != Tool::Select {
+            self.tool = Tool::Select;
+            self.status = None;
+        } else {
+            self.selected = None;
+        }
+    }
+
     fn act(&mut self, action: Action) {
         let before = self.tool;
         self.apply(action);
@@ -1005,6 +1026,7 @@ impl View {
             | Action::FewerKept
             | Action::NextRecipe => {}
             Action::Link(_) => self.shop = self.hover,
+            Action::Back => self.back(),
             Action::ToggleHelp => self.help = !self.help,
             Action::Reclaim | Action::QuickSave | Action::QuickLoad | Action::Menu => {}
             Action::Goto(p) => {
@@ -1169,7 +1191,8 @@ impl View {
             Action::ToggleBrush => self.brush,
             Action::Edit(field) => self.editing == Some(field),
             Action::ToggleHelp => self.help,
-            Action::Reclaim
+            Action::Back
+            | Action::Reclaim
             | Action::Goto(_)
             | Action::QuickSave
             | Action::QuickLoad
@@ -2264,13 +2287,7 @@ fn pointer(
         view.painted = None;
     }
     if mouse.just_pressed(MouseButton::Right) {
-        if view.drag_start.is_some() || view.painted.is_some() {
-            view.drag_start = None;
-            view.painted = None;
-        } else {
-            view.tool = Tool::Select;
-            view.selected = None;
-        }
+        view.act(Action::Back);
     }
     if view.pointer_on_ui {
         return;
@@ -2792,6 +2809,7 @@ fn hud(
             | Action::MoreKept
             | Action::FewerKept
             | Action::NextRecipe
+            | Action::Back
             | Action::ToggleHelp
             | Action::Reclaim
             | Action::Goto(_)
@@ -2911,7 +2929,7 @@ fn toolbar(
 fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
     match panel {
         Panel::Citizens => {
-            let mut lines = vec![(None, "Citizens (F2 to close)".to_string())];
+            let mut lines = vec![(None, "Citizens (F2)".to_string())];
             lines.extend(
                 hud::citizen_lines(&sim.world)
                     .into_iter()
@@ -2920,10 +2938,10 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
             lines
         }
         Panel::Stock => vec![
-            (None, "Stock (F3 to close)".to_string()),
+            (None, "Stock (F3)".to_string()),
             (None, hud::stock_text(sim)),
         ],
-        Panel::World => std::iter::once("World (F4 to close)".to_string())
+        Panel::World => std::iter::once("World (F4)".to_string())
             .chain(hud::world_lines(&sim.world))
             .map(|line| (None, line))
             .collect(),
@@ -3024,7 +3042,7 @@ mod tests {
         let plan = founding::Plan::standard(&atlas.people, 3);
         let sim = site_sim(&atlas, site, AREA, &plan);
         let lines = panel_lines(&sim, Panel::World);
-        assert_eq!(lines[0].1, "World (F4 to close)");
+        assert_eq!(lines[0].1, "World (F4)");
         assert_eq!(lines.len(), atlas.settlements.len() + 1);
         let map = sim.world.world_map();
         let mut days: Vec<_> = map
@@ -3156,9 +3174,7 @@ mod tests {
 
     #[test]
     fn every_tool_button_names_the_key_that_picks_it_and_no_other() {
-        let select = [(Tool::Select, "Select (Esc)")];
-        let buttons = CATEGORIES.iter().flat_map(|c| c.2.iter()).chain(&select);
-        for &(tool, label) in buttons {
+        for &(tool, label) in CATEGORIES.iter().flat_map(|c| c.2.iter()) {
             match KEYS.iter().find(|k| k.2 == Action::Tool(tool)) {
                 Some(&(when, key, ..)) => {
                     let shown = match when {
@@ -3609,6 +3625,38 @@ mod tests {
         view.act(Action::Goto(at));
         assert_eq!(view.z, 7);
         assert_eq!(view.look_at, Some(at));
+    }
+
+    #[test]
+    fn esc_steps_back_one_level_at_a_time() {
+        let mut view = test_view();
+        assert!(
+            KEYS.iter()
+                .any(|k| (k.1, k.2) == (KeyCode::Escape, Action::Back))
+        );
+        let sim = new_sim(1, AREA);
+        view.selected = sim.world.citizens().iter().next().map(|(id, _)| id);
+        view.act(Action::Tool(Tool::Dig(DigKind::Floor)));
+        view.act(Action::Panel(Panel::World));
+        view.act(Action::ToggleHelp);
+        view.drag_start = Some(Pos::new(1, 1, 0));
+        view.act(Action::Back);
+        assert_eq!(view.drag_start, None);
+        assert!(view.help);
+        view.act(Action::Back);
+        assert!(!view.help);
+        assert_eq!(view.panel, Some(Panel::World));
+        view.act(Action::Back);
+        assert_eq!(view.panel, None);
+        assert!(view.category.is_some());
+        view.act(Action::Back);
+        assert_eq!(view.category, None);
+        assert_eq!(view.tool, Tool::Dig(DigKind::Floor));
+        view.act(Action::Back);
+        assert_eq!(view.tool, Tool::Select);
+        assert!(view.selected.is_some());
+        view.act(Action::Back);
+        assert_eq!(view.selected, None);
     }
 
     #[test]
