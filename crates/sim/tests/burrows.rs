@@ -223,3 +223,51 @@ fn burrows_are_in_the_hash_and_the_save() {
     assert_eq!(b.state_hash(), a.state_hash());
     assert_eq!(b.citizens().get(first(&b)).unwrap().burrow, Some(id));
 }
+
+#[test]
+fn a_burrowed_citizen_finding_nothing_does_not_hide_the_job_from_others() {
+    let mut w = open_world(2);
+    let id = burrow_of(&mut w, Area::single(Pos::new(0, 0, Z)));
+    let ids: Vec<_> = w.citizens().iter().map(|(i, _)| i).collect();
+    for &c in &ids {
+        w.submit(Command::AssignBurrow {
+            citizen: c,
+            burrow: Some(id),
+        });
+    }
+    let outside = Pos::new(12, 6, Z);
+    w.submit(Command::Designate {
+        area: Area::single(outside),
+        order: DigOrder::new(DigKind::Stair),
+    });
+    run(&mut w, 200);
+    w.submit(Command::AssignBurrow {
+        citizen: *ids.last().unwrap(),
+        burrow: None,
+    });
+    run(&mut w, 600);
+    assert!(dug(&w, outside), "the free citizen never saw the job");
+}
+
+#[test]
+fn burrows_and_membership_change_the_state_hash() {
+    let mut a = open_world(1);
+    let base = a.state_hash();
+    let id = burrow_of(&mut a, Area::single(Pos::new(0, 0, Z)));
+    let with_tile = a.state_hash();
+    assert_ne!(base, with_tile);
+    a.submit(Command::PaintBurrow {
+        burrow: id,
+        area: Area::single(Pos::new(1, 0, Z)),
+        on: true,
+    });
+    a.apply_pending();
+    let two_tiles = a.state_hash();
+    assert_ne!(with_tile, two_tiles);
+    a.submit(Command::AssignBurrow {
+        citizen: first(&a),
+        burrow: Some(id),
+    });
+    a.apply_pending();
+    assert_ne!(two_tiles, a.state_hash());
+}
