@@ -279,7 +279,7 @@ impl World {
         }
     }
 
-    fn band_leaves(&mut self, band: Band) {
+    pub(super) fn band_leaves(&mut self, band: Band) {
         let survivors = band.gone.len() as u16;
         self.events.push(Event::RaidLeft {
             from: band.from,

@@ -641,4 +641,82 @@ mod tests {
         w.heal_wounds();
         assert_eq!(w.citizens.get(id).unwrap().wounds, 2);
     }
+
+    #[test]
+    fn a_settlement_rests_longer_after_losing_half_its_band() {
+        let rest = |lost: bool| {
+            let mut w = scene(0, 2);
+            w.bands[0].size = if lost { 4 } else { 3 };
+            w.bands[0].gone = w.raiders.iter().map(|(_, r)| r.person).collect();
+            let band = w.bands.remove(0);
+            w.band_leaves(band);
+            w.raid_rest[&1] - w.tick
+        };
+        assert_eq!(rest(true), crate::YEAR_TICKS);
+        assert_eq!(rest(false), crate::SEASON_TICKS);
+    }
+
+    #[test]
+    fn raid_state_is_part_of_the_world_state() {
+        let hash = |edit: fn(&mut World)| {
+            let mut w = scene(2, 2);
+            edit(&mut w);
+            w.state_hash()
+        };
+        let base = hash(|_| {});
+        assert_ne!(
+            base,
+            hash(|w| w
+                .citizens
+                .get_mut(w.citizens.id_at(0).unwrap())
+                .unwrap()
+                .wounds = 2)
+        );
+        assert_ne!(
+            base,
+            hash(|w| w
+                .raiders
+                .get_mut(w.raiders.id_at(0).unwrap())
+                .unwrap()
+                .health = 3)
+        );
+        assert_ne!(base, hash(|w| w.bands[0].loot = 5));
+        assert_ne!(base, hash(|w| w.bands[0].routed = true));
+        assert_ne!(
+            base,
+            hash(|w| {
+                w.plunder.insert(1, 9);
+            })
+        );
+        assert_ne!(
+            base,
+            hash(|w| {
+                w.road_loot.insert(1, 9);
+            })
+        );
+        assert_ne!(
+            base,
+            hash(|w| {
+                w.raid_rest.insert(1, 9);
+            })
+        );
+    }
+
+    #[test]
+    fn a_wounded_citizen_walks_slower() {
+        let steps = |wounds: u8| {
+            let mut w = scene(1, 0);
+            let id = w.citizens.id_at(0).unwrap();
+            let c = w.citizens.get_mut(id).unwrap();
+            c.wounds = wounds;
+            c.path = (1..=14).rev().map(|x| Pos::new(x, M + 2, Z)).collect();
+            c.move_cooldown = 0;
+            let start = c.path.len();
+            for _ in 0..40 {
+                w.move_citizens();
+            }
+            start - w.citizens.get(id).unwrap().path.len()
+        };
+        assert!(steps(6) < steps(0), "{} {}", steps(6), steps(0));
+    }
 }
