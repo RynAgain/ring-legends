@@ -4,6 +4,8 @@ Rules every screen, panel and menu follows, so the game reads the same wherever 
 
 Look and feel (colours, spacing, sizes, art) is settled by playtesting once the playability path is done. The rules here are about structure and behaviour, and they hold whatever the look turns out to be.
 
+Status: built. Every action has a mouse way, including the ones that used to be key-only. Clicking a workshop on the map opens its page in the side panel (title, what it makes, orders, standing order, next recipe, the two stockpile links, and the workers list); clicking a bedroom opens its page (owner, "Free the room", and the "Assign to..." list). Both pages end with "Back", and `Esc` or right-click closes them. A link button arms linking ("Link input stockpile: click a stockpile") and the next stockpile clicked on the map is linked or unlinked; `Esc` drops that first. The keys (`Shift` plus `=`, `-`, `[`, `]`, `R`, `J`, `K`, `L`, and `J` for a bedroom) still work as shortcuts and are in the key list. Hover text and tool names no longer name keys.
+
 ## Core principles
 
 1. **Two levels, never three.** A panel shows a list, and a row opens that thing's detail. A detail page links sideways to other things (a town to its faction, a faction to a treaty), never deeper.
@@ -27,6 +29,8 @@ Look and feel (colours, spacing, sizes, art) is settled by playtesting once the 
 | Typing into a field | Cancels the typing (Enter applies) |
 | Dragging a box or painting | Drops the drag |
 | Help (`F1`) open | Closes help |
+| Linking a stockpile (after a link button) | Stops linking |
+| A workshop or bedroom page open | Closes the page |
 | A side panel open | Closes the panel (a detail page goes back to its list first) |
 | A category's tools open | Closes the tools |
 | Any tool but Select | Picks Select |
@@ -57,6 +61,8 @@ A side panel is a list of lines on the right.
 - **Rows**: one thing a line, following principle 5. A row that opens something is a button.
 - **Empty**: a panel with nothing to list says so in one line, "No town is known".
 - **Actions**: buttons at the bottom, verbs, each saying why if it cannot be used now.
+- **People lists**: a list of citizens to choose from (workers at a workshop, who gets a bedroom) starts with an "Unassigned" section, citizens with no workshop allowing them or no bedroom, then an "Assigned" section. Workers are ranked by skill in the work, best first, ties by id; bedroom candidates keep the citizens panel's order. An empty section is left out.
+- **Map pages**: clicking a workshop or a bedroom on the map opens its page (with the Select tool); clicking bare ground closes it. Its buttons act on that workshop whatever is under the pointer.
 - **Back**: a detail page ends with a "Back" button, and `Esc` does the same.
 
 ## Menu screens

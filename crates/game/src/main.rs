@@ -3,6 +3,7 @@ mod founding;
 mod hud;
 mod motion;
 mod newworld;
+mod pages;
 mod render;
 mod saves;
 mod site;
@@ -108,47 +109,45 @@ impl Tool {
             Tool::Stockpile(false) => "Clear stockpile",
             Tool::Capture => "Capture stamp",
             Tool::Stamp => "Stamp",
-            Tool::Build(BED) => "Build: bed (Q for next)",
+            Tool::Build(BED) => "Build: bed",
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter))) => {
-                "Build: stonecutter (Q for next)"
+                "Build: stonecutter"
             }
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter))) => {
-                "Build: smelter (Q for next)"
+                "Build: smelter"
             }
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Carpenter))) => {
-                "Build: carpenter (Q for next)"
+                "Build: carpenter"
             }
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge))) => {
-                "Build: forge (Q for next)"
+                "Build: forge"
             }
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Butcher))) => {
-                "Build: butcher (Q for next)"
+                "Build: butcher"
             }
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Smokehouse))) => {
-                "Build: smokehouse (Q for next)"
+                "Build: smokehouse"
             }
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Kitchen))) => {
-                "Build: kitchen (Q for next)"
+                "Build: kitchen"
             }
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Brewery))) => {
-                "Build: brewery (Q for next)"
+                "Build: brewery"
             }
-            Tool::Build(Piece::Furniture(Furniture::Chair)) => "Set up: chair (Q for next)",
-            Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table (Q for next)",
-            Tool::Build(Piece::Furniture(Furniture::Well)) => "Build: well (Q for next)",
-            Tool::Build(Piece::Wall) => "Build: wall (Q for next)",
-            Tool::Zone(Some(ZoneKind::Bedroom)) => "Zone: bedroom (I for next)",
-            Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory (I for next)",
-            Tool::Zone(None) => "Clear zone (I for next)",
-            Tool::Fell(true) => "Fell trees (Shift X to unmark)",
-            Tool::Fell(false) => "Unmark trees (Shift X to fell)",
-            Tool::Farm(true) => "Farm plot (Shift F to clear)",
-            Tool::Farm(false) => "Clear farm plot (Shift F to farm)",
-            Tool::Animals(Some(AnimalOrder::Tame)) => "Tame animals (Shift T for next)",
-            Tool::Animals(Some(AnimalOrder::Slaughter)) => {
-                "Slaughter tame animals (Shift T for next)"
-            }
-            Tool::Animals(None) => "Clear animal orders (Shift T for next)",
+            Tool::Build(Piece::Furniture(Furniture::Chair)) => "Set up: chair",
+            Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table",
+            Tool::Build(Piece::Furniture(Furniture::Well)) => "Build: well",
+            Tool::Build(Piece::Wall) => "Build: wall",
+            Tool::Zone(Some(ZoneKind::Bedroom)) => "Zone: bedroom",
+            Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory",
+            Tool::Zone(None) => "Clear zone",
+            Tool::Fell(true) => "Fell trees",
+            Tool::Fell(false) => "Unmark trees",
+            Tool::Farm(true) => "Farm plot",
+            Tool::Farm(false) => "Clear farm plot",
+            Tool::Animals(Some(AnimalOrder::Tame)) => "Tame animals",
+            Tool::Animals(Some(AnimalOrder::Slaughter)) => "Slaughter tame animals",
+            Tool::Animals(None) => "Clear animal orders",
         }
     }
 
@@ -774,6 +773,14 @@ enum Action {
     /// Over a workshop, picks it for linking. Over a stockpile, links
     /// that stockpile to the picked workshop, or unlinks it.
     Link(Link),
+    /// A button on a workshop's page: changes that workshop.
+    Shop(Pos, ShopEdit),
+    /// The button that arms linking: the next stockpile clicked on the
+    /// map is linked to the workshop, or unlinked from it.
+    PickLink(Pos, Link),
+    /// A row on a bedroom's page: gives that room to the citizen, or
+    /// frees it.
+    GiveRoom(sim::ZoneId, Option<CitizenId>),
     /// Opens a faction's or a town's page in the world panel.
     Page(hud::WorldPage),
     /// Next treaty to offer on a town's page.
@@ -782,6 +789,70 @@ enum Action {
     CycleEnvoy,
     /// Sends the picked citizen to the town on the open page.
     SendEnvoy,
+}
+
+/// One change to a workshop, from a key or from its page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ShopEdit {
+    MoreOrders,
+    FewerOrders,
+    MoreKept,
+    FewerKept,
+    NextRecipe,
+    /// Lets the citizen work there, or takes them off.
+    Allow(CitizenId),
+}
+
+/// The order that makes `edit` to the workshop at `at`, if it can.
+fn shop_command(world: &World, at: Pos, edit: ShopEdit) -> Option<Command> {
+    let shop = world.workshops().get(&at)?;
+    Some(match edit {
+        ShopEdit::MoreOrders => Command::SetOrders {
+            at,
+            orders: shop.orders.saturating_add(1),
+        },
+        ShopEdit::FewerOrders => Command::SetOrders {
+            at,
+            orders: shop.orders.saturating_sub(1),
+        },
+        ShopEdit::MoreKept => Command::SetKeep {
+            at,
+            keep: shop.keep.saturating_add(KEEP_STEP),
+        },
+        ShopEdit::FewerKept => Command::SetKeep {
+            at,
+            keep: shop.keep.saturating_sub(KEEP_STEP),
+        },
+        ShopEdit::NextRecipe => {
+            let count = shop.kind.recipes().len();
+            if count < 2 {
+                return None;
+            }
+            Command::SetRecipe {
+                at,
+                recipe: ((usize::from(shop.recipe) + 1) % count) as u8,
+            }
+        }
+        ShopEdit::Allow(citizen) => Command::SetAllowed {
+            at,
+            citizen,
+            allowed: !shop.allowed.contains(&citizen),
+        },
+    })
+}
+
+/// Links the stockpile tile to the workshop at `at`, or unlinks it.
+fn link_command(world: &World, at: Pos, tile: Pos, link: Link) -> Option<Command> {
+    if world.workshops().contains_key(&tile) || !world.stockpile().contains(&tile) {
+        return None;
+    }
+    let shop = world.workshops().get(&at)?;
+    Some(Command::LinkStockpile {
+        at,
+        tile,
+        link,
+        on: !shop.links(link).contains(&tile),
+    })
 }
 
 /// Housing policies the client offers, each a labor first and then
@@ -897,8 +968,10 @@ struct View {
     stamp: usize,
     /// Result of the last capture, shown until the tool changes.
     status: Option<String>,
-    /// Workshop picked for linking stockpiles to.
-    shop: Option<Pos>,
+    /// The workshop or bedroom whose page the side panel shows.
+    site_page: Option<hud::SitePage>,
+    /// Stockpiles clicked on the map are linked to the open workshop.
+    linking: Option<Link>,
     /// Category whose tools the toolbar shows.
     category: Option<Category>,
     panel: Option<Panel>,
@@ -972,6 +1045,10 @@ impl View {
             self.painted = None;
         } else if self.help {
             self.help = false;
+        } else if self.linking.is_some() {
+            self.linking = None;
+        } else if self.site_page.is_some() {
+            self.site_page = None;
         } else if self.world_page.is_some() {
             self.world_page = None;
         } else if self.panel.is_some() {
@@ -1023,6 +1100,8 @@ impl View {
             Action::Panel(p) => {
                 self.panel = (self.panel != Some(p)).then_some(p);
                 self.world_page = None;
+                self.site_page = None;
+                self.linking = None;
             }
             Action::Page(page) => self.world_page = Some(page),
             Action::CycleOffer => {
@@ -1075,8 +1154,14 @@ impl View {
             | Action::ToggleAllowed
             | Action::MoreKept
             | Action::FewerKept
-            | Action::NextRecipe => {}
-            Action::Link(_) => self.shop = self.hover,
+            | Action::NextRecipe
+            | Action::Shop(..)
+            | Action::GiveRoom(..)
+            | Action::Link(_) => {}
+            Action::PickLink(at, link) => {
+                self.site_page = Some(hud::SitePage::Workshop(at));
+                self.linking = (self.linking != Some(link)).then_some(link);
+            }
             Action::Back => self.back(),
             Action::ToggleHelp => self.help = !self.help,
             Action::Reclaim | Action::QuickSave | Action::QuickLoad | Action::Menu => {}
@@ -1125,62 +1210,77 @@ impl View {
                 })
             }
             Action::Link(link) => {
-                let tile = self.hover?;
-                if world.workshops().contains_key(&tile) || !world.stockpile().contains(&tile) {
+                let Some(hud::SitePage::Workshop(at)) = self.site_page else {
                     return None;
-                }
-                let at = self.shop?;
-                let shop = world.workshops().get(&at)?;
-                Some(Command::LinkStockpile {
-                    at,
-                    tile,
-                    link,
-                    on: !shop.links(link).contains(&tile),
-                })
+                };
+                link_command(world, at, self.hover?, link)
             }
-            Action::MoreKept | Action::FewerKept => {
-                let at = self.hover?;
-                let keep = world.workshops().get(&at)?.keep;
-                Some(Command::SetKeep {
-                    at,
-                    keep: if action == Action::MoreKept {
-                        keep.saturating_add(KEEP_STEP)
-                    } else {
-                        keep.saturating_sub(KEEP_STEP)
-                    },
-                })
-            }
-            Action::NextRecipe => {
-                let at = self.hover?;
-                let shop = world.workshops().get(&at)?;
-                let count = shop.kind.recipes().len();
-                (count > 1).then(|| Command::SetRecipe {
-                    at,
-                    recipe: ((usize::from(shop.recipe) + 1) % count) as u8,
-                })
-            }
+            Action::MoreKept => shop_command(world, self.hover?, ShopEdit::MoreKept),
+            Action::FewerKept => shop_command(world, self.hover?, ShopEdit::FewerKept),
+            Action::NextRecipe => shop_command(world, self.hover?, ShopEdit::NextRecipe),
+            Action::MoreOrders => shop_command(world, self.hover?, ShopEdit::MoreOrders),
+            Action::FewerOrders => shop_command(world, self.hover?, ShopEdit::FewerOrders),
             Action::ToggleAllowed => {
-                let (at, citizen) = (self.hover?, self.selected?);
-                let shop = world.workshops().get(&at)?;
-                Some(Command::SetAllowed {
-                    at,
-                    citizen,
-                    allowed: !shop.allowed.contains(&citizen),
-                })
+                shop_command(world, self.hover?, ShopEdit::Allow(self.selected?))
             }
-            Action::MoreOrders | Action::FewerOrders => {
-                let at = self.hover?;
-                let orders = world.workshops().get(&at)?.orders;
-                Some(Command::SetOrders {
-                    at,
-                    orders: if action == Action::MoreOrders {
-                        orders.saturating_add(1)
-                    } else {
-                        orders.saturating_sub(1)
-                    },
-                })
-            }
+            Action::Shop(at, edit) => shop_command(world, at, edit),
+            Action::GiveRoom(zone, citizen) => world
+                .zones()
+                .get(zone)
+                .is_some_and(|z| z.kind == ZoneKind::Bedroom)
+                .then_some(Command::AssignBedroom { zone, citizen }),
             _ => None,
+        }
+    }
+
+    /// A left click on the map with the select tool and no citizen near:
+    /// links a stockpile while linking, else opens the page of the
+    /// workshop or bedroom clicked, or closes the page on bare ground.
+    fn click_site(&mut self, world: &World) -> Option<Command> {
+        let at = self.hover?;
+        if let Some(link) = self.linking {
+            let Some(hud::SitePage::Workshop(shop)) = self.site_page else {
+                self.linking = None;
+                return None;
+            };
+            let command = link_command(world, shop, at, link);
+            if command.is_some() {
+                self.linking = None;
+            }
+            return command;
+        }
+        self.site_page = if world.workshops().contains_key(&at) {
+            Some(hud::SitePage::Workshop(at))
+        } else {
+            world
+                .zone_at(at)
+                .filter(|(_, z)| z.kind == ZoneKind::Bedroom)
+                .map(|(id, _)| hud::SitePage::Bedroom(id))
+        };
+        None
+    }
+
+    /// The link key over a workshop opens its page and arms linking.
+    fn pick_workshop(&mut self, world: &World, link: Link) {
+        if let Some(at) = self.hover.filter(|at| world.workshops().contains_key(at)) {
+            self.site_page = Some(hud::SitePage::Workshop(at));
+            self.linking = Some(link);
+        }
+    }
+
+    /// Closes a page whose workshop or bedroom is gone.
+    fn drop_stale_page(&mut self, world: &World) {
+        let live = match self.site_page {
+            Some(hud::SitePage::Workshop(at)) => world.workshops().contains_key(&at),
+            Some(hud::SitePage::Bedroom(zone)) => world
+                .zones()
+                .get(zone)
+                .is_some_and(|z| z.kind == ZoneKind::Bedroom),
+            None => true,
+        };
+        if !live {
+            self.site_page = None;
+            self.linking = None;
         }
     }
 
@@ -1282,7 +1382,10 @@ impl View {
             | Action::CycleOffer
             | Action::CycleEnvoy
             | Action::SendEnvoy
+            | Action::Shop(..)
+            | Action::GiveRoom(..)
             | Action::Link(_) => false,
+            Action::PickLink(_, link) => self.linking == Some(link),
         }
     }
 }
@@ -1725,7 +1828,8 @@ impl Sim {
                 self.era += 1;
                 view.selected = None;
                 view.drag_start = None;
-                view.shop = None;
+                view.site_page = None;
+                view.linking = None;
                 view.z = view.z.clamp(0, self.world.map().size().2 - 1);
                 format!("Loaded the {name} save at tick {}", self.world.tick())
             }
@@ -1858,7 +1962,8 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         },
         stamp: 0,
         status: None,
-        shop: None,
+        site_page: None,
+        linking: None,
         category: None,
         panel: None,
         world_page: None,
@@ -2226,7 +2331,12 @@ fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
     if !matches!(action, Action::QuickSave | Action::QuickLoad) {
         match view.world_command(action, &sim.world) {
             Some(command) => sim.world.submit(command),
-            None => view.act(action),
+            None => {
+                view.act(action);
+                if let Action::Link(link) = action {
+                    view.pick_workshop(&sim.world, link);
+                }
+            }
         }
         return;
     }
@@ -2446,6 +2556,7 @@ fn pointer(
         Some(Pos::new(x, y, view.z))
     });
 
+    view.drop_stale_page(&sim.world);
     if !mouse.pressed(MouseButton::Left) {
         view.painted = None;
     }
@@ -2457,12 +2568,20 @@ fn pointer(
     }
     if mouse.just_pressed(MouseButton::Left) {
         match view.tool {
+            Tool::Select if view.linking.is_some() => {
+                if let Some(command) = view.click_site(&sim.world) {
+                    sim.world.submit(command);
+                }
+            }
             Tool::Select => {
                 let drawn = citizens
                     .iter()
                     .filter(|(.., v)| **v != Visibility::Hidden)
                     .map(|(id, t, _)| (id.0, t.translation.truncate()));
                 view.selected = cursor.and_then(|at| nearest(at, drawn));
+                if view.selected.is_none() {
+                    view.click_site(&sim.world);
+                }
             }
             tool if tool.paints() && view.brush => {
                 if let Some(at) = view.hover {
@@ -3201,6 +3320,9 @@ fn hud(
             | Action::CycleOffer
             | Action::CycleEnvoy
             | Action::SendEnvoy
+            | Action::Shop(..)
+            | Action::PickLink(..)
+            | Action::GiveRoom(..)
             | Action::Link(_) => continue,
         };
         if text.0 != s {
@@ -3336,6 +3458,17 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
     }
 }
 
+/// Lines of the side panel: a workshop's or bedroom's page when one is
+/// open, else the open panel.
+fn side_lines(sim: &Sim, view: &View) -> Vec<PanelLine> {
+    match view.site_page {
+        Some(page) => pages::site_page_lines(&sim.world, view, page),
+        None => view
+            .panel
+            .map_or_else(Vec::new, |p| shown_lines(sim, view, p)),
+    }
+}
+
 /// Lines of the open panel, with a world page when one is open.
 fn shown_lines(sim: &Sim, view: &View, panel: Panel) -> Vec<PanelLine> {
     match (panel, view.world_page) {
@@ -3438,9 +3571,7 @@ fn side_panel(
     let Ok((entity, mut node)) = panel.single_mut() else {
         return;
     };
-    let now = view
-        .panel
-        .map_or_else(Vec::new, |p| shown_lines(&sim, &view, p));
+    let now = side_lines(&sim, &view);
     let display = if now.is_empty() {
         Display::None
     } else {
@@ -4549,7 +4680,8 @@ mod tests {
             stamps: stamps::starter(),
             stamp: 0,
             status: None,
-            shop: None,
+            site_page: None,
+            linking: None,
             category: None,
             panel: None,
             world_page: None,
@@ -4902,8 +5034,8 @@ mod tests {
         assert_eq!(view.world_command(take, &sim.world), None);
         view.hover = Some(at);
         assert_eq!(view.world_command(take, &sim.world), None);
-        view.act(take);
-        assert_eq!(view.shop, Some(at));
+        dispatch(&mut view, &mut sim, take);
+        assert_eq!(view.site_page, Some(hud::SitePage::Workshop(at)));
         view.hover = Some(tile);
         let link = view.world_command(take, &sim.world).unwrap();
         assert_eq!(
@@ -4922,5 +5054,323 @@ mod tests {
             panic!("links");
         };
         assert!(!on);
+    }
+
+    /// Puts a workshop on the first free tile near the first citizen.
+    fn place_shop(sim: &mut Sim, kind: WorkshopKind) -> Pos {
+        let start = sim.world.citizens().iter().next().unwrap().1.pos;
+        for (dx, dy) in (-6..=6).flat_map(|dx| (-6..=6).map(move |dy| (dx, dy))) {
+            let at = start.offset(dx, dy, 0);
+            sim.world.submit(Command::PlaceFurniture {
+                area: Area::single(at),
+                furniture: Furniture::Workshop(kind),
+            });
+            sim.world.apply_pending();
+            if sim.world.workshops().contains_key(&at) {
+                return at;
+            }
+        }
+        panic!("no room for a workshop");
+    }
+
+    /// Opens the workshop's page by clicking it on the map.
+    fn open_shop_page(sim: &mut Sim, view: &mut View, at: Pos) {
+        view.hover = Some(at);
+        assert_eq!(view.click_site(&sim.world), None);
+        assert_eq!(view.site_page, Some(hud::SitePage::Workshop(at)));
+        view.hover = None;
+    }
+
+    /// Clicks the button whose line starts with `label`, as the side panel
+    /// would, then lets the world carry out the order.
+    fn click_line(sim: &mut Sim, view: &mut View, label: &str) {
+        let action = side_lines(sim, view)
+            .into_iter()
+            .find(|(a, line)| a.is_some() && line.starts_with(label))
+            .unwrap_or_else(|| panic!("no button {label:?}"))
+            .0
+            .unwrap();
+        dispatch(view, sim, action);
+        sim.world.apply_pending();
+    }
+
+    #[test]
+    fn clicking_a_workshop_opens_its_page_and_esc_steps_back() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        view.act(Action::Panel(Panel::Citizens));
+        open_shop_page(&mut sim, &mut view, at);
+        let lines = side_lines(&sim, &view);
+        assert_eq!(lines[0].1, "Forge");
+        assert_eq!(lines.last().unwrap().1, "Back");
+        view.act(Action::Back);
+        assert_eq!(view.site_page, None);
+        assert_eq!(side_lines(&sim, &view)[0].1, "Citizens (F2)");
+        open_shop_page(&mut sim, &mut view, at);
+        view.hover = Some(at.offset(0, 0, 0));
+        dispatch(&mut view, &mut sim, Action::Back);
+        assert_eq!(view.site_page, None);
+        open_shop_page(&mut sim, &mut view, at);
+        view.hover = Some(Pos::new(0, 0, at.z));
+        view.click_site(&sim.world);
+        assert_eq!(view.site_page, None, "bare ground closes the page");
+    }
+
+    #[test]
+    fn the_workshop_page_buttons_do_what_the_keys_do() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        open_shop_page(&mut sim, &mut view, at);
+        let shop = |sim: &Sim| sim.world.workshops()[&at].clone();
+        click_line(&mut sim, &mut view, "More orders");
+        click_line(&mut sim, &mut view, "More orders");
+        assert_eq!(shop(&sim).orders, 2);
+        click_line(&mut sim, &mut view, "Fewer orders");
+        assert_eq!(shop(&sim).orders, 1);
+        click_line(&mut sim, &mut view, "Keep 5 more");
+        click_line(&mut sim, &mut view, "Keep 5 more");
+        assert_eq!(shop(&sim).keep, 2 * KEEP_STEP);
+        click_line(&mut sim, &mut view, "Keep 5 fewer");
+        assert_eq!(shop(&sim).keep, KEEP_STEP);
+        let shown: Vec<String> = side_lines(&sim, &view).into_iter().map(|l| l.1).collect();
+        assert!(shown.contains(&"Orders: 1".to_string()), "{shown:?}");
+        assert!(shown.iter().any(|l| l.starts_with("Keep 5 ")), "{shown:?}");
+        assert!(shown.iter().any(|l| l.starts_with("Next recipe (1 of")));
+        click_line(&mut sim, &mut view, "Next recipe");
+        assert_eq!(shop(&sim).recipe, 1);
+    }
+
+    #[test]
+    fn a_one_recipe_workshop_says_so_instead_of_offering_next_recipe() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Smelter);
+        open_shop_page(&mut sim, &mut view, at);
+        let line = side_lines(&sim, &view)
+            .into_iter()
+            .find(|l| l.1.starts_with("Next recipe"))
+            .unwrap();
+        assert_eq!(line, (None, "Next recipe: only one recipe".to_string()));
+    }
+
+    #[test]
+    fn clicking_a_worker_allows_then_forbids_them() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Stonecutter);
+        open_shop_page(&mut sim, &mut view, at);
+        let (unassigned, _) = pages::worker_sections(&sim.world);
+        let id = unassigned[0];
+        let name = pages::name_of(&sim.world, id);
+        click_line(&mut sim, &mut view, &format!("{name}:"));
+        assert!(sim.world.workshops()[&at].allowed.contains(&id));
+        assert!(
+            side_lines(&sim, &view)
+                .iter()
+                .any(|l| l.1.starts_with(&name) && l.1.ends_with(", allowed"))
+        );
+        click_line(&mut sim, &mut view, &format!("{name}:"));
+        assert!(sim.world.workshops()[&at].allowed.is_empty());
+    }
+
+    #[test]
+    fn the_link_buttons_arm_linking_and_the_next_stockpile_click_links() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Stonecutter);
+        let tile = at.offset(0, 2, 0);
+        sim.world.submit(Command::SetStockpile {
+            area: Area::single(tile),
+            on: true,
+        });
+        sim.world.apply_pending();
+        assert!(sim.world.stockpile().contains(&tile));
+        open_shop_page(&mut sim, &mut view, at);
+        for (label, link) in [
+            ("Link input stockpile", Link::TakeFrom),
+            ("Link product stockpile", Link::GiveTo),
+        ] {
+            click_line(&mut sim, &mut view, label);
+            assert_eq!(view.linking, Some(link));
+            assert!(
+                side_lines(&sim, &view)
+                    .iter()
+                    .any(|l| l.1 == format!("{label}: click a stockpile"))
+            );
+            view.hover = Some(at);
+            assert_eq!(
+                view.click_site(&sim.world),
+                None,
+                "a workshop is no stockpile"
+            );
+            assert_eq!(view.linking, Some(link));
+            view.hover = Some(tile);
+            let command = view.click_site(&sim.world).expect("links");
+            assert_eq!(view.linking, None);
+            sim.world.submit(command);
+            sim.world.apply_pending();
+            assert!(sim.world.workshops()[&at].links(link).contains(&tile));
+        }
+        click_line(&mut sim, &mut view, "Link input stockpile");
+        click_line(&mut sim, &mut view, "Link input stockpile");
+        assert_eq!(view.linking, None, "the button again disarms");
+        click_line(&mut sim, &mut view, "Link input stockpile");
+        view.act(Action::Back);
+        assert_eq!((view.linking, view.site_page.is_some()), (None, true));
+        view.act(Action::Back);
+        assert_eq!(view.site_page, None);
+    }
+
+    #[test]
+    fn clicking_a_bedroom_opens_its_page_where_a_row_gives_the_room() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let start = sim.world.citizens().iter().next().unwrap().1.pos;
+        let at = start.offset(3, 3, 0);
+        sim.world.submit(Command::SetZone {
+            area: Area::single(at),
+            zone: Some(ZoneKind::Bedroom),
+        });
+        sim.world.apply_pending();
+        view.hover = Some(at);
+        assert_eq!(view.click_site(&sim.world), None);
+        let Some(hud::SitePage::Bedroom(zone)) = view.site_page else {
+            panic!("bedroom page");
+        };
+        assert_eq!(side_lines(&sim, &view)[0].1, "Bedroom");
+        let (unassigned, _) = pages::sleeper_sections(&sim.world);
+        let id = unassigned[0];
+        let name = pages::name_of(&sim.world, id);
+        click_line(&mut sim, &mut view, &name);
+        assert_eq!(sim.world.zones().get(zone).unwrap().owner, Some(id));
+        assert!(sim.world.zones().get(zone).unwrap().locked);
+        click_line(&mut sim, &mut view, "Free the room");
+        assert_eq!(sim.world.zones().get(zone).unwrap().owner, None);
+    }
+
+    #[test]
+    fn a_page_closes_when_its_workshop_is_gone() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        open_shop_page(&mut sim, &mut view, at);
+        view.act(Action::PickLink(at, Link::GiveTo));
+        view.drop_stale_page(&sim.world);
+        assert_eq!(view.site_page, Some(hud::SitePage::Workshop(at)));
+        view.site_page = Some(hud::SitePage::Workshop(at.offset(1, 0, 0)));
+        view.drop_stale_page(&sim.world);
+        assert_eq!((view.site_page, view.linking), (None, None));
+    }
+
+    #[test]
+    fn workers_list_the_unassigned_first_each_best_crafter_first() {
+        let mut sim = world_sim();
+        let a = place_shop(&mut sim, WorkshopKind::Stonecutter);
+        let b = place_shop(&mut sim, WorkshopKind::Forge);
+        let level = |sim: &Sim, id| {
+            sim.world
+                .citizens()
+                .get(id)
+                .unwrap()
+                .skills
+                .level(Labors::CRAFTING)
+        };
+        let (all, rest) = pages::worker_sections(&sim.world);
+        assert!(rest.is_empty(), "nobody is assigned yet");
+        let levels: Vec<u8> = all.iter().map(|&id| level(&sim, id)).collect();
+        assert!(levels.len() >= 4, "{levels:?}");
+        assert!(levels.windows(2).all(|w| w[0] >= w[1]), "{levels:?}");
+        assert!(
+            levels[0] > levels[levels.len() - 1],
+            "skills differ: {levels:?}"
+        );
+        for w in all.windows(2) {
+            if level(&sim, w[0]) == level(&sim, w[1]) {
+                assert!(w[0] < w[1], "ties go by id");
+            }
+        }
+        let best = all[0];
+        let worst = all[all.len() - 1];
+        for (at, citizen) in [(a, worst), (b, best)] {
+            sim.world.submit(Command::SetAllowed {
+                at,
+                citizen,
+                allowed: true,
+            });
+        }
+        sim.world.apply_pending();
+        let (unassigned, assigned) = pages::worker_sections(&sim.world);
+        assert!(!unassigned.contains(&best) && !unassigned.contains(&worst));
+        assert_eq!(assigned, vec![best, worst], "ranked by skill");
+        assert_eq!(unassigned.len(), all.len() - 2);
+        let mut view = test_view();
+        open_shop_page(&mut sim, &mut view, a);
+        let lines: Vec<String> = side_lines(&sim, &view).into_iter().map(|l| l.1).collect();
+        let at = |s: &str| lines.iter().position(|l| l == s).unwrap();
+        assert!(at("Unassigned") < at("Assigned"));
+        let first = pages::name_of(&sim.world, unassigned[0]);
+        assert!(lines[at("Unassigned") + 1].starts_with(&first));
+        let top = pages::name_of(&sim.world, best);
+        assert!(lines[at("Assigned") + 1].starts_with(&top));
+    }
+
+    #[test]
+    fn bedroom_list_puts_citizens_without_a_bedroom_first_in_panel_order() {
+        let mut sim = world_sim();
+        let start = sim.world.citizens().iter().next().unwrap().1.pos;
+        let at = start.offset(3, 3, 0);
+        sim.world.submit(Command::SetZone {
+            area: Area::single(at),
+            zone: Some(ZoneKind::Bedroom),
+        });
+        sim.world.apply_pending();
+        let zone = sim.world.zone_at(at).unwrap().0;
+        let order: Vec<CitizenId> = hud::citizen_lines(&sim.world)
+            .into_iter()
+            .map(|l| l.0)
+            .collect();
+        let (all, none) = pages::sleeper_sections(&sim.world);
+        assert!(none.is_empty());
+        assert_eq!(all, order, "panel order inside a section");
+        let owner = order[1];
+        sim.world.submit(Command::AssignBedroom {
+            zone,
+            citizen: Some(owner),
+        });
+        sim.world.apply_pending();
+        let (unassigned, housed) = pages::sleeper_sections(&sim.world);
+        assert_eq!(housed, vec![owner]);
+        let rest: Vec<CitizenId> = order.iter().copied().filter(|&c| c != owner).collect();
+        assert_eq!(unassigned, rest);
+    }
+
+    #[test]
+    fn hover_text_never_names_a_key() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        let tile = at.offset(0, 2, 0);
+        sim.world.submit(Command::SetStockpile {
+            area: Area::single(tile),
+            on: true,
+        });
+        sim.world.apply_pending();
+        open_shop_page(&mut sim, &mut view, at);
+        for p in [at, tile] {
+            view.hover = Some(p);
+            let text = hud::info_text(&sim, &view);
+            assert!(!text.contains("Shift"), "{text}");
+        }
+        view.hover = Some(at);
+        assert!(hud::info_text(&sim, &view).contains("recipe 1 of 2)"));
+        view.hover = Some(tile);
+        click_line(&mut sim, &mut view, "Link input stockpile");
+        let command = view.click_site(&sim.world).expect("links");
+        sim.world.submit(command);
+        sim.world.apply_pending();
+        let text = hud::info_text(&sim, &view);
+        assert!(text.contains("input for the forge"), "{text}");
     }
 }
