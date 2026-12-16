@@ -1,0 +1,151 @@
+//! Skills: one per labor, level 0 to 20, learned by doing that labor's
+//! work. A citizen keeps their skills for life.
+//!
+//! Every tick of work earns one point of experience. Going from level n
+//! to n+1 costs 40 * (n+1) points, so level 1 takes 40 and level 20 takes
+//! 8,400 in all (about 420 digs of 20 ticks).
+//!
+//! Work takes `base * slow / (100 + 3 * level)` ticks, rounded up and at
+//! least 1, where `slow` is 100 for anyone under 70. So level 10 works
+//! 30% faster, level 20 about 38% faster. Elders (70 and over) work
+//! slower: `slow` is 125 at 70 and rises 2 a year to 160, so an elder of
+//! level 0 takes a quarter longer than an adult. Crafting skill also
+//! lifts the quality of what is made (see [`shift_roll`]).
+
+use crate::{Labors, PersonId, Rng};
+
+pub const MAX_LEVEL: u8 = 20;
+const EXPERIENCE_STEP: u16 = 40;
+/// Skills from the years: a person gets one level per two years past 10.
+const LEARNING_AGE: i32 = 10;
+const SKILLED_LABORS: usize = 3;
+const SKILL_SALT: u64 = 0x1f83_d9ab_fb41_bd6b;
+/// The labors in skill order, one per labor bit.
+pub const LABORS: [Labors; 8] = [
+    Labors::MINING,
+    Labors::HAULING,
+    Labors::BUILDING,
+    Labors::CRAFTING,
+    Labors::WOODCUTTING,
+    Labors::HUNTING,
+    Labors::FARMING,
+    Labors::TAMING,
+];
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct Skills {
+    level: [u8; 8],
+    /// Experience toward the next level.
+    xp: [u16; 8],
+}
+
+impl Skills {
+    /// What a person of `age` knows from their years: one level per two
+    /// years past 10, spread 50/30/20 over three labors drawn from the
+    /// person and the world seed, none above level 20.
+    pub fn from_years(world_seed: u64, person: PersonId, age: i32) -> Skills {
+        let mut skills = Skills::default();
+        let mut budget = ((age - LEARNING_AGE) / 2).max(0) as u32;
+        if budget == 0 {
+            return skills;
+        }
+        let mut rng = Rng::mixed(world_seed ^ u64::from(person).rotate_left(21) ^ SKILL_SALT);
+        let mut free: Vec<usize> = (0..LABORS.len()).collect();
+        let shares = [50, 30, 20];
+        let total = budget;
+        for (i, share) in shares.iter().enumerate().take(SKILLED_LABORS) {
+            let pick = rng.next_u64() as usize % free.len();
+            let labor = free.swap_remove(pick);
+            let levels = if i + 1 == SKILLED_LABORS {
+                budget
+            } else {
+                total * share / 100
+            };
+            let levels = levels.min(u32::from(MAX_LEVEL)).min(budget);
+            skills.level[labor] = levels as u8;
+            budget -= levels;
+        }
+        skills
+    }
+
+    fn index(labor: Labors) -> usize {
+        labor.bits().trailing_zeros() as usize
+    }
+
+    pub fn level(&self, labor: Labors) -> u8 {
+        self.level[Self::index(labor)]
+    }
+
+    /// One tick of work at `labor` earns a point.
+    pub fn practice(&mut self, labor: Labors) {
+        let i = Self::index(labor);
+        if self.level[i] >= MAX_LEVEL {
+            return;
+        }
+        self.xp[i] += 1;
+        if self.xp[i] >= EXPERIENCE_STEP * (u16::from(self.level[i]) + 1) {
+            self.xp[i] = 0;
+            self.level[i] += 1;
+        }
+    }
+
+    /// Their best skills, highest first, ties in labor order, skipping
+    /// level 0.
+    pub fn best(&self, count: usize) -> Vec<(Labors, u8)> {
+        let mut all: Vec<(Labors, u8)> = LABORS
+            .iter()
+            .map(|&l| (l, self.level(l)))
+            .filter(|&(_, level)| level > 0)
+            .collect();
+        all.sort_by_key(|&(_, level)| std::cmp::Reverse(level));
+        all.truncate(count);
+        all
+    }
+
+    /// Mixes into the state hash.
+    pub fn hash_word(&self) -> u64 {
+        let mut h = 0u64;
+        for i in 0..8 {
+            h = h.rotate_left(8) ^ u64::from(self.level[i]) ^ u64::from(self.xp[i]) << 40;
+        }
+        h
+    }
+}
+
+/// Ticks a piece of work of `base` ticks takes for `level`, at an age.
+pub fn work_ticks(base: u32, level: u8, age: Option<i32>) -> u32 {
+    let slow = age.map_or(100, slowness);
+    (base * slow).div_ceil(100 + 3 * u32::from(level)).max(1)
+}
+
+/// Percent of the usual time an age takes: 100 under 70, then 125 and
+/// two more a year up to 160.
+pub fn slowness(age: i32) -> u32 {
+    if age < crate::OLD_AGE {
+        100
+    } else {
+        (125 + 2 * (age - crate::OLD_AGE) as u32).min(160)
+    }
+}
+
+/// Lifts a quality roll of `0..100` by crafting skill: one point a
+/// level, so level 20 adds 20 and the roll stays under 100.
+pub fn shift_roll(roll: u32, level: u8) -> u32 {
+    (roll + u32::from(level)).min(99)
+}
+
+/// The skill's name for a labor, as a person is called by it.
+pub fn trade(labor: Labors) -> &'static str {
+    match labor {
+        Labors::MINING => "Miner",
+        Labors::HAULING => "Hauler",
+        Labors::BUILDING => "Builder",
+        Labors::CRAFTING => "Crafter",
+        Labors::WOODCUTTING => "Woodcutter",
+        Labors::HUNTING => "Hunter",
+        Labors::FARMING => "Farmer",
+        _ => "Tamer",
+    }
+}
