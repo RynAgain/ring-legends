@@ -303,3 +303,30 @@ fn a_skilled_crafter_makes_better_things() {
     let skilled = chair_quality(Some(id));
     assert!(skilled > plain + 25, "{skilled} vs {plain}");
 }
+
+#[test]
+fn skills_are_part_of_the_world_state() {
+    let base = surface();
+    let person = miner(&base, 40, 1);
+    let hash_with = |seed: u64| {
+        let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
+        w.set_migration(false);
+        let mut people = base.people().clone();
+        people.seed = seed;
+        w.set_people(people);
+        w.submit(Command::SpawnPerson {
+            at: Pos::new(4, 3, Z),
+            person,
+        });
+        w.apply_pending();
+        let (_, c) = w.citizens().iter().next().unwrap();
+        (c.skills.clone(), w.state_hash())
+    };
+    let (a, ha) = hash_with(base.people().seed);
+    let (b, hb) = (1..50)
+        .map(|s| hash_with(base.people().seed ^ s))
+        .find(|(s, _)| *s != a)
+        .expect("another seed gives other skills");
+    assert_ne!(a, b);
+    assert_ne!(ha, hb);
+}
