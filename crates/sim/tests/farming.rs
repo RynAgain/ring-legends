@@ -104,6 +104,8 @@ fn a_farmer_plants_a_surface_plot_and_harvests_sunroot() {
         on_ground(&w, material::SUNROOT_SEED),
         CropKind::Sunroot.seeds().into()
     );
+    let skills = w.citizens().iter().next().unwrap().1.skills;
+    assert_ne!(skills, sim::Skills::default());
 }
 
 #[test]

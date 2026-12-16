@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{CitizenId, World};
+use crate::skills::shift_roll;
 use crate::{Event, Id, Labors, MaterialId, Pos, Rng, Store};
 
 /// Items one stockpile tile holds.
@@ -60,8 +61,8 @@ impl Quality {
         Quality::Masterwork,
     ];
 
-    /// The quality a roll of `0..100` gives. Skills do not exist yet, so
-    /// every maker rolls on the same table.
+    /// The quality a roll of `0..100` gives. A maker's skill lifts the
+    /// roll first, so every maker rolls on the same table.
     pub fn from_roll(roll: u32) -> Quality {
         match roll {
             0..50 => Quality::Plain,
@@ -189,11 +190,18 @@ impl World {
         }
     }
 
-    /// Makes an item at `at` with a quality rolled from the tick and place.
-    pub(super) fn make_item(&mut self, at: Pos, kind: ItemKind, material: MaterialId) -> ItemId {
+    /// Makes an item at `at` with a quality rolled from the tick and place,
+    /// lifted by the maker's crafting level.
+    pub(super) fn make_item(
+        &mut self,
+        at: Pos,
+        kind: ItemKind,
+        material: MaterialId,
+        level: u8,
+    ) -> ItemId {
         let place = (at.x as u64) << 40 ^ (at.y as u64) << 20 ^ at.z as u64;
         let mut rng = Rng::new(self.tick ^ place ^ QUALITY_SALT);
-        let quality = Quality::from_roll((rng.next_u64() % 100) as u32);
+        let quality = Quality::from_roll(shift_roll((rng.next_u64() % 100) as u32, level));
         let item = self.items.insert(Item {
             kind,
             material,

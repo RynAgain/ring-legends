@@ -317,17 +317,19 @@ impl World {
             }
             return;
         }
-        let c = self.citizens.get_mut(cid).expect("live");
         if at != farm.plot {
             self.drop_farm(cid);
             return;
         }
         let crop = self.farms.get(&at).expect("farms keep their plot").crop;
-        let ticks = if crop.is_some() {
+        let base = if crop.is_some() {
             HARVEST_TICKS
         } else {
             PLANT_TICKS
         };
+        let ticks = self.work_ticks(cid, Labors::FARMING, base);
+        let c = self.citizens.get_mut(cid).expect("live");
+        c.skills.practice(Labors::FARMING);
         if farm.progress + 1 < ticks {
             c.farm = Some(Farm {
                 progress: farm.progress + 1,

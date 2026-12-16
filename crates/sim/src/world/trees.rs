@@ -262,13 +262,15 @@ impl World {
 
     /// Chops at the tree under a woodcutter, felling it when done.
     pub(super) fn work_fell(&mut self, cid: CitizenId) {
+        let needed = self.work_ticks(cid, Labors::WOODCUTTING, FELL_TICKS);
         let citizen = self.citizens.get_mut(cid).expect("live");
         let (at, fell) = (citizen.pos, citizen.fell.expect("called for woodcutters"));
         if at != fell.tree {
             self.drop_fell(cid);
             return;
         }
-        if fell.progress + 1 < FELL_TICKS {
+        citizen.skills.practice(Labors::WOODCUTTING);
+        if fell.progress + 1 < needed {
             citizen.fell = Some(Fell {
                 progress: fell.progress + 1,
                 ..fell

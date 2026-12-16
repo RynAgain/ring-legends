@@ -14,6 +14,7 @@ mod replay;
 mod rng;
 mod save;
 mod settlement;
+mod skills;
 mod stamp;
 mod store;
 mod tile;
@@ -40,6 +41,7 @@ pub use settlement::{
     MIN_TOWNS, MOST_GOODWILL, Relations, Settlement, SettlementId, SettlementKind, TOWN_SPACING,
     TOWNS_PER_FACTION, WorldMap, crossing_days, direction, form_factions, standing,
 };
+pub use skills::{LABORS, MAX_LEVEL, Skills, shift_roll, slowness, trade, work_ticks};
 pub use stamp::{Cell, Stamp};
 pub use store::{Id, Store};
 pub use tile::{MaterialId, Shape, Tile, material};

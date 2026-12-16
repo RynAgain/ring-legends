@@ -10,6 +10,9 @@
   - Citizens have thoughts about their prosthetic (proud of a fine one, ashamed of a crude one). Prosthetics wear, can break in combat, and keep their own history like any item.
 - **Mind:** personality traits, values, relationships, memories (tied to real events), and mood from recent thoughts. Every mood modifier is listed with its source.
 - **Skills:** learned by doing, reading or being taught. Skills rust when unused.
+
+Status: learning by doing is in (step 6 of 14). A citizen has a skill for each labor (mining, hauling, building, crafting, woodcutting, hunting, farming, taming), level 0 to 20, kept in `Citizen.skills` and saved with the citizen. Every tick of a labor's work earns a point; level n to n+1 costs 40 * (n+1) points, so level 1 takes 40 and level 20 takes 8,400 in all. Work takes `base * slow / (100 + 3 * level)` ticks, so level 10 digs, chops, builds, crafts, plants, harvests, aims and tames 30% faster and level 20 about 38% faster; a hauler of level 10 or more also walks a step faster with a load. Crafting adds one point to the quality roll for each level, so a level 20 maker makes far fewer plain things. The selected citizen shows their best three, such as "Skills: Miner 7, Farmer 3". Job order is unchanged: it is still priority and distance, and skill only changes speed and quality (picking by skill is not built). Skills do not rust, and reading and teaching are not built.
+
 - **Needs** (drink is also met from rivers, lakes and wells, see 14 step 5): food, drink, sleep, social, faith, beauty, *knowledge* (scholarly types get unhappy without books).
 
 ## Losing and reclaiming

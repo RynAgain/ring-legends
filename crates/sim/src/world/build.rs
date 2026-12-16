@@ -606,9 +606,11 @@ impl World {
                     }
                     return;
                 }
+                let needed = self.work_ticks(cid, Labors::BUILDING, BUILD_TICKS);
+                self.practice(cid, Labors::BUILDING);
                 let site = self.sites.get_mut(&build.site).expect("live");
                 site.progress += 1;
-                if site.progress < BUILD_TICKS {
+                if site.progress < needed {
                     return;
                 }
                 let (piece, item) = (site.piece, site.item);

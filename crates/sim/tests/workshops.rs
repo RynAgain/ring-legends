@@ -509,3 +509,14 @@ fn ending_a_standing_order_keeps_its_orders_and_manual_orders_stay() {
     run(&mut w, 20, |_| false);
     assert_eq!(w.workshops()[&SHOP].orders, 0);
 }
+
+#[test]
+fn crafting_teaches_the_crafter_a_point_for_each_tick_of_work() {
+    let mut w = room(1, 5);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    orders(&mut w, 2);
+    run(&mut w, 5_000, |w| w.workshops()[&SHOP].orders == 0);
+    let c = w.citizens().iter().next().unwrap().1;
+    assert_ne!(c.skills, sim::Skills::default());
+    assert_eq!(c.skills.level(Labors::MINING), 0);
+}
