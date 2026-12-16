@@ -185,8 +185,11 @@ fn a_poor_colony_is_not_spoken_of_and_word_fades_after_five_years() {
     assert!(map.heard.iter().any(Option::is_some));
     map.spread_word(last + FORGET_YEARS * YEAR_TICKS - 1, 0);
     assert!(map.heard.iter().any(Option::is_some), "not yet forgotten");
-    map.spread_word(last + FORGET_YEARS * YEAR_TICKS + DAY_TICKS * 400, 0);
-    assert!(map.heard.iter().all(Option::is_none));
+    map.spread_word(last + FORGET_YEARS * YEAR_TICKS, 0);
+    assert!(
+        map.heard.iter().all(Option::is_none),
+        "forgotten on the day"
+    );
     assert!(!map.knows_of_colony(0));
 }
 
@@ -578,4 +581,61 @@ fn every_world_with_two_realms_has_an_elf_realm_and_its_first_ruler_is_the_king(
         assert!(k.alive());
         assert_eq!(WorldMap::new(&a, (0, 0)).first_elven_king, Some(king));
     }
+}
+
+#[test]
+fn a_named_heir_takes_power_even_when_not_the_oldest() {
+    let a = Atlas::generate(3, ATLAS_SIZES[0]);
+    let seat = a.factions[0].towns[0];
+    let old = a.factions[0].ruler.unwrap();
+    let adults = adults_of(&a, seat, old);
+    let top = oldest(&a, &adults);
+    let named = *adults.iter().find(|&&id| id != top).unwrap();
+    let mut dead = a.people.clone();
+    dead.end(old, sim::Gone::Died);
+    let got = dead.heir(SuccessionLaw::NamedHeir, old, 0, seat, Some(named));
+    assert_eq!(got, Some(named));
+    dead.end(named, sim::Gone::Died);
+    let got = dead.heir(SuccessionLaw::NamedHeir, old, 0, seat, Some(named));
+    assert_ne!(got, Some(named));
+}
+
+#[test]
+fn the_strongest_is_of_the_old_rulers_folk_even_when_another_folk_is_older() {
+    let a = Atlas::generate(3, ATLAS_SIZES[0]);
+    let f = a.factions.iter().position(|f| f.is_warren()).unwrap();
+    let seat = a.factions[f].towns[0];
+    let old = a.factions[f].ruler.unwrap();
+    let mut reg = a.people.clone();
+    reg.end(old, sim::Gone::Died);
+    let goblin = oldest(&a, &adults_of(&a, seat, old));
+    let stranger = a
+        .people
+        .living()
+        .into_iter()
+        .filter(|&id| {
+            let p = a.people.get(id);
+            p.folk != Folk::Goblin
+                && !p.demon
+                && p.age(a.people.year) >= sim::ADULT_AGE
+                && p.born < a.people.get(goblin).born
+        })
+        .min_by_key(|&id| (a.people.get(id).born, id))
+        .expect("an older adult of another folk");
+    reg.set_home(stranger, Home::Town(seat));
+    let got = reg.heir(SuccessionLaw::Strongest, old, f as u16, seat, None);
+    assert_eq!(got, Some(goblin));
+}
+
+#[test]
+fn the_hash_sees_when_the_colony_became_famous() {
+    let a = Atlas::generate(3, ATLAS_SIZES[0]);
+    let mut world = ruled_world(&a);
+    let mut map = world.world_map().clone();
+    map.famous_since = Some(5);
+    world.set_world_map(map.clone());
+    let h = world.state_hash();
+    map.famous_since = Some(6);
+    world.set_world_map(map);
+    assert_ne!(world.state_hash(), h);
 }
