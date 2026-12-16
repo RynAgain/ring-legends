@@ -196,10 +196,11 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             .people
             .party(args.citizens as usize, &mut Rng::new(seed), &[]);
         let mut map = WorldMap::new(&atlas, site);
+        map.welcome(party.iter().map(|&p| atlas.people.get(p).home));
         if args.raids {
+            // After the founders' goodwill, which would otherwise win.
             map.standing.iter_mut().for_each(|s| *s = -100);
         }
-        map.welcome(party.iter().map(|&p| atlas.people.get(p).home));
         world.set_world_map(map);
         world.set_people(atlas.people);
         party
