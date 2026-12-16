@@ -60,7 +60,7 @@ Design notes:
 - **Dwarves** live long enough that one citizen can master three or four skills, and their grudges last as long.
 - **Elves** live so long that a death is rare and remembered for centuries. The ruler of the first elf realm, the First Elven King, holds The One at the start of history (05). Few children means each loss weighs more. They are not banned from felling trees, but cutting old trees angers them (a mood, and a grudge against whoever did it).
 - **Orcs** grow up fast and come in numbers. Strong workers and fighters with a short life, so skills are spread over many hands. They are not evil by default: a civ's values come from its history.
-- **Goblins** are small, quick and clever, see in full dark and dislike the sun, which makes them natural cavern settlers. Daylight is a mood penalty, not damage. A goblin realm exists because a demon rules it (15, Rulers).
+- **Goblins** are small, quick and clever, see in full dark and dislike the sun, which makes them natural cavern settlers. Daylight is a mood penalty, not damage. A goblin realm exists because a demon rules it (15, Rulers). Goblins are generally disliked by the other peoples: a goblin among them starts with poorer opinions, which time and shared work can mend. A goblin can only join a founding group or another realm after leaving a warren: a goblin household that defects becomes independent (14, Defectors) and may then settle in a town of another faction or stay independent. Goblins still living in a warren, and demons, are never founders.
 
 ## Wildblood
 

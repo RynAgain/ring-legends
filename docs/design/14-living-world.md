@@ -68,6 +68,8 @@ World generation gives each realm a founding people. Families can mix during the
 
 Each season a town may lose a household to defection. Larger towns are more likely to see a departure. The household leaves together and starts on the road with independent allegiance. It can seek room in a town of another faction or walk into the player colony, even if the colony has poor standing with the faction it left. If a destination fills or the colony has no open entrance, the family looks for another home and keeps wandering if there is none. On arrival its members join the destination's faction or the colony and keep their family records and ancestry. The world panel shows independent parties and their current destination.
 
+Goblin households defect from warrens like any other household, and are the only way goblins come to live among other peoples (12).
+
 ## Order of work
 
 These steps sit in the playability path agreed on 2026-12-15, between the milestones they draw from.
