@@ -556,6 +556,14 @@ fn party_lines(world: &World) -> Vec<String> {
                     };
                     ("Migrants", going)
                 }
+                sim::Purpose::Raid => {
+                    let going = if p.homeward {
+                        format!("from {town}, going home")
+                    } else {
+                        format!("from {town}, marching on the colony")
+                    };
+                    ("Raiders", going)
+                }
                 sim::Purpose::Defectors(shelter) => {
                     let destination = match shelter {
                         sim::Shelter::Wandering => "seeking a home".to_owned(),

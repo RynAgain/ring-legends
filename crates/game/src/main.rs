@@ -1278,6 +1278,8 @@ struct MapArt {
 #[derive(Resource)]
 struct Looks {
     citizens: HashMap<CitizenLook, Handle<Image>>,
+    /// Raiders wear mail, one look per folk and sex.
+    raiders: HashMap<CitizenLook, Handle<Image>>,
     /// Indexed by species, then tame.
     animals: Vec<[Handle<Image>; 2]>,
 }
@@ -1286,6 +1288,13 @@ impl Looks {
     fn animal(&self, species: Species, tame: bool) -> Handle<Image> {
         let i = Species::ALL.iter().position(|&s| s == species).unwrap_or(0);
         self.animals[i][usize::from(tame)].clone()
+    }
+}
+
+fn raider_look(folk: sim::Folk, sex: sim::Sex) -> CitizenLook {
+    CitizenLook {
+        folk,
+        ..CitizenLook::colony(LifeStage::Adult, sex, Outfit::Mail)
     }
 }
 
@@ -1349,6 +1358,8 @@ struct MainCamera;
 struct CitizenSprite(CitizenId);
 #[derive(Component)]
 struct AnimalSprite(AnimalId);
+#[derive(Component)]
+struct RaiderSprite(sim::RaiderId);
 #[derive(Component)]
 struct HoverMarker;
 #[derive(Component)]
@@ -1426,6 +1437,7 @@ fn main() {
                 draw_map,
                 sync_citizens,
                 sync_animals,
+                sync_raiders,
                 markers,
                 stamp_ghosts,
                 hud,
@@ -1714,6 +1726,20 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
             )
         })
         .collect();
+    let raiders = sim::Folk::ALL
+        .into_iter()
+        .flat_map(|folk| {
+            CitizenLook::SEXES
+                .into_iter()
+                .map(move |sex| raider_look(folk, sex))
+        })
+        .map(|look| {
+            (
+                look,
+                sprite_image(&mut images, art.sprite_px(), art.citizen(look)),
+            )
+        })
+        .collect();
     let animals = Species::ALL
         .iter()
         .map(|&s| {
@@ -1721,7 +1747,11 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
                 .map(|tame| sprite_image(&mut images, art.sprite_px(), art.animal(s, tame)))
         })
         .collect();
-    commands.insert_resource(Looks { citizens, animals });
+    commands.insert_resource(Looks {
+        citizens,
+        raiders,
+        animals,
+    });
     commands.insert_resource(MapArt {
         art,
         chunks,
@@ -2506,6 +2536,44 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
             if count == 1 { "" } else { "s" },
             world.world_map().settlements[usize::from(from)].name
         ),
+        Event::PartySetOut {
+            purpose: sim::Purpose::Raid,
+            ..
+        } => return None,
+        Event::RaidSeen {
+            from, count, days, ..
+        } => format!(
+            "Raiders! {count} from {} are {days} day{} away",
+            world.world_map().settlements[usize::from(from)].name,
+            if days == 1 { "" } else { "s" }
+        ),
+        Event::RaidArrived { from, at, count } => format!(
+            "{count} raiders from {} reached the edge {}",
+            world.world_map().settlements[usize::from(from)].name,
+            place(at)
+        ),
+        Event::RaidFled { from } => format!(
+            "The raiders from {} are running",
+            world.world_map().settlements[usize::from(from)].name
+        ),
+        Event::RaidLeft {
+            from,
+            survivors,
+            loot,
+        } => format!(
+            "The raiders from {} left: {survivors} survived, carrying goods worth {loot}",
+            world.world_map().settlements[usize::from(from)].name
+        ),
+        Event::RaidHome {
+            from,
+            survivors,
+            loot,
+            ..
+        } => format!(
+            "{survivors} raiders got home to {} with goods worth {loot}",
+            world.world_map().settlements[usize::from(from)].name
+        ),
+        Event::RaiderSlain { at } => format!("A raider was killed {}", place(at)),
         _ => return None,
     })
 }
@@ -2825,6 +2893,61 @@ fn sync_animals(
                 visible_on(p.z, &view),
                 Glide::standing(p, at),
                 AnimalSprite(id),
+            ));
+        }
+    }
+}
+
+fn sync_raiders(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    looks: Res<Looks>,
+    view: Res<View>,
+    mut sprites: Query<(
+        Entity,
+        &RaiderSprite,
+        &mut Glide,
+        &mut Sprite,
+        &mut Transform,
+        &mut Visibility,
+    )>,
+) {
+    let world = &sim.world;
+    let size = world.map().size();
+    let now = sim_time(&sim);
+    let look_of = |person| {
+        let p = world.people().get(person);
+        looks.raiders[&raider_look(p.folk, p.sex)].clone()
+    };
+    let mut seen = Vec::new();
+    for (entity, id, mut glide, mut sprite, mut transform, mut visibility) in &mut sprites {
+        let Some(raider) = world.raiders().get(id.0) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        seen.push(id.0);
+        let p = raider.pos;
+        let to = motion::spot(render::tile_center(size, p.x, p.y), id.0);
+        glide.follow(p, to, now, MOVE_TICKS as f32);
+        transform.translation = glide.drawn(now).extend(9.0);
+        sprite.flip_x = glide.facing_left;
+        sprite.color = if raider.health <= sim::HURT_AT {
+            Color::srgb(1.0, 0.6, 0.6)
+        } else {
+            Color::WHITE
+        };
+        *visibility = visible_on(p.z, &view);
+    }
+    for (id, raider) in world.raiders().iter() {
+        if !seen.contains(&id) {
+            let p = raider.pos;
+            let at = motion::spot(render::tile_center(size, p.x, p.y), id);
+            commands.spawn((
+                creature(look_of(raider.person), 0.9),
+                Transform::from_translation(at.extend(9.0)),
+                visible_on(p.z, &view),
+                Glide::standing(p, at),
+                RaiderSprite(id),
             ));
         }
     }
@@ -3567,6 +3690,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(Looks {
             citizens,
+            raiders: HashMap::new(),
             animals: Vec::new(),
         })
         .insert_resource(sim)
