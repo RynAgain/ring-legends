@@ -6,7 +6,7 @@
 //! sleepiness makes them sleep where they stand. Citizens sleep on the
 //! spot until beds exist.
 
-use super::{CitizenId, World};
+use super::{CitizenId, World, water};
 use crate::{Death, Event, Gone, LifeStage, MaterialId, Pos, material};
 
 #[derive(
@@ -268,7 +268,12 @@ impl World {
             })
         };
         let food = relief_in(self, Need::Hunger.relief());
-        let drink = relief_in(self, Need::Thirst.relief());
+        let mut drink = relief_in(self, Need::Thirst.relief());
+        self.refresh_water();
+        drink.resize(self.water.regions.len(), false);
+        for (d, &w) in drink.iter_mut().zip(&self.water.regions) {
+            *d |= w;
+        }
         for index in 0..self.citizens.slot_count() {
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
@@ -305,12 +310,14 @@ impl World {
                 }
                 self.abandon(cid);
                 let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-                let piles = &self.piles;
+                let (piles, furniture, wells) = (&self.piles, &self.furniture, self.water.wells);
                 let found = self.search.best(&self.map, start, &mut path, 0, |p| {
-                    piles
-                        .get(&p)
-                        .filter(|pile| m.contains(&pile.material) && pile.amount > pile.reserved)
-                        .map(|_| (0, ()))
+                    let pile = piles.get(&p).is_some_and(|pile| {
+                        m.contains(&pile.material) && pile.amount > pile.reserved
+                    });
+                    let water =
+                        need == Need::Thirst && water::can_drink_at(&self.map, furniture, wells, p);
+                    (pile || water).then_some((0, ()))
                 });
                 let c = self.citizens.get_mut(cid).expect("live");
                 c.path = path;
@@ -334,9 +341,18 @@ impl World {
             }
             return;
         }
+        let drinks = errand.need == Need::Thirst && self.drinks_at(at);
         let c = self.citizens.get_mut(cid).expect("live");
         c.errand = None;
         if at != errand.at {
+            return;
+        }
+        if drinks {
+            c.needs.set(Need::Thirst, 0);
+            self.events.push(Event::NeedMet {
+                citizen: cid,
+                need: Need::Thirst,
+            });
             return;
         }
         let Some(pile) = self

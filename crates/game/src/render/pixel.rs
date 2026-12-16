@@ -274,13 +274,27 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         Furniture::Workshop(kind) => bench_pixel(kind, px, py),
         Furniture::Chair => chair_pixel(px, py),
         Furniture::Table => table_pixel(px, py),
+        Furniture::Well => well_pixel(px, py),
+    }
+}
+
+/// A stone ring round dark water.
+fn well_pixel(px: i32, py: i32) -> Option<Rgb> {
+    let (dx, dy) = (px - 16, py - 16);
+    let d = dx * dx + dy * dy;
+    match d {
+        0..=90 => Some([40, 80, 140]),
+        91..=170 => Some([120, 118, 112]),
+        _ => None,
     }
 }
 
 pub(super) fn piece_frame(piece: Furniture) -> Rgb {
     match piece {
         Furniture::Bed => BED_FRAME,
-        Furniture::Workshop(_) | Furniture::Chair | Furniture::Table => BENCH_FRAME,
+        Furniture::Workshop(_) | Furniture::Chair | Furniture::Table | Furniture::Well => {
+            BENCH_FRAME
+        }
     }
 }
 
@@ -288,7 +302,9 @@ pub(super) fn piece_frame(piece: Furniture) -> Rgb {
 pub fn piece_color(piece: Piece) -> Rgb {
     match piece {
         Piece::Furniture(Furniture::Bed) => BED_BLANKET,
-        Piece::Furniture(Furniture::Workshop(_) | Furniture::Chair | Furniture::Table) => BENCH_TOP,
+        Piece::Furniture(
+            Furniture::Workshop(_) | Furniture::Chair | Furniture::Table | Furniture::Well,
+        ) => BENCH_TOP,
         Piece::Wall => goods_color(material::BLOCK),
     }
 }
@@ -1006,7 +1022,11 @@ mod tests {
         .map(|stage| {
             let rgba = citizen_sprite(CitizenLook::colony(stage, Sex::Male, Outfit::Tunic));
             assert_eq!(rgba.len(), SPRITE * SPRITE * 4);
-            rgba.chunks_exact(4).filter(|px| px[3] != 0).count()
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[3] != 0)
+                .count()
         });
         assert!(0 < sizes[0] && sizes[0] < sizes[1] && sizes[1] < sizes[2]);
         assert_ne!(

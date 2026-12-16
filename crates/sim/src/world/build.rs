@@ -132,6 +132,10 @@ impl Piece {
                 materials: &[material::BLOCK],
                 amount: 1,
             }],
+            Piece::Furniture(Furniture::Well) => &[Part {
+                materials: ROUGH,
+                amount: 4,
+            }],
             Piece::Furniture(Furniture::Chair | Furniture::Table) => &[],
         }
     }
@@ -255,7 +259,8 @@ impl World {
     }
 
     pub(super) fn add_site(&mut self, p: Pos, piece: Piece) {
-        if self.fits_site(p) {
+        let wet = piece != Piece::Furniture(Furniture::Well) || self.well_fits(p);
+        if wet && self.fits_site(p) {
             self.sites.insert(
                 p,
                 Site {

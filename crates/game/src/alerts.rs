@@ -94,7 +94,8 @@ impl Watch {
         let people = world.citizens().len() as u32;
         for (need, what) in [(Need::Hunger, "Food"), (Need::Thirst, "Drink")] {
             let left: u32 = need.relief().iter().map(|&m| world.stock(m)).sum();
-            if people > 0 && left < people * LOW_PER_CITIZEN {
+            let watered = need == Need::Thirst && world.water_in_reach();
+            if people > 0 && !watered && left < people * LOW_PER_CITIZEN {
                 out.push(Alert {
                     text: format!("{what} is running low: {left} left"),
                     at: None,

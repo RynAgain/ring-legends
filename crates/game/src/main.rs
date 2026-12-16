@@ -135,6 +135,7 @@ impl Tool {
             }
             Tool::Build(Piece::Furniture(Furniture::Chair)) => "Set up: chair (Q for next)",
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table (Q for next)",
+            Tool::Build(Piece::Furniture(Furniture::Well)) => "Build: well (Q for next)",
             Tool::Build(Piece::Wall) => "Build: wall (Q for next)",
             Tool::Zone(Some(ZoneKind::Bedroom)) => "Zone: bedroom (I for next)",
             Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory (I for next)",
@@ -232,6 +233,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Build(BED), "Bed (Q)"),
             (Tool::Build(Piece::Furniture(Furniture::Chair)), "Chair"),
             (Tool::Build(Piece::Furniture(Furniture::Table)), "Table"),
+            (Tool::Build(Piece::Furniture(Furniture::Well)), "Well"),
             (Tool::Build(Piece::Wall), "Wall"),
             (shop(WorkshopKind::Stonecutter), "Stonecutter"),
             (shop(WorkshopKind::Smelter), "Smelter"),
@@ -281,7 +283,7 @@ enum Panel {
     World,
 }
 
-const PIECES: [Piece; 12] = [
+const PIECES: [Piece; 13] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -293,6 +295,7 @@ const PIECES: [Piece; 12] = [
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Brewery)),
     Piece::Furniture(Furniture::Chair),
     Piece::Furniture(Furniture::Table),
+    Piece::Furniture(Furniture::Well),
     Piece::Wall,
 ];
 
@@ -336,6 +339,7 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Brewery)) => "brewery",
         Piece::Furniture(Furniture::Chair) => "chair",
         Piece::Furniture(Furniture::Table) => "table",
+        Piece::Furniture(Furniture::Well) => "well",
         Piece::Wall => "wall",
     }
 }
@@ -4140,7 +4144,7 @@ mod tests {
         let shop = Furniture::Workshop(WorkshopKind::Stonecutter);
         assert_eq!(view.tool, Tool::Build(Piece::Furniture(shop)));
         assert!(view.active(tool));
-        for _ in 0..10 {
+        for _ in 0..11 {
             view.act(tool);
         }
         assert_eq!(view.command(area), Some(Command::PlanWall { area }));
