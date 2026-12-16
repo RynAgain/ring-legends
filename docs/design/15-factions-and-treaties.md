@@ -37,11 +37,25 @@ A relation is a number from -100 to 100, shown in words:
 
 Every faction has a ruler: one named person from the register who lives in the faction's seat. Worldgen picks the first ruler of each faction. When a ruler dies, the heir takes over the same day. The change is news and spreads like any other (14). The world panel shows each faction's ruler by name.
 
-| Realm | First ruler | When the ruler dies |
+Each faction has a **succession law**, set at worldgen. A faction usually takes its people's law, with a 1 in 10 chance of one of the other laws instead, so two realms of the same people can differ.
+
+| Law | Who takes over when the ruler dies |
+|---|---|
+| Bloodline | The ruler's eldest living child in the faction, then their siblings, then the oldest adult of the seat |
+| Named heir | The adult the ruler named on taking power: the adult of the seat with the most skill in total. If the heir dies first, the ruler names another the same day. With nobody named, the oldest adult of the seat |
+| Elders choose | The five oldest adults of the seat choose the adult of the seat with the most skill in total (later: the most respected) |
+| The strongest takes it | The goblin or orc adult of the seat with the best strength and martial skill, the oldest if tied |
+
+| People | Usual law | First ruler |
 |---|---|---|
-| Men, dwarves, orcs, wildblood | An adult of a founding family of the seat | Their eldest living child in the faction takes over, otherwise the oldest adult of the seat |
-| Elves | An elven king or queen. The ruler of the first elf realm is the **First Elven King**, who holds The One at the start of history (05) | As for Men |
-| Goblins | A **demon**: one named being that does not age and dies only by violence. A goblin realm exists because a demon rules it. A demon is not a folk that realms are founded by | The strongest goblin adult of the seat takes over (attributes, see 12; the oldest if tied). There is no line of heirs after the demon |
+| Men | Bloodline | An adult of a founding family of the seat |
+| Dwarves | Elders choose | As for Men |
+| Elves | Named heir | An elven king or queen. The ruler of the first elf realm is the **First Elven King**, who holds The One at the start of history (05) |
+| Orcs | The strongest takes it | As for Men |
+| Goblins | The strongest takes it, once the demon is gone | A **demon**: one named being that does not age and dies only by violence. A goblin realm exists because a demon rules it. A demon is not a folk that realms are founded by. A goblin realm's law never changes while the demon rules |
+| Wildblood | Elders choose | As for Men |
+
+A succession is not fought over yet: the heir takes over the same day. Rival claimants, split factions and claimants asking the colony for help come later (see Later).
 
 Worldgen always makes at least one elf realm when the world has two or more factions, so the First Elven King always exists in those worlds. In a world with a single faction there is no First Elven King, and The One is placed by history alone (05).
 
@@ -75,6 +89,7 @@ These are agreed ideas, not yet in the order of work.
 - **Rulers shape raids.** A demon ruler makes a goblin realm raid more often and more boldly. A goblin who took over after the demon is more cowardly and raids less. A succession may split a faction or set its warrens against each other.
 - **Killing the demon.** The demon lives in its realm's seat warren. The player can send a party to kill it, which ends the demon's rule and the realm falls to a goblin heir. This needs combat (step 8 of the playability path) and parties sent out from the colony.
 - **The underworld.** Demons come from an underworld below the deepest caverns. Digging too deep can free more of them, and a freed demon founds a new goblin realm.
+- **Contested successions.** Rival claimants, a faction splitting over a succession, and claimants who ask the colony to back them with envoys or fighters.
 - **Rulers act in person.** A ruler answers envoys in person, and a ruler's death is a major history event that books and rumours record.
 
 ## Order of work

@@ -30,6 +30,8 @@ Reading is slow, and teaching is slower but has no risk of drift. Arcane skill r
 
 ## Towers
 
+Wizards write arcane books. A wizard with the arcane skill writes the spells they know into books over the years, and their apprentices copy them, so a tower is the main source of magical knowledge in the world. Books leave towers with apprentices, by gift or trade, and by theft or raids, so knowledge spreads along the roads people walk, slowly (see Spread limits). A book lost when a tower falls can be found later in its ruins.
+
 Wizards and dark wizards live in towers, sites on the world map like towns and warrens (14). A tower has one named wizard from the register, and sometimes apprentices. A wizard studies one school. A dark wizard studies the Rot, and their neighbours treat them as the Spread limits say. A tower is not a faction: it stands alone, or serves a faction whose ruler it is close to. Arcane books are kept in towers, so a tower is where a colony goes to learn magic, by sending a citizen as an apprentice or bringing a book home. Towers come after raids in the playability path (14, step 8b).
 
 ## Schools (v1)
@@ -126,6 +128,10 @@ An untouched wearer is a **Keeper**: the one kind of person the ring cannot corr
 - Sometimes in between: a history of what they have seen, including the attackers they cast away.
 
 The mix is weighted by the Keeper's skills and recent events, so it is driven by the sim, not pure chance. A scholar can never tell which kind a Keeper's book is from the title, so every one is worth reading.
+
+### Master wizards
+
+A **master wizard** is a wizard whose arcane skill is at the maximum. The One has no power over a master wizard's mind: no decline, no longing, no breakdown when it is taken off. Unlike a Keeper, a master wizard still gets the ring's skill boost, and has no casting away, so a master wizard holding the ring is a real power that factions fear and want to stop. Master wizards are very rare, since the arcane skill needs aptitude, a foundation skill, a source of knowledge and a lifetime of practice.
 
 ### Recovery
 
