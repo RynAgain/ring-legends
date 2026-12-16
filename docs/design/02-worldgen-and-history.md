@@ -50,7 +50,7 @@ Figures have **goals and grudges**. Goals create events, events create new grudg
 
 Every event is a record with typed references (figures, sites, artifacts, books, civs). There is no free text. Prose is rendered on demand from templates and name grammars, so it is cheap to store, searchable and readable in-game in any "voice" (a chronicle, a song, a rumour).
 
-Event kinds for v1: birth, death, battle, siege, founding, ruin, artifact created/stolen/lost/found, book written/copied/destroyed, marriage, betrayal, discovery, curse, migration, cast away (a Keeper of The One sending attackers elsewhere, see 05).
+Event kinds for v1: birth, death, battle, siege, founding, ruin, artifact created/stolen/lost/found, book written/copied/destroyed, marriage, betrayal, discovery, curse, migration, named master wizard (see 05).
 
 ## How history reaches the player
 

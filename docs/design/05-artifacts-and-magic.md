@@ -105,33 +105,25 @@ Taking the ring off is possible early and gets harder over time.
 
 An untouched wearer is a **Keeper**: the one kind of person the ring cannot corrupt. They are extremely rare, because maxing every skill takes a lifetime, and worldgen may produce none at all.
 
-**Temperament: not aggressive, not passive.**
-- A Keeper never starts a fight, joins a war or hunts anyone down.
-- A Keeper does not stand by either. When someone attacks the Keeper, or attacks people near them, the attacker is **cast away**: moved instantly to a random safe tile somewhere else in the world. They are unharmed but far from home, and the event is recorded in history.
-- Cast-away creatures must find their own way back. A goblin raiding party scattered across the world can become wandering bands, settlers in strange lands or new grudges, all of it emergent.
-
-**Rules that keep it fair:**
-- Casting away only answers violence. Theft by stealth, lies and politics still work on a Keeper, so the ring can still be taken from one.
-- It only protects the Keeper and the people within sight of them. It is not a shield over a whole settlement.
-- It only works on attackers **no bigger than the Keeper**. A goblin or a soldier can be cast away. A troll, a dragon or a siege engine cannot, so large threats are a real danger to a Keeper.
-- It has no cooldown and no cost. That is what makes Keepers legendary, so their rarity is the limit.
+**Temperament: not aggressive.**
+- A Keeper never starts a fight, joins a war or hunts anyone down. They defend themselves and the people near them as anyone would, with their own skills, which are all at the maximum.
+- A Keeper has no special protection. They can be beaten, robbed or killed, so the ring is safe with them only as long as they are.
 
 **In history and play:**
-- Keepers are natural guardians of The One. Factions who want the ring send thieves, envoys or tricksters, never armies, once they learn armies fail.
-- Books and rumours about a Keeper record the strange disappearances, so scholars can work out what happened to a lost raid.
-- If a Keeper lives in or near your settlement, raiders who know about them stay away, but raiders who don't may vanish mid-attack.
+- Keepers are natural guardians of The One, because it has no hold on them and they never want to use it.
+- Factions who want the ring may send thieves, envoys or tricksters, or simply an army.
 - A Keeper who dies leaves the ring wherever they fell, which usually starts a scramble.
 
 **Keepers write.** A Keeper has a strong urge to write books (see 04), and what comes out is unpredictable:
 - Sometimes **magical**: an arcane book teaching spells from a school the Keeper has mastered. These are among the rarest books in the world.
 - Sometimes **banal**: a long treatise on the right way to stack firewood, a list of every bird seen from the porch, a book of mediocre songs. Real books with almost no value, except to collectors and historians.
-- Sometimes in between: a history of what they have seen, including the attackers they cast away.
+- Sometimes in between: a history of what they have seen, including the people who came for the ring.
 
 The mix is weighted by the Keeper's skills and recent events, so it is driven by the sim, not pure chance. A scholar can never tell which kind a Keeper's book is from the title, so every one is worth reading.
 
 ### Master wizards
 
-A **master wizard** is a wizard whose arcane skill is at the maximum. The One has no power over a master wizard's mind: no decline, no longing, no breakdown when it is taken off. Unlike a Keeper, a master wizard still gets the ring's skill boost, and has no casting away, so a master wizard holding the ring is a real power that factions fear and want to stop. Master wizards are very rare, since the arcane skill needs aptitude, a foundation skill, a source of knowledge and a lifetime of practice.
+A **master wizard** is a member of the order of master wizards. Meeting the requirements is not enough: a wizard becomes a master wizard only when an existing master wizard names them one, and only once their arcane skill is at the maximum. So a wizard at the maximum who is never named stays a wizard. Worldgen founds the order with its first few master wizards, and history decides who names whom after that. If every master wizard dies, nobody can be named again, and the order is gone for good. The One has no power over a master wizard's mind: no decline, no longing, no breakdown when it is taken off. Unlike a Keeper, a master wizard still gets the ring's skill boost, so a master wizard holding the ring is a real power that factions fear and want to stop. Master wizards are very rare: the arcane skill needs aptitude, a foundation skill, a source of knowledge and a lifetime of practice, and then a master wizard must choose them.
 
 ### Recovery
 
