@@ -171,7 +171,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         }
     }
     let people = if args.births {
-        let reg = Register::lineage(seed);
+        let reg = Register::lineage(seed, 6);
         let party = reg.party(args.citizens as usize, &mut Rng::new(seed), &[]);
         world.set_people(reg);
         party

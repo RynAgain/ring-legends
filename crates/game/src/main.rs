@@ -277,6 +277,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
 enum Panel {
     Citizens,
     Stock,
+    World,
 }
 
 const PIECES: [Piece; 12] = [
@@ -409,7 +410,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 42] = [
+const KEYS: [(When, KeyCode, Action, &str); 43] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -505,6 +506,12 @@ const KEYS: [(When, KeyCode, Action, &str); 42] = [
         KeyCode::F3,
         Action::Panel(Panel::Stock),
         "Show or hide the stock",
+    ),
+    (
+        When::Always,
+        KeyCode::F4,
+        Action::Panel(Panel::World),
+        "Show or hide the world: towns and how far they are",
     ),
     (When::Always, KeyCode::F5, Action::QuickSave, "Quicksave"),
     (
@@ -1407,7 +1414,7 @@ fn new_sim(seed: u64, chunks: i32) -> Sim {
             (at, species)
         })
         .collect();
-    let people = sim::Register::lineage(seed);
+    let people = sim::Register::lineage(seed, 6);
     let plan = founding::Plan::standard(&people, seed);
     let ground = sim::Ground {
         map,
@@ -1420,11 +1427,13 @@ fn new_sim(seed: u64, chunks: i32) -> Sim {
 
 /// A colony on the ground of a world map site.
 fn site_sim(atlas: &sim::Atlas, (x, y): (u32, u32), chunks: i32, plan: &founding::Plan) -> Sim {
-    found(
+    let mut sim = found(
         atlas.ground(x, y, chunks, DEPTH),
         atlas.people.clone(),
         plan,
-    )
+    );
+    sim.world.set_world_map(sim::WorldMap::new(atlas, (x, y)));
+    sim
 }
 
 /// The embark: the founders in a row at the start, supplies below them,
@@ -1830,6 +1839,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
     bar.extend([
         (Action::Panel(Panel::Citizens), "Citizens (F2)"),
         (Action::Panel(Panel::Stock), "Stock (F3)"),
+        (Action::Panel(Panel::World), "World (F4)"),
         (Action::ToggleHelp, "Help (F1)"),
         (Action::QuickSave, "Save (F5)"),
         (Action::QuickLoad, "Load (F9)"),
@@ -2913,6 +2923,10 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
             (None, "Stock (F3 to close)".to_string()),
             (None, hud::stock_text(sim)),
         ],
+        Panel::World => std::iter::once("World (F4 to close)".to_string())
+            .chain(hud::world_lines(&sim.world))
+            .map(|line| (None, line))
+            .collect(),
     }
 }
 
@@ -3004,6 +3018,51 @@ mod tests {
     }
 
     #[test]
+    fn the_world_panel_lists_towns_nearest_first() {
+        let atlas = sim::Atlas::generate(5, 65);
+        let site = site::start(&atlas);
+        let plan = founding::Plan::standard(&atlas.people, 3);
+        let sim = site_sim(&atlas, site, AREA, &plan);
+        let lines = panel_lines(&sim, Panel::World);
+        assert_eq!(lines[0].1, "World (F4 to close)");
+        assert_eq!(lines.len(), atlas.settlements.len() + 1);
+        let map = sim.world.world_map();
+        let mut days: Vec<_> = map
+            .days_away
+            .iter()
+            .map(|d| d.unwrap_or(u32::MAX))
+            .collect();
+        days.sort();
+        let (i, town) = atlas
+            .settlements
+            .iter()
+            .enumerate()
+            .find(|(i, _)| map.days_away[*i].is_some_and(|d| d == days[0]))
+            .unwrap();
+        let living = sim
+            .world
+            .people()
+            .living_at(sim::Home::Town(i as sim::SettlementId));
+        assert!(living > 0);
+        assert_eq!(
+            lines[1].1,
+            format!(
+                "Town of {}: {} day{} {}, {living} living",
+                town.name,
+                days[0],
+                if days[0] == 1 { "" } else { "s" },
+                sim::direction(site, (town.x, town.y))
+            )
+        );
+        let bare = new_sim(1, AREA);
+        assert_eq!(
+            panel_lines(&bare, Panel::World)[1].1,
+            "This colony has no map of the world"
+        );
+        assert!(hud::top_line(&bare, &test_view()).starts_with("Spring day 1, year "));
+    }
+
+    #[test]
     fn a_colony_is_founded_with_the_plan_and_the_world_register() {
         use founding::Supply;
         let atlas = sim::Atlas::generate(5, 65);
@@ -3019,7 +3078,12 @@ mod tests {
         }
         let sim = site_sim(&atlas, site, AREA, &plan);
         let world = &sim.world;
-        assert_eq!(world.people(), &atlas.people);
+        let mut moved = atlas.people.clone();
+        for &p in &plan.founders {
+            moved.set_home(p, sim::Home::Colony);
+        }
+        assert_eq!(world.people(), &moved);
+        assert_eq!(world.world_map(), &sim::WorldMap::new(&atlas, site));
         let mut people: Vec<_> = world.citizens().iter().map(|(_, c)| c.person).collect();
         people.sort();
         let mut want: Vec<_> = plan.founders.iter().copied().map(Some).collect();

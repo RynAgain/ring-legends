@@ -519,7 +519,7 @@ mod tests {
     use super::*;
 
     fn people() -> Register {
-        Register::lineage(6)
+        Register::lineage(6, 6)
     }
 
     #[test]

@@ -47,7 +47,7 @@ use crate::path::Search;
 use crate::reach::Reach;
 use crate::{
     Area, Command, DAY_TICKS, DigKind, DigOrder, Event, Id, Labors, Map, PersonId, Pos, Priority,
-    Register, Select, Shape, Store, Tile, material,
+    Register, Select, Shape, Store, Tile, WorldMap, material,
 };
 
 /// Ticks a citizen waits between steps.
@@ -298,6 +298,8 @@ pub struct World {
     lost: bool,
     /// The colony's copy of the world's register.
     people: Register,
+    /// The world beyond the edge; empty for test colonies.
+    world_map: WorldMap,
 }
 
 impl World {
@@ -347,6 +349,7 @@ impl World {
             migration: true,
             lost: false,
             people: Register::default(),
+            world_map: WorldMap::default(),
         }
     }
 
@@ -364,6 +367,20 @@ impl World {
     /// Gives the colony its copy of the register, before anyone arrives.
     pub fn set_people(&mut self, people: Register) {
         self.people = people;
+    }
+
+    /// Gives the colony its map of the world and its place on it.
+    pub fn set_world_map(&mut self, map: WorldMap) {
+        self.world_map = map;
+    }
+
+    pub fn world_map(&self) -> &WorldMap {
+        &self.world_map
+    }
+
+    /// Day of the season, from 1.
+    pub fn day(&self) -> u64 {
+        self.tick % SEASON_TICKS / DAY_TICKS + 1
     }
 
     pub fn people(&self) -> &Register {
@@ -1162,6 +1179,9 @@ impl World {
         h.write(u64::from(self.lost));
         h.write(self.people.year as u64);
         h.write(self.people.len() as u64);
+        h.write(u64::from(self.world_map.site.0));
+        h.write(u64::from(self.world_map.site.1));
+        h.write(self.world_map.settlements.len() as u64);
         for t in self.map.tiles() {
             h.write(u64::from(t.bits()));
         }

@@ -12,6 +12,7 @@ mod reach;
 mod replay;
 mod rng;
 mod save;
+mod settlement;
 mod stamp;
 mod store;
 mod tile;
@@ -25,13 +26,17 @@ pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priori
 pub use ground::{Ground, SKY, Terrain};
 pub use map::{CHUNK, Map};
 pub use people::{
-    ADULT_AGE, DAY_TICKS, DAYS_PER_YEAR, FARMING_AGE, Gone, HAULING_AGE, LifeStage, OLD_AGE,
-    PAIRING_AGE, PREGNANCY_TICKS, Person, PersonId, Register, Sex, YEAR_TICKS,
+    ADULT_AGE, DAY_TICKS, DAYS_PER_YEAR, FARMING_AGE, Gone, HAULING_AGE, Home, LifeStage, OLD_AGE,
+    PAIRING_AGE, PREGNANCY_TICKS, Person, PersonId, Register, Sex, TOWN_ROOM, YEAR_TICKS,
 };
 pub use pos::Pos;
 pub use replay::Replay;
 pub use rng::Rng;
 pub use save::{LoadError, SAVE_VERSION};
+pub use settlement::{
+    LAND_PER_TOWN, MAX_TOWNS, MIN_TOWNS, Settlement, SettlementId, SettlementKind, TOWN_SPACING,
+    WorldMap, crossing_days, direction,
+};
 pub use stamp::{Cell, Stamp};
 pub use store::{Id, Store};
 pub use tile::{MaterialId, Shape, Tile, material};

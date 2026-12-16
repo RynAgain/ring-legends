@@ -5,6 +5,7 @@
 //! on floats, so a seed gives the same map on every machine.
 
 use crate::people::Register;
+use crate::settlement::{Settlement, place_towns};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -94,6 +95,7 @@ pub struct Atlas {
     pub size: u32,
     pub name: String,
     regions: Vec<Region>,
+    pub settlements: Vec<Settlement>,
     /// Everyone who has lived in the world.
     pub people: Register,
 }
@@ -157,13 +159,17 @@ impl Atlas {
                 down: down[i],
             });
         }
-        Atlas {
+        let mut atlas = Atlas {
             seed,
             size,
             name: place_name(seed),
             regions,
-            people: Register::lineage(seed),
-        }
+            settlements: Vec::new(),
+            people: Register::default(),
+        };
+        atlas.settlements = place_towns(&atlas);
+        atlas.people = Register::lineage(seed, atlas.settlements.len() as u16);
+        atlas
     }
 
     /// Settling on water is refused; everything else can be settled.

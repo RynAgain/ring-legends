@@ -27,6 +27,7 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 - **Founding:** name the colony, pick founders from the world's living people (couples come together) and spend a points budget on supplies, tools and tame animals.
 - **Colony:** digging, stairs, channels and ramps, hidden rock, priorities and blueprints, stockpiles and hauling, constructions and walls, furniture, 8 workshops with recipes, orders, profiles and linked stockpiles, items with quality, trees and woodcutting, farming above and below ground with seeds and seasons, cooking and brewing, hunger, thirst and sleep, bedrooms, dormitories and a housing policy, and stamps for whole layouts.
 - **People:** every citizen is a person with a name, age, parents and partner. People age; elders die of old age, and the rest of the world lives on off the map. Citizens pair and have children; babies are carried by their mothers, children take on hauling and farming as they grow, and a child is never shown dying.
+- **World beyond the edge:** towns of Men on meadows, river valleys and coasts, each with its own families; the world panel lists them with the days it takes to walk there.
 - **Animals:** wild herds that roam and migrate, hunting, butchering and curing, taming, grazing around home and breeding.
 - **Saves:** quicksave, autosave and load, by world and colony.
 
@@ -48,7 +49,7 @@ The full plan, with exit criteria for each milestone, is in [docs/design/08-road
 | M9 | Artifacts and magic: learned magic, forging tiers, The One | |
 | M10 | Polish | |
 
-**Next: a playable first loop** ([14-living-world.md](docs/design/14-living-world.md)): settlements of Men and a world clock, migrants who walk in from real towns, drinking from rivers, skills, then goblin warrens and the raids they send, and the M2 leftovers.
+**Next: a playable first loop** ([14-living-world.md](docs/design/14-living-world.md)): migrants who walk in from real towns, drinking from rivers, skills, then goblin warrens and the raids they send, and the M2 leftovers.
 
 ## Fortress mode
 
@@ -76,7 +77,7 @@ The title screen starts a **New world**: pick a seed and a world size, then a si
 | Left drag | Use the current tool. Change level mid-drag for a 3D box |
 | Left click (Select) | Select a citizen; their labor buttons appear |
 | Toolbar | Pick a category (Dig, Zones, Build, Orders, Animals, Stamps) to show its tools. Options such as priority show only for tools that use them |
-| `F2`, `F3` | Citizen list (click a citizen to select and centre on them), stock |
+| `F2`, `F3`, `F4` | Citizen list (click a citizen to select and centre on them), stock, world (towns, how many days away and which way) |
 | Right click | Cancel the drag, or back to Select |
 | Wheel, `G` / `Z` | Zoom; type a level or zoom percent |
 | Shift + wheel, PgUp / PgDn, `.` / `,` | Change level |

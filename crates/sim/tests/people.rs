@@ -1,6 +1,6 @@
 use sim::{
-    ADULT_AGE, Command, DAY_TICKS, Death, Event, Gone, ItemKind, Labors, LifeStage, Map, NEEDS,
-    Need, OLD_AGE, PAIRING_AGE, PREGNANCY_TICKS, Person, PersonId, Pos, Register, Rng, Sex,
+    ADULT_AGE, CitizenId, Command, DAY_TICKS, Death, Event, Gone, ItemKind, Labors, LifeStage, Map,
+    NEEDS, Need, OLD_AGE, PAIRING_AGE, PREGNANCY_TICKS, Person, PersonId, Pos, Register, Rng, Sex,
     Species, World, YEAR_TICKS, material,
 };
 
@@ -10,7 +10,7 @@ const Z: i32 = 10;
 fn surface() -> World {
     let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
     w.set_migration(false);
-    w.set_people(Register::lineage(3));
+    w.set_people(Register::lineage(3, 6));
     w
 }
 
@@ -110,7 +110,7 @@ fn settlers_are_living_adults_not_already_in_the_colony() {
 
 #[test]
 fn a_party_keeps_couples_together_and_leaves_out_who_is_taken() {
-    let reg = Register::lineage(3);
+    let reg = Register::lineage(3, 6);
     let taken = [paired_adult(&reg)];
     let mut together = 0;
     for seed in 0..20 {
@@ -170,7 +170,7 @@ fn embark_items_and_tame_animals_arrive_where_asked() {
 
 #[test]
 fn a_party_draws_only_living_adults_and_never_splits_a_couple() {
-    let reg = Register::lineage(3);
+    let reg = Register::lineage(3, 6);
     let all = reg.party(10_000, &mut Rng::new(1), &[]);
     for &id in &all {
         let p = reg.get(id);
@@ -218,7 +218,7 @@ fn settlers_never_bring_someone_already_in_the_colony() {
 
 #[test]
 fn life_stages_follow_the_ages_of_men() {
-    let reg = Register::lineage(3);
+    let reg = Register::lineage(3, 6);
     let p = reg.get(0);
     let at = |age: i32| p.stage(p.born + age);
     assert_eq!(at(0), LifeStage::Baby);
@@ -234,7 +234,7 @@ fn life_stages_follow_the_ages_of_men() {
 
 #[test]
 fn the_world_off_the_map_lives_on_but_leaves_citizens_to_the_colony() {
-    let mut reg = Register::lineage(3);
+    let mut reg = Register::lineage(3, 6);
     // Every third person, so some kept women have partners who are not.
     let kept: Vec<PersonId> = reg.living().into_iter().step_by(3).collect();
     let before: Vec<_> = kept.iter().map(|&id| reg.get(id).clone()).collect();
@@ -366,7 +366,17 @@ fn old_age_odds_are_spread_over_the_days_of_the_year() {
 /// pair and have children off the map if the register's year reached
 /// them. Returns the party, the register length before and the events of
 /// three years.
-fn young_colony() -> (World, Vec<PersonId>, Vec<Person>, PersonId, Vec<Event>) {
+/// The colony, the party, who they were, the register length before
+/// and each tick's events.
+type Young = (
+    World,
+    Vec<PersonId>,
+    Vec<Person>,
+    PersonId,
+    Vec<(u64, Event)>,
+);
+
+fn young_colony() -> Young {
     let mut w = surface();
     let reg = w.people();
     let year = reg.year;
@@ -402,18 +412,36 @@ fn young_colony() -> (World, Vec<PersonId>, Vec<Person>, PersonId, Vec<Event>) {
     }
     w.apply_pending();
     let len = w.people().len() as PersonId;
-    let events = run(&mut w, 3 * YEAR_TICKS);
+    let mut events = Vec::new();
+    for _ in 0..3 * YEAR_TICKS {
+        w.step();
+        events.extend(w.events().iter().map(|e| (w.tick(), e.clone())));
+    }
     (w, party, before, len, events)
 }
 
 #[test]
 fn the_turn_of_the_year_leaves_citizens_to_the_colony() {
-    let (w, party, before, len, events) = young_colony();
+    let (w, party, before, len, timed) = young_colony();
+    let events: Vec<Event> = timed.into_iter().map(|(_, e)| e).collect();
     let born = events
         .iter()
         .filter(|e| matches!(e, Event::CitizenBorn { .. }))
         .count();
-    assert_eq!(w.citizens().len(), party.len() + born);
+    // A young woman's partner may be old enough to die of age.
+    let died = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                Event::CitizenDied {
+                    cause: Death::OldAge,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(w.citizens().len(), party.len() + born - died);
     let person_of = |c| w.citizens().get(c).unwrap().person.unwrap();
     let paired: Vec<PersonId> = events
         .iter()
@@ -425,8 +453,8 @@ fn the_turn_of_the_year_leaves_citizens_to_the_colony() {
         .collect();
     let reg = w.people();
     for (&id, was) in party.iter().zip(&before) {
-        let partner_left = was.partner.is_some_and(|q| !reg.get(q).alive());
-        if !partner_left && !paired.contains(&id) {
+        let widowed = !reg.get(id).alive() || was.partner.is_some_and(|q| !reg.get(q).alive());
+        if !widowed && !paired.contains(&id) {
             assert_eq!(reg.get(id).partner, was.partner, "{}", was.name());
         }
     }
@@ -440,8 +468,38 @@ fn the_turn_of_the_year_leaves_citizens_to_the_colony() {
 
 #[test]
 fn colony_couples_pair_and_have_babies_beside_the_mother() {
-    let (w, party, _, _, events) = young_colony();
+    let (w, party, _, _, timed) = young_colony();
     let reg = w.people();
+    let person = |c| w.citizens().get(c).unwrap().person.unwrap();
+    // Each mother conceives once per child, from a father in the colony,
+    // and gives birth a pregnancy later.
+    let mut carrying: Vec<(CitizenId, CitizenId, u64)> = Vec::new();
+    let mut conceived = 0;
+    for (tick, e) in &timed {
+        match *e {
+            Event::Conceived { mother, father } => {
+                conceived += 1;
+                assert!(!carrying.iter().any(|c| c.0 == mother));
+                assert_eq!(reg.get(person(mother)).partner, Some(person(father)));
+                carrying.push((mother, father, *tick));
+            }
+            Event::CitizenBorn {
+                citizen, mother, ..
+            } => {
+                let i = carrying.iter().position(|c| c.0 == mother).unwrap();
+                let (_, father, at) = carrying.swap_remove(i);
+                assert_eq!(tick - at, PREGNANCY_TICKS);
+                assert_eq!(reg.get(person(citizen)).father, Some(person(father)));
+            }
+            Event::Paired { a, b } => {
+                let (a, b) = (person(a), person(b));
+                assert!(reg.get(a).partner == Some(b) || !reg.get(b).alive());
+            }
+            _ => {}
+        }
+    }
+    assert!(conceived >= 3, "{conceived}");
+    let events: Vec<Event> = timed.into_iter().map(|(_, e)| e).collect();
     let mut born = 0;
     let mut paired = 0;
     for e in &events {
@@ -456,6 +514,7 @@ fn colony_couples_pair_and_have_babies_beside_the_mother() {
                 let p = reg.get(baby.person.unwrap());
                 let m = w.citizens().get(mother).unwrap().person.unwrap();
                 assert_eq!(p.mother, Some(m));
+                assert_eq!(p.home, sim::Home::Colony);
                 assert!(party.contains(&p.father.unwrap()));
                 assert!(w.map().walkable(at));
             }
@@ -672,4 +731,43 @@ fn a_labor_past_a_citizens_age_breaks_an_invariant() {
         w.check_invariants(),
         Err(sim::Violation::LaborTooYoung { citizen: id })
     );
+}
+
+#[test]
+fn a_woman_whose_partner_is_off_the_map_does_not_conceive() {
+    let mut w = surface();
+    let reg = w.people();
+    let year = reg.year;
+    let mothers: Vec<PersonId> = reg
+        .living()
+        .into_iter()
+        .filter(|&id| {
+            let p = reg.get(id);
+            p.sex == Sex::Female
+                && (20..35).contains(&p.age(year))
+                && p.partner.is_some_and(|q| reg.get(q).sex == Sex::Male)
+        })
+        .take(8)
+        .collect();
+    assert!(mothers.len() >= 4, "{}", mothers.len());
+    for (i, &person) in mothers.iter().enumerate() {
+        w.submit(Command::SpawnPerson {
+            at: Pos::new(2 + i as i32, 8, Z),
+            person,
+        });
+    }
+    for (m, x) in [(material::FOOD, 3), (material::DRINK, 12)] {
+        w.submit(Command::AddGoods {
+            at: Pos::new(x, 12, Z),
+            material: m,
+            amount: 3000,
+        });
+    }
+    let events = run(&mut w, 3 * YEAR_TICKS);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, Event::Conceived { .. } | Event::CitizenBorn { .. }))
+    );
+    assert!(w.citizens().iter().all(|(_, c)| c.expecting.is_none()));
 }

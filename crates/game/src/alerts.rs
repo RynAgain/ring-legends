@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn a_lost_child_is_spirited_away_and_idle_children_raise_nothing() {
         let mut w = world(1);
-        w.set_people(sim::Register::lineage(3));
+        w.set_people(sim::Register::lineage(3, 6));
         let reg = w.people();
         let child = reg
             .living()

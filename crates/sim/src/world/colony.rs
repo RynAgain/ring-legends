@@ -7,8 +7,8 @@
 use super::{Citizen, CitizenId, Expecting, World};
 use crate::people::PAIRING_CHANCE;
 use crate::{
-    ADULT_AGE, DAYS_PER_YEAR, Death, Event, Labors, LifeStage, MaterialId, Needs, PREGNANCY_TICKS,
-    PersonId, Pos, Register, Rng, YEAR_TICKS,
+    ADULT_AGE, DAYS_PER_YEAR, Death, Event, Home, Labors, LifeStage, MaterialId, Needs,
+    PREGNANCY_TICKS, PersonId, Pos, Register, Rng, YEAR_TICKS,
 };
 
 const SETTLE_SALT: u64 = 0x6a09_e667_f3bc_c909;
@@ -48,6 +48,9 @@ impl World {
         let labors = person.map_or(Labors::default(), |p| {
             Labors::starting(self.people.get(p).age(self.people.year))
         });
+        if let Some(p) = person {
+            self.people.set_home(p, Home::Colony);
+        }
         let citizen = self.citizens.insert(Citizen {
             pos: at,
             job: None,
@@ -178,10 +181,17 @@ impl World {
             };
             let c = self.citizens.get(mother).expect("live");
             let odds = self.people.birth_odds(person) / DAYS_PER_YEAR as f32;
-            if c.expecting.is_none() && citizen_of(father).is_some() && rng.chance(odds) {
+            if c.expecting.is_none()
+                && let Some(dad) = citizen_of(father)
+                && rng.chance(odds)
+            {
                 self.citizens.get_mut(mother).expect("live").expecting = Some(Expecting {
                     father,
                     due: self.tick + PREGNANCY_TICKS,
+                });
+                self.events.push(Event::Conceived {
+                    mother,
+                    father: dad,
                 });
             }
         }

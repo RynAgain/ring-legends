@@ -1,14 +1,19 @@
 //! The register of people: everyone in the world with a name, parents and
 //! a life. The genesis set has no parents; everyone else descends from it
 //! through a lineage pass run a year at a time when the world is made.
+//! Everyone has a home, a town or the colony; people mostly pair with
+//! someone of their own town and children are born at their mother's.
+
+use std::collections::BTreeMap;
 
 use crate::Rng;
 use crate::atlas::{CODAS, ONSETS, VOWELS, hash};
+use crate::settlement::SettlementId;
 
 pub type PersonId = u32;
 
-/// People in the genesis set, half of them women.
-pub const GENESIS: u32 = 40;
+/// People in the genesis set of each town, half of them women.
+pub const GENESIS_PER_TOWN: u32 = 10;
 /// Years the lineage pass runs, about ten generations.
 pub const HISTORY_YEARS: i32 = 250;
 /// Ages for men (see 12). Other peoples come with attributes.
@@ -31,8 +36,11 @@ pub const YEAR_TICKS: u64 = crate::SEASON_TICKS * 4;
 /// The world steps once a day: 20 days a season (see 14).
 pub const DAY_TICKS: u64 = 250;
 pub const DAYS_PER_YEAR: u64 = YEAR_TICKS / DAY_TICKS;
-/// Living people the world's lands hold before births slow to nothing.
-const ROOM: usize = 600;
+/// Living people a town holds before its births slow to nothing.
+pub const TOWN_ROOM: usize = 100;
+/// Share of pairings looked for outside one's own town; the one who
+/// pairs away moves to their partner's.
+const AWAY_SHARE: f32 = 0.2;
 /// Yearly odds that an unpaired adult finds a partner.
 pub const PAIRING_CHANCE: f32 = 0.35;
 /// Partners tried for each unpaired adult each year.
@@ -61,6 +69,15 @@ pub enum Sex {
     Male,
 }
 
+/// Where a person lives.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum Home {
+    Town(SettlementId),
+    Colony,
+}
+
 /// How a person left the living.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Gone {
@@ -81,6 +98,7 @@ pub struct Person {
     pub mother: Option<PersonId>,
     pub father: Option<PersonId>,
     pub partner: Option<PersonId>,
+    pub home: Home,
 }
 
 impl Person {
@@ -124,11 +142,13 @@ pub struct Register {
 }
 
 impl Register {
-    /// The genesis set and its descendants over [`HISTORY_YEARS`].
-    pub fn lineage(seed: u64) -> Register {
+    /// The genesis set, spread over `towns`, and its descendants over
+    /// [`HISTORY_YEARS`].
+    pub fn lineage(seed: u64, towns: SettlementId) -> Register {
+        assert!(towns > 0, "people need a town");
         let mut rng = Rng::mixed(hash(seed, 20, 0, 0));
         let mut reg = Register::default();
-        for i in 0..GENESIS {
+        for i in 0..GENESIS_PER_TOWN * u32::from(towns) {
             let sex = if i % 2 == 0 { Sex::Female } else { Sex::Male };
             let syllables = 2 + rng.range_i32(0, 2) as usize;
             let family = word(&mut rng, syllables, None);
@@ -143,6 +163,7 @@ impl Register {
                 mother: None,
                 father: None,
                 partner: None,
+                home: Home::Town((i / GENESIS_PER_TOWN) as SettlementId),
             });
             reg.kids.push(0);
         }
@@ -185,15 +206,31 @@ impl Register {
             .into_iter()
             .filter(|&id| free(&id) && self.single(id))
             .collect();
+        let mut by_home: BTreeMap<Home, Vec<PersonId>> = BTreeMap::new();
+        for &id in &single {
+            by_home
+                .entry(self.people[id as usize].home)
+                .or_default()
+                .push(id);
+        }
         for &a in &single {
+            let pool = if rng.chance(AWAY_SHARE) {
+                &single
+            } else {
+                &by_home[&self.people[a as usize].home]
+            };
             if rng.chance(PAIRING_CHANCE)
-                && let Some(b) = self.find_partner(a, &single, rng)
+                && let Some(b) = self.find_partner(a, pool, rng)
             {
                 self.pair(a, b);
+                self.people[b as usize].home = self.people[a as usize].home;
             }
         }
-        let living = self.living().len();
-        let room = 1.0 - (living as f32 / ROOM as f32).min(1.0);
+        let mut living: BTreeMap<Home, usize> = BTreeMap::new();
+        for id in self.living() {
+            *living.entry(self.people[id as usize].home).or_default() += 1;
+        }
+        let room = |home: Home| 1.0 - (living[&home] as f32 / TOWN_ROOM as f32).min(1.0);
         let mothers: Vec<(PersonId, PersonId)> = self
             .living()
             .into_iter()
@@ -202,7 +239,7 @@ impl Register {
             .filter(|(_, father)| free(father))
             .collect();
         for (mother, father) in mothers {
-            if rng.chance(self.birth_odds(mother) * room) {
+            if rng.chance(self.birth_odds(mother) * room(self.people[mother as usize].home)) {
                 self.birth(mother, father, rng);
             }
         }
@@ -247,8 +284,8 @@ impl Register {
         BIRTH_CHANCE * (1.0 - had as f32 / CHILDREN_PER_FAMILY as f32)
     }
 
-    /// A child born now to `mother` and `father`, taking either's family
-    /// name.
+    /// A child born now to `mother` and `father` at her home, taking
+    /// either's family name.
     pub fn birth(&mut self, mother: PersonId, father: PersonId, rng: &mut Rng) -> PersonId {
         let sex = if rng.chance(0.5) {
             Sex::Female
@@ -265,6 +302,7 @@ impl Register {
             mother: Some(mother),
             father: Some(father),
             partner: None,
+            home: self.people[mother as usize].home,
         };
         self.people.push(person);
         self.kids.push(0);
@@ -286,6 +324,18 @@ impl Register {
         if let Some(partner) = p.partner.take() {
             self.people[partner as usize].partner = None;
         }
+    }
+
+    pub fn set_home(&mut self, id: PersonId, home: Home) {
+        self.people[id as usize].home = home;
+    }
+
+    /// The living who call `home` home.
+    pub fn living_at(&self, home: Home) -> usize {
+        self.people
+            .iter()
+            .filter(|p| p.alive() && p.home == home)
+            .count()
     }
 
     pub fn get(&self, id: PersonId) -> &Person {
@@ -405,14 +455,16 @@ fn word(rng: &mut Rng, syllables: usize, sex: Option<Sex>) -> String {
 mod tests {
     use super::*;
 
+    const TEST_TOWNS: SettlementId = 6;
+
     fn reg() -> Register {
-        Register::lineage(5)
+        Register::lineage(5, TEST_TOWNS)
     }
 
     #[test]
     fn the_same_seed_gives_the_same_people() {
         assert_eq!(reg(), reg());
-        assert_ne!(reg(), Register::lineage(6));
+        assert_ne!(reg(), Register::lineage(6, TEST_TOWNS));
     }
 
     #[test]
@@ -421,7 +473,11 @@ mod tests {
         assert!(r.len() > 1_000, "{}", r.len());
         for id in 0..r.len() as PersonId {
             let p = r.get(id);
-            assert_eq!(p.genesis(), id < GENESIS, "{id}");
+            assert_eq!(
+                p.genesis(),
+                id < GENESIS_PER_TOWN * u32::from(TEST_TOWNS),
+                "{id}"
+            );
             if let (Some(m), Some(f)) = (p.mother, p.father) {
                 let (m, f) = (r.get(m), r.get(f));
                 assert_eq!((m.sex, f.sex), (Sex::Female, Sex::Male));
@@ -445,7 +501,7 @@ mod tests {
         let r = reg();
         let living = r.living();
         assert!(
-            (200..=ROOM + 100).contains(&living.len()),
+            (200..=TEST_TOWNS as usize * TOWN_ROOM + 100).contains(&living.len()),
             "{}",
             living.len()
         );
@@ -476,7 +532,8 @@ mod tests {
             }
         }
         assert!(couples > 50, "{couples}");
-        let kids_with_parents: Vec<PersonId> = (GENESIS..r.len() as PersonId).collect();
+        let kids_with_parents: Vec<PersonId> =
+            (GENESIS_PER_TOWN * u32::from(TEST_TOWNS)..r.len() as PersonId).collect();
         for &c in kids_with_parents.iter().take(200) {
             let p = r.get(c);
             for parent in p.parents() {
@@ -502,6 +559,7 @@ mod tests {
                 mother,
                 father,
                 partner: None,
+                home: Home::Town(0),
             });
             (r.people.len() - 1) as PersonId
         };
@@ -552,7 +610,7 @@ mod tests {
         r.end(adult, Gone::Died);
         assert_eq!(r.get(adult).gone, Some((r.year, Gone::Died)));
         assert_eq!(r.get(partner).partner, None);
-        let all = Register::lineage(5);
+        let all = Register::lineage(5, TEST_TOWNS);
         assert!((0..all.len() as PersonId).all(|id| {
             let p = all.get(id);
             match p.gone {
@@ -588,7 +646,7 @@ mod tests {
         );
         let mut from_mother = 0;
         let mut from_father = 0;
-        for id in GENESIS..r.len() as PersonId {
+        for id in GENESIS_PER_TOWN * u32::from(TEST_TOWNS)..r.len() as PersonId {
             let p = r.get(id);
             let (m, f) = (p.mother.unwrap(), p.father.unwrap());
             let full = r
@@ -625,6 +683,7 @@ mod tests {
             mother: None,
             father: None,
             partner: None,
+            home: Home::Town(0),
         };
         let mut r = Register {
             people: vec![person(Sex::Female, 0), person(Sex::Male, -30)],

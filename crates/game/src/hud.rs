@@ -19,8 +19,9 @@ pub(crate) fn top_line(sim: &Sim, view: &View) -> String {
     };
     let supply = |need: Need| -> u32 { need.relief().iter().map(|&m| world.stock(m)).sum() };
     format!(
-        "{}, year {}     {speed}     {depth}     Citizens {}     Food {}     Drink {}",
+        "{} day {}, year {}     {speed}     {depth}     Citizens {}     Food {}     Drink {}",
         season_name(world.season()),
+        world.day(),
         world.year(),
         world.citizens().len(),
         supply(Need::Hunger),
@@ -477,6 +478,39 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
         },
     }
     s
+}
+
+/// Towns nearest first, with the days to walk there, which way and how
+/// many live there.
+pub(crate) fn world_lines(world: &World) -> Vec<String> {
+    let map = world.world_map();
+    if map.settlements.is_empty() {
+        return vec!["This colony has no map of the world".to_owned()];
+    }
+    let mut towns: Vec<_> = map
+        .settlements
+        .iter()
+        .zip(&map.days_away)
+        .enumerate()
+        .collect();
+    towns.sort_by_key(|(_, (_, days))| days.unwrap_or(u32::MAX));
+    towns
+        .into_iter()
+        .map(|(i, (town, days))| {
+            let living = world
+                .people()
+                .living_at(sim::Home::Town(i as sim::SettlementId));
+            let way = match days {
+                Some(d) => format!(
+                    "{d} day{} {}",
+                    if *d == 1 { "" } else { "s" },
+                    sim::direction(map.site, (town.x, town.y))
+                ),
+                None => "across water".to_owned(),
+            };
+            format!("Town of {}: {way}, {living} living", town.name)
+        })
+        .collect()
 }
 
 /// The register name, or the arrival number for a colony without people.

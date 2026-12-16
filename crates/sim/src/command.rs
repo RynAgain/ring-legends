@@ -491,6 +491,11 @@ pub enum Event {
         a: CitizenId,
         b: CitizenId,
     },
+    /// A child is on the way, due [`crate::PREGNANCY_TICKS`] from now.
+    Conceived {
+        mother: CitizenId,
+        father: CitizenId,
+    },
     CitizenBorn {
         citizen: CitizenId,
         mother: CitizenId,

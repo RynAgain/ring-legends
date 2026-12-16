@@ -195,7 +195,7 @@ fn citizens_sleep_in_the_room_they_were_given() {
 #[test]
 fn babies_get_no_bedroom_of_their_own() {
     let mut w = world(0, 2);
-    w.set_people(sim::Register::lineage(3));
+    w.set_people(sim::Register::lineage(3, 6));
     let reg = w.people();
     let baby = reg
         .living()
