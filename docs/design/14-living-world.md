@@ -96,3 +96,4 @@ The soak grows with it: `--births` (step 2), a world clock run that steps settle
 - **Travelers.** Single people who wander onto the map on their own: a peddler, a pilgrim, a wanderer. They do not act like migrants. How defectors bound for the colony behave during a raid is decided with this.
 - **Cave-ins.** Left out of step 9 on purpose, to be rethought rather than copied from Dwarf Fortress.
 - Rulers, demons and the underworld: see 15, Later.
+- **Alerts and announcements.** Raids are seen, arrive and leave with news lines only for now. Urgent events (a raid seen coming, raiders on the map, a ruler dead) need an alert that stands out and can pause the game, as 06 describes.
