@@ -94,6 +94,37 @@ pub fn site_lines(atlas: &Atlas, x: u32, y: u32) -> Vec<String> {
     ]
 }
 
+const NO_REACH: &str = "No town can reach this site.";
+
+/// A warning for a settleable site no town can walk to, so no migrants will
+/// come. Settling there is still allowed.
+pub fn reach_line(atlas: &Atlas, x: u32, y: u32) -> Option<&'static str> {
+    if !atlas.can_settle(x, y) {
+        return None;
+    }
+    let map = sim::WorldMap::new(atlas, (x, y));
+    map.days_away
+        .iter()
+        .all(Option::is_none)
+        .then_some(NO_REACH)
+}
+
+/// Everything the site panel says about a region. Working out reach walks
+/// the whole map, so it is kept for as long as the region stays the same.
+fn info_text(atlas: &Atlas, at: (u32, u32), reached: &mut Reached) -> String {
+    let warning = match *reached {
+        Some((was, line)) if was == at => line,
+        _ => {
+            let line = reach_line(atlas, at.0, at.1);
+            *reached = Some((at, line));
+            line
+        }
+    };
+    let mut lines = site_lines(atlas, at.0, at.1);
+    lines.extend(warning.map(str::to_owned));
+    lines.join("\n")
+}
+
 /// The land region nearest the middle of the map.
 pub fn start(atlas: &Atlas) -> (u32, u32) {
     let mid = (atlas.size / 2) as i64;
@@ -328,6 +359,9 @@ fn click(
     }
 }
 
+/// The last region checked for reach, and what it said.
+type Reached = Option<((u32, u32), Option<&'static str>)>;
+
 type Lines<'a> = (With<Info>, Without<AreaSize>, Without<AreaNote>);
 
 fn show(
@@ -337,6 +371,7 @@ fn show(
     mut info: Query<&mut Text, Lines>,
     mut size: Query<&mut Text, (With<AreaSize>, Without<AreaNote>)>,
     mut note: Query<&mut Text, With<AreaNote>>,
+    mut reached: Local<Reached>,
 ) {
     if !picking.is_changed() {
         return;
@@ -349,7 +384,7 @@ fn show(
         node.left = Val::Px((x as f32 + 0.5) * scale - cell / 2.0);
         node.top = Val::Px((y as f32 + 0.5) * scale - cell / 2.0);
     }
-    let lines = site_lines(atlas, x, y).join("\n");
+    let lines = info_text(atlas, (x, y), &mut reached);
     let (area, cost) = area_lines(picking.chunks);
     for mut text in &mut info {
         text.0.clone_from(&lines);
@@ -402,5 +437,75 @@ mod tests {
             site_lines(&atlas, 0, 0),
             ["Ocean", "Water cannot be settled"]
         );
+    }
+
+    #[test]
+    fn a_site_no_town_can_reach_says_so_and_a_reachable_one_does_not() {
+        let (mut cut_off, mut open, mut partly) = (None, None, None);
+        for seed in 1..40 {
+            let atlas = Atlas::generate(seed, 65);
+            for y in 0..atlas.size {
+                for x in 0..atlas.size {
+                    if !atlas.can_settle(x, y) {
+                        continue;
+                    }
+                    let away = sim::WorldMap::new(&atlas, (x, y)).days_away;
+                    let none = away.iter().all(Option::is_none);
+                    if !none && partly.is_none() && away.iter().any(Option::is_none) {
+                        partly = Some((atlas.clone(), x, y));
+                    }
+                    if none && cut_off.is_none() {
+                        cut_off = Some((atlas.clone(), x, y));
+                    }
+                    if !none && open.is_none() {
+                        open = Some((atlas.clone(), x, y));
+                    }
+                }
+            }
+            if cut_off.is_some() && open.is_some() && partly.is_some() {
+                break;
+            }
+        }
+        let (atlas, x, y) = cut_off.expect("some seed has a cut-off site");
+        assert_eq!(
+            reach_line(&atlas, x, y),
+            Some("No town can reach this site.")
+        );
+        let (atlas, x, y) = partly.expect("some site reaches only some towns");
+        assert_eq!(reach_line(&atlas, x, y), None);
+        let (atlas, x, y) = open.expect("some site is reachable");
+        assert_eq!(reach_line(&atlas, x, y), None);
+        assert_eq!(reach_line(&atlas, 0, 0), None);
+    }
+
+    #[test]
+    fn the_panel_adds_the_warning_last_and_follows_the_region() {
+        let (mut cut_off, mut open) = (None, None);
+        let atlas = (1..40)
+            .map(|seed| Atlas::generate(seed, 65))
+            .find(|atlas| {
+                let land = (0..atlas.size)
+                    .flat_map(|y| (0..atlas.size).map(move |x| (x, y)))
+                    .filter(|&(x, y)| atlas.can_settle(x, y));
+                for at in land {
+                    let none = reach_line(atlas, at.0, at.1).is_some();
+                    let slot = if none { &mut cut_off } else { &mut open };
+                    slot.get_or_insert(at);
+                }
+                cut_off.is_some() && open.is_some()
+            })
+            .expect("a world with both kinds of site");
+        let (cut_off, open) = (cut_off.unwrap(), open.unwrap());
+        let mut reached = None;
+        let plain = info_text(&atlas, open, &mut reached);
+        assert_eq!(plain, site_lines(&atlas, open.0, open.1).join("\n"));
+        let warned = info_text(&atlas, cut_off, &mut reached);
+        assert!(
+            warned.ends_with("\nNo town can reach this site."),
+            "{warned}"
+        );
+        assert_eq!(warned.lines().count(), plain.lines().count() + 1);
+        assert_eq!(info_text(&atlas, cut_off, &mut reached), warned);
+        assert_eq!(info_text(&atlas, open, &mut reached), plain);
     }
 }
