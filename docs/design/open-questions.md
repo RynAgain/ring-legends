@@ -13,3 +13,5 @@
 | 9 | ~~Can The One's decline be reversed?~~ | Decided: slow, partial recovery after removal. The longing never fully goes (see 05) | Done |
 | 10 | Aptitude rate | 1 in 20 / 1 in 30 / 1 in 50 | 1 in 30, tune in playtests |
 | 11 | How far the planner builds on its own | Always ask / opt in per need / fully automatic | Opt in per need, everything else lands as a blueprint for review (see 11) |
+| 12 | Who succeeds a ruler, and how (see 15, Rulers) | Each folk its own law (bloodline / elected by elders / the strongest takes it / the ruler names an heir) / one law for all / a law per faction, set at worldgen | Undecided. Built for now: eldest child, else oldest adult; goblins, the strongest |
+| 13 | Can a succession be fought over? | Same day, no dispute / rival claimants, a faction may split / claimants can ask the colony for help | Undecided |

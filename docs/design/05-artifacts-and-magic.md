@@ -28,6 +28,10 @@ Reading is slow, and teaching is slower but has no risk of drift. Arcane skill r
 - Every caster draws on local charge (ley sites, charged materials). More casters in one place means less for each.
 - Factions notice. Many casters or a dark school (Rot) shifts how neighbours treat you. That pressure comes from the world, not from a random event.
 
+## Towers
+
+Wizards and dark wizards live in towers, sites on the world map like towns and warrens (14). A tower has one named wizard from the register, and sometimes apprentices. A wizard studies one school. A dark wizard studies the Rot, and their neighbours treat them as the Spread limits say. A tower is not a faction: it stands alone, or serves a faction whose ruler it is close to. Arcane books are kept in towers, so a tower is where a colony goes to learn magic, by sending a citizen as an apprentice or bringing a book home. Towers come after raids in the playability path (14, step 8b).
+
 ## Schools (v1)
 
 All original, defined in defs.
