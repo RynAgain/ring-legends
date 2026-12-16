@@ -1,7 +1,7 @@
 use sim::{
-    ATLAS_SIZES, Atlas, CHUNK, Command, Event, Home, MIGRANT_GOODWILL, MIGRANT_MAX,
-    MIGRANT_STANDING, Map, Party, Pos, Purpose, Rng, SEASON_TICKS, Shape, Tile, World, WorldMap,
-    material,
+    ATLAS_SIZES, Atlas, CHUNK, Command, Event, Home, ItemKind, MIGRANT_GOODWILL, MIGRANT_MAX,
+    MIGRANT_STANDING, Map, Party, Pos, Purpose, Rng, SEASON_TICKS, Shape, Tile, WAVE_WEALTH,
+    WAVES_MAX, WEALTH_FACTOR_MAX, World, WorldMap, material, unit_value,
 };
 
 const SURFACE: i32 = 10;
@@ -278,4 +278,298 @@ fn parties_survive_a_save() {
         back.step();
     }
     assert_eq!(back.state_hash(), world.state_hash());
+}
+
+/// A colony whose towns all share one faction, so any can take migrants
+/// passing by.
+fn one_faction(a: &Atlas, only_sender: Option<usize>) -> World {
+    let mut world = World::new(open_map());
+    world.set_migration(false);
+    let mut wm = WorldMap::new(a, site(a));
+    wm.standing.iter_mut().for_each(|s| *s = 60);
+    let faction = wm.settlements[0].faction;
+    for t in 0..wm.settlements.len() {
+        wm.settlements[t].faction = faction;
+        if only_sender.is_some_and(|o| o != t) {
+            wm.days_away[t] = None;
+        }
+    }
+    world.set_world_map(wm);
+    world.set_people(a.people.clone());
+    world.submit(Command::SpawnPerson {
+        at: Pos::new(CHUNK / 2, CHUNK / 2, SURFACE),
+        person: a.people.adults_at(Home::Town(1))[0],
+    });
+    supply(&mut world, Pos::new(CHUNK / 2 + 2, CHUNK / 2, SURFACE));
+    world.step();
+    world
+}
+
+#[test]
+fn nobody_is_under_raid_until_the_raids_say_so() {
+    let a = atlas();
+    let mut world = colony(open_map(), &a, 60);
+    assert!(!world.under_raid());
+    world.set_raid_for_tests(true);
+    assert!(world.under_raid());
+}
+
+#[test]
+fn nobody_sets_out_while_the_colony_is_under_raid() {
+    let a = atlas();
+    let mut world = one_faction(&a, None);
+    world.set_raid_for_tests(true);
+    for _ in 0..SEASON_TICKS * 12 {
+        world.step();
+        assert!(world.parties().is_empty());
+    }
+    world.set_raid_for_tests(false);
+    first_party(&mut world);
+}
+
+#[test]
+fn migrants_arriving_in_a_raid_pass_by_and_settle_in_another_town() {
+    let a = atlas();
+    let mut world = one_faction(&a, None);
+    let (id, members, from) = first_party(&mut world);
+    world.set_raid_for_tests(true);
+    let citizens = world.citizens().len();
+    let (mut passed, mut settled) = (None, None);
+    for _ in 0..SEASON_TICKS * 2 {
+        world.step();
+        assert_eq!(world.check_invariants(), Ok(()));
+        for e in world.events() {
+            match *e {
+                Event::MigrantsPassedBy {
+                    party,
+                    from: f,
+                    to,
+                    count,
+                } if party == id => {
+                    assert_eq!(f, from);
+                    assert_eq!(usize::from(count), members.len());
+                    passed = Some(to);
+                }
+                Event::PartyHome { party, from: t } if party == id => settled = Some(t),
+                Event::MigrantsArrived { .. } => panic!("they came in under raid"),
+                _ => {}
+            }
+        }
+        if settled.is_some() {
+            break;
+        }
+    }
+    let to = passed.expect("they pass by");
+    assert_ne!(to, from);
+    assert_eq!(settled, Some(to));
+    let map = world.world_map();
+    let faction = |t: sim::SettlementId| map.settlements[usize::from(t)].faction;
+    assert_eq!(faction(to), faction(from));
+    for &m in &members {
+        assert_eq!(world.people().get(m).home, Home::Town(to));
+    }
+    assert_eq!(world.citizens().len(), citizens);
+}
+
+#[test]
+fn migrants_with_no_other_town_to_go_to_turn_back_in_a_raid() {
+    let a = atlas();
+    let sender = 1;
+    let mut world = one_faction(&a, Some(sender));
+    let (id, members, from) = first_party(&mut world);
+    assert_eq!(usize::from(from), sender);
+    world.set_raid_for_tests(true);
+    let mut home = false;
+    for _ in 0..SEASON_TICKS * 8 {
+        world.step();
+        assert_eq!(world.check_invariants(), Ok(()));
+        for e in world.events() {
+            match *e {
+                Event::MigrantsPassedBy { .. } | Event::MigrantsArrived { .. } => {
+                    panic!("nowhere to pass to")
+                }
+                Event::PartyHome { party, from: t } if party == id => {
+                    assert_eq!(t, from);
+                    home = true;
+                }
+                _ => {}
+            }
+        }
+        if home {
+            break;
+        }
+    }
+    assert!(home);
+    for &m in &members {
+        assert_eq!(world.people().get(m).home, Home::Town(from));
+    }
+}
+
+#[test]
+fn a_party_passing_by_survives_a_save() {
+    let a = atlas();
+    let mut world = one_faction(&a, None);
+    let (id, ..) = first_party(&mut world);
+    world.set_raid_for_tests(true);
+    for _ in 0..SEASON_TICKS * 2 {
+        world.step();
+        if world
+            .parties()
+            .iter()
+            .any(|p| p.id == id && p.bound_for.is_some())
+        {
+            break;
+        }
+    }
+    assert!(world.parties().iter().any(|p| p.bound_for.is_some()));
+    let mut back = World::load_bytes(&world.save_bytes()).unwrap();
+    assert!(back.under_raid());
+    assert_eq!(back.state_hash(), world.state_hash());
+    for _ in 0..sim::DAY_TICKS * 4 {
+        world.step();
+        back.step();
+    }
+    assert_eq!(back.state_hash(), world.state_hash());
+}
+
+fn bare() -> World {
+    let mut world = World::new(open_map());
+    world.set_migration(false);
+    world
+}
+
+fn at(x: i32) -> Pos {
+    Pos::new(x, 3, SURFACE)
+}
+
+#[test]
+fn wealth_adds_up_goods_items_and_built_furniture_at_their_values() {
+    let mut world = bare();
+    assert_eq!(world.wealth(), 0);
+    let goods = [
+        (material::FOOD, 10),
+        (material::WOOD, 7),
+        (material::BLOCK, 5),
+        (material::METAL, 3),
+        (material::GOLD, 2),
+    ];
+    let mut want = 0;
+    for (i, &(material, amount)) in goods.iter().enumerate() {
+        world.submit(Command::AddGoods {
+            at: at(i as i32),
+            material,
+            amount,
+        });
+        want += u64::from(amount) * unit_value(material);
+    }
+    world.step();
+    assert_eq!(world.wealth(), want);
+    assert_eq!(want, 10 + 7 + 15 + 24 + 80);
+    world.submit(Command::AddItem {
+        at: at(8),
+        kind: ItemKind::Chair,
+        material: material::METAL,
+    });
+    world.step();
+    let (_, item) = world.items().iter().next().unwrap();
+    let worth = 10 * unit_value(material::METAL) * (item.quality as u64 + 1);
+    assert_eq!(world.wealth(), want + worth);
+}
+
+#[test]
+fn built_furniture_is_worth_a_fixed_value_each() {
+    let mut world = bare();
+    for (x, furniture) in [
+        (0, sim::Furniture::Bed),
+        (1, sim::Furniture::Workshop(sim::WorkshopKind::Carpenter)),
+    ] {
+        world.submit(Command::PlaceFurniture {
+            area: sim::Area::single(at(x)),
+            furniture,
+        });
+    }
+    world.step();
+    assert_eq!(world.furniture().len(), 2);
+    assert_eq!(world.wealth(), 10 + 30);
+}
+
+#[test]
+fn unit_values_rise_from_food_to_metal_to_gems() {
+    assert_eq!(unit_value(material::AIR), 0);
+    assert!(unit_value(material::FOOD) < unit_value(material::BLOCK));
+    assert!(unit_value(material::BLOCK) < unit_value(material::METAL));
+    assert!(unit_value(material::METAL) < unit_value(material::GOLD));
+    assert!(unit_value(material::GOLD) < unit_value(material::DIAMOND));
+}
+
+/// Migrant parties set out in six years from a colony that got
+/// `gift` metal after its first season.
+fn parties_sent(a: &Atlas, gift: u16) -> usize {
+    let mut world = colony(open_map(), a, 60);
+    let mut sent = 0;
+    for tick in 0..SEASON_TICKS * 24 {
+        if tick == SEASON_TICKS + 1 && gift > 0 {
+            world.submit(Command::AddGoods {
+                at: Pos::new(CHUNK / 2 + 3, CHUNK / 2, SURFACE),
+                material: material::METAL,
+                amount: gift,
+            });
+        }
+        world.step();
+        sent += world
+            .events()
+            .iter()
+            .filter(|e| matches!(e, Event::PartySetOut { .. }))
+            .count();
+    }
+    sent
+}
+
+#[test]
+fn a_colony_that_grew_rich_draws_more_migrants_than_a_poor_one() {
+    for seed in [3, 4, 5] {
+        let a = Atlas::generate(seed, ATLAS_SIZES[0]);
+        let (poor, rich) = (parties_sent(&a, 0), parties_sent(&a, 6000));
+        assert!(rich > poor, "seed {seed}: rich {rich}, poor {poor}");
+    }
+}
+
+#[test]
+fn wealth_growth_scales_the_odds_between_the_bounds_and_wealth_sizes_the_wave() {
+    let a = atlas();
+    let mut world = colony(open_map(), &a, 60);
+    assert_eq!(world.wave_size(), 1);
+    assert_eq!(world.wealth_factor(), 1.0);
+    for _ in 0..SEASON_TICKS + 1 {
+        world.step();
+    }
+    world.submit(Command::AddGoods {
+        at: Pos::new(CHUNK / 2 + 3, CHUNK / 2, SURFACE),
+        material: material::GOLD,
+        amount: 20000,
+    });
+    for _ in 0..SEASON_TICKS * 2 {
+        world.step();
+    }
+    assert!(world.wealth() > WAVE_WEALTH * WAVES_MAX as u64);
+    assert_eq!(world.wealth_factor(), WEALTH_FACTOR_MAX);
+    assert_eq!(world.wave_size(), WAVES_MAX);
+    assert!(world.wealth_log().len() >= 2);
+}
+
+#[test]
+fn wealth_is_in_the_hash_and_survives_a_save() {
+    let a = atlas();
+    let mut world = colony(open_map(), &a, MIGRANT_STANDING - 1);
+    for _ in 0..SEASON_TICKS * 3 {
+        world.step();
+    }
+    assert_eq!(world.wealth_log().len(), 3);
+    let back = World::load_bytes(&world.save_bytes()).unwrap();
+    assert_eq!(back.wealth_log(), world.wealth_log());
+    assert_eq!(back.wealth(), world.wealth());
+    assert_eq!(back.state_hash(), world.state_hash());
+    let mut other = World::load_bytes(&world.save_bytes()).unwrap();
+    other.set_raid_for_tests(true);
+    assert_ne!(other.state_hash(), world.state_hash());
 }

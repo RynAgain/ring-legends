@@ -13,8 +13,10 @@ mod stamps;
 mod travel;
 mod trees;
 mod water;
+mod wealth;
 
 pub use travel::{MIGRANT_CHANCE, MIGRANT_GOODWILL, MIGRANT_MAX, MIGRANT_STANDING};
+pub use wealth::{WAVE_WEALTH, WAVES_MAX, WEALTH_FACTOR_MAX, WEALTH_FACTOR_MIN, unit_value};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -314,6 +316,11 @@ pub struct World {
     migration: bool,
     /// No citizen is left alive.
     lost: bool,
+    /// A raid is on the map or about to arrive. Nothing sets it yet; the
+    /// raids step will.
+    raid: bool,
+    /// Colony wealth at the last few season turns, oldest first.
+    wealth_log: Vec<u64>,
     /// The colony's copy of the world's register.
     people: Register,
     /// The world beyond the edge; empty for test colonies.
@@ -367,6 +374,8 @@ impl World {
             passed: Vec::new(),
             migration: true,
             lost: false,
+            raid: false,
+            wealth_log: Vec::new(),
             people: Register::default(),
             world_map: WorldMap::default(),
         }
@@ -1231,6 +1240,11 @@ impl World {
             h.write(party.leg as u64);
             h.write(u64::from(party.days_left));
             h.write(u64::from(party.homeward));
+            h.write(party.bound_for.map_or(u64::MAX, u64::from));
+        }
+        h.write(u64::from(self.raid));
+        for &w in &self.wealth_log {
+            h.write(w);
         }
         for t in self.map.tiles() {
             h.write(u64::from(t.bits()));

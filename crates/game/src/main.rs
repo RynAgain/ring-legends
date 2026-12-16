@@ -2463,6 +2463,14 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
             world.world_map().settlements[usize::from(from)].name,
             place(at)
         ),
+        Event::MigrantsPassedBy {
+            from, to, count, ..
+        } => format!(
+            "{count} migrant{} from {} passed the colony by for {}",
+            if count == 1 { "" } else { "s" },
+            world.world_map().settlements[usize::from(from)].name,
+            world.world_map().settlements[usize::from(to)].name
+        ),
         Event::PartySetOut { from, count, .. } => format!(
             "{count} migrant{} set out from {} for the colony",
             if count == 1 { "" } else { "s" },

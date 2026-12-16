@@ -542,7 +542,12 @@ fn party_lines(world: &World) -> Vec<String> {
             let who = match p.purpose {
                 sim::Purpose::Migrants => "Migrants",
             };
-            let going = if p.homeward {
+            let going = if let Some(to) = p.bound_for {
+                format!(
+                    "from {town}, passing the colony on to {}",
+                    map.settlements[usize::from(to)].name
+                )
+            } else if p.homeward {
                 format!("going home to {town}")
             } else {
                 format!("from {town}")
@@ -699,6 +704,7 @@ pub(crate) fn stock_text(sim: &Sim) -> String {
             world.stockpile().len()
         ),
         "\nColony".to_string(),
+        format!("  {:<12} {:>5}", "Wealth", world.wealth()),
         format!(
             "  Dig jobs {} ({} waiting, {} planned, {} unreachable)",
             world.jobs().len(),

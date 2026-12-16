@@ -320,7 +320,7 @@ fn skills_are_part_of_the_world_state() {
         });
         w.apply_pending();
         let (_, c) = w.citizens().iter().next().unwrap();
-        (c.skills.clone(), w.state_hash())
+        (c.skills, w.state_hash())
     };
     let (a, ha) = hash_with(base.people().seed);
     let (b, hb) = (1..50)

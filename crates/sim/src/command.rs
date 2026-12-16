@@ -557,7 +557,15 @@ pub enum Event {
     PartyTurnedBack {
         party: PartyId,
     },
-    /// A party reached the town it set out from.
+    /// Migrants found the colony under raid, passed it by and walked on
+    /// to another town of their own faction.
+    MigrantsPassedBy {
+        party: PartyId,
+        from: SettlementId,
+        to: SettlementId,
+        count: u16,
+    },
+    /// A party reached the town it set out from, or the one it passed on to.
     PartyHome {
         party: PartyId,
         from: SettlementId,
