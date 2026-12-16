@@ -105,3 +105,56 @@ fn priorities_are_part_of_the_state_hash_and_survive_a_save() {
     let c = loaded.citizens().iter().next().unwrap().1;
     assert_eq!(c.priority(Labors::MINING), Priority::new(1));
 }
+
+#[test]
+fn setting_a_priority_turns_the_labor_on_for_an_adult() {
+    let mut w = both(4, 4);
+    let citizen = w.citizens().iter().next().unwrap().0;
+    w.submit(Command::SetLabors {
+        citizen,
+        labors: Labors::NONE,
+    });
+    w.submit(Command::SetLaborPriority {
+        citizen,
+        labor: Labors::FARMING,
+        priority: Priority::new(2),
+    });
+    w.apply_pending();
+    let c = w.citizens().get(citizen).unwrap();
+    assert!(c.labors.contains(Labors::FARMING));
+    assert!(!c.labors.contains(Labors::MINING));
+}
+
+#[test]
+fn hauling_waits_its_turn_behind_a_higher_priority_labor_in_the_same_pass() {
+    let mut w = both(4, 4);
+    let citizen = w.citizens().iter().next().unwrap().0;
+    w.submit(Command::CancelDesignation {
+        area: Area::single(Pos::new(8, 6, Z)),
+    });
+    w.submit(Command::PlantTree {
+        at: Pos::new(3, 7, Z),
+        grown: true,
+    });
+    w.submit(Command::MarkTrees {
+        area: Area::single(Pos::new(3, 7, Z)),
+        on: true,
+    });
+    for (labor, level) in [(Labors::WOODCUTTING, 1), (Labors::HAULING, 4)] {
+        w.submit(Command::SetLaborPriority {
+            citizen,
+            labor,
+            priority: Priority::new(level),
+        });
+    }
+    w.apply_pending();
+    for _ in 0..30 {
+        w.step();
+        let c = w.citizens().get(citizen).unwrap();
+        if c.fell.is_some() {
+            return;
+        }
+        assert!(c.haul.is_none(), "hauled before felling");
+    }
+    panic!("never felled");
+}
