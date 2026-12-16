@@ -121,14 +121,20 @@ impl World {
                 continue;
             };
             let at = c.pos;
-            let (reached, ticks) = if hunt.tame {
-                (at.z == prey.z && chebyshev(at, prey) <= 1, TAME_TICKS)
+            let (reached, base, labor) = if hunt.tame {
+                (
+                    at.z == prey.z && chebyshev(at, prey) <= 1,
+                    TAME_TICKS,
+                    Labors::TAMING,
+                )
             } else {
-                (self.in_shot(at, prey), AIM_TICKS)
+                (self.in_shot(at, prey), AIM_TICKS, Labors::HUNTING)
             };
             if reached {
+                let ticks = self.work_ticks(cid, labor, base);
                 let c = self.citizens.get_mut(cid).expect("live");
                 c.path.clear();
+                c.skills.practice(labor);
                 if hunt.aim + 1 < ticks {
                     c.hunt = Some(Hunt {
                         aim: hunt.aim + 1,

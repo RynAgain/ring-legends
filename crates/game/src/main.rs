@@ -3413,6 +3413,11 @@ mod tests {
         assert!(info.contains(&head), "{info}");
         let kin = hud::kin_line(&sim.world, c).unwrap();
         assert!(info.contains(&kin), "{info}");
+        let skills = hud::skills_line(c);
+        assert!(
+            skills.starts_with("Skills: ") && info.contains(&skills),
+            "{info}"
+        );
         let mother = sim.world.people().get(p.mother.unwrap()).name();
         let child = if p.sex == sim::Sex::Female {
             "Daughter"

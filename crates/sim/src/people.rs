@@ -139,6 +139,8 @@ pub struct Register {
     kids: Vec<u32>,
     /// The year it is now.
     pub year: i32,
+    /// The world's seed, for what is drawn from a person's id.
+    pub seed: u64,
 }
 
 impl Register {
@@ -147,7 +149,10 @@ impl Register {
     pub fn lineage(seed: u64, towns: SettlementId) -> Register {
         assert!(towns > 0, "people need a town");
         let mut rng = Rng::mixed(hash(seed, 20, 0, 0));
-        let mut reg = Register::default();
+        let mut reg = Register {
+            seed,
+            ..Register::default()
+        };
         for i in 0..GENESIS_PER_TOWN * u32::from(towns) {
             let sex = if i % 2 == 0 { Sex::Female } else { Sex::Male };
             let syllables = 2 + rng.range_i32(0, 2) as usize;
@@ -689,6 +694,7 @@ mod tests {
             people: vec![person(Sex::Female, 0), person(Sex::Male, -30)],
             kids: vec![0, 0],
             year: PAIRING_AGE - 1,
+            seed: 0,
         };
         assert!(!r.can_pair(0, 1));
         r.year += 1;

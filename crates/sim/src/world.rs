@@ -47,13 +47,15 @@ use crate::path::Search;
 use crate::reach::Reach;
 use crate::{
     Area, Command, DAY_TICKS, DigKind, DigOrder, Event, Id, Labors, Map, PersonId, Pos, Priority,
-    Register, Select, Shape, Store, Tile, WorldMap, material,
+    Register, Select, Shape, Skills, Store, Tile, WorldMap, material,
 };
 
 /// Ticks a citizen waits between steps.
 pub const MOVE_TICKS: u32 = 3;
 /// Ticks of work to dig one tile.
 pub const DIG_TICKS: u32 = 20;
+/// A hauler of this level or more walks a step faster with a load.
+pub const HAULING_STRIDE_LEVEL: u8 = 10;
 /// Job assignment runs every this many ticks.
 pub const ASSIGN_PERIOD: u64 = 10;
 
@@ -84,6 +86,7 @@ pub struct Citizen {
     /// Who they are in the register; none for test colonies.
     pub person: Option<PersonId>,
     pub expecting: Option<Expecting>,
+    pub skills: Skills,
 }
 
 /// A child on the way.
@@ -560,7 +563,7 @@ impl World {
             Command::SpawnTame { at, species } => self.spawn_animal(at, species, true),
             Command::AddItem { at, kind, material } => {
                 if self.map.walkable(at) {
-                    self.make_item(at, kind, material);
+                    self.make_item(at, kind, material, 0);
                 }
             }
             Command::MarkTrees { area, on } => self.mark_trees(area, on),
@@ -829,6 +832,14 @@ impl World {
                 citizen.pos = next;
                 citizen.path.pop();
                 citizen.move_cooldown = MOVE_TICKS - 1;
+                if citizen.haul.is_some_and(|h| h.carrying)
+                    || citizen.carry.is_some_and(|k| k.carrying)
+                {
+                    citizen.skills.practice(Labors::HAULING);
+                    if citizen.skills.level(Labors::HAULING) >= HAULING_STRIDE_LEVEL {
+                        citizen.move_cooldown -= 1;
+                    }
+                }
             } else {
                 self.abandon(cid);
             }
@@ -884,9 +895,11 @@ impl World {
                 self.abandon(cid);
                 continue;
             }
+            let needed = self.work_ticks(cid, Labors::MINING, DIG_TICKS);
+            self.practice(cid, Labors::MINING);
             let job = self.jobs.get_mut(job_id).expect("live");
             job.progress += 1;
-            if job.progress >= DIG_TICKS {
+            if job.progress >= needed {
                 self.finish(cid, job_id);
             }
         }
@@ -1295,6 +1308,7 @@ impl World {
             h.write(item.carrier.map_or(u64::MAX, |c| u64::from(c.index())));
         }
         for (_, c) in self.citizens.iter() {
+            h.write(c.skills.hash_word());
             if let Some(k) = c.carry {
                 h.write(u64::from(k.item.index()) << 1 | u64::from(k.carrying));
                 h.pos(k.to);

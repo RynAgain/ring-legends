@@ -99,6 +99,7 @@ pub(crate) fn info_text(sim: &Sim, view: &View) -> String {
         if let Some(kin) = kin_line(world, c) {
             lines.push(kin);
         }
+        lines.push(skills_line(c));
         lines.push(format!(
             "{}   {}",
             if world.bedroom_of(id).is_some() {
@@ -531,6 +532,19 @@ pub(crate) fn citizen_name(world: &World, c: &Citizen) -> String {
         || format!("Citizen {}", c.arrived + 1),
         |p| world.people().get(p).name(),
     )
+}
+
+/// Their best three skills in plain words, such as "Skills: Miner 7, Farmer 3".
+pub(crate) fn skills_line(c: &Citizen) -> String {
+    let best = c.skills.best(3);
+    if best.is_empty() {
+        return "Skills: none yet".to_owned();
+    }
+    let words: Vec<String> = best
+        .iter()
+        .map(|&(labor, level)| format!("{} {level}", sim::trade(labor)))
+        .collect();
+    format!("Skills: {}", words.join(", "))
 }
 
 /// Parents and partner, from the register.

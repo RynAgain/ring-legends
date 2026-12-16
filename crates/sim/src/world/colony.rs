@@ -5,6 +5,7 @@
 //! the days of the year.
 
 use super::{Citizen, CitizenId, Expecting, World};
+use crate::Skills;
 use crate::people::PAIRING_CHANCE;
 use crate::{
     ADULT_AGE, DAYS_PER_YEAR, Death, Event, Home, Labors, LifeStage, MaterialId, Needs,
@@ -44,9 +45,27 @@ impl World {
         self.age_of(cid).map_or(Labors::ALL, Labors::for_age)
     }
 
+    /// Ticks a piece of `labor` work of `base` ticks takes this citizen,
+    /// from their skill and age.
+    pub(super) fn work_ticks(&self, cid: CitizenId, labor: Labors, base: u32) -> u32 {
+        let level = self.citizens.get(cid).map_or(0, |c| c.skills.level(labor));
+        crate::work_ticks(base, level, self.age_of(cid))
+    }
+
+    /// A tick of work teaches the citizen.
+    pub(super) fn practice(&mut self, cid: CitizenId, labor: Labors) {
+        if let Some(c) = self.citizens.get_mut(cid) {
+            c.skills.practice(labor);
+        }
+    }
+
     pub(super) fn add_citizen(&mut self, at: Pos, person: Option<PersonId>) -> CitizenId {
         let labors = person.map_or(Labors::default(), |p| {
             Labors::starting(self.people.get(p).age(self.people.year))
+        });
+        let skills = person.map_or(Skills::default(), |p| {
+            let age = self.people.get(p).age(self.people.year);
+            Skills::from_years(self.people.seed, p, age)
         });
         if let Some(p) = person {
             self.people.set_home(p, Home::Colony);
@@ -69,6 +88,7 @@ impl World {
             arrived: self.spawned,
             person,
             expecting: None,
+            skills,
         });
         self.spawned += 1;
         self.reach_version += 1;

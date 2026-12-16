@@ -74,6 +74,9 @@ fn a_woodcutter_fells_a_marked_tree_for_wood() {
     }));
     assert_eq!(on_ground(&w, material::WOOD), u32::from(TREE_WOOD));
     assert!(w.citizens().iter().all(|(_, c)| c.idle()));
+    let skills = w.citizens().iter().next().unwrap().1.skills;
+    assert_ne!(skills, sim::Skills::default());
+    assert_eq!(skills.level(Labors::MINING), 0);
 }
 
 #[test]

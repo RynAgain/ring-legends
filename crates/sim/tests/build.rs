@@ -91,6 +91,8 @@ fn a_builder_fetches_stone_load_by_load_and_builds_the_bed() {
     }));
     let c = w.citizens().iter().next().unwrap().1;
     assert!(c.build.is_none());
+    assert_ne!(c.skills, sim::Skills::default());
+    assert_eq!(c.skills.level(Labors::FARMING), 0);
 }
 
 #[test]

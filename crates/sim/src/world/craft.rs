@@ -647,9 +647,15 @@ impl World {
                     }
                     return;
                 }
+                let level = self
+                    .citizens
+                    .get(cid)
+                    .map_or(0, |c| c.skills.level(Labors::CRAFTING));
+                let needed = self.work_ticks(cid, Labors::CRAFTING, recipe.ticks);
+                self.practice(cid, Labors::CRAFTING);
                 let shop = self.workshops.get_mut(&craft.shop).expect("live");
                 shop.progress += 1;
-                if shop.progress < recipe.ticks {
+                if shop.progress < needed {
                     return;
                 }
                 shop.progress = 0;
@@ -669,7 +675,7 @@ impl World {
                         });
                     }
                     Product::Item(kind) => {
-                        self.make_item(craft.shop, kind, recipe.input);
+                        self.make_item(craft.shop, kind, recipe.input, level);
                     }
                 }
             }
