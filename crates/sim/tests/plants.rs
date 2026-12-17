@@ -7,11 +7,13 @@ const Z: i32 = 10;
 
 /// A 16 by 16 soil surface with one citizen and food to last the test.
 fn surface() -> World {
+    surface_with_citizen_at(Pos::new(0, 0, Z))
+}
+
+fn surface_with_citizen_at(at: Pos) -> World {
     let map = Map::layered(1, 1, 1, Z, &mut Rng::new(1));
     let mut w = World::new(map);
-    w.submit(Command::SpawnCitizen {
-        at: Pos::new(0, 0, Z),
-    });
+    w.submit(Command::SpawnCitizen { at });
     w.submit(Command::AddGoods {
         at: Pos::new(1, 0, Z),
         material: material::FOOD,
@@ -213,4 +215,23 @@ fn the_plants_are_in_the_hash() {
     assert_eq!(a.state_hash(), b.state_hash());
     gather(&mut a, BUSH, true);
     assert_ne!(a.state_hash(), b.state_hash());
+}
+
+#[test]
+fn a_bush_that_loses_its_berries_mid_pick_makes_none() {
+    let winter = SEASON_TICKS * 3;
+    let mut w = surface_with_citizen_at(Pos::new(8, 7, Z));
+    put(&mut w, BUSH, PlantKind::Berrybush);
+    run_to(&mut w, winter - 14);
+    assert!(w.plants()[&BUSH].ripe, "still ripe at the end of autumn");
+    gather(&mut w, BUSH, true);
+    run_to(&mut w, winter - 1);
+    assert!(
+        w.plants()[&BUSH].picker.is_some(),
+        "picking when winter comes"
+    );
+    run_to(&mut w, winter + 60);
+    assert!(!w.plants()[&BUSH].ripe, "winter strips the bush");
+    assert_eq!(berries(&w), 0, "no berries from a bare bush");
+    assert!(w.plants()[&BUSH].picker.is_none(), "the picker gave up");
 }
