@@ -99,11 +99,13 @@ DF's depth often turns into repetitive orders. Every repeated chore needs a shor
 Building up should not need scaffolding. In DF, reaching a spot one or two levels up means building stairs, ramps or a whole frame first and tearing it down after. Here a worker carries a step instead (Ryan).
 
 - **Two items, made of wood at the carpenter.** A stool lifts the worker one level, a ladder two. They are ordinary items: stored in stockpiles, hauled, counted in wealth, and they can burn.
-- **Fetched when needed.** When a job's spot is one or two levels above every tile a worker can stand on, the job asks for a stool or ladder. The worker fetches the nearest free one (a stool for one level, a ladder for one or two), carries it to the spot, sets it down, climbs it and works. When the job is done they pick it up and take it to the next such job, or back to a stockpile.
+- **Fetched when needed.** When a job's spot is one or two levels above every tile a worker can stand on, the job asks for a stool or ladder. The worker fetches the nearest free one (a stool for one level, a ladder for one or two), carries it to the spot, sets it down, climbs it and works, at normal speed (carrying one does not slow them). When the job is done they climb down, pick it up and take it to the next such job, or back to a stockpile.
+- **Never taken from under someone.** A placed stool or ladder belongs to the worker on it until they say they are done with it, which they only do once they are back on the ground. Nobody else may pick it up, haul it or burn it into nothing while anyone stands on it. Nobody is ever left stuck up a tree or a ladder (an invariant the soak checks): if the step is lost anyway, they climb down the way a tree climber does.
+- **Tree climbing.** Citizens can climb trees, slowly, without a ladder: to pick fruit, to fell from above, or to get away from raiders. Climbing down always works.
 - **Safe to work from.** Stone, ore or anything else a job drops lands beside the worker and never hurts them, and the step never tips.
 - **Not a way through.** A placed stool or ladder is only for the worker using it. It is not a stair: nobody paths over it, and raiders cannot use it. Sieges may bring their own ladders later (see War and invasions).
 - **Planning shows it.** A job that needs a step shows it on hover and in the why panel ("needs a ladder"). If the colony has none, the job waits and says so; it is not dropped.
-- **What it unlocks.** Digging out ceilings and the level above, building walls on the level above, and building floors and roofs, which come with it, since a vertical build needs somewhere to stand.
+- **What it unlocks.** Digging out ceilings and the level above, building walls on the level above, picking fruit from fruit trees, and building floors and roofs, which come in the same step (Ryan), since a vertical build needs somewhere to stand.
 - Not built yet. Planned after sprint 2.
 
 ## War and invasions
@@ -122,6 +124,7 @@ The colony is a fortress and will be besieged, so it needs ways to hold.
 
 - **Defences are self-contained systems** fed like workshops. A ballista takes wood; one citizen at its workshop side makes ammunition, and an operator loads and fires it. No ammunition, no shots; no operator, no shots.
 - **Mechanisms** are built pieces wired to a lever: bridges that raise and lower, spike traps, and more later. Pulling a lever is a job a citizen walks to.
+- **Piston wall** (new, no DF equivalent; the successor to dropping bridges on invaders). A wall piece wired to a lever that, when pulled, shoots out 1 to 3 tiles at once (set on its page) and crushes whoever stands there. The crushed leave only gore and the items they carried, pushed to the nearest free tile outside the crush zone. Pulled again, it slides back. Whether it spares citizens standing in the way, or crushes anyone as DF's bridges did, is still open.
 - Not built yet. They come after the first playtest, with sieges.
 
 ## Threats and combat
