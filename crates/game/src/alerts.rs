@@ -138,6 +138,7 @@ pub fn died_of(cause: Death) -> &'static str {
         Death::Need(Need::Sleep) => "exhaustion",
         Death::OldAge => "old age",
         Death::Slain => "wounds from raiders",
+        Death::Fire => "fire",
     }
 }
 

@@ -275,7 +275,7 @@ impl World {
                 }
             };
             let meet = seed.map_or(p, |s| s.from);
-            let Some((cid, path)) = self.nearest_waiting(meet, 1, &mut waiting).pop() else {
+            let Some((cid, path)) = self.nearest_waiting_for(p, meet, &mut waiting) else {
                 continue;
             };
             trips += 1;
