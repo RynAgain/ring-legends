@@ -257,7 +257,11 @@ impl Atlas {
             } else {
                 let king =
                     self.first_elven_king.is_none() && self.factions[f].folk == crate::Folk::Elf;
-                let ruler = self.people.first_ruler(seat, self.factions[f].folk, king);
+                let ruler = if king {
+                    self.people.first_king(seat, allegiance)
+                } else {
+                    self.people.first_ruler(seat, self.factions[f].folk, false)
+                };
                 if king {
                     self.first_elven_king = ruler;
                 }
@@ -732,6 +736,22 @@ mod tests {
             );
             assert!(high - low > 0.2 * high, "style only {low} to {high}");
         }
+    }
+
+    /// Capping plain land and adding spurs only nudge the mountain share
+    /// (about 5.9% of a world, 6.7% with no cap, 5.4% with no spurs), so
+    /// this pins the average over 20 worlds to a narrow band.
+    #[test]
+    fn mountains_cover_about_six_in_a_hundred_regions() {
+        let share: f32 = (1..=20)
+            .map(|s| {
+                let a = Atlas::generate(s, 65);
+                let m = a.regions.iter().filter(|r| r.biome == Biome::Mountains);
+                m.count() as f32 / a.regions.len() as f32
+            })
+            .sum::<f32>()
+            / 20.0;
+        assert!((0.056..0.063).contains(&share), "mountain share {share}");
     }
 
     #[test]

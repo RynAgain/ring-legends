@@ -16,12 +16,13 @@ use bevy::ui::RelativeCursorPosition;
 use sim::{Atlas, SEA_LEVEL, SettlementKind, Water};
 
 /// Play area presets, in chunks a side.
-pub const AREAS: [(&str, i32); 4] = [("Small", 3), ("Medium", 4), ("Large", 6), ("Huge", 10)];
+pub const AREAS: [(&str, i32); 4] = [("Small", 3), ("Medium", 6), ("Large", 8), ("Huge", 10)];
 pub const MIN_AREA: i32 = 3;
 pub const MAX_AREA: i32 = 16;
 /// Busy tick p99 in ms by play area (chunks a side), from the soak with 250
-/// citizens over 4 seeds of 10,000 ticks on an M4.
-const MEASURED: [(i32, f32); 4] = [(4, 0.75), (6, 1.38), (10, 4.83), (16, 9.59)];
+/// citizens over 4 seeds of 10,000 ticks on an M4 (6 and 8 chunks: mean p99 of
+/// 3 seeds of 20,000 ticks with saves, on a busy machine).
+const MEASURED: [(i32, f32); 5] = [(4, 0.75), (6, 1.41), (8, 2.59), (10, 4.83), (16, 9.59)];
 pub const TICK_BUDGET_MS: f32 = 4.0;
 const METRES_PER_HEIGHT: i32 = 5;
 
@@ -78,10 +79,11 @@ pub fn site_lines(atlas: &Atlas, x: u32, y: u32) -> Vec<String> {
         _ => "Many trees",
     };
     let ore = match site.ore {
-        0..=24 => "Little ore",
-        25..=49 => "Some ore",
-        _ => "Rich in ore",
+        0..=24 => "fair",
+        25..=49 => "good",
+        _ => "rich",
     };
+    let ore = format!("Ore: {ore}, mostly {}", atlas.leading_ore(x, y));
     let water = match site.water {
         Water::River => "A river runs through",
         Water::Lake => "A lake nearby",
@@ -93,7 +95,7 @@ pub fn site_lines(atlas: &Atlas, x: u32, y: u32) -> Vec<String> {
         describe(region),
         format!("{metres} m above the sea"),
         format!("{trees} ({}% cover)", site.trees),
-        ore.to_owned(),
+        ore,
         water.to_owned(),
     ]
 }
@@ -687,6 +689,14 @@ mod tests {
         let lines = site_lines(&atlas, x, y);
         assert_eq!(lines.len(), 5);
         assert!(lines[1].ends_with("m above the sea"), "{}", lines[1]);
+        let ore = &lines[3];
+        assert!(ore.starts_with("Ore: "), "{ore}");
+        assert!(
+            ["copper", "tin", "iron"]
+                .iter()
+                .any(|m| ore.ends_with(&format!("mostly {m}"))),
+            "{ore}"
+        );
         assert!(lines[2].contains("% cover"));
         assert_eq!(
             site_lines(&atlas, 0, 0),

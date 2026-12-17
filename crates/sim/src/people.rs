@@ -563,6 +563,33 @@ impl Register {
         adults.iter().find(fits).or(adults.first()).copied()
     }
 
+    /// The First Elven King: an adult elven man of the seat, or, when the
+    /// seat's elves have all paired away or died, the oldest one living
+    /// anywhere, who moves to the seat to take the crown.
+    pub(crate) fn first_king(
+        &mut self,
+        seat: SettlementId,
+        allegiance: Allegiance,
+    ) -> Option<PersonId> {
+        let year = self.year;
+        let elf_man = |p: &Person| p.folk == Folk::Elf && p.sex == Sex::Male;
+        let at_seat = self
+            .seat_adults(seat)
+            .into_iter()
+            .find(|&id| elf_man(self.get(id)));
+        let king = at_seat.or_else(|| {
+            self.living()
+                .into_iter()
+                .filter(|&id| {
+                    let p = self.get(id);
+                    elf_man(p) && !p.demon && p.age(year) >= ADULT_AGE
+                })
+                .min_by_key(|&id| (self.get(id).born, id))
+        })?;
+        self.resettle(king, Home::Town(seat), allegiance);
+        Some(king)
+    }
+
     pub fn set_home(&mut self, id: PersonId, home: Home) {
         self.people[id as usize].home = home;
     }

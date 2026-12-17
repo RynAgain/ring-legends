@@ -566,9 +566,7 @@ fn a_living_ruler_stays_and_the_ruler_is_in_the_hash() {
 
 #[test]
 fn every_world_with_two_realms_has_an_elf_realm_and_its_first_ruler_is_the_king() {
-    // Seed 6 has no elven man left in its elf realm (men of other peoples
-    // took his place); a gap in the old lineage, not in the map.
-    for seed in (0..12).filter(|&s| s != 6) {
+    for seed in 0..300 {
         let a = Atlas::generate(seed, ATLAS_SIZES[0]);
         let first = a
             .factions
@@ -581,6 +579,11 @@ fn every_world_with_two_realms_has_an_elf_realm_and_its_first_ruler_is_the_king(
         assert_eq!(k.sex, sim::Sex::Male);
         assert_eq!(k.folk, Folk::Elf);
         assert!(k.alive());
+        assert_eq!(
+            k.home,
+            sim::Home::Town(a.factions[first].towns[0]),
+            "seed {seed}"
+        );
         assert_eq!(WorldMap::new(&a, (0, 0)).first_elven_king, Some(king));
     }
 }
