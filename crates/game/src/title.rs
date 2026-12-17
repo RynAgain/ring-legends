@@ -1,6 +1,7 @@
 //! The title screen: start a colony, carry on from the newest save, load
 //! another one, or quit.
 
+use crate::legends;
 use crate::site::Chosen;
 use crate::worlds::{self, Known};
 use crate::{Screen, Sim, button_color, saves};
@@ -15,6 +16,8 @@ pub enum Choice {
     Load(PathBuf, String),
     Open(Page),
     Settle(PathBuf),
+    /// Reads the world's history.
+    History(PathBuf),
     Quit,
 }
 
@@ -68,11 +71,10 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
             let Some(world) = known.iter().find(|k| &k.dir == dir) else {
                 return vec![(Choice::Open(Page::Worlds), "Back".to_owned())];
             };
-            let settle = world
-                .has_map
-                .then(|| (Choice::Settle(dir.clone()), "New colony here".to_owned()));
-            settle
+            let map = |choice, label: &str| world.has_map.then(|| (choice, label.to_owned()));
+            map(Choice::Settle(dir.clone()), "New colony here")
                 .into_iter()
+                .chain(map(Choice::History(dir.clone()), "History"))
                 .chain(world.saves.iter().map(|s| {
                     (
                         Choice::Load(dir.clone(), s.name.clone()),
@@ -112,6 +114,10 @@ pub fn known() -> Vec<Known> {
     })
 }
 
+/// Where the title screen opens, when coming back from the history.
+#[derive(Resource)]
+pub struct Return(pub Page);
+
 #[derive(Component)]
 struct TitleButton(Choice);
 
@@ -127,7 +133,9 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, click.run_if(in_state(Screen::Title)));
 }
 
-fn open(mut commands: Commands) {
+fn open(mut commands: Commands, back: Option<Res<Return>>) {
+    let page = back.map_or(Page::Main, |r| r.0.clone());
+    commands.remove_resource::<Return>();
     commands.spawn((Camera2d, DespawnOnExit(Screen::Title)));
     let text = |s: &str, size: f32| {
         (
@@ -147,7 +155,7 @@ fn open(mut commands: Commands) {
                 min_width: Val::Px(280.0),
                 ..default()
             },
-            Menu(Page::Main),
+            Menu(page.clone()),
         ))
         .id();
     commands
@@ -166,7 +174,7 @@ fn open(mut commands: Commands) {
         .with_child(text("Ring Legends", 44.0))
         .add_child(menu)
         .with_child((text("", 14.0), Status));
-    fill(&mut commands, menu, &Page::Main);
+    fill(&mut commands, menu, &page);
 }
 
 fn fill(commands: &mut Commands, menu: Entity, page: &Page) {
@@ -248,6 +256,13 @@ fn click(
             Ok(atlas) => {
                 commands.insert_resource(Chosen { dir, atlas });
                 next.set(Screen::Site);
+            }
+            Err(e) => say(format!("Could not open the world: {e}")),
+        },
+        Choice::History(dir) => match worlds::read(&dir) {
+            Ok(atlas) => {
+                commands.insert_resource(legends::Reading::new(dir, atlas));
+                next.set(Screen::Legends);
             }
             Err(e) => say(format!("Could not open the world: {e}")),
         },
@@ -333,6 +348,7 @@ mod tests {
             choices(&Page::World("Draen".into()), &known),
             [
                 Choice::Settle("Draen".into()),
+                Choice::History("Draen".into()),
                 Choice::Load("Draen".into(), "Kelmor auto".into()),
                 Choice::Load("Draen".into(), saves::QUICK.into()),
                 Choice::Open(Page::Worlds),

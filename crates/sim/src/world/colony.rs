@@ -125,6 +125,7 @@ impl World {
     /// Parties walk a day. At the turn of the year
     /// the rest of the register lives a year off the map.
     pub(super) fn pass_day(&mut self) {
+        self.chronicle_founding();
         let year = self.people.year;
         let mut rng = Rng::mixed(self.tick ^ AGE_SALT);
         let mut dying = Vec::new();
@@ -163,8 +164,9 @@ impl World {
                         .flat_map(|p| p.members.clone()),
                 )
                 .collect();
+            let rulers = crate::rule::rulers(&self.world_map.factions);
             self.people
-                .pass_year(&mut Rng::mixed(self.tick ^ YEAR_SALT), &kept);
+                .pass_year(&mut Rng::mixed(self.tick ^ YEAR_SALT), &kept, &rulers);
             self.come_of_age();
         }
         self.live_together(&mut Rng::mixed(self.tick ^ LIFE_SALT));

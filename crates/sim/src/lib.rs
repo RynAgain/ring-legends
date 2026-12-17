@@ -4,6 +4,7 @@
 mod atlas;
 mod command;
 mod ground;
+mod history;
 mod map;
 mod party;
 mod path;
@@ -12,6 +13,7 @@ mod pos;
 mod reach;
 mod replay;
 mod rng;
+mod rule;
 mod save;
 mod settlement;
 mod skills;
@@ -27,6 +29,7 @@ pub use atlas::{
 };
 pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
 pub use ground::{Ground, SKY, Terrain};
+pub use history::{Entry, Happened, History, Names, Seg, Subject, plain};
 pub use map::{CHUNK, Map};
 pub use party::{Party, PartyId, Purpose, Shelter};
 pub use people::{

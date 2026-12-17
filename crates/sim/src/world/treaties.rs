@@ -5,8 +5,8 @@
 
 use super::{CitizenId, World};
 use crate::{
-    Event, FactionId, Home, LifeStage, Party, Pos, Purpose, Rng, SettlementId, Treaty, TreatyKind,
-    material,
+    Event, FactionId, Happened, Home, LifeStage, Party, Pos, Purpose, Rng, SettlementId, Treaty,
+    TreatyKind, material,
 };
 
 const ENVOY_SALT: u64 = 0x1f83_d9ab_fb41_bd6b;
@@ -165,6 +165,10 @@ impl World {
         if agreed {
             let faction = self.world_map.settlements[usize::from(party.from)].faction;
             self.world_map.sign(faction, kind, self.tick + kind.lasts());
+            self.chronicle(Happened::TreatySigned {
+                realm: faction,
+                kind,
+            });
         }
         for &p in &party.members {
             self.spawn_person(at, p);
@@ -240,6 +244,10 @@ impl World {
                 .partition(|t| t.ends <= tick);
         self.world_map.treaties = kept;
         for t in ended {
+            self.chronicle(Happened::TreatyEnded {
+                realm: t.faction,
+                kind: t.kind,
+            });
             self.events.push(Event::TreatyEnded {
                 faction: t.faction,
                 kind: t.kind,

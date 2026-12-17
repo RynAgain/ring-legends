@@ -1,0 +1,439 @@
+//! The world's history: a list of typed records, one per thing worth
+//! telling (see 02, Events). There is no text in a record; sentences are
+//! made from it on demand, so the list stays small and can be filtered by
+//! realm, place or person. Worldgen writes the first 250 years and play
+//! keeps adding to the same list.
+//!
+//! Wars are not here yet, as there is no army model: a new kind of
+//! `Happened` is the seam for them.
+
+use std::hash::{Hash, Hasher};
+
+use crate::people::{Person, PersonId, Register, Sex};
+use crate::settlement::{Faction, FactionId, Settlement, SettlementId, SettlementKind};
+use crate::treaty::TreatyKind;
+
+/// What a record can be about, and what the history can be asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Subject {
+    Realm(FactionId),
+    Place(SettlementId),
+    Person(PersonId),
+    /// The player's colony.
+    Colony,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Happened {
+    /// A town or warren first stood (worldgen makes no later foundings).
+    Settled {
+        place: SettlementId,
+    },
+    /// A realm's first ruler took the seat.
+    Crowned {
+        realm: FactionId,
+        person: PersonId,
+        at: SettlementId,
+    },
+    /// A ruler died and the heir took the seat the same year.
+    Succeeded {
+        realm: FactionId,
+        old: PersonId,
+        new: PersonId,
+        at: SettlementId,
+    },
+    /// A demon fell, or someone lived longer than anyone before.
+    Died {
+        person: PersonId,
+        at: Option<SettlementId>,
+        age: i32,
+    },
+    /// People moved between towns, over the last years, in numbers.
+    Moved {
+        from: SettlementId,
+        to: SettlementId,
+        count: u16,
+    },
+    ColonyFounded {
+        x: u32,
+        y: u32,
+        people: u16,
+    },
+    RaidSeen {
+        from: SettlementId,
+        count: u16,
+    },
+    RaidArrived {
+        from: SettlementId,
+        count: u16,
+    },
+    RaidLeft {
+        from: SettlementId,
+        survivors: u16,
+        loot: u32,
+    },
+    TreatySigned {
+        realm: FactionId,
+        kind: TreatyKind,
+    },
+    TreatyEnded {
+        realm: FactionId,
+        kind: TreatyKind,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Entry {
+    pub year: i32,
+    pub what: Happened,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct History {
+    entries: Vec<Entry>,
+    /// The longest life that ended so far, in years.
+    longest: i32,
+}
+
+impl History {
+    pub fn push(&mut self, year: i32, what: Happened) {
+        self.entries.push(Entry { year, what });
+    }
+
+    /// Oldest first.
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Notes a life that ended at `age`; true when it beat every one
+    /// before it.
+    pub(crate) fn beats_longest(&mut self, age: i32) -> bool {
+        let beaten = age > self.longest;
+        if beaten {
+            self.longest = age;
+        }
+        beaten
+    }
+
+    /// A number that differs when any record does, for the state hash.
+    pub fn fingerprint(&self) -> u64 {
+        let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+        self.hash(&mut h);
+        h.0
+    }
+
+    /// The records that touch `who`, oldest first. `faction_of` says which
+    /// realm a settlement belongs to.
+    pub fn about(
+        &self,
+        who: Subject,
+        faction_of: impl Fn(SettlementId) -> FactionId,
+    ) -> Vec<&Entry> {
+        self.entries
+            .iter()
+            .filter(|e| e.what.touches(who, &faction_of))
+            .collect()
+    }
+
+    /// Whether the colony has a founding on record yet.
+    pub fn colony_founded(&self) -> bool {
+        self.entries
+            .iter()
+            .rev()
+            .any(|e| matches!(e.what, Happened::ColonyFounded { .. }))
+    }
+}
+
+struct Fnv(u64);
+
+impl Hasher for Fnv {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= u64::from(b);
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+}
+
+impl Happened {
+    fn touches(&self, who: Subject, faction_of: &impl Fn(SettlementId) -> FactionId) -> bool {
+        let place = |p: SettlementId| match who {
+            Subject::Place(w) => w == p,
+            Subject::Realm(f) => faction_of(p) == f,
+            _ => false,
+        };
+        let person = |p: PersonId| who == Subject::Person(p);
+        let realm = |f: FactionId| who == Subject::Realm(f);
+        match *self {
+            Happened::Settled { place: p } => place(p),
+            Happened::Crowned {
+                realm: f,
+                person: p,
+                at,
+            } => realm(f) || person(p) || place(at),
+            Happened::Succeeded {
+                realm: f,
+                old,
+                new,
+                at,
+            } => realm(f) || person(old) || person(new) || place(at),
+            Happened::Died { person: p, at, .. } => person(p) || at.is_some_and(place),
+            Happened::Moved { from, to, .. } => place(from) || place(to),
+            Happened::ColonyFounded { .. } => who == Subject::Colony,
+            Happened::RaidSeen { from, .. }
+            | Happened::RaidArrived { from, .. }
+            | Happened::RaidLeft { from, .. } => who == Subject::Colony || place(from),
+            Happened::TreatySigned { realm: f, .. } | Happened::TreatyEnded { realm: f, .. } => {
+                who == Subject::Colony || realm(f)
+            }
+        }
+    }
+}
+
+/// A piece of a sentence; a link names something the viewer can open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seg {
+    pub text: String,
+    pub link: Option<Subject>,
+}
+
+/// Everything a sentence needs to name people and places.
+pub struct Names<'a> {
+    pub people: &'a Register,
+    pub settlements: &'a [Settlement],
+    pub factions: &'a [Faction],
+    pub first_king: Option<PersonId>,
+}
+
+impl Names<'_> {
+    pub fn faction_of(&self, place: SettlementId) -> FactionId {
+        self.settlements[usize::from(place)].faction
+    }
+
+    fn person(&self, id: PersonId) -> &Person {
+        self.people.get(id)
+    }
+}
+
+struct Line(Vec<Seg>);
+
+impl Line {
+    fn text(mut self, text: impl Into<String>) -> Line {
+        self.0.push(Seg {
+            text: text.into(),
+            link: None,
+        });
+        self
+    }
+
+    fn link(mut self, text: impl Into<String>, link: Subject) -> Line {
+        self.0.push(Seg {
+            text: text.into(),
+            link: Some(link),
+        });
+        self
+    }
+
+    fn person(self, names: &Names, id: PersonId, at: Option<SettlementId>) -> Line {
+        let line = self.link(names.person(id).name(), Subject::Person(id));
+        match at {
+            Some(p) => line.text("of").place(names, p),
+            None => line,
+        }
+    }
+
+    fn place(self, names: &Names, id: SettlementId) -> Line {
+        self.link(
+            names.settlements[usize::from(id)].name.clone(),
+            Subject::Place(id),
+        )
+    }
+
+    fn realm(self, names: &Names, id: FactionId) -> Line {
+        self.link(
+            names.factions[usize::from(id)].name.clone(),
+            Subject::Realm(id),
+        )
+    }
+}
+
+/// How `old` was kin to `new`, said from `new`'s side ("his mother").
+fn kin(names: &Names, new: PersonId, old: PersonId) -> Option<String> {
+    let (n, o) = (names.person(new), names.person(old));
+    let his = if n.sex == Sex::Male { "his" } else { "her" };
+    let (mother_or_father, son_or_daughter, brother_or_sister) = if o.sex == Sex::Male {
+        ("father", "son", "brother")
+    } else {
+        ("mother", "daughter", "sister")
+    };
+    if n.mother == Some(old) || n.father == Some(old) {
+        return Some(format!("{his} {mother_or_father}"));
+    }
+    if o.mother == Some(new) || o.father == Some(new) {
+        return Some(format!("{his} {son_or_daughter}"));
+    }
+    let share = |a: Option<PersonId>, b: Option<PersonId>| a.is_some() && a == b;
+    if share(n.mother, o.mother) || share(n.father, o.father) {
+        return Some(format!("{his} {brother_or_sister}"));
+    }
+    None
+}
+
+fn plural(count: u16, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+impl Entry {
+    /// The record as a sentence, in pieces so names can be clicked.
+    pub fn sentence(&self, names: &Names) -> Vec<Seg> {
+        let line = Line(Vec::new()).text(format!("Year {}:", self.year));
+        match self.what {
+            Happened::Settled { place } => {
+                let s = &names.settlements[usize::from(place)];
+                let folk = names.factions[usize::from(s.faction)].folk.name();
+                let (verb, what) = match s.kind {
+                    SettlementKind::Warren => ("was dug by", "The warren of"),
+                    _ => ("was settled by", "The town of"),
+                };
+                line.text(what)
+                    .place(names, place)
+                    .text(format!("{verb} {folk} folk of the"))
+                    .realm(names, s.faction)
+                    .text(".")
+            }
+            Happened::Crowned { realm, person, at } => {
+                let demon = names.person(person).demon;
+                let king = names.first_king == Some(person);
+                let title = if king {
+                    "the First Elven King"
+                } else {
+                    "ruler"
+                };
+                let line = if demon { line.text("The demon") } else { line };
+                line.person(names, person, Some(at))
+                    .text(format!("was crowned {title} of the"))
+                    .realm(names, realm)
+                    .text(".")
+            }
+            Happened::Succeeded {
+                realm,
+                old,
+                new,
+                at,
+            } => {
+                let line = line
+                    .person(names, new, Some(at))
+                    .text("became ruler of the")
+                    .realm(names, realm);
+                let line = match kin(names, new, old) {
+                    Some(k) => line
+                        .text(format!("after the death of {k},"))
+                        .person(names, old, None),
+                    None => line.text("after the death of").person(names, old, None),
+                };
+                let line = if names.first_king == Some(old) {
+                    line.text(", the First Elven King")
+                } else {
+                    line
+                };
+                line.text(".")
+            }
+            Happened::Died { person, at, age } => {
+                let p = names.person(person);
+                if p.demon {
+                    line.text("The demon")
+                        .person(names, person, at)
+                        .text("was slain.")
+                } else {
+                    line.person(names, person, at).text(format!(
+                        "died at the age of {age}, the longest life the world had known."
+                    ))
+                }
+            }
+            Happened::Moved { from, to, count } => {
+                let line = line
+                    .text(format!("{} moved from", plural(count, "person", "people")))
+                    .place(names, from)
+                    .text("to")
+                    .place(names, to);
+                if names.faction_of(from) == names.faction_of(to) {
+                    line.text("in the last ten years.")
+                } else {
+                    line.text("in the last ten years, leaving the")
+                        .realm(names, names.faction_of(from))
+                        .text("for the")
+                        .realm(names, names.faction_of(to))
+                        .text(".")
+                }
+            }
+            Happened::ColonyFounded { x, y, people } => {
+                line.link("The colony", Subject::Colony).text(format!(
+                    "was founded by {} at region {x}, {y}.",
+                    plural(people, "settler", "settlers")
+                ))
+            }
+            Happened::RaidSeen { from, count } => line
+                .text(format!("{} raiders from", count))
+                .place(names, from)
+                .text("were seen on the road to the")
+                .link("colony", Subject::Colony)
+                .text("."),
+            Happened::RaidArrived { from, count } => line
+                .text(format!("{count} raiders from"))
+                .place(names, from)
+                .text("reached the")
+                .link("colony", Subject::Colony)
+                .text("."),
+            Happened::RaidLeft {
+                from,
+                survivors,
+                loot,
+            } => line
+                .text("The raiders from")
+                .place(names, from)
+                .text(format!(
+                    "left the colony: {survivors} lived, carrying goods worth {loot}."
+                )),
+            Happened::TreatySigned { realm, kind } => line
+                .link("The colony", Subject::Colony)
+                .text("and the")
+                .realm(names, realm)
+                .text(format!("signed a {} treaty.", kind.name().to_lowercase())),
+            Happened::TreatyEnded { realm, kind } => line
+                .text(format!(
+                    "The {} treaty between the",
+                    kind.name().to_lowercase()
+                ))
+                .realm(names, realm)
+                .text("and the")
+                .link("colony", Subject::Colony)
+                .text("ended."),
+        }
+        .0
+    }
+}
+
+/// A sentence as one string.
+pub fn plain(line: &[Seg]) -> String {
+    let mut out = String::new();
+    for seg in line {
+        let glued = seg.text.starts_with([',', '.', ';', ':']);
+        if !out.is_empty() && !glued {
+            out.push(' ');
+        }
+        out.push_str(&seg.text);
+    }
+    out
+}

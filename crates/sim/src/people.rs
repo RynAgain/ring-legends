@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use crate::atlas::{CODAS, ONSETS, VOWELS, hash};
+use crate::history::{Happened, History};
 use crate::settlement::{FactionId, SettlementId, SuccessionLaw};
 use crate::skills::Skills;
 use crate::{Labors, Rng};
@@ -54,6 +55,10 @@ const BIRTH_CHANCE: f32 = 0.3;
 const EARLY_DEATH: f32 = 0.004;
 /// Yearly odds of dying of age rise by this much each year past old age.
 const AGE_DEATH_STEP: f32 = 0.05;
+/// Years between notes of how many people moved from town to town.
+const MOVES_EVERY: i32 = 10;
+/// The fewest who moved the same way in those years to be worth a record.
+const MOVES_WORTH_NOTING: u16 = 3;
 
 /// Where a person is in their life, by their people's ages (see 13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -210,6 +215,10 @@ pub struct Register {
     /// be picked as a founder (see 14).
     #[serde(default)]
     pub warrens: Vec<SettlementId>,
+    /// What happened in the world, worldgen and play alike (see 02).
+    pub history: History,
+    /// People who moved from one town to another since the last note.
+    moves: BTreeMap<(SettlementId, SettlementId), u16>,
 }
 
 impl Register {
@@ -223,6 +232,15 @@ impl Register {
     }
 
     pub(crate) fn seeded_lineage(seed: u64, towns: &[(Folk, Allegiance)]) -> Register {
+        let (mut reg, mut rng) = Register::genesis(seed, towns);
+        for _ in 0..HISTORY_YEARS {
+            reg.pass_year(&mut rng, &[], &[]);
+        }
+        reg
+    }
+
+    /// Only the genesis set, and the rng to carry on the lineage with.
+    pub(crate) fn genesis(seed: u64, towns: &[(Folk, Allegiance)]) -> (Register, Rng) {
         assert!(!towns.is_empty(), "people need a town");
         let mut rng = Rng::mixed(hash(seed, 20, 0, 0));
         let mut reg = Register {
@@ -253,10 +271,7 @@ impl Register {
             });
             reg.kids.push(0);
         }
-        for _ in 0..HISTORY_YEARS {
-            reg.pass_year(&mut rng, &[]);
-        }
-        reg
+        (reg, rng)
     }
 
     /// Yearly odds of dying of age, nothing under old age.
@@ -269,8 +284,9 @@ impl Register {
     }
 
     /// One year of deaths, pairings and births for everyone but `kept`,
-    /// whose lives a colony runs itself.
-    pub fn pass_year(&mut self, rng: &mut Rng, kept: &[PersonId]) {
+    /// whose lives a colony runs itself. A ruler in `rulers` never leaves
+    /// their seat to follow a partner; the partner comes to them.
+    pub fn pass_year(&mut self, rng: &mut Rng, kept: &[PersonId], rulers: &[PersonId]) {
         self.year += 1;
         let year = self.year;
         let free = |id: &PersonId| !kept.contains(id);
@@ -325,10 +341,14 @@ impl Register {
             };
             if rng.chance(PAIRING_CHANCE)
                 && let Some(b) = self.find_partner(a, pool, rng)
+                && !(rulers.contains(&a) && rulers.contains(&b))
             {
                 self.pair(a, b);
-                let (home, allegiance) = (self.get(a).home, self.get(a).allegiance);
-                self.resettle(b, home, allegiance);
+                if rulers.contains(&b) {
+                    self.move_to(a, b);
+                } else {
+                    self.move_to(b, a);
+                }
             }
         }
         let mut living: BTreeMap<Home, usize> = BTreeMap::new();
@@ -347,6 +367,9 @@ impl Register {
             if rng.chance(self.birth_odds(mother) * room(self.people[mother as usize].home)) {
                 self.birth(mother, father, rng);
             }
+        }
+        if self.year % MOVES_EVERY == 0 {
+            self.note_moves();
         }
     }
 
@@ -431,8 +454,51 @@ impl Register {
             how
         };
         p.gone = Some((year, how));
+        let (age, demon, home) = (p.age(year), p.demon, p.home);
         if let Some(partner) = p.partner.take() {
             self.people[partner as usize].partner = None;
+        }
+        if how == Gone::Died && (demon || age >= OLD_AGE) {
+            let longest = !demon && self.history.beats_longest(age);
+            if demon || longest {
+                let at = match home {
+                    Home::Town(town) => Some(town),
+                    _ => None,
+                };
+                self.history.push(
+                    year,
+                    Happened::Died {
+                        person: id,
+                        at,
+                        age,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Moves `mover` to where `stay` lives, with their allegiance, and
+    /// keeps count of people changing towns.
+    fn move_to(&mut self, mover: PersonId, stay: PersonId) {
+        let (from, home, allegiance) = {
+            let (m, s) = (self.get(mover), self.get(stay));
+            (m.home, s.home, s.allegiance)
+        };
+        self.resettle(mover, home, allegiance);
+        if let (Home::Town(from), Home::Town(to)) = (from, home)
+            && from != to
+        {
+            *self.moves.entry((from, to)).or_default() += 1;
+        }
+    }
+
+    /// Writes down the ways enough people moved, then starts counting again.
+    fn note_moves(&mut self) {
+        for ((from, to), count) in std::mem::take(&mut self.moves) {
+            if count >= MOVES_WORTH_NOTING {
+                self.history
+                    .push(self.year, Happened::Moved { from, to, count });
+            }
         }
     }
 
@@ -1038,8 +1104,7 @@ mod tests {
             people: vec![person(Sex::Female, 0), person(Sex::Male, -30)],
             kids: vec![0, 0],
             year: PAIRING_AGE - 1,
-            seed: 0,
-            warrens: Vec::new(),
+            ..Register::default()
         };
         assert!(!r.can_pair(0, 1));
         r.year += 1;

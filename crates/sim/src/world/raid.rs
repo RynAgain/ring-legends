@@ -9,8 +9,8 @@
 use super::World;
 use super::wealth::{item_value, unit_value};
 use crate::{
-    Allegiance, DAY_TICKS, Event, Home, Id, ItemKind, MaterialId, Party, PartyId, PersonId, Pos,
-    Purpose, Quality, Rng, SEASON_TICKS, SettlementId, YEAR_TICKS,
+    Allegiance, DAY_TICKS, Event, Happened, Home, Id, ItemKind, MaterialId, Party, PartyId,
+    PersonId, Pos, Purpose, Quality, Rng, SEASON_TICKS, SettlementId, YEAR_TICKS,
 };
 
 const RAID_SALT: u64 = 0x1f83_d9ab_fb41_bd6b;
@@ -206,6 +206,10 @@ impl World {
 
     /// Tells the colony of a raid that has just come within sight.
     pub(super) fn note_raid(&mut self, party: &Party) {
+        self.chronicle(Happened::RaidSeen {
+            from: party.from,
+            count: party.members.len() as u16,
+        });
         self.events.push(Event::RaidSeen {
             party: party.id,
             from: party.from,
@@ -258,6 +262,10 @@ impl World {
             loot: 0,
             routed: false,
         });
+        self.chronicle(Happened::RaidArrived {
+            from: party.from,
+            count: size,
+        });
         self.events.push(Event::RaidArrived {
             from: party.from,
             at,
@@ -282,6 +290,11 @@ impl World {
 
     pub(super) fn band_leaves(&mut self, band: Band) {
         let survivors = band.gone.len() as u16;
+        self.chronicle(Happened::RaidLeft {
+            from: band.from,
+            survivors,
+            loot: band.loot.min(u64::from(u32::MAX)) as u32,
+        });
         self.events.push(Event::RaidLeft {
             from: band.from,
             survivors,
