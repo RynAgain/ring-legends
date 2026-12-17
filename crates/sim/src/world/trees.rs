@@ -99,6 +99,7 @@ impl World {
             && !self.item_at.contains_key(&p)
             && !self.stockpile.contains(&p)
             && !self.furniture.contains_key(&p)
+            && !self.mechs.contains_key(&p)
             && !self.sites.contains_key(&p)
             && !self.planned_sites.contains_key(&p)
             && !self.job_at.contains_key(&p)
@@ -299,7 +300,9 @@ impl World {
                         .and_then(|c| c.fell)
                         .is_some_and(|f| f.tree == p)
             });
-            let built = self.furniture.contains_key(&p) || self.sites.contains_key(&p);
+            let built = self.furniture.contains_key(&p)
+                || self.sites.contains_key(&p)
+                || self.mechs.contains_key(&p);
             if !self.under_sky(p) || built || !feller || tree.growth > GROWN_AT {
                 return Err(p);
             }

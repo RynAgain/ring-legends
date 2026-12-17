@@ -40,6 +40,8 @@ pub(crate) fn sleeper_sections(world: &World) -> Sections {
 pub(crate) fn site_page_lines(world: &World, view: &View, page: hud::SitePage) -> Vec<PanelLine> {
     let mut lines = match page {
         hud::SitePage::Workshop(at) => workshop_page(world, view, at),
+        hud::SitePage::Lever(at) => lever_page(world, view, at),
+        hud::SitePage::Piston(at) => piston_page(world, at),
         hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
     };
     if !lines.is_empty() {
@@ -67,6 +69,71 @@ fn section(
     }
     lines.push((None, title.to_string()));
     lines.extend(ids.iter().map(|&id| row(id)));
+}
+
+fn lever_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
+    let Some(Mech::Lever(lever)) = world.mechanisms().get(&at) else {
+        return Vec::new();
+    };
+    let state = match (lever.queued, lever.thrown) {
+        (true, _) => "Waiting to be pulled",
+        (false, true) => "Thrown",
+        (false, false) => "Not thrown",
+    };
+    let arm = if view.lever_link {
+        "Link to...: click a bridge or trap"
+    } else {
+        "Link to..."
+    };
+    let blocked = lever.links.iter().any(|&t| world.piston_blocked(t));
+    let mut lines = vec![
+        (None, "Lever".to_string()),
+        (None, state.to_string()),
+        (
+            Some(Action::Lever(at, LeverEdit::Pull)),
+            "Pull lever".to_string(),
+        ),
+        (Some(Action::Lever(at, LeverEdit::Arm)), arm.to_string()),
+    ];
+    if blocked {
+        lines.insert(2, (None, "Citizen in the way".to_string()));
+    }
+    for &target in &lever.links {
+        let name = match world.mechanisms().get(&target).map(Mech::kind) {
+            Some(MechKind::Bridge) => "bridge",
+            Some(MechKind::Piston) => "piston wall",
+            _ => "spike trap",
+        };
+        lines.push((
+            Some(Action::Lever(at, LeverEdit::Unlink(target))),
+            format!(
+                "Unlink {name} at ({}, {}, {})",
+                target.x, target.y, target.z
+            ),
+        ));
+    }
+    lines
+}
+
+fn piston_page(world: &World, at: Pos) -> Vec<PanelLine> {
+    let Some(Mech::Piston(p)) = world.mechanisms().get(&at) else {
+        return Vec::new();
+    };
+    let side = ["east", "west", "south", "north"][usize::from(p.facing % 4)];
+    let state = if p.extended { "Extended" } else { "Drawn back" };
+    let edit = |edit: PistonEdit, label: String| (Some(Action::Piston(at, edit)), label);
+    vec![
+        (None, "Piston wall".to_string()),
+        (None, state.to_string()),
+        (None, format!("Reach: {}", p.reach)),
+        edit(PistonEdit::LessReach, "Less reach".to_string()),
+        edit(PistonEdit::MoreReach, "More reach".to_string()),
+        edit(PistonEdit::Facing, format!("Facing: {side}")),
+        edit(
+            PistonEdit::Safety,
+            format!("Safety: {}", if p.safety { "on" } else { "off" }),
+        ),
+    ]
 }
 
 fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {

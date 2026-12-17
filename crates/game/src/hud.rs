@@ -287,6 +287,19 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             s += &format!(", products of the {name} at ({}, {}, {})", at.x, at.y, at.z);
         }
     }
+    if let Some(mech) = world.mechanisms().get(&p) {
+        s += &match mech {
+            sim::Mech::Lever(l) => format!(", lever driving {}", l.links.len()),
+            sim::Mech::Bridge(b) if b.raised => ", bridge, raised".to_string(),
+            sim::Mech::Bridge(_) => ", bridge".to_string(),
+            sim::Mech::Trap(t) if t.ready_at > world.tick() => {
+                ", spike trap, resetting".to_string()
+            }
+            sim::Mech::Trap(_) => ", spike trap".to_string(),
+            sim::Mech::Piston(p) if p.extended => ", piston wall, extended".to_string(),
+            sim::Mech::Piston(_) => ", piston wall".to_string(),
+        };
+    }
     if let Some(site) = world.sites().get(&p) {
         let brought = match (site.piece.item(), site.item) {
             (Some(_), Some(_)) => "brought".to_string(),
@@ -487,6 +500,8 @@ pub(crate) enum WorldPage {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SitePage {
     Workshop(Pos),
+    Lever(Pos),
+    Piston(Pos),
     Bedroom(sim::ZoneId),
 }
 

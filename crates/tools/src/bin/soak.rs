@@ -13,7 +13,14 @@
 //! `--raids true` implies `--births` and makes every town hostile to the
 //! colony, so raids march in; any stalled party or band fails the run, and
 //! the raids are counted.
+//! `--mechanisms true` places levers, bridges, spike traps and piston walls
+//! (reach, facing and safety set at random), links and
+//! pulls them every so often; a bridge that cannot finish rising or a
+//! pull nobody answers for too long fails the run, with the usual
+//! invariants (no one in a wall or inside an extended piston wall, regions
+//! in step).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -21,8 +28,8 @@ use std::time::Instant;
 
 use sim::{
     ATLAS_SIZES, AnimalOrder, Area, Atlas, CHUNK, Command, CropKind, DigKind, DigOrder, Event,
-    Furniture, Housing, HousingRule, Labors, Link, Map, Pos, Priority, Rng, Select, Species, Stamp,
-    WorkshopKind, World, WorldMap, ZoneKind, material,
+    Furniture, Housing, HousingRule, Labors, Link, Map, Mech, MechKind, Pos, Priority, Rng, Select,
+    Species, Stamp, WorkshopKind, World, WorldMap, ZoneKind, material,
 };
 
 struct Args {
@@ -36,6 +43,7 @@ struct Args {
     chunks: i32,
     births: bool,
     raids: bool,
+    mechanisms: bool,
     /// Boxes of water poured on the surface every 1,000 ticks.
     water: u32,
     /// Fires lit on the surface every 1,000 ticks.
@@ -54,6 +62,7 @@ fn parse_args() -> Result<Args, String> {
         chunks: 4,
         births: false,
         raids: false,
+        mechanisms: false,
         water: 0,
         fires: 0,
     };
@@ -76,6 +85,7 @@ fn parse_args() -> Result<Args, String> {
             "--water" => args.water = value.parse().map_err(|_| bad())?,
             "--births" => args.births = value.parse().map_err(|_| bad())?,
             "--raids" => args.raids = value.parse().map_err(|_| bad())?,
+            "--mechanisms" => args.mechanisms = value.parse().map_err(|_| bad())?,
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
@@ -105,6 +115,8 @@ struct Report {
     migrants: u64,
     /// Raids: sent, raiders arrived, raiders slain, survivors home, loot home.
     raid: [u64; 5],
+    /// Levers pulled, traps sprung, and mechanisms standing at the end.
+    mech: [u64; 5],
     /// Animals that wandered in from the map edge.
     arrived: u64,
     /// Crop units harvested under the sky and underground.
@@ -137,6 +149,122 @@ struct Save {
     load_us: f64,
 }
 
+/// Ticks a bridge may wait to rise, or a pull to be answered, before the
+/// soak calls it stuck.
+const MECH_PATIENCE: u64 = 4_000;
+
+/// Bridges and traps over the surface, levers beside them, links and pulls.
+fn drive_mechanisms(world: &mut World, rng: &mut Rng, tick: u64, size: (i32, i32)) {
+    let at = |rng: &mut Rng| Pos::new(rng.range_i32(0, size.0), rng.range_i32(0, size.1), SURFACE);
+    if tick % 500 == 100 {
+        let kind = [
+            MechKind::Bridge,
+            MechKind::Bridge,
+            MechKind::Trap,
+            MechKind::Piston,
+            MechKind::Piston,
+            MechKind::Lever,
+        ][rng.range_i32(0, 6) as usize];
+        let a = at(rng);
+        let area = Area::new(a, a.offset(rng.range_i32(0, 3), 0, 0));
+        world.submit(if rng.chance(0.5) {
+            Command::PlaceMechanism { area, kind }
+        } else {
+            Command::PlanMechanism { area, kind }
+        });
+    }
+    let all: Vec<(Pos, MechKind)> = world
+        .mechanisms()
+        .iter()
+        .map(|(&p, m)| (p, m.kind()))
+        .collect();
+    let pick = |rng: &mut Rng, want: bool| {
+        let of: Vec<Pos> = all
+            .iter()
+            .filter(|(_, k)| (*k == MechKind::Lever) == want)
+            .map(|&(p, _)| p)
+            .collect();
+        (!of.is_empty()).then(|| of[rng.range_i32(0, of.len() as i32) as usize])
+    };
+    if tick % 300 == 200
+        && let (Some(lever), Some(target)) = (pick(rng, true), pick(rng, false))
+    {
+        world.submit(Command::LinkLever {
+            lever,
+            target,
+            on: rng.chance(0.8),
+        });
+    }
+    if tick % 400 == 300
+        && let Some(at) = pick(rng, false)
+    {
+        world.submit(Command::SetPiston {
+            at,
+            reach: rng.range_i32(1, 4) as u8,
+            facing: rng.range_i32(0, 4) as u8,
+            safety: rng.chance(0.5),
+        });
+    }
+    if tick % 250 == 50
+        && let Some(lever) = pick(rng, true)
+    {
+        world.submit(Command::PullLever { lever });
+    }
+    if tick % 900 == 600 && rng.chance(0.3) {
+        let a = at(rng);
+        world.submit(Command::Designate {
+            area: Area::new(a, a.offset(2, 2, 0)),
+            order: DigOrder::new(DigKind::Channel),
+        });
+    }
+}
+
+/// Fails on a bridge that has waited long to rise or a lever pulled long
+/// ago and never answered.
+fn check_mechanisms(world: &World, wait: &mut BTreeMap<Pos, u64>, tick: u64) -> Result<(), String> {
+    let mut seen = BTreeMap::new();
+    for (&p, mech) in world.mechanisms() {
+        let stuck = match mech {
+            Mech::Bridge(b) => b.want_raised != b.raised,
+            Mech::Lever(l) => l.queued,
+            Mech::Trap(_) => false,
+            Mech::Piston(pi) => {
+                inside_extended(world, p, pi)?;
+                pi.want_extended != pi.extended
+            }
+        };
+        if stuck {
+            let since = *wait.get(&p).unwrap_or(&tick);
+            if tick - since > MECH_PATIENCE {
+                return Err(format!(
+                    "tick {tick}: {:?} at {p:?} stuck since {since}",
+                    mech.kind()
+                ));
+            }
+            seen.insert(p, since);
+        }
+    }
+    *wait = seen;
+    Ok(())
+}
+
+/// Fails when anyone stands inside the wall an extended piston made.
+fn inside_extended(world: &World, at: Pos, pi: &sim::Piston) -> Result<(), String> {
+    let (dx, dy) = [(1, 0), (-1, 0), (0, 1), (0, -1)][usize::from(pi.facing % 4)];
+    for (k, under) in pi.under.iter().enumerate() {
+        let k = k as i32 + 1;
+        let wall = at.offset(dx * k, dy * k, 0);
+        let inside = under.is_some()
+            && (world.citizens().iter().any(|(_, c)| c.pos == wall)
+                || world.raiders().iter().any(|(_, r)| r.pos == wall)
+                || world.animals().iter().any(|(_, a)| a.pos == wall));
+        if inside {
+            return Err(format!("someone stands inside the piston wall at {wall:?}"));
+        }
+    }
+    Ok(())
+}
+
 /// Grown trees on about one surface tile in twenty.
 fn plant_forest(world: &mut World, rng: &mut Rng, sx: i32, sy: i32) {
     for y in 0..sy {
@@ -162,6 +290,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut fire_rng = Rng::new(seed ^ 0x6d1b_2f90_a4c3_7e15);
     let mut water_rng = Rng::new(seed ^ 0x3a7f_19c4_55d2_0b61);
     let mut animal_rng = Rng::new(seed ^ 0x8ebc_6af0_9c88_c6e3);
+    let mut mech_rng = Rng::new(seed ^ 0x51f1_5eb4_2c7d_93a7);
+    let mut mech_wait: BTreeMap<Pos, u64> = BTreeMap::new();
     let map = Map::layered(args.chunks, args.chunks, 1, SURFACE, &mut rng);
     let (sx, sy) = (args.chunks * CHUNK, args.chunks * CHUNK);
     let mut world = World::new(map);
@@ -247,6 +377,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut away = 0;
     let mut migrants = 0;
     let mut raid = [0u64; 5];
+    let mut mech = [0u64; 5];
     let mut arrived = 0;
     let mut sunroot = 0;
     let mut dimcap = 0;
@@ -576,6 +707,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 });
             }
         }
+        if args.mechanisms {
+            drive_mechanisms(&mut world, &mut mech_rng, tick, (sx, sy));
+        }
 
         let start = Instant::now();
         world.step();
@@ -647,6 +781,12 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                     raid[3] += u64::from(*survivors);
                     raid[4] += u64::from(*loot);
                 }
+                Event::LeverPulled { .. } => mech[0] += 1,
+                Event::TrapSprung { .. } => mech[1] += 1,
+                Event::PistonMoved { crushed, .. } => {
+                    mech[3] += 1;
+                    mech[4] += u64::from(*crushed);
+                }
                 Event::BedroomAssigned { .. } => claimed += 1,
                 Event::Built { .. } => built += 1,
                 Event::Crafted {
@@ -678,6 +818,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             world
                 .check_invariants()
                 .map_err(|v| format!("tick {tick}: {v}"))?;
+            if args.mechanisms {
+                check_mechanisms(&world, &mut mech_wait, tick)?;
+            }
         }
     }
     world.check_invariants().map_err(|v| format!("end: {v}"))?;
@@ -701,6 +844,13 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         away,
         migrants,
         raid,
+        mech: [
+            mech[0],
+            mech[1],
+            world.mechanisms().len() as u64,
+            mech[3],
+            mech[4],
+        ],
         arrived,
         sunroot,
         dimcap,
@@ -730,7 +880,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--mechanisms true] [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }
@@ -770,6 +920,12 @@ fn main() -> ExitCode {
                     eprintln!(
                         "seed {seed}: {} raids sent, {} raiders arrived, {} slain, {} home with loot worth {}",
                         r.raid[0], r.raid[1], r.raid[2], r.raid[3], r.raid[4]
+                    );
+                }
+                if args.mechanisms {
+                    eprintln!(
+                        "seed {seed}: {} levers pulled, {} traps sprung, {} mechanisms standing, {} piston moves crushing {}",
+                        r.mech[0], r.mech[1], r.mech[2], r.mech[3], r.mech[4]
                     );
                 }
                 if args.births {

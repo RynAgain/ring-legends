@@ -1,0 +1,1047 @@
+//! Levers, bridges and spike traps. A lever is linked to any number of
+//! bridges and traps. A citizen walks to it and throws it. Thrown, it
+//! raises its bridges and fires its traps; thrown back, it lowers the
+//! bridges again.
+//!
+//! A raised bridge is a wall; a lowered one is floor. A bridge over a
+//! plain floor tile is a drawbridge, and one over water or a gap leaves
+//! the water or gap again when raised. A bridge does not rise while a
+//! citizen stands on it: they are told to step off and it tries again.
+//! Raiders and goods on it are moved to the nearest walkable tile.
+//!
+//! A trap linked to a lever fires only when the lever is thrown. One
+//! that is not fires when a raider steps on it, never for a citizen.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{CitizenId, World};
+use crate::{Area, Death, Event, Piece, Pos, Shape, Tile, material};
+
+/// Damage a fired trap does, out of the [`super::HEALTH`] of whoever is on
+/// it. A raider hit this hard is hurt enough to run.
+pub const TRAP_DAMAGE: u8 = 6;
+/// Ticks a fired trap takes to reset.
+pub const TRAP_RESET: u64 = 300;
+/// Ticks between tries to move a bridge that is waiting to rise.
+pub const BRIDGE_RETRY: u64 = 20;
+/// Most tiles a piston wall slides out.
+pub const PISTON_REACH: u8 = 3;
+/// Spots of gore kept; the oldest is washed away for a new one.
+const GORE_CAP: usize = 200;
+
+const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum MechKind {
+    Lever,
+    Bridge,
+    Trap,
+    Piston,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct Lever {
+    /// The bridges and traps it drives.
+    pub links: BTreeSet<Pos>,
+    /// Whether it is thrown. Linked bridges follow it.
+    pub thrown: bool,
+    /// A pull is wanted and not yet done.
+    pub queued: bool,
+    /// The citizen on their way to pull it.
+    pub puller: Option<CitizenId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Bridge {
+    /// The tile before the bridge was built.
+    pub under: Tile,
+    pub raised: bool,
+    pub want_raised: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Trap {
+    /// The tick it is ready to fire again.
+    pub ready_at: u64,
+}
+
+/// A wall that slides out over the floor in front of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Piston {
+    /// Index into the four sides: east, west, south, north.
+    pub facing: u8,
+    /// Tiles it slides out, 1 to [`PISTON_REACH`].
+    pub reach: u8,
+    /// While on, it will not slide out over a citizen.
+    pub safety: bool,
+    pub extended: bool,
+    pub want_extended: bool,
+    /// The tile each reach step was before the wall slid over it.
+    pub under: [Option<Tile>; PISTON_REACH as usize],
+}
+
+impl Default for Piston {
+    fn default() -> Self {
+        Piston {
+            facing: 0,
+            reach: 1,
+            safety: true,
+            extended: false,
+            want_extended: false,
+            under: [None; PISTON_REACH as usize],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Mech {
+    Lever(Lever),
+    Bridge(Bridge),
+    Trap(Trap),
+    Piston(Piston),
+}
+
+impl Mech {
+    pub fn kind(&self) -> MechKind {
+        match self {
+            Mech::Lever(_) => MechKind::Lever,
+            Mech::Bridge(_) => MechKind::Bridge,
+            Mech::Trap(_) => MechKind::Trap,
+            Mech::Piston(_) => MechKind::Piston,
+        }
+    }
+}
+
+/// What a bridge over `under` is while raised.
+fn raised_tile(under: Tile) -> Tile {
+    if under.shape() == Shape::Floor {
+        Tile::new(material::BLOCK, Shape::Wall).with_revealed(true)
+    } else {
+        under
+    }
+}
+
+/// What a bridge over `under` is while lowered.
+fn lowered_tile(under: Tile) -> Tile {
+    if under.shape() == Shape::Floor {
+        under
+    } else {
+        Tile::new(material::BLOCK, Shape::Floor).with_revealed(true)
+    }
+}
+
+impl World {
+    pub fn mechanisms(&self) -> &BTreeMap<Pos, Mech> {
+        &self.mechs
+    }
+
+    /// Whether a lever drives the trap or bridge at `p`.
+    pub fn linked(&self, p: Pos) -> bool {
+        self.mechs
+            .values()
+            .any(|m| matches!(m, Mech::Lever(l) if l.links.contains(&p)))
+    }
+
+    /// Whether the tile can take the piece: floor, or for a bridge also
+    /// water or a gap with something under it.
+    pub(super) fn site_ground(&self, p: Pos, piece: Piece) -> bool {
+        let Some(tile) = self.map.get(p).filter(|t| t.revealed()) else {
+            return false;
+        };
+        let bridge = piece == Piece::Mechanism(MechKind::Bridge);
+        match tile.shape() {
+            Shape::Floor => true,
+            Shape::Liquid => bridge,
+            Shape::Open => {
+                bridge
+                    && self
+                        .map
+                        .get(p.down())
+                        .is_some_and(|t| t.shape() != Shape::Open)
+            }
+            _ => false,
+        }
+    }
+
+    /// Where builders can stand to work a site: the tile, or for a bridge
+    /// over water or a gap the walkable tiles beside it.
+    pub(super) fn site_stands(&self, p: Pos) -> Vec<Pos> {
+        if self.map.walkable(p) {
+            return vec![p];
+        }
+        SIDES
+            .into_iter()
+            .map(|(dx, dy)| p.offset(dx, dy, 0))
+            .filter(|&q| self.map.walkable(q))
+            .collect()
+    }
+
+    /// The stand of a site in the same region as `from`.
+    pub(super) fn site_stand_near(&self, p: Pos, from: Pos) -> Option<Pos> {
+        let region = self.reach.region(&self.map, from)?;
+        self.site_stands(p)
+            .into_iter()
+            .find(|&q| self.reach.region(&self.map, q) == Some(region))
+    }
+
+    pub(super) fn place_mechanism(&mut self, area: Area, kind: MechKind) {
+        let Some(area) = area.clamped(self.map.size()) else {
+            return;
+        };
+        for p in area.positions() {
+            if self.fits_site(p, Piece::Mechanism(kind)) {
+                self.install_mechanism(p, kind);
+            }
+        }
+    }
+
+    /// Sets a finished piece on its tile. A bridge over water or a gap
+    /// starts lowered, so the span is floor.
+    pub(super) fn install_mechanism(&mut self, p: Pos, kind: MechKind) {
+        if self.job_at.contains_key(&p) {
+            self.cancel(Area::single(p));
+        }
+        let tile = self.map.get(p).expect("sites are on the map");
+        let mech = match kind {
+            MechKind::Piston => {
+                let Some(landing) = self.landing_beside(p) else {
+                    return;
+                };
+                self.close_tile(p, Tile::new(material::BLOCK, Shape::Wall), landing);
+                Mech::Piston(Piston::default())
+            }
+            MechKind::Lever => Mech::Lever(Lever::default()),
+            MechKind::Trap => Mech::Trap(Trap { ready_at: 0 }),
+            MechKind::Bridge => {
+                let under = tile.with_designated(false);
+                if under.shape() != Shape::Floor {
+                    self.map.set(p, lowered_tile(under));
+                    self.map.reveal_from([p]);
+                    self.reach.link(&self.map, p);
+                    self.reach_version += 1;
+                }
+                Mech::Bridge(Bridge {
+                    under,
+                    raised: false,
+                    want_raised: false,
+                })
+            }
+        };
+        self.mechs.insert(p, mech);
+        self.rooms_version += 1;
+    }
+
+    /// Removes what stood on a tile that stopped being floor, and links
+    /// to it.
+    pub(super) fn drop_mechanism(&mut self, p: Pos) {
+        if let Some(Mech::Lever(l)) = self.mechs.get(&p)
+            && let Some(cid) = l.puller
+        {
+            self.drop_pull(cid);
+        }
+        if self.mechs.remove(&p).is_none() {
+            return;
+        }
+        for m in self.mechs.values_mut() {
+            if let Mech::Lever(l) = m {
+                l.links.remove(&p);
+            }
+        }
+    }
+
+    pub(super) fn link_lever(&mut self, lever: Pos, target: Pos, on: bool) {
+        let drives = matches!(
+            self.mechs.get(&target),
+            Some(Mech::Bridge(_) | Mech::Trap(_) | Mech::Piston(_))
+        );
+        if let Some(Mech::Lever(l)) = self.mechs.get_mut(&lever)
+            && (drives || !on)
+        {
+            if on {
+                l.links.insert(target);
+            } else {
+                l.links.remove(&target);
+            }
+        }
+    }
+
+    pub(super) fn queue_pull(&mut self, lever: Pos) {
+        if let Some(Mech::Lever(l)) = self.mechs.get_mut(&lever) {
+            l.queued = true;
+        }
+    }
+
+    /// Sends the nearest free adult to each lever waiting for a pull.
+    pub(super) fn assign_pulls(&mut self) {
+        let open: Vec<Pos> = self
+            .mechs
+            .iter()
+            .filter(|(_, m)| matches!(m, Mech::Lever(l) if l.queued && l.puller.is_none()))
+            .map(|(&p, _)| p)
+            .collect();
+        if open.is_empty() {
+            return;
+        }
+        let mut waiting =
+            self.waiting_where(|cid, _| self.stage_of(cid) == crate::LifeStage::Adult);
+        for p in open {
+            let Some((cid, path)) = self.nearest_waiting_for(p, p, &mut waiting) else {
+                continue;
+            };
+            let citizen = self.citizens.get_mut(cid).expect("live");
+            citizen.path = path;
+            citizen.pull = Some(p);
+            if let Some(Mech::Lever(l)) = self.mechs.get_mut(&p) {
+                l.puller = Some(cid);
+            }
+        }
+    }
+
+    pub(super) fn work_pull(&mut self, cid: CitizenId) {
+        let c = self.citizens.get(cid).expect("live");
+        let (at, lever) = (c.pos, c.pull.expect("called for pullers"));
+        self.drop_pull(cid);
+        if at == lever {
+            self.pull_lever(lever);
+        }
+    }
+
+    /// Ends a citizen's walk to a lever. The pull stays queued.
+    pub(super) fn drop_pull(&mut self, cid: CitizenId) {
+        let citizen = self.citizens.get_mut(cid).expect("live");
+        let Some(lever) = citizen.pull.take() else {
+            return;
+        };
+        citizen.path.clear();
+        if let Some(Mech::Lever(l)) = self.mechs.get_mut(&lever) {
+            l.puller = None;
+        }
+    }
+
+    fn pull_lever(&mut self, p: Pos) {
+        let Some(Mech::Lever(l)) = self.mechs.get_mut(&p) else {
+            return;
+        };
+        l.thrown = !l.thrown;
+        l.queued = false;
+        let (thrown, links) = (l.thrown, l.links.clone());
+        self.events.push(Event::LeverPulled { at: p });
+        for target in links {
+            match self.mechs.get_mut(&target) {
+                Some(Mech::Bridge(b)) => {
+                    b.want_raised = thrown;
+                    self.settle_bridge(target);
+                }
+                Some(Mech::Trap(_)) => self.fire_trap(target),
+                Some(Mech::Piston(pi)) => {
+                    pi.want_extended = thrown;
+                    self.settle_piston(target);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Moves bridges that are waiting to rise.
+    pub(super) fn tick_mechanisms(&mut self) {
+        if self.mechs.is_empty() || !self.tick.is_multiple_of(BRIDGE_RETRY) {
+            return;
+        }
+        let waiting: Vec<Pos> = self
+            .mechs
+            .iter()
+            .filter(|(_, m)| match m {
+                Mech::Bridge(b) => b.raised != b.want_raised,
+                Mech::Piston(pi) => pi.extended != pi.want_extended,
+                _ => false,
+            })
+            .map(|(&p, _)| p)
+            .collect();
+        for p in waiting {
+            self.settle_bridge(p);
+            self.settle_piston(p);
+        }
+    }
+
+    fn settle_bridge(&mut self, p: Pos) {
+        let Some(&Mech::Bridge(b)) = self.mechs.get(&p) else {
+            return;
+        };
+        if b.raised == b.want_raised {
+            return;
+        }
+        if !b.want_raised {
+            self.map.set(p, lowered_tile(b.under));
+            self.map.reveal_from([p]);
+            self.reach.link(&self.map, p);
+            self.reach_version += 1;
+            self.set_raised(p, false);
+        } else if !self.tell_off(p)
+            && let Some(landing) = self.landing_beside(p)
+        {
+            self.close_tile(p, raised_tile(b.under), landing);
+            self.set_raised(p, true);
+        }
+    }
+
+    /// The tiles a piston at `p` would slide over: floor in a row in front
+    /// of it with nothing built or growing on it, as far as it reaches.
+    fn piston_zone(&self, p: Pos, pi: &Piston) -> Vec<Pos> {
+        let (dx, dy) = SIDES[usize::from(pi.facing % 4)];
+        (1..=i32::from(pi.reach.clamp(1, PISTON_REACH)))
+            .map(|k| p.offset(dx * k, dy * k, 0))
+            .take_while(|q| {
+                self.map.get(*q).is_some_and(|t| t.shape() == Shape::Floor)
+                    && self.map.walkable(*q)
+                    && !self.mechs.contains_key(q)
+                    && !self.furniture.contains_key(q)
+                    && !self.sites.contains_key(q)
+                    && !self.trees.contains_key(q)
+                    && !self.farms.contains_key(q)
+            })
+            .collect()
+    }
+
+    /// Whether a citizen stands where the piston at `p` is to slide, so
+    /// its safety holds it back.
+    pub fn piston_blocked(&self, p: Pos) -> bool {
+        let Some(Mech::Piston(pi)) = self.mechs.get(&p) else {
+            return false;
+        };
+        if !pi.safety || pi.extended || !pi.want_extended {
+            return false;
+        }
+        let zone = self.piston_zone(p, pi);
+        self.citizens.iter().any(|(_, c)| zone.contains(&c.pos))
+    }
+
+    /// Whether an extended piston's wall stands on `p`.
+    pub(super) fn in_piston_zone(&self, p: Pos) -> bool {
+        self.mechs.iter().any(|(&at, m)| match m {
+            Mech::Piston(pi) if pi.extended => {
+                let (dx, dy) = SIDES[usize::from(pi.facing % 4)];
+                (1..=PISTON_REACH).any(|k| {
+                    at.offset(dx * i32::from(k), dy * i32::from(k), 0) == p
+                        && pi.under[usize::from(k) - 1].is_some()
+                })
+            }
+            _ => false,
+        })
+    }
+
+    pub(super) fn config_piston(&mut self, at: Pos, reach: u8, facing: u8, safety: bool) {
+        if let Some(Mech::Piston(pi)) = self.mechs.get_mut(&at)
+            && !pi.extended
+            && !pi.want_extended
+        {
+            pi.reach = reach.clamp(1, PISTON_REACH);
+            pi.facing = facing % 4;
+            pi.safety = safety;
+        }
+    }
+
+    /// Slides a piston out or back to what the lever wants. Out, it waits
+    /// while its safety is on and a citizen is in the way; with the safety
+    /// off it crushes everyone there.
+    fn settle_piston(&mut self, p: Pos) {
+        let Some(&Mech::Piston(pi)) = self.mechs.get(&p) else {
+            return;
+        };
+        if pi.extended == pi.want_extended {
+            return;
+        }
+        if !pi.want_extended {
+            self.retract_piston(p, pi);
+            return;
+        }
+        let zone = self.piston_zone(p, &pi);
+        if zone.is_empty() {
+            self.set_piston(p, |pi| pi.extended = true);
+            return;
+        }
+        if self.piston_blocked(p) {
+            return;
+        }
+        let Some(landing) = self.landing_outside(zone[0], &zone) else {
+            return;
+        };
+        let crushed = self.crush(&zone);
+        let mut under = [None; PISTON_REACH as usize];
+        for (k, &q) in zone.iter().enumerate().rev() {
+            under[k] = self.map.get(q);
+            self.close_tile(q, Tile::new(material::BLOCK, Shape::Wall), landing);
+        }
+        self.set_piston(p, |pi| {
+            pi.extended = true;
+            pi.under = under;
+        });
+        self.events.push(Event::PistonMoved { at: p, crushed });
+    }
+
+    fn retract_piston(&mut self, p: Pos, pi: Piston) {
+        let (dx, dy) = SIDES[usize::from(pi.facing % 4)];
+        for (k, under) in pi.under.iter().enumerate() {
+            if let Some(tile) = *under {
+                let q = p.offset(dx * (k as i32 + 1), dy * (k as i32 + 1), 0);
+                self.map.set(q, tile);
+                self.map.reveal_from([q]);
+                self.reach.link(&self.map, q);
+            }
+        }
+        self.reach_version += 1;
+        self.set_piston(p, |pi| {
+            pi.extended = false;
+            pi.under = [None; PISTON_REACH as usize];
+        });
+        self.events.push(Event::PistonMoved { at: p, crushed: 0 });
+    }
+
+    fn set_piston(&mut self, p: Pos, edit: impl FnOnce(&mut Piston)) {
+        if let Some(Mech::Piston(pi)) = self.mechs.get_mut(&p) {
+            edit(pi);
+        }
+    }
+
+    /// The nearest walkable tile that is not in `zone`.
+    fn landing_outside(&mut self, from: Pos, zone: &[Pos]) -> Option<Pos> {
+        let mut path = std::mem::take(&mut self.scratch_path);
+        let map = &self.map;
+        let landing = self
+            .search
+            .best(map, from, &mut path, 0, |q| {
+                (map.walkable(q) && !zone.contains(&q) && !self.mechs.contains_key(&q))
+                    .then_some((0, ()))
+            })
+            .map(|(q, _)| q);
+        self.scratch_path = path;
+        landing
+    }
+
+    /// Kills everyone on the tiles, leaving gore. Returns how many died.
+    fn crush(&mut self, zone: &[Pos]) -> u16 {
+        let mut dead = 0;
+        for &q in zone {
+            let folk: Vec<CitizenId> = self
+                .citizens
+                .iter()
+                .filter(|(_, c)| c.pos == q)
+                .map(|(id, _)| id)
+                .collect();
+            let raiders: Vec<_> = self
+                .raiders
+                .iter()
+                .filter(|(_, r)| r.pos == q)
+                .map(|(id, _)| id)
+                .collect();
+            for cid in &folk {
+                self.kill(*cid, Death::Crushed);
+            }
+            for id in &raiders {
+                self.slay_raider(*id);
+            }
+            if !folk.is_empty() || !raiders.is_empty() {
+                dead += (folk.len() + raiders.len()) as u16;
+                self.add_gore(q);
+            }
+        }
+        dead
+    }
+
+    fn add_gore(&mut self, p: Pos) {
+        self.gore.insert(p, self.tick);
+        if self.gore.len() > GORE_CAP
+            && let Some((&oldest, _)) = self.gore.iter().min_by_key(|&(&q, &t)| (t, q))
+        {
+            self.gore.remove(&oldest);
+        }
+    }
+
+    /// Where something died under a piston wall, the oldest washed away.
+    pub fn gore(&self) -> &BTreeMap<Pos, u64> {
+        &self.gore
+    }
+
+    fn set_raised(&mut self, p: Pos, raised: bool) {
+        if let Some(Mech::Bridge(b)) = self.mechs.get_mut(&p) {
+            b.raised = raised;
+        }
+    }
+
+    /// Sends the citizens on `p` to the nearest walkable tile that is not
+    /// part of a bridge. True if there were any, so the bridge waits.
+    fn tell_off(&mut self, p: Pos) -> bool {
+        let on: Vec<CitizenId> = self
+            .citizens
+            .iter()
+            .filter(|(_, c)| c.pos == p)
+            .map(|(id, _)| id)
+            .collect();
+        if on.is_empty() {
+            return false;
+        }
+        let mut path = std::mem::take(&mut self.scratch_path);
+        let (map, mechs) = (&self.map, &self.mechs);
+        let found = self.search.best(map, p, &mut path, 0, |q| {
+            (map.walkable(q) && !matches!(mechs.get(&q), Some(Mech::Bridge(_)))).then_some((0, ()))
+        });
+        for cid in on {
+            self.abandon(cid);
+            if found.is_some() {
+                self.citizens.get_mut(cid).expect("live").path = path.clone();
+            }
+        }
+        self.scratch_path = path;
+        true
+    }
+
+    /// Fires the trap at `p` if it has reset, hurting everyone on it.
+    fn fire_trap(&mut self, p: Pos) {
+        let tick = self.tick;
+        let Some(Mech::Trap(t)) = self.mechs.get_mut(&p) else {
+            return;
+        };
+        if tick < t.ready_at {
+            return;
+        }
+        t.ready_at = tick + TRAP_RESET;
+        self.events.push(Event::TrapSprung { at: p });
+        let folk: Vec<CitizenId> = self
+            .citizens
+            .iter()
+            .filter(|(_, c)| c.pos == p)
+            .map(|(id, _)| id)
+            .collect();
+        for cid in folk {
+            let c = self.citizens.get_mut(cid).expect("live");
+            c.wounds = (c.wounds + TRAP_DAMAGE).min(super::HEALTH);
+            if c.wounds >= super::HEALTH {
+                self.kill(cid, Death::Slain);
+            }
+        }
+        let raiders: Vec<_> = self
+            .raiders
+            .iter()
+            .filter(|(_, r)| r.pos == p)
+            .map(|(id, _)| id)
+            .collect();
+        for id in raiders {
+            let r = self.raiders.get_mut(id).expect("live");
+            r.health = r.health.saturating_sub(TRAP_DAMAGE);
+            if r.health == 0 {
+                self.slay_raider(id);
+            }
+        }
+    }
+
+    /// Fires every trap no lever drives that a raider stands on.
+    pub(super) fn spring_traps(&mut self) {
+        if self.mechs.is_empty() {
+            return;
+        }
+        let stepped: BTreeSet<Pos> = self
+            .raiders
+            .iter()
+            .map(|(_, r)| r.pos)
+            .filter(|p| matches!(self.mechs.get(p), Some(Mech::Trap(_))))
+            .collect();
+        for p in stepped {
+            if !self.linked(p) {
+                self.fire_trap(p);
+            }
+        }
+    }
+
+    pub(super) fn hash_mechs(&self, h: &mut super::Fnv) {
+        for (&p, m) in &self.mechs {
+            h.pos(p);
+            h.write(m.kind() as u64);
+            match m {
+                Mech::Lever(l) => {
+                    h.write(u64::from(l.thrown) << 1 | u64::from(l.queued));
+                    h.write(l.puller.map_or(u64::MAX, |c| u64::from(c.index())));
+                    for &t in &l.links {
+                        h.pos(t);
+                    }
+                }
+                Mech::Bridge(b) => {
+                    h.write(u64::from(b.raised) << 1 | u64::from(b.want_raised));
+                    h.write(u64::from(b.under.material()) << 8 | b.under.shape() as u64);
+                }
+                Mech::Trap(t) => h.write(t.ready_at),
+                Mech::Piston(pi) => {
+                    h.write(u64::from(pi.facing) << 8 | u64::from(pi.reach));
+                    h.write(
+                        u64::from(pi.safety) << 2
+                            | u64::from(pi.extended) << 1
+                            | u64::from(pi.want_extended),
+                    );
+                    for t in pi.under.iter().flatten() {
+                        h.write(u64::from(t.material()) << 8 | t.shape() as u64);
+                    }
+                }
+            }
+        }
+        for (&p, &t) in &self.gore {
+            h.pos(p);
+            h.write(t);
+        }
+        for (_, c) in self.citizens.iter() {
+            if let Some(p) = c.pull {
+                h.pos(p);
+            }
+        }
+    }
+
+    /// Each piece on the tile it belongs on, links to live bridges and
+    /// traps, and pullers and levers pointing at each other.
+    pub(super) fn mechs_consistent(&self) -> Result<(), Pos> {
+        for (&p, m) in &self.mechs {
+            let shape = self.map.get(p).map(|t| t.shape());
+            let tile_ok = match m {
+                Mech::Lever(_) | Mech::Trap(_) => shape == Some(Shape::Floor),
+                Mech::Piston(pi) => {
+                    let (dx, dy) = SIDES[usize::from(pi.facing % 4)];
+                    shape == Some(Shape::Wall)
+                        && pi.under.iter().enumerate().all(|(i, under)| {
+                            let q = p.offset(dx * (i as i32 + 1), dy * (i as i32 + 1), 0);
+                            match under {
+                                Some(_) => {
+                                    pi.extended
+                                        && self.map.get(q).map(|t| t.shape()) == Some(Shape::Wall)
+                                }
+                                None => true,
+                            }
+                        })
+                        && (1..=PISTON_REACH).contains(&pi.reach)
+                }
+                Mech::Bridge(b) => {
+                    let want = if b.raised {
+                        raised_tile(b.under)
+                    } else {
+                        lowered_tile(b.under)
+                    };
+                    shape == Some(want.shape())
+                }
+            };
+            let free = !self.furniture.contains_key(&p) && !self.sites.contains_key(&p);
+            let links_ok = match m {
+                Mech::Lever(l) => {
+                    l.links.iter().all(|t| {
+                        matches!(
+                            self.mechs.get(t),
+                            Some(Mech::Bridge(_) | Mech::Trap(_) | Mech::Piston(_))
+                        )
+                    }) && l.puller.is_none_or(|cid| {
+                        l.queued && self.citizens.get(cid).is_some_and(|c| c.pull == Some(p))
+                    })
+                }
+                _ => true,
+            };
+            if !tile_ok || !free || !links_ok {
+                return Err(p);
+            }
+        }
+        for (cid, c) in self.citizens.iter() {
+            if let Some(p) = c.pull
+                && !matches!(self.mechs.get(&p), Some(Mech::Lever(l)) if l.puller == Some(cid))
+            {
+                return Err(p);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::fight::tests::{M, Z, scene};
+    use crate::{Command, HEALTH};
+
+    fn raider_pos(w: &World) -> Pos {
+        w.raiders.iter().next().expect("a raider").1.pos
+    }
+
+    fn raider_health(w: &World) -> u8 {
+        w.raiders.iter().next().expect("a raider").1.health
+    }
+
+    /// A raider on a trap.
+    fn trapped() -> (World, Pos) {
+        let mut w = scene(2, 1);
+        let at = raider_pos(&w);
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(at),
+            kind: MechKind::Trap,
+        });
+        w.apply_pending();
+        assert!(w.mechs.contains_key(&at), "the trap fits");
+        (w, at)
+    }
+
+    #[test]
+    fn a_trap_hurts_a_raider_who_steps_on_it_and_resets() {
+        let (mut w, at) = trapped();
+        w.spring_traps();
+        assert_eq!(raider_health(&w), HEALTH - TRAP_DAMAGE);
+        w.spring_traps();
+        assert_eq!(raider_health(&w), HEALTH - TRAP_DAMAGE, "still resetting");
+        w.tick += TRAP_RESET;
+        w.spring_traps();
+        assert!(w.raiders.is_empty(), "a second hit kills it");
+        assert!(w.events.contains(&Event::TrapSprung { at }));
+    }
+
+    #[test]
+    fn a_linked_trap_kills_a_citizen_already_hurt() {
+        let (mut w, at) = trapped();
+        w.submit(Command::SpawnCitizen { at });
+        w.apply_pending();
+        let id = w.citizens.iter().find(|(_, c)| c.pos == at).unwrap().0;
+        w.citizens.get_mut(id).unwrap().wounds = HEALTH - 1;
+        w.fire_trap(at);
+        assert!(w.citizens.get(id).is_none(), "a second wound is fatal");
+    }
+
+    #[test]
+    fn a_trap_can_kill_a_hurt_raider() {
+        let (mut w, _) = trapped();
+        let id = w.raiders.iter().next().unwrap().0;
+        w.raiders.get_mut(id).unwrap().health = TRAP_DAMAGE;
+        w.spring_traps();
+        assert!(w.raiders.is_empty());
+        assert!(
+            w.events
+                .iter()
+                .any(|e| matches!(e, Event::RaiderSlain { .. }))
+        );
+    }
+
+    #[test]
+    fn a_trap_in_a_running_fight_fires_by_itself() {
+        let (mut w, _) = trapped();
+        let id = w.raiders.iter().next().unwrap().0;
+        w.raiders.get_mut(id).unwrap().move_cooldown = 100;
+        w.step();
+        assert!(
+            w.events
+                .iter()
+                .any(|e| matches!(e, Event::TrapSprung { .. }))
+        );
+    }
+
+    #[test]
+    fn a_trap_a_lever_drives_ignores_raiders() {
+        let (mut w, at) = trapped();
+        let lever = Pos::new(M - 4, M + 3, Z);
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(lever),
+            kind: MechKind::Lever,
+        });
+        w.submit(Command::LinkLever {
+            lever,
+            target: at,
+            on: true,
+        });
+        w.apply_pending();
+        assert!(w.linked(at));
+        w.spring_traps();
+        assert_eq!(raider_health(&w), HEALTH);
+        w.pull_lever(lever);
+        assert_eq!(raider_health(&w), HEALTH - TRAP_DAMAGE, "the pull fires it");
+    }
+
+    #[test]
+    fn a_raider_on_a_rising_bridge_is_moved_to_walkable_ground() {
+        let mut w = scene(2, 1);
+        let at = raider_pos(&w);
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(at),
+            kind: MechKind::Bridge,
+        });
+        w.apply_pending();
+        let Some(Mech::Bridge(b)) = w.mechs.get_mut(&at) else {
+            panic!("a bridge");
+        };
+        b.want_raised = true;
+        w.settle_bridge(at);
+        assert_eq!(w.map.get(at).map(|t| t.shape()), Some(Shape::Wall));
+        let now = raider_pos(&w);
+        assert_ne!(now, at);
+        assert!(w.map.walkable(now));
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    /// A yard with a piston at (M, M) facing east and room around it.
+    fn yard() -> (World, Pos) {
+        let mut w = scene(1, 1);
+        let at = Pos::new(M - 6, M + 3, Z);
+        for k in 0..=4 {
+            w.map
+                .set(at.offset(k, 0, 0), Tile::new(material::STONE, Shape::Floor));
+            w.map.reveal_from([at.offset(k, 0, 0)]);
+            w.reach.link(&w.map, at.offset(k, 0, 0));
+        }
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(at),
+            kind: MechKind::Piston,
+        });
+        w.apply_pending();
+        assert!(w.mechs.contains_key(&at), "the piston fits");
+        (w, at)
+    }
+
+    fn put_citizen_in_zone(w: &mut World, at: Pos) -> CitizenId {
+        let spot = at.offset(2, 0, 0);
+        let id = w.citizens.iter().next().expect("a citizen").0;
+        w.citizens.get_mut(id).unwrap().pos = spot;
+        id
+    }
+
+    #[test]
+    fn a_dropped_mechanism_is_unlinked_from_every_lever() {
+        let (mut w, at) = trapped();
+        let lever = at.offset(-1, 0, 0);
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(lever),
+            kind: MechKind::Lever,
+        });
+        w.submit(Command::LinkLever {
+            lever,
+            target: at,
+            on: true,
+        });
+        w.apply_pending();
+        assert!(w.linked(at));
+        w.drop_mechanism(at);
+        let Some(Mech::Lever(l)) = w.mechs.get(&lever) else {
+            panic!("a lever");
+        };
+        assert!(l.links.is_empty());
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn a_bridge_does_not_rise_under_a_citizen_who_cannot_be_moved() {
+        let mut w = scene(1, 0);
+        let at = w.citizens.iter().next().unwrap().1.pos;
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(at),
+            kind: MechKind::Bridge,
+        });
+        w.apply_pending();
+        let Some(Mech::Bridge(b)) = w.mechs.get_mut(&at) else {
+            panic!("a bridge");
+        };
+        b.want_raised = true;
+        w.settle_bridge(at);
+        assert_eq!(
+            w.map.get(at).map(|t| t.shape()),
+            Some(Shape::Floor),
+            "the citizen is told off first and the bridge waits"
+        );
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn a_piston_with_its_safety_on_waits_for_a_citizen_and_one_without_crushes() {
+        let (mut w, at) = yard();
+        let id = put_citizen_in_zone(&mut w, at);
+        w.mechs.insert(
+            at,
+            Mech::Piston(Piston {
+                want_extended: true,
+                reach: PISTON_REACH,
+                ..Piston::default()
+            }),
+        );
+        assert!(w.piston_blocked(at));
+        w.settle_piston(at);
+        assert!(w.citizens.get(id).is_some());
+        assert!(matches!(w.mechs.get(&at), Some(Mech::Piston(p)) if !p.extended));
+        w.citizens.get_mut(id).unwrap().pos = at.offset(-1, 0, 0);
+        assert!(!w.piston_blocked(at), "they stepped out");
+        w.settle_piston(at);
+        assert!(matches!(w.mechs.get(&at), Some(Mech::Piston(p)) if p.extended));
+        let (mut w, at) = yard();
+        let id = put_citizen_in_zone(&mut w, at);
+        w.mechs.insert(
+            at,
+            Mech::Piston(Piston {
+                want_extended: true,
+                reach: PISTON_REACH,
+                safety: false,
+                ..Piston::default()
+            }),
+        );
+        w.settle_piston(at);
+        assert!(w.citizens.get(id).is_none(), "crushed");
+        assert_eq!(w.gore.len(), 1);
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn a_piston_crushes_a_raider_and_leaves_gore() {
+        let (mut w, at) = yard();
+        let r = w.raiders.iter().next().unwrap().0;
+        let spot = at.offset(1, 0, 0);
+        w.raiders.get_mut(r).unwrap().pos = spot;
+        w.mechs.insert(
+            at,
+            Mech::Piston(Piston {
+                want_extended: true,
+                reach: PISTON_REACH,
+                ..Piston::default()
+            }),
+        );
+        w.settle_piston(at);
+        assert!(w.raiders.is_empty());
+        assert!(w.gore.contains_key(&spot));
+        assert!(
+            w.events
+                .iter()
+                .any(|e| matches!(e, Event::RaiderSlain { .. }))
+        );
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn retracting_gives_the_tiles_back_as_they_were() {
+        let (mut w, at) = yard();
+        let before: Vec<_> = (1..=3).map(|k| w.map.get(at.offset(k, 0, 0))).collect();
+        w.mechs.insert(
+            at,
+            Mech::Piston(Piston {
+                want_extended: true,
+                reach: PISTON_REACH,
+                ..Piston::default()
+            }),
+        );
+        w.settle_piston(at);
+        assert_eq!(
+            w.map.get(at.offset(3, 0, 0)).map(|t| t.shape()),
+            Some(Shape::Wall)
+        );
+        let Some(Mech::Piston(p)) = w.mechs.get_mut(&at) else {
+            panic!()
+        };
+        p.want_extended = false;
+        w.settle_piston(at);
+        let after: Vec<_> = (1..=3).map(|k| w.map.get(at.offset(k, 0, 0))).collect();
+        assert_eq!(before, after);
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn only_the_newest_gore_is_kept() {
+        let (mut w, at) = yard();
+        for k in 0..=GORE_CAP as i32 {
+            w.tick += 1;
+            w.add_gore(at.offset(0, k + 1, 0));
+        }
+        assert_eq!(w.gore.len(), GORE_CAP);
+        assert!(!w.gore.contains_key(&at.offset(0, 1, 0)), "the oldest went");
+    }
+}

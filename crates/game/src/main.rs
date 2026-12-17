@@ -26,8 +26,8 @@ use render::{CitizenLook, Goods, ItemLook, Mark, Outfit, PlotLook, TILE, TreeLoo
 use sim::{
     AnimalId, AnimalOrder, Area, BUILD_TICKS, CHUNK, CitizenId, Command, CropKind, DigKind,
     DigOrder, Event, Furniture, Housing, HousingRule, ItemKind, Labors, LifeStage, Link,
-    MOVE_TICKS, Map, Need, Piece, Pos, Priority, Product, Quality, Recipe, Season, Select, Shape,
-    Species, Stage, Stamp, TreatyKind, WorkshopKind, World, ZoneKind, material,
+    MOVE_TICKS, Map, Mech, MechKind, Need, Piece, Pos, Priority, Product, Quality, Recipe, Season,
+    Select, Shape, Species, Stage, Stamp, TreatyKind, WorkshopKind, World, ZoneKind, material,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -146,6 +146,10 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table",
             Tool::Build(Piece::Furniture(Furniture::Well)) => "Build: well",
             Tool::Build(Piece::Wall) => "Build: wall",
+            Tool::Build(Piece::Mechanism(MechKind::Lever)) => "Build: lever",
+            Tool::Build(Piece::Mechanism(MechKind::Bridge)) => "Build: bridge",
+            Tool::Build(Piece::Mechanism(MechKind::Trap)) => "Build: spike trap",
+            Tool::Build(Piece::Mechanism(MechKind::Piston)) => "Build: piston wall",
             Tool::Zone(Some(ZoneKind::Bedroom)) => "Zone: bedroom",
             Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory",
             Tool::Zone(None) => "Clear zone",
@@ -254,6 +258,13 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Build(Piece::Furniture(Furniture::Table)), "Table"),
             (Tool::Build(Piece::Furniture(Furniture::Well)), "Well"),
             (Tool::Build(Piece::Wall), "Wall"),
+            (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
+            (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
+            (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
+            (
+                Tool::Build(Piece::Mechanism(MechKind::Piston)),
+                "Piston wall",
+            ),
             (shop(WorkshopKind::Stonecutter), "Stonecutter"),
             (shop(WorkshopKind::Smelter), "Smelter"),
             (shop(WorkshopKind::Carpenter), "Carpenter"),
@@ -308,7 +319,7 @@ enum Panel {
     History,
 }
 
-const PIECES: [Piece; 13] = [
+const PIECES: [Piece; 17] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -322,6 +333,10 @@ const PIECES: [Piece; 13] = [
     Piece::Furniture(Furniture::Table),
     Piece::Furniture(Furniture::Well),
     Piece::Wall,
+    Piece::Mechanism(MechKind::Lever),
+    Piece::Mechanism(MechKind::Bridge),
+    Piece::Mechanism(MechKind::Trap),
+    Piece::Mechanism(MechKind::Piston),
 ];
 
 /// Units one press changes a standing order by.
@@ -366,6 +381,63 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Table) => "table",
         Piece::Furniture(Furniture::Well) => "well",
         Piece::Wall => "wall",
+        Piece::Mechanism(MechKind::Lever) => "lever",
+        Piece::Mechanism(MechKind::Bridge) => "bridge",
+        Piece::Mechanism(MechKind::Trap) => "spike trap",
+        Piece::Mechanism(MechKind::Piston) => "piston wall",
+    }
+}
+
+fn lever_command(world: &World, lever: Pos, edit: LeverEdit) -> Option<Command> {
+    let Some(Mech::Lever(l)) = world.mechanisms().get(&lever) else {
+        return None;
+    };
+    match edit {
+        LeverEdit::Pull => Some(Command::PullLever { lever }),
+        LeverEdit::Arm => None,
+        LeverEdit::Unlink(target) => l.links.contains(&target).then_some(Command::LinkLever {
+            lever,
+            target,
+            on: false,
+        }),
+    }
+}
+
+/// A piston page button: more or less reach, the next side, or the safety.
+fn piston_command(world: &World, at: Pos, edit: PistonEdit) -> Option<Command> {
+    let Some(Mech::Piston(p)) = world.mechanisms().get(&at) else {
+        return None;
+    };
+    let (mut reach, mut facing, mut safety) = (p.reach, p.facing, p.safety);
+    match edit {
+        PistonEdit::LessReach => reach = reach.saturating_sub(1).max(1),
+        PistonEdit::MoreReach => reach = (reach + 1).min(sim::PISTON_REACH),
+        PistonEdit::Facing => facing = (facing + 1) % 4,
+        PistonEdit::Safety => safety = !safety,
+    }
+    Some(Command::SetPiston {
+        at,
+        reach,
+        facing,
+        safety,
+    })
+}
+
+fn mech_look(mech: &Mech, tick: u64) -> render::MechLook {
+    let on = match mech {
+        Mech::Lever(l) => l.thrown,
+        Mech::Bridge(b) => b.raised,
+        Mech::Trap(t) => t.ready_at <= tick,
+        Mech::Piston(p) => p.extended,
+    };
+    let facing = match mech {
+        Mech::Piston(p) => p.facing,
+        _ => 0,
+    };
+    render::MechLook {
+        kind: mech.kind(),
+        on,
+        facing,
     }
 }
 
@@ -376,6 +448,7 @@ fn item_name(kind: ItemKind) -> &'static str {
         ItemKind::Barrel => "barrel",
         ItemKind::Pick => "pick",
         ItemKind::Axe => "axe",
+        ItemKind::Mechanism => "mechanism",
     }
 }
 
@@ -405,20 +478,23 @@ fn product_text(recipe: Recipe) -> String {
 
 /// What a piece costs, for example "2 stone or ore + 1 metal".
 fn cost_text(piece: Piece) -> String {
-    if let Some(kind) = piece.item() {
+    let mechanism = matches!(piece, Piece::Mechanism(_));
+    if let Some(kind) = piece.item()
+        && !mechanism
+    {
         return format!("1 {} of any material", item_name(kind));
     }
-    piece
-        .cost()
-        .iter()
-        .map(|part| {
-            let names: Vec<_> = part
-                .materials
-                .iter()
-                .map(|&m| render::material_name(m))
-                .collect();
-            format!("{} {}", part.amount, names.join(" or "))
-        })
+    let made = mechanism.then(|| "1 mechanism".to_string());
+    let parts = piece.cost().iter().map(|part| {
+        let names: Vec<_> = part
+            .materials
+            .iter()
+            .map(|&m| render::material_name(m))
+            .collect();
+        format!("{} {}", part.amount, names.join(" or "))
+    });
+    made.into_iter()
+        .chain(parts)
         .collect::<Vec<_>>()
         .join(" + ")
 }
@@ -833,6 +909,11 @@ enum Action {
     /// The button that arms linking: the next stockpile clicked on the
     /// map is linked to the workshop, or unlinked from it.
     PickLink(Pos, Link),
+    /// A button on a lever's page: pulls the lever, arms linking it to the
+    /// next bridge or trap clicked, or cuts one link.
+    Lever(Pos, LeverEdit),
+    /// A button on a piston wall's page: changes that piston.
+    Piston(Pos, PistonEdit),
     /// A row on a bedroom's page: gives that room to the citizen, or
     /// frees it.
     GiveRoom(sim::ZoneId, Option<CitizenId>),
@@ -844,6 +925,21 @@ enum Action {
     CycleEnvoy,
     /// Sends the picked citizen to the town on the open page.
     SendEnvoy,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PistonEdit {
+    LessReach,
+    MoreReach,
+    Facing,
+    Safety,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LeverEdit {
+    Pull,
+    Arm,
+    Unlink(Pos),
 }
 
 /// One change to a workshop, from a key or from its page.
@@ -1029,6 +1125,8 @@ struct View {
     site_page: Option<hud::SitePage>,
     /// Stockpiles clicked on the map are linked to the open workshop.
     linking: Option<Link>,
+    /// The next bridge or trap clicked is linked to the lever on the page.
+    lever_link: bool,
     /// Category whose tools the toolbar shows.
     category: Option<Category>,
     panel: Option<Panel>,
@@ -1069,6 +1167,7 @@ impl View {
             Tool::Stockpile(on) => Command::SetStockpile { area, on },
             Tool::Build(Piece::Furniture(furniture)) => Command::PlanFurniture { area, furniture },
             Tool::Build(Piece::Wall) => Command::PlanWall { area },
+            Tool::Build(Piece::Mechanism(kind)) => Command::PlanMechanism { area, kind },
             Tool::Zone(zone) => Command::SetZone { area, zone },
             Tool::Fell(on) => Command::MarkTrees { area, on },
             Tool::Farm(on) => Command::SetFarm { area, on },
@@ -1111,8 +1210,9 @@ impl View {
             self.painted = None;
         } else if self.help {
             self.help = false;
-        } else if self.linking.is_some() {
+        } else if self.linking.is_some() || self.lever_link {
             self.linking = None;
+            self.lever_link = false;
         } else if self.site_page.is_some() {
             self.site_page = None;
         } else if self.world_page.is_some() {
@@ -1236,6 +1336,13 @@ impl View {
                 self.site_page = Some(hud::SitePage::Workshop(at));
                 self.linking = (self.linking != Some(link)).then_some(link);
             }
+            Action::Lever(at, edit) => {
+                self.site_page = Some(hud::SitePage::Lever(at));
+                if edit == LeverEdit::Arm {
+                    self.lever_link = !self.lever_link;
+                }
+            }
+            Action::Piston(at, _) => self.site_page = Some(hud::SitePage::Piston(at)),
             Action::Back => self.back(),
             Action::ToggleHelp => self.help = !self.help,
             Action::Reclaim | Action::QuickSave | Action::QuickLoad | Action::Menu => {}
@@ -1311,6 +1418,8 @@ impl View {
                 shop_command(world, self.hover?, ShopEdit::Allow(self.selected?))
             }
             Action::Shop(at, edit) => shop_command(world, at, edit),
+            Action::Lever(lever, edit) => lever_command(world, lever, edit),
+            Action::Piston(at, edit) => piston_command(world, at, edit),
             Action::GiveRoom(zone, citizen) => world
                 .zones()
                 .get(zone)
@@ -1325,6 +1434,9 @@ impl View {
     /// workshop or bedroom clicked, or closes the page on bare ground.
     fn click_site(&mut self, world: &World) -> Option<Command> {
         let at = self.hover?;
+        if self.lever_link {
+            return self.click_lever_target(world, at);
+        }
         if let Some(link) = self.linking {
             let Some(hud::SitePage::Workshop(shop)) = self.site_page else {
                 self.linking = None;
@@ -1338,6 +1450,10 @@ impl View {
         }
         self.site_page = if world.workshops().contains_key(&at) {
             Some(hud::SitePage::Workshop(at))
+        } else if matches!(world.mechanisms().get(&at), Some(Mech::Lever(_))) {
+            Some(hud::SitePage::Lever(at))
+        } else if matches!(world.mechanisms().get(&at), Some(Mech::Piston(_))) {
+            Some(hud::SitePage::Piston(at))
         } else {
             world
                 .zone_at(at)
@@ -1345,6 +1461,24 @@ impl View {
                 .map(|(id, _)| hud::SitePage::Bedroom(id))
         };
         None
+    }
+
+    /// Links the bridge or trap clicked to the lever on the page, or cuts
+    /// the link if it is there. Linking stays armed until Esc.
+    fn click_lever_target(&mut self, world: &World, at: Pos) -> Option<Command> {
+        let Some(hud::SitePage::Lever(lever)) = self.site_page else {
+            self.lever_link = false;
+            return None;
+        };
+        let Some(Mech::Lever(l)) = world.mechanisms().get(&lever) else {
+            return None;
+        };
+        let target = world.mechanisms().get(&at)?;
+        (target.kind() != MechKind::Lever).then_some(Command::LinkLever {
+            lever,
+            target: at,
+            on: !l.links.contains(&at),
+        })
     }
 
     /// The link key over a workshop opens its page and arms linking.
@@ -1359,6 +1493,12 @@ impl View {
     fn drop_stale_page(&mut self, world: &World) {
         let live = match self.site_page {
             Some(hud::SitePage::Workshop(at)) => world.workshops().contains_key(&at),
+            Some(hud::SitePage::Lever(at)) => {
+                matches!(world.mechanisms().get(&at), Some(Mech::Lever(_)))
+            }
+            Some(hud::SitePage::Piston(at)) => {
+                matches!(world.mechanisms().get(&at), Some(Mech::Piston(_)))
+            }
             Some(hud::SitePage::Bedroom(zone)) => world
                 .zones()
                 .get(zone)
@@ -1368,6 +1508,7 @@ impl View {
         if !live {
             self.site_page = None;
             self.linking = None;
+            self.lever_link = false;
         }
     }
 
@@ -1479,6 +1620,8 @@ impl View {
             | Action::History(_)
             | Action::Link(_) => false,
             Action::PickLink(_, link) => self.linking == Some(link),
+            Action::Lever(_, edit) => edit == LeverEdit::Arm && self.lever_link,
+            Action::Piston(..) => false,
         }
     }
 }
@@ -1927,6 +2070,7 @@ impl Sim {
                 view.drag_start = None;
                 view.site_page = None;
                 view.linking = None;
+                view.lever_link = false;
                 view.z = view.z.clamp(0, self.world.map().size().2 - 1);
                 format!("Loaded the {name} save at tick {}", self.world.tick())
             }
@@ -2085,6 +2229,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         status: None,
         site_page: None,
         linking: None,
+        lever_link: false,
         category: None,
         panel: None,
         legends: legends::State::default(),
@@ -2690,7 +2835,7 @@ fn pointer(
     }
     if mouse.just_pressed(MouseButton::Left) {
         match view.tool {
-            Tool::Select if view.linking.is_some() => {
+            Tool::Select if view.linking.is_some() || view.lever_link => {
                 if let Some(command) = view.click_site(&sim.world) {
                     sim.world.submit(command);
                 }
@@ -2924,6 +3069,11 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
             "{survivors} raiders got home to {} with goods worth {loot}",
             world.world_map().settlements[usize::from(from)].name
         ),
+        Event::LeverPulled { at } => format!("A lever was pulled {}", place(at)),
+        Event::TrapSprung { at } => format!("A spike trap sprang {}", place(at)),
+        Event::PistonMoved { at, crushed } if crushed > 0 => {
+            format!("A piston wall crushed {crushed} {}", place(at))
+        }
         Event::RaiderSlain { at } => format!("A raider was killed {}", place(at)),
         _ => return None,
     })
@@ -3012,6 +3162,16 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
         world.furniture().iter().map(|(&p, &f)| (p, f)),
         world.sites().iter().map(|(&p, s)| (p, s.piece)),
         world.zones().iter().map(|(_, z)| (z.area, z.kind)),
+        z,
+    );
+    render::lay_gore(map, &mut marks, world.gore().keys().copied(), z);
+    render::lay_mechs(
+        map,
+        &mut marks,
+        world
+            .mechanisms()
+            .iter()
+            .map(|(&p, m)| (p, mech_look(m, world.tick()))),
         z,
     );
     let items = world.item_tiles().iter().filter_map(|(&p, ids)| {
@@ -3465,6 +3625,8 @@ fn hud(
             | Action::SendEnvoy
             | Action::Shop(..)
             | Action::PickLink(..)
+            | Action::Lever(..)
+            | Action::Piston(..)
             | Action::GiveRoom(..)
             | Action::History(_)
             | Action::Link(_) => continue,
@@ -5249,6 +5411,7 @@ mod tests {
             status: None,
             site_page: None,
             linking: None,
+            lever_link: false,
             category: None,
             panel: None,
             legends: legends::State::default(),
@@ -5452,6 +5615,18 @@ mod tests {
             view.act(tool);
         }
         assert_eq!(view.command(area), Some(Command::PlanWall { area }));
+        for kind in [
+            MechKind::Lever,
+            MechKind::Bridge,
+            MechKind::Trap,
+            MechKind::Piston,
+        ] {
+            view.act(tool);
+            assert_eq!(
+                view.command(area),
+                Some(Command::PlanMechanism { area, kind })
+            );
+        }
         view.act(tool);
         assert_eq!(view.tool, Tool::Build(BED));
         assert_eq!(
@@ -5660,6 +5835,208 @@ mod tests {
             .unwrap();
         dispatch(view, sim, action);
         sim.world.apply_pending();
+    }
+
+    fn place_mech(sim: &mut Sim, kind: MechKind, skip: &[Pos]) -> Pos {
+        let start = sim.world.citizens().iter().next().unwrap().1.pos;
+        for (dx, dy) in (-8..=8).flat_map(|dx| (-8..=8).map(move |dy| (dx, dy))) {
+            let at = start.offset(dx, dy, 0);
+            if skip.contains(&at) {
+                continue;
+            }
+            sim.world.submit(Command::PlaceMechanism {
+                area: Area::single(at),
+                kind,
+            });
+            sim.world.apply_pending();
+            if sim.world.mechanisms().contains_key(&at) {
+                return at;
+            }
+        }
+        panic!("no room for a mechanism");
+    }
+
+    #[test]
+    fn a_lever_is_built_linked_and_pulled_by_clicking() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let lever = place_mech(&mut sim, MechKind::Lever, &[]);
+        let trap = place_mech(&mut sim, MechKind::Trap, &[lever]);
+        view.hover = Some(lever);
+        assert_eq!(view.click_site(&sim.world), None);
+        assert_eq!(view.site_page, Some(hud::SitePage::Lever(lever)));
+        let lines = side_lines(&sim, &view);
+        assert_eq!(lines[0].1, "Lever");
+        assert_eq!(lines.last().unwrap().1, "Back");
+        click_line(&mut sim, &mut view, "Link to...");
+        assert!(view.lever_link);
+        view.hover = Some(lever);
+        assert_eq!(view.click_site(&sim.world), None, "a lever drives no lever");
+        view.hover = Some(trap);
+        let command = view.click_site(&sim.world).expect("links");
+        sim.world.submit(command);
+        sim.world.apply_pending();
+        assert!(view.lever_link, "stays armed for more links");
+        click_line(&mut sim, &mut view, "Unlink spike trap");
+        assert!(!lever_links(&sim, lever).contains(&trap));
+        view.act(Action::Back);
+        assert!(!view.lever_link && view.site_page.is_some());
+        view.hover = Some(trap);
+        click_line(&mut sim, &mut view, "Link to...");
+        let command = view.click_site(&sim.world).expect("links");
+        sim.world.submit(command);
+        sim.world.apply_pending();
+        assert!(lever_links(&sim, lever).contains(&trap));
+        click_line(&mut sim, &mut view, "Pull lever");
+        assert!(matches!(
+            sim.world.mechanisms().get(&lever),
+            Some(Mech::Lever(l)) if l.queued
+        ));
+    }
+
+    fn piston_of(sim: &Sim, at: Pos) -> sim::Piston {
+        match sim.world.mechanisms().get(&at) {
+            Some(Mech::Piston(p)) => *p,
+            _ => panic!("no piston"),
+        }
+    }
+
+    #[test]
+    fn a_piston_wall_page_is_reached_by_clicking_and_edits_reach_facing_and_safety() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let piston = place_mech(&mut sim, MechKind::Piston, &[]);
+        view.hover = Some(piston);
+        assert_eq!(view.click_site(&sim.world), None);
+        assert_eq!(view.site_page, Some(hud::SitePage::Piston(piston)));
+        let lines = side_lines(&sim, &view);
+        assert_eq!(lines[0].1, "Piston wall");
+        assert_eq!(lines.last().unwrap().1, "Back");
+        assert!(piston_of(&sim, piston).safety, "on by default");
+        click_line(&mut sim, &mut view, "Safety");
+        assert!(!piston_of(&sim, piston).safety);
+        click_line(&mut sim, &mut view, "Facing");
+        assert_eq!(piston_of(&sim, piston).facing, 1);
+        for _ in 0..5 {
+            click_line(&mut sim, &mut view, "More reach");
+        }
+        assert_eq!(piston_of(&sim, piston).reach, sim::PISTON_REACH);
+        click_line(&mut sim, &mut view, "Less reach");
+        assert_eq!(piston_of(&sim, piston).reach, sim::PISTON_REACH - 1);
+        for _ in 0..5 {
+            click_line(&mut sim, &mut view, "Less reach");
+        }
+        assert_eq!(piston_of(&sim, piston).reach, 1);
+        view.act(Action::Back);
+        assert_eq!(view.site_page, None);
+    }
+
+    #[test]
+    fn a_lever_links_a_piston_and_says_when_a_citizen_is_in_the_way() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let lever = place_mech(&mut sim, MechKind::Lever, &[]);
+        let piston = place_mech(&mut sim, MechKind::Piston, &[lever]);
+        view.site_page = Some(hud::SitePage::Lever(lever));
+        click_line(&mut sim, &mut view, "Link to...");
+        view.hover = Some(piston);
+        let command = view.click_site(&sim.world).expect("links a piston");
+        sim.world.submit(command);
+        sim.world.apply_pending();
+        assert!(lever_links(&sim, lever).contains(&piston));
+        let lines = side_lines(&sim, &view);
+        assert!(
+            lines
+                .iter()
+                .any(|(_, l)| l.starts_with("Unlink piston wall"))
+        );
+        assert!(!lines.iter().any(|(_, l)| l == "Citizen in the way"));
+    }
+
+    #[test]
+    fn the_lever_page_says_citizen_in_the_way_while_the_safety_holds_a_piston() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let lever = place_mech(&mut sim, MechKind::Lever, &[]);
+        let piston = place_mech(&mut sim, MechKind::Piston, &[lever]);
+        view.site_page = Some(hud::SitePage::Lever(lever));
+        sim.world.submit(Command::LinkLever {
+            lever,
+            target: piston,
+            on: true,
+        });
+        let Some(Mech::Piston(p)) = sim.world.mechanisms().get(&piston) else {
+            panic!("a piston")
+        };
+        let (dx, dy) = [(1, 0), (-1, 0), (0, 1), (0, -1)][usize::from(p.facing)];
+        let in_zone = piston.offset(dx, dy, 0);
+        sim.world.submit(Command::SpawnCitizen { at: lever });
+        sim.world.submit(Command::SpawnCitizen { at: in_zone });
+        sim.world.apply_pending();
+        let (stuck, _) = sim
+            .world
+            .citizens()
+            .iter()
+            .find(|(_, c)| c.pos == in_zone)
+            .expect("a citizen spawned in the zone");
+        sim.world.submit(Command::SetLabors {
+            citizen: stuck,
+            labors: sim::Labors::NONE,
+        });
+        click_line(&mut sim, &mut view, "Pull lever");
+        let mut said = false;
+        for _ in 0..600 {
+            sim.world.step();
+            let lines = side_lines(&sim, &view);
+            let shown = lines.iter().any(|(_, l)| l == "Citizen in the way");
+            assert_eq!(shown, sim.world.piston_blocked(piston));
+            said |= shown;
+        }
+        assert!(said, "the page never said so");
+    }
+
+    fn lever_links(sim: &Sim, lever: Pos) -> Vec<Pos> {
+        match sim.world.mechanisms().get(&lever) {
+            Some(Mech::Lever(l)) => l.links.iter().copied().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn every_tool_in_the_menus_is_named_and_the_mechanisms_are_buildable() {
+        for kind in [
+            MechKind::Lever,
+            MechKind::Bridge,
+            MechKind::Trap,
+            MechKind::Piston,
+        ] {
+            let tool = Tool::Build(Piece::Mechanism(kind));
+            assert!(
+                CATEGORIES
+                    .iter()
+                    .any(|(_, _, tools)| tools.iter().any(|&(t, _)| t == tool))
+            );
+            assert!(tool.name().starts_with("Build: "));
+            assert!(PIECES.contains(&Piece::Mechanism(kind)));
+        }
+        assert_eq!(
+            cost_text(Piece::Mechanism(MechKind::Trap)),
+            "1 mechanism + 1 metal"
+        );
+    }
+
+    #[test]
+    fn a_lever_with_nothing_to_pull_still_shows_its_page_and_a_gone_lever_closes_it() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let lever = place_mech(&mut sim, MechKind::Lever, &[]);
+        view.site_page = Some(hud::SitePage::Lever(lever));
+        view.drop_stale_page(&sim.world);
+        assert!(view.site_page.is_some());
+        let other = lever.offset(1, 0, 0);
+        view.site_page = Some(hud::SitePage::Lever(other));
+        view.drop_stale_page(&sim.world);
+        assert_eq!(view.site_page, None);
     }
 
     #[test]

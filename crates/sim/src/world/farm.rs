@@ -176,6 +176,7 @@ impl World {
             let free = !self.farms.contains_key(&p)
                 && !self.stockpile.contains(&p)
                 && !self.furniture.contains_key(&p)
+                && !self.mechs.contains_key(&p)
                 && !self.sites.contains_key(&p)
                 && !self.planned_sites.contains_key(&p)
                 && !self.trees.contains_key(&p);
@@ -403,6 +404,7 @@ impl World {
                 && plot.crop.is_none_or(|c| c.growth <= c.kind.ripe_at());
             let built = self.furniture.contains_key(&p)
                 || self.sites.contains_key(&p)
+                || self.mechs.contains_key(&p)
                 || self.stockpile.contains(&p)
                 || self.trees.contains_key(&p);
             let farmer = plot.farmer.is_none_or(|cid| {

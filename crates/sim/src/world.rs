@@ -11,6 +11,7 @@ mod haul;
 mod housing;
 mod hunt;
 mod items;
+mod mechanism;
 mod needs;
 mod raid;
 mod rooms;
@@ -57,6 +58,10 @@ pub use hunt::{
     SHOT_RANGE, TAME_TICKS,
 };
 pub use items::{CARRY_TRIPS_PER_PASS, Carry, ITEMS_PER_TILE, Item, ItemId, ItemKind, Quality};
+pub use mechanism::{
+    BRIDGE_RETRY, Bridge, Lever, Mech, MechKind, PISTON_REACH, Piston, TRAP_DAMAGE, TRAP_RESET,
+    Trap,
+};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
 pub use trees::{
@@ -104,6 +109,8 @@ pub struct Citizen {
     pub carry: Option<Carry>,
     pub hunt: Option<Hunt>,
     pub farm: Option<Farm>,
+    /// The lever the citizen is walking to pull.
+    pub pull: Option<Pos>,
     /// Arrival order, counting from 0 for the first citizen ever.
     pub arrived: u32,
     /// Who they are in the register; none for test colonies.
@@ -148,6 +155,7 @@ impl Citizen {
             && self.carry.is_none()
             && self.hunt.is_none()
             && self.farm.is_none()
+            && self.pull.is_none()
             && self.envoy.is_none()
     }
 
@@ -206,6 +214,11 @@ pub enum Violation {
     /// Walkable regions disagree with a fresh build from the map.
     RegionMismatch,
     RoomsMismatch {
+        at: Pos,
+    },
+    /// A lever, bridge or trap disagrees with its tile, its links or its
+    /// puller.
+    MechanismMismatch {
         at: Pos,
     },
     /// Water lies on a wall or lake, or in an amount outside 1 to 7.
@@ -291,6 +304,9 @@ impl fmt::Display for Violation {
             Violation::RoomsMismatch { at } => {
                 write!(f, "furniture or zones are inconsistent at {at:?}")
             }
+            Violation::MechanismMismatch { at } => {
+                write!(f, "a lever, bridge or trap is inconsistent at {at:?}")
+            }
             Violation::AnimalNotOnWalkable { animal, at } => {
                 write!(
                     f,
@@ -326,6 +342,10 @@ pub struct World {
     zones: Store<Zone>,
     rooms_version: u64,
     sites: BTreeMap<Pos, Site>,
+    /// Levers, bridges and spike traps by tile.
+    mechs: BTreeMap<Pos, Mech>,
+    /// Where folk were crushed, and when.
+    gore: BTreeMap<Pos, u64>,
     workshops: BTreeMap<Pos, Workshop>,
     trees: BTreeMap<Pos, Tree>,
     trees_version: u64,
@@ -441,6 +461,8 @@ impl World {
             housed: None,
             water: water::Water::default(),
             planned_sites: BTreeMap::new(),
+            mechs: BTreeMap::new(),
+            gore: BTreeMap::new(),
             scratch_path: Vec::new(),
             pending: Vec::new(),
             applying: Vec::new(),
@@ -578,6 +600,7 @@ impl World {
         self.think_animals();
         self.track_hunts();
         self.fight();
+        self.tick_mechanisms();
         self.move_citizens();
         self.carry_babies();
         self.move_animals();
@@ -681,6 +704,16 @@ impl World {
                 self.plan(area, Piece::Furniture(furniture))
             }
             Command::PlanWall { area } => self.plan(area, Piece::Wall),
+            Command::PlaceMechanism { area, kind } => self.place_mechanism(area, kind),
+            Command::PlanMechanism { area, kind } => self.plan(area, Piece::Mechanism(kind)),
+            Command::LinkLever { lever, target, on } => self.link_lever(lever, target, on),
+            Command::PullLever { lever } => self.queue_pull(lever),
+            Command::SetPiston {
+                at,
+                reach,
+                facing,
+                safety,
+            } => self.config_piston(at, reach, facing, safety),
             Command::SetOrders { at, orders } => self.set_orders(at, orders),
             Command::SetKeep { at, keep } => self.set_keep(at, keep),
             Command::SetRecipe { at, recipe } => self.set_recipe(at, recipe),
@@ -801,7 +834,11 @@ impl World {
     /// Adds a job unless the tile already has one or cannot be dug this way.
     fn add_job(&mut self, p: Pos, order: DigOrder) -> bool {
         let tile = self.map.get(p).expect("jobs are inside the map");
-        if tile.designated() || !order.kind.can_dig(tile.shape()) {
+        if tile.designated()
+            || !order.kind.can_dig(tile.shape())
+            || self.mechs.contains_key(&p)
+            || self.in_piston_zone(p)
+        {
             return false;
         }
         self.map.set(p, tile.with_designated(true));
@@ -858,6 +895,7 @@ impl World {
     /// takes work of a labor they hold at that level, so a citizen's
     /// first priority is served before their second.
     fn assign_work(&mut self) {
+        self.assign_pulls();
         for level in self.priority_rounds() {
             self.labor_round = level;
             self.assign_jobs();
@@ -1088,6 +1126,10 @@ impl World {
                 self.work_farm(cid);
                 continue;
             }
+            if citizen.pull.is_some() {
+                self.work_pull(cid);
+                continue;
+            }
             let Some(job_id) = citizen.job else {
                 continue;
             };
@@ -1186,6 +1228,7 @@ impl World {
             .is_none_or(|t| t.shape() != Shape::Floor)
         {
             self.drop_furniture(job.target);
+            self.drop_mechanism(job.target);
             self.drop_site(job.target);
             self.drop_tree(job.target);
         }
@@ -1233,6 +1276,7 @@ impl World {
         self.drop_fell(cid);
         self.drop_hunt(cid);
         self.drop_farm(cid);
+        self.drop_pull(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         citizen.errand = None;
@@ -1347,6 +1391,7 @@ impl World {
                 c.carry.is_some(),
                 c.hunt.is_some(),
                 c.farm.is_some(),
+                c.pull.is_some(),
             ];
             if roles.iter().filter(|&&r| r).count() > 1 {
                 return Err(Violation::CitizenBusyTwice { citizen: cid });
@@ -1387,6 +1432,8 @@ impl World {
             .and_then(|()| self.hunts_consistent())
             .and_then(|()| self.farms_consistent())
             .map_err(|at| Violation::RoomsMismatch { at })?;
+        self.mechs_consistent()
+            .map_err(|at| Violation::MechanismMismatch { at })?;
         self.water_ok()
             .map_err(|at| Violation::WaterMismatch { at })?;
         self.fire_ok()
@@ -1712,6 +1759,7 @@ impl World {
                 }
             }
         }
+        self.hash_mechs(&mut h);
         for (&p, &i) in &self.placed {
             h.pos(p);
             h.write(u64::from(i.index()));

@@ -87,6 +87,7 @@ These steps sit in the playability path agreed on 2026-12-15, between the milest
 | 7 | Goblins: a second people in the register, warrens, word spreading; a ruler for every realm, demons for goblins (see 15) | M4 |
 | 8 | Raids: will, size and march; simple combat, looting, retreat, going home | M3/M7 |
 | 9 | M2 leftovers: priorities grid, burrows, fire, fluids (cave-ins are deferred for a rethink) | M2 |
+| 10 | Mechanisms: levers, bridges, spike traps, piston walls (see 03) | M3 |
 
 The soak grows with it: `--births` (step 2), a world clock run that steps settlements and parties for a century with invariants (step 4b), and a raid scenario that fails on any stalled party (step 8).
 

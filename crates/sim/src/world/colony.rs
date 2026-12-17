@@ -85,6 +85,7 @@ impl World {
             carry: None,
             hunt: None,
             farm: None,
+            pull: None,
             arrived: self.spawned,
             person,
             expecting: None,

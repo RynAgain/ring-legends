@@ -1,9 +1,9 @@
 //! The hand-made code art: palette, tile shapes and creature sprites, all
 //! 32 pixels a tile. [`super::baked`] bakes these into the tiles drawn.
 
-use super::{CitizenLook, Folk, Goods, ItemLook, Outfit, PlotLook, Rgb, TreeLook};
+use super::{CitizenLook, Folk, Goods, ItemLook, MechLook, Outfit, PlotLook, Rgb, TreeLook};
 use sim::{
-    CropKind, DigKind, Furniture, ItemKind, LifeStage, MaterialId, Piece, Sex, Species,
+    CropKind, DigKind, Furniture, ItemKind, LifeStage, MaterialId, MechKind, Piece, Sex, Species,
     WorkshopKind, ZoneKind, material,
 };
 
@@ -39,6 +39,7 @@ fn item_glyph(kind: ItemKind) -> [u8; 5] {
         ItemKind::Table => [0b11111, 0b11111, 0b01010, 0b01010, 0b01010],
         ItemKind::Barrel => [0b01110, 0b10001, 0b11111, 0b10001, 0b01110],
         ItemKind::Pick => [0b11111, 0b10101, 0b00100, 0b00100, 0b00100],
+        ItemKind::Mechanism => [0b01110, 0b11011, 0b10101, 0b11011, 0b01110],
         ItemKind::Axe => [0b11010, 0b11110, 0b11010, 0b00010, 0b00010],
     }
 }
@@ -278,6 +279,94 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
     }
 }
 
+const MECH_IRON: Rgb = [150, 150, 158];
+const MECH_WOOD: Rgb = [128, 92, 56];
+
+/// A lever on a plate, a bridge of planks or a trap of spikes.
+pub(super) fn mech_pixel(look: MechLook, px: i32, py: i32) -> Option<Rgb> {
+    match look.kind {
+        MechKind::Lever => lever_pixel(look.on, px, py),
+        MechKind::Bridge => bridge_pixel(look.on, px, py),
+        MechKind::Trap => trap_pixel(look.on, px, py),
+        MechKind::Piston => piston_pixel(look, px, py),
+    }
+}
+
+/// The handle leans left when thrown and right when not.
+fn lever_pixel(thrown: bool, px: i32, py: i32) -> Option<Rgb> {
+    if (8..=23).contains(&px) && (22..=26).contains(&py) {
+        return Some(scale(MECH_IRON, 0.6));
+    }
+    let lean = if thrown { -1 } else { 1 };
+    let rise = 22 - py;
+    let handle = (4..=22).contains(&py) && (px - (16 + lean * rise / 2)).abs() <= 1;
+    let knob = (py - 4).abs() <= 2 && (px - (16 + lean * 9)).abs() <= 2;
+    if knob {
+        Some([200, 60, 50])
+    } else {
+        handle.then_some(MECH_IRON)
+    }
+}
+
+/// Planks across the tile; a raised bridge shows only its rails.
+fn bridge_pixel(raised: bool, px: i32, py: i32) -> Option<Rgb> {
+    let rail = px <= 2 || px >= 29;
+    if rail {
+        return Some(scale(MECH_WOOD, 0.7));
+    }
+    if raised {
+        return None;
+    }
+    Some(match py % 8 {
+        0 => scale(MECH_WOOD, 0.7),
+        7 => scale(MECH_WOOD, 1.15),
+        _ => MECH_WOOD,
+    })
+}
+
+/// A grid of spikes, shorter while the trap resets.
+fn trap_pixel(ready: bool, px: i32, py: i32) -> Option<Rgb> {
+    let (cx, cy) = ((px - 4).rem_euclid(8) - 3, (py - 4).rem_euclid(8) - 3);
+    let height = if ready { 3 } else { 1 };
+    let inside = (4..28).contains(&px) && (4..28).contains(&py);
+    (inside && cx.abs() + cy.abs() < height).then_some(if ready {
+        MECH_IRON
+    } else {
+        scale(MECH_IRON, 0.6)
+    })
+}
+
+/// An iron housing with an arrow along its facing, darker once extended.
+fn piston_pixel(look: MechLook, px: i32, py: i32) -> Option<Rgb> {
+    let housing = (3..29).contains(&px) && (3..29).contains(&py);
+    if !housing {
+        return None;
+    }
+    let (dx, dy) = ((px - 16), (py - 16));
+    let (along, across) = match look.facing % 4 {
+        0 => (dx, dy),
+        1 => (-dx, dy),
+        2 => (dy, dx),
+        _ => (-dy, dx),
+    };
+    let arrow = (-8..=8).contains(&along) && across.abs() <= (8 - along).max(0) / 3 + 1;
+    let base = if look.on {
+        scale(MECH_IRON, 0.55)
+    } else {
+        MECH_IRON
+    };
+    Some(if arrow { [200, 60, 50] } else { base })
+}
+
+/// A few dark red splashes.
+pub(super) fn gore_pixel(px: i32, py: i32) -> Option<Rgb> {
+    const SPLASH: [(i32, i32, i32); 4] = [(9, 10, 4), (20, 8, 3), (14, 21, 5), (24, 24, 3)];
+    SPLASH
+        .iter()
+        .any(|&(x, y, r)| (px - x).pow(2) + (py - y).pow(2) <= r * r)
+        .then_some([120, 18, 18])
+}
+
 /// A stone ring round dark water.
 fn well_pixel(px: i32, py: i32) -> Option<Rgb> {
     let (dx, dy) = (px - 16, py - 16);
@@ -306,6 +395,7 @@ pub fn piece_color(piece: Piece) -> Rgb {
             Furniture::Workshop(_) | Furniture::Chair | Furniture::Table | Furniture::Well,
         ) => BENCH_TOP,
         Piece::Wall => goods_color(material::BLOCK),
+        Piece::Mechanism(_) => MECH_IRON,
     }
 }
 
@@ -985,6 +1075,38 @@ mod tests {
     use crate::render::*;
     use sim::{Map, Pos, Rng, Shape, Tile};
     use std::sync::OnceLock;
+
+    #[test]
+    fn each_mechanism_looks_different_and_changes_with_its_state() {
+        let image = |kind, on| {
+            (0..PX * PX)
+                .map(|i| {
+                    mech_pixel(
+                        MechLook {
+                            kind,
+                            on,
+                            facing: 0,
+                        },
+                        i % PX,
+                        i / PX,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let kinds = [
+            MechKind::Lever,
+            MechKind::Bridge,
+            MechKind::Trap,
+            MechKind::Piston,
+        ];
+        for (i, &a) in kinds.iter().enumerate() {
+            assert_ne!(image(a, true), image(a, false), "{a:?} shows its state");
+            assert!(image(a, false).iter().any(Option::is_some));
+            for &b in &kinds[i + 1..] {
+                assert_ne!(image(a, true), image(b, true));
+            }
+        }
+    }
 
     fn art() -> &'static Baked {
         static ART: OnceLock<Baked> = OnceLock::new();
