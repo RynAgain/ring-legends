@@ -101,4 +101,4 @@ The soak grows with it: `--births` (step 2), a world clock run that steps settle
 - **Drawn family tree** in the history viewer (today a person's page links parents, partner and children).
 - **Cave-ins.** Left out of step 9 on purpose, to be rethought rather than copied from Dwarf Fortress.
 - Rulers, demons and the underworld: see 15, Later.
-- **Alerts and announcements.** Raids are seen, arrive and leave with news lines only for now. Urgent events (a raid seen coming, raiders on the map, a ruler dead) need an alert that stands out and can pause the game, as 06 describes.
+- **Alerts and announcements.** Raids are seen, arrive and leave with news lines only for now. Urgent events (a raid seen coming, raiders on the map, a raid left, a ruler dead, a citizen crushed or slain, a fire started) have an alert that stands out and a setting to pause the game, and a news log lists them all (built, see 06).

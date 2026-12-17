@@ -3,7 +3,8 @@
 //! fresh from the world each time; [`Watch`] only remembers what the
 //! world forgets (recent deaths, how long someone has stood idle).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use sim::{CitizenId, Death, Event, LifeStage, Need, Pos, Stage, World};
 
@@ -18,6 +19,157 @@ pub const LOW_PER_CITIZEN: u32 = 10;
 const DEATHS_LISTED: usize = 3;
 /// What is said of a baby or child lost, in place of a death.
 pub const SPIRITED: &str = "Spirited away by a higher power";
+/// Ticks between looks at the alerts that come from the colony's state,
+/// to note in the log when one first appears.
+const LOG_EVERY: u64 = 10;
+/// Entries the news log keeps; the oldest go first.
+const LOG_KEPT: usize = 1_000;
+/// The file in a world's folder that keeps the settings.
+const SETTINGS_FILE: &str = "alerts.txt";
+
+/// What an alert is about. The first six are urgent: they get the loud
+/// banner and can pause the game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    RaidSeen,
+    RaidersOnMap,
+    RaidLeft,
+    RulerDead,
+    /// A citizen crushed or slain.
+    CitizenLost,
+    FireStarted,
+    /// Any other death, or a child spirited away.
+    Death,
+    /// Hungry, thirsty or tired citizens.
+    Needs,
+    /// Food or drink running low.
+    Supplies,
+    Idle,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 10] = [
+        Kind::RaidSeen,
+        Kind::RaidersOnMap,
+        Kind::RaidLeft,
+        Kind::RulerDead,
+        Kind::CitizenLost,
+        Kind::FireStarted,
+        Kind::Death,
+        Kind::Needs,
+        Kind::Supplies,
+        Kind::Idle,
+    ];
+
+    /// Urgent kinds: the loud look, and a pause setting.
+    pub fn urgent(self) -> bool {
+        self <= Kind::FireStarted
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::RaidSeen => "Raid seen",
+            Kind::RaidersOnMap => "Raiders on map",
+            Kind::RaidLeft => "Raid left",
+            Kind::RulerDead => "Ruler dead",
+            Kind::CitizenLost => "Crushed or slain",
+            Kind::FireStarted => "Fire started",
+            Kind::Death => "Deaths",
+            Kind::Needs => "Needs",
+            Kind::Supplies => "Supplies",
+            Kind::Idle => "Idle citizens",
+        }
+    }
+
+    /// Comes from an event, rather than from how the colony stands now.
+    fn is_event(self) -> bool {
+        self <= Kind::Death
+    }
+}
+
+/// What the player chose: which kinds pause the game, and which show in
+/// the news log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    pause: [bool; Kind::ALL.len()],
+    shown: [bool; Kind::ALL.len()],
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let mut pause = [false; Kind::ALL.len()];
+        for kind in [Kind::RaidSeen, Kind::RaidersOnMap, Kind::RulerDead] {
+            pause[kind as usize] = true;
+        }
+        Settings {
+            pause,
+            shown: [true; Kind::ALL.len()],
+        }
+    }
+}
+
+impl Settings {
+    pub fn pauses(&self, kind: Kind) -> bool {
+        self.pause[kind as usize]
+    }
+
+    pub fn shows(&self, kind: Kind) -> bool {
+        self.shown[kind as usize]
+    }
+
+    /// Only urgent kinds can pause the game.
+    pub fn toggle_pause(&mut self, kind: Kind) {
+        if kind.urgent() {
+            self.pause[kind as usize] ^= true;
+        }
+    }
+
+    pub fn toggle_shown(&mut self, kind: Kind) {
+        self.shown[kind as usize] ^= true;
+    }
+
+    fn to_text(&self) -> String {
+        let bits = |v: &[bool]| {
+            v.iter()
+                .map(|&b| if b { '1' } else { '0' })
+                .collect::<String>()
+        };
+        format!("pause {}\nshown {}\n", bits(&self.pause), bits(&self.shown))
+    }
+
+    /// Settings from the text of a file; anything unreadable keeps the
+    /// default.
+    fn from_text(text: &str) -> Settings {
+        let mut out = Settings::default();
+        for line in text.lines() {
+            let Some((name, bits)) = line.split_once(' ') else {
+                continue;
+            };
+            let target = match name {
+                "pause" => &mut out.pause,
+                "shown" => &mut out.shown,
+                _ => continue,
+            };
+            if bits.len() == target.len() {
+                for (slot, c) in target.iter_mut().zip(bits.chars()) {
+                    *slot = c == '1';
+                }
+            }
+        }
+        out
+    }
+
+    /// The settings kept in a world's folder, else the defaults.
+    pub fn load(dir: &Path) -> Settings {
+        std::fs::read_to_string(dir.join(SETTINGS_FILE))
+            .map_or_else(|_| Settings::default(), |t| Settings::from_text(&t))
+    }
+
+    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(dir.join(SETTINGS_FILE), self.to_text())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alert {
@@ -25,27 +177,82 @@ pub struct Alert {
     /// Where clicking it looks.
     pub at: Option<Pos>,
     pub urgent: bool,
+    pub kind: Kind,
+    /// Tells apart alerts of one kind (which need, food or drink).
+    sub: u8,
+}
+
+impl Alert {
+    /// Urgent kinds get the stronger banner.
+    pub fn loud(&self) -> bool {
+        self.kind.urgent()
+    }
+}
+
+/// One line of the news log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub date: String,
+    pub kind: Kind,
+    pub text: String,
+    pub at: Option<Pos>,
+}
+
+/// An event that is still on the banner.
+#[derive(Debug)]
+struct Recent {
+    tick: u64,
+    kind: Kind,
+    text: String,
+    at: Option<Pos>,
 }
 
 #[derive(Debug, Default)]
 pub struct Watch {
-    /// No cause for a child spirited away.
-    deaths: Vec<(u64, Pos, Option<Death>)>,
+    recent: Vec<Recent>,
     idle_since: BTreeMap<CitizenId, u64>,
+    log: Vec<Entry>,
+    /// State alerts showing at the last look, so the log notes each
+    /// only when it appears.
+    active: BTreeSet<(Kind, u8, bool)>,
+    settings: Settings,
+    pause_for: Option<Kind>,
 }
 
 impl Watch {
+    /// A watch that keeps the player's settings.
+    pub fn with_settings(settings: Settings) -> Watch {
+        Watch {
+            settings,
+            ..Watch::default()
+        }
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn settings_mut(&mut self) -> &mut Settings {
+        &mut self.settings
+    }
+
+    /// The kind that asked for a pause since the last call, if any.
+    pub fn take_pause(&mut self) -> Option<Kind> {
+        self.pause_for.take()
+    }
+
+    /// The log, newest first, without the kinds the player filtered out.
+    pub fn log(&self) -> impl Iterator<Item = &Entry> {
+        self.log
+            .iter()
+            .rev()
+            .filter(|e| self.settings.shows(e.kind))
+    }
+
     /// Notes this tick's events and who is idle. Call after every step.
     pub fn observe(&mut self, world: &World) {
+        self.note(world, world.events());
         let now = world.tick();
-        for e in world.events() {
-            match *e {
-                Event::CitizenDied { at, cause, .. } => self.deaths.push((now, at, Some(cause))),
-                Event::CitizenSpiritedAway { at, .. } => self.deaths.push((now, at, None)),
-                _ => {}
-            }
-        }
-        self.deaths.retain(|&(t, ..)| now - t < DEATH_SHOWN);
         self.idle_since
             .retain(|&id, _| world.citizens().get(id).is_some_and(|c| c.idle()));
         for (id, c) in world.citizens().iter() {
@@ -53,6 +260,60 @@ impl Watch {
                 self.idle_since.entry(id).or_insert(now);
             }
         }
+        if now.is_multiple_of(LOG_EVERY) {
+            self.log_new_states(world);
+        }
+    }
+
+    /// Puts each event that makes news on the banner and in the log, and
+    /// asks for a pause when the player set one for its kind.
+    pub(crate) fn note(&mut self, world: &World, events: &[Event]) {
+        let now = world.tick();
+        for e in events {
+            let Some((kind, text, at)) = news(world, e) else {
+                continue;
+            };
+            self.add_log(world, kind, &text, at);
+            if self.settings.pauses(kind) && self.pause_for.is_none() {
+                self.pause_for = Some(kind);
+            }
+            self.recent.push(Recent {
+                tick: now,
+                kind,
+                text,
+                at,
+            });
+        }
+        self.recent.retain(|r| now - r.tick < DEATH_SHOWN);
+    }
+
+    fn add_log(&mut self, world: &World, kind: Kind, text: &str, at: Option<Pos>) {
+        if self.log.len() >= LOG_KEPT {
+            self.log.drain(..LOG_KEPT / 10);
+        }
+        self.log.push(Entry {
+            date: crate::hud::date_label(world),
+            kind,
+            text: text.to_owned(),
+            at,
+        });
+    }
+
+    /// Logs the alerts about the colony's state that were not showing at
+    /// the last look.
+    fn log_new_states(&mut self, world: &World) {
+        let now: Vec<Alert> = self
+            .alerts(world)
+            .into_iter()
+            .filter(|a| !a.kind.is_event())
+            .collect();
+        let keys: BTreeSet<_> = now.iter().map(|a| (a.kind, a.sub, a.urgent)).collect();
+        for a in &now {
+            if !self.active.contains(&(a.kind, a.sub, a.urgent)) {
+                self.add_log(world, a.kind, &a.text, a.at);
+            }
+        }
+        self.active = keys;
     }
 
     pub fn alerts(&self, world: &World) -> Vec<Alert> {
@@ -60,21 +321,35 @@ impl Watch {
         if world.lost() {
             return out;
         }
-        for &(_, at, cause) in self.deaths.iter().rev().take(DEATHS_LISTED) {
-            out.push(Alert {
-                text: cause.map_or(SPIRITED.to_owned(), |c| format!("Died of {}", died_of(c))),
-                at: Some(at),
-                urgent: true,
-            });
+        let event_alert = |r: &Recent| Alert {
+            text: r.text.clone(),
+            at: r.at,
+            urgent: true,
+            kind: r.kind,
+            sub: 0,
+        };
+        for r in self.recent.iter().rev() {
+            if r.kind != Kind::Death && r.kind != Kind::CitizenLost {
+                out.push(event_alert(r));
+            }
         }
-        if self.deaths.len() > DEATHS_LISTED {
+        let deaths: Vec<&Recent> = self
+            .recent
+            .iter()
+            .rev()
+            .filter(|r| r.kind == Kind::Death || r.kind == Kind::CitizenLost)
+            .collect();
+        out.extend(deaths.iter().take(DEATHS_LISTED).map(|r| event_alert(r)));
+        if deaths.len() > DEATHS_LISTED {
             out.push(Alert {
-                text: format!("{} more deaths", self.deaths.len() - DEATHS_LISTED),
+                text: format!("{} more deaths", deaths.len() - DEATHS_LISTED),
                 at: None,
                 urgent: true,
+                kind: Kind::Death,
+                sub: 0,
             });
         }
-        for need in Need::ALL {
+        for (i, need) in Need::ALL.into_iter().enumerate() {
             for (stage, urgent) in [(Stage::Critical, true), (Stage::Urgent, false)] {
                 let hit: Vec<Pos> = world
                     .citizens()
@@ -87,12 +362,17 @@ impl Watch {
                         text: format!("{} {}", hit.len(), state(need, stage)),
                         at: Some(at),
                         urgent,
+                        kind: Kind::Needs,
+                        sub: i as u8,
                     });
                 }
             }
         }
         let people = world.citizens().len() as u32;
-        for (need, what) in [(Need::Hunger, "Food"), (Need::Thirst, "Drink")] {
+        for (i, (need, what)) in [(Need::Hunger, "Food"), (Need::Thirst, "Drink")]
+            .into_iter()
+            .enumerate()
+        {
             let left: u32 = need.relief().iter().map(|&m| world.stock(m)).sum();
             let watered = need == Need::Thirst && world.water_in_reach();
             if people > 0 && !watered && left < people * LOW_PER_CITIZEN {
@@ -100,6 +380,8 @@ impl Watch {
                     text: format!("{what} is running low: {left} left"),
                     at: None,
                     urgent: left == 0,
+                    kind: Kind::Supplies,
+                    sub: i as u8,
                 });
             }
         }
@@ -117,10 +399,67 @@ impl Watch {
                 text: format!("{} with nothing to do", citizens(idle.len())),
                 at: Some(at),
                 urgent: false,
+                kind: Kind::Idle,
+                sub: 0,
             });
         }
         out
     }
+}
+
+/// What an event is worth telling the player: its kind, words and place.
+fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
+    let town = |id: sim::SettlementId| world.world_map().settlements[usize::from(id)].name.clone();
+    Some(match *e {
+        Event::CitizenDied { at, cause, .. } => {
+            let kind = match cause {
+                Death::Slain | Death::Crushed => Kind::CitizenLost,
+                _ => Kind::Death,
+            };
+            (kind, format!("Died of {}", died_of(cause)), Some(at))
+        }
+        Event::CitizenSpiritedAway { at, .. } => (Kind::Death, SPIRITED.to_owned(), Some(at)),
+        Event::RaidSeen {
+            from, count, days, ..
+        } => (
+            Kind::RaidSeen,
+            format!(
+                "Raiders! {count} from {} are {days} day{} away",
+                town(from),
+                if days == 1 { "" } else { "s" }
+            ),
+            None,
+        ),
+        Event::RaidArrived { from, at, count } => (
+            Kind::RaidersOnMap,
+            format!("{count} raiders from {} reached the edge", town(from)),
+            Some(at),
+        ),
+        Event::RaidLeft {
+            from,
+            survivors,
+            loot,
+        } => (
+            Kind::RaidLeft,
+            format!(
+                "The raiders from {} left: {survivors} survived, carrying goods worth {loot}",
+                town(from)
+            ),
+            None,
+        ),
+        Event::RulerSucceeded { faction, old, new } => (
+            Kind::RulerDead,
+            format!(
+                "{} died; {} rules {}",
+                world.people().get(old).name(),
+                world.people().get(new).name(),
+                world.world_map().factions[usize::from(faction)].name
+            ),
+            None,
+        ),
+        Event::FireStarted { at } => (Kind::FireStarted, "Fire started".to_owned(), Some(at)),
+        _ => return None,
+    })
 }
 
 fn citizens(n: usize) -> String {
@@ -342,5 +681,215 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    /// A world with towns and rulers, so raid and ruler news can be worded.
+    fn storied() -> World {
+        let atlas = sim::Atlas::generate(5, 65);
+        let mut w = world(1);
+        w.set_world_map(sim::WorldMap::new(&atlas, (30, 30)));
+        w.set_people(atlas.people.clone());
+        w
+    }
+
+    fn someone(w: &World) -> CitizenId {
+        w.citizens().iter().next().unwrap().0
+    }
+
+    fn one_of_each(w: &World) -> Vec<(Kind, Event)> {
+        let at = Pos::new(5, 5, Z);
+        let ruler = w.world_map().factions[0].ruler.unwrap();
+        vec![
+            (
+                Kind::RaidSeen,
+                Event::RaidSeen {
+                    party: 0,
+                    from: 0,
+                    count: 4,
+                    days: 2,
+                },
+            ),
+            (
+                Kind::RaidersOnMap,
+                Event::RaidArrived {
+                    from: 0,
+                    at,
+                    count: 4,
+                },
+            ),
+            (
+                Kind::RaidLeft,
+                Event::RaidLeft {
+                    from: 0,
+                    survivors: 3,
+                    loot: 9,
+                },
+            ),
+            (
+                Kind::RulerDead,
+                Event::RulerSucceeded {
+                    faction: 0,
+                    old: ruler,
+                    new: ruler,
+                },
+            ),
+            (
+                Kind::CitizenLost,
+                Event::CitizenDied {
+                    citizen: someone(w),
+                    at,
+                    cause: Death::Crushed,
+                },
+            ),
+            (
+                Kind::CitizenLost,
+                Event::CitizenDied {
+                    citizen: someone(w),
+                    at,
+                    cause: Death::Slain,
+                },
+            ),
+            (Kind::FireStarted, Event::FireStarted { at }),
+        ]
+    }
+
+    #[test]
+    fn urgent_kinds_pause_by_default_only_for_raids_seen_raiders_and_a_dead_ruler() {
+        let w = storied();
+        for (kind, event) in one_of_each(&w) {
+            let mut watch = Watch::default();
+            watch.note(&w, &[event]);
+            let want = matches!(kind, Kind::RaidSeen | Kind::RaidersOnMap | Kind::RulerDead);
+            assert_eq!(watch.take_pause(), want.then_some(kind), "{kind:?}");
+            assert_eq!(watch.take_pause(), None, "asked once");
+        }
+    }
+
+    #[test]
+    fn each_pause_setting_flips_its_kind_and_nothing_else() {
+        let w = storied();
+        for (kind, event) in one_of_each(&w) {
+            let mut watch = Watch::default();
+            let before = watch.settings().pauses(kind);
+            watch.settings_mut().toggle_pause(kind);
+            assert_eq!(watch.settings().pauses(kind), !before, "{kind:?}");
+            for other in Kind::ALL.into_iter().filter(|&k| k != kind) {
+                assert_eq!(
+                    watch.settings().pauses(other),
+                    Settings::default().pauses(other),
+                    "{kind:?} moved {other:?}"
+                );
+            }
+            watch.note(&w, &[event]);
+            assert_eq!(watch.take_pause().is_some(), !before, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn ordinary_news_never_pauses_and_has_no_pause_setting() {
+        let w = storied();
+        let mut watch = Watch::default();
+        watch.settings_mut().toggle_pause(Kind::Death);
+        watch.settings_mut().toggle_pause(Kind::Idle);
+        assert!(!watch.settings().pauses(Kind::Death));
+        assert!(!watch.settings().pauses(Kind::Idle));
+        let died = Event::CitizenDied {
+            citizen: someone(&w),
+            at: Pos::new(1, 1, Z),
+            cause: Death::OldAge,
+        };
+        watch.note(&w, &[died]);
+        assert_eq!(watch.take_pause(), None);
+    }
+
+    #[test]
+    fn urgent_news_is_loud_and_other_news_is_not() {
+        let w = storied();
+        let mut watch = Watch::default();
+        let events: Vec<Event> = one_of_each(&w).into_iter().map(|e| e.1).collect();
+        watch.note(&w, &events);
+        watch.note(
+            &w,
+            &[Event::CitizenDied {
+                citizen: someone(&w),
+                at: Pos::new(1, 1, Z),
+                cause: Death::OldAge,
+            }],
+        );
+        let shown = watch.alerts(&w);
+        for kind in Kind::ALL.into_iter().filter(|k| k.urgent()) {
+            let found = shown.iter().find(|a| a.kind == kind);
+            assert!(found.is_some_and(|a| a.loud()), "{kind:?} {shown:?}");
+        }
+        let old_age = shown.iter().find(|a| a.text == "Died of old age").unwrap();
+        assert!(!old_age.loud() && old_age.urgent);
+        let seen = shown.iter().find(|a| a.kind == Kind::RaidSeen).unwrap();
+        assert_eq!(seen.at, None, "a raid seen has no place");
+        let on_map = shown.iter().find(|a| a.kind == Kind::RaidersOnMap).unwrap();
+        assert_eq!(on_map.at, Some(Pos::new(5, 5, Z)));
+    }
+
+    #[test]
+    fn the_log_keeps_every_alert_in_order_with_its_date_and_filters_by_kind() {
+        let mut w = storied();
+        let mut watch = Watch::default();
+        let events: Vec<(Kind, Event)> = one_of_each(&w);
+        for (_, e) in &events {
+            watch.note(&w, std::slice::from_ref(e));
+        }
+        run(&mut w, &mut watch, 1);
+        let date = crate::hud::date_label(&w);
+        let all: Vec<_> = watch.log().collect();
+        assert_eq!(all.len(), events.len());
+        assert!(all.iter().all(|e| e.date == date));
+        let kinds: Vec<Kind> = all.iter().rev().map(|e| e.kind).collect();
+        let want: Vec<Kind> = events.iter().map(|e| e.0).collect();
+        assert_eq!(kinds, want, "oldest first when read backwards");
+
+        watch.settings_mut().toggle_shown(Kind::CitizenLost);
+        let shown: Vec<_> = watch.log().map(|e| e.kind).collect();
+        assert_eq!(shown.len(), events.len() - 2);
+        assert!(!shown.contains(&Kind::CitizenLost));
+        watch.settings_mut().toggle_shown(Kind::CitizenLost);
+        assert_eq!(watch.log().count(), events.len());
+        for kind in Kind::ALL {
+            watch.settings_mut().toggle_shown(kind);
+        }
+        assert_eq!(watch.log().count(), 0);
+    }
+
+    #[test]
+    fn a_state_alert_is_logged_when_it_appears_not_every_look() {
+        let mut w = world(2);
+        supply(&mut w, Pos::new(1, 1, Z), material::FOOD, 5);
+        let mut watch = Watch::default();
+        run(&mut w, &mut watch, IDLE_AFTER + 40);
+        let count = |watch: &Watch, kind| watch.log().filter(|e| e.kind == kind).count();
+        assert_eq!(
+            count(&watch, Kind::Supplies),
+            2,
+            "food and drink, once each"
+        );
+        assert_eq!(count(&watch, Kind::Idle), 1);
+        let before = watch.log().count();
+        run(&mut w, &mut watch, 50);
+        assert_eq!(watch.log().count(), before);
+    }
+
+    #[test]
+    fn settings_survive_a_save_and_a_bad_file_gives_the_defaults() {
+        let dir = std::env::temp_dir().join(format!("rl-alerts-{}", std::process::id()));
+        assert_eq!(Settings::load(&dir), Settings::default());
+        let mut s = Settings::default();
+        s.toggle_pause(Kind::FireStarted);
+        s.toggle_pause(Kind::RaidSeen);
+        s.toggle_shown(Kind::Idle);
+        s.save(&dir).unwrap();
+        assert_eq!(Settings::load(&dir), s);
+        assert_eq!(
+            Settings::from_text("pause 10\nnonsense"),
+            Settings::default()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

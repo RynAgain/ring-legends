@@ -34,6 +34,9 @@ pub(super) struct Fires {
     pub(super) left: BTreeMap<Pos, u8>,
     /// Some citizen is burnt and still healing.
     hot: bool,
+    /// An outbreak not yet announced: the first tile lit. Announced on
+    /// the next step, since a step clears the events its commands made.
+    pub(super) fresh: Option<Pos>,
 }
 
 impl World {
@@ -70,6 +73,8 @@ impl World {
         let Some(area) = area.clamped(self.map.size()) else {
             return;
         };
+        let outbreak = on && self.fires.left.is_empty();
+        let mut first = None;
         for p in area.positions() {
             if !on {
                 self.fires.left.remove(&p);
@@ -80,7 +85,17 @@ impl World {
                     BARE_STEPS
                 };
                 self.fires.left.insert(p, steps);
+                first.get_or_insert(p);
             }
+        }
+        if let (true, Some(at)) = (outbreak, first) {
+            self.fires.fresh = Some(at);
+        }
+    }
+
+    pub(super) fn announce_fire(&mut self) {
+        if let Some(at) = self.fires.fresh.take() {
+            self.events.push(Event::FireStarted { at });
         }
     }
 
