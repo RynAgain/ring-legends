@@ -575,4 +575,30 @@ mod tests {
         assert_eq!(pixels_per_region(Window::whole(257)), 2);
         assert_eq!(pixels_per_region(w), 21);
     }
+
+    #[test]
+    fn a_realm_border_is_tinted_harder_than_its_inside() {
+        let (atlas, overlay) = worlds().next().unwrap();
+        let size = atlas.size;
+        let blend = |cell: (u32, u32), share: f32| {
+            let at = ((cell.1 * size + cell.0) * 4) as usize;
+            let tint = faction_color(overlay.owner_at(cell).unwrap());
+            [0, 1, 2].map(|c| {
+                (f32::from(overlay.base[at + c]) * (1.0 - share) + f32::from(tint[c]) * share) as u8
+            })
+        };
+        let (mut edge, mut inside) = (0, 0);
+        for cell in (0..size).flat_map(|y| (0..size).map(move |x| (x, y))) {
+            let Some(f) = overlay.owner_at(cell) else {
+                continue;
+            };
+            let on_edge = around(size, cell)
+                .filter(|n| n.0 == cell.0 || n.1 == cell.1)
+                .any(|n| overlay.owner_at(n) != Some(f));
+            let share = if on_edge { BORDER_TINT } else { TINT };
+            assert_eq!(overlay.cell_colour(cell), blend(cell, share));
+            if on_edge { edge += 1 } else { inside += 1 }
+        }
+        assert!(edge > 0 && inside > 0);
+    }
 }
