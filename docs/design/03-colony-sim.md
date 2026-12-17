@@ -105,7 +105,7 @@ Building up should not need scaffolding. In DF, reaching a spot one or two level
 - **Safe to work from.** Stone, ore or anything else a job drops lands beside the worker and never hurts them, and the step never tips.
 - **Not a way through.** A placed stool or ladder is only for the worker using it. It is not a stair: nobody paths over it, and raiders cannot use it. Sieges may bring their own ladders later (see War and invasions).
 - **Planning shows it.** A job that needs a step shows it on hover and in the why panel ("needs a ladder"). If the colony has none, the job waits and says so; it is not dropped.
-- **What it unlocks.** Digging out ceilings and the level above, building walls on the level above, picking fruit from fruit trees, and building floors and roofs, which come in the same step (Ryan), since a vertical build needs somewhere to stand.
+- **What it unlocks.** Digging out ceilings and the level above, building walls on the level above, picking fruit from fruit trees and berries from tall bushes (fruit trees and berry bushes come with plants by biome, in the same step, so what grows depends on where the colony is), and building floors and roofs, which come in the same step (Ryan), since a vertical build needs somewhere to stand.
 - Not built yet. Planned after sprint 2.
 
 ## War and invasions
@@ -124,7 +124,7 @@ The colony is a fortress and will be besieged, so it needs ways to hold.
 
 - **Defences are self-contained systems** fed like workshops. A ballista takes wood; one citizen at its workshop side makes ammunition, and an operator loads and fires it. No ammunition, no shots; no operator, no shots.
 - **Mechanisms** are built pieces wired to a lever: bridges that raise and lower, spike traps, and more later. Pulling a lever is a job a citizen walks to.
-- **Piston wall** (new, no DF equivalent; the successor to dropping bridges on invaders). A wall piece wired to a lever that, when pulled, shoots out 1 to 3 tiles at once (set on its page) and crushes whoever stands there. The crushed leave only gore and the items they carried, pushed to the nearest free tile outside the crush zone. Pulled again, it slides back. Whether it spares citizens standing in the way, or crushes anyone as DF's bridges did, is still open.
+- **Piston wall** (new, no DF equivalent; the successor to dropping bridges on invaders). A wall piece wired to a lever that, when pulled, shoots out 1 to 3 tiles at once (set on its page) and crushes whoever stands there. The crushed leave only gore and the items they carried, pushed to the nearest free tile outside the crush zone. Pulled again, it slides back. Each piston wall has a Safety setting on its page, on by default: while it is on, the wall will not fire with a citizen in the zone and the lever's page says why ("Citizen in the way"). Turned off, it crushes anyone, as DF's bridges did (Ryan).
 - Not built yet. They come after the first playtest, with sieges.
 
 ## Threats and combat
