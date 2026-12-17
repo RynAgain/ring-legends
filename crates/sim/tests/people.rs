@@ -241,7 +241,7 @@ fn the_world_off_the_map_lives_on_but_leaves_citizens_to_the_colony() {
     let (len, living) = (reg.len(), reg.living().len());
     let mut rng = Rng::new(9);
     for _ in 0..60 {
-        reg.pass_year(&mut rng, &kept);
+        reg.pass_year(&mut rng, &kept, &[]);
     }
     for (&id, was) in kept.iter().zip(&before) {
         let p = reg.get(id);

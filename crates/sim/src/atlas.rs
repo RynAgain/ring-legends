@@ -4,7 +4,8 @@
 //! temperature from latitude and height. Only `+ - * /` and `sqrt` are used
 //! on floats, so a seed gives the same map on every machine.
 
-use crate::people::Register;
+use crate::history::Happened;
+use crate::people::{HISTORY_YEARS, Register};
 use crate::settlement::{
     Faction, Relations, Settlement, SuccessionLaw, form_factions, form_warren_factions,
     place_towns, place_warrens,
@@ -212,7 +213,8 @@ impl Atlas {
             })
             .collect();
         atlas.settlements = towns.into_iter().chain(warrens).collect();
-        atlas.people = Register::seeded_lineage(seed, &founders);
+        let (people, mut rng) = Register::genesis(seed, &founders);
+        atlas.people = people;
         atlas.people.warrens = atlas
             .settlements
             .iter()
@@ -221,8 +223,22 @@ impl Atlas {
             .map(|(i, _)| i as crate::SettlementId)
             .collect();
         atlas.choose_laws();
+        atlas.record_settling();
         atlas.crown_rulers();
+        for _ in 0..HISTORY_YEARS {
+            let rulers = crate::rule::rulers(&atlas.factions);
+            atlas.people.pass_year(&mut rng, &[], &rulers);
+            crate::rule::succeed(&mut atlas.people, &mut atlas.factions);
+        }
         atlas
+    }
+
+    /// Every town and warren stands from year 0: history makes no later
+    /// foundings, so this is where each one's story starts.
+    fn record_settling(&mut self) {
+        for place in 0..self.settlements.len() as crate::SettlementId {
+            self.people.history.push(0, Happened::Settled { place });
+        }
     }
 
     /// Each faction keeps its people's law, one time in ten another. Goblin
@@ -268,6 +284,16 @@ impl Atlas {
                 ruler
             };
             self.factions[f].ruler = ruler;
+            if let Some(person) = ruler {
+                self.people.history.push(
+                    self.people.year,
+                    Happened::Crowned {
+                        realm: f as crate::FactionId,
+                        person,
+                        at: seat,
+                    },
+                );
+            }
         }
     }
 

@@ -304,7 +304,7 @@ fn demons_are_not_a_folk_of_realms_do_not_age_and_never_pair() {
             .unwrap();
         let mut rng = sim::Rng::new(5);
         for _ in 0..400 {
-            reg.pass_year(&mut rng, &[]);
+            reg.pass_year(&mut rng, &[], &[]);
         }
         assert!(reg.get(demon).alive());
         assert_eq!(reg.get(demon).partner, None);
@@ -565,7 +565,7 @@ fn a_living_ruler_stays_and_the_ruler_is_in_the_hash() {
 }
 
 #[test]
-fn every_world_with_two_realms_has_an_elf_realm_and_its_first_ruler_is_the_king() {
+fn every_world_with_two_realms_has_an_elf_realm_crowned_the_king_in_year_zero() {
     for seed in 0..300 {
         let a = Atlas::generate(seed, ATLAS_SIZES[0]);
         let first = a
@@ -574,16 +574,22 @@ fn every_world_with_two_realms_has_an_elf_realm_and_its_first_ruler_is_the_king(
             .position(|f| f.folk == Folk::Elf)
             .expect("an elf realm");
         let king = a.first_elven_king.expect("a king");
-        assert_eq!(a.factions[first].ruler, Some(king));
+        let crowned = a
+            .people
+            .history
+            .entries()
+            .iter()
+            .find_map(|e| match e.what {
+                sim::Happened::Crowned { realm, person, .. } if realm as usize == first => {
+                    Some((e.year, person))
+                }
+                _ => None,
+            });
+        assert_eq!(crowned, Some((0, king)), "seed {seed}");
         let k = a.people.get(king);
         assert_eq!(k.sex, sim::Sex::Male);
         assert_eq!(k.folk, Folk::Elf);
-        assert!(k.alive());
-        assert_eq!(
-            k.home,
-            sim::Home::Town(a.factions[first].towns[0]),
-            "seed {seed}"
-        );
+        assert_eq!(k.allegiance, sim::Allegiance::Faction(first as u16));
         assert_eq!(WorldMap::new(&a, (0, 0)).first_elven_king, Some(king));
     }
 }

@@ -1,6 +1,7 @@
 mod alerts;
 mod founding;
 mod hud;
+mod legends;
 mod motion;
 mod newworld;
 mod pages;
@@ -303,6 +304,8 @@ enum Panel {
     Work,
     /// Burrows, and which citizen is held to which.
     Burrows,
+    /// The world's history, by year, with names that open pages.
+    History,
 }
 
 const PIECES: [Piece; 13] = [
@@ -437,7 +440,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 45] = [
+const KEYS: [(When, KeyCode, Action, &str); 46] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -551,6 +554,12 @@ const KEYS: [(When, KeyCode, Action, &str); 45] = [
         KeyCode::F7,
         Action::Panel(Panel::Burrows),
         "Show or hide the burrows: areas citizens are held to",
+    ),
+    (
+        When::Always,
+        KeyCode::F8,
+        Action::Panel(Panel::History),
+        "Show or hide the history of the world: who ruled, who moved",
     ),
     (When::Always, KeyCode::F5, Action::QuickSave, "Quicksave"),
     (
@@ -756,6 +765,8 @@ enum Action {
     /// Steps back one level: a drag, help, the side panel, a category's
     /// tools, the tool, then the selection (see 16).
     Back,
+    /// A click in the history panel.
+    History(legends::Act),
     /// Shows or hides the key list.
     ToggleHelp,
     /// Sends a new group of settlers to a lost colony.
@@ -1021,6 +1032,8 @@ struct View {
     /// Category whose tools the toolbar shows.
     category: Option<Category>,
     panel: Option<Panel>,
+    /// Where the reader of the history panel is.
+    legends: legends::State,
     /// The page open in the world panel; none shows the list.
     world_page: Option<hud::WorldPage>,
     /// The treaty an envoy is sent to ask for.
@@ -1104,6 +1117,8 @@ impl View {
             self.site_page = None;
         } else if self.world_page.is_some() {
             self.world_page = None;
+        } else if self.panel == Some(Panel::History) && self.legends.can_back() {
+            self.legends.step_back();
         } else if self.panel.is_some() {
             self.panel = None;
         } else if self.category.is_some() {
@@ -1215,6 +1230,7 @@ impl View {
             | Action::NextRecipe
             | Action::Shop(..)
             | Action::GiveRoom(..)
+            | Action::History(_)
             | Action::Link(_) => {}
             Action::PickLink(at, link) => {
                 self.site_page = Some(hud::SitePage::Workshop(at));
@@ -1460,6 +1476,7 @@ impl View {
             | Action::SendEnvoy
             | Action::Shop(..)
             | Action::GiveRoom(..)
+            | Action::History(_)
             | Action::Link(_) => false,
             Action::PickLink(_, link) => self.linking == Some(link),
         }
@@ -1665,6 +1682,7 @@ fn main() {
             newworld::plugin,
             site::plugin,
             founding::plugin,
+            legends::plugin,
         ))
         .add_systems(OnEnter(Screen::Playing), setup)
         .add_systems(OnExit(Screen::Playing), leave_play)
@@ -1705,6 +1723,8 @@ enum Screen {
     Site,
     Founding,
     Playing,
+    /// A saved world's history, read from the title screen.
+    Legends,
 }
 
 type Drawn = Or<(With<Sprite>, With<Node>, With<Camera>)>;
@@ -1942,6 +1962,7 @@ fn bar_buttons() -> Vec<(Action, &'static str)> {
         (Action::Panel(Panel::World), "World (F4)"),
         (Action::Panel(Panel::Work), "Work (F6)"),
         (Action::Panel(Panel::Burrows), "Burrows (F7)"),
+        (Action::Panel(Panel::History), "History (F8)"),
         (Action::ToggleHelp, "Help (F1)"),
         (Action::QuickSave, "Save (F5)"),
         (Action::QuickLoad, "Load (F9)"),
@@ -2066,6 +2087,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         linking: None,
         category: None,
         panel: None,
+        legends: legends::State::default(),
         world_page: None,
         offer: TreatyKind::Trade,
         envoy: None,
@@ -2401,6 +2423,15 @@ fn button_color(active: bool, hovered: bool) -> Color {
 /// Carries out an action from a key or a button. Saving and loading touch
 /// the disk, so they are handled here rather than in the view.
 fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
+    if let Action::History(act) = action {
+        match act {
+            legends::Act::Close => view.panel = None,
+            _ => view
+                .legends
+                .apply(act, &legends::names_of_world(&sim.world), true),
+        }
+        return;
+    }
     if action == Action::CycleEnvoy {
         let adults = View::adults(&sim.world);
         let at = view
@@ -2444,6 +2475,7 @@ fn ui_buttons(
     mut sim: ResMut<Sim>,
     mut next: ResMut<NextState<Screen>>,
     mut buttons: Query<(&Hovered, &UiButton, &mut BackgroundColor)>,
+    wheel: Res<AccumulatedMouseScroll>,
 ) {
     view.pointer_on_ui = false;
     let mut clicked = None;
@@ -2457,6 +2489,10 @@ fn ui_buttons(
     }
     if mouse.just_pressed(MouseButton::Left) || mouse.just_pressed(MouseButton::Right) {
         view.editing = None;
+    }
+    if wheel.delta.y != 0.0 && view.pointer_on_ui && view.panel == Some(Panel::History) {
+        let rows = -(wheel.delta.y.signum() as i32);
+        clicked = Some(Action::History(legends::Act::Nudge(rows)));
     }
     match clicked {
         Some(Action::Menu) => match sim.autosave() {
@@ -3430,6 +3466,7 @@ fn hud(
             | Action::Shop(..)
             | Action::PickLink(..)
             | Action::GiveRoom(..)
+            | Action::History(_)
             | Action::Link(_) => continue,
         };
         if text.0 != s {
@@ -3557,6 +3594,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         ],
         Panel::Work => work_lines(&sim.world),
         Panel::Burrows => burrow_lines(&sim.world),
+        Panel::History => Vec::new(),
         Panel::World => std::iter::once((None, "World (F4)".to_string()))
             .chain(
                 hud::world_lines(&sim.world)
@@ -3679,10 +3717,27 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
         match view.panel {
             Some(Panel::Work) => return work_rows(&sim.world),
             Some(Panel::Burrows) => return burrow_rows(&sim.world, view.burrow),
+            Some(Panel::History) => return history_rows(&sim.world, view),
             _ => {}
         }
     }
     side_lines(sim, view).into_iter().map(|l| vec![l]).collect()
+}
+
+/// The history reader's rows, each cell clicking through to its action.
+fn history_rows(world: &World, view: &View) -> Vec<PanelRow> {
+    let names = legends::names_of_world(world);
+    view.legends
+        .rows(&names, true)
+        .into_iter()
+        .map(|row| {
+            let first = |i| i == 0;
+            row.iter()
+                .enumerate()
+                .map(|(i, c)| (c.act.map(Action::History), c.spaced(first(i))))
+                .collect()
+        })
+        .collect()
 }
 
 /// The cell text for a labor a citizen holds at `level`, or does not.
@@ -3819,6 +3874,11 @@ fn side_panel(
         return;
     };
     let now = side_rows(&sim, &view);
+    let reading = view.panel == Some(Panel::History) && view.site_page.is_none();
+    let width = if reading { Val::Px(460.0) } else { Val::Auto };
+    if node.width != width {
+        node.width = width;
+    }
     let display = if now.is_empty() {
         Display::None
     } else {
@@ -3843,7 +3903,7 @@ fn side_panel(
                         ..default()
                     },
                 );
-                let width = if row.len() > 1 {
+                let width = if row.len() > 1 && !reading {
                     Val::Px(if j == 0 {
                         190.0
                     } else {
@@ -3857,7 +3917,10 @@ fn side_panel(
                         .spawn((
                             Hovered::default(),
                             Node {
-                                padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                                padding: UiRect::axes(
+                                    Val::Px(if reading { 3.0 } else { 8.0 }),
+                                    Val::Px(3.0),
+                                ),
                                 width,
                                 ..default()
                             },
@@ -3873,6 +3936,11 @@ fn side_panel(
         let line = commands
             .spawn(Node {
                 flex_direction: FlexDirection::Row,
+                flex_wrap: if reading {
+                    FlexWrap::Wrap
+                } else {
+                    FlexWrap::NoWrap
+                },
                 ..default()
             })
             .add_children(&cells)
@@ -4391,6 +4459,75 @@ mod tests {
                 .level(),
             5
         );
+    }
+
+    fn history_sim() -> Sim {
+        let atlas = sim::Atlas::generate(5, 65);
+        let plan = founding::Plan::standard(&atlas.people, 3);
+        site_sim(&atlas, (30, 30), AREA, &plan)
+    }
+
+    #[test]
+    fn the_history_is_reachable_by_clicking_and_opens_names() {
+        assert!(
+            bar_buttons()
+                .iter()
+                .any(|b| b.0 == Action::Panel(Panel::History))
+        );
+        let mut sim = history_sim();
+        let mut view = test_view();
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::History));
+        assert_eq!(view.panel, Some(Panel::History));
+        let rows = side_rows(&sim, &view);
+        let click = |rows: &[PanelRow], want: &str| {
+            rows.iter()
+                .flatten()
+                .find_map(|(a, t)| (t.trim() == want).then_some(*a)?)
+                .unwrap_or_else(|| panic!("no {want} button"))
+        };
+        dispatch(&mut view, &mut sim, click(&rows, "Realms"));
+        assert_eq!(view.legends.page(), legends::Page::Realms);
+        let rows = side_rows(&sim, &view);
+        let realm = rows[2][0].0.expect("a realm name is a button");
+        dispatch(&mut view, &mut sim, realm);
+        assert!(matches!(
+            view.legends.page(),
+            legends::Page::Of(sim::Subject::Realm(_))
+        ));
+        let colony = side_rows(&sim, &view);
+        assert!(colony.iter().any(|r| r.iter().any(|c| c.0.is_some())));
+        view.act(Action::Back);
+        assert_eq!(view.legends.page(), legends::Page::Realms);
+        assert_eq!(view.panel, Some(Panel::History), "back steps one page");
+        view.act(Action::Back);
+        assert_eq!(view.panel, None, "then the panel closes");
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::History));
+        dispatch(&mut view, &mut sim, Action::History(legends::Act::Close));
+        assert_eq!(view.panel, None, "Close is a button too");
+    }
+
+    #[test]
+    fn the_history_key_is_f8_and_the_colony_page_lists_its_own_founding() {
+        assert!(
+            KEYS.iter()
+                .any(|k| (k.1, k.2) == (KeyCode::F8, Action::Panel(Panel::History)))
+        );
+        let mut sim = history_sim();
+        for _ in 0..2 * sim::DAY_TICKS {
+            sim.world.step();
+        }
+        let mut view = test_view();
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::History));
+        dispatch(
+            &mut view,
+            &mut sim,
+            Action::History(legends::Act::Go(legends::Page::Of(sim::Subject::Colony))),
+        );
+        let lines: Vec<String> = side_rows(&sim, &view)
+            .iter()
+            .map(|r| r.iter().map(|c| c.1.as_str()).collect::<String>())
+            .collect();
+        assert!(lines.iter().any(|l| l.contains("founded")), "{lines:?}");
     }
 
     #[test]
@@ -5114,6 +5251,7 @@ mod tests {
             linking: None,
             category: None,
             panel: None,
+            legends: legends::State::default(),
             world_page: None,
             offer: TreatyKind::Trade,
             envoy: None,
