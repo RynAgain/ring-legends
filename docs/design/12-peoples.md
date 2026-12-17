@@ -17,7 +17,7 @@ The five folk kinds below are common fantasy words, not anyone's property. Their
 | Home | Preferred biomes and whether they live above or below ground |
 | Temperament | Starting weights for personality traits (see 03), and values the civ starts with |
 | Skills | A learning bonus on a few skills, never a ban on any |
-| Language | Phoneme set and grammar for names (see 02) |
+| Language | Its own tongue: sounds, roots and rules for names (see Languages and names) |
 | Look | Body template, head shape, skin, hair and eye colours for the sprite |
 
 ## Attributes
@@ -82,6 +82,26 @@ Each mix is one def: an animal stock plus its modifiers, still adding up to zero
 | Cat | Agility +2, Focus +1, Endurance −2, Presence −1 | Lands falls with no injury from one level |
 
 A mod adds a stock with one more def. Perks come from a fixed list in code (dark sight, speed on a ground kind, carry factor, sleep pattern, diet, lifespan factor, fall safety, warning range), so a new stock reuses them without new code.
+
+## Languages and names
+
+Every people names its people, its places and the things it makes in its own tongue, so a name tells you who made or named it (Ryan). Today every name comes from one shared syllable table (`people.rs` `word`); this replaces it with one language per folk.
+
+| Folk | How names sound | Examples of the feel |
+|---|---|---|
+| Men | A mix of English and German roots and compounds: given names and family names from both, town names from plain compounds | Aldric Hollowmere, Greta Steinhof, Brackford, Eichenwald |
+| Elves | A made-up tongue of our own: soft, flowing, vowel-rich, long names with meaning | (invented, see rule below) |
+| Dwarves | A made-up tongue of our own: hard consonants, short heavy syllables, clan names that are compounds of stone and craft | (invented) |
+| Orcs | A made-up tongue of our own: blunt, guttural, short | (invented) |
+| Wildblood | A made-up tongue per stock, close to the sounds of the animal kin | (invented) |
+| Goblins | English, crude: some joking, some just rotten (lore below) | Fartbucket, Snotgrub, Ditchlicker, Rotgut |
+
+- **Our own tongues, never borrowed.** Elvish, dwarvish, orcish and the wildblood tongues are invented for Ring Legends: their own sounds, word roots and rules, never taken from Tolkien, D&D, Warhammer or any other setting, and no names lifted from them (see the IP rules in 00).
+- **Each tongue is real enough to mean something.** A small dictionary of roots (stone, river, star, iron, home, old, red...) with rules for putting them together, so "Silverwater" in Men's speech has an elvish and a dwarvish form, and a translation can be shown on hover. Names are built from roots, not random syllables.
+- **What gets named in it.** People (given and family or clan names), settlements, realms, the things they make (artifacts, books, masterwork items), and later places on the map named by whoever lives nearest.
+- **Goblins.** Names are new to goblins and mean little to them. The words Men called them by stuck and became their names, so goblin names are crude English: some meant as jokes, some plain insults. Warrens and goblin realms are named the same way. Kept crude, not hateful: no slurs, nothing about real-world groups.
+- **Mixed families.** A child is named in the tongue of the people they take (see Mixed families); a family name passes on as it is.
+- **Determinism.** Names stay seeded as now, from the history seed.
 
 ## Mixed families
 
