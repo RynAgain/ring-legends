@@ -23,6 +23,18 @@ fn busy() -> World {
         let at = Pos::new(rng.range_i32(0, SIDE), rng.range_i32(0, SIDE), Z);
         w.submit(Command::PlantTree { at, grown: true });
     }
+    for (i, kind) in sim::PlantKind::ALL.into_iter().cycle().take(15).enumerate() {
+        let at = Pos::new(1 + i as i32 * 2, 14, Z);
+        w.submit(Command::PlantWild {
+            at,
+            kind,
+            grown: i % 3 != 0,
+        });
+    }
+    w.submit(Command::MarkForage {
+        area: Area::new(Pos::new(0, 14, Z), Pos::new(SIDE - 1, 14, Z)),
+        on: true,
+    });
     for (material, x) in [
         (material::FOOD, 2),
         (material::DRINK, 3),

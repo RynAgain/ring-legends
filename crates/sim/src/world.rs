@@ -13,6 +13,7 @@ mod hunt;
 mod items;
 mod mechanism;
 mod needs;
+mod plants;
 mod raid;
 mod rooms;
 mod rulers;
@@ -63,6 +64,9 @@ pub use mechanism::{
     Trap,
 };
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
+pub use plants::{
+    BERRIES_PER_PICK, Forage, PICK_TICKS, PICK_TRIPS_PER_PASS, Plant, PlantKind, REGROW_DAYS,
+};
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
 pub use trees::{
     CROWDED, FELL_TICKS, FELL_TRIPS_PER_PASS, Fell, GROW_PERIOD, GROWN_AT, SAPLING_WOOD,
@@ -109,6 +113,7 @@ pub struct Citizen {
     pub carry: Option<Carry>,
     pub hunt: Option<Hunt>,
     pub farm: Option<Farm>,
+    pub forage: Option<Forage>,
     /// The lever the citizen is walking to pull.
     pub pull: Option<Pos>,
     /// Arrival order, counting from 0 for the first citizen ever.
@@ -155,6 +160,7 @@ impl Citizen {
             && self.carry.is_none()
             && self.hunt.is_none()
             && self.farm.is_none()
+            && self.forage.is_none()
             && self.pull.is_none()
             && self.envoy.is_none()
     }
@@ -349,6 +355,11 @@ pub struct World {
     workshops: BTreeMap<Pos, Workshop>,
     trees: BTreeMap<Pos, Tree>,
     trees_version: u64,
+    /// Wild plants by tile, kept apart from the trees that are felled.
+    plants: BTreeMap<Pos, Plant>,
+    plants_version: u64,
+    /// Berry bushes the Gather order is on.
+    forage_marks: BTreeSet<Pos>,
     farms: BTreeMap<Pos, Plot>,
     farms_version: u64,
     items: Store<Item>,
@@ -445,6 +456,9 @@ impl World {
             workshops: BTreeMap::new(),
             trees: BTreeMap::new(),
             trees_version: 0,
+            plants: BTreeMap::new(),
+            plants_version: 0,
+            forage_marks: BTreeSet::new(),
             farms: BTreeMap::new(),
             farms_version: 0,
             items: Store::new(),
@@ -687,6 +701,7 @@ impl World {
                     }
                 }
                 if !labors.contains(Labors::FARMING) {
+                    self.drop_forage(citizen);
                     self.drop_farm(citizen);
                 }
             }
@@ -734,6 +749,8 @@ impl World {
                 }
             }
             Command::MarkTrees { area, on } => self.mark_trees(area, on),
+            Command::MarkForage { area, on } => self.mark_forage(area, on),
+            Command::PlantWild { at, kind, grown } => self.plant_wild(at, kind, grown),
             Command::MarkAnimals { area, order } => self.mark_animals(area, order),
             Command::SetAllowed {
                 at,
@@ -907,6 +924,7 @@ impl World {
             self.assign_fells();
             self.assign_hunts();
             self.assign_farms();
+            self.assign_forage();
         }
         self.labor_round = None;
     }
@@ -1127,6 +1145,10 @@ impl World {
                 self.work_farm(cid);
                 continue;
             }
+            if citizen.forage.is_some() {
+                self.work_forage(cid);
+                continue;
+            }
             if citizen.pull.is_some() {
                 self.work_pull(cid);
                 continue;
@@ -1277,6 +1299,7 @@ impl World {
         self.drop_fell(cid);
         self.drop_hunt(cid);
         self.drop_farm(cid);
+        self.drop_forage(cid);
         self.drop_pull(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
@@ -1392,6 +1415,7 @@ impl World {
                 c.carry.is_some(),
                 c.hunt.is_some(),
                 c.farm.is_some(),
+                c.forage.is_some(),
                 c.pull.is_some(),
             ];
             if roles.iter().filter(|&&r| r).count() > 1 {
@@ -1432,6 +1456,7 @@ impl World {
             .and_then(|()| self.trees_consistent())
             .and_then(|()| self.hunts_consistent())
             .and_then(|()| self.farms_consistent())
+            .and_then(|()| self.plants_consistent())
             .map_err(|at| Violation::RoomsMismatch { at })?;
         self.mechs_consistent()
             .map_err(|at| Violation::MechanismMismatch { at })?;
@@ -1773,6 +1798,25 @@ impl World {
             h.pos(p);
             h.write(u64::from(t.growth) << 1 | u64::from(t.marked));
             h.write(t.feller.map_or(u64::MAX, |c| u64::from(c.index())));
+        }
+        for (&p, plant) in &self.plants {
+            h.pos(p);
+            h.write(
+                (plant.kind as u64) << 32
+                    | u64::from(plant.age) << 16
+                    | u64::from(plant.rest) << 1
+                    | u64::from(plant.ripe),
+            );
+            h.write(plant.picker.map_or(u64::MAX, |c| u64::from(c.index())));
+        }
+        for &p in &self.forage_marks {
+            h.pos(p);
+        }
+        for (_, c) in self.citizens.iter() {
+            if let Some(f) = c.forage {
+                h.pos(f.bush);
+                h.write(u64::from(f.progress));
+            }
         }
         for (&p, &f) in &self.planned_sites {
             h.pos(p);

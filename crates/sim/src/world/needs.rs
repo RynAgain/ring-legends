@@ -40,7 +40,7 @@ impl Need {
     pub fn left_after(self, m: MaterialId) -> u16 {
         match m {
             material::CURED => 1_000,
-            material::MEAT | material::SUNROOT | material::DIMCAP => 1_500,
+            material::MEAT | material::SUNROOT | material::DIMCAP | material::BERRIES => 1_500,
             _ => 0,
         }
     }
@@ -63,6 +63,7 @@ pub const EDIBLE: &[MaterialId] = &[
     material::MEAT,
     material::SUNROOT,
     material::DIMCAP,
+    material::BERRIES,
 ];
 
 pub const NEEDS: [NeedDef; 3] = [

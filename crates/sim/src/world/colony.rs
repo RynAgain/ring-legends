@@ -85,6 +85,7 @@ impl World {
             carry: None,
             hunt: None,
             farm: None,
+            forage: None,
             pull: None,
             arrived: self.spawned,
             person,
@@ -127,6 +128,7 @@ impl World {
     /// the rest of the register lives a year off the map.
     pub(super) fn pass_day(&mut self) {
         self.chronicle_founding();
+        self.grow_plants();
         let year = self.people.year;
         let mut rng = Rng::mixed(self.tick ^ AGE_SALT);
         let mut dying = Vec::new();

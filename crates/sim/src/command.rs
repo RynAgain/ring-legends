@@ -428,6 +428,18 @@ pub enum Command {
         area: Area,
         on: bool,
     },
+    /// Marks the berry bushes in the area for gathering, or unmarks the
+    /// bushes in it.
+    MarkForage {
+        area: Area,
+        on: bool,
+    },
+    /// Puts a wild plant on the map, as the ground of a site starts with.
+    PlantWild {
+        at: Pos,
+        kind: crate::PlantKind,
+        grown: bool,
+    },
     /// Sets the standing order of the workshop at `at`: how many units of
     /// its product the colony keeps. 0 ends it.
     SetKeep {

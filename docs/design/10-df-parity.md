@@ -71,7 +71,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | More furniture: bookcases, displays, offering places, slabs, traction benches | Match | M3 (slabs, traction), M5 (offering), M6 (bookcase, display) | |
 | Room value and quality | Match | M3 | Shown live while you build |
 | Zones: meeting area, bedroom, dormitory, dining hall, office | Improve | M2 | Stamps place, furnish and zone rooms in bulk, and a housing policy assigns them (see 11). Citizens claim a free bed on first sleep, couples share, manual choices win |
-| Zones: pen and pasture, pit and pond, garbage dump, water source, fishing, fruit gathering, sand and clay collection | Match | M2 (garbage, water, fruit), M3 (rest) | |
+| Zones: pen and pasture, pit and pond, garbage dump, water source, fishing, fruit gathering, sand and clay collection | Match | M2 (garbage, water, fruit), M3 (rest) | Started: the Gather order (Orders, drag an area) sends a farmer to pick ripe berries from wild bushes; tree fruit waits for ladders. |
 | Zones: hospital, tomb, barracks, archery range, dungeon, animal training | Match | M3 (hospital, tomb, training), M5 (dungeon), M7 (barracks, archery) | |
 | Room value from furniture, floors and walls; overlapping rooms | Improve | M2 | Value shown live while you build |
 | Burrows: assign citizens, limit workshop material sourcing to a burrow | Match | M2 | Also used for civilian alerts. In: painting, assigning, work and bed limits. Material sourcing limit still to do |

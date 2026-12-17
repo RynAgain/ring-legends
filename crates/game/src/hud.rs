@@ -199,6 +199,9 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             s += ", being worked";
         }
     }
+    if let Some(plant) = world.plants().get(&p) {
+        s += &plant_text(world, p, plant);
+    }
     if let Some(tree) = world.trees().get(&p) {
         s += if tree.grown() { ", tree" } else { ", sapling" };
         if tree.marked {
@@ -742,6 +745,7 @@ pub(crate) fn stock_text(sim: &Sim) -> String {
         ("Meat", &[material::MEAT]),
         ("Carcasses", &[material::CARCASS]),
         ("Crops", &[material::SUNROOT, material::DIMCAP]),
+        ("Berries", &[material::BERRIES]),
         ("Seeds", &[material::SUNROOT_SEED, material::DIMCAP_SEED]),
         ("Drink", &[material::DRINK]),
         ("Brew", &[material::BREW]),
@@ -853,4 +857,37 @@ pub(crate) fn stage_name(stage: Stage) -> &'static str {
         Stage::Urgent => "urgent",
         Stage::Critical => "critical",
     }
+}
+
+/// What the hover box says of a wild plant: its kind, how grown it is and
+/// whether its fruit is ripe, and that tree fruit has to wait for ladders.
+pub(crate) fn plant_text(world: &World, p: Pos, plant: &sim::Plant) -> String {
+    let mut s = format!(", {}", plant.kind.name());
+    if !plant.grown() {
+        return s + ", young";
+    }
+    let season = world.season();
+    let fruiting = !matches!(plant.kind, sim::PlantKind::Grass | sim::PlantKind::Shrub);
+    if plant.kind.bears_in(season) {
+        s += if plant.ripe { ", ripe" } else { ", not ripe" };
+    } else if fruiting {
+        s += if season == sim::Season::Winter {
+            ", bare"
+        } else {
+            ", no fruit yet"
+        };
+    } else if season == sim::Season::Winter {
+        s += ", brown";
+    }
+    if plant.ripe && !plant.kind.pickable() {
+        s += ", fruit cannot be picked yet: waits for ladders";
+    }
+    if world.marked_plants().contains(&p) {
+        s += if plant.picker.is_some() {
+            ", being picked"
+        } else {
+            ", marked for gathering"
+        };
+    }
+    s
 }
