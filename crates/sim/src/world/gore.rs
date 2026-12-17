@@ -179,3 +179,27 @@ impl World {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Command, Map, Pos, Shape, Tile, World, material};
+
+    #[test]
+    fn a_cleaners_progress_is_part_of_the_state_hash() {
+        let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+        let at = Pos::new(1, 1, 5);
+        map.set(at, Tile::new(material::STONE, Shape::Floor));
+        map.reveal_from([at]);
+        let mut w = World::new(map);
+        w.submit(Command::SpawnCitizen { at });
+        w.apply_pending();
+        w.gore.insert(at, 0);
+        w.scrub.insert(at);
+        let (cid, _) = w.citizens.iter().next().unwrap();
+        w.citizens.get_mut(cid).unwrap().clean = Some(Clean { at, progress: 3 });
+        let before = w.state_hash();
+        w.citizens.get_mut(cid).unwrap().clean = Some(Clean { at, progress: 4 });
+        assert_ne!(w.state_hash(), before);
+    }
+}

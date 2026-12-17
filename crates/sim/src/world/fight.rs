@@ -758,4 +758,79 @@ pub(super) mod tests {
             Err(crate::Violation::RaidStalled { party: 77 })
         );
     }
+
+    /// A one-tile-wide lane from x 0 to 12 with a loop around x 5, a linked
+    /// trap in the lane at x 5, and a raider at x 10 on its way off the map.
+    fn lane_with_a_linked_trap() -> World {
+        use crate::{MechKind, Shape, Tile};
+        let band = scene(0, 1);
+        let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+        for x in 0..=12 {
+            map.set(Pos::new(x, 5, Z), Tile::new(material::STONE, Shape::Floor));
+        }
+        for x in 3..=7 {
+            map.set(Pos::new(x, 4, Z), Tile::new(material::STONE, Shape::Floor));
+        }
+        map.reveal_from([Pos::new(0, 5, Z)]);
+        let mut w = World::new(map);
+        w.set_migration(false);
+        w.world_map = band.world_map;
+        w.people = band.people;
+        w.raiders = band.raiders;
+        w.bands = band.bands;
+        let (trap, lever) = (Pos::new(5, 5, Z), Pos::new(12, 5, Z));
+        for (at, kind) in [(trap, MechKind::Trap), (lever, MechKind::Lever)] {
+            w.submit(Command::PlaceMechanism {
+                area: crate::Area::single(at),
+                kind,
+            });
+            w.apply_pending();
+        }
+        w.submit(Command::LinkLever {
+            lever,
+            target: trap,
+            on: true,
+        });
+        w.apply_pending();
+        w.bands[0].routed = true;
+        let id = w.raiders.id_at(0).unwrap();
+        w.raiders.get_mut(id).unwrap().pos = Pos::new(10, 5, Z);
+        w
+    }
+
+    #[test]
+    fn a_leaving_raider_walks_straight_over_a_linked_trap_that_citizens_go_round() {
+        let trap = Pos::new(5, 5, Z);
+        let mut w = lane_with_a_linked_trap();
+        let mut stepped = false;
+        for _ in 0..400 {
+            w.step();
+            stepped |= w.raiders.iter().any(|(_, r)| r.pos == trap);
+        }
+        assert!(w.raiders.iter().next().is_none(), "the raider got away");
+        assert!(stepped, "the raider took the short way over the trap");
+
+        let mut w = lane_with_a_linked_trap();
+        let id = w.raiders.id_at(0).unwrap();
+        w.raiders.remove(id);
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(10, 5, Z),
+        });
+        w.apply_pending();
+        w.submit(Command::Designate {
+            area: crate::Area::single(Pos::new(0, 4, Z)),
+            order: crate::DigOrder::new(crate::DigKind::Floor),
+        });
+        w.apply_pending();
+        let mut stepped = false;
+        for _ in 0..400 {
+            w.step();
+            stepped |= w.citizens.iter().any(|(_, c)| c.pos == trap);
+            if w.citizens.iter().any(|(_, c)| c.pos.x <= 1) {
+                break;
+            }
+        }
+        assert!(w.citizens.iter().any(|(_, c)| c.pos.x <= 1), "got there");
+        assert!(!stepped, "the citizen went round the trap");
+    }
 }
