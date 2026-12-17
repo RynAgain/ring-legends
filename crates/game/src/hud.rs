@@ -4,14 +4,19 @@
 use super::*;
 use sim::{Citizen, MaterialId, Tile};
 
-/// The one line along the top of the window.
+/// The big date at the top left, for example "Spring 4, Year 251".
+pub(crate) fn date_label(world: &World) -> String {
+    format!(
+        "{} {}, Year {}",
+        season_name(world.season()),
+        world.day(),
+        world.year()
+    )
+}
+
+/// The line along the top of the window, after the date.
 pub(crate) fn top_line(sim: &Sim, view: &View) -> String {
     let world = &sim.world;
-    let speed = if sim.paused {
-        "PAUSED".to_string()
-    } else {
-        format!("Speed {}", sim.speed + 1)
-    };
     let depth = match view.z - sim.surface {
         0 => "Surface".to_string(),
         d if d < 0 => format!("{} below the surface", -d),
@@ -23,10 +28,7 @@ pub(crate) fn top_line(sim: &Sim, view: &View) -> String {
         false => supply(Need::Thirst).to_string(),
     };
     format!(
-        "{} day {}, year {}     {speed}     {depth}     Citizens {}     Food {}     Drink {drink}",
-        season_name(world.season()),
-        world.day(),
-        world.year(),
+        "{depth}     Citizens {}     Food {}     Drink {drink}",
         world.citizens().len(),
         supply(Need::Hunger),
     )

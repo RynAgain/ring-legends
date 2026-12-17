@@ -18,7 +18,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
-use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -61,6 +61,12 @@ const AUTOSAVE_TICKS: u64 = sim::SEASON_TICKS;
 const MAX_CATCH_UP: f32 = 0.1;
 const MIN_ZOOM: f32 = 0.25;
 const MAX_ZOOM: f32 = 4.0;
+/// Scale change for one wheel notch or one zoom button click.
+const ZOOM_STEP: f32 = 1.2;
+/// Pixels of trackpad scrolling that count as one wheel notch.
+const PIXELS_PER_NOTCH: f32 = 40.0;
+/// Most notches one frame can zoom, so a flick cannot jump the whole range.
+const MAX_NOTCHES_PER_FRAME: f32 = 3.0;
 const PAN_SPEED: f32 = 700.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -871,6 +877,13 @@ enum Action {
     ToggleBlueprint,
     ToggleBrush,
     Edit(Field),
+    /// Pauses or resumes the game.
+    TogglePause,
+    /// Runs the game at speed 1, 2 or 3 (0, 1 or 2 here).
+    Speed(usize),
+    /// One wheel notch of zoom, from the buttons.
+    ZoomIn,
+    ZoomOut,
     /// Turns a labor on or off for the selected citizen.
     ToggleLabor(Labors),
     /// Next priority of one labor for one citizen: off, then 1 to 7.
@@ -1117,6 +1130,8 @@ struct View {
     /// Camera scale: world units per screen pixel.
     zoom: f32,
     zoom_request: Option<f32>,
+    /// Wheel notches of zoom waiting for the camera, from the buttons.
+    zoom_notches: f32,
     stamps: Vec<Stamp>,
     /// Index of the current stamp in `stamps`.
     stamp: usize,
@@ -1316,6 +1331,9 @@ impl View {
                 self.typed.clear();
             }
             Action::PickBurrow(id) => self.burrow = Some(id),
+            Action::ZoomIn => self.zoom_notches += 1.0,
+            Action::ZoomOut => self.zoom_notches -= 1.0,
+            Action::TogglePause | Action::Speed(_) => {}
             Action::ToggleLabor(_)
             | Action::WorkCell(..)
             | Action::NewBurrow
@@ -1591,6 +1609,10 @@ impl View {
             | Action::Goto(_)
             | Action::QuickSave
             | Action::QuickLoad
+            | Action::TogglePause
+            | Action::Speed(_)
+            | Action::ZoomIn
+            | Action::ZoomOut
             | Action::Menu => false,
             Action::PriorityDown
             | Action::PriorityUp
@@ -1625,6 +1647,24 @@ impl View {
             Action::Piston(..) => false,
         }
     }
+}
+
+/// Wheel notches in one frame's scroll. A mouse wheel reports lines (one
+/// per notch); a macOS trackpad reports pixels, many per frame.
+fn scroll_notches(delta: f32, unit: MouseScrollUnit) -> f32 {
+    let notches = match unit {
+        MouseScrollUnit::Line => delta,
+        MouseScrollUnit::Pixel => delta / PIXELS_PER_NOTCH,
+    };
+    notches.clamp(-MAX_NOTCHES_PER_FRAME, MAX_NOTCHES_PER_FRAME)
+}
+
+/// Camera scale and position after zooming in by `notches` (out when
+/// negative). `offset` is the pointer's distance from the screen centre in
+/// pixels, y up; the world point under it stays under it.
+fn zoom_step(scale: f32, centre: Vec2, offset: Vec2, notches: f32) -> (f32, Vec2) {
+    let new = (scale * ZOOM_STEP.powf(-notches)).clamp(MIN_ZOOM, MAX_ZOOM);
+    (new, centre + offset * (scale - new))
 }
 
 /// Percent shown for a camera scale: 100% is one pixel per pixel.
@@ -1775,6 +1815,9 @@ struct SelectMarker;
 struct StampGhost;
 #[derive(Component)]
 struct Hud;
+/// The big date at the top left.
+#[derive(Component)]
+struct DateLabel;
 #[derive(Component)]
 struct HelpPanel;
 #[derive(Component)]
@@ -2098,6 +2141,22 @@ fn reclaim() -> Command {
     }
 }
 
+/// Pause and the three speeds, in the top bar.
+const CLOCK_BUTTONS: [(Action, &str); 4] = [
+    (Action::TogglePause, "Pause (Space)"),
+    (Action::Speed(0), "1"),
+    (Action::Speed(1), "2"),
+    (Action::Speed(2), "3"),
+];
+
+/// Level and zoom, with zoom out and in, at the right of the top bar.
+const FIELD_BUTTONS: [(Action, &str); 4] = [
+    (Action::Edit(Field::Level), ""),
+    (Action::ZoomOut, "-"),
+    (Action::Edit(Field::Zoom), ""),
+    (Action::ZoomIn, "+"),
+];
+
 /// The buttons of the bottom row, in order.
 fn bar_buttons() -> Vec<(Action, &'static str)> {
     let mut bar = vec![(Action::Tool(Tool::Select), "Select (Esc)")];
@@ -2224,6 +2283,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         keys_taken: false,
         zoom: 1.0,
         zoom_request: None,
+        zoom_notches: 0.0,
         stamps: {
             let mut library = stamps::starter();
             if let Some(dir) = stamps::user_dir() {
@@ -2264,17 +2324,21 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         SelectMarker,
     ));
 
-    let fields = [
-        (Action::Edit(Field::Level), ""),
-        (Action::Edit(Field::Zoom), ""),
-    ];
+    let clock = button_row(
+        &mut commands,
+        &Node {
+            column_gap: Val::Px(4.0),
+            ..default()
+        },
+        &CLOCK_BUTTONS,
+    );
     let fields = button_row(
         &mut commands,
         &Node {
             column_gap: Val::Px(6.0),
             ..default()
         },
-        &fields,
+        &FIELD_BUTTONS,
     );
     commands
         .spawn((
@@ -2290,14 +2354,34 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
             },
             BackgroundColor(PANEL),
         ))
-        .with_child((
-            Text::new(""),
-            TextFont {
-                font_size: FontSize::Px(15.0),
-                ..default()
-            },
-            Hud,
-        ))
+        .with_children(|bar| {
+            bar.spawn((
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(22.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(1.0, 0.9, 0.55)),
+                Node {
+                    margin: UiRect::right(Val::Px(18.0)),
+                    ..default()
+                },
+                DateLabel,
+            ));
+            bar.spawn((
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(15.0),
+                    ..default()
+                },
+                Node {
+                    flex_grow: 1.0,
+                    ..default()
+                },
+                Hud,
+            ));
+        })
+        .add_child(clock)
         .add_child(fields);
 
     spawn_panels(&mut commands);
@@ -2556,6 +2640,18 @@ fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
         view.envoy = at.and_then(|i| adults.get((i + 1) % adults.len()).copied());
         return;
     }
+    match action {
+        Action::TogglePause => {
+            sim.paused = !sim.paused;
+            return;
+        }
+        Action::Speed(i) => {
+            sim.speed = i.min(SPEEDS.len() - 1);
+            sim.paused = false;
+            return;
+        }
+        _ => {}
+    }
     if let Action::SelectCitizen(id) = action
         && let Some(c) = sim.world.citizens().get(id)
     {
@@ -2672,7 +2768,12 @@ fn ui_buttons(
         if matches!(button.0, Action::Goto(_)) {
             continue;
         }
-        *color = BackgroundColor(button_color(view.active(button.0), hovered.get()));
+        let active = match button.0 {
+            Action::TogglePause => sim.paused,
+            Action::Speed(i) => sim.speed == i,
+            action => view.active(action),
+        };
+        *color = BackgroundColor(button_color(active, hovered.get()));
     }
 }
 
@@ -2741,15 +2842,14 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
         dispatch(&mut view, &mut sim, action);
     }
     if keys.just_pressed(KeyCode::Space) {
-        sim.paused = !sim.paused;
+        dispatch(&mut view, &mut sim, Action::TogglePause);
     }
     for (i, key) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3]
         .into_iter()
         .enumerate()
     {
         if keys.just_pressed(key) {
-            sim.speed = i;
-            sim.paused = false;
+            dispatch(&mut view, &mut sim, Action::Speed(i));
         }
     }
     let levels = sim.world.map().size().2;
@@ -2773,6 +2873,7 @@ fn camera_controls(
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
+    windows: Query<&Window>,
     sim: Res<Sim>,
     mut view: ResMut<View>,
     mut camera: Query<(&mut Transform, &mut Projection), With<MainCamera>>,
@@ -2798,9 +2899,34 @@ fn camera_controls(
             let step = scroll.delta.y.signum() as i32;
             view.z = (view.z + step).clamp(0, levels - 1);
         } else {
-            let factor = 1.1_f32.powf(-scroll.delta.y.clamp(-5.0, 5.0));
-            ortho.scale = (ortho.scale * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+            let offset = windows
+                .single()
+                .ok()
+                .and_then(|w| Some(pointer_offset(w.cursor_position()?, w.size())))
+                .unwrap_or(Vec2::ZERO);
+            let notches = scroll_notches(scroll.delta.y, scroll.unit);
+            let (scale, centre) = zoom_step(
+                ortho.scale,
+                transform.translation.truncate(),
+                offset,
+                notches,
+            );
+            ortho.scale = scale;
+            transform.translation.x = centre.x;
+            transform.translation.y = centre.y;
         }
+    }
+    if view.zoom_notches != 0.0 {
+        let notches = std::mem::take(&mut view.zoom_notches);
+        let (scale, centre) = zoom_step(
+            ortho.scale,
+            transform.translation.truncate(),
+            Vec2::ZERO,
+            notches,
+        );
+        ortho.scale = scale;
+        transform.translation.x = centre.x;
+        transform.translation.y = centre.y;
     }
 
     view.zoom = ortho.scale;
@@ -2822,6 +2948,12 @@ fn camera_controls(
         transform.translation.x -= motion.delta.x * scale;
         transform.translation.y += motion.delta.y * scale;
     }
+}
+
+/// Pointer distance from the screen centre in pixels, y up.
+fn pointer_offset(cursor: Vec2, window: Vec2) -> Vec2 {
+    let from_centre = cursor - window / 2.0;
+    Vec2::new(from_centre.x, -from_centre.y)
 }
 
 fn pointer(
@@ -3564,6 +3696,15 @@ fn hud(
     sim: Res<Sim>,
     view: Res<View>,
     mut top: Query<&mut Text, (With<Hud>, Without<ButtonLabel>, Without<Info>)>,
+    mut date: Query<
+        &mut Text,
+        (
+            With<DateLabel>,
+            Without<Hud>,
+            Without<ButtonLabel>,
+            Without<Info>,
+        ),
+    >,
     mut info: Query<(&mut Text, &ChildOf), (With<Info>, Without<ButtonLabel>, Without<Hud>)>,
     mut boxes: Query<&mut Node>,
     mut labels: Query<(&ButtonLabel, &mut Text), (Without<Hud>, Without<Info>)>,
@@ -3595,6 +3736,10 @@ fn hud(
                 "Zoom {} (Z)",
                 editing(Field::Zoom, format!("{:.0}%", zoom_percent(view.zoom)))
             ),
+            Action::TogglePause => {
+                format!("{} (Space)", if sim.paused { "Resume" } else { "Pause" })
+            }
+            Action::Speed(_) | Action::ZoomIn | Action::ZoomOut => continue,
             Action::ToggleLabor(labor) => {
                 let Some(label) = view
                     .selected
@@ -3663,6 +3808,9 @@ fn hud(
     };
     if let Ok(mut text) = top.single_mut() {
         set(&mut text, hud::top_line(&sim, &view));
+    }
+    if let Ok(mut text) = date.single_mut() {
+        set(&mut text, hud::date_label(&sim.world));
     }
     if let Ok((mut text, parent)) = info.single_mut() {
         let s = hud::info_text(&sim, &view);
@@ -4341,7 +4489,7 @@ mod tests {
             panel_lines(&bare, Panel::World)[1].1,
             "This colony has no map of the world"
         );
-        assert!(hud::top_line(&bare, &test_view()).starts_with("Spring day 1, year "));
+        assert!(hud::date_label(&bare.world).starts_with("Spring 1, Year "));
     }
 
     fn world_sim() -> Sim {
@@ -4744,6 +4892,119 @@ mod tests {
             .map(|r| r.iter().map(|c| c.1.as_str()).collect::<String>())
             .collect();
         assert!(lines.iter().any(|l| l.contains("founded")), "{lines:?}");
+    }
+
+    #[test]
+    fn the_date_label_is_big_plain_ascii() {
+        let sim = new_sim(1, AREA);
+        let label = hud::date_label(&sim.world);
+        assert!(label.is_ascii());
+        assert_eq!(
+            label,
+            format!("Spring {}, Year {}", sim.world.day(), sim.world.year())
+        );
+        assert!(!hud::top_line(&sim, &test_view()).contains("year"));
+    }
+
+    #[test]
+    fn pause_and_speed_buttons_are_in_the_top_bar_and_work() {
+        let actions: Vec<_> = CLOCK_BUTTONS.iter().map(|b| b.0).collect();
+        for want in [
+            Action::TogglePause,
+            Action::Speed(0),
+            Action::Speed(1),
+            Action::Speed(2),
+        ] {
+            assert!(actions.contains(&want));
+        }
+        let fields: Vec<_> = FIELD_BUTTONS.iter().map(|b| b.0).collect();
+        assert!(fields.contains(&Action::ZoomIn) && fields.contains(&Action::ZoomOut));
+        let mut sim = new_sim(1, AREA);
+        let mut view = test_view();
+        assert!(!sim.paused);
+        dispatch(&mut view, &mut sim, Action::TogglePause);
+        assert!(sim.paused);
+        dispatch(&mut view, &mut sim, Action::TogglePause);
+        assert!(!sim.paused);
+        dispatch(&mut view, &mut sim, Action::TogglePause);
+        dispatch(&mut view, &mut sim, Action::Speed(2));
+        assert_eq!(sim.speed, 2);
+        assert!(!sim.paused, "picking a speed resumes");
+        dispatch(&mut view, &mut sim, Action::Speed(1));
+        assert_eq!(sim.speed, 1);
+    }
+
+    #[test]
+    fn zoom_buttons_queue_one_notch_each() {
+        let mut view = test_view();
+        view.act(Action::ZoomIn);
+        view.act(Action::ZoomIn);
+        view.act(Action::ZoomOut);
+        assert_eq!(view.zoom_notches, 1.0);
+        assert!(!view.active(Action::ZoomIn));
+    }
+
+    #[test]
+    fn a_zoom_step_is_fixed_and_keeps_the_pointer_tile_put() {
+        let (scale, centre) = zoom_step(1.0, Vec2::ZERO, Vec2::ZERO, 1.0);
+        assert!((scale - 1.0 / ZOOM_STEP).abs() < 1e-6);
+        assert_eq!(centre, Vec2::ZERO);
+        let (scale, _) = zoom_step(1.0, Vec2::ZERO, Vec2::ZERO, -1.0);
+        assert!((scale - ZOOM_STEP).abs() < 1e-6);
+
+        let (centre, offset) = (Vec2::new(100.0, -50.0), Vec2::new(200.0, 80.0));
+        let before = centre + offset * 1.0;
+        let (scale, moved) = zoom_step(1.0, centre, offset, 2.0);
+        assert!(scale < 1.0);
+        let after = moved + offset * scale;
+        assert!((before - after).length() < 1e-3, "{before} {after}");
+        let (scale, moved) = zoom_step(1.0, centre, offset, -2.0);
+        assert!(scale > 1.0);
+        assert!((before - (moved + offset * scale)).length() < 1e-3);
+    }
+
+    #[test]
+    fn zoom_is_clamped_and_stops_moving_at_the_limit() {
+        let (scale, centre) = zoom_step(MIN_ZOOM, Vec2::ZERO, Vec2::new(50.0, 50.0), 3.0);
+        assert_eq!(scale, MIN_ZOOM);
+        assert_eq!(centre, Vec2::ZERO);
+        let (scale, centre) = zoom_step(MAX_ZOOM, Vec2::ZERO, Vec2::new(50.0, 50.0), -3.0);
+        assert_eq!(scale, MAX_ZOOM);
+        assert_eq!(centre, Vec2::ZERO);
+        let (scale, _) = zoom_step(1.0, Vec2::ZERO, Vec2::ZERO, 100.0);
+        assert_eq!(scale, MIN_ZOOM);
+    }
+
+    #[test]
+    fn mouse_lines_and_trackpad_pixels_both_make_notches() {
+        assert_eq!(scroll_notches(1.0, MouseScrollUnit::Line), 1.0);
+        assert_eq!(scroll_notches(-2.0, MouseScrollUnit::Line), -2.0);
+        assert_eq!(
+            scroll_notches(PIXELS_PER_NOTCH, MouseScrollUnit::Pixel),
+            1.0
+        );
+        assert_eq!(
+            scroll_notches(PIXELS_PER_NOTCH / 4.0, MouseScrollUnit::Pixel),
+            0.25
+        );
+        assert_eq!(
+            scroll_notches(5000.0, MouseScrollUnit::Pixel),
+            MAX_NOTCHES_PER_FRAME
+        );
+        assert_eq!(
+            scroll_notches(-50.0, MouseScrollUnit::Line),
+            -MAX_NOTCHES_PER_FRAME
+        );
+    }
+
+    #[test]
+    fn the_pointer_offset_is_from_the_centre_with_y_up() {
+        let window = Vec2::new(800.0, 600.0);
+        assert_eq!(pointer_offset(Vec2::new(400.0, 300.0), window), Vec2::ZERO);
+        assert_eq!(
+            pointer_offset(Vec2::new(500.0, 100.0), window),
+            Vec2::new(100.0, 200.0)
+        );
     }
 
     #[test]
@@ -5460,6 +5721,7 @@ mod tests {
             keys_taken: false,
             zoom: 1.0,
             zoom_request: None,
+            zoom_notches: 0.0,
             stamps: stamps::starter(),
             stamp: 0,
             status: None,
