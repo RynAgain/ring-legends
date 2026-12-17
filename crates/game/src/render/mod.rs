@@ -174,6 +174,15 @@ pub struct Decor {
     pub tree: Option<TreeLook>,
     pub plot: Option<PlotLook>,
     pub item: Option<ItemLook>,
+    pub mech: Option<MechLook>,
+}
+
+/// A placed lever, bridge or trap. `on` is thrown for a lever, raised for
+/// a bridge and ready for a trap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MechLook {
+    pub kind: sim::MechKind,
+    pub on: bool,
 }
 
 /// The first item lying on a tile, and whether more lie under it.
@@ -376,6 +385,19 @@ pub fn lay_items(
     let sx = map.size().0;
     for (p, look) in items.filter(|(p, _)| p.z == z) {
         decor[(p.y * sx + p.x) as usize].item = Some(look);
+    }
+}
+
+/// Adds levers, bridges and traps on level `z` to `decor`.
+pub fn lay_mechs(
+    map: &Map,
+    decor: &mut [Decor],
+    mechs: impl Iterator<Item = (Pos, MechLook)>,
+    z: i32,
+) {
+    let sx = map.size().0;
+    for (p, look) in mechs.filter(|(p, _)| p.z == z) {
+        decor[(p.y * sx + p.x) as usize].mech = Some(look);
     }
 }
 

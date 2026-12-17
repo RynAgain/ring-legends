@@ -6,11 +6,12 @@
 use super::pixel::{
     DIGIT_BACK, GLYPH, OPEN_DARK, PX, SPRITE, STOCKPILE_HATCH, UNKNOWN, UNREACHABLE_BACK,
     animal_sprite, citizen_sprite, dig_color, digit_pixel, fleck, goods_color, goods_pixel,
-    is_ramp_glyph, is_stair_glyph, item_pixel, material_color, mix, noise, piece_frame,
+    is_ramp_glyph, is_stair_glyph, item_pixel, material_color, mech_pixel, mix, noise, piece_frame,
     piece_pixel, plot_pixel, scale, shade_leaf, tree_pixel, tree_shadow, zone_color,
 };
 use super::{
-    Around, Art, CitizenLook, Decor, Goods, ItemLook, Mark, PlotLook, Rgb, TreeLook, shore_banks,
+    Around, Art, CitizenLook, Decor, Goods, ItemLook, Mark, MechLook, PlotLook, Rgb, TreeLook,
+    shore_banks,
 };
 use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Species, Tile, ZoneKind, material};
 use std::collections::HashMap;
@@ -48,6 +49,7 @@ enum Layer {
     Site(Piece),
     Goods(Goods),
     Item(ItemLook),
+    Mech(MechLook),
     Mark(Mark),
 }
 
@@ -212,6 +214,7 @@ impl Art for Baked {
             decor.piece.map(Layer::Piece),
             decor.site.map(Layer::Site),
             decor.goods.map(Layer::Goods),
+            decor.mech.map(Layer::Mech),
             decor.item.map(Layer::Item),
             decor.mark.map(Layer::Mark),
         ];
@@ -305,6 +308,11 @@ fn bake_layer(layer: Layer) -> Overlay {
             let ring = dx <= 3 || dy <= 3 || dx >= PX - 4 || dy >= PX - 4;
             (inside && ring && (dx + dy) % 4 < 2).then_some((goods_color(material::BLOCK), 204))
         }),
+        Layer::Site(Piece::Mechanism(_)) => overlay(|dx, dy| {
+            let ring = dx <= 3 || dy <= 3 || dx >= PX - 4 || dy >= PX - 4;
+            (ring && (dx + dy) % 4 < 2).then_some((goods_color(material::STONE), 204))
+        }),
+        Layer::Mech(look) => overlay(move |dx, dy| mech_pixel(look, dx, dy).map(|c| (c, 255))),
         Layer::Goods(goods) => overlay(|dx, dy| goods_pixel(goods, dx, dy).map(|c| (c, 255))),
         Layer::Item(item) => overlay(|dx, dy| item_pixel(item, dx, dy).map(|c| (c, 255))),
         Layer::Mark(mark) => {

@@ -1,7 +1,7 @@
 use crate::{
     AnimalId, AnimalOrder, CitizenId, CropKind, FactionId, Furniture, Housing, ItemId, ItemKind,
-    JobId, Link, MaterialId, Need, PartyId, PersonId, Piece, Pos, Purpose, Quality, SettlementId,
-    Species, Stamp, TreatyKind, ZoneId, ZoneKind,
+    JobId, Link, MaterialId, MechKind, Need, PartyId, PersonId, Piece, Pos, Purpose, Quality,
+    SettlementId, Species, Stamp, TreatyKind, ZoneId, ZoneKind,
 };
 
 #[derive(
@@ -356,6 +356,31 @@ pub enum Command {
     PlanWall {
         area: Area,
     },
+    /// Puts a lever, bridge or spike trap down at once on every tile of
+    /// the area it fits, for testing and embarking.
+    PlaceMechanism {
+        area: Area,
+        kind: MechKind,
+    },
+    /// A construction site for a lever, bridge or spike trap on each tile
+    /// of the area it fits. Builders bring a mechanism made at a
+    /// stonecutter, and what else the piece takes.
+    PlanMechanism {
+        area: Area,
+        kind: MechKind,
+    },
+    /// Links the lever at `lever` to the bridge or trap at `target`, or
+    /// cuts the link.
+    LinkLever {
+        lever: Pos,
+        target: Pos,
+        on: bool,
+    },
+    /// Queues a pull of the lever at `lever`: the nearest free adult
+    /// walks to it and throws it.
+    PullLever {
+        lever: Pos,
+    },
     /// Sets how many orders the workshop at `at` still has to make.
     SetOrders {
         at: Pos,
@@ -570,6 +595,14 @@ pub enum Event {
     Built {
         at: Pos,
         piece: Piece,
+    },
+    /// A citizen threw the lever at `at`.
+    LeverPulled {
+        at: Pos,
+    },
+    /// A spike trap fired at `at`.
+    TrapSprung {
+        at: Pos,
     },
     /// A workshop finished an order and left its product on the bench.
     Crafted {

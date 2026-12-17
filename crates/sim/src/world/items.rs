@@ -29,15 +29,19 @@ pub enum ItemKind {
     Barrel,
     Pick,
     Axe,
+    /// A trigger and catch cut from stone, set into every lever, bridge
+    /// and trap.
+    Mechanism,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 5] = [
+    pub const ALL: [ItemKind; 6] = [
         ItemKind::Chair,
         ItemKind::Table,
         ItemKind::Barrel,
         ItemKind::Pick,
         ItemKind::Axe,
+        ItemKind::Mechanism,
     ];
 }
 

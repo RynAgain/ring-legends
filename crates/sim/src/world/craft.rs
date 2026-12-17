@@ -111,6 +111,7 @@ const STONECUTTER: &[Recipe] = &[
     Recipe::bulk(material::STONE, 2, 60, material::BLOCK, 2),
     Recipe::item(material::STONE, 1, 80, ItemKind::Chair),
     Recipe::item(material::STONE, 2, 100, ItemKind::Table),
+    Recipe::item(material::STONE, 1, 80, ItemKind::Mechanism),
 ];
 const SMELTER: &[Recipe] = &[Recipe::bulk(material::ORE, 2, 80, material::METAL, 1)];
 const CARPENTER: &[Recipe] = &[

@@ -110,7 +110,12 @@ The colony is a fortress and will be besieged, so it needs ways to hold.
 
 - **Defences are self-contained systems** fed like workshops. A ballista takes wood; one citizen at its workshop side makes ammunition, and an operator loads and fires it. No ammunition, no shots; no operator, no shots.
 - **Mechanisms** are built pieces wired to a lever: bridges that raise and lower, spike traps, and more later. Pulling a lever is a job a citizen walks to.
-- Not built yet. They come after the first playtest, with sieges.
+- **Status.** Levers, bridges and spike traps are built; ballistas and other defences wait for sieges.
+  - The stonecutter makes a *mechanism* item from stone. A lever is one mechanism; a spike trap one mechanism and one metal; a bridge one mechanism plus a block or a plank a tile. A bridge goes over water, a gap or plain floor; a lever and a trap stand on floor.
+  - On a lever's page, "Link to..." then click bridges or traps (one lever drives several; Esc ends linking); "Pull lever" sends the nearest free adult citizen, ahead of normal work. A pull toggles the lever: linked bridges rise or lower, linked traps fire.
+  - A raised bridge is a wall. It waits while a citizen stands on it, and tells them to step off; raiders, animals and goods are moved to the nearest walkable tile. Lowering never waits.
+  - A trap unlinked fires when a raider steps on it (never a citizen); linked, only the lever fires it, and it hurts anyone on it. It resets after 300 ticks. Raiders do not avoid traps yet.
+  - The soak's `--mechanisms true` places, links and pulls them with raids on, and fails on a bridge or pull left waiting for 4,000 ticks.
 
 ## Threats and combat
 

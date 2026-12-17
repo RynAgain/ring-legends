@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{CitizenId, World};
+use super::{Citizen, CitizenId, World};
 use crate::{Area, Event, Labors, MaterialId, Pos};
 
 /// Units a citizen carries in one trip.
@@ -483,13 +483,18 @@ impl World {
     }
 
     pub(super) fn waiting(&self, labor: Labors) -> Waiting {
+        self.waiting_where(|_, c| self.takes(c, labor))
+    }
+
+    /// Idle citizens `fit` accepts, by tile and region.
+    pub(super) fn waiting_where(&self, fit: impl Fn(CitizenId, &Citizen) -> bool) -> Waiting {
         let mut waiting = Waiting {
             at: BTreeMap::new(),
             left: vec![0; self.reach.labels()],
         };
         for (cid, c) in self.citizens.iter() {
             if c.idle()
-                && self.takes(c, labor)
+                && fit(cid, c)
                 && let Some(r) = self.reach.region(&self.map, c.pos)
             {
                 waiting.at.entry(c.pos).or_default().push(cid);

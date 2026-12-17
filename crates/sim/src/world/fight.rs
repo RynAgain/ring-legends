@@ -67,6 +67,7 @@ impl World {
         self.trade_blows(&foes, &fighters);
         self.raiders_decide();
         self.raiders_move();
+        self.spring_traps();
         for band in &mut self.bands {
             band.age += 1;
         }
@@ -223,7 +224,7 @@ impl World {
         }
     }
 
-    fn slay_raider(&mut self, id: RaiderId) {
+    pub(super) fn slay_raider(&mut self, id: RaiderId) {
         let r = self.raiders.remove(id).expect("live");
         self.people.end(r.person, Gone::Died);
         match r.loot {
@@ -448,18 +449,18 @@ impl World {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::world::raid::Band;
     use crate::{ATLAS_SIZES, Allegiance, Atlas, Command, Home, Map, Purpose, WorldMap, material};
 
-    const Z: i32 = 10;
+    pub(in crate::world) const Z: i32 = 10;
     /// Near the middle of the one-chunk map.
-    const M: i32 = crate::CHUNK / 2;
+    pub(in crate::world) const M: i32 = crate::CHUNK / 2;
 
     /// A colony of `folk` adults near the middle and `raiders` raiders
     /// beside them, as one band that has just arrived.
-    fn scene(folk: usize, raiders: usize) -> World {
+    pub(in crate::world) fn scene(folk: usize, raiders: usize) -> World {
         let a = Atlas::generate(3, ATLAS_SIZES[0]);
         let site = (0..a.size * a.size)
             .map(|i| (i % a.size, i / a.size))

@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{CARRY, CitizenId, Furniture, ItemId, ItemKind, WorkshopKind, World};
+use super::{CARRY, CitizenId, Furniture, ItemId, ItemKind, MechKind, WorkshopKind, World};
 use crate::{Area, Event, Labors, MaterialId, Pos, Shape, Tile, material};
 
 /// What pieces are built from.
@@ -28,6 +28,7 @@ pub const BUILD_TRIPS_PER_PASS: usize = 8;
 pub enum Piece {
     Furniture(Furniture),
     Wall,
+    Mechanism(MechKind),
 }
 
 /// Part of a piece's cost: `amount` units of `materials` in any mix.
@@ -137,6 +138,17 @@ impl Piece {
                 amount: 4,
             }],
             Piece::Furniture(Furniture::Chair | Furniture::Table) => &[],
+            // Every mechanism brings a made mechanism with it. The spikes
+            // of a trap are metal, a bridge takes a block or a plank a tile.
+            Piece::Mechanism(MechKind::Lever) => &[],
+            Piece::Mechanism(MechKind::Trap) => &[Part {
+                materials: &[material::METAL],
+                amount: 1,
+            }],
+            Piece::Mechanism(MechKind::Bridge) => &[Part {
+                materials: &[material::BLOCK, material::WOOD],
+                amount: 1,
+            }],
         }
     }
 
@@ -145,6 +157,7 @@ impl Piece {
         match self {
             Piece::Furniture(Furniture::Chair) => Some(ItemKind::Chair),
             Piece::Furniture(Furniture::Table) => Some(ItemKind::Table),
+            Piece::Mechanism(_) => Some(ItemKind::Mechanism),
             _ => None,
         }
     }
@@ -158,6 +171,7 @@ impl Piece {
         match self {
             Piece::Furniture(f) => f.code(),
             Piece::Wall => u64::MAX,
+            Piece::Mechanism(kind) => 200 + kind as u64,
         }
     }
 }
@@ -248,11 +262,10 @@ impl World {
         &self.sites
     }
 
-    fn fits_site(&self, p: Pos) -> bool {
-        self.map
-            .get(p)
-            .is_some_and(|t| t.revealed() && t.shape() == Shape::Floor)
+    pub(super) fn fits_site(&self, p: Pos, piece: Piece) -> bool {
+        self.site_ground(p, piece)
             && !self.furniture.contains_key(&p)
+            && !self.mechs.contains_key(&p)
             && !self.sites.contains_key(&p)
             && !self.trees.contains_key(&p)
             && !self.farms.contains_key(&p)
@@ -260,7 +273,7 @@ impl World {
 
     pub(super) fn add_site(&mut self, p: Pos, piece: Piece) {
         let wet = piece != Piece::Furniture(Furniture::Well) || self.well_fits(p);
-        if wet && self.fits_site(p) {
+        if wet && self.fits_site(p, piece) {
             self.sites.insert(
                 p,
                 Site {
@@ -456,14 +469,15 @@ impl World {
                 break;
             }
             let site = self.sites[&p];
-            let Some(region) = self.reach.region(&self.map, p) else {
+            let reachable = self.site_stands(p).into_iter().find_map(|q| {
+                let region = self.reach.region(&self.map, q)?;
+                waiting.any_in(region).then_some((q, region))
+            });
+            let Some((stand, region)) = reachable else {
                 continue;
             };
-            if !waiting.any_in(region) {
-                continue;
-            }
             let (meet, fetch, item) = if site.supplied() {
-                (p, None, None)
+                (stand, None, None)
             } else if !site.wants_bulk() {
                 let kind = site.wanted_item().expect("not supplied");
                 let left = free.get_mut(&(region, kind));
@@ -472,7 +486,7 @@ impl World {
                 };
                 *left -= 1;
                 let mut path = std::mem::take(&mut self.scratch_path);
-                let found = self.item_for(p, kind, &mut path);
+                let found = self.item_for(stand, kind, &mut path);
                 self.scratch_path = path;
                 let (at, item) = found.expect("the region has a free item");
                 (
@@ -493,7 +507,7 @@ impl World {
                     continue;
                 }
                 let mut path = std::mem::take(&mut self.scratch_path);
-                let found = self.supply_for(p, |m| site.wanted(m), |_| true, &mut path);
+                let found = self.supply_for(stand, |m| site.wanted(m), |_| true, &mut path);
                 self.scratch_path = path;
                 let fetch = found.expect("the region has unreserved material");
                 *supplies
@@ -537,7 +551,8 @@ impl World {
                     self.drop_build(cid);
                     return;
                 }
-                let found = self.pick_up(cid, fetch, build.site);
+                let to = self.site_stand_near(build.site, at).unwrap_or(build.site);
+                let found = self.pick_up(cid, fetch, to);
                 self.citizens.get_mut(cid).expect("live").build = Some(Build {
                     fetch: Some(Fetch {
                         carrying: true,
@@ -549,7 +564,7 @@ impl World {
                     self.drop_build(cid);
                 }
             }
-            _ if at != build.site => self.drop_build(cid),
+            _ if !self.site_stands(build.site).contains(&at) => self.drop_build(cid),
             Some(fetch) => {
                 let site = self
                     .sites
@@ -622,7 +637,7 @@ impl World {
                             return;
                         }
                     },
-                    Piece::Furniture(_) => None,
+                    Piece::Furniture(_) | Piece::Mechanism(_) => None,
                 };
                 self.sites.remove(&build.site);
                 self.rooms_version += 1;
@@ -636,6 +651,13 @@ impl World {
                         }
                     }
                     Piece::Wall => self.raise_wall(build.site, landing.expect("found above")),
+                    Piece::Mechanism(kind) => {
+                        if let Some(item) = item {
+                            self.items.remove(item);
+                            self.goods_version += 1;
+                        }
+                        self.install_mechanism(build.site, kind);
+                    }
                 }
                 self.events.push(Event::Built {
                     at: build.site,
@@ -655,7 +677,7 @@ impl World {
             }
             self.lift_item(f.item);
             let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-            let to = build.site;
+            let to = self.site_stand_near(build.site, at).unwrap_or(build.site);
             let found = self.search.best(&self.map, at, &mut path, 0, |p| {
                 (p == to).then_some((0, ()))
             });
@@ -671,12 +693,12 @@ impl World {
             if found.is_none() {
                 self.drop_build(cid);
             }
-        } else if at == build.site {
+        } else if self.site_stands(build.site).contains(&at) {
             let item = self.items.get_mut(f.item).expect("live");
-            item.at = at;
+            item.at = build.site;
             item.carrier = None;
             self.sites
-                .get_mut(&at)
+                .get_mut(&build.site)
                 .expect("builds keep their site")
                 .item = Some(f.item);
             self.rooms_version += 1;
@@ -691,7 +713,7 @@ impl World {
     }
 
     /// The nearest tile someone standing on `p` can step to.
-    fn landing_beside(&mut self, p: Pos) -> Option<Pos> {
+    pub(super) fn landing_beside(&mut self, p: Pos) -> Option<Pos> {
         let mut path = std::mem::take(&mut self.scratch_path);
         let map = &self.map;
         let landing = self
@@ -707,10 +729,16 @@ impl World {
     /// Turns the floor at `p` into a wall of blocks. Anyone on it steps to
     /// `landing`, and so do the goods there.
     fn raise_wall(&mut self, p: Pos, landing: Pos) {
+        self.close_tile(p, Tile::new(material::BLOCK, Shape::Wall), landing);
+    }
+
+    /// Turns the walkable tile at `p` into `closed`, which nobody can
+    /// stand in. Anyone on it steps to `landing`, and so do the goods there.
+    pub(super) fn close_tile(&mut self, p: Pos, closed: Tile, landing: Pos) {
         if self.job_at.contains_key(&p) {
             self.cancel(Area::single(p));
         }
-        self.map.set(p, Tile::new(material::BLOCK, Shape::Wall));
+        self.map.set(p, closed);
         self.drain_tile(p);
         self.smother(p);
         self.map.reveal_from([p]);
@@ -733,7 +761,7 @@ impl World {
     /// site pointing at each other.
     pub(super) fn sites_consistent(&self) -> Result<(), Pos> {
         for (&p, site) in &self.sites {
-            let on_floor = self.map.get(p).is_some_and(|t| t.shape() == Shape::Floor);
+            let on_floor = self.site_ground(p, site.piece);
             let supplies = site.sound();
             let builder = site.builder.is_none_or(|cid| {
                 self.citizens
@@ -741,7 +769,12 @@ impl World {
                     .and_then(|c| c.build)
                     .is_some_and(|b| b.site == p)
             });
-            if !on_floor || self.furniture.contains_key(&p) || !supplies || !builder {
+            if !on_floor
+                || self.furniture.contains_key(&p)
+                || self.mechs.contains_key(&p)
+                || !supplies
+                || !builder
+            {
                 return Err(p);
             }
         }
