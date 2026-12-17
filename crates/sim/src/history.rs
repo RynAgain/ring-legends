@@ -25,9 +25,22 @@ pub enum Subject {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Happened {
-    /// A town or warren first stood (worldgen makes no later foundings).
+    /// A town or warren that stood from the first year.
     Settled {
         place: SettlementId,
+    },
+    /// A household left `from` and founded a town, which joined its realm.
+    Founded {
+        place: SettlementId,
+        from: SettlementId,
+        by: PersonId,
+        people: u16,
+    },
+    /// The ring called The One went to the next ruler when its holder died.
+    RingPassed {
+        realm: FactionId,
+        old: PersonId,
+        new: PersonId,
     },
     /// A realm's first ruler took the seat.
     Crowned {
@@ -178,6 +191,10 @@ impl Happened {
         let realm = |f: FactionId| who == Subject::Realm(f);
         match *self {
             Happened::Settled { place: p } => place(p),
+            Happened::Founded {
+                place: p, from, by, ..
+            } => place(p) || place(from) || person(by),
+            Happened::RingPassed { realm: f, old, new } => realm(f) || person(old) || person(new),
             Happened::Crowned {
                 realm: f,
                 person: p,
@@ -215,6 +232,9 @@ pub struct Names<'a> {
     pub settlements: &'a [Settlement],
     pub factions: &'a [Faction],
     pub first_king: Option<PersonId>,
+    /// Years of history worldgen ran, and the seed it ran from.
+    pub length: i32,
+    pub history_seed: u64,
 }
 
 impl Names<'_> {
@@ -313,6 +333,30 @@ impl Entry {
                     .realm(names, s.faction)
                     .text(".")
             }
+            Happened::Founded {
+                place,
+                from,
+                by,
+                people,
+            } => line
+                .text("The town of")
+                .place(names, place)
+                .text("was founded by")
+                .person(names, by, Some(from))
+                .text(format!(
+                    "and {}, who left their home to settle new ground in the",
+                    plural(people - 1, "other", "others")
+                ))
+                .realm(names, names.faction_of(place))
+                .text("."),
+            Happened::RingPassed { realm, old, new } => line
+                .text("The One, the ring of the First Elven King, passed from")
+                .person(names, old, None)
+                .text("to")
+                .person(names, new, None)
+                .text("who rules the")
+                .realm(names, realm)
+                .text("."),
             Happened::Crowned { realm, person, at } => {
                 let demon = names.person(person).demon;
                 let king = names.first_king == Some(person);

@@ -11,6 +11,7 @@ mod site;
 mod sitemap;
 mod stamps;
 mod title;
+mod watch;
 mod worlds;
 
 use bevy::asset::RenderAssetUsages;
@@ -1680,6 +1681,7 @@ fn main() {
         .add_plugins((
             title::plugin,
             newworld::plugin,
+            watch::plugin,
             site::plugin,
             founding::plugin,
             legends::plugin,
@@ -1720,6 +1722,8 @@ enum Screen {
     #[default]
     Title,
     NewWorld,
+    /// The history of a new world running, watched.
+    Watch,
     Site,
     Founding,
     Playing,

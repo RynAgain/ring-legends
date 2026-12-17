@@ -6,7 +6,7 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use crate::atlas::{Atlas, Biome, hash, place_name};
+use crate::atlas::{Atlas, Biome, hash, place_name, place_name_after};
 use crate::party::Party;
 use crate::people::{Folk, Home, PersonId};
 use crate::treaty::{Treaty, TreatyKind};
@@ -189,7 +189,10 @@ pub fn form_factions(seed: u64, towns: &mut [Settlement]) -> (Vec<Faction>, Rela
     let apart = |a: (u32, u32), b: (u32, u32)| a.0.abs_diff(b.0).max(a.1.abs_diff(b.1));
     let mut factions: Vec<Faction> = (0..count)
         .map(|f| Faction {
-            name: format!("Realm of {}", place_name(hash(seed, 23, f as i64, 0))),
+            name: format!(
+                "Realm of {}",
+                place_name_after(hash(seed, 23, f as i64, 0), "Realm of")
+            ),
             folk: Folk::Men,
             towns: Vec::new(),
             ruler: None,
@@ -331,7 +334,10 @@ pub fn form_warren_factions(
     let seats: Vec<Settlement> = warrens[..count].to_vec();
     let mut factions: Vec<Faction> = (0..count)
         .map(|f| Faction {
-            name: format!("Warrens of {}", place_name(hash(seed, 28, f as i64, 0))),
+            name: format!(
+                "Warrens of {}",
+                place_name_after(hash(seed, 28, f as i64, 0), "Warrens of")
+            ),
             folk: Folk::Goblin,
             towns: Vec::new(),
             ruler: None,
@@ -373,7 +379,7 @@ pub fn form_warren_factions(
 
 /// How well a region suits a town of Men; none for water, hills and
 /// mountains.
-fn town_score(atlas: &Atlas, x: u32, y: u32) -> Option<u32> {
+pub(crate) fn town_score(atlas: &Atlas, x: u32, y: u32) -> Option<u32> {
     let here = atlas.get(x, y);
     let base = match here.biome {
         Biome::Meadow => 4,
@@ -386,7 +392,7 @@ fn town_score(atlas: &Atlas, x: u32, y: u32) -> Option<u32> {
     Some(base + 3 * u32::from(here.river) + 2 * u32::from(coast))
 }
 
-fn neighbours(size: u32, x: u32, y: u32) -> impl Iterator<Item = (u32, u32)> {
+pub(crate) fn neighbours(size: u32, x: u32, y: u32) -> impl Iterator<Item = (u32, u32)> {
     (-1i64..=1)
         .flat_map(|dy| (-1i64..=1).map(move |dx| (dx, dy)))
         .filter(|&d| d != (0, 0))
@@ -428,6 +434,9 @@ pub struct WorldMap {
     /// The ruler of the first elf realm, who holds The One at the start of
     /// history (see 05); none in a world with no elf realm.
     pub first_elven_king: Option<PersonId>,
+    /// Years of history worldgen ran and the seed it ran from.
+    pub history_years: i32,
+    pub history_seed: u64,
     /// The tick each settlement last heard word of the colony, if it knows
     /// of it (see 14, "Word spreads").
     pub heard: Vec<Option<u64>>,
@@ -460,6 +469,8 @@ impl WorldMap {
                 .map(|f| if f.is_warren() { WARREN_STANDING } else { 0 })
                 .collect(),
             first_elven_king: atlas.first_elven_king,
+            history_years: atlas.years,
+            history_seed: atlas.history_seed,
             heard: vec![None; atlas.settlements.len()],
             famous_since: None,
             parties: Vec::new(),

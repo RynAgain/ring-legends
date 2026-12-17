@@ -4,12 +4,12 @@
 //! temperature from latitude and height. Only `+ - * /` and `sqrt` are used
 //! on floats, so a seed gives the same map on every machine.
 
-use crate::history::Happened;
+use crate::names_block::blocked;
 use crate::people::{HISTORY_YEARS, Register};
 use crate::settlement::{
-    Faction, Relations, Settlement, SuccessionLaw, form_factions, form_warren_factions,
-    place_towns, place_warrens,
+    Faction, Relations, Settlement, form_factions, form_warren_factions, place_towns, place_warrens,
 };
+use crate::worldgen::Worldgen;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -24,6 +24,10 @@ pub const MOUNTAINS_AT: u16 = 800;
 const LAKE_DEPTH: u16 = 8;
 /// Height of the land, before chains of mountains, past which it rises slowly.
 const HIGH_LAND: f32 = 0.7;
+/// Chains are a little lower than when one continent held all the land.
+const RIDGE_SCALE: f32 = 0.9;
+/// How much of the edge falloff chains ignore when they rise (0 to 0.5).
+const LIFT_FREED: f32 = 0.3;
 /// Share of the map below the sea before basins fill.
 const SEA_SHARE: f32 = 0.55;
 /// Land cells this many cells' worth of rain drain through carry a river,
@@ -97,7 +101,13 @@ pub struct Region {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Atlas {
+    /// The land seed: terrain, where towns can stand and who is near whom.
     pub seed: u64,
+    /// The history seed: peoples, laws, families and everything that
+    /// happened over the years (see 14, History seed).
+    pub history_seed: u64,
+    /// Years of history run so far; 0 for a bare land.
+    pub years: i32,
     pub size: u32,
     pub name: String,
     regions: Vec<Region>,
@@ -134,7 +144,24 @@ pub enum Water {
 pub const WATER_REACH: i64 = 2;
 
 impl Atlas {
+    /// A world whose land and history both come from `seed`, with the
+    /// default history length.
     pub fn generate(seed: u64, size: u32) -> Atlas {
+        Atlas::generate_with(seed, seed, size, HISTORY_YEARS)
+    }
+
+    /// A finished world: land from `land`, history from `history`.
+    pub fn generate_with(land: u64, history: u64, size: u32, years: i32) -> Atlas {
+        let mut run = Worldgen::start(Atlas::generate_land(land, size), history);
+        while run.year() < years {
+            run.step();
+        }
+        run.finish()
+    }
+
+    /// The land only, from the land seed alone: terrain, the towns' sites and
+    /// the realms they fall into by nearness. No people, no history.
+    pub fn generate_land(seed: u64, size: u32) -> Atlas {
         assert!(size >= 3, "a world needs at least 3 by 3 regions");
         let n = size as usize;
         let heights = shape(seed, size);
@@ -171,6 +198,8 @@ impl Atlas {
         }
         let mut atlas = Atlas {
             seed,
+            history_seed: 0,
+            years: 0,
             size,
             name: place_name(seed),
             regions,
@@ -188,113 +217,8 @@ impl Atlas {
         factions.extend(goblin_factions);
         atlas.relations = relations;
         atlas.factions = factions;
-        // Goblins live in warrens, so the realms of Men's neighbours are the
-        // other peoples.
-        let others: Vec<crate::Folk> = crate::Folk::ALL[1..]
-            .iter()
-            .copied()
-            .filter(|&f| f != crate::Folk::Goblin)
-            .collect();
-        let offset = (hash(seed, 25, 0, 0) % others.len() as u64) as usize;
-        let realms = atlas.factions.iter().filter(|f| !f.is_warren()).count();
-        for (f, faction) in atlas.factions.iter_mut().enumerate().take(realms).skip(1) {
-            faction.folk = others[(offset + f - 1) % others.len()];
-        }
-        // A world with two or more realms always has an elf realm.
-        if realms >= 2 && !atlas.factions.iter().any(|f| f.folk == crate::Folk::Elf) {
-            atlas.factions[1].folk = crate::Folk::Elf;
-        }
-        let founders: Vec<_> = towns
-            .iter()
-            .chain(&warrens)
-            .map(|town| {
-                let folk = atlas.factions[usize::from(town.faction)].folk;
-                (folk, crate::Allegiance::Faction(town.faction))
-            })
-            .collect();
         atlas.settlements = towns.into_iter().chain(warrens).collect();
-        let (people, mut rng) = Register::genesis(seed, &founders);
-        atlas.people = people;
-        atlas.people.warrens = atlas
-            .settlements
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.kind == crate::SettlementKind::Warren)
-            .map(|(i, _)| i as crate::SettlementId)
-            .collect();
-        atlas.choose_laws();
-        atlas.record_settling();
-        atlas.crown_rulers();
-        for _ in 0..HISTORY_YEARS {
-            let rulers = crate::rule::rulers(&atlas.factions);
-            atlas.people.pass_year(&mut rng, &[], &rulers);
-            crate::rule::succeed(&mut atlas.people, &mut atlas.factions);
-        }
         atlas
-    }
-
-    /// Every town and warren stands from year 0: history makes no later
-    /// foundings, so this is where each one's story starts.
-    fn record_settling(&mut self) {
-        for place in 0..self.settlements.len() as crate::SettlementId {
-            self.people.history.push(0, Happened::Settled { place });
-        }
-    }
-
-    /// Each faction keeps its people's law, one time in ten another. Goblin
-    /// realms are ruled by a demon and keep theirs.
-    fn choose_laws(&mut self) {
-        for f in 0..self.factions.len() {
-            let usual = SuccessionLaw::usual(self.factions[f].folk);
-            let mut rng = crate::Rng::mixed(hash(self.seed, 31, f as i64, 0));
-            let other = rng.chance(0.1) && !self.factions[f].is_warren();
-            let others: Vec<_> = SuccessionLaw::ALL
-                .into_iter()
-                .filter(|&l| l != usual)
-                .collect();
-            let pick = rng.range_i32(0, others.len() as i32) as usize;
-            self.factions[f].law = if other { others[pick] } else { usual };
-        }
-    }
-
-    /// Gives every faction its first ruler: a demon for each goblin
-    /// faction, an adult of the seat for the rest; the first elf realm's
-    /// is a man, the First Elven King.
-    fn crown_rulers(&mut self) {
-        let mut rng = crate::Rng::mixed(hash(self.seed, 30, 0, 0));
-        for f in 0..self.factions.len() {
-            let seat = self.factions[f].towns[0];
-            let allegiance = crate::Allegiance::Faction(f as crate::FactionId);
-            let ruler = if self.factions[f].is_warren() {
-                Some(
-                    self.people
-                        .add_demon(&mut rng, crate::Home::Town(seat), allegiance),
-                )
-            } else {
-                let king =
-                    self.first_elven_king.is_none() && self.factions[f].folk == crate::Folk::Elf;
-                let ruler = if king {
-                    self.people.first_king(seat, allegiance)
-                } else {
-                    self.people.first_ruler(seat, self.factions[f].folk, false)
-                };
-                if king {
-                    self.first_elven_king = ruler;
-                }
-                ruler
-            };
-            self.factions[f].ruler = ruler;
-            if let Some(person) = ruler {
-                self.people.history.push(
-                    self.people.year,
-                    Happened::Crowned {
-                        realm: f as crate::FactionId,
-                        person,
-                        at: seat,
-                    },
-                );
-            }
-        }
     }
 
     /// Settling on water is refused; everything else can be settled.
@@ -376,6 +300,24 @@ pub(crate) const CODAS: [&str; 9] = ["", "", "n", "r", "l", "th", "nd", "m", "st
 
 /// A name of two or three syllables from our own syllable tables.
 pub fn place_name(seed: u64) -> String {
+    place_name_after(seed, "")
+}
+
+/// Like [`place_name`], for a name that follows `before` ("Realm of"): the
+/// whole is checked against the blocked terms, and a hit draws again from a
+/// seed made from this one.
+pub fn place_name_after(seed: u64, before: &str) -> String {
+    (0..)
+        .map(|attempt| match attempt {
+            0 => seed,
+            n => hash(seed, 11, n, 0),
+        })
+        .map(place_name_once)
+        .find(|name| !blocked(&format!("{before}{name}")))
+        .expect("some name is clean")
+}
+
+fn place_name_once(seed: u64) -> String {
     let pick = |k: i64, n: usize| (hash(seed, 10, k, 0) % n as u64) as usize;
     let syllables = 2 + pick(0, 2);
     let mut out = String::new();
@@ -450,6 +392,7 @@ fn shape(seed: u64, size: u32) -> Vec<u16> {
     let scale = size as f32 / 129.0;
     let mid = (size - 1) as f32 / 2.0;
     let (ridge_cell, ridge_power, spurs) = mountain_style(seed);
+    let masses = landmasses(seed);
     let mut out = Vec::with_capacity(n * n);
     for y in 0..n {
         for x in 0..n {
@@ -467,14 +410,26 @@ fn shape(seed: u64, size: u32) -> Vec<u16> {
             // Warping the distance to the edge keeps the coast from tracing a circle.
             let wx = layered(seed, 5, fx, fy, 56.0 * scale, 2) - 0.5;
             let wy = layered(seed, 6, fx, fy, 56.0 * scale, 2) - 0.5;
-            let (dx, dy) = ((fx - mid) / mid + wx * 0.5, (fy - mid) / mid + wy * 0.5);
-            let edge = (dx * dx + dy * dy).sqrt().min(1.0);
+            let (px, py) = ((fx - mid) / mid + wx * 0.5, (fy - mid) / mid + wy * 0.5);
+            // Distance to the nearest landmass's middle, 1 at its shore.
+            let edge = masses
+                .iter()
+                .map(|&(cx, cy, radius)| {
+                    let (dx, dy) = (px - cx, py - cy);
+                    (dx * dx + dy * dy).sqrt() / radius
+                })
+                .fold(f32::MAX, f32::min)
+                .min(1.0);
             let land = 0.66 + (base - 0.5) * 1.5 - edge * edge * 0.5;
-            let lift = ((land - 0.42) * 4.0).clamp(0.0, 1.0);
+            // Chains are lifted by how far inland a place is, not by the
+            // edge falloff, so the main range is not drawn to the middle.
+            let lift = ((land + edge * edge * LIFT_FREED - 0.42) * 4.0).clamp(0.0, 1.0);
             // The highest ground comes from the chains, not from one tall
             // middle, so a world can hold several ranges.
             let land = land.min(HIGH_LAND) + (land - HIGH_LAND).max(0.0) * 0.25;
-            let h = land * 0.8 + 0.04 + ridge * ridge * ridge * ridge * ridge_power * lift;
+            let h = land * 0.8
+                + 0.04
+                + ridge * ridge * ridge * ridge * ridge_power * RIDGE_SCALE * lift;
             out.push((h.clamp(0.0, 0.999) * 1000.0) as i32);
         }
     }
@@ -492,6 +447,54 @@ fn shape(seed: u64, size: u32) -> Vec<u16> {
             if rim { h.min(SEA_LEVEL - 1) } else { h }
         })
         .collect()
+}
+
+/// Where the land stands: `(x, y, radius)` of each landmass, in halves of the
+/// map's width from its middle. Half of all worlds are one continent, a
+/// quarter are two, a quarter an archipelago of several islands.
+fn landmasses(seed: u64) -> Vec<(f32, f32, f32)> {
+    let unit = |k: i64| (hash(seed, 43, k, 0) >> 40) as f32 / (1u64 << 24) as f32;
+    let style = unit(0);
+    if style < 0.5 {
+        return vec![(0.0, 0.0, 1.0)];
+    }
+    if style < 0.75 {
+        let angle = unit(1) * 3.1;
+        let (ax, ay) = (angle_cos(angle) * 0.42, angle_sin(angle) * 0.42);
+        return vec![(ax, ay, 0.62), (-ax, -ay, 0.62)];
+    }
+    let islands = 4 + (unit(1) * 3.0) as i64;
+    (0..islands)
+        .map(|i| {
+            let angle = (i as f32 + unit(2 + i * 3)) * std::f32::consts::TAU / islands as f32;
+            let reach = 0.35 + unit(3 + i * 3) * 0.3;
+            let radius = 0.3 + unit(4 + i * 3) * 0.2;
+            (angle_cos(angle) * reach, angle_sin(angle) * reach, radius)
+        })
+        .collect()
+}
+
+/// Cosine and sine from a short series, since only `+ - * /` and `sqrt` are
+/// used on floats so every machine draws the same map. `angle` is in
+/// 0 to 2 pi.
+fn angle_sin(angle: f32) -> f32 {
+    let pi = std::f32::consts::PI;
+    let (x, flip) = if angle > pi {
+        (angle - pi, -1.0)
+    } else {
+        (angle, 1.0)
+    };
+    // Bhaskara's approximation on 0 to pi.
+    flip * 16.0 * x * (pi - x) / (5.0 * pi * pi - 4.0 * x * (pi - x))
+}
+
+fn angle_cos(angle: f32) -> f32 {
+    let turn = if angle > 3.0 * std::f32::consts::FRAC_PI_2 {
+        std::f32::consts::TAU
+    } else {
+        0.0
+    };
+    angle_sin(angle + std::f32::consts::FRAC_PI_2 - turn)
 }
 
 /// How mountainous a world is, from its seed: the width between chains of

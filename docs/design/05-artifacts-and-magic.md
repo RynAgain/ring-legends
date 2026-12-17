@@ -78,7 +78,7 @@ An artifact's full nature is hidden until an arcane citizen studies it or someon
 
 ## The One
 
-Every world begins with exactly one ancient ring called **The One**. At the start of history it is held by the **First Elven King**, the ruler of the first elf realm (15, Rulers). It stays with him until something in history changes that: his death, a theft, a loss, or giving it away. From then on, history decides who holds it and where it is at embark. If he dies and his realm still holds the ring, it passes to the next ruler of that realm (Ryan). A world with no elves has no First Elven King, and history alone places the ring.
+Every world begins with exactly one ancient ring called **The One**. At the start of history it is held by the **First Elven King**, the ruler of the first elf realm (15, Rulers). It stays with him until something in history changes that: his death, a theft, a loss, or giving it away. From then on, history decides who holds it and where it is at embark. If he dies and his realm still holds the ring, it passes to the next ruler of that realm (Ryan). A world with no elves has no First Elven King, and history alone places the ring. Status: built as a holder field only (`Register.ring`, no item yet); `RingPassed` is recorded when the holder dies and a successor is seated.
 
 | Property | Rule |
 |---|---|

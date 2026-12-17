@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::atlas::{CODAS, ONSETS, VOWELS, hash};
 use crate::history::{Happened, History};
+use crate::names_block::blocked;
 use crate::settlement::{FactionId, SettlementId, SuccessionLaw};
 use crate::skills::Skills;
 use crate::{Labors, Rng};
@@ -18,6 +19,8 @@ pub type PersonId = u32;
 pub const GENESIS_PER_TOWN: u32 = 10;
 /// Years the lineage pass runs, about ten generations.
 pub const HISTORY_YEARS: i32 = 250;
+/// The lengths of history worldgen offers, in years.
+pub const HISTORY_LENGTHS: [i32; 4] = [50, 125, 250, 500];
 /// Ages for men (see 12). Other peoples come with attributes.
 pub const ADULT_AGE: i32 = 16;
 pub const OLD_AGE: i32 = 70;
@@ -217,6 +220,9 @@ pub struct Register {
     pub warrens: Vec<SettlementId>,
     /// What happened in the world, worldgen and play alike (see 02).
     pub history: History,
+    /// Who holds The One (see 05). Only a holder for now: the ring is not
+    /// yet an item.
+    pub ring: Option<PersonId>,
     /// People who moved from one town to another since the last note.
     moves: BTreeMap<(SettlementId, SettlementId), u16>,
 }
@@ -253,7 +259,7 @@ impl Register {
             let sex = if i % 2 == 0 { Sex::Female } else { Sex::Male };
             let syllables = 2 + rng.range_i32(0, 2) as usize;
             let family = word(&mut rng, syllables, None);
-            let given = given_name(&mut rng, sex);
+            let given = given_name(&mut rng, sex, &family);
             let born = -rng.range_i32(PAIRING_AGE, 35);
             reg.people.push(Person {
                 given,
@@ -424,7 +430,7 @@ impl Register {
         let ancestry = self.get(family).folk;
         let allegiance = self.get(mother).allegiance;
         let person = Person {
-            given: given_name(rng, sex),
+            given: given_name(rng, sex, &self.people[family as usize].family),
             family: self.people[family as usize].family.clone(),
             sex,
             folk: ancestry,
@@ -511,7 +517,12 @@ impl Register {
         allegiance: Allegiance,
     ) -> PersonId {
         let syllables = 2 + rng.range_i32(0, 2) as usize;
-        let given = word(rng, syllables, Some(Sex::Male));
+        let given = loop {
+            let given = word_once(rng, syllables, Some(Sex::Male));
+            if !blocked(&format!("{given}the Undying")) && !blocked(&given) {
+                break given;
+            }
+        };
         self.people.push(Person {
             given,
             family: "the Undying".to_owned(),
@@ -553,7 +564,11 @@ impl Register {
     /// The adult of the seat with the most skill in total, the oldest if
     /// tied; never `not`.
     pub fn most_skilled(&self, seat: SettlementId, not: PersonId) -> Option<PersonId> {
-        self.seat_adults(seat)
+        self.most_skilled_of(self.seat_adults(seat), not)
+    }
+
+    fn most_skilled_of(&self, adults: Vec<PersonId>, not: PersonId) -> Option<PersonId> {
+        adults
             .into_iter()
             .filter(|&id| id != not)
             .max_by_key(|&id| {
@@ -576,11 +591,26 @@ impl Register {
         seat: SettlementId,
         named: Option<PersonId>,
     ) -> Option<PersonId> {
-        let adults = self.seat_adults(seat);
+        self.heir_not(law, old, faction, seat, named, &[])
+    }
+
+    /// As [`Register::heir`], but never one of `ruling`: nobody rules two
+    /// realms, so a named heir who has since taken another seat is passed over.
+    pub(crate) fn heir_not(
+        &self,
+        law: SuccessionLaw,
+        old: PersonId,
+        faction: FactionId,
+        seat: SettlementId,
+        named: Option<PersonId>,
+        ruling: &[PersonId],
+    ) -> Option<PersonId> {
+        let mut adults = self.seat_adults(seat);
+        adults.retain(|c| !ruling.contains(c));
         let year = self.year;
         let grown = |c: &PersonId| {
             let p = self.get(*c);
-            p.alive() && *c != old && p.age(year) >= ADULT_AGE
+            p.alive() && *c != old && !ruling.contains(c) && p.age(year) >= ADULT_AGE
         };
         let eldest = |mut kin: Vec<PersonId>| {
             kin.retain(grown);
@@ -601,7 +631,7 @@ impl Register {
                 eldest(kids).or_else(|| eldest(siblings)).or(oldest)
             }
             SuccessionLaw::NamedHeir => named.filter(grown).or(oldest),
-            SuccessionLaw::EldersChoose => self.most_skilled(seat, old).or(oldest),
+            SuccessionLaw::EldersChoose => self.most_skilled_of(adults.clone(), old).or(oldest),
             SuccessionLaw::Strongest => {
                 let folk = self.get(old).folk;
                 adults
@@ -833,14 +863,34 @@ impl Register {
     }
 }
 
-fn given_name(rng: &mut Rng, sex: Sex) -> String {
-    let syllables = 1 + rng.range_i32(0, 2) as usize;
-    word(rng, syllables, Some(sex))
+/// A given name that, joined to `family` either way round, holds no blocked
+/// term; a hit draws again from the same stream.
+fn given_name(rng: &mut Rng, sex: Sex, family: &str) -> String {
+    loop {
+        let syllables = 1 + rng.range_i32(0, 2) as usize;
+        let given = word_once(rng, syllables, Some(sex));
+        if !blocked(&given)
+            && !blocked(&format!("{given}{family}"))
+            && !blocked(&format!("{family}{given}"))
+        {
+            return given;
+        }
+    }
 }
 
-/// A word from the shared syllable tables. Women's given names end on a
-/// vowel, men's on a consonant.
+/// A word from the shared syllable tables with no blocked term in it; a hit
+/// draws again from the same stream.
 fn word(rng: &mut Rng, syllables: usize, sex: Option<Sex>) -> String {
+    loop {
+        let out = word_once(rng, syllables, sex);
+        if !blocked(&out) {
+            return out;
+        }
+    }
+}
+
+/// Women's given names end on a vowel, men's on a consonant.
+fn word_once(rng: &mut Rng, syllables: usize, sex: Option<Sex>) -> String {
     let mut pick = |n: usize| rng.range_i32(0, n as i32) as usize;
     let mut out = String::new();
     for i in 0..syllables {
@@ -960,7 +1010,7 @@ mod tests {
         let mut r = Register::default();
         let mut person = |r: &mut Register, sex, mother, father| {
             r.people.push(Person {
-                given: given_name(&mut rng, sex),
+                given: given_name(&mut rng, sex, "Test"),
                 family: "Test".into(),
                 sex,
                 folk: Folk::Men,
@@ -1030,6 +1080,45 @@ mod tests {
                 _ => true,
             }
         }));
+    }
+
+    #[test]
+    fn a_blocked_draw_is_drawn_again_from_the_same_stream() {
+        let (seed, syllables) = (0..)
+            .flat_map(|s| [(s, 2), (s, 3)])
+            .find(|&(s, n)| blocked(&word_once(&mut Rng::new(s), n, None)))
+            .expect("the tables can spell a blocked term");
+        let (first, again) = (
+            word(&mut Rng::new(seed), syllables, None),
+            word(&mut Rng::new(seed), syllables, None),
+        );
+        assert_eq!(first, again, "the redraw is deterministic");
+        assert!(!blocked(&first));
+        assert_ne!(first, word_once(&mut Rng::new(seed), syllables, None));
+    }
+
+    #[test]
+    fn no_generated_name_holds_a_blocked_term() {
+        let mut rng = Rng::new(7);
+        for _ in 0..60_000 {
+            let syllables = 2 + rng.range_i32(0, 2) as usize;
+            let family = word(&mut rng, syllables, None);
+            for sex in [Sex::Female, Sex::Male] {
+                let given = given_name(&mut rng, sex, &family);
+                assert!(!blocked(&format!("{given} {family}")));
+                assert!(!blocked(&format!("{family}{given}")));
+            }
+        }
+        for seed in 0..60_000u64 {
+            for before in ["", "Realm of", "Warrens of"] {
+                let name = crate::atlas::place_name_after(seed, before);
+                assert!(!blocked(&format!("{before} {name}")));
+            }
+        }
+        let mut reg = Register::default();
+        let mut rng = Rng::new(3);
+        let demon = reg.add_demon(&mut rng, Home::Town(0), Allegiance::Independent);
+        assert!(!blocked(&reg.get(demon).name()));
     }
 
     #[test]

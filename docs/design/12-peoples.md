@@ -20,6 +20,10 @@ The five folk kinds below are common fantasy words, not anyone's property. Their
 | Language | Phoneme set and grammar for names (see 02) |
 | Look | Body template, head shape, skin, hair and eye colours for the sprite |
 
+## Languages and names
+
+A blocked-terms list guards every generated name (people, places, realms): a name that holds a listed term, in any case and across spaces and joins, is drawn again from the same random stream, so a seed still gives the same world. The list is kept encoded in the code (`sim/src/names_block.rs`) and never printed. Any new language must pass the same test: its names are checked against the list, and the test that spells every syllable the tables can make must still find no blocked term in the output.
+
 ## Attributes
 
 Attributes come with M3 (living people). Eight, each an integer around 10:

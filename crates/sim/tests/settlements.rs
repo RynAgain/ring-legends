@@ -8,6 +8,20 @@ fn atlas(seed: u64) -> Atlas {
     Atlas::generate(seed, ATLAS_SIZES[0])
 }
 
+/// Places founded during history; they join the founder's realm and are
+/// not placed by the genesis rules.
+fn founded(a: &Atlas) -> Vec<u16> {
+    a.people
+        .history
+        .entries()
+        .iter()
+        .filter_map(|e| match e.what {
+            sim::Happened::Founded { place, .. } => Some(place),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn towns_stand_apart_on_open_land() {
     for seed in 0..6 {
@@ -51,9 +65,14 @@ fn every_town_has_people_and_couples_share_a_home() {
     let a = atlas(2);
     let reg = &a.people;
     let towns = a.settlements.len() as u16;
+    let later = founded(&a);
     for t in 0..towns {
         let n = reg.living_at(Home::Town(t));
-        assert!((10..=TOWN_ROOM + 20).contains(&n), "town {t}: {n}");
+        if later.contains(&t) {
+            assert!(n <= TOWN_ROOM + 20, "founded town {t}: {n}");
+        } else {
+            assert!((10..=TOWN_ROOM + 20).contains(&n), "town {t}: {n}");
+        }
     }
     assert_eq!(reg.living_at(Home::Colony), 0);
     let mut couples = 0;
@@ -143,11 +162,13 @@ fn directions_read_north_up() {
 fn every_town_belongs_to_the_faction_with_the_nearest_seat() {
     for seed in 0..6 {
         let a = atlas(seed);
+        let later = founded(&a);
         let towns = a
             .settlements
             .iter()
             .filter(|t| t.kind == SettlementKind::Town)
-            .count();
+            .count()
+            - later.len();
         let want = towns
             .div_ceil(TOWNS_PER_FACTION)
             .clamp(MIN_FACTIONS, MAX_FACTIONS)
@@ -164,9 +185,11 @@ fn every_town_belongs_to_the_faction_with_the_nearest_seat() {
             for &t in &faction.towns {
                 let town = &a.settlements[usize::from(t)];
                 assert_eq!(usize::from(town.faction), f);
-                let mine = apart(seat(faction), town);
-                assert!(realms.iter().all(|g| apart(seat(g), town) >= mine));
-                seen += 1;
+                if !later.contains(&t) {
+                    let mine = apart(seat(faction), town);
+                    assert!(realms.iter().all(|g| apart(seat(g), town) >= mine));
+                    seen += 1;
+                }
             }
         }
         assert_eq!(seen, towns);

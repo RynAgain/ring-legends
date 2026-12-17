@@ -57,6 +57,56 @@ fn clumps(atlas: &Atlas, pick: impl Fn(u32, u32) -> bool) -> Vec<usize> {
     out
 }
 
+/// Centre of the cells of the largest clump where `pick` is true, as a share
+/// of the distance from the map's middle to its edge, and the number of clumps
+/// of at least `min` cells.
+fn largest_centre(atlas: &Atlas, pick: impl Fn(u32, u32) -> bool) -> Option<f32> {
+    let n = atlas.size as i64;
+    let mut seen = vec![false; (n * n) as usize];
+    let mut best: Option<(usize, f32)> = None;
+    for start in 0..n * n {
+        if seen[start as usize] || !pick((start % n) as u32, (start / n) as u32) {
+            continue;
+        }
+        let mut stack = vec![start];
+        seen[start as usize] = true;
+        let (mut count, mut sx, mut sy) = (0usize, 0i64, 0i64);
+        while let Some(i) = stack.pop() {
+            count += 1;
+            let (x, y) = (i % n, i / n);
+            sx += x;
+            sy += y;
+            for (dx, dy) in [
+                (1, 0),
+                (-1, 0),
+                (0, 1),
+                (0, -1),
+                (1, 1),
+                (-1, -1),
+                (1, -1),
+                (-1, 1),
+            ] {
+                let (nx, ny) = (x + dx, y + dy);
+                if nx < 0 || ny < 0 || nx >= n || ny >= n {
+                    continue;
+                }
+                let j = ny * n + nx;
+                if !seen[j as usize] && pick(nx as u32, ny as u32) {
+                    seen[j as usize] = true;
+                    stack.push(j);
+                }
+            }
+        }
+        if best.is_none_or(|(c, _)| count > c) {
+            let mid = (n - 1) as f32 / 2.0;
+            let (cx, cy) = (sx as f32 / count as f32, sy as f32 / count as f32);
+            let dist = ((cx - mid).powi(2) + (cy - mid).powi(2)).sqrt() / mid;
+            best = Some((count, dist));
+        }
+    }
+    best.map(|(_, d)| d)
+}
+
 fn main() {
     let seeds: u64 = std::env::args()
         .nth(1)
@@ -67,6 +117,7 @@ fn main() {
         let mut share: HashMap<Biome, Vec<f32>> = HashMap::new();
         let (mut ranges, mut biggest, mut mountain_share, mut rivers, mut big_ranges) =
             (vec![], vec![], vec![], vec![], vec![]);
+        let (mut centre, mut landmasses): (Vec<f32>, Vec<usize>) = (vec![], vec![]);
         let mut ore: Vec<Vec<usize>> = vec![vec![]; ORES.len()];
         for seed in 1..=seeds {
             let atlas = Atlas::generate(seed, size);
@@ -86,6 +137,12 @@ fn main() {
                 range[0] as f32 / total as f32 * 100.0
             });
             mountain_share.push(total as f32 / cells * 100.0);
+            centre.extend(largest_centre(&atlas, |x, y| {
+                atlas.get(x, y).biome == Biome::Mountains
+            }));
+            let min_land = (size as usize * size as usize / 100).max(4);
+            let land = clumps(&atlas, |x, y| !atlas.get(x, y).biome.is_water());
+            landmasses.push(land.iter().filter(|&&s| s >= min_land).count());
             rivers.push(atlas.regions().iter().filter(|r| r.river).count());
             if w == 0 || seed <= 5 {
                 sample_ore(&atlas, &mut ore);
@@ -108,6 +165,21 @@ fn main() {
             avg(&u(&big_ranges)),
             big_ranges.iter().max().unwrap(),
             avg(&biggest)
+        );
+        println!(
+            "largest range centre, share of the way from middle to edge: min {:.2} avg {:.2} max {:.2}",
+            fmin(&centre),
+            avg(&centre),
+            fmax(&centre)
+        );
+        println!(
+            "landmasses (>= {} cells): {}",
+            (size as usize * size as usize / 100).max(4),
+            landmasses
+                .iter()
+                .map(|c| c.to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
         );
         println!(
             "mountain share of map: min {:.1}% avg {:.1}% max {:.1}%",

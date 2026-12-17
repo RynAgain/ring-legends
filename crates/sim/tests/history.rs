@@ -15,6 +15,8 @@ fn names(a: &Atlas) -> Names<'_> {
         settlements: &a.settlements,
         factions: &a.factions,
         first_king: a.first_elven_king,
+        length: a.years,
+        history_seed: a.history_seed,
     }
 }
 
@@ -50,7 +52,7 @@ fn every_town_and_warren_is_settled_once() {
             .entries()
             .iter()
             .filter_map(|e| match e.what {
-                Happened::Settled { place } => Some(place),
+                Happened::Settled { place } | Happened::Founded { place, .. } => Some(place),
                 _ => None,
             })
             .collect();
@@ -180,7 +182,7 @@ fn filters_keep_what_touches_the_subject() {
     assert!(all.len() > 3);
     for e in &all {
         let ok = match e.what {
-            Happened::Settled { place } => faction_of(place) == 0,
+            Happened::Settled { place } | Happened::Founded { place, .. } => faction_of(place) == 0,
             Happened::Crowned { realm, .. } | Happened::Succeeded { realm, .. } => realm == 0,
             Happened::Died { at, .. } => at.is_some_and(|p| faction_of(p) == 0),
             Happened::Moved { from, to, .. } => faction_of(from) == 0 || faction_of(to) == 0,

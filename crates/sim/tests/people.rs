@@ -10,7 +10,7 @@ const Z: i32 = 10;
 fn surface() -> World {
     let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
     w.set_migration(false);
-    w.set_people(Register::lineage(3, 6));
+    w.set_people(Register::lineage(4, 6));
     w
 }
 
