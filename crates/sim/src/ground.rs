@@ -1085,6 +1085,8 @@ mod tests {
         assert!(Flora::at(Biome::Meadow, 14).apple > 0.0);
         let (warm, cold) = (Flora::at(Biome::Meadow, 14), Flora::at(Biome::Meadow, -5));
         assert!(cold.pear > 0.0 && cold.pear < warm.pear);
+        let cool = Flora::at(Biome::Meadow, 5);
+        assert!(cool.pear > cold.pear && cool.pear < warm.pear);
         let desert = Flora::at(Biome::Desert, 30);
         assert_eq!((desert.berry, desert.apple, desert.pear), (0.0, 0.0, 0.0));
         assert!(desert.shrub > 0.0);
