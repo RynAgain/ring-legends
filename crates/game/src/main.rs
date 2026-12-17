@@ -7,6 +7,7 @@ mod pages;
 mod render;
 mod saves;
 mod site;
+mod sitemap;
 mod stamps;
 mod title;
 mod worlds;
