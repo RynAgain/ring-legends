@@ -7,7 +7,9 @@
 use crate::atlas::{Water, hash, layered};
 use crate::map::VEIN_EVERY;
 use crate::material::*;
-use crate::{Atlas, Biome, CHUNK, Map, MaterialId, Pos, Rng, Shape, Species, Tile, material};
+use crate::{
+    Atlas, Biome, CHUNK, Map, MaterialId, PlantKind, Pos, Rng, Shape, Species, Tile, material,
+};
 use std::collections::VecDeque;
 
 /// Open levels kept over the highest ground.
@@ -120,6 +122,86 @@ impl Biome {
     }
 }
 
+/// The share of soil tiles each kind of plant starts on, by biome.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flora {
+    pub grass: f32,
+    pub shrub: f32,
+    pub berry: f32,
+    pub apple: f32,
+    pub pear: f32,
+}
+
+/// Average temperature, in degrees, from which apple trees grow.
+const APPLE_WARMTH: i8 = 8;
+/// Pears are hardier: full shares from this warmth, a quarter from freezing
+/// and an eighth below it.
+const PEAR_WARMTH: i8 = 10;
+
+impl Biome {
+    /// What grows wild here before the climate is counted: grass and
+    /// shrubs nearly everywhere, berries wherever it is not desert, and
+    /// fruit trees in the milder biomes.
+    pub fn flora(self) -> Flora {
+        let f = |grass, shrub, berry, apple, pear| Flora {
+            grass,
+            shrub,
+            berry,
+            apple,
+            pear,
+        };
+        match self {
+            Biome::Meadow | Biome::Ocean | Biome::Lake => f(0.35, 0.03, 0.012, 0.004, 0.004),
+            Biome::Forest => f(0.20, 0.05, 0.015, 0.003, 0.003),
+            Biome::Wetland => f(0.40, 0.04, 0.010, 0.0, 0.002),
+            Biome::Hills => f(0.25, 0.04, 0.010, 0.002, 0.002),
+            Biome::Steppe => f(0.45, 0.02, 0.004, 0.0, 0.001),
+            Biome::Tundra => f(0.10, 0.03, 0.006, 0.0, 0.003),
+            Biome::Mountains => f(0.05, 0.02, 0.003, 0.0, 0.002),
+            Biome::Desert => f(0.0, 0.015, 0.0, 0.0, 0.0),
+        }
+    }
+}
+
+impl Flora {
+    /// The shares at a site of `temperature` degrees: no apples where it
+    /// is cold, and few pears.
+    pub fn at(biome: Biome, temperature: i8) -> Flora {
+        let base = biome.flora();
+        let pear = match temperature {
+            t if t >= PEAR_WARMTH => 1.0,
+            0..PEAR_WARMTH => 0.25,
+            _ => 0.125,
+        };
+        Flora {
+            apple: if temperature >= APPLE_WARMTH {
+                base.apple
+            } else {
+                0.0
+            },
+            pear: base.pear * pear,
+            ..base
+        }
+    }
+
+    /// The kind a roll of 0 to 1 lands on, if any.
+    fn pick(self, roll: f32) -> Option<PlantKind> {
+        let shares = [
+            (PlantKind::Grass, self.grass),
+            (PlantKind::Shrub, self.shrub),
+            (PlantKind::Berrybush, self.berry),
+            (PlantKind::Apple, self.apple),
+            (PlantKind::Pear, self.pear),
+        ];
+        let mut left = roll;
+        shares.into_iter().find_map(|(kind, share)| {
+            let hit = left < share;
+            left -= share;
+            hit.then_some(kind)
+        })
+    }
+}
+
 /// A play area ready to found a colony on.
 #[derive(Debug, Clone)]
 pub struct Ground {
@@ -127,6 +209,8 @@ pub struct Ground {
     /// Middle of the first row of flat ground the embark camps on.
     pub start: Pos,
     pub trees: Vec<Pos>,
+    /// Wild plants by the site's biome and climate, on soil with no tree.
+    pub plants: Vec<(Pos, PlantKind)>,
     pub animals: Vec<(Pos, Species)>,
 }
 
@@ -260,7 +344,7 @@ impl Atlas {
         };
         let chance = (self.site(x, y).trees as f32 / 200.0).min(MAX_TREE_CHANCE);
         let mut rng = Rng::mixed(hash(seed, 11, 0, 0));
-        let trees = (0..sy)
+        let trees: Vec<Pos> = (0..sy)
             .flat_map(|y| (0..sx).map(move |x| (x, y)))
             .filter_map(|(x, y)| map.top(x, y))
             .filter(|&p| {
@@ -269,6 +353,21 @@ impl Atlas {
                     .is_some_and(|t| t.material() == material::SOIL && t.shape() == Shape::Floor);
                 rng.chance(chance) && soil_floor && !in_camp(p)
             })
+            .collect();
+        let region = self.get(x, y);
+        let flora = Flora::at(region.biome, region.temperature);
+        let treed: std::collections::HashSet<Pos> = trees.iter().copied().collect();
+        let mut rng = Rng::mixed(hash(seed, 14, 0, 0));
+        let plants = (0..sy)
+            .flat_map(|y| (0..sx).map(move |x| (x, y)))
+            .filter_map(|(x, y)| map.top(x, y))
+            .filter(|&p| {
+                let soil_floor = map
+                    .get(p)
+                    .is_some_and(|t| t.material() == material::SOIL && t.shape() == Shape::Floor);
+                soil_floor && !in_camp(p) && !treed.contains(&p)
+            })
+            .filter_map(|p| Some((p, flora.pick(rng.next_f32())?)))
             .collect();
         let mut rng = Rng::mixed(hash(seed, 12, 0, 0));
         let total: u32 = terrain.fauna.iter().sum();
@@ -294,6 +393,7 @@ impl Atlas {
             map,
             start,
             trees,
+            plants,
             animals,
         }
     }
@@ -977,5 +1077,35 @@ mod tests {
         let crossing: Vec<i32> = (0..sy).filter(|y| !wet[(y * sx + 4) as usize]).collect();
         assert_eq!(crossing.len(), 1);
         assert!(!wet[(crossing[0] * sx + 5) as usize]);
+    }
+
+    #[test]
+    fn plants_follow_the_climate() {
+        assert_eq!(Flora::at(Biome::Meadow, 3).apple, 0.0);
+        assert!(Flora::at(Biome::Meadow, 14).apple > 0.0);
+        let (warm, cold) = (Flora::at(Biome::Meadow, 14), Flora::at(Biome::Meadow, -5));
+        assert!(cold.pear > 0.0 && cold.pear < warm.pear);
+        let cool = Flora::at(Biome::Meadow, 5);
+        assert!(cool.pear > cold.pear && cool.pear < warm.pear);
+        let desert = Flora::at(Biome::Desert, 30);
+        assert_eq!((desert.berry, desert.apple, desert.pear), (0.0, 0.0, 0.0));
+        assert!(desert.shrub > 0.0);
+    }
+
+    #[test]
+    fn a_site_grows_the_same_plants_each_time_and_not_in_the_camp() {
+        let g = ground(Biome::Meadow);
+        assert!(!g.plants.is_empty());
+        assert_eq!(g.plants, ground(Biome::Meadow).plants);
+        let kinds: HashSet<_> = g.plants.iter().map(|&(_, k)| k).collect();
+        assert!(kinds.contains(&PlantKind::Grass));
+        let tiles: HashSet<_> = g.plants.iter().map(|&(p, _)| p).collect();
+        assert_eq!(tiles.len(), g.plants.len());
+    }
+
+    #[test]
+    fn desert_sites_have_no_fruit_or_berries() {
+        let g = ground(Biome::Desert);
+        assert!(g.plants.iter().all(|&(_, k)| k == PlantKind::Shrub));
     }
 }

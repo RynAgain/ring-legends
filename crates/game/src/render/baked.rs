@@ -3,6 +3,7 @@
 //! thing drawn over a tile into an overlay, so painting a tile copies and
 //! blends pixels instead of working each one out.
 
+use super::flora::plant_pixel;
 use super::pixel::{
     DIGIT_BACK, GLYPH, OPEN_DARK, PX, SPRITE, STOCKPILE_HATCH, UNKNOWN, UNREACHABLE_BACK,
     animal_sprite, citizen_sprite, dig_color, digit_pixel, fleck, goods_color, goods_pixel,
@@ -10,8 +11,8 @@ use super::pixel::{
     piece_frame, piece_pixel, plot_pixel, scale, shade_leaf, tree_pixel, tree_shadow, zone_color,
 };
 use super::{
-    Around, Art, CitizenLook, Decor, Goods, ItemLook, Mark, MechLook, PlotLook, Rgb, TreeLook,
-    shore_banks,
+    Around, Art, CitizenLook, Decor, Goods, ItemLook, Mark, MechLook, PlantLook, PlotLook, Rgb,
+    TreeLook, shore_banks,
 };
 use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Species, Tile, ZoneKind, material};
 use std::collections::HashMap;
@@ -44,6 +45,7 @@ enum Layer {
     Fire,
     Zone(ZoneKind),
     Plot(PlotLook),
+    Plant(PlantLook),
     Tree(TreeLook, u32),
     Piece(Furniture),
     Site(Piece),
@@ -211,6 +213,7 @@ impl Art for Baked {
             decor.fire.then_some(Layer::Fire),
             decor.zone.map(Layer::Zone),
             decor.plot.map(Layer::Plot),
+            decor.plant.map(Layer::Plant),
             decor.tree.map(|t| Layer::Tree(t, seed)),
             decor.piece.map(Layer::Piece),
             decor.site.map(Layer::Site),
@@ -295,6 +298,7 @@ fn bake_layer(layer: Layer) -> Overlay {
         Layer::Flood(depth) => overlay(move |_, _| Some(([40, 100, 200], 60 + 20 * depth))),
         Layer::Zone(kind) => overlay(|_, _| Some((zone_color(kind), 64))),
         Layer::Plot(look) => overlay(|dx, dy| plot_pixel(look, dx, dy).map(|c| (c, 255))),
+        Layer::Plant(look) => overlay(|dx, dy| plant_pixel(look, dx, dy).map(|c| (c, 255))),
         Layer::Tree(look, seed) => overlay(|dx, dy| {
             tree_pixel(look, dx, dy)
                 .map(|c| (shade_leaf(c, seed, dx, dy), 255))

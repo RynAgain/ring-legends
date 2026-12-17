@@ -24,7 +24,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use motion::Glide;
-use render::{CitizenLook, Goods, ItemLook, Mark, Outfit, PlotLook, TILE, TreeLook};
+use render::{CitizenLook, Goods, ItemLook, Mark, Outfit, PlantLook, PlotLook, TILE, TreeLook};
 use sim::{
     AnimalId, AnimalOrder, Area, BUILD_TICKS, CHUNK, CitizenId, Command, CropKind, DigKind,
     DigOrder, Event, Furniture, Housing, HousingRule, ItemKind, Labors, LifeStage, Link,
@@ -91,6 +91,8 @@ enum Tool {
     Zone(Option<ZoneKind>),
     /// Marks trees for felling, or unmarks them when false.
     Fell(bool),
+    /// Marks berry bushes for picking, or unmarks them when false.
+    Gather(bool),
     Farm(bool),
     Animals(Option<AnimalOrder>),
     /// Adds tiles to the current burrow, or takes them out when false.
@@ -163,6 +165,8 @@ impl Tool {
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
             Tool::Fell(false) => "Unmark trees",
+            Tool::Gather(true) => "Gather berries",
+            Tool::Gather(false) => "Stop gathering",
             Tool::Farm(true) => "Farm plot",
             Tool::Farm(false) => "Clear farm plot",
             Tool::Animals(Some(AnimalOrder::Tame)) => "Tame animals",
@@ -289,6 +293,8 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
         &[
             (Tool::Fell(true), "Fell trees (Shift X)"),
             (Tool::Fell(false), "Unmark trees"),
+            (Tool::Gather(true), "Gather berries"),
+            (Tool::Gather(false), "Stop gathering"),
             (Tool::Prioritize, "Set priority (P)"),
             (Tool::Activate, "Activate plans (V)"),
             (Tool::Cancel, "Cancel (X)"),
@@ -1199,6 +1205,7 @@ impl View {
             Tool::Build(Piece::Mechanism(kind)) => Command::PlanMechanism { area, kind },
             Tool::Zone(zone) => Command::SetZone { area, zone },
             Tool::Fell(on) => Command::MarkTrees { area, on },
+            Tool::Gather(on) => Command::MarkForage { area, on },
             Tool::Farm(on) => Command::SetFarm { area, on },
             Tool::Animals(order) => Command::MarkAnimals { area, order },
             Tool::Burrow(on) => Command::PaintBurrow {
@@ -1275,6 +1282,7 @@ impl View {
                     (Tool::Zone(kind), Tool::Zone(_)) => Tool::Zone(Tool::next_zone(kind)),
                     (Tool::Build(piece), Tool::Build(_)) => Tool::Build(Tool::next_piece(piece)),
                     (Tool::Fell(on), Tool::Fell(_)) => Tool::Fell(!on),
+                    (Tool::Gather(on), Tool::Gather(_)) => Tool::Gather(!on),
                     (Tool::Farm(on), Tool::Farm(_)) => Tool::Farm(!on),
                     (Tool::Animals(order), Tool::Animals(_)) => Tool::Animals(match order {
                         Some(AnimalOrder::Tame) => Some(AnimalOrder::Slaughter),
@@ -1732,7 +1740,7 @@ struct MapArt {
     cache: render::LevelCache,
     /// Era, then map, orders, goods, reach, rooms, trees and farms versions,
     /// and level last checked.
-    drawn: Option<([u64; 8], i32)>,
+    drawn: Option<([u64; 9], i32)>,
 }
 
 /// Sprite images for creatures, made once at start.
@@ -1980,6 +1988,7 @@ fn new_sim(seed: u64, chunks: i32) -> Sim {
         map,
         start: Pos::new(sx / 2, sy / 2, SURFACE),
         trees,
+        plants: Vec::new(),
         animals,
     };
     found(ground, people, &plan)
@@ -2006,6 +2015,7 @@ fn found(ground: sim::Ground, people: sim::Register, plan: &founding::Plan) -> S
         map,
         start,
         trees,
+        plants,
         animals,
     } = ground;
     let spot = |x: i32, y: i32| map.top(x, y).unwrap_or(Pos::new(x, y, start.z));
@@ -2042,6 +2052,13 @@ fn found(ground: sim::Ground, people: sim::Register, plan: &founding::Plan) -> S
     world.set_people(people);
     for at in trees {
         world.submit(Command::PlantTree { at, grown: true });
+    }
+    for (at, kind) in plants {
+        world.submit(Command::PlantWild {
+            at,
+            kind,
+            grown: true,
+        });
     }
     for (at, species) in animals {
         world.submit(Command::SpawnAnimal { at, species });
@@ -3409,6 +3426,21 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
         }),
         z,
     );
+    render::lay_plants(
+        map,
+        &mut marks,
+        world.plants().iter().map(|(&p, plant)| {
+            let look = PlantLook {
+                kind: plant.kind,
+                grown: plant.grown(),
+                ripe: plant.ripe,
+                season: world.season(),
+                marked: world.marked_plants().contains(&p),
+            };
+            (p, look)
+        }),
+        z,
+    );
     render::lay_trees(
         map,
         &mut marks,
@@ -3444,6 +3476,7 @@ fn draw_map(
             world.rooms_version(),
             world.trees_version(),
             world.farms_version(),
+            world.plants_version(),
         ],
         view.z,
     );
@@ -5114,6 +5147,73 @@ mod tests {
             pointer_offset(Vec2::new(500.0, 100.0), window),
             Vec2::new(100.0, 200.0)
         );
+    }
+
+    #[test]
+    fn gathering_is_reachable_by_clicking_and_picks_ripe_berries() {
+        assert_eq!(Tool::Gather(true).category(), Some(Category::Orders));
+        assert_eq!(Tool::Gather(false).category(), Some(Category::Orders));
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1))));
+        let (bush, tree) = (Pos::new(8, 8, 10), Pos::new(9, 8, 10));
+        sim.world.submit(Command::SpawnCitizen {
+            at: Pos::new(2, 2, 10),
+        });
+        for (at, kind) in [
+            (bush, sim::PlantKind::Berrybush),
+            (tree, sim::PlantKind::Apple),
+        ] {
+            sim.world.submit(Command::PlantWild {
+                at,
+                kind,
+                grown: true,
+            });
+        }
+        sim.world.submit(Command::AddGoods {
+            at: Pos::new(3, 2, 10),
+            material: material::FOOD,
+            amount: 40,
+        });
+        sim.world.submit(Command::AddGoods {
+            at: Pos::new(4, 2, 10),
+            material: material::DRINK,
+            amount: 40,
+        });
+        sim.world.apply_pending();
+        let mut view = test_view();
+        view.act(Action::Category(Category::Orders));
+        view.act(Action::Pick(Tool::Gather(true)));
+        assert_eq!(view.tool, Tool::Gather(true));
+        let area = Area::new(Pos::new(7, 7, 10), Pos::new(10, 9, 10));
+        sim.world
+            .submit(view.command(area).expect("the order acts on a drag"));
+        sim.world.apply_pending();
+        assert!(sim.world.marked_plants().contains(&bush));
+        assert!(!sim.world.marked_plants().contains(&tree));
+        assert!(hud::plant_text(&sim.world, bush, &sim.world.plants()[&bush]).contains("marked"));
+        let mut picked = false;
+        while sim.world.tick() < 4 * 5_000 / 3 + 2_000 {
+            sim.world.step();
+            picked |= sim.world.stock(material::BERRIES) > 0;
+        }
+        let ripe = &sim.world.plants()[&bush];
+        assert!(hud::plant_text(&sim.world, bush, ripe).contains("berry bush"));
+        assert!(picked, "a citizen picked berries from the marked bush");
+        let text = hud::plant_text(&sim.world, tree, &sim.world.plants()[&tree]);
+        assert!(text.contains("apple tree"));
+        while sim.world.season() != sim::Season::Autumn || sim.world.day() < 12 {
+            sim.world.step();
+        }
+        let text = hud::plant_text(&sim.world, tree, &sim.world.plants()[&tree]);
+        assert!(
+            text.contains("ripe") && text.contains("waits for ladders"),
+            "{text}"
+        );
+        view.act(Action::Pick(Tool::Gather(false)));
+        assert_eq!(view.tool, Tool::Gather(false));
+        sim.world
+            .submit(view.command(area).expect("acts on a drag"));
+        sim.world.apply_pending();
+        assert!(sim.world.marked_plants().is_empty());
     }
 
     #[test]

@@ -22,7 +22,7 @@ pub const HARVEST_TICKS: u32 = 15;
 pub const FARM_TRIPS_PER_PASS: usize = 4;
 pub const SEASON_TICKS: u64 = 5_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Season {
     Spring,
     Summer,

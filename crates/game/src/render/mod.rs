@@ -3,6 +3,7 @@
 //! directly.
 
 mod baked;
+mod flora;
 mod pixel;
 
 pub use baked::Baked;
@@ -171,6 +172,7 @@ pub struct Decor {
     /// A piece still to be built.
     pub site: Option<Piece>,
     pub zone: Option<ZoneKind>,
+    pub plant: Option<PlantLook>,
     pub tree: Option<TreeLook>,
     pub plot: Option<PlotLook>,
     pub item: Option<ItemLook>,
@@ -204,6 +206,17 @@ pub struct PlotLook {
     pub ripe: bool,
 }
 
+/// A wild plant: what kind, whether grown, whether its fruit is ripe, the
+/// season it is drawn in and whether the Gather order is on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PlantLook {
+    pub kind: sim::PlantKind,
+    pub grown: bool,
+    pub ripe: bool,
+    pub season: sim::Season,
+    pub marked: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TreeLook {
     pub grown: bool,
@@ -223,6 +236,7 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::WOOD => "wood",
         material::CARCASS => "carcass",
         material::MEAT => "meat",
+        material::BERRIES => "berries",
         material::CURED => "cured meat",
         material::SUNROOT => "sunroot",
         material::DIMCAP => "dimcap",
@@ -363,6 +377,19 @@ pub fn lay_plots(
     let sx = map.size().0;
     for (p, look) in plots.filter(|(p, _)| p.z == z) {
         decor[(p.y * sx + p.x) as usize].plot = Some(look);
+    }
+}
+
+/// Adds wild plants on level `z` to `decor`.
+pub fn lay_plants(
+    map: &Map,
+    decor: &mut [Decor],
+    plants: impl Iterator<Item = (Pos, PlantLook)>,
+    z: i32,
+) {
+    let sx = map.size().0;
+    for (p, look) in plants.filter(|(p, _)| p.z == z) {
+        decor[(p.y * sx + p.x) as usize].plant = Some(look);
     }
 }
 

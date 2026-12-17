@@ -153,6 +153,7 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::WOOD => [168, 118, 70],
         material::CARCASS => [150, 70, 70],
         material::MEAT => [210, 80, 90],
+        material::BERRIES => [196, 38, 70],
         material::CURED => [150, 90, 60],
         material::SUNROOT => [232, 176, 56],
         material::DIMCAP => [178, 150, 214],
