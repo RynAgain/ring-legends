@@ -7,6 +7,7 @@ mod newworld;
 mod pages;
 mod render;
 mod saves;
+mod scroll;
 mod site;
 mod sitemap;
 mod stamps;
@@ -1786,6 +1787,9 @@ struct Info;
 /// The open citizen list or stock panel.
 #[derive(Component)]
 struct SidePanel;
+/// The scrolling list inside the side panel; its rows are rebuilt here.
+#[derive(Component)]
+struct SideList;
 /// The actions of a row's buttons, so a row with none showing hides.
 #[derive(Component)]
 struct ButtonRow(Vec<Action>);
@@ -1826,13 +1830,14 @@ fn main() {
             site::plugin,
             founding::plugin,
             legends::plugin,
+            scroll::plugin,
         ))
         .add_systems(OnEnter(Screen::Playing), setup)
         .add_systems(OnExit(Screen::Playing), leave_play)
         .add_systems(
             Update,
             (
-                ui_buttons,
+                ui_buttons.after(scroll::ScrollSet),
                 text_entry,
                 keyboard,
                 camera_controls,
@@ -1847,6 +1852,7 @@ fn main() {
                 hud,
                 toolbar,
                 keep_burrow,
+                history_scroll,
                 side_panel,
                 help_panel,
                 loss_panel,
@@ -2294,42 +2300,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         ))
         .add_child(fields);
 
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(BELOW_TOP),
-            left: Val::Px(8.0),
-            max_width: Val::Px(460.0),
-            max_height: Val::Percent(70.0),
-            overflow: Overflow::clip(),
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(3.0),
-            padding: UiRect::all(Val::Px(10.0)),
-            display: Display::None,
-            ..default()
-        },
-        BackgroundColor(PANEL),
-        SidePanel,
-    ));
-
-    commands.spawn((
-        Text::new(help_text()),
-        TextFont {
-            font_size: FontSize::Px(14.0),
-            ..default()
-        },
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(40.0),
-            left: Val::Px(40.0),
-            padding: UiRect::all(Val::Px(14.0)),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.04, 0.04, 0.06, 0.94)),
-        GlobalZIndex(10),
-        Visibility::Hidden,
-        HelpPanel,
-    ));
+    spawn_panels(&mut commands);
 
     commands.spawn((
         Node {
@@ -2614,15 +2585,68 @@ fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
     });
 }
 
+/// The side panel and the help, both scrolling lists.
+fn spawn_panels(commands: &mut Commands) {
+    let side = scroll::spawn(
+        commands,
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(BELOW_TOP),
+            left: Val::Px(8.0),
+            max_width: Val::Px(460.0),
+            padding: UiRect::all(Val::Px(10.0)),
+            display: Display::None,
+            ..default()
+        },
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(3.0),
+            ..default()
+        },
+        Val::Vh(70.0),
+        SideList,
+    );
+    commands
+        .entity(side.wrapper)
+        .insert((BackgroundColor(PANEL), SidePanel));
+
+    let help = scroll::spawn(
+        commands,
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(40.0),
+            left: Val::Px(40.0),
+            padding: UiRect::all(Val::Px(14.0)),
+            ..default()
+        },
+        Node::default(),
+        Val::Vh(85.0),
+        (),
+    );
+    commands.entity(help.wrapper).insert((
+        BackgroundColor(Color::srgba(0.04, 0.04, 0.06, 0.94)),
+        GlobalZIndex(10),
+        Visibility::Hidden,
+        HelpPanel,
+    ));
+    commands.entity(help.viewport).with_child((
+        Text::new(help_text()),
+        TextFont {
+            font_size: FontSize::Px(14.0),
+            ..default()
+        },
+    ));
+}
+
 fn ui_buttons(
     mouse: Res<ButtonInput<MouseButton>>,
     mut view: ResMut<View>,
     mut sim: ResMut<Sim>,
     mut next: ResMut<NextState<Screen>>,
     mut buttons: Query<(&Hovered, &UiButton, &mut BackgroundColor)>,
-    wheel: Res<AccumulatedMouseScroll>,
+    on_scroll: Res<scroll::OnScroll>,
 ) {
-    view.pointer_on_ui = false;
+    view.pointer_on_ui = on_scroll.0;
     let mut clicked = None;
     for (hovered, button, _) in &buttons {
         if hovered.get() {
@@ -2634,10 +2658,6 @@ fn ui_buttons(
     }
     if mouse.just_pressed(MouseButton::Left) || mouse.just_pressed(MouseButton::Right) {
         view.editing = None;
-    }
-    if wheel.delta.y != 0.0 && view.pointer_on_ui && view.panel == Some(Panel::History) {
-        let rows = -(wheel.delta.y.signum() as i32);
-        clicked = Some(Action::History(legends::Act::Nudge(rows)));
     }
     match clicked {
         Some(Action::Menu) => match sim.autosave() {
@@ -4024,19 +4044,53 @@ fn keep_burrow(sim: Res<Sim>, mut view: ResMut<View>) {
     }
 }
 
-/// Rebuilds the side panel when what it says changes.
+/// The history's own place and the panel's scrollbar, kept the same.
+fn history_scroll(
+    sim: Res<Sim>,
+    mut view: ResMut<View>,
+    mut list: Query<&mut scroll::Scroll, With<SideList>>,
+    mut last: Local<usize>,
+) {
+    let Ok(mut list) = list.single_mut() else {
+        return;
+    };
+    if view.panel != Some(Panel::History) || view.site_page.is_some() || list.measured {
+        return;
+    }
+    let names = legends::names_of_world(&sim.world);
+    legends::sync(&mut list, &mut view.legends, &names, true, &mut last);
+}
+
+/// Rebuilds the side panel when what it says changes. The list keeps its
+/// place through that, and starts at the top when the title line changes.
+#[allow(clippy::type_complexity)]
 fn side_panel(
     mut commands: Commands,
     sim: Res<Sim>,
     view: Res<View>,
     mut shown: Local<(Option<Entity>, Vec<PanelRow>)>,
-    mut panel: Query<(Entity, &mut Node), With<SidePanel>>,
+    mut panel: Query<&mut Node, With<SidePanel>>,
+    mut list: Query<(Entity, &mut scroll::Scroll, &mut ScrollPosition), With<SideList>>,
 ) {
-    let Ok((entity, mut node)) = panel.single_mut() else {
+    let (Ok(mut node), Ok((entity, mut bar, mut position))) =
+        (panel.single_mut(), list.single_mut())
+    else {
         return;
     };
     let now = side_rows(&sim, &view);
     let reading = view.panel == Some(Panel::History) && view.site_page.is_none();
+    if reading == bar.measured {
+        *bar = if reading {
+            legends::row_scroll()
+        } else {
+            scroll::Scroll::pixels()
+        };
+        position.0 = Vec2::ZERO;
+    }
+    let title = |rows: &[PanelRow]| rows.first().and_then(|r| r.first()).map(|c| c.1.clone());
+    if title(&now) != title(&shown.1) {
+        bar.bar.move_to(0.0);
+    }
     let width = if reading { Val::Px(460.0) } else { Val::Auto };
     if node.width != width {
         node.width = width;
@@ -6317,5 +6371,22 @@ mod tests {
         sim.world.apply_pending();
         let text = hud::info_text(&sim, &view);
         assert!(text.contains("input for the forge"), "{text}");
+    }
+
+    #[test]
+    fn the_side_panel_and_help_are_scrolling_lists() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = bevy::ecs::world::World::new();
+        world
+            .run_system_once(|mut commands: Commands| spawn_panels(&mut commands))
+            .unwrap();
+        let mut lists = world.query_filtered::<Entity, With<SideList>>();
+        let side = lists.single(&world).unwrap();
+        scroll::assert_has_bar(&mut world, side);
+        assert!(world.get::<scroll::Scroll>(side).unwrap().measured);
+        let mut help = world.query_filtered::<&Children, With<HelpPanel>>();
+        let wrapper = help.single(&world).unwrap();
+        let viewport = wrapper[0];
+        scroll::assert_has_bar(&mut world, viewport);
     }
 }

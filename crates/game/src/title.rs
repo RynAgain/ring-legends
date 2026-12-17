@@ -2,6 +2,7 @@
 //! another one, or quit.
 
 use crate::legends;
+use crate::scroll::{self, Scroll};
 use crate::site::Chosen;
 use crate::worlds::{self, Known};
 use crate::{Screen, Sim, button_color, saves};
@@ -146,18 +147,20 @@ fn open(mut commands: Commands, back: Option<Res<Return>>) {
             },
         )
     };
-    let menu = commands
-        .spawn((
-            Node {
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Stretch,
-                row_gap: Val::Px(8.0),
-                min_width: Val::Px(280.0),
-                ..default()
-            },
-            Menu(page.clone()),
-        ))
-        .id();
+    let list = scroll::spawn(
+        &mut commands,
+        Node::default(),
+        Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
+            row_gap: Val::Px(8.0),
+            min_width: Val::Px(280.0),
+            ..default()
+        },
+        Val::Vh(60.0),
+        Menu(page.clone()),
+    );
+    let menu = list.viewport;
     commands
         .spawn((
             Node {
@@ -172,13 +175,17 @@ fn open(mut commands: Commands, back: Option<Res<Return>>) {
             DespawnOnExit(Screen::Title),
         ))
         .with_child(text("Ring Legends", 44.0))
-        .add_child(menu)
+        .add_child(list.wrapper)
         .with_child((text("", 14.0), Status));
     fill(&mut commands, menu, &page);
 }
 
 fn fill(commands: &mut Commands, menu: Entity, page: &Page) {
-    commands.entity(menu).insert(Menu(page.clone()));
+    commands.entity(menu).insert((
+        Menu(page.clone()),
+        Scroll::pixels(),
+        ScrollPosition::default(),
+    ));
     commands.entity(menu).despawn_related::<Children>();
     for (choice, label) in entries(page, &known(), SystemTime::now()) {
         let button = commands
@@ -359,5 +366,16 @@ mod tests {
             older[0].1, "Quicksave, 10 minutes ago",
             "older saves cannot be settled"
         );
+    }
+
+    #[test]
+    fn the_title_menu_scrolls_so_a_long_list_of_worlds_is_reachable() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.run_system_once(open).unwrap();
+        let mut menus = world.query_filtered::<Entity, With<Menu>>();
+        let menu = menus.single(&world).unwrap();
+        crate::scroll::assert_has_bar(&mut world, menu);
+        assert_eq!(world.get::<Node>(menu).unwrap().max_height, Val::Vh(60.0));
     }
 }

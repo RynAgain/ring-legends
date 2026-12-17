@@ -3,6 +3,7 @@
 //! The founders themselves are drawn at random, never chosen one by one.
 
 use crate::newworld::{button, text};
+use crate::scroll;
 use crate::site::{Chosen, Picking};
 use crate::{
     LABORS, START_CITIZENS, START_SEEDS, START_SUPPLIES, Screen, button_color, saves, site_sim,
@@ -348,6 +349,10 @@ struct PickButton(Pick);
 #[derive(Component)]
 struct RealmText(usize);
 
+/// The scrolling box the realm rows sit in.
+#[derive(Component)]
+struct RealmList;
+
 #[derive(Component)]
 struct DrawnText(usize);
 
@@ -424,9 +429,19 @@ fn open(mut commands: Commands, chosen: Res<Chosen>) {
         })
         .collect();
     let heading = commands.spawn(text("Realm", 18.0)).id();
-    let mut realm_column = vec![heading];
-    realm_column.extend(realm_rows);
-    let realm_column = column(&mut commands, 4.0, &realm_column);
+    let realms = scroll::spawn(
+        &mut commands,
+        Node::default(),
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(4.0),
+            ..default()
+        },
+        Val::Vh(30.0),
+        RealmList,
+    );
+    commands.entity(realms.viewport).add_children(&realm_rows);
+    let realm_column = column(&mut commands, 4.0, &[heading, realms.wrapper]);
 
     let fewer = button(&mut commands, "-", PickButton(Pick::FewerFounders));
     let more = button(&mut commands, "+", PickButton(Pick::MoreFounders));
@@ -860,5 +875,21 @@ mod tests {
             assert!(picks.contains(&pick), "{pick:?} has no button");
         }
         assert_eq!(picks.len(), 6 + want_realms + 2 * Supply::ALL.len());
+    }
+
+    #[test]
+    fn the_realm_list_scrolls() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.insert_resource(Chosen {
+            dir: std::path::PathBuf::from("w"),
+            atlas: atlas(),
+        });
+        world.run_system_once(open).unwrap();
+        let mut lists = world.query_filtered::<Entity, With<RealmList>>();
+        let list = lists.single(&world).unwrap();
+        crate::scroll::assert_has_bar(&mut world, list);
+        let rows = world.get::<Children>(list).unwrap().len();
+        assert_eq!(rows, realms(&atlas()).len(), "every realm is in the list");
     }
 }
