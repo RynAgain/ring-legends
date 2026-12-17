@@ -899,6 +899,23 @@ fn a_clean_order_sends_a_citizen_to_scrub_the_gore_away() {
 }
 
 #[test]
+fn scrubbing_takes_time_once_the_cleaner_is_on_the_tile() {
+    let mut w = yard();
+    let tile = crush_one(&mut w);
+    mark_gore(&mut w, tile, true);
+    run(&mut w, 900, |w| {
+        w.citizens()
+            .iter()
+            .any(|(_, c)| c.clean.is_some_and(|k| k.at == c.pos))
+    });
+    assert!(w.gore().contains_key(&tile));
+    for _ in 0..5 {
+        w.step();
+    }
+    assert!(w.gore().contains_key(&tile), "still scrubbing");
+}
+
+#[test]
 fn without_a_clean_order_the_gore_stays_and_an_order_can_be_taken_back() {
     let mut w = yard();
     let tile = crush_one(&mut w);
