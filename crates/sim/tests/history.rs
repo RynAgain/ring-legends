@@ -418,3 +418,19 @@ fn history_is_in_the_state_hash_and_the_world_save() {
     world.set_people(other);
     assert_ne!(world.state_hash(), before);
 }
+
+#[test]
+fn a_town_lists_the_moves_that_left_it_and_the_moves_that_came_to_it() {
+    let a = atlas(7);
+    let faction_of = |p: u16| a.settlements[usize::from(p)].faction;
+    let (mut left, mut came) = (false, false);
+    for e in a.people.history.entries() {
+        if let Happened::Moved { from, to, .. } = e.what {
+            let of = |p| a.people.history.about(Subject::Place(p), faction_of);
+            left |= of(from).contains(&e);
+            came |= of(to).contains(&e);
+            assert!(of(from).contains(&e) && of(to).contains(&e));
+        }
+    }
+    assert!(left && came);
+}
