@@ -730,3 +730,28 @@ fn a_piston_zone_stops_at_a_mechanism() {
     assert_eq!(shape(&w, lever), Shape::Floor);
     assert_eq!(shape(&w, zone(3)[2]), Shape::Floor);
 }
+
+/// One piston scenario played start to finish: a held pull, then the
+/// citizen steps clear and the wall slides out.
+fn piston_run() -> (u64, Vec<Event>) {
+    let mut w = yard();
+    configure(&mut w, 3, true);
+    let cid = spawn_at(&mut w, zone(3)[1]);
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: sim::Labors::NONE,
+    });
+    pull(&mut w);
+    let events = run(&mut w, 1200, |_| false);
+    (w.state_hash(), events)
+}
+
+#[test]
+fn a_piston_scenario_plays_out_the_same_every_time_whatever_the_thread() {
+    let first = piston_run();
+    for _ in 0..20 {
+        assert_eq!(piston_run(), first);
+    }
+    let there = std::thread::spawn(piston_run).join().unwrap();
+    assert_eq!(there, first);
+}
