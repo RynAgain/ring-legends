@@ -768,7 +768,7 @@ mod tests {
         state.apply(Act::Latest, &names, false);
         let last = state.rows(&names, false);
         state.apply(Act::Later, &names, false);
-        state.scroll_to(99, &names, false);
+        state.scroll_to(usize::MAX, &names, false);
         assert_eq!(state.rows(&names, false), last, "no later than the end");
         let up = state.scroll() - 1;
         state.scroll_to(up, &names, false);
