@@ -333,7 +333,7 @@ impl World {
         let edge = |p: Pos| p.x == 0 || p.y == 0 || p.x == size.0 - 1 || p.y == size.1 - 1;
         let found = self
             .search
-            .best(map, pos, &mut path, 0, |p| edge(p).then_some((0, ())));
+            .best_unwary(map, pos, &mut path, 0, |p| edge(p).then_some((0, ())));
         if found.is_some() {
             self.raiders.get_mut(id).expect("live").path = path;
         } else if age >= RAID_STAY + RAID_GRACE {
@@ -408,7 +408,7 @@ impl World {
             .map(|(_, it)| it.at)
             .collect();
         let (piles, map) = (&self.piles, &self.map);
-        let found = self.search.best(map, pos, &mut path, 0, |p| {
+        let found = self.search.best_unwary(map, pos, &mut path, 0, |p| {
             let goods = piles.get(&p).is_some_and(|pile| {
                 pile.amount > pile.reserved && super::wealth::unit_value(pile.material) > 0
             });
@@ -416,7 +416,7 @@ impl World {
         });
         if found.is_none() {
             let folk: BTreeSet<Pos> = self.citizens.iter().map(|(_, c)| c.pos).collect();
-            let found = self.search.best(&self.map, pos, &mut path, 0, |p| {
+            let found = self.search.best_unwary(&self.map, pos, &mut path, 0, |p| {
                 folk.contains(&p).then_some((0, ()))
             });
             if found.is_some() && !path.is_empty() {

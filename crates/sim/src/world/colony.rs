@@ -82,6 +82,7 @@ impl World {
             build: None,
             craft: None,
             fell: None,
+            clean: None,
             carry: None,
             hunt: None,
             farm: None,
@@ -141,6 +142,7 @@ impl World {
             self.kill(id, Death::OldAge);
         }
         self.heal_wounds();
+        self.fade_gore();
         self.travel();
         self.expire_treaties();
         self.spread_word();

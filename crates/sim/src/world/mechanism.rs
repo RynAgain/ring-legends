@@ -144,6 +144,33 @@ impl World {
             .any(|m| matches!(m, Mech::Lever(l) if l.links.contains(&p)))
     }
 
+    /// Tells the searches which tiles citizens shun: a trap or a piston's
+    /// reach that a lever drives. The colony built them all, so every
+    /// citizen knows them; they are crossed only when there is no other
+    /// way.
+    pub(super) fn refresh_hazards(&mut self) {
+        let mut tiles = Vec::new();
+        if !self.mechs.is_empty() {
+            let driven: BTreeSet<Pos> = self
+                .mechs
+                .values()
+                .filter_map(|m| match m {
+                    Mech::Lever(l) => Some(l.links.iter().copied()),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            for &p in &driven {
+                match self.mechs.get(&p) {
+                    Some(Mech::Trap(_)) => tiles.push(p),
+                    Some(Mech::Piston(pi)) => tiles.extend(self.piston_zone(p, pi)),
+                    _ => {}
+                }
+            }
+        }
+        self.search.set_hazards(&self.map, tiles);
+    }
+
     /// Whether the tile can take the piece: floor, or for a bridge also
     /// water or a gap with something under it.
     pub(super) fn site_ground(&self, p: Pos, piece: Piece) -> bool {
@@ -554,7 +581,7 @@ impl World {
         if self.gore.len() > GORE_CAP
             && let Some((&oldest, _)) = self.gore.iter().min_by_key(|&(&q, &t)| (t, q))
         {
-            self.gore.remove(&oldest);
+            self.wipe_gore(oldest);
         }
     }
 
@@ -683,10 +710,7 @@ impl World {
                 }
             }
         }
-        for (&p, &t) in &self.gore {
-            h.pos(p);
-            h.write(t);
-        }
+        self.hash_gore(h);
         for (_, c) in self.citizens.iter() {
             if let Some(p) = c.pull {
                 h.pos(p);
