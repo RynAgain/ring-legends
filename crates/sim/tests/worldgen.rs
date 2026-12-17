@@ -1,0 +1,200 @@
+//! Worldgen's two seeds, the history that runs year by year, towns founded
+//! over the years and the ring called The One.
+
+use sim::{
+    ATLAS_SIZES, Atlas, HISTORY_LENGTHS, Happened, Home, SettlementKind, TOWN_SPACING, Worldgen,
+};
+
+const SIZE: u32 = ATLAS_SIZES[0];
+
+fn world(land: u64, history: u64, years: i32) -> Atlas {
+    Atlas::generate_with(land, history, SIZE, years)
+}
+
+#[test]
+fn the_history_seed_never_touches_the_land() {
+    for land in 1..=6 {
+        let a = world(land, 10, 125);
+        let b = world(land, 99, 125);
+        assert_eq!(a.regions(), b.regions(), "land seed {land}");
+        assert_eq!(Atlas::generate_land(land, SIZE).regions(), a.regions());
+        assert_ne!(a.people.history, b.people.history, "land seed {land}");
+        let start = |w: &Atlas| {
+            w.settlements
+                .iter()
+                .take(w.settlements.len())
+                .filter(|s| w.people.history.entries().iter().any(|e| {
+                    e.year == 0 && matches!(e.what, Happened::Settled { place } if w.settlements[usize::from(place)] == **s)
+                }))
+                .map(|s| (s.x, s.y))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(start(&a), start(&b), "the towns of year 0 are land");
+    }
+}
+
+#[test]
+fn the_land_seed_never_touches_who_lived() {
+    let a = world(3, 5, 50);
+    let b = world(4, 5, 50);
+    assert_ne!(a.regions(), b.regions());
+}
+
+#[test]
+fn stopping_at_a_year_gives_the_world_of_that_length() {
+    for seed in [2, 5] {
+        let land = Atlas::generate_land(seed, SIZE);
+        let mut run = Worldgen::start(land, 77);
+        let mut seen = Vec::new();
+        for year in 1..=500 {
+            run.step();
+            if HISTORY_LENGTHS.contains(&year) {
+                seen.push((year, run.atlas().clone()));
+            }
+        }
+        assert_eq!(seen.len(), 4);
+        for (year, stopped) in seen {
+            assert_eq!(stopped, world(seed, 77, year), "seed {seed} year {year}");
+            assert_eq!(stopped.years, year);
+            assert_eq!(stopped.people.year, year);
+        }
+    }
+}
+
+#[test]
+fn a_world_remembers_its_seeds_and_length() {
+    let a = world(4, 8, 125);
+    assert_eq!((a.seed, a.history_seed, a.years), (4, 8, 125));
+    let back = Atlas::load_bytes(&a.save_bytes()).unwrap();
+    assert_eq!(back, a);
+    assert_eq!(Atlas::generate(9, SIZE).years, 250);
+}
+
+fn founded(a: &Atlas) -> Vec<(i32, u16, u16)> {
+    a.people
+        .history
+        .entries()
+        .iter()
+        .filter_map(|e| match e.what {
+            Happened::Founded { place, from, .. } => Some((e.year, place, from)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn towns(a: &Atlas) -> usize {
+    a.settlements
+        .iter()
+        .filter(|s| s.kind == SettlementKind::Town)
+        .count()
+}
+
+#[test]
+fn households_found_towns_in_the_year_they_leave_within_the_cap() {
+    let mut total = 0;
+    for seed in 1..=12 {
+        let a = world(seed, seed + 50, 500);
+        let start = a
+            .people
+            .history
+            .entries()
+            .iter()
+            .filter(|e| e.year == 0 && matches!(e.what, Happened::Settled { place } if a.settlements[usize::from(place)].kind == SettlementKind::Town))
+            .count();
+        let new = founded(&a);
+        total += new.len();
+        assert_eq!(towns(&a), start + new.len());
+        assert!(towns(&a) <= start * 3 / 2, "seed {seed}: cap broken");
+        for (year, place, from) in new {
+            let s = &a.settlements[usize::from(place)];
+            let origin = &a.settlements[usize::from(from)];
+            assert!((1..=500).contains(&year));
+            assert_eq!(s.faction, origin.faction, "joins the realm it left");
+            assert!(a.factions[usize::from(s.faction)].towns.contains(&place));
+            assert!(a.can_settle(s.x, s.y), "founded on land");
+            for (i, other) in a.settlements.iter().enumerate() {
+                let near = other.x.abs_diff(s.x).max(other.y.abs_diff(s.y));
+                assert!(
+                    i == usize::from(place) || near > TOWN_SPACING,
+                    "seed {seed}: town {place} is {near} from {i}"
+                );
+            }
+        }
+    }
+    assert!(total >= 6, "only {total} towns founded in 12 worlds");
+}
+
+#[test]
+fn every_new_town_has_people_living_in_it() {
+    for seed in 1..=6 {
+        let a = world(seed, seed, 250);
+        for (_, place, _) in founded(&a) {
+            let home = Home::Town(place);
+            let ever = (0..a.people.len() as u32).any(|p| a.people.get(p).home == home);
+            assert!(ever || a.people.living_at(home) > 0, "seed {seed}");
+        }
+    }
+}
+
+#[test]
+fn the_ring_goes_to_the_next_ruler_of_the_kings_realm() {
+    let mut passed = 0;
+    for seed in 1..=12 {
+        let a = world(seed, seed, 500);
+        let Some(king) = a.first_elven_king else {
+            continue;
+        };
+        assert!(
+            a.people
+                .history
+                .entries()
+                .iter()
+                .any(|e| { matches!(e.what, Happened::Crowned { person, .. } if person == king) })
+        );
+        let realm = a
+            .factions
+            .iter()
+            .position(|f| f.ruler.is_some() && a.people.history.entries().iter().any(|e| {
+                matches!(e.what, Happened::Crowned { realm, person, .. } if person == king && usize::from(realm) < a.factions.len() && a.factions[usize::from(realm)].name == f.name)
+            }))
+            .expect("the king's realm");
+        let mut holder = king;
+        let mut owed = None;
+        for e in a.people.history.entries() {
+            if !matches!(e.what, Happened::RingPassed { .. }) && owed.is_some() {
+                panic!("a ruler held the ring and it was not passed on");
+            }
+            if let Happened::RingPassed { realm: r, old, new } = e.what {
+                assert_eq!(old, holder, "only the holder passes it on");
+                assert_eq!(owed.take(), Some(new), "passed to the one who succeeded");
+                assert_eq!(usize::from(r), realm);
+                assert!(!a.people.get(old).alive() || e.year == a.people.year);
+                holder = new;
+                passed += 1;
+            }
+            if let Happened::Succeeded {
+                old, new, realm: r, ..
+            } = e.what
+                && old == holder
+            {
+                assert_eq!(usize::from(r), realm);
+                owed = Some(new);
+            }
+        }
+        assert_eq!(a.people.ring, Some(holder));
+        assert_eq!(a.factions[realm].ruler, Some(holder));
+    }
+    assert!(passed >= 4, "only {passed} passings in 12 worlds");
+}
+
+#[test]
+fn towns_are_founded_over_the_years_not_as_soon_as_a_town_fills() {
+    let mut all = 0;
+    for seed in 1..=8 {
+        for (year, _, _) in founded(&world(seed, seed, 250)) {
+            all += 1;
+            assert!(year > 45, "seed {seed}: a town founded in year {year}");
+        }
+    }
+    assert!(all >= 8, "{all} founded in 8 worlds");
+}

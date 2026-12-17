@@ -6,6 +6,7 @@ mod command;
 mod ground;
 mod history;
 mod map;
+mod names_block;
 mod party;
 mod path;
 mod people;
@@ -22,10 +23,11 @@ mod store;
 mod tile;
 mod treaty;
 mod world;
+mod worldgen;
 
 pub use atlas::{
     ATLAS_SIZES, Atlas, Biome, HILLS_AT, MOUNTAINS_AT, Region, SEA_LEVEL, SiteInfo, WATER_REACH,
-    Water, place_name,
+    Water, place_name, place_name_after,
 };
 pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
 pub use ground::{Ground, SKY, Terrain};
@@ -33,9 +35,9 @@ pub use history::{Entry, Happened, History, Names, Seg, Subject, plain};
 pub use map::{CHUNK, Map};
 pub use party::{Party, PartyId, Purpose, Shelter};
 pub use people::{
-    ADULT_AGE, Allegiance, DAY_TICKS, DAYS_PER_YEAR, FARMING_AGE, Folk, Gone, HAULING_AGE, Home,
-    LifeStage, OLD_AGE, PAIRING_AGE, PREGNANCY_TICKS, Person, PersonId, Register, Sex, TOWN_ROOM,
-    YEAR_TICKS,
+    ADULT_AGE, Allegiance, DAY_TICKS, DAYS_PER_YEAR, FARMING_AGE, Folk, Gone, HAULING_AGE,
+    HISTORY_LENGTHS, HISTORY_YEARS, Home, LifeStage, OLD_AGE, PAIRING_AGE, PREGNANCY_TICKS, Person,
+    PersonId, Register, Sex, TOWN_ROOM, YEAR_TICKS,
 };
 pub use pos::Pos;
 pub use replay::Replay;
@@ -76,3 +78,4 @@ pub use world::{
     RAID_SHARE, RAID_STANDING, RAID_STAY, RAID_WARNING_DAYS, RAID_WEALTH, Raider, RaiderId, SIGHT,
     STRIKE_TICKS,
 };
+pub use worldgen::Worldgen;

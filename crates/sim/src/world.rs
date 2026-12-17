@@ -1504,6 +1504,7 @@ impl World {
         }
         h.write(self.world_map.famous_since.unwrap_or(u64::MAX));
         h.write(self.world_map.first_elven_king.map_or(u64::MAX, u64::from));
+        h.write(self.people.ring.map_or(u64::MAX, u64::from));
         for faction in &self.world_map.factions {
             h.write(faction.ruler.map_or(u64::MAX, u64::from));
             h.write(faction.law as u64);

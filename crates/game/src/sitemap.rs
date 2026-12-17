@@ -421,7 +421,10 @@ mod tests {
             })
             .expect("some claimed land holds no landmark");
         let line = overlay.hover_line(whole, far);
-        assert!(line.starts_with("Realm of "), "{line}");
+        assert!(
+            line.starts_with("Realm of ") || line.starts_with("Warrens of "),
+            "{line}"
+        );
         assert_eq!(overlay.hover_line(whole, (0, 0)), "");
     }
 

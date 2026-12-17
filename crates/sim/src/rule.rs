@@ -17,6 +17,7 @@ pub struct Succeeded {
 /// writes it in the history. A faction with no heir keeps looking.
 pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Succeeded> {
     let mut done = Vec::new();
+    let mut ruling: Vec<PersonId> = factions.iter().filter_map(|f| f.ruler).collect();
     for (f, faction) in factions.iter_mut().enumerate() {
         let Some(old) = faction.ruler.filter(|&r| (r as usize) < people.len()) else {
             continue;
@@ -24,11 +25,18 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
         let seat = faction.towns[0];
         if !people.get(old).alive() {
             let faction_id = f as FactionId;
-            let Some(new) = people.heir(faction.law, old, faction_id, seat, faction.named_heir)
-            else {
+            let Some(new) = people.heir_not(
+                faction.law,
+                old,
+                faction_id,
+                seat,
+                faction.named_heir,
+                &ruling,
+            ) else {
                 continue;
             };
             faction.ruler = Some(new);
+            ruling.push(new);
             faction.named_heir = None;
             // An heir living in another town of the realm comes to the seat.
             if let Home::Town(town) = people.get(new).home
@@ -46,6 +54,17 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
                     at: seat,
                 },
             );
+            if people.ring == Some(old) {
+                people.ring = Some(new);
+                people.history.push(
+                    year,
+                    Happened::RingPassed {
+                        realm: faction_id,
+                        old,
+                        new,
+                    },
+                );
+            }
             done.push(Succeeded {
                 faction: faction_id,
                 old,

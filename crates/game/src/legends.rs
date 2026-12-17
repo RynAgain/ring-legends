@@ -234,6 +234,8 @@ pub fn names_of_world(world: &World) -> Names<'_> {
         settlements: &map.settlements,
         factions: &map.factions,
         first_king: map.first_elven_king,
+        length: map.history_years,
+        history_seed: map.history_seed,
     }
 }
 
@@ -243,6 +245,8 @@ pub fn names_of_atlas(atlas: &Atlas) -> Names<'_> {
         settlements: &atlas.settlements,
         factions: &atlas.factions,
         first_king: atlas.first_elven_king,
+        length: atlas.years,
+        history_seed: atlas.history_seed,
     }
 }
 
@@ -302,10 +306,16 @@ fn head(page: Page, names: &Names) -> Vec<Row> {
     match page {
         Page::Years => {
             let n = names.people.history.len();
-            vec![heading(format!(
-                "History of the world: {n} records up to year {}",
-                names.people.year
-            ))]
+            vec![
+                heading(format!(
+                    "History of the world: {n} records up to year {}",
+                    names.people.year
+                )),
+                vec![plain(format!(
+                    "Made from {} years of history, history seed {}",
+                    names.length, names.history_seed
+                ))],
+            ]
         }
         Page::Realms => vec![heading("Realms")],
         Page::Places => vec![heading("Places")],

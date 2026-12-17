@@ -1,31 +1,54 @@
-//! The new world screen: choose a seed and a world map size, see the map,
-//! then make the world and go on to pick a site in it.
+//! The new world screen: choose a land seed, a history seed, how many years
+//! of history and a world map size, see the land, then make the world (at
+//! once, or watching its history unfold) and go on to pick a site in it.
 
-use crate::site::Chosen;
-use crate::{Screen, button_color, title, worlds};
+use crate::watch;
+use crate::{Screen, button_color, title};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::RelativeCursorPosition;
-use sim::{ATLAS_SIZES, Atlas, Biome, Region, SEA_LEVEL};
+use sim::{
+    ATLAS_SIZES, Atlas, Biome, HISTORY_LENGTHS, Region, SEA_LEVEL, SettlementKind, Worldgen,
+};
 
 pub const WORLDS: [&str; 3] = ["Small", "Medium", "Large"];
 const MAX_SEED_DIGITS: usize = 18;
 pub const MAP_PX: f32 = 514.0;
 
+/// Which seed typed digits go to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    Land,
+    History,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setup {
+    /// Shapes the land only.
     pub seed: u64,
+    /// Shapes the history only, on whatever land there is.
+    pub history_seed: u64,
     pub world: usize,
+    /// Index into [`HISTORY_LENGTHS`].
+    pub length: usize,
+    /// Watch the history run instead of making the world at once.
+    pub watch: bool,
+    pub focus: Focus,
 }
 
 impl Setup {
     pub fn new(seed: u64) -> Setup {
+        let cap = 10u64.pow(MAX_SEED_DIGITS as u32);
         Setup {
-            seed: seed % 10u64.pow(MAX_SEED_DIGITS as u32),
+            seed: seed % cap,
+            history_seed: sim::Rng::mixed(seed).next_u64() % cap,
             world: 1,
+            length: 2,
+            watch: false,
+            focus: Focus::Land,
         }
     }
 
@@ -33,14 +56,26 @@ impl Setup {
         ATLAS_SIZES[self.world]
     }
 
+    pub fn years(self) -> i32 {
+        HISTORY_LENGTHS[self.length]
+    }
+
+    fn focused(&mut self) -> &mut u64 {
+        match self.focus {
+            Focus::Land => &mut self.seed,
+            Focus::History => &mut self.history_seed,
+        }
+    }
+
     pub fn type_digit(&mut self, digit: u8) {
-        if self.seed.to_string().len() < MAX_SEED_DIGITS {
-            self.seed = self.seed * 10 + u64::from(digit);
+        let seed = self.focused();
+        if seed.to_string().len() < MAX_SEED_DIGITS {
+            *seed = *seed * 10 + u64::from(digit);
         }
     }
 
     pub fn erase_digit(&mut self) {
-        self.seed /= 10;
+        *self.focused() /= 10;
     }
 }
 
@@ -85,6 +120,20 @@ pub fn preview(atlas: &Atlas) -> Vec<u8> {
     out
 }
 
+/// The land with every town (light) and warren (dark red) that stands.
+pub fn preview_settled(atlas: &Atlas) -> Vec<u8> {
+    let mut out = preview(atlas);
+    for town in &atlas.settlements {
+        let color: [u8; 3] = match town.kind {
+            SettlementKind::Town => [255, 244, 210],
+            SettlementKind::Warren => [170, 40, 40],
+        };
+        let at = (town.y * atlas.size + town.x) as usize * 4;
+        out[at..at + 3].copy_from_slice(&color);
+    }
+    out
+}
+
 pub fn describe(region: &Region) -> String {
     let mut name = region.biome.name().to_owned();
     name[..1].make_ascii_uppercase();
@@ -101,25 +150,29 @@ pub fn describe(region: &Region) -> String {
 #[derive(Resource)]
 struct Shown {
     setup: Setup,
-    atlas: Atlas,
+    /// The land alone, which only the land seed and map size change.
+    land: Atlas,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pick {
-    NewSeed,
+pub enum Pick {
+    Field(Focus),
+    NewSeed(Focus),
     World(usize),
+    Length(usize),
+    Watch(bool),
     Create,
     Back,
 }
 
 #[derive(Component)]
-struct PickButton(Pick);
+pub struct PickButton(pub Pick);
 
 #[derive(Component)]
 struct MapImage;
 
 #[derive(Component)]
-struct SeedText;
+struct SeedText(Focus);
 
 #[derive(Component)]
 struct HoverText;
@@ -135,18 +188,22 @@ pub fn plugin(app: &mut App) {
         );
 }
 
-pub fn map_image(images: &mut Assets<Image>, atlas: &Atlas) -> Handle<Image> {
-    let mut image = Image::new(
+pub fn map_image_of(size: u32, rgba: Vec<u8>) -> Image {
+    Image::new(
         Extent3d {
-            width: atlas.size,
-            height: atlas.size,
+            width: size,
+            height: size,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        preview(atlas),
+        rgba,
         TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    );
+        RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
+    )
+}
+
+pub fn map_image(images: &mut Assets<Image>, atlas: &Atlas) -> Handle<Image> {
+    let mut image = map_image_of(atlas.size, preview(atlas));
     image.sampler = ImageSampler::nearest();
     images.add(image)
 }
@@ -196,9 +253,38 @@ pub fn row(commands: &mut Commands, label: &str, buttons: Vec<Entity>) -> Entity
         .id()
 }
 
+fn field(commands: &mut Commands, label: &str, which: Focus, shown: u64) -> Entity {
+    commands
+        .spawn((
+            Hovered::default(),
+            Node {
+                padding: UiRect::axes(Val::Px(12.0), Val::Px(7.0)),
+                min_width: Val::Px(300.0),
+                ..default()
+            },
+            BackgroundColor(button_color(false, false)),
+            PickButton(Pick::Field(which)),
+        ))
+        .with_child((text(format!("{label} {shown}"), 16.0), SeedText(which)))
+        .id()
+}
+
+fn seed_row(commands: &mut Commands, label: &str, which: Focus, shown: u64) -> Entity {
+    let field = field(commands, label, which, shown);
+    let random = button(commands, "Random", PickButton(Pick::NewSeed(which)));
+    commands
+        .spawn(Node {
+            column_gap: Val::Px(8.0),
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .add_children(&[field, random])
+        .id()
+}
+
 fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let setup = Setup::new(title::seed_from_clock());
-    let atlas = Atlas::generate(setup.seed, setup.world_size());
+    let land = Atlas::generate_land(setup.seed, setup.world_size());
     commands.spawn((Camera2d, DespawnOnExit(Screen::NewWorld)));
     let map = commands
         .spawn((
@@ -207,7 +293,7 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 height: Val::Px(MAP_PX),
                 ..default()
             },
-            ImageNode::new(map_image(&mut images, &atlas)),
+            ImageNode::new(map_image(&mut images, &land)),
             RelativeCursorPosition::default(),
             MapImage,
         ))
@@ -222,18 +308,13 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         .add_children(&[map, hover])
         .id();
 
-    let seed = commands
-        .spawn((text(format!("Seed {}", setup.seed), 17.0), SeedText))
-        .id();
-    let new_seed = button(&mut commands, "New seed", PickButton(Pick::NewSeed));
-    let seed_row = commands
-        .spawn(Node {
-            column_gap: Val::Px(12.0),
-            align_items: AlignItems::Center,
-            ..default()
-        })
-        .add_children(&[seed, new_seed])
-        .id();
+    let land_row = seed_row(&mut commands, "Land seed", Focus::Land, setup.seed);
+    let history_row = seed_row(
+        &mut commands,
+        "History seed",
+        Focus::History,
+        setup.history_seed,
+    );
     let worlds = WORLDS
         .iter()
         .enumerate()
@@ -247,6 +328,22 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         })
         .collect();
     let worlds = row(&mut commands, "World map", worlds);
+    let lengths = HISTORY_LENGTHS
+        .iter()
+        .enumerate()
+        .map(|(i, years)| {
+            button(
+                &mut commands,
+                &format!("{years}"),
+                PickButton(Pick::Length(i)),
+            )
+        })
+        .collect();
+    let lengths = row(&mut commands, "Years of history", lengths);
+    let modes = [(false, "Instant"), (true, "Watch")]
+        .map(|(watch, name)| button(&mut commands, name, PickButton(Pick::Watch(watch))))
+        .to_vec();
+    let modes = row(&mut commands, "Making the history", modes);
     let create = button(&mut commands, "Create world", PickButton(Pick::Create));
     let back = button(&mut commands, "Back", PickButton(Pick::Back));
     let actions = commands
@@ -264,7 +361,7 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             ..default()
         })
         .with_child(text("New world", 32.0))
-        .add_children(&[seed_row, worlds, actions])
+        .add_children(&[land_row, history_row, worlds, lengths, modes, actions])
         .with_child((text("", 15.0), Status))
         .id();
     commands
@@ -280,7 +377,7 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             DespawnOnExit(Screen::NewWorld),
         ))
         .add_children(&[left, right]);
-    commands.insert_resource(Shown { setup, atlas });
+    commands.insert_resource(Shown { setup, land });
 }
 
 fn keys(keyboard: Res<ButtonInput<KeyCode>>, mut shown: ResMut<Shown>) {
@@ -308,7 +405,32 @@ fn keys(keyboard: Res<ButtonInput<KeyCode>>, mut shown: ResMut<Shown>) {
     if keyboard.just_pressed(KeyCode::Backspace) {
         setup.erase_digit();
     }
+    if keyboard.just_pressed(KeyCode::Tab) {
+        setup.focus = match setup.focus {
+            Focus::Land => Focus::History,
+            Focus::History => Focus::Land,
+        };
+    }
     shown.setup = setup;
+}
+
+fn is_active(pick: Pick, setup: Setup) -> bool {
+    match pick {
+        Pick::Field(f) => f == setup.focus,
+        Pick::World(i) => i == setup.world,
+        Pick::Length(i) => i == setup.length,
+        Pick::Watch(w) => w == setup.watch,
+        _ => false,
+    }
+}
+
+/// The world the screen is set to make, history run at once.
+fn make_now(shown: &Shown) -> Atlas {
+    let mut run = Worldgen::start(shown.land.clone(), shown.setup.history_seed);
+    while run.year() < shown.setup.years() {
+        run.step();
+    }
+    run.finish()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -320,17 +442,14 @@ fn click(
     mut images: ResMut<Assets<Image>>,
     mut buttons: Query<(&Hovered, &PickButton, &mut BackgroundColor)>,
     mut map: Query<&mut ImageNode, With<MapImage>>,
-    mut seed_text: Query<&mut Text, (With<SeedText>, Without<Status>)>,
+    mut seed_text: Query<(&mut Text, &SeedText), Without<Status>>,
     mut status: Query<&mut Text, With<Status>>,
     mut next: ResMut<NextState<Screen>>,
 ) {
     let setup = shown.setup;
     let mut chosen = None;
     for (hovered, button, mut color) in &mut buttons {
-        let active = match button.0 {
-            Pick::World(i) => i == setup.world,
-            _ => false,
-        };
+        let active = is_active(button.0, setup);
         *color = BackgroundColor(button_color(active, hovered.get()));
         if hovered.get() && mouse.just_pressed(MouseButton::Left) {
             chosen = Some(button.0);
@@ -341,21 +460,36 @@ fn click(
     }
     let mut changed = setup;
     match chosen {
-        Some(Pick::NewSeed) => changed.seed = Setup::new(title::seed_from_clock()).seed,
+        Some(Pick::Field(f)) => changed.focus = f,
+        Some(Pick::NewSeed(f)) => {
+            let fresh = Setup::new(title::seed_from_clock());
+            match f {
+                Focus::Land => changed.seed = fresh.seed,
+                Focus::History => changed.history_seed = fresh.history_seed,
+            }
+        }
         Some(Pick::World(i)) => changed.world = i,
+        Some(Pick::Length(i)) => changed.length = i,
+        Some(Pick::Watch(w)) => changed.watch = w,
         Some(Pick::Create) => {
-            let made = worlds::root()
-                .ok_or_else(|| "no home folder to keep worlds in".to_owned())
-                .and_then(|root| worlds::create(&root, &shown.atlas).map_err(|e| e.to_string()));
-            match made {
-                Ok(dir) => {
-                    let atlas = shown.atlas.clone();
-                    commands.insert_resource(Chosen { dir, atlas });
+            if setup.watch {
+                commands.insert_resource(watch::Watching::new(
+                    shown.land.clone(),
+                    setup.history_seed,
+                    setup.years(),
+                ));
+                next.set(Screen::Watch);
+                return;
+            }
+            let atlas = make_now(&shown);
+            match watch::keep(&atlas) {
+                Ok(chosen) => {
+                    commands.insert_resource(chosen);
                     next.set(Screen::Site);
                 }
                 Err(e) => {
                     for mut text in &mut status {
-                        text.0 = format!("Could not make the world: {e}");
+                        text.0 = e.clone();
                     }
                 }
             }
@@ -368,16 +502,19 @@ fn click(
         None => {}
     }
     shown.setup = changed;
-    if shown.atlas.seed != changed.seed || shown.atlas.size != changed.world_size() {
-        shown.atlas = Atlas::generate(changed.seed, changed.world_size());
+    if shown.land.seed != changed.seed || shown.land.size != changed.world_size() {
+        shown.land = Atlas::generate_land(changed.seed, changed.world_size());
         for mut node in &mut map {
-            node.image = map_image(&mut images, &shown.atlas);
+            node.image = map_image(&mut images, &shown.land);
         }
     }
-    let said = format!("Seed {}", changed.seed);
-    for mut text in &mut seed_text {
+    for (mut text, field) in &mut seed_text {
+        let said = match field.0 {
+            Focus::Land => format!("Land seed {}", changed.seed),
+            Focus::History => format!("History seed {}", changed.history_seed),
+        };
         if text.0 != said {
-            text.0.clone_from(&said);
+            text.0 = said;
         }
     }
 }
@@ -392,9 +529,9 @@ fn hover(
     };
     let said = match cursor.normalized.filter(|_| cursor.cursor_over()) {
         Some(at) => {
-            let s = shown.atlas.size;
+            let s = shown.land.size;
             let cell = |v: f32| (((v + 0.5) * s as f32) as u32).min(s - 1);
-            describe(shown.atlas.get(cell(at.x), cell(at.y)))
+            describe(shown.land.get(cell(at.x), cell(at.y)))
         }
         None => String::new(),
     };
@@ -468,5 +605,101 @@ mod tests {
         assert_eq!(describe(&region), "Forest, 14 C, rain 62%, river");
         region.biome = Biome::Ocean;
         assert_eq!(describe(&region), "Ocean");
+    }
+
+    #[test]
+    fn the_two_seeds_are_typed_apart_and_start_apart() {
+        let mut setup = Setup::new(5);
+        assert_ne!(setup.seed, setup.history_seed);
+        setup.history_seed = 4821;
+        let history = setup.history_seed;
+        setup.type_digit(7);
+        assert_eq!(setup.history_seed, history, "the focus is the land seed");
+        setup.focus = Focus::History;
+        let land = setup.seed;
+        setup.type_digit(3);
+        assert_eq!(setup.history_seed, history * 10 + 3);
+        assert_eq!(setup.seed, land);
+        setup.erase_digit();
+        assert_eq!(setup.history_seed, history);
+    }
+
+    #[test]
+    fn history_is_250_years_by_default_and_each_length_is_offered() {
+        assert_eq!(Setup::new(1).years(), 250);
+        assert!(!Setup::new(1).watch);
+        assert_eq!(HISTORY_LENGTHS, [50, 125, 250, 500]);
+    }
+
+    #[test]
+    fn every_action_of_the_screen_has_a_button_to_click() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>();
+        app.add_systems(Startup, open);
+        app.update();
+        let picks: Vec<Pick> = app
+            .world_mut()
+            .query::<&PickButton>()
+            .iter(app.world())
+            .map(|b| b.0)
+            .collect();
+        let mut want = vec![
+            Pick::Field(Focus::Land),
+            Pick::Field(Focus::History),
+            Pick::NewSeed(Focus::Land),
+            Pick::NewSeed(Focus::History),
+            Pick::Watch(false),
+            Pick::Watch(true),
+            Pick::Create,
+            Pick::Back,
+        ];
+        want.extend((0..WORLDS.len()).map(Pick::World));
+        want.extend((0..HISTORY_LENGTHS.len()).map(Pick::Length));
+        for pick in &want {
+            assert!(picks.contains(pick), "{pick:?} has no button");
+        }
+        assert_eq!(picks.len(), want.len());
+    }
+
+    #[test]
+    fn clicking_a_length_a_mode_and_a_seed_button_changes_the_setup() {
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .init_state::<Screen>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Startup, open)
+            .add_systems(Update, click);
+        app.update();
+        let press = |app: &mut App, pick: Pick| {
+            let found: Vec<(Entity, Pick)> = app
+                .world_mut()
+                .query::<(Entity, &PickButton)>()
+                .iter(app.world())
+                .map(|(e, b)| (e, b.0))
+                .collect();
+            for (entity, button) in found {
+                app.world_mut()
+                    .entity_mut(entity)
+                    .insert(Hovered(button == pick));
+            }
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.release(MouseButton::Left);
+            mouse.clear();
+            mouse.press(MouseButton::Left);
+            app.update();
+        };
+        press(&mut app, Pick::Length(3));
+        assert_eq!(app.world().resource::<Shown>().setup.years(), 500);
+        press(&mut app, Pick::Length(0));
+        assert_eq!(app.world().resource::<Shown>().setup.years(), 50);
+        press(&mut app, Pick::Watch(true));
+        assert!(app.world().resource::<Shown>().setup.watch);
+        press(&mut app, Pick::Field(Focus::History));
+        assert_eq!(app.world().resource::<Shown>().setup.focus, Focus::History);
+        let before = app.world().resource::<Shown>().setup.history_seed;
+        press(&mut app, Pick::NewSeed(Focus::History));
+        assert_ne!(app.world().resource::<Shown>().setup.history_seed, before);
     }
 }

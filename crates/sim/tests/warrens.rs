@@ -58,10 +58,24 @@ fn towns_come_before_warrens_and_goblin_factions_hold_only_warrens() {
             .iter()
             .position(|s| s.kind == SettlementKind::Warren)
             .unwrap();
+        // Towns founded during history are added after the warrens.
+        let founded = a
+            .people
+            .history
+            .entries()
+            .iter()
+            .filter(|e| matches!(e.what, sim::Happened::Founded { .. }))
+            .count();
+        let last = a.settlements.len() - founded;
         assert!(
-            a.settlements[first..]
+            a.settlements[first..last]
                 .iter()
                 .all(|s| s.kind == SettlementKind::Warren)
+        );
+        assert!(
+            a.settlements[last..]
+                .iter()
+                .all(|s| s.kind == SettlementKind::Town)
         );
         for (f, faction) in a.factions.iter().enumerate() {
             assert!(!faction.towns.is_empty());
