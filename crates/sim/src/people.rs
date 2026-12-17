@@ -6,10 +6,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::Rng;
 use crate::atlas::{CODAS, ONSETS, VOWELS, hash};
 use crate::settlement::{FactionId, SettlementId, SuccessionLaw};
 use crate::skills::Skills;
+use crate::{Labors, Rng};
 
 pub type PersonId = u32;
 
@@ -607,16 +607,44 @@ impl Register {
     /// Up to `count` living adults under old age, none of them `taken`,
     /// picked at random with partners kept together where they fit.
     pub fn party(&self, count: usize, rng: &mut Rng, taken: &[PersonId]) -> Vec<PersonId> {
+        let pool =
+            self.founding_pool(|p| !matches!(p.home, Home::Town(t) if self.warrens.contains(&t)));
+        self.draw_party(pool, count, rng, taken)
+    }
+
+    /// Like [`Register::party`], but only from people living in `towns`,
+    /// never one of `rulers` (not even as half of a couple).
+    pub fn party_from(
+        &self,
+        towns: &[SettlementId],
+        rulers: &[PersonId],
+        count: usize,
+        rng: &mut Rng,
+    ) -> Vec<PersonId> {
+        let mut pool =
+            self.founding_pool(|p| matches!(p.home, Home::Town(t) if towns.contains(&t)));
+        pool.retain(|id| !rulers.contains(id));
+        self.draw_party(pool, count, rng, rulers)
+    }
+
+    /// Living adults under old age who are not demons and pass `fits`.
+    fn founding_pool(&self, fits: impl Fn(&Person) -> bool) -> Vec<PersonId> {
         let year = self.year;
-        let mut pool: Vec<PersonId> = (0..self.people.len() as PersonId)
+        (0..self.people.len() as PersonId)
             .filter(|&id| {
                 let p = self.get(id);
-                p.alive()
-                    && !p.demon
-                    && !matches!(p.home, Home::Town(t) if self.warrens.contains(&t))
-                    && (ADULT_AGE..OLD_AGE).contains(&p.age(year))
+                p.alive() && !p.demon && fits(p) && (ADULT_AGE..OLD_AGE).contains(&p.age(year))
             })
-            .collect();
+            .collect()
+    }
+
+    fn draw_party(
+        &self,
+        mut pool: Vec<PersonId>,
+        count: usize,
+        rng: &mut Rng,
+        taken: &[PersonId],
+    ) -> Vec<PersonId> {
         let mut out = Vec::new();
         while out.len() < count && !pool.is_empty() {
             let id = pool.swap_remove(rng.range_i32(0, pool.len() as i32) as usize);
@@ -631,6 +659,14 @@ impl Register {
             }
         }
         out
+    }
+
+    /// Their best skills, as the years give them, highest first.
+    pub fn top_skill(&self, id: PersonId) -> Option<(Labors, u8)> {
+        Skills::from_years(self.seed, id, self.get(id).age(self.year))
+            .best(1)
+            .first()
+            .copied()
     }
 
     /// A living person, their partner and their children under adult age,

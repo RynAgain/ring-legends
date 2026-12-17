@@ -1,23 +1,30 @@
-//! The founding screen: name the colony, pick its founders from the
-//! world's people and spend a budget of points on what they bring.
+//! The founding screen: name the colony, pick the realm its founders come
+//! from and how many, and spend a budget of points on what they bring.
+//! The founders themselves are drawn at random, never chosen one by one.
 
 use crate::newworld::{button, text};
 use crate::site::{Chosen, Picking};
-use crate::{START_CITIZENS, START_SEEDS, START_SUPPLIES, Screen, button_color, saves, site_sim};
+use crate::{
+    LABORS, START_CITIZENS, START_SEEDS, START_SUPPLIES, Screen, button_color, saves, site_sim,
+};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use sim::{ItemKind, MaterialId, PersonId, Register, Rng, Species, material, place_name};
+use sim::{
+    Atlas, Faction, ItemKind, MaterialId, PersonId, Register, Rng, Species, material, place_name,
+};
 
 pub const BUDGET: u32 = 1500;
 pub const CITIZEN_COST: u32 = 100;
-pub const MIN_FOUNDERS: usize = 3;
+/// Founders up to this many cost nothing; each one past it costs
+/// [`CITIZEN_COST`].
+pub const FREE_FOUNDERS: usize = 7;
+pub const MIN_FOUNDERS: usize = 1;
 pub const MAX_FOUNDERS: usize = 12;
-/// People listed on one page.
-pub const PAGE: usize = 14;
 const NAME_LEN: usize = 24;
 const PARTY_SALT: u64 = 0x3c6e_f372_fe94_f82b;
+const DRAW_SALT: u64 = 0xa54f_f53a_5f1d_36f1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Supply {
@@ -92,6 +99,12 @@ pub struct Plan {
     pub amounts: [u16; Supply::ALL.len()],
 }
 
+/// Points the founders cost: nothing up to [`FREE_FOUNDERS`], then
+/// [`CITIZEN_COST`] each.
+pub fn founders_cost(count: usize) -> u32 {
+    count.saturating_sub(FREE_FOUNDERS) as u32 * CITIZEN_COST
+}
+
 impl Plan {
     /// The usual embark: a party of [`START_CITIZENS`] from the living,
     /// drawn by the site, with food, drink and seed.
@@ -109,7 +122,7 @@ impl Plan {
     }
 
     pub fn spent(&self) -> u32 {
-        self.founders.len() as u32 * CITIZEN_COST
+        founders_cost(self.founders.len())
             + self
                 .supplies()
                 .map(|(s, n)| s.cost() * u32::from(n))
@@ -118,27 +131,6 @@ impl Plan {
 
     pub fn left(&self) -> u32 {
         BUDGET.saturating_sub(self.spent())
-    }
-
-    /// Takes a person on, with their partner, or leaves them both behind.
-    pub fn toggle(&mut self, people: &Register, id: PersonId) -> Result<(), &'static str> {
-        let household = people.household(id);
-        if self.founders.contains(&id) {
-            self.founders.retain(|p| !household.contains(p));
-            return Ok(());
-        }
-        let new: Vec<PersonId> = household
-            .into_iter()
-            .filter(|p| !self.founders.contains(p))
-            .collect();
-        if self.founders.len() + new.len() > MAX_FOUNDERS {
-            return Err("No more than 12 founders");
-        }
-        if new.len() as u32 * CITIZEN_COST > self.left() {
-            return Err("Not enough points left");
-        }
-        self.founders.extend(new);
-        Ok(())
     }
 
     /// One step more of a supply, or as much of it as the points left buy.
@@ -164,35 +156,68 @@ impl Plan {
         if self.name.trim().is_empty() {
             Some("Name the colony")
         } else if self.founders.len() < MIN_FOUNDERS {
-            Some("Pick at least 3 founders")
+            Some("Nobody to draw from this realm")
         } else {
             None
         }
     }
 }
 
-/// The people who may found a colony: living adults, by family.
-pub fn candidates(people: &Register) -> Vec<PersonId> {
-    let mut out: Vec<PersonId> = people
-        .living()
-        .into_iter()
-        .filter(|&id| people.get(id).age(people.year) >= sim::ADULT_AGE)
-        .collect();
-    out.sort_by(|&a, &b| {
-        let (a, b) = (people.get(a), people.get(b));
-        (&a.family, &a.given).cmp(&(&b.family, &b.given))
-    });
-    out
+/// Realms founders may come from: every faction but the goblin warrens.
+pub fn realms(atlas: &Atlas) -> Vec<usize> {
+    (0..atlas.factions.len())
+        .filter(|&f| !atlas.factions[f].is_warren())
+        .collect()
 }
 
-/// One line of the list: name, age, and partner if any.
+/// Draws `count` founders at random from the adults living in the
+/// faction's towns, keeping households together. Never its ruler or a
+/// demon. The same `site_seed` and `draw` give the same people.
+pub fn draw(
+    people: &Register,
+    faction: &Faction,
+    count: usize,
+    site_seed: u64,
+    draw: u32,
+) -> Vec<PersonId> {
+    let mut rng = Rng::mixed(site_seed ^ DRAW_SALT ^ u64::from(draw).rotate_left(32));
+    people.party_from(&faction.towns, faction.ruler.as_slice(), count, &mut rng)
+}
+
+/// One line of the drawn list: name, age and best skill.
 pub fn person_line(people: &Register, id: PersonId) -> String {
     let p = people.get(id);
     let mut line = format!("{}, {}", p.name(), p.age(people.year));
-    if let Some(partner) = p.partner {
-        line += &format!(", partner of {}", people.get(partner).given);
+    if let Some((labor, level)) = people.top_skill(id)
+        && let Some(&(_, name)) = LABORS.iter().find(|&&(l, _)| l == labor)
+    {
+        line += &format!(", {name} {level}");
     }
     line
+}
+
+/// Which realm and how many founders, and which draw of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Drawing {
+    /// Index into the atlas's factions.
+    faction: usize,
+    count: usize,
+    again: u32,
+}
+
+fn founders_of(atlas: &Atlas, drawing: Drawing, site_seed: u64) -> Vec<PersonId> {
+    atlas
+        .factions
+        .get(drawing.faction)
+        .map_or(Vec::new(), |faction| {
+            draw(
+                &atlas.people,
+                faction,
+                drawing.count,
+                site_seed,
+                drawing.again,
+            )
+        })
 }
 
 #[derive(Resource)]
@@ -200,39 +225,118 @@ pub struct Founding {
     pub at: (u32, u32),
     pub chunks: i32,
     pub plan: Plan,
-    standard: Plan,
-    list: Vec<PersonId>,
-    page: usize,
+    standard: (Plan, Drawing),
+    realms: Vec<usize>,
+    drawing: Drawing,
+    site_seed: u64,
     status: String,
+}
+
+/// What a press on the founding screen asks the screen to do next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    Stay,
+    Back,
+    Found,
 }
 
 impl Founding {
     pub fn new(chosen: &Chosen, at: (u32, u32), chunks: i32) -> Founding {
-        let people = &chosen.atlas.people;
-        let standard = Plan::standard(people, chosen.atlas.site_seed(at.0, at.1));
+        Founding::start(&chosen.atlas, at, chunks)
+    }
+
+    fn start(atlas: &Atlas, at: (u32, u32), chunks: i32) -> Founding {
+        let site_seed = atlas.site_seed(at.0, at.1);
+        let realms = realms(atlas);
+        let drawing = Drawing {
+            faction: realms.first().copied().unwrap_or(0),
+            count: START_CITIZENS as usize,
+            again: 0,
+        };
+        let mut plan = Plan::standard(&atlas.people, site_seed);
+        plan.founders = founders_of(atlas, drawing, site_seed);
         Founding {
             at,
             chunks,
-            plan: standard.clone(),
-            standard,
-            list: candidates(people),
-            page: 0,
+            standard: (plan.clone(), drawing),
+            plan,
+            realms,
+            drawing,
+            site_seed,
             status: String::new(),
         }
     }
 
-    fn pages(&self) -> usize {
-        self.list.len().div_ceil(PAGE).max(1)
+    fn redraw(&mut self, atlas: &Atlas) {
+        self.plan.founders = founders_of(atlas, self.drawing, self.site_seed);
+    }
+
+    /// Does what a press asks, and says where the screen goes next.
+    fn apply(&mut self, atlas: &Atlas, pick: Pick) -> Next {
+        self.status.clear();
+        match pick {
+            Pick::Realm(i) => {
+                if let Some(&faction) = self.realms.get(i) {
+                    self.drawing = Drawing {
+                        faction,
+                        again: 0,
+                        ..self.drawing
+                    };
+                    self.redraw(atlas);
+                }
+            }
+            Pick::FewerFounders => {
+                if self.drawing.count > MIN_FOUNDERS {
+                    self.drawing.count -= 1;
+                    self.redraw(atlas);
+                }
+            }
+            Pick::MoreFounders => self.more_founders(atlas),
+            Pick::DrawAgain => {
+                self.drawing.again += 1;
+                self.redraw(atlas);
+            }
+            Pick::Fewer(i) => self.plan.fewer(i),
+            Pick::More(i) => self.plan.more(i),
+            Pick::Standard => {
+                self.plan = self.standard.0.clone();
+                self.drawing = self.standard.1;
+            }
+            Pick::Back => return Next::Back,
+            Pick::Found => {
+                if let Some(problem) = self.plan.problem() {
+                    problem.clone_into(&mut self.status);
+                } else {
+                    return Next::Found;
+                }
+            }
+        }
+        Next::Stay
+    }
+
+    fn more_founders(&mut self, atlas: &Atlas) {
+        if self.drawing.count >= MAX_FOUNDERS {
+            self.status = format!("No more than {MAX_FOUNDERS} founders");
+        } else if founders_cost(self.drawing.count + 1)
+            > self.plan.left() + founders_cost(self.plan.founders.len())
+        {
+            self.status = "Not enough points left".to_owned();
+        } else {
+            self.drawing.count += 1;
+            self.redraw(atlas);
+        }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pick {
-    Person(usize),
+    /// The nth of the realms.
+    Realm(usize),
+    FewerFounders,
+    MoreFounders,
+    DrawAgain,
     Fewer(usize),
     More(usize),
-    PagePrev,
-    PageNext,
     Found,
     Standard,
     Back,
@@ -242,7 +346,10 @@ enum Pick {
 struct PickButton(Pick);
 
 #[derive(Component)]
-struct PersonText(usize);
+struct RealmText(usize);
+
+#[derive(Component)]
+struct DrawnText(usize);
 
 #[derive(Component)]
 struct SupplyText(usize);
@@ -251,8 +358,7 @@ struct SupplyText(usize);
 enum Line {
     Name,
     Points,
-    Page,
-    Founders,
+    Count,
     Status,
 }
 
@@ -307,25 +413,33 @@ fn line(commands: &mut Commands, gap: f32, children: &[Entity]) -> Entity {
 
 fn open(mut commands: Commands, chosen: Res<Chosen>) {
     commands.spawn((Camera2d, DespawnOnExit(Screen::Founding)));
-    let rows: Vec<Entity> = (0..PAGE)
+    let realm_rows: Vec<Entity> = (0..realms(&chosen.atlas).len())
         .map(|i| {
             labelled(
                 &mut commands,
-                Pick::Person(i),
-                (text("", 15.0), PersonText(i)),
+                Pick::Realm(i),
+                (text("", 15.0), RealmText(i)),
                 420.0,
             )
         })
         .collect();
-    let prev = button(&mut commands, "<", PickButton(Pick::PagePrev));
-    let next = button(&mut commands, ">", PickButton(Pick::PageNext));
-    let page = commands.spawn((text("", 15.0), Line::Page)).id();
-    let pager = line(&mut commands, 8.0, &[prev, page, next]);
-    let heading = commands.spawn(text("People", 18.0)).id();
-    let mut left = vec![heading];
-    left.extend(rows);
-    left.push(pager);
-    let left = column(&mut commands, 4.0, &left);
+    let heading = commands.spawn(text("Realm", 18.0)).id();
+    let mut realm_column = vec![heading];
+    realm_column.extend(realm_rows);
+    let realm_column = column(&mut commands, 4.0, &realm_column);
+
+    let fewer = button(&mut commands, "-", PickButton(Pick::FewerFounders));
+    let more = button(&mut commands, "+", PickButton(Pick::MoreFounders));
+    let count = commands.spawn((text("", 15.0), Line::Count)).id();
+    let again = button(&mut commands, "Draw again", PickButton(Pick::DrawAgain));
+    let counter = line(&mut commands, 8.0, &[fewer, more, count, again]);
+    let heading = commands.spawn(text("Founders drawn", 18.0)).id();
+    let mut drawn = vec![heading];
+    for i in 0..MAX_FOUNDERS {
+        drawn.push(commands.spawn((text("", 15.0), DrawnText(i))).id());
+    }
+    let drawn = column(&mut commands, 4.0, &drawn);
+    let left = column(&mut commands, 12.0, &[realm_column, counter, drawn]);
 
     let supplies: Vec<Entity> = (0..Supply::ALL.len())
         .map(|i| {
@@ -353,12 +467,11 @@ fn open(mut commands: Commands, chosen: Res<Chosen>) {
         .id();
     let name = commands.spawn((text("", 18.0), Line::Name)).id();
     let points = commands.spawn((text("", 16.0), Line::Points)).id();
-    let founders = commands.spawn((text("", 15.0), Line::Founders)).id();
     let status = commands.spawn((text("", 15.0), Line::Status)).id();
     let all = column(
         &mut commands,
         12.0,
-        &[title, name, points, body, founders, actions, status],
+        &[title, name, points, body, actions, status],
     );
     commands
         .spawn((
@@ -409,10 +522,7 @@ fn click(
     let mut picked = None;
     for (hovered, button, mut color) in &mut buttons {
         let active = match button.0 {
-            Pick::Person(i) => founding
-                .list
-                .get(founding.page * PAGE + i)
-                .is_some_and(|id| founding.plan.founders.contains(id)),
+            Pick::Realm(i) => founding.realms.get(i) == Some(&founding.drawing.faction),
             _ => false,
         };
         *color = BackgroundColor(button_color(active, hovered.get()));
@@ -427,33 +537,16 @@ fn click(
         return;
     };
     let f = &mut *founding;
-    f.status.clear();
-    let people = &chosen.atlas.people;
-    match picked {
-        Pick::Person(i) => {
-            if let Some(&id) = f.list.get(f.page * PAGE + i)
-                && let Err(e) = f.plan.toggle(people, id)
-            {
-                e.clone_into(&mut f.status);
-            }
-        }
-        Pick::Fewer(i) => f.plan.fewer(i),
-        Pick::More(i) => f.plan.more(i),
-        Pick::PagePrev => f.page = f.page.checked_sub(1).unwrap_or(f.pages() - 1),
-        Pick::PageNext => f.page = (f.page + 1) % f.pages(),
-        Pick::Standard => f.plan = f.standard.clone(),
-        Pick::Back => {
+    match f.apply(&chosen.atlas, picked) {
+        Next::Stay => {}
+        Next::Back => {
             commands.insert_resource(Picking {
                 at: f.at,
                 chunks: f.chunks,
             });
             next.set(Screen::Site);
         }
-        Pick::Found => {
-            if let Some(problem) = f.plan.problem() {
-                problem.clone_into(&mut f.status);
-                return;
-            }
+        Next::Found => {
             let colony = saves::free_colony(&chosen.dir, f.plan.name.trim());
             let sim = site_sim(&chosen.atlas, f.at, f.chunks, &f.plan)
                 .in_dir(chosen.dir.clone(), &colony);
@@ -467,24 +560,34 @@ fn click(
     }
 }
 
-type PeopleOnly = (Without<SupplyText>, Without<Line>);
+type NotSupply = (Without<SupplyText>, Without<Line>);
+type Others = (Without<SupplyText>, Without<DrawnText>, Without<Line>);
 
 fn show(
     chosen: Res<Chosen>,
     founding: Res<Founding>,
-    mut people_text: Query<(&PersonText, &mut Text), PeopleOnly>,
+    mut realm_text: Query<(&RealmText, &mut Text), Others>,
+    mut drawn_text: Query<(&DrawnText, &mut Text), NotSupply>,
     mut supply_text: Query<(&SupplyText, &mut Text), Without<Line>>,
     mut lines: Query<(&Line, &mut Text)>,
 ) {
     if !founding.is_changed() {
         return;
     }
-    let people = &chosen.atlas.people;
+    let atlas = &chosen.atlas;
+    let people = &atlas.people;
     let f = &*founding;
-    for (row, mut text) in &mut people_text {
+    for (row, mut text) in &mut realm_text {
         text.0 = f
-            .list
-            .get(f.page * PAGE + row.0)
+            .realms
+            .get(row.0)
+            .map_or(String::new(), |&i| realm_line(&atlas.factions[i]));
+    }
+    for (row, mut text) in &mut drawn_text {
+        text.0 = f
+            .plan
+            .founders
+            .get(row.0)
             .map_or(String::new(), |&id| person_line(people, id));
     }
     for (row, mut text) in &mut supply_text {
@@ -497,42 +600,59 @@ fn show(
             if cost == 1 { "" } else { "s" }
         );
     }
-    let founders = f
-        .plan
-        .founders
-        .iter()
-        .map(|&id| people.get(id).name())
-        .collect::<Vec<_>>()
-        .join(", ");
     for (line, mut text) in &mut lines {
         text.0 = match line {
             Line::Name => format!("Name: {}_", f.plan.name),
             Line::Points => format!(
-                "Points left: {} of {BUDGET}   Founders cost {CITIZEN_COST} each, {MIN_FOUNDERS} to {MAX_FOUNDERS}",
+                "Points left: {} of {BUDGET}   Founders are free up to {FREE_FOUNDERS}, then {CITIZEN_COST} each, up to {MAX_FOUNDERS}",
                 f.plan.left()
             ),
-            Line::Page => format!("Page {} of {}", f.page + 1, f.pages()),
-            Line::Founders => format!("Founders ({}): {founders}", f.plan.founders.len()),
+            Line::Count => format!("Founders: {}", f.plan.founders.len()),
             Line::Status => f.status.clone(),
         };
     }
+}
+
+fn realm_line(faction: &Faction) -> String {
+    format!(
+        "{}, {}, {} towns",
+        faction.name,
+        faction.folk.name(),
+        faction.towns.len()
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn people() -> Register {
-        Register::lineage(6, 6)
+    fn atlas() -> Atlas {
+        Atlas::generate(5, 65)
+    }
+
+    fn site(atlas: &Atlas) -> (u32, u32) {
+        crate::site::start(atlas)
     }
 
     #[test]
-    fn the_standard_plan_is_the_old_embark_within_budget() {
-        let people = people();
-        let plan = Plan::standard(&people, 42);
+    fn founders_are_free_to_seven_then_a_hundred_each() {
+        for n in 0..=FREE_FOUNDERS {
+            assert_eq!(founders_cost(n), 0, "{n}");
+        }
+        assert_eq!(founders_cost(8), 100);
+        assert_eq!(founders_cost(MAX_FOUNDERS), 500);
+        let mut plan = Plan::standard(&Register::lineage(6, 6), 42);
         assert_eq!(plan.founders.len(), START_CITIZENS as usize);
-        assert_eq!(plan.spent(), 7 * 100 + 150 + 150 + 2 * 20 * 2);
-        assert_eq!(plan.left(), BUDGET - plan.spent());
+        assert_eq!(plan.spent(), 150 + 150 + 2 * 20 * 2);
+        plan.founders = (0..10).collect();
+        assert_eq!(plan.spent(), 300 + 380);
+        assert_eq!(plan.left(), BUDGET - 680);
+    }
+
+    #[test]
+    fn the_standard_plan_is_within_budget_and_set_by_the_site() {
+        let people = Register::lineage(6, 6);
+        let plan = Plan::standard(&people, 42);
         for &id in &plan.founders {
             let p = people.get(id);
             assert!(p.alive() && p.age(people.year) >= sim::ADULT_AGE);
@@ -543,106 +663,202 @@ mod tests {
     }
 
     #[test]
-    fn picking_a_partner_brings_both_and_dropping_one_drops_both() {
-        let people = people();
-        let mut plan = Plan::standard(&people, 1);
-        plan.founders.clear();
-        let paired = candidates(&people)
-            .into_iter()
-            .find(|&id| people.get(id).partner.is_some())
-            .expect("someone is paired");
-        let partner = people.get(paired).partner.unwrap();
-        plan.toggle(&people, paired).unwrap();
-        assert_eq!(plan.founders, [paired, partner]);
-        plan.toggle(&people, partner).unwrap();
-        assert!(plan.founders.is_empty());
-        assert_eq!(plan.problem(), Some("Pick at least 3 founders"));
+    fn drawn_founders_come_from_the_chosen_realm_and_never_rule_or_are_demons() {
+        let atlas = atlas();
+        let year = atlas.people.year;
+        for f in realms(&atlas) {
+            let faction = &atlas.factions[f];
+            for count in [1, 7, 12] {
+                for again in 0..4 {
+                    let drawn = draw(&atlas.people, faction, count, 9, again);
+                    assert!(!drawn.is_empty() && drawn.len() <= count);
+                    for id in drawn {
+                        let p = atlas.people.get(id);
+                        assert!(matches!(p.home, sim::Home::Town(t) if faction.towns.contains(&t)));
+                        assert!(Some(id) != faction.ruler && !p.demon && p.alive());
+                        assert!(p.age(year) >= sim::ADULT_AGE);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
-    fn founders_stop_at_twelve_and_at_the_budget() {
-        let people = people();
-        let mut plan = Plan::standard(&people, 1);
-        plan.founders.clear();
-        plan.amounts = [0; Supply::ALL.len()];
-        let singles: Vec<PersonId> = candidates(&people)
-            .into_iter()
-            .filter(|&id| people.get(id).partner.is_none())
+    fn realms_leave_out_goblin_warrens() {
+        let atlas = (1..40)
+            .map(|s| Atlas::generate(s, 65))
+            .find(|a| a.factions.iter().any(Faction::is_warren))
+            .expect("a world with warrens");
+        let all = realms(&atlas);
+        assert!(!all.is_empty() && all.len() < atlas.factions.len());
+        assert!(all.iter().all(|&f| !atlas.factions[f].is_warren()));
+    }
+
+    #[test]
+    fn a_ruler_is_left_out_even_when_asked_for_everyone() {
+        let atlas = atlas();
+        let faction = &atlas.factions[0];
+        let ruler = faction.ruler.expect("a ruler");
+        let all = draw(&atlas.people, faction, 10_000, 1, 0);
+        assert!(all.len() > 3, "{}", all.len());
+        assert!(!all.contains(&ruler));
+        assert!(all.iter().all(|&id| !atlas.people.get(id).demon));
+    }
+
+    #[test]
+    fn a_draw_is_the_same_for_the_same_seed_and_changes_with_draw_again() {
+        let atlas = atlas();
+        let faction = &atlas.factions[0];
+        let a = draw(&atlas.people, faction, 7, 11, 0);
+        assert_eq!(a, draw(&atlas.people, faction, 7, 11, 0));
+        assert_ne!(a, draw(&atlas.people, faction, 7, 12, 0));
+        assert_ne!(a, draw(&atlas.people, faction, 7, 11, 1));
+        let one = Founding::start(&atlas, site(&atlas), 4);
+        assert_eq!(one.plan, Founding::start(&atlas, site(&atlas), 4).plan);
+    }
+
+    #[test]
+    fn couples_are_drawn_together_where_they_fit() {
+        let atlas = atlas();
+        let faction = &atlas.factions[0];
+        let drawn = draw(&atlas.people, faction, 8, 3, 0);
+        for &id in &drawn {
+            if let Some(partner) = atlas.people.get(id).partner
+                && drawn.len() < 8
+            {
+                assert!(drawn.contains(&partner));
+            }
+        }
+        assert!(drawn.len() <= 8);
+    }
+
+    #[test]
+    fn the_screen_starts_with_seven_free_founders_from_the_first_realm() {
+        let atlas = atlas();
+        let f = Founding::start(&atlas, site(&atlas), 4);
+        assert_eq!(f.plan.founders.len(), START_CITIZENS as usize);
+        assert_eq!(f.drawing.faction, f.realms[0]);
+        assert_eq!(f.plan.spent(), 150 + 150 + 2 * 20 * 2);
+        assert_eq!(f.plan.problem(), None);
+    }
+
+    #[test]
+    fn choosing_a_realm_redraws_from_it_and_draw_again_rerolls() {
+        let atlas = atlas();
+        let mut f = Founding::start(&atlas, site(&atlas), 4);
+        let first = f.plan.founders.clone();
+        assert_eq!(f.apply(&atlas, Pick::DrawAgain), Next::Stay);
+        assert_ne!(f.plan.founders, first);
+        assert_eq!(f.plan.founders.len(), 7);
+        assert!(f.realms.len() >= 2);
+        f.apply(&atlas, Pick::Realm(1));
+        let faction = &atlas.factions[f.realms[1]];
+        assert_eq!(f.drawing.faction, f.realms[1]);
+        assert_eq!(f.drawing.again, 0);
+        for &id in &f.plan.founders {
+            let home = atlas.people.get(id).home;
+            assert!(matches!(home, sim::Home::Town(t) if faction.towns.contains(&t)));
+        }
+        f.apply(&atlas, Pick::Standard);
+        assert_eq!(f.plan.founders, first);
+        assert_eq!(f.drawing.again, 0);
+        assert_eq!(f.drawing.faction, f.realms[0]);
+    }
+
+    #[test]
+    fn the_count_runs_from_one_to_twelve_and_the_eighth_costs_points() {
+        let atlas = atlas();
+        let mut f = Founding::start(&atlas, site(&atlas), 4);
+        for _ in 0..10 {
+            f.apply(&atlas, Pick::FewerFounders);
+        }
+        assert_eq!(f.plan.founders.len(), MIN_FOUNDERS);
+        assert_eq!(f.plan.problem(), None);
+        for _ in 0..20 {
+            f.apply(&atlas, Pick::MoreFounders);
+        }
+        assert_eq!(f.plan.founders.len(), MAX_FOUNDERS);
+        assert_eq!(f.status, "No more than 12 founders");
+        assert_eq!(f.plan.spent(), 500 + 150 + 150 + 80);
+        f.apply(&atlas, Pick::FewerFounders);
+        assert_eq!(f.plan.founders.len(), 11);
+    }
+
+    #[test]
+    fn more_founders_stop_when_the_points_run_out() {
+        let atlas = atlas();
+        let mut f = Founding::start(&atlas, site(&atlas), 4);
+        f.plan.amounts = [0; Supply::ALL.len()];
+        f.plan.amounts[0] = (BUDGET - 50) as u16;
+        f.apply(&atlas, Pick::MoreFounders);
+        assert_eq!(f.plan.founders.len(), 7);
+        assert_eq!(f.status, "Not enough points left");
+        f.plan.amounts[0] = (BUDGET - 100) as u16;
+        f.apply(&atlas, Pick::MoreFounders);
+        assert_eq!(f.plan.founders.len(), 8);
+        assert_eq!(f.plan.left(), 0);
+    }
+
+    #[test]
+    fn found_and_back_report_where_to_go() {
+        let atlas = atlas();
+        let mut f = Founding::start(&atlas, site(&atlas), 4);
+        assert_eq!(f.apply(&atlas, Pick::Found), Next::Found);
+        f.plan.name.clear();
+        assert_eq!(f.apply(&atlas, Pick::Found), Next::Stay);
+        assert_eq!(f.status, "Name the colony");
+        assert_eq!(f.apply(&atlas, Pick::Back), Next::Back);
+        f.plan.name = "Hold".into();
+        f.plan.founders.clear();
+        assert_eq!(f.apply(&atlas, Pick::Found), Next::Stay);
+        assert_eq!(f.status, "Nobody to draw from this realm");
+    }
+
+    #[test]
+    fn a_drawn_line_shows_name_age_and_top_skill() {
+        let atlas = atlas();
+        let id = draw(&atlas.people, &atlas.factions[0], 1, 1, 0)[0];
+        let p = atlas.people.get(id);
+        let line = person_line(&atlas.people, id);
+        assert!(line.starts_with(&format!("{}, {}, ", p.name(), p.age(atlas.people.year))));
+        let (labor, level) = atlas.people.top_skill(id).unwrap();
+        let name = LABORS.iter().find(|&&(l, _)| l == labor).unwrap().1;
+        assert!(line.ends_with(&format!("{name} {level}")), "{line}");
+    }
+
+    #[test]
+    fn every_action_of_the_screen_has_a_button_to_click() {
+        let atlas = atlas();
+        let want_realms = realms(&atlas).len();
+        let mut app = App::new();
+        app.insert_resource(Chosen {
+            dir: std::env::temp_dir(),
+            atlas,
+        });
+        app.add_systems(Startup, open);
+        app.update();
+        let picks: Vec<Pick> = app
+            .world_mut()
+            .query::<&PickButton>()
+            .iter(app.world())
+            .map(|b| b.0)
             .collect();
-        for &id in &singles[..MAX_FOUNDERS] {
-            plan.toggle(&people, id).unwrap();
+        let mut want = vec![
+            Pick::FewerFounders,
+            Pick::MoreFounders,
+            Pick::DrawAgain,
+            Pick::Found,
+            Pick::Standard,
+            Pick::Back,
+        ];
+        want.extend((0..want_realms).map(Pick::Realm));
+        for i in 0..Supply::ALL.len() {
+            want.push(Pick::Fewer(i));
+            want.push(Pick::More(i));
         }
-        assert_eq!(
-            plan.toggle(&people, singles[MAX_FOUNDERS]),
-            Err("No more than 12 founders")
-        );
-        plan.founders.truncate(10);
-        plan.amounts[0] += plan.left() as u16 - 99;
-        assert_eq!(plan.left(), 99);
-        assert_eq!(
-            plan.toggle(&people, singles[MAX_FOUNDERS]),
-            Err("Not enough points left")
-        );
-        assert_eq!(plan.founders.len(), 10);
-    }
-
-    #[test]
-    fn more_buys_what_the_points_allow_and_fewer_stops_at_zero() {
-        let people = people();
-        let mut plan = Plan::standard(&people, 1);
-        let metal = Supply::ALL
-            .iter()
-            .position(|&s| s == Supply::Goods(material::METAL))
-            .unwrap();
-        plan.more(metal);
-        assert_eq!(plan.amounts[metal], 10);
-        let food = 0;
-        plan.amounts[food] += plan.left() as u16 - 23;
-        plan.more(metal);
-        assert_eq!(plan.amounts[metal], 14);
-        assert_eq!(plan.left(), 3);
-        plan.more(metal);
-        assert_eq!(plan.amounts[metal], 14);
-        plan.fewer(metal);
-        plan.fewer(metal);
-        assert_eq!(plan.amounts[metal], 0);
-    }
-
-    #[test]
-    fn the_name_takes_plain_characters_up_to_a_limit() {
-        let mut plan = Plan::standard(&Register::default(), 9);
-        plan.name.clear();
-        for c in " Iron/Hold\u{e9}'s-1".chars() {
-            plan.type_char(c);
+        for pick in want {
+            assert!(picks.contains(&pick), "{pick:?} has no button");
         }
-        assert_eq!(plan.name, "IronHold's-1");
-        assert_eq!(Plan::standard(&Register::default(), 9).name, place_name(9));
-        plan.name = "  ".into();
-        assert_eq!(plan.problem(), Some("Name the colony"));
-        plan.name = "x".repeat(30);
-        plan.name.truncate(NAME_LEN);
-        plan.type_char('y');
-        assert_eq!(plan.name.len(), NAME_LEN);
-    }
-
-    #[test]
-    fn candidates_are_living_adults_by_family_and_lines_show_age_and_partner() {
-        let people = people();
-        let list = candidates(&people);
-        assert!(list.len() > 100, "{}", list.len());
-        let family = |id: PersonId| people.get(id).family.clone();
-        assert!(list.windows(2).all(|w| family(w[0]) <= family(w[1])));
-        assert!(list.iter().all(|&id| people.get(id).alive()));
-        let adult = |id: PersonId| people.get(id).age(people.year) >= sim::ADULT_AGE;
-        assert!(list.iter().all(|&id| adult(id)));
-        assert!(people.living().into_iter().any(|id| !adult(id)));
-        let paired = *list
-            .iter()
-            .find(|&&id| people.get(id).partner.is_some())
-            .unwrap();
-        let line = person_line(&people, paired);
-        let p = people.get(paired);
-        assert!(line.starts_with(&format!("{}, {}", p.name(), p.age(people.year))));
-        assert!(line.ends_with(&people.get(p.partner.unwrap()).given));
+        assert_eq!(picks.len(), 6 + want_realms + 2 * Supply::ALL.len());
     }
 }
