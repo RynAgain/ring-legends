@@ -239,6 +239,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 - A storyteller that paces threats from real world state (03).
 - Long-run world health checks (07).
 - Stamps: saved multi-layer plans placed, repeated and captured in one order (11).
+- Stools and ladders: wooden steps a worker carries to reach one or two levels up, so tall builds need no scaffolding (03).
 
 ## Keeping this list current
 

@@ -94,6 +94,18 @@ DF's depth often turns into repetitive orders. Every repeated chore needs a shor
 - **Sensible defaults:** new citizens get priorities from their best skills. New stockpiles get common filters.
 - **Machines** take over fixed hauling and processing (see 09).
 
+## Stools and ladders
+
+Building up should not need scaffolding. In DF, reaching a spot one or two levels up means building stairs, ramps or a whole frame first and tearing it down after. Here a worker carries a step instead (Ryan).
+
+- **Two items, made of wood at the carpenter.** A stool lifts the worker one level, a ladder two. They are ordinary items: stored in stockpiles, hauled, counted in wealth, and they can burn.
+- **Fetched when needed.** When a job's spot is one or two levels above every tile a worker can stand on, the job asks for a stool or ladder. The worker fetches the nearest free one (a stool for one level, a ladder for one or two), carries it to the spot, sets it down, climbs it and works. When the job is done they pick it up and take it to the next such job, or back to a stockpile.
+- **Safe to work from.** Stone, ore or anything else a job drops lands beside the worker and never hurts them, and the step never tips.
+- **Not a way through.** A placed stool or ladder is only for the worker using it. It is not a stair: nobody paths over it, and raiders cannot use it. Sieges may bring their own ladders later (see War and invasions).
+- **Planning shows it.** A job that needs a step shows it on hover and in the why panel ("needs a ladder"). If the colony has none, the job waits and says so; it is not dropped.
+- **What it unlocks.** Digging out ceilings and the level above, building walls on the level above, and building floors and roofs, which come with it, since a vertical build needs somewhere to stand.
+- Not built yet. Planned after sprint 2.
+
 ## War and invasions
 
 DF sieges were notoriously unreliable: armies stalling at the map edge, broken pathing, wars that never resolved. Our rules:
