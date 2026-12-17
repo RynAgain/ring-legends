@@ -7,6 +7,7 @@ mod pages;
 mod render;
 mod saves;
 mod site;
+mod sitemap;
 mod stamps;
 mod title;
 mod worlds;
@@ -83,6 +84,12 @@ enum Tool {
     Fell(bool),
     Farm(bool),
     Animals(Option<AnimalOrder>),
+    /// Adds tiles to the current burrow, or takes them out when false.
+    Burrow(bool),
+    /// Pours water that flows, or takes water off when false.
+    Water(bool),
+    /// Lights fires, or puts them out when false.
+    Fire(bool),
 }
 
 impl Tool {
@@ -148,6 +155,12 @@ impl Tool {
             Tool::Animals(Some(AnimalOrder::Tame)) => "Tame animals",
             Tool::Animals(Some(AnimalOrder::Slaughter)) => "Slaughter tame animals",
             Tool::Animals(None) => "Clear animal orders",
+            Tool::Burrow(true) => "Paint burrow",
+            Tool::Burrow(false) => "Clear burrow",
+            Tool::Water(true) => "Pour water",
+            Tool::Water(false) => "Drain water",
+            Tool::Fire(true) => "Light fire",
+            Tool::Fire(false) => "Put out fire",
         }
     }
 
@@ -223,6 +236,12 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot (Shift F)"),
             (Tool::Farm(false), "Clear farm plot"),
+            (Tool::Burrow(true), "Paint burrow"),
+            (Tool::Burrow(false), "Clear burrow"),
+            (Tool::Water(true), "Pour water"),
+            (Tool::Water(false), "Drain water"),
+            (Tool::Fire(true), "Light fire"),
+            (Tool::Fire(false), "Put out fire"),
         ],
     ),
     (
@@ -280,6 +299,10 @@ enum Panel {
     Citizens,
     Stock,
     World,
+    /// Citizens by labors, each cell a priority.
+    Work,
+    /// Burrows, and which citizen is held to which.
+    Burrows,
 }
 
 const PIECES: [Piece; 13] = [
@@ -414,7 +437,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 43] = [
+const KEYS: [(When, KeyCode, Action, &str); 45] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -516,6 +539,18 @@ const KEYS: [(When, KeyCode, Action, &str); 43] = [
         KeyCode::F4,
         Action::Panel(Panel::World),
         "Show or hide the world: towns and how far they are",
+    ),
+    (
+        When::Always,
+        KeyCode::F6,
+        Action::Panel(Panel::Work),
+        "Show or hide the work grid: each citizen's labor priorities",
+    ),
+    (
+        When::Always,
+        KeyCode::F7,
+        Action::Panel(Panel::Burrows),
+        "Show or hide the burrows: areas citizens are held to",
     ),
     (When::Always, KeyCode::F5, Action::QuickSave, "Quicksave"),
     (
@@ -750,6 +785,15 @@ enum Action {
     Edit(Field),
     /// Turns a labor on or off for the selected citizen.
     ToggleLabor(Labors),
+    /// Next priority of one labor for one citizen: off, then 1 to 7.
+    WorkCell(CitizenId, Labors),
+    /// Makes a new burrow and picks it.
+    NewBurrow,
+    /// Picks the burrow the burrow tools paint.
+    PickBurrow(u32),
+    RemoveBurrow(u32),
+    /// Next burrow for a citizen: none, then each in turn.
+    CycleBurrow(CitizenId),
     NextStamp,
     RotateStamp,
     MirrorStamp,
@@ -956,6 +1000,8 @@ struct View {
     brush: bool,
     /// Last tile the brush touched while the button is held.
     painted: Option<Pos>,
+    /// The burrow the burrow tools paint and the panel shows.
+    burrow: Option<u32>,
     editing: Option<Field>,
     typed: String,
     /// Text entry used this frame's keys, so hotkeys ignore them.
@@ -1014,6 +1060,13 @@ impl View {
             Tool::Fell(on) => Command::MarkTrees { area, on },
             Tool::Farm(on) => Command::SetFarm { area, on },
             Tool::Animals(order) => Command::MarkAnimals { area, order },
+            Tool::Burrow(on) => Command::PaintBurrow {
+                burrow: self.burrow?,
+                area,
+                on,
+            },
+            Tool::Water(on) => Command::PourWater { area, on },
+            Tool::Fire(on) => Command::LightFire { area, on },
             Tool::Select | Tool::Capture | Tool::Stamp => return None,
         })
     }
@@ -1146,7 +1199,12 @@ impl View {
                 self.editing = Some(field);
                 self.typed.clear();
             }
+            Action::PickBurrow(id) => self.burrow = Some(id),
             Action::ToggleLabor(_)
+            | Action::WorkCell(..)
+            | Action::NewBurrow
+            | Action::RemoveBurrow(_)
+            | Action::CycleBurrow(_)
             | Action::CycleHousing
             | Action::AssignRoom
             | Action::MoreOrders
@@ -1195,6 +1253,19 @@ impl View {
                 let citizen = self.selected?;
                 let labors = world.citizens().get(citizen)?.labors.toggle(labor);
                 Some(Command::SetLabors { citizen, labors })
+            }
+            Action::WorkCell(citizen, labor) => work_cell_command(world, citizen, labor),
+            Action::NewBurrow => Some(Command::AddBurrow),
+            Action::RemoveBurrow(burrow) => Some(Command::RemoveBurrow { burrow }),
+            Action::CycleBurrow(citizen) => {
+                let now = world.citizens().get(citizen)?.burrow;
+                let ids: Vec<u32> = world.burrows().keys().copied().collect();
+                let burrow = match now.and_then(|b| ids.iter().position(|&i| i == b)) {
+                    None if now.is_none() => ids.first().copied(),
+                    Some(at) => ids.get(at + 1).copied(),
+                    None => ids.first().copied(),
+                };
+                Some(Command::AssignBurrow { citizen, burrow })
             }
             Action::CycleHousing => {
                 let next = (housing_index(world.housing()) + 1) % HOUSING.len();
@@ -1352,6 +1423,7 @@ impl View {
             Action::Category(c) => self.category == Some(c),
             Action::Panel(p) => self.panel == Some(p),
             Action::SelectCitizen(id) => self.selected == Some(id),
+            Action::PickBurrow(id) => self.burrow == Some(id),
             Action::ToggleBlueprint => self.blueprint,
             Action::ToggleBrush => self.brush,
             Action::Edit(field) => self.editing == Some(field),
@@ -1367,6 +1439,10 @@ impl View {
             | Action::PriorityCycle
             | Action::CycleSelect
             | Action::ToggleLabor(_)
+            | Action::WorkCell(..)
+            | Action::NewBurrow
+            | Action::RemoveBurrow(_)
+            | Action::CycleBurrow(_)
             | Action::NextStamp
             | Action::RotateStamp
             | Action::MirrorStamp
@@ -1609,6 +1685,7 @@ fn main() {
                 stamp_ghosts,
                 hud,
                 toolbar,
+                keep_burrow,
                 side_panel,
                 help_panel,
                 loss_panel,
@@ -1851,6 +1928,28 @@ fn reclaim() -> Command {
     }
 }
 
+/// The buttons of the bottom row, in order.
+fn bar_buttons() -> Vec<(Action, &'static str)> {
+    let mut bar = vec![(Action::Tool(Tool::Select), "Select (Esc)")];
+    bar.extend(
+        CATEGORIES
+            .iter()
+            .map(|&(c, label, _)| (Action::Category(c), label)),
+    );
+    bar.extend([
+        (Action::Panel(Panel::Citizens), "Citizens (F2)"),
+        (Action::Panel(Panel::Stock), "Stock (F3)"),
+        (Action::Panel(Panel::World), "World (F4)"),
+        (Action::Panel(Panel::Work), "Work (F6)"),
+        (Action::Panel(Panel::Burrows), "Burrows (F7)"),
+        (Action::ToggleHelp, "Help (F1)"),
+        (Action::QuickSave, "Save (F5)"),
+        (Action::QuickLoad, "Load (F9)"),
+        (Action::Menu, "Menu"),
+    ]);
+    bar
+}
+
 fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim>) {
     let (sx, sy, _) = sim.world.map().size();
     commands.spawn((Camera2d, MainCamera));
@@ -1948,6 +2047,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         blueprint: false,
         brush: false,
         painted: None,
+        burrow: None,
         editing: None,
         typed: String::new(),
         keys_taken: false,
@@ -2113,21 +2213,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
     );
     commands.entity(loss).add_child(row);
 
-    let mut bar = vec![(Action::Tool(Tool::Select), "Select (Esc)")];
-    bar.extend(
-        CATEGORIES
-            .iter()
-            .map(|&(c, label, _)| (Action::Category(c), label)),
-    );
-    bar.extend([
-        (Action::Panel(Panel::Citizens), "Citizens (F2)"),
-        (Action::Panel(Panel::Stock), "Stock (F3)"),
-        (Action::Panel(Panel::World), "World (F4)"),
-        (Action::ToggleHelp, "Help (F1)"),
-        (Action::QuickSave, "Save (F5)"),
-        (Action::QuickLoad, "Load (F9)"),
-        (Action::Menu, "Menu"),
-    ]);
+    let bar = bar_buttons();
     let tools: Vec<_> = CATEGORIES
         .iter()
         .flat_map(|(_, _, tools)| tools.iter().map(|&(t, label)| (Action::Pick(t), label)))
@@ -2868,6 +2954,22 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
         piles,
         z,
     );
+    let sx = map.size().0;
+    for tile in world.burrows().values().flat_map(|b| b.tiles.iter()) {
+        if tile.z == z {
+            marks[(tile.y * sx + tile.x) as usize].burrow = true;
+        }
+    }
+    for p in world.fires().keys() {
+        if p.z == z {
+            marks[(p.y * sx + p.x) as usize].fire = true;
+        }
+    }
+    for (p, &depth) in world.flowing_water() {
+        if p.z == z {
+            marks[(p.y * sx + p.x) as usize].water = depth;
+        }
+    }
     render::lay_rooms(
         map,
         &mut marks,
@@ -3298,6 +3400,11 @@ fn hud(
             | Action::Category(_)
             | Action::Panel(_)
             | Action::SelectCitizen(_)
+            | Action::WorkCell(..)
+            | Action::NewBurrow
+            | Action::PickBurrow(_)
+            | Action::RemoveBurrow(_)
+            | Action::CycleBurrow(_)
             | Action::PriorityDown
             | Action::PriorityUp
             | Action::RotateStamp
@@ -3448,6 +3555,8 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
             (None, "Stock (F3)".to_string()),
             (None, hud::stock_text(sim)),
         ],
+        Panel::Work => work_lines(&sim.world),
+        Panel::Burrows => burrow_lines(&sim.world),
         Panel::World => std::iter::once((None, "World (F4)".to_string()))
             .chain(
                 hud::world_lines(&sim.world)
@@ -3560,18 +3669,156 @@ fn town_page(world: &World, view: &View, t: sim::SettlementId) -> Vec<PanelLine>
 /// A side panel line, and what clicking it does.
 type PanelLine = (Option<Action>, String);
 
+/// A side panel row: one or more cells, each with what clicking it does.
+type PanelRow = Vec<PanelLine>;
+
+/// The rows of the side panel. The work grid and burrows have several
+/// cells a row; other panels and pages have one.
+fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
+    if view.site_page.is_none() {
+        match view.panel {
+            Some(Panel::Work) => return work_rows(&sim.world),
+            Some(Panel::Burrows) => return burrow_rows(&sim.world, view.burrow),
+            _ => {}
+        }
+    }
+    side_lines(sim, view).into_iter().map(|l| vec![l]).collect()
+}
+
+/// The cell text for a labor a citizen holds at `level`, or does not.
+fn work_cell_text(on: bool, level: u8) -> String {
+    if on { level.to_string() } else { "-".into() }
+}
+
+const WORK_HEADS: [&str; 8] = ["Min", "Hau", "Bui", "Cra", "Woo", "Hun", "Far", "Tam"];
+
+/// Header, then a row for each citizen with name and a priority per labor.
+fn work_rows(world: &World) -> Vec<PanelRow> {
+    let mut head: PanelRow = vec![(None, "Work (F6)".to_string())];
+    head.extend(WORK_HEADS.iter().map(|h| (None, h.to_string())));
+    let mut rows = vec![head];
+    let mut all: Vec<_> = world.citizens().iter().collect();
+    all.sort_by_key(|(_, c)| c.arrived);
+    for (id, c) in all {
+        let mut row: PanelRow =
+            vec![(Some(Action::SelectCitizen(id)), hud::citizen_name(world, c))];
+        for (labor, _) in LABORS {
+            let text = work_cell_text(c.labors.contains(labor), c.priority(labor).level());
+            let open = world.allowed_labors(id).contains(labor);
+            row.push((open.then_some(Action::WorkCell(id, labor)), text));
+        }
+        rows.push(row);
+    }
+    rows
+}
+
+/// New burrow, then each burrow with its size and a remove button, then
+/// each citizen with the burrow they are held to.
+fn burrow_rows(world: &World, picked: Option<u32>) -> Vec<PanelRow> {
+    let mut rows: Vec<PanelRow> = vec![
+        vec![(None, "Burrows (F7)".to_string())],
+        vec![(Some(Action::NewBurrow), "New burrow".to_string())],
+    ];
+    let current = current_burrow(world, picked);
+    for (&id, b) in world.burrows() {
+        let mark = if current == Some(id) { "> " } else { "" };
+        rows.push(vec![
+            (
+                Some(Action::PickBurrow(id)),
+                format!("{mark}Burrow {}: {} tiles", id + 1, b.tiles.len()),
+            ),
+            (Some(Action::RemoveBurrow(id)), "Remove".to_string()),
+        ]);
+    }
+    let mut all: Vec<_> = world.citizens().iter().collect();
+    all.sort_by_key(|(_, c)| c.arrived);
+    for (id, c) in all {
+        let held = c
+            .burrow
+            .map_or("no burrow".to_string(), |b| format!("Burrow {}", b + 1));
+        rows.push(vec![
+            (Some(Action::SelectCitizen(id)), hud::citizen_name(world, c)),
+            (Some(Action::CycleBurrow(id)), held),
+        ]);
+    }
+    rows
+}
+
+/// The burrow the tools paint: the one picked, else the newest.
+fn current_burrow(world: &World, picked: Option<u32>) -> Option<u32> {
+    picked
+        .filter(|b| world.burrows().contains_key(b))
+        .or_else(|| world.burrows().keys().next_back().copied())
+}
+
+fn burrow_lines(world: &World) -> Vec<(Option<Action>, String)> {
+    burrow_rows(world, None)
+        .into_iter()
+        .map(|row| {
+            (
+                None,
+                row.into_iter().map(|c| c.1).collect::<Vec<_>>().join(" "),
+            )
+        })
+        .collect()
+}
+
+fn work_lines(world: &World) -> Vec<(Option<Action>, String)> {
+    work_rows(world)
+        .into_iter()
+        .map(|row| row.into_iter().map(|c| c.1).collect::<Vec<_>>().join(" "))
+        .map(|l| (None, l))
+        .collect()
+}
+
+/// Off goes to priority 1, a number to the next, and 7 to off.
+fn work_cell_command(world: &World, citizen: CitizenId, labor: Labors) -> Option<Command> {
+    let c = world.citizens().get(citizen)?;
+    if !world.allowed_labors(citizen).contains(labor) {
+        return None;
+    }
+    if !c.labors.contains(labor) {
+        return Some(Command::SetLaborPriority {
+            citizen,
+            labor,
+            priority: Priority::HIGHEST,
+        });
+    }
+    let level = c.priority(labor).level();
+    if level == Priority::LOWEST.level() {
+        return Some(Command::SetLabors {
+            citizen,
+            labors: c.labors.toggle(labor),
+        });
+    }
+    Some(Command::SetLaborPriority {
+        citizen,
+        labor,
+        priority: Priority::new(level + 1),
+    })
+}
+
+/// Keeps the burrow the tools paint real: the one picked while it exists,
+/// else the newest, else none.
+fn keep_burrow(sim: Res<Sim>, mut view: ResMut<View>) {
+    let now = current_burrow(&sim.world, view.burrow);
+    if view.burrow != now {
+        view.burrow = now;
+    }
+}
+
 /// Rebuilds the side panel when what it says changes.
 fn side_panel(
     mut commands: Commands,
     sim: Res<Sim>,
     view: Res<View>,
-    mut shown: Local<(Option<Entity>, Vec<PanelLine>)>,
+    mut shown: Local<(Option<Entity>, Vec<PanelRow>)>,
     mut panel: Query<(Entity, &mut Node), With<SidePanel>>,
 ) {
     let Ok((entity, mut node)) = panel.single_mut() else {
         return;
     };
-    let now = side_lines(&sim, &view);
+    let now = side_rows(&sim, &view);
     let display = if now.is_empty() {
         Display::None
     } else {
@@ -3584,30 +3831,53 @@ fn side_panel(
         return;
     }
     commands.entity(entity).despawn_related::<Children>();
-    for (i, (action, line)) in now.iter().enumerate() {
-        let text = (
-            Text::new(line.clone()),
-            TextFont {
-                font_size: FontSize::Px(if i == 0 { 15.0 } else { 14.0 }),
-                ..default()
-            },
-        );
-        let child = match action {
-            Some(action) => commands
-                .spawn((
-                    Hovered::default(),
-                    Node {
-                        padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+    for (i, row) in now.iter().enumerate() {
+        let cells: Vec<Entity> = row
+            .iter()
+            .enumerate()
+            .map(|(j, (action, line))| {
+                let text = (
+                    Text::new(line.clone()),
+                    TextFont {
+                        font_size: FontSize::Px(if i == 0 { 15.0 } else { 14.0 }),
                         ..default()
                     },
-                    BackgroundColor(button_color(false, false)),
-                    UiButton(*action),
-                ))
-                .with_child(text)
-                .id(),
-            None => commands.spawn(text).id(),
-        };
-        commands.entity(entity).add_child(child);
+                );
+                let width = if row.len() > 1 {
+                    Val::Px(if j == 0 {
+                        190.0
+                    } else {
+                        38.0f32.max(line.len() as f32 * 9.0 + 16.0)
+                    })
+                } else {
+                    Val::Auto
+                };
+                match action {
+                    Some(action) => commands
+                        .spawn((
+                            Hovered::default(),
+                            Node {
+                                padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                                width,
+                                ..default()
+                            },
+                            BackgroundColor(button_color(false, false)),
+                            UiButton(*action),
+                        ))
+                        .with_child(text)
+                        .id(),
+                    None => commands.spawn((Node { width, ..default() }, text)).id(),
+                }
+            })
+            .collect();
+        let line = commands
+            .spawn(Node {
+                flex_direction: FlexDirection::Row,
+                ..default()
+            })
+            .add_children(&cells)
+            .id();
+        commands.entity(entity).add_child(line);
     }
     *shown = (Some(entity), now);
 }
@@ -4061,6 +4331,165 @@ mod tests {
         assert_eq!(parse_zoom("0"), None);
         assert_eq!(parse_zoom("abc"), None);
         assert_eq!(zoom_percent(0.5), 200.0);
+    }
+
+    #[test]
+    fn a_work_cell_cycles_off_then_one_to_seven_then_off() {
+        let mut w = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(2, 2, 10),
+        });
+        w.apply_pending();
+        let id = w.citizens().iter().next().unwrap().0;
+        let step = |w: &mut World| {
+            let c = work_cell_command(w, id, Labors::MINING).unwrap();
+            w.submit(c);
+            w.apply_pending();
+            let c = w.citizens().get(id).unwrap();
+            (
+                c.labors.contains(Labors::MINING),
+                c.priority(Labors::MINING).level(),
+            )
+        };
+        assert_eq!(step(&mut w), (true, 5));
+        for level in 6..=7 {
+            assert_eq!(step(&mut w), (true, level));
+        }
+        assert!(!step(&mut w).0);
+        assert_eq!(step(&mut w), (true, 1));
+        let rows = work_rows(&w);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].len(), 9);
+    }
+
+    #[test]
+    fn the_work_grid_is_reachable_by_clicking() {
+        assert!(
+            bar_buttons()
+                .iter()
+                .any(|b| b.0 == Action::Panel(Panel::Work))
+        );
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1))));
+        sim.world.submit(Command::SpawnCitizen {
+            at: Pos::new(2, 2, 10),
+        });
+        sim.world.apply_pending();
+        let mut view = test_view();
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::Work));
+        assert_eq!(view.panel, Some(Panel::Work));
+        let rows = side_rows(&sim, &view);
+        let cell = rows[1][1].0.expect("an adult's labor cell is a button");
+        dispatch(&mut view, &mut sim, cell);
+        sim.world.apply_pending();
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        assert_eq!(
+            sim.world
+                .citizens()
+                .get(id)
+                .unwrap()
+                .priority(Labors::MINING)
+                .level(),
+            5
+        );
+    }
+
+    #[test]
+    fn burrows_are_reachable_by_clicking() {
+        assert!(
+            bar_buttons()
+                .iter()
+                .any(|b| b.0 == Action::Panel(Panel::Burrows))
+        );
+        for on in [true, false] {
+            assert!(
+                CATEGORIES
+                    .iter()
+                    .flat_map(|c| c.2.iter())
+                    .any(|t| t.0 == Tool::Burrow(on)),
+                "burrow tool {on} has a button"
+            );
+        }
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1))));
+        sim.world.submit(Command::SpawnCitizen {
+            at: Pos::new(2, 2, 10),
+        });
+        sim.world.apply_pending();
+        let mut view = test_view();
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::Burrows));
+        assert_eq!(view.panel, Some(Panel::Burrows));
+        let rows = side_rows(&sim, &view);
+        let new = rows[1][0].0.expect("New burrow is a button");
+        dispatch(&mut view, &mut sim, new);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.burrows().len(), 1);
+        view.burrow = current_burrow(&sim.world, view.burrow);
+        assert_eq!(view.burrow, Some(0));
+        view.act(Action::Tool(Tool::Burrow(true)));
+        let area = Area::single(Pos::new(2, 2, 10));
+        let paint = view.command(area).expect("the paint tool acts on a drag");
+        sim.world.submit(paint);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.burrows()[&0].tiles.len(), 1);
+        let rows = side_rows(&sim, &view);
+        let held = rows
+            .iter()
+            .flatten()
+            .find_map(|c| match c.0 {
+                Some(Action::CycleBurrow(_)) => c.0,
+                _ => None,
+            })
+            .expect("each citizen row is a button");
+        dispatch(&mut view, &mut sim, held);
+        sim.world.apply_pending();
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        assert_eq!(sim.world.citizens().get(id).unwrap().burrow, Some(0));
+        let rows = side_rows(&sim, &view);
+        let remove = rows
+            .iter()
+            .flatten()
+            .find_map(|c| match c.0 {
+                Some(Action::RemoveBurrow(_)) => c.0,
+                _ => None,
+            })
+            .expect("Remove is a button");
+        dispatch(&mut view, &mut sim, remove);
+        sim.world.apply_pending();
+        assert!(sim.world.burrows().is_empty());
+        assert_eq!(sim.world.citizens().get(id).unwrap().burrow, None);
+    }
+
+    #[test]
+    fn the_fire_tools_are_buttons_and_light_and_put_out() {
+        let area = Area::single(Pos::new(2, 2, 10));
+        for on in [true, false] {
+            assert!(
+                CATEGORIES
+                    .iter()
+                    .flat_map(|c| c.2.iter())
+                    .any(|t| t.0 == Tool::Fire(on)),
+                "fire tool {on} has a button"
+            );
+            let mut view = test_view();
+            view.act(Action::Tool(Tool::Fire(on)));
+            assert_eq!(view.command(area), Some(Command::LightFire { area, on }));
+        }
+    }
+
+    #[test]
+    fn the_water_tools_are_buttons_and_pour_and_drain() {
+        let area = Area::single(Pos::new(2, 2, 10));
+        for on in [true, false] {
+            assert!(
+                CATEGORIES
+                    .iter()
+                    .flat_map(|c| c.2.iter())
+                    .any(|t| t.0 == Tool::Water(on)),
+                "water tool {on} has a button"
+            );
+            let mut view = test_view();
+            view.act(Action::Tool(Tool::Water(on)));
+            assert_eq!(view.command(area), Some(Command::PourWater { area, on }));
+        }
     }
 
     #[test]
@@ -4672,6 +5101,7 @@ mod tests {
             blueprint: false,
             brush: false,
             painted: None,
+            burrow: None,
             editing: None,
             typed: String::new(),
             keys_taken: false,

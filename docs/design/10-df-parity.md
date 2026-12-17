@@ -57,7 +57,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Traffic designations (high, normal, low, restricted) | Match | M2 | Feeds pathing costs |
 | Item designations: claim, forbid, dump, melt, hide | Match | M2 (claim, forbid, dump), M3 (melt) | |
 | Dug stone and ore drop as items | Match | M2 | Auto-junk and stacking keep counts low (see 07). Started: dug stone and ore drop as bulk goods |
-| Cave-ins and structural support, falling terrain, dust, using cave-ins as traps | Match | M2 | Visible support overlay before you dig |
+| Cave-ins and structural support, falling terrain, dust, using cave-ins as traps | Deferred | M2 | Cave-ins are deferred for a rethink; nothing is built |
 | Smoothing, engraving (engravings depict history) | Match | M3 + M4 | Engravings pull real history events |
 | Constructions (walls, floors, ramps, stairs, fortifications) | Match | M2 | Templates and drag-build (see 06) |
 | More constructions: reinforced walls, roads, grates, bars, windows, supports | Match | M2 (walls, roads, supports), M3 (rest) | Started: walls built from blocks |
@@ -74,7 +74,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Zones: pen and pasture, pit and pond, garbage dump, water source, fishing, fruit gathering, sand and clay collection | Match | M2 (garbage, water, fruit), M3 (rest) | |
 | Zones: hospital, tomb, barracks, archery range, dungeon, animal training | Match | M3 (hospital, tomb, training), M5 (dungeon), M7 (barracks, archery) | |
 | Room value from furniture, floors and walls; overlapping rooms | Improve | M2 | Value shown live while you build |
-| Burrows: assign citizens, limit workshop material sourcing to a burrow | Match | M2 | Also used for civilian alerts |
+| Burrows: assign citizens, limit workshop material sourcing to a burrow | Match | M2 | Also used for civilian alerts. In: painting, assigning, work and bed limits. Material sourcing limit still to do |
 | Forbid and dump designations | Match | M2 | Plus auto-junk (see 07) |
 | Tree cutting, plant gathering | Match | M2 | Started: trees on open soil that spread from grown trees, felled for wood by woodcutters |
 
@@ -205,13 +205,13 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
-| Water and magma flow, pressure, depth | Improve | M2 (basic), M8 (pressure) | Sleep regions (see 07) |
+| Water and magma flow, pressure, depth | Improve | M2 (basic), M8 (pressure) | Sleep regions (see 07). Water flow in, depth 1 to 7, active tiles only; no magma in the map yet, no pressure |
 | Water states: evaporation, freezing and thawing, stagnant, salt, muddy, contaminated | Match | M2 (evaporation, freezing), M3 (rest) | |
 | Pumps, screw pumps, water wheels, windmills, axles, gears | Improve | M8 | Machines do real work (09) |
 | Levers, pressure plates, linkage | Improve | M8 | Sensors and simple logic (09) |
 | Wells, cisterns, irrigation, muddying | Match | M2 + M8 | |
 | Temperature, freezing, melting, fire, magma safety | Match | M2 (fire), M8 | Coarse temperature (see 07) |
-| Fire spread over grass, wood and items; burning items | Match | M2 | |
+| Fire spread over grass, wood and items; burning items | Match | M2 | Basic fire in: trees, furniture and wood piles burn and spread, water puts it out, creatures are hurt. Grass, crops and loose items do not burn yet; no natural ignition |
 | Obsidian casting, magma forges | Match | M8 | |
 | Weather, rain, snow, ice | Match | M4 | |
 

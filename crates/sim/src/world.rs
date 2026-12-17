@@ -1,9 +1,12 @@
 mod animals;
 mod build;
+mod burrow;
 mod colony;
 mod craft;
 mod farm;
 mod fight;
+mod fire;
+mod fluid;
 mod haul;
 mod housing;
 mod hunt;
@@ -39,6 +42,7 @@ pub use animals::{
 pub use build::{
     BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, ItemFetch, Part, Piece, Site,
 };
+pub use burrow::{Burrow, BurrowId};
 pub use craft::{
     CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Workshop, WorkshopKind,
 };
@@ -111,6 +115,13 @@ pub struct Citizen {
     pub envoy: Option<EnvoyOrder>,
     /// Hurt taken in a fight, healed a point a day; [`HEALTH`] kills.
     pub wounds: u8,
+    /// How soon each labor is taken, one per labor bit (see [`crate::LABORS`]).
+    /// Only labors the citizen holds count.
+    pub priorities: [Priority; 8],
+    /// The burrow they are held to, if any.
+    pub burrow: Option<BurrowId>,
+    /// Fire steps spent standing in flames, healing when out of them.
+    pub burn: u8,
 }
 
 /// A child on the way.
@@ -122,6 +133,11 @@ pub struct Expecting {
 }
 
 impl Citizen {
+    /// How soon this citizen takes `labor`: 1 first, 7 last.
+    pub fn priority(&self, labor: Labors) -> Priority {
+        self.priorities[crate::skills::labor_index(labor)]
+    }
+
     pub fn idle(&self) -> bool {
         self.job.is_none()
             && self.haul.is_none()
@@ -190,6 +206,14 @@ pub enum Violation {
     /// Walkable regions disagree with a fresh build from the map.
     RegionMismatch,
     RoomsMismatch {
+        at: Pos,
+    },
+    /// Water lies on a wall or lake, or in an amount outside 1 to 7.
+    WaterMismatch {
+        at: Pos,
+    },
+    /// Fire burns on a wall, or with no steps or too many left.
+    FireMismatch {
         at: Pos,
     },
     AnimalNotOnWalkable {
@@ -262,6 +286,8 @@ impl fmt::Display for Violation {
                     "citizen {citizen:?} holds a labor they are too young for"
                 )
             }
+            Violation::FireMismatch { at } => write!(f, "fire is out of place at {at:?}"),
+            Violation::WaterMismatch { at } => write!(f, "water is out of place at {at:?}"),
             Violation::RoomsMismatch { at } => {
                 write!(f, "furniture or zones are inconsistent at {at:?}")
             }
@@ -317,6 +343,10 @@ pub struct World {
     /// The item each piece of furniture set up from one holds.
     placed: BTreeMap<Pos, ItemId>,
     housing: Housing,
+    burrows: BTreeMap<BurrowId, Burrow>,
+    next_burrow: BurrowId,
+    fluid: fluid::Fluid,
+    fires: fire::Fires,
     /// Rooms and reach versions housing was last assigned at.
     housed: Option<(u64, u64)>,
     #[serde(skip)]
@@ -345,6 +375,9 @@ pub struct World {
     /// Scratch list of the open jobs a search passed.
     #[serde(skip)]
     passed: Vec<(u8, JobId)>,
+    /// While work is handed out in priority rounds, the level taken now.
+    #[serde(skip)]
+    labor_round: Option<Priority>,
     /// Whether wild herds wander in from the map edge.
     migration: bool,
     /// No citizen is left alive.
@@ -401,6 +434,10 @@ impl World {
             items_bound: BTreeMap::new(),
             placed: BTreeMap::new(),
             housing: Housing::default(),
+            burrows: BTreeMap::new(),
+            next_burrow: 0,
+            fluid: fluid::Fluid::default(),
+            fires: fire::Fires::default(),
             housed: None,
             water: water::Water::default(),
             planned_sites: BTreeMap::new(),
@@ -414,6 +451,7 @@ impl World {
             spawned: 0,
             regions: Vec::new(),
             passed: Vec::new(),
+            labor_round: None,
             migration: true,
             lost: false,
             raid: false,
@@ -520,14 +558,7 @@ impl World {
         if self.tick.is_multiple_of(ASSIGN_PERIOD) {
             // Work first, so a citizen between jobs only breaks off once
             // a need is urgent, not at every pause.
-            self.assign_jobs();
-            self.assign_hauls();
-            self.assign_carries();
-            self.assign_builds();
-            self.assign_crafts();
-            self.assign_fells();
-            self.assign_hunts();
-            self.assign_farms();
+            self.assign_work();
             self.assign_housing();
             self.assign_errands();
         }
@@ -537,6 +568,12 @@ impl World {
         }
         if self.tick % BREED_PERIOD == 7 {
             self.breed();
+        }
+        if self.tick % fluid::FLOW_PERIOD == 2 {
+            self.flow_water();
+        }
+        if self.tick % fire::FIRE_PERIOD == 5 {
+            self.burn();
         }
         self.think_animals();
         self.track_hunts();
@@ -578,6 +615,23 @@ impl World {
             }
             Command::SetStockpile { area, on } => self.set_stockpile(area, on),
             Command::SendSettlers { count, provisions } => self.send_settlers(count, &provisions),
+            Command::PourWater { area, on } => self.pour_water(area, on),
+            Command::LightFire { area, on } => self.light_fire(area, on),
+            Command::AddBurrow => self.add_burrow(),
+            Command::RemoveBurrow { burrow } => self.remove_burrow(burrow),
+            Command::PaintBurrow { burrow, area, on } => self.paint_burrow(burrow, area, on),
+            Command::AssignBurrow { citizen, burrow } => self.assign_burrow(citizen, burrow),
+            Command::SetLaborPriority {
+                citizen,
+                labor,
+                priority,
+            } => {
+                let allowed = self.allowed_labors(citizen);
+                if let Some(c) = self.citizens.get_mut(citizen) {
+                    c.priorities[crate::skills::labor_index(labor)] = priority;
+                    c.labors = c.labors.with(labor.and(allowed));
+                }
+            }
             Command::SetLabors { citizen, labors } => {
                 let labors = labors.and(self.allowed_labors(citizen));
                 let Some(c) = self.citizens.get_mut(citizen) else {
@@ -798,6 +852,55 @@ impl World {
         }
     }
 
+    /// Hands out every kind of work. With one priority level among the
+    /// idle citizens' labors this is a single pass. With several, each
+    /// level gets a pass in turn, best first, and in a pass a citizen only
+    /// takes work of a labor they hold at that level, so a citizen's
+    /// first priority is served before their second.
+    fn assign_work(&mut self) {
+        for level in self.priority_rounds() {
+            self.labor_round = level;
+            self.assign_jobs();
+            self.assign_hauls();
+            self.assign_carries();
+            self.assign_builds();
+            self.assign_crafts();
+            self.assign_fells();
+            self.assign_hunts();
+            self.assign_farms();
+        }
+        self.labor_round = None;
+    }
+
+    /// The priority levels to run passes for: one unrestricted pass when
+    /// idle citizens all use one level, else a pass per level in use.
+    fn priority_rounds(&self) -> Vec<Option<Priority>> {
+        let mut used = 0u8;
+        for (_, c) in self.citizens.iter().filter(|(_, c)| c.idle()) {
+            for labor in crate::LABORS {
+                if c.labors.contains(labor) {
+                    used |= 1 << c.priority(labor).index();
+                }
+            }
+        }
+        if used.count_ones() <= 1 {
+            return vec![None];
+        }
+        (1..=Priority::LEVELS as u8)
+            .filter(|l| used & (1 << (l - 1)) != 0)
+            .map(|l| Some(Priority::new(l)))
+            .collect()
+    }
+
+    /// Whether `citizen` holds `labor` and, in a priority pass, holds it at
+    /// the level of that pass.
+    pub(super) fn takes(&self, citizen: &Citizen, labor: Labors) -> bool {
+        citizen.labors.contains(labor)
+            && self
+                .labor_round
+                .is_none_or(|level| citizen.priority(labor) == level)
+    }
+
     /// Each idle citizen, in id order, takes the reachable open job with the
     /// highest priority, the nearest one among equals.
     ///
@@ -826,7 +929,7 @@ impl World {
                 continue;
             };
             let citizen = self.citizens.get(cid).expect("id_at returns live ids");
-            if !citizen.idle() || !citizen.labors.contains(Labors::MINING) {
+            if !citizen.idle() || !self.takes(citizen, Labors::MINING) {
                 continue;
             }
             let start = citizen.pos;
@@ -845,20 +948,35 @@ impl World {
                 None => top as u8,
             };
 
+            let burrow = citizen.burrow;
             let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
+            let held = burrow.and_then(|b| self.burrows.get(&b));
             let (map, jobs, job_at, passed) =
                 (&self.map, &self.jobs, &self.job_at, &mut self.passed);
             passed.clear();
             let found = self.search.best(map, start, &mut path, good_enough, |p| {
                 let before = passed.len();
                 open_jobs_workable_from(map, jobs, job_at, p, passed);
+                if let Some(b) = held {
+                    let mut i = before;
+                    while i < passed.len() {
+                        if jobs
+                            .get(passed[i].1)
+                            .is_some_and(|j| b.tiles.contains(&j.target))
+                        {
+                            i += 1;
+                        } else {
+                            passed.remove(i);
+                        }
+                    }
+                }
                 passed[before..]
                     .iter()
                     .min_by_key(|(rank, _)| *rank)
                     .copied()
             });
             let region = match region {
-                None if self.search.exhausted() => {
+                None if self.search.exhausted() && held.is_none() => {
                     let mut left = [0; Priority::LEVELS];
                     self.passed.sort_unstable_by_key(|(_, id)| id.index());
                     self.passed.dedup_by_key(|(_, id)| id.index());
@@ -1269,6 +1387,10 @@ impl World {
             .and_then(|()| self.hunts_consistent())
             .and_then(|()| self.farms_consistent())
             .map_err(|at| Violation::RoomsMismatch { at })?;
+        self.water_ok()
+            .map_err(|at| Violation::WaterMismatch { at })?;
+        self.fire_ok()
+            .map_err(|at| Violation::FireMismatch { at })?;
         if let Some(&at) = self
             .planned_sites
             .keys()
@@ -1404,6 +1526,20 @@ impl World {
             h.write(u64::from(s));
             h.write(t);
         }
+        for (&p, &d) in &self.fluid.depth {
+            h.pos(p);
+            h.write(u64::from(d));
+        }
+        for (&p, &d) in &self.fires.left {
+            h.pos(p);
+            h.write(u64::from(d));
+        }
+        for (id, b) in &self.burrows {
+            h.write(u64::from(*id));
+            for &p in &b.tiles {
+                h.pos(p);
+            }
+        }
         for &w in &self.wealth_log {
             h.write(w);
         }
@@ -1419,6 +1555,11 @@ impl World {
             h.write(u64::from(c.move_cooldown));
             h.write(u64::from(c.wounds));
             h.write(u64::from(c.labors.bits()));
+            for p in c.priorities {
+                h.write(u64::from(p.level()));
+            }
+            h.write(c.burrow.map_or(u64::MAX, u64::from));
+            h.write(u64::from(c.burn));
             h.write(u64::from(c.arrived));
             h.write(c.person.map_or(u64::MAX, u64::from));
             if let Some(e) = c.expecting {

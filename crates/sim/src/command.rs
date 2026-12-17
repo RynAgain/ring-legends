@@ -295,6 +295,41 @@ pub enum Command {
         citizen: CitizenId,
         labors: Labors,
     },
+    /// Pours water onto the open tiles of the area (7 deep), or takes the
+    /// water off them. It flows from there.
+    PourWater {
+        area: Area,
+        on: bool,
+    },
+    /// Lights the open tiles of the area, or puts the fires out.
+    LightFire {
+        area: Area,
+        on: bool,
+    },
+    /// Makes a new, empty burrow.
+    AddBurrow,
+    /// Removes a burrow; its citizens are free again.
+    RemoveBurrow {
+        burrow: u32,
+    },
+    /// Adds the tiles of the area to a burrow, or takes them out.
+    PaintBurrow {
+        burrow: u32,
+        area: Area,
+        on: bool,
+    },
+    /// Holds a citizen to a burrow, or frees them for `None`.
+    AssignBurrow {
+        citizen: CitizenId,
+        burrow: Option<u32>,
+    },
+    /// How soon the citizen takes one labor (1 first, 7 last). Also turns
+    /// the labor on, if they are old enough for it.
+    SetLaborPriority {
+        citizen: CitizenId,
+        labor: Labors,
+        priority: Priority,
+    },
     /// Every layer of `stamp` with its anchor at `at`. Stockpile cells on
     /// tiles still to be dug become stockpile when the dig is done.
     /// Drops goods at `at`, or on the nearest tile that takes them, as
@@ -415,6 +450,7 @@ pub enum Death {
     OldAge,
     /// Cut down by raiders.
     Slain,
+    Fire,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -438,6 +474,15 @@ pub enum Event {
         at: Pos,
         crop: CropKind,
         amount: u16,
+    },
+    /// A tree or piece of furniture burnt away.
+    BurntOut {
+        at: Pos,
+    },
+    /// An animal died in flames.
+    AnimalBurnt {
+        species: Species,
+        at: Pos,
     },
     AnimalKilled {
         species: Species,

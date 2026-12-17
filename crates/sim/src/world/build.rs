@@ -501,10 +501,9 @@ impl World {
                     .expect("counted") -= u32::from(fetch.amount);
                 (fetch.from, Some(fetch), None)
             };
-            let (cid, path) = self
-                .nearest_waiting(meet, 1, &mut waiting)
-                .pop()
-                .expect("the region has a builder waiting");
+            let Some((cid, path)) = self.nearest_waiting_for(p, meet, &mut waiting) else {
+                continue;
+            };
             trips += 1;
             if let Some(fetch) = fetch {
                 self.reserve(fetch);
@@ -712,6 +711,8 @@ impl World {
             self.cancel(Area::single(p));
         }
         self.map.set(p, Tile::new(material::BLOCK, Shape::Wall));
+        self.drain_tile(p);
+        self.smother(p);
         self.map.reveal_from([p]);
         for index in 0..self.citizens.slot_count() {
             let Some(cid) = self.citizens.id_at(index) else {

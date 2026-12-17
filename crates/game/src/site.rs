@@ -4,12 +4,16 @@
 use std::path::PathBuf;
 
 use crate::founding::Founding;
-use crate::newworld::{MAP_PX, button, describe, map_image, row, text};
+use crate::newworld::{MAP_PX, button, describe, row, text};
+use crate::sitemap::{Landmark, Overlay, Window, faction_color, pixels_per_region};
 use crate::{Screen, button_color};
+use bevy::asset::RenderAssetUsages;
+use bevy::image::ImageSampler;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::RelativeCursorPosition;
-use sim::{Atlas, SEA_LEVEL, Water};
+use sim::{Atlas, SEA_LEVEL, SettlementKind, Water};
 
 /// Play area presets, in chunks a side.
 pub const AREAS: [(&str, i32); 4] = [("Small", 3), ("Medium", 4), ("Large", 6), ("Huge", 10)];
@@ -152,6 +156,36 @@ pub struct Picking {
     pub chunks: i32,
 }
 
+/// The zoomed part of the map being looked at, if any. Level one is the
+/// whole world; clicking a region there opens level two around it.
+#[derive(Resource, Default)]
+pub struct Zoom(pub Option<Window>);
+
+/// A click on the map picture, given as a share across it. On the whole
+/// map it picks a region and zooms in; zoomed, it picks the exact spot. A
+/// landmark under the pointer takes the pick.
+pub fn click_map(overlay: &Overlay, size: u32, zoom: &mut Zoom, at: &mut (u32, u32), norm: Vec2) {
+    let window = zoom.0.unwrap_or(Window::whole(size));
+    let cell = window.cell(norm);
+    *at = overlay.landmark_near(window, cell).map_or(cell, |l| l.at);
+    if zoom.0.is_none() {
+        zoom.0 = Some(Window::around(size, *at));
+    }
+}
+
+/// Steps back one level; false when already on the whole map, where Back
+/// leaves the screen.
+pub fn go_back(zoom: &mut Zoom) -> bool {
+    zoom.0.take().is_some()
+}
+
+/// Keeps the zoomed view on the marker after it moves.
+pub fn follow(zoom: &mut Zoom, size: u32, at: (u32, u32)) {
+    if zoom.0.is_some_and(|w| !w.contains(at)) {
+        zoom.0 = Some(Window::around(size, at));
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pick {
     Area(i32),
@@ -166,6 +200,16 @@ struct PickButton(Pick);
 
 #[derive(Component)]
 struct SiteMap;
+
+/// A landmark drawn on the map picture; rebuilt whenever the view changes.
+#[derive(Component)]
+struct Mark;
+
+#[derive(Component)]
+struct Heading;
+
+#[derive(Component)]
+struct Hover;
 
 #[derive(Component)]
 struct Marker;
@@ -189,17 +233,20 @@ pub fn plugin(app: &mut App) {
         })
         .add_systems(
             Update,
-            (keys, click, show).chain().run_if(in_state(Screen::Site)),
+            (keys, click, rebuild, show, hover)
+                .chain()
+                .run_if(in_state(Screen::Site)),
         );
 }
 
 fn open(
     mut commands: Commands,
-    mut images: ResMut<Assets<Image>>,
     chosen: Res<Chosen>,
     picking: Option<Res<Picking>>,
+    zoom: Option<ResMut<Zoom>>,
 ) {
     let atlas = &chosen.atlas;
+    let overlay = Overlay::build(atlas);
     commands.spawn((Camera2d, DespawnOnExit(Screen::Site)));
     let cell = (MAP_PX / atlas.size as f32).max(6.0);
     let marker = commands
@@ -212,6 +259,7 @@ fn open(
                 ..default()
             },
             BorderColor::from(Color::srgb(1.0, 0.25, 0.2)),
+            ZIndex(5),
             Marker,
         ))
         .id();
@@ -222,7 +270,7 @@ fn open(
                 height: Val::Px(MAP_PX),
                 ..default()
             },
-            ImageNode::new(map_image(&mut images, atlas)),
+            ImageNode::default(),
             RelativeCursorPosition::default(),
             SiteMap,
         ))
@@ -251,6 +299,7 @@ fn open(
         })
         .add_children(&[settle, back])
         .id();
+    let legend = legend(&mut commands, atlas);
     let right = commands
         .spawn(Node {
             flex_direction: FlexDirection::Column,
@@ -258,13 +307,15 @@ fn open(
             max_width: Val::Px(560.0),
             ..default()
         })
-        .with_child(text(format!("Choose a site in {}", atlas.name), 28.0))
+        .with_child((text("", 28.0), Heading))
+        .with_child((text("", 15.0), Hover))
         .with_child((text("", 16.0), Info))
         .add_child(areas)
         .with_child((text("", 15.0), AreaSize))
         .with_child((text("", 14.0), AreaNote))
         .add_child(actions)
         .with_child((text("", 15.0), Status))
+        .add_child(legend)
         .id();
     commands
         .spawn((
@@ -279,15 +330,65 @@ fn open(
             DespawnOnExit(Screen::Site),
         ))
         .add_children(&[map, right]);
+    commands.insert_resource(overlay);
     if picking.is_none() {
         commands.insert_resource(Picking {
             at: start(atlas),
             chunks: AREAS[1].1,
         });
+        commands.insert_resource(Zoom::default());
+    } else if zoom.is_none() {
+        commands.insert_resource(Zoom::default());
     }
 }
 
-fn keys(keyboard: Res<ButtonInput<KeyCode>>, chosen: Res<Chosen>, mut picking: ResMut<Picking>) {
+/// The realms and their colours, one swatch and name each.
+fn legend(commands: &mut Commands, atlas: &Atlas) -> Entity {
+    let entries: Vec<Entity> = atlas
+        .factions
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !f.towns.is_empty())
+        .map(|(i, f)| {
+            let [r, g, b] = faction_color(i as sim::FactionId);
+            let swatch = commands
+                .spawn((
+                    Node {
+                        width: Val::Px(14.0),
+                        height: Val::Px(14.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb_u8(r, g, b)),
+                ))
+                .id();
+            commands
+                .spawn(Node {
+                    column_gap: Val::Px(5.0),
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .add_child(swatch)
+                .with_child(text(f.name.clone(), 13.0))
+                .id()
+        })
+        .collect();
+    commands
+        .spawn(Node {
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(14.0),
+            row_gap: Val::Px(4.0),
+            ..default()
+        })
+        .add_children(&entries)
+        .id()
+}
+
+fn keys(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    chosen: Res<Chosen>,
+    mut picking: ResMut<Picking>,
+    mut zoom: ResMut<Zoom>,
+) {
     let stride = if keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight) {
         8
     } else {
@@ -301,6 +402,7 @@ fn keys(keyboard: Res<ButtonInput<KeyCode>>, chosen: Res<Chosen>, mut picking: R
     ] {
         if keyboard.just_pressed(key) {
             picking.at = step(&chosen.atlas, picking.at, dx * stride, dy * stride);
+            follow(&mut zoom, chosen.atlas.size, picking.at);
         }
     }
 }
@@ -311,7 +413,9 @@ fn click(
     mouse: Res<ButtonInput<MouseButton>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     chosen: Res<Chosen>,
+    overlay: Res<Overlay>,
     mut picking: ResMut<Picking>,
+    mut zoom: ResMut<Zoom>,
     map: Query<&RelativeCursorPosition, With<SiteMap>>,
     mut buttons: Query<(&Hovered, &PickButton, &mut BackgroundColor)>,
     mut status: Query<&mut Text, With<Status>>,
@@ -324,9 +428,15 @@ fn click(
         && cursor.cursor_over()
         && let Some(at) = cursor.normalized
     {
-        let s = atlas.size;
-        let cell = |v: f32| (((v + 0.5) * s as f32) as u32).min(s - 1);
-        picking.at = (cell(at.x), cell(at.y));
+        let mut spot = picking.at;
+        click_map(
+            &overlay,
+            atlas.size,
+            &mut zoom,
+            &mut spot,
+            at + Vec2::splat(0.5),
+        );
+        picking.at = spot;
     }
     let mut chosen_pick = None;
     for (hovered, button, mut color) in &mut buttons {
@@ -354,37 +464,152 @@ fn click(
             commands.insert_resource(Founding::new(&chosen, (x, y), picking.chunks));
             next.set(Screen::Founding);
         }
-        Some(Pick::Back) => next.set(Screen::Title),
+        Some(Pick::Back) => {
+            let stepped = go_back(&mut zoom);
+            if !stepped {
+                next.set(Screen::Title);
+            }
+        }
         None => {}
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+/// Redraws the map picture and its landmarks when the level changes.
+fn rebuild(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    chosen: Res<Chosen>,
+    overlay: Res<Overlay>,
+    zoom: Res<Zoom>,
+    mut map: Query<(Entity, &mut ImageNode), With<SiteMap>>,
+    marks: Query<Entity, With<Mark>>,
+    mut drawn: Local<Option<Option<Window>>>,
+) {
+    if *drawn == Some(zoom.0) {
+        return;
+    }
+    *drawn = Some(zoom.0);
+    let window = zoom.0.unwrap_or(Window::whole(chosen.atlas.size));
+    let Ok((map, mut node)) = map.single_mut() else {
+        return;
+    };
+    node.image = picture(&mut images, &overlay, window);
+    for mark in &marks {
+        commands.entity(mark).despawn();
+    }
+    for landmark in overlay.landmarks.iter().filter(|l| window.contains(l.at)) {
+        let mark = spawn_mark(&mut commands, landmark, window, zoom.0.is_some());
+        commands.entity(map).add_child(mark);
+    }
+}
+
+fn picture(images: &mut Assets<Image>, overlay: &Overlay, window: Window) -> Handle<Image> {
+    let k = pixels_per_region(window);
+    let side = window.span * k;
+    let mut image = Image::new(
+        Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        overlay.paint(window, k),
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::nearest();
+    images.add(image)
+}
+
+/// A town is a square and a warren a round dot, in the colour of its
+/// realm. Zoomed in they carry their names.
+fn spawn_mark(commands: &mut Commands, landmark: &Landmark, window: Window, named: bool) -> Entity {
+    let size = if named { 14.0 } else { 7.0 };
+    let centre = window.centre_px(landmark.at);
+    let [r, g, b] = faction_color(landmark.faction);
+    let (round, edge) = match landmark.kind {
+        SettlementKind::Town => (0.0, Color::WHITE),
+        SettlementKind::Warren => (size, Color::BLACK),
+    };
+    let mut mark = commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(centre.x - size / 2.0),
+            top: Val::Px(centre.y - size / 2.0),
+            width: Val::Px(size),
+            height: Val::Px(size),
+            border: UiRect::all(Val::Px(if named { 2.0 } else { 1.0 })),
+            border_radius: BorderRadius::all(Val::Px(round)),
+            ..default()
+        },
+        BackgroundColor(Color::srgb_u8(r, g, b)),
+        BorderColor::from(edge),
+        Mark,
+    ));
+    if named {
+        mark.with_child((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(size + 2.0),
+                top: Val::Px(-2.0),
+                width: Val::Px(120.0),
+                ..default()
+            },
+            text(landmark.name.clone(), 13.0),
+        ));
+    }
+    mark.id()
 }
 
 /// The last region checked for reach, and what it said.
 type Reached = Option<((u32, u32), Option<&'static str>)>;
 
+type Title = (
+    With<Heading>,
+    Without<Info>,
+    Without<AreaSize>,
+    Without<AreaNote>,
+);
+
 type Lines<'a> = (With<Info>, Without<AreaSize>, Without<AreaNote>);
 
+#[allow(clippy::too_many_arguments)]
 fn show(
     chosen: Res<Chosen>,
     picking: Res<Picking>,
+    zoom: Res<Zoom>,
+    overlay: Res<Overlay>,
     mut marker: Query<&mut Node, With<Marker>>,
     mut info: Query<&mut Text, Lines>,
     mut size: Query<&mut Text, (With<AreaSize>, Without<AreaNote>)>,
     mut note: Query<&mut Text, With<AreaNote>>,
+    mut heading: Query<&mut Text, Title>,
     mut reached: Local<Reached>,
 ) {
-    if !picking.is_changed() {
+    if !picking.is_changed() && !zoom.is_changed() {
         return;
     }
     let atlas = &chosen.atlas;
     let (x, y) = picking.at;
-    let scale = MAP_PX / atlas.size as f32;
+    let window = zoom.0.unwrap_or(Window::whole(atlas.size));
+    let scale = window.cell_px();
     let cell = scale.max(6.0);
+    let centre = window.centre_px(picking.at);
     for mut node in &mut marker {
-        node.left = Val::Px((x as f32 + 0.5) * scale - cell / 2.0);
-        node.top = Val::Px((y as f32 + 0.5) * scale - cell / 2.0);
+        node.display = if window.contains(picking.at) {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        node.left = Val::Px(centre.x - cell / 2.0);
+        node.top = Val::Px(centre.y - cell / 2.0);
     }
-    let lines = info_text(atlas, (x, y), &mut reached);
+    let mut lines = info_text(atlas, (x, y), &mut reached);
+    let near = overlay.here_line((x, y));
+    if !near.is_empty() {
+        lines = format!("{near}\n{lines}");
+    }
     let (area, cost) = area_lines(picking.chunks);
     for mut text in &mut info {
         text.0.clone_from(&lines);
@@ -394,6 +619,36 @@ fn show(
     }
     for mut text in &mut note {
         text.0.clone_from(&cost);
+    }
+    for mut text in &mut heading {
+        text.0 = if zoom.0.is_some() {
+            format!("Choose the spot in {}", atlas.name)
+        } else {
+            format!("Choose a region in {}", atlas.name)
+        };
+    }
+}
+
+/// Names the town, warren or realm under the pointer.
+fn hover(
+    chosen: Res<Chosen>,
+    overlay: Res<Overlay>,
+    zoom: Res<Zoom>,
+    map: Query<&RelativeCursorPosition, With<SiteMap>>,
+    mut line: Query<&mut Text, With<Hover>>,
+) {
+    let window = zoom.0.unwrap_or(Window::whole(chosen.atlas.size));
+    let said = match map.single() {
+        Ok(cursor) if cursor.cursor_over() => cursor
+            .normalized
+            .map(|at| overlay.hover_line(window, window.cell(at + Vec2::splat(0.5))))
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    for mut text in &mut line {
+        if text.0 != said {
+            text.0 = said.clone();
+        }
     }
 }
 
@@ -507,5 +762,68 @@ mod tests {
         assert_eq!(warned.lines().count(), plain.lines().count() + 1);
         assert_eq!(info_text(&atlas, cut_off, &mut reached), warned);
         assert_eq!(info_text(&atlas, open, &mut reached), plain);
+    }
+
+    fn world() -> (Atlas, Overlay) {
+        let atlas = Atlas::generate(3, 65);
+        let overlay = Overlay::build(&atlas);
+        (atlas, overlay)
+    }
+
+    /// Where on the map picture a region sits, as the cursor reports it.
+    fn norm(window: Window, cell: (u32, u32)) -> Vec2 {
+        window.centre_px(cell) / MAP_PX
+    }
+
+    #[test]
+    fn a_click_picks_a_region_then_the_zoomed_view_picks_the_spot_and_back_steps_out() {
+        let (atlas, overlay) = world();
+        let size = atlas.size;
+        let whole = Window::whole(size);
+        let town = overlay.landmarks[0].at;
+        let mut zoom = Zoom::default();
+        let mut at = start(&atlas);
+        click_map(&overlay, size, &mut zoom, &mut at, norm(whole, town));
+        assert_eq!(at, town, "a town takes the click");
+        let window = zoom.0.expect("the first click zooms in");
+        assert_eq!(window, Window::around(size, town));
+        let spot = (window.x0 + 3, window.y0 + 20);
+        click_map(&overlay, size, &mut zoom, &mut at, norm(window, spot));
+        assert_eq!(
+            at,
+            overlay.landmark_near(window, spot).map_or(spot, |l| l.at)
+        );
+        assert_eq!(zoom.0, Some(window), "the second click stays zoomed");
+        assert!(go_back(&mut zoom), "Back steps out one level");
+        assert_eq!(zoom.0, None);
+        assert!(!go_back(&mut zoom), "Back on the whole map leaves");
+    }
+
+    #[test]
+    fn a_click_on_bare_land_picks_that_region_and_zooms_around_it() {
+        let (atlas, overlay) = world();
+        let size = atlas.size;
+        let whole = Window::whole(size);
+        let bare = (0..size)
+            .flat_map(|y| (0..size).map(move |x| (x, y)))
+            .find(|&c| overlay.landmark_near(whole, c).is_none() && atlas.can_settle(c.0, c.1))
+            .unwrap();
+        let (mut zoom, mut at) = (Zoom::default(), (0, 0));
+        click_map(&overlay, size, &mut zoom, &mut at, norm(whole, bare));
+        assert_eq!(at, bare);
+        assert!(zoom.0.unwrap().contains(bare));
+    }
+
+    #[test]
+    fn moving_the_marker_out_of_the_zoomed_view_slides_the_view_along() {
+        let size = 65;
+        let mut zoom = Zoom(Some(Window::around(size, (30, 30))));
+        follow(&mut zoom, size, (31, 30));
+        assert_eq!(zoom.0, Some(Window::around(size, (30, 30))));
+        follow(&mut zoom, size, (50, 30));
+        assert!(zoom.0.unwrap().contains((50, 30)));
+        let mut whole = Zoom::default();
+        follow(&mut whole, size, (50, 30));
+        assert_eq!(whole.0, None);
     }
 }

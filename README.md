@@ -24,7 +24,7 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 
 - **World:** a world map from a seed (continent, rivers, lakes, rain, temperature, 10 biomes), with 250 years of family history for its people at worldgen.
 - **Sites:** pick a site and play area size. The ground follows its biome, with banded named stone, ores, precious metals, gems, mythril thread at the bottom, and rivers and shores.
-- **Founding:** name the colony, pick founders from the world's living people (couples come together) and spend a points budget on supplies, tools and tame animals.
+- **Founding:** name the colony, choose a realm and how many founders, drawn at random from its people (couples come together) and spend a points budget on supplies, tools and tame animals.
 - **Colony:** digging, stairs, channels and ramps, hidden rock, priorities and blueprints, stockpiles and hauling, constructions and walls, furniture, 8 workshops with recipes, orders, profiles and linked stockpiles, items with quality, trees and woodcutting, farming above and below ground with seeds and seasons, cooking and brewing, hunger, thirst and sleep, bedrooms, dormitories and a housing policy, and stamps for whole layouts.
 - **People:** every citizen is a person with a name, age, parents and partner. People age; elders die of old age, and the rest of the world lives on off the map. Citizens pair and have children; babies are carried by their mothers, children take on hauling and farming as they grow, and a child is never shown dying.
 - **World beyond the edge:** towns of Men on meadows, river valleys and coasts, each with its own families; the world panel lists them with the days it takes to walk there.

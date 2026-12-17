@@ -568,11 +568,13 @@ impl World {
                 (fetch.from, Some(fetch))
             };
             let found = if allowed.is_empty() {
-                self.nearest_waiting(meet, 1, &mut waiting).pop()
+                self.nearest_waiting_for(p, meet, &mut waiting)
             } else {
-                self.nearest_allowed(meet, &allowed, &mut waiting)
+                self.nearest_allowed(p, meet, &allowed, &mut waiting)
             };
-            let (cid, path) = found.expect("the region has a crafter waiting");
+            let Some((cid, path)) = found else {
+                continue;
+            };
             trips += 1;
             if let Some(fetch) = fetch {
                 self.reserve(fetch);
