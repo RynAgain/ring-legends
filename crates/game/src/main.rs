@@ -3681,10 +3681,7 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             _ => {}
         }
     }
-    side_lines(sim, view)
-        .into_iter()
-        .map(|l| vec![l])
-        .collect()
+    side_lines(sim, view).into_iter().map(|l| vec![l]).collect()
 }
 
 /// The cell text for a labor a citizen holds at `level`, or does not.
