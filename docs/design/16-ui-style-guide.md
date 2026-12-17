@@ -4,7 +4,7 @@ Rules every screen, panel and menu follows, so the game reads the same wherever 
 
 Look and feel (colours, spacing, sizes, art) is settled by playtesting once the playability path is done. The rules here are about structure and behaviour, and they hold whatever the look turns out to be.
 
-Status: built. Every action has a mouse way, including the ones that used to be key-only. Clicking a workshop on the map opens its page in the side panel (title, what it makes, orders, standing order, next recipe, the two stockpile links, and the workers list); clicking a bedroom opens its page (owner, "Free the room", and the "Assign to..." list). Both pages end with "Back", and `Esc` or right-click closes them. A link button arms linking ("Link input stockpile: click a stockpile") and the next stockpile clicked on the map is linked or unlinked; `Esc` drops that first. The keys (`Shift` plus `=`, `-`, `[`, `]`, `R`, `J`, `K`, `L`, and `J` for a bedroom) still work as shortcuts and are in the key list. Hover text and tool names no longer name keys.
+Status: built. Every action has a mouse way, including the ones that used to be key-only. Clicking a workshop on the map opens its page in the side panel (title, what it makes, orders, standing order, next recipe, the two stockpile links, and the workers list); clicking a bedroom opens its page (owner, "Free the room", and the "Assign to..." list). Both pages end with "Back", and `Esc` or right-click closes them. A link button arms linking ("Link input stockpile: click a stockpile") and the next stockpile clicked on the map is linked or unlinked; `Esc` drops that first. The keys (`Shift` plus `=`, `-`, `[`, `]`, `R`, `J`, `K`, `L`, and `J` for a bedroom) still work as shortcuts and are in the key list. Hover text and tool names no longer name keys. Every list that can be longer than its box has a shared scrollbar (a track and a thumb beside the list): the history viewer, the side panel (citizens, stock, world and its pages, work, burrows, workshop and bedroom pages), the saved worlds and saves lists on the title screen, the realm list when founding a colony, and the help. Drag the thumb, click the track to move a page, or use the mouse wheel or a trackpad; the bar is hidden when everything fits. A list keeps its place when its panel redraws, and starts at the top when the panel's title changes. The Earlier, Later and Latest buttons of the history stay as shortcuts.
 
 ## Core principles
 
@@ -19,6 +19,7 @@ Status: built. Every action has a mouse way, including the ones that used to be 
 9. **Plain words, plain ASCII.** Game words, not code words ("food", not "MaterialId"). The font has ASCII only.
 10. **Pausing changes nothing.** Every panel works while paused, and orders show at once (`apply_pending`).
 11. **The mouse can do everything.** Every action in the game has a button, a clickable row or a clickable field. Keys are shortcuts for players who want speed, never the only way. If something can only be done with a key, the screen is not finished. Hover text describes; it never lists keys as the way to act.
+12. **Every list that can be longer than its box has the shared scrollbar.** A list never just cuts off. It uses the one scrollbar (`scroll.rs`), whatever screen it is on; the bar is hidden while everything fits.
 
 ## Going back
 
@@ -76,6 +77,7 @@ Title, load, new world, site and founding screens put their choices in a column 
 - [ ] `Esc` and right-click step back out of it.
 - [ ] No more than list and detail.
 - [ ] Rows: name, state, numbers; ordered by what matters.
+- [ ] Any list that can be longer than its box uses the shared scrollbar, and a test makes the list long and scrolls it by clicking the track.
 - [ ] Every action is a verb, and a blocked one says why.
 - [ ] No helper text or banners.
 - [ ] ASCII only, game words only.

@@ -6,8 +6,8 @@
 //! The model (what rows a page has and what a click does) is plain data,
 //! so it is tested without a window; the Bevy part only draws the rows.
 
+use crate::scroll::{self, Bar, Scroll, reconcile};
 use crate::{Screen, button_color, title};
-use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use sim::{Atlas, Entry, Home, Names, Seg, SettlementId, SettlementKind, Subject, World};
@@ -16,7 +16,9 @@ use std::path::PathBuf;
 /// Records shown at once.
 const PAGE: usize = 14;
 /// Rows the wheel moves for each notch.
-const WHEEL_ROWS: i32 = 3;
+const WHEEL_ROWS: f32 = 3.0;
+/// Screen height of a row, to turn trackpad pixels into rows.
+const ROW_PX: f32 = 20.0;
 /// Names listed for a person's children before "and more".
 const MOST_CHILDREN: usize = 10;
 
@@ -40,8 +42,6 @@ pub enum Act {
     Earlier,
     Later,
     Latest,
-    /// The wheel: rows down, or up when negative.
-    Nudge(i32),
     /// Leaves the viewer; the screen or panel it is in handles this.
     Close,
 }
@@ -132,19 +132,31 @@ impl State {
             Act::Earlier => self.scroll_by(-(PAGE as i32), names, colony),
             Act::Later => self.scroll_by(PAGE as i32, names, colony),
             Act::Latest => self.scroll_by(i32::MAX, names, colony),
-            Act::Nudge(rows) => self.scroll_by(rows * WHEEL_ROWS, names, colony),
             Act::Go(_) | Act::Back | Act::Close => {}
         }
     }
 
     fn scroll_by(&mut self, rows: i32, names: &Names, colony: bool) {
+        let now = (self.scroll() as i64 + i64::from(rows)).max(0);
+        self.scroll_to(now as usize, names, colony);
+    }
+
+    /// The row the list starts at.
+    pub fn scroll(&self) -> usize {
+        self.here().scroll
+    }
+
+    /// How many rows the list has and how many show at once.
+    pub fn extent(&self, names: &Names, colony: bool) -> (usize, usize) {
+        (body(self.page(), names, colony).len(), PAGE)
+    }
+
+    pub fn scroll_to(&mut self, row: usize, names: &Names, colony: bool) {
         let most = body(self.page(), names, colony).len().saturating_sub(PAGE);
-        let now = self.here().scroll as i64 + i64::from(rows);
-        let scroll = now.clamp(0, most as i64) as usize;
         self.frames
             .last_mut()
             .expect("a page is always open")
-            .scroll = scroll;
+            .scroll = row.min(most);
     }
 
     /// Every row on screen: the buttons, the page's head, a screenful of
@@ -193,6 +205,26 @@ fn link(text: impl Into<String>, to: Subject) -> Cell {
         act: Some(Act::Go(Page::Of(to))),
         look: Look::Link,
     }
+}
+
+/// A new bar for a list drawn a window of rows at a time.
+pub fn row_scroll() -> Scroll {
+    Scroll::rows(Bar::rows(WHEEL_ROWS, ROW_PX))
+}
+
+/// Keeps the reader's place and its scrollbar the same: the bar moves
+/// when dragged or wheeled, the reader when a button moves it. `last` is
+/// the row they agreed on last time.
+pub fn sync(scroll: &mut Scroll, state: &mut State, names: &Names, colony: bool, last: &mut usize) {
+    let (total, visible) = state.extent(names, colony);
+    scroll.bar.set_size(total as f32, visible as f32);
+    let row = reconcile(scroll.bar.row(), state.scroll(), *last);
+    state.scroll_to(row, names, colony);
+    let row = state.scroll();
+    if scroll.bar.row() != row {
+        scroll.bar.move_to(row as f32);
+    }
+    *last = row;
 }
 
 pub fn names_of_world(world: &World) -> Names<'_> {
@@ -470,38 +502,48 @@ struct Link(Act);
 struct Shelf;
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(OnEnter(Screen::Legends), open)
-        .add_systems(Update, read.run_if(in_state(Screen::Legends)));
+    app.add_systems(OnEnter(Screen::Legends), open).add_systems(
+        Update,
+        read.after(scroll::ScrollSet)
+            .run_if(in_state(Screen::Legends)),
+    );
 }
 
 fn open(mut commands: Commands) {
     commands.spawn((Camera2d, DespawnOnExit(Screen::Legends)));
-    commands.spawn((
+    let list = scroll::spawn(
+        &mut commands,
         Node {
             width: Val::Percent(100.0),
             height: Val::Percent(100.0),
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(5.0),
             padding: UiRect::all(Val::Px(24.0)),
-            overflow: Overflow::clip(),
             ..default()
         },
-        DespawnOnExit(Screen::Legends),
-        Shelf,
-    ));
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(5.0),
+            ..default()
+        },
+        Val::Percent(100.0),
+        (),
+    );
+    commands.entity(list.viewport).insert((row_scroll(), Shelf));
+    commands
+        .entity(list.wrapper)
+        .insert(DespawnOnExit(Screen::Legends));
 }
 
-/// Clicks, the wheel and Esc, then the page redrawn if it changed.
+/// Clicks and Esc, then the page redrawn if it changed.
 #[allow(clippy::too_many_arguments)]
 fn read(
     mut commands: Commands,
     mouse: Res<ButtonInput<MouseButton>>,
     keyboard: Res<ButtonInput<KeyCode>>,
-    scroll: Res<AccumulatedMouseScroll>,
     mut reading: ResMut<Reading>,
     mut links: Query<(&Hovered, &Link, &mut BackgroundColor)>,
-    shelf: Query<Entity, With<Shelf>>,
+    mut shelf: Query<(Entity, &mut Scroll), With<Shelf>>,
     mut shown: Local<Vec<Row>>,
+    mut last: Local<usize>,
     mut next: ResMut<NextState<Screen>>,
 ) {
     let mut act = None;
@@ -510,9 +552,6 @@ fn read(
         if hovered.get() && mouse.just_pressed(MouseButton::Left) {
             act = Some(link.0);
         }
-    }
-    if scroll.delta.y != 0.0 {
-        act = Some(Act::Nudge(-(scroll.delta.y.signum() as i32)));
     }
     if keyboard.just_pressed(KeyCode::Escape) {
         act = Some(if reading.state.can_back() {
@@ -528,14 +567,15 @@ fn read(
         return;
     }
     let reading = &mut *reading;
+    let names = names_of_atlas(&reading.atlas);
     if let Some(act) = act {
-        let names = names_of_atlas(&reading.atlas);
         reading.state.apply(act, &names, false);
     }
-    let rows = reading.state.rows(&names_of_atlas(&reading.atlas), false);
-    let Ok(shelf) = shelf.single() else {
+    let Ok((shelf, mut bar)) = shelf.single_mut() else {
         return;
     };
+    sync(&mut bar, &mut reading.state, &names, false, &mut last);
+    let rows = reading.state.rows(&names, false);
     if *shown != rows {
         draw(&mut commands, shelf, &rows);
         *shown = rows;
@@ -718,9 +758,10 @@ mod tests {
         state.apply(Act::Latest, &names, false);
         let last = state.rows(&names, false);
         state.apply(Act::Later, &names, false);
-        state.apply(Act::Nudge(5), &names, false);
+        state.scroll_to(99, &names, false);
         assert_eq!(state.rows(&names, false), last, "no later than the end");
-        state.apply(Act::Nudge(-1), &names, false);
+        let up = state.scroll() - 1;
+        state.scroll_to(up, &names, false);
         assert_ne!(state.rows(&names, false), last);
         state.apply(Act::Go(Page::Realms), &names, false);
         assert!(state.can_back());
@@ -753,5 +794,52 @@ mod tests {
         assert_eq!(cell("of").spaced(false), " of");
         assert_eq!(cell(", ruled by").spaced(false), ", ruled by");
         assert_eq!(cell("Year 3:").spaced(true), "Year 3:");
+    }
+
+    #[test]
+    fn the_history_screen_has_a_bar_over_rows_and_it_moves_the_reader() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = bevy::ecs::world::World::new();
+        world.run_system_once(open).unwrap();
+        let mut shelves = world.query_filtered::<Entity, With<Shelf>>();
+        let shelf = shelves.single(&world).unwrap();
+        crate::scroll::assert_has_bar(&mut world, shelf);
+        assert!(
+            !world.get::<Scroll>(shelf).unwrap().measured,
+            "counted in rows"
+        );
+    }
+
+    #[test]
+    fn dragging_the_bar_moves_the_reader_and_the_buttons_move_the_bar() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let mut state = State::default();
+        let mut scroll = row_scroll();
+        let mut last = 0;
+        sync(&mut scroll, &mut state, &names, false, &mut last);
+        let (total, visible) = state.extent(&names, false);
+        assert!(total > visible, "the world has a long history");
+        assert!(!scroll.bar.fits());
+        let track = 200.0;
+        scroll.bar.press(track, 5.0);
+        scroll.bar.drag(track, 5.0 + track / 2.0);
+        sync(&mut scroll, &mut state, &names, false, &mut last);
+        assert!(state.scroll() > 0, "the thumb moved the list");
+        assert_eq!(state.scroll(), scroll.bar.row());
+        scroll.bar.release();
+        state.apply(Act::Latest, &names, false);
+        sync(&mut scroll, &mut state, &names, false, &mut last);
+        assert_eq!(scroll.bar.row(), total - visible, "Latest moved the thumb");
+        scroll.bar.press(track, 0.0);
+        sync(&mut scroll, &mut state, &names, false, &mut last);
+        assert_eq!(
+            state.scroll(),
+            total - visible - visible,
+            "a track click pages up"
+        );
+        state.apply(Act::Top(Page::Realms), &names, false);
+        sync(&mut scroll, &mut state, &names, false, &mut last);
+        assert_eq!(scroll.bar.row(), 0, "a new page starts at the top");
     }
 }
