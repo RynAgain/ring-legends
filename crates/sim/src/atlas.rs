@@ -21,6 +21,8 @@ pub const HILLS_AT: u16 = 680;
 pub const MOUNTAINS_AT: u16 = 800;
 /// A land cell this far below the water drained over it holds a lake.
 const LAKE_DEPTH: u16 = 8;
+/// Height of the land, before chains of mountains, past which it rises slowly.
+const HIGH_LAND: f32 = 0.7;
 /// Share of the map below the sea before basins fill.
 const SEA_SHARE: f32 = 0.55;
 /// Land cells this many cells' worth of rain drain through carry a river,
@@ -417,12 +419,21 @@ fn shape(seed: u64, size: u32) -> Vec<u16> {
     let n = size as usize;
     let scale = size as f32 / 129.0;
     let mid = (size - 1) as f32 / 2.0;
+    let (ridge_cell, ridge_power, spurs) = mountain_style(seed);
     let mut out = Vec::with_capacity(n * n);
     for y in 0..n {
         for x in 0..n {
             let (fx, fy) = (x as f32, y as f32);
             let base = layered(seed, 1, fx, fy, 40.0 * scale, 5);
-            let ridge = 1.0 - (2.0 * layered(seed, 2, fx, fy, 36.0 * scale, 4) - 1.0).abs();
+            let chain = |layer, cell: f32| {
+                1.0 - (2.0 * layered(seed, layer, fx, fy, cell * scale, 3) - 1.0).abs()
+            };
+            // A second, finer set of chains makes separate ranges and spurs
+            // where one set would make a single long wall.
+            let ridge = chain(2, ridge_cell).max(chain(7, ridge_cell * 0.55) * spurs);
+            // Chains rise only in patches, each patch its own range.
+            let patch = ((layered(seed, 8, fx, fy, 20.0 * scale, 2) - 0.35) * 5.0).clamp(0.0, 1.0);
+            let ridge = ridge * patch;
             // Warping the distance to the edge keeps the coast from tracing a circle.
             let wx = layered(seed, 5, fx, fy, 56.0 * scale, 2) - 0.5;
             let wy = layered(seed, 6, fx, fy, 56.0 * scale, 2) - 0.5;
@@ -430,7 +441,10 @@ fn shape(seed: u64, size: u32) -> Vec<u16> {
             let edge = (dx * dx + dy * dy).sqrt().min(1.0);
             let land = 0.66 + (base - 0.5) * 1.5 - edge * edge * 0.5;
             let lift = ((land - 0.42) * 4.0).clamp(0.0, 1.0);
-            let h = land * 0.8 + 0.04 + ridge * ridge * ridge * ridge * 0.4 * lift;
+            // The highest ground comes from the chains, not from one tall
+            // middle, so a world can hold several ranges.
+            let land = land.min(HIGH_LAND) + (land - HIGH_LAND).max(0.0) * 0.25;
+            let h = land * 0.8 + 0.04 + ridge * ridge * ridge * ridge * ridge_power * lift;
             out.push((h.clamp(0.0, 0.999) * 1000.0) as i32);
         }
     }
@@ -448,6 +462,25 @@ fn shape(seed: u64, size: u32) -> Vec<u16> {
             if rim { h.min(SEA_LEVEL - 1) } else { h }
         })
         .collect()
+}
+
+/// How mountainous a world is, from its seed: the width between chains of
+/// mountains, how high they rise and how much the finer chains count. Some
+/// worlds get a few great ranges, some many small ones, some hardly any.
+fn mountain_style(seed: u64) -> (f32, f32, f32) {
+    let unit = |k: i64| (hash(seed, 40, k, 0) >> 40) as f32 / (1u64 << 24) as f32;
+    (
+        18.0 + unit(0) * 22.0,
+        0.4 + unit(1) * 0.4,
+        0.5 + unit(2) * 0.45,
+    )
+}
+
+/// How far a world leans from the usual climate: extra rain (a lush or a
+/// dry world) and extra warmth in degrees (a cold or a hot one).
+fn climate_lean(seed: u64) -> (f32, f32) {
+    let unit = |k: i64| (hash(seed, 41, k, 0) >> 40) as f32 / (1u64 << 24) as f32;
+    ((unit(0) - 0.5) * 0.24, (unit(1) - 0.5) * 8.0)
 }
 
 /// Floods inward from the map edge, lowest first, ties in a scattered order
@@ -502,6 +535,7 @@ fn drain(heights: &[u16], size: u32) -> (Vec<u16>, Vec<u32>, Vec<usize>) {
 fn rainfall(seed: u64, size: u32, heights: &[u16]) -> Vec<f32> {
     let n = size as usize;
     let scale = size as f32 / 129.0;
+    let (wetness, _) = climate_lean(seed);
     let mut wind = vec![0.0f32; n * n];
     for y in 0..n {
         let mut air: f32 = 1.0;
@@ -528,7 +562,7 @@ fn rainfall(seed: u64, size: u32, heights: &[u16]) -> Vec<f32> {
             let count = rows.len() as f32;
             let air = rows.map(|r| wind[r * n + x]).sum::<f32>() / count;
             let local = layered(seed, 3, x as f32, y as f32, 24.0 * scale, 3);
-            out[y * n + x] = (air * 0.6 + local * 0.55 - 0.1).clamp(0.0, 1.0);
+            out[y * n + x] = (air * 0.6 + local * 0.55 - 0.1 + wetness).clamp(0.0, 1.0);
         }
     }
     out
@@ -550,7 +584,8 @@ fn temperature(seed: u64, size: u32, i: usize, height: u16, y: u32) -> i8 {
         2,
     ) * 6.0
         - 3.0;
-    (-16.0 + 46.0 * from_pole - above * 0.05 + jitter).clamp(-60.0, 60.0) as i8
+    (-16.0 + 46.0 * from_pole - above * 0.05 + jitter + climate_lean(seed).1).clamp(-60.0, 60.0)
+        as i8
 }
 
 #[cfg(test)]
@@ -563,6 +598,140 @@ mod tests {
         assert_eq!(a, Atlas::generate(7, 65));
         assert_ne!(a.regions, Atlas::generate(8, 65).regions);
         assert_eq!(a.regions().len(), 65 * 65);
+    }
+
+    /// Sizes of the separate mountain ranges of a world.
+    fn ranges(atlas: &Atlas) -> Vec<usize> {
+        let n = atlas.size as i64;
+        let mountain = |i: i64| atlas.regions[i as usize].biome == Biome::Mountains;
+        let mut seen = vec![false; (n * n) as usize];
+        let mut sizes = Vec::new();
+        for start in (0..n * n).filter(|&i| mountain(i)) {
+            if seen[start as usize] {
+                continue;
+            }
+            let (mut stack, mut size) = (vec![start], 0);
+            seen[start as usize] = true;
+            while let Some(i) = stack.pop() {
+                size += 1;
+                for (dx, dy) in [
+                    (1, 0),
+                    (-1, 0),
+                    (0, 1),
+                    (0, -1),
+                    (1, 1),
+                    (-1, -1),
+                    (1, -1),
+                    (-1, 1),
+                ] {
+                    let (x, y) = (i % n + dx, i / n + dy);
+                    let j = y * n + x;
+                    if (0..n).contains(&x)
+                        && (0..n).contains(&y)
+                        && mountain(j)
+                        && !seen[j as usize]
+                    {
+                        seen[j as usize] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+            sizes.push(size);
+        }
+        sizes
+    }
+
+    #[test]
+    fn worlds_differ_in_their_mountains_and_climate() {
+        let worlds: Vec<Atlas> = (1..=16).map(|s| Atlas::generate(s, 129)).collect();
+        let share = |a: &Atlas, b: Biome| {
+            a.regions.iter().filter(|r| r.biome == b).count() as f32 / a.regions.len() as f32
+        };
+        let mountain: Vec<f32> = worlds.iter().map(|a| share(a, Biome::Mountains)).collect();
+        let (low, high) = (
+            mountain.iter().cloned().fold(f32::MAX, f32::min),
+            mountain.iter().cloned().fold(f32::MIN, f32::max),
+        );
+        assert!(high - low > 0.05, "mountain share only {low} to {high}");
+        let counts: std::collections::HashSet<usize> = worlds
+            .iter()
+            .map(|a| ranges(a).iter().filter(|&&s| s >= 6).count())
+            .collect();
+        assert!(counts.len() >= 4, "range counts {counts:?}");
+        for (seed, a) in worlds.iter().enumerate() {
+            let big = ranges(a).iter().filter(|&&s| s >= 6).count();
+            assert!(big >= 2, "seed {} has {big} ranges", seed + 1);
+        }
+        for b in [Biome::Desert, Biome::Forest, Biome::Tundra] {
+            let shares: Vec<f32> = worlds.iter().map(|a| share(a, b)).collect();
+            let (low, high) = (
+                shares.iter().cloned().fold(f32::MAX, f32::min),
+                shares.iter().cloned().fold(f32::MIN, f32::max),
+            );
+            assert!(high > low + 0.04, "{b:?} share only {low} to {high}");
+        }
+    }
+
+    #[test]
+    fn mountains_form_several_ranges_not_one_mass() {
+        let worlds: Vec<Vec<usize>> = (1..=20)
+            .map(|s| {
+                let mut r = ranges(&Atlas::generate(s, 129));
+                r.retain(|&size| size >= 6);
+                r.sort_unstable_by(|a, b| b.cmp(a));
+                r
+            })
+            .collect();
+        let count = worlds.iter().map(Vec::len).sum::<usize>() as f32 / 20.0;
+        assert!(count >= 4.8, "{count} ranges a world");
+        let lone = worlds
+            .iter()
+            .map(|r| r[0] as f32 / r.iter().sum::<usize>() as f32)
+            .sum::<f32>()
+            / 20.0;
+        assert!(lone <= 0.7, "the largest range is {lone} of the mountains");
+    }
+
+    #[test]
+    fn some_worlds_are_wet_or_warm_and_others_dry_or_cold() {
+        let worlds: Vec<(Atlas, (f32, f32))> = (1..=20)
+            .map(|s| (Atlas::generate(s, 65), climate_lean(s)))
+            .collect();
+        let mean = |a: &Atlas, f: fn(&Region) -> f32| {
+            a.regions.iter().map(f).sum::<f32>() / a.regions.len() as f32
+        };
+        let by = |pick: fn(&(f32, f32)) -> f32, high: bool| {
+            worlds
+                .iter()
+                .max_by(|a, b| {
+                    let (x, y) = (pick(&a.1), pick(&b.1));
+                    if high {
+                        x.total_cmp(&y)
+                    } else {
+                        y.total_cmp(&x)
+                    }
+                })
+                .unwrap()
+        };
+        let wet = |r: &Region| r.rain as f32;
+        let warm = |r: &Region| r.temperature as f32;
+        let (lush, dry) = (by(|l| l.0, true), by(|l| l.0, false));
+        assert!(mean(&lush.0, wet) > mean(&dry.0, wet) + 8.0);
+        let (hot, cold) = (by(|l| l.1, true), by(|l| l.1, false));
+        assert!(mean(&hot.0, warm) > mean(&cold.0, warm) + 4.0);
+    }
+
+    #[test]
+    fn every_seed_has_its_own_mountain_style() {
+        let styles: Vec<(f32, f32, f32)> = (1..=20).map(mountain_style).collect();
+        for k in 0..3 {
+            let v: Vec<f32> = styles.iter().map(|s| [s.0, s.1, s.2][k]).collect();
+            let (low, high) = (
+                v.iter().cloned().fold(f32::MAX, f32::min),
+                v.iter().cloned().fold(f32::MIN, f32::max),
+            );
+            assert!(high - low > 0.2 * high, "style only {low} to {high}");
+        }
     }
 
     #[test]

@@ -30,6 +30,8 @@ pub const MYTHRIL_LEVELS: i32 = 3;
 const MYTHRIL_POCKETS: f32 = 2.0;
 /// Mythril pocket length range in tiles, upper bound exclusive.
 const MYTHRIL_LENGTH: (i32, i32) = (2, 5);
+/// Regions across a province of one ore kind, on a 129 region world.
+const PROVINCE: f32 = 12.0;
 /// Places tried for each animal before it is left out, as all may be water.
 const ANIMAL_TRIES: usize = 16;
 /// Tiles between the bends of a river.
@@ -187,44 +189,57 @@ impl Atlas {
             .flat_map(|y| (0..sx).map(move |x| (x, y)))
             .map(|(x, y)| at(x, y) - soil(at(x, y)))
             .sum();
-        let richness = (self.site(x, y).ore as f32 / 35.0).clamp(0.2, 3.0);
+        let richness = 1.0 + self.site(x, y).ore as f32 / 100.0;
+        let mix = vein_odds(self, x, y);
         let rock_top = |x: i32, y: i32| at(x, y) - soil(at(x, y));
-        let mut carve =
-            |map: &mut Map, finds: &[Find], count: i32, host: fn(MaterialId) -> bool| {
-                let total: u32 = finds.iter().map(|f| f.odds).sum();
-                for _ in 0..count {
-                    let mut roll = rng.range_i32(0, total as i32) as u32;
-                    let f = finds
-                        .iter()
-                        .find(|f| {
-                            let hit = roll < f.odds;
-                            roll = roll.saturating_sub(f.odds);
-                            hit
-                        })
-                        .expect("the roll is under the total");
-                    let (lo, hi) = (
-                        (f.depth.0 * low as f32) as i32,
-                        (f.depth.1 * low as f32) as i32,
-                    );
-                    let (x, y) = (rng.range_i32(0, sx), rng.range_i32(0, sy));
-                    let (lo, hi) = (lo, hi.min(rock_top(x, y)));
-                    let length = rng.range_i32(f.length.0, f.length.1);
-                    if lo >= hi {
-                        continue;
-                    }
-                    let start = Pos::new(x, y, rng.range_i32(lo, hi));
-                    map.carve_vein(start, f.m, length, &mut rng, |map, next| {
-                        (lo..hi).contains(&next.z)
-                            && map
-                                .get(next)
-                                .is_some_and(|t| t.shape() == Shape::Wall && host(t.material()))
-                    });
+        let mut carve = |map: &mut Map,
+                         finds: &[Find],
+                         odds: &[u32],
+                         count: i32,
+                         host: fn(MaterialId) -> bool| {
+            let total: u32 = odds.iter().sum();
+            for _ in 0..count {
+                let mut roll = rng.range_i32(0, total as i32) as u32;
+                let f = finds
+                    .iter()
+                    .zip(odds)
+                    .find(|&(_, &o)| {
+                        let hit = roll < o;
+                        roll = roll.saturating_sub(o);
+                        hit
+                    })
+                    .map(|(f, _)| f)
+                    .expect("the roll is under the total");
+                let (lo, hi) = (
+                    (f.depth.0 * low as f32) as i32,
+                    (f.depth.1 * low as f32) as i32,
+                );
+                let (x, y) = (rng.range_i32(0, sx), rng.range_i32(0, sy));
+                let (lo, hi) = (lo, hi.min(rock_top(x, y)));
+                let length = rng.range_i32(f.length.0, f.length.1);
+                if lo >= hi {
+                    continue;
                 }
-            };
+                let start = Pos::new(x, y, rng.range_i32(lo, hi));
+                map.carve_vein(start, f.m, length, &mut rng, |map, next| {
+                    (lo..hi).contains(&next.z)
+                        && map
+                            .get(next)
+                            .is_some_and(|t| t.shape() == Shape::Wall && host(t.material()))
+                });
+            }
+        };
         let is_stone = |m| kind(m) == Kind::Stone;
-        carve(&mut map, &FINE, (stone / VEIN_EVERY / 2).max(1), is_stone);
+        let fine: Vec<u32> = FINE.iter().map(|f| f.odds).collect();
+        carve(
+            &mut map,
+            &FINE,
+            &fine,
+            (stone / VEIN_EVERY / 2).max(1),
+            is_stone,
+        );
         let veins = ((stone / VEIN_EVERY) as f32 * richness) as i32;
-        carve(&mut map, &VEINS, veins.max(1), is_rock);
+        carve(&mut map, &VEINS, &mix, veins.max(1), is_rock);
         let area = (sx * sy) as f32 / (4 * CHUNK * 4 * CHUNK) as f32;
         let pockets = ((MYTHRIL_POCKETS * area * richness.max(1.0)) as i32).max(1);
         for _ in 0..pockets {
@@ -282,6 +297,33 @@ impl Atlas {
             animals,
         }
     }
+}
+
+/// The odds of each vein kind at a site. Every site is rich in ore; what
+/// changes from place to place is the kind: each of the common metals
+/// (copper, tin, iron) swells and fades over a province several regions
+/// wide, the shares kept so their total stays the same, and silver and
+/// gold are never more than a few veins in the common ones.
+fn vein_odds(atlas: &Atlas, x: u32, y: u32) -> [u32; VEINS.len()] {
+    let cell = (PROVINCE * atlas.size as f32 / 129.0).max(3.0);
+    let province = |k: u64| layered(atlas.seed, 20 + k, x as f32, y as f32, cell, 2);
+    let pull = |k: u64| {
+        let n = ((province(k) - 0.5) * 3.0 + 0.5).clamp(0.0, 1.0);
+        0.1 + n * n * 2.8
+    };
+    let common = [pull(0), pull(1), pull(2)];
+    let keep = 3.0 / common.iter().sum::<f32>();
+    let rare = |k: u64| 0.4 + province(k) * 1.2;
+    let mut odds = [0; VEINS.len()];
+    for (i, f) in VEINS.iter().enumerate() {
+        let factor = match i {
+            0..=2 => common[i] * keep,
+            3 | 4 => rare(i as u64),
+            _ => 1.0,
+        };
+        odds[i] = (f.odds as f32 * 100.0 * factor).max(1.0) as u32;
+    }
+    odds
 }
 
 /// Ground level of each column, `low` to `low + relief`, no column more
@@ -662,6 +704,19 @@ mod tests {
         );
     }
 
+    /// Tiles of copper, tin and iron in a site's ground.
+    fn common_metals(atlas: &Atlas, x: u32, y: u32) -> [usize; 3] {
+        let g = atlas.ground(x, y, 3, 2);
+        [COPPER_ORE, TIN_ORE, IRON_ORE].map(|m| count(&g, m))
+    }
+
+    fn land(atlas: &Atlas) -> Vec<(u32, u32)> {
+        (0..atlas.size)
+            .flat_map(|y| (0..atlas.size).map(move |x| (x, y)))
+            .filter(|&(x, y)| atlas.can_settle(x, y))
+            .collect()
+    }
+
     #[test]
     fn richer_sites_hold_more_ore() {
         let share = |atlas: &Atlas, x, y| {
@@ -677,10 +732,7 @@ mod tests {
             ore as f32 / rock as f32
         };
         let atlas = Atlas::generate(3, 65);
-        let land: Vec<(u32, u32)> = (0..65)
-            .flat_map(|y| (0..65).map(move |x| (x, y)))
-            .filter(|&(x, y)| atlas.can_settle(x, y))
-            .collect();
+        let land = land(&atlas);
         let poor = *land
             .iter()
             .min_by_key(|&&(x, y)| atlas.site(x, y).ore)
@@ -689,7 +741,53 @@ mod tests {
             .iter()
             .max_by_key(|&&(x, y)| atlas.site(x, y).ore)
             .unwrap();
-        assert!(share(&atlas, rich.0, rich.1) > 3.0 * share(&atlas, poor.0, poor.1));
+        assert!(share(&atlas, rich.0, rich.1) > 1.3 * share(&atlas, poor.0, poor.1));
+    }
+
+    #[test]
+    fn every_site_has_plenty_of_ore_and_the_poorest_is_not_bare() {
+        for seed in 1..=3 {
+            let atlas = Atlas::generate(seed, 65);
+            let land = land(&atlas);
+            for &(x, y) in land.iter().step_by(land.len() / 25) {
+                let [copper, tin, iron] = common_metals(&atlas, x, y);
+                assert!(
+                    copper + tin + iron >= 400,
+                    "seed {seed} site {x},{y}: {copper} copper {tin} tin {iron} iron"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_kind_of_ore_changes_from_place_to_place() {
+        let atlas = Atlas::generate(3, 129);
+        let land = land(&atlas);
+        let leaders: std::collections::HashSet<usize> = land
+            .iter()
+            .step_by(land.len() / 40)
+            .map(|&(x, y)| {
+                let found = common_metals(&atlas, x, y);
+                (0..3).max_by_key(|&i| found[i]).unwrap()
+            })
+            .collect();
+        assert_eq!(leaders.len(), 3, "only {leaders:?} lead anywhere");
+    }
+
+    #[test]
+    fn silver_and_gold_stay_rarer_than_the_common_metals() {
+        let atlas = Atlas::generate(5, 65);
+        let land = land(&atlas);
+        let (mut common, mut rare) = (0, 0);
+        for &(x, y) in land.iter().step_by(land.len() / 20) {
+            let g = atlas.ground(x, y, 3, 2);
+            common += count(&g, COPPER_ORE) + count(&g, TIN_ORE) + count(&g, IRON_ORE);
+            rare += count(&g, SILVER) + count(&g, GOLD);
+        }
+        assert!(
+            rare > 0 && rare * 5 < common,
+            "{rare} rare, {common} common"
+        );
     }
 
     #[test]
@@ -740,7 +838,9 @@ mod tests {
         }
         let (atlas, x, y) = site(Biome::Meadow);
         let own = strata(atlas.site_seed(x, y));
-        assert!(share(&layer(top), &[own[0]]) > 0.9);
+        // The wobble of the band edges can lift the second band into the top level.
+        assert!(share(&layer(top), &[own[0]]) > 0.6);
+        assert!(share(&layer(top), &[own[0], own[1]]) > 0.9);
         let seven = strata(7);
         assert_ne!(seven[0], seven[1]);
         let all_strata: Vec<_> = (0..40).map(strata).collect();
