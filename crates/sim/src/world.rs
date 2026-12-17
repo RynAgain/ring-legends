@@ -58,7 +58,10 @@ pub use hunt::{
     SHOT_RANGE, TAME_TICKS,
 };
 pub use items::{CARRY_TRIPS_PER_PASS, Carry, ITEMS_PER_TILE, Item, ItemId, ItemKind, Quality};
-pub use mechanism::{BRIDGE_RETRY, Bridge, Lever, Mech, MechKind, TRAP_DAMAGE, TRAP_RESET, Trap};
+pub use mechanism::{
+    BRIDGE_RETRY, Bridge, Lever, Mech, MechKind, PISTON_REACH, Piston, TRAP_DAMAGE, TRAP_RESET,
+    Trap,
+};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
 pub use trees::{
@@ -341,6 +344,8 @@ pub struct World {
     sites: BTreeMap<Pos, Site>,
     /// Levers, bridges and spike traps by tile.
     mechs: BTreeMap<Pos, Mech>,
+    /// Where folk were crushed, and when.
+    gore: BTreeMap<Pos, u64>,
     workshops: BTreeMap<Pos, Workshop>,
     trees: BTreeMap<Pos, Tree>,
     trees_version: u64,
@@ -457,6 +462,7 @@ impl World {
             water: water::Water::default(),
             planned_sites: BTreeMap::new(),
             mechs: BTreeMap::new(),
+            gore: BTreeMap::new(),
             scratch_path: Vec::new(),
             pending: Vec::new(),
             applying: Vec::new(),
@@ -702,6 +708,12 @@ impl World {
             Command::PlanMechanism { area, kind } => self.plan(area, Piece::Mechanism(kind)),
             Command::LinkLever { lever, target, on } => self.link_lever(lever, target, on),
             Command::PullLever { lever } => self.queue_pull(lever),
+            Command::SetPiston {
+                at,
+                reach,
+                facing,
+                safety,
+            } => self.config_piston(at, reach, facing, safety),
             Command::SetOrders { at, orders } => self.set_orders(at, orders),
             Command::SetKeep { at, keep } => self.set_keep(at, keep),
             Command::SetRecipe { at, recipe } => self.set_recipe(at, recipe),
@@ -822,7 +834,11 @@ impl World {
     /// Adds a job unless the tile already has one or cannot be dug this way.
     fn add_job(&mut self, p: Pos, order: DigOrder) -> bool {
         let tile = self.map.get(p).expect("jobs are inside the map");
-        if tile.designated() || !order.kind.can_dig(tile.shape()) || self.mechs.contains_key(&p) {
+        if tile.designated()
+            || !order.kind.can_dig(tile.shape())
+            || self.mechs.contains_key(&p)
+            || self.in_piston_zone(p)
+        {
             return false;
         }
         self.map.set(p, tile.with_designated(true));

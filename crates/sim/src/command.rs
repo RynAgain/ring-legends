@@ -381,6 +381,14 @@ pub enum Command {
     PullLever {
         lever: Pos,
     },
+    /// Sets the reach (1 to 3), facing (east, west, south, north) and
+    /// safety of the piston wall at `at`, while it is drawn back.
+    SetPiston {
+        at: Pos,
+        reach: u8,
+        facing: u8,
+        safety: bool,
+    },
     /// Sets how many orders the workshop at `at` still has to make.
     SetOrders {
         at: Pos,
@@ -476,6 +484,8 @@ pub enum Death {
     /// Cut down by raiders.
     Slain,
     Fire,
+    /// Under a piston wall.
+    Crushed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -597,6 +607,11 @@ pub enum Event {
         piece: Piece,
     },
     /// A citizen threw the lever at `at`.
+    /// A piston wall slid out, crushing `crushed` folk, or drew back.
+    PistonMoved {
+        at: Pos,
+        crushed: u16,
+    },
     LeverPulled {
         at: Pos,
     },

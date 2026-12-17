@@ -6,8 +6,8 @@
 use super::pixel::{
     DIGIT_BACK, GLYPH, OPEN_DARK, PX, SPRITE, STOCKPILE_HATCH, UNKNOWN, UNREACHABLE_BACK,
     animal_sprite, citizen_sprite, dig_color, digit_pixel, fleck, goods_color, goods_pixel,
-    is_ramp_glyph, is_stair_glyph, item_pixel, material_color, mech_pixel, mix, noise, piece_frame,
-    piece_pixel, plot_pixel, scale, shade_leaf, tree_pixel, tree_shadow, zone_color,
+    gore_pixel, is_ramp_glyph, is_stair_glyph, item_pixel, material_color, mech_pixel, mix, noise,
+    piece_frame, piece_pixel, plot_pixel, scale, shade_leaf, tree_pixel, tree_shadow, zone_color,
 };
 use super::{
     Around, Art, CitizenLook, Decor, Goods, ItemLook, Mark, MechLook, PlotLook, Rgb, TreeLook,
@@ -50,6 +50,7 @@ enum Layer {
     Goods(Goods),
     Item(ItemLook),
     Mech(MechLook),
+    Gore,
     Mark(Mark),
 }
 
@@ -215,6 +216,7 @@ impl Art for Baked {
             decor.site.map(Layer::Site),
             decor.goods.map(Layer::Goods),
             decor.mech.map(Layer::Mech),
+            decor.gore.then_some(Layer::Gore),
             decor.item.map(Layer::Item),
             decor.mark.map(Layer::Mark),
         ];
@@ -313,6 +315,7 @@ fn bake_layer(layer: Layer) -> Overlay {
             (ring && (dx + dy) % 4 < 2).then_some((goods_color(material::STONE), 204))
         }),
         Layer::Mech(look) => overlay(move |dx, dy| mech_pixel(look, dx, dy).map(|c| (c, 255))),
+        Layer::Gore => overlay(|dx, dy| gore_pixel(dx, dy).map(|c| (c, 230))),
         Layer::Goods(goods) => overlay(|dx, dy| goods_pixel(goods, dx, dy).map(|c| (c, 255))),
         Layer::Item(item) => overlay(|dx, dy| item_pixel(item, dx, dy).map(|c| (c, 255))),
         Layer::Mark(mark) => {

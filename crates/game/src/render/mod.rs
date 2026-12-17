@@ -175,14 +175,18 @@ pub struct Decor {
     pub plot: Option<PlotLook>,
     pub item: Option<ItemLook>,
     pub mech: Option<MechLook>,
+    /// Where something died under a piston wall.
+    pub gore: bool,
 }
 
-/// A placed lever, bridge or trap. `on` is thrown for a lever, raised for
-/// a bridge and ready for a trap.
+/// A placed lever, bridge, trap or piston wall. `on` is thrown for a lever,
+/// raised for a bridge, ready for a trap and extended for a piston, whose
+/// `facing` (0 east, 1 west, 2 south, 3 north) is drawn as an arrow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MechLook {
     pub kind: sim::MechKind,
     pub on: bool,
+    pub facing: u8,
 }
 
 /// The first item lying on a tile, and whether more lie under it.
@@ -398,6 +402,14 @@ pub fn lay_mechs(
     let sx = map.size().0;
     for (p, look) in mechs.filter(|(p, _)| p.z == z) {
         decor[(p.y * sx + p.x) as usize].mech = Some(look);
+    }
+}
+
+/// Marks the tiles on level `z` where something was crushed.
+pub fn lay_gore(map: &Map, decor: &mut [Decor], gore: impl Iterator<Item = Pos>, z: i32) {
+    let sx = map.size().0;
+    for p in gore.filter(|p| p.z == z) {
+        decor[(p.y * sx + p.x) as usize].gore = true;
     }
 }
 

@@ -288,6 +288,7 @@ pub(super) fn mech_pixel(look: MechLook, px: i32, py: i32) -> Option<Rgb> {
         MechKind::Lever => lever_pixel(look.on, px, py),
         MechKind::Bridge => bridge_pixel(look.on, px, py),
         MechKind::Trap => trap_pixel(look.on, px, py),
+        MechKind::Piston => piston_pixel(look, px, py),
     }
 }
 
@@ -333,6 +334,37 @@ fn trap_pixel(ready: bool, px: i32, py: i32) -> Option<Rgb> {
     } else {
         scale(MECH_IRON, 0.6)
     })
+}
+
+/// An iron housing with an arrow along its facing, darker once extended.
+fn piston_pixel(look: MechLook, px: i32, py: i32) -> Option<Rgb> {
+    let housing = (3..29).contains(&px) && (3..29).contains(&py);
+    if !housing {
+        return None;
+    }
+    let (dx, dy) = ((px - 16), (py - 16));
+    let (along, across) = match look.facing % 4 {
+        0 => (dx, dy),
+        1 => (-dx, dy),
+        2 => (dy, dx),
+        _ => (-dy, dx),
+    };
+    let arrow = (-8..=8).contains(&along) && across.abs() <= (8 - along).max(0) / 3 + 1;
+    let base = if look.on {
+        scale(MECH_IRON, 0.55)
+    } else {
+        MECH_IRON
+    };
+    Some(if arrow { [200, 60, 50] } else { base })
+}
+
+/// A few dark red splashes.
+pub(super) fn gore_pixel(px: i32, py: i32) -> Option<Rgb> {
+    const SPLASH: [(i32, i32, i32); 4] = [(9, 10, 4), (20, 8, 3), (14, 21, 5), (24, 24, 3)];
+    SPLASH
+        .iter()
+        .any(|&(x, y, r)| (px - x).pow(2) + (py - y).pow(2) <= r * r)
+        .then_some([120, 18, 18])
 }
 
 /// A stone ring round dark water.
@@ -1048,10 +1080,25 @@ mod tests {
     fn each_mechanism_looks_different_and_changes_with_its_state() {
         let image = |kind, on| {
             (0..PX * PX)
-                .map(|i| mech_pixel(MechLook { kind, on }, i % PX, i / PX))
+                .map(|i| {
+                    mech_pixel(
+                        MechLook {
+                            kind,
+                            on,
+                            facing: 0,
+                        },
+                        i % PX,
+                        i / PX,
+                    )
+                })
                 .collect::<Vec<_>>()
         };
-        let kinds = [MechKind::Lever, MechKind::Bridge, MechKind::Trap];
+        let kinds = [
+            MechKind::Lever,
+            MechKind::Bridge,
+            MechKind::Trap,
+            MechKind::Piston,
+        ];
         for (i, &a) in kinds.iter().enumerate() {
             assert_ne!(image(a, true), image(a, false), "{a:?} shows its state");
             assert!(image(a, false).iter().any(Option::is_some));

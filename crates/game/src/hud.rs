@@ -296,6 +296,8 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
                 ", spike trap, resetting".to_string()
             }
             sim::Mech::Trap(_) => ", spike trap".to_string(),
+            sim::Mech::Piston(p) if p.extended => ", piston wall, extended".to_string(),
+            sim::Mech::Piston(_) => ", piston wall".to_string(),
         };
     }
     if let Some(site) = world.sites().get(&p) {
@@ -499,6 +501,7 @@ pub(crate) enum WorldPage {
 pub(crate) enum SitePage {
     Workshop(Pos),
     Lever(Pos),
+    Piston(Pos),
     Bedroom(sim::ZoneId),
 }
 

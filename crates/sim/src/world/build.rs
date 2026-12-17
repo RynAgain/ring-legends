@@ -145,6 +145,12 @@ impl Piece {
                 materials: &[material::METAL],
                 amount: 1,
             }],
+            // The piston's block is for the wall it slides out, three tiles
+            // at most, whatever reach is set later.
+            Piece::Mechanism(MechKind::Piston) => &[Part {
+                materials: &[material::BLOCK],
+                amount: 3,
+            }],
             Piece::Mechanism(MechKind::Bridge) => &[Part {
                 materials: &[material::BLOCK, material::WOOD],
                 amount: 1,
@@ -629,14 +635,16 @@ impl World {
                 }
                 let (piece, item) = (site.piece, site.item);
                 let landing = match piece {
-                    Piece::Wall => match self.landing_beside(build.site) {
-                        Some(landing) => Some(landing),
-                        None => {
-                            // Raising it would wall someone in.
-                            self.drop_site(build.site);
-                            return;
+                    Piece::Wall | Piece::Mechanism(MechKind::Piston) => {
+                        match self.landing_beside(build.site) {
+                            Some(landing) => Some(landing),
+                            None => {
+                                // Raising it would wall someone in.
+                                self.drop_site(build.site);
+                                return;
+                            }
                         }
-                    },
+                    }
                     Piece::Furniture(_) | Piece::Mechanism(_) => None,
                 };
                 self.sites.remove(&build.site);

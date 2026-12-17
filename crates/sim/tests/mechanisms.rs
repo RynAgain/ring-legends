@@ -390,3 +390,343 @@ fn the_state_hash_and_a_save_hold_mechanisms() {
     assert_eq!(back.mechanisms(), w.mechanisms());
     assert_eq!(back.check_invariants(), Ok(()));
 }
+
+const PISTON: Pos = Pos::new(2, 2, Z);
+
+/// A walled yard 13 by 4 of open floor with the lever by the west edge,
+/// a piston at `PISTON` facing east, and one citizen at the lever.
+fn yard() -> World {
+    let mut w = empty_yard();
+    spawn_at(&mut w, LEVER);
+    w
+}
+
+/// The yard without anyone in it.
+fn empty_yard() -> World {
+    let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+    for y in 0..4 {
+        for x in 0..=12 {
+            map.set(Pos::new(x, y, Z), Tile::new(material::STONE, Shape::Floor));
+        }
+    }
+    map.reveal_from([Pos::new(0, 0, Z)]);
+    let mut w = World::new(map);
+    for (at, material) in [(0, material::FOOD), (1, material::DRINK)] {
+        w.submit(Command::AddGoods {
+            at: Pos::new(at, 3, Z),
+            material,
+            amount: 200,
+        });
+    }
+    w.apply_pending();
+    place(&mut w, LEVER, MechKind::Lever);
+    place(&mut w, PISTON, MechKind::Piston);
+    link(&mut w, PISTON, true);
+    w
+}
+
+fn configure(w: &mut World, reach: u8, safety: bool) {
+    w.submit(Command::SetPiston {
+        at: PISTON,
+        reach,
+        facing: 0,
+        safety,
+    });
+    w.apply_pending();
+}
+
+fn extended(w: &World) -> bool {
+    matches!(w.mechanisms().get(&PISTON), Some(sim::Mech::Piston(p)) if p.extended)
+}
+
+fn zone(n: i32) -> Vec<Pos> {
+    (1..=n).map(|k| PISTON.offset(k, 0, 0)).collect()
+}
+
+/// Sets the pulled lever to `want`, running until the piston follows.
+fn throw(w: &mut World, want: bool) -> Vec<Event> {
+    pull(w);
+    run(w, 600, |w| extended(w) == want && !w.piston_blocked(PISTON))
+}
+
+#[test]
+fn a_piston_wall_is_a_wall_and_slides_out_one_to_three_tiles_and_back() {
+    for reach in 1..=3 {
+        let mut w = yard();
+        assert_eq!(shape(&w, PISTON), Shape::Wall);
+        configure(&mut w, reach as u8, true);
+        let east = Pos::new(11, 1, Z);
+        assert!(w.connected(Pos::new(0, 0, Z), east));
+        throw(&mut w, true);
+        assert!(extended(&w));
+        for p in zone(3) {
+            let want = if p.x - PISTON.x <= reach {
+                Shape::Wall
+            } else {
+                Shape::Floor
+            };
+            assert_eq!(shape(&w, p), want, "reach {reach} at {p:?}");
+        }
+        throw(&mut w, false);
+        assert!(!extended(&w));
+        assert!(zone(3).iter().all(|&p| shape(&w, p) == Shape::Floor));
+        assert!(w.connected(Pos::new(0, 0, Z), east));
+    }
+}
+
+#[test]
+fn extended_piston_tiles_are_walls_for_paths_and_retracting_makes_them_floor() {
+    let mut w = yard();
+    let (a, b) = (Pos::new(3, 2, Z), Pos::new(4, 2, Z));
+    assert!(w.map().walkable(a) && w.map().walkable(b));
+    configure(&mut w, 2, true);
+    throw(&mut w, true);
+    assert!(!w.map().walkable(a) && !w.map().walkable(b));
+    assert!(!w.connected(a, Pos::new(0, 0, Z)));
+    throw(&mut w, false);
+    assert!(w.map().walkable(a) && w.map().walkable(b));
+    assert!(w.connected(a, Pos::new(0, 0, Z)));
+}
+
+#[test]
+fn the_safety_holds_the_piston_back_while_a_citizen_stands_in_the_way() {
+    let mut w = yard();
+    configure(&mut w, 3, true);
+    let cid = spawn_at(&mut w, zone(3)[1]);
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: sim::Labors::NONE,
+    });
+    pull(&mut w);
+    let mut held = false;
+    let events = run(&mut w, 800, |w| {
+        let c = w.citizens().get(cid).unwrap();
+        if w.piston_blocked(PISTON) {
+            assert!(!extended(w), "extended over {:?}", c.pos);
+            held = true;
+        }
+        extended(w)
+    });
+    assert!(held, "the safety never held it");
+    assert!(!extended(&w), "still held while they stand there");
+    assert!(w.citizens().get(cid).is_some(), "the citizen lived");
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, Event::CitizenDied { .. }))
+    );
+    assert!(w.gore().is_empty());
+}
+
+#[test]
+fn with_the_safety_off_a_piston_crushes_the_citizen_and_leaves_gore() {
+    let mut w = yard();
+    configure(&mut w, 3, false);
+    let tile = zone(3)[1];
+    let cid = spawn_at(&mut w, tile);
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: sim::Labors::NONE,
+    });
+    pull(&mut w);
+    let mut events = Vec::new();
+    for _ in 0..600 {
+        w.step();
+        events.extend_from_slice(w.events());
+        assert_eq!(w.check_invariants(), Ok(()));
+        if extended(&w) {
+            break;
+        }
+    }
+    assert!(extended(&w));
+    let died = events
+        .iter()
+        .any(|e| matches!(e, Event::CitizenDied { cause, .. } if *cause == sim::Death::Crushed));
+    assert!(died, "{events:?}");
+    assert!(w.citizens().get(cid).is_none());
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::PistonMoved { crushed, .. } if *crushed >= 1))
+    );
+    assert_eq!(w.gore().keys().copied().collect::<Vec<_>>(), vec![tile]);
+}
+
+#[test]
+fn goods_in_the_zone_end_up_outside_it_and_a_raider_is_crushed() {
+    let mut w = yard();
+    configure(&mut w, 3, false);
+    let tile = zone(3)[2];
+    w.submit(Command::AddGoods {
+        at: tile,
+        material: material::STONE,
+        amount: 3,
+    });
+    w.submit(Command::AddItem {
+        at: tile,
+        kind: ItemKind::Mechanism,
+        material: material::STONE,
+    });
+    w.apply_pending();
+    let before = on_ground(&w, material::STONE);
+    throw(&mut w, true);
+    assert_eq!(on_ground(&w, material::STONE), before);
+    assert!(zone(3).iter().all(|p| w.piles().get(p).is_none()));
+    assert!(w.items().iter().all(|(_, i)| !zone(3).contains(&i.at)));
+}
+
+#[test]
+fn a_piston_is_built_from_a_mechanism_and_three_blocks_and_cannot_be_dug_under() {
+    let mut w = yard();
+    let at = Pos::new(8, 1, Z);
+    w.submit(Command::PlanMechanism {
+        area: Area::single(at),
+        kind: MechKind::Piston,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 1, Z),
+        kind: ItemKind::Mechanism,
+        material: material::STONE,
+    });
+    w.submit(Command::AddGoods {
+        at: Pos::new(1, 3, Z),
+        material: material::BLOCK,
+        amount: 2,
+    });
+    w.apply_pending();
+    run(&mut w, 3000, |w| w.mechanisms().contains_key(&at));
+    assert!(!w.mechanisms().contains_key(&at), "two blocks are too few");
+    w.submit(Command::AddGoods {
+        at: Pos::new(1, 3, Z),
+        material: material::BLOCK,
+        amount: 1,
+    });
+    w.apply_pending();
+    run(&mut w, 6000, |w| w.mechanisms().contains_key(&at));
+    assert!(w.mechanisms().contains_key(&at));
+    assert_eq!(shape(&w, at), Shape::Wall);
+    configure(&mut w, 3, true);
+    throw(&mut w, true);
+    let tile = zone(1)[0];
+    w.submit(Command::Designate {
+        area: Area::single(tile),
+        order: sim::DigOrder {
+            kind: sim::DigKind::Channel,
+            priority: sim::Priority::default(),
+            blueprint: false,
+            select: sim::Select::All,
+        },
+    });
+    w.apply_pending();
+    run(&mut w, 300, |_| false);
+    assert_eq!(shape(&w, tile), Shape::Wall, "digging the wall is refused");
+    assert!(extended(&w));
+}
+
+#[test]
+fn a_piston_can_only_be_set_while_drawn_back_and_reach_is_clamped() {
+    let mut w = yard();
+    configure(&mut w, 9, true);
+    let Some(sim::Mech::Piston(p)) = w.mechanisms().get(&PISTON) else {
+        panic!()
+    };
+    assert_eq!(p.reach, sim::PISTON_REACH);
+    configure(&mut w, 0, true);
+    let Some(sim::Mech::Piston(p)) = w.mechanisms().get(&PISTON) else {
+        panic!()
+    };
+    assert_eq!(p.reach, 1);
+    throw(&mut w, true);
+    configure(&mut w, 3, false);
+    let Some(sim::Mech::Piston(p)) = w.mechanisms().get(&PISTON) else {
+        panic!()
+    };
+    assert!(p.reach == 1 && p.safety, "extended pistons are not edited");
+}
+
+#[test]
+fn the_state_hash_and_a_save_hold_pistons_and_gore() {
+    let mut w = yard();
+    configure(&mut w, 3, false);
+    let bare = w.state_hash();
+    let cid = spawn_at(&mut w, zone(3)[0]);
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: sim::Labors::NONE,
+    });
+    pull(&mut w);
+    run(&mut w, 600, extended);
+    assert_ne!(w.state_hash(), bare);
+    assert!(!w.gore().is_empty());
+    let back = World::load_bytes(&w.save_bytes()).unwrap();
+    assert_eq!(back.state_hash(), w.state_hash());
+    assert_eq!(back.gore(), w.gore());
+    assert_eq!(back.mechanisms(), w.mechanisms());
+    assert_eq!(back.check_invariants(), Ok(()));
+}
+
+#[test]
+fn a_child_is_never_sent_to_pull_a_lever() {
+    let mut w = empty_yard();
+    w.set_people(sim::Register::lineage(3, 6));
+    let child = w
+        .people()
+        .living()
+        .into_iter()
+        .find(|&id| w.people().get(id).stage(w.people().year) == sim::LifeStage::Child)
+        .unwrap();
+    w.submit(Command::SpawnPerson {
+        at: LEVER,
+        person: child,
+    });
+    w.apply_pending();
+    pull(&mut w);
+    run(&mut w, 400, |w| !w.citizens().is_empty() && thrown(w));
+    assert!(!thrown(&w), "the child pulled it");
+    spawn_at(&mut w, Pos::new(3, 3, Z));
+    run(&mut w, 800, thrown);
+    assert!(thrown(&w), "an adult did");
+}
+
+#[test]
+fn animals_and_goods_in_every_zone_tile_are_moved_clear_of_the_wall() {
+    let mut w = yard();
+    configure(&mut w, 3, false);
+    for (k, p) in zone(3).into_iter().enumerate() {
+        w.submit(Command::AddGoods {
+            at: p,
+            material: material::STONE,
+            amount: 1 + k as u16,
+        });
+        w.submit(Command::SpawnAnimal {
+            at: p,
+            species: sim::Species::Fernstag,
+        });
+    }
+    w.apply_pending();
+    let before = on_ground(&w, material::STONE);
+    let animals = w.animals().iter().count();
+    throw(&mut w, true);
+    assert_eq!(on_ground(&w, material::STONE), before);
+    assert_eq!(w.animals().iter().count(), animals);
+    for p in zone(3) {
+        assert!(w.piles().get(&p).is_none());
+        assert!(w.animals().iter().all(|(_, a)| a.pos != p));
+    }
+}
+
+#[test]
+fn a_piston_zone_stops_at_a_mechanism() {
+    let mut w = yard();
+    configure(&mut w, 3, true);
+    let lever = zone(3)[1];
+    place(&mut w, lever, MechKind::Lever);
+    throw(&mut w, true);
+    assert_eq!(shape(&w, zone(3)[0]), Shape::Wall);
+    assert!(
+        w.mechanisms().contains_key(&lever),
+        "the lever is untouched"
+    );
+    assert_eq!(shape(&w, lever), Shape::Floor);
+    assert_eq!(shape(&w, zone(3)[2]), Shape::Floor);
+}
