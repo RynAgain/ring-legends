@@ -324,6 +324,8 @@ enum Panel {
     Burrows,
     /// The world's history, by year, with names that open pages.
     History,
+    /// The news log, its filters and which news pauses the game.
+    News,
 }
 
 const PIECES: [Piece; 17] = [
@@ -523,7 +525,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 46] = [
+const KEYS: [(When, KeyCode, Action, &str); 47] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -643,6 +645,12 @@ const KEYS: [(When, KeyCode, Action, &str); 46] = [
         KeyCode::F8,
         Action::Panel(Panel::History),
         "Show or hide the history of the world: who ruled, who moved",
+    ),
+    (
+        When::Always,
+        KeyCode::F10,
+        Action::Panel(Panel::News),
+        "Show or hide the news: every alert with its date, filters, and which news pauses the game",
     ),
     (When::Always, KeyCode::F5, Action::QuickSave, "Quicksave"),
     (
@@ -856,6 +864,10 @@ enum Action {
     Reclaim,
     /// Centres the camera on a tile and shows its level.
     Goto(Pos),
+    /// Turns pausing the game on one kind of news on or off.
+    AlertPause(alerts::Kind),
+    /// Shows or hides one kind of news in the log.
+    AlertShown(alerts::Kind),
     QuickSave,
     QuickLoad,
     /// Autosaves and goes back to the title screen.
@@ -1350,6 +1362,8 @@ impl View {
             | Action::Shop(..)
             | Action::GiveRoom(..)
             | Action::History(_)
+            | Action::AlertPause(_)
+            | Action::AlertShown(_)
             | Action::Link(_) => {}
             Action::PickLink(at, link) => {
                 self.site_page = Some(hud::SitePage::Workshop(at));
@@ -1641,6 +1655,8 @@ impl View {
             | Action::Shop(..)
             | Action::GiveRoom(..)
             | Action::History(_)
+            | Action::AlertPause(_)
+            | Action::AlertShown(_)
             | Action::Link(_) => false,
             Action::PickLink(_, link) => self.linking == Some(link),
             Action::Lever(_, edit) => edit == LeverEdit::Arm && self.lever_link,
@@ -2082,7 +2098,17 @@ impl Sim {
         }
     }
 
-    fn in_dir(self, dir: std::path::PathBuf, colony: &str) -> Sim {
+    /// Changes the alert settings and keeps them in the world's folder.
+    fn change_alert_settings(&mut self, change: impl FnOnce(&mut alerts::Settings)) {
+        change(self.watch.settings_mut());
+        if let Some(dir) = &self.dir {
+            // A failed write only loses the choice on the next start.
+            let _ = self.watch.settings().save(dir);
+        }
+    }
+
+    fn in_dir(mut self, dir: std::path::PathBuf, colony: &str) -> Sim {
+        self.watch = alerts::Watch::with_settings(alerts::Settings::load(&dir));
         Sim {
             dir: Some(dir),
             colony: colony.to_owned(),
@@ -2113,7 +2139,7 @@ impl Sim {
                 self.world = world;
                 self.accumulator = 0.0;
                 self.deaths = 0;
-                self.watch = alerts::Watch::default();
+                self.watch = alerts::Watch::with_settings(self.watch.settings().clone());
                 self.era += 1;
                 view.selected = None;
                 view.drag_start = None;
@@ -2172,6 +2198,7 @@ fn bar_buttons() -> Vec<(Action, &'static str)> {
         (Action::Panel(Panel::Work), "Work (F6)"),
         (Action::Panel(Panel::Burrows), "Burrows (F7)"),
         (Action::Panel(Panel::History), "History (F8)"),
+        (Action::Panel(Panel::News), "News (F10)"),
         (Action::ToggleHelp, "Help (F1)"),
         (Action::QuickSave, "Save (F5)"),
         (Action::QuickLoad, "Load (F9)"),
@@ -2491,6 +2518,11 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
     commands.entity(dock).add_child(info);
 }
 
+/// The banner of an urgent alert: bright red with a pale edge, so it
+/// stands out from the dark red and amber of ordinary ones.
+const LOUD_ALERT: Color = Color::srgb(0.8, 0.08, 0.08);
+const LOUD_EDGE: Color = Color::srgb(1.0, 0.85, 0.8);
+
 /// Rebuilds the alert stack when what it says changes. An alert with a
 /// place is a button that looks there.
 fn alert_list(
@@ -2509,17 +2541,22 @@ fn alert_list(
     }
     commands.entity(list).despawn_related::<Children>();
     for alert in &now {
-        let color = if alert.urgent {
+        let color = if alert.loud() {
+            LOUD_ALERT
+        } else if alert.urgent {
             Color::srgb_u8(120, 30, 30)
         } else {
             Color::srgb_u8(110, 80, 20)
         };
+        let border = if alert.loud() { 3.0 } else { 0.0 };
         let mut entry = commands.spawn((
             Node {
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                border: UiRect::all(Val::Px(border)),
                 ..default()
             },
             BackgroundColor(color),
+            BorderColor::from(LOUD_EDGE),
         ));
         if let Some(at) = alert.at {
             entry.insert((Hovered::default(), UiButton(Action::Goto(at))));
@@ -2630,6 +2667,13 @@ fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
                 .legends
                 .apply(act, &legends::names_of_world(&sim.world), true),
         }
+        return;
+    }
+    if let Action::AlertPause(kind) | Action::AlertShown(kind) = action {
+        sim.change_alert_settings(|s| match action {
+            Action::AlertPause(_) => s.toggle_pause(kind),
+            _ => s.toggle_shown(kind),
+        });
         return;
     }
     if action == Action::CycleEnvoy {
@@ -3231,27 +3275,40 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
     })
 }
 
+/// One tick: the world steps, the news is noted and, if the player set
+/// that kind of news to pause, the game pauses.
+fn advance(sim: &mut Sim, view: &mut View) {
+    sim.world.step();
+    sim.watch.observe(&sim.world);
+    if sim.world.tick().is_multiple_of(AUTOSAVE_TICKS)
+        && let Err(e) = sim.autosave()
+    {
+        view.status = Some(format!("Autosave failed: {e}"));
+    }
+    for e in sim.world.events() {
+        if let Some(line) = life_news(&sim.world, e) {
+            view.status = Some(line);
+        }
+        if let Event::CitizenDied { .. } = e {
+            sim.deaths += 1;
+        }
+    }
+    if let Some(kind) = sim.watch.take_pause() {
+        sim.paused = true;
+        view.status = Some(format!("Paused: {}", kind.label()));
+    }
+}
+
 fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>, mut view: ResMut<View>) {
     let sim = &mut *sim;
     sim.world.apply_pending();
     if !sim.paused {
         sim.accumulator += time.delta_secs().min(MAX_CATCH_UP) * SPEEDS[sim.speed];
         while sim.accumulator >= 1.0 {
-            sim.world.step();
-            sim.watch.observe(&sim.world);
-            if sim.world.tick().is_multiple_of(AUTOSAVE_TICKS)
-                && let Err(e) = sim.autosave()
-            {
-                view.status = Some(format!("Autosave failed: {e}"));
-            }
             sim.accumulator -= 1.0;
-            for e in sim.world.events() {
-                if let Some(line) = life_news(&sim.world, e) {
-                    view.status = Some(line);
-                }
-                if let Event::CitizenDied { .. } = e {
-                    sim.deaths += 1;
-                }
+            advance(sim, &mut view);
+            if sim.paused {
+                sim.accumulator = 0.0;
             }
         }
     }
@@ -3794,6 +3851,8 @@ fn hud(
             | Action::Piston(..)
             | Action::GiveRoom(..)
             | Action::History(_)
+            | Action::AlertPause(_)
+            | Action::AlertShown(_)
             | Action::Link(_) => continue,
         };
         if text.0 != s {
@@ -3925,6 +3984,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         Panel::Work => work_lines(&sim.world),
         Panel::Burrows => burrow_lines(&sim.world),
         Panel::History => Vec::new(),
+        Panel::News => news_lines(&sim.watch),
         Panel::World => std::iter::once((None, "World (F4)".to_string()))
             .chain(
                 hud::world_lines(&sim.world)
@@ -4048,10 +4108,55 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             Some(Panel::Work) => return work_rows(&sim.world),
             Some(Panel::Burrows) => return burrow_rows(&sim.world, view.burrow),
             Some(Panel::History) => return history_rows(&sim.world, view),
+            Some(Panel::News) => return news_rows(&sim.watch),
             _ => {}
         }
     }
     side_lines(sim, view).into_iter().map(|l| vec![l]).collect()
+}
+
+/// The news panel: a row a kind (its filter, and for urgent kinds the
+/// pause setting), then the log, newest first.
+fn news_rows(watch: &alerts::Watch) -> Vec<PanelRow> {
+    let settings = watch.settings();
+    let mut rows: Vec<PanelRow> = vec![vec![(None, "News (F10)".to_string())]];
+    for kind in alerts::Kind::ALL {
+        let shown = if settings.shows(kind) {
+            "shown"
+        } else {
+            "hidden"
+        };
+        let mut row = vec![(
+            Some(Action::AlertShown(kind)),
+            format!("{}: {shown}", kind.label()),
+        )];
+        if kind.urgent() {
+            let pause = if settings.pauses(kind) { "on" } else { "off" };
+            row.push((Some(Action::AlertPause(kind)), format!("Pause: {pause}")));
+        }
+        rows.push(row);
+    }
+    let before = rows.len();
+    rows.extend(watch.log().map(|e| {
+        let action = e.at.map(Action::Goto);
+        vec![(action, format!("{}: {}", e.date, e.text))]
+    }));
+    if rows.len() == before {
+        rows.push(vec![(None, "No news".to_string())]);
+    }
+    rows
+}
+
+fn news_lines(watch: &alerts::Watch) -> Vec<(Option<Action>, String)> {
+    news_rows(watch)
+        .into_iter()
+        .map(|row| {
+            (
+                None,
+                row.into_iter().map(|c| c.1).collect::<Vec<_>>().join(" "),
+            )
+        })
+        .collect()
 }
 
 /// The history reader's rows, each cell clicking through to its action.
@@ -5657,6 +5762,161 @@ mod tests {
         view.act(Action::Goto(at));
         assert_eq!(view.z, 7);
         assert_eq!(view.look_at, Some(at));
+    }
+
+    fn light_fire(sim: &mut Sim) -> Pos {
+        let at = sim.world.citizens().iter().next().unwrap().1.pos;
+        sim.world.submit(Command::LightFire {
+            area: Area::single(at),
+            on: true,
+        });
+        at
+    }
+
+    #[test]
+    fn urgent_news_pauses_the_game_only_when_set_to() {
+        for on in [true, false] {
+            let mut sim = history_sim();
+            let mut view = test_view();
+            assert!(!sim.watch.settings().pauses(alerts::Kind::FireStarted));
+            if on {
+                dispatch(
+                    &mut view,
+                    &mut sim,
+                    Action::AlertPause(alerts::Kind::FireStarted),
+                );
+            }
+            light_fire(&mut sim);
+            sim.world.apply_pending();
+            advance(&mut sim, &mut view);
+            assert_eq!(sim.paused, on, "fire with pause {on}");
+            assert_eq!(
+                view.status.as_deref() == Some("Paused: Fire started"),
+                on,
+                "{:?}",
+                view.status
+            );
+        }
+        let mut sim = history_sim();
+        let mut view = test_view();
+        assert!(sim.watch.settings().pauses(alerts::Kind::RaidSeen));
+        dispatch(
+            &mut view,
+            &mut sim,
+            Action::AlertPause(alerts::Kind::RaidSeen),
+        );
+        assert!(!sim.watch.settings().pauses(alerts::Kind::RaidSeen));
+    }
+
+    #[test]
+    fn the_news_panel_is_reachable_by_clicking_and_its_toggles_work() {
+        assert!(
+            bar_buttons()
+                .iter()
+                .any(|b| b.0 == Action::Panel(Panel::News))
+        );
+        assert!(
+            KEYS.iter()
+                .any(|k| (k.1, k.2) == (KeyCode::F10, Action::Panel(Panel::News)))
+        );
+        let mut sim = history_sim();
+        let mut view = test_view();
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::News));
+        assert_eq!(view.panel, Some(Panel::News));
+        let rows = side_rows(&sim, &view);
+        assert_eq!(rows[0][0].1, "News (F10)");
+        assert_eq!(rows.last().unwrap()[0].1, "No news");
+        let dir = std::env::temp_dir().join(format!("rl-news-{}", std::process::id()));
+        sim.dir = Some(dir.clone());
+        for kind in alerts::Kind::ALL {
+            let row = side_rows(&sim, &view)
+                .into_iter()
+                .find(|r| r[0].1.starts_with(kind.label()))
+                .unwrap_or_else(|| panic!("no row for {kind:?}"));
+            assert_eq!(row.len(), if kind.urgent() { 2 } else { 1 });
+            let before = sim.watch.settings().clone();
+            dispatch(&mut view, &mut sim, row[0].0.expect("filter is a button"));
+            assert_ne!(sim.watch.settings().shows(kind), before.shows(kind));
+            if kind.urgent() {
+                let click = row[1].0.expect("pause is a button");
+                dispatch(&mut view, &mut sim, click);
+                assert_ne!(sim.watch.settings().pauses(kind), before.pauses(kind));
+            }
+        }
+        assert_eq!(alerts::Settings::load(&dir), sim.watch.settings().clone());
+        let kept = sim.watch.settings().clone();
+        let name = saves::named(&sim.colony, saves::QUICK);
+        saves::write(&dir, &name, &sim.world).unwrap();
+        assert!(sim.load(&dir, &name, &mut view).starts_with("Loaded"));
+        assert_eq!(sim.watch.settings(), &kept, "loading keeps the settings");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_news_row_with_a_place_jumps_there_and_one_without_does_nothing() {
+        let mut sim = history_sim();
+        let mut view = test_view();
+        let at = light_fire(&mut sim);
+        sim.world.apply_pending();
+        advance(&mut sim, &mut view);
+        sim.watch.note(
+            &sim.world,
+            &[Event::RaidSeen {
+                party: 0,
+                from: 0,
+                count: 3,
+                days: 1,
+            }],
+        );
+        view.panel = Some(Panel::News);
+        let rows = side_rows(&sim, &view);
+        let row = |text: &str| {
+            rows.iter()
+                .map(|r| &r[0])
+                .find(|c| c.1.ends_with(text))
+                .unwrap_or_else(|| panic!("no {text} row"))
+        };
+        let fire = row("Fire started");
+        assert!(fire.1.contains("Year"), "dated: {}", fire.1);
+        assert_eq!(fire.0, Some(Action::Goto(at)));
+        assert_eq!(row("day away").0, None);
+        view.z = 0;
+        dispatch(&mut view, &mut sim, fire.0.unwrap());
+        assert_eq!((view.z, view.look_at), (at.z, Some(at)));
+        let banner = sim.watch.alerts(&sim.world);
+        let loud = banner.iter().find(|a| a.kind == alerts::Kind::FireStarted);
+        assert_eq!(loud.map(|a| a.at), Some(Some(at)), "the banner jumps too");
+    }
+
+    #[test]
+    fn the_news_filters_hide_and_show_log_rows_and_a_long_log_lists_them_all() {
+        let mut sim = history_sim();
+        let mut view = test_view();
+        view.panel = Some(Panel::News);
+        let event = Event::FireStarted {
+            at: Pos::new(3, 3, SURFACE),
+        };
+        let burning = vec![event; 150];
+        sim.watch.note(&sim.world, &burning);
+        let count = |sim: &Sim, view: &View| {
+            side_rows(sim, view)
+                .iter()
+                .filter(|r| r[0].1.ends_with("Fire started"))
+                .count()
+        };
+        assert_eq!(count(&sim, &view), 150);
+        dispatch(
+            &mut view,
+            &mut sim,
+            Action::AlertShown(alerts::Kind::FireStarted),
+        );
+        assert_eq!(count(&sim, &view), 0);
+        dispatch(
+            &mut view,
+            &mut sim,
+            Action::AlertShown(alerts::Kind::FireStarted),
+        );
+        assert_eq!(count(&sim, &view), 150);
     }
 
     #[test]

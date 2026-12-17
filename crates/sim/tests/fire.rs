@@ -363,3 +363,35 @@ fn a_citizen_caught_in_flames_drops_the_job() {
     assert!(had, "the citizen never took the job");
     assert!(lost, "the citizen kept the job in the flames");
 }
+
+#[test]
+fn a_new_outbreak_is_announced_once_and_spreading_is_not() {
+    let mut w = world();
+    let row: Vec<Pos> = (4..10).map(|x| Pos::new(x, 8, Z)).collect();
+    for &p in &row {
+        tree(&mut w, p);
+    }
+    light(&mut w, row[0]);
+    let started = |events: &[Event]| {
+        events
+            .iter()
+            .filter(|e| matches!(e, Event::FireStarted { .. }))
+            .count()
+    };
+    let first = run(&mut w, 1);
+    assert_eq!(started(&first), 1);
+    assert!(first.contains(&Event::FireStarted { at: row[0] }));
+    light(&mut w, row[3]);
+    let seen = run(&mut w, 60);
+    assert_eq!(
+        started(&seen),
+        0,
+        "burning already, and spreading is not new"
+    );
+    for _ in 0..200 {
+        w.step();
+    }
+    assert!(w.fires().is_empty(), "burnt out");
+    light(&mut w, row[0]);
+    assert_eq!(started(&run(&mut w, 1)), 1, "a second outbreak");
+}

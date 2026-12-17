@@ -514,6 +514,10 @@ pub enum Event {
     BurntOut {
         at: Pos,
     },
+    /// Fire broke out where nothing was burning; `at` is the first tile lit.
+    FireStarted {
+        at: Pos,
+    },
     /// An animal died in flames.
     AnimalBurnt {
         species: Species,

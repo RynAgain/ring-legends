@@ -568,6 +568,7 @@ impl World {
     pub fn step(&mut self) {
         self.events.clear();
         self.apply_pending();
+        self.announce_fire();
         self.update_needs();
         if self.tick.is_multiple_of(GROW_PERIOD) {
             self.grow_trees();
@@ -1581,6 +1582,9 @@ impl World {
         for (&p, &d) in &self.fires.left {
             h.pos(p);
             h.write(u64::from(d));
+        }
+        if let Some(p) = self.fires.fresh {
+            h.pos(p);
         }
         for (id, b) in &self.burrows {
             h.write(u64::from(*id));
