@@ -145,11 +145,11 @@ impl Piece {
                 materials: &[material::METAL],
                 amount: 1,
             }],
-            // The piston's block is for the wall it slides out, three tiles
-            // at most, whatever reach is set later.
+            // The piston's wall is one unit of any building material,
+            // whatever reach is set later.
             Piece::Mechanism(MechKind::Piston) => &[Part {
-                materials: &[material::BLOCK],
-                amount: 3,
+                materials: &BUILD_MATERIALS,
+                amount: 1,
             }],
             Piece::Mechanism(MechKind::Bridge) => &[Part {
                 materials: &[material::BLOCK, material::WOOD],

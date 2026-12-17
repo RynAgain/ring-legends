@@ -576,7 +576,7 @@ fn goods_in_the_zone_end_up_outside_it_and_a_raider_is_crushed() {
 }
 
 #[test]
-fn a_piston_is_built_from_a_mechanism_and_three_blocks_and_cannot_be_dug_under() {
+fn a_piston_is_built_from_a_mechanism_and_one_block_of_any_material_and_cannot_be_dug_under() {
     let mut w = yard();
     let at = Pos::new(8, 1, Z);
     w.submit(Command::PlanMechanism {
@@ -588,17 +588,15 @@ fn a_piston_is_built_from_a_mechanism_and_three_blocks_and_cannot_be_dug_under()
         kind: ItemKind::Mechanism,
         material: material::STONE,
     });
-    w.submit(Command::AddGoods {
-        at: Pos::new(1, 3, Z),
-        material: material::BLOCK,
-        amount: 2,
-    });
     w.apply_pending();
     run(&mut w, 3000, |w| w.mechanisms().contains_key(&at));
-    assert!(!w.mechanisms().contains_key(&at), "two blocks are too few");
+    assert!(
+        !w.mechanisms().contains_key(&at),
+        "the mechanism alone is too little"
+    );
     w.submit(Command::AddGoods {
         at: Pos::new(1, 3, Z),
-        material: material::BLOCK,
+        material: material::WOOD,
         amount: 1,
     });
     w.apply_pending();
@@ -754,4 +752,229 @@ fn a_piston_scenario_plays_out_the_same_every_time_whatever_the_thread() {
     }
     let there = std::thread::spawn(piston_run).join().unwrap();
     assert_eq!(there, first);
+}
+
+/// A corridor three tiles wide from x 0 to 12, with an alcove under x 3
+/// for a piston, a lever at its west end and food for the citizens.
+fn corridor() -> World {
+    let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+    for y in 0..3 {
+        for x in 0..=12 {
+            map.set(Pos::new(x, y, Z), Tile::new(material::STONE, Shape::Floor));
+        }
+    }
+    map.set(Pos::new(3, 3, Z), Tile::new(material::STONE, Shape::Floor));
+    map.reveal_from([Pos::new(0, 0, Z)]);
+    let mut w = World::new(map);
+    for (at, material) in [(0, material::FOOD), (1, material::DRINK)] {
+        w.submit(Command::AddGoods {
+            at: Pos::new(at, 0, Z),
+            material,
+            amount: 200,
+        });
+    }
+    w.apply_pending();
+    place(&mut w, LEVER, MechKind::Lever);
+    w
+}
+
+/// Sends a lone citizen from the west end to dig out the wall at the east
+/// end, and says whether they set foot on `tile` on the way.
+fn walks_over(w: &mut World, tile: Pos) -> bool {
+    let cid = spawn_at(w, Pos::new(0, 2, Z));
+    w.submit(Command::Designate {
+        area: Area::single(Pos::new(13, 2, Z)),
+        order: sim::DigOrder::new(sim::DigKind::Floor),
+    });
+    w.apply_pending();
+    let mut stepped = false;
+    run(w, 600, |w| {
+        let c = w.citizens().get(cid).unwrap();
+        stepped |= c.pos == tile;
+        c.pos.x >= 12
+    });
+    assert!(w.citizens().get(cid).unwrap().pos.x >= 12, "got across");
+    stepped
+}
+
+fn alcove_piston(w: &mut World, reach: u8) {
+    let at = Pos::new(3, 3, Z);
+    place(w, at, MechKind::Piston);
+    w.submit(Command::SetPiston {
+        at,
+        reach,
+        facing: 3,
+        safety: true,
+    });
+    w.apply_pending();
+    link(w, at, true);
+}
+
+#[test]
+fn citizens_go_round_the_reach_of_a_linked_piston() {
+    let mut w = corridor();
+    alcove_piston(&mut w, 1);
+    assert!(!walks_over(&mut w, Pos::new(3, 2, Z)));
+}
+
+#[test]
+fn citizens_cross_a_linked_pistons_reach_when_there_is_no_other_way() {
+    let mut w = corridor();
+    alcove_piston(&mut w, 3);
+    assert!(walks_over(&mut w, Pos::new(3, 2, Z)));
+}
+
+#[test]
+fn a_piston_no_lever_drives_is_not_shunned() {
+    let mut w = corridor();
+    let at = Pos::new(3, 3, Z);
+    place(&mut w, at, MechKind::Piston);
+    w.submit(Command::SetPiston {
+        at,
+        reach: 1,
+        facing: 3,
+        safety: true,
+    });
+    w.apply_pending();
+    assert!(walks_over(&mut w, Pos::new(3, 2, Z)));
+}
+
+#[test]
+fn citizens_go_round_a_linked_trap_but_not_an_unlinked_one() {
+    let trap = Pos::new(3, 2, Z);
+    let mut w = corridor();
+    place(&mut w, trap, MechKind::Trap);
+    link(&mut w, trap, true);
+    assert!(!walks_over(&mut w, trap));
+    let mut w = corridor();
+    place(&mut w, trap, MechKind::Trap);
+    assert!(walks_over(&mut w, trap));
+}
+
+/// Crushes a citizen on the second tile of the yard piston's reach, draws
+/// the piston back, and gives the tile.
+fn crush_one(w: &mut World) -> Pos {
+    configure(w, 3, false);
+    let tile = zone(3)[1];
+    let cid = spawn_at(w, tile);
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: sim::Labors::NONE,
+    });
+    throw(w, true);
+    throw(w, false);
+    assert_eq!(w.gore().keys().copied().collect::<Vec<_>>(), vec![tile]);
+    tile
+}
+
+fn mark_gore(w: &mut World, at: Pos, on: bool) {
+    w.submit(Command::MarkGore {
+        area: Area::single(at),
+        on,
+    });
+    w.apply_pending();
+}
+
+#[test]
+fn gore_fades_after_a_season() {
+    let mut w = yard();
+    let tile = crush_one(&mut w);
+    let left = sim::GORE_FADE - (w.tick() - w.gore()[&tile]);
+    run(&mut w, left - 2 * sim::DAY_TICKS, |_| false);
+    assert!(w.gore().contains_key(&tile), "still there a day early");
+    run(&mut w, 4 * sim::DAY_TICKS, |_| false);
+    assert!(w.gore().is_empty(), "washed away after a season");
+}
+
+#[test]
+fn a_clean_order_sends_a_citizen_to_scrub_the_gore_away() {
+    let mut w = yard();
+    let tile = crush_one(&mut w);
+    mark_gore(&mut w, tile, true);
+    assert!(w.scrub_marks().contains(&tile));
+    run(&mut w, 900, |w| w.gore().is_empty());
+    assert!(w.gore().is_empty(), "scrubbed");
+    assert!(w.scrub_marks().is_empty());
+    assert!(w.citizens().iter().all(|(_, c)| c.clean.is_none()));
+}
+
+#[test]
+fn scrubbing_takes_time_once_the_cleaner_is_on_the_tile() {
+    let mut w = yard();
+    let tile = crush_one(&mut w);
+    mark_gore(&mut w, tile, true);
+    run(&mut w, 900, |w| {
+        w.citizens()
+            .iter()
+            .any(|(_, c)| c.clean.is_some_and(|k| k.at == c.pos))
+    });
+    assert!(w.gore().contains_key(&tile));
+    for _ in 0..5 {
+        w.step();
+    }
+    assert!(w.gore().contains_key(&tile), "still scrubbing");
+}
+
+#[test]
+fn without_a_clean_order_the_gore_stays_and_an_order_can_be_taken_back() {
+    let mut w = yard();
+    let tile = crush_one(&mut w);
+    run(&mut w, 900, |_| false);
+    assert!(w.gore().contains_key(&tile));
+    mark_gore(&mut w, tile, true);
+    mark_gore(&mut w, tile, false);
+    assert!(w.scrub_marks().is_empty());
+    run(&mut w, 900, |_| false);
+    assert!(w.gore().contains_key(&tile));
+}
+
+#[test]
+fn only_gore_tiles_can_be_marked_and_hauling_citizens_do_the_cleaning() {
+    let mut w = yard();
+    let tile = crush_one(&mut w);
+    mark_gore(&mut w, Pos::new(6, 1, Z), true);
+    assert!(w.scrub_marks().is_empty(), "no gore there");
+    let (cid, _) = w.citizens().iter().next().unwrap();
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: sim::Labors::NONE,
+    });
+    mark_gore(&mut w, tile, true);
+    run(&mut w, 900, |_| false);
+    assert!(w.gore().contains_key(&tile), "nobody holds the labor");
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: sim::Labors::HAULING,
+    });
+    run(&mut w, 900, |w| w.gore().is_empty());
+    assert!(w.gore().is_empty());
+}
+
+#[test]
+fn gore_orders_and_cleaners_are_in_the_hash_and_the_save() {
+    let mut w = yard();
+    let tile = crush_one(&mut w);
+    let plain = w.state_hash();
+    mark_gore(&mut w, tile, true);
+    assert_ne!(w.state_hash(), plain, "an order changes the hash");
+    let loaded = World::load_bytes(&w.save_bytes()).unwrap();
+    assert_eq!(loaded.state_hash(), w.state_hash());
+    assert!(loaded.scrub_marks().contains(&tile));
+    run(&mut w, 40, |w| {
+        w.citizens().iter().any(|(_, c)| c.clean.is_some())
+    });
+    assert!(w.citizens().iter().any(|(_, c)| c.clean.is_some()));
+    let loaded = World::load_bytes(&w.save_bytes()).unwrap();
+    assert_eq!(loaded.state_hash(), w.state_hash());
+    assert!(loaded.citizens().iter().any(|(_, c)| c.clean.is_some()));
+}
+
+#[test]
+fn a_piston_costs_a_mechanism_and_one_unit_of_any_building_material() {
+    let cost = Piece::Mechanism(MechKind::Piston).cost();
+    assert_eq!(Piece::Mechanism(MechKind::Piston).units(), 1);
+    assert_eq!(cost.len(), 1);
+    for m in sim::BUILD_MATERIALS {
+        assert!(cost[0].materials.contains(&m), "{m} is not accepted");
+    }
 }

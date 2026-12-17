@@ -7,6 +7,7 @@ mod farm;
 mod fight;
 mod fire;
 mod fluid;
+mod gore;
 mod haul;
 mod housing;
 mod hunt;
@@ -52,6 +53,7 @@ pub use farm::{
     Crop, CropKind, FARM_TRIPS_PER_PASS, Farm, HARVEST_TICKS, PLANT_TICKS, Plot, SEASON_TICKS,
     Season,
 };
+pub use gore::{CLEAN_TICKS, Clean, GORE_FADE};
 pub use haul::{CARRY, GATHER, GATHER_REACH, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use housing::{Housing, HousingRule};
 pub use hunt::{
@@ -110,6 +112,7 @@ pub struct Citizen {
     pub build: Option<Build>,
     pub craft: Option<Craft>,
     pub fell: Option<Fell>,
+    pub clean: Option<Clean>,
     pub carry: Option<Carry>,
     pub hunt: Option<Hunt>,
     pub farm: Option<Farm>,
@@ -157,6 +160,7 @@ impl Citizen {
             && self.build.is_none()
             && self.craft.is_none()
             && self.fell.is_none()
+            && self.clean.is_none()
             && self.carry.is_none()
             && self.hunt.is_none()
             && self.farm.is_none()
@@ -352,6 +356,8 @@ pub struct World {
     mechs: BTreeMap<Pos, Mech>,
     /// Where folk were crushed, and when.
     gore: BTreeMap<Pos, u64>,
+    /// Gore tiles ordered cleaned.
+    scrub: BTreeSet<Pos>,
     workshops: BTreeMap<Pos, Workshop>,
     trees: BTreeMap<Pos, Tree>,
     trees_version: u64,
@@ -477,6 +483,7 @@ impl World {
             planned_sites: BTreeMap::new(),
             mechs: BTreeMap::new(),
             gore: BTreeMap::new(),
+            scrub: BTreeSet::new(),
             scratch_path: Vec::new(),
             pending: Vec::new(),
             applying: Vec::new(),
@@ -582,6 +589,7 @@ impl World {
     pub fn step(&mut self) {
         self.events.clear();
         self.apply_pending();
+        self.refresh_hazards();
         self.announce_fire();
         self.update_needs();
         if self.tick.is_multiple_of(GROW_PERIOD) {
@@ -751,6 +759,7 @@ impl World {
             Command::MarkTrees { area, on } => self.mark_trees(area, on),
             Command::MarkForage { area, on } => self.mark_forage(area, on),
             Command::PlantWild { at, kind, grown } => self.plant_wild(at, kind, grown),
+            Command::MarkGore { area, on } => self.mark_gore(area, on),
             Command::MarkAnimals { area, order } => self.mark_animals(area, order),
             Command::SetAllowed {
                 at,
@@ -922,6 +931,7 @@ impl World {
             self.assign_builds();
             self.assign_crafts();
             self.assign_fells();
+            self.assign_cleans();
             self.assign_hunts();
             self.assign_farms();
             self.assign_forage();
@@ -1138,6 +1148,10 @@ impl World {
                 self.work_fell(cid);
                 continue;
             }
+            if citizen.clean.is_some() {
+                self.work_clean(cid);
+                continue;
+            }
             if citizen.hunt.is_some() {
                 continue;
             }
@@ -1297,6 +1311,7 @@ impl World {
         self.drop_build(cid);
         self.drop_craft(cid);
         self.drop_fell(cid);
+        self.drop_clean(cid);
         self.drop_hunt(cid);
         self.drop_farm(cid);
         self.drop_forage(cid);
@@ -1412,6 +1427,7 @@ impl World {
                 c.build.is_some(),
                 c.craft.is_some(),
                 c.fell.is_some(),
+                c.clean.is_some(),
                 c.carry.is_some(),
                 c.hunt.is_some(),
                 c.farm.is_some(),
@@ -1454,6 +1470,7 @@ impl World {
             .and_then(|()| self.sites_consistent())
             .and_then(|()| self.workshops_consistent())
             .and_then(|()| self.trees_consistent())
+            .and_then(|()| self.gore_consistent())
             .and_then(|()| self.hunts_consistent())
             .and_then(|()| self.farms_consistent())
             .and_then(|()| self.plants_consistent())

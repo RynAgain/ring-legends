@@ -440,6 +440,11 @@ pub enum Command {
         kind: crate::PlantKind,
         grown: bool,
     },
+    /// Orders the gore in the area cleaned, or takes the order back.
+    MarkGore {
+        area: Area,
+        on: bool,
+    },
     /// Sets the standing order of the workshop at `at`: how many units of
     /// its product the colony keeps. 0 ends it.
     SetKeep {

@@ -27,8 +27,9 @@ const LOG_KEPT: usize = 1_000;
 /// The file in a world's folder that keeps the settings.
 const SETTINGS_FILE: &str = "alerts.txt";
 
-/// What an alert is about. The first six are urgent: they get the loud
-/// banner and can pause the game.
+/// What an alert is about. The first six are urgent (they get the loud
+/// banner and can pause the game) except a citizen lost: no death is
+/// urgent, but that one can still pause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     RaidSeen,
@@ -61,9 +62,15 @@ impl Kind {
         Kind::Idle,
     ];
 
-    /// Urgent kinds: the loud look, and a pause setting.
+    /// Urgent kinds: the loud look, and a pause setting. A death is never
+    /// urgent, however it came.
     pub fn urgent(self) -> bool {
-        self <= Kind::FireStarted
+        self <= Kind::FireStarted && self != Kind::CitizenLost
+    }
+
+    /// Kinds with a pause setting: the urgent ones, and a citizen lost.
+    pub fn can_pause(self) -> bool {
+        self.urgent() || self == Kind::CitizenLost
     }
 
     pub fn label(self) -> &'static str {
@@ -117,9 +124,9 @@ impl Settings {
         self.shown[kind as usize]
     }
 
-    /// Only urgent kinds can pause the game.
+    /// Only kinds with a pause setting can pause the game.
     pub fn toggle_pause(&mut self, kind: Kind) {
-        if kind.urgent() {
+        if kind.can_pause() {
             self.pause[kind as usize] ^= true;
         }
     }
@@ -800,6 +807,27 @@ mod tests {
         };
         watch.note(&w, &[died]);
         assert_eq!(watch.take_pause(), None);
+    }
+
+    #[test]
+    fn a_citizen_lost_looks_like_any_death_but_keeps_its_pause_setting_off() {
+        let w = storied();
+        assert!(!Kind::CitizenLost.urgent() && Kind::CitizenLost.can_pause());
+        assert!(!Settings::default().pauses(Kind::CitizenLost));
+        for cause in [Death::Crushed, Death::Slain] {
+            let mut watch = Watch::default();
+            watch.note(
+                &w,
+                &[Event::CitizenDied {
+                    citizen: someone(&w),
+                    at: Pos::new(1, 1, Z),
+                    cause,
+                }],
+            );
+            let shown = watch.alerts(&w);
+            let lost = shown.iter().find(|a| a.kind == Kind::CitizenLost).unwrap();
+            assert!(!lost.loud(), "{cause:?}");
+        }
     }
 
     #[test]

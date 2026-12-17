@@ -1,4 +1,5 @@
 mod alerts;
+mod feel;
 mod founding;
 mod hud;
 mod legends;
@@ -62,10 +63,6 @@ const AUTOSAVE_TICKS: u64 = sim::SEASON_TICKS;
 const MAX_CATCH_UP: f32 = 0.1;
 const MIN_ZOOM: f32 = 0.25;
 const MAX_ZOOM: f32 = 4.0;
-/// Scale change for one wheel notch or one zoom button click.
-const ZOOM_STEP: f32 = 1.2;
-/// Pixels of trackpad scrolling that count as one wheel notch.
-const PIXELS_PER_NOTCH: f32 = 40.0;
 /// Most notches one frame can zoom, so a flick cannot jump the whole range.
 const MAX_NOTCHES_PER_FRAME: f32 = 3.0;
 const PAN_SPEED: f32 = 700.0;
@@ -93,6 +90,8 @@ enum Tool {
     Fell(bool),
     /// Marks berry bushes for picking, or unmarks them when false.
     Gather(bool),
+    /// Order citizens to scrub the gore from marked tiles, or take it back.
+    Clean(bool),
     Farm(bool),
     Animals(Option<AnimalOrder>),
     /// Adds tiles to the current burrow, or takes them out when false.
@@ -167,6 +166,8 @@ impl Tool {
             Tool::Fell(false) => "Unmark trees",
             Tool::Gather(true) => "Gather berries",
             Tool::Gather(false) => "Stop gathering",
+            Tool::Clean(true) => "Clean",
+            Tool::Clean(false) => "Unmark cleaning",
             Tool::Farm(true) => "Farm plot",
             Tool::Farm(false) => "Clear farm plot",
             Tool::Animals(Some(AnimalOrder::Tame)) => "Tame animals",
@@ -295,6 +296,8 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Fell(false), "Unmark trees"),
             (Tool::Gather(true), "Gather berries"),
             (Tool::Gather(false), "Stop gathering"),
+            (Tool::Clean(true), "Clean"),
+            (Tool::Clean(false), "Unmark cleaning"),
             (Tool::Prioritize, "Set priority (P)"),
             (Tool::Activate, "Activate plans (V)"),
             (Tool::Cancel, "Cancel (X)"),
@@ -333,6 +336,8 @@ enum Panel {
     History,
     /// The news log, its filters and which news pauses the game.
     News,
+    /// How the camera feels: the zoom step and the trackpad speed.
+    Settings,
 }
 
 const PIECES: [Piece; 17] = [
@@ -532,7 +537,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 47] = [
+const KEYS: [(When, KeyCode, Action, &str); 48] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -658,6 +663,12 @@ const KEYS: [(When, KeyCode, Action, &str); 47] = [
         KeyCode::F10,
         Action::Panel(Panel::News),
         "Show or hide the news: every alert with its date, filters, and which news pauses the game",
+    ),
+    (
+        When::Always,
+        KeyCode::F11,
+        Action::Panel(Panel::Settings),
+        "Show or hide the settings: zoom step and trackpad speed",
     ),
     (When::Always, KeyCode::F5, Action::QuickSave, "Quicksave"),
     (
@@ -813,11 +824,12 @@ const KEYS: [(When, KeyCode, Action, &str); 47] = [
 ];
 
 /// Keys handled outside [`KEYS`].
-const OTHER_KEYS: [(&str, &str); 8] = [
+const OTHER_KEYS: [(&str, &str); 9] = [
     ("Space", "Pause"),
     ("1 2 3", "Speed"),
     ("WASD, arrows, middle drag", "Pan"),
-    ("Wheel", "Zoom"),
+    ("Wheel", "Zoom toward the pointer"),
+    ("Numpad + -", "Zoom toward the pointer"),
     ("Shift wheel, PgUp PgDn, . ,", "Level up or down"),
     ("Left drag", "Use the current tool"),
     ("Right click", "Cancel the drag, or back to Select"),
@@ -903,6 +915,10 @@ enum Action {
     /// One wheel notch of zoom, from the buttons.
     ZoomIn,
     ZoomOut,
+    /// Next zoom step in the settings panel.
+    NextZoomStep,
+    /// Next trackpad speed in the settings panel.
+    NextTrackpad,
     /// Turns a labor on or off for the selected citizen.
     ToggleLabor(Labors),
     /// Next priority of one labor for one citizen: off, then 1 to 7.
@@ -1151,6 +1167,10 @@ struct View {
     zoom_request: Option<f32>,
     /// Wheel notches of zoom waiting for the camera, from the buttons.
     zoom_notches: f32,
+    /// How a notch of zoom feels, kept for the player.
+    feel: feel::Feel,
+    /// Where `feel` is kept; none in tests.
+    feel_dir: Option<std::path::PathBuf>,
     stamps: Vec<Stamp>,
     /// Index of the current stamp in `stamps`.
     stamp: usize,
@@ -1206,6 +1226,7 @@ impl View {
             Tool::Zone(zone) => Command::SetZone { area, zone },
             Tool::Fell(on) => Command::MarkTrees { area, on },
             Tool::Gather(on) => Command::MarkForage { area, on },
+            Tool::Clean(on) => Command::MarkGore { area, on },
             Tool::Farm(on) => Command::SetFarm { area, on },
             Tool::Animals(order) => Command::MarkAnimals { area, order },
             Tool::Burrow(on) => Command::PaintBurrow {
@@ -1267,6 +1288,13 @@ impl View {
         }
     }
 
+    /// Writes the zoom settings where the player keeps them.
+    fn keep_feel(&self) {
+        if let Some(dir) = &self.feel_dir {
+            let _ = self.feel.save(dir);
+        }
+    }
+
     fn act(&mut self, action: Action) {
         let before = self.tool;
         self.apply(action);
@@ -1283,6 +1311,7 @@ impl View {
                     (Tool::Build(piece), Tool::Build(_)) => Tool::Build(Tool::next_piece(piece)),
                     (Tool::Fell(on), Tool::Fell(_)) => Tool::Fell(!on),
                     (Tool::Gather(on), Tool::Gather(_)) => Tool::Gather(!on),
+                    (Tool::Clean(on), Tool::Clean(_)) => Tool::Clean(!on),
                     (Tool::Farm(on), Tool::Farm(_)) => Tool::Farm(!on),
                     (Tool::Animals(order), Tool::Animals(_)) => Tool::Animals(match order {
                         Some(AnimalOrder::Tame) => Some(AnimalOrder::Slaughter),
@@ -1354,6 +1383,14 @@ impl View {
             Action::PickBurrow(id) => self.burrow = Some(id),
             Action::ZoomIn => self.zoom_notches += 1.0,
             Action::ZoomOut => self.zoom_notches -= 1.0,
+            Action::NextZoomStep => {
+                self.feel.next_zoom_step();
+                self.keep_feel();
+            }
+            Action::NextTrackpad => {
+                self.feel.next_trackpad();
+                self.keep_feel();
+            }
             Action::TogglePause | Action::Speed(_) => {}
             Action::ToggleLabor(_)
             | Action::WorkCell(..)
@@ -1636,6 +1673,8 @@ impl View {
             | Action::Speed(_)
             | Action::ZoomIn
             | Action::ZoomOut
+            | Action::NextZoomStep
+            | Action::NextTrackpad
             | Action::Menu => false,
             Action::PriorityDown
             | Action::PriorityUp
@@ -1676,19 +1715,26 @@ impl View {
 
 /// Wheel notches in one frame's scroll. A mouse wheel reports lines (one
 /// per notch); a macOS trackpad reports pixels, many per frame.
-fn scroll_notches(delta: f32, unit: MouseScrollUnit) -> f32 {
+fn scroll_notches(delta: f32, unit: MouseScrollUnit, pixels_per_notch: f32) -> f32 {
     let notches = match unit {
         MouseScrollUnit::Line => delta,
-        MouseScrollUnit::Pixel => delta / PIXELS_PER_NOTCH,
+        MouseScrollUnit::Pixel => delta / pixels_per_notch,
     };
     notches.clamp(-MAX_NOTCHES_PER_FRAME, MAX_NOTCHES_PER_FRAME)
+}
+
+/// Notches of zoom the plus and minus keys ask for this frame. The pointer
+/// is on the map, so these zoom toward it like the wheel; the buttons zoom
+/// toward the middle because the pointer is on them.
+fn zoom_key_notches(plus: bool, minus: bool) -> f32 {
+    f32::from(u8::from(plus)) - f32::from(u8::from(minus))
 }
 
 /// Camera scale and position after zooming in by `notches` (out when
 /// negative). `offset` is the pointer's distance from the screen centre in
 /// pixels, y up; the world point under it stays under it.
-fn zoom_step(scale: f32, centre: Vec2, offset: Vec2, notches: f32) -> (f32, Vec2) {
-    let new = (scale * ZOOM_STEP.powf(-notches)).clamp(MIN_ZOOM, MAX_ZOOM);
+fn zoom_step(scale: f32, centre: Vec2, offset: Vec2, notches: f32, step: f32) -> (f32, Vec2) {
+    let new = (scale * step.powf(-notches)).clamp(MIN_ZOOM, MAX_ZOOM);
     (new, centre + offset * (scale - new))
 }
 
@@ -2220,6 +2266,7 @@ fn bar_buttons() -> Vec<(Action, &'static str)> {
         (Action::Panel(Panel::Burrows), "Burrows (F7)"),
         (Action::Panel(Panel::History), "History (F8)"),
         (Action::Panel(Panel::News), "News (F10)"),
+        (Action::Panel(Panel::Settings), "Settings (F11)"),
         (Action::ToggleHelp, "Help (F1)"),
         (Action::QuickSave, "Save (F5)"),
         (Action::QuickLoad, "Load (F9)"),
@@ -2332,6 +2379,10 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         zoom: 1.0,
         zoom_request: None,
         zoom_notches: 0.0,
+        feel: feel::user_dir()
+            .map(|d| feel::Feel::load(&d))
+            .unwrap_or_default(),
+        feel_dir: feel::user_dir(),
         stamps: {
             let mut library = stamps::starter();
             if let Some(dir) = stamps::user_dir() {
@@ -2969,17 +3020,43 @@ fn camera_controls(
                 .ok()
                 .and_then(|w| Some(pointer_offset(w.cursor_position()?, w.size())))
                 .unwrap_or(Vec2::ZERO);
-            let notches = scroll_notches(scroll.delta.y, scroll.unit);
+            let notches = scroll_notches(
+                scroll.delta.y,
+                scroll.unit,
+                view.feel.trackpad_pixels as f32,
+            );
             let (scale, centre) = zoom_step(
                 ortho.scale,
                 transform.translation.truncate(),
                 offset,
                 notches,
+                view.feel.step_factor(),
             );
             ortho.scale = scale;
             transform.translation.x = centre.x;
             transform.translation.y = centre.y;
         }
+    }
+    let key_notches = zoom_key_notches(
+        keys.just_pressed(KeyCode::NumpadAdd),
+        keys.just_pressed(KeyCode::NumpadSubtract),
+    );
+    if key_notches != 0.0 && !view.keys_taken {
+        let offset = windows
+            .single()
+            .ok()
+            .and_then(|w| Some(pointer_offset(w.cursor_position()?, w.size())))
+            .unwrap_or(Vec2::ZERO);
+        let (scale, centre) = zoom_step(
+            ortho.scale,
+            transform.translation.truncate(),
+            offset,
+            key_notches,
+            view.feel.step_factor(),
+        );
+        ortho.scale = scale;
+        transform.translation.x = centre.x;
+        transform.translation.y = centre.y;
     }
     if view.zoom_notches != 0.0 {
         let notches = std::mem::take(&mut view.zoom_notches);
@@ -2988,6 +3065,7 @@ fn camera_controls(
             transform.translation.truncate(),
             Vec2::ZERO,
             notches,
+            view.feel.step_factor(),
         );
         ortho.scale = scale;
         transform.translation.x = centre.x;
@@ -3890,6 +3968,8 @@ fn hud(
             | Action::History(_)
             | Action::AlertPause(_)
             | Action::AlertShown(_)
+            | Action::NextZoomStep
+            | Action::NextTrackpad
             | Action::Link(_) => continue,
         };
         if text.0 != s {
@@ -4022,6 +4102,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         Panel::Burrows => burrow_lines(&sim.world),
         Panel::History => Vec::new(),
         Panel::News => news_lines(&sim.watch),
+        Panel::Settings => settings_lines(&feel::Feel::default()),
         Panel::World => std::iter::once((None, "World (F4)".to_string()))
             .chain(
                 hud::world_lines(&sim.world)
@@ -4146,13 +4227,14 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             Some(Panel::Burrows) => return burrow_rows(&sim.world, view.burrow),
             Some(Panel::History) => return history_rows(&sim.world, view),
             Some(Panel::News) => return news_rows(&sim.watch),
+            Some(Panel::Settings) => return settings_rows(&view.feel),
             _ => {}
         }
     }
     side_lines(sim, view).into_iter().map(|l| vec![l]).collect()
 }
 
-/// The news panel: a row a kind (its filter, and for urgent kinds the
+/// The news panel: a row a kind (its filter, and for kinds that can pause the
 /// pause setting), then the log, newest first.
 fn news_rows(watch: &alerts::Watch) -> Vec<PanelRow> {
     let settings = watch.settings();
@@ -4167,7 +4249,7 @@ fn news_rows(watch: &alerts::Watch) -> Vec<PanelRow> {
             Some(Action::AlertShown(kind)),
             format!("{}: {shown}", kind.label()),
         )];
-        if kind.urgent() {
+        if kind.can_pause() {
             let pause = if settings.pauses(kind) { "on" } else { "off" };
             row.push((Some(Action::AlertPause(kind)), format!("Pause: {pause}")));
         }
@@ -4182,6 +4264,33 @@ fn news_rows(watch: &alerts::Watch) -> Vec<PanelRow> {
         rows.push(vec![(None, "No news".to_string())]);
     }
     rows
+}
+
+/// The settings panel: a row a setting, clicking it moves to the next value.
+fn settings_rows(feel: &feel::Feel) -> Vec<PanelRow> {
+    vec![
+        vec![(None, "Settings (F11)".to_string())],
+        vec![(
+            Some(Action::NextZoomStep),
+            format!("Zoom step: {}%", feel.zoom_step),
+        )],
+        vec![(
+            Some(Action::NextTrackpad),
+            format!("Trackpad: {} px a notch", feel.trackpad_pixels),
+        )],
+    ]
+}
+
+fn settings_lines(feel: &feel::Feel) -> Vec<(Option<Action>, String)> {
+    settings_rows(feel)
+        .into_iter()
+        .map(|row| {
+            (
+                None,
+                row.into_iter().map(|c| c.1).collect::<Vec<_>>().join(" "),
+            )
+        })
+        .collect()
 }
 
 fn news_lines(watch: &alerts::Watch) -> Vec<(Option<Action>, String)> {
@@ -5086,57 +5195,105 @@ mod tests {
         assert!(!view.active(Action::ZoomIn));
     }
 
+    const STEP: f32 = 1.05;
+
     #[test]
-    fn a_zoom_step_is_fixed_and_keeps_the_pointer_tile_put() {
-        let (scale, centre) = zoom_step(1.0, Vec2::ZERO, Vec2::ZERO, 1.0);
-        assert!((scale - 1.0 / ZOOM_STEP).abs() < 1e-6);
+    fn a_zoom_step_is_five_percent_and_keeps_the_pointer_tile_put() {
+        let step = feel::Feel::default().step_factor();
+        assert!((step - 1.05).abs() < 1e-6);
+        let (scale, centre) = zoom_step(1.0, Vec2::ZERO, Vec2::ZERO, 1.0, step);
+        assert!((scale - 1.0 / STEP).abs() < 1e-6);
         assert_eq!(centre, Vec2::ZERO);
-        let (scale, _) = zoom_step(1.0, Vec2::ZERO, Vec2::ZERO, -1.0);
-        assert!((scale - ZOOM_STEP).abs() < 1e-6);
+        let (scale, _) = zoom_step(1.0, Vec2::ZERO, Vec2::ZERO, -1.0, step);
+        assert!((scale - STEP).abs() < 1e-6);
 
         let (centre, offset) = (Vec2::new(100.0, -50.0), Vec2::new(200.0, 80.0));
         let before = centre + offset * 1.0;
-        let (scale, moved) = zoom_step(1.0, centre, offset, 2.0);
+        let (scale, moved) = zoom_step(1.0, centre, offset, 2.0, step);
         assert!(scale < 1.0);
         let after = moved + offset * scale;
         assert!((before - after).length() < 1e-3, "{before} {after}");
-        let (scale, moved) = zoom_step(1.0, centre, offset, -2.0);
+        let (scale, moved) = zoom_step(1.0, centre, offset, -2.0, step);
         assert!(scale > 1.0);
         assert!((before - (moved + offset * scale)).length() < 1e-3);
     }
 
     #[test]
     fn zoom_is_clamped_and_stops_moving_at_the_limit() {
-        let (scale, centre) = zoom_step(MIN_ZOOM, Vec2::ZERO, Vec2::new(50.0, 50.0), 3.0);
+        let o = Vec2::new(50.0, 50.0);
+        let (scale, centre) = zoom_step(MIN_ZOOM, Vec2::ZERO, o, 3.0, STEP);
         assert_eq!(scale, MIN_ZOOM);
         assert_eq!(centre, Vec2::ZERO);
-        let (scale, centre) = zoom_step(MAX_ZOOM, Vec2::ZERO, Vec2::new(50.0, 50.0), -3.0);
+        let (scale, centre) = zoom_step(MAX_ZOOM, Vec2::ZERO, o, -3.0, STEP);
         assert_eq!(scale, MAX_ZOOM);
         assert_eq!(centre, Vec2::ZERO);
-        let (scale, _) = zoom_step(1.0, Vec2::ZERO, Vec2::ZERO, 100.0);
+        let (scale, _) = zoom_step(1.0, Vec2::ZERO, Vec2::ZERO, 100.0, STEP);
         assert_eq!(scale, MIN_ZOOM);
     }
 
     #[test]
     fn mouse_lines_and_trackpad_pixels_both_make_notches() {
-        assert_eq!(scroll_notches(1.0, MouseScrollUnit::Line), 1.0);
-        assert_eq!(scroll_notches(-2.0, MouseScrollUnit::Line), -2.0);
+        let px = feel::Feel::default().trackpad_pixels as f32;
+        assert_eq!(px, 40.0);
+        assert_eq!(scroll_notches(1.0, MouseScrollUnit::Line, px), 1.0);
+        assert_eq!(scroll_notches(-2.0, MouseScrollUnit::Line, px), -2.0);
+        assert_eq!(scroll_notches(px, MouseScrollUnit::Pixel, px), 1.0);
+        assert_eq!(scroll_notches(px / 4.0, MouseScrollUnit::Pixel, px), 0.25);
         assert_eq!(
-            scroll_notches(PIXELS_PER_NOTCH, MouseScrollUnit::Pixel),
-            1.0
-        );
-        assert_eq!(
-            scroll_notches(PIXELS_PER_NOTCH / 4.0, MouseScrollUnit::Pixel),
-            0.25
-        );
-        assert_eq!(
-            scroll_notches(5000.0, MouseScrollUnit::Pixel),
+            scroll_notches(5000.0, MouseScrollUnit::Pixel, px),
             MAX_NOTCHES_PER_FRAME
         );
         assert_eq!(
-            scroll_notches(-50.0, MouseScrollUnit::Line),
+            scroll_notches(-50.0, MouseScrollUnit::Line, px),
             -MAX_NOTCHES_PER_FRAME
         );
+        assert_eq!(
+            scroll_notches(40.0, MouseScrollUnit::Pixel, 80.0),
+            0.5,
+            "a bigger setting is a slower trackpad"
+        );
+    }
+
+    #[test]
+    fn plus_and_minus_keys_zoom_by_a_notch_and_cancel_each_other() {
+        assert_eq!(zoom_key_notches(true, false), 1.0);
+        assert_eq!(zoom_key_notches(false, true), -1.0);
+        assert_eq!(zoom_key_notches(true, true), 0.0);
+        assert_eq!(zoom_key_notches(false, false), 0.0);
+    }
+
+    #[test]
+    fn the_settings_panel_is_reachable_and_each_row_cycles_and_is_kept() {
+        assert!(
+            bar_buttons()
+                .iter()
+                .any(|b| b.0 == Action::Panel(Panel::Settings))
+        );
+        assert!(
+            KEYS.iter()
+                .any(|k| (k.1, k.2) == (KeyCode::F11, Action::Panel(Panel::Settings)))
+        );
+        let mut sim = new_sim(1, AREA);
+        let mut view = test_view();
+        let dir = std::env::temp_dir().join(format!("rl-settings-{}", std::process::id()));
+        view.feel_dir = Some(dir.clone());
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::Settings));
+        assert_eq!(view.panel, Some(Panel::Settings));
+        let rows = side_rows(&sim, &view);
+        assert_eq!(rows[0][0].1, "Settings (F11)");
+        assert_eq!(rows[1][0].1, "Zoom step: 5%");
+        assert_eq!(rows[2][0].1, "Trackpad: 40 px a notch");
+        let click = rows[1][0].0.expect("zoom step is a button");
+        dispatch(&mut view, &mut sim, click);
+        assert_eq!(view.feel.zoom_step, 10);
+        let click = rows[2][0].0.expect("trackpad is a button");
+        dispatch(&mut view, &mut sim, click);
+        assert_eq!(view.feel.trackpad_pixels, 80);
+        let rows = side_rows(&sim, &view);
+        assert_eq!(rows[1][0].1, "Zoom step: 10%");
+        assert_eq!(rows[2][0].1, "Trackpad: 80 px a notch");
+        assert_eq!(feel::Feel::load(&dir), view.feel, "kept for next time");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -5937,11 +6094,11 @@ mod tests {
                 .into_iter()
                 .find(|r| r[0].1.starts_with(kind.label()))
                 .unwrap_or_else(|| panic!("no row for {kind:?}"));
-            assert_eq!(row.len(), if kind.urgent() { 2 } else { 1 });
+            assert_eq!(row.len(), if kind.can_pause() { 2 } else { 1 });
             let before = sim.watch.settings().clone();
             dispatch(&mut view, &mut sim, row[0].0.expect("filter is a button"));
             assert_ne!(sim.watch.settings().shows(kind), before.shows(kind));
-            if kind.urgent() {
+            if kind.can_pause() {
                 let click = row[1].0.expect("pause is a button");
                 dispatch(&mut view, &mut sim, click);
                 assert_ne!(sim.watch.settings().pauses(kind), before.pauses(kind));
@@ -6086,6 +6243,8 @@ mod tests {
             zoom: 1.0,
             zoom_request: None,
             zoom_notches: 0.0,
+            feel: feel::Feel::default(),
+            feel_dir: None,
             stamps: stamps::starter(),
             stamp: 0,
             status: None,
@@ -6703,6 +6862,28 @@ mod tests {
             cost_text(Piece::Mechanism(MechKind::Trap)),
             "1 mechanism + 1 metal"
         );
+    }
+
+    #[test]
+    fn the_clean_orders_are_buttons_in_orders_and_a_drag_marks_or_unmarks_gore() {
+        let orders = CATEGORIES
+            .iter()
+            .find(|c| c.0 == Category::Orders)
+            .expect("orders category");
+        let area = Area::new(Pos::new(0, 0, 0), Pos::new(2, 2, 0));
+        let mut view = test_view();
+        for (on, label) in [(true, "Clean"), (false, "Unmark cleaning")] {
+            let tool = Tool::Clean(on);
+            assert!(orders.2.iter().any(|&(t, l)| t == tool && l == label));
+            view.act(Action::Pick(tool));
+            assert_eq!(view.tool, tool);
+            assert_eq!(tool.name(), label);
+            assert_eq!(
+                view.command(area),
+                Some(Command::MarkGore { area, on }),
+                "a drag with {label} sends the order"
+            );
+        }
     }
 
     #[test]
