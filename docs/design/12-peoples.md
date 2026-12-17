@@ -100,6 +100,7 @@ Every people names its people, its places and the things it makes in its own ton
 - **Each tongue is real enough to mean something.** A small dictionary of roots (stone, river, star, iron, home, old, red...) with rules for putting them together, so "Silverwater" in Men's speech has an elvish and a dwarvish form, and a translation can be shown on hover. Names are built from roots, not random syllables.
 - **What gets named in it.** People (given and family or clan names), settlements, realms, the things they make (artifacts, books, masterwork items), and later places on the map named by whoever lives nearest.
 - **Goblins.** Names are new to goblins and mean little to them. The words Men called them by stuck and became their names, so goblin names are crude English: some meant as jokes, some plain insults. Warrens and goblin realms are named the same way. Kept crude, not hateful: no slurs, nothing about real-world groups.
+- **Demons.** Demons are named in a dark tongue of their own, the speech of the underworld: harsh, old and heavy, nothing like goblin English. It is invented for Ring Legends like the other tongues. Tolkien's Black Speech is his; we take neither its name nor its words (Ryan asked for black speech; this is our own version of that idea).
 - **Mixed families.** A child is named in the tongue of the people they take (see Mixed families); a family name passes on as it is.
 - **Determinism.** Names stay seeded as now, from the history seed.
 
