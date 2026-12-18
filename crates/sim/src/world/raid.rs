@@ -12,7 +12,7 @@ use super::World;
 use super::wealth::{item_value, unit_value};
 use crate::{
     Allegiance, DAY_TICKS, Event, Happened, Home, Id, ItemKind, MaterialId, Party, PartyId,
-    PersonId, Pos, Purpose, Quality, Rng, SEASON_TICKS, SettlementId, YEAR_TICKS,
+    PersonId, Pos, Purpose, Quality, Rng, SettlementId, YEAR_TICKS,
 };
 
 const RAID_SALT: u64 = 0x1f83_d9ab_fb41_bd6b;
@@ -45,6 +45,9 @@ pub const LORE_SPAN: u64 = 3 * YEAR_TICKS;
 /// enough to go a long way round, small enough to cross when there is no
 /// other way.
 pub const LORE_DREAD: u32 = 500;
+/// How long a settlement waits after its band gets home (or all fall)
+/// before it may raid again, so each raids at most once a year.
+pub const RAID_REST: u64 = YEAR_TICKS;
 /// Standing a faction loses with the colony each time its band comes
 /// onto the map, so raids feed a feud.
 pub const RAID_ANGER: i8 = 3;
@@ -318,13 +321,9 @@ impl World {
             survivors,
             loot: band.loot.min(u64::from(u32::MAX)) as u32,
         });
-        let lost = band.size - survivors;
-        let rest = if lost * 2 >= band.size {
-            YEAR_TICKS
-        } else {
-            SEASON_TICKS
-        };
-        self.raid_rest.insert(band.from, self.tick + rest);
+        // Covers a band that all fell, and the walk home; settle_raid
+        // starts the rest again when the survivors get there.
+        self.raid_rest.insert(band.from, self.tick + RAID_REST);
         if survivors == 0 {
             return;
         }
@@ -407,7 +406,7 @@ impl World {
     }
 
     /// Survivors reach home with their loot.
-    fn settle_raid(&mut self, party: &Party) {
+    pub(super) fn settle_raid(&mut self, party: &Party) {
         let faction = self.world_map.settlements[usize::from(party.from)].faction;
         for &p in &party.members {
             self.people
@@ -415,6 +414,7 @@ impl World {
         }
         let loot = self.road_loot.remove(&party.id).unwrap_or(0);
         *self.plunder.entry(party.from).or_default() += loot;
+        self.raid_rest.insert(party.from, self.tick + RAID_REST);
         self.events.push(Event::RaidHome {
             party: party.id,
             from: party.from,

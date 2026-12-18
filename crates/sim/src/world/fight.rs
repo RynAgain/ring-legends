@@ -664,17 +664,29 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_settlement_rests_longer_after_losing_half_its_band() {
-        let rest = |lost: bool| {
-            let mut w = scene(0, 2);
-            w.bands[0].size = if lost { 4 } else { 3 };
-            w.bands[0].gone = w.raiders.iter().map(|(_, r)| r.person).collect();
-            let band = w.bands.remove(0);
-            w.band_leaves(band);
-            w.raid_rest[&1] - w.tick
-        };
-        assert_eq!(rest(true), crate::YEAR_TICKS);
-        assert_eq!(rest(false), crate::SEASON_TICKS);
+    fn a_settlement_rests_a_year_from_when_its_band_gets_home() {
+        let mut w = scene(0, 2);
+        w.bands[0].gone = w.raiders.iter().map(|(_, r)| r.person).collect();
+        let band = w.bands.remove(0);
+        w.band_leaves(band);
+        assert_eq!(
+            w.raid_rest[&1] - w.tick,
+            crate::YEAR_TICKS,
+            "while walking home"
+        );
+        let party = w.world_map.parties.pop().expect("walking home");
+        w.tick += 3 * crate::SEASON_TICKS;
+        w.settle_raid(&party);
+        assert_eq!(w.raid_rest[&1] - w.tick, crate::YEAR_TICKS);
+    }
+
+    #[test]
+    fn a_band_that_all_fell_rests_its_settlement_a_year() {
+        let mut w = scene(0, 2);
+        let band = w.bands.remove(0);
+        w.band_leaves(band);
+        assert_eq!(w.raid_rest[&1] - w.tick, crate::YEAR_TICKS);
+        assert!(w.world_map.parties.is_empty());
     }
 
     #[test]
