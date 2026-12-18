@@ -144,33 +144,6 @@ impl World {
             .any(|m| matches!(m, Mech::Lever(l) if l.links.contains(&p)))
     }
 
-    /// Tells the searches which tiles citizens shun: a trap or a piston's
-    /// reach that a lever drives. The colony built them all, so every
-    /// citizen knows them; they are crossed only when there is no other
-    /// way.
-    pub(super) fn refresh_hazards(&mut self) {
-        let mut tiles = Vec::new();
-        if !self.mechs.is_empty() {
-            let driven: BTreeSet<Pos> = self
-                .mechs
-                .values()
-                .filter_map(|m| match m {
-                    Mech::Lever(l) => Some(l.links.iter().copied()),
-                    _ => None,
-                })
-                .flatten()
-                .collect();
-            for &p in &driven {
-                match self.mechs.get(&p) {
-                    Some(Mech::Trap(_)) => tiles.push(p),
-                    Some(Mech::Piston(pi)) => tiles.extend(self.piston_zone(p, pi)),
-                    _ => {}
-                }
-            }
-        }
-        self.search.set_hazards(&self.map, tiles);
-    }
-
     /// Whether the tile can take the piece: floor, or for a bridge also
     /// water or a gap with something under it.
     pub(super) fn site_ground(&self, p: Pos, piece: Piece) -> bool {
@@ -816,6 +789,26 @@ mod tests {
         w.spring_traps();
         assert!(w.raiders.is_empty(), "a second hit kills it");
         assert!(w.events.contains(&Event::TrapSprung { at }));
+    }
+
+    #[test]
+    fn a_citizen_on_another_trap_while_a_raider_springs_one_is_unhurt_and_it_stays_armed() {
+        let (mut w, at) = trapped();
+        let other = at.offset(1, 0, 0);
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(other),
+            kind: MechKind::Trap,
+        });
+        w.submit(Command::SpawnCitizen { at: other });
+        w.apply_pending();
+        assert!(w.mechs.contains_key(&other), "the second trap fits");
+        w.spring_traps();
+        assert_eq!(raider_health(&w), HEALTH - TRAP_DAMAGE, "the raider's trap");
+        assert!(w.citizens.iter().all(|(_, c)| c.wounds == 0));
+        let Some(Mech::Trap(t)) = w.mechs.get(&other) else {
+            panic!("a trap");
+        };
+        assert_eq!(t.ready_at, 0, "the citizen's trap never fired");
     }
 
     #[test]

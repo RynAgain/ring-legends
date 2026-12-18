@@ -333,7 +333,7 @@ impl World {
         let edge = |p: Pos| p.x == 0 || p.y == 0 || p.x == size.0 - 1 || p.y == size.1 - 1;
         let found = self
             .search
-            .best_unwary(map, pos, &mut path, 0, |p| edge(p).then_some((0, ())));
+            .best(map, pos, &mut path, 0, |p| edge(p).then_some((0, ())));
         if found.is_some() {
             self.raiders.get_mut(id).expect("live").path = path;
         } else if age >= RAID_STAY + RAID_GRACE {
@@ -408,7 +408,7 @@ impl World {
             .map(|(_, it)| it.at)
             .collect();
         let (piles, map) = (&self.piles, &self.map);
-        let found = self.search.best_unwary(map, pos, &mut path, 0, |p| {
+        let found = self.search.best(map, pos, &mut path, 0, |p| {
             let goods = piles.get(&p).is_some_and(|pile| {
                 pile.amount > pile.reserved && super::wealth::unit_value(pile.material) > 0
             });
@@ -416,7 +416,7 @@ impl World {
         });
         if found.is_none() {
             let folk: BTreeSet<Pos> = self.citizens.iter().map(|(_, c)| c.pos).collect();
-            let found = self.search.best_unwary(&self.map, pos, &mut path, 0, |p| {
+            let found = self.search.best(&self.map, pos, &mut path, 0, |p| {
                 folk.contains(&p).then_some((0, ()))
             });
             if found.is_some() && !path.is_empty() {
@@ -799,7 +799,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_leaving_raider_walks_straight_over_a_linked_trap_that_citizens_go_round() {
+    fn a_leaving_raider_walks_straight_over_a_linked_trap() {
         let trap = Pos::new(5, 5, Z);
         let mut w = lane_with_a_linked_trap();
         let mut stepped = false;
@@ -809,7 +809,11 @@ pub(super) mod tests {
         }
         assert!(w.raiders.iter().next().is_none(), "the raider got away");
         assert!(stepped, "the raider took the short way over the trap");
+    }
 
+    #[test]
+    fn a_citizen_walks_straight_over_a_linked_colony_trap_unhurt() {
+        let trap = Pos::new(5, 5, Z);
         let mut w = lane_with_a_linked_trap();
         let id = w.raiders.id_at(0).unwrap();
         w.raiders.remove(id);
@@ -831,6 +835,36 @@ pub(super) mod tests {
             }
         }
         assert!(w.citizens.iter().any(|(_, c)| c.pos.x <= 1), "got there");
-        assert!(!stepped, "the citizen went round the trap");
+        assert!(stepped, "the citizen took the short way over the trap");
+        assert!(w.citizens.iter().all(|(_, c)| c.wounds == 0), "unhurt");
+        let Some(crate::Mech::Trap(t)) = w.mechs.get(&trap) else {
+            panic!("the trap is still there");
+        };
+        assert_eq!(t.ready_at, 0, "never set off, still armed");
+        assert!(
+            !w.events
+                .iter()
+                .any(|e| matches!(e, Event::TrapSprung { .. }))
+        );
+    }
+
+    #[test]
+    fn a_leaving_raider_is_hurt_crossing_a_colony_trap_no_lever_drives() {
+        let (trap, lever) = (Pos::new(5, 5, Z), Pos::new(12, 5, Z));
+        let mut w = lane_with_a_linked_trap();
+        w.submit(Command::LinkLever {
+            lever,
+            target: trap,
+            on: false,
+        });
+        w.apply_pending();
+        let id = w.raiders.id_at(0).unwrap();
+        let start = w.raiders.get(id).unwrap().health;
+        let mut hurt = false;
+        for _ in 0..400 {
+            w.step();
+            hurt |= w.raiders.iter().any(|(_, r)| r.health < start);
+        }
+        assert!(hurt, "the trap hurt the raider");
     }
 }
