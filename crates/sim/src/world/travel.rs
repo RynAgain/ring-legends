@@ -70,11 +70,11 @@ impl World {
         }
     }
 
-    /// Whether the settlement is a warren whose faction a demon rules: its
+    /// Whether the settlement is a warren or camp whose faction a demon rules: its
     /// people do not leave while the demon lives (see 14, step 7).
     fn demon_rules(&self, settlement: SettlementId) -> bool {
         let town = &self.world_map.settlements[usize::from(settlement)];
-        town.kind == SettlementKind::Warren
+        town.kind.is_goblin()
             && self.world_map.factions[usize::from(town.faction)]
                 .ruler
                 .filter(|&r| (r as usize) < self.people.len())

@@ -350,6 +350,7 @@ fn place_head(names: &Names, p: SettlementId) -> Vec<Row> {
     let s = &names.settlements[usize::from(p)];
     let what = match s.kind {
         SettlementKind::Warren => "A warren",
+        SettlementKind::Camp => "A camp",
         _ => "A town",
     };
     let mut rows = vec![heading(s.name.clone())];

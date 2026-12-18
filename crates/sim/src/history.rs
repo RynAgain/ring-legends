@@ -93,6 +93,21 @@ pub enum Happened {
         realm: FactionId,
         kind: TreatyKind,
     },
+    /// A band left a warren and pitched a goblin camp on free ground, which
+    /// joined the warren's realm.
+    CampFounded {
+        place: SettlementId,
+        from: SettlementId,
+        people: u16,
+    },
+    /// A road was finished between two places, `regions` long, `bridges`
+    /// of them over rivers.
+    RoadBuilt {
+        from: SettlementId,
+        to: SettlementId,
+        regions: u16,
+        bridges: u16,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -215,6 +230,8 @@ impl Happened {
             Happened::TreatySigned { realm: f, .. } | Happened::TreatyEnded { realm: f, .. } => {
                 who == Subject::Colony || realm(f)
             }
+            Happened::CampFounded { place: p, from, .. } => place(p) || place(from),
+            Happened::RoadBuilt { from, to, .. } => place(from) || place(to),
         }
     }
 }
@@ -325,7 +342,8 @@ impl Entry {
                 let folk = names.factions[usize::from(s.faction)].folk.name();
                 let (verb, what) = match s.kind {
                     SettlementKind::Warren => ("was dug by", "The warren of"),
-                    _ => ("was settled by", "The town of"),
+                    SettlementKind::Camp => ("was pitched by", "The camp of"),
+                    SettlementKind::Town => ("was settled by", "The town of"),
                 };
                 line.text(what)
                     .place(names, place)
@@ -464,6 +482,49 @@ impl Entry {
                 .text("and the")
                 .link("colony", Subject::Colony)
                 .text("ended."),
+            Happened::CampFounded {
+                place,
+                from,
+                people,
+            } => line
+                .text("A band of")
+                .text(plural(people, "goblin", "goblins"))
+                .text("left the warren of")
+                .place(names, from)
+                .text("and pitched the camp of")
+                .place(names, place)
+                .text("for the")
+                .realm(names, names.faction_of(place))
+                .text("."),
+            Happened::RoadBuilt {
+                from,
+                to,
+                regions,
+                bridges,
+            } => {
+                let line = if names.faction_of(from) == names.faction_of(to) {
+                    line.text("The")
+                        .realm(names, names.faction_of(from))
+                        .text("finished a road from")
+                        .place(names, from)
+                        .text("to")
+                        .place(names, to)
+                } else {
+                    line.text("A road was finished between")
+                        .place(names, from)
+                        .text("of the")
+                        .realm(names, names.faction_of(from))
+                        .text("and")
+                        .place(names, to)
+                        .text("of the")
+                        .realm(names, names.faction_of(to))
+                };
+                let over = match bridges {
+                    0 => String::new(),
+                    n => format!(", with {}", plural(n, "bridge", "bridges")),
+                };
+                line.text(format!(", {regions} regions long{over}."))
+            }
         }
         .0
     }

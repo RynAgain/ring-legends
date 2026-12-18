@@ -548,19 +548,26 @@ pub(crate) fn world_lines(world: &World) -> Vec<(Option<WorldPage>, String)> {
     let mut lines: Vec<(Option<WorldPage>, String)> =
         party_lines(world).into_iter().map(|l| (None, l)).collect();
     for (f, towns) in factions {
-        let n = towns.len();
-        let noun = if map.factions[f].is_warren() {
-            "warren"
+        let plural = |n: usize, noun: &str| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
+        let places = if map.factions[f].is_warren() {
+            let camps = towns
+                .iter()
+                .filter(|&&t| map.settlements[usize::from(t)].kind == sim::SettlementKind::Camp)
+                .count();
+            let mut said = plural(towns.len() - camps, "warren");
+            if camps > 0 {
+                said += &format!(", {}", plural(camps, "camp"));
+            }
+            said
         } else {
-            "town"
+            plural(towns.len(), "town")
         };
         lines.push((
             Some(WorldPage::Faction(f as sim::FactionId)),
             format!(
-                "{}: {}, {n} {noun}{}{}",
+                "{}: {}, {places}{}",
                 map.factions[f].name,
                 sim::standing(map.standing[f]),
-                if n == 1 { "" } else { "s" },
                 ruler_words(world, map.factions[f].ruler)
             ),
         ));

@@ -10,6 +10,7 @@ use crate::atlas::{Atlas, Biome, hash};
 use crate::names::{self, Tongue};
 use crate::party::Party;
 use crate::people::{Folk, Home, PersonId};
+use crate::road::{self, Road};
 use crate::treaty::{Treaty, TreatyKind};
 
 pub type SettlementId = u16;
@@ -54,6 +55,8 @@ pub enum SettlementKind {
     Town,
     /// A goblin warren, under hills and mountains.
     Warren,
+    /// A smaller goblin place a warren's spill-over founds nearby.
+    Camp,
 }
 
 impl SettlementKind {
@@ -62,7 +65,13 @@ impl SettlementKind {
         match self {
             SettlementKind::Town => "Town",
             SettlementKind::Warren => "Warren",
+            SettlementKind::Camp => "Camp",
         }
+    }
+
+    /// Warrens and camps: places of goblins.
+    pub fn is_goblin(self) -> bool {
+        self != SettlementKind::Town
     }
 }
 
@@ -310,7 +319,7 @@ pub fn place_warrens(atlas: &Atlas, towns: &[Settlement]) -> Vec<Settlement> {
 }
 
 /// How well a region suits a warren; none below the hills.
-fn warren_score(atlas: &Atlas, x: u32, y: u32) -> Option<u32> {
+pub(crate) fn warren_score(atlas: &Atlas, x: u32, y: u32) -> Option<u32> {
     let base = match atlas.get(x, y).biome {
         Biome::Hills => 3,
         Biome::Mountains => 2,
@@ -428,6 +437,15 @@ pub fn crossing_days(biome: Biome, river: bool) -> u8 {
     days + u8::from(river)
 }
 
+/// Days to cross a region by road: half the days of the biome, rounded up,
+/// and no extra day for a river, which the road bridges. A meadow, steppe or
+/// desert region is a day either way, so a road gains there only at rivers.
+pub fn road_days(biome: Biome) -> u8 {
+    crossing_days(biome, false)
+        .div_ceil(2)
+        .max(u8::from(!biome.is_water()))
+}
+
 /// What a colony knows of the world beyond its edge: the days to cross
 /// each region, the settlements and where the colony stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -459,16 +477,26 @@ pub struct WorldMap {
     pub next_party: u32,
     /// What the colony has agreed with factions.
     pub treaties: Vec<Treaty>,
+    /// The roads of the world; `days` already counts them.
+    pub roads: Vec<Road>,
 }
 
 impl WorldMap {
     pub fn new(atlas: &Atlas, site: (u32, u32)) -> WorldMap {
+        let on_road = road::grid(atlas.size, &atlas.roads);
         let mut map = WorldMap {
             size: atlas.size,
             days: atlas
                 .regions()
                 .iter()
-                .map(|r| crossing_days(r.biome, r.river))
+                .zip(&on_road)
+                .map(|(r, &road)| {
+                    if road {
+                        road_days(r.biome)
+                    } else {
+                        crossing_days(r.biome, r.river)
+                    }
+                })
                 .collect(),
             settlements: atlas.settlements.clone(),
             site,
@@ -488,6 +516,7 @@ impl WorldMap {
             parties: Vec::new(),
             next_party: 0,
             treaties: Vec::new(),
+            roads: atlas.roads.clone(),
         };
         map.days_away = map
             .settlements

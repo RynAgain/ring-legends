@@ -1583,6 +1583,12 @@ impl World {
             h.write(party.treaty.map_or(u64::MAX, |t| t as u64));
             h.write(party.agreed.map_or(2, u64::from));
         }
+        h.write(self.world_map.roads.len() as u64);
+        for road in &self.world_map.roads {
+            h.write(u64::from(road.from));
+            h.write(u64::from(road.to));
+            h.write(road.cells.len() as u64);
+        }
         for t in &self.world_map.treaties {
             h.write(u64::from(t.faction));
             h.write(t.kind as u64);

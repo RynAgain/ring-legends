@@ -117,6 +117,8 @@ pub struct Atlas {
     pub people: Register,
     /// The ruler of the first elf realm (see 15, Rulers).
     pub first_elven_king: Option<crate::PersonId>,
+    /// Roads built over the years of history, oldest first (see 14).
+    pub roads: Vec<crate::road::Road>,
 }
 
 /// What a site to settle offers, from its region and the ones around it.
@@ -143,6 +145,24 @@ pub enum Water {
 pub const WATER_REACH: i64 = 2;
 
 impl Atlas {
+    /// A number that changes whenever anything the world map draws
+    /// changes: a settlement (kind, place, realm, name), a road or bridge,
+    /// or a realm's list of places. The map redraws when it differs from
+    /// the one drawn last, whatever the town count did.
+    pub fn map_stamp(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.settlements.hash(&mut h);
+        for f in &self.factions {
+            f.towns.hash(&mut h);
+        }
+        for r in &self.roads {
+            (r.from, r.to, r.year).hash(&mut h);
+            r.cells.hash(&mut h);
+        }
+        h.finish()
+    }
+
     /// A world whose land and history both come from `seed`, with the
     /// default history length.
     pub fn generate(seed: u64, size: u32) -> Atlas {
@@ -207,6 +227,7 @@ impl Atlas {
             relations: Relations::default(),
             people: Register::default(),
             first_elven_king: None,
+            roads: Vec::new(),
         };
         let mut towns = place_towns(&atlas);
         let (mut factions, relations) = form_factions(seed, &mut towns);

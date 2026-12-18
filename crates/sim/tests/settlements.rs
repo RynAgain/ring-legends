@@ -65,7 +65,14 @@ fn every_town_has_people_and_couples_share_a_home() {
     let a = atlas(2);
     let reg = &a.people;
     let towns = a.settlements.len() as u16;
-    let later = founded(&a);
+    let mut later = founded(&a);
+    later.extend(
+        a.settlements
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.kind == SettlementKind::Camp)
+            .map(|(i, _)| i as u16),
+    );
     for t in 0..towns {
         let n = reg.living_at(Home::Town(t));
         if later.contains(&t) {
