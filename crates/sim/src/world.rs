@@ -1,6 +1,7 @@
 mod animals;
 mod build;
 mod burrow;
+mod climb;
 mod colony;
 mod craft;
 mod farm;
@@ -46,6 +47,8 @@ pub use build::{
     BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, ItemFetch, Part, Piece, Site,
 };
 pub use burrow::{Burrow, BurrowId};
+pub use climb::Climb;
+use climb::lift_of;
 pub use craft::{
     CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Workshop, WorkshopKind,
 };
@@ -91,6 +94,8 @@ pub const MOVE_TICKS: u32 = 3;
 pub const DIG_TICKS: u32 = 20;
 /// A hauler of this level or more walks a step faster with a load.
 pub const HAULING_STRIDE_LEVEL: u8 = 10;
+/// Most levels a step lifts a worker.
+pub const MAX_LIFT: u8 = 2;
 /// Job assignment runs every this many ticks.
 pub const ASSIGN_PERIOD: u64 = 10;
 
@@ -138,6 +143,9 @@ pub struct Citizen {
     pub burrow: Option<BurrowId>,
     /// Fire steps spent standing in flames, healing when out of them.
     pub burn: u8,
+    /// The stool or ladder they fetch, carry or stand on to reach work
+    /// above. It goes with a dig job or a build.
+    pub climb: Option<Climb>,
 }
 
 /// A child on the way.
@@ -168,14 +176,18 @@ impl Citizen {
             && self.forage.is_none()
             && self.pull.is_none()
             && self.envoy.is_none()
+            && self.climb.is_none()
     }
 
     /// The item the citizen has claimed, and whether they carry it.
     pub fn item_claim(&self) -> Option<(ItemId, bool)> {
-        self.carry.map(|k| (k.item, k.carrying)).or(self
-            .build
-            .and_then(|b| b.item)
-            .map(|f| (f.item, f.carrying)))
+        self.carry
+            .map(|k| (k.item, k.carrying))
+            .or(self
+                .build
+                .and_then(|b| b.item)
+                .map(|f| (f.item, f.carrying)))
+            .or(self.climb.map(|c| (c.item, c.carrying)))
     }
 }
 
@@ -262,6 +274,11 @@ pub enum Violation {
     RaidStalled {
         party: PartyId,
     },
+    /// A citizen stands up on a stool or ladder with no work to do there,
+    /// or the step is not under them.
+    StuckOnStep {
+        citizen: CitizenId,
+    },
 }
 
 impl fmt::Display for Violation {
@@ -303,6 +320,9 @@ impl fmt::Display for Violation {
             }
             Violation::RaidStalled { party } => {
                 write!(f, "raid band {party} has stayed past its time")
+            }
+            Violation::StuckOnStep { citizen } => {
+                write!(f, "citizen {citizen:?} is stuck up on a stool or ladder")
             }
             Violation::LaborTooYoung { citizen } => {
                 write!(
@@ -987,9 +1007,11 @@ impl World {
         if self.open_jobs() == 0 {
             return;
         }
+        let mut stock = self.free_steps();
+        let lift_any = stock.iter().map(|&s| lift_of(s)).max().unwrap_or(0);
         let has_work = self.regions_with(|w, mark| {
             for (_, job) in w.jobs.iter().filter(|(_, j)| j.is_open()) {
-                for p in work_spots(&w.map, job) {
+                for p in work_spots(&w.map, job, lift_any) {
                     mark(p);
                 }
             }
@@ -1022,14 +1044,23 @@ impl World {
             };
 
             let burrow = citizen.burrow;
+            let lift = self
+                .reach
+                .region(&self.map, start)
+                .map_or(0, |r| lift_of(stock[r as usize]));
             let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
             let held = burrow.and_then(|b| self.burrows.get(&b));
-            let (map, jobs, job_at, passed) =
-                (&self.map, &self.jobs, &self.job_at, &mut self.passed);
+            let (map, reach, jobs, job_at, passed) = (
+                &self.map,
+                &self.reach,
+                &self.jobs,
+                &self.job_at,
+                &mut self.passed,
+            );
             passed.clear();
             let found = self.search.best(map, start, &mut path, good_enough, |p| {
                 let before = passed.len();
-                open_jobs_workable_from(map, jobs, job_at, p, passed);
+                open_jobs_workable_from(map, reach, jobs, job_at, p, lift, passed);
                 if let Some(b) = held {
                     let mut i = before;
                     while i < passed.len() {
@@ -1064,9 +1095,26 @@ impl World {
                 }
                 r => r,
             };
-            let Some((_, (rank, job_id))) = found else {
+            let Some((spot, (rank, job_id))) = found else {
                 self.citizens.get_mut(cid).expect("live").path = path;
                 continue;
+            };
+            let job = self.jobs.get(job_id).expect("found jobs are live");
+            let up = if workable_from(&self.map, spot, job.target, job.kind, 0) {
+                None
+            } else {
+                rise_to(spot, job.target)
+            };
+            let climb = match up {
+                Some(up) => {
+                    let Some(item) = self.claim_step(cid, start, up, &mut path) else {
+                        self.citizens.get_mut(cid).expect("live").path = path;
+                        continue;
+                    };
+                    self.take_stock(&mut stock, item);
+                    Some(Climb::fetching(item, spot))
+                }
+                _ => None,
             };
             if let Some(r) = region {
                 let n = &mut self.regions[r].left[usize::from(rank)];
@@ -1078,6 +1126,7 @@ impl World {
             let citizen = self.citizens.get_mut(cid).expect("live");
             citizen.job = Some(job_id);
             citizen.path = path;
+            citizen.climb = climb;
             self.events.push(Event::JobAssigned {
                 job: job_id,
                 citizen: cid,
@@ -1126,6 +1175,10 @@ impl World {
             if !citizen.path.is_empty() {
                 continue;
             }
+            if citizen.climb.is_some() && self.work_climb(cid) {
+                continue;
+            }
+            let citizen = self.citizens.get(cid).expect("live");
             if citizen.haul.is_some() {
                 self.work_haul(cid);
                 continue;
@@ -1144,6 +1197,7 @@ impl World {
             }
             if citizen.build.is_some() {
                 self.work_build(cid);
+                self.settle_climb_if_done(cid);
                 continue;
             }
             if citizen.craft.is_some() {
@@ -1178,7 +1232,7 @@ impl World {
             };
             let at = citizen.pos;
             let job = self.jobs.get(job_id).expect("citizen jobs are live");
-            if !workable_from(&self.map, at, job.target, job.kind) {
+            if !workable_from(&self.map, at, job.target, job.kind, self.lift(cid)) {
                 self.abandon(cid);
                 continue;
             }
@@ -1188,6 +1242,7 @@ impl World {
             job.progress += 1;
             if job.progress >= needed {
                 self.finish(cid, job_id);
+                self.settle_climb_if_done(cid);
             }
         }
     }
@@ -1240,7 +1295,9 @@ impl World {
         }
         self.reach_version += 1;
         if let Some(goods) = yields {
-            let drop_at = if job.kind == DigKind::Channel {
+            let drop_at = if self.lift(cid) > 0 {
+                self.citizens.get(cid).expect("live").pos
+            } else if job.kind == DigKind::Channel {
                 job.target.down()
             } else {
                 job.target
@@ -1322,6 +1379,7 @@ impl World {
         self.drop_farm(cid);
         self.drop_forage(cid);
         self.drop_pull(cid);
+        self.drop_climb(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         citizen.errand = None;
@@ -1356,9 +1414,43 @@ impl World {
         });
         self.jobs
             .iter()
-            .filter(|(_, job)| !work_spots(&self.map, job).any(|p| self.in_regions(&homes, p)))
+            .filter(|(_, job)| {
+                !work_spots(&self.map, job, MAX_LIFT).any(|p| self.in_regions(&homes, p))
+            })
             .map(|(id, _)| id)
             .collect()
+    }
+
+    /// The step a job needs to be worked from and whether one is free:
+    /// None when it can be worked from the ground.
+    pub fn step_needed(&self, id: JobId) -> Option<(ItemKind, bool)> {
+        let job = self.jobs.get(id)?;
+        let homes = self.regions_with(|w, mark| {
+            for (_, c) in w.citizens.iter() {
+                mark(c.pos);
+            }
+        });
+        let from = |lift| work_spots(&self.map, job, lift).any(|p| self.in_regions(&homes, p));
+        let up = if from(0) {
+            return None;
+        } else if from(1) {
+            1
+        } else if from(2) {
+            2
+        } else {
+            return None;
+        };
+        let stock = self.free_steps();
+        let free = homes
+            .iter()
+            .enumerate()
+            .any(|(r, &home)| home && stock[r][up - 1..].iter().any(|&n| n > 0));
+        let kind = if up == 1 {
+            ItemKind::Stool
+        } else {
+            ItemKind::Ladder
+        };
+        Some((kind, free))
     }
 
     /// A table by region label, set for every region `mark` is called on.
@@ -1442,6 +1534,13 @@ impl World {
             ];
             if roles.iter().filter(|&&r| r).count() > 1 {
                 return Err(Violation::CitizenBusyTwice { citizen: cid });
+            }
+            if let Some(k) = c.climb
+                && k.up
+                && (c.job.is_none() && c.build.is_none()
+                    || self.items.get(k.item).is_none_or(|i| i.at != c.pos))
+            {
+                return Err(Violation::StuckOnStep { citizen: cid });
             }
         }
         for (animal, a) in self.animals.iter() {
@@ -1793,6 +1892,15 @@ impl World {
             if let Some(f) = c.build.and_then(|b| b.item) {
                 h.write(u64::from(f.item.index()) << 1 | u64::from(f.carrying));
             }
+            if let Some(k) = c.climb {
+                h.write(
+                    u64::from(k.item.index()) << 2 | u64::from(k.carrying) << 1 | u64::from(k.up),
+                );
+                h.pos(k.spot);
+            }
+            if let Some(q) = c.build.and_then(|b| b.up) {
+                h.pos(q);
+            }
         }
         for (id, a) in self.animals.iter() {
             h.write(u64::from(id.index()) << 32 | u64::from(id.generation()));
@@ -1877,9 +1985,11 @@ impl World {
 /// from the stair directly above it.
 fn open_jobs_workable_from(
     map: &Map,
+    reach: &Reach,
     jobs: &Store<Job>,
     job_at: &BTreeMap<Pos, JobId>,
     p: Pos,
+    lift: u8,
     out: &mut Vec<(u8, JobId)>,
 ) {
     const AROUND: [(i32, i32, i32); 9] = [
@@ -1902,10 +2012,51 @@ fn open_jobs_workable_from(
             continue;
         };
         let job = jobs.get(job_id).expect("job_at points at live jobs");
-        if job.is_open() && workable_from(map, p, target, job.kind) {
+        if job.is_open() && workable_from(map, p, target, job.kind, 0) {
             out.push((job.priority.index() as u8, job_id));
         }
     }
+    if lift > 0 {
+        open_jobs_above(map, reach, jobs, job_at, p, lift, out);
+    }
+}
+
+/// Open jobs up to `lift` levels above `p` that nobody reaches from the
+/// ground, which a step would let a worker at `p` work.
+fn open_jobs_above(
+    map: &Map,
+    reach: &Reach,
+    jobs: &Store<Job>,
+    job_at: &BTreeMap<Pos, JobId>,
+    p: Pos,
+    lift: u8,
+    out: &mut Vec<(u8, JobId)>,
+) {
+    let Some(region) = reach.region(map, p) else {
+        return;
+    };
+    for dz in 1..=i32::from(lift) {
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let target = p.offset(dx, dy, dz);
+                if !map.get(target).is_some_and(Tile::designated) {
+                    continue;
+                }
+                let Some(&job_id) = job_at.get(&target) else {
+                    continue;
+                };
+                let job = jobs.get(job_id).expect("job_at points at live jobs");
+                if job.is_open() && !grounded_in(map, reach, job, region) {
+                    out.push((job.priority.index() as u8, job_id));
+                }
+            }
+        }
+    }
+}
+
+/// Whether `job` can be worked from the ground in `region`.
+fn grounded_in(map: &Map, reach: &Reach, job: &Job, region: u32) -> bool {
+    work_spots(map, job, 0).any(|q| reach.region(map, q) == Some(region))
 }
 
 /// Open jobs left by rank in a region one search covered.
@@ -1941,17 +2092,36 @@ fn neighbours_3d(p: Pos) -> impl Iterator<Item = Pos> {
     })
 }
 
-/// Tiles a citizen could stand on to work `job`.
-fn work_spots<'a>(map: &'a Map, job: &Job) -> impl Iterator<Item = Pos> + 'a {
+/// Tiles a citizen could stand on to work `job`, with a step that lifts
+/// `lift` levels.
+fn work_spots<'a>(map: &'a Map, job: &Job, lift: u8) -> impl Iterator<Item = Pos> + 'a {
     let (target, kind) = (job.target, job.kind);
-    neighbours_3d(target).filter(move |&p| map.walkable(p) && workable_from(map, p, target, kind))
+    (-i32::from(lift)..=1).flat_map(move |dz| {
+        (-1..=1).flat_map(move |dy| {
+            (-1..=1)
+                .map(move |dx| target.offset(dx, dy, dz))
+                .filter(move |&p| {
+                    p != target && map.walkable(p) && workable_from(map, p, target, kind, lift)
+                })
+        })
+    })
 }
 
-fn workable_from(map: &Map, at: Pos, target: Pos, kind: DigKind) -> bool {
+/// Levels `target` lies above `at` when it is within one tile sideways.
+fn rise_to(at: Pos, target: Pos) -> Option<u8> {
+    let up = target.z - at.z;
+    ((1..=2).contains(&up) && (target.x - at.x).abs() <= 1 && (target.y - at.y).abs() <= 1)
+        .then_some(up as u8)
+}
+
+/// Whether a worker at `at` can work `target`, standing on a step that
+/// lifts `lift` levels (0 for none).
+fn workable_from(map: &Map, at: Pos, target: Pos, kind: DigKind, lift: u8) -> bool {
     at.touches_horizontally(target)
         || (kind == DigKind::Stair
             && at == target.up()
             && map.get(at).is_some_and(|t| t.shape() == Shape::Stair))
+        || rise_to(at, target).is_some_and(|up| up <= lift)
 }
 
 struct Fnv(u64);

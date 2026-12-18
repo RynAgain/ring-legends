@@ -355,13 +355,26 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             dig_name(job.kind),
             job.priority.level(),
             if lost.contains(&id) {
-                ", no citizen can reach it"
+                ", no citizen can reach it".to_string()
+            } else if let Some((kind, free)) =
+                world.step_needed(id).filter(|_| job.worker.is_none())
+            {
+                let name = if kind == ItemKind::Stool {
+                    "stool"
+                } else {
+                    "ladder"
+                };
+                if free {
+                    format!(", needs a {name}")
+                } else {
+                    format!(", needs a {name}, none free, waits")
+                }
             } else if job.blueprint {
-                ", planned only"
+                ", planned only".to_string()
             } else if job.worker.is_some() {
-                ", being worked"
+                ", being worked".to_string()
             } else {
-                ""
+                String::new()
             }
         );
     }
@@ -407,6 +420,17 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
                     format!("{} steps away", c.path.len())
                 }
             );
+            if let Some(k) = c.climb {
+                let name = world.items().get(k.item).map_or("step", |i| match i.kind {
+                    ItemKind::Stool => "stool",
+                    _ => "ladder",
+                });
+                s += &match (k.up, k.carrying) {
+                    (true, _) => format!(", up on a {name}"),
+                    (false, true) => format!(", carrying a {name}"),
+                    (false, false) => format!(", fetching a {name}"),
+                };
+            }
         }
         None => match c.haul {
             Some(h) => {

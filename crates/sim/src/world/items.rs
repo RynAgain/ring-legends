@@ -32,17 +32,32 @@ pub enum ItemKind {
     /// A trigger and catch cut from stone, set into every lever, bridge
     /// and trap.
     Mechanism,
+    /// Lifts the worker one level to a job above.
+    Stool,
+    /// Lifts the worker up to two levels.
+    Ladder,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 6] = [
+    pub const ALL: [ItemKind; 8] = [
         ItemKind::Chair,
         ItemKind::Table,
         ItemKind::Barrel,
         ItemKind::Pick,
         ItemKind::Axe,
         ItemKind::Mechanism,
+        ItemKind::Stool,
+        ItemKind::Ladder,
     ];
+
+    /// Levels the item lifts a worker; 0 for anything that is no step.
+    pub fn reach(self) -> u8 {
+        match self {
+            ItemKind::Stool => 1,
+            ItemKind::Ladder => 2,
+            _ => 0,
+        }
+    }
 }
 
 #[derive(
@@ -223,7 +238,7 @@ impl World {
         item
     }
 
-    fn item_room(&self, p: Pos) -> bool {
+    pub(super) fn item_room(&self, p: Pos) -> bool {
         has_room(&self.item_at, &self.items_bound, p)
     }
 
@@ -299,6 +314,7 @@ impl World {
         self.release_carries(|w, k| {
             k.to == p || (!k.carrying && w.items.get(k.item).expect("live").at == p)
         });
+        self.release_climbs_at(p);
         let items = &self.items;
         let fetching: Vec<CitizenId> = self
             .citizens
@@ -532,6 +548,10 @@ impl World {
     }
 }
 
-fn has_room(item_at: &BTreeMap<Pos, Vec<ItemId>>, bound: &BTreeMap<Pos, usize>, p: Pos) -> bool {
+pub(super) fn has_room(
+    item_at: &BTreeMap<Pos, Vec<ItemId>>,
+    bound: &BTreeMap<Pos, usize>,
+    p: Pos,
+) -> bool {
     item_at.get(&p).map_or(0, Vec::len) + bound.get(&p).copied().unwrap_or(0) < ITEMS_PER_TILE
 }
