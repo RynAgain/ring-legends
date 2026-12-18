@@ -4,7 +4,6 @@
 //! temperature from latitude and height. Only `+ - * /` and `sqrt` are used
 //! on floats, so a seed gives the same map on every machine.
 
-use crate::names_block::blocked;
 use crate::people::{HISTORY_YEARS, Register};
 use crate::settlement::{
     Faction, Relations, Settlement, form_factions, form_warren_factions, place_towns, place_warrens,
@@ -292,44 +291,9 @@ fn rank(water: Water) -> u8 {
     }
 }
 
-pub(crate) const ONSETS: [&str; 16] = [
-    "b", "d", "g", "k", "l", "m", "n", "r", "s", "t", "v", "th", "dr", "br", "kh", "sk",
-];
-pub(crate) const VOWELS: [&str; 9] = ["a", "e", "i", "o", "u", "ae", "ai", "ou", "y"];
-pub(crate) const CODAS: [&str; 9] = ["", "", "n", "r", "l", "th", "nd", "m", "st"];
-
-/// A name of two or three syllables from our own syllable tables.
+/// A world's name, or a town of Men's, from the seed.
 pub fn place_name(seed: u64) -> String {
-    place_name_after(seed, "")
-}
-
-/// Like [`place_name`], for a name that follows `before` ("Realm of"): the
-/// whole is checked against the blocked terms, and a hit draws again from a
-/// seed made from this one.
-pub fn place_name_after(seed: u64, before: &str) -> String {
-    (0..)
-        .map(|attempt| match attempt {
-            0 => seed,
-            n => hash(seed, 11, n, 0),
-        })
-        .map(place_name_once)
-        .find(|name| !blocked(&format!("{before}{name}")))
-        .expect("some name is clean")
-}
-
-fn place_name_once(seed: u64) -> String {
-    let pick = |k: i64, n: usize| (hash(seed, 10, k, 0) % n as u64) as usize;
-    let syllables = 2 + pick(0, 2);
-    let mut out = String::new();
-    for i in 0..syllables as i64 {
-        out.push_str(ONSETS[pick(1 + i * 3, ONSETS.len())]);
-        out.push_str(VOWELS[pick(2 + i * 3, VOWELS.len())]);
-        if i == syllables as i64 - 1 || pick(3 + i * 3, 3) == 0 {
-            out.push_str(CODAS[pick(3 + i * 3, CODAS.len())]);
-        }
-    }
-    out[..1].make_ascii_uppercase();
-    out
+    crate::names::place(crate::names::Tongue::Men, seed)
 }
 
 fn land_biome(height: u16, temperature: i8, rain: f32) -> Biome {

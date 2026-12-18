@@ -1,0 +1,73 @@
+//! Dwarves: an invented tongue of hard, short, stone words.
+
+use super::{Lang, r};
+
+pub(super) static LANG: Lang = Lang {
+    given_heads: &[
+        r("brak", "rock"),
+        r("tund", "deep"),
+        r("korv", "coal"),
+        r("hald", "hall"),
+        r("marg", "ore"),
+        r("gron", "granite"),
+        r("drum", "forge-fire"),
+        r("varn", "iron"),
+        r("torg", "anvil"),
+        r("bund", "vault"),
+        r("norg", "beard"),
+        r("skarn", "flint"),
+        r("ruk", "hard"),
+        r("vorg", "vein"),
+    ],
+    land_heads: &[
+        r("brak", "rock"),
+        r("gron", "granite"),
+        r("skarn", "flint"),
+        r("marg", "ore"),
+        r("korv", "coal"),
+        r("varn", "iron"),
+        r("tund", "deep"),
+        r("hald", "hall"),
+        r("vorg", "vein"),
+        r("kess", "salt"),
+    ],
+    male: &[
+        r("dak", "delver"),
+        r("bok", "keeper"),
+        r("tor", "smith"),
+        r("gram", "hammerer"),
+        r("mur", "miner"),
+        r("vak", "guard"),
+    ],
+    female: &[
+        r("da", "hearth"),
+        r("ga", "gem"),
+        r("ka", "delver"),
+        r("ma", "keeper"),
+        r("va", "shield"),
+        r("sa", "song"),
+    ],
+    family: &[
+        r("tak", "hammer"),
+        r("ruld", "anvil"),
+        r("kund", "chisel"),
+        r("drek", "forge"),
+        r("bram", "shield"),
+        r("gald", "gem"),
+        r("torn", "tunnel"),
+        r("stok", "smith"),
+    ],
+    place: &[
+        r("karn", "hold"),
+        r("gorm", "mine"),
+        r("dal", "deep hall"),
+        r("bruk", "gate"),
+        r("dun", "hall"),
+    ],
+    realm: &[
+        r("karnum", "kingdom"),
+        r("gormar", "holdings"),
+        r("drund", "realm"),
+    ],
+    realm_of: "Realm of",
+};

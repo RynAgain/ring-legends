@@ -334,6 +334,9 @@ fn realm_head(names: &Names, f: sim::FactionId) -> Vec<Row> {
         faction.folk.name(),
         faction.law.name()
     ))]);
+    if let Some(mean) = sim::names::realm_meaning(faction.folk.tongue(), &faction.name) {
+        rows.push(vec![plain(format!("The name means {mean}."))]);
+    }
     if let Some(ruler) = faction.ruler {
         rows.push(vec![plain("Ruled by"), person_link(names, ruler)]);
     }
@@ -359,6 +362,10 @@ fn place_head(names: &Names, p: SettlementId) -> Vec<Row> {
         )),
     ]);
     let faction = &names.factions[usize::from(s.faction)];
+    let tongue = faction.folk.tongue();
+    if let Some(mean) = sim::names::meaning(tongue, sim::names::Role::Place, &s.name) {
+        rows.push(vec![plain(format!("The name means {mean}."))]);
+    }
     if faction.towns.first() == Some(&p)
         && let Some(ruler) = faction.ruler
     {
@@ -388,6 +395,9 @@ fn person_head(names: &Names, id: sim::PersonId) -> Vec<Row> {
         None => life.push_str(&format!(", {} years old.", p.age(names.people.year))),
     }
     rows.push(vec![plain(life)]);
+    if let Some(mean) = p.name_meaning() {
+        rows.push(vec![plain(format!("{mean}."))]);
+    }
     rows.push(match p.home {
         Home::Town(t) => vec![plain("Lives in"), place_link(names, t)],
         Home::Colony => vec![plain("Lives in the"), link("colony", Subject::Colony)],
@@ -724,6 +734,43 @@ mod tests {
         assert_eq!(state.page(), Page::Of(Subject::Person(mother)));
         let rows = state.rows(&names, false);
         assert!(linked(&rows, |s| s == Subject::Person(id)).is_some());
+    }
+
+    #[test]
+    fn a_clicked_name_says_what_it_means_unless_it_is_goblin() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let says = |page: Page| {
+            let mut state = State::default();
+            state.apply(Act::Go(page), &names, false);
+            state
+                .rows(&names, false)
+                .iter()
+                .any(|r| text(r).contains("means "))
+        };
+        let (mut rooted, mut goblin) = (0, 0);
+        for id in 0..names.people.len() as u32 {
+            let p = names.people.get(id);
+            if p.folk == sim::Folk::Goblin && !p.demon {
+                assert!(!says(Page::Of(Subject::Person(id))));
+                goblin += 1;
+            } else if id % 7 == 0 {
+                assert!(says(Page::Of(Subject::Person(id))), "{}", p.name());
+                rooted += 1;
+            }
+        }
+        assert!(rooted > 0 && goblin > 0, "{rooted} {goblin}");
+        for (f, faction) in names.factions.iter().enumerate() {
+            let page = Page::Of(Subject::Realm(f as sim::FactionId));
+            assert_eq!(says(page), faction.folk != sim::Folk::Goblin);
+        }
+        let town = names
+            .settlements
+            .iter()
+            .position(|s| names.factions[usize::from(s.faction)].folk != sim::Folk::Goblin);
+        assert!(says(Page::Of(
+            Subject::Place(town.unwrap() as SettlementId)
+        )));
     }
 
     #[test]

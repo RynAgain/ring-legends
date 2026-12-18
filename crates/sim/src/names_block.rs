@@ -97,7 +97,6 @@ pub(crate) fn count() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::atlas::{CODAS, ONSETS, VOWELS};
 
     #[test]
     fn the_list_decodes_and_is_broad() {
@@ -116,24 +115,16 @@ mod tests {
         assert!(!blocked(""));
     }
 
-    /// Every syllable the generators build with (onset, vowel, coda), as
-    /// each of one to three would be joined.
+    /// Every root word of every tongue, as each would be joined.
     fn syllables() -> Vec<String> {
-        let mut out = Vec::new();
-        for o in ONSETS {
-            for v in VOWELS {
-                for c in CODAS {
-                    out.push(format!("{o}{v}{c}"));
-                }
-            }
-        }
+        let mut out = crate::names::all_root_words();
         out.sort();
         out.dedup();
         out
     }
 
     #[test]
-    fn the_list_catches_some_but_not_most_of_what_the_tables_can_spell() {
+    fn the_list_catches_some_but_not_most_of_what_the_roots_can_spell() {
         let all = syllables();
         let mut spelled = 0usize;
         let mut caught = 0usize;
@@ -146,7 +137,7 @@ mod tests {
         assert!(caught > 0, "nothing in the tables spells a blocked term");
         assert!(
             caught * 20 < spelled,
-            "{caught} of {spelled} two syllable words are blocked"
+            "{caught} of {spelled} two root words are blocked"
         );
     }
 

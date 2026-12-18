@@ -6,6 +6,7 @@ mod command;
 mod ground;
 mod history;
 mod map;
+pub mod names;
 mod names_block;
 mod party;
 mod path;
@@ -27,7 +28,7 @@ mod worldgen;
 
 pub use atlas::{
     ATLAS_SIZES, Atlas, Biome, HILLS_AT, MOUNTAINS_AT, Region, SEA_LEVEL, SiteInfo, WATER_REACH,
-    Water, place_name, place_name_after,
+    Water, place_name,
 };
 pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
 pub use ground::{Flora, Ground, SKY, Terrain};

@@ -6,9 +6,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::atlas::{CODAS, ONSETS, VOWELS, hash};
+use crate::atlas::hash;
 use crate::history::{Happened, History};
-use crate::names_block::blocked;
+use crate::names::{self, Role, Tongue};
 use crate::settlement::{FactionId, SettlementId, SuccessionLaw};
 use crate::skills::Skills;
 use crate::{Labors, Rng};
@@ -179,6 +179,32 @@ impl Person {
         format!("{} {}", self.given, self.family)
     }
 
+    /// The tongue the name is in: demons have their own.
+    pub fn tongue(&self) -> Tongue {
+        if self.demon {
+            Tongue::Demon
+        } else {
+            self.folk.tongue()
+        }
+    }
+
+    /// What the given and family names mean, as "Aldric means old ruler;
+    /// Hollowmere means hollow lake". None when neither has a meaning.
+    pub fn name_meaning(&self) -> Option<String> {
+        let tongue = self.tongue();
+        let parts: Vec<String> = [
+            (&self.given, Role::Given(self.sex)),
+            (&self.family, Role::Family),
+        ]
+        .into_iter()
+        .filter_map(|(word, role)| {
+            let mean = names::meaning(tongue, role, word)?;
+            Some(format!("{word} means {mean}"))
+        })
+        .collect();
+        (!parts.is_empty()).then(|| parts.join("; "))
+    }
+
     pub fn alive(&self) -> bool {
         self.gone.is_none()
     }
@@ -257,9 +283,9 @@ impl Register {
             let town = (i / GENESIS_PER_TOWN) as SettlementId;
             let (folk, allegiance) = towns[usize::from(town)];
             let sex = if i % 2 == 0 { Sex::Female } else { Sex::Male };
-            let syllables = 2 + rng.range_i32(0, 2) as usize;
-            let family = word(&mut rng, syllables, None);
-            let given = given_name(&mut rng, sex, &family);
+            let tongue = folk.tongue();
+            let family = names::family(tongue, &mut rng);
+            let given = names::given(tongue, &mut rng, sex, &family);
             let born = -rng.range_i32(PAIRING_AGE, 35);
             reg.people.push(Person {
                 given,
@@ -430,7 +456,12 @@ impl Register {
         let ancestry = self.get(family).folk;
         let allegiance = self.get(mother).allegiance;
         let person = Person {
-            given: given_name(rng, sex, &self.people[family as usize].family),
+            given: names::given(
+                ancestry.tongue(),
+                rng,
+                sex,
+                &self.people[family as usize].family,
+            ),
             family: self.people[family as usize].family.clone(),
             sex,
             folk: ancestry,
@@ -516,13 +547,7 @@ impl Register {
         home: Home,
         allegiance: Allegiance,
     ) -> PersonId {
-        let syllables = 2 + rng.range_i32(0, 2) as usize;
-        let given = loop {
-            let given = word_once(rng, syllables, Some(Sex::Male));
-            if !blocked(&format!("{given}the Undying")) && !blocked(&given) {
-                break given;
-            }
-        };
+        let given = names::given(Tongue::Demon, rng, Sex::Male, "the Undying");
         self.people.push(Person {
             given,
             family: "the Undying".to_owned(),
@@ -863,56 +888,10 @@ impl Register {
     }
 }
 
-/// A given name that, joined to `family` either way round, holds no blocked
-/// term; a hit draws again from the same stream.
-fn given_name(rng: &mut Rng, sex: Sex, family: &str) -> String {
-    loop {
-        let syllables = 1 + rng.range_i32(0, 2) as usize;
-        let given = word_once(rng, syllables, Some(sex));
-        if !blocked(&given)
-            && !blocked(&format!("{given}{family}"))
-            && !blocked(&format!("{family}{given}"))
-        {
-            return given;
-        }
-    }
-}
-
-/// A word from the shared syllable tables with no blocked term in it; a hit
-/// draws again from the same stream.
-fn word(rng: &mut Rng, syllables: usize, sex: Option<Sex>) -> String {
-    loop {
-        let out = word_once(rng, syllables, sex);
-        if !blocked(&out) {
-            return out;
-        }
-    }
-}
-
-/// Women's given names end on a vowel, men's on a consonant.
-fn word_once(rng: &mut Rng, syllables: usize, sex: Option<Sex>) -> String {
-    let mut pick = |n: usize| rng.range_i32(0, n as i32) as usize;
-    let mut out = String::new();
-    for i in 0..syllables {
-        out.push_str(ONSETS[pick(ONSETS.len())]);
-        out.push_str(VOWELS[pick(VOWELS.len())]);
-        let last = i == syllables - 1;
-        let coda = match (last, sex) {
-            (true, Some(Sex::Female)) => "",
-            (true, Some(Sex::Male)) => CODAS[2 + pick(CODAS.len() - 2)],
-            (true, None) => CODAS[pick(CODAS.len())],
-            (false, _) if pick(3) == 0 => CODAS[pick(CODAS.len())],
-            _ => "",
-        };
-        out.push_str(coda);
-    }
-    out[..1].make_ascii_uppercase();
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::names_block::blocked;
 
     const TEST_TOWNS: SettlementId = 6;
 
@@ -1010,7 +989,7 @@ mod tests {
         let mut r = Register::default();
         let mut person = |r: &mut Register, sex, mother, father| {
             r.people.push(Person {
-                given: given_name(&mut rng, sex, "Test"),
+                given: names::given(Tongue::Men, &mut rng, sex, "Test"),
                 family: "Test".into(),
                 sex,
                 folk: Folk::Men,
@@ -1083,52 +1062,48 @@ mod tests {
     }
 
     #[test]
-    fn a_blocked_draw_is_drawn_again_from_the_same_stream() {
-        let (seed, syllables) = (0..)
-            .flat_map(|s| [(s, 2), (s, 3)])
-            .find(|&(s, n)| blocked(&word_once(&mut Rng::new(s), n, None)))
-            .expect("the tables can spell a blocked term");
-        let (first, again) = (
-            word(&mut Rng::new(seed), syllables, None),
-            word(&mut Rng::new(seed), syllables, None),
-        );
-        assert_eq!(first, again, "the redraw is deterministic");
-        assert!(!blocked(&first));
-        assert_ne!(first, word_once(&mut Rng::new(seed), syllables, None));
-    }
-
-    #[test]
-    fn no_generated_name_holds_a_blocked_term() {
-        let mut rng = Rng::new(7);
-        for _ in 0..60_000 {
-            let syllables = 2 + rng.range_i32(0, 2) as usize;
-            let family = word(&mut rng, syllables, None);
-            for sex in [Sex::Female, Sex::Male] {
-                let given = given_name(&mut rng, sex, &family);
-                assert!(!blocked(&format!("{given} {family}")));
-                assert!(!blocked(&format!("{family}{given}")));
-            }
-        }
-        for seed in 0..60_000u64 {
-            for before in ["", "Realm of", "Warrens of"] {
-                let name = crate::atlas::place_name_after(seed, before);
-                assert!(!blocked(&format!("{before} {name}")));
-            }
-        }
+    fn a_demon_is_named_in_the_dark_tongue_and_holds_no_blocked_term() {
         let mut reg = Register::default();
         let mut rng = Rng::new(3);
-        let demon = reg.add_demon(&mut rng, Home::Town(0), Allegiance::Independent);
-        assert!(!blocked(&reg.get(demon).name()));
+        for _ in 0..200 {
+            let demon = reg.add_demon(&mut rng, Home::Town(0), Allegiance::Independent);
+            let p = reg.get(demon);
+            assert!(!blocked(&p.name()));
+            assert_eq!(p.tongue(), Tongue::Demon);
+            assert!(p.name_meaning().is_some_and(|m| !m.contains("Undying")));
+        }
     }
 
     #[test]
-    fn names_follow_the_syllable_rules() {
+    fn a_person_is_named_in_their_folks_tongue_and_can_say_what_it_means() {
+        let folks = [
+            (Folk::Men, true),
+            (Folk::Elf, true),
+            (Folk::Dwarf, true),
+            (Folk::Orc, true),
+            (Folk::Goblin, false),
+            (Folk::StagWildblood, true),
+        ];
+        for (folk, meant) in folks {
+            let reg = Register::seeded_lineage(5, &[(folk, Allegiance::Independent)]);
+            assert!(reg.people.iter().all(|p| p.folk == folk));
+            assert!(
+                reg.people
+                    .iter()
+                    .all(|p| p.name_meaning().is_some() == meant),
+                "{folk:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_follow_the_sex_rules() {
         let r = reg();
         for id in 0..r.len() as PersonId {
             let p = r.get(id);
             assert!(p.given.is_ascii() && p.family.is_ascii());
             let last = p.given.chars().last().unwrap();
-            assert_eq!("aeiouy".contains(last), p.sex == Sex::Female, "{}", p.given);
+            assert_eq!("aeiou".contains(last), p.sex == Sex::Female, "{}", p.given);
             if let Some(f) = p.father {
                 let m = p.mother.unwrap();
                 assert!(
