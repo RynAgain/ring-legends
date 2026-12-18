@@ -230,7 +230,8 @@ impl World {
         }
     }
 
-    /// Adds the walkable, unfarmed tiles of the area to the Gather zone,
+    /// Adds the walkable tiles of the area to the Gather zone (farmed ones too:
+    /// a plant there is cleared, but fallen fruit lying there is carried),
     /// or takes every tile of the area out of it.
     pub(super) fn set_gather(&mut self, area: Area, on: bool) {
         let Some(area) = area.clamped(self.map.size()) else {
@@ -241,7 +242,6 @@ impl World {
                 self.map
                     .get(p)
                     .is_some_and(|t| t.walkable() && t.revealed())
-                    && !self.farms.contains_key(&p)
                     && self.gather_zone.insert(p)
             } else {
                 self.gather_zone.remove(&p)

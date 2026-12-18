@@ -433,16 +433,56 @@ fn a_bush_that_loses_its_berries_mid_pick_makes_none() {
     assert!(w.plants()[&BUSH].picker.is_none(), "the picker gave up");
 }
 
-#[test]
-fn a_farm_plot_is_not_part_of_the_zone() {
-    let mut w = surface();
+fn farm(w: &mut World, at: Pos) {
     w.submit(Command::SetFarm {
-        area: Area::single(BUSH),
+        area: Area::single(at),
         on: true,
     });
     w.apply_pending();
+}
+
+#[test]
+fn a_gather_zone_can_be_painted_over_a_farm_plot_and_keeps_both() {
+    let mut w = surface();
+    farm(&mut w, BUSH);
     gather(&mut w, BUSH, true);
-    assert!(w.gather_zone().is_empty());
+    assert!(w.gather_zone().contains(&BUSH));
+    assert!(w.farms().contains_key(&BUSH));
+    let mut other = surface();
+    gather(&mut other, BUSH, true);
+    farm(&mut other, BUSH);
+    assert!(other.gather_zone().contains(&BUSH));
+    assert!(other.farms().contains_key(&BUSH));
+    gather(&mut w, BUSH, false);
+    assert!(w.farms().contains_key(&BUSH), "unpainting keeps the farm");
+}
+
+#[test]
+fn fruit_lying_on_a_farm_tile_in_the_zone_is_carried_by_the_gatherer() {
+    let mut w = surface();
+    let id = w.citizens().iter().next().unwrap().0;
+    w.submit(Command::SetLabors {
+        citizen: id,
+        labors: Labors::FARMING,
+    });
+    w.submit(Command::SetStockpile {
+        area: Area::new(Pos::new(14, 14, Z), Pos::new(15, 15, Z)),
+        on: true,
+    });
+    put(&mut w, BUSH, PlantKind::Pear);
+    run_to(&mut w, AUTUMN + 250 * 3);
+    assert!(
+        w.piles()
+            .get(&BUSH)
+            .is_some_and(|p| p.material == material::PEARS)
+    );
+    farm(&mut w, BUSH);
+    gather(&mut w, BUSH, true);
+    let later = w.tick() + 250 * 3;
+    run_to(&mut w, later);
+    assert!(!w.plants().contains_key(&BUSH), "the tree is cleared");
+    assert!(w.stock(material::PEARS) > 0, "carried off the farm tile");
+    assert!(w.farms().contains_key(&BUSH), "the farm stays");
 }
 
 #[test]

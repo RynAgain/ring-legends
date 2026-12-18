@@ -211,8 +211,14 @@ impl Atlas {
         let mut towns = place_towns(&atlas);
         let (mut factions, relations) = form_factions(seed, &mut towns);
         let mut warrens = place_warrens(&atlas, &towns);
-        let (goblin_factions, relations) =
-            form_warren_factions(seed, &mut warrens, towns.len(), factions.len(), &relations);
+        let (goblin_factions, relations) = form_warren_factions(
+            seed,
+            &mut warrens,
+            towns.len(),
+            factions.len(),
+            &relations,
+            &factions,
+        );
         factions.extend(goblin_factions);
         atlas.relations = relations;
         atlas.factions = factions;

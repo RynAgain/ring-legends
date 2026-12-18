@@ -220,3 +220,52 @@ fn towns_and_realms_are_named_in_their_folks_tongue() {
     }
     assert!(other_folk > 0);
 }
+
+fn assert_names_unique(a: &Atlas) {
+    let mut realms: Vec<&str> = a.factions.iter().map(|f| f.name.as_str()).collect();
+    realms.sort_unstable();
+    let count = realms.len();
+    realms.dedup();
+    assert_eq!(realms.len(), count, "two realms share a name");
+    let mut places: Vec<&str> = a.settlements.iter().map(|s| s.name.as_str()).collect();
+    places.sort_unstable();
+    let count = places.len();
+    places.dedup();
+    assert_eq!(places.len(), count, "two places share a name");
+}
+
+#[test]
+fn no_two_realms_or_places_of_a_world_share_a_name() {
+    for size in ATLAS_SIZES {
+        let seeds = if size == ATLAS_SIZES[0] { 40 } else { 6 };
+        for seed in 1..=seeds {
+            let years = HISTORY_LENGTHS[0];
+            let a = Atlas::generate_with(seed, seed * 7 + 1, size, years);
+            assert_names_unique(&a);
+            assert_eq!(
+                a.factions.iter().map(|f| &f.name).collect::<Vec<_>>(),
+                Atlas::generate_with(seed, seed * 7 + 1, size, years)
+                    .factions
+                    .iter()
+                    .map(|f| &f.name)
+                    .collect::<Vec<_>>(),
+                "the same seeds give the same names"
+            );
+        }
+    }
+}
+
+#[test]
+fn names_stay_unique_through_a_long_history() {
+    for seed in 1..=4 {
+        let a = world(seed, seed + 100, *HISTORY_LENGTHS.last().unwrap());
+        assert_names_unique(&a);
+    }
+}
+
+#[test]
+fn names_are_unique_as_the_land_is_first_settled() {
+    for seed in 1..=300 {
+        assert_names_unique(&Atlas::generate_land(seed, SIZE));
+    }
+}

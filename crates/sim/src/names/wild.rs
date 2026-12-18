@@ -29,7 +29,18 @@ pub(super) static STAG: Lang = Lang {
         r("wyn", "bough"),
         r("barrow", "hill"),
     ],
-    realm: &[r("weald", "forest-realm"), r("holt", "wood-realm")],
+    realm: &[
+        r("weald", "forest-realm"),
+        r("holt", "wood-realm"),
+        r("shaw", "small wood"),
+        r("hanger", "hillside wood"),
+        r("frith", "woodland"),
+        r("coombe", "wooded valley"),
+        r("brake", "thicket-land"),
+        r("dingle", "wooded dell"),
+        r("hurst", "wooded hill"),
+        r("copse", "small wood"),
+    ],
     realm_of: "Realm of",
 };
 
@@ -74,7 +85,18 @@ pub(super) static HARE: Lang = Lang {
         r("mound", "mound"),
         r("dell", "dell"),
     ],
-    realm: &[r("leas", "meadows"), r("downs", "high meadows")],
+    realm: &[
+        r("leas", "meadows"),
+        r("downs", "high meadows"),
+        r("wold", "open upland"),
+        r("mead", "meadow"),
+        r("croft", "field-land"),
+        r("garth", "enclosed field"),
+        r("ley", "pasture"),
+        r("sward", "grassland"),
+        r("fallow", "resting field"),
+        r("pasture", "grazing land"),
+    ],
     realm_of: "Realm of",
 };
 
@@ -119,7 +141,18 @@ pub(super) static BOAR: Lang = Lang {
         r("mire", "mire"),
         r("scrub", "scrub"),
     ],
-    realm: &[r("fen", "fen"), r("heath", "heath")],
+    realm: &[
+        r("fen", "fen"),
+        r("heath", "heath"),
+        r("carr", "boggy wood"),
+        r("moss", "bog"),
+        r("moor", "moor"),
+        r("slough", "mud-land"),
+        r("tarn", "pool-land"),
+        r("dene", "wooded valley"),
+        r("wash", "flooded land"),
+        r("sedge", "sedge-land"),
+    ],
     realm_of: "Realm of",
 };
 

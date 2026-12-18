@@ -56,6 +56,13 @@ pub(super) static LANG: Lang = Lang {
         r("kharaz", "dominion"),
         r("urzhol", "empire"),
         r("ashgur", "abyss"),
+        r("morzul", "ruin"),
+        r("vhaal", "throne-land"),
+        r("szarok", "furnace"),
+        r("nekhar", "pale waste"),
+        r("oruzh", "burning plain"),
+        r("tharaz", "dread reach"),
+        r("drazhul", "pit-realm"),
     ],
     realm_of: "Realm of",
 };

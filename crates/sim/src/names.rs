@@ -190,20 +190,32 @@ pub fn family(tongue: Tongue, rng: &mut Rng) -> String {
 /// The name of a town or warren of this folk, drawn from `seed`; a blocked
 /// hit draws again from a seed made from it.
 pub fn place(tongue: Tongue, seed: u64) -> String {
+    place_avoiding(tongue, seed, |_| false)
+}
+
+/// Like [`place`], and a name for which `taken` is true is drawn again the
+/// same way, so no two places of a world share a name.
+pub fn place_avoiding(tongue: Tongue, seed: u64, taken: impl Fn(&str) -> bool) -> String {
     (0..)
         .map(|attempt| Rng::mixed(hash(seed, 10, attempt, 0)))
         .map(|mut rng| place_once(tongue, &mut rng, false))
-        .find(|name| !blocked(name))
+        .find(|name| !blocked(name) && !taken(name))
         .expect("some name is clean")
 }
 
 /// The whole name of a realm of this folk ("Realm of Eichenland").
 pub fn realm(tongue: Tongue, seed: u64) -> String {
+    realm_avoiding(tongue, seed, |_| false)
+}
+
+/// Like [`realm`], and a name for which `taken` is true is drawn again the
+/// same way, so no two realms of a world share a name.
+pub fn realm_avoiding(tongue: Tongue, seed: u64, taken: impl Fn(&str) -> bool) -> String {
     let of = tongue.lang().realm_of;
     (0..)
         .map(|attempt| Rng::mixed(hash(seed, 12, attempt, 0)))
         .map(|mut rng| format!("{of} {}", place_once(tongue, &mut rng, true)))
-        .find(|name| !blocked(name))
+        .find(|name| !blocked(name) && !taken(name))
         .expect("some name is clean")
 }
 
@@ -282,7 +294,7 @@ mod tests {
             let town = place(tongue, i);
             let land = realm(tongue, i);
             assert!(!blocked(&town) && !blocked(&land), "{town} {land}");
-            assert!(!blocked(&format!("{land}{town}")));
+            assert!(!blocked(&format!("{land}{town}")), "{land}{town}");
         }
     }
 
@@ -370,6 +382,28 @@ mod tests {
         let got = given(Tongue::Men, &mut rng, Sex::Male, tricky);
         assert!(!blocked(&format!("{got}{tricky}")));
         let _ = redrawn;
+    }
+
+    #[test]
+    fn a_taken_name_is_drawn_again_the_same_way_every_time() {
+        for tongue in Tongue::ALL {
+            let first = realm(tongue, 5);
+            let again = realm_avoiding(tongue, 5, |n| n == first);
+            assert_ne!(again, first);
+            assert_eq!(again, realm_avoiding(tongue, 5, |n| n == first));
+            let town = place(tongue, 5);
+            let other = place_avoiding(tongue, 5, |n| n == town);
+            assert_ne!(other, town);
+            assert_eq!(other, place_avoiding(tongue, 5, |n| n == town));
+            assert_eq!(realm_avoiding(tongue, 5, |_| false), first);
+        }
+    }
+
+    #[test]
+    fn every_rooted_tongue_has_ten_or_more_realm_endings() {
+        for tongue in Tongue::ALL.into_iter().filter(|&t| t != Tongue::Goblin) {
+            assert!(tongue.lang().realm.len() >= 10, "{tongue:?}");
+        }
     }
 
     #[test]
