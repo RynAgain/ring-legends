@@ -86,7 +86,7 @@ impl World {
     }
 
     /// Sends idle haulers to the nearest ordered gore nobody is scrubbing.
-    /// Gore inside a zone is ordinary work; gore outside every zone is the
+    /// Gore inside any zone is ordinary work; gore outside every zone is the
     /// lowest work there is, so it is handed out last (`in_zones` false),
     /// after every other kind of work has had its turn.
     pub(super) fn assign_cleans(&mut self, in_zones: bool) {
@@ -102,7 +102,7 @@ impl World {
             .scrub
             .iter()
             .copied()
-            .filter(|p| !taken.contains(p) && self.zone_at(*p).is_some() == in_zones)
+            .filter(|p| !taken.contains(p) && self.in_any_zone(*p) == in_zones)
             .collect();
         if open.is_empty() {
             return;
@@ -210,7 +210,7 @@ mod tests {
     /// tiles away, gore ordered cleaned at x 8, and the citizen holding
     /// hauling at a better priority than mining, so a clean that counts as
     /// ordinary work comes first.
-    fn clean_or_dig(zoned: bool) -> World {
+    fn clean_or_dig(zone: Option<Painted>) -> World {
         let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
         for x in 1..=10 {
             map.set(Pos::new(x, 1, 5), Tile::new(material::STONE, Shape::Floor));
@@ -237,16 +237,64 @@ mod tests {
             order: crate::DigOrder::new(crate::DigKind::Floor),
         });
         let gore = Pos::new(8, 1, 5);
-        if zoned {
-            w.submit(Command::SetZone {
-                area: Area::single(gore),
-                zone: Some(crate::ZoneKind::Bedroom),
-            });
+        if let Some(kind) = zone {
+            kind.paint(&mut w, gore);
         }
         w.apply_pending();
         w.gore.insert(gore, 0);
         w.scrub.insert(gore);
         w
+    }
+
+    /// Every kind of area the player can paint.
+    #[derive(Debug, Clone, Copy)]
+    enum Painted {
+        Bedroom,
+        Dormitory,
+        Stockpile,
+        Farm,
+        Gather,
+        Burrow,
+    }
+
+    impl Painted {
+        const ALL: [Painted; 6] = [
+            Painted::Bedroom,
+            Painted::Dormitory,
+            Painted::Stockpile,
+            Painted::Farm,
+            Painted::Gather,
+            Painted::Burrow,
+        ];
+
+        fn paint(self, w: &mut World, at: Pos) {
+            let area = Area::single(at);
+            match self {
+                Painted::Bedroom => w.submit(Command::SetZone {
+                    area,
+                    zone: Some(crate::ZoneKind::Bedroom),
+                }),
+                Painted::Dormitory => w.submit(Command::SetZone {
+                    area,
+                    zone: Some(crate::ZoneKind::Dormitory),
+                }),
+                Painted::Stockpile => w.submit(Command::SetStockpile { area, on: true }),
+                Painted::Gather => w.submit(Command::SetGather { area, on: true }),
+                Painted::Farm => {
+                    w.farms.insert(at, crate::world::farm::Plot::default());
+                }
+                Painted::Burrow => {
+                    w.submit(Command::AddBurrow);
+                    w.apply_pending();
+                    let burrow = *w.burrows.keys().next().unwrap();
+                    w.submit(Command::PaintBurrow {
+                        burrow,
+                        area,
+                        on: true,
+                    });
+                }
+            }
+        }
     }
 
     fn what_the_citizen_took(w: &mut World) -> (bool, bool) {
@@ -257,13 +305,13 @@ mod tests {
 
     #[test]
     fn cleaning_outside_every_zone_waits_for_other_work() {
-        let mut w = clean_or_dig(false);
+        let mut w = clean_or_dig(None);
         assert_eq!(what_the_citizen_took(&mut w), (false, true));
     }
 
     #[test]
     fn cleaning_outside_every_zone_is_taken_when_nothing_else_waits() {
-        let mut w = clean_or_dig(false);
+        let mut w = clean_or_dig(None);
         let dig = Pos::new(3, 2, 5);
         w.submit(Command::CancelDesignation {
             area: Area::single(dig),
@@ -273,8 +321,24 @@ mod tests {
     }
 
     #[test]
-    fn cleaning_inside_a_zone_is_ordinary_work() {
-        let mut w = clean_or_dig(true);
-        assert_eq!(what_the_citizen_took(&mut w), (true, false));
+    fn cleaning_inside_any_kind_of_zone_is_ordinary_work() {
+        for kind in Painted::ALL {
+            let mut w = clean_or_dig(Some(kind));
+            assert_eq!(what_the_citizen_took(&mut w), (true, false), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn cleaning_next_to_a_zone_is_still_lowest() {
+        for kind in Painted::ALL {
+            let mut w = clean_or_dig(Some(kind));
+            let gore = Pos::new(8, 1, 5);
+            let beside = Pos::new(9, 1, 5);
+            w.gore.remove(&gore);
+            w.scrub.remove(&gore);
+            w.gore.insert(beside, 0);
+            w.scrub.insert(beside);
+            assert_eq!(what_the_citizen_took(&mut w), (false, true), "{kind:?}");
+        }
     }
 }
