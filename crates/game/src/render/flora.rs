@@ -21,15 +21,9 @@ const APPLE_RIPE: Rgb = [208, 52, 44];
 const PEAR_RIPE: Rgb = [214, 204, 76];
 const FRUIT_GREEN: Rgb = [140, 176, 88];
 const BARK: Rgb = [96, 66, 40];
-/// The corners of a bush marked to be gathered.
-const GATHER_MARK: Rgb = [232, 112, 168];
 
 /// The pixel a plant shows at (`px`, `py`) of its tile, if any.
 pub(super) fn plant_pixel(look: PlantLook, px: i32, py: i32) -> Option<Rgb> {
-    let edge = |v: i32| !(4..=PX - 5).contains(&v);
-    if look.marked && edge(px) && edge(py) {
-        return Some(GATHER_MARK);
-    }
     let winter = look.season == Season::Winter;
     match look.kind {
         PlantKind::Grass => grass(look, winter, px, py),
@@ -120,7 +114,6 @@ mod tests {
             grown: true,
             ripe,
             season,
-            marked: false,
         }
     }
 
@@ -148,14 +141,6 @@ mod tests {
         assert!(grass.contains(&Some(GRASS_DRY)) && !grass.contains(&Some(GRASS)));
         let bush = seen(look(PlantKind::Berrybush, Season::Winter, false));
         assert!(bush.contains(&Some(TWIG)) && !bush.contains(&Some(BUSH)));
-    }
-
-    #[test]
-    fn a_marked_plant_shows_the_gather_corners() {
-        let mut marked = look(PlantKind::Shrub, Season::Summer, false);
-        assert!(!seen(marked).contains(&Some(GATHER_MARK)));
-        marked.marked = true;
-        assert!(seen(marked).contains(&Some(GATHER_MARK)));
     }
 
     #[test]

@@ -67,7 +67,8 @@ pub use mechanism::{
 };
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
 pub use plants::{
-    BERRIES_PER_PICK, Forage, PICK_TICKS, PICK_TRIPS_PER_PASS, Plant, PlantKind, REGROW_DAYS,
+    BERRIES_PER_PICK, FRUIT_PER_TREE, Forage, PICK_TICKS, PICK_TRIPS_PER_PASS, Plant, PlantKind,
+    REGROW_DAYS,
 };
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
 pub use trees::{
@@ -364,8 +365,9 @@ pub struct World {
     /// Wild plants by tile, kept apart from the trees that are felled.
     plants: BTreeMap<Pos, Plant>,
     plants_version: u64,
-    /// Berry bushes the Gather order is on.
-    forage_marks: BTreeSet<Pos>,
+    /// Tiles of the Gather zone: ripe berries and fallen fruit on them
+    /// are gathered, season after season.
+    gather_zone: BTreeSet<Pos>,
     farms: BTreeMap<Pos, Plot>,
     farms_version: u64,
     items: Store<Item>,
@@ -464,7 +466,7 @@ impl World {
             trees_version: 0,
             plants: BTreeMap::new(),
             plants_version: 0,
-            forage_marks: BTreeSet::new(),
+            gather_zone: BTreeSet::new(),
             farms: BTreeMap::new(),
             farms_version: 0,
             items: Store::new(),
@@ -757,7 +759,7 @@ impl World {
                 }
             }
             Command::MarkTrees { area, on } => self.mark_trees(area, on),
-            Command::MarkForage { area, on } => self.mark_forage(area, on),
+            Command::SetGather { area, on } => self.set_gather(area, on),
             Command::PlantWild { at, kind, grown } => self.plant_wild(at, kind, grown),
             Command::MarkGore { area, on } => self.mark_gore(area, on),
             Command::MarkAnimals { area, order } => self.mark_animals(area, order),
@@ -1826,7 +1828,7 @@ impl World {
             );
             h.write(plant.picker.map_or(u64::MAX, |c| u64::from(c.index())));
         }
-        for &p in &self.forage_marks {
+        for &p in &self.gather_zone {
             h.pos(p);
         }
         for (_, c) in self.citizens.iter() {

@@ -1,6 +1,6 @@
 use sim::{
-    Area, BERRIES_PER_PICK, Command, Labors, Map, Need, PlantKind, Pos, REGROW_DAYS, Rng,
-    SEASON_TICKS, Season, World, material,
+    Area, BERRIES_PER_PICK, Command, FRUIT_PER_TREE, Labors, Map, Need, PlantKind, Pos,
+    REGROW_DAYS, Rng, SEASON_TICKS, Season, World, material,
 };
 
 const Z: i32 = 10;
@@ -38,9 +38,18 @@ fn put(w: &mut World, at: Pos, kind: PlantKind) {
 }
 
 fn gather(w: &mut World, at: Pos, on: bool) {
-    w.submit(Command::MarkForage {
+    w.submit(Command::SetGather {
         area: Area::single(at),
         on,
+    });
+    w.apply_pending();
+}
+
+/// The Gather zone over the whole surface.
+fn gather_all(w: &mut World) {
+    w.submit(Command::SetGather {
+        area: Area::new(Pos::new(0, 0, Z), Pos::new(15, 15, Z)),
+        on: true,
     });
     w.apply_pending();
 }
@@ -79,14 +88,107 @@ fn berries_ripen_in_summer_and_are_gone_by_winter() {
 }
 
 #[test]
-fn fruit_trees_ripen_in_autumn_only() {
+fn fruit_trees_ripen_in_summer_and_bear_nothing_in_winter() {
+    for kind in [PlantKind::Apple, PlantKind::Pear] {
+        let mut w = surface();
+        put(&mut w, BUSH, kind);
+        run_to(&mut w, SEASON_TICKS - 250);
+        assert!(!w.plants()[&BUSH].ripe, "no fruit in spring");
+        run_to(&mut w, MIDSUMMER + 4 * 250);
+        assert_eq!(w.season(), Season::Summer);
+        assert!(w.plants()[&BUSH].ripe, "{kind:?} ripe in summer");
+        run_to(&mut w, SEASON_TICKS * 3 + 250);
+        assert_eq!(w.season(), Season::Winter);
+        assert!(!w.plants()[&BUSH].ripe, "no fruit in winter");
+        assert_eq!(fruit(&w, kind), 0);
+    }
+}
+
+fn fruit(w: &World, kind: PlantKind) -> u32 {
+    let material = kind.windfall().expect("a fruit tree");
+    w.piles()
+        .values()
+        .filter(|p| p.material == material)
+        .map(|p| u32::from(p.amount))
+        .sum()
+}
+
+const AUTUMN: u64 = SEASON_TICKS * 2;
+
+#[test]
+fn ripe_fruit_falls_under_its_tree_in_autumn() {
+    for (kind, material) in [
+        (PlantKind::Apple, material::APPLES),
+        (PlantKind::Pear, material::PEARS),
+    ] {
+        let mut w = surface();
+        put(&mut w, BUSH, kind);
+        run_to(&mut w, AUTUMN - 250);
+        assert!(w.plants()[&BUSH].ripe);
+        assert_eq!(fruit(&w, kind), 0, "still on the tree in summer");
+        run_to(&mut w, AUTUMN + 250);
+        assert!(!w.plants()[&BUSH].ripe);
+        assert_eq!(fruit(&w, kind), u32::from(FRUIT_PER_TREE));
+        let at = w.piles().iter().find(|(_, p)| p.material == material);
+        assert_eq!(at.map(|(&p, _)| p), Some(BUSH), "under the tree");
+    }
+}
+
+#[test]
+fn a_tree_drops_one_crop_a_year() {
     let mut w = surface();
     put(&mut w, BUSH, PlantKind::Apple);
-    run_to(&mut w, MIDSUMMER);
-    assert!(!w.plants()[&BUSH].ripe, "apples are not ripe in summer");
-    run_to(&mut w, SEASON_TICKS * 2 + 12 * 250);
-    assert_eq!(w.season(), Season::Autumn);
-    assert!(w.plants()[&BUSH].ripe);
+    let mut most = 0;
+    while w.tick() < SEASON_TICKS * 3 {
+        w.step();
+        most = most.max(fruit(&w, PlantKind::Apple));
+    }
+    assert_eq!(
+        most,
+        u32::from(FRUIT_PER_TREE),
+        "one crop, no more in autumn"
+    );
+}
+
+#[test]
+fn a_young_tree_drops_no_fruit() {
+    let mut w = surface();
+    w.submit(Command::PlantWild {
+        at: BUSH,
+        kind: PlantKind::Apple,
+        grown: false,
+    });
+    w.apply_pending();
+    run_to(&mut w, SEASON_TICKS * 3);
+    assert_eq!(fruit(&w, PlantKind::Apple), 0);
+}
+
+#[test]
+fn fruit_comes_only_from_a_tree_that_bore_it() {
+    let mut w = surface();
+    put(&mut w, BUSH, PlantKind::Berrybush);
+    put(&mut w, Pos::new(3, 3, Z), PlantKind::Shrub);
+    run_to(&mut w, SEASON_TICKS * 3 + 250);
+    assert_eq!(fruit(&w, PlantKind::Apple) + fruit(&w, PlantKind::Pear), 0);
+}
+
+#[test]
+fn fallen_fruit_is_food_and_rots_on_the_ground() {
+    for m in [material::APPLES, material::PEARS] {
+        assert!(Need::Hunger.relief().contains(&m));
+        assert!(Need::Hunger.left_after(m) > 0);
+        assert!(sim::PERISHABLE.contains(&m));
+    }
+}
+
+#[test]
+fn fallen_fruit_left_on_the_ground_rots_away() {
+    let mut w = surface();
+    put(&mut w, BUSH, PlantKind::Apple);
+    run_to(&mut w, AUTUMN + 250);
+    assert!(fruit(&w, PlantKind::Apple) > 0);
+    run_to(&mut w, SEASON_TICKS * 8);
+    assert_eq!(fruit(&w, PlantKind::Apple), 0, "rotted");
 }
 
 #[test]
@@ -94,7 +196,7 @@ fn a_picker_gathers_ripe_berries_and_the_bush_ripens_again() {
     let mut w = surface();
     put(&mut w, BUSH, PlantKind::Berrybush);
     gather(&mut w, BUSH, true);
-    assert!(w.marked_plants().contains(&BUSH));
+    assert!(w.gather_zone().contains(&BUSH));
     run_to(&mut w, SEASON_TICKS + 3 * 250);
     assert_eq!(berries(&w), 0, "nothing to pick before it is ripe");
     let mut picked_at = None;
@@ -118,7 +220,7 @@ fn a_picker_gathers_ripe_berries_and_the_bush_ripens_again() {
 }
 
 #[test]
-fn an_unmarked_bush_is_left_alone() {
+fn a_bush_outside_the_zone_is_left_alone() {
     let mut w = surface();
     put(&mut w, BUSH, PlantKind::Berrybush);
     run_to(&mut w, MIDSUMMER + 2000);
@@ -127,25 +229,120 @@ fn an_unmarked_bush_is_left_alone() {
 }
 
 #[test]
-fn unmarking_stops_the_picker() {
+fn clearing_the_zone_stops_the_picker() {
     let mut w = surface();
     put(&mut w, BUSH, PlantKind::Berrybush);
     gather(&mut w, BUSH, true);
     gather(&mut w, BUSH, false);
     run_to(&mut w, MIDSUMMER + 2000);
     assert_eq!(berries(&w), 0);
-    assert!(w.marked_plants().is_empty());
+    assert!(w.gather_zone().is_empty());
 }
 
 #[test]
-fn fruit_trees_cannot_be_marked_or_picked() {
+fn fruit_is_not_picked_off_the_tree() {
     let mut w = surface();
     put(&mut w, BUSH, PlantKind::Pear);
-    gather(&mut w, BUSH, true);
-    assert!(w.marked_plants().is_empty());
-    run_to(&mut w, SEASON_TICKS * 2 + 12 * 250);
+    gather_all(&mut w);
+    run_to(&mut w, AUTUMN - 250);
     assert!(w.plants()[&BUSH].ripe, "ripe to see");
-    assert_eq!(berries(&w), 0, "but not picked");
+    assert_eq!(fruit(&w, PlantKind::Pear), 0, "but out of reach");
+    assert!(w.plants()[&BUSH].picker.is_none());
+}
+
+#[test]
+fn the_zone_picks_again_every_year_without_marking() {
+    let mut w = surface();
+    put(&mut w, BUSH, PlantKind::Berrybush);
+    gather(&mut w, BUSH, true);
+    let year = SEASON_TICKS * 4;
+    let mut picks = Vec::new();
+    let mut was_ripe = false;
+    while w.tick() < year * 2 + SEASON_TICKS * 2 {
+        w.step();
+        let ripe = w.plants()[&BUSH].ripe;
+        if was_ripe && !ripe && w.season() != Season::Winter {
+            picks.push(w.tick());
+        }
+        was_ripe = ripe;
+    }
+    assert!(w.gather_zone().contains(&BUSH));
+    for (from, to) in [(0, year), (year, year * 2), (year * 2, year * 3)] {
+        assert!(
+            picks.iter().any(|t| (from..to).contains(t)),
+            "picked in the year from {from}: {picks:?}"
+        );
+    }
+    let regrown = picks
+        .windows(2)
+        .filter(|w| w[1] - w[0] < SEASON_TICKS)
+        .count();
+    assert!(regrown >= 1, "picked more than once in a season: {picks:?}");
+}
+
+#[test]
+fn only_the_zone_is_gathered() {
+    let mut w = surface();
+    let (inside, outside) = (Pos::new(4, 4, Z), Pos::new(6, 11, Z));
+    put(&mut w, inside, PlantKind::Berrybush);
+    put(&mut w, outside, PlantKind::Berrybush);
+    gather(&mut w, inside, true);
+    run_to(&mut w, MIDSUMMER + 2000);
+    assert!(w.plants()[&outside].ripe, "left on the bush");
+    assert!(!w.plants()[&inside].ripe, "picked");
+    assert!(w.piles().keys().all(|p| p.y < 8), "{:?}", w.piles().keys());
+}
+
+/// One citizen who only farms, a stockpile at the corner and a pear
+/// tree whose fruit has fallen.
+fn after_the_fall(zone: Option<Pos>) -> World {
+    let mut w = surface();
+    let id = w.citizens().iter().next().unwrap().0;
+    w.submit(Command::SetLabors {
+        citizen: id,
+        labors: Labors::FARMING,
+    });
+    w.submit(Command::SetStockpile {
+        area: Area::new(Pos::new(14, 14, Z), Pos::new(15, 15, Z)),
+        on: true,
+    });
+    put(&mut w, BUSH, PlantKind::Pear);
+    if let Some(at) = zone {
+        gather(&mut w, at, true);
+    }
+    run_to(&mut w, AUTUMN + 250 * 3);
+    w
+}
+
+#[test]
+fn fallen_fruit_in_the_zone_is_carried_to_the_stockpile() {
+    let w = after_the_fall(Some(BUSH));
+    let stored: u32 = w
+        .stockpile()
+        .iter()
+        .filter_map(|p| w.piles().get(p))
+        .filter(|p| p.material == material::PEARS)
+        .map(|p| u32::from(p.amount))
+        .sum();
+    assert!(stored > 0, "gathered fruit is stored");
+    assert!(w.stock(material::PEARS) > 0);
+}
+
+#[test]
+fn fallen_fruit_outside_the_zone_is_not_gathered() {
+    let w = after_the_fall(Some(Pos::new(2, 2, Z)));
+    assert!(fruit(&w, PlantKind::Pear) > 0);
+    assert!(
+        w.piles()
+            .get(&BUSH)
+            .is_some_and(|p| p.material == material::PEARS)
+    );
+    let none = after_the_fall(None);
+    assert!(
+        none.piles()
+            .get(&BUSH)
+            .is_some_and(|p| p.material == material::PEARS)
+    );
 }
 
 #[test]
@@ -234,4 +431,85 @@ fn a_bush_that_loses_its_berries_mid_pick_makes_none() {
     assert!(!w.plants()[&BUSH].ripe, "winter strips the bush");
     assert_eq!(berries(&w), 0, "no berries from a bare bush");
     assert!(w.plants()[&BUSH].picker.is_none(), "the picker gave up");
+}
+
+#[test]
+fn a_farm_plot_is_not_part_of_the_zone() {
+    let mut w = surface();
+    w.submit(Command::SetFarm {
+        area: Area::single(BUSH),
+        on: true,
+    });
+    w.apply_pending();
+    gather(&mut w, BUSH, true);
+    assert!(w.gather_zone().is_empty());
+}
+
+#[test]
+fn the_zone_is_in_the_hash() {
+    let (mut a, b) = (surface(), surface());
+    gather(&mut a, BUSH, true);
+    assert_ne!(a.state_hash(), b.state_hash());
+}
+
+/// A farmer alone, with a stockpile at the far corner.
+fn farmer_with_stockpile() -> World {
+    let mut w = surface();
+    let id = w.citizens().iter().next().unwrap().0;
+    w.submit(Command::SetLabors {
+        citizen: id,
+        labors: Labors::FARMING,
+    });
+    w.submit(Command::SetStockpile {
+        area: Area::single(Pos::new(14, 14, Z)),
+        on: true,
+    });
+    w.apply_pending();
+    w
+}
+
+fn goods(w: &mut World, at: Pos, material: sim::MaterialId) {
+    w.submit(Command::AddGoods {
+        at,
+        material,
+        amount: 5,
+    });
+    w.apply_pending();
+}
+
+#[test]
+fn the_zone_carries_only_berries_and_fruit() {
+    let mut w = farmer_with_stockpile();
+    let at = Pos::new(4, 4, Z);
+    goods(&mut w, at, material::WOOD);
+    gather(&mut w, at, true);
+    run_to(&mut w, 400);
+    assert_eq!(w.piles()[&at].amount, 5, "wood is left where it lies");
+}
+
+#[test]
+fn goods_already_in_a_stockpile_are_not_carried_again() {
+    let mut w = farmer_with_stockpile();
+    let at = Pos::new(14, 14, Z);
+    goods(&mut w, at, material::BERRIES);
+    gather(&mut w, at, true);
+    for _ in 0..200 {
+        w.step();
+        assert!(w.citizens().iter().all(|(_, c)| c.haul.is_none()));
+    }
+}
+
+#[test]
+fn clearing_the_zone_mid_pick_sends_the_picker_away() {
+    let mut w = surface_with_citizen_at(Pos::new(8, 7, Z));
+    put(&mut w, BUSH, PlantKind::Berrybush);
+    gather(&mut w, BUSH, true);
+    while w.plants()[&BUSH].picker.is_none() {
+        w.step();
+        assert!(w.tick() < SEASON_TICKS * 3, "never picked");
+    }
+    gather(&mut w, BUSH, false);
+    assert!(w.plants()[&BUSH].picker.is_none());
+    assert!(w.citizens().iter().all(|(_, c)| c.forage.is_none()));
+    w.check_invariants().unwrap();
 }

@@ -164,6 +164,8 @@ pub struct Decor {
     pub stockpile: bool,
     /// Inside a burrow citizens are held to.
     pub burrow: bool,
+    /// In the Gather zone.
+    pub gather: bool,
     /// Poured water on the tile, 1 to 7, 0 for none.
     pub water: u8,
     pub fire: bool,
@@ -207,14 +209,13 @@ pub struct PlotLook {
 }
 
 /// A wild plant: what kind, whether grown, whether its fruit is ripe, the
-/// season it is drawn in and whether the Gather order is on it.
+/// season it is drawn in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PlantLook {
     pub kind: sim::PlantKind,
     pub grown: bool,
     pub ripe: bool,
     pub season: sim::Season,
-    pub marked: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -237,6 +238,8 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::CARCASS => "carcass",
         material::MEAT => "meat",
         material::BERRIES => "berries",
+        material::APPLES => "apples",
+        material::PEARS => "pears",
         material::CURED => "cured meat",
         material::SUNROOT => "sunroot",
         material::DIMCAP => "dimcap",
