@@ -61,11 +61,6 @@ pub struct Search {
     queue: VecDeque<u32>,
     exhausted: bool,
     start: usize,
-    /// Tiles a careful search reaches only when it has no other way.
-    hazard: Vec<bool>,
-    hazards: Vec<usize>,
-    /// Hazard tiles a search met, waiting until the safe ones run out.
-    deferred: Vec<u32>,
 }
 
 impl Search {
@@ -77,28 +72,7 @@ impl Search {
             queue: VecDeque::new(),
             exhausted: false,
             start: 0,
-            hazard: vec![false; volume],
-            hazards: Vec::new(),
-            deferred: Vec::new(),
         }
-    }
-
-    /// Marks the tiles careful searches avoid: they cross one only when
-    /// nothing is found without. An empty list costs a search nothing.
-    pub fn set_hazards(&mut self, map: &Map, tiles: impl IntoIterator<Item = Pos>) {
-        let mut next: Vec<usize> = tiles.into_iter().filter_map(|p| map.index(p)).collect();
-        next.sort_unstable();
-        next.dedup();
-        if next == self.hazards {
-            return;
-        }
-        for &i in &self.hazards {
-            self.hazard[i] = false;
-        }
-        for &i in &next {
-            self.hazard[i] = true;
-        }
-        self.hazards = next;
     }
 
     /// Stamp of the most recent search. Tiles it visited keep this stamp
@@ -123,44 +97,15 @@ impl Search {
     /// holds the steps from `start` to that tile in reverse order, without
     /// `start` itself, so the next step is `path.last()`. The rank is
     /// returned with the goal's value.
-    ///
-    /// Tiles marked with [`Search::set_hazards`] are crossed only when no
-    /// goal is found without them.
     pub fn best<R>(
         &mut self,
         map: &Map,
         start: Pos,
         path: &mut Vec<Pos>,
         good_enough: u8,
-        goal: impl FnMut(Pos) -> Option<(u8, R)>,
-    ) -> Option<(Pos, (u8, R))> {
-        self.best_with(map, start, path, good_enough, true, goal)
-    }
-
-    /// [`Search::best`] for walkers who do not mind hazards (raiders).
-    pub fn best_unwary<R>(
-        &mut self,
-        map: &Map,
-        start: Pos,
-        path: &mut Vec<Pos>,
-        good_enough: u8,
-        goal: impl FnMut(Pos) -> Option<(u8, R)>,
-    ) -> Option<(Pos, (u8, R))> {
-        self.best_with(map, start, path, good_enough, false, goal)
-    }
-
-    fn best_with<R>(
-        &mut self,
-        map: &Map,
-        start: Pos,
-        path: &mut Vec<Pos>,
-        good_enough: u8,
-        careful: bool,
         mut goal: impl FnMut(Pos) -> Option<(u8, R)>,
     ) -> Option<(Pos, (u8, R))> {
-        let careful = careful && !self.hazards.is_empty();
         path.clear();
-        self.deferred.clear();
         self.exhausted = false;
         self.queue.clear();
         self.current = self.current.wrapping_add(1);
@@ -177,14 +122,7 @@ impl Search {
         self.queue.push_back(start_index as u32);
 
         let mut found: Option<(usize, u8, R)> = None;
-        loop {
-            let Some(i) = self.queue.pop_front() else {
-                if found.is_none() && !self.deferred.is_empty() {
-                    self.queue.extend(self.deferred.drain(..));
-                    continue;
-                }
-                break;
-            };
+        while let Some(i) = self.queue.pop_front() {
             let p = map.pos_of(i as usize);
             if let Some((rank, r)) = goal(p)
                 && found.as_ref().is_none_or(|(_, best, _)| rank < *best)
@@ -200,22 +138,16 @@ impl Search {
                 &mut self.queue,
                 self.current,
             );
-            let (hazard, deferred) = (&self.hazard, &mut self.deferred);
             for_each_step(map, p, |n| {
                 let ni = map.index(n).expect("steps stay inside the map");
                 if stamp[ni] != current {
                     stamp[ni] = current;
                     parent[ni] = i;
-                    if careful && hazard[ni] {
-                        deferred.push(ni as u32);
-                    } else {
-                        queue.push_back(ni as u32);
-                    }
+                    queue.push_back(ni as u32);
                 }
             });
         }
         self.exhausted = self.queue.is_empty()
-            && self.deferred.is_empty()
             && found
                 .as_ref()
                 .is_none_or(|(_, rank, _)| *rank > good_enough);
@@ -362,85 +294,5 @@ mod tests {
         let up = Pos::new(2, 2, 1);
         assert!(nearest(&mut search, &map, Pos::new(0, 0, 0), &mut path, up).is_some());
         assert_eq!(path.len(), 3);
-    }
-
-    /// A strip of floor `rows` tiles wide, 12 long.
-    fn strip(rows: i32) -> Map {
-        let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
-        for y in 0..rows {
-            for x in 0..12 {
-                map.set(Pos::new(x, y, 0), Tile::new(material::STONE, Shape::Floor));
-            }
-        }
-        map
-    }
-
-    fn walk(search: &mut Search, map: &Map, unwary: bool) -> Vec<Pos> {
-        let mut path = Vec::new();
-        let target = Pos::new(10, 0, 0);
-        let goal = |p: Pos| (p == target).then_some((0, ()));
-        let start = Pos::new(0, 0, 0);
-        let found = if unwary {
-            search.best_unwary(map, start, &mut path, 0, goal)
-        } else {
-            search.best(map, start, &mut path, 0, goal)
-        };
-        assert!(found.is_some());
-        path
-    }
-
-    #[test]
-    fn a_careful_search_goes_round_a_hazard() {
-        let map = strip(2);
-        let mut search = Search::new(map.volume());
-        let hazard = Pos::new(5, 0, 0);
-        search.set_hazards(&map, [hazard]);
-        assert!(!walk(&mut search, &map, false).contains(&hazard));
-        assert_eq!(walk(&mut search, &map, false).len(), 10, "no longer way");
-    }
-
-    #[test]
-    fn a_careful_search_crosses_a_hazard_when_it_is_the_only_way() {
-        let map = strip(1);
-        let mut search = Search::new(map.volume());
-        let hazard = Pos::new(5, 0, 0);
-        search.set_hazards(&map, [hazard]);
-        let path = walk(&mut search, &map, false);
-        assert!(path.contains(&hazard));
-        assert_eq!(path.len(), 10);
-    }
-
-    #[test]
-    fn a_hazard_in_the_way_is_a_longer_walk_not_a_wall() {
-        let mut map = strip(2);
-        map.set(Pos::new(5, 1, 0), Tile::new(material::STONE, Shape::Wall));
-        let mut search = Search::new(map.volume());
-        let hazard = Pos::new(5, 0, 0);
-        search.set_hazards(&map, [hazard]);
-        assert!(walk(&mut search, &map, false).contains(&hazard));
-    }
-
-    #[test]
-    fn an_unwary_search_ignores_hazards_and_clearing_them_restores_the_walk() {
-        let map = strip(2);
-        let mut search = Search::new(map.volume());
-        let hazard = Pos::new(5, 0, 0);
-        search.set_hazards(&map, [hazard]);
-        assert!(walk(&mut search, &map, true).contains(&hazard));
-        search.set_hazards(&map, []);
-        assert!(walk(&mut search, &map, false).contains(&hazard));
-    }
-
-    #[test]
-    fn a_far_safe_goal_beats_a_near_one_behind_a_hazard() {
-        let map = strip(1);
-        let mut search = Search::new(map.volume());
-        search.set_hazards(&map, [Pos::new(2, 0, 0)]);
-        let mut path = Vec::new();
-        let (near, far) = (Pos::new(4, 0, 0), Pos::new(0, 0, 0));
-        let found = search.best(&map, Pos::new(1, 0, 0), &mut path, 0, |p| {
-            (p == near || p == far).then_some((0, ()))
-        });
-        assert_eq!(found.map(|f| f.0), Some(far));
     }
 }

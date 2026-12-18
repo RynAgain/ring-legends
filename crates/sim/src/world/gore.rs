@@ -86,7 +86,10 @@ impl World {
     }
 
     /// Sends idle haulers to the nearest ordered gore nobody is scrubbing.
-    pub(super) fn assign_cleans(&mut self) {
+    /// Gore inside a zone is ordinary work; gore outside every zone is the
+    /// lowest work there is, so it is handed out last (`in_zones` false),
+    /// after every other kind of work has had its turn.
+    pub(super) fn assign_cleans(&mut self, in_zones: bool) {
         if self.scrub.is_empty() {
             return;
         }
@@ -99,7 +102,7 @@ impl World {
             .scrub
             .iter()
             .copied()
-            .filter(|p| !taken.contains(p))
+            .filter(|p| !taken.contains(p) && self.zone_at(*p).is_some() == in_zones)
             .collect();
         if open.is_empty() {
             return;
@@ -201,5 +204,77 @@ mod tests {
         let before = w.state_hash();
         w.citizens.get_mut(cid).unwrap().clean = Some(Clean { at, progress: 4 });
         assert_ne!(w.state_hash(), before);
+    }
+
+    /// A strip of floor with a citizen at the west end, a dig order two
+    /// tiles away, gore ordered cleaned at x 8, and the citizen holding
+    /// hauling at a better priority than mining, so a clean that counts as
+    /// ordinary work comes first.
+    fn clean_or_dig(zoned: bool) -> World {
+        let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+        for x in 1..=10 {
+            map.set(Pos::new(x, 1, 5), Tile::new(material::STONE, Shape::Floor));
+        }
+        map.set(Pos::new(3, 2, 5), Tile::new(material::STONE, Shape::Wall));
+        map.reveal_from([Pos::new(1, 1, 5)]);
+        let mut w = World::new(map);
+        w.set_migration(false);
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(1, 1, 5),
+        });
+        w.apply_pending();
+        let (cid, _) = w.citizens.iter().next().unwrap();
+        for (labor, level) in [(Labors::HAULING, 2), (Labors::MINING, 5)] {
+            w.submit(Command::SetLaborPriority {
+                citizen: cid,
+                labor,
+                priority: crate::Priority::new(level),
+            });
+        }
+        w.apply_pending();
+        w.submit(Command::Designate {
+            area: Area::single(Pos::new(3, 2, 5)),
+            order: crate::DigOrder::new(crate::DigKind::Floor),
+        });
+        let gore = Pos::new(8, 1, 5);
+        if zoned {
+            w.submit(Command::SetZone {
+                area: Area::single(gore),
+                zone: Some(crate::ZoneKind::Bedroom),
+            });
+        }
+        w.apply_pending();
+        w.gore.insert(gore, 0);
+        w.scrub.insert(gore);
+        w
+    }
+
+    fn what_the_citizen_took(w: &mut World) -> (bool, bool) {
+        w.assign_work();
+        let (_, c) = w.citizens.iter().next().unwrap();
+        (c.clean.is_some(), c.job.is_some())
+    }
+
+    #[test]
+    fn cleaning_outside_every_zone_waits_for_other_work() {
+        let mut w = clean_or_dig(false);
+        assert_eq!(what_the_citizen_took(&mut w), (false, true));
+    }
+
+    #[test]
+    fn cleaning_outside_every_zone_is_taken_when_nothing_else_waits() {
+        let mut w = clean_or_dig(false);
+        let dig = Pos::new(3, 2, 5);
+        w.submit(Command::CancelDesignation {
+            area: Area::single(dig),
+        });
+        w.apply_pending();
+        assert_eq!(what_the_citizen_took(&mut w), (true, false));
+    }
+
+    #[test]
+    fn cleaning_inside_a_zone_is_ordinary_work() {
+        let mut w = clean_or_dig(true);
+        assert_eq!(what_the_citizen_took(&mut w), (true, false));
     }
 }

@@ -591,7 +591,6 @@ impl World {
     pub fn step(&mut self) {
         self.events.clear();
         self.apply_pending();
-        self.refresh_hazards();
         self.announce_fire();
         self.update_needs();
         if self.tick.is_multiple_of(GROW_PERIOD) {
@@ -933,12 +932,13 @@ impl World {
             self.assign_builds();
             self.assign_crafts();
             self.assign_fells();
-            self.assign_cleans();
+            self.assign_cleans(true);
             self.assign_hunts();
             self.assign_farms();
             self.assign_forage();
         }
         self.labor_round = None;
+        self.assign_cleans(false);
     }
 
     /// The priority levels to run passes for: one unrestricted pass when

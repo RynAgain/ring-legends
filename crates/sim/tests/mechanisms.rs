@@ -811,44 +811,11 @@ fn alcove_piston(w: &mut World, reach: u8) {
 }
 
 #[test]
-fn citizens_go_round_the_reach_of_a_linked_piston() {
+fn citizens_walk_straight_across_the_reach_of_a_linked_piston() {
     let mut w = corridor();
     alcove_piston(&mut w, 1);
-    assert!(!walks_over(&mut w, Pos::new(3, 2, Z)));
-}
-
-#[test]
-fn citizens_cross_a_linked_pistons_reach_when_there_is_no_other_way() {
-    let mut w = corridor();
-    alcove_piston(&mut w, 3);
     assert!(walks_over(&mut w, Pos::new(3, 2, Z)));
-}
-
-#[test]
-fn a_piston_no_lever_drives_is_not_shunned() {
-    let mut w = corridor();
-    let at = Pos::new(3, 3, Z);
-    place(&mut w, at, MechKind::Piston);
-    w.submit(Command::SetPiston {
-        at,
-        reach: 1,
-        facing: 3,
-        safety: true,
-    });
-    w.apply_pending();
-    assert!(walks_over(&mut w, Pos::new(3, 2, Z)));
-}
-
-#[test]
-fn citizens_go_round_a_linked_trap_but_not_an_unlinked_one() {
-    let trap = Pos::new(3, 2, Z);
-    let mut w = corridor();
-    place(&mut w, trap, MechKind::Trap);
-    link(&mut w, trap, true);
-    assert!(!walks_over(&mut w, trap));
-    let mut w = corridor();
-    place(&mut w, trap, MechKind::Trap);
-    assert!(walks_over(&mut w, trap));
+    assert_eq!(wounds(&w), 0);
 }
 
 /// Crushes a citizen on the second tile of the yard piston's reach, draws
