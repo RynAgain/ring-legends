@@ -52,7 +52,9 @@ fn every_town_and_warren_is_settled_once() {
             .entries()
             .iter()
             .filter_map(|e| match e.what {
-                Happened::Settled { place } | Happened::Founded { place, .. } => Some(place),
+                Happened::Settled { place }
+                | Happened::Founded { place, .. }
+                | Happened::CampFounded { place, .. } => Some(place),
                 _ => None,
             })
             .collect();
@@ -182,7 +184,10 @@ fn filters_keep_what_touches_the_subject() {
     assert!(all.len() > 3);
     for e in &all {
         let ok = match e.what {
-            Happened::Settled { place } | Happened::Founded { place, .. } => faction_of(place) == 0,
+            Happened::Settled { place }
+            | Happened::Founded { place, .. }
+            | Happened::CampFounded { place, .. } => faction_of(place) == 0,
+            Happened::RoadBuilt { from, to, .. } => faction_of(from) == 0 || faction_of(to) == 0,
             Happened::Crowned { realm, .. } | Happened::Succeeded { realm, .. } => realm == 0,
             Happened::Died { at, .. } => at.is_some_and(|p| faction_of(p) == 0),
             Happened::Moved { from, to, .. } => faction_of(from) == 0 || faction_of(to) == 0,

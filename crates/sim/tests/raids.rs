@@ -286,6 +286,17 @@ fn a_band_is_a_quarter_of_the_adults_at_least_two_and_at_most_the_cap() {
             .map(|t| world.people().adults_at(Home::Town(t)).len())
             .collect();
         world.step();
+        // A band coming home in this step is back among the adults before
+        // the next one is picked.
+        let mut before = before;
+        for e in world.events() {
+            if let Event::RaidHome {
+                from, survivors, ..
+            } = *e
+            {
+                before[usize::from(from)] += usize::from(survivors);
+            }
+        }
         for e in world.events() {
             if let Event::PartySetOut {
                 purpose: Purpose::Raid,

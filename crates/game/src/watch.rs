@@ -31,8 +31,10 @@ pub struct Watching {
     /// How many history records have been turned into lines.
     told: usize,
     pub lines: Vec<String>,
-    /// The map needs drawing again.
+    /// The text needs saying again.
     dirty: bool,
+    /// `Atlas::map_stamp` of the map as last drawn.
+    drawn: Option<u64>,
 }
 
 impl Watching {
@@ -46,6 +48,7 @@ impl Watching {
             told: 0,
             lines: Vec::new(),
             dirty: true,
+            drawn: None,
         }
     }
 
@@ -63,6 +66,15 @@ impl Watching {
 
     pub fn atlas(&self) -> &Atlas {
         self.run.atlas()
+    }
+
+    /// Whether anything the map shows (towns, camps, roads, borders)
+    /// differs from what was drawn last; says so once per change.
+    pub fn map_changed(&mut self) -> bool {
+        let now = self.run.atlas().map_stamp();
+        let changed = self.drawn != Some(now);
+        self.drawn = Some(now);
+        changed
     }
 
     /// Lets `seconds` of watching pass, running the years they are worth.
@@ -323,23 +335,35 @@ fn redraw(
     };
     if run.dirty {
         run.dirty = false;
-        for shown in &map {
-            if let Some(mut image) = images.get_mut(&shown.0) {
-                image.data = Some(preview_settled(run.atlas()));
+        if run.map_changed() {
+            for shown in &map {
+                if let Some(mut image) = images.get_mut(&shown.0) {
+                    image.data = Some(preview_settled(run.atlas()));
+                }
             }
         }
         for mut node in &mut fill {
             node.width = Val::Percent(100.0 * run.year() as f32 / run.length() as f32);
         }
-        let towns = run
-            .atlas()
-            .settlements
-            .iter()
-            .filter(|s| s.kind == sim::SettlementKind::Town)
-            .count();
+        let count = |kind| {
+            run.atlas()
+                .settlements
+                .iter()
+                .filter(|s| s.kind == kind)
+                .count()
+        };
+        let (towns, camps) = (
+            count(sim::SettlementKind::Town),
+            count(sim::SettlementKind::Camp),
+        );
+        let roads = run.atlas().roads.len();
         say(
             Label::Year,
-            format!("Year {} of {}, {towns} towns", run.year(), run.length()),
+            format!(
+                "Year {} of {}, {towns} towns, {camps} camps, {roads} roads",
+                run.year(),
+                run.length()
+            ),
         );
         say(Label::Events, run.lines.join("\n"));
     }
@@ -360,6 +384,74 @@ mod tests {
 
     fn watching() -> Watching {
         Watching::new(Atlas::generate_land(3, 65), 9, 125)
+    }
+
+    #[test]
+    fn the_map_redraws_when_a_road_or_camp_appears_though_the_town_count_stays() {
+        let mut w = Watching::new(Atlas::generate_land(3, 65), 9, 300);
+        assert!(w.map_changed(), "the first look draws");
+        assert!(!w.map_changed(), "nothing changed since");
+        let count = |w: &Watching, kind| {
+            w.atlas()
+                .settlements
+                .iter()
+                .filter(|s| s.kind == kind)
+                .count()
+        };
+        let step = 1.01 / (YEARS_PER_SECOND * SPEEDS[w.speed] as f32);
+        let (mut by_road, mut by_camp, mut quiet) = (0, 0, 0);
+        while !w.done() {
+            let towns = count(&w, sim::SettlementKind::Town);
+            let (camps, roads) = (count(&w, sim::SettlementKind::Camp), w.atlas().roads.len());
+            let stamp = w.atlas().map_stamp();
+            w.advance(step);
+            let changed = w.map_changed();
+            assert_eq!(changed, w.atlas().map_stamp() != stamp);
+            if count(&w, sim::SettlementKind::Town) == towns {
+                if w.atlas().roads.len() != roads {
+                    assert!(changed);
+                    by_road += 1;
+                }
+                if count(&w, sim::SettlementKind::Camp) != camps {
+                    assert!(changed);
+                    by_camp += 1;
+                }
+            }
+            quiet += usize::from(!changed);
+        }
+        assert!(by_road > 0, "a road came with no new town");
+        assert!(by_camp > 0, "a camp came with no new town");
+        assert!(quiet > 0, "years with nothing new leave the picture alone");
+    }
+
+    #[test]
+    fn the_watched_picture_shows_roads_bridges_and_camps() {
+        let mut w = Watching::new(Atlas::generate_land(3, 65), 9, 300);
+        while !w.done() {
+            w.advance(10.0);
+        }
+        let atlas = w.atlas();
+        let pixels = preview_settled(atlas);
+        let at = |x: u32, y: u32| {
+            let i = ((y * atlas.size + x) * 4) as usize;
+            [pixels[i], pixels[i + 1], pixels[i + 2]]
+        };
+        let road = atlas.roads.iter().find(|r| r.cells.len() > 3).unwrap();
+        let mid = road.cells[road.cells.len() / 2];
+        let bridge = road.bridges(atlas).contains(&mid);
+        let want = if bridge {
+            crate::sitemap::BRIDGE
+        } else {
+            crate::sitemap::ROAD
+        };
+        assert_eq!(at(mid.0, mid.1), want);
+        if let Some(c) = atlas
+            .settlements
+            .iter()
+            .find(|s| s.kind == sim::SettlementKind::Camp)
+        {
+            assert_eq!(at(c.x, c.y), [225, 120, 90]);
+        }
     }
 
     #[test]

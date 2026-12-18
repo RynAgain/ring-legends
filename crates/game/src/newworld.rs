@@ -120,13 +120,27 @@ pub fn preview(atlas: &Atlas) -> Vec<u8> {
     out
 }
 
-/// The land with every town (light) and warren (dark red) that stands.
+/// The land with every road and bridge, town (light), warren (dark red)
+/// and camp (light red) that stands.
 pub fn preview_settled(atlas: &Atlas) -> Vec<u8> {
     let mut out = preview(atlas);
+    for road in &atlas.roads {
+        let bridges = road.bridges(atlas);
+        for &(x, y) in &road.cells {
+            let color = if bridges.contains(&(x, y)) {
+                crate::sitemap::BRIDGE
+            } else {
+                crate::sitemap::ROAD
+            };
+            let at = (y * atlas.size + x) as usize * 4;
+            out[at..at + 3].copy_from_slice(&color[..3]);
+        }
+    }
     for town in &atlas.settlements {
         let color: [u8; 3] = match town.kind {
             SettlementKind::Town => [255, 244, 210],
             SettlementKind::Warren => [170, 40, 40],
+            SettlementKind::Camp => [225, 120, 90],
         };
         let at = (town.y * atlas.size + town.x) as usize * 4;
         out[at..at + 3].copy_from_slice(&color);

@@ -58,31 +58,30 @@ fn towns_come_before_warrens_and_goblin_factions_hold_only_warrens() {
             .iter()
             .position(|s| s.kind == SettlementKind::Warren)
             .unwrap();
-        // Towns founded during history are added after the warrens.
-        let founded = a
+        // Towns and camps founded during history are added after the warrens.
+        let initial = a
             .people
             .history
             .entries()
             .iter()
-            .filter(|e| matches!(e.what, sim::Happened::Founded { .. }))
+            .filter(|e| e.year == 0 && matches!(e.what, sim::Happened::Settled { .. }))
             .count();
-        let last = a.settlements.len() - founded;
         assert!(
-            a.settlements[first..last]
+            a.settlements[first..initial]
                 .iter()
                 .all(|s| s.kind == SettlementKind::Warren)
         );
         assert!(
-            a.settlements[last..]
+            a.settlements[initial..]
                 .iter()
-                .all(|s| s.kind == SettlementKind::Town)
+                .all(|s| s.kind != SettlementKind::Warren)
         );
         for (f, faction) in a.factions.iter().enumerate() {
             assert!(!faction.towns.is_empty());
             for &t in &faction.towns {
                 let s = &a.settlements[usize::from(t)];
                 assert_eq!(usize::from(s.faction), f);
-                assert_eq!(s.kind == SettlementKind::Warren, faction.is_warren());
+                assert_eq!(s.kind.is_goblin(), faction.is_warren());
             }
             if faction.is_warren() {
                 assert!(faction.name.starts_with("Warrens of "));
@@ -101,7 +100,7 @@ fn goblins_live_only_in_warrens_and_breed_there() {
             let Home::Town(t) = p.home else {
                 panic!("{p:?}")
             };
-            let in_warren = a.settlements[usize::from(t)].kind == SettlementKind::Warren;
+            let in_warren = a.settlements[usize::from(t)].kind.is_goblin();
             assert_eq!(p.folk == Folk::Goblin, in_warren, "{}", p.name());
             if in_warren && !p.genesis() {
                 born_in_warren += 1;
@@ -217,16 +216,15 @@ fn hostile_settlements_that_know_are_listed_nearest_first() {
     let list = map.hostile_who_know();
     assert!(!list.is_empty());
     for &t in &list {
-        assert_eq!(a.settlements[usize::from(t)].kind, SettlementKind::Warren);
+        assert!(a.settlements[usize::from(t)].kind.is_goblin());
     }
     let days: Vec<_> = list
         .iter()
         .map(|&t| map.days_away[usize::from(t)])
         .collect();
     assert!(days.windows(2).all(|w| w[0] <= w[1]));
-    let reachable = warrens(&a)
-        .iter()
-        .filter(|(t, _)| map.days_away[*t].is_some())
+    let reachable = (0..a.settlements.len())
+        .filter(|&t| a.settlements[t].kind.is_goblin() && map.days_away[t].is_some())
         .count();
     assert_eq!(list.len(), reachable);
 }
@@ -674,7 +672,7 @@ fn only_goblins_not_demons_or_warren_dwellers_are_founders() {
             .settlements
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.kind == SettlementKind::Warren)
+            .filter(|(_, s)| s.kind.is_goblin())
             .map(|(i, _)| i as u16)
             .collect();
         assert_eq!(a.people.warrens, warrens);
@@ -791,7 +789,8 @@ fn full_warren_world(a: &Atlas, f: usize) -> sim::World {
     assert!(adults.len() >= 2);
     for &t in &a.factions[f].towns {
         let have = reg.living_at(Home::Town(t));
-        assert!(have > 0);
+        let camp = a.settlements[usize::from(t)].kind == SettlementKind::Camp;
+        assert!(have > 0 || camp);
     }
     world.set_people(std::mem::take(&mut reg));
     world

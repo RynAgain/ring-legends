@@ -486,12 +486,13 @@ fn rebuild(
     zoom: Res<Zoom>,
     mut map: Query<(Entity, &mut ImageNode), With<SiteMap>>,
     marks: Query<Entity, With<Mark>>,
-    mut drawn: Local<Option<Option<Window>>>,
+    mut drawn: Local<Option<(Option<Window>, u64)>>,
 ) {
-    if *drawn == Some(zoom.0) {
+    let now = (zoom.0, overlay.stamp);
+    if *drawn == Some(now) {
         return;
     }
-    *drawn = Some(zoom.0);
+    *drawn = Some(now);
     let window = zoom.0.unwrap_or(Window::whole(chosen.atlas.size));
     let Ok((map, mut node)) = map.single_mut() else {
         return;
@@ -524,16 +525,23 @@ fn picture(images: &mut Assets<Image>, overlay: &Overlay, window: Window) -> Han
     images.add(image)
 }
 
-/// A town is a square and a warren a round dot, in the colour of its
+/// A town is a square, a warren a round dot and a camp a smaller one, in the colour of its
 /// realm. Zoomed in they carry their names.
 fn spawn_mark(commands: &mut Commands, landmark: &Landmark, window: Window, named: bool) -> Entity {
-    let size = if named { 14.0 } else { 7.0 };
+    let size: f32 = if named { 14.0 } else { 7.0 };
     let centre = window.centre_px(landmark.at);
     let [r, g, b] = faction_color(landmark.faction);
     let (round, edge) = match landmark.kind {
         SettlementKind::Town => (0.0, Color::WHITE),
         SettlementKind::Warren => (size, Color::BLACK),
+        SettlementKind::Camp => (size, Color::srgb_u8(120, 120, 120)),
     };
+    let size = if landmark.kind == SettlementKind::Camp {
+        (size * 0.65).round()
+    } else {
+        size
+    };
+    let round = if round > 0.0 { size } else { 0.0 };
     let mut mark = commands.spawn((
         Node {
             position_type: PositionType::Absolute,

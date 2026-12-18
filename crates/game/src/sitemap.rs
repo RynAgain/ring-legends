@@ -1,6 +1,6 @@
-//! What the site picker draws over the world map: where the towns and
-//! warrens stand, which realm holds each region and the roads between.
-//! Display only: nothing here is saved or read by the sim.
+//! What the site picker draws over the world map: where the towns, warrens
+//! and camps stand, which realm holds each region and the roads and bridges
+//! history built (see 14, Roads). Display only: the roads are the atlas's.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -30,7 +30,8 @@ const PALETTE: [[u8; 3]; 12] = [
     [188, 189, 34],
     [255, 255, 255],
 ];
-const ROAD: [u8; 3] = [245, 232, 170];
+pub const ROAD: [u8; 3] = [245, 232, 170];
+pub const BRIDGE: [u8; 3] = [150, 95, 50];
 const TINT: f32 = 0.3;
 const BORDER_TINT: f32 = 0.85;
 
@@ -104,13 +105,6 @@ pub struct Landmark {
     pub faction: FactionId,
 }
 
-/// One road: the regions of the quickest way between two seats or a town
-/// and its seat, both ends included.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Road {
-    pub cells: Vec<(u32, u32)>,
-}
-
 /// Landmarks, territory and roads of a world, worked out once.
 ///
 /// Towers do not exist yet. When they do they join `landmarks` as a new
@@ -123,8 +117,12 @@ pub struct Overlay {
     /// The faction whose nearest town (in travel days) is closest, per
     /// region; none for land and water no town can walk to.
     pub owner: Vec<Option<FactionId>>,
-    pub roads: Vec<Road>,
+    pub roads: Vec<sim::Road>,
+    /// The regions where a road crosses a river.
+    bridges: Vec<(u32, u32)>,
     factions: Vec<(String, sim::Folk)>,
+    /// `Atlas::map_stamp` of the world this was built from.
+    pub stamp: u64,
 }
 
 fn around(size: u32, (x, y): (u32, u32)) -> impl Iterator<Item = (u32, u32)> {
@@ -166,61 +164,14 @@ fn territory(map: &WorldMap) -> Vec<Option<FactionId>> {
     owner
 }
 
-/// The road rule: every town has the quickest way to its faction's seat,
-/// and the seats of factions whose lands touch have one to each other.
-fn roads(map: &WorldMap, owner: &[Option<FactionId>]) -> Vec<Road> {
-    let at = |id: u16| {
-        let town = &map.settlements[usize::from(id)];
-        (town.x, town.y)
-    };
-    let mut links: Vec<((u32, u32), (u32, u32))> = Vec::new();
-    for faction in &map.factions {
-        let Some((&seat, rest)) = faction.towns.split_first() else {
-            continue;
-        };
-        links.extend(rest.iter().map(|&t| (at(t), at(seat))));
-    }
-    let size = map.size;
-    let mut touching = vec![false; map.factions.len() * map.factions.len()];
-    for y in 0..size {
-        for x in 0..size {
-            let Some(a) = owner[(y * size + x) as usize] else {
-                continue;
-            };
-            for n in around(size, (x, y)) {
-                if let Some(b) = owner[(n.1 * size + n.0) as usize]
-                    && a < b
-                {
-                    touching[usize::from(a) * map.factions.len() + usize::from(b)] = true;
-                }
-            }
-        }
-    }
-    for a in 0..map.factions.len() {
-        for b in a + 1..map.factions.len() {
-            if touching[a * map.factions.len() + b]
-                && let (Some(&sa), Some(&sb)) =
-                    (map.factions[a].towns.first(), map.factions[b].towns.first())
-            {
-                links.push((at(sa), at(sb)));
-            }
-        }
-    }
-    links
-        .into_iter()
-        .filter_map(|(from, to)| map.route(from, to))
-        .map(|cells| Road { cells })
-        .collect()
-}
-
 impl Overlay {
     pub fn build(atlas: &Atlas) -> Overlay {
         // Any site will do: only the travel costs and the towns are used,
         // so take a corner, from which the search stops at once.
         let map = WorldMap::new(atlas, (0, 0));
         let owner = territory(&map);
-        let roads = roads(&map, &owner);
         Overlay {
+            stamp: atlas.map_stamp(),
             size: atlas.size,
             base: preview(atlas),
             landmarks: atlas
@@ -234,7 +185,8 @@ impl Overlay {
                 })
                 .collect(),
             owner,
-            roads,
+            roads: atlas.roads.clone(),
+            bridges: atlas.roads.iter().flat_map(|r| r.bridges(atlas)).collect(),
             factions: atlas
                 .factions
                 .iter()
@@ -313,6 +265,9 @@ impl Overlay {
                 draw_line(&mut out, side, window, k, pair[0], pair[1]);
             }
         }
+        for &bridge in self.bridges.iter().filter(|&&b| window.contains(b)) {
+            draw_bridge(&mut out, side, window, k, bridge);
+        }
         out
     }
 
@@ -355,6 +310,19 @@ fn draw_line(out: &mut [u8], side: usize, window: Window, k: u32, a: (u32, u32),
                     out[at..at + 3].copy_from_slice(&ROAD);
                 }
             }
+        }
+    }
+}
+
+/// A bridge: a block across the road in the middle of its region.
+fn draw_bridge(out: &mut [u8], side: usize, window: Window, k: u32, (x, y): (u32, u32)) {
+    let thick = (k / 2).max(1) as usize;
+    let at = |v: u32, o: u32| (v - o) as usize * k as usize + (k as usize - thick) / 2;
+    let (left, top) = (at(x, window.x0), at(y, window.y0));
+    for py in top..(top + thick).min(side) {
+        for px in left..(left + thick).min(side) {
+            let i = (py * side + px) * 4;
+            out[i..i + 3].copy_from_slice(&BRIDGE);
         }
     }
 }
@@ -448,75 +416,14 @@ mod tests {
     }
 
     #[test]
-    fn every_town_has_the_quickest_road_to_its_seat_at_the_route_cost() {
-        let mut roads_seen = 0;
+    fn the_overlay_takes_the_atlas_roads_and_its_stamp() {
+        let mut seen = 0;
         for (atlas, overlay) in worlds() {
-            let map = WorldMap::new(&atlas, (0, 0));
-            for faction in &atlas.factions {
-                let Some((&seat, rest)) = faction.towns.split_first() else {
-                    continue;
-                };
-                let seat = &atlas.settlements[usize::from(seat)];
-                for &t in rest {
-                    let town = &atlas.settlements[usize::from(t)];
-                    let (from, to) = ((town.x, town.y), (seat.x, seat.y));
-                    let road = overlay
-                        .roads
-                        .iter()
-                        .find(|r| r.cells.first() == Some(&from) && r.cells.last() == Some(&to));
-                    match map.travel_days(from, to) {
-                        Some(days) => {
-                            let road = road.expect("a road where a way exists");
-                            let paid: u32 = road.cells[1..]
-                                .iter()
-                                .map(|&(x, y)| u32::from(map.crossing(x, y)))
-                                .sum();
-                            assert_eq!(paid, days);
-                            assert!(
-                                road.cells.windows(2).all(|p| p[0].0.abs_diff(p[1].0) <= 1
-                                    && p[0].1.abs_diff(p[1].1) <= 1)
-                            );
-                            roads_seen += 1;
-                        }
-                        None => assert!(road.is_none(), "no road across water"),
-                    }
-                }
-            }
+            assert_eq!(overlay.roads, atlas.roads);
+            assert_eq!(overlay.stamp, atlas.map_stamp());
+            seen += overlay.roads.len();
         }
-        assert!(roads_seen > 0);
-    }
-
-    #[test]
-    fn seats_of_neighbouring_realms_are_joined_and_distant_ones_are_not_forced() {
-        let mut joined = 0;
-        for (atlas, overlay) in worlds() {
-            let seat = |f: usize| {
-                let s = &atlas.settlements[usize::from(atlas.factions[f].towns[0])];
-                (s.x, s.y)
-            };
-            let size = atlas.size;
-            for a in 0..atlas.factions.len() {
-                for b in a + 1..atlas.factions.len() {
-                    let touch = (0..size)
-                        .flat_map(|y| (0..size).map(move |x| (x, y)))
-                        .any(|c| {
-                            overlay.owner[(c.1 * size + c.0) as usize] == Some(a as u16)
-                                && around(size, c).any(|n| {
-                                    overlay.owner[(n.1 * size + n.0) as usize] == Some(b as u16)
-                                })
-                        });
-                    let road = overlay.roads.iter().any(|r| {
-                        r.cells.first() == Some(&seat(a)) && r.cells.last() == Some(&seat(b))
-                    });
-                    let way = WorldMap::new(&atlas, (0, 0))
-                        .route(seat(a), seat(b))
-                        .is_some();
-                    assert_eq!(road, touch && way);
-                    joined += usize::from(road);
-                }
-            }
-        }
-        assert!(joined > 0);
+        assert!(seen > 0);
     }
 
     #[test]
@@ -530,7 +437,9 @@ mod tests {
             [pixels[i], pixels[i + 1], pixels[i + 2]]
         };
         let road = &overlay.roads[0];
-        assert!(road.cells.iter().all(|&c| at(c) == ROAD));
+        let bridge = road.bridges(&atlas);
+        assert!(road.cells.iter().all(|&c| at(c) == ROAD || at(c) == BRIDGE));
+        assert!(bridge.iter().all(|&c| at(c) == BRIDGE));
         let owned = (0..atlas.size)
             .flat_map(|y| (0..atlas.size).map(move |x| (x, y)))
             .find(|&c| {
