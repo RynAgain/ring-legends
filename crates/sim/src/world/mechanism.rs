@@ -539,6 +539,8 @@ impl World {
                 self.kill(*cid, Death::Crushed);
             }
             for id in &raiders {
+                let band = self.raiders.get(*id).expect("live").band;
+                self.band_hurt_at(band, zone);
                 self.slay_raider(*id);
             }
             if !folk.is_empty() || !raiders.is_empty() {
@@ -597,7 +599,7 @@ impl World {
     }
 
     /// Fires the trap at `p` if it has reset, hurting everyone on it.
-    fn fire_trap(&mut self, p: Pos) {
+    pub(super) fn fire_trap(&mut self, p: Pos) {
         let tick = self.tick;
         let Some(Mech::Trap(t)) = self.mechs.get_mut(&p) else {
             return;
@@ -627,6 +629,8 @@ impl World {
             .map(|(id, _)| id)
             .collect();
         for id in raiders {
+            let band = self.raiders.get(id).expect("live").band;
+            self.band_hurt_at(band, &[p]);
             let r = self.raiders.get_mut(id).expect("live");
             r.health = r.health.saturating_sub(TRAP_DAMAGE);
             if r.health == 0 {
@@ -1016,6 +1020,7 @@ mod tests {
         w.settle_piston(at);
         assert!(w.raiders.is_empty());
         assert!(w.gore.contains_key(&spot));
+        assert!(w.bands[0].hazards.contains(&spot), "the band saw the wall");
         assert!(
             w.events
                 .iter()

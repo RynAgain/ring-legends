@@ -4157,6 +4157,7 @@ fn faction_page(world: &World, f: sim::FactionId) -> Vec<PanelLine> {
             None,
             format!("Standing: {}", sim::standing(map.standing[usize::from(f)])),
         ),
+        (None, format!("Traps known: {}", world.traps_known_to(f))),
     ];
     let mut towns = faction.towns.clone();
     towns.sort_by_key(|&t| map.days_away[usize::from(t)].unwrap_or(u32::MAX));
@@ -4816,6 +4817,28 @@ mod tests {
         assert_eq!(shown_lines(&sim, &view, Panel::World)[0].1, "World (F4)");
         view.act(Action::Back);
         assert_eq!(view.panel, None);
+    }
+
+    #[test]
+    fn a_faction_page_reached_by_clicking_shows_how_many_traps_it_knows() {
+        let mut sim = world_sim();
+        let at = |x| sim::Pos::new(x, 5, 5);
+        sim.world.teach_trap_for_tests(0, at(1));
+        sim.world.teach_trap_for_tests(0, at(2));
+        sim.world.teach_trap_for_tests(1, at(3));
+        let mut view = test_view();
+        view.act(Action::Panel(Panel::World));
+        let row = shown_lines(&sim, &view, Panel::World)
+            .into_iter()
+            .find_map(|(a, _)| match a {
+                Some(Action::Page(hud::WorldPage::Faction(0))) => a,
+                _ => None,
+            })
+            .expect("a clickable row for the first faction");
+        dispatch(&mut view, &mut sim, row);
+        let page = shown_lines(&sim, &view, Panel::World);
+        assert!(page.iter().any(|(_, l)| l == "Traps known: 2"), "{page:?}");
+        assert!(page.iter().all(|(_, l)| !l.contains("5, 5")), "no tiles");
     }
 
     #[test]

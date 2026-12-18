@@ -1,4 +1,5 @@
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
 
 use crate::{Map, Pos, Shape};
 
@@ -61,6 +62,7 @@ pub struct Search {
     queue: VecDeque<u32>,
     exhausted: bool,
     start: usize,
+    cost: Vec<u32>,
 }
 
 impl Search {
@@ -72,6 +74,7 @@ impl Search {
             queue: VecDeque::new(),
             exhausted: false,
             start: 0,
+            cost: Vec::new(),
         }
     }
 
@@ -156,6 +159,65 @@ impl Search {
         Some((map.pos_of(end), (rank, r)))
     }
 
+    /// The cheapest way to the nearest-by-cost tile where `goal` holds,
+    /// where each step costs 1 plus whatever `extra` says entering that
+    /// tile costs. Slower than [`Search::best`], so used only when some
+    /// tiles are to be avoided. `path` is filled as `best` does.
+    pub fn cheapest(
+        &mut self,
+        map: &Map,
+        start: Pos,
+        path: &mut Vec<Pos>,
+        extra: impl Fn(Pos) -> u32,
+        mut goal: impl FnMut(Pos) -> bool,
+    ) -> Option<Pos> {
+        path.clear();
+        self.exhausted = false;
+        self.current = self.current.wrapping_add(1);
+        if self.current == 0 {
+            self.stamp.fill(0);
+            self.current = 1;
+        }
+        if self.cost.len() != self.stamp.len() {
+            self.cost = vec![0; self.stamp.len()];
+        }
+        let start_index = map.index(start)?;
+        self.stamp[start_index] = self.current;
+        self.cost[start_index] = 0;
+        self.start = start_index;
+        let mut heap = BinaryHeap::new();
+        heap.push(Reverse((0u32, start_index as u32)));
+        while let Some(Reverse((cost, i))) = heap.pop() {
+            let i = i as usize;
+            if cost > self.cost[i] {
+                continue;
+            }
+            let p = map.pos_of(i);
+            if goal(p) {
+                self.path_to(map, p, path);
+                return Some(p);
+            }
+            let (stamp, costs, parent, current) = (
+                &mut self.stamp,
+                &mut self.cost,
+                &mut self.parent,
+                self.current,
+            );
+            for_each_step(map, p, |n| {
+                let ni = map.index(n).expect("steps stay inside the map");
+                let next = cost.saturating_add(1).saturating_add(extra(n));
+                if stamp[ni] != current || next < costs[ni] {
+                    stamp[ni] = current;
+                    costs[ni] = next;
+                    parent[ni] = i as u32;
+                    heap.push(Reverse((next, ni as u32)));
+                }
+            });
+        }
+        self.exhausted = true;
+        None
+    }
+
     /// The path from the most recent search's start to `to`, a tile it
     /// visited, in the same order as [`Search::best`] gives it.
     pub fn path_to(&self, map: &Map, to: Pos, path: &mut Vec<Pos>) {
@@ -206,6 +268,31 @@ mod tests {
         assert_eq!(found, Some(target));
         assert_eq!(path.len(), 4);
         assert_eq!(path[0], target);
+    }
+
+    #[test]
+    fn cheapest_goes_round_costly_tiles_and_through_them_when_it_must() {
+        let mut map = open_floor();
+        let mut search = Search::new(map.volume());
+        let mut path = Vec::new();
+        let (start, goal) = (Pos::new(0, 5, 0), Pos::new(4, 5, 0));
+        let costly = |p: Pos| u32::from(p == Pos::new(2, 5, 0)) * 500;
+        let found = search.cheapest(&map, start, &mut path, costly, |p| p == goal);
+        assert_eq!(found, Some(goal));
+        assert_eq!(path.len(), 4, "a diagonal detour is as short");
+        assert!(!path.contains(&Pos::new(2, 5, 0)));
+        for y in [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] {
+            map.set(Pos::new(2, y, 0), Tile::new(material::STONE, Shape::Wall));
+        }
+        let found = search.cheapest(&map, start, &mut path, costly, |p| p == goal);
+        assert_eq!(found, Some(goal));
+        assert!(path.contains(&Pos::new(2, 5, 0)), "no other way");
+        map.set(Pos::new(2, 5, 0), Tile::new(material::STONE, Shape::Wall));
+        assert_eq!(
+            search.cheapest(&map, start, &mut path, costly, |p| p == goal),
+            None
+        );
+        assert!(search.exhausted());
     }
 
     #[test]
