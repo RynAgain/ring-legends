@@ -6,7 +6,7 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use crate::atlas::{Atlas, Biome, hash, place_name};
+use crate::atlas::{Atlas, Biome, hash};
 use crate::names::{self, Tongue};
 use crate::party::Party;
 use crate::people::{Folk, Home, PersonId};
@@ -188,16 +188,20 @@ pub fn form_factions(seed: u64, towns: &mut [Settlement]) -> (Vec<Faction>, Rela
         .min(towns.len());
     let seats: Vec<(u32, u32)> = towns[..count].iter().map(|t| (t.x, t.y)).collect();
     let apart = |a: (u32, u32), b: (u32, u32)| a.0.abs_diff(b.0).max(a.1.abs_diff(b.1));
-    let mut factions: Vec<Faction> = (0..count)
-        .map(|f| Faction {
-            name: names::realm(Tongue::Men, hash(seed, 23, f as i64, 0)),
+    let mut factions: Vec<Faction> = Vec::new();
+    for f in 0..count {
+        let name = names::realm_avoiding(Tongue::Men, hash(seed, 23, f as i64, 0), |n| {
+            factions.iter().any(|other| other.name == n)
+        });
+        factions.push(Faction {
+            name,
             folk: Folk::Men,
             towns: Vec::new(),
             ruler: None,
             law: SuccessionLaw::Bloodline,
             named_heir: None,
-        })
-        .collect();
+        });
+    }
     for (i, town) in towns.iter_mut().enumerate() {
         let f = (0..count)
             .min_by_key(|&f| apart(seats[f], (town.x, town.y)))
@@ -245,7 +249,11 @@ pub fn place_towns(atlas: &Atlas) -> Vec<Settlement> {
             .all(|t| t.x.abs_diff(x).max(t.y.abs_diff(y)) > TOWN_SPACING)
         {
             towns.push(Settlement {
-                name: place_name(hash(atlas.seed, 22, towns.len() as i64, 0)),
+                name: names::place_avoiding(
+                    Tongue::Men,
+                    hash(atlas.seed, 22, towns.len() as i64, 0),
+                    |n| towns.iter().any(|t| t.name == n),
+                ),
                 kind: SettlementKind::Town,
                 x,
                 y,
@@ -286,9 +294,10 @@ pub fn place_warrens(atlas: &Atlas, towns: &[Settlement]) -> Vec<Settlement> {
             && towns.iter().all(|t| apart(t, x, y) > 1);
         if clear {
             warrens.push(Settlement {
-                name: names::place(
+                name: names::place_avoiding(
                     Tongue::Goblin,
                     hash(atlas.seed, 27, warrens.len() as i64, 0),
+                    |n| towns.iter().chain(&warrens).any(|t| t.name == n),
                 ),
                 kind: SettlementKind::Warren,
                 x,
@@ -323,6 +332,7 @@ pub fn form_warren_factions(
     first_settlement: usize,
     first: usize,
     relations: &Relations,
+    realms: &[Faction],
 ) -> (Vec<Faction>, Relations) {
     if warrens.is_empty() {
         return (Vec::new(), relations.clone());
@@ -333,16 +343,20 @@ pub fn form_warren_factions(
         .min(warrens.len());
     let apart = |a: &Settlement, b: &Settlement| a.x.abs_diff(b.x).max(a.y.abs_diff(b.y));
     let seats: Vec<Settlement> = warrens[..count].to_vec();
-    let mut factions: Vec<Faction> = (0..count)
-        .map(|f| Faction {
-            name: names::realm(Tongue::Goblin, hash(seed, 28, f as i64, 0)),
+    let mut factions: Vec<Faction> = Vec::new();
+    for f in 0..count {
+        let name = names::realm_avoiding(Tongue::Goblin, hash(seed, 28, f as i64, 0), |n| {
+            realms.iter().chain(&factions).any(|other| other.name == n)
+        });
+        factions.push(Faction {
+            name,
             folk: Folk::Goblin,
             towns: Vec::new(),
             ruler: None,
             law: SuccessionLaw::Bloodline,
             named_heir: None,
-        })
-        .collect();
+        });
+    }
     for (i, warren) in warrens.iter_mut().enumerate() {
         let f = (0..count)
             .min_by_key(|&f| apart(&seats[f], warren))

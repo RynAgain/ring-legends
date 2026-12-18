@@ -64,6 +64,17 @@ pub(super) static LANG: Lang = Lang {
         r("ossel", "hill"),
         r("ethys", "ford"),
     ],
-    realm: &[r("oraen", "realm"), r("sillae", "wood"), r("avaen", "vale")],
+    realm: &[
+        r("oraen", "realm"),
+        r("sillae", "wood"),
+        r("avaen", "vale"),
+        r("thilien", "high realm"),
+        r("laurae", "golden land"),
+        r("nenwe", "water-land"),
+        r("caelin", "green land"),
+        r("iorae", "old land"),
+        r("falaen", "shore-land"),
+        r("estiel", "star-land"),
+    ],
     realm_of: "Realm of",
 };

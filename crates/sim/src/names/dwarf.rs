@@ -68,6 +68,13 @@ pub(super) static LANG: Lang = Lang {
         r("karnum", "kingdom"),
         r("gormar", "holdings"),
         r("drund", "realm"),
+        r("thorum", "high kingdom"),
+        r("ormund", "stronghold"),
+        r("dolgar", "deep realm"),
+        r("hargund", "high holdings"),
+        r("stenar", "stone-land"),
+        r("kolmar", "coal-land"),
+        r("tormar", "anvil-land"),
     ],
     realm_of: "Realm of",
 };

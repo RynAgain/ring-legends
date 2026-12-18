@@ -205,11 +205,13 @@ impl Worldgen {
             };
             let realm = atlas.settlements[usize::from(from)].faction;
             let place = atlas.settlements.len() as SettlementId;
+            let name = crate::names::place_avoiding(
+                atlas.factions[usize::from(realm)].folk.tongue(),
+                hash(atlas.history_seed, 28, i64::from(place), 0),
+                |n| atlas.settlements.iter().any(|t| t.name == n),
+            );
             atlas.settlements.push(Settlement {
-                name: crate::names::place(
-                    atlas.factions[usize::from(realm)].folk.tongue(),
-                    hash(atlas.history_seed, 28, i64::from(place), 0),
-                ),
+                name,
                 kind: SettlementKind::Town,
                 x,
                 y,
@@ -238,15 +240,29 @@ impl Worldgen {
 /// known; they take names in their own tongue now.
 fn rename_by_folk(land: &mut Atlas, seed: u64) {
     for f in 0..land.factions.len() {
-        let faction = &mut land.factions[f];
+        let faction = &land.factions[f];
         if faction.folk != Folk::Men && !faction.is_warren() {
-            faction.name = crate::names::realm(faction.folk.tongue(), hash(seed, 30, f as i64, 0));
+            let name = crate::names::realm_avoiding(
+                faction.folk.tongue(),
+                hash(seed, 30, f as i64, 0),
+                |n| {
+                    let mut others = land.factions.iter().enumerate();
+                    others.any(|(i, other)| i != f && other.name == n)
+                },
+            );
+            land.factions[f].name = name;
         }
     }
-    for (i, town) in land.settlements.iter_mut().enumerate() {
+    for i in 0..land.settlements.len() {
+        let town = &land.settlements[i];
         let folk = land.factions[usize::from(town.faction)].folk;
         if folk != Folk::Men && town.kind == SettlementKind::Town {
-            town.name = crate::names::place(folk.tongue(), hash(seed, 29, i as i64, 0));
+            let name =
+                crate::names::place_avoiding(folk.tongue(), hash(seed, 29, i as i64, 0), |n| {
+                    let mut others = land.settlements.iter().enumerate();
+                    others.any(|(j, other)| j != i && other.name == n)
+                });
+            land.settlements[i].name = name;
         }
     }
 }

@@ -51,6 +51,13 @@ pub(super) static LANG: Lang = Lang {
         r("ragg", "horde-land"),
         r("grosh", "host"),
         r("hurg", "war-land"),
+        r("gruum", "clan-land"),
+        r("skrag", "crag-land"),
+        r("nurg", "pit-land"),
+        r("bolzug", "war-camp"),
+        r("dregg", "scrap-land"),
+        r("morag", "blood-land"),
+        r("zorg", "wasteland"),
     ],
     realm_of: "Realm of",
 };

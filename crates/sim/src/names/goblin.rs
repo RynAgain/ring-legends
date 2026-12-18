@@ -136,6 +136,10 @@ const ADJECTIVES: &[Root] = &[
     w("Lumpy"),
     w("Rusty"),
     w("Cracked"),
+    w("Oily"),
+    w("Sticky"),
+    w("Squashed"),
+    w("Burnt"),
 ];
 
 const THINGS: &[Root] = &[
@@ -155,6 +159,10 @@ const THINGS: &[Root] = &[
     w("Kettle"),
     w("Candle"),
     w("Barrel"),
+    w("Ladle"),
+    w("Trough"),
+    w("Crust"),
+    w("Stew"),
 ];
 
 const FILTH: &[Root] = &[
@@ -168,6 +176,8 @@ const FILTH: &[Root] = &[
     w("Dung"),
     w("Snot"),
     w("Bog"),
+    w("Porridge"),
+    w("Gunk"),
 ];
 
 const HOLES: &[Root] = &[
@@ -179,6 +189,8 @@ const HOLES: &[Root] = &[
     w("Burrow"),
     w("Midden"),
     w("Dump"),
+    w("Sump"),
+    w("Warren"),
 ];
 
 pub(super) static LANG: Lang = Lang {
