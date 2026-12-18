@@ -470,6 +470,8 @@ fn item_name(kind: ItemKind) -> &'static str {
         ItemKind::Pick => "pick",
         ItemKind::Axe => "axe",
         ItemKind::Mechanism => "mechanism",
+        ItemKind::Stool => "stool",
+        ItemKind::Ladder => "ladder",
     }
 }
 
@@ -7212,6 +7214,57 @@ mod tests {
         sim.world.apply_pending();
         let text = hud::info_text(&sim, &view);
         assert!(text.contains("input for the forge"), "{text}");
+    }
+
+    #[test]
+    fn hovering_a_job_above_reach_says_which_step_it_needs() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let mut map = sim::Map::new(
+            1,
+            1,
+            1,
+            sim::Tile::new(sim::material::STONE, sim::Shape::Wall),
+        );
+        for (x, y) in (0..6).flat_map(|x| (0..4).map(move |y| (x, y))) {
+            map.set(
+                Pos::new(x, y, 5),
+                sim::Tile::new(sim::material::STONE, sim::Shape::Floor),
+            );
+        }
+        map.reveal_from([Pos::new(0, 0, 5)]);
+        sim.world = World::new(map);
+        let start = Pos::new(0, 0, 5);
+        sim.world.submit(Command::SpawnCitizen { at: start });
+        let target = Pos::new(3, 2, 6);
+        sim.world.submit(Command::Designate {
+            area: Area::single(target),
+            order: sim::DigOrder::new(sim::DigKind::Floor),
+        });
+        sim.world.apply_pending();
+        view.hover = Some(target);
+        let text = hud::info_text(&sim, &view);
+        assert!(text.contains(", needs a stool, none free, waits"), "{text}");
+        sim.world.submit(Command::AddItem {
+            at: start,
+            kind: sim::ItemKind::Stool,
+            material: sim::material::WOOD,
+        });
+        sim.world.apply_pending();
+        let text = hud::info_text(&sim, &view);
+        assert!(text.contains(", needs a stool"), "{text}");
+        assert!(!text.contains("none free"), "{text}");
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        let mut said = String::new();
+        for _ in 0..600 {
+            sim.world.step();
+            let c = sim.world.citizens().get(id).unwrap();
+            if c.climb.is_some_and(|k| k.up) {
+                said = hud::doing(&sim.world, id, c);
+                break;
+            }
+        }
+        assert!(said.ends_with(", up on a stool"), "{said}");
     }
 
     #[test]

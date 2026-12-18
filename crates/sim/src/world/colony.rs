@@ -97,6 +97,7 @@ impl World {
             priorities: [crate::Priority::DEFAULT; 8],
             burrow: None,
             burn: 0,
+            climb: None,
         });
         self.spawned += 1;
         self.reach_version += 1;

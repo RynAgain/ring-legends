@@ -5,7 +5,11 @@
 
 use std::collections::BTreeMap;
 
-use super::{CARRY, CitizenId, Furniture, ItemId, ItemKind, MechKind, WorkshopKind, World};
+use super::climb::lift_of;
+use super::haul::Waiting;
+use super::{
+    CARRY, CitizenId, Furniture, ItemId, ItemKind, MAX_LIFT, MechKind, WorkshopKind, World,
+};
 use crate::{Area, Event, Labors, MaterialId, Pos, Shape, Tile, material};
 
 /// What pieces are built from.
@@ -242,6 +246,9 @@ pub struct Build {
     /// An item on its way to the site. A build has at most one of a
     /// fetch and an item.
     pub item: Option<ItemFetch>,
+    /// The tile below a site on a higher level the builder works from,
+    /// standing on a step.
+    pub up: Option<Pos>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -353,6 +360,7 @@ impl World {
         if let Some(f) = build.item {
             self.release_item(f.item, at, f.carrying);
         }
+        self.drop_climb(cid);
     }
 
     /// Puts a carried load down at `at`, or frees the units a load still
@@ -463,6 +471,7 @@ impl World {
         }
         let mut supplies = self.unreserved_by_region();
         let mut free = self.free_items_by_region();
+        let mut steps = None;
         let open: Vec<Pos> = self
             .sites
             .iter()
@@ -479,8 +488,16 @@ impl World {
                 let region = self.reach.region(&self.map, q)?;
                 waiting.any_in(region).then_some((q, region))
             });
-            let Some((stand, region)) = reachable else {
-                continue;
+            let (stand, region, high) = match reachable {
+                Some((stand, region)) => (stand, region, None),
+                None if site.piece == Piece::Wall => {
+                    let steps = steps.get_or_insert_with(|| self.free_steps());
+                    match self.high_stand(p, &waiting, steps) {
+                        Some((stand, region)) => (stand, region, Some(stand)),
+                        None => continue,
+                    }
+                }
+                None => continue,
             };
             let (meet, fetch, item) = if site.supplied() {
                 (stand, None, None)
@@ -538,8 +555,25 @@ impl World {
                 site: p,
                 fetch,
                 item,
+                up: high,
             });
         }
+    }
+
+    /// A tile below the site on `p` where a waiting builder can stand on
+    /// a free step to work it, and its region. Counts the step used.
+    fn high_stand(&self, p: Pos, waiting: &Waiting, steps: &mut [[u32; 2]]) -> Option<(Pos, u32)> {
+        self.up_stands(p, MAX_LIFT).into_iter().find_map(|q| {
+            let region = self.reach.region(&self.map, q)?;
+            let stock = &mut steps[region as usize];
+            let up = (p.z - q.z) as u8;
+            if !waiting.any_in(region) || lift_of(*stock) < up {
+                return None;
+            }
+            let kind = if up == 1 && stock[0] > 0 { 0 } else { 1 };
+            stock[kind] -= 1;
+            Some((q, region))
+        })
     }
 
     /// Picks up, delivers, fetches again or builds for a builder at the
@@ -557,7 +591,7 @@ impl World {
                     self.drop_build(cid);
                     return;
                 }
-                let to = self.site_stand_near(build.site, at).unwrap_or(build.site);
+                let to = self.build_stand_near(&build, at);
                 let found = self.pick_up(cid, fetch, to);
                 self.citizens.get_mut(cid).expect("live").build = Some(Build {
                     fetch: Some(Fetch {
@@ -570,7 +604,7 @@ impl World {
                     self.drop_build(cid);
                 }
             }
-            _ if !self.site_stands(build.site).contains(&at) => self.drop_build(cid),
+            _ if !self.build_stands(&build).contains(&at) => self.drop_build(cid),
             Some(fetch) => {
                 let site = self
                     .sites
@@ -626,6 +660,20 @@ impl World {
                     }
                     return;
                 }
+                if let Some(stand) = build.up
+                    && !self
+                        .citizens
+                        .get(cid)
+                        .expect("live")
+                        .climb
+                        .is_some_and(|k| k.up)
+                {
+                    let up = (build.site.z - stand.z) as u8;
+                    if !self.begin_climb(cid, stand, up) {
+                        self.drop_build(cid);
+                    }
+                    return;
+                }
                 let needed = self.work_ticks(cid, Labors::BUILDING, BUILD_TICKS);
                 self.practice(cid, Labors::BUILDING);
                 let site = self.sites.get_mut(&build.site).expect("live");
@@ -635,6 +683,7 @@ impl World {
                 }
                 let (piece, item) = (site.piece, site.item);
                 let landing = match piece {
+                    Piece::Wall if build.up.is_some() => build.up,
                     Piece::Wall | Piece::Mechanism(MechKind::Piston) => {
                         match self.landing_beside(build.site) {
                             Some(landing) => Some(landing),
@@ -685,7 +734,7 @@ impl World {
             }
             self.lift_item(f.item);
             let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-            let to = self.site_stand_near(build.site, at).unwrap_or(build.site);
+            let to = self.build_stand_near(&build, at);
             let found = self.search.best(&self.map, at, &mut path, 0, |p| {
                 (p == to).then_some((0, ()))
             });
@@ -701,7 +750,7 @@ impl World {
             if found.is_none() {
                 self.drop_build(cid);
             }
-        } else if self.site_stands(build.site).contains(&at) {
+        } else if self.build_stands(&build).contains(&at) {
             let item = self.items.get_mut(f.item).expect("live");
             item.at = build.site;
             item.carrier = None;
@@ -717,6 +766,23 @@ impl World {
             });
         } else {
             self.drop_build(cid);
+        }
+    }
+
+    /// Where a builder can stand to work their site.
+    fn build_stands(&self, build: &Build) -> Vec<Pos> {
+        match build.up {
+            Some(stand) => vec![stand],
+            None => self.site_stands(build.site),
+        }
+    }
+
+    /// The tile of the build's site stands in the same region as `from`,
+    /// or the site itself when there is none.
+    fn build_stand_near(&self, build: &Build, from: Pos) -> Pos {
+        match build.up {
+            Some(stand) => stand,
+            None => self.site_stand_near(build.site, from).unwrap_or(build.site),
         }
     }
 

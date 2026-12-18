@@ -41,6 +41,8 @@ fn item_glyph(kind: ItemKind) -> [u8; 5] {
         ItemKind::Pick => [0b11111, 0b10101, 0b00100, 0b00100, 0b00100],
         ItemKind::Mechanism => [0b01110, 0b11011, 0b10101, 0b11011, 0b01110],
         ItemKind::Axe => [0b11010, 0b11110, 0b11010, 0b00010, 0b00010],
+        ItemKind::Stool => [0b00000, 0b11111, 0b10001, 0b10001, 0b10001],
+        ItemKind::Ladder => [0b10001, 0b11111, 0b10001, 0b11111, 0b10001],
     }
 }
 
