@@ -4,6 +4,8 @@ A world holds several peoples. Each is a set of data in defs (see 01), so a mod 
 
 The five folk kinds below are common fantasy words, not anyone's property. Their looks, cultures, languages and names are ours (see the IP rules in 00): nothing is taken from Tolkien, Dwarf Fortress or any other work.
 
+Status: languages and names are built (`sim/src/names.rs` and `names/`). Every folk, the demons and each wildblood stock has its own tongue: men from English and German name parts, elves, dwarves, orcs, demons and wildblood from our own root lists, and goblins from short hand-written lists of crude plain English (every list word is checked against the blocked list by a test). People, towns and realms are named in the tongue of their folk, children in the tongue of the people they take, and a town founded in history in its realm's tongue. Warrens and their realms take goblin names ("Gnawed Bone", "Warrens of the Mud Midden"). A name built from roots can say what it means: the Legends page of a person, town or realm shows a line such as "Aldric means old ruler" (goblin names have none). Left for later: names for artifacts, books and masterwork items, and places on the map named by whoever lives nearest. Realms of one folk can still share a name in a small world, since each tongue has only a few realm endings.
+
 ## What a people sets
 
 | Field | Meaning |
@@ -22,7 +24,7 @@ The five folk kinds below are common fantasy words, not anyone's property. Their
 
 ## Languages and names
 
-A blocked-terms list guards every generated name (people, places, realms): a name that holds a listed term, in any case and across spaces and joins, is drawn again from the same random stream, so a seed still gives the same world. The list is kept encoded in the code (`sim/src/names_block.rs`) and never printed. Any new language must pass the same test: its names are checked against the list, and the test that spells every syllable the tables can make must still find no blocked term in the output.
+A blocked-terms list guards every generated name (people, places, realms): a name that holds a listed term, in any case and across spaces and joins, is drawn again from the same random stream, so a seed still gives the same world. The list is kept encoded in the code (`sim/src/names_block.rs`) and never printed. Any new language must pass the same test: its names are checked against the list, and one test per tongue draws a large sample (given and family names joined both ways, towns and realms) and must find no blocked term.
 
 ## Attributes
 

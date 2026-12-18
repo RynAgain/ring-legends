@@ -6,7 +6,8 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use crate::atlas::{Atlas, Biome, hash, place_name, place_name_after};
+use crate::atlas::{Atlas, Biome, hash, place_name};
+use crate::names::{self, Tongue};
 use crate::party::Party;
 use crate::people::{Folk, Home, PersonId};
 use crate::treaty::{Treaty, TreatyKind};
@@ -189,10 +190,7 @@ pub fn form_factions(seed: u64, towns: &mut [Settlement]) -> (Vec<Faction>, Rela
     let apart = |a: (u32, u32), b: (u32, u32)| a.0.abs_diff(b.0).max(a.1.abs_diff(b.1));
     let mut factions: Vec<Faction> = (0..count)
         .map(|f| Faction {
-            name: format!(
-                "Realm of {}",
-                place_name_after(hash(seed, 23, f as i64, 0), "Realm of")
-            ),
+            name: names::realm(Tongue::Men, hash(seed, 23, f as i64, 0)),
             folk: Folk::Men,
             towns: Vec::new(),
             ruler: None,
@@ -288,7 +286,10 @@ pub fn place_warrens(atlas: &Atlas, towns: &[Settlement]) -> Vec<Settlement> {
             && towns.iter().all(|t| apart(t, x, y) > 1);
         if clear {
             warrens.push(Settlement {
-                name: place_name(hash(atlas.seed, 27, warrens.len() as i64, 0)),
+                name: names::place(
+                    Tongue::Goblin,
+                    hash(atlas.seed, 27, warrens.len() as i64, 0),
+                ),
                 kind: SettlementKind::Warren,
                 x,
                 y,
@@ -334,10 +335,7 @@ pub fn form_warren_factions(
     let seats: Vec<Settlement> = warrens[..count].to_vec();
     let mut factions: Vec<Faction> = (0..count)
         .map(|f| Faction {
-            name: format!(
-                "Warrens of {}",
-                place_name_after(hash(seed, 28, f as i64, 0), "Warrens of")
-            ),
+            name: names::realm(Tongue::Goblin, hash(seed, 28, f as i64, 0)),
             folk: Folk::Goblin,
             towns: Vec::new(),
             ruler: None,

@@ -24,7 +24,8 @@ fn miner(w: &World, age: i32, level: u8) -> PersonId {
         .into_iter()
         .find(|&id| {
             let a = r.get(id).age(r.year);
-            a >= age && Skills::from_years(r.seed, id, a).level(Labors::MINING) >= level
+            (age..OLD_AGE).contains(&a)
+                && Skills::from_years(r.seed, id, a).level(Labors::MINING) >= level
         })
         .expect("a skilled miner among the living")
 }

@@ -35,6 +35,7 @@ impl Worldgen {
         for (f, folk) in people_of(&land, history_seed) {
             land.factions[f].folk = folk;
         }
+        rename_by_folk(&mut land, history_seed);
         let founders: Vec<_> = land
             .settlements
             .iter()
@@ -205,7 +206,10 @@ impl Worldgen {
             let realm = atlas.settlements[usize::from(from)].faction;
             let place = atlas.settlements.len() as SettlementId;
             atlas.settlements.push(Settlement {
-                name: crate::place_name(hash(atlas.history_seed, 28, i64::from(place), 0)),
+                name: crate::names::place(
+                    atlas.factions[usize::from(realm)].folk.tongue(),
+                    hash(atlas.history_seed, 28, i64::from(place), 0),
+                ),
                 kind: SettlementKind::Town,
                 x,
                 y,
@@ -226,6 +230,23 @@ impl Worldgen {
                     people: household.len() as u16,
                 },
             );
+        }
+    }
+}
+
+/// Realms and towns of other folk than Men were named before their folk was
+/// known; they take names in their own tongue now.
+fn rename_by_folk(land: &mut Atlas, seed: u64) {
+    for f in 0..land.factions.len() {
+        let faction = &mut land.factions[f];
+        if faction.folk != Folk::Men && !faction.is_warren() {
+            faction.name = crate::names::realm(faction.folk.tongue(), hash(seed, 30, f as i64, 0));
+        }
+    }
+    for (i, town) in land.settlements.iter_mut().enumerate() {
+        let folk = land.factions[usize::from(town.faction)].folk;
+        if folk != Folk::Men && town.kind == SettlementKind::Town {
+            town.name = crate::names::place(folk.tongue(), hash(seed, 29, i as i64, 0));
         }
     }
 }

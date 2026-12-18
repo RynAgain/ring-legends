@@ -198,3 +198,25 @@ fn towns_are_founded_over_the_years_not_as_soon_as_a_town_fills() {
     }
     assert!(all >= 8, "{all} founded in 8 worlds");
 }
+
+#[test]
+fn towns_and_realms_are_named_in_their_folks_tongue() {
+    let mut other_folk = 0;
+    for land in 1..=6 {
+        let a = world(land, 10, 0);
+        for town in a
+            .settlements
+            .iter()
+            .filter(|t| t.kind == SettlementKind::Town)
+        {
+            let faction = &a.factions[usize::from(town.faction)];
+            let tongue = faction.folk.tongue();
+            if tongue != sim::names::Tongue::Goblin {
+                let says = sim::names::meaning(tongue, sim::names::Role::Place, &town.name);
+                assert!(says.is_some(), "{} of {:?}", town.name, faction.folk);
+                other_folk += usize::from(tongue != sim::names::Tongue::Men);
+            }
+        }
+    }
+    assert!(other_folk > 0);
+}
