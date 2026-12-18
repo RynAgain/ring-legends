@@ -428,9 +428,9 @@ pub enum Command {
         area: Area,
         on: bool,
     },
-    /// Marks the berry bushes in the area for gathering, or unmarks the
-    /// bushes in it.
-    MarkForage {
+    /// Adds the walkable tiles of the area to the Gather zone, where
+    /// ripe berries and fallen fruit are gathered, or takes them out.
+    SetGather {
         area: Area,
         on: bool,
     },

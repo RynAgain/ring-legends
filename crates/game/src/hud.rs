@@ -153,6 +153,9 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     if world.stockpile().contains(&p) {
         s += ", stockpile";
     }
+    if world.gather_zone().contains(&p) {
+        s += ", gather zone";
+    }
     for (_, c) in world.citizens().iter().filter(|(_, c)| c.pos == p) {
         s += &format!(", {}", citizen_name(world, c));
         if let Some(person) = c.person {
@@ -200,7 +203,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         }
     }
     if let Some(plant) = world.plants().get(&p) {
-        s += &plant_text(world, p, plant);
+        s += &plant_text(world, plant);
     }
     if let Some(tree) = world.trees().get(&p) {
         s += if tree.grown() { ", tree" } else { ", sapling" };
@@ -746,6 +749,7 @@ pub(crate) fn stock_text(sim: &Sim) -> String {
         ("Carcasses", &[material::CARCASS]),
         ("Crops", &[material::SUNROOT, material::DIMCAP]),
         ("Berries", &[material::BERRIES]),
+        ("Fruit", &[material::APPLES, material::PEARS]),
         ("Seeds", &[material::SUNROOT_SEED, material::DIMCAP_SEED]),
         ("Drink", &[material::DRINK]),
         ("Brew", &[material::BREW]),
@@ -860,8 +864,8 @@ pub(crate) fn stage_name(stage: Stage) -> &'static str {
 }
 
 /// What the hover box says of a wild plant: its kind, how grown it is and
-/// whether its fruit is ripe, and that tree fruit has to wait for ladders.
-pub(crate) fn plant_text(world: &World, p: Pos, plant: &sim::Plant) -> String {
+/// whether its fruit is ripe, and that tree fruit falls in autumn.
+pub(crate) fn plant_text(world: &World, plant: &sim::Plant) -> String {
     let mut s = format!(", {}", plant.kind.name());
     if !plant.grown() {
         return s + ", young";
@@ -879,15 +883,11 @@ pub(crate) fn plant_text(world: &World, p: Pos, plant: &sim::Plant) -> String {
     } else if season == sim::Season::Winter {
         s += ", brown";
     }
-    if plant.ripe && !plant.kind.pickable() {
-        s += ", fruit cannot be picked yet: waits for ladders";
+    if plant.ripe && plant.kind.windfall().is_some() {
+        s += ", fruit falls in autumn";
     }
-    if world.marked_plants().contains(&p) {
-        s += if plant.picker.is_some() {
-            ", being picked"
-        } else {
-            ", marked for gathering"
-        };
+    if plant.picker.is_some() {
+        s += ", being picked";
     }
     s
 }

@@ -31,7 +31,7 @@ fn busy() -> World {
             grown: i % 3 != 0,
         });
     }
-    w.submit(Command::MarkForage {
+    w.submit(Command::SetGather {
         area: Area::new(Pos::new(0, 14, Z), Pos::new(SIDE - 1, 14, Z)),
         on: true,
     });

@@ -56,6 +56,9 @@ pub mod material {
     pub const DIAMOND: MaterialId = 39;
     /// Picked from wild berry bushes, eaten as they are.
     pub const BERRIES: MaterialId = 40;
+    /// Fruit fallen from a tree, eaten as it is.
+    pub const APPLES: MaterialId = 41;
+    pub const PEARS: MaterialId = 42;
 
     /// What a material is, for digging, drawing and stock.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

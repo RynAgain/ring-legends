@@ -7,19 +7,23 @@
 //! Everything runs on the daily step:
 //!
 //! - a young plant ages until it is grown,
-//! - a grown berry bush or fruit tree ripens in its season and a bush
-//!   that is picked ripens again after [`REGROW_DAYS`],
+//! - a grown berry bush ripens in summer and autumn, a fruit tree in
+//!   summer only, and a bush that is picked ripens again after
+//!   [`REGROW_DAYS`],
+//! - on the first day of autumn the ripe fruit of a tree falls to the
+//!   ground under it as apples or pears,
 //! - fruit left on the plant is gone when its season ends, and the plant
 //!   is bare (bushes) or brown (grass) in winter,
 //! - grown plants seed a free soil tile within their reach, except in
 //!   winter,
 //! - a plant whose tile was built on, farmed, dug or roofed is gone.
 //!
-//! A citizen with the farming labor picks the ripe berries of bushes
-//! marked with the Gather order. Fruit on trees is ripe to see but
-//! cannot be picked until ladders (03).
+//! Citizens with the farming labor work the Gather zone: they pick the
+//! ripe berries of bushes in it and carry the berries and fallen fruit
+//! lying in it to a stockpile. Fruit on the tree is out of reach until
+//! ladders (03); it is only had when it falls.
 
-use super::{CitizenId, World};
+use super::{CitizenId, Haul, World};
 use crate::{Area, Labors, Pos, Rng, Season, Shape, material};
 
 /// Days after being picked before a bush has ripe berries again.
@@ -27,6 +31,10 @@ pub const REGROW_DAYS: u8 = 6;
 /// Berries one picking gives.
 pub const BERRIES_PER_PICK: u16 = 3;
 pub const PICK_TICKS: u32 = 15;
+/// Fruit one tree lets fall in autumn.
+pub const FRUIT_PER_TREE: u16 = 6;
+/// What the Gather zone carries off the ground.
+const GATHERED: [crate::MaterialId; 3] = [material::BERRIES, material::APPLES, material::PEARS];
 /// Pickers one assignment pass sends out.
 pub const PICK_TRIPS_PER_PASS: usize = 6;
 /// Mixed into the tick to seed each day's seeding.
@@ -76,10 +84,8 @@ impl PlantKind {
     pub fn bears_in(self, season: Season) -> bool {
         match self {
             PlantKind::Grass | PlantKind::Shrub => false,
-            PlantKind::Berrybush | PlantKind::Pear => {
-                matches!(season, Season::Summer | Season::Autumn)
-            }
-            PlantKind::Apple => season == Season::Autumn,
+            PlantKind::Berrybush => matches!(season, Season::Summer | Season::Autumn),
+            PlantKind::Apple | PlantKind::Pear => season == Season::Summer,
         }
     }
 
@@ -91,10 +97,13 @@ impl PlantKind {
         }
     }
 
-    /// Whether a citizen can pick the fruit now. Tree fruit is out of
-    /// reach until ladders (03).
-    pub fn pickable(self) -> bool {
-        self == PlantKind::Berrybush
+    /// What falls from the tree in autumn.
+    pub fn windfall(self) -> Option<crate::MaterialId> {
+        match self {
+            PlantKind::Apple => Some(material::APPLES),
+            PlantKind::Pear => Some(material::PEARS),
+            _ => None,
+        }
     }
 
     /// Whether the plant is a tree, which keeps room around it.
@@ -177,9 +186,9 @@ impl World {
         &self.plants
     }
 
-    /// Bushes marked with the Gather order.
-    pub fn marked_plants(&self) -> &std::collections::BTreeSet<Pos> {
-        &self.forage_marks
+    /// The tiles of the Gather zone.
+    pub fn gather_zone(&self) -> &std::collections::BTreeSet<Pos> {
+        &self.gather_zone
     }
 
     /// Changes when a plant appears, grows up, ripens, is picked or is
@@ -221,24 +230,29 @@ impl World {
         }
     }
 
-    /// Marks the pickable bushes in the area for gathering, or unmarks
-    /// every bush in it.
-    pub(super) fn mark_forage(&mut self, area: Area, on: bool) {
-        let hit: Vec<Pos> = self
-            .plants
-            .iter()
-            .filter(|(p, plant)| area.contains(**p) && (!on || plant.kind.pickable()))
-            .map(|(&p, _)| p)
-            .collect();
-        for p in hit {
-            if on {
-                self.forage_marks.insert(p);
-            } else if self.forage_marks.remove(&p)
-                && let Some(cid) = self.plants[&p].picker
-            {
-                self.drop_forage(cid);
+    /// Adds the walkable, unfarmed tiles of the area to the Gather zone,
+    /// or takes every tile of the area out of it.
+    pub(super) fn set_gather(&mut self, area: Area, on: bool) {
+        let Some(area) = area.clamped(self.map.size()) else {
+            return;
+        };
+        for p in area.positions() {
+            let changed = if on {
+                self.map
+                    .get(p)
+                    .is_some_and(|t| t.walkable() && t.revealed())
+                    && !self.farms.contains_key(&p)
+                    && self.gather_zone.insert(p)
+            } else {
+                self.gather_zone.remove(&p)
+            };
+            if !changed {
+                continue;
             }
             self.plants_version += 1;
+            if !on && let Some(cid) = self.plants.get(&p).and_then(|b| b.picker) {
+                self.drop_forage(cid);
+            }
         }
     }
 
@@ -249,7 +263,6 @@ impl World {
         if let Some(cid) = plant.picker {
             self.drop_forage(cid);
         }
-        self.forage_marks.remove(&p);
     }
 
     pub(super) fn drop_forage(&mut self, cid: CitizenId) {
@@ -280,6 +293,9 @@ impl World {
         for p in gone {
             self.drop_plant(p);
         }
+        if season == Season::Autumn {
+            changed |= self.drop_fruit();
+        }
         for plant in self.plants.values_mut() {
             changed |= plant.step(season);
         }
@@ -287,6 +303,26 @@ impl World {
         if changed {
             self.plants_version += 1;
         }
+    }
+
+    /// The ripe fruit of every tree falls to the ground under it. What
+    /// is not ripe by now never will be, so only a tree that bore fruit
+    /// drops any.
+    fn drop_fruit(&mut self) -> bool {
+        let ripe: Vec<(Pos, crate::MaterialId)> = self
+            .plants
+            .iter()
+            .filter(|(_, plant)| plant.ripe)
+            .filter_map(|(&p, plant)| Some((p, plant.kind.windfall()?)))
+            .collect();
+        for &(p, material) in &ripe {
+            self.plants.get_mut(&p).expect("listed").ripe = false;
+            self.drop_goods(p, material, FRUIT_PER_TREE);
+        }
+        if !ripe.is_empty() {
+            self.goods_version += 1;
+        }
+        !ripe.is_empty()
     }
 
     /// Each grown plant may drop a seedling on a free tile near it. Winter
@@ -334,20 +370,25 @@ impl World {
         })
     }
 
-    /// Sends idle pickers to the nearest marked bush with ripe berries
-    /// that nobody picks.
+    /// Sends idle pickers to the nearest bush in the Gather zone with
+    /// ripe berries that nobody picks, then sends the rest to carry the
+    /// berries and fallen fruit lying in the zone to a stockpile.
     pub(super) fn assign_forage(&mut self) {
+        if self.gather_zone.is_empty() {
+            return;
+        }
         let ripe: Vec<Pos> = self
-            .forage_marks
+            .gather_zone
             .iter()
             .copied()
             .filter(|p| {
                 self.plants
                     .get(p)
-                    .is_some_and(|b| b.ripe && b.picker.is_none())
+                    .is_some_and(|b| b.ripe && b.picker.is_none() && b.kind.windfall().is_none())
             })
             .collect();
-        if ripe.is_empty() {
+        let loose = self.loose_gatherables();
+        if ripe.is_empty() && loose.is_empty() {
             return;
         }
         let mut waiting = self.waiting(Labors::FARMING);
@@ -374,6 +415,43 @@ impl World {
                 progress: 0,
             });
         }
+        for from in loose {
+            if waiting.is_empty() || trips == PICK_TRIPS_PER_PASS {
+                break;
+            }
+            let Some(region) = self.reach.region(&self.map, from) else {
+                continue;
+            };
+            if !waiting.any_in(region) {
+                continue;
+            }
+            let pile = self.piles[&from];
+            let free = pile.amount - pile.reserved;
+            let (plan, _) = self.plan_trips(from, pile.material, free, 1, None);
+            let Some(&(to, amount)) = plan.first() else {
+                continue;
+            };
+            let Some((cid, path)) = self.nearest_waiting(from, 1, &mut waiting).pop() else {
+                continue;
+            };
+            trips += 1;
+            self.begin_haul(cid, path, Haul::single(from, to, pile.material, amount));
+        }
+    }
+
+    /// Piles of berries and fallen fruit in the Gather zone, outside any
+    /// stockpile, with goods nobody has claimed.
+    fn loose_gatherables(&self) -> Vec<Pos> {
+        self.gather_zone
+            .iter()
+            .copied()
+            .filter(|p| {
+                !self.stockpile.contains(p)
+                    && self.piles.get(p).is_some_and(|pile| {
+                        GATHERED.contains(&pile.material) && pile.amount > pile.reserved
+                    })
+            })
+            .collect()
     }
 
     /// Picks the bush under a citizen, leaving the berries on the ground.
@@ -405,17 +483,12 @@ impl World {
         self.drop_goods(at, material::BERRIES, BERRIES_PER_PICK);
     }
 
-    /// Marks only on pickable plants, pickers and bushes pointing at each
-    /// other.
+    /// Pickers only on bushes in the Gather zone, pickers and bushes
+    /// pointing at each other.
     pub(super) fn plants_consistent(&self) -> Result<(), Pos> {
-        for &p in &self.forage_marks {
-            if self.plants.get(&p).is_none_or(|b| !b.kind.pickable()) {
-                return Err(p);
-            }
-        }
         for (&p, plant) in &self.plants {
             let picker = plant.picker.is_none_or(|cid| {
-                self.forage_marks.contains(&p)
+                self.gather_zone.contains(&p)
                     && self
                         .citizens
                         .get(cid)

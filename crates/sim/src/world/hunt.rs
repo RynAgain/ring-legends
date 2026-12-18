@@ -34,7 +34,13 @@ pub const ROT_PERIOD: u64 = 500;
 pub const FRESH_PASSES: u16 = 2;
 /// A rot pass takes one unit in this many, and at least one.
 pub const ROT_SHARE: u16 = 10;
-pub const PERISHABLE: [MaterialId; 3] = [material::CARCASS, material::MEAT, material::BERRIES];
+pub const PERISHABLE: [MaterialId; 5] = [
+    material::CARCASS,
+    material::MEAT,
+    material::BERRIES,
+    material::APPLES,
+    material::PEARS,
+];
 
 /// A hunter's chase of one animal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -362,27 +362,7 @@ impl World {
                 if only.is_none() {
                     self.gather(&mut haul, region);
                 }
-                let mut age = 0;
-                for (p, n) in haul.pickups() {
-                    let source = self.piles.get_mut(&p).expect("source");
-                    source.reserved += n;
-                    age = age.max(source.age);
-                }
-                let pile = self.piles.entry(to).or_insert(Pile {
-                    material,
-                    amount: 0,
-                    reserved: 0,
-                    incoming: 0,
-                    age: 0,
-                });
-                pile.material = material;
-                pile.incoming += haul.amount;
-                // Goods keep their age when moved, so hauling does not
-                // freshen them.
-                pile.age = pile.age.max(age);
-                let citizen = self.citizens.get_mut(cid).expect("live");
-                citizen.path = path;
-                citizen.haul = Some(haul);
+                self.begin_haul(cid, path, haul);
             }
             if waiting.is_empty() || trips == HAUL_TRIPS_PER_PASS {
                 break;
@@ -390,11 +370,38 @@ impl World {
         }
     }
 
+    /// Hands `haul` to a citizen: reserves the goods at the sources and
+    /// the room at the stockpile tile.
+    pub(super) fn begin_haul(&mut self, cid: CitizenId, path: Vec<Pos>, haul: Haul) {
+        let material = haul.material;
+        let mut age = 0;
+        for (p, n) in haul.pickups() {
+            let source = self.piles.get_mut(&p).expect("source");
+            source.reserved += n;
+            age = age.max(source.age);
+        }
+        let pile = self.piles.entry(haul.to).or_insert(Pile {
+            material,
+            amount: 0,
+            reserved: 0,
+            incoming: 0,
+            age: 0,
+        });
+        pile.material = material;
+        pile.incoming += haul.amount;
+        // Goods keep their age when moved, so hauling does not freshen
+        // them.
+        pile.age = pile.age.max(age);
+        let citizen = self.citizens.get_mut(cid).expect("live");
+        citizen.path = path;
+        citizen.haul = Some(haul);
+    }
+
     /// Up to `most` trips taking `amount` of `material` from `from`, each
     /// at most a load, to the nearest stockpile tiles with room, nearest
     /// first, from one search. Also whether the search ran out of room in
     /// the region before the goods ran out.
-    fn plan_trips(
+    pub(super) fn plan_trips(
         &mut self,
         from: Pos,
         material: MaterialId,

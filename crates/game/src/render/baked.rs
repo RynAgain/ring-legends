@@ -41,6 +41,7 @@ enum Layer {
     Shore(u8),
     Stockpile,
     Burrow,
+    Gather,
     Flood(u8),
     Fire,
     Zone(ZoneKind),
@@ -209,6 +210,7 @@ impl Art for Baked {
         let layers = [
             decor.stockpile.then_some(Layer::Stockpile),
             decor.burrow.then_some(Layer::Burrow),
+            decor.gather.then_some(Layer::Gather),
             (decor.water > 0).then_some(Layer::Flood(decor.water)),
             decor.fire.then_some(Layer::Fire),
             decor.zone.map(Layer::Zone),
@@ -291,6 +293,9 @@ fn bake_layer(layer: Layer) -> Overlay {
         Layer::Shore(banks) => shore(banks),
         Layer::Stockpile => overlay(|x, y| ((x + y) % 8 < 2).then_some((STOCKPILE_HATCH, 128))),
         Layer::Burrow => overlay(|x, y| ((x + 8 - y % 8) % 8 < 2).then_some(([90, 200, 120], 140))),
+        Layer::Gather => {
+            overlay(|x, y| ((x % 4 == 1) && (y % 4 == 1)).then_some(([232, 112, 168], 200)))
+        }
         Layer::Fire => overlay(|x, y| {
             let flame = (x * 3 + y * 5) % 7 < 3;
             Some((if flame { [255, 190, 40] } else { [220, 70, 20] }, 170))

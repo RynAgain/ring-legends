@@ -88,7 +88,7 @@ enum Tool {
     Zone(Option<ZoneKind>),
     /// Marks trees for felling, or unmarks them when false.
     Fell(bool),
-    /// Marks berry bushes for picking, or unmarks them when false.
+    /// Paints the Gather zone, or clears it when false.
     Gather(bool),
     /// Order citizens to scrub the gore from marked tiles, or take it back.
     Clean(bool),
@@ -164,8 +164,8 @@ impl Tool {
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
             Tool::Fell(false) => "Unmark trees",
-            Tool::Gather(true) => "Gather berries",
-            Tool::Gather(false) => "Stop gathering",
+            Tool::Gather(true) => "Gather zone",
+            Tool::Gather(false) => "Clear gather zone",
             Tool::Clean(true) => "Clean",
             Tool::Clean(false) => "Unmark cleaning",
             Tool::Farm(true) => "Farm plot",
@@ -254,6 +254,8 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot (Shift F)"),
             (Tool::Farm(false), "Clear farm plot"),
+            (Tool::Gather(true), "Gather zone"),
+            (Tool::Gather(false), "Clear gather zone"),
             (Tool::Burrow(true), "Paint burrow"),
             (Tool::Burrow(false), "Clear burrow"),
             (Tool::Water(true), "Pour water"),
@@ -294,8 +296,6 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
         &[
             (Tool::Fell(true), "Fell trees (Shift X)"),
             (Tool::Fell(false), "Unmark trees"),
-            (Tool::Gather(true), "Gather berries"),
-            (Tool::Gather(false), "Stop gathering"),
             (Tool::Clean(true), "Clean"),
             (Tool::Clean(false), "Unmark cleaning"),
             (Tool::Prioritize, "Set priority (P)"),
@@ -1225,7 +1225,7 @@ impl View {
             Tool::Build(Piece::Mechanism(kind)) => Command::PlanMechanism { area, kind },
             Tool::Zone(zone) => Command::SetZone { area, zone },
             Tool::Fell(on) => Command::MarkTrees { area, on },
-            Tool::Gather(on) => Command::MarkForage { area, on },
+            Tool::Gather(on) => Command::SetGather { area, on },
             Tool::Clean(on) => Command::MarkGore { area, on },
             Tool::Farm(on) => Command::SetFarm { area, on },
             Tool::Animals(order) => Command::MarkAnimals { area, order },
@@ -3454,6 +3454,11 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
             marks[(tile.y * sx + tile.x) as usize].burrow = true;
         }
     }
+    for p in world.gather_zone() {
+        if p.z == z {
+            marks[(p.y * sx + p.x) as usize].gather = true;
+        }
+    }
     for p in world.fires().keys() {
         if p.z == z {
             marks[(p.y * sx + p.x) as usize].fire = true;
@@ -3513,7 +3518,6 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
                 grown: plant.grown(),
                 ripe: plant.ripe,
                 season: world.season(),
-                marked: world.marked_plants().contains(&p),
             };
             (p, look)
         }),
@@ -3849,6 +3853,7 @@ fn markers(
                     Tool::Prioritize | Tool::Activate => [230, 230, 240],
                     Tool::Stockpile(true) => [70, 120, 190],
                     Tool::Farm(true) => [96, 168, 72],
+                    Tool::Gather(true) => [232, 112, 168],
                     Tool::Animals(Some(AnimalOrder::Tame)) => [210, 180, 96],
                     Tool::Capture | Tool::Stamp => [200, 200, 120],
                     Tool::Build(piece) => render::piece_color(piece),
@@ -5307,9 +5312,9 @@ mod tests {
     }
 
     #[test]
-    fn gathering_is_reachable_by_clicking_and_picks_ripe_berries() {
-        assert_eq!(Tool::Gather(true).category(), Some(Category::Orders));
-        assert_eq!(Tool::Gather(false).category(), Some(Category::Orders));
+    fn the_gather_zone_is_reachable_by_clicking_and_picks_ripe_berries() {
+        assert_eq!(Tool::Gather(true).category(), Some(Category::Zones));
+        assert_eq!(Tool::Gather(false).category(), Some(Category::Zones));
         let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1))));
         let (bush, tree) = (Pos::new(8, 8, 10), Pos::new(9, 8, 10));
         sim.world.submit(Command::SpawnCitizen {
@@ -5337,40 +5342,46 @@ mod tests {
         });
         sim.world.apply_pending();
         let mut view = test_view();
-        view.act(Action::Category(Category::Orders));
+        view.act(Action::Category(Category::Zones));
         view.act(Action::Pick(Tool::Gather(true)));
         assert_eq!(view.tool, Tool::Gather(true));
         let area = Area::new(Pos::new(7, 7, 10), Pos::new(10, 9, 10));
         sim.world
             .submit(view.command(area).expect("the order acts on a drag"));
         sim.world.apply_pending();
-        assert!(sim.world.marked_plants().contains(&bush));
-        assert!(!sim.world.marked_plants().contains(&tree));
-        assert!(hud::plant_text(&sim.world, bush, &sim.world.plants()[&bush]).contains("marked"));
+        assert!(sim.world.gather_zone().contains(&bush));
+        assert!(sim.world.gather_zone().contains(&tree));
         let mut picked = false;
         while sim.world.tick() < 4 * 5_000 / 3 + 2_000 {
             sim.world.step();
             picked |= sim.world.stock(material::BERRIES) > 0;
         }
         let ripe = &sim.world.plants()[&bush];
-        assert!(hud::plant_text(&sim.world, bush, ripe).contains("berry bush"));
+        assert!(hud::plant_text(&sim.world, ripe).contains("berry bush"));
         assert!(picked, "a citizen picked berries from the marked bush");
-        let text = hud::plant_text(&sim.world, tree, &sim.world.plants()[&tree]);
+        let text = hud::plant_text(&sim.world, &sim.world.plants()[&tree]);
         assert!(text.contains("apple tree"));
-        while sim.world.season() != sim::Season::Autumn || sim.world.day() < 12 {
+        while sim.world.season() != sim::Season::Summer || sim.world.day() < 12 {
             sim.world.step();
         }
-        let text = hud::plant_text(&sim.world, tree, &sim.world.plants()[&tree]);
+        let text = hud::plant_text(&sim.world, &sim.world.plants()[&tree]);
         assert!(
-            text.contains("ripe") && text.contains("waits for ladders"),
+            text.contains("ripe") && text.contains("fruit falls in autumn"),
             "{text}"
         );
+        while sim.world.season() != sim::Season::Autumn {
+            sim.world.step();
+        }
+        for _ in 0..500 {
+            sim.world.step();
+        }
+        assert!(sim.world.stock(material::APPLES) > 0, "the apples fell");
         view.act(Action::Pick(Tool::Gather(false)));
         assert_eq!(view.tool, Tool::Gather(false));
         sim.world
             .submit(view.command(area).expect("acts on a drag"));
         sim.world.apply_pending();
-        assert!(sim.world.marked_plants().is_empty());
+        assert!(sim.world.gather_zone().is_empty());
     }
 
     #[test]
