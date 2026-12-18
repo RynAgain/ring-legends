@@ -190,3 +190,62 @@ fn the_same_seeds_make_the_same_camps_and_roads() {
         assert_eq!(Atlas::load_bytes(&a.save_bytes()), Ok(a));
     }
 }
+
+#[test]
+fn a_road_region_costs_half_the_days_rounded_up_and_a_bridge_adds_nothing() {
+    use sim::{Biome, crossing_days, road_days};
+    for b in [
+        Biome::Forest,
+        Biome::Hills,
+        Biome::Mountains,
+        Biome::Wetland,
+    ] {
+        assert_eq!(road_days(b), crossing_days(b, false).div_ceil(2));
+        assert!(road_days(b) < crossing_days(b, false));
+    }
+    assert_eq!(road_days(Biome::Meadow), 1);
+    assert_eq!(road_days(Biome::Ocean), 0);
+    let mut bridges = 0;
+    for a in worlds() {
+        let map = WorldMap::new(&a, (0, 0));
+        for r in &a.roads {
+            for &(x, y) in &r.cells {
+                let here = a.get(x, y);
+                assert_eq!(map.crossing(x, y), road_days(here.biome), "{x},{y}");
+                bridges += usize::from(here.river);
+            }
+        }
+    }
+    assert!(bridges > 0);
+}
+
+#[test]
+fn roads_between_realms_join_seats_at_peace_whose_towns_are_close() {
+    let mut crossing = 0;
+    for a in worlds() {
+        for r in &a.roads {
+            let (f, t) = (
+                &a.settlements[usize::from(r.from)],
+                &a.settlements[usize::from(r.to)],
+            );
+            if f.faction == t.faction {
+                continue;
+            }
+            crossing += 1;
+            assert!(a.relations.get(f.faction, t.faction) >= 0);
+            assert_eq!(a.factions[usize::from(f.faction)].towns[0], r.from);
+            assert_eq!(a.factions[usize::from(t.faction)].towns[0], r.to);
+            let close = a.factions[usize::from(f.faction)].towns.iter().any(|&p| {
+                a.factions[usize::from(t.faction)].towns.iter().any(|&q| {
+                    let (p, q) = (
+                        &a.settlements[usize::from(p)],
+                        &a.settlements[usize::from(q)],
+                    );
+                    p.x.abs_diff(q.x).max(p.y.abs_diff(q.y)) <= sim::TOUCH_REACH
+                })
+            });
+            assert!(close);
+        }
+    }
+    assert!(crossing > 0);
+}
