@@ -77,6 +77,16 @@ impl World {
         self.zones.iter().find(|(_, z)| z.area.contains(p))
     }
 
+    /// Whether `p` is in any area the player paints: a room zone, stockpile,
+    /// farm plot, burrow or the Gather zone.
+    pub(super) fn in_any_zone(&self, p: Pos) -> bool {
+        self.zone_at(p).is_some()
+            || self.stockpile.contains(&p)
+            || self.farms.contains_key(&p)
+            || self.gather_zone.contains(&p)
+            || self.burrows.values().any(|b| b.tiles.contains(&p))
+    }
+
     /// The bedroom a citizen owns, if any.
     pub fn bedroom_of(&self, cid: CitizenId) -> Option<ZoneId> {
         self.zones
