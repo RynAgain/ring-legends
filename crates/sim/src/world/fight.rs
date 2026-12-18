@@ -10,7 +10,7 @@
 
 use std::collections::BTreeSet;
 
-use super::raid::{Loot, RAID_GRACE, RAID_LOAD, RAID_STAY};
+use super::raid::{LORE_DREAD, Loot, RAID_GRACE, RAID_LOAD, RAID_STAY};
 use super::{CitizenId, MOVE_TICKS, RaiderId, World};
 use crate::path::for_each_step;
 use crate::{Death, Event, Gone, Item, LifeStage, Pos, Rng};
@@ -32,6 +32,25 @@ const HIT_CHANCE: f32 = 0.6;
 /// Ticks between a raider's decisions.
 const RAIDER_THINK: u64 = 5;
 const BLOW_SALT: u64 = 0x5be0_cd19_137e_2179;
+
+/// A raider's search: the plain one, unless their faction remembers
+/// tiles that hurt, which cost them [`LORE_DREAD`] steps each.
+fn route_search(
+    search: &mut crate::path::Search,
+    map: &crate::Map,
+    from: Pos,
+    path: &mut Vec<Pos>,
+    dread: &BTreeSet<Pos>,
+    mut goal: impl FnMut(Pos) -> bool,
+) -> bool {
+    if dread.is_empty() {
+        return search
+            .best(map, from, path, 0, |p| goal(p).then_some((0, ())))
+            .is_some();
+    }
+    let extra = |p: Pos| if dread.contains(&p) { LORE_DREAD } else { 0 };
+    search.cheapest(map, from, path, extra, goal).is_some()
+}
 
 fn near(a: Pos, b: Pos) -> bool {
     (a.x - b.x).abs() <= SIGHT && (a.y - b.y).abs() <= SIGHT && (a.z - b.z).abs() <= SIGHT_LEVELS
@@ -331,10 +350,9 @@ impl World {
         let mut path = Vec::new();
         let (map, size) = (&self.map, self.map.size());
         let edge = |p: Pos| p.x == 0 || p.y == 0 || p.x == size.0 - 1 || p.y == size.1 - 1;
-        let found = self
-            .search
-            .best(map, pos, &mut path, 0, |p| edge(p).then_some((0, ())));
-        if found.is_some() {
+        let dread = self.dreaded_by(self.raiders.get(id).expect("live").band);
+        let found = route_search(&mut self.search, map, pos, &mut path, &dread, edge);
+        if found {
             self.raiders.get_mut(id).expect("live").path = path;
         } else if age >= RAID_STAY + RAID_GRACE {
             // Shut in with no way out: they slip away unseen.
@@ -397,7 +415,7 @@ impl World {
 
     /// The nearest loot they can reach, or failing that the nearest
     /// citizen.
-    fn pick_target(&mut self, id: RaiderId) {
+    pub(super) fn pick_target(&mut self, id: RaiderId) {
         let pos = self.raiders.get(id).expect("live").pos;
         let used = self.items_in_use();
         let mut path = Vec::new();
@@ -407,19 +425,20 @@ impl World {
             .filter(|(i, it)| it.carrier.is_none() && !used.contains(i))
             .map(|(_, it)| it.at)
             .collect();
+        let dread = self.dreaded_by(self.raiders.get(id).expect("live").band);
         let (piles, map) = (&self.piles, &self.map);
-        let found = self.search.best(map, pos, &mut path, 0, |p| {
+        let found = route_search(&mut self.search, map, pos, &mut path, &dread, |p| {
             let goods = piles.get(&p).is_some_and(|pile| {
                 pile.amount > pile.reserved && super::wealth::unit_value(pile.material) > 0
             });
-            (goods || loose.contains(&p)).then_some((0, ()))
+            goods || loose.contains(&p)
         });
-        if found.is_none() {
+        if !found {
             let folk: BTreeSet<Pos> = self.citizens.iter().map(|(_, c)| c.pos).collect();
-            let found = self.search.best(&self.map, pos, &mut path, 0, |p| {
-                folk.contains(&p).then_some((0, ()))
+            let found = route_search(&mut self.search, &self.map, pos, &mut path, &dread, |p| {
+                folk.contains(&p)
             });
-            if found.is_some() && !path.is_empty() {
+            if found && !path.is_empty() {
                 path.remove(0);
             }
         }
@@ -507,6 +526,7 @@ pub(super) mod tests {
             gone: Vec::new(),
             loot: 0,
             routed: false,
+            hazards: Vec::new(),
         });
         w
     }

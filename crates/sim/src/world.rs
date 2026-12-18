@@ -28,8 +28,8 @@ mod word;
 
 pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
 pub use raid::{
-    Band, Loot, RAID_CHANCE, RAID_GRACE, RAID_LOAD, RAID_MAX, RAID_MIN_ADULTS, RAID_SHARE,
-    RAID_STANDING, RAID_STAY, RAID_WARNING_DAYS, RAID_WEALTH, Raider, RaiderId,
+    Band, Loot, RAID_ANGER, RAID_CHANCE, RAID_GRACE, RAID_LOAD, RAID_MAX, RAID_MIN_ADULTS,
+    RAID_SHARE, RAID_STANDING, RAID_STAY, RAID_WARNING_DAYS, RAID_WEALTH, Raider, RaiderId,
 };
 pub use travel::{MIGRANT_CHANCE, MIGRANT_GOODWILL, MIGRANT_MAX, MIGRANT_STANDING};
 pub use treaties::{CARAVAN_GOODWILL, CARAVAN_LOAD, ENVOY_GOODWILL, EnvoyOrder};
@@ -433,6 +433,9 @@ pub struct World {
     road_loot: BTreeMap<PartyId, u64>,
     /// Tick before which a settlement will not raid again.
     raid_rest: BTreeMap<SettlementId, u64>,
+    /// Tiles each faction's raiders know hurt them, and the tick they
+    /// last learned each.
+    trap_lore: BTreeMap<(crate::FactionId, Pos), u64>,
     /// Colony wealth at the last few season turns, oldest first.
     wealth_log: Vec<u64>,
     /// The colony's copy of the world's register.
@@ -505,6 +508,7 @@ impl World {
             plunder: BTreeMap::new(),
             road_loot: BTreeMap::new(),
             raid_rest: BTreeMap::new(),
+            trap_lore: BTreeMap::new(),
             wealth_log: Vec::new(),
             people: Register::default(),
             world_map: WorldMap::default(),
@@ -1607,6 +1611,14 @@ impl World {
             h.write(b.gone.len() as u64);
             h.write(b.loot);
             h.write(u64::from(b.routed));
+            for &p in &b.hazards {
+                h.pos(p);
+            }
+        }
+        for (&(f, p), &t) in &self.trap_lore {
+            h.write(u64::from(f));
+            h.pos(p);
+            h.write(t);
         }
         for (&s, &v) in &self.plunder {
             h.write(u64::from(s));

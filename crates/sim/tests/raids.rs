@@ -1,6 +1,7 @@
 use sim::{
-    ATLAS_SIZES, Atlas, CHUNK, Command, DAY_TICKS, Event, Gone, Home, Map, Pos, Purpose, RAID_MAX,
-    RAID_SHARE, RAID_STANDING, RAID_WARNING_DAYS, Rng, Violation, World, WorldMap, material,
+    ATLAS_SIZES, Atlas, CHUNK, Command, DAY_TICKS, Event, Gone, Home, Map, Pos, Purpose,
+    RAID_ANGER, RAID_MAX, RAID_SHARE, RAID_STANDING, RAID_WARNING_DAYS, Rng, Violation, World,
+    WorldMap, material,
 };
 
 const SURFACE: i32 = 10;
@@ -93,12 +94,35 @@ fn tally(world: &World, t: &mut Tally) {
     }
 }
 
+/// A raid that arrives sours its faction, which would bring the next
+/// raid sooner; give the standing back so the run sees one raid as the
+/// standing drifts, as it did before raids soured it.
+fn forgive_arrivals(world: &mut World) {
+    let from: Vec<_> = world
+        .events()
+        .iter()
+        .filter_map(|e| match *e {
+            Event::RaidArrived { from, .. } => Some(from),
+            _ => None,
+        })
+        .collect();
+    for town in from {
+        let mut wm = world.world_map().clone();
+        let faction = usize::from(wm.settlements[usize::from(town)].faction);
+        if !wm.factions[faction].is_warren() {
+            wm.standing[faction] += RAID_ANGER;
+        }
+        world.set_world_map(wm);
+    }
+}
+
 /// Runs until one raid has been home, checking invariants as it goes.
 fn run_one_raid(world: &mut World) -> Tally {
     let mut t = Tally::default();
     for _ in 0..80_000 {
         world.step();
         tally(world, &mut t);
+        forgive_arrivals(world);
         if world.tick().is_multiple_of(10) {
             assert_eq!(world.check_invariants(), Ok(()), "tick {}", world.tick());
         }

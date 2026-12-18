@@ -6,6 +6,8 @@
 //! on the map (see `fight.rs`); those who leave it, loaded or beaten,
 //! walk home again as a party, fewer than set out, carrying what they took.
 
+use std::collections::BTreeSet;
+
 use super::World;
 use super::wealth::{item_value, unit_value};
 use crate::{
@@ -36,6 +38,16 @@ pub const RAID_STAY: u64 = 4 * DAY_TICKS;
 pub const RAID_GRACE: u64 = DAY_TICKS;
 /// Units of goods one raider carries off.
 pub const RAID_LOAD: u16 = 20;
+
+/// How long a faction remembers a tile that hurt its raiders.
+pub const LORE_SPAN: u64 = 3 * YEAR_TICKS;
+/// What each remembered tile adds to a raider's walk, in steps. Large
+/// enough to go a long way round, small enough to cross when there is no
+/// other way.
+pub const LORE_DREAD: u32 = 500;
+/// Standing a faction loses with the colony each time its band comes
+/// onto the map, so raids feed a feud.
+pub const RAID_ANGER: i8 = 3;
 
 pub type RaiderId = Id<Raider>;
 
@@ -97,6 +109,9 @@ pub struct Band {
     pub loot: u64,
     /// Too many fell: everyone runs.
     pub routed: bool,
+    /// Tiles where a trap or piston hurt or killed one of them; the
+    /// faction learns them if any of the band gets away.
+    pub hazards: Vec<Pos>,
 }
 
 impl World {
@@ -168,6 +183,7 @@ impl World {
     /// Once a season one hostile settlement may send a band, and only
     /// one raid is out at a time.
     pub(super) fn send_raid(&mut self) {
+        self.forget_old_lore();
         if self.lost || self.citizens.is_empty() || self.raid_out() {
             return;
         }
@@ -261,7 +277,9 @@ impl World {
             gone: Vec::new(),
             loot: 0,
             routed: false,
+            hazards: Vec::new(),
         });
+        self.anger_faction(party.from);
         self.chronicle(Happened::RaidArrived {
             from: party.from,
             count: size,
@@ -310,6 +328,7 @@ impl World {
         if survivors == 0 {
             return;
         }
+        self.learn_hazards(band.from, &band.hazards);
         let mut route = band.route;
         route.reverse();
         let mut party = Party::new(
@@ -323,6 +342,68 @@ impl World {
         party.homeward = true;
         self.road_loot.insert(party.id, band.loot);
         self.world_map.parties.push(party);
+    }
+
+    /// A raid on the colony sours its faction a little more. Warrens sit
+    /// at a fixed standing already.
+    fn anger_faction(&mut self, from: SettlementId) {
+        let faction = self.world_map.settlements[usize::from(from)].faction;
+        if self.world_map.factions[usize::from(faction)].is_warren() {
+            return;
+        }
+        let s = &mut self.world_map.standing[usize::from(faction)];
+        *s = s.saturating_sub(RAID_ANGER).max(-100);
+    }
+
+    /// The faction of `from` now knows these tiles hurt raiders.
+    fn learn_hazards(&mut self, from: SettlementId, tiles: &[Pos]) {
+        let faction = self.world_map.settlements[usize::from(from)].faction;
+        for &p in tiles {
+            self.trap_lore.insert((faction, p), self.tick);
+        }
+    }
+
+    /// Notes that the band of `raider` was hurt on these tiles.
+    pub(super) fn band_hurt_at(&mut self, band: PartyId, tiles: &[Pos]) {
+        if let Some(b) = self.bands.iter_mut().find(|b| b.party == band) {
+            for &p in tiles {
+                if !b.hazards.contains(&p) {
+                    b.hazards.push(p);
+                }
+            }
+        }
+    }
+
+    /// Tiles the faction of a band still remembers as deadly.
+    pub(super) fn dreaded_by(&self, band: PartyId) -> BTreeSet<Pos> {
+        let Some(from) = self.bands.iter().find(|b| b.party == band).map(|b| b.from) else {
+            return BTreeSet::new();
+        };
+        let faction = self.world_map.settlements[usize::from(from)].faction;
+        self.trap_lore
+            .iter()
+            .filter(|&(&(f, _), &t)| f == faction && self.tick < t + LORE_SPAN)
+            .map(|(&(_, p), _)| p)
+            .collect()
+    }
+
+    /// How many tiles the faction remembers as deadly.
+    pub fn traps_known_to(&self, faction: crate::FactionId) -> usize {
+        self.trap_lore
+            .iter()
+            .filter(|&(&(f, _), &t)| f == faction && self.tick < t + LORE_SPAN)
+            .count()
+    }
+
+    /// Lets a faction know a tile, as after a raid that got away.
+    pub fn teach_trap_for_tests(&mut self, faction: crate::FactionId, at: Pos) {
+        self.trap_lore.insert((faction, at), self.tick);
+    }
+
+    /// Lets go of what has been forgotten.
+    fn forget_old_lore(&mut self) {
+        let tick = self.tick;
+        self.trap_lore.retain(|_, &mut t| tick < t + LORE_SPAN);
     }
 
     /// Survivors reach home with their loot.
@@ -349,5 +430,231 @@ impl World {
             .iter()
             .map(|(_, r)| r.person)
             .chain(self.bands.iter().flat_map(|b| b.gone.iter().copied()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::fight::tests::{M, Z, scene};
+    use crate::world::mechanism::{Mech, TRAP_RESET};
+    use crate::{Area, Command, MechKind, Shape, Tile, material};
+
+    const FACTION: crate::FactionId = 0;
+
+    fn trap_at() -> Pos {
+        Pos::new(M + 2, M, Z)
+    }
+
+    fn pile_at() -> Pos {
+        Pos::new(M + 4, M, Z)
+    }
+
+    /// A raider at the west end of a lane with a pile at the east end and
+    /// a trap between. The lane's sides are walls and its west end is
+    /// open. With `east_open` the lane can be got round by the east end.
+    fn lane(east_open: bool) -> World {
+        let mut w = scene(0, 1);
+        let wall = Tile::new(material::STONE, Shape::Wall);
+        for x in M..=M + 5 {
+            for dy in [-1, 1] {
+                w.map.set(Pos::new(x, M + dy, Z), wall);
+            }
+        }
+        if !east_open {
+            w.map.set(Pos::new(M + 5, M, Z), wall);
+        }
+        w.reach.rebuild(&w.map);
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(trap_at()),
+            kind: MechKind::Trap,
+        });
+        w.submit(Command::AddGoods {
+            at: pile_at(),
+            material: material::FOOD,
+            amount: 100,
+        });
+        w.step();
+        assert!(w.mechs.contains_key(&trap_at()), "the trap fits");
+        w
+    }
+
+    fn faction_of_band(w: &World) -> crate::FactionId {
+        let from = w.bands[0].from;
+        w.world_map.settlements[usize::from(from)].faction
+    }
+
+    /// The path the one raider picks toward the pile.
+    fn picked_path(w: &mut World) -> Vec<Pos> {
+        let id = w.raiders.id_at(0).unwrap();
+        w.raiders.get_mut(id).unwrap().path.clear();
+        w.pick_target(id);
+        w.raiders.get(id).unwrap().path.clone()
+    }
+
+    #[test]
+    fn a_raider_walks_over_a_trap_nobody_has_seen_fire() {
+        let mut w = lane(false);
+        let f = faction_of_band(&w);
+        assert!(picked_path(&mut w).contains(&trap_at()));
+        let mut sprung = false;
+        for _ in 0..400 {
+            w.step();
+            sprung = w.events.contains(&Event::TrapSprung { at: trap_at() });
+            if sprung {
+                break;
+            }
+        }
+        assert!(sprung);
+        assert_eq!(w.traps_known_to(f), 0, "not yet learned");
+    }
+
+    #[test]
+    fn a_faction_that_knows_a_trap_goes_round_it() {
+        let mut w = lane(true);
+        let f = faction_of_band(&w);
+        let direct = picked_path(&mut w);
+        assert!(direct.contains(&trap_at()), "before it learns, straight on");
+        w.teach_trap_for_tests(f, trap_at());
+        let round = picked_path(&mut w);
+        assert!(!round.is_empty());
+        assert!(!round.contains(&trap_at()), "{round:?}");
+        assert_eq!(*round.first().unwrap(), pile_at());
+        let mut other = lane(true);
+        let stranger = f + 1;
+        other.teach_trap_for_tests(stranger, trap_at());
+        assert!(picked_path(&mut other).contains(&trap_at()), "per faction");
+    }
+
+    #[test]
+    fn with_no_other_way_a_faction_still_crosses_a_known_trap() {
+        let mut w = lane(false);
+        let f = faction_of_band(&w);
+        w.teach_trap_for_tests(f, trap_at());
+        let path = picked_path(&mut w);
+        assert_eq!(*path.first().unwrap(), pile_at());
+        assert!(path.contains(&trap_at()));
+    }
+
+    #[test]
+    fn a_remembered_trap_is_forgotten_after_the_span() {
+        let mut w = lane(true);
+        let f = faction_of_band(&w);
+        w.teach_trap_for_tests(f, trap_at());
+        w.tick += LORE_SPAN - 1;
+        assert_eq!(w.traps_known_to(f), 1);
+        assert!(!w.dreaded_by(77).is_empty());
+        w.tick += 1;
+        assert_eq!(w.traps_known_to(f), 0);
+        assert!(w.dreaded_by(77).is_empty());
+        assert!(picked_path(&mut w).contains(&trap_at()));
+        w.forget_old_lore();
+        assert!(w.trap_lore.is_empty());
+    }
+
+    #[test]
+    fn a_band_that_gets_away_after_a_trap_teaches_its_faction() {
+        let mut w = lane(false);
+        let f = faction_of_band(&w);
+        let mut left = false;
+        for _ in 0..9000 {
+            w.step();
+            left |= w.events.iter().any(|e| matches!(e, Event::RaidLeft { .. }));
+            if left {
+                break;
+            }
+        }
+        assert!(left, "the hurt raider walked off");
+        assert_eq!(w.traps_known_to(f), 1);
+        assert!(w.trap_lore.contains_key(&(f, trap_at())));
+    }
+
+    #[test]
+    fn a_band_that_all_died_teaches_nothing() {
+        let mut w = lane(false);
+        let f = faction_of_band(&w);
+        let id = w.raiders.id_at(0).unwrap();
+        w.raiders.get_mut(id).unwrap().pos = trap_at();
+        w.raiders.get_mut(id).unwrap().health = 1;
+        w.step();
+        w.step();
+        assert!(w.raiders.is_empty(), "the trap killed it");
+        assert!(w.bands.is_empty(), "the band is done");
+        assert_eq!(w.traps_known_to(f), 0);
+    }
+
+    #[test]
+    fn a_trap_that_has_not_reset_hurts_nobody_and_teaches_nothing() {
+        let mut w = lane(false);
+        let id = w.raiders.id_at(0).unwrap();
+        w.raiders.get_mut(id).unwrap().pos = trap_at();
+        let Some(Mech::Trap(t)) = w.mechs.get_mut(&trap_at()) else {
+            panic!("a trap");
+        };
+        t.ready_at = w.tick + TRAP_RESET;
+        w.fire_trap(trap_at());
+        assert!(w.bands[0].hazards.is_empty());
+    }
+
+    #[test]
+    fn each_raid_that_arrives_lowers_the_factions_standing() {
+        let mut w = scene(2, 0);
+        let from = 1;
+        let f = w.world_map.settlements[from].faction;
+        w.world_map.standing[usize::from(f)] = -30;
+        let town = &w.world_map.settlements[from];
+        let route = w
+            .world_map
+            .route((town.x, town.y), w.world_map.site)
+            .unwrap();
+        let members = w.people.adults_at(Home::Town(from as SettlementId))[..2].to_vec();
+        let party = Party::new(
+            5,
+            Purpose::Raid,
+            members,
+            from as SettlementId,
+            route,
+            &w.world_map,
+        );
+        w.raid_arrives(party);
+        assert_eq!(w.bands.len(), 2, "the band came onto the map");
+        assert_eq!(w.world_map.standing[usize::from(f)], -30 - RAID_ANGER);
+    }
+
+    #[test]
+    fn raids_never_push_standing_below_the_floor() {
+        let mut w = scene(2, 0);
+        let f = w.world_map.settlements[1].faction;
+        w.world_map.standing[usize::from(f)] = -99;
+        w.anger_faction(1);
+        assert_eq!(w.world_map.standing[usize::from(f)], -100);
+        w.anger_faction(1);
+        assert_eq!(w.world_map.standing[usize::from(f)], -100);
+    }
+
+    #[test]
+    fn a_warrens_standing_is_left_alone() {
+        let mut w = scene(2, 0);
+        let warren = (0..w.world_map.settlements.len()).find(|&t| {
+            let f = w.world_map.settlements[t].faction;
+            w.world_map.factions[usize::from(f)].is_warren()
+        });
+        let Some(t) = warren else { return };
+        let f = w.world_map.settlements[t].faction;
+        let before = w.world_map.standing[usize::from(f)];
+        w.anger_faction(t as SettlementId);
+        assert_eq!(w.world_map.standing[usize::from(f)], before);
+    }
+
+    #[test]
+    fn what_a_faction_knows_is_part_of_the_world_state() {
+        let mut a = lane(false);
+        let b = lane(false);
+        assert_eq!(a.state_hash(), b.state_hash());
+        a.teach_trap_for_tests(FACTION, trap_at());
+        assert_ne!(a.state_hash(), b.state_hash());
+        let mut c = lane(false);
+        c.band_hurt_at(77, &[trap_at()]);
+        assert_ne!(c.state_hash(), b.state_hash());
     }
 }
