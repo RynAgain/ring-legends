@@ -9,7 +9,7 @@
 
 use super::items::Quality;
 use super::{Furniture, World};
-use crate::{Pos, WorkshopKind};
+use crate::{Pos, WorkshopKind, material};
 
 /// Hundredths of a tick of work a machine does per tick at full power.
 const MACHINE_SPEED: u32 = 300;
@@ -61,11 +61,21 @@ impl World {
             if shop.progress < recipe.ticks * 100 {
                 continue;
             }
+            // A trip-hammer shares the forge's list, casting included, so
+            // it must spend the magma and water a hand cast does.
+            let cast = recipe.input == material::WATER;
+            if cast && !self.can_cast(p) {
+                continue;
+            }
+            let shop = self.workshops.get_mut(&p).expect("listed");
             shop.progress = 0;
             shop.held -= recipe.cost;
             shop.orders -= 1;
             let cap = shop.kind.machine_cap();
             self.rooms_version += 1;
+            if cast {
+                self.draw_cast(p);
+            }
             self.deliver(p, recipe, 0, None, cap);
         }
     }

@@ -264,8 +264,13 @@ impl World {
     pub(super) fn rot(&mut self) {
         let mut emptied = Vec::new();
         let mut rotted = Vec::new();
+        let slow = self.tick / ROT_PERIOD % 2 == 1;
         for (&p, pile) in self.piles.iter_mut() {
             if !PERISHABLE.contains(&pile.material) {
+                continue;
+            }
+            // A cold pile rots on every other pass.
+            if slow && self.heat.cold_at(self.map.size(), p) {
                 continue;
             }
             pile.age = pile.age.saturating_add(1);

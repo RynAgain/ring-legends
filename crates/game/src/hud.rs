@@ -413,6 +413,9 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     if world.magma_depth(p) > 0 {
         s += ", magma";
     }
+    if tile.revealed() {
+        s += &format!(", {} C", world.temperature_at(p));
+    }
     if world.stockpile().contains(&p) {
         s += ", stockpile";
     }

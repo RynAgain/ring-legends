@@ -24,6 +24,7 @@ mod fluid;
 mod gore;
 mod guilds;
 mod haul;
+mod heat;
 mod housing;
 mod hunt;
 mod husbandry;
@@ -604,6 +605,8 @@ pub struct World {
     fluid: fluid::Fluid,
     fires: fire::Fires,
     ice: weather::Ice,
+    /// Degrees per chunk; see [`heat`].
+    heat: heat::Heat,
     /// Rooms and reach versions housing was last assigned at.
     housed: Option<(u64, u64)>,
     #[serde(skip)]
@@ -755,6 +758,7 @@ impl World {
             fluid: fluid::Fluid::default(),
             fires: fire::Fires::default(),
             ice: weather::Ice::default(),
+            heat: heat::Heat::default(),
             housed: None,
             water: water::Water::default(),
             power: power::Grid::default(),
@@ -947,6 +951,12 @@ impl World {
         }
         if self.tick % fluid::FLOW_PERIOD == 2 {
             self.flow_water();
+        }
+        if self.tick % heat::HEAT_PERIOD == 9 || self.heat.is_unset() {
+            self.run_heat();
+        }
+        if self.tick % heat::EVAPORATE_PERIOD == 13 {
+            self.evaporate();
         }
         if self.tick % fire::FIRE_PERIOD == 5 {
             self.burn();
@@ -2334,6 +2344,9 @@ impl World {
             &self.world_map.settlements,
             &self.world_map.factions,
         )));
+        for &degrees in &self.heat.chunks {
+            h.write(degrees as u64);
+        }
         for (&p, &d) in &self.fluid.depth {
             h.pos(p);
             h.write(u64::from(d));
