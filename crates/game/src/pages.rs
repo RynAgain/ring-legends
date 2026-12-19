@@ -43,6 +43,7 @@ pub(crate) fn site_page_lines(world: &World, view: &View, page: hud::SitePage) -
         hud::SitePage::Workshop(at) => workshop_page(world, view, at),
         hud::SitePage::Lever(at) => lever_page(world, view, at),
         hud::SitePage::Piston(at) => piston_page(world, at),
+        hud::SitePage::Sink(at) => sink_page(world, at),
         hud::SitePage::Engine(at) => engine_page(world, at),
         hud::SitePage::Power(at) => power_page(world, at),
         hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
@@ -77,33 +78,69 @@ fn section(
 }
 
 fn lever_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
-    let Some(Mech::Lever(lever)) = world.mechanisms().get(&at) else {
+    let Some(mech) = world.mechanisms().get(&at) else {
         return Vec::new();
     };
-    let state = match (lever.queued, lever.thrown) {
-        (true, _) => "Waiting to be pulled",
-        (false, true) => "Thrown",
-        (false, false) => "Not thrown",
+    let Some((_, links)) = mech.source() else {
+        return Vec::new();
+    };
+    let title = piece_name(Piece::Mechanism(mech.kind()));
+    let mut lines = vec![(None, capital(title))];
+    match mech {
+        Mech::Lever(lever) => {
+            lines.push((
+                None,
+                match (lever.queued, lever.thrown) {
+                    (true, _) => "Waiting to be pulled",
+                    (false, true) => "Thrown",
+                    (false, false) => "Not thrown",
+                }
+                .to_string(),
+            ));
+            lines.push((
+                Some(Action::Lever(at, LeverEdit::Pull)),
+                "Pull lever".to_string(),
+            ));
+        }
+        Mech::Plate(plate) => {
+            let state = if plate.down { "Pressed" } else { "Not pressed" };
+            lines.push((None, state.to_string()));
+        }
+        Mech::Sensor(sensor) => {
+            let state = if sensor.on { "On" } else { "Off" };
+            lines.push((None, format!("{state}: {}", world.sensor_reason(at))));
+            if let Some(w) = sensor.watch {
+                lines.push((None, format!("Watching ({}, {}, {})", w.x, w.y, w.z)));
+            }
+            if sensor.kind == MechKind::WaterSensor {
+                lines.push((None, format!("Trips at water depth {}", sensor.level)));
+                let edit = |up: bool, label: &str| {
+                    (
+                        Some(Action::Lever(at, LeverEdit::Level(up))),
+                        label.to_string(),
+                    )
+                };
+                lines.push(edit(false, "Lower level"));
+                lines.push(edit(true, "Raise level"));
+            }
+        }
+        _ => {}
+    }
+    let click = if matches!(mech, Mech::Sensor(_)) {
+        "click a bridge, trap or piston, or a tile to watch"
+    } else {
+        "click a bridge, trap or piston"
     };
     let arm = if view.lever_link {
-        "Link to...: click a bridge or trap"
+        format!("Link to...: {click}")
     } else {
-        "Link to..."
+        "Link to...".to_string()
     };
-    let blocked = lever.links.iter().any(|&t| world.piston_blocked(t));
-    let mut lines = vec![
-        (None, "Lever".to_string()),
-        (None, state.to_string()),
-        (
-            Some(Action::Lever(at, LeverEdit::Pull)),
-            "Pull lever".to_string(),
-        ),
-        (Some(Action::Lever(at, LeverEdit::Arm)), arm.to_string()),
-    ];
-    if blocked {
+    lines.push((Some(Action::Lever(at, LeverEdit::Arm)), arm));
+    if links.iter().any(|&t| world.piston_blocked(t)) {
         lines.insert(2, (None, "Citizen in the way".to_string()));
     }
-    for &target in &lever.links {
+    for &target in links {
         let name = match world.mechanisms().get(&target).map(Mech::kind) {
             Some(MechKind::Bridge) => "bridge",
             Some(MechKind::Piston) => "piston wall",
@@ -118,6 +155,78 @@ fn lever_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
         ));
     }
     lines
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
+/// What drives a bridge, trap or piston, one line per source, and why it
+/// is off.
+fn source_lines(world: &World, at: Pos, on: bool) -> Vec<PanelLine> {
+    let mut lines = Vec::new();
+    if !on {
+        lines.push((None, format!("Off: {}", world.why_off(at))));
+    }
+    for (source, lit) in world.sources_of(at) {
+        let name = world
+            .mechanisms()
+            .get(&source)
+            .map_or("source", |m| piece_name(Piece::Mechanism(m.kind())));
+        lines.push((
+            None,
+            format!(
+                "From {name} at ({}, {}, {}): {}",
+                source.x,
+                source.y,
+                source.z,
+                if lit { "on" } else { "off" }
+            ),
+        ));
+    }
+    lines
+}
+
+fn sink_page(world: &World, at: Pos) -> Vec<PanelLine> {
+    match world.mechanisms().get(&at) {
+        Some(Mech::Bridge(b)) => {
+            let mut lines = vec![
+                (None, "Bridge".to_string()),
+                (
+                    None,
+                    if b.raised { "Raised" } else { "Lowered" }.to_string(),
+                ),
+            ];
+            lines.extend(source_lines(world, at, b.want_raised));
+            lines
+        }
+        Some(Mech::Trap(t)) => {
+            let state = if t.ready_at == sim::TRAP_SPENT {
+                "Waiting to be rearmed"
+            } else if t.ready_at > world.tick() {
+                "Resetting"
+            } else {
+                "Ready"
+            };
+            let mut lines = vec![(None, "Spike trap".to_string()), (None, state.to_string())];
+            lines.push((
+                Some(Action::TrapReset(at)),
+                format!("Reset: {}", if t.by_hand { "by hand" } else { "automatic" }),
+            ));
+            let linked = world.linked(at);
+            if linked {
+                lines.push((None, "Fires when a linked source turns on".to_string()));
+                lines.extend(source_lines(world, at, true));
+            } else {
+                lines.push((None, "Fires when a raider steps on it".to_string()));
+            }
+            lines
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn engine_page(world: &World, at: Pos) -> Vec<PanelLine> {
@@ -182,6 +291,9 @@ fn piston_page(world: &World, at: Pos) -> Vec<PanelLine> {
             format!("Safety: {}", if p.safety { "on" } else { "off" }),
         ),
     ]
+    .into_iter()
+    .chain(source_lines(world, at, p.want_extended))
+    .collect()
 }
 
 fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {

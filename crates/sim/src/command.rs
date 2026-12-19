@@ -547,6 +547,26 @@ pub enum Command {
         target: Pos,
         on: bool,
     },
+    /// Links the lever, pressure plate or sensor at `source` to the
+    /// bridge, trap or piston at `target`, or cuts the link.
+    LinkSignal {
+        source: Pos,
+        target: Pos,
+        on: bool,
+    },
+    /// Points the sensor at `at` at the stockpile or zone holding `watch`
+    /// (None clears it) and sets the depth a water sensor trips at.
+    SetSensor {
+        at: Pos,
+        watch: Option<Pos>,
+        level: u8,
+    },
+    /// Sets whether the spike trap at `at` is rearmed by a citizen after it
+    /// fires, or resets on its own.
+    SetTrapReset {
+        at: Pos,
+        by_hand: bool,
+    },
     /// Queues a pull of the lever at `lever`: the nearest free adult
     /// walks to it and throws it.
     PullLever {
