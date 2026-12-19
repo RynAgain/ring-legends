@@ -157,6 +157,10 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::WOOD => [168, 118, 70],
         material::CARCASS => [150, 70, 70],
         material::MEAT => [210, 80, 90],
+        material::HAY => [206, 184, 96],
+        material::MILK => [238, 238, 226],
+        material::WOOL => [222, 214, 196],
+        material::EGGS => [232, 214, 170],
         material::BERRIES => [196, 38, 70],
         material::APPLES => [190, 52, 40],
         material::PEARS => [186, 190, 80],
@@ -432,6 +436,7 @@ pub fn zone_color(kind: ZoneKind) -> Rgb {
         ZoneKind::Bedroom => [160, 100, 210],
         ZoneKind::Dormitory => [60, 180, 165],
         ZoneKind::Hospital => [225, 90, 90],
+        ZoneKind::Pasture => [120, 190, 90],
     }
 }
 

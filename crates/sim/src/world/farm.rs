@@ -394,6 +394,7 @@ impl World {
                 let amount = crop.kind.harvest() + bonus;
                 self.drop_goods(at, crop.kind.material(), amount);
                 self.drop_goods(at, crop.kind.seed(), crop.kind.seeds());
+                self.drop_goods(at, material::HAY, super::husbandry::HAY_PER_HARVEST);
                 self.goods_version += 1;
                 self.events.push(Event::Harvested {
                     at,

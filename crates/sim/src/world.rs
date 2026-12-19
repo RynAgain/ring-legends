@@ -15,6 +15,7 @@ mod gore;
 mod haul;
 mod housing;
 mod hunt;
+mod husbandry;
 mod items;
 mod mechanism;
 mod needs;
@@ -73,6 +74,7 @@ pub use hunt::{
     AIM_TICKS, FRESH_PASSES, HUNT_TRIPS_PER_PASS, Hunt, PERISHABLE, ROT_PERIOD, ROT_SHARE,
     SHOT_RANGE, TAME_TICKS,
 };
+pub use husbandry::{HUNGRY_AT, PRODUCE_PERIOD, STARVE_AT, TEND_TICKS};
 pub use items::{CARRY_TRIPS_PER_PASS, Carry, ITEMS_PER_TILE, Item, ItemId, ItemKind, Quality};
 pub use mechanism::{
     BRIDGE_RETRY, Bridge, Lever, Mech, MechKind, PISTON_REACH, Piston, TRAP_DAMAGE, TRAP_RESET,
@@ -696,6 +698,9 @@ impl World {
         if self.tick.is_multiple_of(BLEED_PERIOD) {
             self.bleed();
         }
+        if self.tick % husbandry::PRODUCE_PERIOD == 11 {
+            self.produce();
+        }
         if self.tick % BREED_PERIOD == 7 {
             self.breed();
         }
@@ -792,7 +797,7 @@ impl World {
                 }
                 let chase = self.citizens.get(citizen).and_then(|c| c.hunt);
                 if let Some(h) = chase {
-                    let labor = if h.tame {
+                    let labor = if h.tame || h.tend {
                         Labors::TAMING
                     } else {
                         Labors::HUNTING
@@ -870,6 +875,7 @@ impl World {
             Command::PlantWild { at, kind, grown } => self.plant_wild(at, kind, grown),
             Command::MarkGore { area, on } => self.mark_gore(area, on),
             Command::MarkAnimals { area, order } => self.mark_animals(area, order),
+            Command::AdoptPets { area, citizen } => self.adopt_pets(area, citizen),
             Command::SetAllowed {
                 at,
                 citizen,
@@ -2052,6 +2058,9 @@ impl World {
                 h.pos(home);
             }
             h.write(a.order.map_or(0, |o| o as u64 + 1));
+            h.write(u64::from(a.hunger));
+            h.write(a.owner.map_or(u64::MAX, |c| u64::from(c.index())));
+            h.write(a.ready.map_or(0, u64::from));
         }
         for (&p, plot) in &self.farms {
             h.pos(p);

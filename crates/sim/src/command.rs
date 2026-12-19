@@ -462,6 +462,13 @@ pub enum Command {
         area: Area,
         order: Option<AnimalOrder>,
     },
+    /// The citizen adopts the first free tame animal in the area that
+    /// does not graze, as a pet that follows them. With no citizen, frees
+    /// the pets in the area.
+    AdoptPets {
+        area: Area,
+        citizen: Option<CitizenId>,
+    },
     /// Marks the trees in the area for felling, or unmarks them.
     MarkTrees {
         area: Area,
@@ -610,6 +617,11 @@ pub enum Event {
         species: Species,
         at: Pos,
         by: CitizenId,
+    },
+    /// A tame animal starved.
+    AnimalStarved {
+        species: Species,
+        at: Pos,
     },
     /// A tame animal had young.
     AnimalBorn {

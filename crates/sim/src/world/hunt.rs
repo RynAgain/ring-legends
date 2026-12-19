@@ -20,6 +20,7 @@
 //! age along. Cured meat keeps.
 
 use super::animals::{AnimalId, AnimalOrder};
+use super::husbandry::TEND_TICKS;
 use super::{ASSIGN_PERIOD, CitizenId, World};
 use crate::{Event, Labors, MaterialId, Pos, Shape, material};
 
@@ -34,7 +35,9 @@ pub const ROT_PERIOD: u64 = 500;
 pub const FRESH_PASSES: u16 = 2;
 /// A rot pass takes one unit in this many, and at least one.
 pub const ROT_SHARE: u16 = 10;
-pub const PERISHABLE: [MaterialId; 5] = [
+pub const PERISHABLE: [MaterialId; 7] = [
+    material::MILK,
+    material::EGGS,
     material::CARCASS,
     material::MEAT,
     material::BERRIES,
@@ -51,6 +54,16 @@ pub struct Hunt {
     pub aim: u32,
     /// Out to tame the animal rather than kill it.
     pub tame: bool,
+    /// Out to milk or shear the animal rather than kill it.
+    pub tend: bool,
+}
+
+/// What an idle citizen is sent after an animal for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Chase {
+    Kill,
+    Tame,
+    Tend,
 }
 
 impl World {
@@ -58,20 +71,23 @@ impl World {
     /// tamers to animals marked for taming. Regions with no one waiting
     /// are skipped without a search.
     pub(super) fn assign_hunts(&mut self) {
-        self.assign_chases(false);
-        self.assign_chases(true);
+        self.assign_chases(Chase::Kill);
+        self.assign_chases(Chase::Tame);
+        self.assign_chases(Chase::Tend);
     }
 
-    fn assign_chases(&mut self, tame: bool) {
+    fn assign_chases(&mut self, kind: Chase) {
         let prey: Vec<(AnimalId, Pos)> = self
             .animals
             .iter()
             .filter(|(_, a)| {
                 a.hunter.is_none()
-                    && match a.order {
-                        Some(AnimalOrder::Tame) => tame,
-                        Some(AnimalOrder::Slaughter) => !tame,
-                        None => !tame && !a.tame(),
+                    && match (kind, a.order) {
+                        (Chase::Tend, order) => a.ready.is_some() && order.is_none(),
+                        (Chase::Tame, Some(AnimalOrder::Tame)) => true,
+                        (Chase::Kill, Some(AnimalOrder::Slaughter)) => true,
+                        (Chase::Kill, None) => !a.tame(),
+                        _ => false,
                     }
             })
             .map(|(id, a)| (id, a.pos))
@@ -79,10 +95,10 @@ impl World {
         if prey.is_empty() {
             return;
         }
-        let labor = if tame {
-            Labors::TAMING
-        } else {
+        let labor = if kind == Chase::Kill {
             Labors::HUNTING
+        } else {
+            Labors::TAMING
         };
         let mut waiting = self.waiting(labor);
         let mut trips = 0;
@@ -106,7 +122,8 @@ impl World {
             citizen.hunt = Some(Hunt {
                 animal: id,
                 aim: 0,
-                tame,
+                tame: kind == Chase::Tame,
+                tend: kind == Chase::Tend,
             });
         }
     }
@@ -127,10 +144,10 @@ impl World {
                 continue;
             };
             let at = c.pos;
-            let (reached, base, labor) = if hunt.tame {
+            let (reached, base, labor) = if hunt.tame || hunt.tend {
                 (
                     at.z == prey.z && chebyshev(at, prey) <= 1,
-                    TAME_TICKS,
+                    if hunt.tame { TAME_TICKS } else { TEND_TICKS },
                     Labors::TAMING,
                 )
             } else {
@@ -148,6 +165,9 @@ impl World {
                     });
                 } else if hunt.tame {
                     self.tame(cid, hunt.animal);
+                } else if hunt.tend {
+                    self.citizens.get_mut(cid).expect("live").hunt = None;
+                    self.collect_product(hunt.animal);
                 } else {
                     self.shoot(cid, hunt.animal);
                 }
@@ -279,7 +299,7 @@ impl World {
             let chase = a.hunter.and_then(|cid| self.citizens.get(cid)?.hunt);
             let wants = |h: Hunt| {
                 h.tame == (a.order == Some(AnimalOrder::Tame))
-                    && (h.tame || !a.tame() || a.order == Some(AnimalOrder::Slaughter))
+                    && (h.tame || h.tend || !a.tame() || a.order == Some(AnimalOrder::Slaughter))
             };
             if !fits || chase.is_some_and(|h| !wants(h)) {
                 return Err(a.pos);

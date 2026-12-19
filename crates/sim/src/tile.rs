@@ -61,6 +61,14 @@ pub mod material {
     pub const PEARS: MaterialId = 42;
     /// A rock floor water has stood on, soft enough to farm.
     pub const MUD: MaterialId = 43;
+    /// Stalks left from a harvest, fed to tame animals.
+    pub const HAY: MaterialId = 44;
+    /// Milked from a tame animal; cooks into meals.
+    pub const MILK: MaterialId = 45;
+    /// Sheared from a tame animal. Nothing uses it until a loom exists.
+    pub const WOOL: MaterialId = 46;
+    /// Laid by tame animals in a pasture; cooks into meals.
+    pub const EGGS: MaterialId = 47;
 
     /// What a material is, for digging, drawing and stock.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
