@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 use crate::founding::Founding;
 use crate::newworld::{MAP_PX, button, describe, row, text};
-use crate::sitemap::{Landmark, Overlay, Window, faction_color, pixels_per_region};
+use crate::sitemap::{
+    Filter, Landmark, Layer, Lens, Overlay, Window, faction_color, pixels_per_region,
+};
 use crate::{Screen, button_color};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -65,13 +67,72 @@ pub fn area_lines(chunks: i32) -> (String, String) {
     (size, note)
 }
 
+/// The climate in words: how warm, how wet.
+fn climate_words(temperature: i8, rain: u8) -> String {
+    let warmth = match temperature {
+        i8::MIN..=-1 => "freezing",
+        0..=4 => "cold",
+        5..=11 => "cool",
+        12..=19 => "mild",
+        20..=25 => "warm",
+        _ => "hot",
+    };
+    let wet = match rain {
+        0..=24 => "dry",
+        25..=49 => "some rain",
+        50..=74 => "wet",
+        _ => "soaked",
+    };
+    format!("{warmth} ({temperature} C), {wet}")
+}
+
+/// Wild plants and game the ground starts with, by biome and warmth.
+fn life_lines(region: &sim::Region) -> [String; 2] {
+    let flora = sim::Flora::at(region.biome, region.temperature);
+    let plants: Vec<&str> = [
+        (flora.grass, "grass"),
+        (flora.shrub, "shrubs"),
+        (flora.berry, "berries"),
+        (flora.apple, "apples"),
+        (flora.pear, "pears"),
+    ]
+    .into_iter()
+    .filter(|&(share, _)| share > 0.0)
+    .map(|(_, name)| name)
+    .collect();
+    let terrain = region.biome.terrain();
+    let game: Vec<&str> = ["fernstag", "burrowhop", "tuskhog"]
+        .into_iter()
+        .zip(terrain.fauna)
+        .filter(|&(_, odds)| odds > 0)
+        .map(|(name, _)| name)
+        .collect();
+    let list = |names: Vec<&str>| {
+        if names.is_empty() {
+            "none".to_owned()
+        } else {
+            names.join(", ")
+        }
+    };
+    [
+        format!("Plants: {}", list(plants)),
+        format!("Animals: {}", list(game)),
+    ]
+}
+
 pub fn site_lines(atlas: &Atlas, x: u32, y: u32) -> Vec<String> {
     let region = atlas.get(x, y);
     if !atlas.can_settle(x, y) {
         return vec![describe(region), "Water cannot be settled".to_owned()];
     }
     let site = atlas.site(x, y);
+    let terrain = region.biome.terrain();
     let metres = (region.height as i32 - SEA_LEVEL as i32) * METRES_PER_HEIGHT;
+    let soil = if terrain.bare_tops {
+        format!("{} levels of soil, bare rock above", terrain.soil)
+    } else {
+        format!("{} levels of soil", terrain.soil)
+    };
     let trees = match site.trees {
         0 => "No trees",
         1..=9 => "Few trees",
@@ -96,14 +157,29 @@ pub fn site_lines(atlas: &Atlas, x: u32, y: u32) -> Vec<String> {
         1 => "Caverns: 1 layer".to_owned(),
         n => format!("Caverns: {n} layers"),
     };
-    vec![
-        describe(region),
-        format!("{metres} m above the sea"),
+    let mut lines = vec![
+        format!(
+            "{}, {}",
+            describe_biome(region),
+            climate_words(region.temperature, region.rain)
+        ),
+        format!(
+            "{metres} m above the sea. Ground rises {} levels; {soil}",
+            terrain.relief
+        ),
         format!("{trees} ({}% cover)", site.trees),
         ore,
         caverns,
         water.to_owned(),
-    ]
+    ];
+    lines.extend(life_lines(region));
+    lines
+}
+
+fn describe_biome(region: &sim::Region) -> String {
+    let mut name = region.biome.name().to_owned();
+    name[..1].make_ascii_uppercase();
+    name
 }
 
 const NO_REACH: &str = "No town can reach this site.";
@@ -201,6 +277,9 @@ enum Pick {
     Larger,
     Settle,
     Back,
+    Layer(Layer),
+    Filter(Filter),
+    NextMatch,
 }
 
 #[derive(Component)]
@@ -234,8 +313,15 @@ struct AreaNote;
 #[derive(Component)]
 struct Status;
 
+#[derive(Component)]
+struct LayerKey;
+
+#[derive(Component)]
+struct Matches;
+
 pub fn plugin(app: &mut App) {
-    app.add_systems(OnEnter(Screen::Site), open)
+    app.init_resource::<Lens>()
+        .add_systems(OnEnter(Screen::Site), open)
         .add_systems(OnExit(Screen::Site), |mut commands: Commands| {
             commands.remove_resource::<Picking>();
         })
@@ -297,6 +383,21 @@ fn open(
     presets.push(button(&mut commands, "-", PickButton(Pick::Smaller)));
     presets.push(button(&mut commands, "+", PickButton(Pick::Larger)));
     let areas = row(&mut commands, "Play area", presets);
+    let layers: Vec<Entity> = Layer::ALL
+        .iter()
+        .map(|&l| button(&mut commands, l.name(), PickButton(Pick::Layer(l))))
+        .collect();
+    let layers = wrapped(&mut commands, "Map", layers);
+    let mut filters: Vec<Entity> = Filter::ALL
+        .iter()
+        .map(|&f| button(&mut commands, f.name(), PickButton(Pick::Filter(f))))
+        .collect();
+    filters.push(button(
+        &mut commands,
+        "Next match",
+        PickButton(Pick::NextMatch),
+    ));
+    let filters = wrapped(&mut commands, "Find", filters);
     let settle = button(&mut commands, "Settle here", PickButton(Pick::Settle));
     let back = button(&mut commands, "Back", PickButton(Pick::Back));
     let actions = commands
@@ -311,13 +412,17 @@ fn open(
     let right = commands
         .spawn(Node {
             flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(14.0),
-            max_width: Val::Px(560.0),
+            row_gap: Val::Px(8.0),
+            width: Val::Px(620.0),
             ..default()
         })
         .with_child((text("", 28.0), Heading))
         .with_child((text("", 15.0), Hover))
-        .with_child((text("", 16.0), Info))
+        .with_child((text("", 15.0), Info))
+        .add_child(layers)
+        .with_child((text("", 13.0), LayerKey))
+        .add_child(filters)
+        .with_child((text("", 13.0), Matches))
         .add_child(areas)
         .with_child((text("", 15.0), AreaSize))
         .with_child((text("", 14.0), AreaNote))
@@ -348,6 +453,28 @@ fn open(
     } else if zoom.is_none() {
         commands.insert_resource(Zoom::default());
     }
+}
+
+/// A labelled row of buttons that runs onto more lines when it must.
+fn wrapped(commands: &mut Commands, label: &str, buttons: Vec<Entity>) -> Entity {
+    let line = commands
+        .spawn(Node {
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(6.0),
+            row_gap: Val::Px(6.0),
+            ..default()
+        })
+        .add_children(&buttons)
+        .id();
+    commands
+        .spawn(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(4.0),
+            ..default()
+        })
+        .with_child(text(label, 14.0))
+        .add_child(line)
+        .id()
 }
 
 /// The realms and their colours, one swatch and name each.
@@ -422,6 +549,7 @@ fn click(
     keyboard: Res<ButtonInput<KeyCode>>,
     chosen: Res<Chosen>,
     overlay: Res<Overlay>,
+    mut lens: ResMut<Lens>,
     mut picking: ResMut<Picking>,
     mut zoom: ResMut<Zoom>,
     map: Query<&RelativeCursorPosition, With<SiteMap>>,
@@ -448,7 +576,12 @@ fn click(
     }
     let mut chosen_pick = None;
     for (hovered, button, mut color) in &mut buttons {
-        let active = button.0 == Pick::Area(picking.chunks);
+        let active = match button.0 {
+            Pick::Area(c) => c == picking.chunks,
+            Pick::Layer(l) => l == lens.layer,
+            Pick::Filter(f) => lens.on(f),
+            _ => false,
+        };
         *color = BackgroundColor(button_color(active, hovered.get()));
         if hovered.get() && pressed {
             chosen_pick = Some(button.0);
@@ -472,6 +605,14 @@ fn click(
             commands.insert_resource(Founding::new(&chosen, (x, y), picking.chunks));
             next.set(Screen::Founding);
         }
+        Some(Pick::Layer(l)) => lens.layer = l,
+        Some(Pick::Filter(f)) => lens.toggle(f),
+        Some(Pick::NextMatch) => {
+            if let Some(found) = overlay.next_match(picking.at, &lens) {
+                picking.at = found;
+                follow(&mut zoom, atlas.size, found);
+            }
+        }
         Some(Pick::Back) => {
             let stepped = go_back(&mut zoom);
             if !stepped {
@@ -490,11 +631,12 @@ fn rebuild(
     chosen: Res<Chosen>,
     overlay: Res<Overlay>,
     zoom: Res<Zoom>,
+    lens: Res<Lens>,
     mut map: Query<(Entity, &mut ImageNode), With<SiteMap>>,
     marks: Query<Entity, With<Mark>>,
-    mut drawn: Local<Option<(Option<Window>, u64)>>,
+    mut drawn: Local<Option<(Option<Window>, u64, Lens)>>,
 ) {
-    let now = (zoom.0, overlay.stamp);
+    let now = (zoom.0, overlay.stamp, *lens);
     if *drawn == Some(now) {
         return;
     }
@@ -503,7 +645,7 @@ fn rebuild(
     let Ok((map, mut node)) = map.single_mut() else {
         return;
     };
-    node.image = picture(&mut images, &overlay, window);
+    node.image = picture(&mut images, &overlay, window, &lens);
     for mark in &marks {
         commands.entity(mark).despawn();
     }
@@ -513,7 +655,12 @@ fn rebuild(
     }
 }
 
-fn picture(images: &mut Assets<Image>, overlay: &Overlay, window: Window) -> Handle<Image> {
+fn picture(
+    images: &mut Assets<Image>,
+    overlay: &Overlay,
+    window: Window,
+    lens: &Lens,
+) -> Handle<Image> {
     let k = pixels_per_region(window);
     let side = window.span * k;
     let mut image = Image::new(
@@ -523,7 +670,7 @@ fn picture(images: &mut Assets<Image>, overlay: &Overlay, window: Window) -> Han
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        overlay.paint(window, k),
+        overlay.paint_with(window, k, lens),
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
     );
@@ -596,14 +743,37 @@ fn show(
     picking: Res<Picking>,
     zoom: Res<Zoom>,
     overlay: Res<Overlay>,
+    lens: Res<Lens>,
     mut marker: Query<&mut Node, With<Marker>>,
     mut info: Query<&mut Text, Lines>,
     mut size: Query<&mut Text, (With<AreaSize>, Without<AreaNote>)>,
     mut note: Query<&mut Text, With<AreaNote>>,
     mut heading: Query<&mut Text, Title>,
+    mut key: Query<
+        &mut Text,
+        (
+            With<LayerKey>,
+            Without<Matches>,
+            Without<Info>,
+            Without<AreaSize>,
+            Without<AreaNote>,
+            Without<Heading>,
+        ),
+    >,
+    mut found: Query<
+        &mut Text,
+        (
+            With<Matches>,
+            Without<LayerKey>,
+            Without<Info>,
+            Without<AreaSize>,
+            Without<AreaNote>,
+            Without<Heading>,
+        ),
+    >,
     mut reached: Local<Reached>,
 ) {
-    if !picking.is_changed() && !zoom.is_changed() {
+    if !picking.is_changed() && !zoom.is_changed() && !lens.is_changed() {
         return;
     }
     let atlas = &chosen.atlas;
@@ -622,6 +792,9 @@ fn show(
         node.top = Val::Px(centre.y - cell / 2.0);
     }
     let mut lines = info_text(atlas, (x, y), &mut reached);
+    if atlas.can_settle(x, y) {
+        lines = format!("{lines}\n{}", overlay.near_lines((x, y)).join("\n"));
+    }
     let near = overlay.here_line((x, y));
     if !near.is_empty() {
         lines = format!("{near}\n{lines}");
@@ -635,6 +808,16 @@ fn show(
     }
     for mut text in &mut note {
         text.0.clone_from(&cost);
+    }
+    for mut text in &mut key {
+        text.0 = lens.layer.key().to_owned();
+    }
+    for mut text in &mut found {
+        text.0 = if lens.any() {
+            format!("{} matching regions", overlay.match_count(&lens))
+        } else {
+            String::new()
+        };
     }
     for mut text in &mut heading {
         text.0 = if zoom.0.is_some() {

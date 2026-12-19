@@ -7,7 +7,7 @@ use std::collections::BinaryHeap;
 
 use crate::newworld::{MAP_PX, preview};
 use bevy::prelude::{Resource, Vec2};
-use sim::{Atlas, FactionId, SettlementKind, WorldMap};
+use sim::{Atlas, FactionId, Folk, Settlement, SettlementKind, Water, WorldMap};
 
 /// Regions across the zoomed view: the clicked region and the land around.
 pub const ZOOM_SPAN: u32 = 25;
@@ -38,6 +38,131 @@ const BORDER_TINT: f32 = 0.85;
 pub fn faction_color(faction: FactionId) -> [u8; 3] {
     PALETTE[usize::from(faction) % PALETTE.len()]
 }
+
+/// What the map picture is tinted by: the realms, or one thing about the
+/// ground a site is chosen for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Layer {
+    #[default]
+    Realm,
+    Ore,
+    Trees,
+    Water,
+    Warmth,
+    Danger,
+}
+
+impl Layer {
+    pub const ALL: [Layer; 6] = [
+        Layer::Realm,
+        Layer::Ore,
+        Layer::Trees,
+        Layer::Water,
+        Layer::Warmth,
+        Layer::Danger,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Layer::Realm => "Realm",
+            Layer::Ore => "Ore",
+            Layer::Trees => "Trees",
+            Layer::Water => "Water",
+            Layer::Warmth => "Warmth",
+            Layer::Danger => "Danger",
+        }
+    }
+
+    /// How to read the tint.
+    pub fn key(self) -> &'static str {
+        match self {
+            Layer::Realm => "",
+            Layer::Ore => "Brighter orange: more ore",
+            Layer::Trees => "Deeper green: more trees",
+            Layer::Water => "Blue: river, lake or coast. Dark: dry",
+            Layer::Warmth => "Blue: cold. Red: warm",
+            Layer::Danger => "Red: goblin warrens near. Green: far",
+        }
+    }
+}
+
+/// What the finder looks for. A region matches when it fits every filter
+/// that is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Filter {
+    Water,
+    Ore,
+    Trees,
+    Warm,
+    FarFromGoblins,
+    NearMen,
+}
+
+impl Filter {
+    pub const ALL: [Filter; 6] = [
+        Filter::Water,
+        Filter::Ore,
+        Filter::Trees,
+        Filter::Warm,
+        Filter::FarFromGoblins,
+        Filter::NearMen,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Filter::Water => "River or coast",
+            Filter::Ore => "Ore rich",
+            Filter::Trees => "Many trees",
+            Filter::Warm => "Warm",
+            Filter::FarFromGoblins => "Far from goblins",
+            Filter::NearMen => "Near Men",
+        }
+    }
+}
+
+/// Ore share from which a site counts as rich, and tree cover as many.
+const RICH_ORE: u8 = 50;
+const MANY_TREES: u8 = 35;
+/// Degrees from which a site counts as warm.
+const WARM: i8 = 12;
+/// Travel days to the nearest warren from which a site is far from goblins,
+/// and to a town of Men within which it is near them.
+const FAR_DAYS: u32 = 10;
+const NEAR_DAYS: u32 = 5;
+
+/// The tint layer and finder filters in force, as the site picker sets them.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Lens {
+    pub layer: Layer,
+    pub filters: [bool; Filter::ALL.len()],
+}
+
+impl Lens {
+    pub fn on(&self, filter: Filter) -> bool {
+        self.filters[filter as usize]
+    }
+
+    pub fn toggle(&mut self, filter: Filter) {
+        self.filters[filter as usize] ^= true;
+    }
+
+    pub fn any(&self) -> bool {
+        self.filters.contains(&true)
+    }
+}
+
+/// What the layers and the finder read about one region.
+#[derive(Debug, Clone, Copy)]
+struct Ground {
+    land: bool,
+    trees: u8,
+    ore: u8,
+    water: Water,
+    temperature: i8,
+}
+
+/// Days to the nearest settlement of a kind, and which it is.
+type Near = Option<(u32, usize)>;
 
 /// A square of regions on the map: the whole of it, or a zoomed part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +246,11 @@ pub struct Overlay {
     /// The regions where a road crosses a river.
     bridges: Vec<(u32, u32)>,
     factions: Vec<(String, sim::Folk)>,
+    ground: Vec<Ground>,
+    /// Per region: the nearest town, town of Men and goblin place.
+    near_town: Vec<Near>,
+    near_men: Vec<Near>,
+    near_goblin: Vec<Near>,
     /// `Atlas::map_stamp` of the world this was built from.
     pub stamp: u64,
 }
@@ -164,13 +294,58 @@ fn territory(map: &WorldMap) -> Vec<Option<FactionId>> {
     owner
 }
 
+/// Travel days from every region to the nearest of the settlements `pick`
+/// takes, costs as in `territory`.
+fn nearest(map: &WorldMap, pick: impl Fn(&Settlement) -> bool) -> Vec<Near> {
+    let size = map.size;
+    let index = |(x, y): (u32, u32)| (y * size + x) as usize;
+    let mut found: Vec<Near> = vec![None; (size * size) as usize];
+    let mut open = BinaryHeap::new();
+    for (i, town) in map.settlements.iter().enumerate().filter(|(_, s)| pick(s)) {
+        open.push(Reverse((0u32, i, (town.x, town.y))));
+    }
+    while let Some(Reverse((days, town, at))) = open.pop() {
+        if found[index(at)].is_some() {
+            continue;
+        }
+        found[index(at)] = Some((days, town));
+        for n in around(size, at) {
+            let cost = u32::from(map.crossing(n.0, n.1));
+            if cost > 0 && found[index(n)].is_none() {
+                open.push(Reverse((days + cost, town, n)));
+            }
+        }
+    }
+    found
+}
+
 impl Overlay {
     pub fn build(atlas: &Atlas) -> Overlay {
         // Any site will do: only the travel costs and the towns are used,
         // so take a corner, from which the search stops at once.
         let map = WorldMap::new(atlas, (0, 0));
         let owner = territory(&map);
+        let men = |s: &Settlement| {
+            !s.kind.is_goblin() && map.factions[usize::from(s.faction)].folk == Folk::Men
+        };
+        let ground = (0..atlas.size * atlas.size)
+            .map(|i| {
+                let (x, y) = (i % atlas.size, i / atlas.size);
+                let site = atlas.site(x, y);
+                Ground {
+                    land: atlas.can_settle(x, y),
+                    trees: site.trees,
+                    ore: site.ore,
+                    water: site.water,
+                    temperature: atlas.get(x, y).temperature,
+                }
+            })
+            .collect();
         Overlay {
+            near_town: nearest(&map, |s| !s.kind.is_goblin()),
+            near_men: nearest(&map, men),
+            near_goblin: nearest(&map, |s| s.kind.is_goblin()),
+            ground,
             stamp: atlas.map_stamp(),
             size: atlas.size,
             base: preview(atlas),
@@ -193,6 +368,71 @@ impl Overlay {
                 .map(|f| (f.name.clone(), f.folk))
                 .collect(),
         }
+    }
+
+    fn index(&self, (x, y): (u32, u32)) -> usize {
+        (y * self.size + x) as usize
+    }
+
+    /// Whether a region fits one finder filter.
+    fn fits(&self, cell: (u32, u32), filter: Filter) -> bool {
+        let i = self.index(cell);
+        let g = self.ground[i];
+        g.land
+            && match filter {
+                Filter::Water => matches!(g.water, Water::River | Water::Lake | Water::Coast),
+                Filter::Ore => g.ore >= RICH_ORE,
+                Filter::Trees => g.trees >= MANY_TREES,
+                Filter::Warm => g.temperature >= WARM,
+                Filter::FarFromGoblins => self.near_goblin[i].is_none_or(|(d, _)| d >= FAR_DAYS),
+                Filter::NearMen => self.near_men[i].is_some_and(|(d, _)| d <= NEAR_DAYS),
+            }
+    }
+
+    /// Whether a region fits every filter that is on.
+    pub fn matches(&self, cell: (u32, u32), lens: &Lens) -> bool {
+        Filter::ALL
+            .iter()
+            .all(|&f| !lens.on(f) || self.fits(cell, f))
+    }
+
+    /// How many regions fit the filters.
+    pub fn match_count(&self, lens: &Lens) -> usize {
+        (0..self.size * self.size)
+            .filter(|&i| self.matches((i % self.size, i / self.size), lens))
+            .count()
+    }
+
+    /// The next region after `from`, row by row and wrapping round, that
+    /// fits the filters; none when no other region does.
+    pub fn next_match(&self, from: (u32, u32), lens: &Lens) -> Option<(u32, u32)> {
+        let total = self.size * self.size;
+        let start = self.index(from) as u32;
+        (1..total)
+            .map(|step| (start + step) % total)
+            .map(|i| (i % self.size, i / self.size))
+            .find(|&cell| self.matches(cell, lens))
+    }
+
+    /// The nearest town and the nearest warren or camp, with the days to
+    /// each, for the site panel.
+    pub fn near_lines(&self, cell: (u32, u32)) -> Vec<String> {
+        let i = self.index(cell);
+        let say = |near: Near, none: &str, what: &str| match near {
+            Some((days, s)) => {
+                let s = &self.landmarks[s];
+                format!("{what}: {} {}, {days} days", s.kind.name(), s.name)
+            }
+            None => none.to_owned(),
+        };
+        vec![
+            say(self.near_town[i], "No town within reach", "Nearest town"),
+            say(
+                self.near_goblin[i],
+                "No warren within reach",
+                "Nearest warren",
+            ),
+        ]
     }
 
     fn owner_at(&self, (x, y): (u32, u32)) -> Option<FactionId> {
@@ -245,13 +485,20 @@ impl Overlay {
 
     /// The picture of a window: terrain, realm tints with stronger borders,
     /// then roads. `k` pixels to a region.
+    #[cfg(test)]
     pub fn paint(&self, window: Window, k: u32) -> Vec<u8> {
+        self.paint_with(window, k, &Lens::default())
+    }
+
+    /// The same with a tint layer, and the regions that miss the finder's
+    /// filters dimmed.
+    pub fn paint_with(&self, window: Window, k: u32, lens: &Lens) -> Vec<u8> {
         let side = (window.span * k) as usize;
         let mut out = vec![255u8; side * side * 4];
         for cy in 0..window.span {
             for cx in 0..window.span {
                 let cell = (window.x0 + cx, window.y0 + cy);
-                let colour = self.cell_colour(cell);
+                let colour = self.cell_colour(cell, lens);
                 for py in 0..k {
                     for px in 0..k {
                         let at = (((cy * k + py) as usize) * side + (cx * k + px) as usize) * 4;
@@ -271,21 +518,68 @@ impl Overlay {
         out
     }
 
-    fn cell_colour(&self, cell: (u32, u32)) -> [u8; 3] {
-        let at = ((cell.1 * self.size + cell.0) * 4) as usize;
+    fn cell_colour(&self, cell: (u32, u32), lens: &Lens) -> [u8; 3] {
+        let at = self.index(cell) * 4;
         let mut colour = [self.base[at], self.base[at + 1], self.base[at + 2]];
-        if let Some(f) = self.owner_at(cell) {
+        if lens.layer != Layer::Realm {
+            if let Some((tint, share)) = self.layer_tint(cell, lens.layer) {
+                colour = mix(colour, tint, share);
+            }
+        } else if let Some(f) = self.owner_at(cell) {
             let edge = around(self.size, cell)
                 .filter(|n| n.0 == cell.0 || n.1 == cell.1)
                 .any(|n| self.owner_at(n) != Some(f));
             let share = if edge { BORDER_TINT } else { TINT };
-            let tint = faction_color(f);
-            for (c, t) in colour.iter_mut().zip(tint) {
-                *c = (f32::from(*c) * (1.0 - share) + f32::from(t) * share) as u8;
-            }
+            colour = mix(colour, faction_color(f), share);
+        }
+        if lens.any() && !self.matches(cell, lens) {
+            colour = colour.map(|c| (f32::from(c) * DIM) as u8);
         }
         colour
     }
+
+    /// The colour and strength a layer tints a region with; none for water.
+    fn layer_tint(&self, cell: (u32, u32), layer: Layer) -> Option<([u8; 3], f32)> {
+        let i = self.index(cell);
+        let g = self.ground[i];
+        if !g.land {
+            return None;
+        }
+        Some(match layer {
+            Layer::Realm => return None,
+            Layer::Ore => ([255, 170, 0], 0.2 + 0.7 * f32::from(g.ore) / 100.0),
+            Layer::Trees => ([20, 200, 40], 0.15 + 0.75 * f32::from(g.trees) / 100.0),
+            Layer::Water => match g.water {
+                Water::River => ([0, 120, 255], 0.9),
+                Water::Lake | Water::Coast => ([0, 170, 255], 0.7),
+                Water::NearRiver => ([90, 170, 255], 0.5),
+                Water::Dry => ([0, 0, 0], 0.3),
+            },
+            Layer::Warmth => {
+                let heat = ((f32::from(g.temperature) + 10.0) / 40.0).clamp(0.0, 1.0);
+                (mix([40, 100, 255], [255, 60, 40], heat), 0.65)
+            }
+            Layer::Danger => {
+                let near = self.near_goblin[i].map_or(0.0, |(d, _)| {
+                    (1.0 - d as f32 / (FAR_DAYS + 5) as f32).clamp(0.0, 1.0)
+                });
+                (mix([40, 170, 70], [230, 40, 30], near), 0.65)
+            }
+        })
+    }
+}
+
+/// Share of the light a region keeps when the finder rules it out.
+const DIM: f32 = 0.3;
+
+/// `from` blended toward `to` by `share`, 0 to 1.
+fn mix(from: [u8; 3], to: [u8; 3], share: f32) -> [u8; 3] {
+    let blend = |a: u8, b: u8| (f32::from(a) * (1.0 - share) + f32::from(b) * share) as u8;
+    [
+        blend(from[0], to[0]),
+        blend(from[1], to[1]),
+        blend(from[2], to[2]),
+    ]
 }
 
 /// A road segment between the middles of two neighbouring regions.
@@ -508,7 +802,10 @@ mod tests {
                 .filter(|n| n.0 == cell.0 || n.1 == cell.1)
                 .any(|n| overlay.owner_at(n) != Some(f));
             let share = if on_edge { BORDER_TINT } else { TINT };
-            assert_eq!(overlay.cell_colour(cell), blend(cell, share));
+            assert_eq!(
+                overlay.cell_colour(cell, &Lens::default()),
+                blend(cell, share)
+            );
             if on_edge { edge += 1 } else { inside += 1 }
         }
         assert!(edge > 0 && inside > 0);
