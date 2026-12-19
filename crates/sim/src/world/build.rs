@@ -33,6 +33,9 @@ pub enum Piece {
     Furniture(Furniture),
     Wall,
     Mechanism(MechKind),
+    /// A floor over open air, or a roof over a room: one piece, whichever
+    /// is under it.
+    Floor,
 }
 
 /// Part of a piece's cost: `amount` units of `materials` in any mix.
@@ -141,6 +144,10 @@ impl Piece {
                 materials: ROUGH,
                 amount: 4,
             }],
+            Piece::Floor => &[Part {
+                materials: &[material::BLOCK, material::WOOD],
+                amount: 1,
+            }],
             Piece::Furniture(Furniture::Chair | Furniture::Table) => &[],
             // Every mechanism brings a made mechanism with it. The spikes
             // of a trap are metal, a bridge takes a block or a plank a tile.
@@ -181,6 +188,7 @@ impl Piece {
         match self {
             Piece::Furniture(f) => f.code(),
             Piece::Wall => u64::MAX,
+            Piece::Floor => u64::MAX - 1,
             Piece::Mechanism(kind) => 200 + kind as u64,
         }
     }
@@ -286,7 +294,8 @@ impl World {
 
     pub(super) fn add_site(&mut self, p: Pos, piece: Piece) {
         let wet = piece != Piece::Furniture(Furniture::Well) || self.well_fits(p);
-        if wet && self.fits_site(p, piece) {
+        let held = piece != Piece::Floor || self.floor_supported(p);
+        if wet && held && self.fits_site(p, piece) {
             self.sites.insert(
                 p,
                 Site {
@@ -484,13 +493,17 @@ impl World {
                 break;
             }
             let site = self.sites[&p];
+            if site.piece == Piece::Floor && !self.floor_supported(p) {
+                self.drop_site(p);
+                continue;
+            }
             let reachable = self.site_stands(p).into_iter().find_map(|q| {
                 let region = self.reach.region(&self.map, q)?;
                 waiting.any_in(region).then_some((q, region))
             });
             let (stand, region, high) = match reachable {
                 Some((stand, region)) => (stand, region, None),
-                None if site.piece == Piece::Wall => {
+                None if matches!(site.piece, Piece::Wall | Piece::Floor) => {
                     let steps = steps.get_or_insert_with(|| self.free_steps());
                     match self.high_stand(p, &waiting, steps) {
                         Some((stand, region)) => (stand, region, Some(stand)),
@@ -682,6 +695,11 @@ impl World {
                     return;
                 }
                 let (piece, item) = (site.piece, site.item);
+                let floor = super::floor::floor_material(site);
+                if piece == Piece::Floor && !self.floor_supported(build.site) {
+                    self.drop_site(build.site);
+                    return;
+                }
                 let landing = match piece {
                     Piece::Wall if build.up.is_some() => build.up,
                     Piece::Wall | Piece::Mechanism(MechKind::Piston) => {
@@ -694,7 +712,7 @@ impl World {
                             }
                         }
                     }
-                    Piece::Furniture(_) | Piece::Mechanism(_) => None,
+                    Piece::Furniture(_) | Piece::Mechanism(_) | Piece::Floor => None,
                 };
                 self.sites.remove(&build.site);
                 self.rooms_version += 1;
@@ -708,6 +726,7 @@ impl World {
                         }
                     }
                     Piece::Wall => self.raise_wall(build.site, landing.expect("found above")),
+                    Piece::Floor => self.lay_floor(build.site, floor),
                     Piece::Mechanism(kind) => {
                         if let Some(item) = item {
                             self.items.remove(item);

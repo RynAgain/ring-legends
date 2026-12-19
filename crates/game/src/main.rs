@@ -155,6 +155,7 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table",
             Tool::Build(Piece::Furniture(Furniture::Well)) => "Build: well",
             Tool::Build(Piece::Wall) => "Build: wall",
+            Tool::Build(Piece::Floor) => "Build: floor or roof",
             Tool::Build(Piece::Mechanism(MechKind::Lever)) => "Build: lever",
             Tool::Build(Piece::Mechanism(MechKind::Bridge)) => "Build: bridge",
             Tool::Build(Piece::Mechanism(MechKind::Trap)) => "Build: spike trap",
@@ -273,6 +274,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Build(Piece::Furniture(Furniture::Table)), "Table"),
             (Tool::Build(Piece::Furniture(Furniture::Well)), "Well"),
             (Tool::Build(Piece::Wall), "Wall"),
+            (Tool::Build(Piece::Floor), "Floor or roof"),
             (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
             (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
             (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
@@ -340,7 +342,7 @@ enum Panel {
     Settings,
 }
 
-const PIECES: [Piece; 17] = [
+const PIECES: [Piece; 18] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -358,6 +360,7 @@ const PIECES: [Piece; 17] = [
     Piece::Mechanism(MechKind::Bridge),
     Piece::Mechanism(MechKind::Trap),
     Piece::Mechanism(MechKind::Piston),
+    Piece::Floor,
 ];
 
 /// Units one press changes a standing order by.
@@ -402,6 +405,7 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Table) => "table",
         Piece::Furniture(Furniture::Well) => "well",
         Piece::Wall => "wall",
+        Piece::Floor => "floor",
         Piece::Mechanism(MechKind::Lever) => "lever",
         Piece::Mechanism(MechKind::Bridge) => "bridge",
         Piece::Mechanism(MechKind::Trap) => "spike trap",
@@ -1224,6 +1228,7 @@ impl View {
             Tool::Stockpile(on) => Command::SetStockpile { area, on },
             Tool::Build(Piece::Furniture(furniture)) => Command::PlanFurniture { area, furniture },
             Tool::Build(Piece::Wall) => Command::PlanWall { area },
+            Tool::Build(Piece::Floor) => Command::PlanFloor { area },
             Tool::Build(Piece::Mechanism(kind)) => Command::PlanMechanism { area, kind },
             Tool::Zone(zone) => Command::SetZone { area, zone },
             Tool::Fell(on) => Command::MarkTrees { area, on },
@@ -6503,6 +6508,8 @@ mod tests {
             );
         }
         view.act(tool);
+        assert_eq!(view.command(area), Some(Command::PlanFloor { area }));
+        view.act(tool);
         assert_eq!(view.tool, Tool::Build(BED));
         assert_eq!(
             cost_text(Piece::Furniture(shop)),
@@ -6898,6 +6905,28 @@ mod tests {
             cost_text(Piece::Mechanism(MechKind::Trap)),
             "1 mechanism + 1 metal"
         );
+    }
+
+    #[test]
+    fn the_floor_tool_is_a_button_in_build_and_a_drag_plans_floors() {
+        let build = CATEGORIES
+            .iter()
+            .find(|c| c.0 == Category::Build)
+            .expect("build category");
+        let tool = Tool::Build(Piece::Floor);
+        assert!(
+            build
+                .2
+                .iter()
+                .any(|&(t, l)| t == tool && l == "Floor or roof")
+        );
+        let area = Area::new(Pos::new(0, 0, 3), Pos::new(2, 2, 3));
+        let mut view = test_view();
+        view.act(Action::Pick(tool));
+        assert_eq!(view.tool, tool);
+        assert!(view.tool.paints());
+        assert_eq!(view.command(area), Some(Command::PlanFloor { area }));
+        assert_eq!(cost_text(Piece::Floor), "1 block or wood");
     }
 
     #[test]

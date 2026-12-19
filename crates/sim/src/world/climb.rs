@@ -289,7 +289,9 @@ impl World {
         let (site, spot) = self
             .sites
             .iter()
-            .filter(|(_, s)| s.piece == Piece::Wall && s.builder.is_none() && s.supplied())
+            .filter(|(_, s)| {
+                matches!(s.piece, Piece::Wall | Piece::Floor) && s.builder.is_none() && s.supplied()
+            })
             .filter(|&(&p, _)| !self.grounded_site(p, region))
             .filter_map(|(&p, _)| {
                 self.up_stands(p, reach)
