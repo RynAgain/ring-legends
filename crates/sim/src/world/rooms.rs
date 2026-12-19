@@ -33,6 +33,10 @@ pub enum Furniture {
     Depot,
     /// Shelves for books. See [`BOOKCASE_CAPACITY`].
     Bookcase,
+    /// Where weapons wait for the army. See [`super::arms`].
+    WeaponRack,
+    /// Where armour waits for the army. See [`super::arms`].
+    ArmorStand,
 }
 
 /// Books one bookcase holds.
@@ -60,6 +64,8 @@ impl Furniture {
             Furniture::Depot => 105,
             Furniture::OfferingPlace => 106,
             Furniture::Bookcase => 107,
+            Furniture::WeaponRack => 108,
+            Furniture::ArmorStand => 109,
         }
     }
 }
@@ -93,6 +99,8 @@ pub enum ZoneKind {
     /// A room for a post holder who needs an office. See
     /// [`super::posts::Post::needs_office`].
     Office,
+    /// Where weapons and armour are kept. See [`super::arms`].
+    Armory,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -287,7 +295,8 @@ impl World {
                 | ZoneKind::Library
                 | ZoneKind::Vault
                 | ZoneKind::Tomb
-                | ZoneKind::Office => continue,
+                | ZoneKind::Office
+                | ZoneKind::Armory => continue,
             };
             if !taken.contains(&p) && self.connected(start, p) {
                 beds.insert(p, rank);
