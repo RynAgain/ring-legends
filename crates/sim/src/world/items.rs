@@ -37,10 +37,14 @@ pub enum ItemKind {
     Stool,
     /// Lifts the worker up to two levels.
     Ladder,
+    /// Played at a tavern; one people's instrument.
+    Drum,
+    /// Played at a tavern; one people's instrument.
+    Pipe,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 9] = [
+    pub const ALL: [ItemKind; 11] = [
         ItemKind::Chair,
         ItemKind::Table,
         ItemKind::Bed,
@@ -50,6 +54,8 @@ impl ItemKind {
         ItemKind::Mechanism,
         ItemKind::Stool,
         ItemKind::Ladder,
+        ItemKind::Drum,
+        ItemKind::Pipe,
     ];
 
     pub fn name(self) -> &'static str {
@@ -63,6 +69,8 @@ impl ItemKind {
             ItemKind::Mechanism => "mechanism",
             ItemKind::Stool => "stool",
             ItemKind::Ladder => "ladder",
+            ItemKind::Drum => "drum",
+            ItemKind::Pipe => "pipe",
         }
     }
 

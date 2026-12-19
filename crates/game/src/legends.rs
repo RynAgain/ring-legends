@@ -745,6 +745,9 @@ fn realm_head(names: &Names, f: sim::FactionId) -> Vec<Row> {
     {
         rows.push(vec![plain(format!("God: {}", god.title()))]);
     }
+    for art in names.people.arts.iter().filter(|a| a.folk == faction.folk) {
+        rows.push(vec![plain(format!("Art: {}", art.title()))]);
+    }
     let mut towns = vec![plain("Places:")];
     towns.extend(faction.towns.iter().map(|&t| place_link(names, t)));
     rows.push(towns);

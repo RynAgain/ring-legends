@@ -1,6 +1,7 @@
 //! Headless, deterministic Ring Legends simulation. No engine dependency:
 //! clients send [`Command`]s and read state and [`Event`]s.
 
+mod arts;
 mod atlas;
 mod beast;
 mod command;
@@ -33,6 +34,7 @@ mod treaty;
 mod world;
 mod worldgen;
 
+pub use arts::{ArtForm, ArtKind};
 pub use atlas::{
     ATLAS_SIZES, Atlas, Biome, HILLS_AT, MOUNTAINS_AT, Region, SEA_LEVEL, SiteInfo, WATER_REACH,
     Water, place_name,
@@ -102,5 +104,6 @@ pub use world::{
 };
 pub use world::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
 pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
+pub use world::{NOTABLE_SCORE, REVEL_EVERY, REVEL_TICKS, Revel, Revelry, Show};
 pub use world::{Post, UNMANAGED_ORDERS, blurred};
 pub use worldgen::Worldgen;

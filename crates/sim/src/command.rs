@@ -708,6 +708,14 @@ pub enum Event {
         citizen: CitizenId,
         need: Need,
     },
+    /// A citizen performed a dance, poem or music at a tavern. `form` is
+    /// an index into the register's art forms and `score` runs 0 to 5.
+    Performed {
+        citizen: CitizenId,
+        form: u16,
+        audience: u8,
+        score: u8,
+    },
     /// A citizen ate or drank something they like. The mood stream reads it.
     Relished {
         citizen: CitizenId,

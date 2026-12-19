@@ -196,6 +196,7 @@ impl Tool {
             Tool::Zone(Some(ZoneKind::Hospital)) => "Zone: hospital",
             Tool::Zone(Some(ZoneKind::Pasture)) => "Zone: pasture",
             Tool::Zone(Some(ZoneKind::Temple)) => "Zone: temple",
+            Tool::Zone(Some(ZoneKind::Tavern)) => "Zone: tavern",
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
             Tool::Fell(false) => "Unmark trees",
@@ -238,7 +239,8 @@ impl Tool {
             Some(ZoneKind::Dormitory) => Some(ZoneKind::Hospital),
             Some(ZoneKind::Hospital) => Some(ZoneKind::Pasture),
             Some(ZoneKind::Pasture) => Some(ZoneKind::Temple),
-            Some(ZoneKind::Temple) => None,
+            Some(ZoneKind::Temple) => Some(ZoneKind::Tavern),
+            Some(ZoneKind::Tavern) => None,
             None => Some(ZoneKind::Bedroom),
         }
     }
@@ -299,6 +301,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(Some(ZoneKind::Hospital)), "Hospital"),
             (Tool::Zone(Some(ZoneKind::Pasture)), "Pasture"),
             (Tool::Zone(Some(ZoneKind::Temple)), "Temple"),
+            (Tool::Zone(Some(ZoneKind::Tavern)), "Tavern"),
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot"),
             (Tool::Farm(false), "Clear farm plot"),
@@ -624,6 +627,8 @@ fn item_name(kind: ItemKind) -> &'static str {
         ItemKind::Mechanism => "mechanism",
         ItemKind::Stool => "stool",
         ItemKind::Ladder => "ladder",
+        ItemKind::Drum => "drum",
+        ItemKind::Pipe => "pipe",
     }
 }
 
@@ -947,7 +952,7 @@ const KEYS: [(When, KeyCode, Action, &str); 52] = [
         When::Always,
         KeyCode::KeyI,
         Action::Tool(Tool::Zone(Some(ZoneKind::Bedroom))),
-        "Zones: bedroom, dormitory, hospital, pasture, temple, clear",
+        "Zones: bedroom, dormitory, hospital, pasture, temple, tavern, clear",
     ),
     (
         When::Always,
@@ -2317,6 +2322,7 @@ enum CardPart {
     Mood,
     Thoughts,
     Faith,
+    Show,
     Bedroom,
     Skills,
     Fame,
@@ -3273,6 +3279,7 @@ fn spawn_card(commands: &mut Commands) {
         .with_child(card_text(CardPart::Mood, 14.0))
         .with_child(card_text(CardPart::Thoughts, 14.0))
         .with_child(card_text(CardPart::Faith, 14.0))
+        .with_child(card_text(CardPart::Show, 14.0))
         .with_child(heading("Needs"))
         .id();
     for need in Need::ALL {
@@ -4317,6 +4324,16 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
             "{survivors} raiders got home to {} with goods worth {loot}",
             world.world_map().settlements[usize::from(from)].name
         ),
+        Event::Performed {
+            citizen,
+            form,
+            audience,
+            score,
+        } if score >= sim::NOTABLE_SCORE => format!(
+            "{} performed {} for {audience}",
+            name(citizen),
+            world.people().arts[usize::from(form)].title()
+        ),
         Event::LeverPulled { at } => format!("A lever was pulled {}", place(at)),
         Event::TrapSprung { at } => format!("A spike trap sprang {}", place(at)),
         Event::PistonMoved { at, crushed } if crushed > 0 => {
@@ -5121,6 +5138,7 @@ fn citizen_card(
             CardPart::Mood => card.mood.clone(),
             CardPart::Thoughts => card.thoughts.clone(),
             CardPart::Faith => card.faith.clone(),
+            CardPart::Show => card.show.clone(),
             CardPart::Bedroom => card.bedroom.clone(),
             CardPart::Skills => card.skills.clone(),
             CardPart::Fame => card.fame.clone(),

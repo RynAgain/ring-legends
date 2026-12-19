@@ -62,6 +62,9 @@ pub enum ZoneKind {
     Pasture,
     /// Where people come to pray to their gods. See [`super::faith`].
     Temple,
+    /// Where people drink, eat and watch performances. See
+    /// [`super::tavern`].
+    Tavern,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -230,7 +233,9 @@ impl World {
                 ZoneKind::Hospital => continue,
                 ZoneKind::Bedroom if zone.owner == Some(cid) => 0,
                 ZoneKind::Dormitory => 1,
-                ZoneKind::Bedroom | ZoneKind::Pasture | ZoneKind::Temple => continue,
+                ZoneKind::Bedroom | ZoneKind::Pasture | ZoneKind::Temple | ZoneKind::Tavern => {
+                    continue;
+                }
             };
             if !taken.contains(&p) && self.connected(start, p) {
                 beds.insert(p, rank);

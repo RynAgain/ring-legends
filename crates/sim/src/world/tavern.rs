@@ -1,0 +1,264 @@
+//! Taverns. A tavern zone is somewhere to pass an evening. Now and then
+//! an idle adult walks to the nearest one and stays a while. There they
+//! eat and drink what stock lies on the tavern's tiles. When another
+//! reveler is there, one of them performs a dance, a poem or, if the
+//! instrument of their people is in stock, music. Everyone present is
+//! the happier for it, the more so for a good performer: a performer's
+//! worth is their crafting skill and their presence.
+
+use std::collections::BTreeSet;
+
+use super::mood::ThoughtKind;
+use super::needs::{EDIBLE, Need};
+use super::{CitizenId, ItemKind, World, ZoneKind};
+use crate::atlas::hash;
+use crate::{DAY_TICKS, Event, Labors, LifeStage, Pos, Rng, material};
+
+/// Ticks between one revel and the wish for another.
+pub const REVEL_EVERY: u64 = 3 * DAY_TICKS / 2;
+/// Ticks spent at the tavern.
+pub const REVEL_TICKS: u16 = 80;
+/// Practice a performer gains from one performance.
+const PERFORM_PRACTICE: u32 = 20;
+/// A performer's worth from this on makes news.
+pub const NOTABLE_SCORE: u8 = 4;
+/// Mixed into the tick to pick who is sent and what is performed.
+const REVEL_SALT: u64 = 0x5be0_cd19_137e_2179;
+
+/// A trip to a tavern, and the time left there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Revel {
+    pub at: Pos,
+    pub left: u16,
+}
+
+/// The last performance a citizen gave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Show {
+    /// Index into the register's art forms.
+    pub form: u16,
+    pub tick: u64,
+    pub audience: u8,
+    pub score: u8,
+}
+
+/// When a citizen last revelled and what they last performed.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct Revelry {
+    /// The tick of the last revel, or of arrival.
+    pub last: u64,
+    /// The tick they last heard a performance.
+    pub heard: u64,
+    pub show: Option<Show>,
+}
+
+impl World {
+    /// The tiles of every tavern a citizen can stand on.
+    pub fn tavern_spots(&self) -> BTreeSet<Pos> {
+        self.zones
+            .iter()
+            .filter(|(_, z)| z.kind == ZoneKind::Tavern)
+            .flat_map(|(_, z)| z.area.positions())
+            .filter(|&p| self.map.walkable(p))
+            .collect()
+    }
+
+    pub(super) fn drop_revel(&mut self, cid: CitizenId) {
+        self.citizens.get_mut(cid).expect("live").revel = None;
+    }
+
+    /// Sends some idle adults who are due to the nearest tavern. Visitors
+    /// will lodge in a tavern once the visitors stream lands.
+    pub(super) fn assign_revels(&mut self) {
+        let spots = self.tavern_spots();
+        if spots.is_empty() {
+            return;
+        }
+        for index in 0..self.citizens.slot_count() {
+            let Some(cid) = self.citizens.id_at(index) else {
+                continue;
+            };
+            let c = self.citizens.get(cid).expect("live");
+            let due = self.tick.saturating_sub(c.revelry.last) >= REVEL_EVERY && c.idle();
+            if !due || self.stage_of(cid) < LifeStage::Adult {
+                continue;
+            }
+            let roll = hash(self.tick ^ REVEL_SALT, 40, i64::from(cid.index()), 0);
+            if roll % 3 != 0 {
+                continue;
+            }
+            let start = c.pos;
+            let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
+            let found = self.search.best(&self.map, start, &mut path, 0, |p| {
+                spots.contains(&p).then_some((0, ()))
+            });
+            let c = self.citizens.get_mut(cid).expect("live");
+            c.path = path;
+            if let Some((at, _)) = found {
+                c.revel = Some(Revel {
+                    at,
+                    left: REVEL_TICKS,
+                });
+            } else {
+                // Nothing reachable: ask again after a while.
+                c.revelry.last = self.tick.saturating_sub(REVEL_EVERY - DAY_TICKS / 4);
+            }
+        }
+    }
+
+    /// One tick at the tavern for a citizen at the end of their path.
+    pub(super) fn work_revel(&mut self, cid: CitizenId) {
+        let now = self.tick;
+        let c = self.citizens.get_mut(cid).expect("live");
+        let mut revel = c.revel.expect("called for revel");
+        if c.pos != revel.at {
+            c.revel = None;
+            return;
+        }
+        revel.left -= 1;
+        if revel.left == REVEL_TICKS / 2 {
+            self.perform(cid);
+        }
+        let c = self.citizens.get_mut(cid).expect("live");
+        if revel.left == 0 {
+            c.revel = None;
+            c.revelry.last = now;
+            c.feelings.think(ThoughtKind::Revelled, now);
+            self.serve(cid);
+        } else {
+            c.revel = Some(revel);
+        }
+    }
+
+    /// Eats and drinks from stock on the tavern's tiles, if the citizen
+    /// is hungry or thirsty enough to want to.
+    fn serve(&mut self, cid: CitizenId) {
+        let spots = self.tavern_spots();
+        for need in [Need::Thirst, Need::Hunger] {
+            let c = self.citizens.get(cid).expect("live");
+            if c.needs.get(need) < need.def().seek / 2 {
+                continue;
+            }
+            let relief = if need == Need::Hunger {
+                EDIBLE
+            } else {
+                need.relief()
+            };
+            let pile = spots.iter().copied().find(|p| {
+                self.piles
+                    .get(p)
+                    .is_some_and(|s| relief.contains(&s.material) && s.amount > s.reserved)
+            });
+            if let Some(p) = pile {
+                let pile = self.piles.get_mut(&p).expect("found");
+                pile.amount -= 1;
+                let taken = pile.material;
+                self.citizens
+                    .get_mut(cid)
+                    .expect("live")
+                    .needs
+                    .set(need, need.left_after(taken));
+                self.relish(cid, taken);
+                self.prune(p);
+            } else if need == Need::Thirst
+                && let Some(barrel) = spots.iter().find_map(|&p| self.full_barrel_at(p))
+            {
+                self.items.get_mut(barrel).expect("live").brew -= 1;
+                self.citizens.get_mut(cid).expect("live").needs.set(need, 0);
+                self.relish(cid, material::BREW);
+            } else {
+                continue;
+            }
+            self.goods_version += 1;
+            self.events.push(Event::NeedMet { citizen: cid, need });
+        }
+    }
+
+    /// Whether an instrument of `kind` lies free in the colony.
+    fn instrument_in_stock(&self, kind: ItemKind) -> bool {
+        let used = self.items_in_use();
+        self.items
+            .iter()
+            .any(|(id, i)| i.kind == kind && i.carrier.is_none() && !used.contains(&id))
+    }
+
+    /// The citizen performs for the others at the tavern, if there are
+    /// any and nobody has just done so.
+    fn perform(&mut self, cid: CitizenId) {
+        let now = self.tick;
+        let spots = self.tavern_spots();
+        let audience: Vec<CitizenId> = self
+            .citizens
+            .iter()
+            .filter(|&(id, c)| id != cid && c.revel.is_some() && spots.contains(&c.pos))
+            .map(|(id, _)| id)
+            .collect();
+        let heard_lately = |w: &World, id: CitizenId| {
+            let h = w.citizens.get(id).expect("live").revelry.heard;
+            h != 0 && now.saturating_sub(h) < u64::from(REVEL_TICKS)
+        };
+        if audience.is_empty() || audience.iter().any(|&id| heard_lately(self, id)) {
+            return;
+        }
+        let c = self.citizens.get(cid).expect("live");
+        let folk = c
+            .person
+            .map_or(crate::Folk::Men, |p| self.people.get(p).folk);
+        let forms: Vec<usize> = self
+            .people
+            .arts_of(folk)
+            .into_iter()
+            .filter(|&i| match self.people.arts[i].instrument {
+                Some(kind) => self.instrument_in_stock(kind),
+                None => true,
+            })
+            .collect();
+        if forms.is_empty() {
+            return;
+        }
+        let mut rng = Rng::mixed(hash(now ^ REVEL_SALT, 41, i64::from(cid.index()), 0));
+        let form = forms[rng.next_u64() as usize % forms.len()];
+        let c = self.citizens.get(cid).expect("live");
+        let score = performer_score(
+            c.skills.level(Labors::CRAFTING),
+            c.mind.attribute(crate::Attribute::Presence),
+        );
+        let thought = match score {
+            0..=1 => ThoughtKind::HeardShow,
+            2..=3 => ThoughtKind::HeardFineShow,
+            _ => ThoughtKind::HeardGreatShow,
+        };
+        for &id in &audience {
+            let a = self.citizens.get_mut(id).expect("live");
+            a.revelry.heard = now;
+            a.feelings.think(thought, now);
+        }
+        let c = self.citizens.get_mut(cid).expect("live");
+        c.revelry.heard = now;
+        c.feelings.think(thought, now);
+        for _ in 0..PERFORM_PRACTICE {
+            c.skills.practice(Labors::CRAFTING);
+        }
+        let audience = audience.len().min(usize::from(u8::MAX)) as u8;
+        c.revelry.show = Some(Show {
+            form: form as u16,
+            tick: now,
+            audience,
+            score,
+        });
+        self.events.push(Event::Performed {
+            citizen: cid,
+            form: form as u16,
+            audience,
+            score,
+        });
+    }
+}
+
+/// How good a performance is, 0 to 5, from crafting skill (0 to 20) and
+/// presence (about 1 to 20).
+fn performer_score(crafting: u8, presence: i32) -> u8 {
+    ((i32::from(crafting) + presence.max(0)) / 8).clamp(0, 5) as u8
+}

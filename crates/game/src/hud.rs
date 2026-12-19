@@ -145,6 +145,8 @@ pub(crate) struct Card {
     pub thoughts: String,
     /// "Worships: Aldric, keeper of the sun", or empty.
     pub faith: String,
+    /// "Performed: the Silver Reel (dance) for 3, today", or empty.
+    pub show: String,
     /// Each need's bar, from full to empty, and its word.
     pub needs: [(Need, f32, &'static str); 3],
     pub bedroom: String,
@@ -229,6 +231,7 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
         mood: format!("Mood: {}", c.mood().words()),
         thoughts: thoughts_line(c),
         faith: faith_line(world, c),
+        show: show_line(world, c),
         needs,
         bedroom: format!(
             "Bedroom: {}",
@@ -302,6 +305,25 @@ fn faith_line(world: &World, c: &Citizen) -> String {
         ),
         None => String::new(),
     }
+}
+
+/// "Performed: the Silver Reel (dance) for 3, today". Empty for one who
+/// has not performed.
+fn show_line(world: &World, c: &Citizen) -> String {
+    let Some(s) = c.revelry.show else {
+        return String::new();
+    };
+    let days = world.tick().saturating_sub(s.tick) / sim::DAY_TICKS;
+    let when = match days {
+        0 => "today".to_owned(),
+        1 => "a day ago".to_owned(),
+        n => format!("{n} days ago"),
+    };
+    format!(
+        "Performed: {} for {}, {when}",
+        world.people().arts[usize::from(s.form)].title(),
+        s.audience
+    )
 }
 
 /// "Hurt: bleeding leg, broken arm", and why no care is coming. Empty for
@@ -618,6 +640,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (ZoneKind::Hospital, _) => ", hospital",
             (ZoneKind::Pasture, _) => ", pasture",
             (ZoneKind::Temple, _) => ", temple",
+            (ZoneKind::Tavern, _) => ", tavern",
         };
     } else if world.furniture().get(&p) == Some(&Furniture::Bed) {
         s += " (not in a bedroom or dormitory, so unused)";
@@ -974,6 +997,7 @@ fn room_word(kind: sim::ZoneKind) -> &'static str {
         sim::ZoneKind::Hospital => "hospital",
         sim::ZoneKind::Pasture => "pasture",
         sim::ZoneKind::Temple => "temple",
+        sim::ZoneKind::Tavern => "tavern",
     }
 }
 

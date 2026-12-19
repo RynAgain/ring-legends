@@ -57,6 +57,10 @@ pub enum ThoughtKind {
     Forsaken,
     DemandMet,
     DemandFailed,
+    Revelled,
+    HeardShow,
+    HeardFineShow,
+    HeardGreatShow,
 }
 
 impl ThoughtKind {
@@ -81,6 +85,10 @@ impl ThoughtKind {
             ThoughtKind::Forsaken => -2,
             ThoughtKind::DemandMet => 5,
             ThoughtKind::DemandFailed => -8,
+            ThoughtKind::Revelled => 2,
+            ThoughtKind::HeardShow => 2,
+            ThoughtKind::HeardFineShow => 4,
+            ThoughtKind::HeardGreatShow => 7,
         }
     }
 
@@ -93,6 +101,10 @@ impl ThoughtKind {
             ThoughtKind::SawDeath => 4 * DAY_TICKS,
             ThoughtKind::LostControl | ThoughtKind::TalkedWithFriend => DAY_TICKS,
             ThoughtKind::Prayed => 2 * DAY_TICKS,
+            ThoughtKind::Revelled
+            | ThoughtKind::HeardShow
+            | ThoughtKind::HeardFineShow
+            | ThoughtKind::HeardGreatShow => DAY_TICKS,
             ThoughtKind::FriendDied => 6 * DAY_TICKS,
             ThoughtKind::KinDied => 10 * DAY_TICKS,
             ThoughtKind::DemandMet => 4 * DAY_TICKS,
@@ -127,6 +139,10 @@ impl ThoughtKind {
             ThoughtKind::Forsaken => "forsaken by their god",
             ThoughtKind::DemandMet => "pleased the colony met a demand",
             ThoughtKind::DemandFailed => "insulted that a demand went unmet",
+            ThoughtKind::Revelled => "had a night at the tavern",
+            ThoughtKind::HeardShow => "enjoyed a performance",
+            ThoughtKind::HeardFineShow => "moved by a fine performance",
+            ThoughtKind::HeardGreatShow => "thrilled by a great performance",
         }
     }
 }

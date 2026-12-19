@@ -33,6 +33,7 @@ mod raid;
 mod rooms;
 mod rulers;
 mod stamps;
+mod tavern;
 mod trade;
 mod travel;
 mod treaties;
@@ -110,6 +111,7 @@ pub use plants::{
 };
 pub use posts::{Post, UNMANAGED_ORDERS, blurred};
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
+pub use tavern::{NOTABLE_SCORE, REVEL_EVERY, REVEL_TICKS, Revel, Revelry, Show};
 pub use trees::{
     CROWDED, FELL_TICKS, FELL_TRIPS_PER_PASS, Fell, GROW_PERIOD, GROWN_AT, SAPLING_WOOD,
     SEED_RANGE, SPROUT_TRIES, TREE_WOOD, Tree,
@@ -165,6 +167,10 @@ pub struct Citizen {
     pub pray: Option<Pray>,
     /// The god they worship and when they last prayed.
     pub faith: Faith,
+    /// Walking to a tavern, or passing time there.
+    pub revel: Option<Revel>,
+    /// When they last revelled and what they last performed.
+    pub revelry: Revelry,
     pub forage: Option<Forage>,
     /// The lever the citizen is walking to pull.
     pub pull: Option<Pos>,
@@ -232,6 +238,7 @@ impl Citizen {
             && self.farm.is_none()
             && self.compost.is_none()
             && self.pray.is_none()
+            && self.revel.is_none()
             && self.forage.is_none()
             && self.pull.is_none()
             && self.envoy.is_none()
@@ -779,6 +786,7 @@ impl World {
             self.assign_errands();
             self.assign_care();
             self.assign_prayers();
+            self.assign_revels();
         }
         // Off the assignment and look-around ticks.
         if self.migration && self.tick % MIGRATE_PERIOD == 3 {
@@ -1409,6 +1417,10 @@ impl World {
                 self.work_pray(cid);
                 continue;
             }
+            if citizen.revel.is_some() {
+                self.work_revel(cid);
+                continue;
+            }
             if citizen.envoy.is_some() {
                 self.work_envoy(cid);
                 continue;
@@ -1633,6 +1645,7 @@ impl World {
         self.drop_perch(cid);
         self.drop_care(cid);
         self.drop_pray(cid);
+        self.drop_revel(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         citizen.errand = None;
@@ -1788,6 +1801,7 @@ impl World {
                 c.farm.is_some(),
                 c.compost.is_some(),
                 c.pray.is_some(),
+                c.revel.is_some(),
                 c.forage.is_some(),
                 c.pull.is_some(),
             ];
@@ -2332,7 +2346,20 @@ impl World {
                 h.write(u64::from(p.left));
             }
         }
+        for (_, c) in self.citizens.iter() {
+            h.write(c.revelry.last);
+            h.write(c.revelry.heard);
+            if let Some(s) = c.revelry.show {
+                h.write(u64::from(s.form) << 16 | u64::from(s.audience) << 8 | u64::from(s.score));
+                h.write(s.tick);
+            }
+            if let Some(r) = c.revel {
+                h.pos(r.at);
+                h.write(u64::from(r.left));
+            }
+        }
         h.write(self.people.pantheon.len() as u64);
+        h.write(self.people.arts.len() as u64);
         self.hash_mechs(&mut h);
         for (&p, &i) in &self.placed {
             h.pos(p);

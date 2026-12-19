@@ -355,6 +355,9 @@ pub struct Register {
     /// The gods of each people, made with the world (see 10, Religion).
     #[serde(default)]
     pub pantheon: Vec<crate::faith::Deity>,
+    /// The dances, poems and music of each people, made with the world.
+    #[serde(default)]
+    pub arts: Vec<crate::arts::ArtForm>,
     /// People who moved from one town to another since the last note.
     moves: BTreeMap<(SettlementId, SettlementId), u16>,
 }
