@@ -21,6 +21,8 @@ pub enum Purpose {
     Caravan,
     /// Fighters out to loot the colony.
     Raid,
+    /// A noble sent by the realm to take the noble post.
+    Noble,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

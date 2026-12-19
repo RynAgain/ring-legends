@@ -72,6 +72,11 @@ pub enum Happened {
         to: SettlementId,
         count: u16,
     },
+    /// The colony rose to a higher rank under its realm.
+    ColonyRose {
+        rank: crate::Rank,
+        realm: FactionId,
+    },
     ColonyFounded {
         x: u32,
         y: u32,
@@ -303,6 +308,7 @@ impl Happened {
             Happened::Died { person: p, at, .. } => person(p) || at.is_some_and(place),
             Happened::Moved { from, to, .. } => place(from) || place(to),
             Happened::ColonyFounded { .. } => who == Subject::Colony,
+            Happened::ColonyRose { realm: f, .. } => who == Subject::Colony || realm(f),
             Happened::RaidSeen { from, .. }
             | Happened::RaidArrived { from, .. }
             | Happened::RaidLeft { from, .. } => who == Subject::Colony || place(from),
@@ -378,6 +384,7 @@ impl Happened {
             }
             Happened::Moved { from, to, .. } => vec![Place(from), Place(to)],
             Happened::ColonyFounded { .. } => vec![Colony],
+            Happened::ColonyRose { realm, .. } => vec![Colony, Realm(realm)],
             Happened::RaidSeen { from, .. }
             | Happened::RaidArrived { from, .. }
             | Happened::RaidLeft { from, .. } => vec![Colony, Place(from)],
@@ -665,6 +672,11 @@ impl Entry {
                 .text(format!(
                     "left the colony: {survivors} lived, carrying goods worth {loot}."
                 )),
+            Happened::ColonyRose { rank, realm } => line
+                .link("The colony", Subject::Colony)
+                .text(format!("rose to a {} of the", rank.name().to_lowercase()))
+                .realm(names, realm)
+                .text("."),
             Happened::TreatySigned { realm, kind } => line
                 .link("The colony", Subject::Colony)
                 .text("and the")

@@ -111,6 +111,7 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::Moved { .. }
         | Happened::RoadBuilt { .. }
         | Happened::ColonyFounded { .. }
+        | Happened::ColonyRose { .. }
         | Happened::TreatySigned { .. }
         | Happened::TreatyEnded { .. } => Group::Colony,
         Happened::Died { .. } => Group::Other,

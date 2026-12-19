@@ -193,9 +193,12 @@ impl World {
         if self.tick.is_multiple_of(SEASON_TICKS) {
             self.world_map.drift();
             self.record_wealth();
+            self.rise_rank();
             self.send_migrants();
             self.send_defectors();
             self.send_caravans();
+            self.send_noble();
+            self.make_demand();
             self.send_raid();
         }
         if self.tick.is_multiple_of(YEAR_TICKS) {
@@ -219,6 +222,7 @@ impl World {
         }
         self.live_together(&mut Rng::mixed(self.tick ^ LIFE_SALT));
         self.succeed_rulers();
+        self.judge_demand();
     }
 
     /// Children who turned adult this year take up the usual labors.

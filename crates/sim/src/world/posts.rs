@@ -3,8 +3,9 @@
 //! is empty until the player appoints someone; when its holder dies or
 //! leaves it falls empty again and what it unlocks falls back.
 //!
-//! Mandates and demands (see 15) will hang off the holders later: the
-//! post table is where each post says what it asks and what it gives.
+//! The noble post is not appointed: a noble arrives from the realm once
+//! the colony is a barony (see `nobles.rs`), and the post falls empty
+//! the same way when the noble is gone.
 
 use super::{CitizenId, World};
 use crate::{Attribute, Event, LifeStage};
@@ -21,15 +22,18 @@ pub enum Post {
     Bookkeeper,
     Broker,
     Sheriff,
+    /// Sent by the realm; makes demands. Never appointed by hand.
+    Noble,
 }
 
 impl Post {
-    pub const ALL: [Post; 5] = [
+    pub const ALL: [Post; 6] = [
         Post::Leader,
         Post::Manager,
         Post::Bookkeeper,
         Post::Broker,
         Post::Sheriff,
+        Post::Noble,
     ];
 
     pub fn name(self) -> &'static str {
@@ -39,6 +43,7 @@ impl Post {
             Post::Bookkeeper => "Bookkeeper",
             Post::Broker => "Broker",
             Post::Sheriff => "Sheriff",
+            Post::Noble => "Noble",
         }
     }
 
@@ -50,7 +55,13 @@ impl Post {
             Post::Bookkeeper => "Exact stock counts",
             Post::Broker => "Caravans trade their goods",
             Post::Sheriff => "Keeps the peace; justice will use it",
+            Post::Noble => "Makes demands; meeting them keeps the realm's goodwill",
         }
+    }
+
+    /// Whether the player may name someone to the post.
+    pub fn appointable(self) -> bool {
+        self != Post::Noble
     }
 
     /// Whether the post wants an office room. No office room exists yet,
@@ -119,7 +130,7 @@ impl World {
     }
 
     pub(super) fn appoint(&mut self, post: Post, cid: CitizenId) {
-        if !self.can_appoint(cid) {
+        if !post.appointable() || !self.can_appoint(cid) || self.post_of(cid) == Some(Post::Noble) {
             return;
         }
         for slot in &mut self.posts {
@@ -131,6 +142,9 @@ impl World {
     }
 
     pub(super) fn dismiss(&mut self, post: Post) {
+        if !post.appointable() {
+            return;
+        }
         self.posts[post.code()] = None;
     }
 

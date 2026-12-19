@@ -90,6 +90,7 @@ pub use world::{
     WELL_DEPTH, WELL_REACH, WILD_CAP, WealthSource, Weather, Workshop, WorkshopKind, World, Zone,
     ZoneId, ZoneKind, unit_value,
 };
+pub use world::{Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, Demand, Rank};
 pub use world::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use world::{
     Band, HEALTH, HURT_AT, Loot, RAID_ANGER, RAID_CHANCE, RAID_GRACE, RAID_LOAD, RAID_MAX,

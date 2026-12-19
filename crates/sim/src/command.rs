@@ -307,6 +307,12 @@ pub enum Command {
         citizen: CitizenId,
     },
     /// Empties a post.
+    /// Refuses the noble's demand, taking what failing costs.
+    RefuseDemand,
+    /// Lets nobles ban exports, or stops them.
+    AllowBans {
+        on: bool,
+    },
     Dismiss {
         post: crate::Post,
     },
@@ -864,6 +870,27 @@ pub enum Event {
     CaravanTurnedAway {
         from: SettlementId,
         at: Pos,
+    },
+    /// The colony rose to a higher rank.
+    RankRose {
+        rank: crate::Rank,
+    },
+    /// At the top rank the monarch comes to the realm.
+    MonarchArrived,
+    /// A noble reached the colony and took the noble post.
+    NobleArrived {
+        citizen: CitizenId,
+    },
+    /// The noble asked something of the colony.
+    DemandMade {
+        ask: crate::Ask,
+        realm: FactionId,
+    },
+    DemandMet {
+        ask: crate::Ask,
+    },
+    DemandFailed {
+        ask: crate::Ask,
     },
     /// A post's holder died or left, so the post is empty.
     PostEmpty {

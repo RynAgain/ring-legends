@@ -53,6 +53,8 @@ pub enum ThoughtKind {
     KinDied,
     SoakedInRain,
     Cold,
+    DemandMet,
+    DemandFailed,
 }
 
 impl ThoughtKind {
@@ -73,6 +75,8 @@ impl ThoughtKind {
             ThoughtKind::FriendDied => -8,
             ThoughtKind::KinDied => -12,
             ThoughtKind::SoakedInRain | ThoughtKind::Cold => -1,
+            ThoughtKind::DemandMet => 5,
+            ThoughtKind::DemandFailed => -8,
         }
     }
 
@@ -86,6 +90,8 @@ impl ThoughtKind {
             ThoughtKind::LostControl | ThoughtKind::TalkedWithFriend => DAY_TICKS,
             ThoughtKind::FriendDied => 6 * DAY_TICKS,
             ThoughtKind::KinDied => 10 * DAY_TICKS,
+            ThoughtKind::DemandMet => 4 * DAY_TICKS,
+            ThoughtKind::DemandFailed => 6 * DAY_TICKS,
             ThoughtKind::RivalNearby => 2 * BOND_PERIOD,
             _ => 2 * MOOD_PERIOD,
         }
@@ -112,6 +118,8 @@ impl ThoughtKind {
             ThoughtKind::KinDied => "mourning family",
             ThoughtKind::SoakedInRain => "soaked by the rain",
             ThoughtKind::Cold => "cold in the snow",
+            ThoughtKind::DemandMet => "pleased the colony met a demand",
+            ThoughtKind::DemandFailed => "insulted that a demand went unmet",
         }
     }
 }
