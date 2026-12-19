@@ -158,7 +158,9 @@ impl World {
                 .is_some_and(|t| t.shape() == Shape::Stair);
         }
         match tile.shape() {
+            Shape::Floor if self.replacing.contains(&p) => piece == Piece::Floor,
             Shape::Floor => piece != Piece::Floor,
+            Shape::Wall => piece == Piece::Wall && self.replacing.contains(&p),
             Shape::Liquid => bridge || piece == Piece::Floor && tile.material() == material::WATER,
             Shape::Open => {
                 let over_something = self

@@ -361,6 +361,13 @@ pub enum Command {
     PlanWall {
         area: Area,
     },
+    /// Plans a new wall over each wall and a new floor over each floor of
+    /// the area, made of what the builders bring. The old one is swapped
+    /// out at once when the new material is at the tile, so a room stays
+    /// sealed. The old material drops as goods.
+    PlanReplace {
+        area: Area,
+    },
     /// Plans a floor of a block or wood on every open tile of the area that
     /// a wall holds up: over open air, or as a roof over a room. Builders
     /// bring the material, from a step when no floor is beside.

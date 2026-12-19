@@ -91,7 +91,7 @@ impl World {
         let floors: Vec<Pos> = self
             .sites
             .iter()
-            .filter(|(_, s)| s.piece == Piece::Floor)
+            .filter(|(p, s)| s.piece == Piece::Floor && !self.replacing.contains(p))
             .map(|(&p, _)| p)
             .collect();
         let mut held: BTreeSet<Pos> = floors
