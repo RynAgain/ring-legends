@@ -328,6 +328,14 @@ pub enum Command {
     AllowBans {
         on: bool,
     },
+    /// Sets how hard the storyteller pushes.
+    SetDifficulty {
+        difficulty: crate::Difficulty,
+    },
+    /// Holds raids, sneaks and arrivals back, or lets them come.
+    PauseThreats {
+        on: bool,
+    },
     Dismiss {
         post: crate::Post,
     },

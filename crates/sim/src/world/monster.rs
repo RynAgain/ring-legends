@@ -8,6 +8,7 @@
 //! forgotten beast only comes while no other great monster is about.
 
 use super::blows::{Kit, Outcome, Stats, Who, resolve};
+use super::director::Spend;
 use super::fight::{beside, distance, near};
 use super::{AlertLevel, Body, CitizenId, MOVE_TICKS, STRIKE_TICKS, World};
 use crate::lore::Holder;
@@ -410,6 +411,11 @@ impl World {
         let Some(at) = self.entry(lair) else {
             return;
         };
+        let spend = Spend::Beast(kind.def().menace);
+        if !self.director_allows(spend, None) {
+            return;
+        }
+        self.director_spend(spend, None);
         self.add_monster(Monster::megabeast(beast, title, kind, at, self.tick));
         self.events.push(Event::BeastComes { at });
     }

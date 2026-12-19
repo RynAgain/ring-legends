@@ -98,6 +98,8 @@ pub struct Plan {
     pub founders: Vec<PersonId>,
     /// Units of each of [`Supply::ALL`].
     pub amounts: [u16; Supply::ALL.len()],
+    /// How hard the storyteller pushes.
+    pub difficulty: sim::Difficulty,
 }
 
 /// Points the founders cost: nothing up to [`FREE_FOUNDERS`], then
@@ -115,6 +117,7 @@ impl Plan {
             name: place_name(site_seed),
             founders: people.party(START_CITIZENS as usize, &mut rng, &[]),
             amounts: Supply::ALL.map(Supply::default_amount),
+            difficulty: sim::Difficulty::Standard,
         }
     }
 
@@ -293,6 +296,7 @@ impl Founding {
                 }
             }
             Pick::MoreFounders => self.more_founders(atlas),
+            Pick::CycleDifficulty => self.plan.difficulty = self.plan.difficulty.next(),
             Pick::DrawAgain => {
                 self.drawing.again += 1;
                 self.redraw(atlas);
@@ -336,6 +340,7 @@ enum Pick {
     FewerFounders,
     MoreFounders,
     DrawAgain,
+    CycleDifficulty,
     Fewer(usize),
     More(usize),
     Found,
@@ -364,6 +369,7 @@ enum Line {
     Name,
     Points,
     Count,
+    Difficulty,
     Status,
 }
 
@@ -474,6 +480,12 @@ fn open(mut commands: Commands, chosen: Res<Chosen>) {
     let standard = button(&mut commands, "Default", PickButton(Pick::Standard));
     let back = button(&mut commands, "Back", PickButton(Pick::Back));
     let actions = line(&mut commands, 8.0, &[found, standard, back]);
+    let difficulty = labelled(
+        &mut commands,
+        Pick::CycleDifficulty,
+        (text("", 15.0), Line::Difficulty),
+        260.0,
+    );
     let title = commands
         .spawn(text(
             format!("Found a colony in {}", chosen.atlas.name),
@@ -486,7 +498,7 @@ fn open(mut commands: Commands, chosen: Res<Chosen>) {
     let all = column(
         &mut commands,
         12.0,
-        &[title, name, points, body, actions, status],
+        &[title, name, points, body, difficulty, actions, status],
     );
     commands
         .spawn((
@@ -623,6 +635,7 @@ fn show(
                 f.plan.left()
             ),
             Line::Count => format!("Founders: {}", f.plan.founders.len()),
+            Line::Difficulty => format!("Storyteller: {}", f.plan.difficulty.name()),
             Line::Status => f.status.clone(),
         };
     }

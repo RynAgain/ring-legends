@@ -10,6 +10,7 @@
 use super::World;
 use super::blows::Outcome;
 use super::body::random_hit;
+use super::director::Spend;
 use super::raid::{Band, Loot, RAID_STANDING};
 use crate::{
     Allegiance, Army, ArmyGoal, ArmyPlan, Attribute, CitizenId, DAY_TICKS, Event, FactionId,
@@ -133,10 +134,14 @@ impl World {
             if route.len() < 2 {
                 continue;
             }
+            if !self.director_allows(Spend::Sneak(size), Some(from)) {
+                return;
+            }
             let mut band = Vec::with_capacity(size);
             while band.len() < size {
                 band.push(adults.swap_remove(rng.range_i32(0, adults.len() as i32) as usize));
             }
+            self.director_spend(Spend::Sneak(size), Some(from));
             self.set_out(Purpose::Sneak(threat), band, from, route);
             self.raid_rest
                 .insert(from, self.tick + super::raid::RAID_REST);

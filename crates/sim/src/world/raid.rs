@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use super::World;
 use super::arms::loadout_for_wealth;
+use super::director::Spend;
 use super::siege::{Siege, is_siege_size};
 use super::wealth::{item_value, unit_value};
 use crate::{
@@ -259,7 +260,16 @@ impl World {
                 .then(|| self.siege_size(adults.len()))
                 .flatten();
             let size = siege.unwrap_or((adults.len() / RAID_SHARE).clamp(2, RAID_MAX));
+            let spend = if siege.is_some() {
+                Spend::Siege(size)
+            } else {
+                Spend::Raid(size)
+            };
+            if !self.director_allows(spend, Some(from)) {
+                return;
+            }
             if self.send_band(from, adults, size) {
+                self.director_spend(spend, Some(from));
                 return;
             }
         }

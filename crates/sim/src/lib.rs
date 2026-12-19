@@ -108,7 +108,10 @@ pub use world::{
     Arms, Duty, MAX_MEMBERS, MAX_SQUADS, Order, SLOTS, SQUAD_FLEE_AT, Schedule, Squad, Want, Worn,
     kinds_for, slot_name,
 };
-pub use world::{Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, Demand, Rank};
+pub use world::{
+    Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, DIRECTOR_LOG_CAP, Demand,
+    Difficulty, Rank,
+};
 pub use world::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use world::{BOW_RANGE, DOWN_AT, LOG_CAP, QUIVER};
 pub use world::{

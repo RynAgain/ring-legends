@@ -236,6 +236,9 @@ impl World {
     /// Takes a citizen from the colony. A baby or child is spirited away
     /// by a higher power instead of dying, and no cause is told.
     pub(super) fn kill(&mut self, cid: CitizenId, cause: Death) {
+        if cause == Death::Slain {
+            self.director_loss();
+        }
         let young = self.stage_of(cid) < LifeStage::Adult;
         self.abandon(cid);
         self.shed(cid, |_| false);
