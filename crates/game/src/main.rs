@@ -193,6 +193,9 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Windmill)) => "Build: windmill",
             Tool::Build(Piece::Furniture(Furniture::Treadmill)) => "Build: treadmill",
             Tool::Build(Piece::Furniture(Furniture::Motor)) => "Build: motor",
+            Tool::Build(Piece::Furniture(Furniture::Pump)) => "Build: pump",
+            Tool::Build(Piece::Furniture(Furniture::ScrewPump)) => "Build: screw pump",
+            Tool::Build(Piece::Furniture(Furniture::Cistern)) => "Build: cistern",
             Tool::Build(Piece::Furniture(Furniture::Annex)) => "Build: bench",
             Tool::Build(Piece::Furniture(Furniture::Chair)) => "Set up: chair",
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table",
@@ -449,6 +452,12 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
                 "Treadmill",
             ),
             (Tool::Build(Piece::Furniture(Furniture::Motor)), "Motor"),
+            (Tool::Build(Piece::Furniture(Furniture::Pump)), "Pump"),
+            (
+                Tool::Build(Piece::Furniture(Furniture::ScrewPump)),
+                "Screw pump",
+            ),
+            (Tool::Build(Piece::Furniture(Furniture::Cistern)), "Cistern"),
             (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
             (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
             (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
@@ -585,7 +594,7 @@ enum Panel {
     Storyteller,
 }
 
-const PIECES: [Piece; 44] = [
+const PIECES: [Piece; 47] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -611,6 +620,9 @@ const PIECES: [Piece; 44] = [
     Piece::Furniture(Furniture::Windmill),
     Piece::Furniture(Furniture::Treadmill),
     Piece::Furniture(Furniture::Motor),
+    Piece::Furniture(Furniture::Pump),
+    Piece::Furniture(Furniture::ScrewPump),
+    Piece::Furniture(Furniture::Cistern),
     Piece::Furniture(Furniture::Chair),
     Piece::Furniture(Furniture::Table),
     Piece::Furniture(Furniture::Well),
@@ -686,6 +698,9 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Windmill) => "windmill",
         Piece::Furniture(Furniture::Treadmill) => "treadmill",
         Piece::Furniture(Furniture::Motor) => "motor",
+        Piece::Furniture(Furniture::Pump) => "pump",
+        Piece::Furniture(Furniture::ScrewPump) => "screw pump",
+        Piece::Furniture(Furniture::Cistern) => "cistern",
         Piece::Furniture(Furniture::Annex) => "bench",
         Piece::Furniture(Furniture::Chair) => "chair",
         Piece::Furniture(Furniture::Table) => "table",
@@ -2249,7 +2264,7 @@ impl View {
             Some(hud::SitePage::Gate(at))
         } else if world.engines().contains_key(&at) {
             Some(hud::SitePage::Engine(at))
-        } else if world.power_info(at).is_some() {
+        } else if world.power_info(at).is_some() || world.cistern_stored(at).is_some() {
             Some(hud::SitePage::Power(at))
         } else if let Some(book) = world
             .items_at(at)
@@ -2321,7 +2336,9 @@ impl View {
                 )
             ),
             Some(hud::SitePage::Engine(at)) => world.engines().contains_key(&at),
-            Some(hud::SitePage::Power(at)) => world.power_info(at).is_some(),
+            Some(hud::SitePage::Power(at)) => {
+                world.power_info(at).is_some() || world.cistern_stored(at).is_some()
+            }
             Some(hud::SitePage::Bedroom(zone)) => world
                 .zones()
                 .get(zone)

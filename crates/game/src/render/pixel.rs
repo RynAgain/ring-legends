@@ -330,7 +330,10 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         | Furniture::WaterWheel
         | Furniture::Windmill
         | Furniture::Treadmill
-        | Furniture::Motor => power_pixel(piece, px, py),
+        | Furniture::Motor
+        | Furniture::Pump
+        | Furniture::ScrewPump => power_pixel(piece, px, py),
+        Furniture::Cistern => cistern_pixel(px, py),
     }
 }
 
@@ -360,6 +363,18 @@ fn power_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
             .then_some(if d2 < 12 { MECH_IRON } else { BENCH_TOP }),
         Furniture::Treadmill => (px >= 3 && px <= 28 && py >= 6 && py <= 25)
             .then_some(if py % 4 == 0 { MECH_IRON } else { MECH_WOOD }),
+        Furniture::Pump => (d2 < 100 || (px >= 14 && px <= 17 && py <= 6)).then_some(if d2 < 36 {
+            PIPE_WATER
+        } else {
+            MECH_IRON
+        }),
+        Furniture::ScrewPump => {
+            (px >= 12 && px <= 19 && py >= 3 && py <= 28).then_some(if (px + py) % 6 < 3 {
+                MECH_IRON
+            } else {
+                POWER_BRASS
+            })
+        }
         _ => (px >= 6 && px <= 25 && py >= 8 && py <= 23).then_some(
             if (11..=20).contains(&px) && (11..=20).contains(&py) {
                 POWER_BRASS
@@ -538,6 +553,15 @@ fn well_pixel(px: i32, py: i32) -> Option<Rgb> {
     }
 }
 
+/// A square stone tank of water.
+fn cistern_pixel(px: i32, py: i32) -> Option<Rgb> {
+    match px.min(31 - px).min(py).min(31 - py) {
+        ..=2 => None,
+        3..=5 => Some([120, 118, 112]),
+        _ => Some([40, 80, 140]),
+    }
+}
+
 /// A square box of dark rotting mulch.
 fn bin_pixel(px: i32, py: i32) -> Option<Rgb> {
     match (px.min(31 - px).min(py).min(31 - py), (px + py) % 5) {
@@ -570,6 +594,9 @@ pub(super) fn piece_frame(piece: Furniture) -> Rgb {
         | Furniture::Windmill
         | Furniture::Treadmill
         | Furniture::Motor
+        | Furniture::Pump
+        | Furniture::ScrewPump
+        | Furniture::Cistern
         | Furniture::OfferingPlace => BENCH_FRAME,
     }
 }
@@ -598,6 +625,9 @@ pub fn piece_color(piece: Piece) -> Rgb {
             | Furniture::Windmill
             | Furniture::Treadmill
             | Furniture::Motor
+            | Furniture::Pump
+            | Furniture::ScrewPump
+            | Furniture::Cistern
             | Furniture::OfferingPlace,
         ) => BENCH_TOP,
         Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp => goods_color(material::BLOCK),

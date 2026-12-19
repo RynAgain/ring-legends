@@ -64,6 +64,12 @@ pub(super) struct Fluid {
     pub(super) magma: BTreeMap<Pos, u8>,
     /// Dug-out aquifer tiles that keep letting water in, `true` for heavy.
     pub(super) seeps: BTreeMap<Pos, bool>,
+    /// Water each cistern holds, in units.
+    pub(super) cisterns: BTreeMap<Pos, u16>,
+    /// Pipe tiles a running pump lifts water into, and the units a flow
+    /// pass takes from each. Looked at again every pump pass.
+    #[serde(skip)]
+    pub(super) pumped: BTreeMap<Pos, u8>,
     #[serde(skip)]
     active: BTreeSet<Pos>,
     #[serde(skip)]
@@ -73,7 +79,7 @@ pub(super) struct Fluid {
     /// Wet pipe ends, kept full. A cache of the pipe runs, worked out
     /// again when `plumb_stale`.
     #[serde(skip)]
-    pub(super) feeds: BTreeSet<Pos>,
+    pub(super) feeds: BTreeMap<Pos, u8>,
     #[serde(skip)]
     pub(super) wet: BTreeSet<Pos>,
     #[serde(skip)]
@@ -278,14 +284,49 @@ impl World {
             (self.fluid.wet, self.fluid.feeds) = self.pipe_runs();
         }
         let feeds = std::mem::take(&mut self.fluid.feeds);
-        for &p in &feeds {
+        for (&p, &cap) in &feeds {
             let held = self.water_depth(p);
             if held < MAX_DEPTH {
-                self.put(Liquid::Water, p, MAX_DEPTH - held);
+                self.put(Liquid::Water, p, (MAX_DEPTH - held).min(cap));
                 self.wake_around(Liquid::Water, p);
             }
         }
         self.fluid.feeds = feeds;
+    }
+
+    /// Room for more water on `at` for a pump to pour into: 0 where it
+    /// cannot lie.
+    pub(super) fn water_room(&self, at: Pos) -> u8 {
+        let open = self.map.get(at).is_some_and(|t| holds_fluid(t.shape()));
+        if !open || self.shut_out(Liquid::Water, at) || self.magma_depth(at) > 0 {
+            return 0;
+        }
+        MAX_DEPTH - self.water_depth(at)
+    }
+
+    /// Pours up to `units` of pumped water onto `at`.
+    pub(super) fn pour_pumped(&mut self, at: Pos, units: u8) -> u8 {
+        let units = units.min(self.water_room(at));
+        if units > 0 {
+            self.put(Liquid::Water, at, units);
+            self.wake_around(Liquid::Water, at);
+        }
+        units
+    }
+
+    /// Takes up to `units` of water off `at` into a pump.
+    pub(super) fn draw_pumped(&mut self, at: Pos, units: u8) {
+        let held = self.water_depth(at);
+        let left = held.saturating_sub(units);
+        if held == 0 {
+            return;
+        }
+        if left == 0 {
+            self.fluid.depth.remove(&at);
+        } else {
+            self.fluid.depth.insert(at, left);
+        }
+        self.wake_around(Liquid::Water, at);
     }
 
     /// Lets one unit in at each open seep that is due one.

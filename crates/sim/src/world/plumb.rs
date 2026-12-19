@@ -14,8 +14,9 @@
 //! hatch bar the tile to everyone who walks. A hatch sits on a stair, so
 //! it bars the way between levels.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::fluid::MAX_DEPTH;
 use super::{Furniture, Mech, World};
 use crate::{Pos, Shape, material};
 
@@ -52,7 +53,7 @@ fn neighbours(p: Pos) -> [Pos; 6] {
 impl World {
     /// Whether the tile at `p` is a pipe, or an open floodgate, which
     /// water passes through.
-    fn carries_water(&self, p: Pos) -> bool {
+    pub(super) fn carries_water(&self, p: Pos) -> bool {
         matches!(self.mechs.get(&p), Some(Mech::PlumbPipe))
             || matches!(self.mechs.get(&p), Some(Mech::Floodgate(g)) if !g.shut)
     }
@@ -65,7 +66,9 @@ impl World {
                 .map
                 .get(q)
                 .is_some_and(|t| t.shape() == Shape::Liquid && t.material() == material::WATER);
-            let well = self.furniture.get(&q) == Some(&Furniture::Well);
+            let well = self.furniture.get(&q) == Some(&Furniture::Well)
+                || (self.furniture.get(&q) == Some(&Furniture::Cistern)
+                    && self.fluid.cisterns.get(&q).is_some_and(|&n| n > 0));
             (lake || well).then_some(i32::from(q.z))
         })
     }
@@ -86,8 +89,21 @@ impl World {
         run
     }
 
+    /// The level of a lake, river, well or cistern the run touches.
     fn run_level(&self, run: &[Pos]) -> Option<i32> {
         run.iter().filter_map(|&p| self.source_level(p)).max()
+    }
+
+    /// The level a running pump lifts the run to, and the units a flow
+    /// pass takes from all of its pumps together.
+    fn run_pumped(&self, run: &[Pos]) -> Option<(i32, u8)> {
+        let outlets = run
+            .iter()
+            .filter_map(|p| self.fluid.pumped.get(p).map(|&r| (p, r)));
+        outlets.fold(None, |acc, (p, rate)| {
+            let (level, sum) = acc.unwrap_or((i32::MIN, 0u8));
+            Some((level.max(i32::from(p.z)), sum.saturating_add(rate)))
+        })
     }
 
     /// Whether the pipe at `p` holds water: it is at or under the level
@@ -98,9 +114,9 @@ impl World {
 
     /// The wet pipe tiles, and of them the ends of runs: the tiles water
     /// comes out of.
-    pub(super) fn pipe_runs(&self) -> (BTreeSet<Pos>, BTreeSet<Pos>) {
+    pub(super) fn pipe_runs(&self) -> (BTreeSet<Pos>, BTreeMap<Pos, u8>) {
         let mut wet = BTreeSet::new();
-        let mut outlets = BTreeSet::new();
+        let mut outlets = BTreeMap::new();
         let mut seen = BTreeSet::new();
         let pipes = self
             .mechs
@@ -113,8 +129,15 @@ impl World {
             }
             let run = self.pipe_run(start);
             seen.extend(run.iter().copied());
-            let Some(level) = self.run_level(&run) else {
+            let natural = self.run_level(&run);
+            let pumped = self.run_pumped(&run);
+            let Some(level) = natural.max(pumped.map(|(l, _)| l)) else {
                 continue;
+            };
+            let cap = if natural.is_some() {
+                MAX_DEPTH
+            } else {
+                pumped.map_or(0, |(_, rate)| rate).min(MAX_DEPTH)
             };
             for &p in run.iter().filter(|p| i32::from(p.z) <= level) {
                 wet.insert(p);
@@ -122,9 +145,10 @@ impl World {
                     .into_iter()
                     .filter(|q| run.contains(q))
                     .count();
-                let inlet = self.source_level(p).is_some();
+                let pump_end = self.fluid.pumped.contains_key(&p);
+                let inlet = self.source_level(p).is_some() || (pump_end && run.len() > 1);
                 if joined <= 1 && !inlet {
-                    outlets.insert(p);
+                    outlets.insert(p, cap);
                 }
             }
         }

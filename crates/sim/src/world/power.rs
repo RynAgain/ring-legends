@@ -47,8 +47,18 @@ impl Furniture {
             Furniture::WaterWheel | Furniture::Windmill | Furniture::Treadmill => {
                 Some(PowerRole::Source)
             }
-            Furniture::Motor => Some(PowerRole::Load),
+            Furniture::Motor | Furniture::Pump | Furniture::ScrewPump => Some(PowerRole::Load),
             _ => None,
+        }
+    }
+
+    /// Units a machine on a network takes, 0 for any other piece.
+    pub fn load_units(self) -> u32 {
+        match self {
+            Furniture::Motor => MOTOR_UNITS,
+            Furniture::Pump => super::pump::PUMP_UNITS,
+            Furniture::ScrewPump => super::pump::SCREW_PUMP_UNITS,
+            _ => 0,
         }
     }
 }
@@ -122,9 +132,11 @@ impl World {
         if piece.power_role().is_some() {
             self.power.dirty();
         }
+        self.pump_placed(piece);
     }
 
     pub(super) fn drop_power(&mut self, at: Pos) {
+        self.pump_removed(at);
         if self
             .furniture
             .get(&at)
@@ -203,7 +215,9 @@ impl World {
             net.demand = 0;
             for &p in &net.members {
                 match self.furniture.get(&p).copied() {
-                    Some(Furniture::Motor) => net.demand += MOTOR_UNITS,
+                    Some(f) if f.power_role() == Some(PowerRole::Load) => {
+                        net.demand += f.load_units();
+                    }
                     Some(f) if f.power_role() == Some(PowerRole::Source) => {
                         let (units, why) = self.source_output(f, p, &fed);
                         net.supply += units;
@@ -272,15 +286,15 @@ impl World {
                 .copied()
                 .unwrap_or((0, "Not yet looked at")),
             PowerRole::Load if net.supply == 0 => (
-                MOTOR_UNITS,
+                piece.load_units(),
                 if net.members.len() == 1 {
                     "No axle"
                 } else {
                     "No power"
                 },
             ),
-            PowerRole::Load if percent < 100 => (MOTOR_UNITS, "Short of power"),
-            PowerRole::Load => (MOTOR_UNITS, "Running"),
+            PowerRole::Load if percent < 100 => (piece.load_units(), "Short of power"),
+            PowerRole::Load => (piece.load_units(), "Running"),
         };
         Some(PowerInfo {
             supply: net.supply,

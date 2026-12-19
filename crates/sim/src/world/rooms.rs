@@ -55,6 +55,13 @@ pub enum Furniture {
     Treadmill,
     /// Takes power and does nothing with it, to try a network.
     Motor,
+    /// Lifts water one level, taking 5 units of power. See [`super::pump`].
+    Pump,
+    /// Lifts water slowly on 2 units of power, or turned by hand. See
+    /// [`super::pump`].
+    ScrewPump,
+    /// Stores pumped water and acts as a well. See [`super::pump`].
+    Cistern,
 }
 
 /// Books one bookcase holds.
@@ -93,6 +100,9 @@ impl Furniture {
             Furniture::Windmill => 117,
             Furniture::Treadmill => 118,
             Furniture::Motor => 119,
+            Furniture::Pump => 120,
+            Furniture::ScrewPump => 121,
+            Furniture::Cistern => 122,
         }
     }
 }
