@@ -117,4 +117,5 @@ pub use world::{
 pub use world::{JOIN_ONE_IN, Stay, VISIT_DAYS};
 pub use world::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use world::{NOTABLE_SCORE, REVEL_EVERY, REVEL_TICKS, Revel, Revelry, Show};
+pub use world::{WRITE_QUEUE, WRITE_TICKS, WriteKind, WriteOrder, labor_name, write_needs};
 pub use worldgen::Worldgen;

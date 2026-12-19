@@ -296,6 +296,10 @@ pub struct Workshop {
     pub max_skill: u8,
     /// Fetches input only from piles in the burrow the bench stands in.
     pub burrow_input: bool,
+    /// Books waiting to be written here (a scriptorium).
+    pub writes: Vec<super::writing::WriteOrder>,
+    /// Ticks of work on the first of them.
+    pub write_progress: u32,
 }
 
 /// Who a workshop takes as crafters: its profile and its skill range.
@@ -335,6 +339,8 @@ impl Workshop {
             min_skill: 0,
             max_skill: MAX_LEVEL,
             burrow_input: false,
+            writes: Vec::new(),
+            write_progress: 0,
         }
     }
 
@@ -395,6 +401,8 @@ pub struct Craft {
     /// An empty barrel on its way to the workshop. A craft has at most
     /// one of a fetch and a barrel.
     pub barrel: Option<ItemFetch>,
+    /// Writing a book, not crafting; the workshop's write queue is the work.
+    pub writing: bool,
 }
 
 impl World {
@@ -506,7 +514,7 @@ impl World {
         shop.orders = orders.min(cap.max(shop.orders));
         let worker = shop.worker.filter(|_| orders == 0);
         self.rooms_version += 1;
-        if let Some(cid) = worker {
+        if let Some(cid) = worker.filter(|&c| !self.is_scribe(c)) {
             self.drop_craft(cid);
         }
     }
@@ -566,7 +574,7 @@ impl World {
     /// The tiles input may come from, or none when anywhere will do:
     /// the linked stockpiles, held to the burrows the bench stands in
     /// when it is set to fetch from them only.
-    fn input_limit(&self, at: Pos) -> Option<BTreeSet<Pos>> {
+    pub(super) fn input_limit(&self, at: Pos) -> Option<BTreeSet<Pos>> {
         let shop = &self.workshops[&at];
         let linked = (!shop.take_from.is_empty()).then(|| shop.take_from.clone());
         let burrow = shop.burrow_input.then(|| {
@@ -937,6 +945,7 @@ impl World {
                 shop: p,
                 fetch,
                 barrel,
+                writing: false,
             });
         }
     }
@@ -998,6 +1007,10 @@ impl World {
     pub(super) fn work_craft(&mut self, cid: CitizenId) {
         let citizen = self.citizens.get(cid).expect("live");
         let (at, craft) = (citizen.pos, citizen.craft.expect("called for crafters"));
+        if craft.writing {
+            self.work_write(cid, craft);
+            return;
+        }
         if let Some(f) = craft.barrel {
             self.work_craft_barrel(cid, craft, f);
             return;
@@ -1261,7 +1274,7 @@ impl World {
             let fits = self.workshops.get(&craft.shop).is_some_and(|w| {
                 let recipe = w.recipe();
                 w.worker == Some(cid)
-                    && w.orders > 0
+                    && (w.orders > 0 || craft.writing && !w.writes.is_empty())
                     && craft.barrel.is_none_or(|b| {
                         craft.fetch.is_none() && w.barrel.is_none() && w.wants_barrel() && {
                             self.items

@@ -2,6 +2,7 @@
 //! on the map, and the order their citizen lists come in.
 
 use super::*;
+use sim::WriteKind;
 use std::cmp::Reverse;
 
 /// Citizens listed on a page: those allowed at no workshop (or with no
@@ -217,6 +218,9 @@ fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
             ));
         }
     }
+    if shop.kind == WorkshopKind::Scriptorium {
+        lines.extend(writing_lines(world, view, at));
+    }
     lines.push((
         None,
         format!("Crafting skill: {} to {}", shop.min_skill, shop.max_skill),
@@ -263,6 +267,68 @@ fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
     section(&mut lines, "Assigned", &rest, row);
     lines
 }
+
+/// The write orders of a scriptorium: what is queued, buttons to queue a
+/// book or a copy, and why the first one waits.
+fn writing_lines(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
+    let Some(shop) = world.workshops().get(&at) else {
+        return Vec::new();
+    };
+    let medium = view.write_medium;
+    let edit = |edit: ShopEdit, label: String| (Some(Action::Shop(at, edit)), label);
+    let mut lines = vec![
+        (None, format!("Books queued: {}", shop.writes.len())),
+        edit(ShopEdit::NextMedium, format!("Medium: {}", medium.name())),
+    ];
+    for (kind, label) in [
+        (WriteKind::History, "Write history"),
+        (WriteKind::Lore, "Write lore"),
+        (WriteKind::Belief, "Write belief"),
+        (WriteKind::Map, "Write map"),
+    ] {
+        lines.push(edit(ShopEdit::Write(kind, medium), label.to_string()));
+    }
+    let books = &world.people().lore.books;
+    for (id, book) in books
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, b)| !b.destroyed)
+        .take(COPY_ROWS)
+    {
+        lines.push(edit(
+            ShopEdit::Write(WriteKind::Copy(id as u32), medium),
+            format!("Copy {}", ascii(&book.title)),
+        ));
+    }
+    for order in &shop.writes {
+        let what = match order.kind {
+            WriteKind::History => "history".to_string(),
+            WriteKind::Lore => "lore".to_string(),
+            WriteKind::Belief => "belief".to_string(),
+            WriteKind::Map => "map".to_string(),
+            WriteKind::Copy(id) => format!("copy of {}", ascii(&books[id as usize].title)),
+        };
+        lines.push((None, format!("Queued: {what}, {}", order.medium.name())));
+    }
+    if let Some(why) = world.write_blocker(at) {
+        lines.push((None, format!("Waiting: {why}")));
+    }
+    if !shop.writes.is_empty() {
+        lines.push(edit(ShopEdit::ClearWrites, "Clear books".to_string()));
+    }
+    lines
+}
+
+/// The text with anything outside ASCII shown as `?`, as the font has no more.
+fn ascii(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_ascii() { c } else { '?' })
+        .collect()
+}
+
+/// Books a scriptorium page offers to copy.
+const COPY_ROWS: usize = 6;
 
 fn title_of(kind: WorkshopKind) -> String {
     let name = piece_name(Piece::Furniture(Furniture::Workshop(kind)));

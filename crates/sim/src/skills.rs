@@ -22,7 +22,7 @@ pub(crate) const LEARNING_AGE: i32 = 10;
 const SKILLED_LABORS: usize = 3;
 const SKILL_SALT: u64 = 0x1f83_d9ab_fb41_bd6b;
 /// The labors in skill order, one per labor bit.
-pub const LABORS: [Labors; 8] = [
+pub const LABORS: [Labors; 9] = [
     Labors::MINING,
     Labors::HAULING,
     Labors::BUILDING,
@@ -31,9 +31,10 @@ pub const LABORS: [Labors; 8] = [
     Labors::HUNTING,
     Labors::FARMING,
     Labors::TAMING,
+    Labors::WRITING,
 ];
 
-/// Which of the eight labor slots `labor` is (the position in [`LABORS`]).
+/// Which of the labor slots `labor` is (the position in [`LABORS`]).
 pub fn labor_index(labor: Labors) -> usize {
     labor.bits().trailing_zeros() as usize
 }
@@ -42,9 +43,9 @@ pub fn labor_index(labor: Labors) -> usize {
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub struct Skills {
-    level: [u8; 8],
+    level: [u8; 9],
     /// Experience toward the next level.
-    xp: [u16; 8],
+    xp: [u16; 9],
 }
 
 impl Skills {
@@ -118,7 +119,7 @@ impl Skills {
     /// Mixes into the state hash.
     pub fn hash_word(&self) -> u64 {
         let mut h = 0u64;
-        for i in 0..8 {
+        for i in 0..LABORS.len() {
             h = h.rotate_left(8) ^ u64::from(self.level[i]) ^ u64::from(self.xp[i]) << 40;
         }
         h
@@ -161,6 +162,7 @@ pub fn trade(labor: Labors) -> &'static str {
         Labors::WOODCUTTING => "Woodcutter",
         Labors::HUNTING => "Hunter",
         Labors::FARMING => "Farmer",
+        Labors::WRITING => "Scribe",
         _ => "Tamer",
     }
 }

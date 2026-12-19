@@ -1,0 +1,416 @@
+//! Writing. A scribe at a scriptorium writes one book at a time from the
+//! workshop's queue of write orders, or copies a book already written.
+//! The paper, ink, binding or stone are taken from the colony's piles in
+//! the bench's region when the book is finished, and the book is laid at
+//! the bench. A scribe can only write what the colony knows: the history
+//! it has heard, their own best trade, their own god, a place on the map.
+
+use std::collections::BTreeSet;
+
+use super::craft::Craft;
+use super::{CitizenId, World};
+use crate::book::{BookId, Knowledge, Medium};
+use crate::{Folk, Known, Labors, MaterialId, Names, Pos, Rng, Subject, material};
+
+/// Ticks a book takes a scribe with no skill.
+pub const WRITE_TICKS: u32 = 1200;
+/// Orders one scriptorium queues.
+pub const WRITE_QUEUE: usize = 8;
+const WRITE_SALT: u64 = 0x5be0_cd19_137e_2179;
+
+/// What a book is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum WriteKind {
+    History,
+    Lore,
+    Belief,
+    Map,
+    /// A copy of the book with this place in the registry.
+    Copy(BookId),
+}
+
+/// One book to write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct WriteOrder {
+    pub kind: WriteKind,
+    pub medium: Medium,
+}
+
+type Needs = &'static [(&'static [MaterialId], u16)];
+
+const PAGES: &[MaterialId] = &[material::PAPER, material::PARCHMENT];
+const SCROLL: Needs = &[(PAGES, 1), (&[material::INK], 1)];
+const CODEX: Needs = &[(PAGES, 2), (&[material::INK], 1), (&[material::BINDING], 1)];
+const SLAB: Needs = &[(&[material::STONE], 1)];
+
+/// What a book of `medium` is made of: each entry is a count of units of
+/// any one of the materials.
+pub fn write_needs(medium: Medium) -> Needs {
+    match medium {
+        Medium::Scroll => SCROLL,
+        Medium::Codex => CODEX,
+        Medium::Slab => SLAB,
+    }
+}
+
+/// A labor's name in a book title.
+pub fn labor_name(labor: Labors) -> &'static str {
+    match labor {
+        Labors::MINING => "Mining",
+        Labors::HAULING => "Hauling",
+        Labors::BUILDING => "Building",
+        Labors::CRAFTING => "Crafting",
+        Labors::WOODCUTTING => "Woodcutting",
+        Labors::HUNTING => "Hunting",
+        Labors::FARMING => "Farming",
+        Labors::WRITING => "Writing",
+        _ => "Taming",
+    }
+}
+
+impl World {
+    /// Adds an order to the scriptorium at `at`. A copy takes its
+    /// medium from the book it copies.
+    pub(super) fn queue_write(&mut self, at: Pos, kind: WriteKind, medium: Medium) {
+        let medium = match kind {
+            WriteKind::Copy(original) => match self.people.lore.books.get(original as usize) {
+                Some(b) if !b.destroyed => b.medium,
+                _ => return,
+            },
+            _ => medium,
+        };
+        let Some(shop) = self.workshops.get_mut(&at) else {
+            return;
+        };
+        if shop.kind != super::WorkshopKind::Scriptorium || shop.writes.len() >= WRITE_QUEUE {
+            return;
+        }
+        shop.writes.push(WriteOrder { kind, medium });
+        self.rooms_version += 1;
+    }
+
+    /// Ends every write order of the scriptorium at `at`, and its scribe.
+    pub(super) fn clear_writes(&mut self, at: Pos) {
+        let Some(shop) = self.workshops.get_mut(&at) else {
+            return;
+        };
+        shop.writes.clear();
+        shop.write_progress = 0;
+        let worker = shop.worker;
+        self.rooms_version += 1;
+        if let Some(cid) = worker.filter(|&c| self.is_scribe(c)) {
+            self.drop_craft(cid);
+        }
+    }
+
+    /// Whether the citizen is working a write order.
+    pub(super) fn is_scribe(&self, cid: CitizenId) -> bool {
+        self.citizens
+            .get(cid)
+            .and_then(|c| c.craft)
+            .is_some_and(|k| k.writing)
+    }
+
+    /// Whether `cid` may write at the bench at `at`: an adult with the
+    /// writing labor and some crafting skill, whom its profile admits.
+    fn can_write(&self, cid: CitizenId, at: Pos) -> bool {
+        let Some(c) = self.citizens.get(cid) else {
+            return false;
+        };
+        self.allowed_labors(cid).contains(Labors::WRITING)
+            && c.labors.contains(Labors::WRITING)
+            && c.skills.level(Labors::CRAFTING) > 0
+            && self.workshops.get(&at).is_some_and(|w| w.admits(cid))
+    }
+
+    fn colony_known(&self) -> Known {
+        let map = &self.world_map;
+        Known::of(
+            &Names {
+                people: &self.people,
+                settlements: &map.settlements,
+                factions: &map.factions,
+                first_king: map.first_elven_king,
+                length: map.history_years,
+                history_seed: map.history_seed,
+            },
+            true,
+        )
+    }
+
+    /// The title and words of a book of `kind` that `cid` can write from
+    /// what the colony knows, or none when there is nothing to write.
+    fn book_for(
+        &self,
+        known: &Known,
+        cid: CitizenId,
+        kind: WriteKind,
+    ) -> Option<(String, Vec<Knowledge>)> {
+        let c = self.citizens.get(cid)?;
+        match kind {
+            WriteKind::History => {
+                let seen: Vec<usize> = self
+                    .people
+                    .history
+                    .entries()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| known.sees(e))
+                    .map(|(i, _)| i)
+                    .collect();
+                let from = seen.len().saturating_sub(crate::HISTORY_BOOK_ENTRIES);
+                let chosen = &seen[from..];
+                let entries = self.people.history.entries();
+                let place = chosen.iter().rev().find_map(|&i| {
+                    entries[i]
+                        .what
+                        .subjects()
+                        .into_iter()
+                        .find_map(|s| match s {
+                            Subject::Place(p) => Some(p),
+                            _ => None,
+                        })
+                })?;
+                let name = &self.world_map.settlements[usize::from(place)].name;
+                let words = chosen
+                    .iter()
+                    .map(|&i| Knowledge::History(i as u32))
+                    .collect();
+                Some((format!("A History of {name}"), words))
+            }
+            WriteKind::Lore => {
+                let (labor, _) = c.skills.best(1).into_iter().next()?;
+                let slot = crate::skills::labor_index(labor) as u8;
+                Some((
+                    format!("On {}", labor_name(labor)),
+                    vec![Knowledge::Lore(slot)],
+                ))
+            }
+            WriteKind::Belief => {
+                let god = c.faith.deity?;
+                let name = &self.people.pantheon.get(usize::from(god))?.name;
+                Some((format!("Hymns of {name}"), vec![Knowledge::Belief(god)]))
+            }
+            WriteKind::Map => {
+                let sites = &self.world_map.settlements;
+                let known_sites: Vec<u16> = (0..sites.len() as u16)
+                    .filter(|&s| known.place(s))
+                    .collect();
+                let mapped = |s: u16| {
+                    self.people
+                        .lore
+                        .books
+                        .iter()
+                        .any(|b| !b.destroyed && b.contents.contains(&Knowledge::Map(s)))
+                };
+                let fresh: Vec<u16> = known_sites
+                    .iter()
+                    .copied()
+                    .filter(|&s| !mapped(s))
+                    .collect();
+                let pool = if fresh.is_empty() {
+                    &known_sites
+                } else {
+                    &fresh
+                };
+                if pool.is_empty() {
+                    return None;
+                }
+                let mut rng = Rng::mixed(self.tick ^ u64::from(cid.index()) ^ WRITE_SALT);
+                let site = pool[(rng.next_u64() % pool.len() as u64) as usize];
+                let name = &sites[usize::from(site)].name;
+                Some((format!("Map of {name}"), vec![Knowledge::Map(site)]))
+            }
+            WriteKind::Copy(original) => {
+                let from = self.people.lore.books.get(original as usize)?;
+                (!from.destroyed).then(|| (from.title.clone(), from.contents.clone()))
+            }
+        }
+    }
+
+    /// Where the materials for a book of `medium` lie: the unreserved
+    /// piles in the bench's region it may take from, or none if the
+    /// colony is short of any.
+    fn plan_inputs(&self, at: Pos, medium: Medium) -> Option<Vec<(Pos, u16)>> {
+        let region = self.reach.region(&self.map, at)?;
+        let limit = self.input_limit(at);
+        let mut plan = Vec::new();
+        for &(options, count) in write_needs(medium) {
+            let mut left = count;
+            for (&p, pile) in &self.piles {
+                if left == 0 {
+                    break;
+                }
+                let free = pile.amount.saturating_sub(pile.reserved);
+                if free == 0
+                    || !options.contains(&pile.material)
+                    || limit.as_ref().is_some_and(|t| !t.contains(&p))
+                    || self.reach.region(&self.map, p) != Some(region)
+                {
+                    continue;
+                }
+                let take = free.min(left);
+                plan.push((p, take));
+                left -= take;
+            }
+            if left > 0 {
+                return None;
+            }
+        }
+        Some(plan)
+    }
+
+    fn spend_inputs(&mut self, plan: &[(Pos, u16)]) {
+        for &(p, n) in plan {
+            if let Some(pile) = self.piles.get_mut(&p) {
+                pile.amount -= n;
+            }
+            self.prune(p);
+        }
+        self.goods_version += 1;
+    }
+
+    /// Why the first write order of the scriptorium at `at` waits, if it
+    /// does.
+    pub fn write_blocker(&self, at: Pos) -> Option<&'static str> {
+        let shop = self.workshops.get(&at)?;
+        let order = shop.writes.first()?;
+        let scribes: Vec<CitizenId> = self
+            .citizens
+            .iter()
+            .map(|(id, _)| id)
+            .filter(|&id| self.can_write(id, at))
+            .collect();
+        if scribes.is_empty() {
+            return Some("No scribe");
+        }
+        let known = self.colony_known();
+        if !scribes
+            .iter()
+            .any(|&id| self.book_for(&known, id, order.kind).is_some())
+        {
+            return Some("Nothing known to write");
+        }
+        if self.plan_inputs(at, order.medium).is_none() {
+            return Some("Short of materials");
+        }
+        None
+    }
+
+    /// Sends an idle scribe to each scriptorium whose first order can be
+    /// started: its materials are at hand and someone can write it.
+    pub(super) fn assign_writers(&mut self) {
+        let open: Vec<Pos> = self
+            .workshops
+            .iter()
+            .filter(|(_, w)| !w.writes.is_empty() && w.worker.is_none())
+            .map(|(&p, _)| p)
+            .collect();
+        if open.is_empty() {
+            return;
+        }
+        let mut waiting = self.waiting(Labors::WRITING);
+        if waiting.is_empty() {
+            return;
+        }
+        let known = self.colony_known();
+        for p in open {
+            let order = self.workshops[&p].writes[0];
+            let Some(region) = self.reach.region(&self.map, p) else {
+                continue;
+            };
+            if !waiting.any_in(region) || self.plan_inputs(p, order.medium).is_none() {
+                continue;
+            }
+            let fits: BTreeSet<CitizenId> = self
+                .citizens
+                .iter()
+                .map(|(id, _)| id)
+                .filter(|&id| {
+                    self.can_write(id, p) && self.book_for(&known, id, order.kind).is_some()
+                })
+                .collect();
+            let found = self.nearest_fit(p, p, &mut waiting, |cid, _| fits.contains(&cid));
+            let Some((cid, path)) = found else {
+                continue;
+            };
+            self.workshops.get_mut(&p).expect("open").worker = Some(cid);
+            let citizen = self.citizens.get_mut(cid).expect("live");
+            citizen.path = path;
+            citizen.craft = Some(Craft {
+                shop: p,
+                fetch: None,
+                barrel: None,
+                writing: true,
+            });
+        }
+    }
+
+    /// One tick of a scribe's work: walk to the bench, then write until
+    /// the book is done.
+    pub(super) fn work_write(&mut self, cid: CitizenId, craft: Craft) {
+        let at = self.citizens.get(cid).expect("live").pos;
+        let Some(order) = self
+            .workshops
+            .get(&craft.shop)
+            .and_then(|w| w.writes.first().copied())
+        else {
+            self.drop_craft(cid);
+            return;
+        };
+        if at != craft.shop {
+            self.drop_craft(cid);
+            return;
+        }
+        let needed = self.work_ticks(cid, Labors::WRITING, WRITE_TICKS);
+        self.practice(cid, Labors::WRITING);
+        let shop = self.workshops.get_mut(&craft.shop).expect("live");
+        shop.write_progress += 1;
+        if shop.write_progress < needed {
+            return;
+        }
+        let known = self.colony_known();
+        let book = self.book_for(&known, cid, order.kind);
+        let plan = self.plan_inputs(craft.shop, order.medium);
+        let (Some((title, words)), Some(plan)) = (book, plan) else {
+            // The words or the materials went missing; the order waits.
+            self.drop_craft(cid);
+            return;
+        };
+        self.spend_inputs(&plan);
+        let shop = self.workshops.get_mut(&craft.shop).expect("live");
+        shop.writes.remove(0);
+        shop.write_progress = 0;
+        shop.worker = None;
+        self.rooms_version += 1;
+        self.citizens.get_mut(cid).expect("live").craft = None;
+        let person = self.citizens.get(cid).and_then(|c| c.person);
+        match order.kind {
+            WriteKind::Copy(original) => {
+                self.copy_book(craft.shop, original, person);
+            }
+            _ => {
+                let language = person.map_or(Folk::Men, |p| self.people.get(p).folk);
+                self.write_book(craft.shop, title, person, order.medium, language, words);
+            }
+        }
+    }
+
+    pub(super) fn hash_writes(&self, h: &mut super::Fnv) {
+        for (&p, w) in &self.workshops {
+            h.pos(p);
+            h.write(u64::from(w.write_progress));
+            h.write(w.writes.len() as u64);
+            for o in &w.writes {
+                let (tag, id) = match o.kind {
+                    WriteKind::History => (0, 0),
+                    WriteKind::Lore => (1, 0),
+                    WriteKind::Belief => (2, 0),
+                    WriteKind::Map => (3, 0),
+                    WriteKind::Copy(b) => (4, u64::from(b)),
+                };
+                h.write(tag << 40 | id << 8 | o.medium as u64);
+            }
+        }
+    }
+}
