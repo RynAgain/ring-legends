@@ -38,7 +38,7 @@ pub use atlas::{
 };
 pub use beast::{BEAST_NAMES, BeastDef, BeastKind, Megabeast};
 pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
-pub use ground::{Flora, Ground, SKY, Terrain};
+pub use ground::{Aquifer, DEEP_LEVELS, Flora, Ground, SKY, Terrain};
 pub use history::{Entry, Happened, History, Names, Seg, Subject, plain};
 pub use known::Known;
 pub use ley::{Alignment, LeyNode, alignment, corruption_word, ley_word};

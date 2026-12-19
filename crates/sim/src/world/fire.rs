@@ -70,6 +70,22 @@ impl World {
             && self.water_depth(p) == 0
     }
 
+    /// Magma that has just flowed: lights what burns on its tile or beside
+    /// or above it.
+    pub(super) fn ignite_around(&mut self, p: Pos) {
+        let sides = SIDES.iter().map(|&(dx, dy)| p.offset(dx, dy, 0));
+        let near: Vec<Pos> = std::iter::once(p)
+            .chain(sides)
+            .chain(std::iter::once(p.up()))
+            .collect();
+        for n in near {
+            if self.flammable(n) && self.can_burn(n) && !self.fires.left.contains_key(&n) {
+                self.fires.left.insert(n, FUEL_STEPS);
+                self.fires.fresh.get_or_insert(n);
+            }
+        }
+    }
+
     pub(super) fn light_fire(&mut self, area: Area, on: bool) {
         let Some(area) = area.clamped(self.map.size()) else {
             return;

@@ -130,6 +130,7 @@ pub fn material_color(m: MaterialId) -> Rgb {
         material::ALABASTER => [226, 222, 208],
         material::MARBLE => [208, 206, 214],
         material::OBSIDIAN => [40, 32, 50],
+        material::DEEP_ROCK => [24, 20, 30],
         material::COPPER_ORE | material::TIN_ORE | material::IRON_ORE => [112, 104, 100],
         material::SILVER | material::GOLD => [106, 100, 96],
         material::MYTHRIL => [70, 80, 96],

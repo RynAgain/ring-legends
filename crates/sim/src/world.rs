@@ -1024,6 +1024,7 @@ impl World {
             || self.mechs.contains_key(&p)
             || self.in_piston_zone(p)
             || self.replacing.contains(&p)
+            || tile.material() == material::DEEP_ROCK
         {
             return false;
         }
@@ -1447,6 +1448,7 @@ impl World {
                 self.displace_goods(job.target, below);
             }
         }
+        self.dug_open(job.target, tile);
         match job.kind {
             DigKind::Floor | DigKind::Stair | DigKind::Ramp => {
                 self.reach.link(&self.map, job.target)
@@ -1941,6 +1943,14 @@ impl World {
         for (&p, &d) in &self.fluid.depth {
             h.pos(p);
             h.write(u64::from(d));
+        }
+        for (&p, &d) in &self.fluid.magma {
+            h.pos(p);
+            h.write(u64::from(d));
+        }
+        for (&p, &heavy) in &self.fluid.seeps {
+            h.pos(p);
+            h.write(u64::from(heavy));
         }
         for (&p, &d) in &self.fires.left {
             h.pos(p);

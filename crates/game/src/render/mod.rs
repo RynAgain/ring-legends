@@ -168,6 +168,8 @@ pub struct Decor {
     pub gather: bool,
     /// Poured water on the tile, 1 to 7, 0 for none.
     pub water: u8,
+    /// Magma on the tile, 1 to 7, 0 for none.
+    pub magma: u8,
     pub fire: bool,
     /// Rain or snow falling on this tile, which is open to the sky.
     pub weather: Option<Weather>,
@@ -287,6 +289,7 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::ALABASTER => "alabaster",
         material::MARBLE => "marble",
         material::OBSIDIAN => "obsidian",
+        material::DEEP_ROCK => "deep rock",
         material::COPPER_ORE => "copper ore",
         material::TIN_ORE => "tin ore",
         material::IRON_ORE => "iron ore",
