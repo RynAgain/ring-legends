@@ -1,0 +1,215 @@
+//! Libraries. A library zone is where a colony keeps its books: a book
+//! lying on a library tile, in a bookcase there or not, is part of the
+//! library. Crafters feel the want to read; a free one walks to the
+//! library, reads one book and comes away knowing what it told. Reading
+//! does not use the book up.
+
+use std::collections::BTreeSet;
+
+use super::mood::ThoughtKind;
+use super::{CitizenId, ItemKind, World, ZoneId, ZoneKind};
+use crate::atlas::hash;
+use crate::{BookId, DAY_TICKS, Labors, LifeStage, Pos};
+
+/// Ticks between one reading and the wish for another.
+pub const READ_EVERY: u64 = 2 * DAY_TICKS;
+/// Ticks spent reading one book.
+pub const READ_TICKS: u16 = 600;
+/// A library's value stops growing here.
+pub const LIBRARY_CAP: u32 = 100;
+/// Mixed into the tick to pick who is sent and what is read.
+const READ_SALT: u64 = 0x3c6e_f372_fe94_f82b;
+
+/// A trip to a library, and the time left over the book.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Reading {
+    pub at: Pos,
+    pub book: BookId,
+    pub left: u16,
+}
+
+impl World {
+    fn library_spots(&self) -> BTreeSet<Pos> {
+        self.zones
+            .iter()
+            .filter(|(_, z)| z.kind == ZoneKind::Library)
+            .flat_map(|(_, z)| z.area.positions())
+            .filter(|&p| self.map.walkable(p))
+            .collect()
+    }
+
+    /// The books lying on the tiles of one library zone, with their
+    /// quality as a number from 1.
+    fn zone_books(&self, zone: ZoneId) -> Vec<(BookId, u32)> {
+        let Some(z) = self.zones.get(zone) else {
+            return Vec::new();
+        };
+        z.area
+            .positions()
+            .flat_map(|p| self.items_at(p).iter().copied())
+            .filter_map(|id| self.items.get(id))
+            .filter(|i| i.kind == ItemKind::Book)
+            .filter_map(|i| Some((i.book?, i.quality as u32 + 1)))
+            .collect()
+    }
+
+    /// 2 when no other living book tells the same things, else 1.
+    fn book_rarity(&self, book: BookId) -> u32 {
+        let books = &self.people.lore.books;
+        let Some(this) = books.get(book as usize) else {
+            return 1;
+        };
+        let copied = books
+            .iter()
+            .enumerate()
+            .any(|(i, b)| i != book as usize && !b.destroyed && b.contents == this.contents);
+        if copied { 1 } else { 2 }
+    }
+
+    /// How much a library is worth: each book's quality times its
+    /// rarity, summed and capped.
+    pub fn library_value(&self, zone: ZoneId) -> u32 {
+        let sum: u32 = self
+            .zone_books(zone)
+            .iter()
+            .map(|&(b, q)| q * self.book_rarity(b))
+            .sum();
+        sum.min(LIBRARY_CAP)
+    }
+
+    /// The books the colony has read, in the order they were read.
+    pub fn read_books(&self) -> &[BookId] {
+        &self.people.lore.read
+    }
+
+    /// Every living book lying in some library, lowest id first.
+    fn library_book_ids(&self) -> Vec<BookId> {
+        let mut ids: Vec<BookId> = self
+            .zones
+            .iter()
+            .filter(|(_, z)| z.kind == ZoneKind::Library)
+            .flat_map(|(id, _)| self.zone_books(id))
+            .map(|(b, _)| b)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    pub(super) fn drop_reading(&mut self, cid: CitizenId) {
+        self.citizens.get_mut(cid).expect("live").reading = None;
+    }
+
+    /// Crafters are the ones who want to read.
+    fn wants_to_read(&self, cid: CitizenId) -> bool {
+        self.stage_of(cid) >= LifeStage::Adult
+            && self.allowed_labors(cid).contains(Labors::CRAFTING)
+            && self
+                .citizens
+                .get(cid)
+                .is_some_and(|c| c.skills.level(Labors::CRAFTING) > 0)
+    }
+
+    /// Sends some idle readers who are due to the nearest library, and
+    /// weighs on those who are overdue and have nothing to read.
+    pub(super) fn assign_readings(&mut self) {
+        let spots = self.library_spots();
+        if spots.is_empty() {
+            return;
+        }
+        let books = self.library_book_ids();
+        for index in 0..self.citizens.slot_count() {
+            let Some(cid) = self.citizens.id_at(index) else {
+                continue;
+            };
+            let c = self.citizens.get(cid).expect("live");
+            let (waited, idle, start) = (self.tick.saturating_sub(c.read_last), c.idle(), c.pos);
+            if waited < READ_EVERY || !self.wants_to_read(cid) {
+                continue;
+            }
+            if waited >= 2 * READ_EVERY && books.is_empty() {
+                let now = self.tick;
+                let c = self.citizens.get_mut(cid).expect("live");
+                c.feelings.think(ThoughtKind::NothingToRead, now);
+            }
+            if books.is_empty() || !idle {
+                continue;
+            }
+            let roll = hash(self.tick ^ READ_SALT, 41, i64::from(cid.index()), 0);
+            if roll % 3 != 0 {
+                continue;
+            }
+            let book = self.pick_book(&books, roll);
+            let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
+            let found = self.search.best(&self.map, start, &mut path, 0, |p| {
+                spots.contains(&p).then_some((0, ()))
+            });
+            let c = self.citizens.get_mut(cid).expect("live");
+            c.path = path;
+            if let Some((at, _)) = found {
+                c.reading = Some(Reading {
+                    at,
+                    book,
+                    left: READ_TICKS,
+                });
+            } else {
+                c.read_last = self.tick.saturating_sub(READ_EVERY - DAY_TICKS / 4);
+            }
+        }
+    }
+
+    /// A book the colony has not read yet if there is one, else any.
+    fn pick_book(&self, books: &[BookId], roll: u64) -> BookId {
+        let unread: Vec<BookId> = books
+            .iter()
+            .copied()
+            .filter(|b| !self.people.lore.read.contains(b))
+            .collect();
+        let from = if unread.is_empty() { books } else { &unread };
+        from[(roll / 3) as usize % from.len()]
+    }
+
+    /// One tick of reading for a citizen at the end of their path.
+    pub(super) fn work_reading(&mut self, cid: CitizenId) {
+        let now = self.tick;
+        let c = self.citizens.get_mut(cid).expect("live");
+        let mut reading = c.reading.expect("called for reading");
+        let gone = self
+            .people
+            .lore
+            .books
+            .get(reading.book as usize)
+            .is_none_or(|b| b.destroyed);
+        let c = self.citizens.get_mut(cid).expect("live");
+        if c.pos != reading.at || gone {
+            c.reading = None;
+            return;
+        }
+        reading.left -= 1;
+        if reading.left > 0 {
+            c.reading = Some(reading);
+            return;
+        }
+        c.reading = None;
+        c.read_last = now;
+        let value = self.value_at(reading.at);
+        let c = self.citizens.get_mut(cid).expect("live");
+        c.feelings
+            .think(ThoughtKind::Read(1 + (value / 25) as i8), now);
+        self.mark_read(reading.book);
+    }
+
+    fn value_at(&self, p: Pos) -> u32 {
+        self.zone_at(p)
+            .filter(|(_, z)| z.kind == ZoneKind::Library)
+            .map_or(0, |(id, _)| self.library_value(id))
+    }
+
+    /// The colony knows what the book tells from now on. `Known` is
+    /// rebuilt from this list wherever it is needed.
+    fn mark_read(&mut self, book: BookId) {
+        if !self.people.lore.read.contains(&book) {
+            self.people.lore.read.push(book);
+        }
+    }
+}

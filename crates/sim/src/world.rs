@@ -24,6 +24,7 @@ mod hunt;
 mod husbandry;
 mod items;
 mod justice;
+mod library;
 mod mechanism;
 mod mood;
 mod needs;
@@ -111,6 +112,7 @@ pub use hunt::{
 pub use husbandry::{HUNGRY_AT, PRODUCE_PERIOD, STARVE_AT, TEND_TICKS};
 pub use items::{CARRY_TRIPS_PER_PASS, Carry, ITEMS_PER_TILE, Item, ItemId, ItemKind, Quality};
 pub use justice::{Crime, CrimeKind, Fate, JAIL_CHOICES, Jail, Verdict};
+pub use library::{LIBRARY_CAP, READ_EVERY, READ_TICKS, Reading};
 pub use mechanism::{
     BRIDGE_RETRY, Bridge, Lever, Mech, MechKind, PISTON_REACH, Piston, TRAP_DAMAGE, TRAP_RESET,
     Trap,
@@ -185,6 +187,10 @@ pub struct Citizen {
     pub revel: Option<Revel>,
     /// When they last revelled and what they last performed.
     pub revelry: Revelry,
+    /// Walking to a library, or reading there.
+    pub reading: Option<Reading>,
+    /// When they last read.
+    pub read_last: u64,
     pub forage: Option<Forage>,
     /// The lever the citizen is walking to pull.
     pub pull: Option<Pos>,
@@ -255,6 +261,7 @@ impl Citizen {
             && self.compost.is_none()
             && self.pray.is_none()
             && self.revel.is_none()
+            && self.reading.is_none()
             && self.forage.is_none()
             && self.pull.is_none()
             && self.envoy.is_none()
@@ -825,6 +832,7 @@ impl World {
             self.assign_care();
             self.assign_prayers();
             self.assign_revels();
+            self.assign_readings();
         }
         // Off the assignment and look-around ticks.
         if self.migration && self.tick % MIGRATE_PERIOD == 3 {
@@ -1463,6 +1471,10 @@ impl World {
                 self.work_revel(cid);
                 continue;
             }
+            if citizen.reading.is_some() {
+                self.work_reading(cid);
+                continue;
+            }
             if citizen.envoy.is_some() {
                 self.work_envoy(cid);
                 continue;
@@ -1692,6 +1704,7 @@ impl World {
         self.drop_care(cid);
         self.drop_pray(cid);
         self.drop_revel(cid);
+        self.drop_reading(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         citizen.errand = None;
@@ -1848,6 +1861,7 @@ impl World {
                 c.compost.is_some(),
                 c.pray.is_some(),
                 c.revel.is_some(),
+                c.reading.is_some(),
                 c.forage.is_some(),
                 c.pull.is_some(),
             ];
@@ -2436,6 +2450,11 @@ impl World {
             if let Some(r) = c.revel {
                 h.pos(r.at);
                 h.write(u64::from(r.left));
+            }
+            h.write(c.read_last);
+            if let Some(r) = c.reading {
+                h.pos(r.at);
+                h.write(u64::from(r.book) << 16 | u64::from(r.left));
             }
         }
         h.write(self.people.pantheon.len() as u64);

@@ -45,6 +45,7 @@ impl Known {
             known.learn_places(names);
             known.learn_taught(names);
             known.learn_artifacts(names);
+            known.learn_read(names);
         }
         known
     }
@@ -62,6 +63,15 @@ impl Known {
                 Knowledge::History(i) => self.learn_entry(names, i as usize),
                 Knowledge::Map(town) => self.learn_town(names, town),
                 Knowledge::Lore(_) | Knowledge::Belief(_) | Knowledge::Arcane(_) => {}
+            }
+        }
+    }
+
+    /// Everything in the books the colony has read.
+    fn learn_read(&mut self, names: &Names) {
+        for &id in &names.people.lore.read {
+            if let Some(book) = names.people.lore.books.get(id as usize) {
+                self.learn_from_book(names, id, book);
             }
         }
     }

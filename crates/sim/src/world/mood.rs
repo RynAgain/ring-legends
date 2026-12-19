@@ -60,6 +60,10 @@ pub enum ThoughtKind {
     DemandMet,
     DemandFailed,
     Revelled,
+    /// Read in a library; the number is how good the library is.
+    Read(i8),
+    /// Wants a book and the colony has none to read.
+    NothingToRead,
     HeardShow,
     HeardFineShow,
     HeardGreatShow,
@@ -107,6 +111,8 @@ impl ThoughtKind {
             ThoughtKind::DemandMet => 5,
             ThoughtKind::DemandFailed => -8,
             ThoughtKind::Revelled => 2,
+            ThoughtKind::Read(n) => i32::from(n),
+            ThoughtKind::NothingToRead => -1,
             ThoughtKind::HeardShow => 2,
             ThoughtKind::HeardFineShow => 4,
             ThoughtKind::HeardGreatShow => 7,
@@ -128,6 +134,7 @@ impl ThoughtKind {
             ThoughtKind::LostControl | ThoughtKind::TalkedWithFriend => DAY_TICKS,
             ThoughtKind::Prayed => 2 * DAY_TICKS,
             ThoughtKind::Revelled
+            | ThoughtKind::Read(_)
             | ThoughtKind::HeardShow
             | ThoughtKind::HeardFineShow
             | ThoughtKind::HeardGreatShow => DAY_TICKS,
@@ -172,6 +179,8 @@ impl ThoughtKind {
             ThoughtKind::DemandMet => "pleased the colony met a demand",
             ThoughtKind::DemandFailed => "insulted that a demand went unmet",
             ThoughtKind::Revelled => "had a night at the tavern",
+            ThoughtKind::Read(_) => "enjoyed reading in the library",
+            ThoughtKind::NothingToRead => "has nothing to read",
             ThoughtKind::HeardShow => "enjoyed a performance",
             ThoughtKind::HeardFineShow => "moved by a fine performance",
             ThoughtKind::HeardGreatShow => "thrilled by a great performance",
