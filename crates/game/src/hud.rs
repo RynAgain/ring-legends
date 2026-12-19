@@ -829,6 +829,12 @@ fn write_words(world: &World, shop: &sim::Workshop) -> String {
             .books
             .get(b as usize)
             .map_or("a book", |b| b.title.as_str()),
+        WriteKind::Translate(b, _) => world
+            .people()
+            .lore
+            .books
+            .get(b as usize)
+            .map_or("a book", |b| b.title.as_str()),
         WriteKind::History => "a history",
         WriteKind::Lore => "a book of lore",
         WriteKind::Belief => "hymns",

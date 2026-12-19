@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use super::mood::ThoughtKind;
 use super::{CitizenId, ItemKind, World, ZoneId, ZoneKind};
 use crate::atlas::hash;
-use crate::{BookId, DAY_TICKS, Labors, LifeStage, Pos};
+use crate::{BookId, DAY_TICKS, Folk, Labors, LifeStage, Pos};
 
 /// Ticks between one reading and the wish for another.
 pub const READ_EVERY: u64 = 2 * DAY_TICKS;
@@ -103,6 +103,30 @@ impl World {
         self.citizens.get_mut(cid).expect("live").reading = None;
     }
 
+    /// Whether the citizen can read a book in `language`: their own
+    /// folk's tongue. Learned tongues would be added here.
+    pub fn reads(&self, cid: CitizenId, language: Folk) -> bool {
+        self.citizens
+            .get(cid)
+            .and_then(|c| c.person)
+            .map_or(Folk::Men, |p| self.people.get(p).folk)
+            == language
+    }
+
+    /// Whether any citizen can read `language`.
+    pub fn anyone_reads(&self, language: Folk) -> bool {
+        self.citizens.iter().any(|(id, _)| self.reads(id, language))
+    }
+
+    /// The tongues the colony's citizens read, in folk order.
+    pub fn tongues(&self) -> Vec<Folk> {
+        Folk::ALL
+            .iter()
+            .copied()
+            .filter(|&f| self.anyone_reads(f))
+            .collect()
+    }
+
     /// Crafters are the ones who want to read.
     fn wants_to_read(&self, cid: CitizenId) -> bool {
         self.stage_of(cid) >= LifeStage::Adult
@@ -130,6 +154,17 @@ impl World {
             if waited < READ_EVERY || !self.wants_to_read(cid) {
                 continue;
             }
+            let books: Vec<BookId> = books
+                .iter()
+                .copied()
+                .filter(|&b| {
+                    self.people
+                        .lore
+                        .books
+                        .get(b as usize)
+                        .is_some_and(|b| self.reads(cid, b.language))
+                })
+                .collect();
             if waited >= 2 * READ_EVERY && books.is_empty() {
                 let now = self.tick;
                 let c = self.citizens.get_mut(cid).expect("live");
