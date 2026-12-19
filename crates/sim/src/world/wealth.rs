@@ -137,7 +137,13 @@ impl World {
                 | Furniture::ArmorStand
                 | Furniture::ArcheryTarget
                 | Furniture::Ballista
-                | Furniture::Catapult => 0,
+                | Furniture::Catapult
+                | Furniture::Axle
+                | Furniture::Gear
+                | Furniture::WaterWheel
+                | Furniture::Windmill
+                | Furniture::Treadmill
+                | Furniture::Motor => 0,
             })
             .sum();
         goods + items + built

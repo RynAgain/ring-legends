@@ -44,6 +44,7 @@ pub(crate) fn site_page_lines(world: &World, view: &View, page: hud::SitePage) -
         hud::SitePage::Lever(at) => lever_page(world, view, at),
         hud::SitePage::Piston(at) => piston_page(world, at),
         hud::SitePage::Engine(at) => engine_page(world, at),
+        hud::SitePage::Power(at) => power_page(world, at),
         hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
         hud::SitePage::Library(zone) => library_page(world, zone),
         hud::SitePage::Book(book) => book_page(world, book),
@@ -136,6 +137,29 @@ fn engine_page(world: &World, at: Pos) -> Vec<PanelLine> {
         EngineEdit::Hold,
         format!("Hold fire: {}", if e.hold_fire { "on" } else { "off" }),
     ));
+    lines
+}
+
+fn power_page(world: &World, at: Pos) -> Vec<PanelLine> {
+    let Some(info) = world.power_info(at) else {
+        return Vec::new();
+    };
+    let name = match world.furniture().get(&at) {
+        Some(Furniture::Axle) => "Axle",
+        Some(Furniture::Gear) => "Gear",
+        Some(Furniture::WaterWheel) => "Water wheel",
+        Some(Furniture::Windmill) => "Windmill",
+        Some(Furniture::Treadmill) => "Treadmill",
+        _ => "Motor",
+    };
+    let mut lines = vec![(None, name.to_string()), (None, info.why.to_string())];
+    if info.own > 0 {
+        lines.push((None, format!("This machine: {} units", info.own)));
+    }
+    lines.push((None, format!("Network supply: {} units", info.supply)));
+    lines.push((None, format!("Network demand: {} units", info.demand)));
+    lines.push((None, format!("Lost in axles: {} units", info.lost)));
+    lines.push((None, format!("Speed: {}%", info.percent)));
     lines
 }
 

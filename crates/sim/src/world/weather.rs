@@ -1,6 +1,6 @@
 //! Weather. Each day is clear, rain, snow or a storm, drawn from the
 //! site's climate with a seed of the day, so it needs no saved state: the
-//! same tick always gives the same sky. Rain and snow fall only on tiles
+//! same tick always gives the same sky and wind. Rain and snow fall only on tiles
 //! open to the sky. A cold spell freezes the surface of lakes into ice,
 //! which citizens walk on and which thaws again in warm days.
 //!
@@ -78,6 +78,33 @@ impl Weather {
     }
 }
 
+/// The day's wind, which turns windmills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Wind {
+    Calm,
+    Breeze,
+    Gale,
+}
+
+impl Wind {
+    pub fn words(self) -> &'static str {
+        match self {
+            Wind::Calm => "Calm",
+            Wind::Breeze => "Breeze",
+            Wind::Gale => "Gale",
+        }
+    }
+
+    /// Power units a windmill gives in this wind.
+    pub fn units(self) -> u32 {
+        match self {
+            Wind::Calm => 0,
+            Wind::Breeze => 4,
+            Wind::Gale => 10,
+        }
+    }
+}
+
 /// Which lakes are frozen, kept so the thaw knows where to look.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Ice {
@@ -120,6 +147,19 @@ impl World {
             Weather::Storm
         } else {
             Weather::Rain
+        }
+    }
+
+    /// The wind on the day the tick falls in. Storms are always gales.
+    pub fn wind(&self) -> Wind {
+        if self.weather() == Weather::Storm {
+            return Wind::Gale;
+        }
+        let mut rng = Rng::mixed((self.tick / DAY_TICKS) ^ SALT ^ 2);
+        match rng.range_i32(0, 10) {
+            0..=3 => Wind::Calm,
+            4..=7 => Wind::Breeze,
+            _ => Wind::Gale,
         }
     }
 

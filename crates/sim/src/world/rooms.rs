@@ -43,6 +43,18 @@ pub enum Furniture {
     Ballista,
     /// Lobs stone at raiders far off. See [`super::engines`].
     Catapult,
+    /// Carries power along a line. See [`super::power`].
+    Axle,
+    /// Carries power, and turns it round a corner. See [`super::power`].
+    Gear,
+    /// Gives power from water running beside it. See [`super::power`].
+    WaterWheel,
+    /// Gives power from the wind. See [`super::power`].
+    Windmill,
+    /// Gives power while a fed animal walks it. See [`super::power`].
+    Treadmill,
+    /// Takes power and does nothing with it, to try a network.
+    Motor,
 }
 
 /// Books one bookcase holds.
@@ -75,6 +87,12 @@ impl Furniture {
             Furniture::ArcheryTarget => 110,
             Furniture::Ballista => 112,
             Furniture::Catapult => 113,
+            Furniture::Axle => 114,
+            Furniture::Gear => 115,
+            Furniture::WaterWheel => 116,
+            Furniture::Windmill => 117,
+            Furniture::Treadmill => 118,
+            Furniture::Motor => 119,
         }
     }
 }
@@ -213,6 +231,7 @@ impl World {
                 self.add_workshop(at, piece);
                 self.add_bin(at, piece);
                 self.add_engine(at, piece);
+                self.power_changed(piece);
                 self.rooms_version += 1;
             }
         }
@@ -225,6 +244,7 @@ impl World {
         self.drop_workshop(at);
         self.drop_bin(at);
         self.drop_engine(at);
+        self.drop_power(at);
         if self.furniture.remove(&at).is_some() {
             self.rooms_version += 1;
         }
