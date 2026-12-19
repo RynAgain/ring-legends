@@ -320,7 +320,8 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         | Furniture::Depot
         | Furniture::Bookcase
         | Furniture::WeaponRack
-        | Furniture::ArmorStand => table_pixel(px, py),
+        | Furniture::ArmorStand
+        | Furniture::ArcheryTarget => table_pixel(px, py),
     }
 }
 
@@ -446,6 +447,7 @@ pub(super) fn piece_frame(piece: Furniture) -> Rgb {
         | Furniture::Bookcase
         | Furniture::WeaponRack
         | Furniture::ArmorStand
+        | Furniture::ArcheryTarget
         | Furniture::OfferingPlace => BENCH_FRAME,
     }
 }
@@ -465,6 +467,7 @@ pub fn piece_color(piece: Piece) -> Rgb {
             | Furniture::Bookcase
             | Furniture::WeaponRack
             | Furniture::ArmorStand
+            | Furniture::ArcheryTarget
             | Furniture::OfferingPlace,
         ) => BENCH_TOP,
         Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp => goods_color(material::BLOCK),
@@ -487,6 +490,8 @@ pub fn zone_color(kind: ZoneKind) -> Rgb {
         ZoneKind::Office => [120, 90, 60],
         ZoneKind::Library => [150, 120, 190],
         ZoneKind::Armory => [170, 80, 70],
+        ZoneKind::Barracks => [150, 100, 60],
+        ZoneKind::ArcheryRange => [90, 150, 80],
     }
 }
 

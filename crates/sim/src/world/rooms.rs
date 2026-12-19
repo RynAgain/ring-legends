@@ -37,6 +37,8 @@ pub enum Furniture {
     WeaponRack,
     /// Where armour waits for the army. See [`super::arms`].
     ArmorStand,
+    /// A straw target for archery practice. See [`super::squads`].
+    ArcheryTarget,
 }
 
 /// Books one bookcase holds.
@@ -66,6 +68,7 @@ impl Furniture {
             Furniture::Bookcase => 107,
             Furniture::WeaponRack => 108,
             Furniture::ArmorStand => 109,
+            Furniture::ArcheryTarget => 110,
         }
     }
 }
@@ -101,6 +104,10 @@ pub enum ZoneKind {
     Office,
     /// Where weapons and armour are kept. See [`super::arms`].
     Armory,
+    /// Where squads on Train drill. See [`super::squads`].
+    Barracks,
+    /// Where squad members with bows practise at targets.
+    ArcheryRange,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -296,7 +303,9 @@ impl World {
                 | ZoneKind::Vault
                 | ZoneKind::Tomb
                 | ZoneKind::Office
-                | ZoneKind::Armory => continue,
+                | ZoneKind::Armory
+                | ZoneKind::Barracks
+                | ZoneKind::ArcheryRange => continue,
             };
             if !taken.contains(&p) && self.connected(start, p) {
                 beds.insert(p, rank);

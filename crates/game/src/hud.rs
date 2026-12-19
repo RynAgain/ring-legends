@@ -686,6 +686,8 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (ZoneKind::Office, Some(_)) => ", office (taken)",
             (ZoneKind::Office, None) => ", office (free)",
             (ZoneKind::Armory, _) => ", armory",
+            (ZoneKind::Barracks, _) => ", barracks",
+            (ZoneKind::ArcheryRange, _) => ", archery range",
         };
         if zone.kind == ZoneKind::Library {
             s += &format!(" (value {})", world.library_value(zone_id));
@@ -1116,6 +1118,8 @@ fn room_word(kind: sim::ZoneKind) -> &'static str {
         sim::ZoneKind::Office => "office",
         sim::ZoneKind::Library => "library",
         sim::ZoneKind::Armory => "armory",
+        sim::ZoneKind::Barracks => "barracks",
+        sim::ZoneKind::ArcheryRange => "archery range",
     }
 }
 

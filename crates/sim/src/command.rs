@@ -381,6 +381,54 @@ pub enum Command {
     SetAlertAuto {
         on: bool,
     },
+    /// Makes a new squad, up to ten.
+    AddSquad,
+    RemoveSquad {
+        squad: u32,
+    },
+    RenameSquad {
+        squad: u32,
+        name: String,
+    },
+    /// Puts an adult in a squad, out of any other.
+    JoinSquad {
+        squad: u32,
+        citizen: CitizenId,
+    },
+    LeaveSquad {
+        citizen: CitizenId,
+    },
+    SetLoadout {
+        squad: u32,
+        slot: crate::world::Slot,
+        want: crate::world::Want,
+    },
+    SetSchedule {
+        squad: u32,
+        schedule: crate::world::Schedule,
+    },
+    /// Orders the squad to kill a raider or move to a tile, or stands the
+    /// order down.
+    OrderSquad {
+        squad: u32,
+        order: Option<crate::world::Order>,
+    },
+    /// Orders the squad at a tile: to kill the raider there if one
+    /// stands on it, else to move there.
+    OrderAt {
+        squad: u32,
+        at: Pos,
+    },
+    /// Has the squad's members fetch and wear what the loadout lacks.
+    EquipSquad {
+        squad: u32,
+    },
+    /// Puts a tame animal in a squad, or takes it out.
+    SquadAnimal {
+        squad: u32,
+        animal: crate::world::AnimalId,
+        on: bool,
+    },
     /// Makes a new, empty burrow.
     AddBurrow,
     /// Removes a burrow; its citizens are free again.

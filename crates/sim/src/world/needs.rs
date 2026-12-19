@@ -238,6 +238,8 @@ impl World {
     pub(super) fn kill(&mut self, cid: CitizenId, cause: Death) {
         let young = self.stage_of(cid) < LifeStage::Adult;
         self.abandon(cid);
+        self.shed(cid, |_| false);
+        self.leave_squad(cid);
         self.disown(cid);
         self.forget_crafter(cid);
         let citizen = self.citizens.remove(cid).expect("live");

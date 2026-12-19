@@ -181,7 +181,9 @@ impl Piece {
                 materials: BED_STUFF,
                 amount: 4,
             }],
-            Piece::Furniture(Furniture::WeaponRack | Furniture::ArmorStand) => &[Part {
+            Piece::Furniture(
+                Furniture::WeaponRack | Furniture::ArmorStand | Furniture::ArcheryTarget,
+            ) => &[Part {
                 materials: BED_STUFF,
                 amount: 2,
             }],
