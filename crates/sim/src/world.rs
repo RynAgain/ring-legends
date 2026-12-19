@@ -12,6 +12,7 @@ mod colony;
 mod compost;
 mod craft;
 mod diplomacy;
+mod director;
 mod engines;
 mod engrave;
 mod faith;
@@ -109,6 +110,7 @@ pub use craft::{
 pub use diplomacy::{
     HOSTILE_STANDING, PEACE_STANDING, REQUEST_DAYS, REQUEST_MET_STANDING, REQUEST_MISSED_STANDING,
 };
+pub use director::{Difficulty, LOG_CAP as DIRECTOR_LOG_CAP};
 pub use engines::{
     BALLISTA_RANGE, CATAPULT_MAX, CATAPULT_MIN, Crew, Engine, EngineKind, RELOAD_TICKS, SCATTER,
 };
@@ -655,6 +657,8 @@ pub struct World {
     trap_lore: BTreeMap<(crate::FactionId, Pos), u64>,
     /// Colony wealth at the last few season turns, oldest first.
     wealth_log: Vec<u64>,
+    /// The storyteller: when threats may come.
+    director: director::Director,
     /// Who lies in each tomb tile. See [`rooms::ZoneKind::Tomb`].
     tombs: BTreeMap<Pos, PersonId>,
     /// How far the colony has risen under its realm.
@@ -764,6 +768,7 @@ impl World {
             background: background::Background::default(),
             trap_lore: BTreeMap::new(),
             wealth_log: Vec::new(),
+            director: director::Director::default(),
             tombs: BTreeMap::new(),
             rank: nobles::Rank::Outpost,
             demand: None,
@@ -930,6 +935,7 @@ impl World {
         if self.tick.is_multiple_of(DAY_TICKS) {
             self.pass_day();
             self.monsters_day();
+            self.director_day();
         }
         self.run_background();
 
@@ -975,6 +981,8 @@ impl World {
             Command::TradeAccept => self.trade_accept(),
             Command::RefuseDemand => self.refuse_demand(),
             Command::AllowBans { on } => self.set_allow_bans(on),
+            Command::SetDifficulty { difficulty } => self.set_difficulty(difficulty),
+            Command::PauseThreats { on } => self.set_threats_paused(on),
             Command::RaiseAlert { shelter } => self.raise_alert(shelter, false),
             Command::ReleaseAlert => self.release_alert(),
             Command::SetShelter { shelter } => self.set_shelter(shelter),
@@ -2322,6 +2330,7 @@ impl World {
         for &w in &self.wealth_log {
             h.write(w);
         }
+        self.director.hash_into(&mut h);
         for (&p, &who) in &self.tombs {
             h.pos(p);
             h.write(u64::from(who));

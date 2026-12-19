@@ -544,6 +544,8 @@ enum Panel {
     News,
     /// How the camera feels: the zoom step and the trackpad speed.
     Settings,
+    /// The storyteller: difficulty, pausing threats and the pacing log.
+    Storyteller,
 }
 
 const PIECES: [Piece; 33] = [
@@ -1294,6 +1296,10 @@ enum Action {
     RefuseDemand,
     /// Lets nobles ban exports, or stops them.
     ToggleBans,
+    /// Next storyteller difficulty.
+    CycleDifficulty,
+    /// Holds raids, sneaks and arrivals back, or lets them come.
+    TogglePauseThreats,
     NextStamp,
     RotateStamp,
     MirrorStamp,
@@ -1943,6 +1949,8 @@ impl View {
             | Action::TradeAccept
             | Action::RefuseDemand
             | Action::ToggleBans
+            | Action::CycleDifficulty
+            | Action::TogglePauseThreats
             | Action::CycleHousing
             | Action::AssignRoom
             | Action::MoreOrders
@@ -2046,6 +2054,12 @@ impl View {
             Action::RefuseDemand => Some(Command::RefuseDemand),
             Action::ToggleBans => Some(Command::AllowBans {
                 on: !world.allows_bans(),
+            }),
+            Action::CycleDifficulty => Some(Command::SetDifficulty {
+                difficulty: world.difficulty().next(),
+            }),
+            Action::TogglePauseThreats => Some(Command::PauseThreats {
+                on: !world.threats_paused(),
             }),
             Action::NewBurrow => Some(Command::AddBurrow),
             Action::Squad(edit) => squads::command(world, self.squad, self.burrow, edit),
@@ -2372,9 +2386,12 @@ impl View {
             | Action::Link(_) => false,
             Action::PickLink(_, link) => self.linking == Some(link),
             Action::Lever(_, edit) => edit == LeverEdit::Arm && self.lever_link,
-            Action::Piston(..) | Action::Engine(..) | Action::RefuseDemand | Action::ToggleBans => {
-                false
-            }
+            Action::Piston(..)
+            | Action::Engine(..)
+            | Action::RefuseDemand
+            | Action::ToggleBans
+            | Action::CycleDifficulty
+            | Action::TogglePauseThreats => false,
         }
     }
 }
@@ -2819,6 +2836,7 @@ fn found(ground: sim::Ground, people: sim::Register, plan: &founding::Plan) -> S
         .collect();
     let mut world = World::new(map);
     world.set_people(people);
+    world.set_difficulty(plan.difficulty);
     world.fill_magma(&magma);
     for at in trees {
         world.submit(Command::PlantTree { at, grown: true });
@@ -3020,6 +3038,7 @@ fn menu_buttons() -> Vec<(Action, &'static str)> {
         (Action::QuickSave, "Save (F5)"),
         (Action::QuickLoad, "Load (F9)"),
         (Action::Panel(Panel::Settings), "Settings (F11)"),
+        (Action::Panel(Panel::Storyteller), "Storyteller"),
         (Action::ToggleHelp, "Help (F1)"),
         (Action::ToggleDebug, ""),
         (Action::ToTitle, "Title screen"),
@@ -3992,6 +4011,7 @@ fn button_width(action: Action, label: &str) -> f32 {
         Action::QuickSave
         | Action::QuickLoad
         | Action::Panel(Panel::Settings)
+        | Action::Panel(Panel::Storyteller)
         | Action::ToggleHelp
         | Action::ToggleDebug
         | Action::ToTitle => 200.0,
@@ -5555,6 +5575,8 @@ fn hud(
             | Action::TradeAccept
             | Action::RefuseDemand
             | Action::ToggleBans
+            | Action::CycleDifficulty
+            | Action::TogglePauseThreats
             | Action::RemoveBurrow(_)
             | Action::CycleBurrow(_)
             | Action::PriorityDown
@@ -5895,6 +5917,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         Panel::History => Vec::new(),
         Panel::News => news_lines(&sim.watch),
         Panel::Settings => settings_lines(&feel::Feel::default()),
+        Panel::Storyteller => rows_as_lines(storyteller_rows(&sim.world)),
         Panel::World => std::iter::once((None, "World (F4)".to_string()))
             .chain(
                 hud::world_lines(&sim.world)
@@ -6183,6 +6206,7 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             Some(Panel::History) => return history_rows(&sim.world, view),
             Some(Panel::News) => return news_rows(&sim.watch),
             Some(Panel::Settings) => return settings_rows(&view.feel),
+            Some(Panel::Storyteller) => return storyteller_rows(&sim.world),
             _ => {}
         }
     }
@@ -6234,6 +6258,32 @@ fn settings_rows(feel: &feel::Feel) -> Vec<PanelRow> {
             format!("Trackpad: {} px a notch", feel.trackpad_pixels),
         )],
     ]
+}
+
+/// The storyteller panel: difficulty and pause rows, the budget and the
+/// last decisions, newest first.
+fn storyteller_rows(world: &World) -> Vec<PanelRow> {
+    let paused = if world.threats_paused() { "on" } else { "off" };
+    let mut rows: Vec<PanelRow> = vec![
+        vec![(None, "Storyteller".to_string())],
+        vec![(
+            Some(Action::CycleDifficulty),
+            format!("Difficulty: {}", world.difficulty().name()),
+        )],
+        vec![(
+            Some(Action::TogglePauseThreats),
+            format!("Pause threats: {paused}"),
+        )],
+        vec![(None, format!("Threat budget: {}", world.threat_budget()))],
+    ];
+    if world.recovery_days_left() > 0 {
+        rows.push(vec![(
+            None,
+            format!("Recovering: {} days left", world.recovery_days_left()),
+        )]);
+    }
+    rows.extend(world.director_log().map(|l| vec![(None, l.to_string())]));
+    rows
 }
 
 fn settings_lines(feel: &feel::Feel) -> Vec<(Option<Action>, String)> {
