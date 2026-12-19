@@ -102,7 +102,7 @@ impl World {
     pub fn temperature(&self) -> Option<i32> {
         let climate = self.climate()?;
         let season = Season::at(self.tick) as usize;
-        let mut rng = Rng::mixed(self.tick / DAY_TICKS ^ SALT);
+        let mut rng = Rng::mixed((self.tick / DAY_TICKS) ^ SALT);
         let swing = rng.range_i32(-SWING, SWING + 1);
         Some(i32::from(climate.temperature) + SEASON_WARMTH[season] + swing)
     }
@@ -111,7 +111,7 @@ impl World {
         let (Some(climate), Some(degrees)) = (self.climate(), self.temperature()) else {
             return Weather::Clear;
         };
-        let mut rng = Rng::mixed(self.tick / DAY_TICKS ^ SALT ^ 1);
+        let mut rng = Rng::mixed((self.tick / DAY_TICKS) ^ SALT ^ 1);
         if !rng.chance(f32::from(climate.rain) / 100.0 * WETTEST) {
             Weather::Clear
         } else if degrees <= 0 {
