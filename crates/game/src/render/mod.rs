@@ -219,6 +219,10 @@ pub struct ItemLook {
 pub struct PlotLook {
     pub crop: Option<CropKind>,
     pub ripe: bool,
+    /// Fertilized, drawn with darker furrows.
+    pub fed: bool,
+    /// Not a plot: a floor ordered to be spread with soil.
+    pub soil: bool,
 }
 
 /// A wild plant: what kind, whether grown, whether its fruit is ripe, the

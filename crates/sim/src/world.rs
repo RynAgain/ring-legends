@@ -3,6 +3,7 @@ mod build;
 mod burrow;
 mod climb;
 mod colony;
+mod compost;
 mod craft;
 mod farm;
 mod fight;
@@ -52,6 +53,10 @@ pub use build::{
 pub use burrow::{Burrow, BurrowId};
 pub use climb::Climb;
 use climb::lift_of;
+pub use compost::{
+    Bin, COMPOST_TICKS, COMPOST_TRIPS_PER_PASS, Compost, CompostKind, FERTILIZED_TICKS,
+    SPREAD_TICKS, Scraps,
+};
 pub use craft::{
     CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Workshop, WorkshopKind,
 };
@@ -126,6 +131,7 @@ pub struct Citizen {
     pub carry: Option<Carry>,
     pub hunt: Option<Hunt>,
     pub farm: Option<Farm>,
+    pub compost: Option<Compost>,
     pub forage: Option<Forage>,
     /// The lever the citizen is walking to pull.
     pub pull: Option<Pos>,
@@ -180,6 +186,7 @@ impl Citizen {
             && self.carry.is_none()
             && self.hunt.is_none()
             && self.farm.is_none()
+            && self.compost.is_none()
             && self.forage.is_none()
             && self.pull.is_none()
             && self.envoy.is_none()
@@ -405,6 +412,12 @@ pub struct World {
     gather_zone: BTreeSet<Pos>,
     farms: BTreeMap<Pos, Plot>,
     farms_version: u64,
+    /// Compost bins and what they hold, by tile.
+    bins: BTreeMap<Pos, Bin>,
+    /// Rotted food waiting to be hauled to a bin.
+    scraps: BTreeMap<Pos, Scraps>,
+    /// Floors ordered to be spread with soil, and who is on the way.
+    soil_orders: BTreeMap<Pos, Option<CitizenId>>,
     items: Store<Item>,
     animals: Store<Animal>,
     /// Scratch list of citizen positions animals look out for.
@@ -509,6 +522,9 @@ impl World {
             gather_zone: BTreeSet::new(),
             farms: BTreeMap::new(),
             farms_version: 0,
+            bins: BTreeMap::new(),
+            scraps: BTreeMap::new(),
+            soil_orders: BTreeMap::new(),
             items: Store::new(),
             animals: Store::new(),
             watchers: Vec::new(),
@@ -654,6 +670,7 @@ impl World {
         }
 
         if self.tick.is_multiple_of(ASSIGN_PERIOD) {
+            self.age_bins();
             // Work first, so a citizen between jobs only breaks off once
             // a need is urgent, not at every pause.
             self.assign_work();
@@ -761,6 +778,7 @@ impl World {
                         self.drop_hunt(citizen);
                     }
                 }
+                self.drop_compost_unless(citizen, labors);
                 if !labors.contains(Labors::FARMING) {
                     self.drop_forage(citizen);
                     self.drop_farm(citizen);
@@ -800,6 +818,8 @@ impl World {
             Command::SetRecipe { at, recipe } => self.set_recipe(at, recipe),
             Command::PlantTree { at, grown } => self.plant_tree(at, grown),
             Command::SetFarm { area, on } => self.set_farm(area, on),
+            Command::SetFertilize { area, on } => self.set_fertilize(area, on),
+            Command::SpreadSoil { area, on } => self.set_soil(area, on),
             Command::SpawnPerson { at, person } => self.spawn_person(at, person),
             Command::SendEnvoy {
                 citizen,
@@ -993,6 +1013,7 @@ impl World {
             self.assign_cleans(true);
             self.assign_hunts();
             self.assign_farms();
+            self.assign_compost();
             self.assign_forage();
         }
         self.labor_round = None;
@@ -1257,6 +1278,10 @@ impl World {
                 self.work_farm(cid);
                 continue;
             }
+            if citizen.compost.is_some() {
+                self.work_compost(cid);
+                continue;
+            }
             if citizen.forage.is_some() {
                 self.work_forage(cid);
                 self.settle_climb_if_done(cid);
@@ -1417,6 +1442,7 @@ impl World {
         self.drop_clean(cid);
         self.drop_hunt(cid);
         self.drop_farm(cid);
+        self.drop_compost(cid);
         self.drop_forage(cid);
         self.drop_pull(cid);
         self.drop_climb(cid);
@@ -1570,6 +1596,7 @@ impl World {
                 c.carry.is_some(),
                 c.hunt.is_some(),
                 c.farm.is_some(),
+                c.compost.is_some(),
                 c.forage.is_some(),
                 c.pull.is_some(),
             ];
@@ -1621,6 +1648,7 @@ impl World {
             .and_then(|()| self.gore_consistent())
             .and_then(|()| self.hunts_consistent())
             .and_then(|()| self.farms_consistent())
+            .and_then(|()| self.compost_consistent())
             .and_then(|()| self.plants_consistent())
             .map_err(|at| Violation::RoomsMismatch { at })?;
         self.mechs_consistent()
@@ -1969,6 +1997,31 @@ impl World {
                     .map_or(u64::MAX, |c| (c.kind as u64) << 16 | u64::from(c.growth)),
             );
             h.write(plot.farmer.map_or(u64::MAX, |c| u64::from(c.index())));
+            h.write(plot.fertilized_until);
+            h.write(u64::from(plot.fertilize) | u64::from(plot.fed) << 1);
+            h.write(plot.spreader.map_or(u64::MAX, |c| u64::from(c.index())));
+        }
+        for (&p, b) in &self.bins {
+            h.pos(p);
+            h.write(u64::from(b.rotted) << 32 | u64::from(b.fertilizer));
+            h.write(u64::from(b.soil));
+            h.write(b.started);
+        }
+        for (&p, s) in &self.scraps {
+            h.pos(p);
+            h.write(u64::from(s.amount) << 16 | u64::from(s.claimed));
+        }
+        for (&p, who) in &self.soil_orders {
+            h.pos(p);
+            h.write(who.map_or(u64::MAX, |c| u64::from(c.index())));
+        }
+        for (_, c) in self.citizens.iter() {
+            if let Some(k) = c.compost {
+                h.pos(k.from);
+                h.pos(k.to);
+                h.write(k.kind as u64 | u64::from(k.carrying) << 8 | u64::from(k.amount) << 16);
+                h.write(u64::from(k.progress));
+            }
         }
         for (_, c) in self.citizens.iter() {
             if let Some(f) = c.farm {

@@ -238,6 +238,7 @@ impl World {
     /// Takes a share of the free units of every perishable pile.
     pub(super) fn rot(&mut self) {
         let mut emptied = Vec::new();
+        let mut rotted = Vec::new();
         for (&p, pile) in self.piles.iter_mut() {
             if !PERISHABLE.contains(&pile.material) {
                 continue;
@@ -252,6 +253,7 @@ impl World {
             if lost > 0 {
                 pile.amount -= lost;
                 emptied.push(p);
+                rotted.push((p, lost));
             }
         }
         if !emptied.is_empty() {
@@ -259,6 +261,9 @@ impl World {
         }
         for p in emptied {
             self.prune(p);
+        }
+        for (p, lost) in rotted {
+            self.leave_scraps(p, lost);
         }
     }
 

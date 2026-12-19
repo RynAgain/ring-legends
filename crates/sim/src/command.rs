@@ -422,6 +422,18 @@ pub enum Command {
         at: Pos,
         grown: bool,
     },
+    /// Marks the farm plots of the area to be fertilized each season, or
+    /// stops doing so.
+    SetFertilize {
+        area: Area,
+        on: bool,
+    },
+    /// Orders soil spread on the bare rock floors of the area, or cancels
+    /// the orders.
+    SpreadSoil {
+        area: Area,
+        on: bool,
+    },
     /// Sets every farmable floor tile of the area aside as a farm plot,
     /// or clears plots and their crops.
     SetFarm {

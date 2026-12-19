@@ -148,6 +148,11 @@ impl Piece {
                 materials: &BUILD_MATERIALS,
                 amount: 2,
             }],
+            // A box of planks or blocks, nothing fine about it.
+            Piece::Furniture(Furniture::CompostBin) => &[Part {
+                materials: BED_STUFF,
+                amount: 2,
+            }],
             Piece::Furniture(Furniture::Well) => &[Part {
                 materials: ROUGH,
                 amount: 4,
@@ -768,6 +773,7 @@ impl World {
                     Piece::Furniture(furniture) => {
                         self.furniture.insert(build.site, furniture);
                         self.add_workshop(build.site, furniture);
+                        self.add_bin(build.site, furniture);
                         if let Some(item) = item {
                             self.placed.insert(build.site, item);
                         }
