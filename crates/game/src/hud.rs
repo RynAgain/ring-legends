@@ -1520,19 +1520,6 @@ pub(crate) fn info_text(sim: &Sim, view: &View) -> String {
     lines.join("\n")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::phrases;
-
-    #[test]
-    fn phrases_split_on_commas_but_keep_brackets_whole() {
-        assert_eq!(phrases("a, b, c"), ["A", "B", "C"]);
-        assert_eq!(phrases("a (x, y), b"), ["A (x, y)", "B"]);
-        assert_eq!(phrases("one   two"), ["One", "Two"]);
-        assert_eq!(phrases("solo"), ["Solo"]);
-    }
-}
-
 /// Wealth levels where the sim changes what it does, nearest first.
 fn wealth_marks() -> Vec<(u64, String)> {
     let mut marks = vec![(
@@ -1722,5 +1709,18 @@ pub(crate) fn combat_log_lines(world: &World, open: bool) -> Vec<String> {
             .collect()
     } else {
         vec![String::new()]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::phrases;
+
+    #[test]
+    fn phrases_split_on_commas_but_keep_brackets_whole() {
+        assert_eq!(phrases("a, b, c"), ["A", "B", "C"]);
+        assert_eq!(phrases("a (x, y), b"), ["A (x, y)", "B"]);
+        assert_eq!(phrases("one   two"), ["One", "Two"]);
+        assert_eq!(phrases("solo"), ["Solo"]);
     }
 }

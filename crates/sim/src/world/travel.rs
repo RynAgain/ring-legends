@@ -304,17 +304,13 @@ impl World {
                     count,
                 }
             }
-            Purpose::Raid | Purpose::Sneak(_) => return,
+            Purpose::Raid | Purpose::Sneak(_) | Purpose::Noble => return,
             Purpose::Defectors(_) => Event::DefectorsArrived {
                 from: party.from,
                 at,
                 count,
             },
-            Purpose::Envoy
-            | Purpose::Caravan
-            | Purpose::Noble
-            | Purpose::Mission(_)
-            | Purpose::Visitor(_) => {
+            Purpose::Envoy | Purpose::Caravan | Purpose::Mission(_) | Purpose::Visitor(_) => {
                 unreachable!("see welcome_arrival")
             }
         };

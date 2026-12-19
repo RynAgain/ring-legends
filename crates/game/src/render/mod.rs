@@ -544,7 +544,7 @@ pub fn draw_level(art: &dyn Art, map: &Map, decor: &[Decor], z: i32, out: &mut [
     let row = (sx * art.px()) as usize;
     assert_eq!(out.len(), row * (sy * art.px()) as usize * 4);
     let tiles = (0..sy).flat_map(|y| (0..sx).map(move |x| (x, y, x, y)));
-    draw_tiles(art, map, decor, z, false, tiles, row, out);
+    draw_tiles(art, map, decor, (z, false), tiles, row, out);
 }
 
 /// Draws one chunk column of level `z` into `out`, which holds
@@ -563,7 +563,7 @@ pub fn draw_chunk(
     assert_eq!(out.len(), row * row * 4);
     let tiles = (0..CHUNK)
         .flat_map(|ly| (0..CHUNK).map(move |lx| (cx * CHUNK + lx, cy * CHUNK + ly, lx, ly)));
-    draw_tiles(art, map, decor, z, deep, tiles, row, out);
+    draw_tiles(art, map, decor, (z, deep), tiles, row, out);
 }
 
 /// How much darker the level two below is drawn, in percent, and how many
@@ -577,8 +577,7 @@ fn draw_tiles(
     art: &dyn Art,
     map: &Map,
     decor: &[Decor],
-    z: i32,
-    deep: bool,
+    (z, deep): (i32, bool),
     tiles: impl Iterator<Item = (i32, i32, i32, i32)>,
     row: usize,
     out: &mut [u8],
@@ -875,5 +874,108 @@ mod tests {
             [fill(1), fill(10), fill(11), fill(40), fill(400)],
             [1, 1, 2, 4, 4]
         );
+    }
+
+    fn open_over_open(wall_below: bool) -> Map {
+        let open = Tile::new(material::AIR, Shape::Open).with_revealed(true);
+        let mut map = Map::new(1, 1, 1, open);
+        for y in 0..CHUNK {
+            for x in 0..CHUNK {
+                let wall = Tile::new(material::STONE, Shape::Wall).with_revealed(wall_below);
+                map.set(Pos::new(x, y, 1), wall);
+            }
+        }
+        map
+    }
+
+    /// Open air grey 100, walls white, the rest black.
+    struct Grey;
+
+    impl Art for Grey {
+        fn px(&self) -> i32 {
+            2
+        }
+        fn paint(&self, map: &Map, _: Decor, p: Pos, tile: &mut [Rgb]) {
+            tile.fill(match map.get(p).map(|t| t.shape()) {
+                Some(Shape::Open) => [100; 3],
+                Some(Shape::Wall) => [255; 3],
+                _ => [0; 3],
+            });
+        }
+        fn sprite_px(&self) -> usize {
+            1
+        }
+        fn citizen(&self, _: CitizenLook) -> Vec<u8> {
+            vec![255; 4]
+        }
+        fn animal(&self, _: Species, _: bool) -> Vec<u8> {
+            vec![255; 4]
+        }
+    }
+
+    fn drawn(map: &Map, z: i32, deep: bool) -> Vec<u8> {
+        let decor = vec![Decor::default(); (CHUNK * CHUNK) as usize];
+        let side = (CHUNK * Grey.px()) as usize;
+        let mut out = vec![0; side * side * 4];
+        draw_chunk(&Grey, map, &decor, z, deep, (0, 0), &mut out);
+        out
+    }
+
+    #[test]
+    fn the_deep_view_shows_the_second_level_down_darker_through_open_air_only() {
+        let map = open_over_open(true);
+        let flat = drawn(&map, 3, false);
+        assert!(flat.chunks(4).all(|p| p[..3] == [100; 3]));
+        let deep = drawn(&map, 3, true);
+        let want = (100 * DEEP_SHADE / 100) as u8;
+        assert!(deep.chunks(4).all(|p| p[..3] == [want; 3] && p[3] == 255));
+        assert_ne!(flat, deep);
+        let mut hidden = open_over_open(true);
+        for y in 0..CHUNK {
+            for x in 0..CHUNK {
+                hidden.set(Pos::new(x, y, 2), Tile::new(material::AIR, Shape::Open));
+            }
+        }
+        assert_eq!(
+            drawn(&hidden, 3, true),
+            drawn(&hidden, 3, false),
+            "unknown ground stays hidden"
+        );
+        assert_eq!(
+            drawn(&map, 1, true),
+            drawn(&map, 1, false),
+            "walls hide what is under them"
+        );
+    }
+
+    #[test]
+    fn the_deep_cache_notices_the_far_level_only_when_the_deep_view_is_on() {
+        let mut map = open_over_open(true);
+        let decor = vec![Decor::default(); (CHUNK * CHUNK) as usize];
+        for deep in [false, true] {
+            let mut cache = LevelCache::default();
+            assert_eq!(cache.dirty_chunks(&map, &decor, 3, deep), [(0, 0)]);
+            assert!(cache.dirty_chunks(&map, &decor, 3, deep).is_empty());
+            let at = Pos::new(4, 4, 1);
+            map.set(
+                at,
+                Tile::new(material::SOIL, Shape::Floor).with_revealed(true),
+            );
+            let now = cache.dirty_chunks(&map, &decor, 3, deep);
+            assert_eq!(now.len(), usize::from(deep), "deep {deep}");
+            map.set(
+                at,
+                Tile::new(material::STONE, Shape::Wall).with_revealed(true),
+            );
+            cache.dirty_chunks(&map, &decor, 3, deep);
+        }
+        let mut cache = LevelCache::default();
+        cache.dirty_chunks(&map, &decor, 3, false);
+        assert_eq!(
+            cache.dirty_chunks(&map, &decor, 3, true),
+            [(0, 0)],
+            "toggling redraws"
+        );
+        assert_eq!(cache.dirty_chunks(&map, &decor, 3, false), [(0, 0)]);
     }
 }

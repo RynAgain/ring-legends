@@ -7417,11 +7417,11 @@ mod tests {
         let sim = site_sim(&atlas, site, AREA, &plan);
         let lines = panel_lines(&sim, Panel::World);
         assert_eq!(lines[0].1, "World (F4)");
-        assert_eq!(
-            lines.len(),
-            atlas.settlements.len() + atlas.factions.len() + 1
-        );
         let map = sim.world.world_map();
+        // A town the history ruined belongs to no realm and is not listed.
+        let held: usize = map.factions.iter().map(|f| f.towns.len()).sum();
+        assert!(held < atlas.settlements.len());
+        assert_eq!(lines.len(), held + atlas.factions.len() + 1);
         let mut days: Vec<_> = map
             .days_away
             .iter()
@@ -7862,7 +7862,7 @@ mod tests {
         dispatch(&mut view, &mut sim, click(&rows, "Realms"));
         assert_eq!(view.legends.page(), legends::Page::Realms);
         let rows = side_rows(&sim, &view);
-        let realm = rows[2][0].0.expect("a realm name is a button");
+        let realm = rows[3][0].0.expect("a realm name is a button");
         dispatch(&mut view, &mut sim, realm);
         assert!(matches!(
             view.legends.page(),
@@ -9364,6 +9364,12 @@ mod tests {
         view.act(zone);
         assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Pasture)));
         view.act(zone);
+        assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Temple)));
+        view.act(zone);
+        assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Tavern)));
+        view.act(zone);
+        assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Jail)));
+        view.act(zone);
         assert_eq!(view.tool, Tool::Zone(None));
         assert!(!view.tool.paints());
         view.act(zone);
@@ -10622,8 +10628,8 @@ mod tests {
     }
 
     #[test]
-    fn f12_toggles_debug_and_the_key_table_has_forty_nine_bindings() {
-        assert_eq!(KEYS.len(), 49);
+    fn f12_toggles_debug_and_the_key_table_has_fifty_three_bindings() {
+        assert_eq!(KEYS.len(), 53);
         assert!(
             KEYS.iter()
                 .any(|k| (k.1, k.2) == (KeyCode::F12, Action::ToggleDebug))
@@ -10644,5 +10650,257 @@ mod tests {
         view.act(Action::Category(Category::Build));
         assert_eq!(view.category, Some(Category::Build));
         assert_eq!(view.tool, Tool::Select);
+    }
+
+    fn in_category(category: Category, tool: Tool) -> bool {
+        CATEGORIES
+            .iter()
+            .find(|c| c.0 == category)
+            .is_some_and(|c| c.2.iter().any(|&(t, _)| t == tool))
+    }
+
+    #[test]
+    fn replace_and_engrave_are_buttons_and_drags_send_their_orders() {
+        let area = Area::new(Pos::new(0, 0, 0), Pos::new(2, 2, 0));
+        let mut view = test_view();
+        assert!(in_category(Category::Build, Tool::Replace));
+        view.act(Action::Pick(Tool::Replace));
+        assert_eq!(view.tool, Tool::Replace);
+        assert!(view.tool.drags());
+        assert_eq!(view.command(area), Some(Command::PlanReplace { area }));
+        for on in [true, false] {
+            let tool = Tool::Engrave(on);
+            assert!(in_category(Category::Orders, tool));
+            view.act(Action::Pick(tool));
+            assert_eq!(view.tool, tool);
+            assert!(view.tool.drags());
+            assert_eq!(view.command(area), Some(Command::MarkEngrave { area, on }));
+        }
+        view.act(Action::Tool(Tool::Engrave(true)));
+        view.act(Action::Tool(Tool::Engrave(true)));
+        assert_eq!(
+            view.tool,
+            Tool::Engrave(false),
+            "the key flips engrave and unmark"
+        );
+        assert_eq!(Tool::Engrave(true).name(), "Engrave");
+        assert_eq!(Tool::Engrave(false).name(), "Unmark engraving");
+    }
+
+    #[test]
+    fn the_temple_tavern_and_jail_zones_and_the_depot_and_offering_place_are_buttons() {
+        let area = Area::new(Pos::new(0, 0, 0), Pos::new(1, 1, 0));
+        let mut view = test_view();
+        for kind in [ZoneKind::Temple, ZoneKind::Tavern, ZoneKind::Jail] {
+            let tool = Tool::Zone(Some(kind));
+            assert!(in_category(Category::Zones, tool), "{kind:?}");
+            view.act(Action::Pick(tool));
+            assert_eq!(view.tool, tool);
+            assert_eq!(
+                view.command(area),
+                Some(Command::SetZone {
+                    area,
+                    zone: Some(kind)
+                })
+            );
+        }
+        for furniture in [Furniture::Depot, Furniture::OfferingPlace] {
+            let tool = Tool::Build(Piece::Furniture(furniture));
+            assert!(PIECES.contains(&Piece::Furniture(furniture)));
+            assert!(in_category(Category::Build, tool), "{furniture:?}");
+            view.act(Action::Pick(tool));
+            assert_eq!(view.tool, tool);
+        }
+        assert_eq!(PIECES.len(), 26);
+    }
+
+    #[test]
+    fn the_two_and_a_half_d_toggle_is_a_button_and_the_backquote_key() {
+        assert!(
+            KEYS.iter()
+                .any(|k| (k.1, k.2) == (KeyCode::Backquote, Action::Toggle25d))
+        );
+        let mut view = test_view();
+        assert!(!view.deep);
+        view.act(Action::Toggle25d);
+        assert!(view.deep);
+        assert!(view.active(Action::Toggle25d));
+        view.act(Action::Toggle25d);
+        assert!(!view.deep);
+        assert!(!view.active(Action::Toggle25d));
+        let sim = new_sim(1, AREA);
+        assert!(
+            view.world_command(Action::Toggle25d, &sim.world).is_none(),
+            "a view change sends no command"
+        );
+    }
+
+    #[test]
+    fn the_posts_panel_lists_each_post_and_appoints_and_removes_by_click() {
+        let mut sim = new_sim(1, AREA);
+        let mut view = test_view();
+        view.act(Action::Panel(Panel::Posts));
+        assert_eq!(Post::ALL.len(), 6);
+        let lines: Vec<(Option<Action>, String)> = post_rows(&sim.world, view.post)
+            .into_iter()
+            .flatten()
+            .collect();
+        for post in Post::ALL.into_iter().filter(|p| p.appointable()) {
+            assert!(
+                lines
+                    .iter()
+                    .any(|(a, _)| *a == Some(Action::PickPost(post))),
+                "{post:?} is a button"
+            );
+        }
+        assert!(
+            !lines
+                .iter()
+                .any(|(a, _)| *a == Some(Action::PickPost(Post::Noble))),
+            "the noble is not the player's to appoint"
+        );
+        let post = Post::Sheriff;
+        view.act(Action::PickPost(post));
+        let who = sim.world.citizens().iter().next().unwrap().0;
+        let lines: Vec<(Option<Action>, String)> = post_rows(&sim.world, view.post)
+            .into_iter()
+            .flatten()
+            .collect();
+        assert!(
+            lines
+                .iter()
+                .any(|(a, _)| *a == Some(Action::Appoint(post, who)))
+        );
+        assert!(
+            !lines
+                .iter()
+                .any(|(a, _)| matches!(a, Some(Action::Dismiss(_))))
+        );
+        dispatch(&mut view, &mut sim, Action::Appoint(post, who));
+        sim.world.apply_pending();
+        assert_eq!(sim.world.holder(post), Some(who));
+        let lines: Vec<(Option<Action>, String)> = post_rows(&sim.world, view.post)
+            .into_iter()
+            .flatten()
+            .collect();
+        assert!(lines.iter().any(|(a, _)| *a == Some(Action::Dismiss(post))));
+        dispatch(&mut view, &mut sim, Action::Dismiss(post));
+        sim.world.apply_pending();
+        assert_eq!(sim.world.holder(post), None);
+    }
+
+    fn crime(solved: bool, fate: Option<sim::Fate>, culprit: CitizenId) -> sim::Crime {
+        sim::Crime {
+            id: 7,
+            kind: sim::CrimeKind::Theft,
+            tick: 0,
+            at: Pos::new(0, 0, 0),
+            culprit,
+            culprit_name: "Tester".to_string(),
+            victim: None,
+            witnesses: Vec::new(),
+            progress: 0,
+            solved,
+            fate,
+        }
+    }
+
+    #[test]
+    fn a_solved_crime_offers_jail_exile_and_pardon_and_each_click_sends_the_sentence() {
+        let sim = new_sim(1, AREA);
+        let who = sim.world.citizens().iter().next().unwrap().0;
+        let open = crime_rows(&sim.world, &crime(false, None, who));
+        let flat: Vec<_> = open.iter().flatten().collect();
+        assert!(flat.iter().any(|(_, l)| l == "Seen by no one"));
+        assert!(flat.iter().any(|(_, l)| l.contains("Appoint a sheriff")));
+        assert!(
+            !flat
+                .iter()
+                .any(|(a, _)| matches!(a, Some(Action::Sentence(..))))
+        );
+        let done = crime_rows(&sim.world, &crime(true, Some(sim::Fate::Pardoned), who));
+        assert!(
+            !done.iter().flatten().any(|(a, _)| a.is_some()),
+            "a judged crime has no buttons"
+        );
+        let rows = crime_rows(&sim.world, &crime(true, None, who));
+        let buttons: Vec<Action> = rows.iter().flatten().filter_map(|(a, _)| *a).collect();
+        assert_eq!(
+            buttons,
+            [
+                Action::Sentence(7, sim::Verdict::Exile),
+                Action::Sentence(7, sim::Verdict::Pardon)
+            ],
+            "with no cell free the jail lines are not buttons"
+        );
+        let labels: Vec<_> = rows.iter().flatten().map(|(_, l)| l.clone()).collect();
+        for days in sim::JAIL_CHOICES {
+            assert!(labels.contains(&format!("Jail {days} days")));
+        }
+        let view = test_view();
+        for verdict in [
+            sim::Verdict::Exile,
+            sim::Verdict::Pardon,
+            sim::Verdict::Jail(3),
+        ] {
+            assert_eq!(
+                view.world_command(Action::Sentence(7, verdict), &sim.world),
+                Some(Command::Sentence { crime: 7, verdict })
+            );
+        }
+    }
+
+    #[test]
+    fn the_justice_and_trade_panels_say_so_when_there_is_nothing_to_show() {
+        let sim = new_sim(1, AREA);
+        let justice = justice_rows(&sim.world, None);
+        assert!(justice.iter().flatten().any(|(_, l)| l == "No crimes"));
+        let trade = trade_rows(&sim.world);
+        assert!(
+            trade
+                .iter()
+                .flatten()
+                .any(|(_, l)| l == "No caravan at the depot")
+        );
+        assert!(!trade.iter().flatten().any(|(a, _)| a.is_some()));
+    }
+
+    #[test]
+    fn the_trade_buttons_send_their_commands_and_the_ban_toggle_flips() {
+        let sim = new_sim(1, AREA);
+        let view = test_view();
+        let wood = sim::material::WOOD;
+        for (side, add) in [
+            (sim::TradeSide::Ask, true),
+            (sim::TradeSide::Give, true),
+            (sim::TradeSide::Ask, false),
+        ] {
+            assert_eq!(
+                view.world_command(Action::TradeLot(side, wood, add), &sim.world),
+                Some(Command::TradeLot {
+                    side,
+                    material: wood,
+                    add
+                })
+            );
+        }
+        assert_eq!(
+            view.world_command(Action::TradeClear, &sim.world),
+            Some(Command::TradeClear)
+        );
+        assert_eq!(
+            view.world_command(Action::TradeAccept, &sim.world),
+            Some(Command::TradeAccept)
+        );
+        assert_eq!(
+            view.world_command(Action::RefuseDemand, &sim.world),
+            Some(Command::RefuseDemand)
+        );
+        assert_eq!(
+            view.world_command(Action::ToggleBans, &sim.world),
+            Some(Command::AllowBans {
+                on: !sim.world.allows_bans()
+            })
+        );
     }
 }

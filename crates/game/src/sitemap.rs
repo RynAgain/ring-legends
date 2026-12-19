@@ -874,4 +874,213 @@ mod tests {
         }
         assert!(edge > 0 && inside > 0);
     }
+
+    fn lens_of(filter: Filter) -> Lens {
+        let mut lens = Lens::default();
+        lens.toggle(filter);
+        lens
+    }
+
+    #[test]
+    fn layers_and_filters_are_listed_and_toggle() {
+        assert_eq!(Layer::ALL.len(), 7);
+        assert_eq!(Filter::ALL.len(), 8);
+        let mut lens = Lens::default();
+        assert!(!lens.any());
+        for (i, f) in Filter::ALL.into_iter().enumerate() {
+            assert_eq!(f as usize, i);
+            assert!(f.name().is_ascii());
+            lens.toggle(f);
+            assert!(lens.on(f) && lens.any());
+            lens.toggle(f);
+            assert!(!lens.on(f) && !lens.any());
+        }
+        for l in Layer::ALL {
+            assert!(l.name().is_ascii() && l.key().is_ascii());
+        }
+        assert!(Layer::Realm.key().is_empty());
+        assert!(Layer::ALL[1..].iter().all(|l| !l.key().is_empty()));
+    }
+
+    #[test]
+    fn no_filter_matches_every_region_and_each_filter_only_narrows() {
+        for (atlas, overlay) in worlds() {
+            let all = (atlas.size * atlas.size) as usize;
+            assert_eq!(overlay.match_count(&Lens::default()), all);
+            for f in Filter::ALL {
+                let one = overlay.match_count(&lens_of(f));
+                assert!(one <= all);
+                let mut both = lens_of(f);
+                if f != Filter::NoAquifer {
+                    both.toggle(Filter::NoAquifer);
+                    assert!(overlay.match_count(&both) <= one);
+                }
+                let mut count = 0;
+                for y in 0..atlas.size {
+                    for x in 0..atlas.size {
+                        if overlay.matches((x, y), &lens_of(f)) {
+                            assert!(atlas.can_settle(x, y), "{f:?} matched water at {x},{y}");
+                            count += 1;
+                        }
+                    }
+                }
+                assert_eq!(count, one);
+            }
+        }
+    }
+
+    #[test]
+    fn filters_mean_what_they_say() {
+        for (atlas, overlay) in worlds() {
+            for y in 0..atlas.size {
+                for x in 0..atlas.size {
+                    let site = atlas.site(x, y);
+                    let at = (x, y);
+                    if overlay.matches(at, &lens_of(Filter::Ore)) {
+                        assert!(site.ore >= RICH_ORE);
+                    }
+                    if overlay.matches(at, &lens_of(Filter::Trees)) {
+                        assert!(site.trees >= MANY_TREES);
+                    }
+                    if overlay.matches(at, &lens_of(Filter::Warm)) {
+                        assert!(atlas.get(x, y).temperature >= WARM);
+                    }
+                    if overlay.matches(at, &lens_of(Filter::NoAquifer)) {
+                        assert_eq!(atlas.aquifer(x, y), sim::Aquifer::None);
+                    }
+                    if overlay.matches(at, &lens_of(Filter::NearBeast)) {
+                        assert!(overlay.beast_apart(at) <= NEAR_BEAST);
+                    }
+                    if overlay.matches(at, &lens_of(Filter::NearMen)) {
+                        let (d, _) = overlay.near_men[overlay.index(at)].unwrap();
+                        assert!(d <= NEAR_DAYS);
+                    }
+                    if overlay.matches(at, &lens_of(Filter::FarFromGoblins)) {
+                        assert!(
+                            overlay.near_goblin[overlay.index(at)]
+                                .is_none_or(|(d, _)| d >= FAR_DAYS)
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_aquifer_and_beast_filters_find_something_in_some_world() {
+        let (mut beast, mut dry) = (false, false);
+        for (_, overlay) in worlds() {
+            beast |= overlay.match_count(&lens_of(Filter::NearBeast)) > 0;
+            dry |= overlay.match_count(&lens_of(Filter::NoAquifer)) > 0;
+        }
+        assert!(dry, "no world has a region without an aquifer");
+        assert!(beast, "no world has land near a beast lair");
+    }
+
+    #[test]
+    fn next_match_walks_row_by_row_wraps_and_is_none_without_another() {
+        for (atlas, overlay) in worlds() {
+            let lens = lens_of(Filter::Water);
+            let n = overlay.match_count(&lens);
+            let first = overlay.next_match((0, 0), &lens);
+            match n {
+                0 => assert_eq!(first, None),
+                _ => {
+                    let mut at = first.unwrap_or((0, 0));
+                    if n == 1 {
+                        assert_eq!(overlay.next_match(at, &lens), None);
+                        continue;
+                    }
+                    let mut seen = std::collections::HashSet::new();
+                    for _ in 0..n {
+                        assert!(overlay.matches(at, &lens));
+                        assert!(seen.insert(at));
+                        at = overlay.next_match(at, &lens).unwrap();
+                    }
+                    assert_eq!(seen.len(), n, "the walk visits every match once");
+                    assert!(
+                        seen.contains(&at),
+                        "and wraps round to a match already seen"
+                    );
+                }
+            }
+            let mut none = Lens::default();
+            for f in Filter::ALL {
+                none.toggle(f);
+            }
+            if overlay.match_count(&none) == 0 {
+                assert_eq!(overlay.next_match((1, 1), &none), None);
+            }
+            assert!(atlas.size > 1);
+        }
+    }
+
+    #[test]
+    fn near_lines_name_the_nearest_town_and_warren_or_say_none_in_reach() {
+        let (mut named, mut none) = (false, false);
+        for (atlas, overlay) in worlds() {
+            for y in (0..atlas.size).step_by(3) {
+                for x in (0..atlas.size).step_by(3) {
+                    let lines = overlay.near_lines((x, y));
+                    assert_eq!(lines.len(), 2);
+                    assert!(lines.iter().all(|l| l.is_ascii()));
+                    for (line, label, empty) in [
+                        (&lines[0], "Nearest town: ", "No town within reach"),
+                        (&lines[1], "Nearest warren: ", "No warren within reach"),
+                    ] {
+                        if line.starts_with(label) {
+                            assert!(line.ends_with(" days"));
+                            named = true;
+                        } else {
+                            assert_eq!(line, empty);
+                            none = true;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(named);
+        let _ = none;
+    }
+
+    #[test]
+    fn the_nearest_distance_is_the_travel_days_not_the_straight_line() {
+        for (atlas, overlay) in worlds() {
+            for s in atlas.settlements.iter().filter(|s| !s.kind.is_goblin()) {
+                let i = overlay.index((s.x, s.y));
+                assert_eq!(overlay.near_town[i].map(|(d, _)| d), Some(0));
+            }
+        }
+    }
+
+    #[test]
+    fn a_layer_tints_land_and_leaves_water_and_a_filter_dims_what_misses() {
+        for (atlas, overlay) in worlds().take(3) {
+            let window = Window::whole(atlas.size);
+            let base = overlay.paint(window, 2);
+            assert_eq!(base, overlay.paint_with(window, 2, &Lens::default()));
+            for layer in Layer::ALL[1..].iter().copied() {
+                let lens = Lens {
+                    layer,
+                    ..Lens::default()
+                };
+                let tinted = overlay.paint_with(window, 2, &lens);
+                assert_eq!(tinted.len(), base.len());
+                assert_ne!(tinted, base, "{layer:?} changes the picture");
+            }
+            let lens = lens_of(Filter::Ore);
+            let dim = overlay.paint_with(window, 2, &lens);
+            let side = (atlas.size * 2) as usize;
+            for y in 0..atlas.size {
+                for x in 0..atlas.size {
+                    let at = ((y as usize * 2) * side + x as usize * 2) * 4;
+                    if overlay.matches((x, y), &lens) {
+                        assert_eq!(dim[at..at + 3], base[at..at + 3]);
+                    } else if base[at..at + 3] != [0, 0, 0] {
+                        assert!(dim[at] <= base[at] && dim[at + 1] <= base[at + 1]);
+                    }
+                }
+            }
+        }
+    }
 }

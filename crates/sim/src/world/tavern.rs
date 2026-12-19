@@ -85,7 +85,7 @@ impl World {
                 continue;
             }
             let roll = hash(self.tick ^ REVEL_SALT, 40, i64::from(cid.index()), 0);
-            if roll % 3 != 0 {
+            if !roll.is_multiple_of(3) {
                 continue;
             }
             let start = c.pos;
@@ -275,4 +275,129 @@ impl World {
 /// presence (about 1 to 20).
 fn performer_score(crafting: u8, presence: i32) -> u8 {
     ((i32::from(crafting) + presence.max(0)) / 8).clamp(0, 5) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ATLAS_SIZES, Area, Atlas, Command, Home, Map, material};
+
+    const Z: i32 = 10;
+
+    fn folk(n: usize, tavern: bool) -> World {
+        let a = Atlas::generate(3, ATLAS_SIZES[0]);
+        let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
+        w.set_migration(false);
+        w.set_people(a.people.clone());
+        for (i, &p) in a.people.adults_at(Home::Town(1)).iter().take(n).enumerate() {
+            w.submit(Command::SpawnPerson {
+                at: Pos::new(3 + i as i32, 3, Z),
+                person: p,
+            });
+        }
+        for m in [material::FOOD, material::DRINK] {
+            w.submit(Command::AddGoods {
+                at: Pos::new(5, 8, Z),
+                material: m,
+                amount: 3000,
+            });
+        }
+        if tavern {
+            w.submit(Command::SetZone {
+                area: Area::new(Pos::new(9, 9, Z), Pos::new(11, 10, Z)),
+                zone: Some(ZoneKind::Tavern),
+            });
+        }
+        w.step();
+        w
+    }
+
+    fn performed(w: &mut World, ticks: u64) -> Vec<(u16, u8)> {
+        let mut out = Vec::new();
+        for _ in 0..ticks {
+            w.step();
+            assert_eq!(w.check_invariants(), Ok(()));
+            for e in w.events() {
+                if let Event::Performed { form, audience, .. } = *e {
+                    out.push((form, audience));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn nobody_revels_without_a_tavern() {
+        let mut w = folk(3, false);
+        assert!(w.tavern_spots().is_empty());
+        for _ in 0..REVEL_EVERY * 3 {
+            w.step();
+            assert!(w.citizens.iter().all(|(_, c)| c.revel.is_none()));
+        }
+    }
+
+    #[test]
+    fn a_lone_reveler_never_performs() {
+        let mut w = folk(1, true);
+        assert!(performed(&mut w, REVEL_EVERY * 4).is_empty());
+        let (_, c) = w.citizens.iter().next().unwrap();
+        assert!(c.revelry.last > 0, "they did go");
+    }
+
+    #[test]
+    fn revelers_together_perform_and_dance_or_poem_need_no_instrument() {
+        let mut w = folk(4, true);
+        let shows = performed(&mut w, REVEL_EVERY * 8);
+        assert!(!shows.is_empty(), "no performance in eight revel periods");
+        for (form, audience) in shows {
+            assert!(audience >= 1);
+            assert!(w.people.arts[usize::from(form)].instrument.is_none());
+        }
+        assert!(
+            w.citizens
+                .iter()
+                .any(|(_, c)| c.revelry.show.is_some() && c.revelry.heard > 0)
+        );
+    }
+
+    #[test]
+    fn a_reveler_goes_back_to_normal_after_the_revel() {
+        let mut w = folk(2, true);
+        for _ in 0..REVEL_EVERY * 4 {
+            w.step();
+        }
+        assert!(
+            w.citizens
+                .iter()
+                .any(|(_, c)| c.revelry.last > 0 && c.revel.is_none())
+        );
+    }
+
+    #[test]
+    fn performer_scores_are_in_range_and_rise_with_skill() {
+        assert_eq!(performer_score(0, 0), 0);
+        assert!(performer_score(20, 20) <= 5);
+        assert!(performer_score(10, 10) > performer_score(0, 10));
+        assert_eq!(NOTABLE_SCORE, 4);
+    }
+
+    #[test]
+    fn revelry_is_in_the_hash_and_the_save() {
+        let mut w = folk(3, true);
+        let before = w.state_hash();
+        performed(&mut w, REVEL_EVERY * 3);
+        assert_ne!(w.state_hash(), before);
+        let loaded = World::load_bytes(&w.save_bytes()).unwrap();
+        assert_eq!(loaded.state_hash(), w.state_hash());
+        let (id, c) = w.citizens.iter().next().unwrap();
+        assert_eq!(loaded.citizens.get(id).unwrap().revelry, c.revelry);
+    }
+
+    #[test]
+    fn tavern_spots_are_walkable_tiles_of_tavern_zones_only() {
+        let w = folk(1, true);
+        let spots = w.tavern_spots();
+        assert_eq!(spots.len(), 6);
+        assert!(spots.iter().all(|&p| w.map.walkable(p)));
+    }
 }

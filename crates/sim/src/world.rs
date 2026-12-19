@@ -973,6 +973,7 @@ impl World {
         self.work();
         self.update_mood();
         self.update_justice();
+        self.clear_lost_posts();
         self.tick += 1;
         if self.tick.is_multiple_of(DAY_TICKS) {
             self.pass_day();

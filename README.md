@@ -4,7 +4,7 @@ A colony simulation game in a living, simulated world, written in Rust. Run a se
 
 Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
 
-> **Status: early development.** The colony loop and the first parts of the world are in, and the game runs. It is not yet a finished game: the colony loop (M2) is in, with injuries, doctors and lifespans from M3 started, but war is not, and save formats change often (save version 34). See [In development](#in-development) for what is still to come and [Roadmap](#roadmap).
+> **Status: early development.** The colony loop, the living world and the first parts of society are in, and the game runs. It is not yet a finished game: M2, M3 and M4 are done and M5 (society) is partly in, but books, war and machines are not, and save formats change often (save version 35). The next release is 0.3.0, pending. See [In development](#in-development) for what is still to come and [Roadmap](#roadmap).
 
 ## Why another colony game?
 
@@ -31,7 +31,11 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 - **Animals:** wild herds that roam and migrate, hunting, butchering and curing, taming, grazing around home and breeding. Husbandry: tame animals get hungry and need pasture or hay, and give milk, wool and eggs; industries turn hide, cloth and leather into goods.
 - **Weather:** daily weather (rain, storms, snow, and lakes that freeze) that shows on the top line and slows walkers in snow.
 - **Caverns:** up to three sealed cavern layers under a site, with their own plants and animals, and an alert when miners break in.
-- **Site finder:** map layers (Realm, Ore, Trees, Water, Warmth, Danger), a finder with six filters and a Next match button, and a panel that gives the climate in words, the soil, plants and animals, and the days to the nearest town and goblin warren.
+- **Site finder:** map layers (Realm, Ore, Trees, Water, Warmth, Danger, Ley), a finder with eight filters (including near a beast lair and no aquifer) and a Next match button, and a panel that gives the climate in words, the soil, plants and animals, and the days to the nearest town and goblin warren.
+- **Deep world (M4):** two deep rock levels under every site with magma that flows and cools to obsidian, aquifers that seep into digging, ley lines and corruption, megabeasts with lairs, and a history that keeps running: once a year the world's wars, ruins and deeds play on in the background, and the news log tells what the colony hears of.
+- **Legends:** the history screen (`F8`) lists what the colony knows with search, filters and clickable names; masterworks and engravings (Engrave order on natural stone) add to the colony's own record.
+- **Colony tools:** replace a wall or floor in place (Build, Replace), and a 2.5D view (`` ` ``) that shows the level two below through open air.
+- **Society (M5, partial):** posts you appoint (leader, manager, bookkeeper, broker and sheriff, `4`), petitions from walkers at the gate, a trade depot where caravans come to trade with a broker (`5`), nobles who arrive as the colony grows rich and make demands, crime and justice with a sheriff, a jail, exile and pardon (`6`), temples and prayer, taverns with revels and performers, and a wealth meter. Diplomacy, guilds, visitors and vaults are not in yet.
 - **Minds:** attributes, moods, thoughts and stress, and relationships between citizens.
 - **Saves:** quicksave, autosave and load, by world and colony.
 
@@ -39,9 +43,9 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 
 Not built yet:
 
-- **World:** deeper world history.
-- **Colony:** replacing a wall or floor in place.
-- **View:** a cutaway 2.5D view.
+- **Society:** diplomacy beyond envoys, guilds, visitors and vaults (the rest of M5).
+- **Books:** writing, copying, libraries and lost knowledge (M6).
+- **War:** squads, sieges and raids that never stall (M7).
 
 ## Roadmap
 
@@ -52,9 +56,9 @@ The full plan, with exit criteria for each milestone, is in [docs/design/08-road
 | M0 | Headless core | Done |
 | M1 | First pixels | Done |
 | M2 | Colony loop | Done: priorities grid, burrows, fire, fluids, compost, multi-tile workshops, barrels and mud; cave-ins still to come |
-| M3 | Living people: skills, moods, relationships, children and aging, health | Mostly in: lifespans, injuries, doctors, a hospital zone, attributes, moods and thoughts, relationships and husbandry |
-| M4 | Worldgen and history: five peoples, history, migrants, weather | Started: weather, caverns, the site finder and map layers are in; deeper history is not |
-| M5 | Society: nobles, justice, religion, taverns, trade and diplomacy | |
+| M3 | Living people: skills, moods, relationships, children and aging, health | Done: lifespans, injuries, doctors, a hospital zone, attributes, moods and thoughts, relationships and husbandry |
+| M4 | Worldgen and history: five peoples, history, migrants, weather | Done: weather, caverns, deep rock, magma and aquifers, ley, megabeasts, the site finder and map layers, history that runs in play, legends and replace |
+| M5 | Society: nobles, justice, religion, taverns, trade and diplomacy | Partly in: posts, petitions, trade, nobles, justice, religion and taverns; diplomacy, guilds, visitors and vaults are not |
 | M6 | Books: writing, copying, libraries, lost knowledge | |
 | M7 | Threats and war: squads, raids and sieges that never stall | |
 | M8 | Machines and fluids: power, conveyors, mills, lifts, logic | |
@@ -98,6 +102,9 @@ The title screen starts a **New world**: pick a seed and a world size, then a si
 | Menu button, `Esc` | Menu: Save, Load, Settings, Help, Debug, Title screen. `Esc` steps back one level, and opens the menu when there is nothing to step back from |
 | `F12` | Show or hide debug details (tile coordinates, ids) |
 | Citizen card | Click a citizen for their card: injuries, needs, skills and labors; toggle Doctor there |
+| `4`, `5`, `6` | Posts, trade and justice panels |
+| `F8`, `F10` | History (legends) and the news log |
+| `` ` `` (Backquote) | 2.5D view: show the level two below through open air |
 | `F2`, `F3`, `F4` | Citizen list (click a citizen to select and centre on them), stock, world (towns, how many days away and which way) |
 | Right click | Cancel the drag, or back to Select |
 | Wheel, `G` / `Z` | Zoom; type a level or zoom percent |
@@ -109,8 +116,8 @@ The title screen starts a **New world**: pick a seed and a world size, then a si
 | `-` / `=`, `O`, `T` | Priority for new designations, ore or vein selection, box or paint |
 | `K`, `L` | Mark or clear stockpile tiles |
 | `Y`, `]`, `C` | Stamp tool, next stamp, capture a stamp. With the stamp tool, `R` rotates and `F` mirrors |
-| `Q` | Build; press again for the next piece: bed, workshops, wall, chair, table |
-| `I`, `J` | Zones (bedroom, dormitory, clear); give a bedroom to the selected citizen |
+| `Q` | Build; press again for the next piece: bed, workshops, wall, chair, table, depot, offering place. The Build tray also has Replace, to swap a wall or floor for new material, and the Orders tray has Engrave |
+| `I`, `J` | Zones (bedroom, dormitory, hospital, pasture, temple, tavern, jail, clear); give a bedroom to the selected citizen |
 | Shift `X`, Shift `F`, Shift `T` | Fell trees, farm plots, animal orders (tame, slaughter, clear) |
 | Shift `=` / `-`, Shift `]` / `[`, Shift `R` | Workshop orders, standing order, next recipe |
 | Shift `J`, Shift `K` / `L` | Workshop profile; link input or product stockpiles |

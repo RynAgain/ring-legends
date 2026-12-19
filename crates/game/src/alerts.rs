@@ -883,9 +883,16 @@ mod tests {
             watch
                 .alerts(w)
                 .iter()
-                .filter(|a| a.text == "Died of thirst")
+                .filter(|a| a.text.starts_with("Died of "))
                 .count()
         };
+        // The one dying of thirst breaks and may bleed the other to death.
+        let first = watch
+            .alerts(&w)
+            .iter()
+            .filter(|a| a.text == "Died of thirst")
+            .count();
+        assert_eq!(first, 1);
         assert_eq!(deaths(&watch, &w), 2);
         run(&mut w, &mut watch, DEATH_SHOWN);
         assert_eq!(deaths(&watch, &w), 0);
@@ -1170,6 +1177,28 @@ mod tests {
             Settings::default()
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn there_are_sixteen_kinds_each_with_its_own_ascii_label_and_the_new_ones_never_pause() {
+        assert_eq!(Kind::ALL.len(), 16);
+        let mut labels: Vec<_> = Kind::ALL.iter().map(|k| k.label()).collect();
+        assert!(labels.iter().all(|l| l.is_ascii() && !l.is_empty()));
+        labels.sort_unstable();
+        labels.dedup();
+        assert_eq!(labels.len(), 16, "labels are distinct");
+        for (i, kind) in Kind::ALL.into_iter().enumerate() {
+            assert_eq!(kind as usize, i, "ALL is in declaration order");
+        }
+        for kind in [
+            Kind::PostEmpty,
+            Kind::Noble,
+            Kind::Crime,
+            Kind::Cavern,
+            Kind::Afar,
+        ] {
+            assert!(!kind.urgent() && !kind.can_pause(), "{kind:?}");
+        }
     }
 }
 

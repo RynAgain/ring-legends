@@ -36,6 +36,16 @@ fn goods(w: &mut World, at: Pos, material: MaterialId, amount: u16) {
     });
 }
 
+/// A manager lifts the cap on standing orders.
+fn appoint_manager(w: &mut World) {
+    w.step();
+    let citizen = w.citizens().iter().next().expect("a citizen").0;
+    w.submit(Command::Appoint {
+        post: sim::Post::Manager,
+        citizen,
+    });
+}
+
 fn shop(w: &mut World, kind: WorkshopKind) {
     w.submit(Command::PlaceFurniture {
         area: Area::single(SHOP),
@@ -104,6 +114,7 @@ fn a_carpenter_makes_one_item_per_order_from_wood() {
 #[test]
 fn haulers_carry_items_to_stockpile_tiles_until_each_is_full() {
     let mut w = room(6, 6);
+    appoint_manager(&mut w);
     shop(&mut w, WorkshopKind::Carpenter);
     w.submit(Command::SetOrders {
         at: SHOP,
@@ -273,6 +284,7 @@ fn quality_rolls_follow_the_table_and_vary_between_items() {
     assert_eq!(Quality::from_roll(250), Quality::Masterwork);
 
     let mut w = room(2, 30);
+    appoint_manager(&mut w);
     shop(&mut w, WorkshopKind::Carpenter);
     w.submit(Command::SetOrders {
         at: SHOP,

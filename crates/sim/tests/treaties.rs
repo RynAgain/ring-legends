@@ -367,6 +367,11 @@ fn a_trade_treaty_brings_a_caravan_each_season_that_leaves_goods_and_goes_home()
         ends: u64::MAX,
     };
     let mut world = colony(&a, 20, vec![treaty]);
+    let broker = world.citizens().iter().next().expect("a citizen").0;
+    world.submit(Command::Appoint {
+        post: sim::Post::Broker,
+        citizen: broker,
+    });
     let faction = usize::from(treaty.faction);
     let wood = stock(&world, material::WOOD);
     let mut set_out = None;
