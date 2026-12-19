@@ -1,0 +1,724 @@
+//! The deeds of the history, once a year after the quiet work of
+//! worldgen: figures want things and hold grudges, realms go to war over
+//! them, towns are ruined and settled again, and great works are made,
+//! taken and lost. All of it is abstract: no armies, only the size of
+//! towns and the real people who die (see 02, History).
+
+use std::collections::BTreeSet;
+
+use super::*;
+use crate::LifeStage;
+use crate::lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Ruin, War, Work};
+use crate::rule::Succeeded;
+
+/// Towns of two realms this near may fight.
+const WAR_REACH: u32 = 30;
+/// Years after a peace before the same two realms may fight again.
+const TRUCE: i32 = 20;
+const LONGEST_WAR: i32 = 10;
+/// Years a ruin lies empty before anyone comes back.
+const RUIN_WAIT: i32 = 8;
+const MOST_GRUDGES: usize = 64;
+const EPITHETS: [&str; 12] = [
+    "Silver", "Winter", "Ember", "Oath", "Dawn", "Hollow", "Thorn", "Iron", "Star", "Ash", "Grief",
+    "Moon",
+];
+
+/// One year of deeds. `seated` holds the rulers who took a seat this year
+/// and grows with any that take one because of what happens here.
+pub(super) fn year_of_deeds(atlas: &mut Atlas, mut seated: Vec<Succeeded>) {
+    let year = atlas.people.year;
+    let mut rng = Rng::mixed(hash(atlas.history_seed, 60, i64::from(year), 0));
+    drop_stale(atlas);
+    wars(atlas, &mut rng, &mut seated);
+    betrayals(atlas, &mut rng, &mut seated);
+    reclaim_ruins(atlas, &mut rng);
+    make_works(atlas, &mut rng);
+    move_works(atlas, &mut rng);
+    rival_grudges(atlas, &seated);
+    choose_goals(atlas, &mut rng);
+}
+
+fn apart(a: &Settlement, b: &Settlement) -> u32 {
+    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
+}
+
+fn realm_of(atlas: &Atlas, who: PersonId) -> Option<FactionId> {
+    match atlas.people.get(who).allegiance {
+        Allegiance::Faction(f) => Some(f),
+        _ => None,
+    }
+}
+
+fn grown_and_alive(atlas: &Atlas, who: PersonId) -> bool {
+    let p = atlas.people.get(who);
+    p.alive() && p.stage(atlas.people.year) >= LifeStage::Adult
+}
+
+fn is_ruler(atlas: &Atlas, who: PersonId) -> bool {
+    atlas.factions.iter().any(|f| f.ruler == Some(who))
+}
+
+fn ruler_of(atlas: &Atlas, realm: FactionId) -> Option<PersonId> {
+    atlas.factions[usize::from(realm)]
+        .ruler
+        .filter(|&r| atlas.people.get(r).alive())
+}
+
+fn add_grudge(atlas: &mut Atlas, holder: PersonId, against: PersonId, cause: Cause) {
+    let year = atlas.people.year;
+    let lore = &mut atlas.people.lore;
+    if holder == against
+        || lore
+            .grudges
+            .iter()
+            .any(|g| g.holder == holder && g.against == against)
+    {
+        return;
+    }
+    if lore.grudges.len() >= MOST_GRUDGES {
+        lore.grudges.remove(0);
+    }
+    lore.grudges.push(Grudge {
+        holder,
+        against,
+        cause,
+        since: year,
+    });
+}
+
+/// Forgets figures who died and wishes that came true or lost their point.
+fn drop_stale(atlas: &mut Atlas) {
+    let people = &atlas.people;
+    let alive = |p: PersonId| people.get(p).alive();
+    let ruling = |p: PersonId| atlas.factions.iter().any(|f| f.ruler == Some(p));
+    let ruins = &people.lore.ruins;
+    let keep = |g: &Goal| {
+        alive(g.who)
+            && match g.kind {
+                GoalKind::GainSeat { .. } => !ruling(g.who),
+                GoalKind::Avenge { target } => alive(target),
+                GoalKind::Reclaim { place } => ruins.iter().any(|r| r.place == place),
+                GoalKind::GreatWork => true,
+            }
+    };
+    let goals: Vec<Goal> = people.lore.goals.iter().copied().filter(keep).collect();
+    let grudges: Vec<Grudge> = people
+        .lore
+        .grudges
+        .iter()
+        .copied()
+        .filter(|g| alive(g.holder) && alive(g.against))
+        .collect();
+    atlas.people.lore.goals = goals;
+    atlas.people.lore.grudges = grudges;
+}
+
+/// Kin of a ruler who lost the seat to someone else hold it against them.
+fn rival_grudges(atlas: &mut Atlas, seated: &[Succeeded]) {
+    for s in seated {
+        let rivals: Vec<PersonId> = atlas
+            .people
+            .family(s.old)
+            .into_iter()
+            .filter(|&k| k != s.new && k != s.old && grown_and_alive(atlas, k))
+            .filter(|&k| realm_of(atlas, k) == Some(s.faction))
+            .take(2)
+            .collect();
+        for k in rivals {
+            add_grudge(atlas, k, s.new, Cause::RivalCrowned);
+        }
+    }
+}
+
+/// Who might want something: rulers, named heirs, the ring's holder,
+/// whoever holds a grudge, and now and then the long-lived.
+fn figures(atlas: &Atlas) -> BTreeSet<PersonId> {
+    let mut out: BTreeSet<PersonId> = BTreeSet::new();
+    for f in &atlas.factions {
+        out.extend(f.ruler);
+        out.extend(f.named_heir);
+    }
+    out.extend(atlas.people.ring);
+    out.extend(atlas.people.lore.grudges.iter().map(|g| g.holder));
+    if atlas.people.year % 10 == 0 {
+        let year = atlas.people.year;
+        let old = atlas.people.living().into_iter().filter(|&id| {
+            let p = atlas.people.get(id);
+            !p.demon && p.age(year) >= p.folk.old_age()
+        });
+        out.extend(old.take(4));
+    }
+    out.retain(|&p| grown_and_alive(atlas, p));
+    out
+}
+
+fn works_wanted(atlas: &Atlas) -> usize {
+    atlas.factions.len() + 2
+}
+
+fn choose_goals(atlas: &mut Atlas, rng: &mut Rng) {
+    let year = atlas.people.year;
+    for who in figures(atlas) {
+        if atlas.people.lore.goal_of(who).is_some() {
+            continue;
+        }
+        let lore = &atlas.people.lore;
+        let realm = realm_of(atlas, who);
+        let mut options: Vec<GoalKind> = Vec::new();
+        let grudge = lore.grudges.iter().find(|g| g.holder == who);
+        if let Some(g) = grudge {
+            options.push(GoalKind::Avenge { target: g.against });
+        }
+        if let Some(r) = realm {
+            let ruler = ruler_of(atlas, r);
+            let heir = atlas.factions[usize::from(r)].named_heir == Some(who);
+            let rival = grudge.is_some_and(|g| Some(g.against) == ruler);
+            if ruler.is_some_and(|k| k != who) && (heir || rival) {
+                options.push(GoalKind::GainSeat { realm: r });
+            }
+            if let Some(ruin) = lore.ruins.iter().find(|ruin| ruin.was == r) {
+                options.push(GoalKind::Reclaim { place: ruin.place });
+            }
+        }
+        let planned = lore
+            .goals
+            .iter()
+            .filter(|g| g.kind == GoalKind::GreatWork)
+            .count();
+        if lore.artifacts.len() + planned < works_wanted(atlas) {
+            options.push(GoalKind::GreatWork);
+        }
+        if options.is_empty() {
+            continue;
+        }
+        let kind = options[rng.range_i32(0, options.len() as i32) as usize];
+        atlas.people.lore.goals.push(Goal {
+            who,
+            kind,
+            since: year,
+        });
+    }
+}
+
+// ---- wars ----
+
+/// Realm pairs where someone holds a grudge or an oath of vengeance.
+fn bitter_pairs(atlas: &Atlas) -> BTreeSet<(FactionId, FactionId)> {
+    let lore = &atlas.people.lore;
+    let mut pairs = BTreeSet::new();
+    let mut note = |a: PersonId, b: PersonId| {
+        if let (Some(x), Some(y)) = (realm_of(atlas, a), realm_of(atlas, b))
+            && x != y
+        {
+            pairs.insert((x.min(y), x.max(y)));
+        }
+    };
+    for g in &lore.grudges {
+        note(g.holder, g.against);
+    }
+    for g in &lore.goals {
+        if let GoalKind::Avenge { target } = g.kind {
+            note(g.who, target);
+        }
+    }
+    pairs
+}
+
+fn war_odds(rel: i8, bitter: bool) -> f32 {
+    let base = match rel {
+        ..=-51 => 0.012,
+        -50..=-11 => 0.004,
+        -10..=-1 => 0.001,
+        _ => 0.0,
+    };
+    base + if bitter { 0.03 } else { 0.0 }
+}
+
+/// The two nearest towns of two realms, if they are within reach.
+fn nearest_towns(
+    atlas: &Atlas,
+    a: FactionId,
+    b: FactionId,
+) -> Option<(SettlementId, SettlementId)> {
+    let towns = |f: FactionId| &atlas.factions[usize::from(f)].towns;
+    let mut best: Option<(u32, SettlementId, SettlementId)> = None;
+    for &p in towns(a) {
+        for &q in towns(b) {
+            let d = apart(
+                &atlas.settlements[usize::from(p)],
+                &atlas.settlements[usize::from(q)],
+            );
+            if d <= WAR_REACH && best.is_none_or(|(bd, ..)| d < bd) {
+                best = Some((d, p, q));
+            }
+        }
+    }
+    best.map(|(_, p, q)| (p, q))
+}
+
+fn wars(atlas: &mut Atlas, rng: &mut Rng, seated: &mut Vec<Succeeded>) {
+    declare_wars(atlas, rng);
+    for war in atlas.people.lore.wars.clone() {
+        battle(atlas, rng, war, seated);
+        let years = atlas.people.year - war.since;
+        if years >= LONGEST_WAR || (years >= 2 && rng.chance(0.3)) {
+            make_peace(atlas, war);
+        }
+    }
+}
+
+fn declare_wars(atlas: &mut Atlas, rng: &mut Rng) {
+    let year = atlas.people.year;
+    let bitter = bitter_pairs(atlas);
+    let realms = atlas.factions.len() as FactionId;
+    for a in 0..realms {
+        for b in a + 1..realms {
+            let odds = war_odds(atlas.relations.get(a, b), bitter.contains(&(a, b)));
+            if odds <= 0.0 || !rng.chance(odds) {
+                continue;
+            }
+            let lore = &atlas.people.lore;
+            let rested = lore
+                .peaces
+                .iter()
+                .all(|&(x, y, when)| (x, y) != (a, b) || year - when >= TRUCE);
+            if lore.at_war(a) || lore.at_war(b) || !rested || nearest_towns(atlas, a, b).is_none() {
+                continue;
+            }
+            let (realm, against) = if rng.chance(0.5) { (a, b) } else { (b, a) };
+            atlas.people.lore.wars.push(War {
+                a: realm,
+                b: against,
+                since: year,
+                battles: 0,
+            });
+            atlas
+                .people
+                .history
+                .push(year, Happened::WarDeclared { realm, against });
+        }
+    }
+}
+
+fn make_peace(atlas: &mut Atlas, war: War) {
+    let year = atlas.people.year;
+    let lore = &mut atlas.people.lore;
+    lore.wars.retain(|w| (w.a, w.b) != (war.a, war.b));
+    lore.peaces
+        .retain(|&(x, y, _)| (x, y) != (war.a.min(war.b), war.a.max(war.b)));
+    lore.peaces.push((war.a.min(war.b), war.a.max(war.b), year));
+    atlas
+        .people
+        .history
+        .push(year, Happened::PeaceMade { a: war.a, b: war.b });
+}
+
+/// `n` adults of `pool` who are neither rulers nor demons, picked at random.
+fn pick_dead(atlas: &Atlas, rng: &mut Rng, pool: &[PersonId], n: usize) -> Vec<PersonId> {
+    let mut left: Vec<PersonId> = pool
+        .iter()
+        .copied()
+        .filter(|&p| !atlas.people.get(p).demon && !is_ruler(atlas, p))
+        .collect();
+    let mut out = Vec::new();
+    while out.len() < n && !left.is_empty() {
+        out.push(left.swap_remove(rng.range_i32(0, left.len() as i32) as usize));
+    }
+    out
+}
+
+fn battle(atlas: &mut Atlas, rng: &mut Rng, war: War, seated: &mut Vec<Succeeded>) {
+    if !rng.chance(0.75) {
+        return;
+    }
+    let year = atlas.people.year;
+    let (att_realm, def_realm) = if war.battles % 2 == 0 {
+        (war.a, war.b)
+    } else {
+        (war.b, war.a)
+    };
+    let from = atlas.factions[usize::from(att_realm)].towns.clone();
+    if from.is_empty() {
+        return;
+    }
+    let attacker = from[rng.range_i32(0, from.len() as i32) as usize];
+    let near = |q: &SettlementId| {
+        apart(
+            &atlas.settlements[usize::from(attacker)],
+            &atlas.settlements[usize::from(*q)],
+        )
+    };
+    let Some(defender) = atlas.factions[usize::from(def_realm)]
+        .towns
+        .iter()
+        .copied()
+        .filter(|q| near(q) <= WAR_REACH)
+        .min_by_key(|q| (near(q), *q))
+    else {
+        return;
+    };
+    if let Some(w) = atlas
+        .people
+        .lore
+        .wars
+        .iter_mut()
+        .find(|w| (w.a, w.b) == (war.a, war.b))
+    {
+        w.battles += 1;
+    }
+    let att = atlas.people.adults_at(Home::Town(attacker));
+    let def = atlas.people.adults_at(Home::Town(defender));
+    if att.is_empty() || def.is_empty() {
+        return;
+    }
+    let sa = att.len() as f32 * (0.6 + 0.8 * rng.next_f32());
+    let sd = def.len() as f32 * (0.6 + 0.8 * rng.next_f32()) * 1.15;
+    let won = sa > sd;
+    let (losers, winners) = if won { (&def, &att) } else { (&att, &def) };
+    let lost_n = (losers.len() as f32 * (0.08 + 0.1 * rng.next_f32())).ceil() as usize;
+    let won_n = (winners.len() as f32 * (0.03 + 0.05 * rng.next_f32())) as usize;
+    let (lost_realm, won_realm) = if won {
+        (def_realm, att_realm)
+    } else {
+        (att_realm, def_realm)
+    };
+    let lost_seat =
+        atlas.factions[usize::from(lost_realm)].towns[0] == if won { defender } else { attacker };
+    let mut dead = pick_dead(atlas, rng, losers, lost_n.clamp(1, 12));
+    dead.extend(pick_dead(atlas, rng, winners, won_n.min(6)));
+    let ruler = ruler_of(atlas, lost_realm).filter(|&r| !atlas.people.get(r).demon);
+    let slain = ruler.filter(|_| lost_seat && rng.chance(0.08));
+    mourn(atlas, &dead, lost_realm, won_realm);
+    for &p in dead.iter().chain(slain.iter()) {
+        atlas.people.end(p, Gone::Died);
+    }
+    atlas.people.history.push(
+        year,
+        Happened::Battle {
+            attacker,
+            defender,
+            won,
+            fallen: (dead.len() + usize::from(slain.is_some())) as u16,
+            ruler_slain: slain,
+        },
+    );
+    if slain.is_some() {
+        seated.extend(crate::rule::succeed(&mut atlas.people, &mut atlas.factions));
+    }
+    let decisive = sa > 2.0 * sd;
+    let seat = atlas.factions[usize::from(def_realm)].towns[0] == defender;
+    let spare = atlas.factions[usize::from(def_realm)].towns.len() > 1;
+    if won && decisive && !seat && spare && rng.chance(0.5) {
+        ruin(atlas, rng, defender, att_realm);
+    }
+}
+
+/// Kin of the first few dead hold the other realm's ruler to blame.
+fn mourn(atlas: &mut Atlas, dead: &[PersonId], lost_realm: FactionId, won_realm: FactionId) {
+    for &p in dead.iter().take(3) {
+        let enemy = if realm_of(atlas, p) == Some(lost_realm) {
+            won_realm
+        } else {
+            lost_realm
+        };
+        let Some(blame) = ruler_of(atlas, enemy) else {
+            continue;
+        };
+        let kin = atlas
+            .people
+            .family(p)
+            .into_iter()
+            .find(|&k| k != p && !dead.contains(&k) && grown_and_alive(atlas, k));
+        if let Some(k) = kin {
+            add_grudge(atlas, k, blame, Cause::KinSlain);
+        }
+    }
+}
+
+/// Empties `place`, sends its people to the nearest town of their realm,
+/// and shares out whatever great works it held.
+fn ruin(atlas: &mut Atlas, rng: &mut Rng, place: SettlementId, by: FactionId) {
+    let year = atlas.people.year;
+    let was = atlas.settlements[usize::from(place)].faction;
+    let towns = &mut atlas.factions[usize::from(was)].towns;
+    towns.retain(|&t| t != place);
+    let here = &atlas.settlements[usize::from(place)];
+    let refuge = atlas.factions[usize::from(was)]
+        .towns
+        .iter()
+        .copied()
+        .min_by_key(|&t| (apart(here, &atlas.settlements[usize::from(t)]), t))
+        .expect("a realm keeps its seat");
+    for id in atlas.people.living() {
+        if atlas.people.get(id).home == Home::Town(place) {
+            let allegiance = Allegiance::Faction(was);
+            atlas.people.resettle(id, Home::Town(refuge), allegiance);
+        }
+    }
+    atlas.people.lore.ruins.push(Ruin {
+        place,
+        since: year,
+        was,
+        by,
+    });
+    atlas
+        .people
+        .history
+        .push(year, Happened::Ruined { place, by });
+    if let (Some(a), Some(b)) = (ruler_of(atlas, was), ruler_of(atlas, by)) {
+        add_grudge(atlas, a, b, Cause::LandTaken);
+    }
+    let thief = ruler_of(atlas, by);
+    for i in 0..atlas.people.lore.artifacts.len() {
+        if atlas.people.lore.artifacts[i].holder != Holder::Place(place) {
+            continue;
+        }
+        let artifact = i as u16;
+        match thief.filter(|_| rng.chance(0.7)) {
+            Some(by) => {
+                atlas.people.lore.artifacts[i].holder = Holder::Person(by);
+                let what = Happened::ArtifactStolen {
+                    artifact,
+                    from: place,
+                    by,
+                };
+                atlas.people.history.push(year, what);
+            }
+            None => {
+                atlas.people.lore.artifacts[i].holder = Holder::Lost;
+                let what = Happened::ArtifactLost {
+                    artifact,
+                    at: Some(place),
+                };
+                atlas.people.history.push(year, what);
+            }
+        }
+    }
+}
+
+// ---- betrayal ----
+
+fn betrayals(atlas: &mut Atlas, rng: &mut Rng, seated: &mut Vec<Succeeded>) {
+    let year = atlas.people.year;
+    for goal in atlas.people.lore.goals.clone() {
+        let GoalKind::GainSeat { realm } = goal.kind else {
+            continue;
+        };
+        let traitor = goal.who;
+        let Some(victim) = ruler_of(atlas, realm) else {
+            continue;
+        };
+        if victim == traitor
+            || atlas.people.get(victim).demon
+            || !grown_and_alive(atlas, traitor)
+            || is_ruler(atlas, traitor)
+            || realm_of(atlas, traitor) != Some(realm)
+        {
+            continue;
+        }
+        let grudge =
+            (atlas.people.lore.grudges.iter()).any(|g| g.holder == traitor && g.against == victim);
+        if !rng.chance(if grudge { 0.03 } else { 0.002 }) {
+            continue;
+        }
+        atlas.people.end(victim, Gone::Died);
+        atlas.people.history.push(
+            year,
+            Happened::Betrayal {
+                realm,
+                traitor,
+                victim,
+            },
+        );
+        let faction = &mut atlas.factions[usize::from(realm)];
+        crate::rule::take_seat(&mut atlas.people, faction, realm, victim, traitor);
+        seated.push(Succeeded {
+            faction: realm,
+            old: victim,
+            new: traitor,
+        });
+    }
+}
+
+// ---- ruins ----
+
+/// The realm that would settle `ruin` again, and the town it sends people
+/// from: usually the realm that lost it, now and then its nearest
+/// neighbour of the same kind of people.
+fn settlers_for(
+    atlas: &Atlas,
+    rng: &mut Rng,
+    place: SettlementId,
+    was: FactionId,
+) -> Option<(FactionId, SettlementId)> {
+    let here = &atlas.settlements[usize::from(place)];
+    let goblin = here.kind.is_goblin();
+    let nearest = |realm: FactionId| {
+        atlas.factions[usize::from(realm)]
+            .towns
+            .iter()
+            .copied()
+            .map(|t| (apart(here, &atlas.settlements[usize::from(t)]), t))
+            .min()
+    };
+    let mut best: Option<(u32, FactionId, SettlementId)> = None;
+    for realm in 0..atlas.factions.len() as FactionId {
+        let fits = atlas.factions[usize::from(realm)].is_warren() == goblin;
+        let Some((d, t)) = nearest(realm).filter(|_| fits && realm != was) else {
+            continue;
+        };
+        if best.is_none_or(|b| d < b.0) {
+            best = Some((d, realm, t));
+        }
+    }
+    let home = nearest(was).filter(|_| !atlas.people.lore.at_war(was));
+    match (home, best) {
+        (Some((_, t)), _) if rng.chance(0.7) => Some((was, t)),
+        (_, Some((_, realm, t))) => Some((realm, t)),
+        (Some((_, t)), None) => Some((was, t)),
+        _ => None,
+    }
+}
+
+fn reclaim_ruins(atlas: &mut Atlas, rng: &mut Rng) {
+    let year = atlas.people.year;
+    for ruin in atlas.people.lore.ruins.clone() {
+        if year - ruin.since < RUIN_WAIT {
+            continue;
+        }
+        let wished = atlas.people.lore.goals.iter().any(|g| {
+            g.kind == (GoalKind::Reclaim { place: ruin.place }) && grown_and_alive(atlas, g.who)
+        });
+        if !rng.chance(if wished { 0.12 } else { 0.04 }) {
+            continue;
+        }
+        let Some((realm, from)) = settlers_for(atlas, rng, ruin.place, ruin.was) else {
+            continue;
+        };
+        let near = apart(
+            &atlas.settlements[usize::from(ruin.place)],
+            &atlas.settlements[usize::from(from)],
+        );
+        if near > FOUNDING_REACH {
+            continue;
+        }
+        let Some(household) = household_to_send(atlas, from, rng) else {
+            continue;
+        };
+        for &who in &household {
+            let allegiance = Allegiance::Faction(realm);
+            atlas
+                .people
+                .resettle(who, Home::Town(ruin.place), allegiance);
+        }
+        atlas.settlements[usize::from(ruin.place)].faction = realm;
+        atlas.factions[usize::from(realm)].towns.push(ruin.place);
+        atlas.people.lore.ruins.retain(|r| r.place != ruin.place);
+        atlas.people.history.push(
+            year,
+            Happened::Reclaimed {
+                place: ruin.place,
+                by: household[0],
+                realm,
+            },
+        );
+    }
+}
+
+// ---- great works ----
+
+fn make_works(atlas: &mut Atlas, rng: &mut Rng) {
+    let year = atlas.people.year;
+    for goal in atlas.people.lore.goals.clone() {
+        if goal.kind != GoalKind::GreatWork || !grown_and_alive(atlas, goal.who) {
+            continue;
+        }
+        let maker = goal.who;
+        let Home::Town(at) = atlas.people.get(maker).home else {
+            continue;
+        };
+        if atlas.people.lore.is_ruin(at) || !rng.chance(0.04) {
+            continue;
+        }
+        let work = Work::ALL[rng.range_i32(0, Work::ALL.len() as i32) as usize];
+        let start = rng.range_i32(0, EPITHETS.len() as i32) as usize;
+        let name = (0..EPITHETS.len())
+            .map(|i| format!("{} {}", EPITHETS[(start + i) % EPITHETS.len()], work.name()))
+            .find(|n| atlas.people.lore.artifacts.iter().all(|a| &a.name != n));
+        let Some(name) = name else { continue };
+        let holder = if is_ruler(atlas, maker) {
+            Holder::Person(maker)
+        } else {
+            Holder::Place(at)
+        };
+        let lore = &mut atlas.people.lore;
+        lore.artifacts.push(Artifact {
+            name,
+            work,
+            maker,
+            made: year,
+            holder,
+        });
+        lore.goals.retain(|g| g.who != maker);
+        let artifact = (lore.artifacts.len() - 1) as u16;
+        let what = Happened::ArtifactMade {
+            artifact,
+            maker,
+            at,
+        };
+        atlas.people.history.push(year, what);
+    }
+}
+
+/// A dead holder's work goes to their child, or to their town. A work
+/// held by a place may be taken by someone with a grudge against its realm.
+fn move_works(atlas: &mut Atlas, rng: &mut Rng) {
+    let year = atlas.people.year;
+    for i in 0..atlas.people.lore.artifacts.len() {
+        let artifact = i as u16;
+        match atlas.people.lore.artifacts[i].holder {
+            Holder::Person(p) if !atlas.people.get(p).alive() => {
+                let child = atlas
+                    .people
+                    .children(p)
+                    .find(|&c| atlas.people.get(c).alive());
+                let home = match atlas.people.get(p).home {
+                    Home::Town(t) if !atlas.people.lore.is_ruin(t) => Some(t),
+                    _ => None,
+                };
+                let holder = match (child, home) {
+                    (Some(c), _) => Holder::Person(c),
+                    (None, Some(t)) => Holder::Place(t),
+                    (None, None) => {
+                        let what = Happened::ArtifactLost { artifact, at: None };
+                        atlas.people.history.push(year, what);
+                        Holder::Lost
+                    }
+                };
+                atlas.people.lore.artifacts[i].holder = holder;
+            }
+            Holder::Place(place) => {
+                let realm = atlas.settlements[usize::from(place)].faction;
+                let thief = atlas.people.lore.grudges.iter().find(|g| {
+                    realm_of(atlas, g.holder).is_some_and(|r| r != realm)
+                        && realm_of(atlas, g.against) == Some(realm)
+                        && grown_and_alive(atlas, g.holder)
+                });
+                let Some(by) = thief.map(|g| g.holder) else {
+                    continue;
+                };
+                if rng.chance(0.03) {
+                    atlas.people.lore.artifacts[i].holder = Holder::Person(by);
+                    let what = Happened::ArtifactStolen {
+                        artifact,
+                        from: place,
+                        by,
+                    };
+                    atlas.people.history.push(year, what);
+                }
+            }
+            _ => {}
+        }
+    }
+}

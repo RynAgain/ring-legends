@@ -35,36 +35,8 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
             ) else {
                 continue;
             };
-            faction.ruler = Some(new);
+            take_seat(people, faction, faction_id, old, new);
             ruling.push(new);
-            faction.named_heir = None;
-            // An heir living in another town of the realm comes to the seat.
-            if let Home::Town(town) = people.get(new).home
-                && town != seat
-            {
-                people.resettle(new, Home::Town(seat), Allegiance::Faction(faction_id));
-            }
-            let year = people.year;
-            people.history.push(
-                year,
-                Happened::Succeeded {
-                    realm: faction_id,
-                    old,
-                    new,
-                    at: seat,
-                },
-            );
-            if people.ring == Some(old) {
-                people.ring = Some(new);
-                people.history.push(
-                    year,
-                    Happened::RingPassed {
-                        realm: faction_id,
-                        old,
-                        new,
-                    },
-                );
-            }
             done.push(Succeeded {
                 faction: faction_id,
                 old,
@@ -74,6 +46,46 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
         name_heir(people, faction);
     }
     done
+}
+
+/// `new` takes the seat of `faction` from `old`: an heir living in another
+/// town of the realm comes to the seat, and The One goes with it.
+pub(crate) fn take_seat(
+    people: &mut Register,
+    faction: &mut Faction,
+    faction_id: FactionId,
+    old: PersonId,
+    new: PersonId,
+) {
+    let seat = faction.towns[0];
+    faction.ruler = Some(new);
+    faction.named_heir = None;
+    if let Home::Town(town) = people.get(new).home
+        && town != seat
+    {
+        people.resettle(new, Home::Town(seat), Allegiance::Faction(faction_id));
+    }
+    let year = people.year;
+    people.history.push(
+        year,
+        Happened::Succeeded {
+            realm: faction_id,
+            old,
+            new,
+            at: seat,
+        },
+    );
+    if people.ring == Some(old) {
+        people.ring = Some(new);
+        people.history.push(
+            year,
+            Happened::RingPassed {
+                realm: faction_id,
+                old,
+                new,
+            },
+        );
+    }
 }
 
 /// A named-heir ruler names an heir on taking power, and another the

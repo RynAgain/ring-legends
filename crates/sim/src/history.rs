@@ -4,8 +4,8 @@
 //! realm, place or person. Worldgen writes the first 250 years and play
 //! keeps adding to the same list.
 //!
-//! Wars are not here yet, as there is no army model: a new kind of
-//! `Happened` is the seam for them.
+//! Wars are abstract: a declaration, battles settled by the size of the
+//! towns, a peace. There is no army model.
 
 use std::hash::{Hash, Hasher};
 
@@ -107,6 +107,54 @@ pub enum Happened {
         to: SettlementId,
         regions: u16,
         bridges: u16,
+    },
+    WarDeclared {
+        realm: FactionId,
+        against: FactionId,
+    },
+    /// `attacker` marched on `defender`; `fallen` counts the dead of both
+    /// sides, all of them real people.
+    Battle {
+        attacker: SettlementId,
+        defender: SettlementId,
+        won: bool,
+        fallen: u16,
+        ruler_slain: Option<PersonId>,
+    },
+    PeaceMade {
+        a: FactionId,
+        b: FactionId,
+    },
+    /// A place was emptied by the realm `by`.
+    Ruined {
+        place: SettlementId,
+        by: FactionId,
+    },
+    /// Settlers came back to a ruin; it joined `realm`.
+    Reclaimed {
+        place: SettlementId,
+        by: PersonId,
+        realm: FactionId,
+    },
+    /// A figure killed their ruler and took the seat.
+    Betrayal {
+        realm: FactionId,
+        traitor: PersonId,
+        victim: PersonId,
+    },
+    ArtifactMade {
+        artifact: u16,
+        maker: PersonId,
+        at: SettlementId,
+    },
+    ArtifactStolen {
+        artifact: u16,
+        from: SettlementId,
+        by: PersonId,
+    },
+    ArtifactLost {
+        artifact: u16,
+        at: Option<SettlementId>,
     },
 }
 
@@ -232,6 +280,28 @@ impl Happened {
             }
             Happened::CampFounded { place: p, from, .. } => place(p) || place(from),
             Happened::RoadBuilt { from, to, .. } => place(from) || place(to),
+            Happened::WarDeclared { realm: f, against } => realm(f) || realm(against),
+            Happened::Battle {
+                attacker,
+                defender,
+                ruler_slain,
+                ..
+            } => place(attacker) || place(defender) || ruler_slain.is_some_and(person),
+            Happened::PeaceMade { a, b } => realm(a) || realm(b),
+            Happened::Ruined { place: p, by } => place(p) || realm(by),
+            Happened::Reclaimed {
+                place: p,
+                by,
+                realm: f,
+            } => place(p) || person(by) || realm(f),
+            Happened::Betrayal {
+                realm: f,
+                traitor,
+                victim,
+            } => realm(f) || person(traitor) || person(victim),
+            Happened::ArtifactMade { maker, at, .. } => person(maker) || place(at),
+            Happened::ArtifactStolen { from, by, .. } => place(from) || person(by),
+            Happened::ArtifactLost { at, .. } => at.is_some_and(place),
         }
     }
 }
@@ -524,6 +594,103 @@ impl Entry {
                     n => format!(", with {}", plural(n, "bridge", "bridges")),
                 };
                 line.text(format!(", {regions} regions long{over}."))
+            }
+            Happened::WarDeclared { realm, against } => line
+                .text("The")
+                .realm(names, realm)
+                .text("declared war on the")
+                .realm(names, against)
+                .text("."),
+            Happened::Battle {
+                attacker,
+                defender,
+                won,
+                fallen,
+                ruler_slain,
+            } => {
+                let line = line
+                    .text("The people of")
+                    .place(names, attacker)
+                    .text("marched on")
+                    .place(names, defender)
+                    .text(if won {
+                        "and won the field;"
+                    } else {
+                        "and were beaten back;"
+                    })
+                    .text(format!("{} fell", plural(fallen, "person", "people")));
+                match ruler_slain {
+                    Some(r) => line
+                        .text(", among them the ruler")
+                        .person(names, r, None)
+                        .text("."),
+                    None => line.text("."),
+                }
+            }
+            Happened::PeaceMade { a, b } => line
+                .text("The")
+                .realm(names, a)
+                .text("and the")
+                .realm(names, b)
+                .text("made peace."),
+            Happened::Ruined { place, by } => {
+                let what = match names.settlements[usize::from(place)].kind {
+                    SettlementKind::Warren => "The warren of",
+                    SettlementKind::Camp => "The camp of",
+                    SettlementKind::Town => "The town of",
+                };
+                line.text(what)
+                    .place(names, place)
+                    .text("was ruined by the")
+                    .realm(names, by)
+                    .text(".")
+            }
+            Happened::Reclaimed { place, by, realm } => line
+                .person(names, by, None)
+                .text("and others settled the ruins of")
+                .place(names, place)
+                .text("again, for the")
+                .realm(names, realm)
+                .text("."),
+            Happened::Betrayal {
+                realm,
+                traitor,
+                victim,
+            } => line
+                .person(names, traitor, None)
+                .text("betrayed and slew")
+                .person(names, victim, None)
+                .text(", ruler of the")
+                .realm(names, realm)
+                .text("."),
+            Happened::ArtifactMade {
+                artifact,
+                maker,
+                at,
+            } => {
+                let a = &names.people.lore.artifacts[usize::from(artifact)];
+                line.person(names, maker, Some(at)).text(format!(
+                    "made {}, a great {}.",
+                    a.name,
+                    a.work.name().to_lowercase()
+                ))
+            }
+            Happened::ArtifactStolen { artifact, from, by } => {
+                let a = &names.people.lore.artifacts[usize::from(artifact)];
+                line.text(a.name.clone())
+                    .text("was taken from")
+                    .place(names, from)
+                    .text("by")
+                    .person(names, by, None)
+                    .text(".")
+            }
+            Happened::ArtifactLost { artifact, at } => {
+                let a = &names.people.lore.artifacts[usize::from(artifact)];
+                let line = line.text(a.name.clone()).text("was lost");
+                match at {
+                    Some(p) => line.text("with the fall of").place(names, p).text("."),
+                    None => line.text("."),
+                }
             }
         }
         .0

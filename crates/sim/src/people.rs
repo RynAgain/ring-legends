@@ -346,6 +346,9 @@ pub struct Register {
     pub warrens: Vec<SettlementId>,
     /// What happened in the world, worldgen and play alike (see 02).
     pub history: History,
+    /// Goals, grudges, wars, ruins and great works of the history.
+    #[serde(default)]
+    pub lore: crate::lore::Lore,
     /// Who holds The One (see 05). Only a holder for now: the ring is not
     /// yet an item.
     pub ring: Option<PersonId>,

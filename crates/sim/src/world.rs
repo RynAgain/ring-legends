@@ -1765,6 +1765,7 @@ impl World {
         h.write(u64::from(self.lost));
         h.write(self.people.year as u64);
         h.write(self.people.history.fingerprint());
+        h.write(self.people.lore.fingerprint());
         h.write(self.people.len() as u64);
         for id in 0..self.people.len() as PersonId {
             let person = self.people.get(id);
