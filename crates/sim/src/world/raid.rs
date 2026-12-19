@@ -9,9 +9,10 @@
 use std::collections::BTreeSet;
 
 use super::World;
+use super::siege::{Siege, is_siege_size};
 use super::wealth::{item_value, unit_value};
 use crate::{
-    Allegiance, Army, ArmyGoal, ArmyPlan, DAY_TICKS, Event, Happened, Home, Id, ItemKind,
+    ARMY_MAX, Allegiance, Army, ArmyGoal, ArmyPlan, DAY_TICKS, Event, Happened, Home, Id, ItemKind,
     MaterialId, Party, PartyId, PersonId, Pos, Purpose, Quality, Rng, SettlementId, YEAR_TICKS,
 };
 
@@ -118,6 +119,11 @@ pub struct Band {
     /// Tiles where a trap or piston hurt or killed one of them; the
     /// faction learns them if any of the band gets away.
     pub hazards: Vec<Pos>,
+    /// How a siege army means to get in; none for an ordinary raid.
+    pub siege: Option<Siege>,
+    /// Fighters of a siege army waiting off the map, to come on as the
+    /// first wave thins.
+    pub reserve: Vec<PersonId>,
 }
 
 impl World {
@@ -192,7 +198,8 @@ impl World {
     }
 
     /// Once a season one hostile settlement may send a band, and only
-    /// one raid is out at a time.
+    /// one raid is out at a time. A strong realm the colony has declared
+    /// hostile sends a siege army instead.
     pub(super) fn send_raid(&mut self) {
         self.forget_old_lore();
         if self.lost || self.citizens.is_empty() || self.raid_out() {
@@ -201,34 +208,52 @@ impl World {
         let wealth = self.wealth();
         let mut rng = Rng::mixed(self.tick ^ RAID_SALT);
         for from in self.raid_sources() {
-            let mut adults = self.people.adults_at(Home::Town(from));
+            let adults = self.people.adults_at(Home::Town(from));
             if self.raid_rest.get(&from).is_some_and(|&t| t > self.tick)
                 || adults.len() < RAID_MIN_ADULTS
                 || !rng.chance(self.raid_odds(from, wealth))
             {
                 continue;
             }
-            let town = &self.world_map.settlements[usize::from(from)];
-            let Some(route) = self.world_map.route((town.x, town.y), self.world_map.site) else {
-                continue;
-            };
-            if route.len() < 2 {
-                continue;
+            let faction = self.world_map.settlements[usize::from(from)].faction;
+            let siege = self
+                .world_map
+                .declared(faction)
+                .then(|| self.siege_size(adults.len()))
+                .flatten();
+            let size = siege.unwrap_or((adults.len() / RAID_SHARE).clamp(2, RAID_MAX));
+            if self.send_band(from, adults, size) {
+                return;
             }
-            let size = (adults.len() / RAID_SHARE).clamp(2, RAID_MAX);
-            let mut band = Vec::with_capacity(size);
-            while band.len() < size {
-                band.push(adults.swap_remove(rng.range_i32(0, adults.len() as i32) as usize));
-            }
-            self.set_out(Purpose::Raid, band, from, route);
-            let party = self.world_map.parties.last().expect("just set out");
-            let days = party.days_to_go(&self.world_map);
-            if days <= RAID_WARNING_DAYS {
-                let party = party.clone();
-                self.note_raid(&party);
-            }
-            return;
         }
+    }
+
+    /// Sends `size` of `adults` of `from` against the colony.
+    pub(super) fn send_band(
+        &mut self,
+        from: SettlementId,
+        mut adults: Vec<PersonId>,
+        size: usize,
+    ) -> bool {
+        let town = &self.world_map.settlements[usize::from(from)];
+        let Some(route) = self.world_map.route((town.x, town.y), self.world_map.site) else {
+            return false;
+        };
+        if route.len() < 2 {
+            return false;
+        }
+        let mut rng = Rng::mixed(self.tick ^ RAID_SALT ^ u64::from(from));
+        let mut band = Vec::with_capacity(size);
+        while band.len() < size {
+            band.push(adults.swap_remove(rng.range_i32(0, adults.len() as i32) as usize));
+        }
+        self.set_out(Purpose::Raid, band, from, route);
+        let party = self.world_map.parties.last().expect("just set out");
+        if party.days_to_go(&self.world_map) <= RAID_WARNING_DAYS {
+            let party = party.clone();
+            self.note_raid(&party);
+        }
+        true
     }
 
     /// Tells the colony of a raid that has just come within sight.
@@ -264,23 +289,38 @@ impl World {
         self.world_map.parties.push(party);
     }
 
+    pub(super) fn put_raider(&mut self, person: PersonId, band: PartyId, at: Pos) {
+        self.raiders.insert(Raider {
+            pos: at,
+            person,
+            band,
+            health: super::fight::HEALTH,
+            path: Vec::new(),
+            move_cooldown: 0,
+            loot: None,
+            leaving: false,
+        });
+    }
+
     fn begin_raid(&mut self, party: Party, at: Pos) {
-        let mut size = 0;
-        for &person in &party.members {
-            self.raiders.insert(Raider {
-                pos: at,
-                person,
-                band: party.id,
-                health: super::fight::HEALTH,
-                path: Vec::new(),
-                move_cooldown: 0,
-                loot: None,
-                leaving: false,
-            });
-            size += 1;
+        let siege = is_siege_size(party.members.len());
+        let on_map = if siege {
+            party.members.len().min(usize::from(ARMY_MAX))
+        } else {
+            party.members.len()
+        };
+        for &person in &party.members[..on_map] {
+            self.put_raider(person, party.id, at);
         }
+        let size = on_map as u16;
+        let reserve = party.members[on_map..].to_vec();
         let mut army = Army::new(ArmyGoal::Loot, usize::from(size));
-        army.set_plan(ArmyPlan::Assault);
+        army.set_plan(if siege {
+            ArmyPlan::Siege
+        } else {
+            ArmyPlan::Assault
+        });
+        let siege = siege.then(|| self.begin_siege(at));
         self.bands.push(Band {
             party: party.id,
             from: party.from,
@@ -291,6 +331,8 @@ impl World {
             loot: 0,
             routed: false,
             hazards: Vec::new(),
+            siege,
+            reserve,
         });
         self.anger_faction(party.from);
         self.chronicle(Happened::RaidArrived {
@@ -310,7 +352,7 @@ impl World {
         let mut i = 0;
         while i < self.bands.len() {
             let id = self.bands[i].party;
-            if self.raiders.iter().any(|(_, r)| r.band == id) {
+            if self.raiders.iter().any(|(_, r)| r.band == id) || !self.bands[i].reserve.is_empty() {
                 i += 1;
             } else {
                 let band = self.bands.remove(i);
@@ -320,6 +362,8 @@ impl World {
     }
 
     pub(super) fn band_leaves(&mut self, mut band: Band) {
+        let reserve = std::mem::take(&mut band.reserve);
+        band.gone.extend(reserve);
         let survivors = band.gone.len() as u16;
         band.army.set_plan(ArmyPlan::Home);
         self.chronicle(Happened::RaidLeft {
@@ -437,10 +481,11 @@ impl World {
     /// People of the register who are raiding: on the map or walking
     /// off it, so the lineage pass leaves them be.
     pub(super) fn raiding_people(&self) -> impl Iterator<Item = PersonId> + '_ {
-        self.raiders
-            .iter()
-            .map(|(_, r)| r.person)
-            .chain(self.bands.iter().flat_map(|b| b.gone.iter().copied()))
+        self.raiders.iter().map(|(_, r)| r.person).chain(
+            self.bands
+                .iter()
+                .flat_map(|b| b.gone.iter().chain(&b.reserve).copied()),
+        )
     }
 }
 
@@ -543,7 +588,7 @@ mod tests {
     }
 
     #[test]
-    fn raiders_never_build() {
+    fn ordinary_raiders_never_build() {
         let mut w = ledge_by_stair();
         let site = Pos::new(M + 3, M + 2, Z);
         w.submit(Command::AddGoods {

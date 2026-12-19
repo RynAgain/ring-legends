@@ -108,7 +108,7 @@ pub use world::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_
 pub use world::{
     Band, HEALTH, HURT_AT, Loot, RAID_ANGER, RAID_CHANCE, RAID_GRACE, RAID_LOAD, RAID_MAX,
     RAID_MIN_ADULTS, RAID_SHARE, RAID_STANDING, RAID_STAY, RAID_WARNING_DAYS, RAID_WEALTH, Raider,
-    RaiderId, SIGHT, STRIKE_TICKS,
+    RaiderId, SIEGE_MAX, SIEGE_MIN, SIEGE_MIN_ADULTS, SIGHT, STRIKE_TICKS, Siege, Way, compass,
 };
 pub use world::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
 pub use world::{BookOffer, JOIN_ONE_IN, Stay, VISIT_DAYS};

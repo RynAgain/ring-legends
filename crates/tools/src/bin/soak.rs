@@ -17,7 +17,11 @@
 //! runs is `--background true --world-size 129 --ticks 2000100 --seeds N`.
 //! `--raids true` implies `--births` and makes every town hostile to the
 //! colony, so raids march in; any stalled party or band fails the run, and
-//! the raids are counted. `--siege true` is the same for now.
+//! the raids are counted. `--siege true` runs a different world instead: a
+//! stone ring walled round the colony on the surface, and one siege army
+//! sent at it. It fails if the siege stalls (its state must change at
+//! least once a day) or any invariant breaks, and reports the ways the
+//! army tried and how it ended; use `--ticks 700000` or so.
 //! `--mechanisms true` places levers, bridges, spike traps and piston walls
 //! (reach, facing and safety set at random), links and
 //! pulls them every so often; a bridge that cannot finish rising or a
@@ -52,7 +56,7 @@ struct Args {
     chunks: i32,
     births: bool,
     raids: bool,
-    /// Stubbed until the siege stream: runs the raid-heavy setup.
+    /// Sends one siege army at a walled-in colony.
     siege: bool,
     /// Times the ticks that run the year's deeds, and sets the world.
     background: bool,
@@ -118,7 +122,6 @@ fn parse_args() -> Result<Args, String> {
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
-    args.raids |= args.siege;
     args.births |= args.background;
     Ok(args)
 }
@@ -466,6 +469,114 @@ fn tall_fort(seed: u64, args: &Args) -> Result<(), String> {
         done_at.map_or("never".to_string(), |t| t.to_string()),
         world.stairwells().len(),
         world.state_hash(),
+    );
+    Ok(())
+}
+
+const RING_LOW: i32 = 26;
+const RING_HIGH: i32 = 37;
+
+/// A colony walled in by a ring of stone on the surface, and one siege
+/// army sent at it from the biggest town that can field one.
+fn siege_fort(seed: u64, args: &Args) -> Result<(), String> {
+    let mut rng = Rng::new(seed);
+    let mut map = Map::layered(args.chunks, args.chunks, 1, SURFACE, &mut rng);
+    for i in RING_LOW..=RING_HIGH {
+        for (x, y) in [(i, RING_LOW), (i, RING_HIGH), (RING_LOW, i), (RING_HIGH, i)] {
+            map.set(
+                Pos::new(x, y, SURFACE),
+                Tile::new(material::STONE, Shape::Wall),
+            );
+        }
+    }
+    let mut world = World::new(map);
+    let atlas = Atlas::generate(seed, args.world_size);
+    let site = (0..atlas.size * atlas.size)
+        .map(|i| (i % atlas.size, i / atlas.size))
+        .find(|&(x, y)| {
+            atlas.can_settle(x, y)
+                && WorldMap::new(&atlas, (x, y))
+                    .days_away
+                    .iter()
+                    .any(Option::is_some)
+        })
+        .expect("a site a town can reach");
+    let party = atlas
+        .people
+        .party(args.citizens.min(40) as usize, &mut Rng::new(seed), &[]);
+    let mut wmap = WorldMap::new(&atlas, site);
+    wmap.welcome(party.iter().map(|&p| atlas.people.get(p).home));
+    wmap.standing.iter_mut().for_each(|s| *s = -100);
+    wmap.declared.iter_mut().for_each(|d| *d = true);
+    world.set_world_map(wmap);
+    world.set_people(atlas.people);
+    for &person in &party {
+        let at = Pos::new(
+            rng.range_i32(RING_LOW + 1, RING_HIGH),
+            rng.range_i32(RING_LOW + 1, RING_HIGH),
+            SURFACE,
+        );
+        world.submit(Command::SpawnPerson { at, person });
+    }
+    for material in [material::FOOD, material::DRINK] {
+        world.submit(Command::AddGoods {
+            at: Pos::new(RING_LOW + 5, RING_LOW + 5, SURFACE),
+            material,
+            amount: 50,
+        });
+    }
+    world.step();
+    let towns = world.world_map().settlements.len() as sim::SettlementId;
+    let from = (0..towns)
+        .filter(|&t| world.world_map().days_away[usize::from(t)].is_some())
+        .max_by_key(|&t| world.people().adults_at(sim::Home::Town(t)).len());
+    if !from.is_some_and(|t| world.send_siege_for_tests(t)) {
+        println!("{seed:>4} siege: no town can field an army");
+        return Ok(());
+    }
+    let (mut ways, mut assaulted, mut left) = (Vec::new(), false, false);
+    let mut last = (0, 0);
+    let mut changed = 0;
+    for tick in 0..args.ticks {
+        world.step();
+        for e in world.events() {
+            match e {
+                Event::SiegePlan { way, .. } => ways.push(*way),
+                Event::RaidLeft { .. } => left = true,
+                _ => {}
+            }
+        }
+        if let Some(b) = world.bands().first() {
+            assaulted |= b.army.plan == sim::ArmyPlan::Assault;
+            let at: i64 = world
+                .raiders()
+                .iter()
+                .map(|(_, r)| i64::from(r.pos.x + r.pos.y * 64 + r.pos.z * 4096))
+                .sum();
+            let state = (
+                (b.army.plan as u64) << 8 | b.siege.as_ref().map_or(9, |s| s.way as u64),
+                at as u64 ^ (b.reserve.len() as u64) << 40 ^ (b.army.age / sim::DAY_TICKS) << 48,
+            );
+            if state != last {
+                last = state;
+                changed = tick;
+            } else if tick - changed > sim::DAY_TICKS + 100 {
+                return Err(format!("tick {tick}: siege stalled since tick {changed}"));
+            }
+        }
+        if tick % 100 == 0 {
+            world
+                .check_invariants()
+                .map_err(|v| format!("tick {tick}: {v}"))?;
+        }
+        if left && world.bands().is_empty() {
+            break;
+        }
+    }
+    world.check_invariants().map_err(|v| format!("end: {v}"))?;
+    println!(
+        "{seed:>4} siege: ways {ways:?}, assaulted {assaulted}, raid left {left}, {:016x}",
+        world.state_hash()
     );
     Ok(())
 }
@@ -1093,6 +1204,19 @@ fn main() -> ExitCode {
     let mut failed = false;
     let mut windows = String::from("seed,tick,p50_us,p99_us,max_us,citizens,animals,items,jobs\n");
     let mut saves = String::from("seed,tick,bytes,save_us,load_us\n");
+    if args.siege {
+        for seed in 0..args.seeds {
+            if let Err(e) = siege_fort(seed, &args) {
+                println!("{seed:>4} FAILED: {e}");
+                failed = true;
+            }
+        }
+        return if failed {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        };
+    }
     if args.tall_fort {
         for seed in 0..args.seeds {
             if let Err(e) = tall_fort(seed, &args) {

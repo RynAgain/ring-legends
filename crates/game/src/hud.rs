@@ -432,8 +432,16 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     for (_, r) in world.raiders().iter().filter(|(_, r)| r.pos == p) {
         if let Some(b) = world.bands().iter().find(|b| b.party == r.band) {
             let town = &world.world_map().settlements[usize::from(b.from)].name;
-            s += &format!(", Raider of {town} ({})", b.army.words());
+            s += &format!(", Raider of {town} ({})", b.words());
         }
+    }
+    for b in world
+        .bands()
+        .iter()
+        .filter(|b| b.siege.as_ref().is_some_and(|s| s.camp == p))
+    {
+        let town = &world.world_map().settlements[usize::from(b.from)].name;
+        s += &format!(", Siege camp of {town} ({})", b.words());
     }
     for (_, a) in world.animals().iter().filter(|(_, a)| a.pos == p) {
         s += &format!(

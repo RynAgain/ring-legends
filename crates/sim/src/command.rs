@@ -1072,6 +1072,14 @@ pub enum Event {
         at: Pos,
         count: u16,
     },
+    /// A siege army has a new way of getting in: digging toward `aim`,
+    /// laying ladders or waiting to starve the colony out.
+    SiegePlan {
+        from: SettlementId,
+        way: crate::Way,
+        at: Pos,
+        aim: Pos,
+    },
     /// Too many raiders fell, so the rest broke and ran.
     RaidFled {
         from: SettlementId,
