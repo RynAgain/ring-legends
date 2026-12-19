@@ -17,7 +17,7 @@
 //! runs is `--background true --world-size 129 --ticks 2000100 --seeds N`.
 //! `--raids true` implies `--births` and makes every town hostile to the
 //! colony, so raids march in; any stalled party or band fails the run, and
-//! the raids are counted.
+//! the raids are counted. `--siege true` is the same for now.
 //! `--mechanisms true` places levers, bridges, spike traps and piston walls
 //! (reach, facing and safety set at random), links and
 //! pulls them every so often; a bridge that cannot finish rising or a
@@ -52,6 +52,8 @@ struct Args {
     chunks: i32,
     births: bool,
     raids: bool,
+    /// Stubbed until the siege stream: runs the raid-heavy setup.
+    siege: bool,
     /// Times the ticks that run the year's deeds, and sets the world.
     background: bool,
     world_size: u32,
@@ -75,6 +77,7 @@ fn parse_args() -> Result<Args, String> {
         chunks: 4,
         births: false,
         raids: false,
+        siege: false,
         background: false,
         world_size: ATLAS_SIZES[2],
         mechanisms: false,
@@ -108,12 +111,14 @@ fn parse_args() -> Result<Args, String> {
                     .filter(|n| ATLAS_SIZES.contains(n))
                     .ok_or_else(bad)?
             }
+            "--siege" => args.siege = value.parse().map_err(|_| bad())?,
             "--raids" => args.raids = value.parse().map_err(|_| bad())?,
             "--mechanisms" => args.mechanisms = value.parse().map_err(|_| bad())?,
             "--tall-fort" => args.tall_fort = value.parse().map_err(|_| bad())?,
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
+    args.raids |= args.siege;
     args.births |= args.background;
     Ok(args)
 }
@@ -1074,7 +1079,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--background true] [--world-size N] [--mechanisms true] [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }
