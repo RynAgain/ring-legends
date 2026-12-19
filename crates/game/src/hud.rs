@@ -1073,6 +1073,14 @@ fn party_lines(world: &World) -> Vec<String> {
                         format!("to {town}")
                     },
                 ),
+                sim::Purpose::Mission(kind) => (
+                    "Squad",
+                    if p.homeward {
+                        format!("home from {town}")
+                    } else {
+                        format!("to {town}: {}", kind.name().to_lowercase())
+                    },
+                ),
                 sim::Purpose::Noble => (
                     "Noble",
                     if p.homeward {

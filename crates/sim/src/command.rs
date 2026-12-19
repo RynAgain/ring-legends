@@ -261,6 +261,12 @@ pub enum Command {
         town: SettlementId,
         treaty: TreatyKind,
     },
+    /// A squad leaves for a town on a mission (see 14).
+    SendMission {
+        squad: u32,
+        town: SettlementId,
+        kind: crate::MissionKind,
+    },
     /// The colony declares a realm Hostile (see 15).
     DeclareHostile {
         faction: FactionId,
@@ -1009,6 +1015,22 @@ pub enum Event {
         at: Pos,
     },
     /// A caravan left its goods at the map edge.
+    /// A squad on a mission fought at the town.
+    MissionFought {
+        party: PartyId,
+        town: SettlementId,
+        kind: crate::MissionKind,
+        won: bool,
+        fallen: u8,
+    },
+    /// A squad walked back onto the map; each also has a `CitizenSpawned`.
+    MissionReturned {
+        town: SettlementId,
+        kind: crate::MissionKind,
+        won: bool,
+        fallen: u8,
+        at: Pos,
+    },
     /// An envoy on the way to the edge lost their way and stays.
     EnvoyStopped {
         citizen: CitizenId,

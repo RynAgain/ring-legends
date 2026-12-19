@@ -98,7 +98,9 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::RaidArrived { .. }
         | Happened::RaidLeft { .. }
         | Happened::SneakSeen { .. }
-        | Happened::ChildTaken { .. } => Group::War,
+        | Happened::ChildTaken { .. }
+        | Happened::MissionDone { .. }
+        | Happened::MissionFallen { .. } => Group::War,
         Happened::RingPassed { .. }
         | Happened::Crowned { .. }
         | Happened::Succeeded { .. }

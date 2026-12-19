@@ -150,6 +150,19 @@ pub enum Happened {
         value: u32,
         by_realm: bool,
     },
+    /// A squad of the colony came back from a town, or was beaten there.
+    MissionDone {
+        kind: crate::MissionKind,
+        town: SettlementId,
+        won: bool,
+        fallen: u8,
+    },
+    /// A member of a squad on a mission fell at a town.
+    MissionFallen {
+        person: PersonId,
+        town: SettlementId,
+        kind: crate::MissionKind,
+    },
     /// A war with the colony died away after a year without a battle.
     WarLapsed {
         realm: FactionId,
@@ -406,6 +419,10 @@ impl Happened {
                 person: p,
                 realm: f,
             } => who == Subject::Colony || person(p) || realm(f),
+            Happened::MissionDone { town, .. } => who == Subject::Colony || place(town),
+            Happened::MissionFallen {
+                person: p, town, ..
+            } => who == Subject::Colony || person(p) || place(town),
             Happened::TreatySigned { realm: f, .. }
             | Happened::TreatyEnded { realm: f, .. }
             | Happened::ColonyHostile { realm: f }
@@ -516,6 +533,10 @@ impl Happened {
             | Happened::RaidLeft { from, .. }
             | Happened::SneakSeen { from, .. } => vec![Colony, Place(from)],
             Happened::ChildTaken { person, realm } => vec![Colony, Person(person), Realm(realm)],
+            Happened::MissionDone { town, .. } => vec![Colony, Place(town)],
+            Happened::MissionFallen { person, town, .. } => {
+                vec![Colony, Person(person), Place(town)]
+            }
             Happened::TreatySigned { realm, .. }
             | Happened::TreatyEnded { realm, .. }
             | Happened::ColonyHostile { realm }
@@ -955,6 +976,38 @@ impl Entry {
                 };
                 line.text(format!("{value} in goods to end the war."))
             }
+            Happened::MissionDone {
+                kind,
+                town,
+                won,
+                fallen,
+            } => {
+                let verb = match kind {
+                    crate::MissionKind::Raid => "raided",
+                    crate::MissionKind::Tribute => "demanded tribute of",
+                    crate::MissionKind::Rescue => "went to rescue a captive from",
+                    crate::MissionKind::Recover => "went to recover an artifact from",
+                    crate::MissionKind::Conquer => "conquered",
+                };
+                let end = match (won, fallen) {
+                    (true, 0) => "and won, with none lost.".to_string(),
+                    (true, n) => format!("and won, with {n} lost."),
+                    (false, 0) => "and was beaten.".to_string(),
+                    (false, n) => format!("and was beaten, with {n} lost."),
+                };
+                line.text("A squad of the")
+                    .link("colony", Subject::Colony)
+                    .text(verb)
+                    .place(names, town)
+                    .text(end)
+            }
+            Happened::MissionFallen { person, town, .. } => line
+                .person(names, person, None)
+                .text("of the")
+                .link("colony", Subject::Colony)
+                .text("fell at")
+                .place(names, town)
+                .text("."),
             Happened::WarLapsed { realm } => line
                 .text("The war between the colony and the")
                 .realm(names, realm)

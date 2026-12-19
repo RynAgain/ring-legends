@@ -140,6 +140,7 @@ impl World {
                 | Purpose::Envoy
                 | Purpose::Caravan
                 | Purpose::Noble
+                | Purpose::Mission(_)
                 | Purpose::Visitor(_) => self.people.get(p).allegiance,
                 Purpose::Raid | Purpose::Sneak(_) => {
                     Allegiance::Faction(self.world_map.settlements[usize::from(from)].faction)
@@ -194,9 +195,13 @@ impl World {
             } else if party.purpose == Purpose::Envoy && !colony_bound {
                 self.envoy_at_town(&mut party);
                 self.world_map.parties.push(party);
+            } else if matches!(party.purpose, Purpose::Mission(_)) && !colony_bound {
+                self.mission_arrives(party);
             } else if !colony_bound {
                 self.settle_party(&party);
-            } else if self.under_raid() && party.purpose != Purpose::Envoy {
+            } else if self.under_raid()
+                && !matches!(party.purpose, Purpose::Envoy | Purpose::Mission(_))
+            {
                 if matches!(
                     party.purpose,
                     Purpose::Caravan | Purpose::Noble | Purpose::Visitor(_)
@@ -266,6 +271,7 @@ impl World {
     fn welcome_arrival(&mut self, mut party: Party, at: Pos) {
         match party.purpose {
             Purpose::Envoy => self.envoy_returns(&party, at),
+            Purpose::Mission(_) => self.mission_returns(&party, at),
             Purpose::Caravan => {
                 if !self.caravan_arrives(&mut party, at) {
                     self.world_map.parties.push(party);
@@ -304,7 +310,11 @@ impl World {
                 at,
                 count,
             },
-            Purpose::Envoy | Purpose::Caravan | Purpose::Noble | Purpose::Visitor(_) => {
+            Purpose::Envoy
+            | Purpose::Caravan
+            | Purpose::Noble
+            | Purpose::Mission(_)
+            | Purpose::Visitor(_) => {
                 unreachable!("see welcome_arrival")
             }
         };

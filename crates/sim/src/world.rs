@@ -31,6 +31,7 @@ mod justice;
 mod library;
 mod loss;
 mod mechanism;
+mod missions;
 mod monster;
 mod mood;
 mod needs;
@@ -63,6 +64,7 @@ mod writing;
 
 pub use blows::{BOW_RANGE, DOWN_AT, LOG_CAP, QUIVER};
 pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
+pub use missions::{CONQUER_DAYS, Kit, Mission};
 pub use monster::{Monster, MonsterAttack, MonsterBreed};
 pub use petitions::{PETITION_DAYS, Petition, Reason, TURN_AWAY_STANDING};
 pub use raid::{
@@ -583,6 +585,8 @@ pub struct World {
     /// Children carried off by snatchers, oldest first; the seam for
     /// missions to get them back.
     kidnapped: Vec<Captive>,
+    /// Squads away on missions, one per party that carries them.
+    missions: Vec<Mission>,
     fluid: fluid::Fluid,
     fires: fire::Fires,
     ice: weather::Ice,
@@ -725,6 +729,7 @@ impl World {
             next_crime: 0,
             exiled: Vec::new(),
             kidnapped: Vec::new(),
+            missions: Vec::new(),
             fluid: fluid::Fluid::default(),
             fires: fire::Fires::default(),
             ice: weather::Ice::default(),
@@ -1132,6 +1137,9 @@ impl World {
                 town,
                 treaty,
             } => self.send_envoy(citizen, town, treaty),
+            Command::SendMission { squad, town, kind } => {
+                self.send_mission(squad as usize, town, kind)
+            }
             Command::DeclareHostile { faction } => self.declare_hostile(faction),
             Command::MakePeace { faction } => self.make_peace(faction),
             Command::AnswerTerms { faction, reply } => self.answer_terms(faction, reply),
@@ -2146,6 +2154,7 @@ impl World {
                 Purpose::Caravan => u64::MAX - 2,
                 Purpose::Noble => u64::MAX - 3,
                 Purpose::Visitor(kind) => (1 << 41) + kind as u64,
+                Purpose::Mission(kind) => (1 << 43) + kind as u64,
             });
             h.write(party.members.len() as u64);
             for &member in &party.members {
@@ -2469,6 +2478,7 @@ impl World {
         }
         self.hash_justice(&mut h);
         self.hash_threats(&mut h);
+        self.hash_missions(&mut h);
         self.hash_writes(&mut h);
         for (&p, w) in &self.workshops {
             h.pos(p);
