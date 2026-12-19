@@ -7,6 +7,18 @@ const MEAT: MaterialId = material::MEAT;
 
 /// A closed pocket of stone floor (4..=8, 5, 5) under a stone roof.
 fn cave() -> World {
+    cave_of(&[])
+}
+
+/// The cave with soil floor on the tiles `soil`.
+fn cave_of(soil: &[i32]) -> World {
+    let floor = |x: i32| {
+        if soil.contains(&x) {
+            material::SOIL
+        } else {
+            material::STONE
+        }
+    };
     let mut map = Map::new(1, 1, 1, Tile::new(material::AIR, Shape::Open));
     let (sx, sy, _) = map.size();
     for z in 0..=6 {
@@ -17,7 +29,7 @@ fn cave() -> World {
         }
     }
     for x in 4..=8 {
-        map.set(Pos::new(x, 5, 5), Tile::new(material::STONE, Shape::Floor));
+        map.set(Pos::new(x, 5, 5), Tile::new(floor(x), Shape::Floor));
     }
     map.reveal_from([Pos::new(4, 5, 5)]);
     World::new(map)
@@ -65,7 +77,11 @@ fn until(w: &mut World, limit: u64, done: impl Fn(&World) -> bool) {
 
 /// A cave with a bin at x 4, rotting meat at x 6 and two citizens.
 fn rotting_cave() -> World {
-    let mut w = cave();
+    rotting_cave_of(&[])
+}
+
+fn rotting_cave_of(soil: &[i32]) -> World {
+    let mut w = cave_of(soil);
     for x in [7, 8] {
         w.submit(Command::SpawnCitizen { at: at(x) });
     }
@@ -163,7 +179,7 @@ fn soil_is_not_ordered_onto_what_is_not_bare_rock() {
 
 #[test]
 fn fertilizer_speeds_growth_and_raises_the_yield() {
-    let mut w = rotting_cave();
+    let mut w = rotting_cave_of(&[5]);
     w.submit(Command::SpawnCitizen { at: at(7) });
     w.submit(Command::SetFarm {
         area: Area::single(at(5)),

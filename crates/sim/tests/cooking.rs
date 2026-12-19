@@ -1,5 +1,6 @@
 use sim::{
-    Area, Command, Event, Furniture, Map, MaterialId, Need, Pos, Rng, WorkshopKind, World, material,
+    Area, Command, Event, Furniture, ItemKind, Map, MaterialId, Need, Pos, Rng, WorkshopKind,
+    World, material,
 };
 
 const Z: i32 = 10;
@@ -51,6 +52,16 @@ fn workshop(w: &mut World, at: Pos, kind: WorkshopKind, recipe: u8) {
     w.apply_pending();
 }
 
+/// An empty barrel lying at `at`, which a brewery fills.
+fn barrel(w: &mut World, at: Pos) {
+    w.submit(Command::AddItem {
+        at,
+        kind: ItemKind::Barrel,
+        material: material::WOOD,
+    });
+    w.apply_pending();
+}
+
 fn crafted(e: &Event) -> bool {
     matches!(e, Event::Crafted { .. })
 }
@@ -81,9 +92,34 @@ fn a_kitchen_cooks_crops_and_meat_into_meals() {
 fn a_brewery_brews_sunroot() {
     let mut w = world();
     goods(&mut w, Pos::new(2, 2, Z), material::SUNROOT, 2);
+    barrel(&mut w, Pos::new(3, 2, Z));
     workshop(&mut w, Pos::new(5, 5, Z), WorkshopKind::Brewery, 0);
     assert!(run(&mut w, 1_000, crafted));
-    assert_eq!(on_ground(&w, material::BREW), 3);
+    let brew: u32 = w.items().iter().map(|(_, i)| u32::from(i.brew)).sum();
+    assert_eq!(brew, 3, "a sunroot batch fills a barrel with three");
+    assert_eq!(on_ground(&w, material::SUNROOT), 0);
+}
+
+#[test]
+fn a_brewery_without_a_barrel_brews_nothing_and_dimcap_fills_a_barrel_with_two() {
+    let mut w = world();
+    goods(&mut w, Pos::new(2, 2, Z), material::SUNROOT, 2);
+    workshop(&mut w, Pos::new(5, 5, Z), WorkshopKind::Brewery, 0);
+    assert!(!run(&mut w, 1_000, crafted), "no barrel, no brew");
+    let held: u32 = w.workshops().values().map(|s| u32::from(s.held)).sum();
+    assert_eq!(
+        on_ground(&w, material::SUNROOT) + held,
+        2,
+        "nothing used up"
+    );
+
+    let mut w = world();
+    goods(&mut w, Pos::new(2, 2, Z), material::DIMCAP, 2);
+    barrel(&mut w, Pos::new(3, 2, Z));
+    workshop(&mut w, Pos::new(5, 5, Z), WorkshopKind::Brewery, 1);
+    assert!(run(&mut w, 1_000, crafted));
+    let brew: u32 = w.items().iter().map(|(_, i)| u32::from(i.brew)).sum();
+    assert_eq!(brew, 2);
 }
 
 /// Hunger right after the citizen's first meal of `food`.

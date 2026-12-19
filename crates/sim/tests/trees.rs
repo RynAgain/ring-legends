@@ -206,13 +206,13 @@ fn nothing_is_built_on_a_tree_and_digging_under_it_removes_it() {
 }
 
 #[test]
-fn beds_can_be_built_from_wood() {
+fn a_bed_is_set_up_from_a_wooden_bed_item() {
     let mut w = surface(1);
     let at = Pos::new(6, 6, Z);
-    w.submit(Command::AddGoods {
+    w.submit(Command::AddItem {
         at: Pos::new(3, 3, Z),
+        kind: sim::ItemKind::Bed,
         material: material::WOOD,
-        amount: 3,
     });
     w.submit(Command::PlanFurniture {
         area: Area::single(at),
@@ -223,5 +223,5 @@ fn beds_can_be_built_from_wood() {
         at,
         piece: Piece::Furniture(Furniture::Bed)
     }));
-    assert_eq!(on_ground(&w, material::WOOD), 0);
+    assert_eq!(w.item_count(sim::ItemKind::Bed, material::WOOD), 0);
 }

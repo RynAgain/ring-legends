@@ -182,11 +182,11 @@ fn switching_recipe_ends_orders_and_puts_held_input_back() {
     assert!(w.workshops()[&SHOP].held > 0);
     w.submit(Command::SetRecipe {
         at: SHOP,
-        recipe: 2,
+        recipe: 3,
     });
     run(&mut w, 1, |_| false);
     let s = &w.workshops()[&SHOP];
-    assert_eq!((s.recipe, s.orders, s.held, s.worker), (2, 0, 0, None));
+    assert_eq!((s.recipe, s.orders, s.held, s.worker), (3, 0, 0, None));
     assert_eq!(wood(&w), 4);
     w.submit(Command::SetRecipe {
         at: SHOP,
@@ -197,7 +197,7 @@ fn switching_recipe_ends_orders_and_puts_held_input_back() {
         orders: 1,
     });
     run(&mut w, 5_000, |w| w.workshops()[&SHOP].orders == 0);
-    assert_eq!(w.workshops()[&SHOP].recipe, 2);
+    assert_eq!(w.workshops()[&SHOP].recipe, 3);
     assert_eq!(w.item_count(ItemKind::Barrel, material::WOOD), 1);
     assert_eq!(wood(&w), 2);
 }

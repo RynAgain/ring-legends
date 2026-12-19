@@ -157,6 +157,11 @@ fn bedroom() -> Stamp {
 #[test]
 fn a_bedroom_stamp_zones_at_once_and_builds_its_bed_once_dug() {
     let mut w = room();
+    w.submit(Command::AddItem {
+        at: Pos::new(2, 2, 5),
+        kind: sim::ItemKind::Bed,
+        material: material::STONE,
+    });
     place(&mut w, &bedroom(), Pos::new(5, 1, 5), false);
     let bed = Pos::new(5, 1, 5);
     assert_eq!(w.jobs().len(), 6);

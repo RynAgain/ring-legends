@@ -50,9 +50,14 @@ fn run(w: &mut World, ticks: u64, done: fn(&Event) -> bool) -> Vec<Event> {
     events
 }
 
-/// Stone with a closed pocket of stone floor at z 5 under a stone roof,
+/// Stone with a closed pocket of soil floor at z 5 under a stone roof,
 /// plus floor at z 6 from (4, 5) to (6, 5) with nothing above it.
 fn cave() -> World {
+    cave_of(material::SOIL)
+}
+
+/// The cave with `floor` under the plots at z 5.
+fn cave_of(floor: MaterialId) -> World {
     let mut map = Map::new(1, 1, 1, Tile::new(material::AIR, Shape::Open));
     let (sx, sy, _) = map.size();
     for z in 0..=6 {
@@ -63,7 +68,7 @@ fn cave() -> World {
         }
     }
     for x in 4..=6 {
-        map.set(Pos::new(x, 5, 5), Tile::new(material::STONE, Shape::Floor));
+        map.set(Pos::new(x, 5, 5), Tile::new(floor, Shape::Floor));
         map.set(Pos::new(x, 5, 6), Tile::new(material::STONE, Shape::Floor));
     }
     map.reveal_from([Pos::new(4, 5, 5), Pos::new(4, 5, 6)]);
@@ -190,20 +195,60 @@ fn stone_under_the_sky_cannot_be_farmed() {
 }
 
 #[test]
-fn opening_the_roof_over_a_stone_plot_ends_it() {
-    let mut w = cave();
-    w.submit(Command::SpawnCitizen {
-        at: Pos::new(4, 5, 6),
-    });
-    let plot = Pos::new(5, 5, 5);
-    farm(&mut w, plot);
-    assert_eq!(w.farms().len(), 1);
-    w.submit(Command::Designate {
-        area: Area::single(plot.up()),
-        order: DigOrder::new(DigKind::Channel),
-    });
-    let dug = |e: &Event| matches!(e, Event::TileDug { .. });
-    run(&mut w, 500, dug);
-    assert_eq!(w.map().get(plot.up()).unwrap().shape(), Shape::Open);
-    assert!(w.farms().is_empty());
+fn opening_the_roof_over_a_soil_plot_turns_it_to_sunroot_and_over_mud_ends_it() {
+    for (floor, left, crop) in [
+        (material::SOIL, 1, Some(CropKind::Sunroot)),
+        (material::MUD, 0, None),
+    ] {
+        let mut w = cave_of(floor);
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(4, 5, 6),
+        });
+        let plot = Pos::new(5, 5, 5);
+        farm(&mut w, plot);
+        assert_eq!(w.farms().len(), 1);
+        assert_eq!(w.crop_for(plot), Some(CropKind::Dimcap));
+        w.submit(Command::Designate {
+            area: Area::single(plot.up()),
+            order: DigOrder::new(DigKind::Channel),
+        });
+        let dug = |e: &Event| matches!(e, Event::TileDug { .. });
+        run(&mut w, 500, dug);
+        assert_eq!(w.map().get(plot.up()).unwrap().shape(), Shape::Open);
+        assert_eq!(w.farms().len(), left, "floor {floor}");
+        assert_eq!(w.crop_for(plot), crop, "floor {floor}");
+    }
+}
+
+#[test]
+fn a_dark_plot_needs_soil_or_mud_and_bare_stone_grows_nothing() {
+    for (floor, crop) in [
+        (material::SOIL, Some(CropKind::Dimcap)),
+        (material::MUD, Some(CropKind::Dimcap)),
+        (material::STONE, None),
+    ] {
+        let mut w = cave_of(floor);
+        let plot = Pos::new(6, 5, 5);
+        assert_eq!(w.crop_for(plot), crop, "floor {floor}");
+        farm(&mut w, plot);
+        assert_eq!(w.farms().len(), usize::from(crop.is_some()));
+    }
+}
+
+#[test]
+fn mud_under_the_sky_grows_nothing_and_soil_grows_sunroot() {
+    let mut map = Map::new(1, 1, 1, Tile::new(material::AIR, Shape::Open));
+    for z in 0..=4 {
+        for x in 0..4 {
+            map.set(Pos::new(x, 0, z), Tile::new(material::STONE, Shape::Wall));
+        }
+    }
+    map.set(Pos::new(0, 0, 5), Tile::new(material::SOIL, Shape::Floor));
+    map.set(Pos::new(1, 0, 5), Tile::new(material::MUD, Shape::Floor));
+    map.set(Pos::new(2, 0, 5), Tile::new(material::STONE, Shape::Floor));
+    map.reveal_from([Pos::new(0, 0, 5)]);
+    let w = World::new(map);
+    assert_eq!(w.crop_for(Pos::new(0, 0, 5)), Some(CropKind::Sunroot));
+    assert_eq!(w.crop_for(Pos::new(1, 0, 5)), None);
+    assert_eq!(w.crop_for(Pos::new(2, 0, 5)), None);
 }
