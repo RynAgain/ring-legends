@@ -180,6 +180,7 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Well)) => "Build: well",
             Tool::Build(Piece::Furniture(Furniture::CompostBin)) => "Build: compost bin",
             Tool::Build(Piece::Furniture(Furniture::Depot)) => "Build: trade depot",
+            Tool::Build(Piece::Furniture(Furniture::OfferingPlace)) => "Build: offering place",
             Tool::Build(Piece::Wall) => "Build: wall",
             Tool::Build(Piece::Floor) => "Build: floor or roof",
             Tool::Build(Piece::Stair) => "Build: stairwell",
@@ -194,6 +195,7 @@ impl Tool {
             Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory",
             Tool::Zone(Some(ZoneKind::Hospital)) => "Zone: hospital",
             Tool::Zone(Some(ZoneKind::Pasture)) => "Zone: pasture",
+            Tool::Zone(Some(ZoneKind::Temple)) => "Zone: temple",
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
             Tool::Fell(false) => "Unmark trees",
@@ -235,7 +237,8 @@ impl Tool {
             Some(ZoneKind::Bedroom) => Some(ZoneKind::Dormitory),
             Some(ZoneKind::Dormitory) => Some(ZoneKind::Hospital),
             Some(ZoneKind::Hospital) => Some(ZoneKind::Pasture),
-            Some(ZoneKind::Pasture) => None,
+            Some(ZoneKind::Pasture) => Some(ZoneKind::Temple),
+            Some(ZoneKind::Temple) => None,
             None => Some(ZoneKind::Bedroom),
         }
     }
@@ -295,6 +298,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(Some(ZoneKind::Dormitory)), "Dormitory"),
             (Tool::Zone(Some(ZoneKind::Hospital)), "Hospital"),
             (Tool::Zone(Some(ZoneKind::Pasture)), "Pasture"),
+            (Tool::Zone(Some(ZoneKind::Temple)), "Temple"),
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot"),
             (Tool::Farm(false), "Clear farm plot"),
@@ -327,6 +331,10 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (
                 Tool::Build(Piece::Furniture(Furniture::Depot)),
                 "Trade depot",
+            ),
+            (
+                Tool::Build(Piece::Furniture(Furniture::OfferingPlace)),
+                "Offering place",
             ),
             (Tool::Build(Piece::Wall), "Wall"),
             (Tool::Build(Piece::Floor), "Floor or roof"),
@@ -464,7 +472,7 @@ enum Panel {
     Settings,
 }
 
-const PIECES: [Piece; 25] = [
+const PIECES: [Piece; 26] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -482,6 +490,7 @@ const PIECES: [Piece; 25] = [
     Piece::Furniture(Furniture::Well),
     Piece::Furniture(Furniture::CompostBin),
     Piece::Furniture(Furniture::Depot),
+    Piece::Furniture(Furniture::OfferingPlace),
     Piece::Wall,
     Piece::Mechanism(MechKind::Lever),
     Piece::Mechanism(MechKind::Bridge),
@@ -539,6 +548,7 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Well) => "well",
         Piece::Furniture(Furniture::CompostBin) => "compost bin",
         Piece::Furniture(Furniture::Depot) => "trade depot",
+        Piece::Furniture(Furniture::OfferingPlace) => "offering place",
         Piece::Wall => "wall",
         Piece::Floor => "floor",
         Piece::Stair => "stair",
@@ -937,7 +947,7 @@ const KEYS: [(When, KeyCode, Action, &str); 52] = [
         When::Always,
         KeyCode::KeyI,
         Action::Tool(Tool::Zone(Some(ZoneKind::Bedroom))),
-        "Zones: bedroom, dormitory, hospital, clear",
+        "Zones: bedroom, dormitory, hospital, pasture, temple, clear",
     ),
     (
         When::Always,
@@ -2296,6 +2306,7 @@ enum CardPart {
     Bonds,
     Mood,
     Thoughts,
+    Faith,
     Bedroom,
     Skills,
     Fame,
@@ -3251,6 +3262,7 @@ fn spawn_card(commands: &mut Commands) {
         .with_child(card_text(CardPart::Bonds, 14.0))
         .with_child(card_text(CardPart::Mood, 14.0))
         .with_child(card_text(CardPart::Thoughts, 14.0))
+        .with_child(card_text(CardPart::Faith, 14.0))
         .with_child(heading("Needs"))
         .id();
     for need in Need::ALL {
@@ -5095,6 +5107,7 @@ fn citizen_card(
             CardPart::Bonds => card.bonds.clone(),
             CardPart::Mood => card.mood.clone(),
             CardPart::Thoughts => card.thoughts.clone(),
+            CardPart::Faith => card.faith.clone(),
             CardPart::Bedroom => card.bedroom.clone(),
             CardPart::Skills => card.skills.clone(),
             CardPart::Fame => card.fame.clone(),

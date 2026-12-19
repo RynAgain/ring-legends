@@ -9,6 +9,7 @@ mod colony;
 mod compost;
 mod craft;
 mod engrave;
+mod faith;
 mod farm;
 mod fight;
 mod fire;
@@ -80,6 +81,7 @@ pub use craft::{
     CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Workshop, WorkshopKind,
 };
 pub use engrave::{Engrave, Engraving};
+pub use faith::{FORSAKEN_AFTER, Faith, PRAY_EVERY, PRAY_TICKS, Pray};
 pub use farm::{
     Crop, CropKind, FARM_TRIPS_PER_PASS, Farm, HARVEST_TICKS, PLANT_TICKS, Plot, SEASON_TICKS,
     Season,
@@ -157,6 +159,10 @@ pub struct Citizen {
     pub hunt: Option<Hunt>,
     pub farm: Option<Farm>,
     pub compost: Option<Compost>,
+    /// Walking to a place of prayer, or praying there.
+    pub pray: Option<Pray>,
+    /// The god they worship and when they last prayed.
+    pub faith: Faith,
     pub forage: Option<Forage>,
     /// The lever the citizen is walking to pull.
     pub pull: Option<Pos>,
@@ -223,6 +229,7 @@ impl Citizen {
             && self.hunt.is_none()
             && self.farm.is_none()
             && self.compost.is_none()
+            && self.pray.is_none()
             && self.forage.is_none()
             && self.pull.is_none()
             && self.envoy.is_none()
@@ -757,6 +764,7 @@ impl World {
             self.assign_housing();
             self.assign_errands();
             self.assign_care();
+            self.assign_prayers();
         }
         // Off the assignment and look-around ticks.
         if self.migration && self.tick % MIGRATE_PERIOD == 3 {
@@ -1381,6 +1389,10 @@ impl World {
                 self.work_care(cid);
                 continue;
             }
+            if citizen.pray.is_some() {
+                self.work_pray(cid);
+                continue;
+            }
             if citizen.envoy.is_some() {
                 self.work_envoy(cid);
                 continue;
@@ -1604,6 +1616,7 @@ impl World {
         self.drop_climb(cid);
         self.drop_perch(cid);
         self.drop_care(cid);
+        self.drop_pray(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         citizen.errand = None;
@@ -1758,6 +1771,7 @@ impl World {
                 c.hunt.is_some(),
                 c.farm.is_some(),
                 c.compost.is_some(),
+                c.pray.is_some(),
                 c.forage.is_some(),
                 c.pull.is_some(),
             ];
@@ -2285,6 +2299,15 @@ impl World {
                 }
             }
         }
+        for (_, c) in self.citizens.iter() {
+            h.write(c.faith.deity.map_or(u64::MAX, u64::from));
+            h.write(c.faith.prayed);
+            if let Some(p) = c.pray {
+                h.pos(p.at);
+                h.write(u64::from(p.left));
+            }
+        }
+        h.write(self.people.pantheon.len() as u64);
         self.hash_mechs(&mut h);
         for (&p, &i) in &self.placed {
             h.pos(p);

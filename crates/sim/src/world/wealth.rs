@@ -115,7 +115,8 @@ impl World {
                 | Furniture::Table
                 | Furniture::CompostBin
                 | Furniture::Annex
-                | Furniture::Depot => 0,
+                | Furniture::Depot
+                | Furniture::OfferingPlace => 0,
             })
             .sum();
         goods + items + built

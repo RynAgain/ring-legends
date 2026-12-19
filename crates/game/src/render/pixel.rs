@@ -298,7 +298,7 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         Furniture::Chair => chair_pixel(px, py),
         Furniture::Table => table_pixel(px, py),
         Furniture::Well => well_pixel(px, py),
-        Furniture::CompostBin => bin_pixel(px, py),
+        Furniture::CompostBin | Furniture::OfferingPlace => bin_pixel(px, py),
         Furniture::Annex | Furniture::Depot => table_pixel(px, py),
     }
 }
@@ -421,7 +421,8 @@ pub(super) fn piece_frame(piece: Furniture) -> Rgb {
         | Furniture::Well
         | Furniture::CompostBin
         | Furniture::Annex
-        | Furniture::Depot => BENCH_FRAME,
+        | Furniture::Depot
+        | Furniture::OfferingPlace => BENCH_FRAME,
     }
 }
 
@@ -436,7 +437,8 @@ pub fn piece_color(piece: Piece) -> Rgb {
             | Furniture::Well
             | Furniture::CompostBin
             | Furniture::Annex
-            | Furniture::Depot,
+            | Furniture::Depot
+            | Furniture::OfferingPlace,
         ) => BENCH_TOP,
         Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp => goods_color(material::BLOCK),
         Piece::Mechanism(_) => MECH_IRON,
@@ -449,6 +451,7 @@ pub fn zone_color(kind: ZoneKind) -> Rgb {
         ZoneKind::Dormitory => [60, 180, 165],
         ZoneKind::Hospital => [225, 90, 90],
         ZoneKind::Pasture => [120, 190, 90],
+        ZoneKind::Temple => [235, 200, 90],
     }
 }
 

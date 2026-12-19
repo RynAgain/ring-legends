@@ -77,6 +77,7 @@ impl Worldgen {
             .collect();
         let (people, rng) = Register::genesis(history_seed, &founders);
         land.people = people;
+        land.people.pantheon = crate::faith::make_pantheon(history_seed);
         land.people.warrens = land
             .settlements
             .iter()

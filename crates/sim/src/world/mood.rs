@@ -53,6 +53,8 @@ pub enum ThoughtKind {
     KinDied,
     SoakedInRain,
     Cold,
+    Prayed,
+    Forsaken,
 }
 
 impl ThoughtKind {
@@ -73,6 +75,8 @@ impl ThoughtKind {
             ThoughtKind::FriendDied => -8,
             ThoughtKind::KinDied => -12,
             ThoughtKind::SoakedInRain | ThoughtKind::Cold => -1,
+            ThoughtKind::Prayed => 3,
+            ThoughtKind::Forsaken => -2,
         }
     }
 
@@ -84,6 +88,7 @@ impl ThoughtKind {
             ThoughtKind::SleptOnGround => 2 * DAY_TICKS,
             ThoughtKind::SawDeath => 4 * DAY_TICKS,
             ThoughtKind::LostControl | ThoughtKind::TalkedWithFriend => DAY_TICKS,
+            ThoughtKind::Prayed => 2 * DAY_TICKS,
             ThoughtKind::FriendDied => 6 * DAY_TICKS,
             ThoughtKind::KinDied => 10 * DAY_TICKS,
             ThoughtKind::RivalNearby => 2 * BOND_PERIOD,
@@ -112,6 +117,8 @@ impl ThoughtKind {
             ThoughtKind::KinDied => "mourning family",
             ThoughtKind::SoakedInRain => "soaked by the rain",
             ThoughtKind::Cold => "cold in the snow",
+            ThoughtKind::Prayed => "felt close to their god",
+            ThoughtKind::Forsaken => "forsaken by their god",
         }
     }
 }
@@ -316,8 +323,9 @@ impl World {
             .citizens
             .get(cid)
             .and_then(|c| self.weather_thought(c.pos));
+        let forsaken = self.forsaken_thought(cid, now);
         let c = self.citizens.get_mut(cid).expect("live");
-        if let Some(kind) = outside {
+        for kind in outside.into_iter().chain(forsaken) {
             c.feelings.think(kind, now);
         }
         let pairs = [
