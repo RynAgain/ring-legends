@@ -251,6 +251,7 @@ impl World {
             change(&mut visit.goods, material, -i32::from(n));
         }
         for &(material, n) in &give {
+            self.note_export(material);
             self.take_goods(material, n);
         }
         for &(material, n) in &ask {

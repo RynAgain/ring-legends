@@ -1146,6 +1146,10 @@ enum Action {
     TradeClear,
     /// Swaps the goods in the offer.
     TradeAccept,
+    /// Refuses the noble's demand, taking what failing costs.
+    RefuseDemand,
+    /// Lets nobles ban exports, or stops them.
+    ToggleBans,
     NextStamp,
     RotateStamp,
     MirrorStamp,
@@ -1728,6 +1732,8 @@ impl View {
             | Action::TradeLot(..)
             | Action::TradeClear
             | Action::TradeAccept
+            | Action::RefuseDemand
+            | Action::ToggleBans
             | Action::CycleHousing
             | Action::AssignRoom
             | Action::MoreOrders
@@ -1810,6 +1816,10 @@ impl View {
             }),
             Action::TradeClear => Some(Command::TradeClear),
             Action::TradeAccept => Some(Command::TradeAccept),
+            Action::RefuseDemand => Some(Command::RefuseDemand),
+            Action::ToggleBans => Some(Command::AllowBans {
+                on: !world.allows_bans(),
+            }),
             Action::NewBurrow => Some(Command::AddBurrow),
             Action::RemoveBurrow(burrow) => Some(Command::RemoveBurrow { burrow }),
             Action::CycleBurrow(citizen) => {
@@ -2085,7 +2095,7 @@ impl View {
             | Action::Link(_) => false,
             Action::PickLink(_, link) => self.linking == Some(link),
             Action::Lever(_, edit) => edit == LeverEdit::Arm && self.lever_link,
-            Action::Piston(..) => false,
+            Action::Piston(..) | Action::RefuseDemand | Action::ToggleBans => false,
         }
     }
 }
@@ -4224,6 +4234,7 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
                     format!("{who} set out for {town} as envoy")
                 }
                 sim::Purpose::Caravan => format!("A caravan set out from {town} for the colony"),
+                sim::Purpose::Noble => format!("A noble set out from {town} for the colony"),
                 // The colony learns of a raid only when it is seen (RaidSeen).
                 sim::Purpose::Raid => return None,
             }
@@ -4993,6 +5004,8 @@ fn hud(
             | Action::TradeLot(..)
             | Action::TradeClear
             | Action::TradeAccept
+            | Action::RefuseDemand
+            | Action::ToggleBans
             | Action::RemoveBurrow(_)
             | Action::CycleBurrow(_)
             | Action::PriorityDown
@@ -5623,6 +5636,11 @@ fn post_rows(world: &World, picked: Option<Post>) -> Vec<PanelRow> {
             .holder(post)
             .and_then(|id| world.citizens().get(id))
             .map_or("empty".to_string(), |c| hud::citizen_name(world, c));
+        if !post.appointable() {
+            let title = world.rank().title();
+            rows.push(vec![(None, format!("{title}: {who}"))]);
+            continue;
+        }
         let mut row = vec![(
             Some(Action::PickPost(post)),
             format!("{mark}{}: {who}", post.name()),
@@ -5632,12 +5650,13 @@ fn post_rows(world: &World, picked: Option<Post>) -> Vec<PanelRow> {
         }
         rows.push(row);
     }
+    rows.extend(noble_rows(world));
     rows.push(vec![(None, format!("Appoint {}", current.name()))]);
     rows.push(vec![(None, current.unlocks().to_string())]);
     let mut all: Vec<_> = world
         .citizens()
         .iter()
-        .filter(|(id, _)| world.can_appoint(*id))
+        .filter(|(id, _)| world.can_appoint(*id) && world.post_of(*id) != Some(Post::Noble))
         .collect();
     all.sort_by_key(|(_, c)| c.arrived);
     for (id, c) in all {
@@ -5704,7 +5723,11 @@ fn trade_rows(world: &World) -> Vec<PanelRow> {
             let left = n.saturating_sub(u32::from(sim_amount(&visit.give, m)));
             (
                 Some(Action::TradeLot(sim::TradeSide::Give, m, true)),
-                goods_line(m, left),
+                if world.export_banned(m) {
+                    format!("{} (banned: fails the demand)", goods_line(m, left))
+                } else {
+                    goods_line(m, left)
+                },
             )
         })
         .collect();
@@ -5770,6 +5793,29 @@ fn rows_as_lines(rows: Vec<PanelRow>) -> Vec<PanelLine> {
             )
         })
         .collect()
+}
+
+/// The rank, the noble's demand with what failing costs and when, and
+/// the policy toggle.
+fn noble_rows(world: &World) -> Vec<PanelRow> {
+    let rank = world.rank();
+    let mut rows: Vec<PanelRow> = vec![vec![(None, hud::rank_line(world))]];
+    if let Some(d) = world.demand() {
+        rows.push(vec![(None, hud::demand_line(world, d))]);
+        rows.push(vec![(None, hud::demand_cost(world, d))]);
+        rows.push(vec![(Some(Action::RefuseDemand), "Refuse".to_string())]);
+    } else if world.noble().is_some() {
+        rows.push(vec![(
+            None,
+            format!("The {} asks nothing now", rank.title()),
+        )]);
+    }
+    let on = if world.allows_bans() { "yes" } else { "no" };
+    rows.push(vec![(
+        Some(Action::ToggleBans),
+        format!("Allow export bans: {on}"),
+    )]);
+    rows
 }
 
 fn post_lines(world: &World) -> Vec<(Option<Action>, String)> {

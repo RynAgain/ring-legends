@@ -924,6 +924,14 @@ fn party_lines(world: &World) -> Vec<String> {
                         format!("to {town}")
                     },
                 ),
+                sim::Purpose::Noble => (
+                    "Noble",
+                    if p.homeward {
+                        format!("going home to {town}")
+                    } else {
+                        format!("from {town}")
+                    },
+                ),
                 sim::Purpose::Caravan => (
                     "Caravan",
                     if p.homeward {
@@ -941,6 +949,68 @@ fn party_lines(world: &World) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// The colony's rank and what the next one asks.
+pub(crate) fn rank_line(world: &World) -> String {
+    let rank = world.rank();
+    let Some(next) = rank.next() else {
+        return format!("Rank: {}", rank.name());
+    };
+    let (wealth, people) = next.needs();
+    let now = world.wealth_log().last().copied().unwrap_or(0);
+    format!(
+        "Rank: {}. {} needs wealth {wealth} and {people} citizens (now {now}, {})",
+        rank.name(),
+        next.name(),
+        world.citizens().len()
+    )
+}
+
+fn room_word(kind: sim::ZoneKind) -> &'static str {
+    match kind {
+        sim::ZoneKind::Bedroom => "bedroom",
+        sim::ZoneKind::Dormitory => "dormitory",
+        sim::ZoneKind::Hospital => "hospital",
+        sim::ZoneKind::Pasture => "pasture",
+        sim::ZoneKind::Temple => "temple",
+    }
+}
+
+/// What a noble asks, in words.
+pub(crate) fn ask_words(ask: sim::Ask) -> String {
+    match ask {
+        sim::Ask::Room { kind, tiles } => format!("a {} of {tiles} tiles", room_word(kind)),
+        sim::Ask::Make { kind, total } => format!("{total} {}s in the colony", kind.name()),
+        sim::Ask::NoExport { material } => {
+            format!("no export of {}", crate::render::material_name(material))
+        }
+    }
+}
+
+/// The demand and the days left to meet it.
+pub(crate) fn demand_line(world: &World, d: &sim::Demand) -> String {
+    let days = d.deadline.saturating_sub(world.tick()) / sim::DAY_TICKS;
+    format!(
+        "The {} demands {}: {days} day{} left",
+        world.rank().title(),
+        ask_words(d.ask),
+        if days == 1 { "" } else { "s" }
+    )
+}
+
+/// What failing the demand costs, said before it is judged.
+pub(crate) fn demand_cost(world: &World, d: &sim::Demand) -> String {
+    let realm = &world.world_map().factions[usize::from(d.realm)].name;
+    let how = match d.ask {
+        sim::Ask::NoExport { .. } => "Selling it abroad fails the demand",
+        _ => "Unmet by the deadline it fails",
+    };
+    format!(
+        "{how}: the {} is insulted and standing with {realm} falls by {}",
+        world.rank().title(),
+        sim::DEMAND_FAILED_STANDING
+    )
 }
 
 /// The register name, or the arrival number for a colony without people.

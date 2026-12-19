@@ -45,6 +45,8 @@ pub enum Kind {
     Broke,
     /// A post lost its holder.
     PostEmpty,
+    /// A rank, a noble or a noble's demand.
+    Noble,
     /// Miners broke into a cavern.
     Cavern,
     /// A deed in a town the colony knows, heard from afar.
@@ -57,7 +59,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 14] = [
+    pub const ALL: [Kind; 15] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::RaidLeft,
@@ -67,6 +69,7 @@ impl Kind {
         Kind::Death,
         Kind::Broke,
         Kind::PostEmpty,
+        Kind::Noble,
         Kind::Cavern,
         Kind::Afar,
         Kind::Needs,
@@ -96,6 +99,7 @@ impl Kind {
             Kind::Death => "Deaths",
             Kind::Broke => "Breakdowns",
             Kind::PostEmpty => "Post empty",
+            Kind::Noble => "Nobles",
             Kind::Cavern => "Caverns",
             Kind::Afar => "Word from afar",
             Kind::Needs => "Needs",
@@ -447,6 +451,44 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
                 "The {} is gone and the post is empty",
                 post.name().to_lowercase()
             ),
+            None,
+        ),
+        Event::RankRose { rank } => (
+            Kind::Noble,
+            format!("The colony rose to a {}", rank.name().to_lowercase()),
+            None,
+        ),
+        Event::MonarchArrived => (
+            Kind::Noble,
+            "The monarch has come to the realm".to_owned(),
+            None,
+        ),
+        Event::NobleArrived { .. } => (
+            Kind::Noble,
+            format!(
+                "A {} came to the colony",
+                world.rank().title().to_lowercase()
+            ),
+            None,
+        ),
+        Event::DemandMade { ask, realm } => (
+            Kind::Noble,
+            format!(
+                "The {} of {} demands {}",
+                world.rank().title().to_lowercase(),
+                world.world_map().factions[usize::from(realm)].name,
+                crate::hud::ask_words(ask)
+            ),
+            None,
+        ),
+        Event::DemandMet { ask } => (
+            Kind::Noble,
+            format!("Demand met: {}", crate::hud::ask_words(ask)),
+            None,
+        ),
+        Event::DemandFailed { ask } => (
+            Kind::Noble,
+            format!("Demand failed: {}", crate::hud::ask_words(ask)),
             None,
         ),
         Event::CitizenSpiritedAway { at, .. } => (Kind::Death, SPIRITED.to_owned(), Some(at)),

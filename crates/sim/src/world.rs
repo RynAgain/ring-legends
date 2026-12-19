@@ -24,6 +24,7 @@ mod items;
 mod mechanism;
 mod mood;
 mod needs;
+mod nobles;
 mod perch;
 mod petitions;
 mod plants;
@@ -101,6 +102,7 @@ pub use mechanism::{
 };
 pub use mood::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
+pub use nobles::{Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, Demand, Rank};
 pub use perch::{CLIMB_TICKS, FLEE_TREE_STEPS, Perch, TREE_LEVELS, TREE_TOP};
 pub use plants::{
     BERRIES_PER_PICK, FRUIT_PER_TREE, Forage, PICK_TICKS, PICK_TRIPS_PER_PASS, Plant, PlantKind,
@@ -328,6 +330,8 @@ pub enum Violation {
     PostMismatch {
         citizen: CitizenId,
     },
+    /// A noble is seated in a colony that has not risen to a barony.
+    NobleMismatch,
     /// A party is not walking a region it can cross, or a member's home
     /// is not the road.
     PartyStalled {
@@ -408,6 +412,7 @@ impl fmt::Display for Violation {
             Violation::PostMismatch { citizen } => {
                 write!(f, "a post is held wrongly by citizen {citizen:?}")
             }
+            Violation::NobleMismatch => write!(f, "a noble sits in a colony below a barony"),
             Violation::FireMismatch { at } => write!(f, "fire is out of place at {at:?}"),
             Violation::WaterMismatch { at } => write!(f, "water is out of place at {at:?}"),
             Violation::RoomsMismatch { at } => {
@@ -560,6 +565,12 @@ pub struct World {
     trap_lore: BTreeMap<(crate::FactionId, Pos), u64>,
     /// Colony wealth at the last few season turns, oldest first.
     wealth_log: Vec<u64>,
+    /// How far the colony has risen under its realm.
+    rank: nobles::Rank,
+    /// What the noble asks of the colony now.
+    demand: Option<nobles::Demand>,
+    /// Whether nobles may ban exports.
+    allow_bans: bool,
     /// Migrants waiting at the edge for an answer.
     petitions: Vec<Petition>,
     /// The caravan waiting at the depot and the offer on the table.
@@ -648,6 +659,9 @@ impl World {
             background: background::Background::default(),
             trap_lore: BTreeMap::new(),
             wealth_log: Vec::new(),
+            rank: nobles::Rank::Outpost,
+            demand: None,
+            allow_bans: true,
             petitions: Vec::new(),
             visit: None,
             people: Register::default(),
@@ -839,6 +853,8 @@ impl World {
             } => self.trade_lot(side, material, add),
             Command::TradeClear => self.trade_clear(),
             Command::TradeAccept => self.trade_accept(),
+            Command::RefuseDemand => self.refuse_demand(),
+            Command::AllowBans { on } => self.set_allow_bans(on),
             Command::AddBurrow => self.add_burrow(),
             Command::RemoveBurrow { burrow } => self.remove_burrow(burrow),
             Command::PaintBurrow { burrow, area, on } => self.paint_burrow(burrow, area, on),
@@ -1829,6 +1845,9 @@ impl World {
             .map_err(|at| Violation::RoomsMismatch { at })?;
         self.posts_consistent()
             .map_err(|citizen| Violation::PostMismatch { citizen })?;
+        if !self.nobles_consistent() {
+            return Err(Violation::NobleMismatch);
+        }
         self.mechs_consistent()
             .map_err(|at| Violation::MechanismMismatch { at })?;
         self.water_ok()
@@ -1922,6 +1941,7 @@ impl World {
                 Purpose::Defectors(Shelter::Town(town)) => 3 + u64::from(town),
                 Purpose::Envoy => u64::MAX - 1,
                 Purpose::Caravan => u64::MAX - 2,
+                Purpose::Noble => u64::MAX - 3,
             });
             h.write(party.members.len() as u64);
             for &member in &party.members {
@@ -2046,6 +2066,11 @@ impl World {
         }
         for &w in &self.wealth_log {
             h.write(w);
+        }
+        h.write(self.rank as u64);
+        h.write(u64::from(self.allow_bans));
+        if let Some(d) = &self.demand {
+            h.write(fingerprint(d));
         }
         for p in &self.petitions {
             h.write(u64::from(p.party.id));
