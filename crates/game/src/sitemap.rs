@@ -986,7 +986,7 @@ mod tests {
             match n {
                 0 => assert_eq!(first, None),
                 _ => {
-                    let mut at = first.or(Some((0, 0))).unwrap();
+                    let mut at = first.unwrap_or((0, 0));
                     if n == 1 {
                         assert_eq!(overlay.next_match(at, &lens), None);
                         continue;
