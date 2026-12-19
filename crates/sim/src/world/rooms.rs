@@ -51,6 +51,8 @@ pub enum ZoneKind {
     Dormitory,
     /// Beds for the hurt only, where doctors treat.
     Hospital,
+    /// Grass where tame grazers are led to feed.
+    Pasture,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -219,7 +221,7 @@ impl World {
                 ZoneKind::Hospital => continue,
                 ZoneKind::Bedroom if zone.owner == Some(cid) => 0,
                 ZoneKind::Dormitory => 1,
-                ZoneKind::Bedroom => continue,
+                ZoneKind::Bedroom | ZoneKind::Pasture => continue,
             };
             if !taken.contains(&p) && self.connected(start, p) {
                 beds.insert(p, rank);

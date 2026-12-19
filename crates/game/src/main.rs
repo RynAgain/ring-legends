@@ -103,6 +103,9 @@ enum Tool {
     /// Orders soil spread on bare rock floors, or cancels when false.
     Soil(bool),
     Animals(Option<AnimalOrder>),
+    /// The selected citizen adopts a tame animal that does not graze, or
+    /// frees pets when false.
+    Adopt(bool),
     /// Adds tiles to the current burrow, or takes them out when false.
     Burrow(bool),
     /// Pours water that flows, or takes water off when false.
@@ -180,6 +183,7 @@ impl Tool {
             Tool::Zone(Some(ZoneKind::Bedroom)) => "Zone: bedroom",
             Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory",
             Tool::Zone(Some(ZoneKind::Hospital)) => "Zone: hospital",
+            Tool::Zone(Some(ZoneKind::Pasture)) => "Zone: pasture",
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
             Tool::Fell(false) => "Unmark trees",
@@ -196,6 +200,8 @@ impl Tool {
             Tool::Animals(Some(AnimalOrder::Tame)) => "Tame animals",
             Tool::Animals(Some(AnimalOrder::Slaughter)) => "Slaughter tame animals",
             Tool::Animals(None) => "Clear animal orders",
+            Tool::Adopt(true) => "Adopt pet",
+            Tool::Adopt(false) => "Release pet",
             Tool::Burrow(true) => "Paint burrow",
             Tool::Burrow(false) => "Clear burrow",
             Tool::Water(true) => "Pour water",
@@ -216,7 +222,8 @@ impl Tool {
         match kind {
             Some(ZoneKind::Bedroom) => Some(ZoneKind::Dormitory),
             Some(ZoneKind::Dormitory) => Some(ZoneKind::Hospital),
-            Some(ZoneKind::Hospital) => None,
+            Some(ZoneKind::Hospital) => Some(ZoneKind::Pasture),
+            Some(ZoneKind::Pasture) => None,
             None => Some(ZoneKind::Bedroom),
         }
     }
@@ -275,6 +282,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(Some(ZoneKind::Bedroom)), "Bedroom"),
             (Tool::Zone(Some(ZoneKind::Dormitory)), "Dormitory"),
             (Tool::Zone(Some(ZoneKind::Hospital)), "Hospital"),
+            (Tool::Zone(Some(ZoneKind::Pasture)), "Pasture"),
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot"),
             (Tool::Farm(false), "Clear farm plot"),
@@ -347,6 +355,8 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Animals(Some(AnimalOrder::Tame)), "Tame"),
             (Tool::Animals(Some(AnimalOrder::Slaughter)), "Slaughter"),
             (Tool::Animals(None), "Clear animal orders"),
+            (Tool::Adopt(true), "Adopt pet"),
+            (Tool::Adopt(false), "Release pet"),
         ],
     ),
     (
@@ -359,7 +369,12 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
 /// The heading a tool sits under in its category's tray.
 fn tool_group(tool: Tool) -> &'static str {
     match tool {
-        Tool::Select | Tool::Dig(_) | Tool::Animals(_) | Tool::Stamp | Tool::Capture => "",
+        Tool::Select
+        | Tool::Dig(_)
+        | Tool::Animals(_)
+        | Tool::Adopt(_)
+        | Tool::Stamp
+        | Tool::Capture => "",
         Tool::Stockpile(_) => "Storage",
         Tool::Zone(_) => "Rooms",
         Tool::Farm(_) | Tool::Gather(_) | Tool::Fertilize(_) | Tool::Soil(_) => "Land",
@@ -1417,6 +1432,10 @@ impl View {
             Tool::Fertilize(on) => Command::SetFertilize { area, on },
             Tool::Soil(on) => Command::SpreadSoil { area, on },
             Tool::Animals(order) => Command::MarkAnimals { area, order },
+            Tool::Adopt(on) => Command::AdoptPets {
+                area,
+                citizen: if on { Some(self.selected?) } else { None },
+            },
             Tool::Burrow(on) => Command::PaintBurrow {
                 burrow: self.burrow?,
                 area,
@@ -1514,6 +1533,7 @@ impl View {
                     (Tool::Farm(on), Tool::Farm(_)) => Tool::Farm(!on),
                     (Tool::Fertilize(on), Tool::Fertilize(_)) => Tool::Fertilize(!on),
                     (Tool::Soil(on), Tool::Soil(_)) => Tool::Soil(!on),
+                    (Tool::Adopt(on), Tool::Adopt(_)) => Tool::Adopt(!on),
                     (Tool::Animals(order), Tool::Animals(_)) => Tool::Animals(match order {
                         Some(AnimalOrder::Tame) => Some(AnimalOrder::Slaughter),
                         Some(AnimalOrder::Slaughter) => None,
@@ -7423,6 +7443,8 @@ mod tests {
         assert!(view.active(zone));
         view.act(zone);
         assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Hospital)));
+        view.act(zone);
+        assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Pasture)));
         view.act(zone);
         assert_eq!(view.tool, Tool::Zone(None));
         assert!(!view.tool.paints());

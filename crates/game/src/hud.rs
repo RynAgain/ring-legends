@@ -275,7 +275,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     }
     for (_, a) in world.animals().iter().filter(|(_, a)| a.pos == p) {
         s += &format!(
-            ", a {}{}{}{}{}",
+            ", a {}{}{}{}{}{}{}",
             if a.tame() { "tame " } else { "" },
             a.species.name(),
             if a.fleeing { " running away" } else { "" },
@@ -288,7 +288,14 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
                 (Some(_), true) => ", being tamed",
                 (Some(_), false) => ", hunted",
                 (None, _) => "",
-            }
+            },
+            world.animal_words(a),
+            a.owner
+                .and_then(|o| world.citizens().get(o))
+                .map_or(String::new(), |c| format!(
+                    ", pet of {}",
+                    citizen_name(world, c)
+                ))
         );
     }
     if let Some(plot) = world.farms().get(&p) {
@@ -500,6 +507,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (ZoneKind::Bedroom, None) => ", bedroom (free)",
             (ZoneKind::Dormitory, _) => ", dormitory",
             (ZoneKind::Hospital, _) => ", hospital",
+            (ZoneKind::Pasture, _) => ", pasture",
         };
     } else if world.furniture().get(&p) == Some(&Furniture::Bed) {
         s += " (not in a bedroom or dormitory, so unused)";
@@ -902,6 +910,10 @@ pub(crate) fn stock_text(sim: &Sim) -> String {
         ("Cured meat", &[material::CURED]),
         ("Meat", &[material::MEAT]),
         ("Carcasses", &[material::CARCASS]),
+        ("Milk", &[material::MILK]),
+        ("Eggs", &[material::EGGS]),
+        ("Hay", &[material::HAY]),
+        ("Wool", &[material::WOOL]),
         ("Crops", &[material::SUNROOT, material::DIMCAP]),
         ("Berries", &[material::BERRIES]),
         ("Fruit", &[material::APPLES, material::PEARS]),

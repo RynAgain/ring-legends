@@ -26,7 +26,7 @@
 
 use super::{CitizenId, World};
 use crate::path::for_each_step;
-use crate::{Area, Event, Id, Pos, Rng};
+use crate::{Area, Event, Id, MaterialId, Pos, Rng};
 
 /// Ticks between looks around.
 pub const THINK_PERIOD: u64 = 10;
@@ -145,6 +145,12 @@ pub struct Animal {
     /// Where a tame animal grazes around; wild animals have none.
     pub home: Option<Pos>,
     pub order: Option<AnimalOrder>,
+    /// Ticks since a tame animal last ate.
+    pub hunger: u32,
+    /// The citizen a pet follows.
+    pub owner: Option<CitizenId>,
+    /// A product waiting for a citizen to milk or shear it.
+    pub ready: Option<MaterialId>,
 }
 
 impl Animal {
@@ -210,6 +216,9 @@ impl World {
             hunter: None,
             home,
             order: None,
+            hunger: 0,
+            owner: None,
+            ready: None,
         })
     }
 
@@ -296,6 +305,8 @@ impl World {
         if self.tick % THINK_PERIOD != THINK_PHASE || self.animals.is_empty() {
             return;
         }
+        let pastures = self.pasture_areas();
+        self.feed_herd(&pastures);
         let mut rng = Rng::new(self.tick ^ THINK_SALT);
         let mut watchers = std::mem::take(&mut self.watchers);
         watchers.clear();
@@ -337,22 +348,22 @@ impl World {
                 a.rest = a.rest.saturating_sub(THINK_PERIOD as u32);
                 continue;
             }
+            if a.tame() && self.steer_tame(id, &pastures) {
+                continue;
+            }
+            let mut path = std::mem::take(&mut self.animals.get_mut(id).expect("live").path);
+            let a = self.animals.get(id).expect("live");
+            let leash = self.leash_of(a);
             let steps = rng.range_i32(habits.roam.0, habits.roam.1);
             let rest = rng.range_i32(habits.rest.0, habits.rest.1) as u32;
             let mut dir = DIRECTIONS[rng.range_i32(0, 8) as usize];
-            let home = a.home;
-            let mut path = std::mem::take(&mut a.path);
             let mut at = a.pos;
             let mut turns = 0;
             while path.len() < steps as usize && turns < 3 {
                 let next = step_toward(&self.map, at, dir);
-                // A tame animal left outside its pasture may still head back.
-                let grazes = |next: Pos| {
-                    home.is_none_or(|h| {
-                        chebyshev(h, next) <= PASTURE_RANGE || chebyshev(h, next) < chebyshev(h, at)
-                    })
-                };
-                if let Some(next) = next.filter(|&n| grazes(n)) {
+                // A tame animal left outside its range may still head back.
+                let roams = |next: Pos| !a.tame() || self.may_roam(a, &pastures, leash, at, next);
+                if let Some(next) = next.filter(|&n| roams(n)) {
                     path.push(next);
                     at = next;
                 } else {
