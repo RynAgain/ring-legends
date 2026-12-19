@@ -245,22 +245,22 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
         Category::Dig,
         "Dig",
         &[
-            (Tool::Dig(DigKind::Floor), "Mine (M)"),
-            (Tool::Dig(DigKind::Channel), "Channel (H)"),
-            (Tool::Dig(DigKind::Ramp), "Ramp (R)"),
-            (Tool::Dig(DigKind::Remove), "Remove stairs (E)"),
+            (Tool::Dig(DigKind::Floor), "Mine"),
+            (Tool::Dig(DigKind::Channel), "Channel"),
+            (Tool::Dig(DigKind::Ramp), "Ramp"),
+            (Tool::Dig(DigKind::Remove), "Remove stairs"),
         ],
     ),
     (
         Category::Zones,
         "Zones",
         &[
-            (Tool::Stockpile(true), "Stockpile (K)"),
-            (Tool::Stockpile(false), "Clear stockpile (L)"),
-            (Tool::Zone(Some(ZoneKind::Bedroom)), "Bedroom (I)"),
+            (Tool::Stockpile(true), "Stockpile"),
+            (Tool::Stockpile(false), "Clear stockpile"),
+            (Tool::Zone(Some(ZoneKind::Bedroom)), "Bedroom"),
             (Tool::Zone(Some(ZoneKind::Dormitory)), "Dormitory"),
             (Tool::Zone(None), "Clear zone"),
-            (Tool::Farm(true), "Farm plot (Shift F)"),
+            (Tool::Farm(true), "Farm plot"),
             (Tool::Farm(false), "Clear farm plot"),
             (Tool::Gather(true), "Gather zone"),
             (Tool::Gather(false), "Clear gather zone"),
@@ -276,22 +276,15 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
         Category::Build,
         "Build",
         &[
-            (Tool::Build(BED), "Bed (Q)"),
+            (Tool::Build(BED), "Bed"),
             (Tool::Build(Piece::Furniture(Furniture::Chair)), "Chair"),
             (Tool::Build(Piece::Furniture(Furniture::Table)), "Table"),
             (Tool::Build(Piece::Furniture(Furniture::Well)), "Well"),
             (Tool::Build(Piece::Wall), "Wall"),
             (Tool::Build(Piece::Floor), "Floor or roof"),
-            (Tool::Build(Piece::Stair), "Stair (U)"),
+            (Tool::Build(Piece::Stair), "Stair"),
             (Tool::Build(Piece::Ramp), "Ramp"),
-            (Tool::Convert, "Swap stair and ramp"),
-            (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
-            (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
-            (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
-            (
-                Tool::Build(Piece::Mechanism(MechKind::Piston)),
-                "Piston wall",
-            ),
+            (Tool::Convert, "Swap"),
             (shop(WorkshopKind::Stonecutter), "Stonecutter"),
             (shop(WorkshopKind::Smelter), "Smelter"),
             (shop(WorkshopKind::Carpenter), "Carpenter"),
@@ -300,26 +293,33 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (shop(WorkshopKind::Smokehouse), "Smokehouse"),
             (shop(WorkshopKind::Kitchen), "Kitchen"),
             (shop(WorkshopKind::Brewery), "Brewery"),
+            (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
+            (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
+            (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
+            (
+                Tool::Build(Piece::Mechanism(MechKind::Piston)),
+                "Piston wall",
+            ),
         ],
     ),
     (
         Category::Orders,
         "Orders",
         &[
-            (Tool::Fell(true), "Fell trees (Shift X)"),
+            (Tool::Fell(true), "Fell trees"),
             (Tool::Fell(false), "Unmark trees"),
             (Tool::Clean(true), "Clean"),
             (Tool::Clean(false), "Unmark cleaning"),
-            (Tool::Prioritize, "Set priority (P)"),
-            (Tool::Activate, "Activate plans (V)"),
-            (Tool::Cancel, "Cancel (X)"),
+            (Tool::Prioritize, "Set priority"),
+            (Tool::Activate, "Activate plans"),
+            (Tool::Cancel, "Cancel"),
         ],
     ),
     (
         Category::Animals,
         "Animals",
         &[
-            (Tool::Animals(Some(AnimalOrder::Tame)), "Tame (Shift T)"),
+            (Tool::Animals(Some(AnimalOrder::Tame)), "Tame"),
             (Tool::Animals(Some(AnimalOrder::Slaughter)), "Slaughter"),
             (Tool::Animals(None), "Clear animal orders"),
         ],
@@ -327,12 +327,59 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
     (
         Category::Stamps,
         "Stamps",
-        &[
-            (Tool::Stamp, "Stamp (Y)"),
-            (Tool::Capture, "Capture stamp (C)"),
-        ],
+        &[(Tool::Stamp, "Stamp"), (Tool::Capture, "Capture stamp")],
     ),
 ];
+
+/// The heading a tool sits under in its category's tray.
+fn tool_group(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Select | Tool::Dig(_) | Tool::Animals(_) | Tool::Stamp | Tool::Capture => "",
+        Tool::Stockpile(_) => "Storage",
+        Tool::Zone(_) => "Rooms",
+        Tool::Farm(_) | Tool::Gather(_) => "Land",
+        Tool::Burrow(_) => "Burrows",
+        Tool::Water(_) | Tool::Fire(_) => "Elements",
+        Tool::Build(Piece::Furniture(Furniture::Workshop(_))) => "Workshops",
+        Tool::Build(Piece::Furniture(_)) => "Furniture",
+        Tool::Build(Piece::Mechanism(_)) => "Mechanisms",
+        Tool::Build(_) | Tool::Convert => "Structure",
+        Tool::Fell(_) | Tool::Clean(_) => "Work",
+        Tool::Prioritize | Tool::Activate | Tool::Cancel => "Plans",
+    }
+}
+
+/// The workshops past the first few, which hide behind "+N more".
+fn extra_shop(tool: Tool) -> bool {
+    matches!(
+        tool,
+        Tool::Build(Piece::Furniture(Furniture::Workshop(kind)))
+            if !matches!(
+                kind,
+                WorkshopKind::Stonecutter | WorkshopKind::Smelter | WorkshopKind::Carpenter
+            )
+    )
+}
+
+/// How many workshops hide behind "+N more".
+fn extra_shops() -> usize {
+    PIECES
+        .iter()
+        .filter(|&&p| extra_shop(Tool::Build(p)))
+        .count()
+}
+
+/// A category's tools in runs under one heading.
+fn tool_groups(tools: ToolButtons) -> Vec<(&'static str, Vec<(Tool, &'static str)>)> {
+    let mut groups: Vec<(&'static str, Vec<(Tool, &'static str)>)> = Vec::new();
+    for &(tool, label) in tools {
+        match groups.last_mut() {
+            Some((heading, list)) if *heading == tool_group(tool) => list.push((tool, label)),
+            _ => groups.push((tool_group(tool), vec![(tool, label)])),
+        }
+    }
+    groups
+}
 
 /// Side panels the player opens and closes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -560,7 +607,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 48] = [
+const KEYS: [(When, KeyCode, Action, &str); 49] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -693,6 +740,12 @@ const KEYS: [(When, KeyCode, Action, &str); 48] = [
         Action::Panel(Panel::Settings),
         "Show or hide the settings: zoom step and trackpad speed",
     ),
+    (
+        When::Always,
+        KeyCode::F12,
+        Action::ToggleDebug,
+        "Show or hide debug details: tile, ticks and ids",
+    ),
     (When::Always, KeyCode::F5, Action::QuickSave, "Quicksave"),
     (
         When::Always,
@@ -704,7 +757,7 @@ const KEYS: [(When, KeyCode, Action, &str); 48] = [
         When::Always,
         KeyCode::Escape,
         Action::Back,
-        "Back: drop a drag, close help, the panel or tools, then Select",
+        "Back: drop a drag, close the menu, help, the panel or tools, then Select; at Select it opens the menu",
     ),
     (
         When::Always,
@@ -913,7 +966,15 @@ enum Action {
     QuickSave,
     QuickLoad,
     /// Autosaves and goes back to the title screen.
+    ToTitle,
+    /// Opens or closes the menu: Save, Load, Settings, Help.
     Menu,
+    /// Closes the citizen card.
+    CloseCard,
+    /// Shows or hides the workshops past the first few in the Build tray.
+    MoreShops,
+    /// Shows or hides the debug details in the hover box and citizen card.
+    ToggleDebug,
     /// A tool key: pressing it again moves to the tool's next kind.
     Tool(Tool),
     /// A tool button: always that exact tool.
@@ -1216,6 +1277,12 @@ struct View {
     lever_link: bool,
     /// Category whose tools the toolbar shows.
     category: Option<Category>,
+    /// The menu (Save, Load, Settings, Help) is open.
+    menu: bool,
+    /// The workshops past the first few show in the Build tray.
+    more_shops: bool,
+    /// Debug details show in the hover box and citizen card.
+    debug: bool,
     panel: Option<Panel>,
     /// Where the reader of the history panel is.
     legends: legends::State,
@@ -1308,10 +1375,14 @@ impl View {
             .or_else(|| adults.first().copied())
     }
 
-    fn back(&mut self) {
+    /// Steps back one level. False when there was nothing left to step
+    /// back from, so the key can open the menu instead.
+    fn back(&mut self) -> bool {
         if self.drag_start.is_some() || self.painted.is_some() {
             self.drag_start = None;
             self.painted = None;
+        } else if self.menu {
+            self.menu = false;
         } else if self.help {
             self.help = false;
         } else if self.linking.is_some() || self.lever_link {
@@ -1330,9 +1401,12 @@ impl View {
         } else if self.tool != Tool::Select {
             self.tool = Tool::Select;
             self.status = None;
-        } else {
+        } else if self.selected.is_some() {
             self.selected = None;
+        } else {
+            return false;
         }
+        true
     }
 
     /// Writes the zoom settings where the player keeps them.
@@ -1349,7 +1423,7 @@ impl View {
     fn act(&mut self, action: Action) {
         let before = self.tool;
         self.apply(action);
-        if self.tool != before {
+        if self.tool != before && !matches!(action, Action::Category(_)) {
             self.category = self.tool.category();
         }
     }
@@ -1382,6 +1456,13 @@ impl View {
             }
             Action::Category(c) => {
                 self.category = (self.category != Some(c)).then_some(c);
+                // A tool left over from another category would keep its
+                // name on screen under this category's tray.
+                if self.category.is_some() && self.tool.category() != self.category {
+                    self.tool = Tool::Select;
+                    self.drag_start = None;
+                    self.status = None;
+                }
             }
             Action::Panel(p) => {
                 self.panel = (self.panel != Some(p)).then_some(p);
@@ -1477,9 +1558,15 @@ impl View {
                 }
             }
             Action::Piston(at, _) => self.site_page = Some(hud::SitePage::Piston(at)),
-            Action::Back => self.back(),
+            Action::Back => {
+                self.back();
+            }
             Action::ToggleHelp => self.help = !self.help,
-            Action::Reclaim | Action::QuickSave | Action::QuickLoad | Action::Menu => {}
+            Action::Menu => self.menu = !self.menu,
+            Action::CloseCard => self.selected = None,
+            Action::MoreShops => self.more_shops = !self.more_shops,
+            Action::ToggleDebug => self.debug = !self.debug,
+            Action::Reclaim | Action::QuickSave | Action::QuickLoad | Action::ToTitle => {}
             Action::Goto(p) => {
                 self.z = p.z;
                 self.look_at = Some(p);
@@ -1690,7 +1777,11 @@ impl View {
     fn shown(&self, world: &World, action: Action) -> bool {
         let tool = self.tool;
         match action {
-            Action::Pick(t) => t.category().is_some_and(|c| self.category == Some(c)),
+            Action::Pick(t) => {
+                t.category().is_some_and(|c| self.category == Some(c))
+                    && (self.more_shops || tool == t || !extra_shop(t))
+            }
+            Action::MoreShops => self.category == Some(Category::Build),
             Action::PriorityCycle => tool.uses_priority(),
             Action::CycleSelect => matches!(tool, Tool::Dig(_)),
             Action::ToggleBlueprint => matches!(tool, Tool::Dig(_) | Tool::Stamp),
@@ -1720,6 +1811,9 @@ impl View {
             Action::ToggleBrush => self.brush,
             Action::Edit(field) => self.editing == Some(field),
             Action::ToggleHelp => self.help,
+            Action::Menu => self.menu,
+            Action::MoreShops => self.more_shops,
+            Action::ToggleDebug => self.debug,
             Action::Back
             | Action::Reclaim
             | Action::Goto(_)
@@ -1733,7 +1827,8 @@ impl View {
             | Action::LevelDown
             | Action::NextZoomStep
             | Action::NextTrackpad
-            | Action::Menu => false,
+            | Action::CloseCard
+            | Action::ToTitle => false,
             Action::PriorityDown
             | Action::PriorityUp
             | Action::PriorityCycle
@@ -1967,6 +2062,43 @@ struct SideList;
 /// The actions of a row's buttons, so a row with none showing hides.
 #[derive(Component)]
 struct ButtonRow(Vec<Action>);
+
+/// The menu under the Menu button.
+#[derive(Component)]
+struct MenuPanel;
+
+/// The citizen card.
+#[derive(Component)]
+struct CardPanel;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CardPart {
+    Name,
+    Who,
+    State,
+    Kin,
+    Bedroom,
+    Skills,
+    Debug,
+}
+
+#[derive(Component)]
+struct CardText(CardPart);
+
+/// The filled part of a need's bar on the card.
+#[derive(Component)]
+struct CardBar(Need);
+
+/// The word beside a need's bar, such as "Hungry".
+#[derive(Component)]
+struct CardWord(Need);
+
+/// The box of words that follows the pointer, and its text.
+#[derive(Component)]
+struct HoverBox;
+
+#[derive(Component)]
+struct HoverText;
 #[derive(Component)]
 struct UiButton(Action);
 #[derive(Component)]
@@ -2029,9 +2161,14 @@ fn main() {
                 keep_burrow,
                 history_scroll,
                 side_panel,
-                help_panel,
-                loss_panel,
-                alert_list,
+                (
+                    help_panel,
+                    loss_panel,
+                    alert_list,
+                    citizen_card,
+                    hover_box,
+                    menu_panel,
+                ),
             )
                 .chain()
                 .run_if(in_state(Screen::Playing)),
@@ -2302,39 +2439,59 @@ const CLOCK_BUTTONS: [(Action, &str); 4] = [
     (Action::Speed(2), "3"),
 ];
 
-/// Level with down and up, and zoom with out and in, at the right of the top bar.
-const FIELD_BUTTONS: [(Action, &str); 6] = [
+/// Level with down and up, zoom with out and in, and Menu, at the right of the top bar.
+const FIELD_BUTTONS: [(Action, &str); 7] = [
     (Action::LevelDown, "z - 1"),
     (Action::Edit(Field::Level), ""),
     (Action::LevelUp, "z + 1"),
     (Action::ZoomOut, "-"),
     (Action::Edit(Field::Zoom), ""),
     (Action::ZoomIn, "+"),
+    (Action::Menu, "Menu"),
 ];
 
-/// The buttons of the bottom row, in order.
-fn bar_buttons() -> Vec<(Action, &'static str)> {
-    let mut bar = vec![(Action::Tool(Tool::Select), "Select (Esc)")];
+/// Select and the tool categories, at the left of the bottom bar.
+fn tool_buttons() -> Vec<(Action, &'static str)> {
+    let mut bar = vec![(Action::Tool(Tool::Select), "Select")];
     bar.extend(
         CATEGORIES
             .iter()
             .map(|&(c, label, _)| (Action::Category(c), label)),
     );
-    bar.extend([
-        (Action::Panel(Panel::Citizens), "Citizens (F2)"),
-        (Action::Panel(Panel::Stock), "Stock (F3)"),
-        (Action::Panel(Panel::World), "World (F4)"),
-        (Action::Panel(Panel::Work), "Work (F6)"),
-        (Action::Panel(Panel::Burrows), "Burrows (F7)"),
-        (Action::Panel(Panel::History), "History (F8)"),
-        (Action::Panel(Panel::News), "News (F10)"),
-        (Action::Panel(Panel::Settings), "Settings (F11)"),
-        (Action::ToggleHelp, "Help (F1)"),
+    bar
+}
+
+/// The panels, at the right of the bottom bar.
+fn panel_buttons() -> Vec<(Action, &'static str)> {
+    vec![
+        (Action::Panel(Panel::Citizens), "Citizens"),
+        (Action::Panel(Panel::Stock), "Stock"),
+        (Action::Panel(Panel::World), "World"),
+        (Action::Panel(Panel::Work), "Work"),
+        (Action::Panel(Panel::Burrows), "Burrows"),
+        (Action::Panel(Panel::History), "History"),
+        (Action::Panel(Panel::News), "News"),
+    ]
+}
+
+/// The buttons of the bottom bar, in order.
+#[cfg(test)]
+fn bar_buttons() -> Vec<(Action, &'static str)> {
+    let mut bar = tool_buttons();
+    bar.extend(panel_buttons());
+    bar
+}
+
+/// What the Menu button opens.
+fn menu_buttons() -> Vec<(Action, &'static str)> {
+    vec![
         (Action::QuickSave, "Save (F5)"),
         (Action::QuickLoad, "Load (F9)"),
-        (Action::Menu, "Menu"),
-    ]);
-    bar
+        (Action::Panel(Panel::Settings), "Settings (F11)"),
+        (Action::ToggleHelp, "Help (F1)"),
+        (Action::ToggleDebug, ""),
+        (Action::ToTitle, "Title screen"),
+    ]
 }
 
 fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim>) {
@@ -2460,6 +2617,9 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         linking: None,
         lever_link: false,
         category: None,
+        menu: false,
+        more_shops: false,
+        debug: false,
         panel: None,
         legends: legends::State::default(),
         world_page: None,
@@ -2537,6 +2697,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
                     font_size: FontSize::Px(15.0),
                     ..default()
                 },
+                TextLayout::no_wrap(),
                 Node {
                     flex_grow: 1.0,
                     ..default()
@@ -2598,45 +2759,81 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
     );
     commands.entity(loss).add_child(row);
 
-    let bar = bar_buttons();
-    let tools: Vec<_> = CATEGORIES
-        .iter()
-        .flat_map(|(_, _, tools)| tools.iter().map(|&(t, label)| (Action::Pick(t), label)))
-        .collect();
-    let options = [
-        (Action::PriorityCycle, ""),
-        (Action::CycleSelect, ""),
-        (Action::ToggleBlueprint, ""),
-        (Action::WellUp, ""),
-        (Action::WellDown, ""),
-        (Action::ToggleBrush, ""),
-        (Action::NextStamp, ""),
-        (Action::RotateStamp, "Rotate (R)"),
-        (Action::MirrorStamp, "Mirror (F)"),
-        (Action::CycleHousing, ""),
-    ];
-    let labors = LABORS.map(|(labor, _)| (Action::ToggleLabor(labor), ""));
-    // Rows stack up from the bottom edge and wrap inside the window, so a
-    // narrow window grows the toolbar upwards instead of cutting it off.
+    spawn_dock(&mut commands);
+    spawn_menu(&mut commands);
+    spawn_card(&mut commands);
+    spawn_hover_box(&mut commands);
+}
+
+const AMBER: Color = Color::srgb(1.0, 0.75, 0.35);
+
+/// A small heading in the trays and the citizen card.
+fn heading(text: &str) -> impl Bundle {
+    (
+        Text::new(text.to_uppercase()),
+        TextFont {
+            font_size: FontSize::Px(12.0),
+            ..default()
+        },
+        TextColor(AMBER),
+        TextLayout::no_wrap(),
+    )
+}
+
+/// The bottom of the window: one bar of tool categories and panels, the
+/// tool tray of the open category above it, and the status box above that.
+fn spawn_dock(commands: &mut Commands) {
     let dock = commands
         .spawn(Node {
             position_type: PositionType::Absolute,
-            bottom: Val::Px(8.0),
-            left: Val::Px(8.0),
-            right: Val::Px(8.0),
+            bottom: Val::Px(0.0),
+            left: Val::Px(0.0),
+            right: Val::Px(0.0),
             flex_direction: FlexDirection::ColumnReverse,
             row_gap: Val::Px(6.0),
             ..default()
         })
         .id();
-    for buttons in [&bar[..], &tools[..], &options[..], &labors[..]] {
-        let row = button_row(&mut commands, &wrapping_row(), buttons);
-        commands.entity(dock).add_child(row);
-    }
+
+    let tools = button_row(
+        commands,
+        &Node {
+            column_gap: Val::Px(6.0),
+            ..default()
+        },
+        &tool_buttons(),
+    );
+    let panels = button_row(
+        commands,
+        &Node {
+            column_gap: Val::Px(6.0),
+            ..default()
+        },
+        &panel_buttons(),
+    );
+    let bar = commands
+        .spawn((
+            Node {
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
+                ..default()
+            },
+            BackgroundColor(PANEL),
+        ))
+        .add_child(tools)
+        .add_child(panels)
+        .id();
+    commands.entity(dock).add_child(bar);
+
+    let tray = spawn_tray(commands);
+    commands.entity(dock).add_child(tray);
+
     let info = commands
         .spawn((
             Node {
                 align_self: AlignSelf::FlexStart,
+                margin: UiRect::left(Val::Px(8.0)),
                 max_width: Val::Px(560.0),
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
                 display: Display::None,
@@ -2654,6 +2851,257 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         ))
         .id();
     commands.entity(dock).add_child(info);
+}
+
+/// Every category's tools under their headings, then the one thin line
+/// of options. Each group shows only while its category is open.
+fn spawn_tray(commands: &mut Commands) -> Entity {
+    let groups = commands
+        .spawn(Node {
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(18.0),
+            row_gap: Val::Px(8.0),
+            align_items: AlignItems::FlexStart,
+            ..default()
+        })
+        .id();
+    let mut every: Vec<Action> = Vec::new();
+    for (_, _, tools) in &CATEGORIES {
+        let sets = tool_groups(tools);
+        let lone = sets.len() == 1;
+        for (name, list) in sets {
+            let mut buttons: Vec<(Action, &str)> =
+                list.iter().map(|&(t, l)| (Action::Pick(t), l)).collect();
+            if name == "Workshops" {
+                buttons.push((Action::MoreShops, ""));
+            }
+            every.extend(buttons.iter().map(|b| b.0));
+            let row = button_row(commands, &wrapping_row(), &buttons);
+            let group = commands
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(3.0),
+                        ..default()
+                    },
+                    ButtonRow(buttons.iter().map(|b| b.0).collect()),
+                ))
+                .id();
+            if !lone {
+                commands.entity(group).with_child(heading(name));
+            }
+            commands.entity(group).add_child(row);
+            commands.entity(groups).add_child(group);
+        }
+    }
+    let options = [
+        (Action::PriorityCycle, ""),
+        (Action::CycleSelect, ""),
+        (Action::ToggleBlueprint, ""),
+        (Action::WellUp, ""),
+        (Action::WellDown, ""),
+        (Action::ToggleBrush, ""),
+        (Action::NextStamp, ""),
+        (Action::RotateStamp, "Rotate (R)"),
+        (Action::MirrorStamp, "Mirror (F)"),
+        (Action::CycleHousing, ""),
+    ];
+    every.extend(options.iter().map(|o| o.0));
+    let line = button_row(commands, &wrapping_row(), &options);
+    commands
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                align_self: AlignSelf::FlexStart,
+                margin: UiRect::left(Val::Px(8.0)),
+                padding: UiRect::all(Val::Px(8.0)),
+                row_gap: Val::Px(6.0),
+                max_width: Val::Percent(98.0),
+                ..default()
+            },
+            BackgroundColor(PANEL),
+            ButtonRow(every),
+        ))
+        .add_child(groups)
+        .add_child(line)
+        .id()
+}
+
+/// Save, Load, Settings and Help, under the Menu button.
+fn spawn_menu(commands: &mut Commands) {
+    let rows = button_row(
+        commands,
+        &Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(6.0),
+            ..default()
+        },
+        &menu_buttons(),
+    );
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(BELOW_TOP),
+                right: Val::Px(8.0),
+                padding: UiRect::all(Val::Px(8.0)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(PANEL),
+            GlobalZIndex(5),
+            MenuPanel,
+        ))
+        .add_child(rows);
+}
+
+/// Width of the citizen card, and of the alerts' shift to its left.
+const CARD_WIDTH: f32 = 380.0;
+
+fn card_text(part: CardPart, size: f32) -> impl Bundle {
+    (
+        Text::new(""),
+        TextFont {
+            font_size: FontSize::Px(size),
+            ..default()
+        },
+        TextLayout::no_wrap(),
+        CardText(part),
+    )
+}
+
+/// The citizen card: name, state, family, needs, bedroom, skills and labors.
+fn spawn_card(commands: &mut Commands) {
+    let close = button_row(commands, &Node::default(), &[(Action::CloseCard, "x")]);
+    let top = commands
+        .spawn(Node {
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_child((
+            card_text(CardPart::Name, 20.0),
+            TextColor(Color::srgb(1.0, 0.9, 0.55)),
+        ))
+        .add_child(close)
+        .id();
+    let card = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(BELOW_TOP + 8.0),
+                right: Val::Px(8.0),
+                width: Val::Px(CARD_WIDTH),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(4.0),
+                padding: UiRect::all(Val::Px(12.0)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(PANEL),
+            CardPanel,
+        ))
+        .add_child(top)
+        .with_child(card_text(CardPart::Who, 15.0))
+        .with_child(card_text(CardPart::State, 14.0))
+        .with_child(card_text(CardPart::Kin, 14.0))
+        .with_child(heading("Needs"))
+        .id();
+    for need in Need::ALL {
+        let bar = commands
+            .spawn((
+                Node {
+                    width: Val::Px(150.0),
+                    height: Val::Px(12.0),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb_u8(50, 50, 62)),
+            ))
+            .with_child((
+                Node {
+                    height: Val::Percent(100.0),
+                    ..default()
+                },
+                BackgroundColor(Color::WHITE),
+                CardBar(need),
+            ))
+            .id();
+        let row = commands
+            .spawn(Node {
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(10.0),
+                ..default()
+            })
+            .with_child((
+                Node {
+                    width: Val::Px(60.0),
+                    ..default()
+                },
+                Text::new(hud::need_title(need)),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+            ))
+            .add_child(bar)
+            .with_child((
+                Node {
+                    width: Val::Px(130.0),
+                    ..default()
+                },
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+                TextLayout::no_wrap(),
+                CardWord(need),
+            ))
+            .id();
+        commands.entity(card).add_child(row);
+    }
+    let labors = LABORS.map(|(labor, _)| (Action::ToggleLabor(labor), ""));
+    let labor_rows = button_row(commands, &wrapping_row(), &labors);
+    commands
+        .entity(card)
+        .with_child((
+            card_text(CardPart::Bedroom, 14.0),
+            TextColor(AMBER),
+            Node {
+                margin: UiRect::top(Val::Px(6.0)),
+                ..default()
+            },
+        ))
+        .with_child(heading("Skills"))
+        .with_child(card_text(CardPart::Skills, 14.0))
+        .with_child(heading("Labors"))
+        .add_child(labor_rows)
+        .with_child(card_text(CardPart::Debug, 12.0));
+}
+
+/// The words about the tile under the pointer, which follows it.
+fn spawn_hover_box(commands: &mut Commands) {
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                max_width: Val::Px(460.0),
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.05, 0.05, 0.07, 0.95)),
+            GlobalZIndex(6),
+            HoverBox,
+        ))
+        .with_child((
+            Text::new(""),
+            TextFont {
+                font_size: FontSize::Px(14.0),
+                ..default()
+            },
+            HoverText,
+        ));
 }
 
 /// The banner of an urgent alert: bright red with a pale edge, so it
@@ -2761,7 +3209,9 @@ fn button_row(commands: &mut Commands, node: &Node, buttons: &[(Action, &str)]) 
                 row.spawn((
                     Hovered::default(),
                     Node {
-                        padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                        width: Val::Px(button_width(action, label)),
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(6.0)),
+                        justify_content: JustifyContent::Center,
                         ..default()
                     },
                     BackgroundColor(button_color(false, false)),
@@ -2774,6 +3224,7 @@ fn button_row(commands: &mut Commands, node: &Node, buttons: &[(Action, &str)]) 
                             font_size: FontSize::Px(14.0),
                             ..default()
                         },
+                        TextLayout::no_wrap(),
                         ButtonLabel(action),
                     ));
                 });
@@ -2782,8 +3233,34 @@ fn button_row(commands: &mut Commands, node: &Node, buttons: &[(Action, &str)]) 
         .id()
 }
 
+/// Buttons keep one width, so a changing label never moves its
+/// neighbours or wraps. Labels set later are given room by action.
+fn button_width(action: Action, label: &str) -> f32 {
+    match action {
+        Action::PriorityCycle | Action::ToggleBlueprint | Action::ToggleBrush => 170.0,
+        Action::CycleSelect => 130.0,
+        Action::WellUp | Action::WellDown => 140.0,
+        Action::NextStamp => 220.0,
+        Action::CycleHousing => 200.0,
+        Action::Edit(Field::Level) => 130.0,
+        Action::Edit(Field::Zoom) => 150.0,
+        Action::TogglePause => 140.0,
+        Action::MoreShops => 90.0,
+        Action::ToggleLabor(_) => 176.0,
+        Action::QuickSave
+        | Action::QuickLoad
+        | Action::Panel(Panel::Settings)
+        | Action::ToggleHelp
+        | Action::ToggleDebug
+        | Action::ToTitle => 200.0,
+        _ => label.len() as f32 * 8.5 + 20.0,
+    }
+}
+
 /// Backing of the top bar, the info box and the side panels.
 const PANEL: Color = Color::srgba(0.05, 0.05, 0.07, 0.88);
+/// Width of the side panels, so they never resize with their lines.
+const PANEL_WIDTH: f32 = 520.0;
 /// Top edge of things that sit under the top bar.
 const BELOW_TOP: f32 = 44.0;
 
@@ -2798,6 +3275,15 @@ fn button_color(active: bool, hovered: bool) -> Color {
 /// Carries out an action from a key or a button. Saving and loading touch
 /// the disk, so they are handled here rather than in the view.
 fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
+    if action == Action::Back {
+        if !view.back() {
+            view.menu = true;
+        }
+        return;
+    }
+    if action != Action::Menu {
+        view.menu = false;
+    }
     if let Action::LevelUp | Action::LevelDown = action {
         let step = if action == Action::LevelUp { 1 } else { -1 };
         view.step_level(step, sim.world.map().size().2);
@@ -2876,7 +3362,7 @@ fn spawn_panels(commands: &mut Commands) {
             position_type: PositionType::Absolute,
             top: Val::Px(BELOW_TOP),
             left: Val::Px(8.0),
-            max_width: Val::Px(460.0),
+            max_width: Val::Percent(60.0),
             padding: UiRect::all(Val::Px(10.0)),
             display: Display::None,
             ..default()
@@ -2943,7 +3429,7 @@ fn ui_buttons(
         view.editing = None;
     }
     match clicked {
-        Some(Action::Menu) => match sim.autosave() {
+        Some(Action::ToTitle) => match sim.autosave() {
             Ok(_) => next.set(Screen::Title),
             Err(e) => view.status = Some(format!("Could not save, so staying: {e}")),
         },
@@ -3272,18 +3758,18 @@ fn paint(view: &View, world: &mut World, from: Pos, to: Pos) {
     }
 }
 
-/// A labor button for the selected citizen: on, off, or too young.
+/// A labor toggle on the citizen card: "[x] Mining", "[ ] Mining", or
+/// "Mining (too young)".
 fn labor_label(world: &World, id: CitizenId, labor: Labors) -> Option<String> {
     let c = world.citizens().get(id)?;
     let name = LABORS.iter().find(|(l, _)| *l == labor).map_or("", |l| l.1);
-    let on = if !world.allowed_labors(id).contains(labor) {
-        "too young"
+    Some(if !world.allowed_labors(id).contains(labor) {
+        format!("{name} (young)")
     } else if c.labors.contains(labor) {
-        "on"
+        format!("[x] {name}")
     } else {
-        "off"
-    };
-    Some(format!("{name}: {on}"))
+        format!("[ ] {name}")
+    })
 }
 
 /// The status line for a death, a loss, a birth or a new couple.
@@ -4011,6 +4497,16 @@ fn hud(
                 };
                 label
             }
+            Action::MoreShops => {
+                if view.more_shops {
+                    "Fewer".to_string()
+                } else {
+                    format!("+{} more", extra_shops())
+                }
+            }
+            Action::ToggleDebug => {
+                format!("Debug: {} (F12)", if view.debug { "on" } else { "off" })
+            }
             Action::NextStamp => format!(
                 "Stamp: {} (])",
                 view.current_stamp().map_or("none", |s| s.name())
@@ -4022,6 +4518,8 @@ fn hud(
             | Action::Pick(_)
             | Action::Category(_)
             | Action::Panel(_)
+            | Action::Menu
+            | Action::CloseCard
             | Action::SelectCitizen(_)
             | Action::WorkCell(..)
             | Action::NewBurrow
@@ -4045,7 +4543,7 @@ fn hud(
             | Action::Goto(_)
             | Action::QuickSave
             | Action::QuickLoad
-            | Action::Menu
+            | Action::ToTitle
             | Action::Page(_)
             | Action::CycleOffer
             | Action::CycleEnvoy
@@ -4079,7 +4577,7 @@ fn hud(
         set(&mut text, hud::date_label(&sim.world));
     }
     if let Ok((mut text, parent)) = info.single_mut() {
-        let s = hud::info_text(&sim, &view);
+        let s = hud::status_text(&view);
         let display = if s.is_empty() {
             Display::None
         } else {
@@ -4089,6 +4587,150 @@ fn hud(
         if let Ok(mut node) = boxes.get_mut(parent.parent())
             && node.display != display
         {
+            node.display = display;
+        }
+    }
+}
+
+/// Fills the citizen card from the selected citizen, or hides it.
+#[allow(clippy::type_complexity)]
+fn citizen_card(
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut panel: Query<&mut Node, (With<CardPanel>, Without<AlertList>, Without<CardBar>)>,
+    mut alerts: Query<&mut Node, (With<AlertList>, Without<CardPanel>, Without<CardBar>)>,
+    mut texts: Query<(&CardText, &mut Text), Without<CardWord>>,
+    mut words: Query<(&CardWord, &mut Text, &mut TextColor), Without<CardText>>,
+    mut bars: Query<(&CardBar, &mut Node, &mut BackgroundColor), Without<CardPanel>>,
+) {
+    let card = hud::card(&sim, &view);
+    let display = if card.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    if let Ok(mut node) = panel.single_mut()
+        && node.display != display
+    {
+        node.display = display;
+    }
+    let right = Val::Px(if card.is_some() {
+        CARD_WIDTH + 24.0
+    } else {
+        10.0
+    });
+    if let Ok(mut node) = alerts.single_mut()
+        && node.right != right
+    {
+        node.right = right;
+    }
+    let Some(card) = card else {
+        return;
+    };
+    for (part, mut text) in &mut texts {
+        let s = match part.0 {
+            CardPart::Name => card.name.clone(),
+            CardPart::Who => card.who.clone(),
+            CardPart::State => card.state.clone(),
+            CardPart::Kin => card.kin.clone(),
+            CardPart::Bedroom => card.bedroom.clone(),
+            CardPart::Skills => card.skills.clone(),
+            CardPart::Debug => card.debug.clone(),
+        };
+        if text.0 != s {
+            text.0 = s;
+        }
+    }
+    for &(need, left, word) in &card.needs {
+        let color = match c_stage(left) {
+            0 => Color::srgb_u8(90, 200, 90),
+            1 => Color::srgb_u8(215, 190, 60),
+            2 => Color::srgb_u8(225, 130, 40),
+            _ => Color::srgb_u8(210, 55, 55),
+        };
+        for (bar, mut node, mut back) in &mut bars {
+            if bar.0 == need {
+                node.width = Val::Percent(left * 100.0);
+                back.0 = color;
+            }
+        }
+        for (w, mut text, mut tint) in &mut words {
+            if w.0 == need {
+                if text.0 != word {
+                    text.0 = word.to_string();
+                }
+                tint.0 = color;
+            }
+        }
+    }
+}
+
+/// The bar colour band for how much of a need is left: green, amber,
+/// orange, red. The bands follow the need stages' thresholds loosely.
+fn c_stage(left: f32) -> u8 {
+    match left {
+        l if l > 0.7 => 0,
+        l if l > 0.45 => 1,
+        l if l > 0.2 => 2,
+        _ => 3,
+    }
+}
+
+/// Puts the hover box beside the pointer, on whichever side has room.
+fn hover_box(
+    windows: Query<&Window>,
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut boxes: Query<&mut Node, With<HoverBox>>,
+    mut texts: Query<&mut Text, With<HoverText>>,
+) {
+    let (Ok(window), Ok(mut node), Ok(mut text)) =
+        (windows.single(), boxes.single_mut(), texts.single_mut())
+    else {
+        return;
+    };
+    let words = hud::hover_text(&sim, &view);
+    let cursor = window.cursor_position();
+    let show = cursor.is_some() && !view.pointer_on_ui && !words.is_empty();
+    let display = if show { Display::Flex } else { Display::None };
+    if node.display != display {
+        node.display = display;
+    }
+    if !show {
+        return;
+    }
+    if text.0 != words {
+        text.0 = words;
+    }
+    let Some(at) = cursor else {
+        return;
+    };
+    let gap = 18.0;
+    let (left, right) = if at.x > window.width() * 0.6 {
+        (Val::Auto, Val::Px(window.width() - at.x + gap))
+    } else {
+        (Val::Px(at.x + gap), Val::Auto)
+    };
+    let (top, bottom) = if at.y > window.height() * 0.6 {
+        (Val::Auto, Val::Px(window.height() - at.y + gap))
+    } else {
+        (Val::Px(at.y + gap), Val::Auto)
+    };
+    node.left = left;
+    node.right = right;
+    node.top = top;
+    node.bottom = bottom;
+}
+
+/// Shows the menu while it is open.
+fn menu_panel(view: Res<View>, mut panel: Query<&mut Node, With<MenuPanel>>) {
+    let display = if view.menu {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for mut node in &mut panel {
+        if node.display != display {
             node.display = display;
         }
     }
@@ -4581,7 +5223,7 @@ fn side_panel(
     if title(&now) != title(&shown.1) {
         bar.bar.move_to(0.0);
     }
-    let width = if reading { Val::Px(460.0) } else { Val::Auto };
+    let width = Val::Px(PANEL_WIDTH);
     if node.width != width {
         node.width = width;
     }
@@ -6460,6 +7102,9 @@ mod tests {
             linking: None,
             lever_link: false,
             category: None,
+            menu: false,
+            more_shops: false,
+            debug: false,
             panel: None,
             legends: legends::State::default(),
             world_page: None,
