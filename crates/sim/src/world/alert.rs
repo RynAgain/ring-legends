@@ -163,7 +163,7 @@ impl World {
 
     /// Raiders are on the map, not only coming.
     fn raid_on_map(&self) -> bool {
-        self.raid || !self.bands.is_empty() || !self.raiders.is_empty()
+        self.raid || self.bands.iter().any(|b| !b.hidden())
     }
 
     /// Whether the alert counts this citizen a civilian: everyone while

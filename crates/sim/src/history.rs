@@ -113,6 +113,17 @@ pub enum Happened {
         survivors: u16,
         loot: u32,
     },
+    /// Thieves, snatchers or an ambush from a town were seen.
+    SneakSeen {
+        from: SettlementId,
+        threat: crate::Threat,
+        count: u16,
+    },
+    /// A child of the colony was carried off to a realm's town.
+    ChildTaken {
+        person: PersonId,
+        realm: FactionId,
+    },
     TreatySigned {
         realm: FactionId,
         kind: TreatyKind,
@@ -366,7 +377,12 @@ impl Happened {
             | Happened::ColonyBurial { person: p } => who == Subject::Colony || person(p),
             Happened::RaidSeen { from, .. }
             | Happened::RaidArrived { from, .. }
-            | Happened::RaidLeft { from, .. } => who == Subject::Colony || place(from),
+            | Happened::RaidLeft { from, .. }
+            | Happened::SneakSeen { from, .. } => who == Subject::Colony || place(from),
+            Happened::ChildTaken {
+                person: p,
+                realm: f,
+            } => who == Subject::Colony || person(p) || realm(f),
             Happened::TreatySigned { realm: f, .. }
             | Happened::TreatyEnded { realm: f, .. }
             | Happened::ColonyHostile { realm: f }
@@ -465,7 +481,9 @@ impl Happened {
             }
             Happened::RaidSeen { from, .. }
             | Happened::RaidArrived { from, .. }
-            | Happened::RaidLeft { from, .. } => vec![Colony, Place(from)],
+            | Happened::RaidLeft { from, .. }
+            | Happened::SneakSeen { from, .. } => vec![Colony, Place(from)],
+            Happened::ChildTaken { person, realm } => vec![Colony, Person(person), Realm(realm)],
             Happened::TreatySigned { realm, .. }
             | Happened::TreatyEnded { realm, .. }
             | Happened::ColonyHostile { realm }
@@ -778,6 +796,27 @@ impl Entry {
                 .place(names, from)
                 .text("reached the")
                 .link("colony", Subject::Colony)
+                .text("."),
+            Happened::SneakSeen {
+                from,
+                threat,
+                count,
+            } => line
+                .text(match threat {
+                    crate::Threat::Thief => format!("{count} thieves from"),
+                    crate::Threat::Snatcher => format!("{count} snatchers from"),
+                    crate::Threat::Ambush => format!("An ambush of {count} from"),
+                })
+                .place(names, from)
+                .text("was seen near the")
+                .link("colony", Subject::Colony)
+                .text("."),
+            Happened::ChildTaken { person, realm } => line
+                .person(names, person, None)
+                .text("was carried off from the")
+                .link("colony", Subject::Colony)
+                .text("by snatchers of the")
+                .realm(names, realm)
                 .text("."),
             Happened::RaidLeft {
                 from,

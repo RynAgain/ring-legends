@@ -55,6 +55,12 @@ pub enum Kind {
     Cavern,
     /// A deed in a town the colony knows, heard from afar.
     Afar,
+    /// Thieves or snatchers seen near the colony.
+    ThiefSeen,
+    /// A child carried off.
+    ChildTaken,
+    /// An ambush sprang.
+    Ambush,
     /// A book destroyed or carried off.
     BookLost,
     /// Hungry, thirsty or tired citizens.
@@ -65,7 +71,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 18] = [
+    pub const ALL: [Kind; 21] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::Siege,
@@ -80,6 +86,9 @@ impl Kind {
         Kind::Crime,
         Kind::Cavern,
         Kind::Afar,
+        Kind::ThiefSeen,
+        Kind::ChildTaken,
+        Kind::Ambush,
         Kind::BookLost,
         Kind::Needs,
         Kind::Supplies,
@@ -113,6 +122,9 @@ impl Kind {
             Kind::Crime => "Crimes",
             Kind::Cavern => "Caverns",
             Kind::Afar => "Word from afar",
+            Kind::ThiefSeen => "Thief seen",
+            Kind::ChildTaken => "Child taken",
+            Kind::Ambush => "Ambush!",
             Kind::BookLost => "Books lost",
             Kind::Needs => "Needs",
             Kind::Supplies => "Supplies",
@@ -560,6 +572,28 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
                 if days == 1 { "" } else { "s" }
             ),
             None,
+        ),
+        Event::SneakSeen {
+            from,
+            at,
+            threat,
+            count,
+        } => match threat {
+            sim::Threat::Ambush => (
+                Kind::Ambush,
+                format!("Ambush! {count} from {} struck", town(from)),
+                Some(at),
+            ),
+            _ => (
+                Kind::ThiefSeen,
+                format!("{} seen, of {}", threat.name(), town(from)),
+                Some(at),
+            ),
+        },
+        Event::ChildTaken { from, at, .. } => (
+            Kind::ChildTaken,
+            format!("A child was carried off to {}", town(from)),
+            Some(at),
         ),
         Event::RaidArrived { from, at, count } => (
             Kind::RaidersOnMap,

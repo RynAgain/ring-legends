@@ -141,7 +141,7 @@ impl World {
                 | Purpose::Caravan
                 | Purpose::Noble
                 | Purpose::Visitor(_) => self.people.get(p).allegiance,
-                Purpose::Raid => {
+                Purpose::Raid | Purpose::Sneak(_) => {
                     Allegiance::Faction(self.world_map.settlements[usize::from(from)].faction)
                 }
             };
@@ -187,6 +187,8 @@ impl World {
             let colony_bound = party.bound_for_colony();
             if party.purpose == Purpose::Raid {
                 self.raid_arrives(party);
+            } else if let Purpose::Sneak(threat) = party.purpose {
+                self.sneak_arrives(party, threat);
             } else if let Purpose::Defectors(destination) = party.purpose {
                 self.finish_defector_leg(party, destination);
             } else if party.purpose == Purpose::Envoy && !colony_bound {
@@ -296,7 +298,7 @@ impl World {
                     count,
                 }
             }
-            Purpose::Raid => return,
+            Purpose::Raid | Purpose::Sneak(_) => return,
             Purpose::Defectors(_) => Event::DefectorsArrived {
                 from: party.from,
                 at,

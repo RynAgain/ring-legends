@@ -21,10 +21,33 @@ pub enum Purpose {
     Caravan,
     /// Fighters out to loot the colony.
     Raid,
+    /// A few who mean to slip in unseen (see `world/threats.rs`).
+    Sneak(Threat),
     /// A noble sent by the realm to take the noble post.
     Noble,
     /// Guests bound for the tavern, who stay a few days and go home.
     Visitor(VisitorKind),
+}
+
+/// What a sneaking party is after.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Threat {
+    /// Takes goods or a book from the stockpiles and runs.
+    Thief,
+    /// Carries off a child found alone.
+    Snatcher,
+    /// Lies in wait at the edge and strikes whoever passes.
+    Ambush,
+}
+
+impl Threat {
+    pub fn name(self) -> &'static str {
+        match self {
+            Threat::Thief => "Thief",
+            Threat::Snatcher => "Snatcher",
+            Threat::Ambush => "Ambusher",
+        }
+    }
 }
 
 /// What sort of guests they are.

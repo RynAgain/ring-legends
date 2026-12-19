@@ -159,6 +159,8 @@ pub struct Band {
     /// Fighters of a siege army waiting off the map, to come on as the
     /// first wave thins.
     pub reserve: Vec<PersonId>,
+    /// Set when the band is thieves, snatchers or an ambush, not a raid.
+    pub sneak: Option<super::threats::Sneak>,
 }
 
 impl World {
@@ -179,7 +181,7 @@ impl World {
     /// warrens plug in through [`World::raid_sources`].
     pub fn under_raid(&self) -> bool {
         self.raid
-            || !self.bands.is_empty()
+            || self.bands.iter().any(|b| !b.hidden())
             || self.world_map.parties.iter().any(|p| {
                 p.purpose == Purpose::Raid
                     && !p.homeward
@@ -207,13 +209,13 @@ impl World {
     }
 
     /// A raid party is walking toward the colony or fighting in it.
-    fn raid_out(&self) -> bool {
+    pub(super) fn raid_out(&self) -> bool {
         !self.bands.is_empty()
             || self
                 .world_map
                 .parties
                 .iter()
-                .any(|p| p.purpose == Purpose::Raid && !p.homeward)
+                .any(|p| matches!(p.purpose, Purpose::Raid | Purpose::Sneak(_)) && !p.homeward)
     }
 
     /// Seasonal odds that a settlement raids: richer colonies, deeper
@@ -380,6 +382,7 @@ impl World {
             hazards: Vec::new(),
             siege,
             reserve,
+            sneak: None,
         });
         self.anger_faction(party.from);
         self.chronicle(Happened::RaidArrived {
@@ -413,16 +416,18 @@ impl World {
         band.gone.extend(reserve);
         let survivors = band.gone.len() as u16;
         band.army.set_plan(ArmyPlan::Home);
-        self.chronicle(Happened::RaidLeft {
-            from: band.from,
-            survivors,
-            loot: band.loot.min(u64::from(u32::MAX)) as u32,
-        });
-        self.events.push(Event::RaidLeft {
-            from: band.from,
-            survivors,
-            loot: band.loot.min(u64::from(u32::MAX)) as u32,
-        });
+        if band.sneak.is_none() {
+            self.chronicle(Happened::RaidLeft {
+                from: band.from,
+                survivors,
+                loot: band.loot.min(u64::from(u32::MAX)) as u32,
+            });
+            self.events.push(Event::RaidLeft {
+                from: band.from,
+                survivors,
+                loot: band.loot.min(u64::from(u32::MAX)) as u32,
+            });
+        }
         // Covers a band that all fell, and the walk home; settle_raid
         // starts the rest again when the survivors get there.
         self.raid_rest.insert(band.from, self.tick + RAID_REST);
@@ -434,7 +439,8 @@ impl World {
         route.reverse();
         let mut party = Party::new(
             band.party,
-            Purpose::Raid,
+            band.sneak
+                .map_or(Purpose::Raid, |s| Purpose::Sneak(s.threat)),
             band.gone,
             band.from,
             route,

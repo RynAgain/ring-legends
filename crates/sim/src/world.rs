@@ -45,6 +45,7 @@ mod siege;
 mod squads;
 mod stamps;
 mod tavern;
+mod threats;
 mod tombs;
 mod trade;
 mod travel;
@@ -66,6 +67,7 @@ pub use raid::{
     RAID_SHARE, RAID_STANDING, RAID_STAY, RAID_WARNING_DAYS, RAID_WEALTH, Raider, RaiderId,
 };
 pub use siege::{SIEGE_MAX, SIEGE_MIN, SIEGE_MIN_ADULTS, Siege, Way, compass};
+pub use threats::{Captive, Sneak};
 pub use trade::{
     CARAVAN_STAY_DAYS, MOST_EDGE, TRADE_GOODWILL, TRADE_LOT, TradeSide, Visit, biome_goods,
     goods_value,
@@ -575,6 +577,9 @@ pub struct World {
     next_crime: u32,
     /// People sent away for good, never taken in again.
     exiled: Vec<PersonId>,
+    /// Children carried off by snatchers, oldest first; the seam for
+    /// missions to get them back.
+    kidnapped: Vec<Captive>,
     fluid: fluid::Fluid,
     fires: fire::Fires,
     ice: weather::Ice,
@@ -713,6 +718,7 @@ impl World {
             crimes: Vec::new(),
             next_crime: 0,
             exiled: Vec::new(),
+            kidnapped: Vec::new(),
             fluid: fluid::Fluid::default(),
             fires: fire::Fires::default(),
             ice: weather::Ice::default(),
@@ -2120,6 +2126,7 @@ impl World {
             h.write(match party.purpose {
                 Purpose::Migrants => 0,
                 Purpose::Raid => 1 << 40,
+                Purpose::Sneak(threat) => (1 << 42) + threat as u64,
                 Purpose::Defectors(Shelter::Wandering) => 1,
                 Purpose::Defectors(Shelter::Colony) => 2,
                 Purpose::Defectors(Shelter::Town(town)) => 3 + u64::from(town),
@@ -2219,6 +2226,11 @@ impl World {
             }
             for &p in &b.hazards {
                 h.pos(p);
+            }
+            if let Some(s) = &b.sneak {
+                h.write(1 + s.threat as u64);
+                h.write(u64::from(s.hidden));
+                h.write(u64::from(s.opening));
             }
         }
         for (&(f, p), &t) in &self.trap_lore {
@@ -2427,6 +2439,7 @@ impl World {
             h.write(holder.map_or(u64::MAX, |c| u64::from(c.index())));
         }
         self.hash_justice(&mut h);
+        self.hash_threats(&mut h);
         self.hash_writes(&mut h);
         for (&p, w) in &self.workshops {
             h.pos(p);

@@ -432,7 +432,13 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     for (_, r) in world.raiders().iter().filter(|(_, r)| r.pos == p) {
         if let Some(b) = world.bands().iter().find(|b| b.party == r.band) {
             let town = &world.world_map().settlements[usize::from(b.from)].name;
-            s += &format!(", Raider of {town} ({})", b.words());
+            s += &match b.sneak {
+                Some(sneak) if sneak.hidden => {
+                    format!(", {} of {town} (sneaking)", sneak.threat.name())
+                }
+                Some(sneak) => format!(", {} of {town} ({})", sneak.threat.name(), b.words()),
+                None => format!(", Raider of {town} ({})", b.words()),
+            };
         }
     }
     for b in world
@@ -1009,7 +1015,12 @@ fn ruler_words(world: &World, ruler: Option<sim::PersonId>) -> String {
 /// Parties on the road, soonest there first.
 fn party_lines(world: &World) -> Vec<String> {
     let map = world.world_map();
-    let mut parties: Vec<_> = map.parties.iter().map(|p| (p.days_to_go(map), p)).collect();
+    let mut parties: Vec<_> = map
+        .parties
+        .iter()
+        .filter(|p| !matches!(p.purpose, sim::Purpose::Sneak(_)))
+        .map(|p| (p.days_to_go(map), p))
+        .collect();
     parties.sort_by_key(|&(days, p)| (days, p.id));
     parties
         .into_iter()
@@ -1030,7 +1041,7 @@ fn party_lines(world: &World) -> Vec<String> {
                     };
                     ("Migrants", going)
                 }
-                sim::Purpose::Raid => {
+                sim::Purpose::Raid | sim::Purpose::Sneak(_) => {
                     let going = if p.homeward {
                         format!("from {town}, going home")
                     } else {

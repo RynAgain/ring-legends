@@ -4686,7 +4686,7 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
                     }
                 ),
                 // The colony learns of a raid only when it is seen (RaidSeen).
-                sim::Purpose::Raid => return None,
+                sim::Purpose::Raid | sim::Purpose::Sneak(_) => return None,
             }
         }
         Event::EnvoyReturned {
@@ -5278,6 +5278,8 @@ fn sync_raiders(
         sprite.flip_x = glide.facing_left;
         sprite.color = if raider.body.hurt() {
             Color::srgb(1.0, 0.6, 0.6)
+        } else if world.raider_hidden(raider.band) {
+            Color::srgba(1.0, 1.0, 1.0, 0.4)
         } else {
             Color::WHITE
         };
