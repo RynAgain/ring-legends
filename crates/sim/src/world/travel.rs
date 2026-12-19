@@ -208,7 +208,7 @@ impl World {
 
     /// Migrants who find the colony under raid walk on to the nearest
     /// other town of their faction they can reach, or back home.
-    fn pass_by(&mut self, mut party: Party) {
+    pub(super) fn pass_by(&mut self, mut party: Party) {
         let map = &self.world_map;
         let faction = map.settlements[usize::from(party.from)].faction;
         let nearest = (0..map.settlements.len() as SettlementId)
@@ -238,7 +238,7 @@ impl World {
         }
     }
 
-    fn settle_party(&mut self, party: &Party) {
+    pub(super) fn settle_party(&mut self, party: &Party) {
         let town = party.destination();
         let faction = self.world_map.settlements[usize::from(town)].faction;
         for &p in &party.members {
@@ -260,11 +260,12 @@ impl World {
                 self.caravan_arrives(&mut party, at);
                 self.world_map.parties.push(party);
             }
+            Purpose::Migrants => self.raise_petition(party, at),
             _ => self.welcome_party(&party, at),
         }
     }
 
-    fn welcome_party(&mut self, party: &Party, at: Pos) {
+    pub(super) fn welcome_party(&mut self, party: &Party, at: Pos) {
         let mut count = 0;
         for &p in &party.members {
             if self.people.get(p).alive() {

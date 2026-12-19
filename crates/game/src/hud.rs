@@ -1191,3 +1191,104 @@ mod tests {
         assert_eq!(phrases("solo"), ["Solo"]);
     }
 }
+
+/// Wealth levels where the sim changes what it does, nearest first.
+fn wealth_marks() -> Vec<(u64, String)> {
+    let mut marks = vec![(
+        sim::FAME_WEALTH,
+        "fame: word of the colony goes out".to_string(),
+    )];
+    for k in 1..sim::WAVES_MAX as u64 {
+        marks.push((
+            k * sim::WAVE_WEALTH,
+            format!("migrant waves of {} families a town", k + 1),
+        ));
+    }
+    for k in 1..=4 {
+        marks.push((k * sim::RAID_WEALTH, format!("raid draw x{}", k + 1)));
+    }
+    marks.sort();
+    marks
+}
+
+/// The top bar's wealth meter: a bar toward the next level that matters.
+pub(crate) fn wealth_meter(world: &World) -> String {
+    let wealth = world.wealth();
+    let marks = wealth_marks();
+    let next = marks.iter().find(|(at, _)| *at > wealth);
+    let Some((at, _)) = next else {
+        return format!("Wealth {wealth} [##########] top");
+    };
+    let before = marks
+        .iter()
+        .rev()
+        .find(|(m, _)| *m <= wealth)
+        .map_or(0, |m| m.0);
+    let filled = ((wealth - before) * 10 / (at - before)) as usize;
+    format!(
+        "Wealth {wealth} [{}{}] {at}",
+        "#".repeat(filled),
+        ".".repeat(10 - filled)
+    )
+}
+
+/// What the meter's hover says: the levels and what counts toward wealth.
+pub(crate) fn wealth_hover(world: &World) -> String {
+    let wealth = world.wealth();
+    let mut lines = vec![format!("Wealth {wealth}")];
+    for (at, what) in wealth_marks() {
+        let mark = if wealth >= at { "reached" } else { "next" };
+        lines.push(format!("{at}: {what} ({mark})"));
+    }
+    lines.push("Counts toward wealth:".to_string());
+    let sources = world.wealth_sources();
+    for (source, value) in sources.iter().take(6) {
+        let name = match source {
+            sim::WealthSource::Goods(m) => render::material_name(*m).to_string(),
+            sim::WealthSource::Items => "items".to_string(),
+            sim::WealthSource::Beds => "beds".to_string(),
+            sim::WealthSource::Workshops => "workshops".to_string(),
+            sim::WealthSource::Wells => "wells".to_string(),
+        };
+        lines.push(format!("  {name} {value}"));
+    }
+    if sources.is_empty() {
+        lines.push("  nothing yet".to_string());
+    }
+    lines.join("\n")
+}
+
+/// What waits at the edge, who and where from, why, and how long they stay.
+pub(crate) fn petition_text(world: &World, petition: &sim::Petition) -> String {
+    let map = world.world_map();
+    let party = &petition.party;
+    let town = &map.settlements[usize::from(party.from)].name;
+    let lead = world.people().get(party.members[0]).name();
+    let n = party.members.len();
+    let who = if n == 1 {
+        lead
+    } else {
+        format!("{lead} and {} more", n - 1)
+    };
+    let why = match petition.reason {
+        Some(sim::Reason::Beast) => " A beast ravaged their town.",
+        Some(sim::Reason::Battle) => " Their town was fought over.",
+        None => "",
+    };
+    let days = petition.days_left;
+    format!(
+        "{who} of {town} ask to join.{why} They leave in {days} day{}.",
+        if days == 1 { "" } else { "s" }
+    )
+}
+
+/// The Turn away button, with what it costs.
+pub(crate) fn turn_away_label(world: &World, petition: &sim::Petition) -> String {
+    let map = world.world_map();
+    let faction = map.settlements[usize::from(petition.party.from)].faction;
+    format!(
+        "Turn away (-{} with {})",
+        sim::TURN_AWAY_STANDING,
+        map.factions[usize::from(faction)].name
+    )
+}

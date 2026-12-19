@@ -259,6 +259,11 @@ pub enum Command {
         town: SettlementId,
         treaty: TreatyKind,
     },
+    /// The answer to a petition by migrants waiting at the edge (see 15).
+    AnswerPetition {
+        party: PartyId,
+        accept: bool,
+    },
     /// A tame animal grazing around `at`, as embark stock.
     SpawnTame {
         at: Pos,
@@ -774,6 +779,24 @@ pub enum Event {
     MigrantsArrived {
         from: SettlementId,
         at: Pos,
+        count: u16,
+    },
+    /// Migrants reached the edge and wait for an answer.
+    PetitionRaised {
+        party: PartyId,
+        from: SettlementId,
+        count: u16,
+    },
+    /// The player turned migrants away; they walk home.
+    MigrantsTurnedAway {
+        party: PartyId,
+        from: SettlementId,
+        count: u16,
+    },
+    /// Nobody answered the petition in time; the migrants walk home.
+    PetitionLapsed {
+        party: PartyId,
+        from: SettlementId,
         count: u16,
     },
     /// A party found no edge to walk onto and went home.
