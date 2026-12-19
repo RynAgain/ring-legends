@@ -77,7 +77,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 21] = [
+    pub const ALL: [Kind; 24] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::Siege,
