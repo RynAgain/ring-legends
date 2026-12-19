@@ -199,6 +199,9 @@ impl Tool {
             Tool::Zone(Some(ZoneKind::Tavern)) => "Zone: tavern",
             Tool::Zone(Some(ZoneKind::Jail)) => "Zone: jail",
             Tool::Zone(Some(ZoneKind::Guildhall)) => "Zone: guildhall",
+            Tool::Zone(Some(ZoneKind::Vault)) => "Zone: vault",
+            Tool::Zone(Some(ZoneKind::Tomb)) => "Zone: tomb",
+            Tool::Zone(Some(ZoneKind::Office)) => "Zone: office",
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
             Tool::Fell(false) => "Unmark trees",
@@ -244,7 +247,10 @@ impl Tool {
             Some(ZoneKind::Temple) => Some(ZoneKind::Tavern),
             Some(ZoneKind::Tavern) => Some(ZoneKind::Jail),
             Some(ZoneKind::Jail) => Some(ZoneKind::Guildhall),
-            Some(ZoneKind::Guildhall) => None,
+            Some(ZoneKind::Guildhall) => Some(ZoneKind::Vault),
+            Some(ZoneKind::Vault) => Some(ZoneKind::Tomb),
+            Some(ZoneKind::Tomb) => Some(ZoneKind::Office),
+            Some(ZoneKind::Office) => None,
             None => Some(ZoneKind::Bedroom),
         }
     }
@@ -308,6 +314,9 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(Some(ZoneKind::Tavern)), "Tavern"),
             (Tool::Zone(Some(ZoneKind::Jail)), "Jail"),
             (Tool::Zone(Some(ZoneKind::Guildhall)), "Guildhall"),
+            (Tool::Zone(Some(ZoneKind::Vault)), "Vault"),
+            (Tool::Zone(Some(ZoneKind::Tomb)), "Tomb"),
+            (Tool::Zone(Some(ZoneKind::Office)), "Office"),
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot"),
             (Tool::Farm(false), "Clear farm plot"),
@@ -1878,10 +1887,12 @@ impl View {
             }
             Action::AssignRoom => {
                 let (zone, z) = world.zone_at(self.hover?)?;
-                (z.kind == ZoneKind::Bedroom).then_some(Command::AssignBedroom {
-                    zone,
-                    citizen: self.selected,
-                })
+                matches!(z.kind, ZoneKind::Bedroom | ZoneKind::Office).then_some(
+                    Command::AssignBedroom {
+                        zone,
+                        citizen: self.selected,
+                    },
+                )
             }
             Action::Link(link) => {
                 let Some(hud::SitePage::Workshop(at)) = self.site_page else {
@@ -1903,7 +1914,7 @@ impl View {
             Action::GiveRoom(zone, citizen) => world
                 .zones()
                 .get(zone)
-                .is_some_and(|z| z.kind == ZoneKind::Bedroom)
+                .is_some_and(|z| matches!(z.kind, ZoneKind::Bedroom | ZoneKind::Office))
                 .then_some(Command::AssignBedroom { zone, citizen }),
             _ => None,
         }
@@ -1937,7 +1948,7 @@ impl View {
         } else {
             world
                 .zone_at(at)
-                .filter(|(_, z)| z.kind == ZoneKind::Bedroom)
+                .filter(|(_, z)| matches!(z.kind, ZoneKind::Bedroom | ZoneKind::Office))
                 .map(|(id, _)| hud::SitePage::Bedroom(id))
         };
         None
@@ -1982,7 +1993,7 @@ impl View {
             Some(hud::SitePage::Bedroom(zone)) => world
                 .zones()
                 .get(zone)
-                .is_some_and(|z| z.kind == ZoneKind::Bedroom),
+                .is_some_and(|z| matches!(z.kind, ZoneKind::Bedroom | ZoneKind::Office)),
             None => true,
         };
         if !live {

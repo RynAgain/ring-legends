@@ -1,5 +1,5 @@
 //! Crimes, investigation and punishment. A very unhappy citizen may steal
-//! from the stockpile, and a tantrum with nothing to smash may hit a
+//! from the stockpile (never from a vault), and a tantrum with nothing to smash may hit a
 //! neighbour. The deed is written down with the people who saw it. With a
 //! sheriff the culprit is named after a short investigation, faster with
 //! witnesses; without one the crime stays unsolved. Nothing is done to a
@@ -201,6 +201,7 @@ impl World {
             .iter()
             .filter(|(p, pile)| {
                 self.stockpile.contains(p)
+                    && !self.in_vault(**p)
                     && p.z == at.z
                     && pile.amount > pile.reserved
                     && (p.x - at.x).abs().max((p.y - at.y).abs()) <= THEFT_RANGE

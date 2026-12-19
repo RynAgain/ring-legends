@@ -69,6 +69,12 @@ pub enum ThoughtKind {
     GuildhallBuilt,
     /// The guild asked for a hall and the colony let it lapse.
     GuildSlighted,
+    /// The dead friend has a grave.
+    FriendBuried,
+    /// The dead kin has a grave.
+    KinBuried,
+    /// Holds a post that wants an office and has none.
+    NoOffice,
 }
 
 impl ThoughtKind {
@@ -88,6 +94,9 @@ impl ThoughtKind {
             ThoughtKind::RivalNearby => -2,
             ThoughtKind::FriendDied => -8,
             ThoughtKind::KinDied => -12,
+            ThoughtKind::FriendBuried => -4,
+            ThoughtKind::KinBuried => -6,
+            ThoughtKind::NoOffice => -2,
             ThoughtKind::SoakedInRain | ThoughtKind::Cold => -1,
             ThoughtKind::Prayed => 3,
             ThoughtKind::Forsaken => -2,
@@ -116,8 +125,8 @@ impl ThoughtKind {
             | ThoughtKind::HeardShow
             | ThoughtKind::HeardFineShow
             | ThoughtKind::HeardGreatShow => DAY_TICKS,
-            ThoughtKind::FriendDied => 6 * DAY_TICKS,
-            ThoughtKind::KinDied => 10 * DAY_TICKS,
+            ThoughtKind::FriendDied | ThoughtKind::FriendBuried => 6 * DAY_TICKS,
+            ThoughtKind::KinDied | ThoughtKind::KinBuried => 10 * DAY_TICKS,
             ThoughtKind::DemandMet => 4 * DAY_TICKS,
             ThoughtKind::DemandFailed => 6 * DAY_TICKS,
             ThoughtKind::GuildhallBuilt => 4 * DAY_TICKS,
@@ -146,6 +155,9 @@ impl ThoughtKind {
             ThoughtKind::RivalNearby => "annoyed by a rival close by",
             ThoughtKind::FriendDied => "mourning a friend",
             ThoughtKind::KinDied => "mourning family",
+            ThoughtKind::FriendBuried => "mourning a friend, at peace with the grave",
+            ThoughtKind::KinBuried => "mourning family, at peace with the grave",
+            ThoughtKind::NoOffice => "has no office for the post",
             ThoughtKind::SoakedInRain => "soaked by the rain",
             ThoughtKind::Cold => "cold in the snow",
             ThoughtKind::Prayed => "felt close to their god",
@@ -160,6 +172,15 @@ impl ThoughtKind {
             ThoughtKind::GuildhallBuilt => "proud of the new guildhall",
             ThoughtKind::GuildSlighted => "sore that the guild got no hall",
         }
+    }
+}
+
+/// The grief thought for a death, the lighter one if there is a grave.
+fn grief_with_grave(grief: ThoughtKind, buried: bool) -> ThoughtKind {
+    match (grief, buried) {
+        (ThoughtKind::KinDied, true) => ThoughtKind::KinBuried,
+        (ThoughtKind::FriendDied, true) => ThoughtKind::FriendBuried,
+        _ => grief,
     }
 }
 
@@ -323,7 +344,8 @@ impl World {
                         let near = c.pos.z == at.z
                             && (c.pos.x - at.x).abs().max((c.pos.y - at.y).abs()) <= WITNESS_RANGE;
                         if let Some(grief) = dead.and_then(|d| self.grief_for(id, d)) {
-                            thoughts.push((id, grief));
+                            let buried = dead.is_some_and(|d| self.has_grave(d));
+                            thoughts.push((id, grief_with_grave(grief, buried)));
                         } else if near {
                             thoughts.push((id, ThoughtKind::SawDeath));
                         }
@@ -364,8 +386,12 @@ impl World {
             .get(cid)
             .and_then(|c| self.weather_thought(c.pos));
         let forsaken = self.forsaken_thought(cid, now);
+        let officeless = self
+            .post_of(cid)
+            .is_some_and(|p| p.needs_office() && self.office_of(cid).is_none())
+            .then_some(ThoughtKind::NoOffice);
         let c = self.citizens.get_mut(cid).expect("live");
-        for kind in outside.into_iter().chain(forsaken) {
+        for kind in outside.into_iter().chain(forsaken).chain(officeless) {
             c.feelings.think(kind, now);
         }
         let pairs = [

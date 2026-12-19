@@ -114,6 +114,7 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::ColonyRose { .. }
         | Happened::ColonyAssault { .. }
         | Happened::ColonyExile { .. }
+        | Happened::ColonyBurial { .. }
         | Happened::TreatySigned { .. }
         | Happened::TreatyEnded { .. }
         | Happened::ColonyHostile { .. }

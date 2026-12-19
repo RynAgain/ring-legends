@@ -643,9 +643,16 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (ZoneKind::Tavern, _) => ", tavern",
             (ZoneKind::Jail, _) => ", jail cells",
             (ZoneKind::Guildhall, _) => ", guildhall",
+            (ZoneKind::Vault, _) => ", vault (nothing here is stolen)",
+            (ZoneKind::Tomb, _) => ", tomb",
+            (ZoneKind::Office, Some(_)) => ", office (taken)",
+            (ZoneKind::Office, None) => ", office (free)",
         };
     } else if world.furniture().get(&p) == Some(&Furniture::Bed) {
         s += " (not in a bedroom or dormitory, so unused)";
+    }
+    if let Some(who) = world.buried_at(p) {
+        s += &format!("   grave of {}", world.people().get(who).name());
     }
     if let Some(pile) = world.piles().get(&p).filter(|pile| pile.amount > 0) {
         s += &format!(
@@ -1004,6 +1011,9 @@ fn room_word(kind: sim::ZoneKind) -> &'static str {
         sim::ZoneKind::Tavern => "tavern",
         sim::ZoneKind::Jail => "jail",
         sim::ZoneKind::Guildhall => "guildhall",
+        sim::ZoneKind::Vault => "vault",
+        sim::ZoneKind::Tomb => "tomb",
+        sim::ZoneKind::Office => "office",
     }
 }
 
@@ -1398,6 +1408,7 @@ pub(crate) fn wealth_hover(world: &World) -> String {
         let name = match source {
             sim::WealthSource::Goods(m) => render::material_name(*m).to_string(),
             sim::WealthSource::Items => "items".to_string(),
+            sim::WealthSource::Vault => "vault".to_string(),
             sim::WealthSource::Beds => "beds".to_string(),
             sim::WealthSource::Workshops => "workshops".to_string(),
             sim::WealthSource::Wells => "wells".to_string(),

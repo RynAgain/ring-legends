@@ -37,6 +37,7 @@ mod rooms;
 mod rulers;
 mod stamps;
 mod tavern;
+mod tombs;
 mod trade;
 mod travel;
 mod treaties;
@@ -595,6 +596,8 @@ pub struct World {
     trap_lore: BTreeMap<(crate::FactionId, Pos), u64>,
     /// Colony wealth at the last few season turns, oldest first.
     wealth_log: Vec<u64>,
+    /// Who lies in each tomb tile. See [`rooms::ZoneKind::Tomb`].
+    tombs: BTreeMap<Pos, PersonId>,
     /// How far the colony has risen under its realm.
     rank: nobles::Rank,
     /// What the noble asks of the colony now.
@@ -694,6 +697,7 @@ impl World {
             background: background::Background::default(),
             trap_lore: BTreeMap::new(),
             wealth_log: Vec::new(),
+            tombs: BTreeMap::new(),
             rank: nobles::Rank::Outpost,
             demand: None,
             guilds: Vec::new(),
@@ -2129,6 +2133,10 @@ impl World {
         }
         for &w in &self.wealth_log {
             h.write(w);
+        }
+        for (&p, &who) in &self.tombs {
+            h.pos(p);
+            h.write(u64::from(who));
         }
         h.write(self.rank as u64);
         h.write(u64::from(self.allow_bans));
