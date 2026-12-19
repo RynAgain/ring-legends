@@ -37,6 +37,7 @@ fn item_glyph(kind: ItemKind) -> [u8; 5] {
     match kind {
         ItemKind::Chair => [0b10000, 0b10000, 0b11111, 0b10001, 0b10001],
         ItemKind::Table => [0b11111, 0b11111, 0b01010, 0b01010, 0b01010],
+        ItemKind::Bed => [0b00000, 0b10011, 0b11111, 0b11111, 0b10001],
         ItemKind::Barrel => [0b01110, 0b10001, 0b11111, 0b10001, 0b01110],
         ItemKind::Pick => [0b11111, 0b10101, 0b00100, 0b00100, 0b00100],
         ItemKind::Mechanism => [0b01110, 0b11011, 0b10101, 0b11011, 0b01110],
@@ -109,6 +110,7 @@ pub(super) fn digit_pixel(level: u8, px: i32, py: i32, ink: Rgb, back: Rgb) -> O
 pub fn material_color(m: MaterialId) -> Rgb {
     match m {
         material::SOIL => [128, 92, 60],
+        material::MUD => [92, 70, 52],
         material::STONE => [126, 126, 134],
         material::ORE => [112, 104, 100],
         material::BLOCK => [150, 146, 138],

@@ -59,6 +59,8 @@ pub mod material {
     /// Fruit fallen from a tree, eaten as it is.
     pub const APPLES: MaterialId = 41;
     pub const PEARS: MaterialId = 42;
+    /// A rock floor water has stood on, soft enough to farm.
+    pub const MUD: MaterialId = 43;
 
     /// What a material is, for digging, drawing and stock.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +80,7 @@ pub mod material {
     pub fn kind(m: MaterialId) -> Kind {
         match m {
             AIR => Kind::Air,
-            SOIL => Kind::Soil,
+            SOIL | MUD => Kind::Soil,
             STONE | SANDSTONE | LIMESTONE | SHALE | SLATE | QUARTZITE | GRANITE | BASALT => {
                 Kind::Stone
             }

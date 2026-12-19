@@ -195,6 +195,21 @@ fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
             },
         ),
     ];
+    let mut inputs: Vec<sim::MaterialId> = shop.kind.recipes().iter().map(|r| r.input).collect();
+    inputs.dedup();
+    if inputs.len() > 1 {
+        for m in inputs {
+            let state = if shop.refused.contains(&m) {
+                "no"
+            } else {
+                "yes"
+            };
+            lines.push(edit(
+                ShopEdit::Ingredient(m),
+                format!("Takes {}: {state}", render::material_name(m)),
+            ));
+        }
+    }
     let (unassigned, rest) = worker_sections(world);
     let row = |id: CitizenId| {
         let level = world

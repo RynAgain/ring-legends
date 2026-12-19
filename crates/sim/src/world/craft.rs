@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::haul::Waiting;
-use super::{CitizenId, Fetch, Furniture, ItemKind, World};
+use super::{CitizenId, Fetch, Furniture, ItemFetch, ItemId, ItemKind, World};
 use crate::{Event, Labors, MaterialId, Pos, material};
 
 /// Crafters one assignment pass sends out.
@@ -43,7 +43,15 @@ pub enum Product {
     },
     /// One item made of the recipe's input.
     Item(ItemKind),
+    /// Fills an empty barrel with `makes` units of brew.
+    Brew {
+        makes: u16,
+    },
 }
+
+/// Units of brew a batch puts in a barrel, by what it is brewed from.
+const SUNROOT_BREW: u16 = 3;
+const DIMCAP_BREW: u16 = 2;
 
 /// A kind of thing the colony keeps a count of.
 #[derive(
@@ -91,9 +99,19 @@ impl Recipe {
         }
     }
 
+    const fn brew(input: MaterialId, cost: u16, ticks: u32, makes: u16) -> Recipe {
+        Recipe {
+            input,
+            cost,
+            ticks,
+            product: Product::Brew { makes },
+        }
+    }
+
     pub fn stock(&self) -> Stock {
         match self.product {
             Product::Bulk { material, .. } => Stock::Bulk(material),
+            Product::Brew { .. } => Stock::Bulk(material::BREW),
             Product::Item(kind) => Stock::Item(kind, self.input),
         }
     }
@@ -101,7 +119,7 @@ impl Recipe {
     /// Units one order makes.
     pub fn makes(&self) -> u16 {
         match self.product {
-            Product::Bulk { makes, .. } => makes,
+            Product::Bulk { makes, .. } | Product::Brew { makes } => makes,
             Product::Item(_) => 1,
         }
     }
@@ -111,12 +129,14 @@ const STONECUTTER: &[Recipe] = &[
     Recipe::bulk(material::STONE, 2, 60, material::BLOCK, 2),
     Recipe::item(material::STONE, 1, 80, ItemKind::Chair),
     Recipe::item(material::STONE, 2, 100, ItemKind::Table),
+    Recipe::item(material::STONE, 3, 100, ItemKind::Bed),
     Recipe::item(material::STONE, 1, 80, ItemKind::Mechanism),
 ];
 const SMELTER: &[Recipe] = &[Recipe::bulk(material::ORE, 2, 80, material::METAL, 1)];
 const CARPENTER: &[Recipe] = &[
     Recipe::item(material::WOOD, 1, 60, ItemKind::Chair),
     Recipe::item(material::WOOD, 2, 80, ItemKind::Table),
+    Recipe::item(material::WOOD, 3, 90, ItemKind::Bed),
     Recipe::item(material::WOOD, 2, 70, ItemKind::Barrel),
     Recipe::item(material::WOOD, 1, 50, ItemKind::Stool),
     Recipe::item(material::WOOD, 2, 70, ItemKind::Ladder),
@@ -134,8 +154,8 @@ const KITCHEN: &[Recipe] = &[
     Recipe::bulk(material::MEAT, 2, 60, material::MEAL, 3),
 ];
 const BREWERY: &[Recipe] = &[
-    Recipe::bulk(material::SUNROOT, 2, 90, material::BREW, 3),
-    Recipe::bulk(material::DIMCAP, 2, 90, material::BREW, 2),
+    Recipe::brew(material::SUNROOT, 2, 90, SUNROOT_BREW),
+    Recipe::brew(material::DIMCAP, 2, 90, DIMCAP_BREW),
 ];
 
 impl WorkshopKind {
@@ -195,6 +215,11 @@ pub struct Workshop {
     pub give_to: BTreeSet<Pos>,
     /// Units of the product to keep. 0 is no standing order.
     pub keep: u16,
+    /// The empty barrel a brewery has brought for the batch it works.
+    pub barrel: Option<ItemId>,
+    /// Ingredients this workshop will not take. Only inputs of its own
+    /// recipes can be named, so seeds never are.
+    pub refused: BTreeSet<MaterialId>,
 }
 
 impl Workshop {
@@ -210,7 +235,20 @@ impl Workshop {
             take_from: BTreeSet::new(),
             give_to: BTreeSet::new(),
             keep: 0,
+            barrel: None,
+            refused: BTreeSet::new(),
         }
+    }
+
+    /// Whether the recipe at `index` takes an ingredient the workshop
+    /// allows.
+    pub fn allows(&self, index: usize) -> bool {
+        !self.refused.contains(&self.kind.recipes()[index].input)
+    }
+
+    /// Whether the batch about to start still wants an empty barrel.
+    fn wants_barrel(&self) -> bool {
+        matches!(self.recipe().product, Product::Brew { .. }) && self.barrel.is_none()
     }
 
     pub fn recipe(&self) -> Recipe {
@@ -248,6 +286,9 @@ impl Workshop {
 pub struct Craft {
     pub shop: Pos,
     pub fetch: Option<Fetch>,
+    /// An empty barrel on its way to the workshop. A craft has at most
+    /// one of a fetch and a barrel.
+    pub barrel: Option<ItemFetch>,
 }
 
 impl World {
@@ -273,6 +314,9 @@ impl World {
         }
         let shop = self.workshops.remove(&at).expect("checked");
         self.drop_goods(at, shop.recipe().input, shop.held);
+        if let Some(barrel) = shop.barrel {
+            self.place_item(barrel, at);
+        }
     }
 
     pub(super) fn set_orders(&mut self, at: Pos, orders: u16) {
@@ -405,6 +449,7 @@ impl World {
         }
         let shop = self.workshops.get_mut(&at).expect("checked");
         let (input, held) = (shop.recipe().input, shop.held);
+        let barrel = shop.barrel.take();
         shop.recipe = recipe;
         shop.orders = 0;
         shop.held = 0;
@@ -413,6 +458,32 @@ impl World {
         if held > 0 {
             self.goods_version += 1;
             self.drop_goods(at, input, held);
+        }
+        if let Some(barrel) = barrel {
+            self.place_item(barrel, at);
+        }
+    }
+
+    /// Lets the workshop at `at` take an ingredient, or stops it. A
+    /// crafter working a recipe that uses it stops.
+    pub(super) fn set_ingredient(&mut self, at: Pos, material: MaterialId, allowed: bool) {
+        let Some(shop) = self.workshops.get_mut(&at) else {
+            return;
+        };
+        if !shop.kind.recipes().iter().any(|r| r.input == material) {
+            return;
+        }
+        if allowed {
+            shop.refused.remove(&material);
+        } else {
+            shop.refused.insert(material);
+        }
+        self.rooms_version += 1;
+        let worker = shop
+            .worker
+            .filter(|_| !shop.allows(usize::from(shop.recipe)));
+        if let Some(cid) = worker {
+            self.drop_craft(cid);
         }
     }
 
@@ -443,6 +514,7 @@ impl World {
         }
         let used = self.items_in_use();
         for (_, item) in self.items.iter().filter(|(id, _)| !used.contains(id)) {
+            *stock.entry(Stock::Bulk(material::BREW)).or_default() += u32::from(item.brew);
             *stock
                 .entry(Stock::Item(item.kind, item.material))
                 .or_default() += 1;
@@ -487,6 +559,9 @@ impl World {
         if let Some(fetch) = craft.fetch {
             self.release_fetch(at, fetch);
         }
+        if let Some(f) = craft.barrel {
+            self.release_item(f.item, at, f.carrying);
+        }
     }
 
     pub(super) fn release_crafts(&mut self, affected: impl Fn(&Craft) -> bool) {
@@ -526,35 +601,55 @@ impl World {
             return;
         }
         let mut supplies = self.unreserved_by_region();
+        let mut free = if open.iter().any(|p| self.workshops[p].wants_barrel()) {
+            self.free_items_by_region()
+        } else {
+            BTreeMap::new()
+        };
         let mut trips = 0;
         for p in open {
             if waiting.is_empty() || trips == CRAFT_TRIPS_PER_PASS {
                 break;
             }
-            let shop = &self.workshops[&p];
-            let (recipe, supplied, held) = (shop.recipe(), shop.supplied(), shop.held);
-            let allowed = shop.allowed.clone();
-            let take_from = shop.take_from.clone();
             let Some(region) = self.reach.region(&self.map, p) else {
                 continue;
             };
+            if !self.choose_recipe(p, region, &supplies) {
+                continue;
+            }
+            let shop = &self.workshops[&p];
+            let (recipe, supplied, held) = (shop.recipe(), shop.supplied(), shop.held);
+            let wants_barrel = shop.wants_barrel();
+            let allowed = shop.allowed.clone();
+            let take_from = shop.take_from.clone();
             if !waiting.any_in(region) || !self.admits_waiting(&allowed, region, &waiting) {
                 continue;
             }
-            let (meet, fetch) = if supplied {
-                (p, None)
+            let (meet, fetch, barrel) = if supplied && wants_barrel {
+                let Some(left) = free
+                    .get_mut(&(region, ItemKind::Barrel))
+                    .filter(|l| **l > 0)
+                else {
+                    continue;
+                };
+                *left -= 1;
+                let mut path = std::mem::take(&mut self.scratch_path);
+                let found = self.item_for(p, ItemKind::Barrel, &mut path);
+                self.scratch_path = path;
+                let (at, item) = found.expect("the region has an empty barrel");
+                (
+                    at,
+                    None,
+                    Some(ItemFetch {
+                        item,
+                        carrying: false,
+                    }),
+                )
+            } else if supplied {
+                (p, None, None)
             } else {
                 let input = recipe.input;
-                let short = if take_from.is_empty() {
-                    supplies.get(&(region, input)).is_none_or(|&l| l == 0)
-                } else {
-                    !take_from.iter().any(|q| {
-                        self.piles.get(q).is_some_and(|pile| {
-                            pile.material == input && pile.amount > pile.reserved
-                        }) && self.reach.region(&self.map, *q) == Some(region)
-                    })
-                };
-                if short {
+                if !self.input_in(&self.workshops[&p], region, input, &supplies) {
                     continue;
                 }
                 let mut path = std::mem::take(&mut self.scratch_path);
@@ -568,7 +663,7 @@ impl World {
                 self.scratch_path = path;
                 let fetch = found.expect("the region has unreserved input");
                 *supplies.get_mut(&(region, input)).expect("counted") -= u32::from(fetch.amount);
-                (fetch.from, Some(fetch))
+                (fetch.from, Some(fetch), None)
             };
             let found = if allowed.is_empty() {
                 self.nearest_waiting_for(p, meet, &mut waiting)
@@ -582,11 +677,63 @@ impl World {
             if let Some(fetch) = fetch {
                 self.reserve(fetch);
             }
+            if let Some(f) = barrel {
+                self.claim_item(f.item, cid);
+            }
             self.workshops.get_mut(&p).expect("open").worker = Some(cid);
             let citizen = self.citizens.get_mut(cid).expect("live");
             citizen.path = path;
-            citizen.craft = Some(Craft { shop: p, fetch });
+            citizen.craft = Some(Craft {
+                shop: p,
+                fetch,
+                barrel,
+            });
         }
+    }
+
+    /// Whether `input` can be had for the workshop: unreserved in the
+    /// region, or on a stockpile tile it takes from.
+    fn input_in(
+        &self,
+        shop: &Workshop,
+        region: u32,
+        input: MaterialId,
+        supplies: &BTreeMap<(u32, MaterialId), u32>,
+    ) -> bool {
+        if shop.take_from.is_empty() {
+            return supplies.get(&(region, input)).is_some_and(|&l| l > 0);
+        }
+        shop.take_from.iter().any(|q| {
+            self.piles
+                .get(q)
+                .is_some_and(|pile| pile.material == input && pile.amount > pile.reserved)
+                && self.reach.region(&self.map, *q) == Some(region)
+        })
+    }
+
+    /// Settles which recipe the idle workshop at `p` works next: the one
+    /// it has, or else the first other recipe whose ingredient it allows
+    /// and can be had. False when it has nothing to work. A workshop
+    /// holding input for a batch keeps its recipe.
+    fn choose_recipe(
+        &mut self,
+        p: Pos,
+        region: u32,
+        supplies: &BTreeMap<(u32, MaterialId), u32>,
+    ) -> bool {
+        let shop = &self.workshops[&p];
+        let (count, now) = (shop.kind.recipes().len(), usize::from(shop.recipe));
+        if shop.held > 0 {
+            return shop.allows(now);
+        }
+        let pick = (0..count).map(|step| (now + step) % count).find(|&i| {
+            shop.allows(i) && self.input_in(shop, region, shop.kind.recipes()[i].input, supplies)
+        });
+        let Some(pick) = pick else {
+            return false;
+        };
+        self.workshops.get_mut(&p).expect("open").recipe = pick as u8;
+        true
     }
 
     /// Picks up, delivers, fetches again or works for a crafter at the
@@ -594,6 +741,10 @@ impl World {
     pub(super) fn work_craft(&mut self, cid: CitizenId) {
         let citizen = self.citizens.get(cid).expect("live");
         let (at, craft) = (citizen.pos, citizen.craft.expect("called for crafters"));
+        if let Some(f) = craft.barrel {
+            self.work_craft_barrel(cid, craft, f);
+            return;
+        }
         match craft.fetch {
             Some(fetch) if !fetch.carrying => {
                 if at != fetch.from {
@@ -652,6 +803,10 @@ impl World {
                     }
                     return;
                 }
+                if shop.wants_barrel() {
+                    self.fetch_barrel(cid, craft);
+                    return;
+                }
                 let level = self
                     .citizens
                     .get(cid)
@@ -682,8 +837,89 @@ impl World {
                     Product::Item(kind) => {
                         self.make_item(craft.shop, kind, recipe.input, level);
                     }
+                    Product::Brew { makes } => {
+                        let barrel = self
+                            .workshops
+                            .get_mut(&craft.shop)
+                            .and_then(|w| w.barrel.take());
+                        if let Some(barrel) = barrel {
+                            self.items.get_mut(barrel).expect("live").brew = makes as u8;
+                            self.place_item(barrel, craft.shop);
+                        }
+                        self.events.push(Event::Crafted {
+                            at: craft.shop,
+                            material: material::BREW,
+                            amount: makes,
+                        });
+                    }
                 }
             }
+        }
+    }
+
+    /// Sends a crafter at a supplied brewery to the nearest empty barrel.
+    fn fetch_barrel(&mut self, cid: CitizenId, craft: Craft) {
+        let citizen = self.citizens.get_mut(cid).expect("live");
+        let at = citizen.pos;
+        let mut path = std::mem::take(&mut citizen.path);
+        let found = self.item_for(at, ItemKind::Barrel, &mut path);
+        self.citizens.get_mut(cid).expect("live").path = path;
+        let Some((_, item)) = found else {
+            self.drop_craft(cid);
+            return;
+        };
+        self.claim_item(item, cid);
+        self.citizens.get_mut(cid).expect("live").craft = Some(Craft {
+            barrel: Some(ItemFetch {
+                item,
+                carrying: false,
+            }),
+            ..craft
+        });
+    }
+
+    /// Picks up the barrel a crafter fetches, or sets it in the brewery.
+    fn work_craft_barrel(&mut self, cid: CitizenId, craft: Craft, f: ItemFetch) {
+        let at = self.citizens.get(cid).expect("live").pos;
+        if !f.carrying {
+            if at != self.items.get(f.item).expect("claimed items stay").at {
+                self.drop_craft(cid);
+                return;
+            }
+            self.lift_item(f.item);
+            let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
+            let to = craft.shop;
+            let found = self.search.best(&self.map, at, &mut path, 0, |p| {
+                (p == to).then_some((0, ()))
+            });
+            let citizen = self.citizens.get_mut(cid).expect("live");
+            citizen.path = path;
+            citizen.craft = Some(Craft {
+                barrel: Some(ItemFetch {
+                    carrying: true,
+                    ..f
+                }),
+                ..craft
+            });
+            if found.is_none() {
+                self.drop_craft(cid);
+            }
+        } else if at == craft.shop {
+            let item = self.items.get_mut(f.item).expect("live");
+            item.at = craft.shop;
+            item.carrier = None;
+            self.workshops
+                .get_mut(&craft.shop)
+                .expect("crafts keep their workshop")
+                .barrel = Some(f.item);
+            self.rooms_version += 1;
+            self.goods_version += 1;
+            self.citizens.get_mut(cid).expect("live").craft = Some(Craft {
+                barrel: None,
+                ..craft
+            });
+        } else {
+            self.drop_craft(cid);
         }
     }
 
@@ -754,6 +990,13 @@ impl World {
                 let recipe = w.recipe();
                 w.worker == Some(cid)
                     && w.orders > 0
+                    && craft.barrel.is_none_or(|b| {
+                        craft.fetch.is_none() && w.barrel.is_none() && w.wants_barrel() && {
+                            self.items
+                                .get(b.item)
+                                .is_some_and(|i| i.kind == ItemKind::Barrel && i.brew == 0)
+                        }
+                    })
                     && craft.fetch.is_none_or(|f| {
                         (f.carrying || w.takes_from(f.from))
                             && f.amount > 0

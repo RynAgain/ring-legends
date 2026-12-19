@@ -2,7 +2,7 @@
 //! and which crop depends on the light:
 //!
 //! - under the open sky, on soil, a plot grows sunroot,
-//! - under a roof, on soil or stone, it grows dimcap, a cave crop.
+//! - under a roof, on soil or mud, it grows dimcap, a cave crop.
 //!
 //! A citizen with the farming labor fetches a seed and plants an empty
 //! plot, and once the crop is ripe harvests it, leaving the crop on the
@@ -169,9 +169,7 @@ impl World {
         });
         match (sky, t.material()) {
             (true, material::SOIL) => Some(CropKind::Sunroot),
-            (false, m) if m == material::SOIL || material::kind(m) == material::Kind::Stone => {
-                Some(CropKind::Dimcap)
-            }
+            (false, material::SOIL | material::MUD) => Some(CropKind::Dimcap),
             _ => None,
         }
     }

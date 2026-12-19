@@ -536,7 +536,7 @@ fn rock_pixel(base: Rgb, wx: i32, wy: i32) -> Rgb {
 fn floor_pixel(base: Rgb, m: MaterialId, wx: i32, wy: i32) -> Rgb {
     let n = noise(wx, wy, 2);
     let grain = 0.93 + (n % 13) as f32 / 100.0;
-    let (cell, depth) = if m == material::SOIL {
+    let (cell, depth) = if m == material::SOIL || m == material::MUD {
         (16, 0.16)
     } else {
         (32, 0.14)

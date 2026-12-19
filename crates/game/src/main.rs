@@ -135,7 +135,7 @@ impl Tool {
             Tool::Stockpile(false) => "Clear stockpile",
             Tool::Capture => "Capture stamp",
             Tool::Stamp => "Stamp",
-            Tool::Build(BED) => "Build: bed",
+            Tool::Build(BED) => "Set up: bed",
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter))) => {
                 "Build: stonecutter"
             }
@@ -550,6 +550,7 @@ fn item_name(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Chair => "chair",
         ItemKind::Table => "table",
+        ItemKind::Bed => "bed",
         ItemKind::Barrel => "barrel",
         ItemKind::Pick => "pick",
         ItemKind::Axe => "axe",
@@ -575,6 +576,7 @@ fn product_text(recipe: Recipe) -> String {
         Product::Bulk { material, makes } => {
             format!("{makes} {}", render::material_name(material))
         }
+        Product::Brew { makes } => format!("{makes} brew"),
         Product::Item(kind) => format!(
             "1 {} {}",
             render::material_name(recipe.input),
@@ -1110,6 +1112,8 @@ enum ShopEdit {
     NextRecipe,
     /// Lets the citizen work there, or takes them off.
     Allow(CitizenId),
+    /// Lets the workshop take an ingredient, or stops it.
+    Ingredient(sim::MaterialId),
 }
 
 /// The order that makes `edit` to the workshop at `at`, if it can.
@@ -1142,6 +1146,11 @@ fn shop_command(world: &World, at: Pos, edit: ShopEdit) -> Option<Command> {
                 recipe: ((usize::from(shop.recipe) + 1) % count) as u8,
             }
         }
+        ShopEdit::Ingredient(material) => Command::SetIngredient {
+            at,
+            material,
+            allowed: shop.refused.contains(&material),
+        },
         ShopEdit::Allow(citizen) => Command::SetAllowed {
             at,
             citizen,

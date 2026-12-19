@@ -6,7 +6,7 @@
 //! sleepiness makes them sleep where they stand. Citizens sleep on the
 //! spot until beds exist.
 
-use super::{CitizenId, World, water};
+use super::{CitizenId, ItemId, World, items, water};
 use crate::{Death, Event, Gone, LifeStage, MaterialId, Pos, material};
 
 #[derive(
@@ -269,6 +269,11 @@ impl World {
                         mark(p);
                     }
                 }
+                if m.contains(&material::BREW) {
+                    for &p in w.item_at.keys().filter(|&&p| w.full_barrel_at(p).is_some()) {
+                        mark(p);
+                    }
+                }
             })
         };
         let food = relief_in(self, Need::Hunger.relief());
@@ -315,13 +320,16 @@ impl World {
                 self.abandon(cid);
                 let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
                 let (piles, furniture, wells) = (&self.piles, &self.furniture, self.water.wells);
+                let (items, item_at) = (&self.items, &self.item_at);
                 let found = self.search.best(&self.map, start, &mut path, 0, |p| {
                     let pile = piles.get(&p).is_some_and(|pile| {
                         m.contains(&pile.material) && pile.amount > pile.reserved
                     });
                     let water =
                         need == Need::Thirst && water::can_drink_at(&self.map, furniture, wells, p);
-                    (pile || water).then_some((0, ()))
+                    let barrel =
+                        need == Need::Thirst && items::full_barrel_in(items, item_at, p).is_some();
+                    (pile || water || barrel).then_some((0, ()))
                 });
                 let c = self.citizens.get_mut(cid).expect("live");
                 c.path = path;
@@ -346,6 +354,11 @@ impl World {
             return;
         }
         let drinks = errand.need == Need::Thirst && self.drinks_at(at);
+        let barrel = if errand.need == Need::Thirst {
+            self.full_barrel_at(at)
+        } else {
+            None
+        };
         let c = self.citizens.get_mut(cid).expect("live");
         c.errand = None;
         if at != errand.at {
@@ -364,6 +377,15 @@ impl World {
             .get_mut(&at)
             .filter(|p| m.contains(&p.material) && p.amount > p.reserved)
         else {
+            if let Some(barrel) = barrel {
+                self.items.get_mut(barrel).expect("live").brew -= 1;
+                c.needs.set(Need::Thirst, 0);
+                self.goods_version += 1;
+                self.events.push(Event::NeedMet {
+                    citizen: cid,
+                    need: Need::Thirst,
+                });
+            }
             return;
         };
         pile.amount -= 1;
@@ -377,12 +399,30 @@ impl World {
         });
     }
 
-    /// Food and drink units on the ground and in stockpiles.
+    /// A barrel with brew in it lying free on `p`.
+    pub(super) fn full_barrel_at(&self, p: Pos) -> Option<ItemId> {
+        items::full_barrel_in(&self.items, &self.item_at, p)
+    }
+
+    /// Food and drink units on the ground and in stockpiles. Brew in
+    /// barrels counts.
     pub fn stock(&self, m: MaterialId) -> u32 {
-        self.piles
-            .values()
-            .filter(|p| p.material == m)
-            .map(|p| u32::from(p.amount))
-            .sum()
+        let in_barrels: u32 = if m == material::BREW {
+            let used = self.items_in_use();
+            self.items
+                .iter()
+                .filter(|(id, _)| !used.contains(id))
+                .map(|(_, i)| u32::from(i.brew))
+                .sum()
+        } else {
+            0
+        };
+        in_barrels
+            + self
+                .piles
+                .values()
+                .filter(|p| p.material == m)
+                .map(|p| u32::from(p.amount))
+                .sum::<u32>()
     }
 }

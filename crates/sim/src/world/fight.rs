@@ -288,6 +288,7 @@ impl World {
                     kind,
                     material,
                     quality,
+                    brew: 0,
                     at: r.pos,
                     carrier: None,
                 });
