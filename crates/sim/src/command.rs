@@ -670,6 +670,12 @@ pub enum Event {
         crop: CropKind,
         amount: u16,
     },
+    /// A book left the colony.
+    BookLost {
+        book: crate::BookId,
+        reason: crate::LossReason,
+        at: Pos,
+    },
     /// A tree or piece of furniture burnt away.
     BurntOut {
         at: Pos,

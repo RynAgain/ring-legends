@@ -214,8 +214,10 @@ pub enum Happened {
         original: u32,
         copyist: Option<PersonId>,
     },
-    BookDestroyed {
+    /// A book was destroyed, or carried off and not seen again.
+    BookLost {
         book: u32,
+        reason: crate::LossReason,
     },
 }
 
@@ -405,7 +407,7 @@ impl Happened {
                     || who == Subject::Book(original)
                     || copyist.is_some_and(person)
             }
-            Happened::BookDestroyed { book } => who == Subject::Book(book),
+            Happened::BookLost { book, .. } => who == Subject::Book(book),
         }
     }
 
@@ -505,7 +507,7 @@ impl Happened {
                 .into_iter()
                 .chain(copyist.map(Person))
                 .collect(),
-            Happened::BookDestroyed { book } => vec![Subject::Book(book)],
+            Happened::BookLost { book, .. } => vec![Subject::Book(book)],
         }
     }
 }
@@ -973,9 +975,9 @@ impl Entry {
                     None => line.text("."),
                 }
             }
-            Happened::BookDestroyed { book } => line
+            Happened::BookLost { book, reason } => line
                 .link(book_title(names, book), Subject::Book(book))
-                .text("was destroyed."),
+                .text(reason.words()),
         }
         .0
     }

@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 use super::raid::{LORE_DREAD, Loot, RAID_GRACE, RAID_LOAD, RAID_STAY};
 use super::{CitizenId, MOVE_TICKS, RaiderId, World};
+use crate::atlas::hash;
 use crate::lore::Cause;
 use crate::path::for_each_step;
 use crate::people::{Allegiance, Home, PersonId};
@@ -36,6 +37,7 @@ const HIT_CHANCE: f32 = 0.6;
 const RAIDER_THINK: u64 = 5;
 /// What a realm thinks less of the colony for each of its raiders slain.
 const RAIDER_SLAIN_STANDING: i8 = 1;
+const BOOK_SALT: u64 = 0x1f83_d9ab_fb41_bd6b;
 const BLOW_SALT: u64 = 0x5be0_cd19_137e_2179;
 
 /// A raider's search: the plain one, unless their faction remembers
@@ -432,10 +434,16 @@ impl World {
             self.prune(pos);
             self.goods_version += 1;
             Loot::Goods { material, amount }
-        } else if let Some(item) = self.free_item_at(pos, &self.items_in_use()) {
+        } else if let Some(item) =
+            self.free_item_at(pos, &self.items_in_use(), self.takes_books(id))
+        {
             let i = *self.items.get(item).expect("live");
-            self.lift_item(item);
-            self.items.remove(item);
+            if let Some(book) = i.book {
+                self.lose_book(book, crate::LossReason::Raid);
+            } else {
+                self.lift_item(item);
+                self.items.remove(item);
+            }
             Loot::Piece {
                 kind: i.kind,
                 material: i.material,
@@ -451,11 +459,21 @@ impl World {
         true
     }
 
-    fn free_item_at(&self, p: Pos, used: &BTreeSet<crate::ItemId>) -> Option<crate::ItemId> {
+    /// One raider in four goes for books as well as goods.
+    fn takes_books(&self, id: RaiderId) -> bool {
+        hash(BOOK_SALT, 47, i64::from(id.index()), 0) % 4 == 0
+    }
+
+    fn free_item_at(
+        &self,
+        p: Pos,
+        used: &BTreeSet<crate::ItemId>,
+        books: bool,
+    ) -> Option<crate::ItemId> {
         self.items_at(p).iter().copied().find(|i| {
             self.items
                 .get(*i)
-                .is_some_and(|it| it.carrier.is_none() && it.kind != ItemKind::Book)
+                .is_some_and(|it| it.carrier.is_none() && (books || it.kind != ItemKind::Book))
                 && !used.contains(i)
         })
     }
@@ -465,12 +483,13 @@ impl World {
     pub(super) fn pick_target(&mut self, id: RaiderId) {
         let pos = self.raiders.get(id).expect("live").pos;
         let used = self.items_in_use();
+        let books = self.takes_books(id);
         let mut path = Vec::new();
         let loose: BTreeSet<Pos> = self
             .items
             .iter()
             .filter(|(i, it)| {
-                it.carrier.is_none() && it.kind != ItemKind::Book && !used.contains(i)
+                it.carrier.is_none() && (books || it.kind != ItemKind::Book) && !used.contains(i)
             })
             .map(|(_, it)| it.at)
             .collect();

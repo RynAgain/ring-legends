@@ -408,6 +408,14 @@ fn library_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     for id in books {
         lines.push((Some(Action::OpenBook(id)), hud::book_text(world, id)));
     }
+    let lost = &world.people().lore.lost;
+    if !lost.is_empty() {
+        lines.push((None, "Lost books".to_string()));
+        for &(id, reason) in lost {
+            let text = format!("{} ({})", hud::book_text(world, id), reason.name());
+            lines.push((Some(Action::OpenBook(id)), text));
+        }
+    }
     lines
 }
 

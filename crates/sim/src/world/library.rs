@@ -196,6 +196,10 @@ impl World {
         let c = self.citizens.get_mut(cid).expect("live");
         c.feelings
             .think(ThoughtKind::Read(1 + (value / 25) as i8), now);
+        let c = self.citizens.get_mut(cid).expect("live");
+        if !c.had_read.contains(&reading.book) {
+            c.had_read.push(reading.book);
+        }
         self.mark_read(reading.book);
     }
 

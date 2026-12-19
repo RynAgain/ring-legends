@@ -64,6 +64,8 @@ pub enum ThoughtKind {
     Read(i8),
     /// Wants a book and the colony has none to read.
     NothingToRead,
+    /// A book they had read is lost.
+    LostBook,
     HeardShow,
     HeardFineShow,
     HeardGreatShow,
@@ -113,6 +115,7 @@ impl ThoughtKind {
             ThoughtKind::Revelled => 2,
             ThoughtKind::Read(n) => i32::from(n),
             ThoughtKind::NothingToRead => -1,
+            ThoughtKind::LostBook => -2,
             ThoughtKind::HeardShow => 2,
             ThoughtKind::HeardFineShow => 4,
             ThoughtKind::HeardGreatShow => 7,
@@ -134,6 +137,7 @@ impl ThoughtKind {
             ThoughtKind::LostControl | ThoughtKind::TalkedWithFriend => DAY_TICKS,
             ThoughtKind::Prayed => 2 * DAY_TICKS,
             ThoughtKind::Revelled
+            | ThoughtKind::LostBook
             | ThoughtKind::Read(_)
             | ThoughtKind::HeardShow
             | ThoughtKind::HeardFineShow
@@ -181,6 +185,7 @@ impl ThoughtKind {
             ThoughtKind::Revelled => "had a night at the tavern",
             ThoughtKind::Read(_) => "enjoyed reading in the library",
             ThoughtKind::NothingToRead => "has nothing to read",
+            ThoughtKind::LostBook => "grieving a lost book",
             ThoughtKind::HeardShow => "enjoyed a performance",
             ThoughtKind::HeardFineShow => "moved by a fine performance",
             ThoughtKind::HeardGreatShow => "thrilled by a great performance",
