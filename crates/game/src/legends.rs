@@ -8,9 +8,15 @@
 
 use crate::scroll::{self, Bar, Scroll, reconcile};
 use crate::{Screen, button_color, title};
+use bevy::asset::RenderAssetUsages;
+use bevy::image::ImageSampler;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use sim::{Atlas, Entry, Home, Names, Seg, SettlementId, SettlementKind, Subject, World};
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use sim::{
+    Atlas, Entry, Happened, Holder, Home, Names, Seg, SettlementId, SettlementKind, Subject, World,
+    WorldMap,
+};
 use std::path::PathBuf;
 
 /// Records shown at once.
@@ -19,6 +25,8 @@ const PAGE: usize = 14;
 const WHEEL_ROWS: f32 = 3.0;
 /// Screen height of a row, to turn trackpad pixels into rows.
 const ROW_PX: f32 = 20.0;
+/// Screen size of the map beside a place page.
+const MAP_PANE: f32 = 320.0;
 /// Names listed for a person's children before "and more".
 const MOST_CHILDREN: usize = 10;
 
@@ -148,24 +156,38 @@ impl State {
 
     /// How many rows the list has and how many show at once.
     pub fn extent(&self, names: &Names, colony: bool) -> (usize, usize) {
-        (body(self.page(), names, colony).len(), PAGE)
+        (
+            body(self.page(), names, &Known::of(names, colony)).len(),
+            PAGE,
+        )
     }
 
     pub fn scroll_to(&mut self, row: usize, names: &Names, colony: bool) {
-        let most = body(self.page(), names, colony).len().saturating_sub(PAGE);
+        let most = body(self.page(), names, &Known::of(names, colony))
+            .len()
+            .saturating_sub(PAGE);
         self.frames
             .last_mut()
             .expect("a page is always open")
             .scroll = row.min(most);
     }
 
+    /// The place whose page is open, which gets a map beside it.
+    pub fn map_place(&self) -> Option<SettlementId> {
+        match self.page() {
+            Page::Of(Subject::Place(p)) => Some(p),
+            _ => None,
+        }
+    }
+
     /// Every row on screen: the buttons, the page's head, a screenful of
     /// its list and how far down that is.
     pub fn rows(&self, names: &Names, colony: bool) -> Vec<Row> {
         let page = self.page();
+        let known = Known::of(names, colony);
         let mut rows = vec![controls(self.frames.len() > 1)];
-        rows.extend(head(page, names));
-        let list = body(page, names, colony);
+        rows.extend(head(page, names, &known));
+        let list = body(page, names, &known);
         let from = self.here().scroll.min(list.len().saturating_sub(PAGE));
         let to = (from + PAGE).min(list.len());
         rows.extend(list.window(names, from, to));
@@ -173,6 +195,151 @@ impl State {
             rows.push(foot(from, to, list.len()));
         }
         rows
+    }
+}
+
+/// What the reader may be told. A world read from the title screen is all
+/// known. In play only what the colony's people lived or heard is: its own
+/// people and their kin (parents, partners, children, siblings), the
+/// places those kin live in and the places the colony has dealt with
+/// (raids, treaties), the realms of those places, and the rulers and seats
+/// of those realms. Books and rumours will widen this (see 04).
+struct Known {
+    all: bool,
+    colony: bool,
+    people: Vec<bool>,
+    places: Vec<bool>,
+    realms: Vec<bool>,
+    artifacts: Vec<bool>,
+}
+
+impl Known {
+    fn of(names: &Names, colony: bool) -> Known {
+        let mut known = Known {
+            all: !colony,
+            colony,
+            people: vec![false; names.people.len()],
+            places: vec![false; names.settlements.len()],
+            realms: vec![false; names.factions.len()],
+            artifacts: vec![false; names.people.lore.artifacts.len()],
+        };
+        if colony {
+            known.learn_people(names);
+            known.learn_places(names);
+            known.learn_artifacts(names);
+        }
+        known
+    }
+
+    fn learn_people(&mut self, names: &Names) {
+        let register = names.people;
+        let mut parents = vec![false; self.people.len()];
+        let ids = 0..register.len() as sim::PersonId;
+        for id in ids.clone() {
+            let p = register.get(id);
+            if p.home != Home::Colony {
+                continue;
+            }
+            self.people[id as usize] = true;
+            for kin in [p.mother, p.father, p.partner].into_iter().flatten() {
+                self.people[kin as usize] = true;
+            }
+            for parent in [p.mother, p.father].into_iter().flatten() {
+                parents[parent as usize] = true;
+            }
+        }
+        for id in ids {
+            let p = register.get(id);
+            for parent in [p.mother, p.father].into_iter().flatten() {
+                let mine = register.get(parent).home == Home::Colony;
+                if mine || parents[parent as usize] {
+                    self.people[id as usize] = true;
+                }
+            }
+        }
+    }
+
+    fn learn_places(&mut self, names: &Names) {
+        for (id, p) in (0..).zip(&self.people.clone()) {
+            if let (true, Home::Town(t)) = (*p, names.people.get(id).home) {
+                self.places[usize::from(t)] = true;
+            }
+        }
+        for entry in names.people.history.entries() {
+            let about = entry.what.subjects();
+            if !about.contains(&Subject::Colony) {
+                continue;
+            }
+            for subject in about {
+                match subject {
+                    Subject::Place(p) => self.places[usize::from(p)] = true,
+                    Subject::Realm(f) => self.realms[usize::from(f)] = true,
+                    _ => {}
+                }
+            }
+        }
+        for (p, _) in self.places.clone().iter().enumerate().filter(|(_, k)| **k) {
+            self.realms[usize::from(names.settlements[p].faction)] = true;
+        }
+        for (f, faction) in names.factions.iter().enumerate() {
+            if !self.realms[f] {
+                continue;
+            }
+            if let Some(&seat) = faction.towns.first() {
+                self.places[usize::from(seat)] = true;
+            }
+            if let Some(ruler) = faction.ruler {
+                self.people[ruler as usize] = true;
+            }
+        }
+    }
+
+    fn learn_artifacts(&mut self, names: &Names) {
+        for entry in names.people.history.entries() {
+            if !self.sees(entry) {
+                continue;
+            }
+            for subject in entry.what.subjects() {
+                if let Subject::Artifact(a) = subject {
+                    self.artifacts[usize::from(a)] = true;
+                }
+            }
+        }
+    }
+
+    fn person(&self, id: sim::PersonId) -> bool {
+        self.all || self.people[id as usize]
+    }
+
+    fn place(&self, id: SettlementId) -> bool {
+        self.all || self.places[usize::from(id)]
+    }
+
+    fn realm(&self, id: sim::FactionId) -> bool {
+        self.all || self.realms[usize::from(id)]
+    }
+
+    fn artifact(&self, id: u16) -> bool {
+        self.all || self.artifacts[usize::from(id)]
+    }
+
+    /// A record is told when it is about the colony, someone or somewhere
+    /// known, or (a war, a peace) only about realms that are all known.
+    fn sees(&self, entry: &Entry) -> bool {
+        if self.all {
+            return true;
+        }
+        let about = entry.what.subjects();
+        let direct = about.iter().any(|s| match *s {
+            Subject::Colony => true,
+            Subject::Person(p) => self.person(p),
+            Subject::Place(p) => self.place(p),
+            _ => false,
+        });
+        direct
+            || about
+                .iter()
+                .all(|s| matches!(*s, Subject::Realm(f) if self.realm(f)))
     }
 }
 
@@ -302,9 +469,9 @@ fn sentence_row(names: &Names, entry: &Entry) -> Row {
 }
 
 /// The facts at the top of a page, before its list.
-fn head(page: Page, names: &Names) -> Vec<Row> {
+fn head(page: Page, names: &Names, known: &Known) -> Vec<Row> {
     match page {
-        Page::Years => {
+        Page::Years if known.all => {
             let n = names.people.history.len();
             vec![
                 heading(format!(
@@ -317,13 +484,91 @@ fn head(page: Page, names: &Names) -> Vec<Row> {
                 ))],
             ]
         }
+        Page::Years => {
+            let entries = names.people.history.entries();
+            let n = entries.iter().filter(|e| known.sees(e)).count();
+            vec![heading(format!(
+                "What the colony knows: {n} records up to year {}",
+                names.people.year
+            ))]
+        }
         Page::Realms => vec![heading("Realms")],
         Page::Places => vec![heading("Places")],
-        Page::Of(Subject::Realm(f)) => realm_head(names, f),
-        Page::Of(Subject::Place(p)) => place_head(names, p),
-        Page::Of(Subject::Person(p)) => person_head(names, p),
+        Page::Of(Subject::Realm(f)) if known.realm(f) => realm_head(names, f),
+        Page::Of(Subject::Realm(f)) => unknown(names.factions[usize::from(f)].name.clone()),
+        Page::Of(Subject::Place(p)) if known.place(p) => place_head(names, known, p),
+        Page::Of(Subject::Place(p)) => unknown(names.settlements[usize::from(p)].name.clone()),
+        Page::Of(Subject::Person(p)) if known.person(p) => person_head(names, known, p),
+        Page::Of(Subject::Person(p)) => unknown(names.people.get(p).name()),
+        Page::Of(Subject::Artifact(a)) if known.artifact(a) => artifact_head(names, a),
+        Page::Of(Subject::Artifact(a)) => {
+            unknown(names.people.lore.artifacts[usize::from(a)].name.clone())
+        }
         Page::Of(Subject::Colony) => vec![heading("The colony")],
     }
+}
+
+/// A name the colony has heard in passing and knows nothing more of.
+fn unknown(name: String) -> Vec<Row> {
+    vec![heading(name), vec![plain("Little is known of this.")]]
+}
+
+fn artifact_link(names: &Names, id: u16) -> Cell {
+    link(
+        names.people.lore.artifacts[usize::from(id)].name.clone(),
+        Subject::Artifact(id),
+    )
+}
+
+/// Rows naming the great works that `pick` chooses, that are known.
+fn artifact_rows(
+    names: &Names,
+    known: &Known,
+    what: &str,
+    pick: impl Fn(&sim::Artifact) -> bool,
+) -> Option<Row> {
+    let found: Vec<_> = (0..names.people.lore.artifacts.len() as u16)
+        .filter(|&i| known.artifact(i) && pick(&names.people.lore.artifacts[usize::from(i)]))
+        .collect();
+    (!found.is_empty()).then(|| {
+        let mut row = vec![plain(what)];
+        row.extend(found.into_iter().map(|i| artifact_link(names, i)));
+        row
+    })
+}
+
+fn artifact_head(names: &Names, id: u16) -> Vec<Row> {
+    let a = &names.people.lore.artifacts[usize::from(id)];
+    let mut rows = vec![heading(a.name.clone())];
+    let mut made = vec![
+        plain(format!(
+            "A great {}, made in year {} by",
+            a.work.name().to_lowercase(),
+            a.made
+        )),
+        person_link(names, a.maker),
+    ];
+    let at = names
+        .people
+        .history
+        .entries()
+        .iter()
+        .find_map(|e| match e.what {
+            Happened::ArtifactMade { artifact, at, .. } if artifact == id => Some(at),
+            _ => None,
+        });
+    if let Some(at) = at {
+        made.push(plain("of"));
+        made.push(place_link(names, at));
+    }
+    made.push(plain("."));
+    rows.push(made);
+    rows.push(match a.holder {
+        Holder::Person(p) => vec![plain("Held by"), person_link(names, p), plain(".")],
+        Holder::Place(p) => vec![plain("Kept in"), place_link(names, p), plain(".")],
+        Holder::Lost => vec![plain("Lost.")],
+    });
+    rows
 }
 
 fn realm_head(names: &Names, f: sim::FactionId) -> Vec<Row> {
@@ -346,7 +591,7 @@ fn realm_head(names: &Names, f: sim::FactionId) -> Vec<Row> {
     rows
 }
 
-fn place_head(names: &Names, p: SettlementId) -> Vec<Row> {
+fn place_head(names: &Names, known: &Known, p: SettlementId) -> Vec<Row> {
     let s = &names.settlements[usize::from(p)];
     let what = match s.kind {
         SettlementKind::Warren => "A warren",
@@ -375,10 +620,22 @@ fn place_head(names: &Names, p: SettlementId) -> Vec<Row> {
             person_link(names, ruler),
         ]);
     }
+    if let Some(ruin) = names.people.lore.ruins.iter().find(|r| r.place == p) {
+        rows.push(vec![
+            plain(format!(
+                "In ruins since year {}, laid waste by the",
+                ruin.since
+            )),
+            realm_link(names, ruin.by),
+            plain("."),
+        ]);
+    }
+    let held = |a: &sim::Artifact| a.holder == Holder::Place(p);
+    rows.extend(artifact_rows(names, known, "Keeps:", held));
     rows
 }
 
-fn person_head(names: &Names, id: sim::PersonId) -> Vec<Row> {
+fn person_head(names: &Names, known: &Known, id: sim::PersonId) -> Vec<Row> {
     let p = names.people.get(id);
     let man = if p.sex == sim::Sex::Male {
         "man"
@@ -434,6 +691,9 @@ fn person_head(names: &Names, id: sim::PersonId) -> Vec<Row> {
             ]);
         }
     }
+    rows.extend(artifact_rows(names, known, "Made:", |a| a.maker == id));
+    let held = |a: &sim::Artifact| a.holder == Holder::Person(id);
+    rows.extend(artifact_rows(names, known, "Holds:", held));
     rows
 }
 
@@ -460,16 +720,21 @@ impl List<'_> {
     }
 }
 
-fn body<'a>(page: Page, names: &'a Names, colony: bool) -> List<'a> {
+fn body<'a>(page: Page, names: &'a Names, known: &Known) -> List<'a> {
     let history = &names.people.history;
     match page {
-        Page::Years => List::Records(history.entries().iter().collect()),
-        Page::Of(who) => List::Records(history.about(who, |p| names.faction_of(p))),
+        Page::Years => List::Records(history.entries().iter().filter(|e| known.sees(e)).collect()),
+        Page::Of(who) => {
+            let mut about = history.about(who, |p| names.faction_of(p));
+            about.retain(|e| known.sees(e));
+            List::Records(about)
+        }
         Page::Realms => List::Rows(
             names
                 .factions
                 .iter()
                 .enumerate()
+                .filter(|(f, _)| known.realm(*f as sim::FactionId))
                 .map(|(f, faction)| {
                     let mut row = vec![realm_link(names, f as sim::FactionId)];
                     if let Some(ruler) = faction.ruler {
@@ -481,11 +746,13 @@ fn body<'a>(page: Page, names: &'a Names, colony: bool) -> List<'a> {
                 .collect(),
         ),
         Page::Places => {
-            let mut rows: Vec<Row> = colony
+            let mut rows: Vec<Row> = known
+                .colony
                 .then(|| vec![link("The colony", Subject::Colony)])
                 .into_iter()
                 .collect();
-            rows.extend((0..names.settlements.len() as SettlementId).map(|p| {
+            let shown = (0..names.settlements.len() as SettlementId).filter(|&p| known.place(p));
+            rows.extend(shown.map(|p| {
                 let s = &names.settlements[usize::from(p)];
                 vec![
                     place_link(names, p),
@@ -496,6 +763,133 @@ fn body<'a>(page: Page, names: &'a Names, colony: bool) -> List<'a> {
             List::Rows(rows)
         }
     }
+}
+
+const RUIN_MARK: [u8; 3] = [255, 150, 0];
+const PLACE_MARK: [u8; 3] = [255, 40, 40];
+
+/// The colony's map of the world: land and water by the days to cross
+/// them, one pixel a region.
+pub fn travel_pixels(map: &WorldMap) -> Vec<u8> {
+    let mut out = Vec::with_capacity((map.size * map.size * 4) as usize);
+    for y in 0..map.size {
+        for x in 0..map.size {
+            let color: [u8; 3] = match map.crossing(x, y) {
+                0 => [40, 70, 140],
+                1 => [150, 190, 110],
+                2 => [70, 140, 80],
+                3 => [150, 130, 90],
+                _ => [130, 130, 135],
+            };
+            out.extend(color);
+            out.push(255);
+        }
+    }
+    out
+}
+
+fn put(rgba: &mut [u8], size: u32, x: i64, y: i64, color: [u8; 3]) {
+    if (0..i64::from(size)).contains(&x) && (0..i64::from(size)).contains(&y) {
+        let at = (y as usize * size as usize + x as usize) * 4;
+        rgba[at..at + 3].copy_from_slice(&color);
+    }
+}
+
+/// The map with the known ruins in orange and a red box round `place`.
+pub fn marked_map(names: &Names, colony: bool, mut rgba: Vec<u8>, place: SettlementId) -> Vec<u8> {
+    let known = Known::of(names, colony);
+    let size = (rgba.len() as f64 / 4.0).sqrt() as u32;
+    for ruin in &names.people.lore.ruins {
+        if known.place(ruin.place) {
+            let s = &names.settlements[usize::from(ruin.place)];
+            put(&mut rgba, size, s.x.into(), s.y.into(), RUIN_MARK);
+        }
+    }
+    let at = &names.settlements[usize::from(place)];
+    let (x, y) = (i64::from(at.x), i64::from(at.y));
+    for d in -3..=3 {
+        for (dx, dy) in [(d, -3), (d, 3), (-3, d), (3, d)] {
+            put(&mut rgba, size, x + dx, y + dy, PLACE_MARK);
+        }
+    }
+    rgba
+}
+
+/// The map beside a place page.
+#[derive(Component)]
+pub struct MapPane;
+
+pub fn spawn_pane(commands: &mut Commands, left: Val, right: Val) -> Entity {
+    commands
+        .spawn((
+            MapPane,
+            ImageNode::default(),
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(crate::BELOW_TOP),
+                left,
+                right,
+                width: Val::Px(MAP_PANE),
+                height: Val::Px(MAP_PANE),
+                display: Display::None,
+                ..default()
+            },
+        ))
+        .id()
+}
+
+/// Shows `pixels` (a square map) in the pane, or hides it.
+pub fn show_pane(
+    images: &mut Assets<Image>,
+    pane: &mut ImageNode,
+    node: &mut Node,
+    pixels: Option<Vec<u8>>,
+) {
+    let Some(rgba) = pixels else {
+        node.display = Display::None;
+        return;
+    };
+    let size = (rgba.len() as f64 / 4.0).sqrt() as u32;
+    let mut image = Image::new(
+        Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        rgba,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
+    );
+    image.sampler = ImageSampler::nearest();
+    pane.image = images.add(image);
+    node.display = Display::Flex;
+}
+
+/// Keeps the colony's map pane showing the open place page.
+fn play_pane(
+    sim: Res<crate::Sim>,
+    view: Res<crate::View>,
+    mut images: ResMut<Assets<Image>>,
+    mut pane: Query<(&mut ImageNode, &mut Node), With<MapPane>>,
+    mut shown: Local<(Option<SettlementId>, u64)>,
+) {
+    let Ok((mut image, mut node)) = pane.single_mut() else {
+        return;
+    };
+    let open = (view.panel == Some(crate::Panel::History) && view.site_page.is_none())
+        .then(|| view.legends.map_place())
+        .flatten();
+    let now = (open, sim.world.world_map().roads.len() as u64);
+    if *shown == now && (open.is_some() == (node.display != Display::None)) {
+        return;
+    }
+    *shown = now;
+    let pixels = open.map(|place| {
+        let names = names_of_world(&sim.world);
+        marked_map(&names, true, travel_pixels(sim.world.world_map()), place)
+    });
+    show_pane(&mut images, &mut image, &mut node, pixels);
 }
 
 /// A saved world being read from the title screen.
@@ -523,11 +917,25 @@ struct Link(Act);
 struct Shelf;
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(OnEnter(Screen::Legends), open).add_systems(
-        Update,
-        read.after(scroll::ScrollSet)
-            .run_if(in_state(Screen::Legends)),
+    app.add_systems(OnEnter(Screen::Legends), open)
+        .add_systems(OnEnter(Screen::Playing), open_play_pane)
+        .add_systems(
+            Update,
+            (
+                read.after(scroll::ScrollSet)
+                    .run_if(in_state(Screen::Legends)),
+                play_pane.run_if(in_state(Screen::Playing)),
+            ),
+        );
+}
+
+fn open_play_pane(mut commands: Commands) {
+    let pane = spawn_pane(
+        &mut commands,
+        Val::Px(8.0 + crate::PANEL_WIDTH + 28.0),
+        Val::Auto,
     );
+    commands.entity(pane).insert(DespawnOnExit(Screen::Playing));
 }
 
 fn open(mut commands: Commands) {
@@ -552,6 +960,8 @@ fn open(mut commands: Commands) {
     commands
         .entity(list.wrapper)
         .insert(DespawnOnExit(Screen::Legends));
+    let pane = spawn_pane(&mut commands, Val::Auto, Val::Px(24.0));
+    commands.entity(pane).insert(DespawnOnExit(Screen::Legends));
 }
 
 /// Clicks and Esc, then the page redrawn if it changed.
@@ -565,6 +975,9 @@ fn read(
     mut shelf: Query<(Entity, &mut Scroll), With<Shelf>>,
     mut shown: Local<Vec<Row>>,
     mut last: Local<usize>,
+    mut mapped: Local<Option<SettlementId>>,
+    mut images: ResMut<Assets<Image>>,
+    mut pane: Query<(&mut ImageNode, &mut Node), With<MapPane>>,
     mut next: ResMut<NextState<Screen>>,
 ) {
     let mut act = None;
@@ -596,6 +1009,20 @@ fn read(
         return;
     };
     sync(&mut bar, &mut reading.state, &names, false, &mut last);
+    let place = reading.state.map_place();
+    if let (Some(place), true) = (place, *mapped != place) {
+        if let Ok((mut image, mut node)) = pane.single_mut() {
+            let base = crate::newworld::preview_settled(&reading.atlas);
+            let pixels = marked_map(&names, false, base, place);
+            show_pane(&mut images, &mut image, &mut node, Some(pixels));
+        }
+    } else if place.is_none()
+        && mapped.is_some()
+        && let Ok((mut image, mut node)) = pane.single_mut()
+    {
+        show_pane(&mut images, &mut image, &mut node, None);
+    }
+    *mapped = place;
     let rows = reading.state.rows(&names, false);
     if *shown != rows {
         draw(&mut commands, shelf, &rows);
