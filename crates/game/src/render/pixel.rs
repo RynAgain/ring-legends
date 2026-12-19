@@ -161,6 +161,9 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::MILK => [238, 238, 226],
         material::WOOL => [222, 214, 196],
         material::EGGS => [232, 214, 170],
+        material::HIDE => [120, 84, 60],
+        material::CLOTH => [200, 190, 226],
+        material::LEATHER => [158, 104, 62],
         material::BERRIES => [196, 38, 70],
         material::APPLES => [190, 52, 40],
         material::PEARS => [186, 190, 80],
@@ -230,6 +233,8 @@ fn bench_pixel(kind: WorkshopKind, px: i32, py: i32) -> Option<Rgb> {
         WorkshopKind::Kitchen => [236, 160, 64],
         WorkshopKind::Brewery => [150, 100, 40],
         WorkshopKind::Mechanic => [150, 156, 170],
+        WorkshopKind::Loom => [214, 206, 232],
+        WorkshopKind::Tannery => [140, 92, 56],
     };
     let in_mark = (12..=19).contains(&px) && (12..=19).contains(&py);
     Some(if px == 4 || px == 27 || py == 8 || py == 23 {

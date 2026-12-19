@@ -65,10 +65,16 @@ pub mod material {
     pub const HAY: MaterialId = 44;
     /// Milked from a tame animal; cooks into meals.
     pub const MILK: MaterialId = 45;
-    /// Sheared from a tame animal. Nothing uses it until a loom exists.
+    /// Sheared from a tame animal. A loom weaves it into cloth.
     pub const WOOL: MaterialId = 46;
     /// Laid by tame animals in a pasture; cooks into meals.
     pub const EGGS: MaterialId = 47;
+    /// Left by a butchered carcass; a tannery cures it into leather.
+    pub const HIDE: MaterialId = 48;
+    /// Woven from wool at a loom.
+    pub const CLOTH: MaterialId = 49;
+    /// Cured from hide at a tannery.
+    pub const LEATHER: MaterialId = 50;
 
     /// What a material is, for digging, drawing and stock.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

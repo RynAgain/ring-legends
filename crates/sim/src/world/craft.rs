@@ -36,6 +36,10 @@ pub enum WorkshopKind {
     Brewery,
     /// Makes mechanisms, which levers, bridges and traps are built with.
     Mechanic,
+    /// Weaves wool into cloth.
+    Loom,
+    /// Cures hides into leather.
+    Tannery,
 }
 
 /// What an order makes.
@@ -165,13 +169,21 @@ const MECHANIC: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 70, ItemKind::Mechanism),
     Recipe::item(material::WOOD, 1, 60, ItemKind::Mechanism),
 ];
+const LOOM: &[Recipe] = &[
+    Recipe::bulk(material::WOOL, 2, 70, material::CLOTH, 1),
+    Recipe::item(material::CLOTH, 2, 80, ItemKind::Bed),
+];
+const TANNERY: &[Recipe] = &[
+    Recipe::bulk(material::HIDE, 1, 70, material::LEATHER, 1),
+    Recipe::item(material::LEATHER, 2, 80, ItemKind::Bed),
+];
 const BREWERY: &[Recipe] = &[
     Recipe::brew(material::SUNROOT, 2, 90, SUNROOT_BREW),
     Recipe::brew(material::DIMCAP, 2, 90, DIMCAP_BREW),
 ];
 
 impl WorkshopKind {
-    pub const ALL: [WorkshopKind; 9] = [
+    pub const ALL: [WorkshopKind; 11] = [
         WorkshopKind::Stonecutter,
         WorkshopKind::Smelter,
         WorkshopKind::Carpenter,
@@ -181,6 +193,8 @@ impl WorkshopKind {
         WorkshopKind::Kitchen,
         WorkshopKind::Brewery,
         WorkshopKind::Mechanic,
+        WorkshopKind::Loom,
+        WorkshopKind::Tannery,
     ];
 
     /// What the workshop can make. The first is what a new one works.
@@ -195,13 +209,18 @@ impl WorkshopKind {
             WorkshopKind::Kitchen => KITCHEN,
             WorkshopKind::Brewery => BREWERY,
             WorkshopKind::Mechanic => MECHANIC,
+            WorkshopKind::Loom => LOOM,
+            WorkshopKind::Tannery => TANNERY,
         }
     }
 
     /// How far the bench reaches from its work tile, across and down.
     pub fn half_size(self) -> (i32, i32) {
         match self {
-            WorkshopKind::Butcher | WorkshopKind::Smokehouse | WorkshopKind::Mechanic => (1, 0),
+            WorkshopKind::Butcher
+            | WorkshopKind::Smokehouse
+            | WorkshopKind::Mechanic
+            | WorkshopKind::Tannery => (1, 0),
             _ => (1, 1),
         }
     }
@@ -1052,6 +1071,9 @@ impl World {
                     Product::Bulk { material, makes } => {
                         self.goods_version += 1;
                         self.drop_goods(craft.shop, material, makes);
+                        if recipe.input == material::CARCASS {
+                            self.drop_goods(craft.shop, material::HIDE, 1);
+                        }
                         self.events.push(Event::Crafted {
                             at: craft.shop,
                             material,

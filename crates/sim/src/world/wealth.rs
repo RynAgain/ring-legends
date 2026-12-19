@@ -34,7 +34,8 @@ pub fn unit_value(material: MaterialId) -> u64 {
     match material {
         m::FOOD | m::DRINK | m::MEAT | m::CARCASS | m::SUNROOT | m::DIMCAP | m::BERRIES => 1,
         m::APPLES | m::PEARS | m::HAY | m::MILK | m::EGGS => 1,
-        m::WOOL => 2,
+        m::WOOL | m::HIDE => 2,
+        m::CLOTH | m::LEATHER => 4,
         m::SUNROOT_SEED | m::DIMCAP_SEED | m::WOOD => 1,
         m::CURED | m::MEAL | m::BREW => 2,
         m::STONE | m::SANDSTONE | m::LIMESTONE | m::SHALE | m::SLATE => 1,
