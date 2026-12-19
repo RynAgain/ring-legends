@@ -1,5 +1,5 @@
 //! The title screen: start a colony, carry on from the newest save, load
-//! another one, or quit.
+//! another one, read the credits, or quit.
 
 use crate::legends;
 use crate::scroll::{self, Scroll};
@@ -27,7 +27,19 @@ pub enum Page {
     Main,
     Worlds,
     World(PathBuf),
+    Credits,
 }
+
+/// Shown on the Credits page. Kept in step with CREDITS.md by a test.
+pub const CREDITS: &[&str] = &[
+    "Design and code: Ryan Satterfield",
+    "Contributors: everyone in the git history. Thank you.",
+    "Built with Bevy, under the MIT or Apache 2.0 licence,",
+    "and the open source crates Bevy and the game depend on.",
+    "Each is under its own licence, in THIRD_PARTY_LICENSES.html.",
+    "Font: Fira Mono by The Mozilla Foundation and Telefonica S.A.,",
+    "under the SIL Open Font License 1.1.",
+];
 
 /// The buttons on a page, top to bottom. Continue and Load only show when
 /// there is something to carry on from.
@@ -50,6 +62,7 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
             if !known.is_empty() {
                 out.push((Choice::Open(Page::Worlds), "Load".to_owned()));
             }
+            out.push((Choice::Open(Page::Credits), "Credits".to_owned()));
             out.push((Choice::Quit, "Quit".to_owned()));
             out
         }
@@ -68,6 +81,7 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
             })
             .chain([(Choice::Open(Page::Main), "Back".to_owned())])
             .collect(),
+        Page::Credits => vec![(Choice::Open(Page::Main), "Back".to_owned())],
         Page::World(dir) => {
             let Some(world) = known.iter().find(|k| &k.dir == dir) else {
                 return vec![(Choice::Open(Page::Worlds), "Back".to_owned())];
@@ -92,7 +106,7 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
 pub fn back(page: &Page) -> Option<Page> {
     match page {
         Page::Main => None,
-        Page::Worlds => Some(Page::Main),
+        Page::Worlds | Page::Credits => Some(Page::Main),
         Page::World(_) => Some(Page::Worlds),
     }
 }
@@ -187,6 +201,21 @@ fn fill(commands: &mut Commands, menu: Entity, page: &Page) {
         ScrollPosition::default(),
     ));
     commands.entity(menu).despawn_related::<Children>();
+    if *page == Page::Credits {
+        for line in CREDITS {
+            let text = commands
+                .spawn((
+                    Text::new(*line),
+                    TextFont {
+                        font_size: FontSize::Px(15.0),
+                        ..default()
+                    },
+                    TextLayout::justify(Justify::Center),
+                ))
+                .id();
+            commands.entity(menu).add_child(text);
+        }
+    }
     for (choice, label) in entries(page, &known(), SystemTime::now()) {
         let button = commands
             .spawn((
@@ -308,7 +337,7 @@ mod tests {
     fn esc_goes_where_the_back_button_does() {
         let now = SystemTime::UNIX_EPOCH;
         assert_eq!(back(&Page::Main), None);
-        for page in [Page::Worlds, Page::World(PathBuf::from("w"))] {
+        for page in [Page::Worlds, Page::World(PathBuf::from("w")), Page::Credits] {
             let last = entries(&page, &[], now).pop().unwrap();
             assert_eq!(last.1, "Back");
             assert_eq!(Some(last.0), back(&page).map(Choice::Open));
@@ -321,11 +350,20 @@ mod tests {
         let choices = |page: &Page, known: &[Known]| -> Vec<Choice> {
             entries(page, known, now).into_iter().map(|e| e.0).collect()
         };
-        assert_eq!(choices(&Page::Main, &[]), [Choice::NewWorld, Choice::Quit]);
+        let credits = Choice::Open(Page::Credits);
+        assert_eq!(
+            choices(&Page::Main, &[]),
+            [Choice::NewWorld, credits.clone(), Choice::Quit]
+        );
         let fresh = known_world("Vaeth", &[], true, now);
         assert_eq!(
             choices(&Page::Main, std::slice::from_ref(&fresh)),
-            [Choice::NewWorld, Choice::Open(Page::Worlds), Choice::Quit],
+            [
+                Choice::NewWorld,
+                Choice::Open(Page::Worlds),
+                credits,
+                Choice::Quit
+            ],
             "a world with no colony yet has nothing to continue"
         );
         let known = [
@@ -366,6 +404,38 @@ mod tests {
             older[0].1, "Quicksave, 10 minutes ago",
             "older saves cannot be settled"
         );
+    }
+
+    #[test]
+    fn the_credits_page_says_what_credits_md_says() {
+        let file: String = include_str!("../../../CREDITS.md")
+            .replace(['[', ']', '`'], "")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let words = |s: &str| {
+            s.split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+                .filter(|w| w.len() > 3)
+                .map(|w| w.trim_end_matches('.').to_owned())
+                .collect::<Vec<_>>()
+        };
+        for line in CREDITS {
+            assert!(line.is_ascii(), "the game font is ASCII only: {line}");
+            for word in words(line) {
+                assert!(file.contains(&word), "{word:?} is not in CREDITS.md");
+            }
+        }
+        for name in [
+            "Ryan Satterfield",
+            "Bevy",
+            "Fira Mono",
+            "SIL Open Font License",
+        ] {
+            assert!(
+                CREDITS.iter().any(|l| l.contains(name)),
+                "{name} not credited"
+            );
+        }
     }
 
     #[test]
