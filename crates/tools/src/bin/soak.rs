@@ -264,7 +264,7 @@ fn check_mechanisms(world: &World, wait: &mut BTreeMap<Pos, u64>, tick: u64) -> 
         let stuck = match mech {
             Mech::Bridge(b) => b.want_raised != b.raised,
             Mech::Lever(l) => l.queued,
-            Mech::Trap(_) => false,
+            Mech::Trap(_) | Mech::Plate(_) | Mech::Sensor(_) => false,
             Mech::PlumbPipe
             | Mech::Floodgate(_)
             | Mech::Grate(_)

@@ -9,13 +9,20 @@
 //! citizen stands on it: they are told to step off and it tries again.
 //! Raiders and goods on it are moved to the nearest walkable tile.
 //!
-//! A trap linked to a lever fires only when the lever is thrown. One
-//! that is not fires when a raider steps on it, never for a citizen.
+//! A trap linked to a signal source fires when the source turns on (a
+//! lever fires it on every pull). One that is not fires when a raider
+//! steps on it, never for a citizen.
+//!
+//! Signals: a lever, a pressure plate and three sensors are sources, each
+//! either on or off. A bridge, trap or piston is a sink. A source drives
+//! any number of sinks, and a sink with several sources is on when any
+//! one is (OR). A plate is on while a raider or beast stands on it, never
+//! for a citizen. Sensors are polled every [`BRIDGE_RETRY`] ticks.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::plumb::Gate;
-use super::{BodyPart, CitizenId, World, Wound};
+use super::{BodyPart, CitizenId, STOCKPILE_CAPACITY, World, Wound};
 use crate::{Area, Death, Event, Piece, Pos, Shape, Tile, material};
 
 /// Damage a fired trap does, out of the [`super::HEALTH`] of whoever is on
@@ -27,6 +34,15 @@ pub const TRAP_RESET: u64 = 300;
 pub const BRIDGE_RETRY: u64 = 20;
 /// Most tiles a piston wall slides out.
 pub const PISTON_REACH: u8 = 3;
+/// A stockpile sensor is on at this share of its stockpile's room, in
+/// percent.
+pub const SENSOR_FULL: u32 = 90;
+/// Tiles each way an enemy sensor looks when its tile is in no zone.
+pub const SENSOR_RANGE: i32 = 5;
+/// Water depth a new water sensor trips at.
+pub const SENSOR_LEVEL: u8 = 3;
+/// A trap set to rearm by hand waits at this tick for a citizen.
+pub const TRAP_SPENT: u64 = u64::MAX;
 /// Spots of gore kept; the oldest is washed away for a new one.
 const GORE_CAP: usize = 200;
 
@@ -45,6 +61,20 @@ pub enum MechKind {
     Grate,
     Door,
     Hatch,
+    PressurePlate,
+    StockpileSensor,
+    EnemySensor,
+    WaterSensor,
+}
+
+impl MechKind {
+    /// Whether it is one of the three sensors.
+    pub fn is_sensor(self) -> bool {
+        matches!(
+            self,
+            MechKind::StockpileSensor | MechKind::EnemySensor | MechKind::WaterSensor
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -69,8 +99,35 @@ pub struct Bridge {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Trap {
-    /// The tick it is ready to fire again.
+    /// The tick it is ready to fire again; [`TRAP_SPENT`] while it waits
+    /// for a citizen to rearm it.
     pub ready_at: u64,
+    /// Rearmed by a citizen instead of on its own after [`TRAP_RESET`].
+    pub by_hand: bool,
+    /// The citizen on their way to rearm it.
+    pub puller: Option<CitizenId>,
+}
+
+/// Steps on this fires its links, but only for a raider or beast.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct Plate {
+    pub links: BTreeSet<Pos>,
+    pub down: bool,
+}
+
+/// Watches a stockpile, a zone or a tile of water and drives its links.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Sensor {
+    /// One of the three sensor kinds.
+    pub kind: MechKind,
+    /// The tile whose stockpile or zone it watches; for water, the tile.
+    /// None watches nothing and stays off (a water sensor then looks at
+    /// its own tile).
+    pub watch: Option<Pos>,
+    /// The water depth it trips at, 1 to 7.
+    pub level: u8,
+    pub links: BTreeSet<Pos>,
+    pub on: bool,
 }
 
 /// A wall that slides out over the floor in front of it.
@@ -113,6 +170,8 @@ pub enum Mech {
     Grate(Gate),
     Door(Gate),
     Hatch(Gate),
+    Plate(Plate),
+    Sensor(Sensor),
 }
 
 impl Mech {
@@ -127,6 +186,56 @@ impl Mech {
             Mech::Grate(_) => MechKind::Grate,
             Mech::Door(_) => MechKind::Door,
             Mech::Hatch(_) => MechKind::Hatch,
+            Mech::Plate(_) => MechKind::PressurePlate,
+            Mech::Sensor(s) => s.kind,
+        }
+    }
+
+    /// What a source sends and to whom. None for a sink.
+    pub fn source(&self) -> Option<(bool, &BTreeSet<Pos>)> {
+        match self {
+            Mech::Lever(l) => Some((l.thrown, &l.links)),
+            Mech::Plate(p) => Some((p.down, &p.links)),
+            Mech::Sensor(s) => Some((s.on, &s.links)),
+            _ => None,
+        }
+    }
+
+    fn links_mut(&mut self) -> Option<&mut BTreeSet<Pos>> {
+        match self {
+            Mech::Lever(l) => Some(&mut l.links),
+            Mech::Plate(p) => Some(&mut p.links),
+            Mech::Sensor(s) => Some(&mut s.links),
+            _ => None,
+        }
+    }
+
+    /// Whether a citizen is wanted to walk here and work it.
+    fn needs_hand(&self) -> bool {
+        match self {
+            Mech::Lever(l) => l.queued,
+            Mech::Trap(t) => t.by_hand && t.ready_at == TRAP_SPENT,
+            _ => false,
+        }
+    }
+
+    fn wants_hand(&self) -> bool {
+        self.needs_hand() && self.puller().is_none()
+    }
+
+    fn puller(&self) -> Option<CitizenId> {
+        match self {
+            Mech::Lever(l) => l.puller,
+            Mech::Trap(t) => t.puller,
+            _ => None,
+        }
+    }
+
+    fn set_puller(&mut self, cid: Option<CitizenId>) {
+        match self {
+            Mech::Lever(l) => l.puller = cid,
+            Mech::Trap(t) => t.puller = cid,
+            _ => {}
         }
     }
 }
@@ -154,11 +263,59 @@ impl World {
         &self.mechs
     }
 
-    /// Whether a lever drives the trap or bridge at `p`.
+    /// Whether a signal source drives the sink at `p`.
     pub fn linked(&self, p: Pos) -> bool {
         self.mechs
             .values()
-            .any(|m| matches!(m, Mech::Lever(l) if l.links.contains(&p)))
+            .any(|m| m.source().is_some_and(|(_, links)| links.contains(&p)))
+    }
+
+    /// The sources that drive the sink at `p`, each with whether it is on.
+    pub fn sources_of(&self, p: Pos) -> Vec<(Pos, bool)> {
+        self.mechs
+            .iter()
+            .filter_map(|(&at, m)| {
+                let (on, links) = m.source()?;
+                links.contains(&p).then_some((at, on))
+            })
+            .collect()
+    }
+
+    /// Whether any source that drives `p` is on.
+    fn signalled(&self, p: Pos) -> bool {
+        self.sources_of(p).iter().any(|&(_, on)| on)
+    }
+
+    /// Why the sink at `p` is off, in plain words.
+    pub fn why_off(&self, p: Pos) -> &'static str {
+        let sources = self.sources_of(p);
+        if sources.is_empty() {
+            "no source is linked"
+        } else if sources.iter().any(|&(_, on)| on) {
+            "a source is on"
+        } else {
+            "every linked source is off"
+        }
+    }
+
+    /// Why a sensor reads off, in plain words.
+    pub fn sensor_reason(&self, at: Pos) -> &'static str {
+        let Some(Mech::Sensor(s)) = self.mechs.get(&at) else {
+            return "";
+        };
+        if s.on {
+            return "tripped";
+        }
+        match (s.kind, s.watch) {
+            (MechKind::WaterSensor, _) => "water is below the level",
+            (_, None) if s.kind == MechKind::StockpileSensor => "no stockpile is linked",
+            (_, None) => "no zone is linked",
+            (MechKind::StockpileSensor, Some(w)) if self.stockpile_patch(w).is_empty() => {
+                "the linked tile is no stockpile"
+            }
+            (MechKind::StockpileSensor, _) => "the stockpile has room",
+            _ => "no enemy in the zone",
+        }
     }
 
     /// Whether the tile can take the piece: floor, or for a bridge also
@@ -251,7 +408,21 @@ impl World {
             MechKind::Grate => Mech::Grate(Gate::default()),
             MechKind::Door => Mech::Door(Gate::default()),
             MechKind::Hatch => Mech::Hatch(Gate::default()),
-            MechKind::Trap => Mech::Trap(Trap { ready_at: 0 }),
+            MechKind::Trap => Mech::Trap(Trap {
+                ready_at: 0,
+                by_hand: false,
+                puller: None,
+            }),
+            MechKind::PressurePlate => Mech::Plate(Plate::default()),
+            MechKind::StockpileSensor | MechKind::EnemySensor | MechKind::WaterSensor => {
+                Mech::Sensor(Sensor {
+                    kind,
+                    watch: None,
+                    level: SENSOR_LEVEL,
+                    links: BTreeSet::new(),
+                    on: false,
+                })
+            }
             MechKind::Bridge => {
                 let under = tile.with_designated(false);
                 if under.shape() != Shape::Floor {
@@ -275,9 +446,7 @@ impl World {
     /// Removes what stood on a tile that stopped being floor, and links
     /// to it.
     pub(super) fn drop_mechanism(&mut self, p: Pos) {
-        if let Some(Mech::Lever(l)) = self.mechs.get(&p)
-            && let Some(cid) = l.puller
-        {
+        if let Some(cid) = self.mechs.get(&p).and_then(Mech::puller) {
             self.drop_pull(cid);
         }
         let Some(gone) = self.mechs.remove(&p) else {
@@ -292,26 +461,57 @@ impl World {
             self.reach_version += 1;
         }
         for m in self.mechs.values_mut() {
-            if let Mech::Lever(l) = m {
-                l.links.remove(&p);
+            if let Some(links) = m.links_mut() {
+                links.remove(&p);
+            }
+            if let Mech::Sensor(s) = m
+                && s.watch == Some(p)
+            {
+                s.watch = None;
             }
         }
     }
 
-    pub(super) fn link_lever(&mut self, lever: Pos, target: Pos, on: bool) {
+    /// Links a lever, plate or sensor to a bridge, trap or piston, or
+    /// cuts the link. A sink that loses its last source keeps its state.
+    pub(super) fn link_signal(&mut self, source: Pos, target: Pos, on: bool) {
         let drives = matches!(
             self.mechs.get(&target),
             Some(Mech::Bridge(_) | Mech::Trap(_) | Mech::Piston(_))
                 | Some(Mech::Floodgate(_) | Mech::Grate(_) | Mech::Door(_) | Mech::Hatch(_))
         );
-        if let Some(Mech::Lever(l)) = self.mechs.get_mut(&lever)
+        if let Some(links) = self.mechs.get_mut(&source).and_then(Mech::links_mut)
             && (drives || !on)
         {
             if on {
-                l.links.insert(target);
+                links.insert(target);
             } else {
-                l.links.remove(&target);
+                links.remove(&target);
             }
+        }
+    }
+
+    /// Points the sensor at `at` at the stockpile or zone holding `watch`
+    /// and sets the depth a water sensor trips at.
+    pub(super) fn set_sensor(&mut self, at: Pos, watch: Option<Pos>, level: u8) {
+        if let Some(Mech::Sensor(s)) = self.mechs.get_mut(&at) {
+            s.watch = watch;
+            s.level = level.clamp(1, 7);
+        }
+    }
+
+    /// Sets whether a spent trap waits for a citizen or resets alone.
+    pub(super) fn set_trap_reset(&mut self, at: Pos, by_hand: bool) {
+        let tick = self.tick;
+        let Some(Mech::Trap(t)) = self.mechs.get_mut(&at) else {
+            return;
+        };
+        t.by_hand = by_hand;
+        if !by_hand && t.ready_at == TRAP_SPENT {
+            t.ready_at = tick + TRAP_RESET;
+        }
+        if !by_hand && let Some(cid) = t.puller {
+            self.drop_pull(cid);
         }
     }
 
@@ -326,7 +526,7 @@ impl World {
         let open: Vec<Pos> = self
             .mechs
             .iter()
-            .filter(|(_, m)| matches!(m, Mech::Lever(l) if l.queued && l.puller.is_none()))
+            .filter(|(_, m)| m.wants_hand())
             .map(|(&p, _)| p)
             .collect();
         if open.is_empty() {
@@ -341,8 +541,8 @@ impl World {
             let citizen = self.citizens.get_mut(cid).expect("live");
             citizen.path = path;
             citizen.pull = Some(p);
-            if let Some(Mech::Lever(l)) = self.mechs.get_mut(&p) {
-                l.puller = Some(cid);
+            if let Some(m) = self.mechs.get_mut(&p) {
+                m.set_puller(Some(cid));
             }
         }
     }
@@ -351,20 +551,26 @@ impl World {
         let c = self.citizens.get(cid).expect("live");
         let (at, lever) = (c.pos, c.pull.expect("called for pullers"));
         self.drop_pull(cid);
-        if at == lever {
+        if at != lever {
+            return;
+        }
+        if let Some(Mech::Trap(t)) = self.mechs.get_mut(&lever) {
+            t.ready_at = 0;
+        } else {
             self.pull_lever(lever);
         }
     }
 
-    /// Ends a citizen's walk to a lever. The pull stays queued.
+    /// Ends a citizen's walk to a lever or spent trap. The job stays
+    /// wanted.
     pub(super) fn drop_pull(&mut self, cid: CitizenId) {
         let citizen = self.citizens.get_mut(cid).expect("live");
         let Some(lever) = citizen.pull.take() else {
             return;
         };
         citizen.path.clear();
-        if let Some(Mech::Lever(l)) = self.mechs.get_mut(&lever) {
-            l.puller = None;
+        if let Some(m) = self.mechs.get_mut(&lever) {
+            m.set_puller(None);
         }
     }
 
@@ -374,23 +580,98 @@ impl World {
         };
         l.thrown = !l.thrown;
         l.queued = false;
-        let (thrown, links) = (l.thrown, l.links.clone());
+        let links = l.links.clone();
         self.events.push(Event::LeverPulled { at: p });
-        for target in links {
+        self.drive(&links, true);
+    }
+
+    /// Moves every sink in `links` to what its sources now say. With
+    /// `fire`, a linked trap fires too.
+    fn drive(&mut self, links: &BTreeSet<Pos>, fire: bool) {
+        for &target in links {
+            let on = self.signalled(target);
             match self.mechs.get_mut(&target) {
                 Some(Mech::Bridge(b)) => {
-                    b.want_raised = thrown;
+                    b.want_raised = on;
                     self.settle_bridge(target);
                 }
-                Some(Mech::Trap(_)) => self.fire_trap(target),
+                Some(Mech::Trap(_)) if fire => self.fire_trap(target),
                 Some(Mech::Piston(pi)) => {
-                    pi.want_extended = thrown;
+                    pi.want_extended = on;
                     self.settle_piston(target);
                 }
-                Some(_) => self.set_gate(target, thrown),
+                Some(_) => self.set_gate(target, on),
                 None => {}
             }
         }
+    }
+
+    /// Turns a source on or off and drives its sinks when that changes
+    /// it. Traps fire only as it turns on.
+    fn set_signal(&mut self, p: Pos, on: bool) {
+        let Some(m) = self.mechs.get_mut(&p) else {
+            return;
+        };
+        let (was, links) = match m {
+            Mech::Plate(pl) => (std::mem::replace(&mut pl.down, on), pl.links.clone()),
+            Mech::Sensor(s) => (std::mem::replace(&mut s.on, on), s.links.clone()),
+            _ => return,
+        };
+        if was != on {
+            self.drive(&links, on);
+        }
+    }
+
+    /// Reads every sensor and drives the ones that changed.
+    fn poll_sensors(&mut self) {
+        let sensors: Vec<(Pos, bool)> = self
+            .mechs
+            .iter()
+            .filter_map(|(&p, m)| match m {
+                Mech::Sensor(s) => Some((p, self.sensor_reads(p, s))),
+                _ => None,
+            })
+            .collect();
+        for (p, on) in sensors {
+            self.set_signal(p, on);
+        }
+    }
+
+    fn sensor_reads(&self, at: Pos, s: &Sensor) -> bool {
+        match s.kind {
+            MechKind::WaterSensor => self.water_depth(s.watch.unwrap_or(at)) >= s.level,
+            MechKind::StockpileSensor => s.watch.is_some_and(|w| self.stockpile_full(w)),
+            _ => s.watch.is_some_and(|w| self.enemy_near(w)),
+        }
+    }
+
+    /// Whether the stockpile joined to `p` holds [`SENSOR_FULL`] percent
+    /// of what it can.
+    fn stockpile_full(&self, p: Pos) -> bool {
+        let patch = self.stockpile_patch(p);
+        if patch.is_empty() {
+            return false;
+        }
+        let held: u32 = patch
+            .iter()
+            .filter_map(|q| self.piles.get(q))
+            .map(|pile| u32::from(pile.amount))
+            .sum();
+        held * 100 >= patch.len() as u32 * u32::from(STOCKPILE_CAPACITY) * SENSOR_FULL
+    }
+
+    /// Whether a raider or beast is on a tile of the zone holding `p`, or
+    /// within [`SENSOR_RANGE`] of it when it is in no zone.
+    fn enemy_near(&self, p: Pos) -> bool {
+        let inside = |q: Pos| match self.zone_at(p) {
+            Some((_, z)) => z.area.contains(q),
+            None => {
+                q.z == p.z && (q.x - p.x).abs() <= SENSOR_RANGE && (q.y - p.y).abs() <= SENSOR_RANGE
+            }
+        };
+        let seen = |q: Pos| self.map.get(q).is_some_and(|t| t.revealed()) && inside(q);
+        self.raiders.iter().any(|(_, r)| seen(r.pos))
+            || self.monsters.list.iter().any(|m| seen(m.pos))
     }
 
     /// Moves bridges that are waiting to rise.
@@ -398,6 +679,7 @@ impl World {
         if self.mechs.is_empty() || !self.tick.is_multiple_of(BRIDGE_RETRY) {
             return;
         }
+        self.poll_sensors();
         let waiting: Vec<Pos> = self
             .mechs
             .iter()
@@ -676,7 +958,11 @@ impl World {
         if tick < t.ready_at {
             return;
         }
-        t.ready_at = tick + TRAP_RESET;
+        t.ready_at = if t.by_hand {
+            TRAP_SPENT
+        } else {
+            tick + TRAP_RESET
+        };
         self.events.push(Event::TrapSprung { at: p });
         let folk: Vec<CitizenId> = self
             .citizens
@@ -706,22 +992,32 @@ impl World {
         self.trap_monsters(p);
     }
 
-    /// Fires every trap no lever drives that a raider stands on.
+    /// Fires every trap no source drives that a raider stands on, and
+    /// presses the plates they stand on.
     pub(super) fn spring_traps(&mut self) {
         if self.mechs.is_empty() {
             return;
         }
-        let stepped: BTreeSet<Pos> = self
+        let steps: BTreeSet<Pos> = self
             .raiders
             .iter()
             .map(|(_, r)| r.pos)
             .chain(self.monsters.list.iter().map(|m| m.pos))
-            .filter(|p| matches!(self.mechs.get(p), Some(Mech::Trap(_))))
+            .filter(|p| self.mechs.contains_key(p))
             .collect();
-        for p in stepped {
-            if !self.linked(p) {
+        for &p in &steps {
+            if matches!(self.mechs.get(&p), Some(Mech::Trap(_))) && !self.linked(p) {
                 self.fire_trap(p);
             }
+        }
+        let plates: Vec<Pos> = self
+            .mechs
+            .iter()
+            .filter(|(_, m)| matches!(m, Mech::Plate(_)))
+            .map(|(&p, _)| p)
+            .collect();
+        for p in plates {
+            self.set_signal(p, steps.contains(&p));
         }
     }
 
@@ -741,7 +1037,26 @@ impl World {
                     h.write(u64::from(b.raised) << 1 | u64::from(b.want_raised));
                     h.write(u64::from(b.under.material()) << 8 | b.under.shape() as u64);
                 }
-                Mech::Trap(t) => h.write(t.ready_at),
+                Mech::Trap(t) => {
+                    h.write(t.ready_at);
+                    h.write(u64::from(t.by_hand));
+                    h.write(t.puller.map_or(u64::MAX, |c| u64::from(c.index())));
+                }
+                Mech::Plate(pl) => {
+                    h.write(u64::from(pl.down));
+                    for &t in &pl.links {
+                        h.pos(t);
+                    }
+                }
+                Mech::Sensor(s) => {
+                    h.write(u64::from(s.on) << 8 | u64::from(s.level));
+                    if let Some(w) = s.watch {
+                        h.pos(w);
+                    }
+                    for &t in &s.links {
+                        h.pos(t);
+                    }
+                }
                 Mech::PlumbPipe => {}
                 Mech::Floodgate(g) | Mech::Grate(g) | Mech::Door(g) | Mech::Hatch(g) => {
                     h.write(self.hash_gate(*g));
@@ -774,7 +1089,9 @@ impl World {
         for (&p, m) in &self.mechs {
             let shape = self.map.get(p).map(|t| t.shape());
             let tile_ok = match m {
-                Mech::Lever(_) | Mech::Trap(_) => shape == Some(Shape::Floor),
+                Mech::Lever(_) | Mech::Trap(_) | Mech::Plate(_) | Mech::Sensor(_) => {
+                    shape == Some(Shape::Floor)
+                }
                 Mech::PlumbPipe | Mech::Floodgate(_) | Mech::Grate(_) | Mech::Door(_) => {
                     shape == Some(Shape::Floor)
                 }
@@ -804,34 +1121,31 @@ impl World {
                 }
             };
             let free = !self.furniture.contains_key(&p) && !self.sites.contains_key(&p);
-            let links_ok = match m {
-                Mech::Lever(l) => {
-                    l.links.iter().all(|t| {
-                        matches!(
-                            self.mechs.get(t),
-                            Some(
-                                Mech::Bridge(_)
-                                    | Mech::Trap(_)
-                                    | Mech::Piston(_)
-                                    | Mech::Floodgate(_)
-                                    | Mech::Grate(_)
-                                    | Mech::Door(_)
-                                    | Mech::Hatch(_)
-                            )
+            let links_ok = m.source().is_none_or(|(_, links)| {
+                links.iter().all(|t| {
+                    matches!(
+                        self.mechs.get(t),
+                        Some(
+                            Mech::Bridge(_)
+                                | Mech::Trap(_)
+                                | Mech::Piston(_)
+                                | Mech::Floodgate(_)
+                                | Mech::Grate(_)
+                                | Mech::Door(_)
+                                | Mech::Hatch(_)
                         )
-                    }) && l.puller.is_none_or(|cid| {
-                        l.queued && self.citizens.get(cid).is_some_and(|c| c.pull == Some(p))
-                    })
-                }
-                _ => true,
-            };
+                    )
+                })
+            }) && m.puller().is_none_or(|cid| {
+                m.needs_hand() && self.citizens.get(cid).is_some_and(|c| c.pull == Some(p))
+            });
             if !tile_ok || !free || !links_ok {
                 return Err(p);
             }
         }
         for (cid, c) in self.citizens.iter() {
             if let Some(p) = c.pull
-                && !matches!(self.mechs.get(&p), Some(Mech::Lever(l)) if l.puller == Some(cid))
+                && self.mechs.get(&p).and_then(Mech::puller) != Some(cid)
             {
                 return Err(p);
             }

@@ -651,6 +651,9 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             sim::Mech::Lever(l) => format!(", lever driving {}", l.links.len()),
             sim::Mech::Bridge(b) if b.raised => ", bridge, raised".to_string(),
             sim::Mech::Bridge(_) => ", bridge".to_string(),
+            sim::Mech::Trap(t) if t.ready_at == sim::TRAP_SPENT => {
+                ", spike trap, waiting to be rearmed".to_string()
+            }
             sim::Mech::Trap(t) if t.ready_at > world.tick() => {
                 ", spike trap, resetting".to_string()
             }
@@ -667,6 +670,13 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             sim::Mech::Door(_) => ", door".to_string(),
             sim::Mech::Hatch(g) if g.shut => ", hatch, locked".to_string(),
             sim::Mech::Hatch(_) => ", hatch".to_string(),
+            sim::Mech::Plate(pl) if pl.down => ", pressure plate, pressed".to_string(),
+            sim::Mech::Plate(_) => ", pressure plate".to_string(),
+            sim::Mech::Sensor(s) => format!(
+                ", {}, {}",
+                piece_name(Piece::Mechanism(s.kind)),
+                if s.on { "on" } else { "off" }
+            ),
         };
     }
     if let Some(site) = world.sites().get(&p) {
@@ -925,6 +935,8 @@ pub(crate) enum SitePage {
     Lever(Pos),
     Piston(Pos),
     Gate(Pos),
+    /// A bridge or spike trap: what drives it and why it is off.
+    Sink(Pos),
     Engine(Pos),
     Power(Pos),
     Bedroom(sim::ZoneId),

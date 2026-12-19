@@ -140,8 +140,8 @@ pub use items::{CARRY_TRIPS_PER_PASS, Carry, ITEMS_PER_TILE, Item, ItemId, ItemK
 pub use justice::{Crime, CrimeKind, Fate, JAIL_CHOICES, Jail, Verdict};
 pub use library::{LIBRARY_CAP, READ_EVERY, READ_TICKS, Reading};
 pub use mechanism::{
-    BRIDGE_RETRY, Bridge, Lever, Mech, MechKind, PISTON_REACH, Piston, TRAP_DAMAGE, TRAP_RESET,
-    Trap,
+    BRIDGE_RETRY, Bridge, Lever, Mech, MechKind, PISTON_REACH, Piston, Plate, SENSOR_FULL,
+    SENSOR_LEVEL, SENSOR_RANGE, Sensor, TRAP_DAMAGE, TRAP_RESET, TRAP_SPENT, Trap,
 };
 pub use mood::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
@@ -1118,7 +1118,10 @@ impl World {
             Command::PlanRamp { area } => self.plan(area, Piece::Ramp),
             Command::PlaceMechanism { area, kind } => self.place_mechanism(area, kind),
             Command::PlanMechanism { area, kind } => self.plan(area, Piece::Mechanism(kind)),
-            Command::LinkLever { lever, target, on } => self.link_lever(lever, target, on),
+            Command::LinkLever { lever, target, on } => self.link_signal(lever, target, on),
+            Command::LinkSignal { source, target, on } => self.link_signal(source, target, on),
+            Command::SetSensor { at, watch, level } => self.set_sensor(at, watch, level),
+            Command::SetTrapReset { at, by_hand } => self.set_trap_reset(at, by_hand),
             Command::PullLever { lever } => self.queue_pull(lever),
             Command::SetGate { at, shut } => self.set_gate(at, shut),
             Command::SetPiston {

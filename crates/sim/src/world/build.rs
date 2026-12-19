@@ -270,6 +270,16 @@ impl Piece {
                 materials: &BUILD_MATERIALS,
                 amount: 1,
             }],
+            Piece::Mechanism(MechKind::PressurePlate) => &[Part {
+                materials: &BUILD_MATERIALS,
+                amount: 1,
+            }],
+            Piece::Mechanism(
+                MechKind::StockpileSensor | MechKind::EnemySensor | MechKind::WaterSensor,
+            ) => &[Part {
+                materials: &[material::METAL],
+                amount: 1,
+            }],
             Piece::Mechanism(MechKind::Bridge) => &[Part {
                 materials: &[material::BLOCK, material::WOOD],
                 amount: 1,

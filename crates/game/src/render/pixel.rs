@@ -380,6 +380,10 @@ pub(super) fn mech_pixel(look: MechLook, px: i32, py: i32) -> Option<Rgb> {
         MechKind::Bridge => bridge_pixel(look.on, px, py),
         MechKind::Trap => trap_pixel(look.on, px, py),
         MechKind::Piston => piston_pixel(look, px, py),
+        MechKind::PressurePlate => plate_pixel(look.on, px, py),
+        MechKind::StockpileSensor => sensor_pixel(SENSOR_AMBER, look.on, px, py),
+        MechKind::EnemySensor => sensor_pixel(SENSOR_RED, look.on, px, py),
+        MechKind::WaterSensor => sensor_pixel(SENSOR_BLUE, look.on, px, py),
         MechKind::PlumbPipe => pipe_pixel(look.on, px, py),
         MechKind::Floodgate => floodgate_pixel(look.on, px, py),
         MechKind::Grate => grate_pixel(look.on, px, py),
@@ -450,6 +454,29 @@ fn hatch_pixel(locked: bool, px: i32, py: i32) -> Option<Rgb> {
         0 => scale(MECH_WOOD, 0.7),
         _ => MECH_WOOD,
     })
+}
+
+const SENSOR_AMBER: Rgb = [220, 170, 60];
+const SENSOR_RED: Rgb = [210, 70, 60];
+const SENSOR_BLUE: Rgb = [70, 140, 220];
+
+/// A flat slab that sinks darker when pressed.
+fn plate_pixel(down: bool, px: i32, py: i32) -> Option<Rgb> {
+    if !(6..=25).contains(&px) || !(6..=25).contains(&py) {
+        return None;
+    }
+    let edge = px == 6 || px == 25 || py == 6 || py == 25;
+    let base = if down { 0.55 } else { 0.9 };
+    Some(scale(MECH_IRON, if edge { base * 0.7 } else { base }))
+}
+
+/// A post with an eye on top that glows while the sensor is on.
+fn sensor_pixel(tint: Rgb, on: bool, px: i32, py: i32) -> Option<Rgb> {
+    let (dx, dy) = (px - 16, py - 11);
+    if dx * dx + dy * dy <= 30 {
+        return Some(scale(tint, if on { 1.0 } else { 0.45 }));
+    }
+    ((14..=17).contains(&px) && (16..=26).contains(&py)).then_some(MECH_IRON)
 }
 
 /// The handle leans left when thrown and right when not.

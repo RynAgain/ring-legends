@@ -215,6 +215,10 @@ impl Tool {
             Tool::Build(Piece::Mechanism(MechKind::Grate)) => "Build: grate",
             Tool::Build(Piece::Mechanism(MechKind::Door)) => "Build: door",
             Tool::Build(Piece::Mechanism(MechKind::Hatch)) => "Build: hatch",
+            Tool::Build(Piece::Mechanism(MechKind::PressurePlate)) => "Build: pressure plate",
+            Tool::Build(Piece::Mechanism(MechKind::StockpileSensor)) => "Build: stockpile sensor",
+            Tool::Build(Piece::Mechanism(MechKind::EnemySensor)) => "Build: enemy sensor",
+            Tool::Build(Piece::Mechanism(MechKind::WaterSensor)) => "Build: water sensor",
             Tool::Zone(Some(ZoneKind::Bedroom)) => "Zone: bedroom",
             Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory",
             Tool::Zone(Some(ZoneKind::Hospital)) => "Zone: hospital",
@@ -464,6 +468,22 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Build(Piece::Mechanism(MechKind::Grate)), "Grate"),
             (Tool::Build(Piece::Mechanism(MechKind::Door)), "Door"),
             (Tool::Build(Piece::Mechanism(MechKind::Hatch)), "Hatch"),
+            (
+                Tool::Build(Piece::Mechanism(MechKind::PressurePlate)),
+                "Pressure plate",
+            ),
+            (
+                Tool::Build(Piece::Mechanism(MechKind::StockpileSensor)),
+                "Stockpile sensor",
+            ),
+            (
+                Tool::Build(Piece::Mechanism(MechKind::EnemySensor)),
+                "Enemy sensor",
+            ),
+            (
+                Tool::Build(Piece::Mechanism(MechKind::WaterSensor)),
+                "Water sensor",
+            ),
         ],
     ),
     (
@@ -585,7 +605,7 @@ enum Panel {
     Storyteller,
 }
 
-const PIECES: [Piece; 44] = [
+const PIECES: [Piece; 48] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -627,6 +647,10 @@ const PIECES: [Piece; 44] = [
     Piece::Mechanism(MechKind::Grate),
     Piece::Mechanism(MechKind::Door),
     Piece::Mechanism(MechKind::Hatch),
+    Piece::Mechanism(MechKind::PressurePlate),
+    Piece::Mechanism(MechKind::StockpileSensor),
+    Piece::Mechanism(MechKind::EnemySensor),
+    Piece::Mechanism(MechKind::WaterSensor),
     Piece::Floor,
     Piece::Stair,
     Piece::Ramp,
@@ -706,21 +730,33 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Mechanism(MechKind::Grate) => "grate",
         Piece::Mechanism(MechKind::Door) => "door",
         Piece::Mechanism(MechKind::Hatch) => "hatch",
+        Piece::Mechanism(MechKind::PressurePlate) => "pressure plate",
+        Piece::Mechanism(MechKind::StockpileSensor) => "stockpile sensor",
+        Piece::Mechanism(MechKind::EnemySensor) => "enemy sensor",
+        Piece::Mechanism(MechKind::WaterSensor) => "water sensor",
     }
 }
 
 fn lever_command(world: &World, lever: Pos, edit: LeverEdit) -> Option<Command> {
-    let Some(Mech::Lever(l)) = world.mechanisms().get(&lever) else {
-        return None;
-    };
-    match edit {
-        LeverEdit::Pull => Some(Command::PullLever { lever }),
-        LeverEdit::Arm => None,
-        LeverEdit::Unlink(target) => l.links.contains(&target).then_some(Command::LinkLever {
-            lever,
+    let mech = world.mechanisms().get(&lever)?;
+    let (_, links) = mech.source()?;
+    match (edit, mech) {
+        (LeverEdit::Pull, Mech::Lever(_)) => Some(Command::PullLever { lever }),
+        (LeverEdit::Level(up), Mech::Sensor(s)) => Some(Command::SetSensor {
+            at: lever,
+            watch: s.watch,
+            level: if up {
+                s.level.saturating_add(1).min(7)
+            } else {
+                s.level.saturating_sub(1).max(1)
+            },
+        }),
+        (LeverEdit::Unlink(target), _) => links.contains(&target).then_some(Command::LinkSignal {
+            source: lever,
             target,
             on: false,
         }),
+        _ => None,
     }
 }
 
@@ -769,6 +805,8 @@ fn mech_look(mech: &Mech, tick: u64, wet: bool) -> render::MechLook {
         Mech::Bridge(b) => b.raised,
         Mech::Trap(t) => t.ready_at <= tick,
         Mech::Piston(p) => p.extended,
+        Mech::Plate(p) => p.down,
+        Mech::Sensor(s) => s.on,
     };
     let facing = match mech {
         Mech::Piston(p) => p.facing,
@@ -1404,14 +1442,19 @@ enum Action {
     /// The button that arms linking: the next stockpile clicked on the
     /// map is linked to the workshop, or unlinked from it.
     PickLink(Pos, Link),
-    /// A button on a lever's page: pulls the lever, arms linking it to the
-    /// next bridge or trap clicked, or cuts one link.
+    /// A button on a lever's, plate's or sensor's page: pulls the lever, arms
+    /// linking it to the next bridge, trap or piston clicked (a sensor also
+    /// takes a tile to watch), changes a water sensor's level, or cuts one
+    /// link.
     Lever(Pos, LeverEdit),
     /// A button on a piston wall's page: changes that piston.
     Piston(Pos, PistonEdit),
     /// The button on a floodgate, grate, door or hatch page: shuts or
     /// opens it, locks or unlocks it.
     Gate(Pos),
+    /// The reset button on a spike trap's page: a citizen rearms it, or it
+    /// resets on its own.
+    TrapReset(Pos),
     /// A button on a siege engine's page: turns a ballista or holds fire.
     Engine(Pos, EngineEdit),
     /// A row on a bedroom's page: gives that room to the citizen, or
@@ -1455,6 +1498,8 @@ enum LeverEdit {
     Pull,
     Arm,
     Unlink(Pos),
+    /// A water sensor's level, up or down.
+    Level(bool),
 }
 
 /// One change to a workshop, from a key or from its page.
@@ -2070,6 +2115,7 @@ impl View {
             }
             Action::Piston(at, _) => self.site_page = Some(hud::SitePage::Piston(at)),
             Action::Gate(at) => self.site_page = Some(hud::SitePage::Gate(at)),
+            Action::TrapReset(at) => self.site_page = Some(hud::SitePage::Sink(at)),
             Action::Engine(at, _) => self.site_page = Some(hud::SitePage::Engine(at)),
             Action::OpenBook(id) => self.site_page = Some(hud::SitePage::Book(id)),
             Action::Back => {
@@ -2201,6 +2247,13 @@ impl View {
             Action::Lever(lever, edit) => lever_command(world, lever, edit),
             Action::Piston(at, edit) => piston_command(world, at, edit),
             Action::Gate(at) => gate_command(world, at),
+            Action::TrapReset(at) => match world.mechanisms().get(&at) {
+                Some(Mech::Trap(t)) => Some(Command::SetTrapReset {
+                    at,
+                    by_hand: !t.by_hand,
+                }),
+                _ => None,
+            },
             Action::Engine(at, edit) => engine_command(world, at, edit),
             Action::GiveRoom(zone, citizen) => world
                 .zones()
@@ -2232,8 +2285,17 @@ impl View {
         }
         self.site_page = if let Some(bench) = world.workshop_at(at) {
             Some(hud::SitePage::Workshop(bench))
-        } else if matches!(world.mechanisms().get(&at), Some(Mech::Lever(_))) {
+        } else if world
+            .mechanisms()
+            .get(&at)
+            .is_some_and(|m| m.source().is_some())
+        {
             Some(hud::SitePage::Lever(at))
+        } else if matches!(
+            world.mechanisms().get(&at),
+            Some(Mech::Bridge(_) | Mech::Trap(_))
+        ) {
+            Some(hud::SitePage::Sink(at))
         } else if matches!(world.mechanisms().get(&at), Some(Mech::Piston(_))) {
             Some(hud::SitePage::Piston(at))
         } else if matches!(
@@ -2274,22 +2336,30 @@ impl View {
         None
     }
 
-    /// Links the bridge or trap clicked to the lever on the page, or cuts
-    /// the link if it is there. Linking stays armed until Esc.
+    /// Links the bridge, trap or piston clicked to the lever, plate or
+    /// sensor on the page, or cuts the link if it is there. A sensor takes
+    /// any other tile as the one it watches (clicked again, it stops
+    /// watching). Linking stays armed until Esc.
     fn click_lever_target(&mut self, world: &World, at: Pos) -> Option<Command> {
-        let Some(hud::SitePage::Lever(lever)) = self.site_page else {
+        let Some(hud::SitePage::Lever(source)) = self.site_page else {
             self.lever_link = false;
             return None;
         };
-        let Some(Mech::Lever(l)) = world.mechanisms().get(&lever) else {
-            return None;
-        };
-        let target = world.mechanisms().get(&at)?;
-        (target.kind() != MechKind::Lever).then_some(Command::LinkLever {
-            lever,
-            target: at,
-            on: !l.links.contains(&at),
-        })
+        let mech = world.mechanisms().get(&source)?;
+        let (_, links) = mech.source()?;
+        match (world.mechanisms().get(&at), mech) {
+            (Some(target), _) => target.source().is_none().then_some(Command::LinkSignal {
+                source,
+                target: at,
+                on: !links.contains(&at),
+            }),
+            (None, Mech::Sensor(s)) => Some(Command::SetSensor {
+                at: source,
+                watch: (s.watch != Some(at)).then_some(at),
+                level: s.level,
+            }),
+            _ => None,
+        }
     }
 
     /// The link key over a workshop opens its page and arms linking.
@@ -2304,9 +2374,14 @@ impl View {
     fn drop_stale_page(&mut self, world: &World) {
         let live = match self.site_page {
             Some(hud::SitePage::Workshop(at)) => world.workshops().contains_key(&at),
-            Some(hud::SitePage::Lever(at)) => {
-                matches!(world.mechanisms().get(&at), Some(Mech::Lever(_)))
-            }
+            Some(hud::SitePage::Lever(at)) => world
+                .mechanisms()
+                .get(&at)
+                .is_some_and(|m| m.source().is_some()),
+            Some(hud::SitePage::Sink(at)) => matches!(
+                world.mechanisms().get(&at),
+                Some(Mech::Bridge(_) | Mech::Trap(_))
+            ),
             Some(hud::SitePage::Piston(at)) => {
                 matches!(world.mechanisms().get(&at), Some(Mech::Piston(_)))
             }
@@ -2498,6 +2573,7 @@ impl View {
             Action::Lever(_, edit) => edit == LeverEdit::Arm && self.lever_link,
             Action::Piston(..)
             | Action::Gate(_)
+            | Action::TrapReset(_)
             | Action::Engine(..)
             | Action::RefuseDemand
             | Action::ToggleBans
@@ -5801,6 +5877,7 @@ fn hud(
             | Action::Lever(..)
             | Action::Piston(..)
             | Action::Gate(_)
+            | Action::TrapReset(_)
             | Action::Engine(..)
             | Action::GiveRoom(..)
             | Action::OpenBook(_)
