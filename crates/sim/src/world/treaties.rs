@@ -196,7 +196,7 @@ impl World {
         party.turn_back(&self.world_map);
     }
 
-    fn add_standing(&mut self, faction: FactionId, by: i8) {
+    pub(super) fn add_standing(&mut self, faction: FactionId, by: i8) {
         if self.world_map.factions[usize::from(faction)].is_warren() {
             return;
         }

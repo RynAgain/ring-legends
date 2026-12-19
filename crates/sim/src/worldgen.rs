@@ -560,7 +560,7 @@ fn household_to_send(
     }
     let head = couples[rng.range_i32(0, couples.len() as i32) as usize];
     let mut family = people.family(head);
-    family.retain(|&p| p != head);
+    family.retain(|&p| p != head && people.get(p).home != Home::Colony);
     family.insert(0, head);
     Some(family)
 }

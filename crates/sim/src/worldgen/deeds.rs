@@ -109,9 +109,26 @@ fn ruler_of(atlas: &Realms, realm: FactionId) -> Option<PersonId> {
         .filter(|&r| atlas.people.get(r).alive())
 }
 
+/// Whether `who` lives in the colony, which the realms' deeds never touch.
+fn in_colony(people: &Register, who: PersonId) -> bool {
+    let p = people.get(who);
+    p.home == Home::Colony || p.allegiance == Allegiance::Colony
+}
+
 fn add_grudge(atlas: &mut Realms, holder: PersonId, against: PersonId, cause: Cause) {
-    let year = atlas.people.year;
-    let lore = &mut atlas.people.lore;
+    note_grudge(atlas.people, holder, against, cause);
+}
+
+/// Writes a grudge into the lore, once per pair, forgetting the oldest
+/// when the list is full. Play uses it for kin of raiders the colony slew.
+pub(crate) fn note_grudge(
+    people: &mut Register,
+    holder: PersonId,
+    against: PersonId,
+    cause: Cause,
+) {
+    let year = people.year;
+    let lore = &mut people.lore;
     if holder == against
         || lore
             .grudges
@@ -363,7 +380,9 @@ fn pick_dead(atlas: &Realms, rng: &mut Rng, pool: &[PersonId], n: usize) -> Vec<
     let mut left: Vec<PersonId> = pool
         .iter()
         .copied()
-        .filter(|&p| !atlas.people.get(p).demon && !is_ruler(atlas, p))
+        .filter(|&p| {
+            !atlas.people.get(p).demon && !is_ruler(atlas, p) && !in_colony(atlas.people, p)
+        })
         .collect();
     let mut out = Vec::new();
     while out.len() < n && !left.is_empty() {
@@ -469,11 +488,9 @@ fn mourn(atlas: &mut Realms, dead: &[PersonId], lost_realm: FactionId, won_realm
         let Some(blame) = ruler_of(atlas, enemy) else {
             continue;
         };
-        let kin = atlas
-            .people
-            .family(p)
-            .into_iter()
-            .find(|&k| k != p && !dead.contains(&k) && grown_and_alive(atlas, k));
+        let kin = atlas.people.family(p).into_iter().find(|&k| {
+            k != p && !dead.contains(&k) && grown_and_alive(atlas, k) && !in_colony(atlas.people, k)
+        });
         if let Some(k) = kin {
             add_grudge(atlas, k, blame, Cause::KinSlain);
         }
@@ -492,8 +509,11 @@ fn ruin(atlas: &mut Realms, rng: &mut Rng, place: SettlementId, by: FactionId) {
         .towns
         .iter()
         .copied()
-        .min_by_key(|&t| (apart(here, &atlas.settlements[usize::from(t)]), t))
-        .expect("a realm keeps its seat");
+        .min_by_key(|&t| (apart(here, &atlas.settlements[usize::from(t)]), t));
+    let Some(refuge) = refuge else {
+        atlas.factions[usize::from(was)].towns.push(place);
+        return;
+    };
     for id in atlas.people.living() {
         if atlas.people.get(id).home == Home::Town(place) {
             let allegiance = Allegiance::Faction(was);
@@ -557,6 +577,8 @@ fn betrayals(atlas: &mut Realms, rng: &mut Rng, seated: &mut Vec<Succeeded>) {
             || atlas.people.get(victim).demon
             || !grown_and_alive(atlas, traitor)
             || is_ruler(atlas, traitor)
+            || in_colony(atlas.people, traitor)
+            || in_colony(atlas.people, victim)
             || realm_of(atlas, traitor) != Some(realm)
         {
             continue;
@@ -625,7 +647,59 @@ fn settlers_for(
     }
 }
 
+/// Towns with no grown person left are given up. A realm's seat is
+/// settled again from its nearest town that can spare a household, and
+/// otherwise stays as it is.
+fn empty_towns(atlas: &mut Realms, rng: &mut Rng) {
+    let year = atlas.people.year;
+    let peopled: BTreeSet<SettlementId> = atlas
+        .people
+        .living()
+        .into_iter()
+        .filter(|&id| atlas.people.get(id).stage(year) >= LifeStage::Adult)
+        .filter_map(|id| match atlas.people.get(id).home {
+            Home::Town(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    for realm in 0..atlas.factions.len() {
+        for place in atlas.factions[realm].towns.clone() {
+            if peopled.contains(&place) {
+                continue;
+            }
+            if atlas.factions[realm].towns.first() == Some(&place) {
+                settle_seat(atlas, rng, realm as FactionId, place);
+            } else {
+                ruin(atlas, rng, place, realm as FactionId);
+            }
+        }
+    }
+}
+
+/// Sends a household from the nearest town that has one to an empty seat.
+fn settle_seat(atlas: &mut Realms, rng: &mut Rng, realm: FactionId, seat: SettlementId) {
+    let here = &atlas.settlements[usize::from(seat)];
+    let mut others: Vec<SettlementId> = atlas.factions[usize::from(realm)]
+        .towns
+        .iter()
+        .copied()
+        .filter(|&t| t != seat)
+        .collect();
+    others.sort_by_key(|&t| (apart(here, &atlas.settlements[usize::from(t)]), t));
+    for from in others {
+        let Some(household) = household_to_send(&atlas.factions, &atlas.people, from, rng) else {
+            continue;
+        };
+        for who in household {
+            let allegiance = Allegiance::Faction(realm);
+            atlas.people.resettle(who, Home::Town(seat), allegiance);
+        }
+        return;
+    }
+}
+
 fn reclaim_ruins(atlas: &mut Realms, rng: &mut Rng) {
+    empty_towns(atlas, rng);
     let year = atlas.people.year;
     for ruin in atlas.people.lore.ruins.clone() {
         if year - ruin.since < RUIN_WAIT {

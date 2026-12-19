@@ -12,7 +12,10 @@ use std::collections::BTreeSet;
 
 use super::raid::{LORE_DREAD, Loot, RAID_GRACE, RAID_LOAD, RAID_STAY};
 use super::{CitizenId, MOVE_TICKS, RaiderId, World};
+use crate::lore::Cause;
 use crate::path::for_each_step;
+use crate::people::{Allegiance, Home, PersonId};
+use crate::worldgen::deeds;
 use crate::{Death, Event, Gone, Item, LifeStage, Pos, Rng};
 
 /// Health of a citizen or raider.
@@ -31,6 +34,8 @@ pub const STRIKE_TICKS: u64 = 8;
 const HIT_CHANCE: f32 = 0.6;
 /// Ticks between a raider's decisions.
 const RAIDER_THINK: u64 = 5;
+/// What a realm thinks less of the colony for each of its raiders slain.
+const RAIDER_SLAIN_STANDING: i8 = 1;
 const BLOW_SALT: u64 = 0x5be0_cd19_137e_2179;
 
 /// A raider's search: the plain one, unless their faction remembers
@@ -255,6 +260,7 @@ impl World {
     pub(super) fn slay_raider(&mut self, id: RaiderId) {
         let r = self.raiders.remove(id).expect("live");
         self.people.end(r.person, Gone::Died);
+        self.raider_kin_remember(r.person);
         match r.loot {
             Some(Loot::Goods { material, amount }) => self.drop_goods(r.pos, material, amount),
             Some(Loot::Piece {
@@ -276,6 +282,32 @@ impl World {
             None => {}
         }
         self.events.push(Event::RaiderSlain { at: r.pos });
+    }
+
+    /// An adult of a slain raider's kin holds the colony to blame, and the
+    /// raider's realm thinks a little less of it.
+    fn raider_kin_remember(&mut self, raider: PersonId) {
+        let Allegiance::Faction(realm) = self.people.get(raider).allegiance else {
+            return;
+        };
+        self.add_standing(realm, -RAIDER_SLAIN_STANDING);
+        let year = self.people.year;
+        let kin = self.people.family(raider).into_iter().find(|&k| {
+            let p = self.people.get(k);
+            k != raider
+                && p.alive()
+                && p.home != Home::Colony
+                && p.allegiance != Allegiance::Colony
+                && p.stage(year) >= LifeStage::Adult
+        });
+        let colony = self
+            .people
+            .living()
+            .into_iter()
+            .find(|&p| self.people.get(p).allegiance == Allegiance::Colony);
+        if let (Some(kin), Some(colony)) = (kin, colony) {
+            deeds::note_grudge(&mut self.people, kin, colony, Cause::KinSlain);
+        }
     }
 
     /// A band that has lost half its people breaks, and everyone runs.
