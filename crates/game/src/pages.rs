@@ -185,6 +185,13 @@ fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
         } else {
             (None, "Next recipe: only one recipe".to_string())
         },
+        edit(
+            ShopEdit::BurrowInput,
+            format!(
+                "Input from its burrow only: {}",
+                if shop.burrow_input { "on" } else { "off" }
+            ),
+        ),
         link(Link::TakeFrom, "Link input stockpile"),
         link(Link::GiveTo, "Link product stockpile"),
         (
@@ -209,6 +216,32 @@ fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
                 format!("Takes {}: {state}", render::material_name(m)),
             ));
         }
+    }
+    lines.push((
+        None,
+        format!("Crafting skill: {} to {}", shop.min_skill, shop.max_skill),
+    ));
+    lines.push(edit(
+        ShopEdit::LeastSkill(true),
+        "Raise least skill".to_string(),
+    ));
+    lines.push(edit(
+        ShopEdit::LeastSkill(false),
+        "Lower least skill".to_string(),
+    ));
+    lines.push(edit(
+        ShopEdit::MostSkill(true),
+        "Raise most skill".to_string(),
+    ));
+    lines.push(edit(
+        ShopEdit::MostSkill(false),
+        "Lower most skill".to_string(),
+    ));
+    if shop.orders > 0 && world.qualified_crafters(at) == 0 {
+        lines.push((
+            None,
+            "Nobody qualifies: check skill and workers".to_string(),
+        ));
     }
     let (unassigned, rest) = worker_sections(world);
     let row = |id: CitizenId| {

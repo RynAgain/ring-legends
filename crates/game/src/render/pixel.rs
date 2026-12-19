@@ -225,6 +225,7 @@ fn bench_pixel(kind: WorkshopKind, px: i32, py: i32) -> Option<Rgb> {
         WorkshopKind::Smokehouse => [96, 88, 84],
         WorkshopKind::Kitchen => [236, 160, 64],
         WorkshopKind::Brewery => [150, 100, 40],
+        WorkshopKind::Mechanic => [150, 156, 170],
     };
     let in_mark = (12..=19).contains(&px) && (12..=19).contains(&py);
     Some(if px == 4 || px == 27 || py == 8 || py == 23 {
@@ -284,6 +285,7 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         Furniture::Table => table_pixel(px, py),
         Furniture::Well => well_pixel(px, py),
         Furniture::CompostBin => bin_pixel(px, py),
+        Furniture::Annex => table_pixel(px, py),
     }
 }
 
@@ -403,7 +405,8 @@ pub(super) fn piece_frame(piece: Furniture) -> Rgb {
         | Furniture::Chair
         | Furniture::Table
         | Furniture::Well
-        | Furniture::CompostBin => BENCH_FRAME,
+        | Furniture::CompostBin
+        | Furniture::Annex => BENCH_FRAME,
     }
 }
 
@@ -416,7 +419,8 @@ pub fn piece_color(piece: Piece) -> Rgb {
             | Furniture::Chair
             | Furniture::Table
             | Furniture::Well
-            | Furniture::CompostBin,
+            | Furniture::CompostBin
+            | Furniture::Annex,
         ) => BENCH_TOP,
         Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp => goods_color(material::BLOCK),
         Piece::Mechanism(_) => MECH_IRON,

@@ -160,6 +160,10 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Brewery))) => {
                 "Build: brewery"
             }
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Mechanic))) => {
+                "Build: mechanic"
+            }
+            Tool::Build(Piece::Furniture(Furniture::Annex)) => "Build: bench",
             Tool::Build(Piece::Furniture(Furniture::Chair)) => "Set up: chair",
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table",
             Tool::Build(Piece::Furniture(Furniture::Well)) => "Build: well",
@@ -310,6 +314,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (shop(WorkshopKind::Smokehouse), "Smokehouse"),
             (shop(WorkshopKind::Kitchen), "Kitchen"),
             (shop(WorkshopKind::Brewery), "Brewery"),
+            (shop(WorkshopKind::Mechanic), "Mechanic"),
             (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
             (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
             (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
@@ -416,7 +421,7 @@ enum Panel {
     Settings,
 }
 
-const PIECES: [Piece; 21] = [
+const PIECES: [Piece; 22] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -426,6 +431,7 @@ const PIECES: [Piece; 21] = [
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smokehouse)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Kitchen)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Brewery)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::Mechanic)),
     Piece::Furniture(Furniture::Chair),
     Piece::Furniture(Furniture::Table),
     Piece::Furniture(Furniture::Well),
@@ -478,6 +484,8 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Smokehouse)) => "smokehouse",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Kitchen)) => "kitchen",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Brewery)) => "brewery",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Mechanic)) => "mechanic",
+        Piece::Furniture(Furniture::Annex) => "bench",
         Piece::Furniture(Furniture::Chair) => "chair",
         Piece::Furniture(Furniture::Table) => "table",
         Piece::Furniture(Furniture::Well) => "well",
@@ -1114,10 +1122,26 @@ enum ShopEdit {
     Allow(CitizenId),
     /// Lets the workshop take an ingredient, or stops it.
     Ingredient(sim::MaterialId),
+    /// Raises (true) or lowers the lowest crafting skill that works there.
+    LeastSkill(bool),
+    /// Raises (true) or lowers the highest crafting skill that works there.
+    MostSkill(bool),
+    /// Holds input to the burrow the bench stands in, or lifts that.
+    BurrowInput,
+}
+
+/// A skill level one up or down, kept from 0 to the top.
+fn step_level(level: u8, up: bool) -> u8 {
+    if up {
+        (level + 1).min(sim::MAX_LEVEL)
+    } else {
+        level.saturating_sub(1)
+    }
 }
 
 /// The order that makes `edit` to the workshop at `at`, if it can.
 fn shop_command(world: &World, at: Pos, edit: ShopEdit) -> Option<Command> {
+    let at = world.workshop_at(at)?;
     let shop = world.workshops().get(&at)?;
     Some(match edit {
         ShopEdit::MoreOrders => Command::SetOrders {
@@ -1156,14 +1180,29 @@ fn shop_command(world: &World, at: Pos, edit: ShopEdit) -> Option<Command> {
             citizen,
             allowed: !shop.allowed.contains(&citizen),
         },
+        ShopEdit::LeastSkill(up) => Command::SetSkillRange {
+            at,
+            min: step_level(shop.min_skill, up),
+            max: shop.max_skill,
+        },
+        ShopEdit::MostSkill(up) => Command::SetSkillRange {
+            at,
+            min: shop.min_skill,
+            max: step_level(shop.max_skill, up),
+        },
+        ShopEdit::BurrowInput => Command::SetBurrowInput {
+            at,
+            on: !shop.burrow_input,
+        },
     })
 }
 
 /// Links the stockpile tile to the workshop at `at`, or unlinks it.
 fn link_command(world: &World, at: Pos, tile: Pos, link: Link) -> Option<Command> {
-    if world.workshops().contains_key(&tile) || !world.stockpile().contains(&tile) {
+    if world.workshop_at(tile).is_some() || !world.stockpile().contains(&tile) {
         return None;
     }
+    let at = world.workshop_at(at)?;
     let shop = world.workshops().get(&at)?;
     Some(Command::LinkStockpile {
         at,
@@ -1701,8 +1740,8 @@ impl View {
             }
             return command;
         }
-        self.site_page = if world.workshops().contains_key(&at) {
-            Some(hud::SitePage::Workshop(at))
+        self.site_page = if let Some(bench) = world.workshop_at(at) {
+            Some(hud::SitePage::Workshop(bench))
         } else if matches!(world.mechanisms().get(&at), Some(Mech::Lever(_))) {
             Some(hud::SitePage::Lever(at))
         } else if matches!(world.mechanisms().get(&at), Some(Mech::Piston(_))) {
@@ -1736,7 +1775,7 @@ impl View {
 
     /// The link key over a workshop opens its page and arms linking.
     fn pick_workshop(&mut self, world: &World, link: Link) {
-        if let Some(at) = self.hover.filter(|at| world.workshops().contains_key(at)) {
+        if let Some(at) = self.hover.and_then(|at| world.workshop_at(at)) {
             self.site_page = Some(hud::SitePage::Workshop(at));
             self.linking = Some(link);
         }
@@ -4070,7 +4109,19 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
         map,
         &mut marks,
         world.furniture().iter().map(|(&p, &f)| (p, f)),
-        world.sites().iter().map(|(&p, s)| (p, s.piece)),
+        world.sites().iter().flat_map(|(&p, s)| {
+            let mut tiles = vec![(p, s.piece)];
+            if let Piece::Furniture(Furniture::Workshop(kind)) = s.piece {
+                let annex = Piece::Furniture(Furniture::Annex);
+                tiles.extend(
+                    kind.footprint(p)
+                        .into_iter()
+                        .filter(|&q| q != p)
+                        .map(|q| (q, annex)),
+                );
+            }
+            tiles
+        }),
         world.zones().iter().map(|(_, z)| (z.area, z.kind)),
         z,
     );
@@ -4455,8 +4506,19 @@ fn markers(
         }
     }
     if let Ok((mut transform, mut visibility, mut sprite)) = drag.single_mut() {
-        match (view.drag_start, view.hover) {
-            (Some(a), Some(b)) => {
+        let corners = match (view.drag_start, view.hover) {
+            (Some(a), Some(b)) => Some((a, b)),
+            (None, Some(p)) if !view.pointer_on_ui => match view.tool {
+                Tool::Build(Piece::Furniture(Furniture::Workshop(kind))) => {
+                    let (hx, hy) = kind.half_size();
+                    Some((p.offset(-hx, -hy, 0), p.offset(hx, hy, 0)))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        match corners {
+            Some((a, b)) => {
                 let (x0, y0) = render::tile_center(size, a.x.min(b.x), a.y.min(b.y));
                 let (x1, y1) = render::tile_center(size, a.x.max(b.x), a.y.max(b.y));
                 transform.translation = Vec3::new((x0 + x1) / 2.0, (y0 + y1) / 2.0, 6.0);

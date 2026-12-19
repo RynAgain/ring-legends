@@ -7,13 +7,17 @@
 //! order keeps a stock of the product: whenever the colony has fewer
 //! units than that, the workshop gets orders to make up the gap. A
 //! workshop knows a few recipes and works one at a time. Some make bulk
-//! goods, others finished items.
+//! goods, others finished items. A bench covers several tiles around its
+//! work tile, which is the tile its record, orders and crafter belong to;
+//! the rest are annex furniture that goes with it. A profile can also set
+//! the skill a crafter needs, and a bench in a burrow can fetch input only
+//! from piles in that burrow.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::haul::Waiting;
-use super::{CitizenId, Fetch, Furniture, ItemFetch, ItemId, ItemKind, World};
-use crate::{Event, Labors, MaterialId, Pos, material};
+use super::{Citizen, CitizenId, Fetch, Furniture, ItemFetch, ItemId, ItemKind, World};
+use crate::{Event, Labors, MAX_LEVEL, MaterialId, Pos, material};
 
 /// Crafters one assignment pass sends out.
 pub const CRAFT_TRIPS_PER_PASS: usize = 8;
@@ -30,6 +34,8 @@ pub enum WorkshopKind {
     Smokehouse,
     Kitchen,
     Brewery,
+    /// Makes mechanisms, which levers, bridges and traps are built with.
+    Mechanic,
 }
 
 /// What an order makes.
@@ -153,13 +159,17 @@ const KITCHEN: &[Recipe] = &[
     Recipe::bulk(material::DIMCAP, 2, 60, material::MEAL, 2),
     Recipe::bulk(material::MEAT, 2, 60, material::MEAL, 3),
 ];
+const MECHANIC: &[Recipe] = &[
+    Recipe::item(material::METAL, 1, 70, ItemKind::Mechanism),
+    Recipe::item(material::WOOD, 1, 60, ItemKind::Mechanism),
+];
 const BREWERY: &[Recipe] = &[
     Recipe::brew(material::SUNROOT, 2, 90, SUNROOT_BREW),
     Recipe::brew(material::DIMCAP, 2, 90, DIMCAP_BREW),
 ];
 
 impl WorkshopKind {
-    pub const ALL: [WorkshopKind; 8] = [
+    pub const ALL: [WorkshopKind; 9] = [
         WorkshopKind::Stonecutter,
         WorkshopKind::Smelter,
         WorkshopKind::Carpenter,
@@ -168,6 +178,7 @@ impl WorkshopKind {
         WorkshopKind::Smokehouse,
         WorkshopKind::Kitchen,
         WorkshopKind::Brewery,
+        WorkshopKind::Mechanic,
     ];
 
     /// What the workshop can make. The first is what a new one works.
@@ -181,9 +192,33 @@ impl WorkshopKind {
             WorkshopKind::Smokehouse => SMOKEHOUSE,
             WorkshopKind::Kitchen => KITCHEN,
             WorkshopKind::Brewery => BREWERY,
+            WorkshopKind::Mechanic => MECHANIC,
         }
     }
+
+    /// How far the bench reaches from its work tile, across and down.
+    pub fn half_size(self) -> (i32, i32) {
+        match self {
+            WorkshopKind::Butcher | WorkshopKind::Smokehouse | WorkshopKind::Mechanic => (1, 0),
+            _ => (1, 1),
+        }
+    }
+
+    /// Every tile of the bench, the work tile `at` in the middle.
+    pub fn footprint(self, at: Pos) -> Vec<Pos> {
+        let (hx, hy) = self.half_size();
+        let mut tiles = Vec::new();
+        for dy in -hy..=hy {
+            for dx in -hx..=hx {
+                tiles.push(at.offset(dx, dy, 0));
+            }
+        }
+        tiles
+    }
 }
+
+/// The most tiles a bench reaches from its work tile on either axis.
+const BENCH_REACH: i32 = 1;
 
 /// Which way a stockpile is linked to a workshop.
 #[derive(
@@ -220,6 +255,31 @@ pub struct Workshop {
     /// Ingredients this workshop will not take. Only inputs of its own
     /// recipes can be named, so seeds never are.
     pub refused: BTreeSet<MaterialId>,
+    /// The lowest crafting skill that works here.
+    pub min_skill: u8,
+    /// The highest crafting skill that works here. [`MAX_LEVEL`] is no cap.
+    pub max_skill: u8,
+    /// Fetches input only from piles in the burrow the bench stands in.
+    pub burrow_input: bool,
+}
+
+/// Who a workshop takes as crafters: its profile and its skill range.
+struct Crafters {
+    allowed: BTreeSet<CitizenId>,
+    low: u8,
+    high: u8,
+}
+
+impl Crafters {
+    fn admits(&self, cid: CitizenId, level: u8) -> bool {
+        (self.allowed.is_empty() || self.allowed.contains(&cid))
+            && (self.low..=self.high).contains(&level)
+    }
+
+    /// Whether anyone at all is let in.
+    fn open(&self) -> bool {
+        self.allowed.is_empty() && self.low == 0 && self.high >= MAX_LEVEL
+    }
 }
 
 impl Workshop {
@@ -237,6 +297,9 @@ impl Workshop {
             keep: 0,
             barrel: None,
             refused: BTreeSet::new(),
+            min_skill: 0,
+            max_skill: MAX_LEVEL,
+            burrow_input: false,
         }
     }
 
@@ -269,16 +332,24 @@ impl Workshop {
         }
     }
 
-    pub fn takes_from(&self, p: Pos) -> bool {
-        self.take_from.is_empty() || self.take_from.contains(&p)
-    }
-
     pub fn supplied(&self) -> bool {
         self.held >= self.recipe().cost
     }
 
     pub fn admits(&self, cid: CitizenId) -> bool {
         self.allowed.is_empty() || self.allowed.contains(&cid)
+    }
+
+    pub fn admits_level(&self, level: u8) -> bool {
+        (self.min_skill..=self.max_skill).contains(&level)
+    }
+
+    fn crafters(&self) -> Crafters {
+        Crafters {
+            allowed: self.allowed.clone(),
+            low: self.min_skill,
+            high: self.max_skill,
+        }
     }
 }
 
@@ -300,6 +371,73 @@ impl World {
     pub(super) fn add_workshop(&mut self, at: Pos, piece: Furniture) {
         if let Furniture::Workshop(kind) = piece {
             self.workshops.insert(at, Workshop::new(kind));
+            for q in kind.footprint(at).into_iter().filter(|&q| q != at) {
+                self.furniture.insert(q, Furniture::Annex);
+            }
+        }
+    }
+
+    /// The work tile of the bench that has a tile at `p`, if one does.
+    pub fn workshop_at(&self, p: Pos) -> Option<Pos> {
+        if self.workshops.contains_key(&p) {
+            return Some(p);
+        }
+        if self.furniture.get(&p) != Some(&Furniture::Annex) {
+            return None;
+        }
+        self.tiles_near(p).into_iter().find(|a| {
+            self.workshops
+                .get(a)
+                .is_some_and(|w| w.kind.footprint(*a).contains(&p))
+        })
+    }
+
+    /// `at` as the work tile of the bench it is part of.
+    pub(super) fn bench_of(&self, at: Pos) -> Pos {
+        self.workshop_at(at).unwrap_or(at)
+    }
+
+    /// The work tile of the planned bench that will cover `p`, if any.
+    pub(super) fn planned_bench_over(&self, p: Pos) -> Option<Pos> {
+        self.tiles_near(p).into_iter().find(|a| {
+            self.sites.get(a).is_some_and(|s| {
+                matches!(s.piece, crate::Piece::Furniture(Furniture::Workshop(kind))
+                    if kind.footprint(*a).contains(&p))
+            })
+        })
+    }
+
+    fn tiles_near(&self, p: Pos) -> Vec<Pos> {
+        let mut near = Vec::new();
+        for dy in -BENCH_REACH..=BENCH_REACH {
+            for dx in -BENCH_REACH..=BENCH_REACH {
+                near.push(p.offset(dx, dy, 0));
+            }
+        }
+        near
+    }
+
+    /// Whether the tiles of a `kind` bench around its work tile `at`
+    /// (not `at` itself) are bare floor with nothing planned on them.
+    pub(super) fn bench_room_around(&self, at: Pos, kind: WorkshopKind) -> bool {
+        kind.footprint(at)
+            .into_iter()
+            .filter(|&q| q != at)
+            .all(|q| {
+                self.site_ground(q, crate::Piece::Furniture(Furniture::Bed))
+                    && !self.furniture.contains_key(&q)
+                    && !self.mechs.contains_key(&q)
+                    && !self.sites.contains_key(&q)
+                    && !self.trees.contains_key(&q)
+                    && !self.farms.contains_key(&q)
+                    && self.planned_bench_over(q).is_none()
+            })
+    }
+
+    /// Cancels the planned bench that would cover `p`.
+    pub(super) fn drop_planned_bench_over(&mut self, p: Pos) {
+        if let Some(a) = self.planned_bench_over(p) {
+            self.drop_site(a);
         }
     }
 
@@ -313,6 +451,12 @@ impl World {
             self.drop_craft(cid);
         }
         let shop = self.workshops.remove(&at).expect("checked");
+        for q in shop.kind.footprint(at) {
+            if self.furniture.get(&q) == Some(&Furniture::Annex) {
+                self.furniture.remove(&q);
+            }
+        }
+        self.rooms_version += 1;
         self.drop_goods(at, shop.recipe().input, shop.held);
         if let Some(barrel) = shop.barrel {
             self.place_item(barrel, at);
@@ -349,6 +493,79 @@ impl World {
         if let Some(cid) = shop.worker.filter(|&cid| !shop.admits(cid)) {
             self.drop_craft(cid);
         }
+    }
+
+    /// Sets the crafting skills that work at `at`, `min` to `max`. A
+    /// crafter outside them stops.
+    pub(super) fn set_skill_range(&mut self, at: Pos, min: u8, max: u8) {
+        let Some(shop) = self.workshops.get_mut(&at) else {
+            return;
+        };
+        let max = max.min(MAX_LEVEL);
+        shop.min_skill = min.min(max);
+        shop.max_skill = max;
+        self.rooms_version += 1;
+        let (low, high) = (shop.min_skill, shop.max_skill);
+        let worker = shop.worker.filter(|&cid| {
+            self.citizens
+                .get(cid)
+                .is_some_and(|c| !(low..=high).contains(&c.skills.level(Labors::CRAFTING)))
+        });
+        if let Some(cid) = worker {
+            self.drop_craft(cid);
+        }
+    }
+
+    /// Limits the input of the bench at `at` to piles in its burrow, or
+    /// lifts the limit.
+    pub(super) fn set_burrow_input(&mut self, at: Pos, on: bool) {
+        let Some(shop) = self.workshops.get_mut(&at) else {
+            return;
+        };
+        shop.burrow_input = on;
+        self.rooms_version += 1;
+        self.release_unlinked_fetches();
+    }
+
+    /// The tiles input may come from, or none when anywhere will do:
+    /// the linked stockpiles, held to the burrows the bench stands in
+    /// when it is set to fetch from them only.
+    fn input_limit(&self, at: Pos) -> Option<BTreeSet<Pos>> {
+        let shop = &self.workshops[&at];
+        let linked = (!shop.take_from.is_empty()).then(|| shop.take_from.clone());
+        let burrow = shop.burrow_input.then(|| {
+            self.burrows
+                .values()
+                .filter(|b| b.tiles.contains(&at))
+                .flat_map(|b| b.tiles.iter().copied())
+                .collect::<BTreeSet<Pos>>()
+        });
+        match (linked, burrow) {
+            (Some(l), Some(b)) if !b.is_empty() => Some(l.intersection(&b).copied().collect()),
+            (l, Some(b)) if !b.is_empty() => l.or(Some(b)),
+            (l, _) => l,
+        }
+    }
+
+    fn input_ok(&self, at: Pos, from: Pos) -> bool {
+        self.input_limit(at)
+            .is_none_or(|tiles| tiles.contains(&from))
+    }
+
+    /// How many citizens could work the bench at `at`: crafters its
+    /// profile and skill range let in.
+    pub fn qualified_crafters(&self, at: Pos) -> usize {
+        let Some(shop) = self.workshops.get(&at) else {
+            return 0;
+        };
+        let crafters = shop.crafters();
+        self.citizens
+            .iter()
+            .filter(|&(id, c)| {
+                self.allowed_labors(id).contains(Labors::CRAFTING)
+                    && crafters.admits(id, c.skills.level(Labors::CRAFTING))
+            })
+            .count()
     }
 
     /// The stockpile tiles joined to `p` side by side on its level, or
@@ -407,15 +624,15 @@ impl World {
 
     /// Drops crafts still on the way to input their workshop no longer
     /// takes from.
-    fn release_unlinked_fetches(&mut self) {
+    pub(super) fn release_unlinked_fetches(&mut self) {
         let hit: Vec<CitizenId> = self
             .citizens
             .iter()
             .filter(|(_, c)| {
                 c.craft.is_some_and(|craft| {
-                    craft.fetch.is_some_and(|f| {
-                        !f.carrying && !self.workshops[&craft.shop].takes_from(f.from)
-                    })
+                    craft
+                        .fetch
+                        .is_some_and(|f| !f.carrying && !self.input_ok(craft.shop, f.from))
                 })
             })
             .map(|(id, _)| id)
@@ -620,9 +837,9 @@ impl World {
             let shop = &self.workshops[&p];
             let (recipe, supplied, held) = (shop.recipe(), shop.supplied(), shop.held);
             let wants_barrel = shop.wants_barrel();
-            let allowed = shop.allowed.clone();
-            let take_from = shop.take_from.clone();
-            if !waiting.any_in(region) || !self.admits_waiting(&allowed, region, &waiting) {
+            let crafters = shop.crafters();
+            let limit = self.input_limit(p);
+            if !waiting.any_in(region) || !self.admits_waiting(&crafters, region, &waiting) {
                 continue;
             }
             let (meet, fetch, barrel) = if supplied && wants_barrel {
@@ -649,7 +866,7 @@ impl World {
                 (p, None, None)
             } else {
                 let input = recipe.input;
-                if !self.input_in(&self.workshops[&p], region, input, &supplies) {
+                if !self.input_in(limit.as_ref(), region, input, &supplies) {
                     continue;
                 }
                 let mut path = std::mem::take(&mut self.scratch_path);
@@ -657,7 +874,7 @@ impl World {
                 let found = self.supply_for(
                     p,
                     |m| if m == input { want } else { 0 },
-                    |q| take_from.is_empty() || take_from.contains(&q),
+                    |q| limit.as_ref().is_none_or(|tiles| tiles.contains(&q)),
                     &mut path,
                 );
                 self.scratch_path = path;
@@ -665,11 +882,9 @@ impl World {
                 *supplies.get_mut(&(region, input)).expect("counted") -= u32::from(fetch.amount);
                 (fetch.from, Some(fetch), None)
             };
-            let found = if allowed.is_empty() {
-                self.nearest_waiting_for(p, meet, &mut waiting)
-            } else {
-                self.nearest_allowed(p, meet, &allowed, &mut waiting)
-            };
+            let found = self.nearest_fit(p, meet, &mut waiting, |cid, c| {
+                crafters.admits(cid, c.skills.level(Labors::CRAFTING))
+            });
             let Some((cid, path)) = found else {
                 continue;
             };
@@ -692,18 +907,18 @@ impl World {
     }
 
     /// Whether `input` can be had for the workshop: unreserved in the
-    /// region, or on a stockpile tile it takes from.
+    /// region, or on a tile of its input limit.
     fn input_in(
         &self,
-        shop: &Workshop,
+        limit: Option<&BTreeSet<Pos>>,
         region: u32,
         input: MaterialId,
         supplies: &BTreeMap<(u32, MaterialId), u32>,
     ) -> bool {
-        if shop.take_from.is_empty() {
+        let Some(tiles) = limit else {
             return supplies.get(&(region, input)).is_some_and(|&l| l > 0);
-        }
-        shop.take_from.iter().any(|q| {
+        };
+        tiles.iter().any(|q| {
             self.piles
                 .get(q)
                 .is_some_and(|pile| pile.material == input && pile.amount > pile.reserved)
@@ -726,8 +941,15 @@ impl World {
         if shop.held > 0 {
             return shop.allows(now);
         }
+        let limit = self.input_limit(p);
         let pick = (0..count).map(|step| (now + step) % count).find(|&i| {
-            shop.allows(i) && self.input_in(shop, region, shop.kind.recipes()[i].input, supplies)
+            shop.allows(i)
+                && self.input_in(
+                    limit.as_ref(),
+                    region,
+                    shop.kind.recipes()[i].input,
+                    supplies,
+                )
         });
         let Some(pick) = pick else {
             return false;
@@ -779,7 +1001,7 @@ impl World {
                 let shop = &self.workshops[&craft.shop];
                 let (recipe, held) = (shop.recipe(), shop.held);
                 if !shop.supplied() {
-                    let take_from = shop.take_from.clone();
+                    let limit = self.input_limit(craft.shop);
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
                     let input = recipe.input;
@@ -787,7 +1009,7 @@ impl World {
                     let found = self.supply_for(
                         at,
                         |m| if m == input { want } else { 0 },
-                        |q| take_from.is_empty() || take_from.contains(&q),
+                        |q| limit.as_ref().is_none_or(|tiles| tiles.contains(&q)),
                         &mut path,
                     );
                     self.citizens.get_mut(cid).expect("live").path = path;
@@ -923,20 +1145,25 @@ impl World {
         }
     }
 
-    /// Whether a citizen the profile admits waits in `region`. An open
-    /// profile admits anyone.
-    fn admits_waiting(
-        &self,
-        allowed: &BTreeSet<CitizenId>,
-        region: u32,
-        waiting: &Waiting,
-    ) -> bool {
-        allowed.is_empty()
-            || allowed.iter().any(|&cid| {
-                self.citizens.get(cid).is_some_and(|c| {
-                    waiting.holds(c.pos, cid) && self.reach.region(&self.map, c.pos) == Some(region)
-                })
-            })
+    /// Whether a citizen the profile and skill range admit waits in
+    /// `region`. A bench open to everyone admits anyone.
+    fn admits_waiting(&self, crafters: &Crafters, region: u32, waiting: &Waiting) -> bool {
+        if crafters.open() {
+            return true;
+        }
+        let fits = |cid: CitizenId, c: &Citizen| {
+            crafters.admits(cid, c.skills.level(Labors::CRAFTING))
+                && waiting.holds(c.pos, cid)
+                && self.reach.region(&self.map, c.pos) == Some(region)
+        };
+        if crafters.allowed.is_empty() {
+            self.citizens.iter().any(|(cid, c)| fits(cid, c))
+        } else {
+            crafters
+                .allowed
+                .iter()
+                .any(|&cid| self.citizens.get(cid).is_some_and(|c| fits(cid, c)))
+        }
     }
 
     /// A workshop record for every workshop piece and no other, input
@@ -948,6 +1175,12 @@ impl World {
         for (&p, piece) in &self.furniture {
             let kind = match piece {
                 Furniture::Workshop(kind) => Some(*kind),
+                Furniture::Annex => {
+                    if self.workshop_at(p).is_none() {
+                        return Err(p);
+                    }
+                    None
+                }
                 _ => None,
             };
             if self.workshops.get(&p).map(|w| w.kind) != kind {
@@ -998,7 +1231,7 @@ impl World {
                         }
                     })
                     && craft.fetch.is_none_or(|f| {
-                        (f.carrying || w.takes_from(f.from))
+                        (f.carrying || self.input_ok(craft.shop, f.from))
                             && f.amount > 0
                             && f.material == recipe.input
                             && w.held + f.amount <= recipe.cost
