@@ -86,7 +86,7 @@ impl World {
                 continue;
             }
             let roll = hash(self.tick ^ REVEL_SALT, 40, i64::from(cid.index()), 0);
-            if roll % 3 != 0 {
+            if !roll.is_multiple_of(3) {
                 continue;
             }
             let start = c.pos;

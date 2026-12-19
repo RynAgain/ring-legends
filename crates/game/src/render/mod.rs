@@ -538,7 +538,7 @@ pub fn draw_level(art: &dyn Art, map: &Map, decor: &[Decor], z: i32, out: &mut [
     let row = (sx * art.px()) as usize;
     assert_eq!(out.len(), row * (sy * art.px()) as usize * 4);
     let tiles = (0..sy).flat_map(|y| (0..sx).map(move |x| (x, y, x, y)));
-    draw_tiles(art, map, decor, z, false, tiles, row, out);
+    draw_tiles(art, map, decor, (z, false), tiles, row, out);
 }
 
 /// Draws one chunk column of level `z` into `out`, which holds
@@ -557,7 +557,7 @@ pub fn draw_chunk(
     assert_eq!(out.len(), row * row * 4);
     let tiles = (0..CHUNK)
         .flat_map(|ly| (0..CHUNK).map(move |lx| (cx * CHUNK + lx, cy * CHUNK + ly, lx, ly)));
-    draw_tiles(art, map, decor, z, deep, tiles, row, out);
+    draw_tiles(art, map, decor, (z, deep), tiles, row, out);
 }
 
 /// How much darker the level two below is drawn, in percent, and how many
@@ -571,8 +571,7 @@ fn draw_tiles(
     art: &dyn Art,
     map: &Map,
     decor: &[Decor],
-    z: i32,
-    deep: bool,
+    (z, deep): (i32, bool),
     tiles: impl Iterator<Item = (i32, i32, i32, i32)>,
     row: usize,
     out: &mut [u8],

@@ -396,7 +396,7 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
         return;
     }
     let year = atlas.people.year;
-    let (att_realm, def_realm) = if war.battles % 2 == 0 {
+    let (att_realm, def_realm) = if war.battles.is_multiple_of(2) {
         (war.a, war.b)
     } else {
         (war.b, war.a)
@@ -467,7 +467,7 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
         },
     );
     if slain.is_some() {
-        seated.extend(crate::rule::succeed(&mut atlas.people, &mut atlas.factions));
+        seated.extend(crate::rule::succeed(atlas.people, atlas.factions));
     }
     let decisive = sa > 2.0 * sd;
     let seat = atlas.factions[usize::from(def_realm)].towns[0] == defender;
@@ -598,7 +598,7 @@ fn betrayals(atlas: &mut Realms, rng: &mut Rng, seated: &mut Vec<Succeeded>) {
             },
         );
         let faction = &mut atlas.factions[usize::from(realm)];
-        crate::rule::take_seat(&mut atlas.people, faction, realm, victim, traitor);
+        crate::rule::take_seat(atlas.people, faction, realm, victim, traitor);
         seated.push(Succeeded {
             faction: realm,
             old: victim,
@@ -687,7 +687,7 @@ fn settle_seat(atlas: &mut Realms, rng: &mut Rng, realm: FactionId, seat: Settle
         .collect();
     others.sort_by_key(|&t| (apart(here, &atlas.settlements[usize::from(t)]), t));
     for from in others {
-        let Some(household) = household_to_send(&atlas.factions, &atlas.people, from, rng) else {
+        let Some(household) = household_to_send(atlas.factions, atlas.people, from, rng) else {
             continue;
         };
         for who in household {
@@ -721,7 +721,7 @@ fn reclaim_ruins(atlas: &mut Realms, rng: &mut Rng) {
         if near > FOUNDING_REACH {
             continue;
         }
-        let Some(household) = household_to_send(&atlas.factions, &atlas.people, from, rng) else {
+        let Some(household) = household_to_send(atlas.factions, atlas.people, from, rng) else {
             continue;
         };
         for &who in &household {

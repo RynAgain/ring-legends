@@ -277,7 +277,7 @@ impl State {
             Act::Clear => self.clear_search(),
             Act::Toggle(group) => {
                 self.hidden ^= group.bit();
-                self.to_top();
+                self.scroll_to_top();
             }
             Act::Earlier => self.scroll_by(-(PAGE as i32), names, colony),
             Act::Later => self.scroll_by(PAGE as i32, names, colony),
@@ -344,10 +344,10 @@ impl State {
     pub fn clear_search(&mut self) {
         self.query.clear();
         self.focused = false;
-        self.to_top();
+        self.scroll_to_top();
     }
 
-    fn to_top(&mut self) {
+    fn scroll_to_top(&mut self) {
         self.frames
             .last_mut()
             .expect("a page is always open")
@@ -364,7 +364,7 @@ impl State {
             Key::Escape => self.clear_search(),
             Key::Backspace => {
                 self.query.pop();
-                self.to_top();
+                self.scroll_to_top();
             }
             _ => {
                 for c in key.text.iter().flat_map(|t| t.chars()) {
@@ -372,7 +372,7 @@ impl State {
                         self.query.push(c);
                     }
                 }
-                self.to_top();
+                self.scroll_to_top();
             }
         }
     }
