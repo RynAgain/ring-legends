@@ -653,7 +653,7 @@ mod tests {
         let child = reg
             .living()
             .into_iter()
-            .find(|&id| (3..sim::ADULT_AGE).contains(&reg.get(id).age(reg.year)))
+            .find(|&id| (3..sim::Folk::Men.adult_age()).contains(&reg.get(id).age(reg.year)))
             .unwrap();
         w.submit(Command::SpawnPerson {
             at: Pos::new(10, 10, Z),

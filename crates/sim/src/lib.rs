@@ -37,9 +37,8 @@ pub use history::{Entry, Happened, History, Names, Seg, Subject, plain};
 pub use map::{CHUNK, Map};
 pub use party::{Party, PartyId, Purpose, Shelter};
 pub use people::{
-    ADULT_AGE, Allegiance, DAY_TICKS, DAYS_PER_YEAR, FARMING_AGE, Folk, Gone, HAULING_AGE,
-    HISTORY_LENGTHS, HISTORY_YEARS, Home, LifeStage, OLD_AGE, PAIRING_AGE, PREGNANCY_TICKS, Person,
-    PersonId, Register, Sex, TOWN_ROOM, YEAR_TICKS,
+    Allegiance, DAY_TICKS, DAYS_PER_YEAR, Folk, Gone, HISTORY_LENGTHS, HISTORY_YEARS, Home,
+    LifeStage, PREGNANCY_TICKS, Person, PersonId, Register, Sex, TOWN_ROOM, YEAR_TICKS,
 };
 pub use pos::Pos;
 pub use replay::Replay;

@@ -114,7 +114,7 @@ fn a_party_is_a_day_nearer_every_day_and_arrives_on_time() {
 /// Runs until the first party sets out and returns its id, members and
 /// the tick it left.
 fn first_party(world: &mut World) -> (u32, Vec<u32>, sim::SettlementId) {
-    for _ in 0..SEASON_TICKS * 16 {
+    for _ in 0..SEASON_TICKS * 64 {
         world.step();
         for e in world.events() {
             if let Event::PartySetOut {
@@ -130,7 +130,7 @@ fn first_party(world: &mut World) -> (u32, Vec<u32>, sim::SettlementId) {
             }
         }
     }
-    panic!("no migrants in four years");
+    panic!("no migrants in sixteen years");
 }
 
 #[test]

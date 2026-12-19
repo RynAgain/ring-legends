@@ -104,19 +104,19 @@ impl Labors {
 
     /// The labors open to someone of `age`: hauling and farming for older
     /// children, everything for adults (see 13).
-    pub fn for_age(age: i32) -> Labors {
+    pub fn for_age(folk: crate::Folk, age: i32) -> Labors {
         match age {
-            ..crate::HAULING_AGE => Labors::NONE,
-            crate::HAULING_AGE..crate::FARMING_AGE => Labors::HAULING,
-            crate::FARMING_AGE..crate::ADULT_AGE => Labors::HAULING.with(Labors::FARMING),
+            _ if age < folk.hauling_age() => Labors::NONE,
+            _ if age < folk.farming_age() => Labors::HAULING,
+            _ if age < folk.adult_age() => Labors::HAULING.with(Labors::FARMING),
             _ => Labors::ALL,
         }
     }
 
     /// What a new citizen of `age` starts with: nothing for a child, who
     /// is set to work by hand.
-    pub fn starting(age: i32) -> Labors {
-        if age < crate::ADULT_AGE {
+    pub fn starting(folk: crate::Folk, age: i32) -> Labors {
+        if age < folk.adult_age() {
             Labors::NONE
         } else {
             Labors::default()

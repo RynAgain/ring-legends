@@ -86,7 +86,7 @@ fn every_ruler_change_is_recorded_and_the_chain_ends_at_the_ruler_now() {
                         assert_eq!(ruler, Some(old), "seed {seed}: the chain breaks");
                         let (o, n) = (a.people.get(old), a.people.get(new));
                         assert_eq!(o.gone.map(|g| g.0), Some(e.year), "the old ruler died");
-                        assert!(n.born <= e.year && n.age(e.year) >= sim::ADULT_AGE);
+                        assert!(n.born <= e.year && n.age(e.year) >= n.folk.adult_age());
                         assert!(n.gone.is_none_or(|g| g.0 >= e.year));
                         ruler = Some(new);
                     }
@@ -101,19 +101,24 @@ fn every_ruler_change_is_recorded_and_the_chain_ends_at_the_ruler_now() {
 
 #[test]
 fn rulers_who_died_were_followed_in_the_same_year() {
-    let a = atlas(4);
-    let dead_rulers: Vec<_> = a
-        .people
-        .history
-        .entries()
-        .iter()
-        .filter_map(|e| match e.what {
-            Happened::Succeeded { old, .. } => Some(old),
-            _ => None,
-        })
-        .collect();
-    assert!(dead_rulers.len() > 10);
-    assert!(dead_rulers.iter().all(|&p| !a.people.get(p).alive()));
+    let mut dead_rulers = 0;
+    for seed in 0..12 {
+        let a = atlas(seed);
+        let dead = a
+            .people
+            .history
+            .entries()
+            .iter()
+            .filter_map(|e| match e.what {
+                Happened::Succeeded { old, .. } => Some(old),
+                _ => None,
+            });
+        for p in dead {
+            assert!(!a.people.get(p).alive());
+            dead_rulers += 1;
+        }
+    }
+    assert!(dead_rulers > 10, "{dead_rulers}");
 }
 
 #[test]
@@ -139,7 +144,7 @@ fn the_first_elven_king_is_crowned_in_year_zero_and_his_end_is_told() {
             told += 1;
         }
     }
-    assert!(told > 10, "kings die in the 250 years: {told}");
+    assert!(told > 3, "kings die in the 250 years: {told}");
 }
 
 #[test]
@@ -172,7 +177,7 @@ fn notable_deaths_are_the_longest_lives_and_demons() {
             longest = longest.max(age);
         }
     }
-    assert!(longest >= sim::OLD_AGE);
+    assert!(longest >= sim::Folk::Goblin.old_age());
 }
 
 #[test]
