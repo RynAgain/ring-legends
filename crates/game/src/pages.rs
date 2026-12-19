@@ -413,6 +413,9 @@ fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
             },
         ),
     ];
+    if world.magma_forge(at) {
+        lines.insert(3, (None, "Fired by magma: twice as fast".to_string()));
+    }
     let mut inputs: Vec<sim::MaterialId> = shop.kind.recipes().iter().map(|r| r.input).collect();
     inputs.dedup();
     if inputs.len() > 1 {

@@ -329,6 +329,19 @@ impl World {
         self.wake_around(Liquid::Water, at);
     }
 
+    /// Takes up to `units` of magma off `at` into a casting.
+    pub(super) fn draw_magma(&mut self, at: Pos, units: u8) {
+        let held = self.magma_depth(at);
+        if held == 0 {
+            return;
+        }
+        match held.saturating_sub(units) {
+            0 => self.fluid.magma.remove(&at),
+            left => self.fluid.magma.insert(at, left),
+        };
+        self.wake_around(Liquid::Magma, at);
+    }
+
     /// Lets one unit in at each open seep that is due one.
     fn seep(&mut self) {
         if self.fluid.seeps.is_empty() {

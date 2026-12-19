@@ -121,7 +121,7 @@ pub(super) fn open_sky(map: &Map, p: Pos) -> bool {
 }
 
 impl World {
-    fn climate(&self) -> Option<Climate> {
+    pub(super) fn climate(&self) -> Option<Climate> {
         self.world_map.climate
     }
 

@@ -170,6 +170,8 @@ const FORGE: &[Recipe] = &[
     Recipe::item(material::METAL, 3, 120, ItemKind::Mail),
     Recipe::item(material::METAL, 2, 100, ItemKind::Greaves),
     Recipe::item(material::METAL, 1, 40, ItemKind::Bolt),
+    // Casting takes the magma and water beside the forge, not goods.
+    Recipe::bulk(material::WATER, 0, 100, material::OBSIDIAN, 2),
 ];
 
 const BUTCHER: &[Recipe] = &[Recipe::bulk(material::CARCASS, 1, 50, material::MEAT, 3)];
@@ -999,13 +1001,13 @@ impl World {
         }
         let limit = self.input_limit(p);
         let pick = (0..count).map(|step| (now + step) % count).find(|&i| {
+            let input = shop.kind.recipes()[i].input;
             shop.allows(i)
-                && self.input_in(
-                    limit.as_ref(),
-                    region,
-                    shop.kind.recipes()[i].input,
-                    supplies,
-                )
+                && if input == material::WATER {
+                    self.can_cast(p)
+                } else {
+                    self.input_in(limit.as_ref(), region, input, supplies)
+                }
         });
         let Some(pick) = pick else {
             return false;
@@ -1089,12 +1091,19 @@ impl World {
                     self.fetch_barrel(cid, craft);
                     return;
                 }
+                if recipe.input == material::WATER && !self.can_cast(craft.shop) {
+                    self.drop_craft(cid);
+                    return;
+                }
                 let level = self
                     .citizens
                     .get(cid)
                     .map_or(0, |c| c.skills.level(Labors::CRAFTING));
                 let maker = self.citizens.get(cid).and_then(|c| c.person);
-                let needed = self.work_ticks(cid, Labors::CRAFTING, recipe.ticks);
+                let mut needed = self.work_ticks(cid, Labors::CRAFTING, recipe.ticks);
+                if self.magma_forge(craft.shop) {
+                    needed = needed.div_ceil(2);
+                }
                 self.practice(cid, Labors::CRAFTING);
                 let shop = self.workshops.get_mut(&craft.shop).expect("live");
                 shop.progress += 1;
@@ -1107,6 +1116,9 @@ impl World {
                 shop.worker = None;
                 self.rooms_version += 1;
                 self.citizens.get_mut(cid).expect("live").craft = None;
+                if recipe.input == material::WATER {
+                    self.draw_cast(craft.shop);
+                }
                 match recipe.product {
                     Product::Bulk { material, makes } => {
                         self.goods_version += 1;
