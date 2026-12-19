@@ -1442,10 +1442,12 @@ mod tests {
 
     #[test]
     fn a_child_of_any_folk_who_would_die_is_spirited_away() {
-        let mut r = Register::default();
-        r.people = vec![born_at(Folk::Elf, 0), born_at(Folk::Goblin, 0)];
-        r.kids = vec![0, 0];
-        r.year = 20;
+        let mut r = Register {
+            people: vec![born_at(Folk::Elf, 0), born_at(Folk::Goblin, 0)],
+            kids: vec![0, 0],
+            year: 20,
+            ..Default::default()
+        };
         r.end(0, Gone::Died);
         r.end(1, Gone::Died);
         assert_eq!(r.get(0).gone, Some((20, Gone::SpiritedAway)));

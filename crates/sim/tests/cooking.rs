@@ -166,3 +166,72 @@ fn thirsty_citizens_drink_brew() {
     assert!(run(&mut w, 6_000, drank));
     assert_eq!(on_ground(&w, material::BREW), 4);
 }
+
+fn brew_in_barrels(w: &World) -> u32 {
+    w.items().iter().map(|(_, i)| u32::from(i.brew)).sum()
+}
+
+#[test]
+fn a_refused_ingredient_is_skipped_for_the_next_recipe_and_seeds_are_not_ingredients() {
+    let mut w = world();
+    goods(&mut w, Pos::new(2, 2, Z), material::SUNROOT, 2);
+    goods(&mut w, Pos::new(2, 3, Z), material::DIMCAP, 2);
+    barrel(&mut w, Pos::new(3, 2, Z));
+    let at = Pos::new(5, 5, Z);
+    workshop(&mut w, at, WorkshopKind::Brewery, 0);
+    w.submit(Command::SetIngredient {
+        at,
+        material: material::SUNROOT_SEED,
+        allowed: false,
+    });
+    w.apply_pending();
+    assert!(
+        w.workshops()[&at].refused.is_empty(),
+        "a seed is no ingredient"
+    );
+    w.submit(Command::SetIngredient {
+        at,
+        material: material::SUNROOT,
+        allowed: false,
+    });
+    w.apply_pending();
+    assert_eq!(w.workshops()[&at].refused.len(), 1);
+    assert!(run(&mut w, 1_000, crafted));
+    assert_eq!(brew_in_barrels(&w), 2, "dimcap was brewed instead");
+    assert_eq!(on_ground(&w, material::SUNROOT), 2, "sunroot was left");
+    w.submit(Command::SetIngredient {
+        at,
+        material: material::SUNROOT,
+        allowed: true,
+    });
+    w.apply_pending();
+    assert!(w.workshops()[&at].refused.is_empty());
+}
+
+#[test]
+fn a_brewed_barrel_counts_as_stock_and_each_drink_takes_one_from_it() {
+    let mut w = world();
+    goods(&mut w, Pos::new(2, 2, Z), material::SUNROOT, 2);
+    barrel(&mut w, Pos::new(3, 2, Z));
+    workshop(&mut w, Pos::new(5, 5, Z), WorkshopKind::Brewery, 0);
+    assert!(run(&mut w, 1_000, crafted));
+    assert_eq!(w.stock(material::BREW), 3);
+    assert_eq!(
+        on_ground(&w, material::BREW),
+        0,
+        "the brew is in the barrel"
+    );
+    let drank = |e: &Event| {
+        matches!(
+            e,
+            Event::NeedMet {
+                need: Need::Thirst,
+                ..
+            }
+        )
+    };
+    assert!(run(&mut w, 8_000, drank));
+    assert_eq!(brew_in_barrels(&w), 2, "one brew a drink");
+    assert_eq!(w.stock(material::BREW), 2);
+    assert_eq!(w.item_count(ItemKind::Barrel, material::WOOD), 1);
+}

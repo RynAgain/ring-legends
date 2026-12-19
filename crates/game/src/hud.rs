@@ -1071,3 +1071,16 @@ pub(crate) fn info_text(sim: &Sim, view: &View) -> String {
     lines.retain(|l| !l.is_empty());
     lines.join("\n")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::phrases;
+
+    #[test]
+    fn phrases_split_on_commas_but_keep_brackets_whole() {
+        assert_eq!(phrases("a, b, c"), ["A", "B", "C"]);
+        assert_eq!(phrases("a (x, y), b"), ["A (x, y)", "B"]);
+        assert_eq!(phrases("one   two"), ["One", "Two"]);
+        assert_eq!(phrases("solo"), ["Solo"]);
+    }
+}

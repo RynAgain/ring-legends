@@ -258,3 +258,74 @@ fn digging_out_the_last_bin_clears_its_scraps_and_errands() {
     assert!(w.citizens().iter().all(|(_, c)| c.compost.is_none()));
     run(&mut w, 200);
 }
+
+fn errand_citizen(w: &World, kind: sim::CompostKind) -> Option<sim::CitizenId> {
+    w.citizens()
+        .iter()
+        .find(|(_, c)| c.compost.is_some_and(|k| k.kind == kind))
+        .map(|(id, _)| id)
+}
+
+/// Runs a cave with a stocked bin until a citizen has an errand of `kind`.
+fn errand_of(w: &mut World, kind: sim::CompostKind) -> sim::CitizenId {
+    until(w, 20000, |w| errand_citizen(w, kind).is_some());
+    errand_citizen(w, kind).unwrap()
+}
+
+#[test]
+fn dropping_a_plot_or_an_order_or_a_labor_gives_the_taken_stock_back() {
+    let order = |w: &mut World| {
+        w.submit(Command::SetFarm {
+            area: Area::single(at(5)),
+            on: true,
+        });
+        w.submit(Command::SetFertilize {
+            area: Area::single(at(5)),
+            on: true,
+        });
+        w.submit(Command::SpreadSoil {
+            area: Area::single(at(8)),
+            on: true,
+        });
+        w.apply_pending();
+    };
+
+    let mut w = rotting_cave_of(&[5]);
+    until(&mut w, 12000, stocked);
+    order(&mut w);
+    let cid = errand_of(&mut w, sim::CompostKind::Fertilizer);
+    let (taken, _) = w.compost_stock();
+    w.submit(Command::SetFarm {
+        area: Area::single(at(5)),
+        on: false,
+    });
+    run(&mut w, 2);
+    assert!(w.citizens().get(cid).unwrap().compost.is_none());
+    assert_eq!(w.compost_stock().0, taken + 1, "the fertilizer is back");
+
+    let mut w = rotting_cave_of(&[5]);
+    until(&mut w, 12000, stocked);
+    order(&mut w);
+    let cid = errand_of(&mut w, sim::CompostKind::Soil);
+    let (_, taken) = w.compost_stock();
+    w.submit(Command::SpreadSoil {
+        area: Area::single(at(8)),
+        on: false,
+    });
+    run(&mut w, 2);
+    assert!(w.citizens().get(cid).unwrap().compost.is_none());
+    assert_eq!(w.compost_stock().1, taken + 1, "the soil is back");
+
+    let mut w = rotting_cave_of(&[5]);
+    until(&mut w, 12000, stocked);
+    order(&mut w);
+    let cid = errand_of(&mut w, sim::CompostKind::Fertilizer);
+    let (taken, _) = w.compost_stock();
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: sim::Labors::NONE,
+    });
+    run(&mut w, 2);
+    assert!(w.citizens().get(cid).unwrap().compost.is_none());
+    assert_eq!(w.compost_stock().0, taken + 1, "a labor off returns it");
+}

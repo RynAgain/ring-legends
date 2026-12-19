@@ -8497,4 +8497,216 @@ mod tests {
         let viewport = wrapper[0];
         scroll::assert_has_bar(&mut world, viewport);
     }
+
+    #[test]
+    fn the_workshop_page_edits_ingredients_burrow_input_and_skill_range_by_click() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Brewery);
+        view.act(Action::Panel(Panel::Citizens));
+        open_shop_page(&mut sim, &mut view, at);
+        let shop = |sim: &Sim| sim.world.workshops()[&at].clone();
+        assert!(!shop(&sim).burrow_input);
+        click_line(&mut sim, &mut view, "Input from its burrow only");
+        assert!(shop(&sim).burrow_input);
+        let lines = side_lines(&sim, &view);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.1.starts_with("Input from its burrow only: on"))
+        );
+        assert!(shop(&sim).refused.is_empty());
+        let takes: Vec<String> = lines
+            .iter()
+            .filter(|l| l.1.starts_with("Takes ") && l.0.is_some())
+            .map(|l| l.1.clone())
+            .collect();
+        assert_eq!(takes.len(), 2, "{takes:?}");
+        assert!(takes.iter().all(|t| t.ends_with(": yes")));
+        click_line(&mut sim, &mut view, &takes[0].replace(": yes", ""));
+        assert_eq!(shop(&sim).refused.len(), 1);
+        click_line(&mut sim, &mut view, &takes[0].replace(": yes", ""));
+        assert!(shop(&sim).refused.is_empty());
+        let before = shop(&sim);
+        click_line(&mut sim, &mut view, "Raise least skill");
+        assert_eq!(
+            shop(&sim).min_skill,
+            (before.min_skill + 1).min(sim::MAX_LEVEL)
+        );
+        click_line(&mut sim, &mut view, "Lower least skill");
+        assert_eq!(shop(&sim).min_skill, before.min_skill);
+        click_line(&mut sim, &mut view, "Lower most skill");
+        assert_eq!(shop(&sim).max_skill, before.max_skill.saturating_sub(1));
+        click_line(&mut sim, &mut view, "Raise most skill");
+        assert_eq!(shop(&sim).max_skill, before.max_skill);
+        let lines = side_lines(&sim, &view);
+        assert!(lines.iter().any(|l| l.1.starts_with("Crafting skill: ")));
+    }
+
+    #[test]
+    fn every_category_opens_its_tray_and_the_build_tray_hides_extra_workshops() {
+        let world = new_sim(1, AREA).world;
+        for &(category, ..) in &CATEGORIES {
+            let mut view = test_view();
+            view.act(Action::Category(category));
+            assert_eq!(view.category, Some(category));
+            let shown = CATEGORIES
+                .iter()
+                .find(|c| c.0 == category)
+                .unwrap()
+                .2
+                .iter()
+                .filter(|&&(t, _)| view.shown(&world, Action::Pick(t)))
+                .count();
+            assert!(shown > 0, "{category:?} shows nothing");
+            view.act(Action::Category(category));
+            assert_eq!(view.category, None, "a second click closes it");
+        }
+        let mut view = test_view();
+        view.act(Action::Category(Category::Build));
+        assert!(view.shown(&world, Action::MoreShops));
+        let count = |view: &View| {
+            PIECES
+                .iter()
+                .filter(|&&p| view.shown(&world, Action::Pick(Tool::Build(p))))
+                .count()
+        };
+        let few = count(&view);
+        view.act(Action::MoreShops);
+        assert!(view.more_shops);
+        assert_eq!(count(&view), few + extra_shops());
+        view.act(Action::MoreShops);
+        assert!(!view.more_shops);
+        assert_eq!(count(&view), few);
+        view.act(Action::Category(Category::Dig));
+        assert!(!view.shown(&world, Action::MoreShops));
+    }
+
+    #[test]
+    fn every_tool_is_reachable_from_a_tray() {
+        let tools: Vec<Tool> = CATEGORIES
+            .iter()
+            .flat_map(|c| c.2.iter())
+            .map(|t| t.0)
+            .collect();
+        for tool in [
+            Tool::Fertilize(true),
+            Tool::Fertilize(false),
+            Tool::Soil(true),
+            Tool::Soil(false),
+            Tool::Zone(Some(ZoneKind::Hospital)),
+            Tool::Build(Piece::Furniture(Furniture::CompostBin)),
+        ] {
+            assert!(tools.contains(&tool), "{tool:?} has no button");
+        }
+        for &(tool, _) in CATEGORIES.iter().flat_map(|c| c.2.iter()) {
+            assert!(tool.category().is_some(), "{tool:?}");
+        }
+        let land = CATEGORIES
+            .iter()
+            .find(|c| c.2.iter().any(|t| t.0 == Tool::Soil(true)))
+            .unwrap();
+        assert_eq!(land.0, Category::Zones);
+    }
+
+    #[test]
+    fn the_menu_holds_its_buttons_and_esc_opens_and_closes_it() {
+        let names: Vec<Action> = menu_buttons().iter().map(|b| b.0).collect();
+        for want in [
+            Action::QuickSave,
+            Action::QuickLoad,
+            Action::Panel(Panel::Settings),
+            Action::ToggleHelp,
+            Action::ToTitle,
+        ] {
+            assert!(names.contains(&want), "{want:?}");
+        }
+        let mut view = test_view();
+        view.act(Action::Menu);
+        assert!(view.menu);
+        view.act(Action::Back);
+        assert!(!view.menu);
+        view.act(Action::Menu);
+        view.act(Action::Menu);
+        assert!(!view.menu);
+        view.act(Action::Menu);
+        view.act(Action::Tool(Tool::Dig(DigKind::Floor)));
+        view.act(Action::Back);
+        assert!(!view.menu, "Esc closes the menu first");
+        assert_eq!(view.tool, Tool::Dig(DigKind::Floor));
+    }
+
+    #[test]
+    fn a_citizen_row_opens_the_card_and_close_clears_it() {
+        let sim = new_sim(1, AREA);
+        let mut view = test_view();
+        assert!(hud::card(&sim, &view).is_none());
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        view.act(Action::SelectCitizen(id));
+        let card = hud::card(&sim, &view).expect("a card");
+        assert!(!card.name.is_empty());
+        assert!(card.debug.is_empty(), "debug is off");
+        view.act(Action::ToggleDebug);
+        assert!(!hud::card(&sim, &view).unwrap().debug.is_empty());
+        view.act(Action::CloseCard);
+        assert!(hud::card(&sim, &view).is_none());
+    }
+
+    #[test]
+    fn the_doctor_button_toggles_the_selected_citizen() {
+        let mut sim = new_sim(1, AREA);
+        let mut view = test_view();
+        assert_eq!(view.world_command(Action::ToggleDoctor, &sim.world), None);
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        view.selected = Some(id);
+        for on in [true, false] {
+            let command = view
+                .world_command(Action::ToggleDoctor, &sim.world)
+                .unwrap();
+            assert_eq!(command, Command::SetDoctor { citizen: id, on });
+            sim.world.submit(command);
+            sim.world.apply_pending();
+            assert_eq!(sim.world.citizens().get(id).unwrap().doctor, on);
+        }
+    }
+
+    #[test]
+    fn the_hospital_zone_button_paints_a_hospital() {
+        let mut view = test_view();
+        let area = Area::new(Pos::new(0, 0, 0), Pos::new(1, 1, 0));
+        view.act(Action::Pick(Tool::Zone(Some(ZoneKind::Hospital))));
+        assert!(view.tool.drags());
+        assert_eq!(
+            view.command(area),
+            Some(Command::SetZone {
+                area,
+                zone: Some(ZoneKind::Hospital)
+            })
+        );
+    }
+
+    #[test]
+    fn f12_toggles_debug_and_the_key_table_has_forty_nine_bindings() {
+        assert_eq!(KEYS.len(), 49);
+        assert!(
+            KEYS.iter()
+                .any(|k| (k.1, k.2) == (KeyCode::F12, Action::ToggleDebug))
+        );
+        let mut view = test_view();
+        assert!(!view.debug);
+        view.act(Action::ToggleDebug);
+        assert!(view.debug);
+        view.act(Action::ToggleDebug);
+        assert!(!view.debug);
+    }
+
+    #[test]
+    fn opening_build_after_shift_x_leaves_the_select_tool() {
+        let mut view = test_view();
+        view.act(Action::Tool(Tool::Fell(true)));
+        assert_eq!(view.tool, Tool::Fell(true));
+        view.act(Action::Category(Category::Build));
+        assert_eq!(view.category, Some(Category::Build));
+        assert_eq!(view.tool, Tool::Select);
+    }
 }
