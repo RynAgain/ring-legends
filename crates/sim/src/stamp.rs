@@ -26,6 +26,14 @@
 //! `b` and `d` are bedroom and dormitory, upper case with a bed, `x` is a
 //! bed in neither and `.` is nothing. Each connected patch of one zone
 //! kind on a level places as one zone over the box around it.
+//!
+//! A level may also have a `floors` grid, `f` for a floor or roof to
+//! build and `.` for nothing:
+//!
+//! ```text
+//! floors 0
+//! fff
+//! ```
 
 use std::collections::BTreeMap;
 
@@ -42,6 +50,8 @@ pub struct Cell {
     /// Built once the dig is done.
     pub furniture: Option<Furniture>,
     pub zone: Option<ZoneKind>,
+    /// A floor or roof to build, where it can be held up.
+    pub floor: bool,
 }
 
 impl Cell {
@@ -55,11 +65,16 @@ impl Cell {
             stockpile: false,
             furniture: None,
             zone: None,
+            floor: false,
         }
     }
 
     fn empty(self) -> bool {
-        self.dig.is_none() && !self.stockpile && self.furniture.is_none() && self.zone.is_none()
+        self.dig.is_none()
+            && !self.stockpile
+            && self.furniture.is_none()
+            && self.zone.is_none()
+            && !self.floor
     }
 
     fn has_room(self) -> bool {
@@ -177,10 +192,12 @@ impl Stamp {
         let (w, h, d) = self.size();
         let mut grid = vec![b'.'; (w * h * d) as usize];
         let mut rooms = grid.clone();
+        let mut floors = grid.clone();
         for c in &self.cells {
             let i = ((-c.dz * h + c.dy) * w + c.dx) as usize;
             grid[i] = cell_char(c.dig, c.stockpile);
             rooms[i] = room_char(c.furniture, c.zone);
+            floors[i] = if c.floor { b'f' } else { b'.' };
         }
         let level_of = |level: i32| (level * h * w) as usize..((level + 1) * h * w) as usize;
         let rows = |out: &mut String, cells: &[u8]| {
@@ -197,6 +214,10 @@ impl Stamp {
                 out += &format!("rooms {}\n", -level);
                 rows(&mut out, &rooms[level_of(level)]);
             }
+            if self.cells.iter().any(|c| c.dz == -level && c.floor) {
+                out += &format!("floors {}\n", -level);
+                rows(&mut out, &floors[level_of(level)]);
+            }
         }
         out
     }
@@ -211,19 +232,23 @@ impl Stamp {
         };
         let mut cells: BTreeMap<(i32, i32, i32), Cell> = BTreeMap::new();
         let mut level = None;
-        let mut rooms = false;
+        let mut grid = Grid::Digs;
         let mut row = 0;
         for (i, line) in lines {
-            let header = [("level ", false), ("rooms ", true)]
-                .into_iter()
-                .find_map(|(prefix, r)| Some((line.strip_prefix(prefix)?, r)));
-            if let Some((z, r)) = header {
+            let header = [
+                ("level ", Grid::Digs),
+                ("rooms ", Grid::Rooms),
+                ("floors ", Grid::Floors),
+            ]
+            .into_iter()
+            .find_map(|(prefix, g)| Some((line.strip_prefix(prefix)?, g)));
+            if let Some((z, g)) = header {
                 level = Some(
                     z.trim()
                         .parse::<i32>()
                         .map_err(|_| format!("line {}: bad level", i + 1))?,
                 );
-                rooms = r;
+                grid = g;
                 row = 0;
                 continue;
             }
@@ -235,15 +260,30 @@ impl Stamp {
                 let bad = || format!("line {}: unknown cell {ch:?}", i + 1);
                 let key = (dx as i32, row, dz);
                 let cell = cells.entry(key).or_insert(Cell::at(key.0, key.1, key.2));
-                if rooms {
-                    (cell.furniture, cell.zone) = parse_room(ch).ok_or_else(bad)?;
-                } else {
-                    (cell.dig, cell.stockpile) = parse_cell(ch).ok_or_else(bad)?;
+                match grid {
+                    Grid::Rooms => (cell.furniture, cell.zone) = parse_room(ch).ok_or_else(bad)?,
+                    Grid::Floors => cell.floor = parse_floor(ch).ok_or_else(bad)?,
+                    Grid::Digs => (cell.dig, cell.stockpile) = parse_cell(ch).ok_or_else(bad)?,
                 }
             }
             row += 1;
         }
         Stamp::new(name.trim(), cells.into_values()).ok_or_else(|| "stamp has no cells".into())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Grid {
+    Digs,
+    Rooms,
+    Floors,
+}
+
+fn parse_floor(ch: char) -> Option<bool> {
+    match ch {
+        '.' | ' ' => Some(false),
+        'f' => Some(true),
+        _ => None,
     }
 }
 
@@ -406,6 +446,17 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn floors_round_trip_and_turn_with_the_digs() {
+        let stamp = Stamp::from_text("stamp Deck\nlevel 0\nm.\nfloors 0\n.f\nff\n").unwrap();
+        assert_eq!(stamp.cells().iter().filter(|c| c.floor).count(), 3);
+        assert_eq!(Stamp::from_text(&stamp.to_text()), Ok(stamp.clone()));
+        let turned = stamp.rotated();
+        assert_eq!(turned.rotated().rotated().rotated(), stamp);
+        assert_eq!(turned.cells().iter().filter(|c| c.floor).count(), 3);
+        assert!(Stamp::from_text("stamp A\nlevel 0\nm\nfloors 0\nq\n").is_err());
     }
 
     #[test]

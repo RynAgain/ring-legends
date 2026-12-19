@@ -192,6 +192,14 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             }
             None => format!(", farm plot for {crop}, to plant"),
             Some(c) if c.ripe() => format!(", ripe {}", crop_name(c.kind)),
+            Some(c) if world.crop_stalled(p) => format!(
+                ", {} stalled {}",
+                crop_name(c.kind),
+                match c.kind {
+                    sim::CropKind::Sunroot => "under a roof",
+                    sim::CropKind::Dimcap => "in the open",
+                }
+            ),
             Some(c) => format!(
                 ", {} growing ({}%)",
                 crop_name(c.kind),
