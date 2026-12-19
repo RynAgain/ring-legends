@@ -1,18 +1,18 @@
-//! Built floors and roofs. A floor goes on an open tile a wall holds up:
-//! one over open air or water, or a roof over a room, which is the same
-//! piece. A floor is held up by a wall near it or by touching a floor
-//! that is, so a span grows out from the walls. What stood in the open air
-//! under it is roofed from then on.
+//! Built floors and roofs. A floor goes on an open tile that chains back
+//! to ground or a wall: one over open air or water, or a roof over a
+//! room, which is the same piece. A floor is held up by a wall, stair or
+//! ramp directly under it on dry land, or by touching a floor or solid
+//! tile on one of its four sides, so a span grows out from the shore or a
+//! wall with no limit on its length. Bridge tiles and anything under water
+//! never hold a floor. What stood in the open air under it is roofed from
+//! then on.
 
 use std::collections::BTreeSet;
 
-use super::{BUILD_MATERIALS, Site, World};
+use super::{BUILD_MATERIALS, Mech, Site, World};
 use crate::{MaterialId, Piece, Pos, Shape, Tile, material};
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-
-/// How far, in tiles, a wall holds up a floor beside it.
-pub const FLOOR_SUPPORT: i32 = 3;
 
 /// What a finished floor site is made of: the block or the wood
 /// brought.
@@ -25,26 +25,28 @@ pub(super) fn floor_material(site: &Site) -> MaterialId {
 }
 
 impl World {
-    /// Whether a wall, or the top of one, stands within [`FLOOR_SUPPORT`]
-    /// tiles of `p` on its level to hold a floor there up.
-    fn wall_near(&self, p: Pos) -> bool {
-        (-FLOOR_SUPPORT..=FLOOR_SUPPORT).any(|dy| {
-            (-FLOOR_SUPPORT..=FLOOR_SUPPORT).any(|dx| {
-                let q = p.offset(dx, dy, 0);
-                let wall = |q: Pos| self.map.get(q).is_some_and(|t| t.shape() == Shape::Wall);
-                wall(q) || wall(q.down())
-            })
-        })
+    /// Whether the tile `q` can hold a floor beside or over it: solid
+    /// ground, a built floor, stair or ramp that is not a bridge and has no
+    /// standing water on top.
+    fn holds_floor(&self, q: Pos, shapes: &[Shape]) -> bool {
+        self.map.get(q).is_some_and(|t| shapes.contains(&t.shape()))
+            && !matches!(self.mechs.get(&q), Some(Mech::Bridge(_)))
+            && self
+                .map
+                .get(q.up())
+                .is_none_or(|t| t.shape() != Shape::Liquid)
     }
 
-    /// Whether `p` holds up by itself: a wall near, or a floor built
-    /// beside it on its level. Built floors stay up, so they anchor.
+    /// Whether `p` holds up by itself: a wall, stair or ramp under it on
+    /// dry land, or ground, a wall or a floor built beside it on its level.
+    /// Built floors stay up, so they anchor.
     fn floor_anchored(&self, p: Pos) -> bool {
-        self.wall_near(p)
+        self.holds_floor(p.down(), &[Shape::Wall, Shape::Stair, Shape::Ramp])
             || SIDES.iter().any(|&(dx, dy)| {
-                self.map
-                    .get(p.offset(dx, dy, 0))
-                    .is_some_and(|t| t.shape() == Shape::Floor)
+                self.holds_floor(
+                    p.offset(dx, dy, 0),
+                    &[Shape::Wall, Shape::Floor, Shape::Stair, Shape::Ramp],
+                )
             })
     }
 
@@ -277,7 +279,7 @@ mod tests {
     #[test]
     fn a_site_whose_wall_is_gone_is_dropped_with_its_blocks() {
         let wall = Pos::new(8, 8, GROUND);
-        let site = Pos::new(9, 8, GROUND + 1);
+        let site = Pos::new(8, 8, GROUND + 1);
         let mut w = walled(wall);
         w.submit(Command::PlanFloor {
             area: Area::single(site),
@@ -303,7 +305,7 @@ mod tests {
     #[test]
     fn a_floor_does_not_go_down_when_its_wall_is_gone_at_the_last_tick() {
         let wall = Pos::new(8, 8, GROUND);
-        let site = Pos::new(9, 8, GROUND + 1);
+        let site = Pos::new(8, 8, GROUND + 1);
         let mut w = walled(wall);
         w.submit(Command::SpawnCitizen {
             at: Pos::new(0, 0, GROUND),
@@ -353,7 +355,7 @@ mod tests {
     #[test]
     fn a_floor_site_and_a_wall_site_hash_apart() {
         let wall = Pos::new(8, 8, GROUND);
-        let site = Pos::new(9, 8, GROUND + 1);
+        let site = Pos::new(8, 8, GROUND + 1);
         let hash = |floor: bool| {
             let mut w = walled(wall);
             if floor {
@@ -459,7 +461,7 @@ mod tests {
         let wall = Pos::new(8, 8, GROUND);
         let mut w = walled(wall);
         w.submit(Command::PlanFloor {
-            area: Area::new(Pos::new(9, 8, GROUND + 1), Pos::new(14, 8, GROUND + 1)),
+            area: Area::new(Pos::new(8, 8, GROUND + 1), Pos::new(13, 8, GROUND + 1)),
         });
         w.apply_pending();
         assert_eq!(w.sites.len(), 6);
@@ -476,11 +478,11 @@ mod tests {
         let wall = Pos::new(8, 8, GROUND);
         let mut w = walled(wall);
         w.map.set(
-            Pos::new(15, 8, GROUND),
+            Pos::new(13, 8, GROUND),
             Tile::new(material::BLOCK, Shape::Wall).with_revealed(true),
         );
         w.submit(Command::PlanFloor {
-            area: Area::new(Pos::new(9, 8, GROUND + 1), Pos::new(14, 8, GROUND + 1)),
+            area: Area::new(Pos::new(8, 8, GROUND + 1), Pos::new(13, 8, GROUND + 1)),
         });
         w.apply_pending();
         assert_eq!(w.sites.len(), 6);
@@ -489,7 +491,7 @@ mod tests {
             w.step();
         }
         let xs: Vec<i32> = w.sites.keys().map(|p| p.x).collect();
-        assert_eq!(xs, (9..=14).collect::<Vec<_>>());
+        assert_eq!(xs, (8..=13).collect::<Vec<_>>());
     }
 
     #[test]
@@ -553,5 +555,99 @@ mod tests {
             assert_eq!(w.check_invariants(), Ok(()));
         }
         assert!(w.water_depth(p) > 0 || w.flowing_water().len() > 1);
+    }
+
+    fn lake() -> World {
+        let mut w = yard();
+        for y in 0..16 {
+            for x in 3..=12 {
+                w.map.set(
+                    Pos::new(x, y, GROUND),
+                    Tile::new(material::WATER, Shape::Liquid).with_revealed(true),
+                );
+            }
+        }
+        w
+    }
+
+    fn plan_one(w: &mut World, p: Pos) -> bool {
+        w.submit(Command::PlanFloor {
+            area: Area::single(p),
+        });
+        w.apply_pending();
+        w.sites.contains_key(&p)
+    }
+
+    fn bridge_at(w: &mut World, p: Pos, raised: bool) {
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(p),
+            kind: crate::MechKind::Bridge,
+        });
+        w.apply_pending();
+        if raised {
+            let Some(Mech::Bridge(b)) = w.mechs.get_mut(&p) else {
+                panic!("a bridge");
+            };
+            b.raised = true;
+            b.want_raised = true;
+            w.map.set(
+                p,
+                Tile::new(material::BLOCK, Shape::Wall).with_revealed(true),
+            );
+            w.reach.rebuild(&w.map);
+        }
+    }
+
+    #[test]
+    fn a_lowered_bridge_deck_does_not_hold_a_floor_beside_it() {
+        let mut w = lake();
+        bridge_at(&mut w, Pos::new(2, 8, GROUND), false);
+        assert_eq!(
+            w.map.get(Pos::new(2, 8, GROUND)).map(|t| t.shape()),
+            Some(Shape::Floor)
+        );
+        assert!(!plan_one(&mut w, Pos::new(3, 8, GROUND)));
+        assert!(plan_one(&mut w, Pos::new(3, 7, GROUND)), "the shore does");
+    }
+
+    #[test]
+    fn a_raised_bridge_does_not_hold_a_floor_beside_or_over_it() {
+        let mut w = lake();
+        let deck = Pos::new(2, 8, GROUND);
+        bridge_at(&mut w, deck, true);
+        assert_eq!(w.map.get(deck).map(|t| t.shape()), Some(Shape::Wall));
+        assert!(!plan_one(&mut w, Pos::new(3, 8, GROUND)));
+        assert!(!plan_one(&mut w, deck.up()));
+        let mut plain = lake();
+        plain.map.set(
+            deck,
+            Tile::new(material::BLOCK, Shape::Wall).with_revealed(true),
+        );
+        assert!(plan_one(&mut plain, deck.up()), "a plain wall does");
+    }
+
+    #[test]
+    fn a_bridge_over_a_built_floor_that_retracts_leaves_the_floors_standing() {
+        let mut w = lake();
+        let deck = Pos::new(2, 8, GROUND);
+        for x in 3..=5 {
+            w.lay_floor(Pos::new(x, 8, GROUND), material::BLOCK);
+        }
+        w.lay_floor(deck, material::BLOCK);
+        bridge_at(&mut w, deck, true);
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(0, 0, GROUND),
+        });
+        for _ in 0..60 {
+            w.step();
+        }
+        for x in 3..=5 {
+            assert_eq!(
+                w.map.get(Pos::new(x, 8, GROUND)).map(|t| t.shape()),
+                Some(Shape::Floor)
+            );
+        }
+        assert!(plan_one(&mut w, Pos::new(6, 8, GROUND)));
+        assert_eq!(w.check_invariants(), Ok(()));
     }
 }

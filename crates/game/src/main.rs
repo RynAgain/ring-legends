@@ -7097,7 +7097,7 @@ mod tests {
         let z = 10;
         let mut map = Map::layered(1, 1, 1, z, &mut Rng::new(1));
         map.set(
-            Pos::new(8, 4, z),
+            Pos::new(5, 4, z),
             sim::Tile::new(material::BLOCK, Shape::Wall).with_revealed(true),
         );
         let mut sim = Sim::running(World::new(map));
