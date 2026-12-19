@@ -4,6 +4,7 @@
 mod atlas;
 mod beast;
 mod command;
+mod faith;
 mod ground;
 mod history;
 mod known;
@@ -38,6 +39,7 @@ pub use atlas::{
 };
 pub use beast::{BEAST_NAMES, BeastDef, BeastKind, Megabeast};
 pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
+pub use faith::{Deity, SPHERES};
 pub use ground::{Aquifer, DEEP_LEVELS, Flora, Ground, SKY, Terrain};
 pub use history::{Entry, Happened, History, Names, Seg, Subject, plain};
 pub use known::Known;
@@ -74,20 +76,21 @@ pub use world::{
     COMPOST_TICKS, COMPOST_TRIPS_PER_PASS, CRAFT_TRIPS_PER_PASS, CROWDED, Carry, Citizen,
     CitizenId, Clean, Climate, Compost, CompostKind, Craft, Crop, CropKind, DIG_TICKS,
     ENVOY_GOODWILL, Engrave, Engraving, EnvoyOrder, Errand, Expecting, FARM_TRIPS_PER_PASS,
-    FELL_TICKS, FELL_TRIPS_PER_PASS, FERTILIZED_TICKS, FLEE_STEPS, FLEE_TREE_STEPS, FRESH_PASSES,
-    FRUIT_PER_TREE, Farm, Fell, Fetch, Forage, Furniture, GATHER, GATHER_REACH, GORE_FADE,
-    GROW_PERIOD, GROWN_AT, HARVEST_TICKS, HAUL_TRIPS_PER_PASS, HERD_CAP, HUNGRY_AT,
-    HUNT_TRIPS_PER_PASS, Habits, Haul, Housing, HousingRule, Hunt, ITEMS_PER_TILE, Item, ItemFetch,
-    ItemId, ItemKind, Job, JobId, Lever, Link, MIGRANT_CHANCE, MIGRANT_GOODWILL, MIGRANT_MAX,
-    MIGRANT_STANDING, MIGRATE_PERIOD, MOVE_TICKS, Mech, MechKind, NEEDS, Need, NeedDef, Needs,
-    PASTURE_RANGE, PERISHABLE, PICK_TICKS, PICK_TRIPS_PER_PASS, PISTON_REACH, PLANT_TICKS,
-    PRODUCE_PERIOD, Part, Perch, Piece, Pile, Piston, Plant, PlantKind, Plot, Product, Quality,
-    REGROW_DAYS, REST_PER_TICK, ROT_PERIOD, ROT_SHARE, Recipe, SAPLING_WOOD, SEASON_TICKS,
-    SEED_RANGE, SHOT_RANGE, SPREAD_TICKS, SPROUT_TRIES, STARVE_AT, STOCKPILE_CAPACITY, Scraps,
-    Season, Site, Species, Stage, Stock, TAME_TICKS, TEND_TICKS, THINK_PERIOD, TRAP_DAMAGE,
-    TRAP_RESET, TREE_LEVELS, TREE_TOP, TREE_WOOD, Trap, Tree, Violation, WAVE_WEALTH, WAVES_MAX,
-    WEALTH_FACTOR_MAX, WEALTH_FACTOR_MIN, WELL_DEPTH, WELL_REACH, WILD_CAP, Weather, Workshop,
-    WorkshopKind, World, Zone, ZoneId, ZoneKind, unit_value,
+    FELL_TICKS, FELL_TRIPS_PER_PASS, FERTILIZED_TICKS, FLEE_STEPS, FLEE_TREE_STEPS, FORSAKEN_AFTER,
+    FRESH_PASSES, FRUIT_PER_TREE, Faith, Farm, Fell, Fetch, Forage, Furniture, GATHER,
+    GATHER_REACH, GORE_FADE, GROW_PERIOD, GROWN_AT, HARVEST_TICKS, HAUL_TRIPS_PER_PASS, HERD_CAP,
+    HUNGRY_AT, HUNT_TRIPS_PER_PASS, Habits, Haul, Housing, HousingRule, Hunt, ITEMS_PER_TILE, Item,
+    ItemFetch, ItemId, ItemKind, Job, JobId, Lever, Link, MIGRANT_CHANCE, MIGRANT_GOODWILL,
+    MIGRANT_MAX, MIGRANT_STANDING, MIGRATE_PERIOD, MOVE_TICKS, Mech, MechKind, NEEDS, Need,
+    NeedDef, Needs, PASTURE_RANGE, PERISHABLE, PICK_TICKS, PICK_TRIPS_PER_PASS, PISTON_REACH,
+    PLANT_TICKS, PRAY_EVERY, PRAY_TICKS, PRODUCE_PERIOD, Part, Perch, Piece, Pile, Piston, Plant,
+    PlantKind, Plot, Pray, Product, Quality, REGROW_DAYS, REST_PER_TICK, ROT_PERIOD, ROT_SHARE,
+    Recipe, SAPLING_WOOD, SEASON_TICKS, SEED_RANGE, SHOT_RANGE, SPREAD_TICKS, SPROUT_TRIES,
+    STARVE_AT, STOCKPILE_CAPACITY, Scraps, Season, Site, Species, Stage, Stock, TAME_TICKS,
+    TEND_TICKS, THINK_PERIOD, TRAP_DAMAGE, TRAP_RESET, TREE_LEVELS, TREE_TOP, TREE_WOOD, Trap,
+    Tree, Violation, WAVE_WEALTH, WAVES_MAX, WEALTH_FACTOR_MAX, WEALTH_FACTOR_MIN, WELL_DEPTH,
+    WELL_REACH, WILD_CAP, Weather, Workshop, WorkshopKind, World, Zone, ZoneId, ZoneKind,
+    unit_value,
 };
 pub use world::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use world::{

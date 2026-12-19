@@ -143,6 +143,8 @@ pub(crate) struct Card {
     /// "Mood: content", and the heaviest thoughts in words.
     pub mood: String,
     pub thoughts: String,
+    /// "Worships: Aldric, keeper of the sun", or empty.
+    pub faith: String,
     /// Each need's bar, from full to empty, and its word.
     pub needs: [(Need, f32, &'static str); 3],
     pub bedroom: String,
@@ -226,6 +228,7 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
         bonds: bonds_line(world, c),
         mood: format!("Mood: {}", c.mood().words()),
         thoughts: thoughts_line(c),
+        faith: faith_line(world, c),
         needs,
         bedroom: format!(
             "Bedroom: {}",
@@ -288,6 +291,17 @@ fn thoughts_line(c: &Citizen) -> String {
         return String::new();
     }
     format!("Thinks: {}", words.join(", "))
+}
+
+/// "Worships: Aldric, keeper of the sun". Empty for one with no god.
+fn faith_line(world: &World, c: &Citizen) -> String {
+    match c.faith.deity {
+        Some(d) => format!(
+            "Worships: {}",
+            world.people().pantheon[usize::from(d)].title()
+        ),
+        None => String::new(),
+    }
 }
 
 /// "Hurt: bleeding leg, broken arm", and why no care is coming. Empty for
@@ -603,6 +617,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (ZoneKind::Dormitory, _) => ", dormitory",
             (ZoneKind::Hospital, _) => ", hospital",
             (ZoneKind::Pasture, _) => ", pasture",
+            (ZoneKind::Temple, _) => ", temple",
         };
     } else if world.furniture().get(&p) == Some(&Furniture::Bed) {
         s += " (not in a bedroom or dormitory, so unused)";

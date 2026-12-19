@@ -163,6 +163,10 @@ impl Piece {
                 materials: BED_STUFF,
                 amount: 2,
             }],
+            Piece::Furniture(Furniture::OfferingPlace) => &[Part {
+                materials: ROUGH,
+                amount: 1,
+            }],
             Piece::Furniture(Furniture::Well) => &[Part {
                 materials: ROUGH,
                 amount: 4,

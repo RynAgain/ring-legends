@@ -23,6 +23,9 @@ pub enum Furniture {
     /// Holds rotted food and turns it into fertilizer and soil. See
     /// [`super::compost`].
     CompostBin,
+    /// A shrine where people leave offerings to their gods. See
+    /// [`super::faith`].
+    OfferingPlace,
     /// A tile of a bench other than its work tile. See
     /// [`WorkshopKind::footprint`].
     Annex,
@@ -39,6 +42,7 @@ impl Furniture {
             Furniture::Well => 102,
             Furniture::CompostBin => 103,
             Furniture::Annex => 104,
+            Furniture::OfferingPlace => 105,
         }
     }
 }
@@ -53,6 +57,8 @@ pub enum ZoneKind {
     Hospital,
     /// Grass where tame grazers are led to feed.
     Pasture,
+    /// Where people come to pray to their gods. See [`super::faith`].
+    Temple,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -221,7 +227,7 @@ impl World {
                 ZoneKind::Hospital => continue,
                 ZoneKind::Bedroom if zone.owner == Some(cid) => 0,
                 ZoneKind::Dormitory => 1,
-                ZoneKind::Bedroom | ZoneKind::Pasture => continue,
+                ZoneKind::Bedroom | ZoneKind::Pasture | ZoneKind::Temple => continue,
             };
             if !taken.contains(&p) && self.connected(start, p) {
                 beds.insert(p, rank);

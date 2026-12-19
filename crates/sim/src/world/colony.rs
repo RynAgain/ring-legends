@@ -98,6 +98,7 @@ impl World {
         if let Some(p) = person {
             self.people.resettle(p, Home::Colony, Allegiance::Colony);
         }
+        let faith = self.faith_of(person);
         let citizen = self.citizens.insert(Citizen {
             pos: at,
             job: None,
@@ -116,6 +117,8 @@ impl World {
             hunt: None,
             farm: None,
             compost: None,
+            pray: None,
+            faith,
             forage: None,
             pull: None,
             arrived: self.spawned,
