@@ -181,6 +181,19 @@ pub struct Decor {
     pub mech: Option<MechLook>,
     /// Where something died under a piston wall.
     pub gore: bool,
+    /// What the level above has over this tile, drawn faint.
+    pub ghost: Option<Ghost>,
+    /// A plan or job on a level above (`up`) or below (`down`) this tile.
+    pub up: bool,
+    pub down: bool,
+}
+
+/// What the level above shows through as a faint outline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Ghost {
+    Wall,
+    Floor,
+    Plan,
 }
 
 /// A placed lever, bridge, trap or piston wall. `on` is thrown for a lever,
@@ -367,6 +380,43 @@ pub fn lay_rooms(
     }
     for (p, piece) in sites.filter(|(p, _)| p.z == z) {
         decor[(p.y * sx + p.x) as usize].site = Some(piece);
+    }
+}
+
+/// Adds the ghost of level `z + 1` to `decor`: built walls and floors
+/// (stairs and ramps count as floor), and `plans` there that nothing is
+/// built on yet.
+pub fn lay_above(map: &Map, decor: &mut [Decor], plans: impl Iterator<Item = Pos>, z: i32) {
+    let (sx, sy, _) = map.size();
+    for y in 0..sy {
+        for x in 0..sx {
+            let ghost = map.get(Pos::new(x, y, z + 1)).and_then(|t| {
+                if !matches!(t.material(), material::BLOCK | material::WOOD) {
+                    return None;
+                }
+                match t.shape() {
+                    Shape::Wall => Some(Ghost::Wall),
+                    Shape::Floor | Shape::Stair | Shape::Ramp => Some(Ghost::Floor),
+                    _ => None,
+                }
+            });
+            decor[(y * sx + x) as usize].ghost = ghost;
+        }
+    }
+    for p in plans.filter(|p| p.z == z + 1) {
+        decor[(p.y * sx + p.x) as usize]
+            .ghost
+            .get_or_insert(Ghost::Plan);
+    }
+}
+
+/// Marks the tiles of level `z` that have a plan or job on another level.
+pub fn lay_elsewhere(map: &Map, decor: &mut [Decor], plans: impl Iterator<Item = Pos>, z: i32) {
+    let sx = map.size().0;
+    for p in plans.filter(|p| p.z != z) {
+        let d = &mut decor[(p.y * sx + p.x) as usize];
+        d.up |= p.z > z;
+        d.down |= p.z < z;
     }
 }
 
@@ -668,6 +718,51 @@ mod tests {
         assert!(cache.dirty_chunks(&map, &decor, p.z).is_empty());
         map.set(east, bank.with_revealed(true));
         assert_eq!(cache.dirty_chunks(&map, &decor, p.z), [(0, 0), (1, 0)]);
+    }
+
+    #[test]
+    fn the_ghost_is_the_built_walls_floors_and_plans_one_level_up() {
+        let stone = Tile::new(material::STONE, Shape::Wall);
+        let mut map = Map::new(1, 1, 1, stone);
+        let built = |m, shape| Tile::new(m, shape);
+        map.set(Pos::new(1, 0, 3), built(material::BLOCK, Shape::Wall));
+        map.set(Pos::new(2, 0, 3), built(material::WOOD, Shape::Floor));
+        map.set(Pos::new(3, 0, 3), built(material::WOOD, Shape::Ramp));
+        map.set(Pos::new(4, 0, 3), built(material::WOOD, Shape::Open));
+        map.set(Pos::new(1, 0, 4), built(material::BLOCK, Shape::Wall));
+        let sx = map.size().0;
+        let mut decor = vec![Decor::default(); (sx * map.size().1) as usize];
+        let plans = [Pos::new(1, 0, 3), Pos::new(5, 0, 3), Pos::new(6, 0, 4)];
+        lay_above(&map, &mut decor, plans.into_iter(), 2);
+        let ghost = |x: usize| decor[x].ghost;
+        assert_eq!(
+            [1, 2, 3, 4, 5, 6, 0].map(ghost),
+            [
+                Some(Ghost::Wall),
+                Some(Ghost::Floor),
+                Some(Ghost::Floor),
+                None,
+                Some(Ghost::Plan),
+                None,
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn plans_on_other_levels_mark_up_or_down_and_never_this_level() {
+        let map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+        let mut decor = vec![Decor::default(); (map.size().0 * map.size().1) as usize];
+        let plans = [Pos::new(0, 0, 5), Pos::new(1, 0, 1), Pos::new(2, 0, 3)];
+        lay_elsewhere(&map, &mut decor, plans.into_iter(), 3);
+        let at = |decor: &[Decor], x: usize| (decor[x].up, decor[x].down);
+        assert_eq!(
+            [0, 1, 2, 3].map(|x| at(&decor, x)),
+            [(true, false), (false, true), (false, false), (false, false)]
+        );
+        let both = [Pos::new(0, 0, 5), Pos::new(0, 0, 1)];
+        lay_elsewhere(&map, &mut decor, both.into_iter(), 3);
+        assert_eq!(at(&decor, 0), (true, true));
     }
 
     #[test]
