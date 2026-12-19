@@ -9,6 +9,7 @@
 
 use std::hash::{Hash, Hasher};
 
+use crate::ItemKind;
 use crate::people::{Person, PersonId, Register, Sex};
 use crate::settlement::{Faction, FactionId, Settlement, SettlementId, SettlementKind};
 use crate::treaty::TreatyKind;
@@ -21,6 +22,8 @@ pub enum Subject {
     Person(PersonId),
     /// A great work, by its index in `Lore.artifacts`.
     Artifact(u16),
+    /// A megabeast, by its index in `Lore.beasts`.
+    Beast(u16),
     /// The player's colony.
     Colony,
 }
@@ -158,6 +161,23 @@ pub enum Happened {
         artifact: u16,
         at: Option<SettlementId>,
     },
+    /// A megabeast took a lair.
+    BeastWoke {
+        beast: u16,
+    },
+    /// A megabeast fell on a place and killed `fallen` people, `named` the
+    /// first of them.
+    BeastRavaged {
+        beast: u16,
+        place: SettlementId,
+        fallen: u16,
+        named: Option<PersonId>,
+    },
+    /// A colonist made a masterwork.
+    MasterworkMade {
+        maker: PersonId,
+        kind: ItemKind,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -219,6 +239,14 @@ impl History {
             .iter()
             .filter(|e| e.what.touches(who, &faction_of))
             .collect()
+    }
+
+    /// Masterworks `who` has made, as the history tells it.
+    pub fn masterworks_by(&self, who: PersonId) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| matches!(e.what, Happened::MasterworkMade { maker, .. } if maker == who))
+            .count()
     }
 
     /// Whether the colony has a founding on record yet.
@@ -313,6 +341,14 @@ impl Happened {
                 by,
             } => artifact(a) || place(from) || person(by),
             Happened::ArtifactLost { artifact: a, at } => artifact(a) || at.is_some_and(place),
+            Happened::BeastWoke { beast } => who == Subject::Beast(beast),
+            Happened::BeastRavaged {
+                beast,
+                place: p,
+                named,
+                ..
+            } => who == Subject::Beast(beast) || place(p) || named.is_some_and(person),
+            Happened::MasterworkMade { maker, .. } => who == Subject::Colony || person(maker),
         }
     }
 
@@ -382,6 +418,17 @@ impl Happened {
                 .into_iter()
                 .chain(at.map(Place))
                 .collect(),
+            Happened::BeastWoke { beast } => vec![Subject::Beast(beast)],
+            Happened::BeastRavaged {
+                beast,
+                place,
+                named,
+                ..
+            } => [Subject::Beast(beast), Place(place)]
+                .into_iter()
+                .chain(named.map(Person))
+                .collect(),
+            Happened::MasterworkMade { maker, .. } => vec![Colony, Person(maker)],
         }
     }
 }
@@ -773,6 +820,31 @@ impl Entry {
                     None => line.text("."),
                 }
             }
+            Happened::BeastWoke { beast } => {
+                let b = &names.people.lore.beasts[usize::from(beast)];
+                line.link(b.title(), Subject::Beast(beast))
+                    .text("took a lair far from any town.")
+            }
+            Happened::BeastRavaged {
+                beast,
+                place,
+                fallen,
+                named,
+            } => {
+                let b = &names.people.lore.beasts[usize::from(beast)];
+                let line = line
+                    .link(b.title(), Subject::Beast(beast))
+                    .text("fell on")
+                    .place(names, place)
+                    .text(format!("and killed {}", plural(fallen, "person", "people")));
+                match named {
+                    Some(p) => line.text(", among them").person(names, p, None).text("."),
+                    None => line.text("."),
+                }
+            }
+            Happened::MasterworkMade { maker, kind } => line
+                .person(names, maker, None)
+                .text(format!("made a masterwork {}.", kind.name())),
         }
         .0
     }

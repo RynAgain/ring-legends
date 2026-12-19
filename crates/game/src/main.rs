@@ -99,6 +99,7 @@ enum Tool {
     Gather(bool),
     /// Order citizens to scrub the gore from marked tiles, or take it back.
     Clean(bool),
+    Engrave(bool),
     Farm(bool),
     /// Marks farm plots to be fertilized, or stops it when false.
     Fertilize(bool),
@@ -198,6 +199,8 @@ impl Tool {
             Tool::Gather(false) => "Clear gather zone",
             Tool::Clean(true) => "Clean",
             Tool::Clean(false) => "Unmark cleaning",
+            Tool::Engrave(true) => "Engrave",
+            Tool::Engrave(false) => "Unmark engraving",
             Tool::Farm(true) => "Farm plot",
             Tool::Farm(false) => "Clear farm plot",
             Tool::Fertilize(true) => "Fertilize plot",
@@ -353,6 +356,8 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Fell(false), "Unmark trees"),
             (Tool::Clean(true), "Clean"),
             (Tool::Clean(false), "Unmark cleaning"),
+            (Tool::Engrave(true), "Engrave"),
+            (Tool::Engrave(false), "Unmark engraving"),
             (Tool::Prioritize, "Set priority"),
             (Tool::Activate, "Activate plans"),
             (Tool::Cancel, "Cancel"),
@@ -394,7 +399,7 @@ fn tool_group(tool: Tool) -> &'static str {
         Tool::Build(Piece::Furniture(_)) => "Furniture",
         Tool::Build(Piece::Mechanism(_)) => "Mechanisms",
         Tool::Build(_) | Tool::Convert | Tool::Replace => "Structure",
-        Tool::Fell(_) | Tool::Clean(_) => "Work",
+        Tool::Fell(_) | Tool::Clean(_) | Tool::Engrave(_) => "Work",
         Tool::Prioritize | Tool::Activate | Tool::Cancel => "Plans",
     }
 }
@@ -1453,6 +1458,7 @@ impl View {
             Tool::Fell(on) => Command::MarkTrees { area, on },
             Tool::Gather(on) => Command::SetGather { area, on },
             Tool::Clean(on) => Command::MarkGore { area, on },
+            Tool::Engrave(on) => Command::MarkEngrave { area, on },
             Tool::Farm(on) => Command::SetFarm { area, on },
             Tool::Fertilize(on) => Command::SetFertilize { area, on },
             Tool::Soil(on) => Command::SpreadSoil { area, on },
@@ -1555,6 +1561,7 @@ impl View {
                     (Tool::Fell(on), Tool::Fell(_)) => Tool::Fell(!on),
                     (Tool::Gather(on), Tool::Gather(_)) => Tool::Gather(!on),
                     (Tool::Clean(on), Tool::Clean(_)) => Tool::Clean(!on),
+                    (Tool::Engrave(on), Tool::Engrave(_)) => Tool::Engrave(!on),
                     (Tool::Farm(on), Tool::Farm(_)) => Tool::Farm(!on),
                     (Tool::Fertilize(on), Tool::Fertilize(_)) => Tool::Fertilize(!on),
                     (Tool::Soil(on), Tool::Soil(_)) => Tool::Soil(!on),
@@ -2216,6 +2223,7 @@ enum CardPart {
     Thoughts,
     Bedroom,
     Skills,
+    Fame,
     Nature,
     Debug,
 }
@@ -3222,6 +3230,7 @@ fn spawn_card(commands: &mut Commands) {
         ))
         .with_child(heading("Skills"))
         .with_child(card_text(CardPart::Skills, 14.0))
+        .with_child(card_text(CardPart::Fame, 14.0))
         .with_child(heading("Nature"))
         .with_child(card_text(CardPart::Nature, 14.0))
         .with_child(heading("Labors"))
@@ -4863,6 +4872,7 @@ fn citizen_card(
             CardPart::Thoughts => card.thoughts.clone(),
             CardPart::Bedroom => card.bedroom.clone(),
             CardPart::Skills => card.skills.clone(),
+            CardPart::Fame => card.fame.clone(),
             CardPart::Nature => card.nature.clone(),
             CardPart::Debug => card.debug.clone(),
         };

@@ -498,6 +498,11 @@ pub enum Command {
         area: Area,
         on: bool,
     },
+    /// Orders the stone in the area engraved, or takes the order back.
+    MarkEngrave {
+        area: Area,
+        on: bool,
+    },
     /// Sets the standing order of the workshop at `at`: how many units of
     /// its product the colony keeps. 0 ends it.
     SetKeep {

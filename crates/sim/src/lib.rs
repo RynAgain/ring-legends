@@ -2,9 +2,11 @@
 //! clients send [`Command`]s and read state and [`Event`]s.
 
 mod atlas;
+mod beast;
 mod command;
 mod ground;
 mod history;
+mod known;
 mod ley;
 mod lore;
 mod map;
@@ -34,9 +36,11 @@ pub use atlas::{
     ATLAS_SIZES, Atlas, Biome, HILLS_AT, MOUNTAINS_AT, Region, SEA_LEVEL, SiteInfo, WATER_REACH,
     Water, place_name,
 };
+pub use beast::{BEAST_NAMES, BeastDef, BeastKind, Megabeast};
 pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
 pub use ground::{Flora, Ground, SKY, Terrain};
 pub use history::{Entry, Happened, History, Names, Seg, Subject, plain};
+pub use known::Known;
 pub use ley::{Alignment, LeyNode, alignment, corruption_word, ley_word};
 pub use lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Lore, Ruin, War, Work};
 pub use map::{CHUNK, Map};
@@ -69,8 +73,8 @@ pub use world::{
     Build, CARAVAN_GOODWILL, CARAVAN_LOAD, CARRY, CARRY_TRIPS_PER_PASS, CLEAN_TICKS, CLIMB_TICKS,
     COMPOST_TICKS, COMPOST_TRIPS_PER_PASS, CRAFT_TRIPS_PER_PASS, CROWDED, Carry, Citizen,
     CitizenId, Clean, Climate, Compost, CompostKind, Craft, Crop, CropKind, DIG_TICKS,
-    ENVOY_GOODWILL, EnvoyOrder, Errand, Expecting, FARM_TRIPS_PER_PASS, FELL_TICKS,
-    FELL_TRIPS_PER_PASS, FERTILIZED_TICKS, FLEE_STEPS, FLEE_TREE_STEPS, FRESH_PASSES,
+    ENVOY_GOODWILL, Engrave, Engraving, EnvoyOrder, Errand, Expecting, FARM_TRIPS_PER_PASS,
+    FELL_TICKS, FELL_TRIPS_PER_PASS, FERTILIZED_TICKS, FLEE_STEPS, FLEE_TREE_STEPS, FRESH_PASSES,
     FRUIT_PER_TREE, Farm, Fell, Fetch, Forage, Furniture, GATHER, GATHER_REACH, GORE_FADE,
     GROW_PERIOD, GROWN_AT, HARVEST_TICKS, HAUL_TRIPS_PER_PASS, HERD_CAP, HUNGRY_AT,
     HUNT_TRIPS_PER_PASS, Habits, Haul, Housing, HousingRule, Hunt, ITEMS_PER_TILE, Item, ItemFetch,

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{CitizenId, World};
 use crate::skills::shift_roll;
-use crate::{Event, Id, Labors, MaterialId, Pos, Rng, Store};
+use crate::{Event, Happened, Id, Labors, MaterialId, PersonId, Pos, Rng, Store};
 
 /// Items one stockpile tile holds.
 pub const ITEMS_PER_TILE: usize = 4;
@@ -51,6 +51,20 @@ impl ItemKind {
         ItemKind::Stool,
         ItemKind::Ladder,
     ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ItemKind::Chair => "chair",
+            ItemKind::Table => "table",
+            ItemKind::Bed => "bed",
+            ItemKind::Barrel => "barrel",
+            ItemKind::Pick => "pick",
+            ItemKind::Axe => "axe",
+            ItemKind::Mechanism => "mechanism",
+            ItemKind::Stool => "stool",
+            ItemKind::Ladder => "ladder",
+        }
+    }
 
     /// Levels the item lifts a worker; 0 for anything that is no step.
     pub fn reach(self) -> u8 {
@@ -105,6 +119,8 @@ pub struct Item {
     /// Units of brew inside. Only a barrel holds any; one with none is
     /// empty and free to be filled again.
     pub brew: u8,
+    /// The colonist who made it, when someone of the history did.
+    pub maker: Option<PersonId>,
     /// Where it lies, or where it was picked up while carried.
     pub at: Pos,
     /// The hauler who claimed it.
@@ -223,6 +239,7 @@ impl World {
         kind: ItemKind,
         material: MaterialId,
         level: u8,
+        maker: Option<PersonId>,
     ) -> ItemId {
         let place = (at.x as u64) << 40 ^ (at.y as u64) << 20 ^ at.z as u64;
         let mut rng = Rng::new(self.tick ^ place ^ QUALITY_SALT);
@@ -232,9 +249,13 @@ impl World {
             material,
             quality,
             brew: 0,
+            maker,
             at,
             carrier: None,
         });
+        if let (Quality::Masterwork, Some(maker)) = (quality, maker) {
+            self.chronicle(Happened::MasterworkMade { maker, kind });
+        }
         self.place_item(item, at);
         self.events.push(Event::ItemMade {
             at,

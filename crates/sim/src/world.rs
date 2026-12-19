@@ -7,6 +7,7 @@ mod climb;
 mod colony;
 mod compost;
 mod craft;
+mod engrave;
 mod farm;
 mod fight;
 mod fire;
@@ -67,6 +68,7 @@ pub use compost::{
 pub use craft::{
     CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Workshop, WorkshopKind,
 };
+pub use engrave::{Engrave, Engraving};
 pub use farm::{
     Crop, CropKind, FARM_TRIPS_PER_PASS, Farm, HARVEST_TICKS, PLANT_TICKS, Plot, SEASON_TICKS,
     Season,
@@ -138,6 +140,7 @@ pub struct Citizen {
     pub craft: Option<Craft>,
     pub fell: Option<Fell>,
     pub clean: Option<Clean>,
+    pub engrave: Option<Engrave>,
     pub carry: Option<Carry>,
     pub hunt: Option<Hunt>,
     pub farm: Option<Farm>,
@@ -203,6 +206,7 @@ impl Citizen {
             && self.craft.is_none()
             && self.fell.is_none()
             && self.clean.is_none()
+            && self.engrave.is_none()
             && self.carry.is_none()
             && self.hunt.is_none()
             && self.farm.is_none()
@@ -427,6 +431,9 @@ pub struct World {
     gore: BTreeMap<Pos, u64>,
     /// Gore tiles ordered cleaned.
     scrub: BTreeSet<Pos>,
+    /// Stone tiles ordered engraved, and what is cut on those done.
+    engrave: BTreeSet<Pos>,
+    engravings: BTreeMap<Pos, Engraving>,
     workshops: BTreeMap<Pos, Workshop>,
     trees: BTreeMap<Pos, Tree>,
     trees_version: u64,
@@ -579,6 +586,8 @@ impl World {
             replacing: BTreeSet::new(),
             mechs: BTreeMap::new(),
             gore: BTreeMap::new(),
+            engrave: BTreeSet::new(),
+            engravings: BTreeMap::new(),
             scrub: BTreeSet::new(),
             scratch_path: Vec::new(),
             pending: Vec::new(),
@@ -895,13 +904,14 @@ impl World {
             Command::SpawnTame { at, species } => self.spawn_animal(at, species, true),
             Command::AddItem { at, kind, material } => {
                 if self.map.walkable(at) {
-                    self.make_item(at, kind, material, 0);
+                    self.make_item(at, kind, material, 0, None);
                 }
             }
             Command::MarkTrees { area, on } => self.mark_trees(area, on),
             Command::SetGather { area, on } => self.set_gather(area, on),
             Command::PlantWild { at, kind, grown } => self.plant_wild(at, kind, grown),
             Command::MarkGore { area, on } => self.mark_gore(area, on),
+            Command::MarkEngrave { area, on } => self.mark_engrave(area, on),
             Command::MarkAnimals { area, order } => self.mark_animals(area, order),
             Command::AdoptPets { area, citizen } => self.adopt_pets(area, citizen),
             Command::SetAllowed {
@@ -1078,6 +1088,7 @@ impl World {
             self.assign_crafts();
             self.assign_fells();
             self.assign_cleans(true);
+            self.assign_engraves();
             self.assign_hunts();
             self.assign_farms();
             self.assign_compost();
@@ -1347,6 +1358,10 @@ impl World {
                 self.work_clean(cid);
                 continue;
             }
+            if citizen.engrave.is_some() {
+                self.work_engrave(cid);
+                continue;
+            }
             if citizen.hunt.is_some() {
                 continue;
             }
@@ -1535,6 +1550,7 @@ impl World {
         self.drop_craft(cid);
         self.drop_fell(cid);
         self.drop_clean(cid);
+        self.drop_engrave(cid);
         self.drop_hunt(cid);
         self.drop_farm(cid);
         self.drop_compost(cid);
@@ -1689,6 +1705,7 @@ impl World {
                 c.craft.is_some(),
                 c.fell.is_some(),
                 c.clean.is_some(),
+                c.engrave.is_some(),
                 c.carry.is_some(),
                 c.hunt.is_some(),
                 c.farm.is_some(),
@@ -1742,6 +1759,7 @@ impl World {
             .and_then(|()| self.workshops_consistent())
             .and_then(|()| self.trees_consistent())
             .and_then(|()| self.gore_consistent())
+            .and_then(|()| self.engrave_consistent())
             .and_then(|()| self.hunts_consistent())
             .and_then(|()| self.farms_consistent())
             .and_then(|()| self.compost_consistent())
@@ -2085,6 +2103,7 @@ impl World {
                     | u64::from(item.material) << 16
                     | u64::from(item.brew) << 40,
             );
+            h.write(item.maker.map_or(u64::MAX, u64::from));
             h.pos(item.at);
             h.write(item.carrier.map_or(u64::MAX, |c| u64::from(c.index())));
         }

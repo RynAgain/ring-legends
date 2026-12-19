@@ -14,8 +14,8 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sim::{
-    Atlas, Entry, Happened, Holder, Home, Names, Seg, SettlementId, SettlementKind, Subject, World,
-    WorldMap,
+    Atlas, Entry, Happened, Holder, Home, Known, Names, Seg, SettlementId, SettlementKind, Subject,
+    World, WorldMap,
 };
 use std::path::PathBuf;
 
@@ -36,6 +36,7 @@ pub enum Page {
     Years,
     Realms,
     Places,
+    Beasts,
     /// One person's, town's or realm's own records.
     Of(Subject),
 }
@@ -198,151 +199,6 @@ impl State {
     }
 }
 
-/// What the reader may be told. A world read from the title screen is all
-/// known. In play only what the colony's people lived or heard is: its own
-/// people and their kin (parents, partners, children, siblings), the
-/// places those kin live in and the places the colony has dealt with
-/// (raids, treaties), the realms of those places, and the rulers and seats
-/// of those realms. Books and rumours will widen this (see 04).
-struct Known {
-    all: bool,
-    colony: bool,
-    people: Vec<bool>,
-    places: Vec<bool>,
-    realms: Vec<bool>,
-    artifacts: Vec<bool>,
-}
-
-impl Known {
-    fn of(names: &Names, colony: bool) -> Known {
-        let mut known = Known {
-            all: !colony,
-            colony,
-            people: vec![false; names.people.len()],
-            places: vec![false; names.settlements.len()],
-            realms: vec![false; names.factions.len()],
-            artifacts: vec![false; names.people.lore.artifacts.len()],
-        };
-        if colony {
-            known.learn_people(names);
-            known.learn_places(names);
-            known.learn_artifacts(names);
-        }
-        known
-    }
-
-    fn learn_people(&mut self, names: &Names) {
-        let register = names.people;
-        let mut parents = vec![false; self.people.len()];
-        let ids = 0..register.len() as sim::PersonId;
-        for id in ids.clone() {
-            let p = register.get(id);
-            if p.home != Home::Colony {
-                continue;
-            }
-            self.people[id as usize] = true;
-            for kin in [p.mother, p.father, p.partner].into_iter().flatten() {
-                self.people[kin as usize] = true;
-            }
-            for parent in [p.mother, p.father].into_iter().flatten() {
-                parents[parent as usize] = true;
-            }
-        }
-        for id in ids {
-            let p = register.get(id);
-            for parent in [p.mother, p.father].into_iter().flatten() {
-                let mine = register.get(parent).home == Home::Colony;
-                if mine || parents[parent as usize] {
-                    self.people[id as usize] = true;
-                }
-            }
-        }
-    }
-
-    fn learn_places(&mut self, names: &Names) {
-        for (id, p) in (0..).zip(&self.people.clone()) {
-            if let (true, Home::Town(t)) = (*p, names.people.get(id).home) {
-                self.places[usize::from(t)] = true;
-            }
-        }
-        for entry in names.people.history.entries() {
-            let about = entry.what.subjects();
-            if !about.contains(&Subject::Colony) {
-                continue;
-            }
-            for subject in about {
-                match subject {
-                    Subject::Place(p) => self.places[usize::from(p)] = true,
-                    Subject::Realm(f) => self.realms[usize::from(f)] = true,
-                    _ => {}
-                }
-            }
-        }
-        for (p, _) in self.places.clone().iter().enumerate().filter(|(_, k)| **k) {
-            self.realms[usize::from(names.settlements[p].faction)] = true;
-        }
-        for (f, faction) in names.factions.iter().enumerate() {
-            if !self.realms[f] {
-                continue;
-            }
-            if let Some(&seat) = faction.towns.first() {
-                self.places[usize::from(seat)] = true;
-            }
-            if let Some(ruler) = faction.ruler {
-                self.people[ruler as usize] = true;
-            }
-        }
-    }
-
-    fn learn_artifacts(&mut self, names: &Names) {
-        for entry in names.people.history.entries() {
-            if !self.sees(entry) {
-                continue;
-            }
-            for subject in entry.what.subjects() {
-                if let Subject::Artifact(a) = subject {
-                    self.artifacts[usize::from(a)] = true;
-                }
-            }
-        }
-    }
-
-    fn person(&self, id: sim::PersonId) -> bool {
-        self.all || self.people[id as usize]
-    }
-
-    fn place(&self, id: SettlementId) -> bool {
-        self.all || self.places[usize::from(id)]
-    }
-
-    fn realm(&self, id: sim::FactionId) -> bool {
-        self.all || self.realms[usize::from(id)]
-    }
-
-    fn artifact(&self, id: u16) -> bool {
-        self.all || self.artifacts[usize::from(id)]
-    }
-
-    /// A record is told when it is about the colony, someone or somewhere
-    /// known, or (a war, a peace) only about realms that are all known.
-    fn sees(&self, entry: &Entry) -> bool {
-        if self.all {
-            return true;
-        }
-        let about = entry.what.subjects();
-        let direct = about.iter().any(|s| match *s {
-            Subject::Colony => true,
-            Subject::Person(p) => self.person(p),
-            Subject::Place(p) => self.place(p),
-            _ => false,
-        });
-        direct
-            || about
-                .iter()
-                .all(|s| matches!(*s, Subject::Realm(f) if self.realm(f)))
-    }
-}
-
 fn plain(text: impl Into<String>) -> Cell {
     Cell {
         text: text.into(),
@@ -422,6 +278,7 @@ fn controls(can_go_back: bool) -> Row {
         button("All years", Act::Top(Page::Years)),
         button("Realms", Act::Top(Page::Realms)),
         button("Places", Act::Top(Page::Places)),
+        button("Beasts", Act::Top(Page::Beasts)),
     ];
     if can_go_back {
         row.push(button("Back", Act::Back));
@@ -494,6 +351,9 @@ fn head(page: Page, names: &Names, known: &Known) -> Vec<Row> {
         }
         Page::Realms => vec![heading("Realms")],
         Page::Places => vec![heading("Places")],
+        Page::Beasts => vec![heading("Beasts")],
+        Page::Of(Subject::Beast(b)) if known.beast(b) => beast_head(names, b),
+        Page::Of(Subject::Beast(b)) => unknown(names.people.lore.beasts[usize::from(b)].title()),
         Page::Of(Subject::Realm(f)) if known.realm(f) => realm_head(names, f),
         Page::Of(Subject::Realm(f)) => unknown(names.factions[usize::from(f)].name.clone()),
         Page::Of(Subject::Place(p)) if known.place(p) => place_head(names, known, p),
@@ -511,6 +371,28 @@ fn head(page: Page, names: &Names, known: &Known) -> Vec<Row> {
 /// A name the colony has heard in passing and knows nothing more of.
 fn unknown(name: String) -> Vec<Row> {
     vec![heading(name), vec![plain("Little is known of this.")]]
+}
+
+fn beast_link(names: &Names, id: u16) -> Cell {
+    link(
+        names.people.lore.beasts[usize::from(id)].title(),
+        Subject::Beast(id),
+    )
+}
+
+fn beast_head(names: &Names, id: u16) -> Vec<Row> {
+    let b = &names.people.lore.beasts[usize::from(id)];
+    vec![
+        heading(b.title()),
+        vec![plain(format!(
+            "A {}, woke in year {} in the wilds near {}, {}. It has killed {}.",
+            b.kind.def().name.to_lowercase(),
+            b.woke,
+            b.lair.0,
+            b.lair.1,
+            b.kills
+        ))],
+    ]
 }
 
 fn artifact_link(names: &Names, id: u16) -> Cell {
@@ -743,6 +625,12 @@ fn body<'a>(page: Page, names: &'a Names, known: &Known) -> List<'a> {
                     }
                     row
                 })
+                .collect(),
+        ),
+        Page::Beasts => List::Rows(
+            (0..names.people.lore.beasts.len() as u16)
+                .filter(|&b| known.beast(b))
+                .map(|b| vec![beast_link(names, b)])
                 .collect(),
         ),
         Page::Places => {

@@ -702,6 +702,7 @@ impl World {
             }
         }
         self.hash_gore(h);
+        self.hash_engravings(h);
         for (_, c) in self.citizens.iter() {
             if let Some(p) = c.pull {
                 h.pos(p);

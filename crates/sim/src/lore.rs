@@ -120,6 +120,7 @@ pub struct Lore {
     pub peaces: Vec<(FactionId, FactionId, i32)>,
     pub ruins: Vec<Ruin>,
     pub artifacts: Vec<Artifact>,
+    pub beasts: Vec<crate::beast::Megabeast>,
 }
 
 impl Lore {

@@ -1054,6 +1054,7 @@ impl World {
                     .citizens
                     .get(cid)
                     .map_or(0, |c| c.skills.level(Labors::CRAFTING));
+                let maker = self.citizens.get(cid).and_then(|c| c.person);
                 let needed = self.work_ticks(cid, Labors::CRAFTING, recipe.ticks);
                 self.practice(cid, Labors::CRAFTING);
                 let shop = self.workshops.get_mut(&craft.shop).expect("live");
@@ -1081,7 +1082,7 @@ impl World {
                         });
                     }
                     Product::Item(kind) => {
-                        self.make_item(craft.shop, kind, recipe.input, level);
+                        self.make_item(craft.shop, kind, recipe.input, level, maker);
                     }
                     Product::Brew { makes } => {
                         let barrel = self
