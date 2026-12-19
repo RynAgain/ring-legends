@@ -224,6 +224,11 @@ pub enum Happened {
         book: u32,
         reason: crate::LossReason,
     },
+    /// Reading a book made a place known to the colony.
+    PlaceLearned {
+        place: SettlementId,
+        book: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -414,6 +419,7 @@ impl Happened {
             }
             Happened::TongueLearned { who: w, .. } => person(w),
             Happened::BookLost { book, .. } => who == Subject::Book(book),
+            Happened::PlaceLearned { place: p, book } => place(p) || who == Subject::Book(book),
         }
     }
 
@@ -515,6 +521,7 @@ impl Happened {
                 .collect(),
             Happened::TongueLearned { who, .. } => vec![Person(who)],
             Happened::BookLost { book, .. } => vec![Subject::Book(book)],
+            Happened::PlaceLearned { place, book } => vec![Place(place), Subject::Book(book)],
         }
     }
 }
@@ -988,6 +995,11 @@ impl Entry {
             Happened::BookLost { book, reason } => line
                 .link(book_title(names, book), Subject::Book(book))
                 .text(reason.words()),
+            Happened::PlaceLearned { place, book } => line
+                .place(names, place)
+                .text("became known from")
+                .link(book_title(names, book), Subject::Book(book))
+                .text("."),
         }
         .0
     }

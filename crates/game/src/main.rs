@@ -1104,6 +1104,10 @@ enum Action {
     Back,
     /// A click in the history panel.
     History(legends::Act),
+    /// A row that opens a person, place or realm in the history panel.
+    OpenSubject(sim::Subject),
+    /// Takes the book a visiting scholar offers.
+    TakeBook(u8),
     /// Shows or hides the key list.
     ToggleHelp,
     /// Shows or hides the two levels below through open air.
@@ -1820,6 +1824,8 @@ impl View {
             | Action::NextRecipe
             | Action::GiveRoom(..)
             | Action::History(_)
+            | Action::OpenSubject(_)
+            | Action::TakeBook(_)
             | Action::AlertPause(_)
             | Action::AlertShown(_)
             | Action::Link(_) => {}
@@ -1868,6 +1874,7 @@ impl View {
         match action {
             Action::Reclaim => world.lost().then(reclaim),
             Action::Answer(party, accept) => Some(Command::AnswerPetition { party, accept }),
+            Action::TakeBook(index) => Some(Command::TakeBook { index }),
             Action::Declare(faction) => Some(Command::DeclareHostile { faction }),
             Action::MakePeace(faction) => Some(Command::MakePeace { faction }),
             Action::SendEnvoy => {
@@ -2202,6 +2209,8 @@ impl View {
             | Action::GiveRoom(..)
             | Action::OpenBook(_)
             | Action::History(_)
+            | Action::OpenSubject(_)
+            | Action::TakeBook(_)
             | Action::AlertPause(_)
             | Action::AlertShown(_)
             | Action::Answer(..)
@@ -3522,6 +3531,7 @@ fn alert_list(
     let mut asked: Vec<String> = asking.iter().map(|(_, t)| t.clone()).collect();
     let guests = hud::stay_text(&sim.world);
     asked.extend(guests.clone());
+    asked.extend(hud::offer_labels(&sim.world));
     // A new game brings a new, empty list, which needs filling.
     if shown.0 == Some(list) && shown.1 == now && shown.2 == asked {
         return;
@@ -3534,6 +3544,8 @@ fn alert_list(
     if let Some(text) = guests {
         let mut card = commands.spawn((
             Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(4.0),
                 padding: UiRect::all(Val::Px(8.0)),
                 max_width: Val::Px(460.0),
                 ..default()
@@ -3552,6 +3564,27 @@ fn alert_list(
                 },
             ))
             .id();
+        for (i, label) in hud::offer_labels(&sim.world).into_iter().enumerate() {
+            let button = commands
+                .spawn((
+                    Hovered::default(),
+                    Node {
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(6.0)),
+                        ..default()
+                    },
+                    BackgroundColor(button_color(false, false)),
+                    UiButton(Action::TakeBook(i as u8)),
+                ))
+                .with_child((
+                    Text::new(label),
+                    TextFont {
+                        font_size: FontSize::Px(14.0),
+                        ..default()
+                    },
+                ))
+                .id();
+            commands.entity(card).add_child(button);
+        }
         commands.entity(list).add_child(card);
     }
     for alert in &now {
@@ -3783,6 +3816,15 @@ fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
     if let Action::LevelUp | Action::LevelDown = action {
         let step = if action == Action::LevelUp { 1 } else { -1 };
         view.step_level(step, sim.world.map().size().2);
+        return;
+    }
+    if let Action::OpenSubject(who) = action {
+        view.site_page = None;
+        view.world_page = None;
+        view.panel = Some(Panel::History);
+        let go = legends::Act::Go(legends::Page::Of(who));
+        view.legends
+            .apply(go, &legends::names_of_world(&sim.world), true);
         return;
     }
     if let Action::History(act) = action {
@@ -5245,6 +5287,8 @@ fn hud(
             | Action::GiveRoom(..)
             | Action::OpenBook(_)
             | Action::History(_)
+            | Action::OpenSubject(_)
+            | Action::TakeBook(_)
             | Action::AlertPause(_)
             | Action::AlertShown(_)
             | Action::Answer(..)

@@ -265,7 +265,7 @@ impl World {
     }
 
     /// Takes units of a material out of the piles, the fullest first.
-    fn take_goods(&mut self, material: MaterialId, mut amount: u16) {
+    pub(super) fn take_goods(&mut self, material: MaterialId, mut amount: u16) {
         let mut tiles: Vec<Pos> = self
             .piles
             .iter()

@@ -274,6 +274,11 @@ pub enum Command {
         party: PartyId,
         accept: bool,
     },
+    /// Takes the book a visiting scholar offers at `index`, paying what
+    /// is asked.
+    TakeBook {
+        index: u8,
+    },
     /// A tame animal grazing around `at`, as embark stock.
     SpawnTame {
         at: Pos,

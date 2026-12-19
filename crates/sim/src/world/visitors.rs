@@ -11,7 +11,10 @@ use super::needs::Need;
 use super::tavern::REVEL_TICKS;
 use super::travel::MIGRANT_STANDING;
 use crate::atlas::hash;
-use crate::{Event, Home, Party, PersonId, Pos, Purpose, Rng, SettlementId, VisitorKind};
+use crate::{
+    Event, Folk, HISTORY_BOOK_ENTRIES, Home, Knowledge, Medium, Party, PersonId, Pos, Purpose, Rng,
+    SettlementId, Subject, VisitorKind, unit_value,
+};
 
 /// Days guests stay once let in.
 pub const VISIT_DAYS: u8 = 6;
@@ -26,6 +29,9 @@ const BEAST_NEAR: u32 = 12;
 const VISIT_SALT: u64 = 0x3c6e_f372_fe94_f82b;
 const JOIN_SALT: u64 = 0xa54f_f53a_5f1d_36f1;
 const SHOW_SALT: u64 = 0x510e_527f_ade6_82d2;
+const BOOK_SALT: u64 = 0x78dd_e6e4_6cb2_9bd3;
+/// What a scholar asks for a book, per thing it tells, in goods value.
+const BOOK_PRICE: u64 = 8;
 
 /// Guests lodging at the tavern.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -35,6 +41,20 @@ pub struct Stay {
     /// Where they came in, which is where one who joins asks.
     pub at: Pos,
     pub days_left: u8,
+    /// Books a scholar will give or sell while they stay.
+    pub offers: Vec<BookOffer>,
+}
+
+/// A book a scholar carries. It is written only when the colony takes it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct BookOffer {
+    pub title: String,
+    pub author: Option<PersonId>,
+    pub medium: Medium,
+    pub language: Folk,
+    pub contents: Vec<Knowledge>,
+    /// Goods value asked; 0 is a gift.
+    pub price: u64,
 }
 
 impl World {
@@ -141,12 +161,139 @@ impl World {
             kind,
             count: party.members.len() as u16,
         });
+        let offers = if kind == VisitorKind::Scholar {
+            self.scholar_books(&party)
+        } else {
+            Vec::new()
+        };
         self.stay = Some(Stay {
             party,
             kind,
             at,
             days_left: VISIT_DAYS,
+            offers,
         });
+    }
+
+    /// One or two books from what the scholars' home realm knows: a map
+    /// of one of its towns the colony does not know, and a history of
+    /// the realm. Some are gifts and some are for sale.
+    fn scholar_books(&self, party: &Party) -> Vec<BookOffer> {
+        let map = &self.world_map;
+        let realm = map.settlements[usize::from(party.from)].faction;
+        let faction = &map.factions[usize::from(realm)];
+        let known = self.colony_known();
+        let scholar = party.members[0];
+        let language = self.people.get(scholar).folk;
+        let mut rng = Rng::mixed(self.tick ^ u64::from(party.id) ^ BOOK_SALT);
+        let mut offers = Vec::new();
+        let unknown: Vec<SettlementId> = faction
+            .towns
+            .iter()
+            .copied()
+            .filter(|&t| !known.place(t))
+            .collect();
+        if !unknown.is_empty() {
+            let town = unknown[rng.range_i32(0, unknown.len() as i32) as usize];
+            let name = &map.settlements[usize::from(town)].name;
+            offers.push(BookOffer {
+                title: format!("Map of {name}"),
+                author: None,
+                medium: Medium::Scroll,
+                language,
+                contents: vec![Knowledge::Map(town)],
+                price: 0,
+            });
+        }
+        let of_realm: Vec<u32> = self
+            .people
+            .history
+            .entries()
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                e.what.subjects().iter().any(|s| match *s {
+                    Subject::Realm(f) => f == realm,
+                    Subject::Place(p) => map.settlements[usize::from(p)].faction == realm,
+                    _ => false,
+                })
+            })
+            .map(|(i, _)| i as u32)
+            .collect();
+        let from = of_realm.len().saturating_sub(HISTORY_BOOK_ENTRIES);
+        if of_realm.len() > from {
+            offers.push(BookOffer {
+                title: format!("A History of {}", faction.name),
+                author: Some(scholar),
+                medium: Medium::Codex,
+                language,
+                contents: of_realm[from..]
+                    .iter()
+                    .map(|&i| Knowledge::History(i))
+                    .collect(),
+                price: 0,
+            });
+        }
+        for offer in &mut offers {
+            if rng.chance(0.5) {
+                offer.price = BOOK_PRICE * offer.contents.len() as u64;
+            }
+        }
+        offers.truncate(2);
+        offers
+    }
+
+    /// Whether the colony has free goods worth `price`.
+    pub fn can_pay(&self, price: u64) -> bool {
+        let worth: u64 = self
+            .trade_stock()
+            .iter()
+            .map(|&(m, n)| u64::from(n) * unit_value(m))
+            .sum();
+        worth >= price
+    }
+
+    /// Takes a book a scholar offers, paying its price from the piles,
+    /// the cheapest goods first. The book lies in a library, or at the
+    /// tavern when there is none.
+    pub(super) fn take_visitor_book(&mut self, index: usize) {
+        let Some(offer) = self.stay.as_ref().and_then(|s| s.offers.get(index)) else {
+            return;
+        };
+        let price = offer.price;
+        if !self.can_pay(price) {
+            return;
+        }
+        let spot = self
+            .library_spots()
+            .into_iter()
+            .next()
+            .or_else(|| self.stay_spot());
+        let Some(spot) = spot else {
+            return;
+        };
+        let offer = self.stay.as_mut().expect("checked").offers.remove(index);
+        let mut left = price;
+        let mut stock = self.trade_stock();
+        stock.sort_by_key(|&(m, _)| (unit_value(m), m));
+        for (material, have) in stock {
+            if left == 0 {
+                break;
+            }
+            let value = unit_value(material);
+            let units = left.div_ceil(value).min(u64::from(have)) as u16;
+            self.take_goods(material, units);
+            left = left.saturating_sub(u64::from(units) * value);
+        }
+        self.goods_version += 1;
+        self.write_book(
+            spot,
+            offer.title,
+            offer.author,
+            offer.medium,
+            offer.language,
+            offer.contents,
+        );
     }
 
     /// Turning guests away costs no standing with their town.

@@ -15,6 +15,7 @@ use crate::settlement::{FactionId, SettlementId};
 /// (raids, treaties), the realms of those places, and the rulers and seats
 /// of those realms. Books widen it through `learn_from_book`; rumours will
 /// too (see 04).
+#[derive(Clone)]
 pub struct Known {
     pub all: bool,
     pub colony: bool,
@@ -30,6 +31,16 @@ pub struct Known {
 
 impl Known {
     pub fn of(names: &Names, colony: bool) -> Known {
+        Known::build(names, colony, true)
+    }
+
+    /// What the colony knows without reading a single book, to tell what
+    /// the books added.
+    pub fn of_unread(names: &Names) -> Known {
+        Known::build(names, true, false)
+    }
+
+    fn build(names: &Names, colony: bool, books: bool) -> Known {
         let mut known = Known {
             all: !colony,
             colony,
@@ -45,7 +56,9 @@ impl Known {
             known.learn_places(names);
             known.learn_taught(names);
             known.learn_artifacts(names);
-            known.learn_read(names);
+            if books {
+                known.learn_read(names);
+            }
         }
         known
     }
