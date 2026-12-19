@@ -646,6 +646,7 @@ fn item_name(kind: ItemKind) -> &'static str {
         ItemKind::Ladder => "ladder",
         ItemKind::Drum => "drum",
         ItemKind::Pipe => "pipe",
+        ItemKind::Book => "book",
     }
 }
 

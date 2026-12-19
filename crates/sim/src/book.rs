@@ -1,0 +1,97 @@
+//! Books (see 04, Books). A book is one unique item with a title, an
+//! author and a list of what it tells. The registry of every book ever
+//! written lives in the lore, so the history can name a book and the
+//! people who can read it are asked of one place.
+
+use crate::Folk;
+use crate::people::PersonId;
+use crate::settlement::SettlementId;
+
+/// Entries one history book holds.
+pub const HISTORY_BOOK_ENTRIES: usize = 8;
+
+/// A book by its place in the registry.
+pub type BookId = u32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Medium {
+    Scroll,
+    Codex,
+    Slab,
+}
+
+impl Medium {
+    pub fn name(self) -> &'static str {
+        match self {
+            Medium::Scroll => "scroll",
+            Medium::Codex => "codex",
+            Medium::Slab => "slab",
+        }
+    }
+}
+
+/// One thing a book can teach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Knowledge {
+    /// A record, by its place in the history's list.
+    History(u32),
+    /// A craft or skill, by its place in `LABORS`.
+    Lore(u8),
+    /// A deity, by its place in the pantheon.
+    Belief(u16),
+    /// A site, drawn on the reader's map.
+    Map(SettlementId),
+    /// Placeholder for doc 05; teaches nothing yet.
+    Arcane(u16),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KnowledgeKind {
+    History,
+    Lore,
+    Belief,
+    Map,
+    Arcane,
+}
+
+impl Knowledge {
+    pub fn kind(self) -> KnowledgeKind {
+        match self {
+            Knowledge::History(_) => KnowledgeKind::History,
+            Knowledge::Lore(_) => KnowledgeKind::Lore,
+            Knowledge::Belief(_) => KnowledgeKind::Belief,
+            Knowledge::Map(_) => KnowledgeKind::Map,
+            Knowledge::Arcane(_) => KnowledgeKind::Arcane,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Book {
+    pub title: String,
+    pub author: Option<PersonId>,
+    pub medium: Medium,
+    /// The people whose tongue it is written in. Nothing checks it yet.
+    pub language: Folk,
+    pub contents: Vec<Knowledge>,
+    /// Set when the book is gone; the entry stays so the history can name it.
+    pub destroyed: bool,
+    /// The book this one was copied from.
+    pub copy_of: Option<BookId>,
+}
+
+impl Book {
+    /// Keeps only as many history entries as one book holds; other kinds
+    /// are not capped.
+    pub fn capped(mut contents: Vec<Knowledge>) -> Vec<Knowledge> {
+        let mut history = 0;
+        contents.retain(|k| {
+            if k.kind() != KnowledgeKind::History {
+                return true;
+            }
+            history += 1;
+            history <= HISTORY_BOOK_ENTRIES
+        });
+        contents
+    }
+}

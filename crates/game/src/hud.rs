@@ -79,6 +79,20 @@ pub(crate) fn status_text(view: &View) -> String {
     lines.join("\n")
 }
 
+/// A book on the ground: its title, author, medium and how much it holds.
+fn book_text(world: &World, id: sim::BookId) -> String {
+    let b = &world.people().lore.books[id as usize];
+    let by = b.author.map_or(String::new(), |a| {
+        format!(" by {}", world.people().get(a).name())
+    });
+    format!(
+        "{} \"{}\"{by} ({} entries)",
+        b.medium.name(),
+        b.title,
+        b.contents.len()
+    )
+}
+
 /// The words about the tile under the pointer, one phrase a line. Only
 /// the debug toggle adds where the tile is.
 pub(crate) fn hover_text(sim: &Sim, view: &View) -> String {
@@ -497,13 +511,14 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         .items_at(p)
         .iter()
         .filter_map(|&id| world.items().get(id))
-        .map(|i| {
-            format!(
+        .map(|i| match i.book {
+            Some(book) => book_text(world, book),
+            None => format!(
                 "{} {} {}",
                 quality_name(i.quality),
                 render::material_name(i.material),
                 item_name(i.kind)
-            )
+            ),
         })
         .collect();
     if !items.is_empty() {

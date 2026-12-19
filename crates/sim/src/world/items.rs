@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{CitizenId, World};
 use crate::skills::shift_roll;
-use crate::{Event, Happened, Id, Labors, MaterialId, PersonId, Pos, Rng, Store};
+use crate::{Book, Event, Happened, Id, Labors, MaterialId, PersonId, Pos, Rng, Store};
 
 /// Items one stockpile tile holds.
 pub const ITEMS_PER_TILE: usize = 4;
@@ -41,10 +41,12 @@ pub enum ItemKind {
     Drum,
     /// Played at a tavern; one people's instrument.
     Pipe,
+    /// One of a kind; its words are in the lore's book registry.
+    Book,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 11] = [
+    pub const ALL: [ItemKind; 12] = [
         ItemKind::Chair,
         ItemKind::Table,
         ItemKind::Bed,
@@ -56,6 +58,7 @@ impl ItemKind {
         ItemKind::Ladder,
         ItemKind::Drum,
         ItemKind::Pipe,
+        ItemKind::Book,
     ];
 
     pub fn name(self) -> &'static str {
@@ -71,6 +74,7 @@ impl ItemKind {
             ItemKind::Ladder => "ladder",
             ItemKind::Drum => "drum",
             ItemKind::Pipe => "pipe",
+            ItemKind::Book => "book",
         }
     }
 
@@ -129,6 +133,8 @@ pub struct Item {
     pub brew: u8,
     /// The colonist who made it, when someone of the history did.
     pub maker: Option<PersonId>,
+    /// The book a Book item is, by id in the lore's registry.
+    pub book: Option<crate::BookId>,
     /// Where it lies, or where it was picked up while carried.
     pub at: Pos,
     /// The hauler who claimed it.
@@ -258,6 +264,7 @@ impl World {
             quality,
             brew: 0,
             maker,
+            book: None,
             at,
             carrier: None,
         });
@@ -630,4 +637,99 @@ pub(super) fn has_room(
     p: Pos,
 ) -> bool {
     item_at.get(&p).map_or(0, Vec::len) + bound.get(&p).copied().unwrap_or(0) < ITEMS_PER_TILE
+}
+
+impl World {
+    /// Writes a book and lays it at `at`. The registry and the history
+    /// both keep it, and `lore.fingerprint` already covers the registry.
+    pub fn write_book(
+        &mut self,
+        at: Pos,
+        title: String,
+        author: Option<PersonId>,
+        medium: crate::Medium,
+        language: crate::Folk,
+        contents: Vec<crate::Knowledge>,
+    ) -> ItemId {
+        let id = self.new_book(Book {
+            title,
+            author,
+            medium,
+            language,
+            contents: Book::capped(contents),
+            destroyed: false,
+            copy_of: None,
+        });
+        self.chronicle(Happened::BookWritten { book: id, author });
+        self.book_item(at, id)
+    }
+
+    /// Copies a book to a new item at `at`, with the same words.
+    pub fn copy_book(
+        &mut self,
+        at: Pos,
+        original: crate::BookId,
+        copyist: Option<PersonId>,
+    ) -> Option<ItemId> {
+        let from = self.people.lore.books.get(original as usize)?;
+        if from.destroyed {
+            return None;
+        }
+        let copy = Book {
+            copy_of: Some(original),
+            ..from.clone()
+        };
+        let id = self.new_book(copy);
+        self.chronicle(Happened::BookCopied {
+            book: id,
+            original,
+            copyist,
+        });
+        Some(self.book_item(at, id))
+    }
+
+    /// Marks a book gone and removes its item, wherever it lies.
+    pub fn destroy_book(&mut self, book: crate::BookId) {
+        let Some(entry) = self.people.lore.books.get_mut(book as usize) else {
+            return;
+        };
+        if entry.destroyed {
+            return;
+        }
+        entry.destroyed = true;
+        self.chronicle(Happened::BookDestroyed { book });
+        let found = self
+            .items
+            .iter()
+            .find(|(_, i)| i.book == Some(book))
+            .map(|(id, _)| id);
+        if let Some(item) = found {
+            if let Some(cid) = self.items.get(item).and_then(|i| i.carrier) {
+                self.drop_carry(cid);
+            }
+            self.lift_item(item);
+            self.items.remove(item);
+        }
+    }
+
+    fn new_book(&mut self, book: Book) -> crate::BookId {
+        self.people.lore.books.push(book);
+        (self.people.lore.books.len() - 1) as crate::BookId
+    }
+
+    fn book_item(&mut self, at: Pos, book: crate::BookId) -> ItemId {
+        let item = self.items.insert(Item {
+            kind: ItemKind::Book,
+            material: 0,
+            quality: Quality::Plain,
+            brew: 0,
+            maker: self.people.lore.books[book as usize].author,
+            book: Some(book),
+            at,
+            carrier: None,
+        });
+        self.place_item(item, at);
+        self.goods_version += 1;
+        item
+    }
 }

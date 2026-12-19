@@ -4,6 +4,7 @@
 mod arts;
 mod atlas;
 mod beast;
+mod book;
 mod command;
 mod faith;
 mod ground;
@@ -40,6 +41,7 @@ pub use atlas::{
     Water, place_name,
 };
 pub use beast::{BEAST_NAMES, BeastDef, BeastKind, Megabeast};
+pub use book::{Book, BookId, HISTORY_BOOK_ENTRIES, Knowledge, KnowledgeKind, Medium};
 pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
 pub use faith::{Deity, SPHERES};
 pub use ground::{Aquifer, DEEP_LEVELS, Flora, Ground, SKY, Terrain};

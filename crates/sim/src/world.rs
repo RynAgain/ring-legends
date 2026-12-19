@@ -2324,6 +2324,7 @@ impl World {
                     | u64::from(item.brew) << 40,
             );
             h.write(item.maker.map_or(u64::MAX, u64::from));
+            h.write(item.book.map_or(u64::MAX, u64::from));
             h.pos(item.at);
             h.write(item.carrier.map_or(u64::MAX, |c| u64::from(c.index())));
         }

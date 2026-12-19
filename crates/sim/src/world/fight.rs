@@ -16,7 +16,7 @@ use crate::lore::Cause;
 use crate::path::for_each_step;
 use crate::people::{Allegiance, Home, PersonId};
 use crate::worldgen::deeds;
-use crate::{Death, Event, Gone, Item, LifeStage, Pos, Rng};
+use crate::{Death, Event, Gone, Item, ItemKind, LifeStage, Pos, Rng};
 
 /// Health of a citizen or raider.
 pub const HEALTH: u8 = 10;
@@ -274,6 +274,7 @@ impl World {
                     quality,
                     brew: 0,
                     maker: None,
+                    book: None,
                     at: r.pos,
                     carrier: None,
                 });
@@ -452,7 +453,10 @@ impl World {
 
     fn free_item_at(&self, p: Pos, used: &BTreeSet<crate::ItemId>) -> Option<crate::ItemId> {
         self.items_at(p).iter().copied().find(|i| {
-            self.items.get(*i).is_some_and(|it| it.carrier.is_none()) && !used.contains(i)
+            self.items
+                .get(*i)
+                .is_some_and(|it| it.carrier.is_none() && it.kind != ItemKind::Book)
+                && !used.contains(i)
         })
     }
 
@@ -465,7 +469,9 @@ impl World {
         let loose: BTreeSet<Pos> = self
             .items
             .iter()
-            .filter(|(i, it)| it.carrier.is_none() && !used.contains(i))
+            .filter(|(i, it)| {
+                it.carrier.is_none() && it.kind != ItemKind::Book && !used.contains(i)
+            })
             .map(|(_, it)| it.at)
             .collect();
         let dread = self.dreaded_by(self.raiders.get(id).expect("live").band);
