@@ -52,6 +52,10 @@ impl World {
         for id in held {
             self.citizens.get_mut(id).expect("live").burrow = None;
         }
+        if self.alert.shelter == Some(burrow) {
+            self.alert.shelter = None;
+            self.release_alert();
+        }
         self.rooms_version += 1;
         self.release_burrow_fetches();
     }

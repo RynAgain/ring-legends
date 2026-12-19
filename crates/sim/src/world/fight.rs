@@ -11,7 +11,7 @@
 use std::collections::BTreeSet;
 
 use super::raid::{LORE_DREAD, Loot, RAID_GRACE, RAID_LOAD, RAID_STAY};
-use super::{CitizenId, MOVE_TICKS, RaiderId, World};
+use super::{AlertLevel, CitizenId, MOVE_TICKS, RaiderId, World};
 use crate::ArmyPlan;
 use crate::atlas::hash;
 use crate::lore::Cause;
@@ -92,7 +92,7 @@ impl World {
     }
 
     /// Whether a citizen can fight: grown, not too old and not hurt.
-    fn can_fight(&self, cid: CitizenId) -> bool {
+    pub(super) fn can_fight(&self, cid: CitizenId) -> bool {
         self.stage_of(cid) == LifeStage::Adult
             && self.citizens.get(cid).is_some_and(|c| c.body.can_fight())
     }
@@ -121,7 +121,11 @@ impl World {
                 continue;
             }
             let friends = defenders.iter().filter(|&&p| near(at, p)).count();
-            let fights = self.can_fight(cid) && friends >= close.len();
+            let able = self.can_fight(cid);
+            let fights = able && (friends >= close.len() || self.alert.level == AlertLevel::Fight);
+            if !fights && self.holds_still(cid, able) {
+                continue;
+            }
             if !fights && self.citizens.get(cid).expect("live").perch.is_some() {
                 self.stay_up(cid);
                 continue;
@@ -141,6 +145,19 @@ impl World {
             }
         }
         fighting
+    }
+
+    /// Whether the alert has this citizen stay where they are rather than
+    /// flee: able adults at Ready, and civilians already in the shelter.
+    fn holds_still(&self, cid: CitizenId, able: bool) -> bool {
+        if able && self.alert.level == AlertLevel::Ready {
+            return true;
+        }
+        let Some(shelter) = self.alert.hold_of(cid).and_then(|b| self.burrows.get(&b)) else {
+            return false;
+        };
+        let at = self.citizens.get(cid).expect("live").pos;
+        shelter.tiles.contains(&at)
     }
 
     /// Whether any raider is in sight of `at`.

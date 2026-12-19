@@ -96,6 +96,10 @@ pub enum Happened {
     ColonyBurial {
         person: PersonId,
     },
+    /// The colony raised its alert while raiders were on the map.
+    AlertRaised,
+    /// The colony lifted its alert while raiders were on the map.
+    AlertReleased,
     RaidSeen {
         from: SettlementId,
         count: u16,
@@ -353,7 +357,9 @@ impl Happened {
             } => realm(f) || person(old) || person(new) || place(at),
             Happened::Died { person: p, at, .. } => person(p) || at.is_some_and(place),
             Happened::Moved { from, to, .. } => place(from) || place(to),
-            Happened::ColonyFounded { .. } => who == Subject::Colony,
+            Happened::ColonyFounded { .. } | Happened::AlertRaised | Happened::AlertReleased => {
+                who == Subject::Colony
+            }
             Happened::ColonyRose { realm: f, .. } => who == Subject::Colony || realm(f),
             Happened::ColonyAssault { person: p }
             | Happened::ColonyExile { person: p }
@@ -448,7 +454,9 @@ impl Happened {
                 [Person(person)].into_iter().chain(at.map(Place)).collect()
             }
             Happened::Moved { from, to, .. } => vec![Place(from), Place(to)],
-            Happened::ColonyFounded { .. } => vec![Colony],
+            Happened::ColonyFounded { .. } | Happened::AlertRaised | Happened::AlertReleased => {
+                vec![Colony]
+            }
             Happened::ColonyRose { realm, .. } => vec![Colony, Realm(realm)],
             Happened::ColonyAssault { person }
             | Happened::ColonyExile { person }
@@ -751,6 +759,14 @@ impl Entry {
                 .text("was laid in a tomb of the")
                 .link("colony", Subject::Colony)
                 .text("."),
+            Happened::AlertRaised => line
+                .text("The")
+                .link("colony", Subject::Colony)
+                .text("raised the alert."),
+            Happened::AlertReleased => line
+                .text("The")
+                .link("colony", Subject::Colony)
+                .text("lifted the alert."),
             Happened::RaidSeen { from, count } => line
                 .text(format!("{} raiders from", count))
                 .place(names, from)

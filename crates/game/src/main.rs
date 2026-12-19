@@ -1204,6 +1204,14 @@ enum Action {
     WorkCell(CitizenId, Labors),
     /// Makes a new burrow and picks it.
     NewBurrow,
+    /// Raises the alert, or lifts it.
+    ToggleAlert,
+    /// Next alert level: Off, Ready, Fight.
+    CycleAlertLevel,
+    /// Turns raising the alert on a seen raid on or off.
+    ToggleAlertAuto,
+    /// Picks the burrow civilians shelter in.
+    PickShelter(u32),
     /// Picks the burrow the burrow tools paint.
     PickBurrow(u32),
     RemoveBurrow(u32),
@@ -1830,6 +1838,10 @@ impl View {
             | Action::ToggleDoctor
             | Action::WorkCell(..)
             | Action::NewBurrow
+            | Action::ToggleAlert
+            | Action::CycleAlertLevel
+            | Action::ToggleAlertAuto
+            | Action::PickShelter(_)
             | Action::RemoveBurrow(_)
             | Action::CycleBurrow(_)
             | Action::Appoint(..)
@@ -1943,6 +1955,16 @@ impl View {
                 on: !world.allows_bans(),
             }),
             Action::NewBurrow => Some(Command::AddBurrow),
+            Action::ToggleAlert => alert_command(world, self.burrow),
+            Action::CycleAlertLevel => Some(Command::SetAlertLevel {
+                level: world.alert().level.next(),
+            }),
+            Action::ToggleAlertAuto => Some(Command::SetAlertAuto {
+                on: !world.alert().auto,
+            }),
+            Action::PickShelter(shelter) => Some(Command::SetShelter {
+                shelter: Some(shelter),
+            }),
             Action::RemoveBurrow(burrow) => Some(Command::RemoveBurrow { burrow }),
             Action::CycleBurrow(citizen) => {
                 let now = world.citizens().get(citizen)?.burrow;
@@ -2206,6 +2228,10 @@ impl View {
             | Action::ToggleDoctor
             | Action::WorkCell(..)
             | Action::NewBurrow
+            | Action::ToggleAlert
+            | Action::CycleAlertLevel
+            | Action::ToggleAlertAuto
+            | Action::PickShelter(_)
             | Action::RemoveBurrow(_)
             | Action::CycleBurrow(_)
             | Action::Appoint(..)
@@ -5268,6 +5294,10 @@ fn hud(
             | Action::SelectCitizen(_)
             | Action::WorkCell(..)
             | Action::NewBurrow
+            | Action::ToggleAlert
+            | Action::CycleAlertLevel
+            | Action::ToggleAlertAuto
+            | Action::PickShelter(_)
             | Action::PickBurrow(_)
             | Action::PickPost(_)
             | Action::PickCrime(_)
@@ -5976,13 +6006,42 @@ fn work_rows(world: &World) -> Vec<PanelRow> {
     rows
 }
 
-/// New burrow, then each burrow with its size and a remove button, then
-/// each citizen with the burrow they are held to.
+/// Raises the alert in the shelter picked, else the burrow the tools
+/// paint, or lifts it when raised.
+fn alert_command(world: &World, picked: Option<u32>) -> Option<Command> {
+    let alert = world.alert();
+    if alert.raised {
+        return Some(Command::ReleaseAlert);
+    }
+    let shelter = alert
+        .shelter
+        .filter(|b| world.burrows().contains_key(b))
+        .or(current_burrow(world, picked))?;
+    Some(Command::RaiseAlert { shelter })
+}
+
+/// The alert controls: raise or lift, level, auto.
+fn alert_rows(world: &World) -> Vec<PanelRow> {
+    let alert = world.alert();
+    let verb = if alert.raised { "Release" } else { "Raise" };
+    let auto = if alert.auto { "on" } else { "off" };
+    vec![vec![
+        (Some(Action::ToggleAlert), format!("{verb} alert")),
+        (
+            Some(Action::CycleAlertLevel),
+            format!("Level: {}", alert.level.name()),
+        ),
+        (Some(Action::ToggleAlertAuto), format!("Auto: {auto}")),
+    ]]
+}
+
+/// The alert, new burrow, then each burrow with its size, a shelter
+/// button and a remove button, then each citizen with the burrow they
+/// are held to.
 fn burrow_rows(world: &World, picked: Option<u32>) -> Vec<PanelRow> {
-    let mut rows: Vec<PanelRow> = vec![
-        vec![(None, "Burrows (F7)".to_string())],
-        vec![(Some(Action::NewBurrow), "New burrow".to_string())],
-    ];
+    let mut rows: Vec<PanelRow> = vec![vec![(None, "Burrows (F7)".to_string())]];
+    rows.extend(alert_rows(world));
+    rows.push(vec![(Some(Action::NewBurrow), "New burrow".to_string())]);
     let current = current_burrow(world, picked);
     for (&id, b) in world.burrows() {
         let mark = if current == Some(id) { "> " } else { "" };
@@ -5990,6 +6049,14 @@ fn burrow_rows(world: &World, picked: Option<u32>) -> Vec<PanelRow> {
             (
                 Some(Action::PickBurrow(id)),
                 format!("{mark}Burrow {}: {} tiles", id + 1, b.tiles.len()),
+            ),
+            (
+                Some(Action::PickShelter(id)),
+                if world.alert().shelter == Some(id) {
+                    "Shelter *".to_string()
+                } else {
+                    "Shelter".to_string()
+                },
             ),
             (Some(Action::RemoveBurrow(id)), "Remove".to_string()),
         ]);

@@ -1,3 +1,4 @@
+mod alert;
 mod animals;
 mod arms;
 mod background;
@@ -73,6 +74,7 @@ pub use wealth::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+pub use alert::{Alert, AlertLevel};
 pub use animals::{
     Animal, AnimalId, AnimalOrder, BREED_PERIOD, FLEE_STEPS, HERD_CAP, Habits, MIGRATE_PERIOD,
     PASTURE_RANGE, Species, THINK_PERIOD, WILD_CAP,
@@ -542,6 +544,7 @@ pub struct World {
     housing: Housing,
     burrows: BTreeMap<BurrowId, Burrow>,
     next_burrow: BurrowId,
+    alert: Alert,
     /// The holder of each post, in [`Post::ALL`] order.
     posts: [Option<CitizenId>; Post::ALL.len()],
     /// Crimes done, newest last; see [`justice`].
@@ -678,6 +681,7 @@ impl World {
             housing: Housing::default(),
             burrows: BTreeMap::new(),
             next_burrow: 0,
+            alert: Alert::default(),
             posts: [None; Post::ALL.len()],
             crimes: Vec::new(),
             next_crime: 0,
@@ -837,6 +841,7 @@ impl World {
             self.age_bins();
             // Work first, so a citizen between jobs only breaks off once
             // a need is urgent, not at every pause.
+            self.update_alert();
             self.assign_work();
             self.assign_housing();
             self.assign_errands();
@@ -924,6 +929,11 @@ impl World {
             Command::TradeAccept => self.trade_accept(),
             Command::RefuseDemand => self.refuse_demand(),
             Command::AllowBans { on } => self.set_allow_bans(on),
+            Command::RaiseAlert { shelter } => self.raise_alert(shelter, false),
+            Command::ReleaseAlert => self.release_alert(),
+            Command::SetShelter { shelter } => self.set_shelter(shelter),
+            Command::SetAlertLevel { level } => self.set_alert_level(level),
+            Command::SetAlertAuto { on } => self.set_alert_auto(on),
             Command::AddBurrow => self.add_burrow(),
             Command::RemoveBurrow { burrow } => self.remove_burrow(burrow),
             Command::PaintBurrow { burrow, area, on } => self.paint_burrow(burrow, area, on),
@@ -1325,7 +1335,7 @@ impl World {
                 None => top as u8,
             };
 
-            let burrow = citizen.burrow;
+            let burrow = self.alert.hold_of(cid).or(citizen.burrow);
             let lift = self
                 .reach
                 .region(&self.map, start)
@@ -2232,6 +2242,7 @@ impl World {
                 h.write(u64::from(p.level()));
             }
             h.write(c.burrow.map_or(u64::MAX, u64::from));
+            h.write(u64::from(self.alert.held.contains(&id)));
             h.write(u64::from(c.burn));
             h.write(u64::from(c.feelings.stress) << 16 | u64::from(c.feelings.sulk));
             for t in &c.feelings.thoughts {
