@@ -257,8 +257,9 @@ impl World {
         match party.purpose {
             Purpose::Envoy => self.envoy_returns(&party, at),
             Purpose::Caravan => {
-                self.caravan_arrives(&mut party, at);
-                self.world_map.parties.push(party);
+                if !self.caravan_arrives(&mut party, at) {
+                    self.world_map.parties.push(party);
+                }
             }
             _ => self.welcome_party(&party, at),
         }

@@ -305,6 +305,17 @@ pub enum Command {
     Dismiss {
         post: crate::Post,
     },
+    /// Moves a lot of goods into or out of the offer to the caravan at
+    /// the depot.
+    TradeLot {
+        side: crate::TradeSide,
+        material: crate::MaterialId,
+        add: bool,
+    },
+    /// Takes everything off the table.
+    TradeClear,
+    /// Swaps the goods when the offer is fair.
+    TradeAccept,
     /// Marks a citizen to treat the hurt, or not.
     SetDoctor {
         citizen: CitizenId,
@@ -836,6 +847,19 @@ pub enum Event {
     CaravanArrived {
         from: SettlementId,
         at: Pos,
+    },
+    /// A caravan reached the depot and waits to trade.
+    CaravanAtDepot {
+        from: SettlementId,
+        at: Pos,
+    },
+    /// A caravan left the depot for home.
+    CaravanLeft {
+        from: SettlementId,
+    },
+    /// Goods changed hands with a caravan.
+    Traded {
+        from: SettlementId,
     },
     /// A caravan found no broker to trade with and left its goods.
     CaravanTurnedAway {

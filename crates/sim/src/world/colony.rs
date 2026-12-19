@@ -187,6 +187,7 @@ impl World {
         self.heal_wounds();
         self.fade_gore();
         self.travel();
+        self.visit_day();
         self.expire_treaties();
         self.spread_word();
         if self.tick.is_multiple_of(SEASON_TICKS) {

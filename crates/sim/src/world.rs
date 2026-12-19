@@ -30,6 +30,7 @@ mod raid;
 mod rooms;
 mod rulers;
 mod stamps;
+mod trade;
 mod travel;
 mod treaties;
 mod trees;
@@ -43,6 +44,10 @@ pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
 pub use raid::{
     Band, Loot, RAID_ANGER, RAID_CHANCE, RAID_GRACE, RAID_LOAD, RAID_MAX, RAID_MIN_ADULTS,
     RAID_SHARE, RAID_STANDING, RAID_STAY, RAID_WARNING_DAYS, RAID_WEALTH, Raider, RaiderId,
+};
+pub use trade::{
+    CARAVAN_STAY_DAYS, MOST_EDGE, TRADE_GOODWILL, TRADE_LOT, TradeSide, Visit, biome_goods,
+    goods_value,
 };
 pub use travel::{MIGRANT_CHANCE, MIGRANT_GOODWILL, MIGRANT_MAX, MIGRANT_STANDING};
 pub use treaties::{CARAVAN_GOODWILL, CARAVAN_LOAD, ENVOY_GOODWILL, EnvoyOrder};
@@ -544,6 +549,8 @@ pub struct World {
     trap_lore: BTreeMap<(crate::FactionId, Pos), u64>,
     /// Colony wealth at the last few season turns, oldest first.
     wealth_log: Vec<u64>,
+    /// The caravan waiting at the depot and the offer on the table.
+    visit: Option<Visit>,
     /// The colony's copy of the world's register.
     people: Register,
     /// The world beyond the edge; empty for test colonies.
@@ -628,6 +635,7 @@ impl World {
             background: background::Background::default(),
             trap_lore: BTreeMap::new(),
             wealth_log: Vec::new(),
+            visit: None,
             people: Register::default(),
             world_map: WorldMap::default(),
         }
@@ -809,6 +817,13 @@ impl World {
             Command::LightFire { area, on } => self.light_fire(area, on),
             Command::Appoint { post, citizen } => self.appoint(post, citizen),
             Command::Dismiss { post } => self.dismiss(post),
+            Command::TradeLot {
+                side,
+                material,
+                add,
+            } => self.trade_lot(side, material, add),
+            Command::TradeClear => self.trade_clear(),
+            Command::TradeAccept => self.trade_accept(),
             Command::AddBurrow => self.add_burrow(),
             Command::RemoveBurrow { burrow } => self.remove_burrow(burrow),
             Command::PaintBurrow { burrow, area, on } => self.paint_burrow(burrow, area, on),
@@ -1898,6 +1913,20 @@ impl World {
             h.write(party.bound_for.map_or(u64::MAX, u64::from));
             h.write(party.treaty.map_or(u64::MAX, |t| t as u64));
             h.write(party.agreed.map_or(2, u64::from));
+        }
+        if let Some(v) = &self.visit {
+            h.write(u64::from(v.party.id));
+            h.pos(v.depot);
+            h.write(u64::from(v.days_left));
+            for list in [&v.goods, &v.ask, &v.give] {
+                h.write(list.len() as u64);
+                for &(material, n) in list {
+                    h.write(u64::from(material));
+                    h.write(u64::from(n));
+                }
+            }
+        } else {
+            h.write(u64::MAX);
         }
         h.write(self.world_map.roads.len() as u64);
         for road in &self.world_map.roads {

@@ -299,7 +299,7 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         Furniture::Table => table_pixel(px, py),
         Furniture::Well => well_pixel(px, py),
         Furniture::CompostBin => bin_pixel(px, py),
-        Furniture::Annex => table_pixel(px, py),
+        Furniture::Annex | Furniture::Depot => table_pixel(px, py),
     }
 }
 
@@ -420,7 +420,8 @@ pub(super) fn piece_frame(piece: Furniture) -> Rgb {
         | Furniture::Table
         | Furniture::Well
         | Furniture::CompostBin
-        | Furniture::Annex => BENCH_FRAME,
+        | Furniture::Annex
+        | Furniture::Depot => BENCH_FRAME,
     }
 }
 
@@ -434,7 +435,8 @@ pub fn piece_color(piece: Piece) -> Rgb {
             | Furniture::Table
             | Furniture::Well
             | Furniture::CompostBin
-            | Furniture::Annex,
+            | Furniture::Annex
+            | Furniture::Depot,
         ) => BENCH_TOP,
         Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp => goods_color(material::BLOCK),
         Piece::Mechanism(_) => MECH_IRON,

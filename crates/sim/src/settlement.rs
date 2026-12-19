@@ -454,6 +454,8 @@ pub struct WorldMap {
     /// [`crossing_days`] per region, row by row; 0 cannot be crossed.
     days: Vec<u8>,
     pub settlements: Vec<Settlement>,
+    /// Biome of each region, row by row, for what a town trades.
+    biomes: Vec<Biome>,
     pub site: (u32, u32),
     /// Days from the colony to each settlement, reckoned at founding.
     pub days_away: Vec<Option<u32>>,
@@ -500,6 +502,7 @@ impl WorldMap {
                     }
                 })
                 .collect(),
+            biomes: atlas.regions().iter().map(|r| r.biome).collect(),
             settlements: atlas.settlements.clone(),
             site,
             days_away: Vec::new(),
@@ -632,6 +635,11 @@ impl WorldMap {
             kind,
             ends,
         });
+    }
+
+    /// The biome of a region, when the map has one.
+    pub fn biome(&self, x: u32, y: u32) -> Option<Biome> {
+        self.biomes.get((y * self.size + x) as usize).copied()
     }
 
     pub fn crossing(&self, x: u32, y: u32) -> u8 {

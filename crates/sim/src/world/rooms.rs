@@ -26,6 +26,8 @@ pub enum Furniture {
     /// A tile of a bench other than its work tile. See
     /// [`WorkshopKind::footprint`].
     Annex,
+    /// Where a trade caravan waits. See [`super::trade`].
+    Depot,
 }
 
 impl Furniture {
@@ -39,6 +41,7 @@ impl Furniture {
             Furniture::Well => 102,
             Furniture::CompostBin => 103,
             Furniture::Annex => 104,
+            Furniture::Depot => 105,
         }
     }
 }
