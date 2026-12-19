@@ -53,7 +53,7 @@ pub enum Effect {
 /// so a pile of arrows does not outweigh a sword.
 pub fn value_percent(kind: ItemKind) -> u64 {
     match kind {
-        ItemKind::Arrow | ItemKind::Bolt => 10,
+        ItemKind::Arrow | ItemKind::Bolt | ItemKind::BallistaBolt => 10,
         ItemKind::Sword | ItemKind::Mail => 150,
         _ => 100,
     }
@@ -112,7 +112,7 @@ impl ItemKind {
             ItemKind::Shield | ItemKind::Helm | ItemKind::Mail | ItemKind::Greaves => {
                 Some(ArmsCategory::Armour)
             }
-            ItemKind::Arrow | ItemKind::Bolt => Some(ArmsCategory::Ammo),
+            ItemKind::Arrow | ItemKind::Bolt | ItemKind::BallistaBolt => Some(ArmsCategory::Ammo),
             _ => None,
         }
     }

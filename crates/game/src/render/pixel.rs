@@ -56,6 +56,7 @@ fn item_glyph(kind: ItemKind) -> [u8; 5] {
         ItemKind::Greaves => [0b11011, 0b11011, 0b11011, 0b11011, 0b11011],
         ItemKind::Arrow => [0b00001, 0b00010, 0b00100, 0b01000, 0b11100],
         ItemKind::Bolt => [0b00000, 0b00100, 0b11111, 0b00100, 0b00000],
+        ItemKind::BallistaBolt => [0b00000, 0b01110, 0b11111, 0b01110, 0b00000],
     }
 }
 
@@ -320,7 +321,9 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         | Furniture::Depot
         | Furniture::Bookcase
         | Furniture::WeaponRack
-        | Furniture::ArmorStand => table_pixel(px, py),
+        | Furniture::ArmorStand
+        | Furniture::Ballista
+        | Furniture::Catapult => table_pixel(px, py),
     }
 }
 
@@ -446,6 +449,8 @@ pub(super) fn piece_frame(piece: Furniture) -> Rgb {
         | Furniture::Bookcase
         | Furniture::WeaponRack
         | Furniture::ArmorStand
+        | Furniture::Ballista
+        | Furniture::Catapult
         | Furniture::OfferingPlace => BENCH_FRAME,
     }
 }
@@ -465,6 +470,8 @@ pub fn piece_color(piece: Piece) -> Rgb {
             | Furniture::Bookcase
             | Furniture::WeaponRack
             | Furniture::ArmorStand
+            | Furniture::Ballista
+            | Furniture::Catapult
             | Furniture::OfferingPlace,
         ) => BENCH_TOP,
         Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp => goods_color(material::BLOCK),

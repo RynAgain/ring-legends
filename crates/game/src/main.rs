@@ -180,6 +180,8 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Bookcase)) => "Build: bookcase",
             Tool::Build(Piece::Furniture(Furniture::WeaponRack)) => "Build: weapon rack",
             Tool::Build(Piece::Furniture(Furniture::ArmorStand)) => "Build: armor stand",
+            Tool::Build(Piece::Furniture(Furniture::Ballista)) => "Build: ballista",
+            Tool::Build(Piece::Furniture(Furniture::Catapult)) => "Build: catapult",
             Tool::Build(Piece::Furniture(Furniture::Annex)) => "Build: bench",
             Tool::Build(Piece::Furniture(Furniture::Chair)) => "Set up: chair",
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table",
@@ -396,6 +398,14 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
                 Tool::Build(Piece::Furniture(Furniture::ArmorStand)),
                 "Armor stand",
             ),
+            (
+                Tool::Build(Piece::Furniture(Furniture::Ballista)),
+                "Ballista",
+            ),
+            (
+                Tool::Build(Piece::Furniture(Furniture::Catapult)),
+                "Catapult",
+            ),
             (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
             (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
             (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
@@ -517,7 +527,7 @@ enum Panel {
     Settings,
 }
 
-const PIECES: [Piece; 30] = [
+const PIECES: [Piece; 32] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -534,6 +544,8 @@ const PIECES: [Piece; 30] = [
     Piece::Furniture(Furniture::Bookcase),
     Piece::Furniture(Furniture::WeaponRack),
     Piece::Furniture(Furniture::ArmorStand),
+    Piece::Furniture(Furniture::Ballista),
+    Piece::Furniture(Furniture::Catapult),
     Piece::Furniture(Furniture::Chair),
     Piece::Furniture(Furniture::Table),
     Piece::Furniture(Furniture::Well),
@@ -595,6 +607,8 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Bookcase) => "bookcase",
         Piece::Furniture(Furniture::WeaponRack) => "weapon rack",
         Piece::Furniture(Furniture::ArmorStand) => "armor stand",
+        Piece::Furniture(Furniture::Ballista) => "ballista",
+        Piece::Furniture(Furniture::Catapult) => "catapult",
         Piece::Furniture(Furniture::Annex) => "bench",
         Piece::Furniture(Furniture::Chair) => "chair",
         Piece::Furniture(Furniture::Table) => "table",
@@ -648,6 +662,16 @@ fn piston_command(world: &World, at: Pos, edit: PistonEdit) -> Option<Command> {
     })
 }
 
+/// An engine page button: the ballista's next side, or the fire hold.
+fn engine_command(world: &World, at: Pos, edit: EngineEdit) -> Option<Command> {
+    let e = world.engines().get(&at)?;
+    Some(Command::SetEngine {
+        at,
+        turn: edit == EngineEdit::Turn,
+        hold_fire: (edit == EngineEdit::Hold) != e.hold_fire,
+    })
+}
+
 fn mech_look(mech: &Mech, tick: u64) -> render::MechLook {
     let on = match mech {
         Mech::Lever(l) => l.thrown,
@@ -689,6 +713,7 @@ fn item_name(kind: ItemKind) -> &'static str {
         ItemKind::Greaves => "greaves",
         ItemKind::Arrow => "arrow",
         ItemKind::Bolt => "bolt",
+        ItemKind::BallistaBolt => "ballista bolt",
     }
 }
 
@@ -1271,6 +1296,8 @@ enum Action {
     Lever(Pos, LeverEdit),
     /// A button on a piston wall's page: changes that piston.
     Piston(Pos, PistonEdit),
+    /// A button on a siege engine's page: turns a ballista or holds fire.
+    Engine(Pos, EngineEdit),
     /// A row on a bedroom's page: gives that room to the citizen, or
     /// frees it.
     GiveRoom(sim::ZoneId, Option<CitizenId>),
@@ -1297,6 +1324,12 @@ enum PistonEdit {
     MoreReach,
     Facing,
     Safety,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum EngineEdit {
+    Turn,
+    Hold,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1892,6 +1925,7 @@ impl View {
                 }
             }
             Action::Piston(at, _) => self.site_page = Some(hud::SitePage::Piston(at)),
+            Action::Engine(at, _) => self.site_page = Some(hud::SitePage::Engine(at)),
             Action::OpenBook(id) => self.site_page = Some(hud::SitePage::Book(id)),
             Action::Back => {
                 self.back();
@@ -2012,6 +2046,7 @@ impl View {
             Action::Shop(at, edit) => shop_command(world, at, edit),
             Action::Lever(lever, edit) => lever_command(world, lever, edit),
             Action::Piston(at, edit) => piston_command(world, at, edit),
+            Action::Engine(at, edit) => engine_command(world, at, edit),
             Action::GiveRoom(zone, citizen) => world
                 .zones()
                 .get(zone)
@@ -2046,6 +2081,8 @@ impl View {
             Some(hud::SitePage::Lever(at))
         } else if matches!(world.mechanisms().get(&at), Some(Mech::Piston(_))) {
             Some(hud::SitePage::Piston(at))
+        } else if world.engines().contains_key(&at) {
+            Some(hud::SitePage::Engine(at))
         } else if let Some(book) = world
             .items_at(at)
             .iter()
@@ -2105,6 +2142,7 @@ impl View {
             Some(hud::SitePage::Piston(at)) => {
                 matches!(world.mechanisms().get(&at), Some(Mech::Piston(_)))
             }
+            Some(hud::SitePage::Engine(at)) => world.engines().contains_key(&at),
             Some(hud::SitePage::Bedroom(zone)) => world
                 .zones()
                 .get(zone)
@@ -2275,7 +2313,9 @@ impl View {
             | Action::Link(_) => false,
             Action::PickLink(_, link) => self.linking == Some(link),
             Action::Lever(_, edit) => edit == LeverEdit::Arm && self.lever_link,
-            Action::Piston(..) | Action::RefuseDemand | Action::ToggleBans => false,
+            Action::Piston(..) | Action::Engine(..) | Action::RefuseDemand | Action::ToggleBans => {
+                false
+            }
         }
     }
 }
@@ -5398,6 +5438,7 @@ fn hud(
             | Action::PickLink(..)
             | Action::Lever(..)
             | Action::Piston(..)
+            | Action::Engine(..)
             | Action::GiveRoom(..)
             | Action::OpenBook(_)
             | Action::History(_)

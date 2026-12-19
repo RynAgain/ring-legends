@@ -126,6 +126,7 @@ impl World {
                 ..Revelry::default()
             },
             reading: None,
+            crew: None,
             read_last: self.tick,
             had_read: Vec::new(),
             languages: Vec::new(),

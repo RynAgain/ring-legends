@@ -12,6 +12,7 @@ mod colony;
 mod compost;
 mod craft;
 mod diplomacy;
+mod engines;
 mod engrave;
 mod faith;
 mod farm;
@@ -101,6 +102,9 @@ pub use craft::{
 };
 pub use diplomacy::{
     HOSTILE_STANDING, PEACE_STANDING, REQUEST_DAYS, REQUEST_MET_STANDING, REQUEST_MISSED_STANDING,
+};
+pub use engines::{
+    BALLISTA_RANGE, CATAPULT_MAX, CATAPULT_MIN, Crew, Engine, EngineKind, RELOAD_TICKS, SCATTER,
 };
 pub use engrave::{Engrave, Engraving};
 pub use faith::{FORSAKEN_AFTER, Faith, PRAY_EVERY, PRAY_TICKS, Pray};
@@ -200,6 +204,8 @@ pub struct Citizen {
     pub revelry: Revelry,
     /// Walking to a library, or reading there.
     pub reading: Option<Reading>,
+    /// Fetching ammunition for a siege engine, or manning it.
+    pub crew: Option<Crew>,
     /// When they last read.
     pub read_last: u64,
     /// Books they have read, for grieving one that is lost.
@@ -279,6 +285,7 @@ impl Citizen {
             && self.pray.is_none()
             && self.revel.is_none()
             && self.reading.is_none()
+            && self.crew.is_none()
             && self.forage.is_none()
             && self.pull.is_none()
             && self.envoy.is_none()
@@ -302,6 +309,7 @@ impl Citizen {
                 .and_then(|c| c.barrel)
                 .map(|f| (f.item, f.carrying)))
             .or(self.climb.map(|c| (c.item, c.carrying)))
+            .or(self.crew.and_then(|k| k.item).map(|i| (i, false)))
     }
 }
 
@@ -530,6 +538,8 @@ pub struct World {
     farms_version: u64,
     /// Compost bins and what they hold, by tile.
     bins: BTreeMap<Pos, Bin>,
+    /// Ballistas and catapults, by tile.
+    engines: BTreeMap<Pos, Engine>,
     /// Rotted food waiting to be hauled to a bin.
     scraps: BTreeMap<Pos, Scraps>,
     /// Floors ordered to be spread with soil, and who is on the way.
@@ -676,6 +686,7 @@ impl World {
             farms: BTreeMap::new(),
             farms_version: 0,
             bins: BTreeMap::new(),
+            engines: BTreeMap::new(),
             scraps: BTreeMap::new(),
             soil_orders: BTreeMap::new(),
             items: Store::new(),
@@ -846,6 +857,7 @@ impl World {
 
         if self.tick.is_multiple_of(ASSIGN_PERIOD) {
             self.age_bins();
+            self.assign_crews();
             // Work first, so a citizen between jobs only breaks off once
             // a need is urgent, not at every pause.
             self.update_alert();
@@ -865,6 +877,7 @@ impl World {
         if self.tick.is_multiple_of(BLEED_PERIOD) {
             self.bleed();
         }
+        self.fire_engines();
         if self.tick % husbandry::PRODUCE_PERIOD == 11 {
             self.produce();
         }
@@ -1033,6 +1046,11 @@ impl World {
                 facing,
                 safety,
             } => self.config_piston(at, reach, facing, safety),
+            Command::SetEngine {
+                at,
+                turn,
+                hold_fire,
+            } => self.config_engine(at, turn, hold_fire),
             Command::SetOrders { at, orders } => self.set_orders(self.bench_of(at), orders),
             Command::WriteBook { at, kind, medium } => {
                 self.queue_write(self.bench_of(at), kind, medium)
@@ -1514,6 +1532,10 @@ impl World {
                 self.work_reading(cid);
                 continue;
             }
+            if citizen.crew.is_some() {
+                self.work_crew(cid);
+                continue;
+            }
             if citizen.envoy.is_some() {
                 self.work_envoy(cid);
                 continue;
@@ -1744,6 +1766,7 @@ impl World {
         self.drop_pray(cid);
         self.drop_revel(cid);
         self.drop_reading(cid);
+        self.drop_crew(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         citizen.errand = None;
@@ -1901,6 +1924,7 @@ impl World {
                 c.pray.is_some(),
                 c.revel.is_some(),
                 c.reading.is_some(),
+                c.crew.is_some(),
                 c.forage.is_some(),
                 c.pull.is_some(),
             ];
@@ -1946,6 +1970,7 @@ impl World {
         self.perches_consistent()
             .map_err(|citizen| Violation::StuckInTree { citizen })?;
         self.rooms_consistent()
+            .and_then(|()| self.engines_consistent())
             .and_then(|()| self.sites_consistent())
             .and_then(|()| self.workshops_consistent())
             .and_then(|()| self.trees_consistent())
@@ -2468,6 +2493,16 @@ impl World {
             h.write(u64::from(b.soil));
             h.write(b.started);
         }
+        for (&p, e) in &self.engines {
+            h.pos(p);
+            h.write(
+                e.kind as u64
+                    | u64::from(e.facing) << 8
+                    | u64::from(e.hold_fire) << 16
+                    | u64::from(e.loaded) << 17
+                    | u64::from(e.reload) << 32,
+            );
+        }
         for (&p, s) in &self.scraps {
             h.pos(p);
             h.write(u64::from(s.amount) << 16 | u64::from(s.claimed));
@@ -2520,6 +2555,11 @@ impl World {
             }
             for &b in &c.had_read {
                 h.write(u64::from(b));
+            }
+            if let Some(k) = c.crew {
+                h.pos(k.engine);
+                h.pos(k.from);
+                h.write(u64::from(k.carrying) | u64::from(k.idle) << 8);
             }
             if let Some(r) = c.reading {
                 h.pos(r.at);

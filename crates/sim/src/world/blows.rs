@@ -207,7 +207,7 @@ impl World {
         self.combat_log.push_back(text);
     }
 
-    fn fighter_name(&self, who: Who) -> String {
+    pub(super) fn fighter_name(&self, who: Who) -> String {
         let person = match who {
             Who::Citizen(id) => self.citizens.get(id).and_then(|c| c.person),
             Who::Raider(id) => self.raiders.get(id).map(|r| r.person),

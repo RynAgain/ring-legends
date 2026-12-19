@@ -37,6 +37,10 @@ pub enum Furniture {
     WeaponRack,
     /// Where armour waits for the army. See [`super::arms`].
     ArmorStand,
+    /// Shoots a straight line at raiders. See [`super::engines`].
+    Ballista,
+    /// Lobs stone at raiders far off. See [`super::engines`].
+    Catapult,
 }
 
 /// Books one bookcase holds.
@@ -66,6 +70,8 @@ impl Furniture {
             Furniture::Bookcase => 107,
             Furniture::WeaponRack => 108,
             Furniture::ArmorStand => 109,
+            Furniture::Ballista => 110,
+            Furniture::Catapult => 111,
         }
     }
 }
@@ -199,6 +205,7 @@ impl World {
                 self.furniture.insert(at, piece);
                 self.add_workshop(at, piece);
                 self.add_bin(at, piece);
+                self.add_engine(at, piece);
                 self.rooms_version += 1;
             }
         }
@@ -210,6 +217,7 @@ impl World {
         let at = self.workshop_at(at).unwrap_or(at);
         self.drop_workshop(at);
         self.drop_bin(at);
+        self.drop_engine(at);
         if self.furniture.remove(&at).is_some() {
             self.rooms_version += 1;
         }
