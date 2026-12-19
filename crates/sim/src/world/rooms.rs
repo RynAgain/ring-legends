@@ -62,6 +62,9 @@ pub enum Furniture {
     ScrewPump,
     /// Stores pumped water and acts as a well. See [`super::pump`].
     Cistern,
+    /// Blows a forge or smelter beside it faster, when powered. See
+    /// [`super::mills`].
+    Bellows,
 }
 
 /// Books one bookcase holds.
@@ -103,6 +106,7 @@ impl Furniture {
             Furniture::Pump => 120,
             Furniture::ScrewPump => 121,
             Furniture::Cistern => 122,
+            Furniture::Bellows => 125,
         }
     }
 }

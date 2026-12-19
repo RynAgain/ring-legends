@@ -275,6 +275,7 @@ fn power_page(world: &World, at: Pos) -> Vec<PanelLine> {
         Some(Furniture::Treadmill) => "Treadmill",
         Some(Furniture::Pump) => "Pump",
         Some(Furniture::ScrewPump) => "Screw pump",
+        Some(Furniture::Bellows) => "Bellows",
         _ => "Motor",
     };
     let mut lines = vec![(None, name.to_string())];
@@ -430,6 +431,10 @@ fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
     }
     if shop.kind == WorkshopKind::Scriptorium {
         lines.extend(writing_lines(world, view, at));
+    }
+    if let Some(info) = world.power_info(at).filter(|_| shop.kind.powered()) {
+        lines.insert(1, (None, info.why.to_string()));
+        lines.insert(2, (None, format!("Speed: {}%", info.percent)));
     }
     lines.push((
         None,

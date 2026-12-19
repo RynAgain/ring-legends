@@ -295,9 +295,22 @@ impl World {
         level: u8,
         maker: Option<PersonId>,
     ) -> ItemId {
+        self.make_item_capped(at, kind, material, level, maker, Quality::Masterwork)
+    }
+
+    /// Like [`World::make_item`], but never better than `cap`.
+    pub(super) fn make_item_capped(
+        &mut self,
+        at: Pos,
+        kind: ItemKind,
+        material: MaterialId,
+        level: u8,
+        maker: Option<PersonId>,
+        cap: Quality,
+    ) -> ItemId {
         let place = (at.x as u64) << 40 ^ (at.y as u64) << 20 ^ at.z as u64;
         let mut rng = Rng::new(self.tick ^ place ^ QUALITY_SALT);
-        let quality = Quality::from_roll(shift_roll((rng.next_u64() % 100) as u32, level));
+        let quality = Quality::from_roll(shift_roll((rng.next_u64() % 100) as u32, level)).min(cap);
         let item = self.items.insert(Item {
             kind,
             material,
