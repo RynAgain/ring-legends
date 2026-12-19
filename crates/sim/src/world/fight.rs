@@ -11,7 +11,7 @@
 use std::collections::BTreeSet;
 
 use super::blows::{DOWN_AT, Stats, Strike, Who, resolve};
-use super::raid::{LORE_DREAD, Loot, RAID_GRACE, RAID_LOAD, RAID_STAY};
+use super::raid::{LORE_DREAD, Loot, RAID_GRACE, RAID_LOAD};
 use super::{AlertLevel, CitizenId, MOVE_TICKS, RaiderId, World};
 use crate::ArmyPlan;
 use crate::atlas::hash;
@@ -73,6 +73,7 @@ fn distance(a: Pos, b: Pos) -> i32 {
 impl World {
     /// One tick of fighting, when raiders are on the map.
     pub(super) fn fight(&mut self) {
+        self.siege_tick();
         if self.raiders.is_empty() {
             return;
         }
@@ -392,20 +393,23 @@ impl World {
             }
             let r = self.raiders.get(id).expect("live");
             let (pos, band) = (r.pos, r.band);
-            let (age, routed) = self
-                .bands
-                .iter()
-                .find(|b| b.party == band)
-                .map_or((u64::MAX, true), |b| (b.army.age, b.routed));
+            let (age, stay, routed) =
+                self.bands
+                    .iter()
+                    .find(|b| b.party == band)
+                    .map_or((u64::MAX, 0, true), |b| {
+                        let done = b.routed || b.army.plan == ArmyPlan::Retreat;
+                        (b.army.age, b.stay(), done)
+                    });
             let leaving =
-                r.loot.is_some() || r.down() || routed || age >= RAID_STAY || self.outnumbered(pos);
+                r.loot.is_some() || r.down() || routed || age >= stay || self.outnumbered(pos);
             let r = self.raiders.get_mut(id).expect("live");
             if leaving && !r.leaving {
                 r.path.clear();
             }
             r.leaving = leaving;
             if leaving {
-                self.head_for_edge(id, age);
+                self.head_for_edge(id, age >= stay + RAID_GRACE);
             } else if !self.take_loot(id) && self.raiders.get(id).expect("live").path.is_empty() {
                 self.pick_target(id);
             }
@@ -423,7 +427,7 @@ impl World {
         defenders > 2 * raiders
     }
 
-    fn head_for_edge(&mut self, id: RaiderId, age: u64) {
+    fn head_for_edge(&mut self, id: RaiderId, out_of_time: bool) {
         let r = self.raiders.get(id).expect("live");
         let pos = r.pos;
         if self.on_edge(pos) {
@@ -440,7 +444,7 @@ impl World {
         let found = route_search(&mut self.search, map, pos, &mut path, &dread, edge);
         if found {
             self.raiders.get_mut(id).expect("live").path = path;
-        } else if age >= RAID_STAY + RAID_GRACE {
+        } else if out_of_time {
             // Shut in with no way out: they slip away unseen.
             self.raider_leaves(id);
         }
@@ -642,6 +646,8 @@ pub(super) mod tests {
             loot: 0,
             routed: false,
             hazards: Vec::new(),
+            siege: None,
+            reserve: Vec::new(),
         });
         w
     }
@@ -899,7 +905,7 @@ pub(super) mod tests {
     #[test]
     fn a_band_that_stays_past_its_time_is_a_violation() {
         let mut w = scene(0, 1);
-        w.bands[0].army.age = RAID_STAY + RAID_GRACE;
+        w.bands[0].army.age = crate::RAID_STAY + RAID_GRACE;
         assert_eq!(w.check_invariants(), Ok(()));
         w.bands[0].army.age += 1;
         assert_eq!(

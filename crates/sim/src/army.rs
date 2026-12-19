@@ -63,7 +63,7 @@ impl ArmyPlan {
     pub fn limit(self) -> u64 {
         match self {
             ArmyPlan::March => 4 * DAY_TICKS,
-            ArmyPlan::Siege => DAY_TICKS,
+            ArmyPlan::Siege => ARMY_STAY,
             ArmyPlan::Assault => 4 * DAY_TICKS,
             ArmyPlan::Retreat => DAY_TICKS,
             ArmyPlan::Home => DAY_TICKS,
@@ -74,7 +74,7 @@ impl ArmyPlan {
     pub fn fallback(self) -> ArmyPlan {
         match self {
             ArmyPlan::March => ArmyPlan::Assault,
-            ArmyPlan::Siege => ArmyPlan::Assault,
+            ArmyPlan::Siege => ArmyPlan::Retreat,
             ArmyPlan::Assault => ArmyPlan::Retreat,
             ArmyPlan::Retreat | ArmyPlan::Home => ArmyPlan::Home,
         }
@@ -139,15 +139,15 @@ impl Army {
     }
 
     /// One tick: time passes, a broken army retreats, and a plan that has
-    /// run out of time gives way to its fallback. A siege is not made
-    /// yet, so it falls straight to an assault.
+    /// run out of time gives way to its fallback. A siege changes its own
+    /// way in (see `world/siege.rs`) and lasts at most the army's stay.
     pub fn tick(&mut self) {
         self.age += 1;
         self.plan_age += 1;
         let live = !matches!(self.plan, ArmyPlan::Retreat | ArmyPlan::Home);
         if live && (self.broken() || self.age >= ARMY_STAY) {
             self.set_plan(ArmyPlan::Retreat);
-        } else if self.plan == ArmyPlan::Siege || self.plan_age >= self.plan.limit() {
+        } else if self.plan_age >= self.plan.limit() {
             self.set_plan(self.plan.fallback());
         }
     }

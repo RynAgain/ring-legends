@@ -27,13 +27,15 @@ const LOG_KEPT: usize = 1_000;
 /// The file in a world's folder that keeps the settings.
 const SETTINGS_FILE: &str = "alerts.txt";
 
-/// What an alert is about. The first six are urgent (they get the loud
+/// What an alert is about. The first seven are urgent (they get the loud
 /// banner and can pause the game) except a citizen lost: no death is
 /// urgent, but that one can still pause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     RaidSeen,
     RaidersOnMap,
+    /// A siege army's way of getting in.
+    Siege,
     RaidLeft,
     RulerDead,
     /// A citizen crushed or slain.
@@ -63,9 +65,10 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 17] = [
+    pub const ALL: [Kind; 18] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
+        Kind::Siege,
         Kind::RaidLeft,
         Kind::RulerDead,
         Kind::CitizenLost,
@@ -98,6 +101,7 @@ impl Kind {
         match self {
             Kind::RaidSeen => "Raid seen",
             Kind::RaidersOnMap => "Raiders on map",
+            Kind::Siege => "Siege",
             Kind::RaidLeft => "Raid left",
             Kind::RulerDead => "Ruler dead",
             Kind::CitizenLost => "Crushed or slain",
@@ -560,6 +564,15 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
         Event::RaidArrived { from, at, count } => (
             Kind::RaidersOnMap,
             format!("{count} raiders from {} reached the edge", town(from)),
+            Some(at),
+        ),
+        Event::SiegePlan { from, way, at, aim } => (
+            Kind::Siege,
+            format!(
+                "The siege army from {} is {}",
+                town(from),
+                way.words(sim::compass(at, aim))
+            ),
             Some(at),
         ),
         Event::RaidLeft {

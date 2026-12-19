@@ -40,6 +40,7 @@ mod posts;
 mod raid;
 mod rooms;
 mod rulers;
+mod siege;
 mod stamps;
 mod tavern;
 mod tombs;
@@ -62,6 +63,7 @@ pub use raid::{
     Band, Loot, RAID_ANGER, RAID_CHANCE, RAID_GRACE, RAID_LOAD, RAID_MAX, RAID_MIN_ADULTS,
     RAID_SHARE, RAID_STANDING, RAID_STAY, RAID_WARNING_DAYS, RAID_WEALTH, Raider, RaiderId,
 };
+pub use siege::{SIEGE_MAX, SIEGE_MIN, SIEGE_MIN_ADULTS, Siege, Way, compass};
 pub use trade::{
     CARAVAN_STAY_DAYS, MOST_EDGE, TRADE_GOODWILL, TRADE_LOT, TradeSide, Visit, biome_goods,
     goods_value,
@@ -1864,7 +1866,7 @@ impl World {
             }
         }
         for band in &self.bands {
-            if band.army.age > RAID_STAY + RAID_GRACE || band.army.stalled() {
+            if band.army.age > band.stay() + RAID_GRACE || band.army.stalled() {
                 return Err(Violation::RaidStalled { party: band.party });
             }
         }
@@ -2139,6 +2141,14 @@ impl World {
             h.write(b.gone.len() as u64);
             h.write(b.loot);
             h.write(u64::from(b.routed));
+            h.write(b.reserve.len() as u64);
+            if let Some(s) = &b.siege {
+                h.write(1 + s.way as u64);
+                h.write(s.way_age);
+                h.pos(s.camp);
+                h.pos(s.aim);
+                h.pos(s.front);
+            }
             for &p in &b.hazards {
                 h.pos(p);
             }
