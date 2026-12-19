@@ -60,15 +60,15 @@ fn route_search(
     search.cheapest(map, from, path, extra, goal).is_some()
 }
 
-fn near(a: Pos, b: Pos) -> bool {
+pub(super) fn near(a: Pos, b: Pos) -> bool {
     (a.x - b.x).abs() <= SIGHT && (a.y - b.y).abs() <= SIGHT && (a.z - b.z).abs() <= SIGHT_LEVELS
 }
 
-fn beside(a: Pos, b: Pos) -> bool {
+pub(super) fn beside(a: Pos, b: Pos) -> bool {
     a.z == b.z && (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1
 }
 
-fn distance(a: Pos, b: Pos) -> i32 {
+pub(super) fn distance(a: Pos, b: Pos) -> i32 {
     (a.x - b.x).pow(2) + (a.y - b.y).pow(2)
 }
 
@@ -173,7 +173,7 @@ impl World {
 
     /// Whether the alert has this citizen stay where they are rather than
     /// flee: able adults at Ready, and civilians already in the shelter.
-    fn holds_still(&self, cid: CitizenId, able: bool) -> bool {
+    pub(super) fn holds_still(&self, cid: CitizenId, able: bool) -> bool {
         if able && self.alert.level == AlertLevel::Ready {
             return true;
         }
@@ -229,7 +229,7 @@ impl World {
     }
 
     /// A step away from the nearest raider.
-    fn run_from(&mut self, cid: CitizenId, close: &[Pos]) {
+    pub(super) fn run_from(&mut self, cid: CitizenId, close: &[Pos]) {
         let c = self.citizens.get_mut(cid).expect("live");
         if !c.path.is_empty() {
             return;

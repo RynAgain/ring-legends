@@ -215,6 +215,10 @@ pub enum Happened {
         fallen: u16,
         named: Option<PersonId>,
     },
+    /// The colony slew a megabeast that came to it.
+    BeastSlain {
+        beast: u16,
+    },
     /// A colonist made a masterwork.
     MasterworkMade {
         maker: PersonId,
@@ -420,6 +424,9 @@ impl Happened {
             } => artifact(a) || place(from) || person(by),
             Happened::ArtifactLost { artifact: a, at } => artifact(a) || at.is_some_and(place),
             Happened::BeastWoke { beast } => who == Subject::Beast(beast),
+            Happened::BeastSlain { beast } => {
+                who == Subject::Colony || who == Subject::Beast(beast)
+            }
             Happened::BeastRavaged {
                 beast,
                 place: p,
@@ -523,6 +530,7 @@ impl Happened {
                 .chain(at.map(Place))
                 .collect(),
             Happened::BeastWoke { beast } => vec![Subject::Beast(beast)],
+            Happened::BeastSlain { beast } => vec![Colony, Subject::Beast(beast)],
             Happened::BeastRavaged {
                 beast,
                 place,
@@ -1002,6 +1010,13 @@ impl Entry {
                 let b = &names.people.lore.beasts[usize::from(beast)];
                 line.link(b.title(), Subject::Beast(beast))
                     .text("took a lair far from any town.")
+            }
+            Happened::BeastSlain { beast } => {
+                let b = &names.people.lore.beasts[usize::from(beast)];
+                line.link("The colony", Subject::Colony)
+                    .text("slew")
+                    .link(b.title(), Subject::Beast(beast))
+                    .text(".")
             }
             Happened::BeastRavaged {
                 beast,

@@ -219,10 +219,10 @@ impl World {
         }
     }
 
-    /// Something is coming or here that auto answers. A megabeast
-    /// arrival joins the raid here.
+    /// Something is coming or here that auto answers: a raid, or a
+    /// great monster on the map.
     fn threat_seen(&self) -> bool {
-        self.under_raid()
+        self.under_raid() || self.monsters.great_here()
     }
 
     /// The shelter picked, else the first burrow that has tiles.

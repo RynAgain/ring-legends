@@ -97,6 +97,14 @@ impl Kit {
         kit
     }
 
+    /// A creature's hide: the same cover on every part, and no weapon.
+    pub fn hide(cover: i32) -> Kit {
+        Kit {
+            cover: [cover; 4],
+            ..Kit::default()
+        }
+    }
+
     pub fn of_gear(gear: &[Gear], ammo: u8) -> Kit {
         Kit::new(
             gear.iter().map(|g| (g.kind, g.material, Quality::Plain)),

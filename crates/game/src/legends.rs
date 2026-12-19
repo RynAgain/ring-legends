@@ -112,7 +112,9 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::TongueLearned { .. }
         | Happened::BookLost { .. }
         | Happened::PlaceLearned { .. } => Group::Works,
-        Happened::BeastWoke { .. } | Happened::BeastRavaged { .. } => Group::Beasts,
+        Happened::BeastWoke { .. }
+        | Happened::BeastRavaged { .. }
+        | Happened::BeastSlain { .. } => Group::Beasts,
         Happened::Settled { .. }
         | Happened::Founded { .. }
         | Happened::CampFounded { .. }

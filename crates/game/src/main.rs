@@ -2540,6 +2540,8 @@ struct AnimalSprite(AnimalId);
 #[derive(Component)]
 struct RaiderSprite(sim::RaiderId);
 #[derive(Component)]
+struct MonsterSprite(u32);
+#[derive(Component)]
 struct HoverMarker;
 #[derive(Component)]
 struct DragMarker;
@@ -2670,7 +2672,7 @@ fn main() {
                 draw_map,
                 sync_citizens,
                 sync_animals,
-                sync_raiders,
+                (sync_raiders, sync_monsters),
                 markers,
                 stamp_ghosts,
                 hud,
@@ -4795,6 +4797,7 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
             format!("A piston wall crushed {crushed} {}", place(at))
         }
         Event::RaiderSlain { at } => format!("A raider was killed {}", place(at)),
+        Event::MonsterSlain { at } => format!("A monster was killed {}", place(at)),
         _ => return None,
     })
 }
@@ -5297,6 +5300,49 @@ fn sync_raiders(
                 RaiderSprite(id),
             ));
         }
+    }
+}
+
+/// A monster is a plain square, bigger the tougher it is.
+fn monster_look(m: &sim::Monster) -> (Color, f32) {
+    use sim::MonsterBreed::*;
+    match m.breed {
+        CaveSpider => (Color::srgb(0.3, 0.2, 0.35), 0.5),
+        CaveCrawler => (Color::srgb(0.5, 0.4, 0.25), 0.6),
+        Megabeast(_) => (Color::srgb(0.75, 0.25, 0.15), 1.8),
+        Forgotten => (Color::srgb(0.55, 0.3, 0.7), 1.5),
+        Demon => (Color::srgb(0.9, 0.1, 0.1), 2.0),
+    }
+}
+
+fn sync_monsters(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut sprites: Query<(Entity, &MonsterSprite, &mut Transform, &mut Visibility)>,
+) {
+    let world = &sim.world;
+    let size = world.map().size();
+    let mut seen = Vec::new();
+    for (entity, id, mut transform, mut visibility) in &mut sprites {
+        let Some(m) = world.monsters().iter().find(|m| m.id == id.0) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        seen.push(id.0);
+        let (x, y) = render::tile_center(size, m.pos.x, m.pos.y);
+        transform.translation = Vec3::new(x, y, 9.0);
+        *visibility = visible_on(m.pos.z, &view);
+    }
+    for m in world.monsters().iter().filter(|m| !seen.contains(&m.id)) {
+        let (color, scale) = monster_look(m);
+        let (x, y) = render::tile_center(size, m.pos.x, m.pos.y);
+        commands.spawn((
+            Sprite::from_color(color, Vec2::splat(TILE as f32 * scale)),
+            Transform::from_translation(Vec3::new(x, y, 9.0)),
+            visible_on(m.pos.z, &view),
+            MonsterSprite(m.id),
+        ));
     }
 }
 
