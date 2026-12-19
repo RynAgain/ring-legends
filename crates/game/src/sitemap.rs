@@ -228,6 +228,8 @@ pub struct Landmark {
     pub kind: SettlementKind,
     pub at: (u32, u32),
     pub faction: FactionId,
+    /// Nobody lives there since a war.
+    pub ruined: bool,
 }
 
 /// Landmarks, territory and roads of a world, worked out once.
@@ -352,11 +354,13 @@ impl Overlay {
             landmarks: atlas
                 .settlements
                 .iter()
-                .map(|s| Landmark {
+                .enumerate()
+                .map(|(i, s)| Landmark {
                     name: s.name.clone(),
                     kind: s.kind,
                     at: (s.x, s.y),
                     faction: s.faction,
+                    ruined: atlas.people.lore.is_ruin(i as sim::SettlementId),
                 })
                 .collect(),
             owner,

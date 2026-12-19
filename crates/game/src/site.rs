@@ -706,8 +706,16 @@ fn spawn_mark(commands: &mut Commands, landmark: &Landmark, window: Window, name
             border_radius: BorderRadius::all(Val::Px(round)),
             ..default()
         },
-        BackgroundColor(Color::srgb_u8(r, g, b)),
-        BorderColor::from(edge),
+        BackgroundColor(if landmark.ruined {
+            Color::srgb_u8(40, 40, 40)
+        } else {
+            Color::srgb_u8(r, g, b)
+        }),
+        BorderColor::from(if landmark.ruined {
+            Color::srgb_u8(200, 60, 60)
+        } else {
+            edge
+        }),
         Mark,
     ));
     if named {

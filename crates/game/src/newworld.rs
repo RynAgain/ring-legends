@@ -136,11 +136,16 @@ pub fn preview_settled(atlas: &Atlas) -> Vec<u8> {
             out[at..at + 3].copy_from_slice(&color[..3]);
         }
     }
-    for town in &atlas.settlements {
-        let color: [u8; 3] = match town.kind {
-            SettlementKind::Town => [255, 244, 210],
-            SettlementKind::Warren => [170, 40, 40],
-            SettlementKind::Camp => [225, 120, 90],
+    for (i, town) in atlas.settlements.iter().enumerate() {
+        let ruined = atlas.people.lore.is_ruin(i as sim::SettlementId);
+        let color: [u8; 3] = if ruined {
+            [90, 90, 90]
+        } else {
+            match town.kind {
+                SettlementKind::Town => [255, 244, 210],
+                SettlementKind::Warren => [170, 40, 40],
+                SettlementKind::Camp => [225, 120, 90],
+            }
         };
         let at = (town.y * atlas.size + town.x) as usize * 4;
         out[at..at + 3].copy_from_slice(&color);

@@ -2,9 +2,11 @@
 //! all at once or watch it unfold. Stopping at year N gives exactly the
 //! world a history of N years would (see 14, History seed).
 
+mod deeds;
+
 use crate::atlas::{Atlas, hash};
 use crate::history::Happened;
-use crate::people::{Allegiance, Folk, Home, PersonId, Register};
+use crate::people::{Allegiance, Folk, Gone, Home, PersonId, Register};
 use crate::road::{self, ROAD_REACH, Road, TOUCH_REACH};
 use crate::settlement::{
     FactionId, Settlement, SettlementId, SettlementKind, SuccessionLaw, TOWN_SPACING, neighbours,
@@ -127,11 +129,12 @@ impl Worldgen {
         let atlas = &mut self.atlas;
         let rulers = crate::rule::rulers(&atlas.factions);
         atlas.people.pass_year(&mut self.rng, &[], &rulers);
-        crate::rule::succeed(&mut atlas.people, &mut atlas.factions);
+        let seated = crate::rule::succeed(&mut atlas.people, &mut atlas.factions);
         atlas.years = atlas.people.year;
         self.found_towns();
         self.found_camps();
         self.build_roads();
+        deeds::year_of_deeds(&mut self.atlas, seated);
     }
 
     /// Every town and warren stands from year 0; the ones history adds are
