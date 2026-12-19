@@ -41,6 +41,7 @@ mod perch;
 mod petitions;
 mod plants;
 mod posts;
+mod power;
 mod raid;
 mod rooms;
 mod rulers;
@@ -150,6 +151,10 @@ pub use plants::{
     REGROW_DAYS,
 };
 pub use posts::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
+pub use power::{
+    MOTOR_UNITS, POWER_PERIOD, PowerInfo, PowerRole, SLOWEST_PERCENT, TILES_PER_LOSS,
+    TREADMILL_REACH, TREADMILL_UNITS, WATER_WHEEL_UNITS, WHEEL_DEPTH,
+};
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
 pub use squads::{
     Arms, Duty, MAX_MEMBERS, MAX_SQUADS, Order, SLOTS, SQUAD_FLEE_AT, Schedule, Squad, Want, Worn,
@@ -161,7 +166,7 @@ pub use trees::{
     SEED_RANGE, SPROUT_TRIES, TREE_WOOD, Tree,
 };
 pub use water::{WELL_DEPTH, WELL_REACH};
-pub use weather::{Climate, Weather};
+pub use weather::{Climate, Weather, Wind};
 pub use writing::{WRITE_QUEUE, WRITE_TICKS, WriteKind, WriteOrder, labor_name, write_needs};
 
 use crate::path::Search;
@@ -596,6 +601,9 @@ pub struct World {
     housed: Option<(u64, u64)>,
     #[serde(skip)]
     water: water::Water,
+    /// Power networks, worked out from the furniture.
+    #[serde(skip)]
+    power: power::Grid,
     /// Sites of placed stamps, waiting for their dig.
     planned_sites: BTreeMap<Pos, Furniture>,
     /// Stairwells being made: bottom tile to the highest level.
@@ -739,6 +747,7 @@ impl World {
             ice: weather::Ice::default(),
             housed: None,
             water: water::Water::default(),
+            power: power::Grid::default(),
             planned_sites: BTreeMap::new(),
             wells: BTreeMap::new(),
             replacing: BTreeSet::new(),
@@ -912,6 +921,9 @@ impl World {
             self.bleed();
         }
         self.fire_engines();
+        if self.tick % power::POWER_PERIOD == 4 {
+            self.run_power();
+        }
         if self.tick % husbandry::PRODUCE_PERIOD == 11 {
             self.produce();
         }

@@ -208,6 +208,30 @@ impl Piece {
                     amount: 1,
                 },
             ],
+            Piece::Furniture(Furniture::Axle) => &[Part {
+                materials: &[material::WOOD],
+                amount: 1,
+            }],
+            Piece::Furniture(Furniture::Gear) => &[Part {
+                materials: &[material::WOOD],
+                amount: 2,
+            }],
+            Piece::Furniture(
+                Furniture::WaterWheel | Furniture::Windmill | Furniture::Treadmill,
+            ) => &[Part {
+                materials: &[material::WOOD],
+                amount: 6,
+            }],
+            Piece::Furniture(Furniture::Motor) => &[
+                Part {
+                    materials: &[material::WOOD],
+                    amount: 2,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 1,
+                },
+            ],
             Piece::Furniture(Furniture::OfferingPlace) => &[Part {
                 materials: ROUGH,
                 amount: 1,
@@ -899,6 +923,7 @@ impl World {
                         self.add_workshop(build.site, furniture);
                         self.add_bin(build.site, furniture);
                         self.add_engine(build.site, furniture);
+                        self.power_changed(furniture);
                         if let Some(item) = item {
                             self.placed.insert(build.site, item);
                         }

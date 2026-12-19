@@ -325,6 +325,48 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         | Furniture::ArcheryTarget
         | Furniture::Ballista
         | Furniture::Catapult => table_pixel(px, py),
+        Furniture::Axle
+        | Furniture::Gear
+        | Furniture::WaterWheel
+        | Furniture::Windmill
+        | Furniture::Treadmill
+        | Furniture::Motor => power_pixel(piece, px, py),
+    }
+}
+
+const POWER_BRASS: Rgb = [176, 148, 70];
+
+/// An axle bar, a toothed gear, a wheel, sails, slats or a plain motor box.
+fn power_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
+    let (dx, dy) = (px - 16, py - 16);
+    let d2 = dx * dx + dy * dy;
+    match piece {
+        Furniture::Axle => (py >= 14 && py <= 17 && px >= 1 && px <= 30).then_some(if px % 8 < 2 {
+            POWER_BRASS
+        } else {
+            MECH_WOOD
+        }),
+        Furniture::Gear => {
+            let tooth = dx.abs() < 3 || dy.abs() < 3 || (dx.abs() - dy.abs()).abs() < 3;
+            (d2 < 12 || (49..100).contains(&d2) || (100..169).contains(&d2) && tooth)
+                .then_some(POWER_BRASS)
+        }
+        Furniture::WaterWheel => {
+            (d2 < 12 || (121..169).contains(&d2) || (dx.abs() < 2 || dy.abs() < 2) && d2 < 169)
+                .then_some(MECH_WOOD)
+        }
+        Furniture::Windmill => (d2 < 12
+            || ((dx - dy).abs() < 3 || (dx + dy).abs() < 3) && d2 < 196)
+            .then_some(if d2 < 12 { MECH_IRON } else { BENCH_TOP }),
+        Furniture::Treadmill => (px >= 3 && px <= 28 && py >= 6 && py <= 25)
+            .then_some(if py % 4 == 0 { MECH_IRON } else { MECH_WOOD }),
+        _ => (px >= 6 && px <= 25 && py >= 8 && py <= 23).then_some(
+            if (11..=20).contains(&px) && (11..=20).contains(&py) {
+                POWER_BRASS
+            } else {
+                MECH_IRON
+            },
+        ),
     }
 }
 
@@ -453,6 +495,12 @@ pub(super) fn piece_frame(piece: Furniture) -> Rgb {
         | Furniture::ArcheryTarget
         | Furniture::Ballista
         | Furniture::Catapult
+        | Furniture::Axle
+        | Furniture::Gear
+        | Furniture::WaterWheel
+        | Furniture::Windmill
+        | Furniture::Treadmill
+        | Furniture::Motor
         | Furniture::OfferingPlace => BENCH_FRAME,
     }
 }
@@ -475,6 +523,12 @@ pub fn piece_color(piece: Piece) -> Rgb {
             | Furniture::ArcheryTarget
             | Furniture::Ballista
             | Furniture::Catapult
+            | Furniture::Axle
+            | Furniture::Gear
+            | Furniture::WaterWheel
+            | Furniture::Windmill
+            | Furniture::Treadmill
+            | Furniture::Motor
             | Furniture::OfferingPlace,
         ) => BENCH_TOP,
         Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp => goods_color(material::BLOCK),

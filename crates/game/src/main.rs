@@ -187,6 +187,12 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::ArcheryTarget)) => "Build: archery target",
             Tool::Build(Piece::Furniture(Furniture::Ballista)) => "Build: ballista",
             Tool::Build(Piece::Furniture(Furniture::Catapult)) => "Build: catapult",
+            Tool::Build(Piece::Furniture(Furniture::Axle)) => "Build: axle",
+            Tool::Build(Piece::Furniture(Furniture::Gear)) => "Build: gear",
+            Tool::Build(Piece::Furniture(Furniture::WaterWheel)) => "Build: water wheel",
+            Tool::Build(Piece::Furniture(Furniture::Windmill)) => "Build: windmill",
+            Tool::Build(Piece::Furniture(Furniture::Treadmill)) => "Build: treadmill",
+            Tool::Build(Piece::Furniture(Furniture::Motor)) => "Build: motor",
             Tool::Build(Piece::Furniture(Furniture::Annex)) => "Build: bench",
             Tool::Build(Piece::Furniture(Furniture::Chair)) => "Set up: chair",
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table",
@@ -423,6 +429,21 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
                 Tool::Build(Piece::Furniture(Furniture::Catapult)),
                 "Catapult",
             ),
+            (Tool::Build(Piece::Furniture(Furniture::Axle)), "Axle"),
+            (Tool::Build(Piece::Furniture(Furniture::Gear)), "Gear"),
+            (
+                Tool::Build(Piece::Furniture(Furniture::WaterWheel)),
+                "Water wheel",
+            ),
+            (
+                Tool::Build(Piece::Furniture(Furniture::Windmill)),
+                "Windmill",
+            ),
+            (
+                Tool::Build(Piece::Furniture(Furniture::Treadmill)),
+                "Treadmill",
+            ),
+            (Tool::Build(Piece::Furniture(Furniture::Motor)), "Motor"),
             (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
             (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
             (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
@@ -551,7 +572,7 @@ enum Panel {
     Storyteller,
 }
 
-const PIECES: [Piece; 33] = [
+const PIECES: [Piece; 39] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -571,6 +592,12 @@ const PIECES: [Piece; 33] = [
     Piece::Furniture(Furniture::ArcheryTarget),
     Piece::Furniture(Furniture::Ballista),
     Piece::Furniture(Furniture::Catapult),
+    Piece::Furniture(Furniture::Axle),
+    Piece::Furniture(Furniture::Gear),
+    Piece::Furniture(Furniture::WaterWheel),
+    Piece::Furniture(Furniture::Windmill),
+    Piece::Furniture(Furniture::Treadmill),
+    Piece::Furniture(Furniture::Motor),
     Piece::Furniture(Furniture::Chair),
     Piece::Furniture(Furniture::Table),
     Piece::Furniture(Furniture::Well),
@@ -635,6 +662,12 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::ArcheryTarget) => "archery target",
         Piece::Furniture(Furniture::Ballista) => "ballista",
         Piece::Furniture(Furniture::Catapult) => "catapult",
+        Piece::Furniture(Furniture::Axle) => "axle",
+        Piece::Furniture(Furniture::Gear) => "gear",
+        Piece::Furniture(Furniture::WaterWheel) => "water wheel",
+        Piece::Furniture(Furniture::Windmill) => "windmill",
+        Piece::Furniture(Furniture::Treadmill) => "treadmill",
+        Piece::Furniture(Furniture::Motor) => "motor",
         Piece::Furniture(Furniture::Annex) => "bench",
         Piece::Furniture(Furniture::Chair) => "chair",
         Piece::Furniture(Furniture::Table) => "table",
@@ -2168,6 +2201,8 @@ impl View {
             Some(hud::SitePage::Piston(at))
         } else if world.engines().contains_key(&at) {
             Some(hud::SitePage::Engine(at))
+        } else if world.power_info(at).is_some() {
+            Some(hud::SitePage::Power(at))
         } else if let Some(book) = world
             .items_at(at)
             .iter()
@@ -2228,6 +2263,7 @@ impl View {
                 matches!(world.mechanisms().get(&at), Some(Mech::Piston(_)))
             }
             Some(hud::SitePage::Engine(at)) => world.engines().contains_key(&at),
+            Some(hud::SitePage::Power(at)) => world.power_info(at).is_some(),
             Some(hud::SitePage::Bedroom(zone)) => world
                 .zones()
                 .get(zone)
@@ -2711,7 +2747,7 @@ fn main() {
                 sync_citizens,
                 sync_animals,
                 (sync_raiders, sync_monsters),
-                markers,
+                (markers, power_overlay),
                 stamp_ghosts,
                 hud,
                 toolbar,
@@ -5495,6 +5531,64 @@ fn markers(
             }
             _ => *visibility = Visibility::Hidden,
         }
+    }
+}
+
+#[derive(Component)]
+struct PowerMarker;
+
+/// Tiles to tint for power, with the share of full speed each gets: every
+/// piece while a power piece is being placed, or the network of the
+/// machine whose page is open.
+fn power_tiles(world: &World, view: &View) -> Vec<(Pos, u8)> {
+    let tiles: Vec<Pos> = match (view.tool, view.site_page) {
+        (Tool::Build(Piece::Furniture(f)), _) if f.power_role().is_some() => world
+            .furniture()
+            .iter()
+            .filter(|(_, f)| f.power_role().is_some())
+            .map(|(&p, _)| p)
+            .collect(),
+        (_, Some(hud::SitePage::Power(at))) => world.power_net_tiles(at).to_vec(),
+        _ => Vec::new(),
+    };
+    tiles
+        .into_iter()
+        .filter(|p| p.z == view.z)
+        .map(|p| (p, world.power_ratio(p)))
+        .collect()
+}
+
+fn power_overlay(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut marks: Query<(&mut Transform, &mut Sprite, &mut Visibility), With<PowerMarker>>,
+) {
+    let world = &sim.world;
+    let size = world.map().size();
+    let tiles = power_tiles(world, &view);
+    let mut slots = marks.iter_mut();
+    for &(p, percent) in &tiles {
+        let color = match percent {
+            100 => Color::srgba(0.3, 0.8, 0.35, 0.4),
+            0 => Color::srgba(0.85, 0.2, 0.2, 0.4),
+            _ => Color::srgba(0.9, 0.7, 0.2, 0.4),
+        };
+        let (x, y) = render::tile_center(size, p.x, p.y);
+        if let Some((mut transform, mut sprite, mut visibility)) = slots.next() {
+            transform.translation = Vec3::new(x, y, 4.5);
+            sprite.color = color;
+            *visibility = Visibility::Inherited;
+        } else {
+            commands.spawn((
+                Sprite::from_color(color, Vec2::splat(TILE as f32)),
+                Transform::from_xyz(x, y, 4.5),
+                PowerMarker,
+            ));
+        }
+    }
+    for (_, _, mut visibility) in slots {
+        *visibility = Visibility::Hidden;
     }
 }
 
