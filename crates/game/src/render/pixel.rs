@@ -1348,7 +1348,7 @@ mod tests {
         draw_level(art(), &map, &marks, 7, &mut whole);
         let side = (CHUNK * PX) as usize;
         let mut chunk = vec![0; side * side * 4];
-        draw_chunk(art(), &map, &marks, 7, (0, 0), &mut chunk);
+        draw_chunk(art(), &map, &marks, 7, false, (0, 0), &mut chunk);
         let row = (map.size().0 * PX) as usize;
         for y in 0..side {
             assert_eq!(
@@ -1363,12 +1363,12 @@ mod tests {
         let mut map = Map::layered(2, 2, 1, 8, &mut Rng::new(1));
         let none = vec![Decor::default(); (map.size().0 * map.size().1) as usize];
         let mut cache = LevelCache::default();
-        assert_eq!(cache.dirty_chunks(&map, &none, 8).len(), 4);
-        assert!(cache.dirty_chunks(&map, &none, 8).is_empty());
+        assert_eq!(cache.dirty_chunks(&map, &none, 8, false).len(), 4);
+        assert!(cache.dirty_chunks(&map, &none, 8, false).is_empty());
 
         map.set(Pos::new(20, 3, 7), Tile::new(material::STONE, Shape::Floor));
         assert_eq!(
-            cache.dirty_chunks(&map, &none, 8),
+            cache.dirty_chunks(&map, &none, 8, false),
             vec![(1, 0)],
             "the level below shows through"
         );
@@ -1377,8 +1377,8 @@ mod tests {
             [(Pos::new(2, 30, 8), mark(DigKind::Floor))].into_iter(),
             8,
         );
-        assert_eq!(cache.dirty_chunks(&map, &marks, 8), vec![(0, 1)]);
-        assert_eq!(cache.dirty_chunks(&map, &marks, 7).len(), 4);
+        assert_eq!(cache.dirty_chunks(&map, &marks, 8, false), vec![(0, 1)]);
+        assert_eq!(cache.dirty_chunks(&map, &marks, 7, false).len(), 4);
     }
 
     #[test]
@@ -1521,7 +1521,7 @@ mod tests {
         let map = Map::layered(2, 2, 1, 8, &mut Rng::new(1));
         let mut cache = LevelCache::default();
         let mut decor = designations(&map, std::iter::empty(), 8);
-        cache.dirty_chunks(&map, &decor, 8);
+        cache.dirty_chunks(&map, &decor, 8, false);
         let goods = Goods::new(material::STONE, 5).unwrap();
         lay_ground(
             &map,
@@ -1530,7 +1530,7 @@ mod tests {
             [(Pos::new(20, 20, 8), goods)].into_iter(),
             8,
         );
-        assert_eq!(cache.dirty_chunks(&map, &decor, 8), vec![(1, 1)]);
+        assert_eq!(cache.dirty_chunks(&map, &decor, 8, false), vec![(1, 1)]);
     }
 
     #[test]

@@ -664,7 +664,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 49] = [
+const KEYS: [(When, KeyCode, Action, &str); 50] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -954,6 +954,12 @@ const KEYS: [(When, KeyCode, Action, &str); 49] = [
         Action::Edit(Field::Zoom),
         "Type a zoom percent",
     ),
+    (
+        When::Always,
+        KeyCode::Backquote,
+        Action::Toggle25d,
+        "Show or hide the two levels below",
+    ),
 ];
 
 /// Keys handled outside [`KEYS`].
@@ -1012,6 +1018,8 @@ enum Action {
     History(legends::Act),
     /// Shows or hides the key list.
     ToggleHelp,
+    /// Shows or hides the two levels below through open air.
+    Toggle25d,
     /// Sends a new group of settlers to a lost colony.
     Reclaim,
     /// Centres the camera on a tile and shows its level.
@@ -1331,6 +1339,8 @@ struct View {
     /// A tile for the camera to centre on next frame.
     look_at: Option<Pos>,
     z: i32,
+    /// The two levels below show through open air (2.5D view).
+    deep: bool,
     tool: Tool,
     hover: Option<Pos>,
     drag_start: Option<Pos>,
@@ -1669,6 +1679,7 @@ impl View {
                 self.back();
             }
             Action::ToggleHelp => self.help = !self.help,
+            Action::Toggle25d => self.deep = !self.deep,
             Action::Menu => self.menu = !self.menu,
             Action::CloseCard => self.selected = None,
             Action::MoreShops => self.more_shops = !self.more_shops,
@@ -1923,6 +1934,7 @@ impl View {
             Action::ToggleBrush => self.brush,
             Action::Edit(field) => self.editing == Some(field),
             Action::ToggleHelp => self.help,
+            Action::Toggle25d => self.deep,
             Action::Menu => self.menu,
             Action::MoreShops => self.more_shops,
             Action::ToggleDebug => self.debug,
@@ -2054,7 +2066,7 @@ struct MapArt {
     cache: render::LevelCache,
     /// Era, then map, orders, goods, reach, rooms, trees and farms versions,
     /// and level last checked.
-    drawn: Option<([u64; 10], i32)>,
+    drawn: Option<([u64; 10], i32, bool)>,
 }
 
 /// Sprite images for creatures, made once at start.
@@ -2561,13 +2573,14 @@ const CLOCK_BUTTONS: [(Action, &str); 4] = [
 ];
 
 /// Level with down and up, zoom with out and in, and Menu, at the right of the top bar.
-const FIELD_BUTTONS: [(Action, &str); 7] = [
+const FIELD_BUTTONS: [(Action, &str); 8] = [
     (Action::LevelDown, "z - 1"),
     (Action::Edit(Field::Level), ""),
     (Action::LevelUp, "z + 1"),
     (Action::ZoomOut, "-"),
     (Action::Edit(Field::Zoom), ""),
     (Action::ZoomIn, "+"),
+    (Action::Toggle25d, ""),
     (Action::Menu, "Menu"),
 ];
 
@@ -2741,6 +2754,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         menu: false,
         more_shops: false,
         debug: false,
+        deep: false,
         panel: None,
         legends: legends::State::default(),
         world_page: None,
@@ -3376,6 +3390,7 @@ fn button_width(action: Action, label: &str) -> f32 {
         Action::CycleHousing => 200.0,
         Action::Edit(Field::Level) => 130.0,
         Action::Edit(Field::Zoom) => 150.0,
+        Action::Toggle25d => 170.0,
         Action::TogglePause => 140.0,
         Action::MoreShops => 90.0,
         Action::ToggleLabor(_) | Action::ToggleDoctor => 176.0,
@@ -4299,18 +4314,19 @@ fn draw_map(
             world.weather() as u64,
         ],
         view.z,
+        view.deep,
     );
     if art.drawn == Some(key) {
         return;
     }
     let marks = level_decor(world, view.z);
     let art = &mut *art;
-    for (cx, cy) in art.cache.dirty_chunks(map, &marks, view.z) {
+    for (cx, cy) in art.cache.dirty_chunks(map, &marks, view.z, view.deep) {
         let handle = &art.chunks[(cy * art.chunks_wide + cx) as usize];
         if let Some(mut image) = images.get_mut(handle)
             && let Some(data) = &mut image.data
         {
-            render::draw_chunk(&*art.art, map, &marks, view.z, (cx, cy), data);
+            render::draw_chunk(&*art.art, map, &marks, view.z, view.deep, (cx, cy), data);
         }
     }
     art.drawn = Some(key);
@@ -4706,6 +4722,7 @@ fn hud(
                     format!("+{} more", extra_shops())
                 }
             }
+            Action::Toggle25d => format!("2.5D view: {} (`)", if view.deep { "on" } else { "off" }),
             Action::ToggleDebug => {
                 format!("Debug: {} (F12)", if view.debug { "on" } else { "off" })
             }
@@ -7320,6 +7337,7 @@ mod tests {
             menu: false,
             more_shops: false,
             debug: false,
+            deep: false,
             panel: None,
             legends: legends::State::default(),
             world_page: None,
