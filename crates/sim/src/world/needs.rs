@@ -366,6 +366,7 @@ impl World {
         }
         if drinks {
             c.needs.set(Need::Thirst, 0);
+            self.relish(cid, material::WATER);
             self.events.push(Event::NeedMet {
                 citizen: cid,
                 need: Need::Thirst,
@@ -380,6 +381,7 @@ impl World {
             if let Some(barrel) = barrel {
                 self.items.get_mut(barrel).expect("live").brew -= 1;
                 c.needs.set(Need::Thirst, 0);
+                self.relish(cid, material::BREW);
                 self.goods_version += 1;
                 self.events.push(Event::NeedMet {
                     citizen: cid,
@@ -389,14 +391,29 @@ impl World {
             return;
         };
         pile.amount -= 1;
-        c.needs
-            .set(errand.need, errand.need.left_after(pile.material));
+        let eaten = pile.material;
+        c.needs.set(errand.need, errand.need.left_after(eaten));
+        self.relish(cid, eaten);
         self.prune(at);
         self.goods_version += 1;
         self.events.push(Event::NeedMet {
             citizen: cid,
             need: errand.need,
         });
+    }
+
+    /// Notes that a citizen had something they like.
+    fn relish(&mut self, cid: CitizenId, material: MaterialId) {
+        if self
+            .citizens
+            .get(cid)
+            .is_some_and(|c| c.mind.likes_good(material))
+        {
+            self.events.push(Event::Relished {
+                citizen: cid,
+                material,
+            });
+        }
     }
 
     /// A barrel with brew in it lying free on `p`.

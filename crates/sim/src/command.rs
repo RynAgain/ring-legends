@@ -647,6 +647,11 @@ pub enum Event {
         citizen: CitizenId,
         need: Need,
     },
+    /// A citizen ate or drank something they like. The mood stream reads it.
+    Relished {
+        citizen: CitizenId,
+        material: MaterialId,
+    },
     CitizenDied {
         citizen: CitizenId,
         at: Pos,

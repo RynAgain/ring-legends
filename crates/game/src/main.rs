@@ -2163,6 +2163,7 @@ enum CardPart {
     Kin,
     Bedroom,
     Skills,
+    Nature,
     Debug,
 }
 
@@ -3163,6 +3164,8 @@ fn spawn_card(commands: &mut Commands) {
         ))
         .with_child(heading("Skills"))
         .with_child(card_text(CardPart::Skills, 14.0))
+        .with_child(heading("Nature"))
+        .with_child(card_text(CardPart::Nature, 14.0))
         .with_child(heading("Labors"))
         .add_child(labor_rows)
         .add_child(doctor_row)
@@ -4773,6 +4776,7 @@ fn citizen_card(
             CardPart::Kin => card.kin.clone(),
             CardPart::Bedroom => card.bedroom.clone(),
             CardPart::Skills => card.skills.clone(),
+            CardPart::Nature => card.nature.clone(),
             CardPart::Debug => card.debug.clone(),
         };
         if text.0 != s {

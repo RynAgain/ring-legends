@@ -132,6 +132,8 @@ pub(crate) struct Card {
     pub needs: [(Need, f32, &'static str); 3],
     pub bedroom: String,
     pub skills: String,
+    /// Attributes, personality and tastes in words.
+    pub nature: String,
     /// Empty unless the debug toggle is on.
     pub debug: String,
 }
@@ -210,6 +212,7 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
             .strip_prefix("Skills: ")
             .unwrap_or(&skills)
             .to_string(),
+        nature: c.mind.words(),
         debug,
     })
 }

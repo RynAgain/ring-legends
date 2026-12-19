@@ -94,9 +94,9 @@ pub use water::{WELL_DEPTH, WELL_REACH};
 use crate::path::Search;
 use crate::reach::Reach;
 use crate::{
-    Allegiance, Area, Command, DAY_TICKS, DigKind, DigOrder, Event, Home, Id, Labors, Map, PartyId,
-    PersonId, Pos, Priority, Purpose, Register, Select, SettlementId, Shape, Shelter, Skills,
-    Store, Tile, WorldMap, material,
+    Allegiance, Area, Command, DAY_TICKS, DigKind, DigOrder, Event, Home, Id, Labors, Map, Mind,
+    PartyId, PersonId, Pos, Priority, Purpose, Register, Select, SettlementId, Shape, Shelter,
+    Skills, Store, Tile, WorldMap, material,
 };
 
 /// Ticks a citizen waits between steps.
@@ -143,6 +143,8 @@ pub struct Citizen {
     pub person: Option<PersonId>,
     pub expecting: Option<Expecting>,
     pub skills: Skills,
+    /// Attributes, personality and tastes; see [`crate::Mind`].
+    pub mind: Mind,
     /// Walking to the map edge to leave as an envoy. Kept through
     /// errands, which come first.
     pub envoy: Option<EnvoyOrder>,
@@ -1223,6 +1225,7 @@ impl World {
     }
 
     fn move_citizens(&mut self) {
+        let tick = self.tick;
         for index in 0..self.citizens.slot_count() {
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
@@ -1239,7 +1242,8 @@ impl World {
             if self.map.walkable(next) {
                 citizen.pos = next;
                 citizen.path.pop();
-                citizen.move_cooldown = MOVE_TICKS - 1 + slowed;
+                let shift = citizen.mind.step_shift(tick);
+                citizen.move_cooldown = (MOVE_TICKS - 1 + slowed).saturating_add_signed(shift);
                 if citizen.haul.is_some_and(|h| h.carrying)
                     || citizen.carry.is_some_and(|k| k.carrying)
                 {
@@ -2012,6 +2016,7 @@ impl World {
         }
         for (_, c) in self.citizens.iter() {
             h.write(c.skills.hash_word());
+            h.write(c.mind.hash_word());
             if let Some(k) = c.carry {
                 h.write(u64::from(k.item.index()) << 1 | u64::from(k.carrying));
                 h.pos(k.to);
