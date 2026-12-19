@@ -7,6 +7,7 @@
 //! sulks and refuses work for a while, and at the top they have a tantrum
 //! and smash the nearest piece of furniture.
 
+use super::bonds::BOND_PERIOD;
 use super::{CitizenId, Furniture, World};
 use crate::{Attribute, DAY_TICKS, Event, Facet, LifeStage, Pos, Rng};
 
@@ -46,6 +47,10 @@ pub enum ThoughtKind {
     Hurt,
     SawDeath,
     LostControl,
+    TalkedWithFriend,
+    RivalNearby,
+    FriendDied,
+    KinDied,
 }
 
 impl ThoughtKind {
@@ -61,6 +66,10 @@ impl ThoughtKind {
             ThoughtKind::Hurt => -3,
             ThoughtKind::SawDeath => -5,
             ThoughtKind::LostControl => -2,
+            ThoughtKind::TalkedWithFriend => 2,
+            ThoughtKind::RivalNearby => -2,
+            ThoughtKind::FriendDied => -8,
+            ThoughtKind::KinDied => -12,
         }
     }
 
@@ -71,7 +80,10 @@ impl ThoughtKind {
             ThoughtKind::SleptInDormitory => DAY_TICKS,
             ThoughtKind::SleptOnGround => 2 * DAY_TICKS,
             ThoughtKind::SawDeath => 4 * DAY_TICKS,
-            ThoughtKind::LostControl => DAY_TICKS,
+            ThoughtKind::LostControl | ThoughtKind::TalkedWithFriend => DAY_TICKS,
+            ThoughtKind::FriendDied => 6 * DAY_TICKS,
+            ThoughtKind::KinDied => 10 * DAY_TICKS,
+            ThoughtKind::RivalNearby => 2 * BOND_PERIOD,
             _ => 2 * MOOD_PERIOD,
         }
     }
@@ -91,6 +103,10 @@ impl ThoughtKind {
             ThoughtKind::Hurt => "in pain",
             ThoughtKind::SawDeath => "saw someone die",
             ThoughtKind::LostControl => "ashamed of losing control",
+            ThoughtKind::TalkedWithFriend => "enjoyed talking with a friend",
+            ThoughtKind::RivalNearby => "annoyed by a rival close by",
+            ThoughtKind::FriendDied => "mourning a friend",
+            ThoughtKind::KinDied => "mourning family",
         }
     }
 }
@@ -135,7 +151,7 @@ pub struct Feelings {
 
 impl Feelings {
     /// Has the thought, or gives it a new lifetime from `now`.
-    fn think(&mut self, kind: ThoughtKind, now: u64) {
+    pub(super) fn think(&mut self, kind: ThoughtKind, now: u64) {
         let until = now + kind.lifetime();
         if let Some(t) = self.thoughts.iter_mut().find(|t| t.kind == kind) {
             t.until = until;
@@ -211,6 +227,9 @@ impl World {
     /// looks at each citizen's state, their stress and their temper.
     pub(super) fn update_mood(&mut self) {
         self.think_from_events();
+        if self.tick % BOND_PERIOD == 29 {
+            self.update_bonds();
+        }
         if self.tick % MOOD_PERIOD != 11 {
             return;
         }
@@ -244,16 +263,25 @@ impl World {
                     }
                 }
                 Event::CitizenDied { citizen, at, .. } => {
+                    let dead = self.mourned.iter().find(|p| p.0 == citizen).map(|p| p.1);
                     for (id, c) in self.citizens.iter() {
+                        if id == citizen {
+                            continue;
+                        }
                         let near = c.pos.z == at.z
                             && (c.pos.x - at.x).abs().max((c.pos.y - at.y).abs()) <= WITNESS_RANGE;
-                        if id != citizen && near {
+                        if let Some(grief) = dead.and_then(|d| self.grief_for(id, d)) {
+                            thoughts.push((id, grief));
+                        } else if near {
                             thoughts.push((id, ThoughtKind::SawDeath));
                         }
                     }
                 }
                 _ => {}
             }
+        }
+        for (_, dead) in std::mem::take(&mut self.mourned) {
+            self.forget_dead(dead);
         }
         for (cid, kind) in thoughts {
             if let Some(c) = self.citizens.get_mut(cid) {

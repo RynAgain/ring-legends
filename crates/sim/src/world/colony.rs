@@ -4,7 +4,7 @@
 //! pair, have children and grow up at the register's odds, spread over
 //! the days of the year.
 
-use super::{Body, Citizen, CitizenId, Expecting, Feelings, World};
+use super::{Body, Bonds, Citizen, CitizenId, Expecting, Feelings, World};
 use crate::people::PAIRING_CHANCE;
 use crate::{
     Allegiance, DAYS_PER_YEAR, Death, Event, Home, Labors, LifeStage, MaterialId, Needs,
@@ -132,6 +132,7 @@ impl World {
             climb: None,
             perch: None,
             feelings: Feelings::default(),
+            bonds: Bonds::default(),
         });
         self.spawned += 1;
         self.reach_version += 1;
@@ -267,7 +268,11 @@ impl World {
             .collect();
         for &a in &single {
             if rng.chance(PAIRING_CHANCE / DAYS_PER_YEAR as f32)
-                && let Some(b) = self.people.find_partner(a, &single, rng)
+                && let friends = self.friends_in(a, &single)
+                && let Some(b) = self
+                    .people
+                    .find_partner(a, &friends, rng)
+                    .or_else(|| self.people.find_partner(a, &single, rng))
             {
                 self.people.pair(a, b);
                 self.events.push(Event::Paired {

@@ -128,6 +128,8 @@ pub(crate) struct Card {
     /// Injuries in words, and what is missing to treat them.
     pub injuries: String,
     pub kin: String,
+    /// "Friends: A, B; rival: C; married to D".
+    pub bonds: String,
     /// "Mood: content", and the heaviest thoughts in words.
     pub mood: String,
     pub thoughts: String,
@@ -202,6 +204,7 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
         state: doing(world, id, c),
         injuries: injury_words(world, c),
         kin,
+        bonds: bonds_line(world, c),
         mood: format!("Mood: {}", c.mood().words()),
         thoughts: thoughts_line(c),
         needs,
@@ -220,6 +223,30 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
         nature: c.mind.words(),
         debug,
     })
+}
+
+/// "Friends: A, B; rival: C; married to D", whichever there are.
+fn bonds_line(world: &World, c: &Citizen) -> String {
+    let people = world.people();
+    let names = |ids: Vec<sim::PersonId>| {
+        ids.into_iter()
+            .map(|id| people.get(id).name())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut parts = Vec::new();
+    let friends: Vec<_> = c.bonds.friends().collect();
+    if !friends.is_empty() {
+        parts.push(format!("Friends: {}", names(friends)));
+    }
+    let rivals: Vec<_> = c.bonds.rivals().collect();
+    if !rivals.is_empty() {
+        parts.push(format!("rival: {}", names(rivals)));
+    }
+    if let Some(partner) = c.person.and_then(|p| people.get(p).partner) {
+        parts.push(format!("married to {}", people.get(partner).name()));
+    }
+    parts.join("; ")
 }
 
 /// "Thinks: hungry, slept on the bare ground", the three heaviest thoughts.
