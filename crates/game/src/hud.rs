@@ -889,15 +889,18 @@ pub(crate) fn world_lines(world: &World) -> Vec<(Option<WorldPage>, String)> {
         return vec![(None, "This colony has no map of the world".to_owned())];
     }
     let days = |t: &sim::SettlementId| map.days_away[usize::from(*t)].unwrap_or(u32::MAX);
+    let known = sim::Known::of(&crate::legends::names_of_world(world), true);
     let mut factions: Vec<(usize, Vec<sim::SettlementId>)> = map
         .factions
         .iter()
         .enumerate()
         .map(|(f, faction)| {
             let mut towns = faction.towns.clone();
+            towns.retain(|&t| known.place(t));
             towns.sort_by_key(days);
             (f, towns)
         })
+        .filter(|&(f, _)| known.realm(f as sim::FactionId))
         .collect();
     factions.sort_by_key(|(_, towns)| towns.first().map_or(u32::MAX, days));
     let mut lines: Vec<(Option<WorldPage>, String)> =
@@ -1548,6 +1551,23 @@ pub(crate) fn petition_text(world: &World, petition: &sim::Petition) -> String {
 }
 
 /// The guests at the tavern: who, where from and how long they stay.
+/// The labels of the buttons for the books the guests offer.
+pub(crate) fn offer_labels(world: &World) -> Vec<String> {
+    let Some(stay) = world.stay() else {
+        return Vec::new();
+    };
+    stay.offers
+        .iter()
+        .map(|o| {
+            if o.price == 0 {
+                format!("Accept book: {}", o.title)
+            } else {
+                format!("Buy book for {}: {}", o.price, o.title)
+            }
+        })
+        .collect()
+}
+
 pub(crate) fn stay_text(world: &World) -> Option<String> {
     let stay = world.stay()?;
     let town = &world.world_map().settlements[usize::from(stay.party.from)].name;

@@ -64,7 +64,7 @@ pub use trade::{
 };
 pub use travel::{MIGRANT_CHANCE, MIGRANT_GOODWILL, MIGRANT_MAX, MIGRANT_STANDING};
 pub use treaties::{CARAVAN_GOODWILL, CARAVAN_LOAD, ENVOY_GOODWILL, EnvoyOrder};
-pub use visitors::{JOIN_ONE_IN, Stay, VISIT_DAYS};
+pub use visitors::{BookOffer, JOIN_ONE_IN, Stay, VISIT_DAYS};
 pub use wealth::{
     WAVE_WEALTH, WAVES_MAX, WEALTH_FACTOR_MAX, WEALTH_FACTOR_MIN, WealthSource, unit_value,
 };
@@ -1031,6 +1031,7 @@ impl World {
             Command::SpreadSoil { area, on } => self.set_soil(area, on),
             Command::SpawnPerson { at, person } => self.spawn_person(at, person),
             Command::AnswerPetition { party, accept } => self.answer_petition(party, accept),
+            Command::TakeBook { index } => self.take_visitor_book(usize::from(index)),
             Command::SendEnvoy {
                 citizen,
                 town,
@@ -2186,6 +2187,7 @@ impl World {
             h.write(s.kind as u64);
             h.pos(s.at);
             h.write(u64::from(s.days_left));
+            h.write(fingerprint(&s.offers));
         }
         for p in &self.petitions {
             h.write(p.visitor.map_or(u64::MAX, |k| k as u64));

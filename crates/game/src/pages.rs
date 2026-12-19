@@ -408,6 +408,18 @@ fn library_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     for id in books {
         lines.push((Some(Action::OpenBook(id)), hud::book_text(world, id)));
     }
+    let learned = world.learned_from_books();
+    if !learned.is_empty() {
+        let names = legends::names_of_world(world);
+        lines.push((None, "Learned from books".to_string()));
+        for (who, book) in learned {
+            let Some(name) = subject_name(&names, who) else {
+                continue;
+            };
+            let title = &names.people.lore.books[book as usize].title;
+            lines.push((Some(Action::OpenSubject(who)), format!("{name} ({title})")));
+        }
+    }
     let lost = &world.people().lore.lost;
     if !lost.is_empty() {
         lines.push((None, "Lost books".to_string()));

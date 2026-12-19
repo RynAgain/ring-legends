@@ -105,7 +105,8 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::MasterworkMade { .. }
         | Happened::BookWritten { .. }
         | Happened::BookCopied { .. }
-        | Happened::BookLost { .. } => Group::Works,
+        | Happened::BookLost { .. }
+        | Happened::PlaceLearned { .. } => Group::Works,
         Happened::BeastWoke { .. } | Happened::BeastRavaged { .. } => Group::Beasts,
         Happened::Settled { .. }
         | Happened::Founded { .. }

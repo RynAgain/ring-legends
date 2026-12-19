@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use super::mood::ThoughtKind;
 use super::{CitizenId, ItemKind, World, ZoneId, ZoneKind};
 use crate::atlas::hash;
-use crate::{BookId, DAY_TICKS, Labors, LifeStage, Pos};
+use crate::{BookId, DAY_TICKS, Happened, Known, Labors, LifeStage, Names, Pos, Subject};
 
 /// Ticks between one reading and the wish for another.
 pub const READ_EVERY: u64 = 2 * DAY_TICKS;
@@ -29,7 +29,7 @@ pub struct Reading {
 }
 
 impl World {
-    fn library_spots(&self) -> BTreeSet<Pos> {
+    pub(super) fn library_spots(&self) -> BTreeSet<Pos> {
         self.zones
             .iter()
             .filter(|(_, z)| z.kind == ZoneKind::Library)
@@ -215,8 +215,51 @@ impl World {
     /// The colony knows what the book tells from now on. `Known` is
     /// rebuilt from this list wherever it is needed.
     fn mark_read(&mut self, book: BookId) {
-        if !self.people.lore.read.contains(&book) {
-            self.people.lore.read.push(book);
+        if self.people.lore.read.contains(&book) {
+            return;
         }
+        let before = self.colony_known().known_like(Subject::Place(0));
+        self.people.lore.read.push(book);
+        let after = self.colony_known().known_like(Subject::Place(0));
+        for place in after.into_iter().filter(|p| !before.contains(p)) {
+            if let Subject::Place(place) = place {
+                self.chronicle(Happened::PlaceLearned { place, book });
+            }
+        }
+    }
+
+    /// The people, places and realms the colony knows only because of the
+    /// books it read, each with the first book that told of it, in the
+    /// order they were learned.
+    pub fn learned_from_books(&self) -> Vec<(Subject, BookId)> {
+        let map = &self.world_map;
+        let names = Names {
+            people: &self.people,
+            settlements: &map.settlements,
+            factions: &map.factions,
+            first_king: map.first_elven_king,
+            length: map.history_years,
+            history_seed: map.history_seed,
+        };
+        let mut known = Known::of_unread(&names);
+        let mut out = Vec::new();
+        for &id in &self.people.lore.read {
+            let Some(book) = self.people.lore.books.get(id as usize) else {
+                continue;
+            };
+            let mut next = known.clone();
+            next.learn_from_book(&names, id, book);
+            for like in [Subject::Place(0), Subject::Realm(0), Subject::Person(0)] {
+                let had = known.known_like(like);
+                out.extend(
+                    next.known_like(like)
+                        .into_iter()
+                        .filter(|s| !had.contains(s))
+                        .map(|s| (s, id)),
+                );
+            }
+            known = next;
+        }
+        out
     }
 }

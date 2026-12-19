@@ -107,6 +107,7 @@ pub use world::{
     RaiderId, SIGHT, STRIKE_TICKS,
 };
 pub use world::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
+pub use world::{BookOffer, JOIN_ONE_IN, Stay, VISIT_DAYS};
 pub use world::{Crime, CrimeKind, Fate, JAIL_CHOICES, Jail, Verdict};
 pub use world::{
     DISSOLVE_BELOW, FORM_MEMBERS, GUILD_DAYS, Guild, HALL_FAILED_MOOD, HALL_LEVELS, HALL_MET_MOOD,
@@ -116,7 +117,6 @@ pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, Tho
 pub use world::{
     HOSTILE_STANDING, PEACE_STANDING, REQUEST_DAYS, REQUEST_MET_STANDING, REQUEST_MISSED_STANDING,
 };
-pub use world::{JOIN_ONE_IN, Stay, VISIT_DAYS};
 pub use world::{
     LIBRARY_CAP, NOTABLE_SCORE, READ_EVERY, READ_TICKS, REVEL_EVERY, REVEL_TICKS, Reading, Revel,
     Revelry, Show,
