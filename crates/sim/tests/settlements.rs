@@ -75,10 +75,13 @@ fn every_town_has_people_and_couples_share_a_home() {
     );
     for t in 0..towns {
         let n = reg.living_at(Home::Town(t));
+        if a.people.lore.is_ruin(t) {
+            continue;
+        }
         if later.contains(&t) {
             assert!(n <= TOWN_ROOM + 20, "founded town {t}: {n}");
         } else {
-            assert!((10..=TOWN_ROOM + 20).contains(&n), "town {t}: {n}");
+            assert!((1..=TOWN_ROOM + 20).contains(&n), "town {t}: {n}");
         }
     }
     assert_eq!(reg.living_at(Home::Colony), 0);

@@ -7,6 +7,13 @@ fn worlds() -> Vec<Atlas> {
     v
 }
 
+/// A place that was ruined or reclaimed may belong to another realm now.
+fn changed_hands(a: &Atlas, place: u16) -> bool {
+    a.people.history.entries().iter().any(|e| {
+        matches!(e.what, Happened::Ruined { place: p, .. } | Happened::Reclaimed { place: p, .. } if p == place)
+    })
+}
+
 fn camps(a: &Atlas) -> Vec<usize> {
     (0..a.settlements.len())
         .filter(|&i| a.settlements[i].kind == SettlementKind::Camp)
@@ -47,12 +54,18 @@ fn camps_are_founded_by_warrens_and_capped() {
             );
             assert_eq!(camp.kind, SettlementKind::Camp);
             assert_eq!(warren.kind, SettlementKind::Warren);
-            assert_eq!(
-                camp.faction, warren.faction,
-                "a camp keeps its warren's realm"
+            if !changed_hands(&a, place) && !changed_hands(&a, from) {
+                assert_eq!(
+                    camp.faction, warren.faction,
+                    "a camp keeps its warren's realm"
+                );
+                assert!(a.factions[usize::from(camp.faction)].is_warren());
+            }
+            assert!(
+                a.factions[usize::from(camp.faction)].towns.contains(&place)
+                    || a.people.lore.is_ruin(place),
+                "a camp is its realm's or a ruin"
             );
-            assert!(a.factions[usize::from(camp.faction)].is_warren());
-            assert!(a.factions[usize::from(camp.faction)].towns.contains(&place));
             assert!(people > 0);
             assert!(!a.get(camp.x, camp.y).biome.is_water());
         }
@@ -228,13 +241,18 @@ fn roads_between_realms_join_seats_at_peace_whose_towns_are_close() {
                 &a.settlements[usize::from(r.from)],
                 &a.settlements[usize::from(r.to)],
             );
-            if f.faction == t.faction {
+            if f.faction == t.faction || changed_hands(&a, r.from) || changed_hands(&a, r.to) {
                 continue;
             }
             crossing += 1;
             assert!(a.relations.get(f.faction, t.faction) >= 0);
-            assert_eq!(a.factions[usize::from(f.faction)].towns[0], r.from);
-            assert_eq!(a.factions[usize::from(t.faction)].towns[0], r.to);
+            for (realm, seat) in [(f.faction, r.from), (t.faction, r.to)] {
+                let faction = &a.factions[usize::from(realm)];
+                assert!(
+                    faction.towns.contains(&seat) || a.people.lore.is_ruin(seat),
+                    "a road joins what were seats"
+                );
+            }
             let close = a.factions[usize::from(f.faction)].towns.iter().any(|&p| {
                 a.factions[usize::from(t.faction)].towns.iter().any(|&q| {
                     let (p, q) = (

@@ -1141,14 +1141,14 @@ mod tests {
         let top = g.start.z - Biome::Meadow.terrain().soil - 1;
         assert!(share(&layer(top), &[SANDSTONE, LIMESTONE, SHALE]) > 0.9);
         assert!(share(&layer(top / 2), &[SLATE, QUARTZITE]) > 0.9);
-        assert!(share(&layer(0), &[GRANITE, BASALT]) > 0.9);
+        assert!(share(&layer(2), &[GRANITE, BASALT]) > 0.9);
         for biome in [Biome::Meadow, Biome::Hills, Biome::Forest, Biome::Desert] {
             let (atlas, x, y) = site(biome);
             let g = atlas.ground(x, y, 3, 2);
             let own = strata(atlas.site_seed(x, y));
             let bottom: Vec<MaterialId> = (0..sy)
                 .flat_map(|y| (0..sx).map(move |x| (x, y)))
-                .map(|(x, y)| g.map.get(Pos::new(x, y, 0)).unwrap().material())
+                .map(|(x, y)| g.map.get(Pos::new(x, y, DEEP_LEVELS)).unwrap().material())
                 .filter(|&m| kind(m) == Kind::Stone)
                 .collect();
             assert!(share(&bottom, &[own[BANDS - 1]]) > 0.9, "{biome:?}");

@@ -755,9 +755,16 @@ mod tests {
             watch
                 .alerts(w)
                 .iter()
-                .filter(|a| a.text == "Died of thirst")
+                .filter(|a| a.text.starts_with("Died of "))
                 .count()
         };
+        // The one dying of thirst breaks and may bleed the other to death.
+        let first = watch
+            .alerts(&w)
+            .iter()
+            .filter(|a| a.text == "Died of thirst")
+            .count();
+        assert_eq!(first, 1);
         assert_eq!(deaths(&watch, &w), 2);
         run(&mut w, &mut watch, DEATH_SHOWN);
         assert_eq!(deaths(&watch, &w), 0);

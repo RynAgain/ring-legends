@@ -375,7 +375,11 @@ fn make_peace(atlas: &mut Realms, war: War) {
         .push(year, Happened::PeaceMade { a: war.a, b: war.b });
 }
 
-/// `n` adults of `pool` who are neither rulers nor demons, picked at random.
+/// Adults a battle leaves alive in a town, so a war never empties it.
+const KEEP_ADULTS: usize = 4;
+
+/// `n` adults of `pool` who are neither rulers nor demons, picked at random,
+/// never leaving fewer than `KEEP_ADULTS` of the pool alive.
 fn pick_dead(atlas: &Realms, rng: &mut Rng, pool: &[PersonId], n: usize) -> Vec<PersonId> {
     let mut left: Vec<PersonId> = pool
         .iter()
@@ -384,8 +388,9 @@ fn pick_dead(atlas: &Realms, rng: &mut Rng, pool: &[PersonId], n: usize) -> Vec<
             !atlas.people.get(p).demon && !is_ruler(atlas, p) && !in_colony(atlas.people, p)
         })
         .collect();
+    let n = n.min(left.len().saturating_sub(KEEP_ADULTS));
     let mut out = Vec::new();
-    while out.len() < n && !left.is_empty() {
+    while out.len() < n {
         out.push(left.swap_remove(rng.range_i32(0, left.len() as i32) as usize));
     }
     out

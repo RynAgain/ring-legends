@@ -930,7 +930,10 @@ mod tests {
         let atlas = Atlas::generate(6, 65);
         let (x, y) = start(&atlas);
         let lines = site_lines(&atlas, x, y);
-        assert_eq!(lines.len(), 8);
+        assert_eq!(lines.len(), 8 + life_lines(atlas.get(x, y)).len());
+        assert!(lines[4].starts_with("Ley: "), "{}", lines[4]);
+        assert!(lines[5].starts_with("No caverns") || lines[5].starts_with("Caverns: "));
+        assert!(lines[6].starts_with("Aquifer: "), "{}", lines[6]);
         assert!(
             lines[1].contains("m above the sea. Ground rises"),
             "{}",

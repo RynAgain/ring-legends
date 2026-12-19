@@ -6313,11 +6313,11 @@ mod tests {
         let sim = site_sim(&atlas, site, AREA, &plan);
         let lines = panel_lines(&sim, Panel::World);
         assert_eq!(lines[0].1, "World (F4)");
-        assert_eq!(
-            lines.len(),
-            atlas.settlements.len() + atlas.factions.len() + 1
-        );
         let map = sim.world.world_map();
+        // A town the history ruined belongs to no realm and is not listed.
+        let held: usize = map.factions.iter().map(|f| f.towns.len()).sum();
+        assert!(held < atlas.settlements.len());
+        assert_eq!(lines.len(), held + atlas.factions.len() + 1);
         let mut days: Vec<_> = map
             .days_away
             .iter()
@@ -6758,7 +6758,7 @@ mod tests {
         dispatch(&mut view, &mut sim, click(&rows, "Realms"));
         assert_eq!(view.legends.page(), legends::Page::Realms);
         let rows = side_rows(&sim, &view);
-        let realm = rows[2][0].0.expect("a realm name is a button");
+        let realm = rows[3][0].0.expect("a realm name is a button");
         dispatch(&mut view, &mut sim, realm);
         assert!(matches!(
             view.legends.page(),
@@ -8195,6 +8195,12 @@ mod tests {
         view.act(zone);
         assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Pasture)));
         view.act(zone);
+        assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Temple)));
+        view.act(zone);
+        assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Tavern)));
+        view.act(zone);
+        assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Jail)));
+        view.act(zone);
         assert_eq!(view.tool, Tool::Zone(None));
         assert!(!view.tool.paints());
         view.act(zone);
@@ -9453,8 +9459,8 @@ mod tests {
     }
 
     #[test]
-    fn f12_toggles_debug_and_the_key_table_has_forty_nine_bindings() {
-        assert_eq!(KEYS.len(), 49);
+    fn f12_toggles_debug_and_the_key_table_has_fifty_three_bindings() {
+        assert_eq!(KEYS.len(), 53);
         assert!(
             KEYS.iter()
                 .any(|k| (k.1, k.2) == (KeyCode::F12, Action::ToggleDebug))

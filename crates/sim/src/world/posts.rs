@@ -126,7 +126,7 @@ impl World {
 
     /// Whether the citizen may be appointed: a live adult.
     pub fn can_appoint(&self, cid: CitizenId) -> bool {
-        self.citizens.get(cid).is_some() && self.stage_of(cid) == LifeStage::Adult
+        self.citizens.get(cid).is_some() && self.stage_of(cid) >= LifeStage::Adult
     }
 
     pub(super) fn appoint(&mut self, post: Post, cid: CitizenId) {

@@ -262,6 +262,12 @@ fn crafter(w: &World) -> PersonId {
 /// is none.
 fn chair_quality(person: Option<PersonId>) -> usize {
     let mut w = with_digger(person);
+    w.step();
+    let boss = w.citizens().iter().next().expect("a citizen").0;
+    w.submit(Command::Appoint {
+        post: sim::Post::Manager,
+        citizen: boss,
+    });
     let shop = Pos::new(8, 8, Z);
     w.submit(Command::AddGoods {
         at: Pos::new(1, 1, Z),

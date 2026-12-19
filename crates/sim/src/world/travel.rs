@@ -288,13 +288,13 @@ impl World {
                     count,
                 }
             }
-            Purpose::Raid => return,
+            Purpose::Raid | Purpose::Noble => return,
             Purpose::Defectors(_) => Event::DefectorsArrived {
                 from: party.from,
                 at,
                 count,
             },
-            Purpose::Envoy | Purpose::Caravan | Purpose::Noble => {
+            Purpose::Envoy | Purpose::Caravan => {
                 unreachable!("see welcome_arrival")
             }
         };

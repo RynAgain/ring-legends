@@ -162,6 +162,20 @@ fn friendly_towns_send_families_who_walk_in_from_their_side() {
         before = world.world_map().standing[faction];
         world.step();
         assert_eq!(world.check_invariants(), Ok(()));
+        let raised: Vec<u32> = world
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                Event::PetitionRaised { party, .. } => Some(*party),
+                _ => None,
+            })
+            .collect();
+        for party in raised {
+            world.submit(Command::AnswerPetition {
+                party,
+                accept: true,
+            });
+        }
         if let Some(Event::MigrantsArrived { at, count, from: f }) = world
             .events()
             .iter()
@@ -480,7 +494,7 @@ fn migrants_arriving_in_a_raid_pass_by_and_settle_in_another_town() {
 #[test]
 fn migrants_with_no_other_town_to_go_to_turn_back_in_a_raid() {
     let a = atlas();
-    let sender = 1;
+    let sender = 4;
     let mut world = one_faction(&a, Some(sender));
     let (id, members, from) = first_party(&mut world);
     assert_eq!(usize::from(from), sender);

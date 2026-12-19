@@ -1338,7 +1338,7 @@ mod tests {
             panic!("opened {:?}", state.page());
         };
         let rows = state.rows(&names, false);
-        assert_eq!(rows[1][0].text, names.people.get(id).name());
+        assert_eq!(rows[2][0].text, names.people.get(id).name());
         let who = Subject::Person(id);
         let own = names
             .people
@@ -1412,7 +1412,7 @@ mod tests {
         let mut state = State::default();
         state.apply(Act::Top(Page::Realms), &names, false);
         let rows = state.rows(&names, false);
-        assert_eq!(rows.len(), 2 + atlas.factions.len());
+        assert_eq!(rows.len(), 3 + atlas.factions.len());
         let go = linked(&rows, |s| s == Subject::Realm(1)).expect("realm 1 listed");
         state.apply(go, &names, false);
         let all = names.people.history.len();
@@ -1468,7 +1468,14 @@ mod tests {
         state.apply(Act::Top(Page::Places), &names, false);
         let cold = state.rows(&names, false);
         let live = state.rows(&names, true);
-        assert_eq!(live.len(), cold.len() + 1);
+        // Played, only the places the colony knows are listed, and the colony.
+        let places = |rows: &[Row]| {
+            rows.iter()
+                .filter(|r| r.iter().any(|c| c.text == ", of the"))
+                .count()
+        };
+        assert_eq!(places(&cold), atlas.settlements.len());
+        assert!(places(&live) < places(&cold));
         assert!(linked(&live, |s| s == Subject::Colony).is_some());
         assert!(linked(&cold, |s| s == Subject::Colony).is_none());
     }

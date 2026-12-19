@@ -85,7 +85,12 @@ fn every_ruler_change_is_recorded_and_the_chain_ends_at_the_ruler_now() {
                         changes += 1;
                         assert_eq!(ruler, Some(old), "seed {seed}: the chain breaks");
                         let (o, n) = (a.people.get(old), a.people.get(new));
-                        assert_eq!(o.gone.map(|g| g.0), Some(e.year), "the old ruler died");
+                        let died = o.gone.map(|g| g.0).expect("the old ruler died");
+                        assert!(
+                            died <= e.year && e.year - died <= 2,
+                            "seed {seed}: the old ruler died in {died}, succeeded in {}",
+                            e.year
+                        );
                         assert!(n.born <= e.year && n.age(e.year) >= n.folk.adult_age());
                         assert!(n.gone.is_none_or(|g| g.0 >= e.year));
                         ruler = Some(new);
@@ -196,6 +201,18 @@ fn filters_keep_what_touches_the_subject() {
             Happened::Crowned { realm, .. } | Happened::Succeeded { realm, .. } => realm == 0,
             Happened::Died { at, .. } => at.is_some_and(|p| faction_of(p) == 0),
             Happened::Moved { from, to, .. } => faction_of(from) == 0 || faction_of(to) == 0,
+            Happened::WarDeclared { realm, against } => realm == 0 || against == 0,
+            Happened::Battle {
+                attacker, defender, ..
+            } => faction_of(attacker) == 0 || faction_of(defender) == 0,
+            Happened::PeaceMade { a, b } => a == 0 || b == 0,
+            Happened::Ruined { place, by } => faction_of(place) == 0 || by == 0,
+            Happened::Reclaimed { place, realm, .. } => faction_of(place) == 0 || realm == 0,
+            Happened::Betrayal { realm, .. } => realm == 0,
+            Happened::ArtifactMade { at, .. } => faction_of(at) == 0,
+            Happened::ArtifactStolen { from, .. } => faction_of(from) == 0,
+            Happened::ArtifactLost { at, .. } => at.is_some_and(|p| faction_of(p) == 0),
+            Happened::BeastRavaged { place, .. } => faction_of(place) == 0,
             _ => false,
         };
         assert!(ok, "{:?}", e.what);

@@ -223,6 +223,7 @@ impl World {
                         .iter()
                         .flat_map(|p| p.members.clone()),
                 )
+                .chain(self.petitions.iter().flat_map(|p| p.party.members.clone()))
                 .collect();
             let rulers = crate::rule::rulers(&self.world_map.factions);
             self.people

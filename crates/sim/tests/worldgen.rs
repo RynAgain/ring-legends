@@ -109,8 +109,13 @@ fn households_found_towns_in_the_year_they_leave_within_the_cap() {
             let s = &a.settlements[usize::from(place)];
             let origin = &a.settlements[usize::from(from)];
             assert!((1..=500).contains(&year));
-            assert_eq!(s.faction, origin.faction, "joins the realm it left");
-            assert!(a.factions[usize::from(s.faction)].towns.contains(&place));
+            let changed = a.people.history.entries().iter().any(|e| {
+                matches!(e.what, Happened::Ruined { place: p, .. } | Happened::Reclaimed { place: p, .. } if p == place || p == from)
+            });
+            if !changed {
+                assert_eq!(s.faction, origin.faction, "joins the realm it left");
+                assert!(a.factions[usize::from(s.faction)].towns.contains(&place));
+            }
             assert!(a.can_settle(s.x, s.y), "founded on land");
             for (i, other) in a.settlements.iter().enumerate() {
                 let near = other.x.abs_diff(s.x).max(other.y.abs_diff(s.y));
