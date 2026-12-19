@@ -168,6 +168,7 @@ pub fn site_lines(atlas: &Atlas, x: u32, y: u32) -> Vec<String> {
         1 => "Caverns: 1 layer".to_owned(),
         n => format!("Caverns: {n} layers"),
     };
+    let aquifer = format!("Aquifer: {}", atlas.aquifer(x, y).name());
     let mut lines = vec![
         format!(
             "{}, {}",
@@ -182,6 +183,7 @@ pub fn site_lines(atlas: &Atlas, x: u32, y: u32) -> Vec<String> {
         ore,
         ley,
         caverns,
+        aquifer,
         water.to_owned(),
     ];
     lines.extend(life_lines(region));

@@ -2371,6 +2371,7 @@ fn new_sim(seed: u64, chunks: i32) -> Sim {
         trees,
         plants: Vec::new(),
         animals,
+        magma: Vec::new(),
     };
     found(ground, people, &plan)
 }
@@ -2398,6 +2399,7 @@ fn found(ground: sim::Ground, people: sim::Register, plan: &founding::Plan) -> S
         trees,
         plants,
         animals,
+        magma,
     } = ground;
     let spot = |x: i32, y: i32| map.top(x, y).unwrap_or(Pos::new(x, y, start.z));
     let row = |n: usize, i: usize, dy: i32| spot(start.x - n as i32 / 2 + i as i32, start.y + dy);
@@ -2431,6 +2433,7 @@ fn found(ground: sim::Ground, people: sim::Register, plan: &founding::Plan) -> S
         .collect();
     let mut world = World::new(map);
     world.set_people(people);
+    world.fill_magma(&magma);
     for at in trees {
         world.submit(Command::PlantTree { at, grown: true });
     }
@@ -4196,6 +4199,11 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
     for (p, &depth) in world.flowing_water() {
         if p.z == z {
             marks[(p.y * sx + p.x) as usize].water = depth;
+        }
+    }
+    for (p, &depth) in world.magma() {
+        if p.z == z {
+            marks[(p.y * sx + p.x) as usize].magma = depth;
         }
     }
     render::lay_rooms(

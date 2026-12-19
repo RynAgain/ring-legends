@@ -1,20 +1,29 @@
-//! Poured water that flows. A tile holds 0 to 7 units of water. Water
-//! falls through open air and stairs, then evens out sideways, one unit
-//! at a time, until each tile is within one unit of its neighbours.
+//! Poured water that flows, and the magma sea. A tile holds 0 to 7 units of
+//! water or of magma, never both. A fluid falls through open air and
+//! stairs, then evens out sideways, one unit at a time, until each tile is
+//! within one unit of its neighbours. Magma flows the same way, a fifth as
+//! often as water.
 //!
-//! Only active tiles are looked at. A tile that moved water, or sits beside
+//! Only active tiles are looked at. A tile that moved fluid, or sits beside
 //! one that did, stays active for the next pass; one that settled sleeps and
 //! costs nothing. Every `WAKE_PERIOD` ticks every wet tile is woken once,
 //! so water finds a way round a wall that was dug or a floor that was made.
-//! The active list is a cache: a loaded game wakes every wet tile.
+//! Magma works a limited number of tiles a pass. It is woken when a dig opens a wall beside it, and once on load, since
+//! a whole sea waking every few hundred ticks would cost too much. The
+//! active lists are caches: a loaded game wakes every wet and magma tile.
+//!
+//! Water and magma that meet turn the tile they meet in into obsidian wall.
+//! Magma lights what burns beside a tile it flowed into.
 //!
 //! Lakes and rivers are not sources, so a shore never floods. A lake takes
-//! in any water that reaches it. Magma is not in the map yet.
+//! in any water that reaches it. Digging into aquifer rock opens a seep: a
+//! tile that takes a unit of water now and then, a unit every pass for a
+//! heavy aquifer and every `LIGHT_SEEP_PERIOD` ticks for a light one.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::World;
-use crate::{Area, Pos, Shape, Tile, material};
+use crate::{Aquifer, Area, Pos, Shape, Tile, material};
 
 /// The deepest a tile can hold.
 pub const MAX_DEPTH: u8 = 7;
@@ -22,15 +31,43 @@ pub const MAX_DEPTH: u8 = 7;
 pub const FLOW_PERIOD: u64 = 5;
 /// Ticks between waking every wet tile.
 pub const WAKE_PERIOD: u64 = 500;
+/// Ticks between magma passes; a multiple of `FLOW_PERIOD`.
+pub const MAGMA_PERIOD: u64 = 20;
+/// Magma tiles worked in one pass; the rest wait for the next, so a
+/// whole sea waking at once is spread over many passes.
+pub const MAGMA_BUDGET: usize = 512;
+/// Ticks between the units a light aquifer seep gives; a multiple of
+/// `FLOW_PERIOD`.
+pub const LIGHT_SEEP_PERIOD: u64 = 50;
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
-/// Where water is and which tiles are still moving.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Liquid {
+    Water,
+    Magma,
+}
+
+impl Liquid {
+    fn other(self) -> Liquid {
+        match self {
+            Liquid::Water => Liquid::Magma,
+            Liquid::Magma => Liquid::Water,
+        }
+    }
+}
+
+/// Where water and magma are and which tiles are still moving.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Fluid {
     pub(super) depth: BTreeMap<Pos, u8>,
+    pub(super) magma: BTreeMap<Pos, u8>,
+    /// Dug-out aquifer tiles that keep letting water in, `true` for heavy.
+    pub(super) seeps: BTreeMap<Pos, bool>,
     #[serde(skip)]
     active: BTreeSet<Pos>,
+    #[serde(skip)]
+    magma_active: BTreeSet<Pos>,
     #[serde(skip)]
     woken: bool,
 }
@@ -39,10 +76,31 @@ impl Fluid {
     pub(super) fn wake_all(&mut self) {
         self.active.extend(self.depth.keys().copied());
     }
+
+    fn layer(&self, liquid: Liquid) -> &BTreeMap<Pos, u8> {
+        match liquid {
+            Liquid::Water => &self.depth,
+            Liquid::Magma => &self.magma,
+        }
+    }
+
+    fn layer_mut(&mut self, liquid: Liquid) -> &mut BTreeMap<Pos, u8> {
+        match liquid {
+            Liquid::Water => &mut self.depth,
+            Liquid::Magma => &mut self.magma,
+        }
+    }
+
+    fn active_mut(&mut self, liquid: Liquid) -> &mut BTreeSet<Pos> {
+        match liquid {
+            Liquid::Water => &mut self.active,
+            Liquid::Magma => &mut self.magma_active,
+        }
+    }
 }
 
-/// Water can lie on anything but rock and walls and the open water of a lake.
-fn holds_water(shape: Shape) -> bool {
+/// A fluid can lie on anything but rock and walls and the open water of a lake.
+fn holds_fluid(shape: Shape) -> bool {
     !matches!(shape, Shape::Wall | Shape::Liquid)
 }
 
@@ -52,13 +110,41 @@ impl World {
         self.fluid.depth.get(&p).copied().unwrap_or(0)
     }
 
+    /// Magma on each tile, 1 to 7.
+    pub fn magma_depth(&self, p: Pos) -> u8 {
+        self.fluid.magma.get(&p).copied().unwrap_or(0)
+    }
+
     pub fn flowing_water(&self) -> &BTreeMap<Pos, u8> {
         &self.fluid.depth
+    }
+
+    pub fn magma(&self) -> &BTreeMap<Pos, u8> {
+        &self.fluid.magma
+    }
+
+    /// Fills the magma sea a new ground made. Done once, before any step.
+    pub fn fill_magma(&mut self, tiles: &[Pos]) {
+        for &p in tiles {
+            if self.map.get(p).is_some_and(|t| holds_fluid(t.shape())) {
+                self.fluid.magma.insert(p, MAX_DEPTH);
+            }
+        }
     }
 
     /// How many wet tiles are still being worked out.
     pub fn water_active(&self) -> usize {
         self.fluid.active.len()
+    }
+
+    /// How many magma tiles are still being worked out.
+    pub fn magma_active(&self) -> usize {
+        self.fluid.magma_active.len()
+    }
+
+    /// Whether digging at `p` lets water in: the rock there is an aquifer.
+    pub fn aquifer_at(&self, p: Pos) -> Aquifer {
+        self.map.get(p).map_or(Aquifer::None, |t| t.aquifer())
     }
 
     pub(super) fn pour_water(&mut self, area: Area, on: bool) {
@@ -71,45 +157,108 @@ impl World {
             };
             if !on {
                 self.drain_tile(p);
-            } else if holds_water(tile.shape()) {
-                self.fluid.depth.insert(p, MAX_DEPTH);
-                self.wake_around(p);
+            } else if holds_fluid(tile.shape()) {
+                if self.magma_depth(p) > 0 {
+                    self.quench(p);
+                } else {
+                    self.fluid.depth.insert(p, MAX_DEPTH);
+                    self.wake_around(Liquid::Water, p);
+                }
             }
         }
     }
 
-    /// Takes the water off a tile that became a wall.
+    /// Takes the water and magma off a tile that became a wall.
     pub(super) fn drain_tile(&mut self, p: Pos) {
-        if self.fluid.depth.remove(&p).is_some() {
-            self.wake_around(p);
+        self.seep_stop(p);
+        for liquid in [Liquid::Water, Liquid::Magma] {
+            if self.fluid.layer_mut(liquid).remove(&p).is_some() {
+                self.wake_around(liquid, p);
+            }
         }
     }
 
-    fn wake_around(&mut self, p: Pos) {
-        let active = &mut self.fluid.active;
-        active.insert(p);
-        for (dx, dy) in SIDES {
-            active.insert(p.offset(dx, dy, 0));
+    /// A dig at `at` through `old` rock: aquifer rock now seeps water into
+    /// the tile, and magma beside the opening starts to flow.
+    pub(super) fn dug_open(&mut self, at: Pos, old: Tile) {
+        let heavy = match old.aquifer() {
+            Aquifer::None => None,
+            Aquifer::Light => Some(false),
+            Aquifer::Heavy => Some(true),
+        };
+        if let Some(heavy) = heavy
+            && self.map.get(at).is_some_and(|t| holds_fluid(t.shape()))
+        {
+            self.fluid.seeps.insert(at, heavy);
+            self.wake_around(Liquid::Water, at);
         }
-        active.insert(p.up());
-        active.insert(p.down());
+        for q in around(at) {
+            if self.fluid.magma.contains_key(&q) {
+                self.wake_around(Liquid::Magma, q);
+            }
+        }
+    }
+
+    fn seep_stop(&mut self, p: Pos) {
+        self.fluid.seeps.remove(&p);
+    }
+
+    fn wake_around(&mut self, liquid: Liquid, p: Pos) {
+        let active = self.fluid.active_mut(liquid);
+        active.insert(p);
+        for q in around(p) {
+            active.insert(q);
+        }
     }
 
     pub(super) fn flow_water(&mut self) {
         if !self.fluid.woken {
             self.fluid.woken = true;
             self.fluid.wake_all();
+            self.fluid.magma_active = self.fluid.magma.keys().copied().collect();
         }
         if self.tick % WAKE_PERIOD == 2 {
             self.fluid.wake_all();
             self.silt_floors();
         }
-        if self.fluid.active.is_empty() {
+        self.seep();
+        if !self.fluid.active.is_empty() {
+            let cells = std::mem::take(&mut self.fluid.active);
+            for p in cells {
+                self.flow_cell(Liquid::Water, p);
+            }
+        }
+        if self.tick % MAGMA_PERIOD == 2 && !self.fluid.magma_active.is_empty() {
+            let cells: Vec<Pos> = self
+                .fluid
+                .magma_active
+                .iter()
+                .take(MAGMA_BUDGET)
+                .copied()
+                .collect();
+            for p in &cells {
+                self.fluid.magma_active.remove(p);
+            }
+            for p in cells {
+                self.flow_cell(Liquid::Magma, p);
+            }
+        }
+    }
+
+    /// Lets one unit in at each open seep that is due one.
+    fn seep(&mut self) {
+        if self.fluid.seeps.is_empty() {
             return;
         }
-        let cells = std::mem::take(&mut self.fluid.active);
-        for p in cells {
-            self.flow_cell(p);
+        let light_due = self.tick % LIGHT_SEEP_PERIOD == 2;
+        let seeps: Vec<(Pos, bool)> = self.fluid.seeps.iter().map(|(&p, &h)| (p, h)).collect();
+        for (p, heavy) in seeps {
+            if !self.map.get(p).is_some_and(|t| holds_fluid(t.shape())) {
+                self.seep_stop(p);
+            } else if (heavy || light_due) && self.water_depth(p) < MAX_DEPTH {
+                self.put(Liquid::Water, p, 1);
+                self.wake_around(Liquid::Water, p);
+            }
         }
     }
 
@@ -141,14 +290,59 @@ impl World {
         }
     }
 
-    fn flow_cell(&mut self, p: Pos) {
-        let Some(mut d) = self.fluid.depth.get(&p).copied() else {
+    /// Whether the other fluid is on or beside `p`, above or below it, or
+    /// a lake is beside magma.
+    fn meets(&self, liquid: Liquid, p: Pos) -> bool {
+        let other = self.fluid.layer(liquid.other());
+        std::iter::once(p).chain(around(p)).any(|q| {
+            other.contains_key(&q)
+                || (liquid == Liquid::Magma
+                    && self.map.get(q).is_some_and(|t| {
+                        t.shape() == Shape::Liquid && t.material() == material::WATER
+                    }))
+        })
+    }
+
+    /// Adds `units` of a fluid to a tile, unless it meets the other fluid
+    /// there, when the tile turns to obsidian and the units are lost.
+    fn put(&mut self, liquid: Liquid, at: Pos, units: u8) {
+        if self.meets(liquid, at) {
+            self.quench(at);
+            return;
+        }
+        let layer = self.fluid.layer_mut(liquid);
+        let held = layer.get(&at).copied().unwrap_or(0);
+        layer.insert(at, (held + units).min(MAX_DEPTH));
+    }
+
+    /// Water meeting magma: the tile they meet in becomes obsidian wall.
+    fn quench(&mut self, at: Pos) {
+        let Some(tile) = self.map.get(at) else {
+            return;
+        };
+        if !holds_fluid(tile.shape()) {
+            return;
+        }
+        let landing = SIDES
+            .iter()
+            .map(|&(dx, dy)| at.offset(dx, dy, 0))
+            .find(|&q| self.map.walkable(q))
+            .unwrap_or(at.up());
+        let obsidian = Tile::new(material::OBSIDIAN, Shape::Wall).with_revealed(tile.revealed());
+        self.close_tile(at, obsidian, landing);
+        for liquid in [Liquid::Water, Liquid::Magma] {
+            self.wake_around(liquid, at);
+        }
+    }
+
+    fn flow_cell(&mut self, liquid: Liquid, p: Pos) {
+        let Some(mut d) = self.fluid.layer(liquid).get(&p).copied() else {
             return;
         };
         let here = self.map.get(p).map(|t| t.shape());
-        if !here.is_some_and(holds_water) {
-            self.fluid.depth.remove(&p);
-            self.wake_around(p);
+        if !here.is_some_and(holds_fluid) {
+            self.fluid.layer_mut(liquid).remove(&p);
+            self.wake_around(liquid, p);
             return;
         }
         let mut moved = false;
@@ -157,18 +351,19 @@ impl World {
         {
             match below.shape() {
                 Shape::Wall => {}
-                Shape::Liquid => {
+                Shape::Liquid if liquid == Liquid::Water => {
                     self.fluid.depth.remove(&p);
-                    self.wake_around(p);
+                    self.wake_around(liquid, p);
                     return;
                 }
+                Shape::Liquid => {}
                 _ => {
                     let at = p.down();
-                    let there = self.water_depth(at);
+                    let there = self.fluid.layer(liquid).get(&at).copied().unwrap_or(0);
                     let go = d.min(MAX_DEPTH - there);
                     if go > 0 {
                         d -= go;
-                        self.fluid.depth.insert(at, there + go);
+                        self.put(liquid, at, go);
                         moved = true;
                     }
                 }
@@ -184,42 +379,62 @@ impl World {
             };
             match next.shape() {
                 Shape::Wall => {}
-                Shape::Liquid if next.material() == material::WATER => {
+                Shape::Liquid if liquid == Liquid::Water && next.material() == material::WATER => {
                     d -= 1;
                     moved = true;
                 }
                 Shape::Liquid => {}
                 _ => {
-                    let there = self.water_depth(at);
+                    let there = self.fluid.layer(liquid).get(&at).copied().unwrap_or(0);
                     if d > there + 1 && there < MAX_DEPTH {
                         d -= 1;
-                        self.fluid.depth.insert(at, there + 1);
+                        self.put(liquid, at, 1);
                         moved = true;
                     }
                 }
             }
         }
-        if d == 0 {
-            self.fluid.depth.remove(&p);
-        } else {
-            self.fluid.depth.insert(p, d);
+        if self.map.get(p).is_some_and(|t| holds_fluid(t.shape())) {
+            if d == 0 {
+                self.fluid.layer_mut(liquid).remove(&p);
+            } else {
+                self.fluid.layer_mut(liquid).insert(p, d);
+            }
         }
         if moved {
-            self.wake_around(p);
+            self.wake_around(liquid, p);
             for (dx, dy) in SIDES {
-                self.wake_around(p.offset(dx, dy, 0));
+                self.wake_around(liquid, p.offset(dx, dy, 0));
             }
-            self.wake_around(p.down());
+            self.wake_around(liquid, p.down());
+            if liquid == Liquid::Magma {
+                self.ignite_around(p);
+            }
         }
     }
 
     pub(super) fn water_ok(&self) -> Result<(), Pos> {
-        for (&p, &d) in &self.fluid.depth {
-            let on = self.map.get(p).map(|t| t.shape());
-            if d == 0 || d > MAX_DEPTH || !on.is_some_and(holds_water) {
-                return Err(p);
+        for liquid in [Liquid::Water, Liquid::Magma] {
+            for (&p, &d) in self.fluid.layer(liquid) {
+                let on = self.map.get(p).map(|t| t.shape());
+                let doubled = self.fluid.layer(liquid.other()).contains_key(&p);
+                if d == 0 || d > MAX_DEPTH || !on.is_some_and(holds_fluid) || doubled {
+                    return Err(p);
+                }
             }
         }
         Ok(())
     }
+}
+
+/// The tiles beside, above and below `p`.
+fn around(p: Pos) -> [Pos; 6] {
+    [
+        p.offset(1, 0, 0),
+        p.offset(-1, 0, 0),
+        p.offset(0, 1, 0),
+        p.offset(0, -1, 0),
+        p.up(),
+        p.down(),
+    ]
 }

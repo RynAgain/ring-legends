@@ -82,6 +82,9 @@ pub mod material {
     pub const CAVERN_UPPER: MaterialId = 52;
     pub const CAVERN_MIDDLE: MaterialId = 53;
     pub const CAVERN_LOWER: MaterialId = 54;
+    /// The sealed marker layer under the magma sea: the deep realm's floor.
+    /// It cannot be dug.
+    pub const DEEP_ROCK: MaterialId = 55;
     /// The cavern floors, shallowest first.
     pub const CAVERN_FLOORS: [MaterialId; 3] = [CAVERN_UPPER, CAVERN_MIDDLE, CAVERN_LOWER];
 
@@ -189,6 +192,8 @@ const SHAPE_SHIFT: u32 = MATERIAL_BITS;
 const SHAPE_MASK: u32 = 0xF;
 const DESIGNATED: u32 = 1 << 16;
 const REVEALED: u32 = 1 << 17;
+const AQUIFER: u32 = 1 << 18;
+const AQUIFER_HEAVY: u32 = 1 << 19;
 
 /// One map cell packed into a `u32`: material (12 bits), shape (4 bits), flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -236,6 +241,24 @@ impl Tile {
         } else {
             Tile(self.0 & !REVEALED)
         }
+    }
+
+    /// Whether this rock holds water that seeps in when it is dug out.
+    pub fn aquifer(self) -> crate::Aquifer {
+        match (self.0 & AQUIFER != 0, self.0 & AQUIFER_HEAVY != 0) {
+            (false, _) => crate::Aquifer::None,
+            (true, false) => crate::Aquifer::Light,
+            (true, true) => crate::Aquifer::Heavy,
+        }
+    }
+
+    pub fn with_aquifer(self, kind: crate::Aquifer) -> Tile {
+        let cleared = self.0 & !(AQUIFER | AQUIFER_HEAVY);
+        Tile(match kind {
+            crate::Aquifer::None => cleared,
+            crate::Aquifer::Light => cleared | AQUIFER,
+            crate::Aquifer::Heavy => cleared | AQUIFER | AQUIFER_HEAVY,
+        })
     }
 
     /// Light passes through it to the tile below.

@@ -309,6 +309,17 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         format!("{} {shape}", render::material_name(tile.material()))
     };
     s += &what;
+    let digging = tile.designated() || matches!(view.tool, crate::Tool::Dig(_));
+    if tile.revealed()
+        && tile.shape() == Shape::Wall
+        && tile.aquifer() != sim::Aquifer::None
+        && digging
+    {
+        s += ", Aquifer: digging here lets water in";
+    }
+    if world.magma_depth(p) > 0 {
+        s += ", magma";
+    }
     if world.stockpile().contains(&p) {
         s += ", stockpile";
     }

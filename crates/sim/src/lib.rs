@@ -35,7 +35,7 @@ pub use atlas::{
     Water, place_name,
 };
 pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
-pub use ground::{Flora, Ground, SKY, Terrain};
+pub use ground::{Aquifer, DEEP_LEVELS, Flora, Ground, SKY, Terrain};
 pub use history::{Entry, Happened, History, Names, Seg, Subject, plain};
 pub use ley::{Alignment, LeyNode, alignment, corruption_word, ley_word};
 pub use lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Lore, Ruin, War, Work};

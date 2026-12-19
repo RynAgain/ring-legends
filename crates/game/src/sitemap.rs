@@ -100,16 +100,18 @@ pub enum Filter {
     Warm,
     FarFromGoblins,
     NearMen,
+    NoAquifer,
 }
 
 impl Filter {
-    pub const ALL: [Filter; 6] = [
+    pub const ALL: [Filter; 7] = [
         Filter::Water,
         Filter::Ore,
         Filter::Trees,
         Filter::Warm,
         Filter::FarFromGoblins,
         Filter::NearMen,
+        Filter::NoAquifer,
     ];
 
     pub fn name(self) -> &'static str {
@@ -120,6 +122,7 @@ impl Filter {
             Filter::Warm => "Warm",
             Filter::FarFromGoblins => "Far from goblins",
             Filter::NearMen => "Near Men",
+            Filter::NoAquifer => "No aquifer",
         }
     }
 }
@@ -165,6 +168,7 @@ struct Ground {
     temperature: i8,
     ley: u8,
     corruption: u8,
+    aquifer: sim::Aquifer,
 }
 
 /// Days to the nearest settlement of a kind, and which it is.
@@ -348,6 +352,7 @@ impl Overlay {
                     temperature: atlas.get(x, y).temperature,
                     ley: atlas.get(x, y).ley,
                     corruption: atlas.get(x, y).corruption,
+                    aquifer: atlas.aquifer(x, y),
                 }
             })
             .collect();
@@ -398,6 +403,7 @@ impl Overlay {
                 Filter::Warm => g.temperature >= WARM,
                 Filter::FarFromGoblins => self.near_goblin[i].is_none_or(|(d, _)| d >= FAR_DAYS),
                 Filter::NearMen => self.near_men[i].is_some_and(|(d, _)| d <= NEAR_DAYS),
+                Filter::NoAquifer => g.aquifer == sim::Aquifer::None,
             }
     }
 

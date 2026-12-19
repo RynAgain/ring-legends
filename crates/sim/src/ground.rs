@@ -51,6 +51,37 @@ const CAVERN_CELL: f32 = 14.0;
 /// Fine noise above this leaves a pillar standing in the cave.
 const PILLAR: f32 = 0.82;
 /// Share of cavern floor that starts with a wild dimcap, by layer.
+/// Levels at the bottom of a deep enough site that hold the deep realm:
+/// the lowest is a sealed marker layer, the one above it the magma sea.
+pub const DEEP_LEVELS: i32 = 2;
+/// The least `low` (levels of rock under the highest ground) that leaves
+/// stone over the sea and the thread of mythril. Shallower sites, such as
+/// one chunk deep, have no sea.
+const SEA_MIN_LOW: i32 = 12;
+/// The band of stone layers an aquifer soaks, as shares of `low`.
+const AQUIFER_BAND: (f32, f32) = (0.55, 0.65);
+
+/// Water held in the stone of a site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Aquifer {
+    #[default]
+    None,
+    /// Digging into it seeps water slowly.
+    Light,
+    /// Digging into it floods quickly.
+    Heavy,
+}
+
+impl Aquifer {
+    pub fn name(self) -> &'static str {
+        match self {
+            Aquifer::None => "none",
+            Aquifer::Light => "light",
+            Aquifer::Heavy => "heavy",
+        }
+    }
+}
+
 const CAVERN_DIMCAP: [f32; 3] = [0.06, 0.04, 0.02];
 /// Cave animals of a layer on a 4 by 4 chunk area.
 const CAVERN_ANIMALS: [usize; 3] = [6, 4, 2];
@@ -231,6 +262,9 @@ pub struct Ground {
     /// Wild plants by the site's biome and climate, on soil with no tree.
     pub plants: Vec<(Pos, PlantKind)>,
     pub animals: Vec<(Pos, Species)>,
+    /// Open tiles of the magma sea, each full of magma. Empty when the
+    /// area is too shallow to reach it.
+    pub magma: Vec<Pos>,
 }
 
 impl Atlas {
@@ -287,6 +321,8 @@ impl Atlas {
                 map.set(Pos::new(x, y, h), tile);
             }
         }
+        let magma = carve_sea(&mut map, low);
+        let deep = if magma.is_empty() { 0 } else { DEEP_LEVELS };
         let mut rng = Rng::mixed(seed);
         let stone: i32 = (0..sy)
             .flat_map(|y| (0..sx).map(move |x| (x, y)))
@@ -347,15 +383,16 @@ impl Atlas {
         let pockets = ((MYTHRIL_POCKETS * area * richness.max(1.0)) as i32).max(1);
         for _ in 0..pockets {
             let (x, y) = (rng.range_i32(0, sx), rng.range_i32(0, sy));
-            let start = Pos::new(x, y, rng.range_i32(0, MYTHRIL_LEVELS));
+            let start = Pos::new(x, y, rng.range_i32(deep, deep + MYTHRIL_LEVELS));
             let length = rng.range_i32(MYTHRIL_LENGTH.0, MYTHRIL_LENGTH.1);
             map.carve_vein(start, MYTHRIL, length, &mut rng, |map, next| {
-                next.z < MYTHRIL_LEVELS
+                (deep..deep + MYTHRIL_LEVELS).contains(&next.z)
                     && map
                         .get(next)
                         .is_some_and(|t| t.shape() == Shape::Wall && is_rock(t.material()))
             });
         }
+        soak_band(&mut map, low, self.aquifer(x, y));
         let cave_floors = carve_caverns(&mut map, seed, self.cavern_layers(x, y), low, rock_top);
         map.reveal_from_sky();
         let start = camp(&map);
@@ -434,6 +471,7 @@ impl Atlas {
             trees,
             plants,
             animals,
+            magma,
         }
     }
 }
@@ -469,6 +507,23 @@ impl Atlas {
     /// The common metal a site's stone holds most of: "copper", "tin" or
     /// "iron". Land only; cheap, as it reads the same province noise the
     /// ground is made from.
+    /// The aquifer under a site, set by the site seed and how wet the
+    /// land is: wetland and coast are often soaked, desert almost never.
+    pub fn aquifer(&self, x: u32, y: u32) -> Aquifer {
+        let region = self.get(x, y);
+        let odds = match region.biome {
+            Biome::Desert => 5,
+            Biome::Wetland | Biome::Ocean | Biome::Lake => 50,
+            _ => 10 + u64::from(region.rain) * 40 / 100,
+        };
+        let roll = hash(self.site_seed(x, y), 70, 0, 0) % 100;
+        match roll {
+            r if r >= odds => Aquifer::None,
+            r if r < odds / 3 => Aquifer::Heavy,
+            _ => Aquifer::Light,
+        }
+    }
+
     /// How many cavern layers the site has, 0 to 3, shallowest first. Few
     /// sites have all three, and more rock means more caverns.
     pub fn cavern_layers(&self, x: u32, y: u32) -> usize {
@@ -494,6 +549,50 @@ impl Atlas {
 /// pillars where fine noise is high. A column is left alone unless two
 /// tiles of stone stay over the floor, so the surface is never touched.
 /// Returns each layer's floor tiles.
+/// Lays the deep realm's marker layer on the bottom level and the magma
+/// sea over it, and returns the sea's tiles. The stone above stays solid,
+/// so the sea is sealed until someone digs down to it. Sites too shallow
+/// for the stone to cover it get none.
+fn carve_sea(map: &mut Map, low: i32) -> Vec<Pos> {
+    let (sx, sy, _) = map.size();
+    if low < SEA_MIN_LOW {
+        return Vec::new();
+    }
+    let mut sea = Vec::new();
+    for y in 0..sy {
+        for x in 0..sx {
+            map.set(Pos::new(x, y, 0), Tile::new(DEEP_ROCK, Shape::Wall));
+            let at = Pos::new(x, y, 1);
+            map.set(at, Tile::new(material::AIR, Shape::Open));
+            sea.push(at);
+        }
+    }
+    sea
+}
+
+/// Marks the stone in the aquifer band, wherever it is still solid rock.
+fn soak_band(map: &mut Map, low: i32, aquifer: Aquifer) {
+    if aquifer == Aquifer::None {
+        return;
+    }
+    let (sx, sy, _) = map.size();
+    let from = (AQUIFER_BAND.0 * low as f32) as i32;
+    let to = ((AQUIFER_BAND.1 * low as f32) as i32).max(from + 2);
+    for y in 0..sy {
+        for x in 0..sx {
+            for z in from..to {
+                let at = Pos::new(x, y, z);
+                if let Some(t) = map.get(at)
+                    && t.shape() == Shape::Wall
+                    && is_rock(t.material())
+                {
+                    map.set(at, t.with_aquifer(aquifer));
+                }
+            }
+        }
+    }
+}
+
 fn carve_caverns(
     map: &mut Map,
     seed: u64,
@@ -1083,14 +1182,17 @@ mod tests {
             let g = ground(biome);
             let mythril: Vec<i32> = all(&g.map, MYTHRIL).iter().map(|p| p.z).collect();
             assert!(!mythril.is_empty(), "{biome:?} has no mythril");
-            assert!(mythril.iter().all(|&z| z < MYTHRIL_LEVELS), "{biome:?}");
+            assert!(
+                mythril.iter().all(|&z| z < DEEP_LEVELS + MYTHRIL_LEVELS),
+                "{biome:?}"
+            );
             assert!(mythril.len() < 40, "{biome:?} has {}", mythril.len());
         }
         let (atlas, x, y) = site(Biome::Mountains);
         let big = atlas.ground(x, y, 16, 2);
         let mythril = all(&big.map, MYTHRIL);
         assert!(mythril.len() > 20, "{}", mythril.len());
-        assert!(mythril.iter().all(|p| p.z < MYTHRIL_LEVELS));
+        assert!(mythril.iter().all(|p| p.z < DEEP_LEVELS + MYTHRIL_LEVELS));
     }
 
     #[test]
