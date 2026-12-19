@@ -50,7 +50,7 @@ pub use ground::{Aquifer, DEEP_LEVELS, Flora, Ground, SKY, Terrain};
 pub use history::{Entry, Happened, History, Names, Seg, Subject, plain};
 pub use known::Known;
 pub use ley::{Alignment, LeyNode, alignment, corruption_word, ley_word};
-pub use lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Lore, Ruin, War, Work};
+pub use lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Library, Lore, Ruin, War, Work};
 pub use map::{CHUNK, Map};
 pub use mind::{Attribute, Facet, Mind, TASTES};
 pub use party::{Party, PartyId, Purpose, Shelter, VisitorKind};

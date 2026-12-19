@@ -793,7 +793,7 @@ impl World {
         (self.people.lore.books.len() - 1) as crate::BookId
     }
 
-    fn book_item(&mut self, at: Pos, book: crate::BookId) -> ItemId {
+    pub(super) fn book_item(&mut self, at: Pos, book: crate::BookId) -> ItemId {
         let item = self.items.insert(Item {
             kind: ItemKind::Book,
             material: 0,

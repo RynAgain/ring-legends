@@ -2607,14 +2607,13 @@ fn new_sim(seed: u64, chunks: i32) -> Sim {
 
 /// A colony on the ground of a world map site.
 fn site_sim(atlas: &sim::Atlas, (x, y): (u32, u32), chunks: i32, plan: &founding::Plan) -> Sim {
-    let mut sim = found(
-        atlas.ground(x, y, chunks, DEPTH),
-        atlas.people.clone(),
-        plan,
-    );
+    let ground = atlas.ground(x, y, chunks, DEPTH);
+    let start = ground.start;
+    let mut sim = found(ground, atlas.people.clone(), plan);
     let mut map = sim::WorldMap::new(atlas, (x, y));
     map.welcome(plan.founders.iter().map(|&p| atlas.people.get(p).home));
     sim.world.set_world_map(map);
+    sim.world.lay_ruined_library(start);
     sim
 }
 

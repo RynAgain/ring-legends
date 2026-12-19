@@ -60,6 +60,14 @@ pub struct Ruin {
     pub by: FactionId,
 }
 
+/// The books a town keeps. A ruined town's library is a ruined library:
+/// what is left of it lies in the open for anyone who settles nearby.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Library {
+    pub place: SettlementId,
+    pub books: Vec<crate::BookId>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Work {
     Sword,
@@ -120,6 +128,8 @@ pub struct Lore {
     pub peaces: Vec<(FactionId, FactionId, i32)>,
     pub ruins: Vec<Ruin>,
     pub artifacts: Vec<Artifact>,
+    /// The books of each town that has any, written when worldgen ends.
+    pub libraries: Vec<Library>,
     pub beasts: Vec<crate::beast::Megabeast>,
     /// Towns whose history visiting scholars have told the colony.
     pub taught: Vec<SettlementId>,
@@ -134,6 +144,14 @@ pub struct Lore {
 impl Lore {
     pub fn is_ruin(&self, place: SettlementId) -> bool {
         self.ruins.iter().any(|r| r.place == place)
+    }
+
+    /// The books the town of `place` keeps, destroyed ones too.
+    pub fn library_of(&self, place: SettlementId) -> &[crate::BookId] {
+        self.libraries
+            .iter()
+            .find(|l| l.place == place)
+            .map_or(&[], |l| &l.books)
     }
 
     pub fn goal_of(&self, who: PersonId) -> Option<&Goal> {
