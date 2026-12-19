@@ -492,6 +492,65 @@ mod tests {
         w.raiders.get(id).unwrap().path.clone()
     }
 
+    /// A raider with a pile on a ledge one level up, reached by a flight
+    /// of two stairs whose tiles are what the builders leave.
+    fn ledge_by_stair() -> World {
+        let mut w = scene(0, 1);
+        let stair = Tile::new(material::BLOCK, Shape::Stair);
+        let at = Pos::new(M + 2, M, Z);
+        w.map.set(at, stair);
+        w.map.set(at.up(), stair);
+        for x in [M + 3, M + 4] {
+            w.map.set(
+                Pos::new(x, M, Z + 1),
+                Tile::new(material::BLOCK, Shape::Floor),
+            );
+        }
+        w.reach.rebuild(&w.map);
+        w.submit(Command::AddGoods {
+            at: pile_at().up(),
+            material: material::FOOD,
+            amount: 100,
+        });
+        w.step();
+        w
+    }
+
+    #[test]
+    fn a_raider_climbs_a_built_stair_like_a_dug_one() {
+        for built in [material::BLOCK, material::STONE] {
+            let mut w = ledge_by_stair();
+            let at = Pos::new(M + 2, M, Z);
+            for p in [at, at.up()] {
+                w.map.set(p, Tile::new(built, Shape::Stair));
+            }
+            w.reach.rebuild(&w.map);
+            let path = picked_path(&mut w);
+            assert_eq!(path.first(), Some(&pile_at().up()), "{built:?}");
+            assert!(path.contains(&at.up()));
+        }
+    }
+
+    #[test]
+    fn raiders_never_build() {
+        let mut w = ledge_by_stair();
+        let site = Pos::new(M + 3, M + 2, Z);
+        w.submit(Command::AddGoods {
+            at: Pos::new(M + 1, M + 2, Z),
+            material: material::BLOCK,
+            amount: 4,
+        });
+        w.submit(Command::PlanStairwell {
+            area: Area::single(site),
+        });
+        for _ in 0..600 {
+            w.step();
+        }
+        let planned = w.sites().get(&site).expect("still waiting");
+        assert_eq!((planned.progress, planned.brought()), (0, 0));
+        assert_eq!(w.map.get(site).unwrap().shape(), Shape::Floor);
+    }
+
     #[test]
     fn a_raider_walks_over_a_trap_nobody_has_seen_fire() {
         let mut w = lane(false);

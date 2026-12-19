@@ -478,18 +478,20 @@ fn a_standing_order_makes_up_the_stock_and_stops() {
 
 #[test]
 fn a_standing_order_replaces_what_builders_use() {
-    let mut w = room(1, 8);
+    let mut w = room(1, 2);
     place_shop(&mut w, WorkshopKind::Stonecutter);
     keep(&mut w, 2);
     run(&mut w, 5_000, |w| on_ground(w, material::BLOCK) == 2);
     w.submit(Command::PlanWall {
         area: Area::new(Pos::new(5, 2, 5), Pos::new(6, 2, 5)),
     });
-    let events = run(&mut w, 8_000, |w| {
-        w.sites().is_empty() && on_ground(w, material::BLOCK) == 2
+    run(&mut w, 8_000, |w| {
+        w.sites().is_empty() && on_ground(w, material::BLOCK) == 0
     });
-    assert_eq!(crafted(&events), 1);
     assert!(w.sites().is_empty());
+    goods(&mut w, Pos::new(0, 4, 5), material::STONE, 2);
+    let events = run(&mut w, 8_000, |w| on_ground(w, material::BLOCK) == 2);
+    assert_eq!(crafted(&events), 1);
     assert_eq!(on_ground(&w, material::BLOCK), 2);
 }
 

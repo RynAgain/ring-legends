@@ -151,11 +151,11 @@ fn floors_go_only_on_open_revealed_tiles() {
 }
 
 #[test]
-fn a_site_takes_a_block_or_a_wood_plank() {
+fn a_site_takes_any_building_material() {
     let cost = Piece::Floor.cost();
     assert_eq!(Piece::Floor.units(), 1);
     assert_eq!(cost.len(), 1);
-    assert_eq!(cost[0].materials, [material::BLOCK, material::WOOD]);
+    assert_eq!(cost[0].materials, sim::BUILD_MATERIALS);
 }
 
 fn plateau(wood: bool) -> World {

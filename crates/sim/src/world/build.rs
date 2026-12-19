@@ -36,9 +36,9 @@ pub enum Piece {
     /// A floor over open air, or a roof over a room: one piece, whichever
     /// is under it.
     Floor,
-    /// An up/down stair of blocks or planks, on a floor or one level up a stair.
+    /// A stair that links the levels, on a floor or one level up a stair.
     Stair,
-    /// A ramp of blocks or planks on a floor, up to the next level.
+    /// A ramp on a floor, up to the next level.
     Ramp,
 }
 
@@ -50,7 +50,6 @@ pub struct Part {
     pub amount: u16,
 }
 
-const STAIR_STUFF: &[MaterialId] = &[material::BLOCK, material::WOOD];
 const ROUGH: &[MaterialId] = &[material::STONE, material::ORE, material::BLOCK];
 const BED_STUFF: &[MaterialId] = &[
     material::STONE,
@@ -142,11 +141,11 @@ impl Piece {
                 amount: 3,
             }],
             Piece::Wall => &[Part {
-                materials: &[material::BLOCK],
+                materials: &BUILD_MATERIALS,
                 amount: 1,
             }],
             Piece::Stair | Piece::Ramp => &[Part {
-                materials: STAIR_STUFF,
+                materials: &BUILD_MATERIALS,
                 amount: 2,
             }],
             Piece::Furniture(Furniture::Well) => &[Part {
@@ -154,7 +153,7 @@ impl Piece {
                 amount: 4,
             }],
             Piece::Floor => &[Part {
-                materials: &[material::BLOCK, material::WOOD],
+                materials: &BUILD_MATERIALS,
                 amount: 1,
             }],
             Piece::Furniture(Furniture::Chair | Furniture::Table) => &[],
@@ -283,6 +282,18 @@ pub struct Fetch {
     pub material: MaterialId,
     pub amount: u16,
     pub carrying: bool,
+}
+
+/// The material of which a site was brought most, the first listed on a
+/// tie, and blocks when nothing was.
+fn most_of(delivered: [u16; BUILD_MATERIALS.len()]) -> MaterialId {
+    BUILD_MATERIALS
+        .into_iter()
+        .zip(delivered)
+        .rev()
+        .filter(|&(_, n)| n > 0)
+        .max_by_key(|&(_, n)| n)
+        .map_or(material::BLOCK, |(m, _)| m)
 }
 
 fn slot(m: MaterialId) -> Option<usize> {
@@ -761,7 +772,11 @@ impl World {
                             self.placed.insert(build.site, item);
                         }
                     }
-                    Piece::Wall => self.raise_wall(build.site, landing.expect("found above")),
+                    Piece::Wall => self.raise_wall(
+                        build.site,
+                        landing.expect("found above"),
+                        most_of(delivered),
+                    ),
                     Piece::Floor => self.lay_floor(build.site, floor),
                     Piece::Stair | Piece::Ramp => {
                         let shape = if piece == Piece::Stair {
@@ -863,15 +878,10 @@ impl World {
         landing
     }
 
-    /// Turns the tile at `p` into a stair or ramp of whichever of blocks
-    /// and planks the builders brought more of, blocks on a tie.
+    /// Turns the tile at `p` into a stair or ramp of whatever the builders
+    /// brought most of.
     fn raise_slope(&mut self, p: Pos, shape: Shape, delivered: [u16; BUILD_MATERIALS.len()]) {
-        let count = |m: MaterialId| delivered[slot(m).expect("building material")];
-        let made = if count(material::WOOD) > count(material::BLOCK) {
-            material::WOOD
-        } else {
-            material::BLOCK
-        };
+        let made = most_of(delivered);
         if self.job_at.contains_key(&p) {
             self.cancel(Area::single(p));
         }
@@ -880,10 +890,10 @@ impl World {
         self.reach_version += 1;
     }
 
-    /// Turns the floor at `p` into a wall of blocks. Anyone on it steps to
+    /// Turns the floor at `p` into a wall of `made`. Anyone on it steps to
     /// `landing`, and so do the goods there.
-    fn raise_wall(&mut self, p: Pos, landing: Pos) {
-        self.close_tile(p, Tile::new(material::BLOCK, Shape::Wall), landing);
+    fn raise_wall(&mut self, p: Pos, landing: Pos, made: MaterialId) {
+        self.close_tile(p, Tile::new(made, Shape::Wall), landing);
     }
 
     /// Turns the walkable tile at `p` into `closed`, which nobody can

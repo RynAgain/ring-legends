@@ -362,13 +362,18 @@ pub enum Command {
     PlanFloor {
         area: Area,
     },
-    /// Plans a stair of blocks or planks on every free floor tile of the
-    /// area, and on open tiles directly above a stair, so a flight can be
-    /// raised a level at a time.
-    PlanStair {
+    /// Joins every level of the area by stairs in each of its columns.
+    /// The colony digs a stair where a tile is rock and builds one where
+    /// it is floor or open air, bottom up.
+    PlanStairwell {
         area: Area,
     },
-    /// Plans a ramp of blocks or planks on every free floor tile of the
+    /// Turns each stair of the area into a ramp where open space is above
+    /// it, and each ramp into a stair. Takes no material.
+    SwapSlopes {
+        area: Area,
+    },
+    /// Plans a ramp on every free floor tile of the
     /// area that has open space above it.
     PlanRamp {
         area: Area,

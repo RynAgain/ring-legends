@@ -254,7 +254,7 @@ fn plan_wall(w: &mut World, at: Pos) {
 
 #[test]
 fn a_wall_takes_a_block_and_turns_the_floor_to_wall() {
-    let mut w = room(1, 3);
+    let mut w = room(1, 0);
     goods(&mut w, Pos::new(6, 4, 5), material::BLOCK, 2);
     let wall = Pos::new(3, 3, 5);
     goods(&mut w, wall, material::FOOD, 4);
@@ -270,7 +270,6 @@ fn a_wall_takes_a_block_and_turns_the_floor_to_wall() {
         (Shape::Wall, material::BLOCK)
     );
     assert_eq!(on_ground(&w, material::BLOCK), 1);
-    assert_eq!(on_ground(&w, material::STONE), 3, "stone is not a wall");
     assert_eq!(
         on_ground(&w, material::FOOD),
         100 + 4,
@@ -280,6 +279,24 @@ fn a_wall_takes_a_block_and_turns_the_floor_to_wall() {
     let c = w.citizens().iter().next().unwrap().1;
     assert_ne!(c.pos, wall, "the builder stepped off");
     assert!(c.build.is_none());
+}
+
+#[test]
+fn a_wall_goes_up_of_any_building_material() {
+    for m in [
+        material::STONE,
+        material::ORE,
+        material::WOOD,
+        material::METAL,
+    ] {
+        let mut w = room(1, 0);
+        goods(&mut w, Pos::new(6, 4, 5), m, 1);
+        let wall = Pos::new(3, 3, 5);
+        plan_wall(&mut w, wall);
+        run(&mut w, 3_000, |w| w.sites().is_empty());
+        let tile = w.map().get(wall).unwrap();
+        assert_eq!((tile.shape(), tile.material()), (Shape::Wall, m));
+    }
 }
 
 #[test]

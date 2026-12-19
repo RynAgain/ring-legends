@@ -26,6 +26,7 @@ mod treaties;
 mod trees;
 mod water;
 mod wealth;
+mod wells;
 mod word;
 
 pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
@@ -414,6 +415,8 @@ pub struct World {
     water: water::Water,
     /// Sites of placed stamps, waiting for their dig.
     planned_sites: BTreeMap<Pos, Furniture>,
+    /// Stairwells being made: bottom tile to the highest level.
+    wells: BTreeMap<Pos, i32>,
     #[serde(skip)]
     scratch_path: Vec<Pos>,
     pending: Vec<Command>,
@@ -508,6 +511,7 @@ impl World {
             housed: None,
             water: water::Water::default(),
             planned_sites: BTreeMap::new(),
+            wells: BTreeMap::new(),
             mechs: BTreeMap::new(),
             gore: BTreeMap::new(),
             scrub: BTreeSet::new(),
@@ -535,6 +539,16 @@ impl World {
             people: Register::default(),
             world_map: WorldMap::default(),
         }
+    }
+
+    /// Starts or stops counting the tiles each path search visits.
+    pub fn record_searches(&mut self, on: bool) {
+        self.search.record(on);
+    }
+
+    /// Tiles visited by each search since the last call.
+    pub fn take_search_visits(&mut self) -> Vec<u32> {
+        self.search.take_visits()
     }
 
     /// Restores what a save leaves out, which all follows from the map.
@@ -756,7 +770,8 @@ impl World {
             }
             Command::PlanWall { area } => self.plan(area, Piece::Wall),
             Command::PlanFloor { area } => self.plan(area, Piece::Floor),
-            Command::PlanStair { area } => self.plan(area, Piece::Stair),
+            Command::PlanStairwell { area } => self.plan_stairwell(area),
+            Command::SwapSlopes { area } => self.swap_slopes(area),
             Command::PlanRamp { area } => self.plan(area, Piece::Ramp),
             Command::PlaceMechanism { area, kind } => self.place_mechanism(area, kind),
             Command::PlanMechanism { area, kind } => self.plan(area, Piece::Mechanism(kind)),
@@ -919,6 +934,7 @@ impl World {
             return;
         };
         self.cancel_sites(area);
+        self.cancel_stairwells(area);
         for p in area.positions() {
             if self.planned_sites.remove(&p).is_some() {
                 self.rooms_version += 1;
@@ -952,6 +968,7 @@ impl World {
     /// takes work of a labor they hold at that level, so a citizen's
     /// first priority is served before their second.
     fn assign_work(&mut self) {
+        self.advance_stairwells();
         self.assign_pulls();
         for level in self.priority_rounds() {
             self.labor_round = level;
@@ -1972,6 +1989,10 @@ impl World {
         for (&p, &f) in &self.planned_sites {
             h.pos(p);
             h.write(f.code());
+        }
+        for (&bottom, &top) in &self.wells {
+            h.pos(bottom);
+            h.write(top as u64);
         }
         for (id, j) in self.jobs.iter() {
             h.write(u64::from(id.index()));

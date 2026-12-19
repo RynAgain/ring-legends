@@ -19,6 +19,10 @@
 //! pull nobody answers for too long fails the run, with the usual
 //! invariants (no one in a wall or inside an extended piston wall, regions
 //! in step).
+//! `--tall-fort true` runs a different world instead: ten levels of halls
+//! joined by stairwells dug through rock, with work on every level. It
+//! reports tiles visited per path search (mean, p99, max) and the slowest
+//! tick on which a stairwell tile was dug out, against the p99 tick.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -29,7 +33,7 @@ use std::time::Instant;
 use sim::{
     ATLAS_SIZES, AnimalOrder, Area, Atlas, CHUNK, Command, CropKind, DigKind, DigOrder, Event,
     Furniture, Housing, HousingRule, Labors, Link, Map, Mech, MechKind, Pos, Priority, Rng, Select,
-    Species, Stamp, WorkshopKind, World, WorldMap, ZoneKind, material,
+    Shape, Species, Stamp, Tile, WorkshopKind, World, WorldMap, ZoneKind, material,
 };
 
 struct Args {
@@ -44,6 +48,7 @@ struct Args {
     births: bool,
     raids: bool,
     mechanisms: bool,
+    tall_fort: bool,
     /// Boxes of water poured on the surface every 1,000 ticks.
     water: u32,
     /// Fires lit on the surface every 1,000 ticks.
@@ -63,6 +68,7 @@ fn parse_args() -> Result<Args, String> {
         births: false,
         raids: false,
         mechanisms: false,
+        tall_fort: false,
         water: 0,
         fires: 0,
     };
@@ -86,6 +92,7 @@ fn parse_args() -> Result<Args, String> {
             "--births" => args.births = value.parse().map_err(|_| bad())?,
             "--raids" => args.raids = value.parse().map_err(|_| bad())?,
             "--mechanisms" => args.mechanisms = value.parse().map_err(|_| bad())?,
+            "--tall-fort" => args.tall_fort = value.parse().map_err(|_| bad())?,
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
@@ -277,6 +284,163 @@ fn plant_forest(world: &mut World, rng: &mut Rng, sx: i32, sy: i32) {
             }
         }
     }
+}
+
+const FORT_LOW: i32 = 3;
+const FORT_LEVELS: i32 = 10;
+const FORT_WELLS: [i32; 3] = [3, 8, 12];
+const FORT_WELL_X: i32 = 14;
+
+/// Ten levels of halls, one tile of rock between them in plan, and a
+/// stairwell ordered through the rock beside each hall. Every level has
+/// work, so searches start everywhere while the wells are still being dug.
+fn tall_fort(seed: u64, args: &Args) -> Result<(), String> {
+    let mut rng = Rng::new(seed);
+    let mut map = Map::new(2, 2, 1, Tile::new(material::STONE, Shape::Wall));
+    let top = FORT_LOW + FORT_LEVELS - 1;
+    let mut starts = Vec::new();
+    for z in FORT_LOW..=top {
+        for y in 2..14 {
+            for x in 2..FORT_WELL_X {
+                let at = Pos::new(x, y, z);
+                map.set(at, Tile::new(material::STONE, Shape::Floor));
+                starts.push(at);
+            }
+        }
+    }
+    map.reveal_from(starts);
+    let mut world = World::new(map);
+    world.record_searches(true);
+    for _ in 0..args.citizens.min(60) {
+        let at = Pos::new(
+            rng.range_i32(2, FORT_WELL_X),
+            rng.range_i32(2, 14),
+            rng.range_i32(FORT_LOW, top + 1),
+        );
+        world.submit(Command::SpawnCitizen { at });
+    }
+    for z in FORT_LOW..=top {
+        for _ in 0..3 {
+            let at = Pos::new(rng.range_i32(2, FORT_WELL_X), rng.range_i32(2, 14), z);
+            for item in [sim::ItemKind::Ladder, sim::ItemKind::Stool] {
+                world.submit(Command::AddItem {
+                    at,
+                    kind: item,
+                    material: material::WOOD,
+                });
+            }
+        }
+    }
+    for y in FORT_WELLS {
+        world.submit(Command::PlanStairwell {
+            area: Area::new(
+                Pos::new(FORT_WELL_X, y, FORT_LOW),
+                Pos::new(FORT_WELL_X, y, top),
+            ),
+        });
+    }
+
+    let mut visits: Vec<u32> = Vec::new();
+    let mut times = Vec::with_capacity(args.ticks as usize);
+    let mut well_dug = 0u64;
+    let mut worst_stall = 0.0f64;
+    let mut worst_at = 0u64;
+    let mut done_at = None;
+    let mut joined = 0usize;
+    for tick in 0..args.ticks {
+        if tick % 500 == 0 {
+            for z in FORT_LOW..=top {
+                for material in [material::FOOD, material::DRINK] {
+                    let at = Pos::new(rng.range_i32(2, FORT_WELL_X), rng.range_i32(2, 14), z);
+                    world.submit(Command::AddGoods {
+                        at,
+                        material,
+                        amount: 20,
+                    });
+                }
+            }
+        }
+        if tick % 100 == 0 {
+            let z = rng.range_i32(FORT_LOW, top + 1);
+            let a = Pos::new(rng.range_i32(2, 28), rng.range_i32(2, 28), z);
+            let b = a.offset(rng.range_i32(-2, 3), rng.range_i32(-2, 3), 0);
+            let kind =
+                [DigKind::Floor, DigKind::Channel, DigKind::Stair][rng.range_i32(0, 3) as usize];
+            world.submit(Command::Designate {
+                area: Area::new(a, b),
+                order: DigOrder::new(kind),
+            });
+        }
+        let start = Instant::now();
+        world.step();
+        let us = start.elapsed().as_secs_f64() * 1e6;
+        times.push(us);
+        let dug_well = world.events().iter().any(|e| {
+            matches!(e, Event::TileDug { at, kind: DigKind::Stair, .. } if at.x == FORT_WELL_X && FORT_WELLS.contains(&at.y))
+        });
+        if dug_well {
+            well_dug += 1;
+            if us > worst_stall {
+                worst_stall = us;
+                worst_at = tick;
+            }
+        }
+        visits.extend(world.take_search_visits());
+        if tick % 100 == 0 {
+            world
+                .check_invariants()
+                .map_err(|v| format!("tick {tick}: {v}"))?;
+            joined = world
+                .citizens()
+                .iter()
+                .map(|(_, c)| c.pos.z)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+        }
+        if done_at.is_none() && world.stairwells().is_empty() {
+            done_at = Some(tick);
+        }
+    }
+    for (b, t) in world.stairwells() {
+        let stuck = (b.z..=*t)
+            .map(|z| Pos::new(b.x, b.y, z))
+            .find(|&p| world.map().get(p).is_none_or(|x| x.shape() != Shape::Stair));
+        eprintln!(
+            "left {b:?} to {t}: first not stair {stuck:?} {:?}",
+            stuck.and_then(|p| world.map().get(p).map(|t| (
+                t.shape(),
+                world
+                    .jobs()
+                    .iter()
+                    .filter(|(_, j)| j.target == p)
+                    .map(|(_, j)| format!("{:?}", j.kind))
+                    .collect::<Vec<_>>()
+            )))
+        );
+    }
+    world.check_invariants().map_err(|v| format!("end: {v}"))?;
+    times.sort_by(f64::total_cmp);
+    visits.sort_unstable();
+    let p99 = |v: &[u32]| {
+        v.get(((v.len().max(1) - 1) as f64 * 0.99) as usize)
+            .copied()
+            .unwrap_or(0)
+    };
+    let mean = visits.iter().map(|&v| f64::from(v)).sum::<f64>() / visits.len().max(1) as f64;
+    println!(
+        "{seed:>4} tall fort: {} searches, tiles per search mean {mean:.0} p99 {} max {}; \
+         tick p99 {:.1} us max {:.1} us; {well_dug} stairwell tiles dug, worst stall {worst_stall:.1} us at tick {worst_at}; \
+         wells done at {}, {} left; levels with citizens {joined}; {:016x}",
+        visits.len(),
+        p99(&visits),
+        visits.last().copied().unwrap_or(0),
+        times[((times.len() - 1) as f64 * 0.99) as usize],
+        times.last().copied().unwrap_or(0.0),
+        done_at.map_or("never".to_string(), |t| t.to_string()),
+        world.stairwells().len(),
+        world.state_hash(),
+    );
+    Ok(())
 }
 
 fn soak(seed: u64, args: &Args) -> Result<Report, String> {
@@ -894,6 +1058,19 @@ fn main() -> ExitCode {
     let mut failed = false;
     let mut windows = String::from("seed,tick,p50_us,p99_us,max_us,citizens,animals,items,jobs\n");
     let mut saves = String::from("seed,tick,bytes,save_us,load_us\n");
+    if args.tall_fort {
+        for seed in 0..args.seeds {
+            if let Err(e) = tall_fort(seed, &args) {
+                println!("{seed:>4} FAILED: {e}");
+                failed = true;
+            }
+        }
+        return if failed {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        };
+    }
     for seed in 0..args.seeds {
         match soak(seed, &args) {
             Ok(r) => {
