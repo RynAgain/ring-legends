@@ -1347,6 +1347,8 @@ enum Action {
     Declare(sim::FactionId),
     /// Makes peace with a hostile realm.
     MakePeace(sim::FactionId),
+    /// Answers the terms a realm at war offers.
+    Terms(sim::FactionId, sim::TermsReply),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1858,6 +1860,7 @@ impl View {
             | Action::SendEnvoy
             | Action::Declare(_)
             | Action::MakePeace(_)
+            | Action::Terms(..)
             | Action::Answer(..) => {}
             Action::ToggleCombatLog => self.combat_log_open = !self.combat_log_open,
             Action::WealthMeter => {
@@ -2004,6 +2007,7 @@ impl View {
             Action::TakeBook(index) => Some(Command::TakeBook { index }),
             Action::Declare(faction) => Some(Command::DeclareHostile { faction }),
             Action::MakePeace(faction) => Some(Command::MakePeace { faction }),
+            Action::Terms(faction, reply) => Some(Command::AnswerTerms { faction, reply }),
             Action::SendEnvoy => {
                 let Some(hud::WorldPage::Town(town)) = self.world_page else {
                     return None;
@@ -2353,6 +2357,7 @@ impl View {
             | Action::SendEnvoy
             | Action::Declare(_)
             | Action::MakePeace(_)
+            | Action::Terms(..)
             | Action::Shop(..)
             | Action::GiveRoom(..)
             | Action::OpenBook(_)
@@ -4731,6 +4736,22 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
             world.world_map().settlements[usize::from(from)].name,
             place(at)
         ),
+        Event::WarBegun { faction } => format!(
+            "The {} went to war with the colony",
+            world.world_map().factions[usize::from(faction)].name
+        ),
+        Event::TermsOffered { faction, tribute } => format!(
+            "The {} offers tribute worth {tribute} to end the war",
+            world.world_map().factions[usize::from(faction)].name
+        ),
+        Event::WarEnded { faction } => format!(
+            "The war with the {} is over",
+            world.world_map().factions[usize::from(faction)].name
+        ),
+        Event::ReliefCame { faction } => format!(
+            "The army of the {} came to our aid",
+            world.world_map().factions[usize::from(faction)].name
+        ),
         Event::ExportAsked { town } => format!(
             "{} asks the colony for goods",
             world.world_map().settlements[usize::from(town)].name
@@ -5560,6 +5581,7 @@ fn hud(
             | Action::SendEnvoy
             | Action::Declare(_)
             | Action::MakePeace(_)
+            | Action::Terms(..)
             | Action::Shop(..)
             | Action::PickLink(..)
             | Action::Lever(..)
@@ -5946,12 +5968,13 @@ fn faction_page(world: &World, f: sim::FactionId) -> Vec<PanelLine> {
 }
 
 /// What the colony may do about a realm's hostility, with the effects
-/// on the buttons.
+/// on the buttons, and the war if there is one.
 fn hostility_lines(world: &World, f: sim::FactionId) -> Vec<PanelLine> {
     let mut lines = Vec::new();
     if world.world_map().declared(f) {
         lines.push((None, "Declared Hostile".to_string()));
     }
+    lines.extend(war_lines(world, f));
     lines.push(match world.declare_blocked(f) {
         None => (
             Some(Action::Declare(f)),
@@ -5959,13 +5982,65 @@ fn hostility_lines(world: &World, f: sim::FactionId) -> Vec<PanelLine> {
         ),
         Some(why) => (None, format!("Declare Hostile: {why}")),
     });
+    let price = world.peace_price(f);
+    let cost = if price > 0 {
+        format!("pay goods worth {price}")
+    } else {
+        "ends hostility, standing wary".to_string()
+    };
+    let verb = if world.at_war_with(f) {
+        "Sue for peace"
+    } else {
+        "Make peace"
+    };
     lines.push(match world.peace_blocked(f) {
-        None => (
-            Some(Action::MakePeace(f)),
-            "Make peace: ends hostility, standing wary".to_string(),
-        ),
-        Some(why) => (None, format!("Make peace: {why}")),
+        None => (Some(Action::MakePeace(f)), format!("{verb}: {cost}")),
+        Some(why) => (None, format!("{verb}: {why}")),
     });
+    lines
+}
+
+/// The war with a realm: how tired it is, the battles, and any terms.
+fn war_lines(world: &World, f: sim::FactionId) -> Vec<PanelLine> {
+    let Some(w) = world.world_map().war_with(f) else {
+        return Vec::new();
+    };
+    let filled = usize::from(w.exhaustion) / 10;
+    let mut lines = vec![
+        (None, "War".to_string()),
+        (
+            None,
+            format!(
+                "Exhaustion [{}{}] {}",
+                "#".repeat(filled),
+                "-".repeat(10 - filled),
+                w.exhaustion
+            ),
+        ),
+        (
+            None,
+            format!(
+                "{} battles, {} of theirs fell, goods worth {} lost, quiet {} days",
+                w.battles,
+                w.enemy_losses,
+                w.colony_losses,
+                world.quiet_days(w)
+            ),
+        ),
+    ];
+    if let Some(tribute) = w.terms {
+        lines.push((
+            None,
+            format!("They offer tribute worth {tribute} to end it"),
+        ));
+        for (reply, verb) in [
+            (sim::TermsReply::Accept, "Accept terms"),
+            (sim::TermsReply::Refuse, "Refuse terms"),
+            (sim::TermsReply::Demand, "Demand more"),
+        ] {
+            lines.push((Some(Action::Terms(f, reply)), verb.to_string()));
+        }
+    }
     lines
 }
 
@@ -6018,7 +6093,9 @@ fn diplomacy_page(world: &World) -> Vec<PanelLine> {
                 "{}: {}{}, {}",
                 faction.name,
                 sim::standing(map.standing[usize::from(f)]),
-                if map.declared(f) {
+                if world.at_war_with(f) {
+                    " (at war)"
+                } else if map.declared(f) {
                     " (declared Hostile)"
                 } else {
                     ""

@@ -210,6 +210,7 @@ impl World {
         self.expire_treaties();
         self.keep_hostile();
         self.run_requests();
+        self.run_wars();
         self.spread_word();
         if self.tick.is_multiple_of(SEASON_TICKS) {
             self.world_map.drift();
@@ -221,6 +222,7 @@ impl World {
             self.send_noble();
             self.send_visitors();
             self.make_demand();
+            self.realms_declare();
             self.send_raid();
             self.send_threats();
         }

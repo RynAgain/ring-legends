@@ -484,6 +484,10 @@ pub struct WorldMap {
     pub treaties: Vec<Treaty>,
     /// Realms the colony has declared Hostile, by faction (see 15).
     pub declared: Vec<bool>,
+    /// Wars the colony is in, one per realm.
+    pub wars: Vec<crate::ColonyWar>,
+    /// Conquered towns that pay the colony tribute.
+    pub tributaries: Vec<crate::Tributary>,
     /// What towns have asked the colony to send, one per town.
     pub requests: Vec<crate::ExportRequest>,
     /// The roads of the world; `days` already counts them.
@@ -529,6 +533,8 @@ impl WorldMap {
             next_party: 0,
             treaties: Vec::new(),
             declared: vec![false; atlas.factions.len()],
+            wars: Vec::new(),
+            tributaries: Vec::new(),
             requests: Vec::new(),
             roads: atlas.roads.clone(),
             climate: Some(crate::Climate {
@@ -580,6 +586,11 @@ impl WorldMap {
             .get(usize::from(faction))
             .copied()
             .unwrap_or(false)
+    }
+
+    /// The war with the faction, if the colony is in one.
+    pub fn war_with(&self, faction: FactionId) -> Option<&crate::ColonyWar> {
+        self.wars.iter().find(|w| w.faction == faction)
     }
 
     /// What the town asks of the colony, if it asks.

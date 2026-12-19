@@ -53,6 +53,7 @@ mod travel;
 mod treaties;
 mod trees;
 mod visitors;
+mod war;
 mod water;
 mod wealth;
 mod weather;
@@ -1133,6 +1134,7 @@ impl World {
             } => self.send_envoy(citizen, town, treaty),
             Command::DeclareHostile { faction } => self.declare_hostile(faction),
             Command::MakePeace { faction } => self.make_peace(faction),
+            Command::AnswerTerms { faction, reply } => self.answer_terms(faction, reply),
             Command::SpawnAnimal { at, species } => self.spawn_animal(at, species, false),
             Command::SpawnTame { at, species } => self.spawn_animal(at, species, true),
             Command::AddItem { at, kind, material } => {
@@ -2183,6 +2185,22 @@ impl World {
         }
         for &d in &self.world_map.declared {
             h.write(u64::from(d));
+        }
+        for w in &self.world_map.wars {
+            h.write(u64::from(w.faction));
+            h.write(w.since);
+            h.write(u64::from(w.battles));
+            h.write(u64::from(w.colony_losses));
+            h.write(u64::from(w.enemy_losses));
+            h.write(u64::from(w.exhaustion));
+            h.write(w.last_battle);
+            h.write(u64::from(w.relief_sent));
+            h.write(w.terms.map_or(u64::MAX, u64::from));
+            h.write(w.no_terms_before);
+        }
+        for t in &self.world_map.tributaries {
+            h.write(u64::from(t.town));
+            h.write(t.since);
         }
         for r in &self.world_map.requests {
             h.write(u64::from(r.town));

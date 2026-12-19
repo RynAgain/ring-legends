@@ -226,7 +226,7 @@ impl World {
         let anger = f32::from(-map.standing[usize::from(faction)]) / f32::from(-RAID_STANDING);
         let rich = 1.0 + (wealth as f32 / RAID_WEALTH as f32).min(4.0);
         let days = map.days_away[usize::from(from)].unwrap_or(0) as f32;
-        let declared = if map.declared(faction) {
+        let declared = if map.declared(faction) || map.war_with(faction).is_some() {
             DECLARED_RAID_BOOST
         } else {
             1.0
@@ -253,9 +253,7 @@ impl World {
                 continue;
             }
             let faction = self.world_map.settlements[usize::from(from)].faction;
-            let siege = self
-                .world_map
-                .declared(faction)
+            let siege = (self.world_map.declared(faction) || self.at_war_with(faction))
                 .then(|| self.siege_size(adults.len()))
                 .flatten();
             let size = siege.unwrap_or((adults.len() / RAID_SHARE).clamp(2, RAID_MAX));
@@ -416,6 +414,7 @@ impl World {
         band.gone.extend(reserve);
         let survivors = band.gone.len() as u16;
         band.army.set_plan(ArmyPlan::Home);
+        self.war_battle(band.from, band.size, survivors, band.loot);
         if band.sneak.is_none() {
             self.chronicle(Happened::RaidLeft {
                 from: band.from,

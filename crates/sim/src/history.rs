@@ -140,6 +140,25 @@ pub enum Happened {
     ColonyPeace {
         realm: FactionId,
     },
+    /// The realm went to war with the colony.
+    ColonyWar {
+        realm: FactionId,
+    },
+    /// A war with the colony ended with tribute, `by_realm` or by the colony.
+    WarTribute {
+        realm: FactionId,
+        value: u32,
+        by_realm: bool,
+    },
+    /// A war with the colony died away after a year without a battle.
+    WarLapsed {
+        realm: FactionId,
+    },
+    /// The colony's realm sent an army against a realm at war with it.
+    ReliefCame {
+        realm: FactionId,
+        enemy: FactionId,
+    },
     /// A band left a warren and pitched a goblin camp on free ground, which
     /// joined the warren's realm.
     CampFounded {
@@ -390,7 +409,13 @@ impl Happened {
             Happened::TreatySigned { realm: f, .. }
             | Happened::TreatyEnded { realm: f, .. }
             | Happened::ColonyHostile { realm: f }
-            | Happened::ColonyPeace { realm: f } => who == Subject::Colony || realm(f),
+            | Happened::ColonyPeace { realm: f }
+            | Happened::ColonyWar { realm: f }
+            | Happened::WarTribute { realm: f, .. }
+            | Happened::WarLapsed { realm: f } => who == Subject::Colony || realm(f),
+            Happened::ReliefCame { realm: f, enemy } => {
+                who == Subject::Colony || realm(f) || realm(enemy)
+            }
             Happened::CampFounded { place: p, from, .. } => place(p) || place(from),
             Happened::RoadBuilt { from, to, .. } => place(from) || place(to),
             Happened::WarDeclared { realm: f, against } => realm(f) || realm(against),
@@ -494,7 +519,11 @@ impl Happened {
             Happened::TreatySigned { realm, .. }
             | Happened::TreatyEnded { realm, .. }
             | Happened::ColonyHostile { realm }
-            | Happened::ColonyPeace { realm } => vec![Colony, Realm(realm)],
+            | Happened::ColonyPeace { realm }
+            | Happened::ColonyWar { realm }
+            | Happened::WarTribute { realm, .. }
+            | Happened::WarLapsed { realm } => vec![Colony, Realm(realm)],
+            Happened::ReliefCame { realm, enemy } => vec![Colony, Realm(realm), Realm(enemy)],
             Happened::CampFounded { place, from, .. } => vec![Place(place), Place(from)],
             Happened::RoadBuilt { from, to, .. } => vec![Place(from), Place(to)],
             Happened::WarDeclared { realm, against } => vec![Realm(realm), Realm(against)],
@@ -907,6 +936,34 @@ impl Entry {
                 .link("The colony", Subject::Colony)
                 .text("made peace with the")
                 .realm(names, realm)
+                .text("."),
+            Happened::ColonyWar { realm } => line
+                .text("The")
+                .realm(names, realm)
+                .text("went to war with the colony."),
+            Happened::WarTribute {
+                realm,
+                value,
+                by_realm,
+            } => {
+                let line = if by_realm {
+                    line.text("The").realm(names, realm).text("paid the colony")
+                } else {
+                    line.link("The colony", Subject::Colony)
+                        .text("paid the")
+                        .realm(names, realm)
+                };
+                line.text(format!("{value} in goods to end the war."))
+            }
+            Happened::WarLapsed { realm } => line
+                .text("The war between the colony and the")
+                .realm(names, realm)
+                .text("died away."),
+            Happened::ReliefCame { realm, enemy } => line
+                .text("The army of the")
+                .realm(names, realm)
+                .text("came to the colony's aid against the")
+                .realm(names, enemy)
                 .text("."),
             Happened::WarDeclared { realm, against } => line
                 .text("The")

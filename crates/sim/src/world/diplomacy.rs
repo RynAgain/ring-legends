@@ -61,6 +61,7 @@ impl World {
             None => Some("No such realm"),
             Some(f) if f.is_warren() => Some("Goblins will not make peace"),
             Some(_) if !map.hostile(faction) => Some("Not hostile"),
+            Some(_) if !self.can_pay(self.peace_price(faction)) => Some("Cannot pay the price"),
             Some(_) => None,
         }
     }
@@ -76,6 +77,12 @@ impl World {
         self.world_map.declared[f] = true;
         let standing = &mut self.world_map.standing[f];
         *standing = (*standing).min(HOSTILE_STANDING);
+        self.end_treaties_with(faction);
+        self.start_war(faction);
+        self.chronicle(Happened::ColonyHostile { realm: faction });
+    }
+
+    pub(super) fn end_treaties_with(&mut self, faction: FactionId) {
         let (ended, kept) = std::mem::take(&mut self.world_map.treaties)
             .into_iter()
             .partition(|t| t.faction == faction);
@@ -90,18 +97,14 @@ impl World {
                 kind: t.kind,
             });
         }
-        self.chronicle(Happened::ColonyHostile { realm: faction });
     }
 
     pub(super) fn make_peace(&mut self, faction: FactionId) {
         if self.peace_blocked(faction).is_some() {
             return;
         }
-        self.world_map
-            .declared
-            .resize(self.world_map.factions.len(), false);
-        self.world_map.declared[usize::from(faction)] = false;
-        self.world_map.standing[usize::from(faction)] = PEACE_STANDING;
+        self.pay_for_peace(faction);
+        self.end_war(faction);
         self.chronicle(Happened::ColonyPeace { realm: faction });
     }
 
@@ -112,6 +115,10 @@ impl World {
             if declared {
                 map.standing[f] = map.standing[f].min(HOSTILE_STANDING);
             }
+        }
+        for w in &map.wars {
+            let s = &mut map.standing[usize::from(w.faction)];
+            *s = (*s).min(HOSTILE_STANDING);
         }
     }
 
