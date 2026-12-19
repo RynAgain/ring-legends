@@ -21,6 +21,7 @@ mod housing;
 mod hunt;
 mod husbandry;
 mod items;
+mod justice;
 mod mechanism;
 mod mood;
 mod needs;
@@ -97,6 +98,7 @@ pub use hunt::{
 };
 pub use husbandry::{HUNGRY_AT, PRODUCE_PERIOD, STARVE_AT, TEND_TICKS};
 pub use items::{CARRY_TRIPS_PER_PASS, Carry, ITEMS_PER_TILE, Item, ItemId, ItemKind, Quality};
+pub use justice::{Crime, CrimeKind, Fate, JAIL_CHOICES, Jail, Verdict};
 pub use mechanism::{
     BRIDGE_RETRY, Bridge, Lever, Mech, MechKind, PISTON_REACH, Piston, TRAP_DAMAGE, TRAP_RESET,
     Trap,
@@ -208,6 +210,8 @@ pub struct Citizen {
     pub feelings: Feelings,
     /// Friends and rivals; see [`bonds`].
     pub bonds: Bonds,
+    /// Held in a cell until the days are served; see [`justice`].
+    pub jail: Option<Jail>,
 }
 
 /// A child on the way.
@@ -245,6 +249,7 @@ impl Citizen {
             && self.climb.is_none()
             && self.perch.is_none()
             && self.care.is_none()
+            && self.jail.is_none()
             && self.feelings.sulk == 0
     }
 
@@ -505,6 +510,11 @@ pub struct World {
     next_burrow: BurrowId,
     /// The holder of each post, in [`Post::ALL`] order.
     posts: [Option<CitizenId>; Post::ALL.len()],
+    /// Crimes done, newest last; see [`justice`].
+    crimes: Vec<Crime>,
+    next_crime: u32,
+    /// People sent away for good, never taken in again.
+    exiled: Vec<PersonId>,
     fluid: fluid::Fluid,
     fires: fire::Fires,
     ice: weather::Ice,
@@ -629,6 +639,9 @@ impl World {
             burrows: BTreeMap::new(),
             next_burrow: 0,
             posts: [None; Post::ALL.len()],
+            crimes: Vec::new(),
+            next_crime: 0,
+            exiled: Vec::new(),
             fluid: fluid::Fluid::default(),
             fires: fire::Fires::default(),
             ice: weather::Ice::default(),
@@ -816,6 +829,7 @@ impl World {
         self.move_animals();
         self.work();
         self.update_mood();
+        self.update_justice();
         self.tick += 1;
         if self.tick.is_multiple_of(DAY_TICKS) {
             self.pass_day();
@@ -854,6 +868,7 @@ impl World {
             Command::LightFire { area, on } => self.light_fire(area, on),
             Command::Appoint { post, citizen } => self.appoint(post, citizen),
             Command::Dismiss { post } => self.dismiss(post),
+            Command::Sentence { crime, verdict } => self.sentence(crime, verdict),
             Command::TradeLot {
                 side,
                 material,
@@ -1423,6 +1438,10 @@ impl World {
             }
             if citizen.envoy.is_some() {
                 self.work_envoy(cid);
+                continue;
+            }
+            if citizen.jail.is_some() {
+                self.work_jail(cid);
                 continue;
             }
             if citizen.build.is_some() {
@@ -2144,6 +2163,10 @@ impl World {
                 h.write(u64::from(e.town) << 8 | e.treaty as u64);
                 h.pos(e.at);
             }
+            if let Some(j) = c.jail {
+                h.pos(j.cell);
+                h.write(j.until << 32 | u64::from(j.crime));
+            }
             if let Some(haul) = c.haul {
                 h.pos(haul.from);
                 h.pos(haul.to);
@@ -2205,6 +2228,7 @@ impl World {
         for holder in self.posts {
             h.write(holder.map_or(u64::MAX, |c| u64::from(c.index())));
         }
+        self.hash_justice(&mut h);
         for (&p, w) in &self.workshops {
             h.pos(p);
             h.write(

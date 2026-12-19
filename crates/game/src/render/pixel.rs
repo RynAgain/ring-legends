@@ -455,6 +455,7 @@ pub fn zone_color(kind: ZoneKind) -> Rgb {
         ZoneKind::Pasture => [120, 190, 90],
         ZoneKind::Temple => [235, 200, 90],
         ZoneKind::Tavern => [210, 130, 60],
+        ZoneKind::Jail => [150, 150, 165],
     }
 }
 

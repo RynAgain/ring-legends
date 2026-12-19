@@ -331,7 +331,7 @@ fn cell_char(dig: Option<DigKind>, stockpile: bool) -> u8 {
     }
 }
 
-const ROOM_CHARS: [(Option<ZoneKind>, u8); 7] = [
+const ROOM_CHARS: [(Option<ZoneKind>, u8); 8] = [
     (None, b'x'),
     (Some(ZoneKind::Bedroom), b'b'),
     (Some(ZoneKind::Dormitory), b'd'),
@@ -339,6 +339,7 @@ const ROOM_CHARS: [(Option<ZoneKind>, u8); 7] = [
     (Some(ZoneKind::Pasture), b'p'),
     (Some(ZoneKind::Temple), b't'),
     (Some(ZoneKind::Tavern), b'v'),
+    (Some(ZoneKind::Jail), b'j'),
 ];
 
 fn room_char(furniture: Option<Furniture>, zone: Option<ZoneKind>) -> u8 {

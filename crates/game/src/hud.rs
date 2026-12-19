@@ -641,6 +641,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (ZoneKind::Pasture, _) => ", pasture",
             (ZoneKind::Temple, _) => ", temple",
             (ZoneKind::Tavern, _) => ", tavern",
+            (ZoneKind::Jail, _) => ", jail cells",
         };
     } else if world.furniture().get(&p) == Some(&Furniture::Bed) {
         s += " (not in a bedroom or dormitory, so unused)";
@@ -998,6 +999,7 @@ fn room_word(kind: sim::ZoneKind) -> &'static str {
         sim::ZoneKind::Pasture => "pasture",
         sim::ZoneKind::Temple => "temple",
         sim::ZoneKind::Tavern => "tavern",
+        sim::ZoneKind::Jail => "jail",
     }
 }
 

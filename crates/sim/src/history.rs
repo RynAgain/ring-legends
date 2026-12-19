@@ -82,6 +82,14 @@ pub enum Happened {
         y: u32,
         people: u16,
     },
+    /// A colonist struck another and was named for it.
+    ColonyAssault {
+        person: PersonId,
+    },
+    /// A colonist was sent away for good.
+    ColonyExile {
+        person: PersonId,
+    },
     RaidSeen {
         from: SettlementId,
         count: u16,
@@ -309,6 +317,9 @@ impl Happened {
             Happened::Moved { from, to, .. } => place(from) || place(to),
             Happened::ColonyFounded { .. } => who == Subject::Colony,
             Happened::ColonyRose { realm: f, .. } => who == Subject::Colony || realm(f),
+            Happened::ColonyAssault { person: p } | Happened::ColonyExile { person: p } => {
+                who == Subject::Colony || person(p)
+            }
             Happened::RaidSeen { from, .. }
             | Happened::RaidArrived { from, .. }
             | Happened::RaidLeft { from, .. } => who == Subject::Colony || place(from),
@@ -385,6 +396,9 @@ impl Happened {
             Happened::Moved { from, to, .. } => vec![Place(from), Place(to)],
             Happened::ColonyFounded { .. } => vec![Colony],
             Happened::ColonyRose { realm, .. } => vec![Colony, Realm(realm)],
+            Happened::ColonyAssault { person } | Happened::ColonyExile { person } => {
+                vec![Colony, Person(person)]
+            }
             Happened::RaidSeen { from, .. }
             | Happened::RaidArrived { from, .. }
             | Happened::RaidLeft { from, .. } => vec![Colony, Place(from)],
@@ -650,6 +664,16 @@ impl Entry {
                     plural(people, "settler", "settlers")
                 ))
             }
+            Happened::ColonyAssault { person } => line
+                .person(names, person, None)
+                .text("struck another settler of the")
+                .link("colony", Subject::Colony)
+                .text("."),
+            Happened::ColonyExile { person } => line
+                .person(names, person, None)
+                .text("was exiled from the")
+                .link("colony", Subject::Colony)
+                .text("."),
             Happened::RaidSeen { from, count } => line
                 .text(format!("{} raiders from", count))
                 .place(names, from)

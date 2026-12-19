@@ -316,6 +316,11 @@ pub enum Command {
     Dismiss {
         post: crate::Post,
     },
+    /// Passes judgement on a crime whose culprit is named.
+    Sentence {
+        crime: u32,
+        verdict: crate::Verdict,
+    },
     /// Moves a lot of goods into or out of the offer to the caravan at
     /// the depot.
     TradeLot {
@@ -923,6 +928,26 @@ pub enum Event {
     },
     DemandFailed {
         ask: crate::Ask,
+    },
+    /// A citizen broke the peace. The culprit is not told until solved.
+    CrimeCommitted {
+        crime: u32,
+        kind: crate::CrimeKind,
+        at: Pos,
+    },
+    /// The sheriff named the culprit.
+    CrimeSolved {
+        crime: u32,
+        culprit: CitizenId,
+    },
+    /// The player passed judgement.
+    Sentenced {
+        crime: u32,
+        verdict: crate::Verdict,
+    },
+    /// A prisoner served their days.
+    Released {
+        citizen: CitizenId,
     },
     /// A post's holder died or left, so the post is empty.
     PostEmpty {

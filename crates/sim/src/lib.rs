@@ -103,6 +103,7 @@ pub use world::{
     RaiderId, SIGHT, STRIKE_TICKS,
 };
 pub use world::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
+pub use world::{Crime, CrimeKind, Fate, JAIL_CHOICES, Jail, Verdict};
 pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
 pub use world::{NOTABLE_SCORE, REVEL_EVERY, REVEL_TICKS, Revel, Revelry, Show};
 pub use world::{Post, UNMANAGED_ORDERS, blurred};
