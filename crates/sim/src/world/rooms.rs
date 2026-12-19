@@ -49,6 +49,8 @@ impl Furniture {
 pub enum ZoneKind {
     Bedroom,
     Dormitory,
+    /// Beds for the hurt only, where doctors treat.
+    Hospital,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -206,12 +208,15 @@ impl World {
             .filter_map(|(_, c)| c.errand.filter(|e| e.need == Need::Sleep))
             .map(|e| e.at)
             .collect();
+        let hurt = self.citizens.get(cid).is_some_and(|c| c.body.needs_care());
         let mut beds: BTreeMap<Pos, u8> = BTreeMap::new();
         for (&p, _) in self.furniture.iter().filter(|(_, f)| **f == Furniture::Bed) {
             let Some((_, zone)) = self.zone_at(p) else {
                 continue;
             };
             let rank = match zone.kind {
+                ZoneKind::Hospital if hurt => 0,
+                ZoneKind::Hospital => continue,
                 ZoneKind::Bedroom if zone.owner == Some(cid) => 0,
                 ZoneKind::Dormitory => 1,
                 ZoneKind::Bedroom => continue,

@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use super::{BodyPart, Wound};
 use super::{Furniture, World};
 use crate::{Area, Event, Pos, Rng, Shape, material};
 
@@ -184,10 +185,16 @@ impl World {
             self.abandon(cid);
             let c = self.citizens.get_mut(cid).expect("live");
             c.burn += 1;
+            let burnt = c.burn;
             self.fires.hot = true;
-            if c.burn >= DEADLY_BURN {
+            if burnt >= DEADLY_BURN {
                 self.kill(cid, crate::Death::Fire);
+                continue;
             }
+            let mut rng = Rng::mixed(self.tick ^ SALT ^ u64::from(cid.index()));
+            let part = [BodyPart::Leg, BodyPart::Leg, BodyPart::Arm, BodyPart::Torso]
+                [rng.range_i32(0, 4) as usize];
+            self.injure(cid, part, Wound::Burn, 1, crate::Death::Fire);
         }
         self.cool_citizens();
         let hit: Vec<_> = self

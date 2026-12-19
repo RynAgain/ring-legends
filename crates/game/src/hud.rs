@@ -125,6 +125,8 @@ pub(crate) struct Card {
     /// Folk and age, such as "Dwarf, 63, elder".
     pub who: String,
     pub state: String,
+    /// Injuries in words, and what is missing to treat them.
+    pub injuries: String,
     pub kin: String,
     /// Each need's bar, from full to empty, and its word.
     pub needs: [(Need, f32, &'static str); 3],
@@ -193,6 +195,7 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
         name: citizen_name(world, c),
         who,
         state: doing(world, id, c),
+        injuries: injury_words(world, c),
         kin,
         needs,
         bedroom: format!(
@@ -209,6 +212,27 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
             .to_string(),
         debug,
     })
+}
+
+/// "Hurt: bleeding leg, broken arm", and why no care is coming. Empty for
+/// a whole body.
+pub(crate) fn injury_words(world: &World, c: &Citizen) -> String {
+    if c.body.is_whole() {
+        return String::new();
+    }
+    let hurts: Vec<String> = c.body.injuries().iter().map(|i| i.words()).collect();
+    let mut s = format!("Hurt: {}", hurts.join(", "));
+    let mut missing = Vec::new();
+    if c.body.needs_doctor() && !world.has_doctor() {
+        missing.push("no doctor");
+    }
+    if c.body.needs_care() && !world.has_hospital_bed() {
+        missing.push("no hospital bed");
+    }
+    if !missing.is_empty() {
+        s += &format!(" ({})", missing.join(", "));
+    }
+    s
 }
 
 /// Everything known about one tile.
@@ -241,6 +265,9 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         s += &format!(", {}", citizen_name(world, c));
         if let Some(person) = c.person {
             s += &format!(" ({})", world.people().get(person).age(world.year()));
+        }
+        if !c.body.is_whole() {
+            s += &format!(", {}", injury_words(world, c).to_lowercase());
         }
     }
     for (_, a) in world.animals().iter().filter(|(_, a)| a.pos == p) {
@@ -469,6 +496,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (ZoneKind::Bedroom, Some(_)) => ", bedroom (taken)",
             (ZoneKind::Bedroom, None) => ", bedroom (free)",
             (ZoneKind::Dormitory, _) => ", dormitory",
+            (ZoneKind::Hospital, _) => ", hospital",
         };
     } else if world.furniture().get(&p) == Some(&Furniture::Bed) {
         s += " (not in a bedroom or dormitory, so unused)";
@@ -1036,7 +1064,9 @@ pub(crate) fn plant_text(world: &World, at: sim::Pos, plant: &sim::Plant) -> Str
 pub(crate) fn info_text(sim: &Sim, view: &View) -> String {
     let mut lines = vec![status_text(view), hover_text(sim, view)];
     if let Some(c) = card(sim, view) {
-        lines.extend([c.name, c.who, c.state, c.kin, c.bedroom, c.skills]);
+        lines.extend([
+            c.name, c.who, c.state, c.injuries, c.kin, c.bedroom, c.skills,
+        ]);
     }
     lines.retain(|l| !l.is_empty());
     lines.join("\n")

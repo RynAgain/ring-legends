@@ -420,7 +420,7 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
     Some(match *e {
         Event::CitizenDied { at, cause, .. } => {
             let kind = match cause {
-                Death::Slain | Death::Crushed => Kind::CitizenLost,
+                Death::Slain | Death::Bled | Death::Crushed => Kind::CitizenLost,
                 _ => Kind::Death,
             };
             (kind, format!("Died of {}", died_of(cause)), Some(at))
@@ -485,6 +485,7 @@ pub fn died_of(cause: Death) -> &'static str {
         Death::OldAge => "old age",
         Death::Slain => "wounds from raiders",
         Death::Fire => "fire",
+        Death::Bled => "blood loss",
         Death::Crushed => "being crushed",
     }
 }

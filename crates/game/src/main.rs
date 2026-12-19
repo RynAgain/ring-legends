@@ -179,6 +179,7 @@ impl Tool {
             Tool::Build(Piece::Mechanism(MechKind::Piston)) => "Build: piston wall",
             Tool::Zone(Some(ZoneKind::Bedroom)) => "Zone: bedroom",
             Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory",
+            Tool::Zone(Some(ZoneKind::Hospital)) => "Zone: hospital",
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
             Tool::Fell(false) => "Unmark trees",
@@ -214,7 +215,8 @@ impl Tool {
     fn next_zone(kind: Option<ZoneKind>) -> Option<ZoneKind> {
         match kind {
             Some(ZoneKind::Bedroom) => Some(ZoneKind::Dormitory),
-            Some(ZoneKind::Dormitory) => None,
+            Some(ZoneKind::Dormitory) => Some(ZoneKind::Hospital),
+            Some(ZoneKind::Hospital) => None,
             None => Some(ZoneKind::Bedroom),
         }
     }
@@ -272,6 +274,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Stockpile(false), "Clear stockpile"),
             (Tool::Zone(Some(ZoneKind::Bedroom)), "Bedroom"),
             (Tool::Zone(Some(ZoneKind::Dormitory)), "Dormitory"),
+            (Tool::Zone(Some(ZoneKind::Hospital)), "Hospital"),
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot"),
             (Tool::Farm(false), "Clear farm plot"),
@@ -876,7 +879,7 @@ const KEYS: [(When, KeyCode, Action, &str); 49] = [
         When::Always,
         KeyCode::KeyI,
         Action::Tool(Tool::Zone(Some(ZoneKind::Bedroom))),
-        "Zones: bedroom, dormitory, clear",
+        "Zones: bedroom, dormitory, hospital, clear",
     ),
     (
         When::Always,
@@ -1040,6 +1043,8 @@ enum Action {
     NextTrackpad,
     /// Turns a labor on or off for the selected citizen.
     ToggleLabor(Labors),
+    /// Makes the selected citizen a doctor, or not.
+    ToggleDoctor,
     /// Next priority of one labor for one citizen: off, then 1 to 7.
     WorkCell(CitizenId, Labors),
     /// Makes a new burrow and picks it.
@@ -1600,6 +1605,7 @@ impl View {
             }
             Action::TogglePause | Action::Speed(_) => {}
             Action::ToggleLabor(_)
+            | Action::ToggleDoctor
             | Action::WorkCell(..)
             | Action::NewBurrow
             | Action::RemoveBurrow(_)
@@ -1668,6 +1674,11 @@ impl View {
                 let citizen = self.selected?;
                 let labors = world.citizens().get(citizen)?.labors.toggle(labor);
                 Some(Command::SetLabors { citizen, labors })
+            }
+            Action::ToggleDoctor => {
+                let citizen = self.selected?;
+                let on = !world.citizens().get(citizen)?.doctor;
+                Some(Command::SetDoctor { citizen, on })
             }
             Action::WorkCell(citizen, labor) => work_cell_command(world, citizen, labor),
             Action::NewBurrow => Some(Command::AddBurrow),
@@ -1862,7 +1873,7 @@ impl View {
             Action::CycleHousing => {
                 matches!(tool, Tool::Zone(_)) || self.category == Some(Category::Zones)
             }
-            Action::ToggleLabor(_) => self
+            Action::ToggleLabor(_) | Action::ToggleDoctor => self
                 .selected
                 .is_some_and(|id| world.citizens().contains(id)),
             _ => true,
@@ -1907,6 +1918,7 @@ impl View {
             | Action::WellUp
             | Action::WellDown
             | Action::ToggleLabor(_)
+            | Action::ToggleDoctor
             | Action::WorkCell(..)
             | Action::NewBurrow
             | Action::RemoveBurrow(_)
@@ -2147,6 +2159,7 @@ enum CardPart {
     Name,
     Who,
     State,
+    Injuries,
     Kin,
     Bedroom,
     Skills,
@@ -3075,6 +3088,10 @@ fn spawn_card(commands: &mut Commands) {
         .add_child(top)
         .with_child(card_text(CardPart::Who, 15.0))
         .with_child(card_text(CardPart::State, 14.0))
+        .with_child((
+            card_text(CardPart::Injuries, 14.0),
+            TextColor(Color::srgb(0.95, 0.55, 0.5)),
+        ))
         .with_child(card_text(CardPart::Kin, 14.0))
         .with_child(heading("Needs"))
         .id();
@@ -3133,6 +3150,7 @@ fn spawn_card(commands: &mut Commands) {
     }
     let labors = LABORS.map(|(labor, _)| (Action::ToggleLabor(labor), ""));
     let labor_rows = button_row(commands, &wrapping_row(), &labors);
+    let doctor_row = button_row(commands, &wrapping_row(), &[(Action::ToggleDoctor, "")]);
     commands
         .entity(card)
         .with_child((
@@ -3147,6 +3165,7 @@ fn spawn_card(commands: &mut Commands) {
         .with_child(card_text(CardPart::Skills, 14.0))
         .with_child(heading("Labors"))
         .add_child(labor_rows)
+        .add_child(doctor_row)
         .with_child(card_text(CardPart::Debug, 12.0));
 }
 
@@ -3317,7 +3336,7 @@ fn button_width(action: Action, label: &str) -> f32 {
         Action::Edit(Field::Zoom) => 150.0,
         Action::TogglePause => 140.0,
         Action::MoreShops => 90.0,
-        Action::ToggleLabor(_) => 176.0,
+        Action::ToggleLabor(_) | Action::ToggleDoctor => 176.0,
         Action::QuickSave
         | Action::QuickLoad
         | Action::Panel(Panel::Settings)
@@ -4609,6 +4628,12 @@ fn hud(
                 };
                 label
             }
+            Action::ToggleDoctor => {
+                let Some(c) = view.selected.and_then(|id| sim.world.citizens().get(id)) else {
+                    continue;
+                };
+                format!("[{}] Doctor", if c.doctor { "x" } else { " " })
+            }
             Action::MoreShops => {
                 if view.more_shops {
                     "Fewer".to_string()
@@ -4744,6 +4769,7 @@ fn citizen_card(
             CardPart::Name => card.name.clone(),
             CardPart::Who => card.who.clone(),
             CardPart::State => card.state.clone(),
+            CardPart::Injuries => card.injuries.clone(),
             CardPart::Kin => card.kin.clone(),
             CardPart::Bedroom => card.bedroom.clone(),
             CardPart::Skills => card.skills.clone(),
@@ -7391,6 +7417,8 @@ mod tests {
         view.act(zone);
         assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Dormitory)));
         assert!(view.active(zone));
+        view.act(zone);
+        assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Hospital)));
         view.act(zone);
         assert_eq!(view.tool, Tool::Zone(None));
         assert!(!view.tool.paints());

@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{CitizenId, World};
+use super::{BodyPart, CitizenId, World, Wound};
 use crate::{Area, Death, Event, Piece, Pos, Shape, Tile, material};
 
 /// Damage a fired trap does, out of the [`super::HEALTH`] of whoever is on
@@ -629,10 +629,9 @@ impl World {
             .map(|(id, _)| id)
             .collect();
         for cid in folk {
-            let c = self.citizens.get_mut(cid).expect("live");
-            c.wounds = (c.wounds + TRAP_DAMAGE).min(super::HEALTH);
-            if c.wounds >= super::HEALTH {
-                self.kill(cid, Death::Slain);
+            let half = TRAP_DAMAGE / 2;
+            if !self.injure(cid, BodyPart::Leg, Wound::Break, half, Death::Slain) {
+                self.injure(cid, BodyPart::Leg, Wound::Cut, half, Death::Slain);
             }
         }
         let raiders: Vec<_> = self
@@ -821,7 +820,7 @@ mod tests {
         assert!(w.mechs.contains_key(&other), "the second trap fits");
         w.spring_traps();
         assert_eq!(raider_health(&w), HEALTH - TRAP_DAMAGE, "the raider's trap");
-        assert!(w.citizens.iter().all(|(_, c)| c.wounds == 0));
+        assert!(w.citizens.iter().all(|(_, c)| c.body.harm() == 0));
         let Some(Mech::Trap(t)) = w.mechs.get(&other) else {
             panic!("a trap");
         };
@@ -834,7 +833,7 @@ mod tests {
         w.submit(Command::SpawnCitizen { at });
         w.apply_pending();
         let id = w.citizens.iter().find(|(_, c)| c.pos == at).unwrap().0;
-        w.citizens.get_mut(id).unwrap().wounds = HEALTH - 1;
+        w.citizens.get_mut(id).unwrap().body = crate::Body::of_harm(HEALTH - 1);
         w.fire_trap(at);
         assert!(w.citizens.get(id).is_none(), "a second wound is fatal");
     }

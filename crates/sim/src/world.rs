@@ -1,4 +1,5 @@
 mod animals;
+mod body;
 mod build;
 mod burrow;
 mod climb;
@@ -47,6 +48,7 @@ pub use animals::{
     Animal, AnimalId, AnimalOrder, BREED_PERIOD, FLEE_STEPS, HERD_CAP, Habits, MIGRATE_PERIOD,
     PASTURE_RANGE, Species, THINK_PERIOD, WILD_CAP,
 };
+pub use body::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use build::{
     BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, ItemFetch, Part, Piece, Site,
 };
@@ -144,8 +146,12 @@ pub struct Citizen {
     /// Walking to the map edge to leave as an envoy. Kept through
     /// errands, which come first.
     pub envoy: Option<EnvoyOrder>,
-    /// Hurt taken in a fight, healed a point a day; [`HEALTH`] kills.
-    pub wounds: u8,
+    /// Injuries, mended a point at a time; see [`body`].
+    pub body: Body,
+    /// Treats the hurt when idle.
+    pub doctor: bool,
+    /// Walking to a hospital bed, or to a patient to treat.
+    pub care: Option<Care>,
     /// How soon each labor is taken, one per labor bit (see [`crate::LABORS`]).
     /// Only labors the citizen holds count.
     pub priorities: [Priority; 8],
@@ -192,6 +198,7 @@ impl Citizen {
             && self.envoy.is_none()
             && self.climb.is_none()
             && self.perch.is_none()
+            && self.care.is_none()
     }
 
     /// The item the citizen has claimed, and whether they carry it.
@@ -680,10 +687,14 @@ impl World {
             self.assign_work();
             self.assign_housing();
             self.assign_errands();
+            self.assign_care();
         }
         // Off the assignment and look-around ticks.
         if self.migration && self.tick % MIGRATE_PERIOD == 3 {
             self.migrate();
+        }
+        if self.tick.is_multiple_of(BLEED_PERIOD) {
+            self.bleed();
         }
         if self.tick % BREED_PERIOD == 7 {
             self.breed();
@@ -750,6 +761,14 @@ impl World {
                 if let Some(c) = self.citizens.get_mut(citizen) {
                     c.priorities[crate::skills::labor_index(labor)] = priority;
                     c.labors = c.labors.with(labor.and(allowed));
+                }
+            }
+            Command::SetDoctor { citizen, on } => {
+                if let Some(c) = self.citizens.get_mut(citizen) {
+                    c.doctor = on;
+                }
+                if !on {
+                    self.drop_care(citizen);
                 }
             }
             Command::SetLabors { citizen, labors } => {
@@ -1057,6 +1076,7 @@ impl World {
     /// the level of that pass.
     pub(super) fn takes(&self, citizen: &Citizen, labor: Labors) -> bool {
         citizen.labors.contains(labor)
+            && citizen.body.hands_free()
             && self
                 .labor_round
                 .is_none_or(|level| citizen.priority(labor) == level)
@@ -1211,7 +1231,7 @@ impl World {
             let Some(&next) = citizen.path.last() else {
                 continue;
             };
-            let wounded = HEALTH.saturating_sub(citizen.wounds) <= HURT_AT;
+            let slowed = citizen.body.slowness();
             if citizen.move_cooldown > 0 {
                 citizen.move_cooldown -= 1;
                 continue;
@@ -1219,7 +1239,7 @@ impl World {
             if self.map.walkable(next) {
                 citizen.pos = next;
                 citizen.path.pop();
-                citizen.move_cooldown = MOVE_TICKS - 1 + u32::from(wounded);
+                citizen.move_cooldown = MOVE_TICKS - 1 + slowed;
                 if citizen.haul.is_some_and(|h| h.carrying)
                     || citizen.carry.is_some_and(|k| k.carrying)
                 {
@@ -1261,6 +1281,10 @@ impl World {
             }
             if citizen.errand.is_some() {
                 self.work_errand(cid);
+                continue;
+            }
+            if citizen.care.is_some() {
+                self.work_care(cid);
                 continue;
             }
             if citizen.envoy.is_some() {
@@ -1461,6 +1485,7 @@ impl World {
         self.drop_pull(cid);
         self.drop_climb(cid);
         self.drop_perch(cid);
+        self.drop_care(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         citizen.errand = None;
@@ -1852,7 +1877,16 @@ impl World {
             h.write(c.job.map_or(u64::MAX, |j| u64::from(j.index())));
             h.write(c.path.len() as u64);
             h.write(u64::from(c.move_cooldown));
-            h.write(u64::from(c.wounds));
+            h.write(c.body.hash_word());
+            h.write(u64::from(c.doctor));
+            match c.care {
+                None => h.write(u64::MAX),
+                Some(Care::Patient { bed }) => h.pos(bed),
+                Some(Care::Doctor { patient, left }) => {
+                    h.write(u64::from(patient.index()));
+                    h.write(u64::from(left));
+                }
+            }
             h.write(u64::from(c.labors.bits()));
             for p in c.priorities {
                 h.write(u64::from(p.level()));
