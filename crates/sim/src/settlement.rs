@@ -124,6 +124,9 @@ impl SuccessionLaw {
     }
 }
 
+/// How many times more often an allied realm's towns send migrants.
+pub const ALLY_MIGRANT_BOOST: f32 = 1.5;
+
 /// A realm of towns.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Faction {
@@ -638,11 +641,14 @@ impl WorldMap {
 
     /// How many times more often a faction's towns send migrants.
     pub fn migration_boost(&self, faction: FactionId) -> f32 {
+        let mut boost = 1.0;
         if self.holds(faction, TreatyKind::Migration) {
-            2.0
-        } else {
-            1.0
+            boost *= 2.0;
         }
+        if self.holds(faction, TreatyKind::Alliance) {
+            boost *= ALLY_MIGRANT_BOOST;
+        }
+        boost
     }
 
     /// Signs a treaty, replacing one of the same kind with the faction.
