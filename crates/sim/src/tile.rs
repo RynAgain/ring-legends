@@ -93,6 +93,10 @@ pub mod material {
     pub const INK: MaterialId = 58;
     /// Stitched from leather at a scriptorium; holds a book together.
     pub const BINDING: MaterialId = 59;
+    /// Milled from sunroot at a millstone or quern.
+    pub const FLOUR: MaterialId = 70;
+    /// Sawn from wood at a saw.
+    pub const PLANKS: MaterialId = 71;
     /// The cavern floors, shallowest first.
     pub const CAVERN_FLOORS: [MaterialId; 3] = [CAVERN_UPPER, CAVERN_MIDDLE, CAVERN_LOWER];
 

@@ -32,6 +32,7 @@ mod justice;
 mod library;
 mod loss;
 mod mechanism;
+mod mills;
 mod missions;
 mod monster;
 mod mood;
@@ -923,6 +924,7 @@ impl World {
             self.bleed();
         }
         self.fire_engines();
+        self.run_machines();
         if self.tick % power::POWER_PERIOD == 4 {
             self.run_power();
         }

@@ -55,6 +55,9 @@ pub enum Furniture {
     Treadmill,
     /// Takes power and does nothing with it, to try a network.
     Motor,
+    /// Blows a forge or smelter beside it faster, when powered. See
+    /// [`super::mills`].
+    Bellows,
 }
 
 /// Books one bookcase holds.
@@ -93,6 +96,7 @@ impl Furniture {
             Furniture::Windmill => 117,
             Furniture::Treadmill => 118,
             Furniture::Motor => 119,
+            Furniture::Bellows => 125,
         }
     }
 }

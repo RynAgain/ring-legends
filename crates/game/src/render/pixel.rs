@@ -183,6 +183,8 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::CLOTH => [200, 190, 226],
         material::LEATHER => [158, 104, 62],
         material::PAPER => [236, 232, 214],
+        material::FLOUR => [240, 232, 208],
+        material::PLANKS => [196, 150, 92],
         material::PARCHMENT => [214, 190, 140],
         material::INK => [36, 34, 60],
         material::BINDING => [120, 74, 44],
@@ -258,6 +260,10 @@ fn bench_pixel(kind: WorkshopKind, px: i32, py: i32) -> Option<Rgb> {
         WorkshopKind::Loom => [214, 206, 232],
         WorkshopKind::Tannery => [140, 92, 56],
         WorkshopKind::Scriptorium => [236, 228, 200],
+        WorkshopKind::Quern => [196, 184, 150],
+        WorkshopKind::Millstone => [206, 200, 186],
+        WorkshopKind::Saw => [186, 140, 84],
+        WorkshopKind::TripHammer => [150, 60, 40],
     };
     let in_mark = (12..=19).contains(&px) && (12..=19).contains(&py);
     Some(if px == 4 || px == 27 || py == 8 || py == 23 {
@@ -330,7 +336,8 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         | Furniture::WaterWheel
         | Furniture::Windmill
         | Furniture::Treadmill
-        | Furniture::Motor => power_pixel(piece, px, py),
+        | Furniture::Motor
+        | Furniture::Bellows => power_pixel(piece, px, py),
     }
 }
 
@@ -597,6 +604,7 @@ pub(super) fn piece_frame(piece: Furniture) -> Rgb {
         | Furniture::Windmill
         | Furniture::Treadmill
         | Furniture::Motor
+        | Furniture::Bellows
         | Furniture::OfferingPlace => BENCH_FRAME,
     }
 }
@@ -625,6 +633,7 @@ pub fn piece_color(piece: Piece) -> Rgb {
             | Furniture::Windmill
             | Furniture::Treadmill
             | Furniture::Motor
+            | Furniture::Bellows
             | Furniture::OfferingPlace,
         ) => BENCH_TOP,
         Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp => goods_color(material::BLOCK),

@@ -181,6 +181,17 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Scriptorium))) => {
                 "Build: scriptorium"
             }
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Quern))) => {
+                "Build: quern"
+            }
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Millstone))) => {
+                "Build: millstone"
+            }
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Saw))) => "Build: saw",
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::TripHammer))) => {
+                "Build: trip-hammer"
+            }
+            Tool::Build(Piece::Furniture(Furniture::Bellows)) => "Build: bellows",
             Tool::Build(Piece::Furniture(Furniture::Bookcase)) => "Build: bookcase",
             Tool::Build(Piece::Furniture(Furniture::WeaponRack)) => "Build: weapon rack",
             Tool::Build(Piece::Furniture(Furniture::ArmorStand)) => "Build: armor stand",
@@ -414,6 +425,10 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (shop(WorkshopKind::Loom), "Loom"),
             (shop(WorkshopKind::Tannery), "Tannery"),
             (shop(WorkshopKind::Scriptorium), "Scriptorium"),
+            (shop(WorkshopKind::Quern), "Quern"),
+            (shop(WorkshopKind::Millstone), "Millstone"),
+            (shop(WorkshopKind::Saw), "Saw"),
+            (shop(WorkshopKind::TripHammer), "Trip-hammer"),
             (
                 Tool::Build(Piece::Furniture(Furniture::Bookcase)),
                 "Bookcase",
@@ -453,6 +468,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
                 "Treadmill",
             ),
             (Tool::Build(Piece::Furniture(Furniture::Motor)), "Motor"),
+            (Tool::Build(Piece::Furniture(Furniture::Bellows)), "Bellows"),
             (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
             (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
             (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
@@ -605,7 +621,7 @@ enum Panel {
     Storyteller,
 }
 
-const PIECES: [Piece; 48] = [
+const PIECES: [Piece; 53] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -619,6 +635,10 @@ const PIECES: [Piece; 48] = [
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Loom)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Tannery)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Scriptorium)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::Quern)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::Millstone)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::Saw)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::TripHammer)),
     Piece::Furniture(Furniture::Bookcase),
     Piece::Furniture(Furniture::WeaponRack),
     Piece::Furniture(Furniture::ArmorStand),
@@ -631,6 +651,7 @@ const PIECES: [Piece; 48] = [
     Piece::Furniture(Furniture::Windmill),
     Piece::Furniture(Furniture::Treadmill),
     Piece::Furniture(Furniture::Motor),
+    Piece::Furniture(Furniture::Bellows),
     Piece::Furniture(Furniture::Chair),
     Piece::Furniture(Furniture::Table),
     Piece::Furniture(Furniture::Well),
@@ -698,6 +719,11 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Loom)) => "loom",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Tannery)) => "tannery",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Scriptorium)) => "scriptorium",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Quern)) => "quern",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Millstone)) => "millstone",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Saw)) => "saw",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::TripHammer)) => "trip-hammer",
+        Piece::Furniture(Furniture::Bellows) => "bellows",
         Piece::Furniture(Furniture::Bookcase) => "bookcase",
         Piece::Furniture(Furniture::WeaponRack) => "weapon rack",
         Piece::Furniture(Furniture::ArmorStand) => "armor stand",

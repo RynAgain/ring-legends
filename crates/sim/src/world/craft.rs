@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::haul::Waiting;
+use super::items::Quality;
 use super::{Citizen, CitizenId, Fetch, Furniture, ItemFetch, ItemId, ItemKind, World};
 use crate::{Event, Labors, MAX_LEVEL, MaterialId, Pos, material};
 
@@ -42,6 +43,15 @@ pub enum WorkshopKind {
     Tannery,
     /// Makes paper, parchment, ink and bindings, which books are made of.
     Scriptorium,
+    /// Hand mill: sunroot into flour, worked by a citizen.
+    Quern,
+    /// Powered mill: sunroot into flour. See [`super::mills`].
+    Millstone,
+    /// Powered saw: wood into planks. See [`super::mills`].
+    Saw,
+    /// Powered forge, a little rougher than hand work. See
+    /// [`super::mills`].
+    TripHammer,
 }
 
 /// What an order makes.
@@ -200,13 +210,16 @@ const SCRIPTORIUM: &[Recipe] = &[
     Recipe::bulk(material::WOOD, 2, 60, material::INK, 2),
     Recipe::bulk(material::LEATHER, 1, 60, material::BINDING, 2),
 ];
+const QUERN: &[Recipe] = &[Recipe::bulk(material::SUNROOT, 2, 120, material::FLOUR, 1)];
+const MILLSTONE: &[Recipe] = &[Recipe::bulk(material::SUNROOT, 2, 60, material::FLOUR, 2)];
+const SAW: &[Recipe] = &[Recipe::bulk(material::WOOD, 1, 50, material::PLANKS, 2)];
 const BREWERY: &[Recipe] = &[
     Recipe::brew(material::SUNROOT, 2, 90, SUNROOT_BREW),
     Recipe::brew(material::DIMCAP, 2, 90, DIMCAP_BREW),
 ];
 
 impl WorkshopKind {
-    pub const ALL: [WorkshopKind; 12] = [
+    pub const ALL: [WorkshopKind; 16] = [
         WorkshopKind::Stonecutter,
         WorkshopKind::Smelter,
         WorkshopKind::Carpenter,
@@ -219,6 +232,10 @@ impl WorkshopKind {
         WorkshopKind::Loom,
         WorkshopKind::Tannery,
         WorkshopKind::Scriptorium,
+        WorkshopKind::Quern,
+        WorkshopKind::Millstone,
+        WorkshopKind::Saw,
+        WorkshopKind::TripHammer,
     ];
 
     /// What the workshop can make. The first is what a new one works.
@@ -236,6 +253,10 @@ impl WorkshopKind {
             WorkshopKind::Loom => LOOM,
             WorkshopKind::Tannery => TANNERY,
             WorkshopKind::Scriptorium => SCRIPTORIUM,
+            WorkshopKind::Quern => QUERN,
+            WorkshopKind::Millstone => MILLSTONE,
+            WorkshopKind::Saw => SAW,
+            WorkshopKind::TripHammer => FORGE,
         }
     }
 
@@ -247,6 +268,10 @@ impl WorkshopKind {
             | WorkshopKind::Mechanic
             | WorkshopKind::Tannery
             | WorkshopKind::Scriptorium => (1, 0),
+            WorkshopKind::Quern
+            | WorkshopKind::Millstone
+            | WorkshopKind::Saw
+            | WorkshopKind::TripHammer => (0, 0),
             _ => (1, 1),
         }
     }
@@ -862,7 +887,9 @@ impl World {
         let open: Vec<Pos> = self
             .workshops
             .iter()
-            .filter(|(_, w)| w.orders > 0 && w.worker.is_none())
+            .filter(|(_, w)| {
+                w.orders > 0 && w.worker.is_none() && !(w.kind.powered() && w.supplied())
+            })
             .map(|(&p, _)| p)
             .collect();
         if open.is_empty() {
@@ -1085,6 +1112,10 @@ impl World {
                     }
                     return;
                 }
+                if shop.kind.powered() {
+                    self.drop_craft(cid);
+                    return;
+                }
                 if shop.wants_barrel() {
                     self.fetch_barrel(cid, craft);
                     return;
@@ -1095,6 +1126,7 @@ impl World {
                     .map_or(0, |c| c.skills.level(Labors::CRAFTING));
                 let maker = self.citizens.get(cid).and_then(|c| c.person);
                 let needed = self.work_ticks(cid, Labors::CRAFTING, recipe.ticks);
+                let needed = self.blown_ticks(craft.shop, needed);
                 self.practice(cid, Labors::CRAFTING);
                 let shop = self.workshops.get_mut(&craft.shop).expect("live");
                 shop.progress += 1;
@@ -1107,38 +1139,48 @@ impl World {
                 shop.worker = None;
                 self.rooms_version += 1;
                 self.citizens.get_mut(cid).expect("live").craft = None;
-                match recipe.product {
-                    Product::Bulk { material, makes } => {
-                        self.goods_version += 1;
-                        self.drop_goods(craft.shop, material, makes);
-                        if recipe.input == material::CARCASS {
-                            self.drop_goods(craft.shop, material::HIDE, 1);
-                        }
-                        self.events.push(Event::Crafted {
-                            at: craft.shop,
-                            material,
-                            amount: makes,
-                        });
-                    }
-                    Product::Item(kind) => {
-                        self.make_item(craft.shop, kind, recipe.input, level, maker);
-                    }
-                    Product::Brew { makes } => {
-                        let barrel = self
-                            .workshops
-                            .get_mut(&craft.shop)
-                            .and_then(|w| w.barrel.take());
-                        if let Some(barrel) = barrel {
-                            self.items.get_mut(barrel).expect("live").brew = makes as u8;
-                            self.place_item(barrel, craft.shop);
-                        }
-                        self.events.push(Event::Crafted {
-                            at: craft.shop,
-                            material: material::BREW,
-                            amount: makes,
-                        });
-                    }
+                self.deliver(craft.shop, recipe, level, maker, Quality::Masterwork);
+            }
+        }
+    }
+
+    /// Puts what a finished order makes on the bench at `shop`, no better
+    /// than `cap`.
+    pub(super) fn deliver(
+        &mut self,
+        shop: Pos,
+        recipe: Recipe,
+        level: u8,
+        maker: Option<crate::PersonId>,
+        cap: Quality,
+    ) {
+        match recipe.product {
+            Product::Bulk { material, makes } => {
+                self.goods_version += 1;
+                self.drop_goods(shop, material, makes);
+                if recipe.input == material::CARCASS {
+                    self.drop_goods(shop, material::HIDE, 1);
                 }
+                self.events.push(Event::Crafted {
+                    at: shop,
+                    material,
+                    amount: makes,
+                });
+            }
+            Product::Item(kind) => {
+                self.make_item_capped(shop, kind, recipe.input, level, maker, cap);
+            }
+            Product::Brew { makes } => {
+                let barrel = self.workshops.get_mut(&shop).and_then(|w| w.barrel.take());
+                if let Some(barrel) = barrel {
+                    self.items.get_mut(barrel).expect("live").brew = makes as u8;
+                    self.place_item(barrel, shop);
+                }
+                self.events.push(Event::Crafted {
+                    at: shop,
+                    material: material::BREW,
+                    amount: makes,
+                });
             }
         }
     }

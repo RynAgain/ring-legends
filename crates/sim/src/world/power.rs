@@ -23,6 +23,8 @@ pub const WATER_WHEEL_UNITS: u32 = 10;
 pub const TREADMILL_UNITS: u32 = 3;
 /// What a test motor takes.
 pub const MOTOR_UNITS: u32 = 5;
+/// What a powered workshop or a bellows takes.
+pub const MACHINE_UNITS: u32 = 5;
 /// Water this deep beside a wheel turns it.
 pub const WHEEL_DEPTH: u8 = 2;
 /// Tiles from a treadmill a fed tame animal may stand and still walk it.
@@ -47,7 +49,8 @@ impl Furniture {
             Furniture::WaterWheel | Furniture::Windmill | Furniture::Treadmill => {
                 Some(PowerRole::Source)
             }
-            Furniture::Motor => Some(PowerRole::Load),
+            Furniture::Motor | Furniture::Bellows => Some(PowerRole::Load),
+            Furniture::Workshop(kind) if kind.powered() => Some(PowerRole::Load),
             _ => None,
         }
     }
@@ -203,7 +206,9 @@ impl World {
             net.demand = 0;
             for &p in &net.members {
                 match self.furniture.get(&p).copied() {
-                    Some(Furniture::Motor) => net.demand += MOTOR_UNITS,
+                    Some(f) if f.power_role() == Some(PowerRole::Load) => {
+                        net.demand += f.load_units();
+                    }
                     Some(f) if f.power_role() == Some(PowerRole::Source) => {
                         let (units, why) = self.source_output(f, p, &fed);
                         net.supply += units;
@@ -272,15 +277,18 @@ impl World {
                 .copied()
                 .unwrap_or((0, "Not yet looked at")),
             PowerRole::Load if net.supply == 0 => (
-                MOTOR_UNITS,
+                piece.load_units(),
                 if net.members.len() == 1 {
                     "No axle"
                 } else {
                     "No power"
                 },
             ),
-            PowerRole::Load if percent < 100 => (MOTOR_UNITS, "Short of power"),
-            PowerRole::Load => (MOTOR_UNITS, "Running"),
+            PowerRole::Load if percent < 100 => (
+                piece.load_units(),
+                self.load_why(piece, at, "Short of power"),
+            ),
+            PowerRole::Load => (piece.load_units(), self.load_why(piece, at, "Running")),
         };
         Some(PowerInfo {
             supply: net.supply,

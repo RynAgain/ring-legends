@@ -222,6 +222,52 @@ impl Piece {
                 materials: &[material::WOOD],
                 amount: 6,
             }],
+            // Machines are wood with metal fittings; the trip-hammer
+            // and the saw take more metal than a millstone.
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Millstone)) => &[
+                Part {
+                    materials: ROUGH,
+                    amount: 4,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 1,
+                },
+            ],
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Quern)) => &[Part {
+                materials: ROUGH,
+                amount: 2,
+            }],
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Saw)) => &[
+                Part {
+                    materials: &[material::WOOD],
+                    amount: 3,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 2,
+                },
+            ],
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::TripHammer)) => &[
+                Part {
+                    materials: &[material::WOOD],
+                    amount: 2,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 3,
+                },
+            ],
+            Piece::Furniture(Furniture::Bellows) => &[
+                Part {
+                    materials: &[material::WOOD],
+                    amount: 2,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 1,
+                },
+            ],
             Piece::Furniture(Furniture::Motor) => &[
                 Part {
                     materials: &[material::WOOD],

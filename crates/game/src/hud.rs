@@ -1333,6 +1333,8 @@ pub(crate) fn stock_text(sim: &Sim) -> String {
         ("Cloth", &[material::CLOTH]),
         ("Leather", &[material::LEATHER]),
         ("Paper", &[material::PAPER]),
+        ("Flour", &[material::FLOUR]),
+        ("Planks", &[material::PLANKS]),
         ("Parchment", &[material::PARCHMENT]),
         ("Ink", &[material::INK]),
         ("Bindings", &[material::BINDING]),
