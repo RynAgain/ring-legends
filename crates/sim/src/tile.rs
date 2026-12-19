@@ -85,6 +85,14 @@ pub mod material {
     /// The sealed marker layer under the magma sea: the deep realm's floor.
     /// It cannot be dug.
     pub const DEEP_ROCK: MaterialId = 55;
+    /// Pressed from hay or wood at a scriptorium.
+    pub const PAPER: MaterialId = 56;
+    /// Scraped from a hide at a scriptorium.
+    pub const PARCHMENT: MaterialId = 57;
+    /// Boiled from wood soot at a scriptorium.
+    pub const INK: MaterialId = 58;
+    /// Stitched from leather at a scriptorium; holds a book together.
+    pub const BINDING: MaterialId = 59;
     /// The cavern floors, shallowest first.
     pub const CAVERN_FLOORS: [MaterialId; 3] = [CAVERN_UPPER, CAVERN_MIDDLE, CAVERN_LOWER];
 
