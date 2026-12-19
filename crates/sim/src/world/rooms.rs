@@ -20,6 +20,9 @@ pub enum Furniture {
     Table,
     /// Draws on water below. See [`super::WELL_REACH`].
     Well,
+    /// Holds rotted food and turns it into fertilizer and soil. See
+    /// [`super::compost`].
+    CompostBin,
 }
 
 impl Furniture {
@@ -31,6 +34,7 @@ impl Furniture {
             Furniture::Chair => 100,
             Furniture::Table => 101,
             Furniture::Well => 102,
+            Furniture::CompostBin => 103,
         }
     }
 }
@@ -118,6 +122,7 @@ impl World {
             if fits && !taken {
                 self.furniture.insert(at, piece);
                 self.add_workshop(at, piece);
+                self.add_bin(at, piece);
                 self.rooms_version += 1;
             }
         }
@@ -126,6 +131,7 @@ impl World {
     /// Removes furniture from a tile that is no longer plain floor.
     pub(super) fn drop_furniture(&mut self, at: Pos) {
         self.drop_workshop(at);
+        self.drop_bin(at);
         if self.furniture.remove(&at).is_some() {
             self.rooms_version += 1;
         }

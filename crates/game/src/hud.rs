@@ -206,9 +206,35 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
                 u32::from(c.growth) * 100 / u32::from(c.kind.ripe_at())
             ),
         };
-        if plot.farmer.is_some() {
+        if plot.farmer.is_some() || plot.spreader.is_some() {
             s += ", being worked";
         }
+        let left = world.fertilized_left(p);
+        if left > 0 {
+            s += &format!(", fertilized ({} days)", left.div_ceil(sim::DAY_TICKS));
+        } else if plot.fertilize {
+            s += if world.compost_stock().0 > 0 {
+                ", to fertilize"
+            } else {
+                ", needs fertilizer"
+            };
+        }
+    }
+    if let Some(who) = world.soil_orders().get(&p) {
+        s += match who {
+            Some(_) => ", soil being spread",
+            None if world.compost_stock().1 > 0 => ", to spread soil",
+            None => ", needs soil",
+        };
+    }
+    if let Some(bin) = world.bins().get(&p) {
+        s += &format!(
+            ", compost bin: {} rotted, {} fertilizer, {} soil",
+            bin.rotted, bin.fertilizer, bin.soil
+        );
+    }
+    if let Some(scraps) = world.scraps().get(&p) {
+        s += &format!(", {} rotted scraps", scraps.amount);
     }
     if let Some(plant) = world.plants().get(&p) {
         s += &plant_text(world, p, plant);

@@ -23,6 +23,8 @@ pub const HARVEST_TICKS: u32 = 15;
 /// Farmers one assignment pass sends out.
 pub const FARM_TRIPS_PER_PASS: usize = 4;
 pub const SEASON_TICKS: u64 = 5_000;
+/// Extra growth steps a fertilized crop takes each growth pass.
+pub const FERTILIZED_GROWTH: u16 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Season {
@@ -119,6 +121,14 @@ impl Crop {
 pub struct Plot {
     pub crop: Option<Crop>,
     pub farmer: Option<CitizenId>,
+    /// Tick fertilizer on the plot runs out.
+    pub fertilized_until: u64,
+    /// Fertilize it again whenever it runs out and a bin has some.
+    pub fertilize: bool,
+    /// The crop grew under fertilizer and gives more when harvested.
+    pub fed: bool,
+    /// A citizen on the way to spread fertilizer.
+    pub spreader: Option<CitizenId>,
 }
 
 /// A farmer's work on one plot.
@@ -209,6 +219,9 @@ impl World {
         if let Some(cid) = plot.farmer {
             self.drop_farm(cid);
         }
+        if let Some(cid) = plot.spreader {
+            self.drop_compost(cid);
+        }
     }
 
     /// Whether the crop on `p` is in the wrong light for its kind, a
@@ -227,13 +240,14 @@ impl World {
             .filter(|&(&p, plot)| plot.crop.is_some_and(|c| !c.ripe()) && !self.crop_stalled(p))
             .map(|(&p, _)| p)
             .collect();
+        let tick = self.tick;
         for p in growing {
-            let crop = self
-                .farms
-                .get_mut(&p)
-                .and_then(|plot| plot.crop.as_mut())
-                .expect("listed");
-            crop.growth += 1;
+            let plot = self.farms.get_mut(&p).expect("listed");
+            let fertilized = plot.fertilized_until > tick;
+            plot.fed |= fertilized;
+            let crop = plot.crop.as_mut().expect("listed");
+            crop.growth += 1 + if fertilized { FERTILIZED_GROWTH } else { 0 };
+            crop.growth = crop.growth.min(crop.kind.ripe_at());
             if crop.ripe() {
                 self.farms_version += 1;
             }
@@ -249,7 +263,7 @@ impl World {
         let work: Vec<(Pos, Option<CropKind>)> = self
             .farms
             .iter()
-            .filter(|(_, plot)| plot.farmer.is_none())
+            .filter(|(_, plot)| plot.farmer.is_none() && plot.spreader.is_none())
             .filter_map(|(&p, plot)| match plot.crop {
                 Some(c) => c.ripe().then_some((p, None)),
                 None => self
@@ -368,12 +382,18 @@ impl World {
         self.farms_version += 1;
         match crop {
             None => {
+                plot.fed = false;
                 plot.crop = Some(Crop { kind, growth: 0 });
                 self.events.push(Event::Planted { at, crop: kind });
             }
             Some(crop) => {
                 plot.crop = None;
-                let amount = crop.kind.harvest();
+                let bonus = if std::mem::take(&mut plot.fed) {
+                    crop.kind.harvest().div_ceil(2)
+                } else {
+                    0
+                };
+                let amount = crop.kind.harvest() + bonus;
                 self.drop_goods(at, crop.kind.material(), amount);
                 self.drop_goods(at, crop.kind.seed(), crop.kind.seeds());
                 self.goods_version += 1;

@@ -98,6 +98,10 @@ enum Tool {
     /// Order citizens to scrub the gore from marked tiles, or take it back.
     Clean(bool),
     Farm(bool),
+    /// Marks farm plots to be fertilized, or stops it when false.
+    Fertilize(bool),
+    /// Orders soil spread on bare rock floors, or cancels when false.
+    Soil(bool),
     Animals(Option<AnimalOrder>),
     /// Adds tiles to the current burrow, or takes them out when false.
     Burrow(bool),
@@ -159,6 +163,7 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Chair)) => "Set up: chair",
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table",
             Tool::Build(Piece::Furniture(Furniture::Well)) => "Build: well",
+            Tool::Build(Piece::Furniture(Furniture::CompostBin)) => "Build: compost bin",
             Tool::Build(Piece::Wall) => "Build: wall",
             Tool::Build(Piece::Floor) => "Build: floor or roof",
             Tool::Build(Piece::Stair) => "Build: stairwell",
@@ -179,6 +184,10 @@ impl Tool {
             Tool::Clean(false) => "Unmark cleaning",
             Tool::Farm(true) => "Farm plot",
             Tool::Farm(false) => "Clear farm plot",
+            Tool::Fertilize(true) => "Fertilize plot",
+            Tool::Fertilize(false) => "Stop fertilizing",
+            Tool::Soil(true) => "Spread soil",
+            Tool::Soil(false) => "Cancel soil",
             Tool::Animals(Some(AnimalOrder::Tame)) => "Tame animals",
             Tool::Animals(Some(AnimalOrder::Slaughter)) => "Slaughter tame animals",
             Tool::Animals(None) => "Clear animal orders",
@@ -262,6 +271,10 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot (Shift F)"),
             (Tool::Farm(false), "Clear farm plot"),
+            (Tool::Fertilize(true), "Fertilize plot"),
+            (Tool::Fertilize(false), "Stop fertilizing"),
+            (Tool::Soil(true), "Spread soil"),
+            (Tool::Soil(false), "Cancel soil"),
             (Tool::Gather(true), "Gather zone"),
             (Tool::Gather(false), "Clear gather zone"),
             (Tool::Burrow(true), "Paint burrow"),
@@ -280,6 +293,10 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Build(Piece::Furniture(Furniture::Chair)), "Chair"),
             (Tool::Build(Piece::Furniture(Furniture::Table)), "Table"),
             (Tool::Build(Piece::Furniture(Furniture::Well)), "Well"),
+            (
+                Tool::Build(Piece::Furniture(Furniture::CompostBin)),
+                "Compost bin",
+            ),
             (Tool::Build(Piece::Wall), "Wall"),
             (Tool::Build(Piece::Floor), "Floor or roof"),
             (Tool::Build(Piece::Stair), "Stair (U)"),
@@ -352,7 +369,7 @@ enum Panel {
     Settings,
 }
 
-const PIECES: [Piece; 20] = [
+const PIECES: [Piece; 21] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -365,6 +382,7 @@ const PIECES: [Piece; 20] = [
     Piece::Furniture(Furniture::Chair),
     Piece::Furniture(Furniture::Table),
     Piece::Furniture(Furniture::Well),
+    Piece::Furniture(Furniture::CompostBin),
     Piece::Wall,
     Piece::Mechanism(MechKind::Lever),
     Piece::Mechanism(MechKind::Bridge),
@@ -416,6 +434,7 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Chair) => "chair",
         Piece::Furniture(Furniture::Table) => "table",
         Piece::Furniture(Furniture::Well) => "well",
+        Piece::Furniture(Furniture::CompostBin) => "compost bin",
         Piece::Wall => "wall",
         Piece::Floor => "floor",
         Piece::Stair => "stair",
@@ -1275,6 +1294,8 @@ impl View {
             Tool::Gather(on) => Command::SetGather { area, on },
             Tool::Clean(on) => Command::MarkGore { area, on },
             Tool::Farm(on) => Command::SetFarm { area, on },
+            Tool::Fertilize(on) => Command::SetFertilize { area, on },
+            Tool::Soil(on) => Command::SpreadSoil { area, on },
             Tool::Animals(order) => Command::MarkAnimals { area, order },
             Tool::Burrow(on) => Command::PaintBurrow {
                 burrow: self.burrow?,
@@ -1364,6 +1385,8 @@ impl View {
                     (Tool::Gather(on), Tool::Gather(_)) => Tool::Gather(!on),
                     (Tool::Clean(on), Tool::Clean(_)) => Tool::Clean(!on),
                     (Tool::Farm(on), Tool::Farm(_)) => Tool::Farm(!on),
+                    (Tool::Fertilize(on), Tool::Fertilize(_)) => Tool::Fertilize(!on),
+                    (Tool::Soil(on), Tool::Soil(_)) => Tool::Soil(!on),
                     (Tool::Animals(order), Tool::Animals(_)) => Tool::Animals(match order {
                         Some(AnimalOrder::Tame) => Some(AnimalOrder::Slaughter),
                         Some(AnimalOrder::Slaughter) => None,
@@ -3583,6 +3606,22 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
             let look = PlotLook {
                 crop: plot.crop.map(|c| c.kind),
                 ripe: plot.crop.is_some_and(|c| c.ripe()),
+                fed: world.fertilized_left(p) > 0,
+                soil: false,
+            };
+            (p, look)
+        }),
+        z,
+    );
+    render::lay_plots(
+        map,
+        &mut marks,
+        world.soil_orders().keys().map(|&p| {
+            let look = PlotLook {
+                crop: None,
+                ripe: false,
+                fed: false,
+                soil: true,
             };
             (p, look)
         }),
@@ -3932,6 +3971,8 @@ fn markers(
                     Tool::Prioritize | Tool::Activate => [230, 230, 240],
                     Tool::Stockpile(true) => [70, 120, 190],
                     Tool::Farm(true) => [96, 168, 72],
+                    Tool::Fertilize(true) => [150, 110, 60],
+                    Tool::Soil(true) => [120, 84, 48],
                     Tool::Gather(true) => [232, 112, 168],
                     Tool::Animals(Some(AnimalOrder::Tame)) => [210, 180, 96],
                     Tool::Capture | Tool::Stamp => [200, 200, 120],
@@ -7296,6 +7337,41 @@ mod tests {
                 "a drag with {label} sends the order"
             );
         }
+    }
+
+    #[test]
+    fn the_compost_tools_are_buttons_and_drags_send_their_orders() {
+        let zones = CATEGORIES
+            .iter()
+            .find(|c| c.0 == Category::Zones)
+            .expect("zones category");
+        let area = Area::new(Pos::new(0, 0, 0), Pos::new(2, 2, 0));
+        let mut view = test_view();
+        for on in [true, false] {
+            let tool = Tool::Fertilize(on);
+            assert!(zones.2.iter().any(|&(t, _)| t == tool));
+            view.act(Action::Pick(tool));
+            assert_eq!(view.tool, tool);
+            assert_eq!(view.command(area), Some(Command::SetFertilize { area, on }));
+            let tool = Tool::Soil(on);
+            assert!(zones.2.iter().any(|&(t, _)| t == tool));
+            view.act(Action::Pick(tool));
+            assert_eq!(view.tool, tool);
+            assert_eq!(view.command(area), Some(Command::SpreadSoil { area, on }));
+        }
+    }
+
+    #[test]
+    fn the_compost_bin_is_a_build_button() {
+        let tool = Tool::Build(Piece::Furniture(Furniture::CompostBin));
+        let build = CATEGORIES
+            .iter()
+            .find(|c| c.0 == Category::Build)
+            .expect("build category");
+        assert!(build.2.iter().any(|&(t, _)| t == tool));
+        let mut view = test_view();
+        view.act(Action::Pick(tool));
+        assert_eq!(view.tool, tool);
     }
 
     #[test]

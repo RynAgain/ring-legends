@@ -94,6 +94,7 @@ impl World {
             carry: None,
             hunt: None,
             farm: None,
+            compost: None,
             forage: None,
             pull: None,
             arrived: self.spawned,

@@ -281,6 +281,7 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         Furniture::Chair => chair_pixel(px, py),
         Furniture::Table => table_pixel(px, py),
         Furniture::Well => well_pixel(px, py),
+        Furniture::CompostBin => bin_pixel(px, py),
     }
 }
 
@@ -383,12 +384,24 @@ fn well_pixel(px: i32, py: i32) -> Option<Rgb> {
     }
 }
 
+/// A square box of dark rotting mulch.
+fn bin_pixel(px: i32, py: i32) -> Option<Rgb> {
+    match (px.min(31 - px).min(py).min(31 - py), (px + py) % 5) {
+        (..=3, _) => None,
+        (4..=6, _) => Some([112, 80, 48]),
+        (_, 0) => Some([84, 70, 40]),
+        _ => Some([58, 46, 30]),
+    }
+}
+
 pub(super) fn piece_frame(piece: Furniture) -> Rgb {
     match piece {
         Furniture::Bed => BED_FRAME,
-        Furniture::Workshop(_) | Furniture::Chair | Furniture::Table | Furniture::Well => {
-            BENCH_FRAME
-        }
+        Furniture::Workshop(_)
+        | Furniture::Chair
+        | Furniture::Table
+        | Furniture::Well
+        | Furniture::CompostBin => BENCH_FRAME,
     }
 }
 
@@ -397,7 +410,11 @@ pub fn piece_color(piece: Piece) -> Rgb {
     match piece {
         Piece::Furniture(Furniture::Bed) => BED_BLANKET,
         Piece::Furniture(
-            Furniture::Workshop(_) | Furniture::Chair | Furniture::Table | Furniture::Well,
+            Furniture::Workshop(_)
+            | Furniture::Chair
+            | Furniture::Table
+            | Furniture::Well
+            | Furniture::CompostBin,
         ) => BENCH_TOP,
         Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp => goods_color(material::BLOCK),
         Piece::Mechanism(_) => MECH_IRON,
@@ -474,11 +491,18 @@ pub(super) fn is_ramp_glyph(px: i32, py: i32) -> bool {
 
 /// Dark furrows every eighth row, with a plant on each furrow: a green
 /// sprout while growing, then a round crop in its colour once ripe.
+/// Specks of fresh soil on a floor waiting for it.
+const SOIL_ORDER: Rgb = [120, 84, 48];
+
 pub(super) fn plot_pixel(look: PlotLook, px: i32, py: i32) -> Option<Rgb> {
     let (fx, fy) = (px % 8, py % 8);
+    if look.soil {
+        return ((fx + fy) % 4 == 0).then_some(SOIL_ORDER);
+    }
+    let dark = if look.fed { 0.6 } else { 1.0 };
     let furrow = match fy {
-        2 => Some(FURROW),
-        3 => Some(scale(FURROW, 0.78)),
+        2 => Some(scale(FURROW, dark)),
+        3 => Some(scale(FURROW, 0.78 * dark)),
         _ => None,
     };
     let Some(kind) = look.crop else {

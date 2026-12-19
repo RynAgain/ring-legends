@@ -73,7 +73,7 @@ impl World {
                 Furniture::Bed => BED_VALUE,
                 Furniture::Workshop(_) => WORKSHOP_VALUE,
                 Furniture::Well => WELL_VALUE,
-                Furniture::Chair | Furniture::Table => 0,
+                Furniture::Chair | Furniture::Table | Furniture::CompostBin => 0,
             })
             .sum();
         goods + items + built
