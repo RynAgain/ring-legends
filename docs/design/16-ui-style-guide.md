@@ -83,3 +83,12 @@ Title, load, new world, site and founding screens put their choices in a column 
 - [ ] ASCII only, game words only.
 - [ ] Works while paused.
 - [ ] A test checks the title line and at least one row.
+
+## Layout rules
+
+- Top bar: date, colony name, counts, speed, level, zoom, Menu.
+- One bottom bar: tool categories on the left, panels on the right. Save, Load, Settings, Help and the debug toggle live in the Menu (Menu button, or Esc with nothing left to step back from).
+- One tool tray above the bar for the open category, grouped under headings, with one thin options line. Extra workshops sit behind "+N more".
+- The citizen card is its own right-side panel (needs as bars and words, bedroom, skills, labor toggles, close x).
+- The hover box follows the pointer and uses words only. Tiles, ticks and ids show only with the debug toggle (F12).
+- Panels and buttons have fixed widths, and button text never wraps.

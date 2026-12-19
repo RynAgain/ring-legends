@@ -14,30 +14,27 @@ pub(crate) fn date_label(world: &World) -> String {
     )
 }
 
-/// The line along the top of the window, after the date.
-pub(crate) fn top_line(sim: &Sim, view: &View) -> String {
+/// The line along the top of the window, after the date: the colony,
+/// who lives in it and what it has to eat and drink.
+pub(crate) fn top_line(sim: &Sim, _view: &View) -> String {
     let world = &sim.world;
-    let depth = match view.z - sim.surface {
-        0 => "Surface".to_string(),
-        d if d < 0 => format!("{} below the surface", -d),
-        d => format!("{d} above the surface"),
-    };
     let supply = |need: Need| -> u32 { need.relief().iter().map(|&m| world.stock(m)).sum() };
     let drink = match world.water_in_reach() {
         true => format!("{} and water", supply(Need::Thirst)),
         false => supply(Need::Thirst).to_string(),
     };
+    let n = world.citizens().len();
     format!(
-        "{depth}     Citizens {}     Food {}     Drink {drink}",
-        world.citizens().len(),
+        "{}     {n} citizen{}     Food {}     Drink {drink}",
+        sim.colony,
+        if n == 1 { "" } else { "s" },
         supply(Need::Hunger),
     )
 }
 
-/// What the box above the toolbar says, or nothing when it has nothing
-/// to say.
-pub(crate) fn info_text(sim: &Sim, view: &View) -> String {
-    let world = &sim.world;
+/// What the box above the tray says: the tool, the size of a drag, the
+/// stamp and the last thing that happened. Empty when there is nothing.
+pub(crate) fn status_text(view: &View) -> String {
     let mut lines = Vec::new();
     if view.tool != Tool::Select {
         lines.push(view.tool.name().to_string());
@@ -69,65 +66,149 @@ pub(crate) fn info_text(sim: &Sim, view: &View) -> String {
     if let Some(status) = &view.status {
         lines.push(status.clone());
     }
-    if let Some(p) = view.hover
-        && let Some(tile) = world.map().get(p)
-    {
-        lines.push(tile_text(world, view, p, tile));
+    lines.join("\n")
+}
+
+/// The words about the tile under the pointer, one phrase a line. Only
+/// the debug toggle adds where the tile is.
+pub(crate) fn hover_text(sim: &Sim, view: &View) -> String {
+    let world = &sim.world;
+    let Some(p) = view.hover else {
+        return String::new();
+    };
+    let Some(tile) = world.map().get(p) else {
+        return String::new();
+    };
+    let mut lines = phrases(&tile_text(world, view, p, tile));
+    if view.debug {
+        lines.push(format!("Debug: tile {}, {}, {}", p.x, p.y, p.z));
     }
-    if let Some((id, c)) = view
-        .selected
-        .and_then(|id| world.citizens().get(id).map(|c| (id, c)))
-    {
-        let age = c.person.map_or(String::new(), |p| {
-            let p = world.people().get(p);
-            let stage = match p.stage(world.year()) {
-                sim::LifeStage::Baby => ", baby",
-                sim::LifeStage::Child => ", child",
-                sim::LifeStage::Adult => "",
-                sim::LifeStage::Elder => ", elder",
-            };
-            let expecting = if c.expecting.is_some() {
-                ", expecting"
-            } else {
-                ""
-            };
-            format!(", {}{stage}{expecting}", p.age(world.year()))
+    lines.join("\n")
+}
+
+/// Splits a comma-joined description into phrases, keeping what sits in
+/// brackets whole, so a box never breaks a phrase across lines.
+fn phrases(text: &str) -> Vec<String> {
+    let text = text.replace("   ", ", ");
+    let mut out = Vec::new();
+    let mut now = String::new();
+    let mut depth = 0;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 && ch == ',' && chars.peek() == Some(&' ') {
+            chars.next();
+            out.push(std::mem::take(&mut now));
+        } else {
+            now.push(ch);
+        }
+    }
+    out.push(now);
+    out.into_iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let mut c = p.chars();
+            c.next()
+                .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+        })
+        .collect()
+}
+
+/// Everything the citizen card shows about the selected citizen.
+pub(crate) struct Card {
+    pub name: String,
+    /// Folk and age, such as "Dwarf, 63, elder".
+    pub who: String,
+    pub state: String,
+    pub kin: String,
+    /// Each need's bar, from full to empty, and its word.
+    pub needs: [(Need, f32, &'static str); 3],
+    pub bedroom: String,
+    pub skills: String,
+    /// Empty unless the debug toggle is on.
+    pub debug: String,
+}
+
+/// The card of the selected citizen, if one is selected and alive.
+pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
+    let world = &sim.world;
+    let id = view.selected?;
+    let c = world.citizens().get(id)?;
+    let mut who = String::new();
+    if let Some(person) = c.person {
+        let p = world.people().get(person);
+        let stage = match p.stage(world.year()) {
+            sim::LifeStage::Baby => ", baby",
+            sim::LifeStage::Child => ", child",
+            sim::LifeStage::Adult => "",
+            sim::LifeStage::Elder => ", elder",
+        };
+        let expecting = if c.expecting.is_some() {
+            ", expecting"
+        } else {
+            ""
+        };
+        who = format!(
+            "{}, {}{stage}{expecting}",
+            p.folk.name(),
+            p.age(world.year())
+        );
+    }
+    let kin = kin_line(world, c)
+        .unwrap_or_default()
+        .replacen(", partner of ", "\nPartner: ", 1);
+    let needs = Need::ALL.map(|need| {
+        let left = 1.0 - f32::from(c.needs.get(need)) / f32::from(need.def().limit);
+        (
+            need,
+            left.clamp(0.0, 1.0),
+            need_word(need, c.needs.stage(need)),
+        )
+    });
+    let skills = skills_line(c);
+    let debug = if view.debug {
+        let ticks = Need::ALL.map(|need| {
+            format!(
+                "{} {} ticks to next",
+                need_title(need),
+                c.needs.ticks_to_next(need)
+            )
         });
-        lines.push(format!(
-            "{}{age} at ({}, {}, {}): {}",
-            citizen_name(world, c),
+        format!(
+            "Debug: {id:?} at {}, {}, {}\n{}",
             c.pos.x,
             c.pos.y,
             c.pos.z,
-            doing(world, id, c)
-        ));
-        if let Some(person) = c.person {
-            lines.push(world.people().get(person).folk.name().to_owned());
-        }
-        if let Some(kin) = kin_line(world, c) {
-            lines.push(kin);
-        }
-        lines.push(skills_line(c));
-        lines.push(format!(
-            "{}   {}",
+            ticks.join(", ")
+        )
+    } else {
+        String::new()
+    };
+    Some(Card {
+        name: citizen_name(world, c),
+        who,
+        state: doing(world, id, c),
+        kin,
+        needs,
+        bedroom: format!(
+            "Bedroom: {}",
             if world.bedroom_of(id).is_some() {
-                "Has a bedroom"
+                "yes"
             } else {
-                "No bedroom"
-            },
-            Need::ALL
-                .map(|need| {
-                    format!(
-                        "{} {} ({} ticks to next)",
-                        need_name(need),
-                        stage_name(c.needs.stage(need)),
-                        c.needs.ticks_to_next(need)
-                    )
-                })
-                .join("   ")
-        ));
-    }
-    lines.join("\n")
+                "none"
+            }
+        ),
+        skills: skills
+            .strip_prefix("Skills: ")
+            .unwrap_or(&skills)
+            .to_string(),
+        debug,
+    })
 }
 
 /// Everything known about one tile.
@@ -149,7 +230,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     } else {
         format!("{} {shape}", render::material_name(tile.material()))
     };
-    s += &format!("{what} at ({}, {}, {})", p.x, p.y, p.z);
+    s += &what;
     if world.stockpile().contains(&p) {
         s += ", stockpile";
     }
@@ -323,10 +404,10 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     {
         let name = piece_name(Piece::Furniture(piece));
         if shop.links(Link::TakeFrom).contains(&p) {
-            s += &format!(", input for the {name} at ({}, {}, {})", at.x, at.y, at.z);
+            s += &format!(", input for the {name}");
         }
         if shop.links(Link::GiveTo).contains(&p) {
-            s += &format!(", products of the {name} at ({}, {}, {})", at.x, at.y, at.z);
+            s += &format!(", products of the {name}");
         }
     }
     if let Some(mech) = world.mechanisms().get(&p) {
@@ -434,25 +515,16 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
                 Need::Thirst => "drink",
                 Need::Sleep => "sleep",
             };
-            s += &format!(
-                "Going to {verb} at ({}, {}, {}), {} steps away",
-                e.at.x,
-                e.at.y,
-                e.at.z,
-                c.path.len()
-            );
+            s += &format!("Going to {verb}");
         }
         Some(job) => {
             s += &format!(
-                "{} at ({}, {}, {}), {}",
+                "{}, {}",
                 dig_name(job.kind),
-                job.target.x,
-                job.target.y,
-                job.target.z,
                 if c.path.is_empty() {
                     format!("working {}%", job.progress * 100 / sim::DIG_TICKS)
                 } else {
-                    format!("{} steps away", c.path.len())
+                    "on the way".to_string()
                 }
             );
             if let Some(k) = c.climb {
@@ -469,19 +541,8 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
         }
         None => match c.haul {
             Some(h) => {
-                let (verb, at) = if h.carrying {
-                    ("Carrying", h.to)
-                } else {
-                    ("Fetching", h.from)
-                };
-                s += &format!(
-                    "{verb} {} {} to ({}, {}, {})",
-                    h.amount,
-                    render::material_name(h.material),
-                    at.x,
-                    at.y,
-                    at.z
-                );
+                let verb = if h.carrying { "Carrying" } else { "Fetching" };
+                s += &format!("{verb} {} {}", h.amount, render::material_name(h.material));
             }
             None => match c.build {
                 Some(b) => {
@@ -492,24 +553,18 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
                         .map_or("piece", |s| piece_name(s.piece));
                     s += &match b.fetch {
                         Some(f) => format!(
-                            "{} {} {} for a {piece} at ({}, {}, {})",
+                            "{} {} {} for a {piece}",
                             if f.carrying { "Carrying" } else { "Fetching" },
                             f.amount,
                             render::material_name(f.material),
-                            site.x,
-                            site.y,
-                            site.z
                         ),
                         None => format!(
-                            "Building a {piece} at ({}, {}, {}), {}",
-                            site.x,
-                            site.y,
-                            site.z,
+                            "Building a {piece}, {}",
                             match world.sites().get(&site) {
                                 Some(st) if c.path.is_empty() => {
                                     format!("{}%", st.progress * 100 / BUILD_TICKS)
                                 }
-                                _ => format!("{} steps away", c.path.len()),
+                                _ => "on the way".to_string(),
                             }
                         ),
                     };
@@ -519,35 +574,22 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
                     c.craft.and_then(|k| world.workshops().get(&k.shop)),
                 ) {
                     (Some(k), Some(shop)) => {
-                        let at = k.shop;
                         let name = piece_name(Piece::Furniture(Furniture::Workshop(shop.kind)));
                         s += &match k.fetch {
                             Some(f) => format!(
-                                "{} {} {} for the {name} at ({}, {}, {})",
+                                "{} {} {} for the {name}",
                                 if f.carrying { "Carrying" } else { "Fetching" },
                                 f.amount,
                                 render::material_name(f.material),
-                                at.x,
-                                at.y,
-                                at.z
                             ),
                             None if c.path.is_empty() => format!(
-                                "Working at the {name} at ({}, {}, {}), {}%",
-                                at.x,
-                                at.y,
-                                at.z,
+                                "Working at the {name}, {}%",
                                 shop.progress * 100 / shop.recipe().ticks
                             ),
-                            None => format!(
-                                "Going to the {name} at ({}, {}, {}), {} steps away",
-                                at.x,
-                                at.y,
-                                at.z,
-                                c.path.len()
-                            ),
+                            None => format!("Going to the {name}"),
                         };
                     }
-                    _ => s += "idle",
+                    _ => s += "Idle",
                 },
             },
         },
@@ -787,7 +829,7 @@ pub(crate) fn citizen_lines(world: &World) -> Vec<(CitizenId, String)> {
             for need in Need::ALL {
                 let stage = c.needs.stage(need);
                 if stage != Stage::Fine {
-                    line += &format!(", {} {}", need_name(need), stage_name(stage));
+                    line += &format!(", {}", need_word(need, stage).to_lowercase());
                 }
             }
             (id, line)
@@ -912,20 +954,30 @@ pub(crate) fn stock_text(sim: &Sim) -> String {
     lines.join("\n")
 }
 
-pub(crate) fn need_name(need: Need) -> &'static str {
+/// The label of a need's bar on the citizen card.
+pub(crate) fn need_title(need: Need) -> &'static str {
     match need {
-        Need::Hunger => "hunger",
-        Need::Thirst => "thirst",
-        Need::Sleep => "exhaustion",
+        Need::Hunger => "Food",
+        Need::Thirst => "Drink",
+        Need::Sleep => "Sleep",
     }
 }
 
-pub(crate) fn stage_name(stage: Stage) -> &'static str {
-    match stage {
-        Stage::Fine => "fine",
-        Stage::Seek => "rising",
-        Stage::Urgent => "urgent",
-        Stage::Critical => "critical",
+/// How a citizen is doing on one need, in a word.
+pub(crate) fn need_word(need: Need, stage: Stage) -> &'static str {
+    match (need, stage) {
+        (Need::Hunger, Stage::Fine) => "Fed",
+        (Need::Hunger, Stage::Seek) => "Hungry",
+        (Need::Hunger, Stage::Urgent) => "Very hungry",
+        (Need::Hunger, Stage::Critical) => "Starving",
+        (Need::Thirst, Stage::Fine) => "Quenched",
+        (Need::Thirst, Stage::Seek) => "Thirsty",
+        (Need::Thirst, Stage::Urgent) => "Very thirsty",
+        (Need::Thirst, Stage::Critical) => "Parched",
+        (Need::Sleep, Stage::Fine) => "Rested",
+        (Need::Sleep, Stage::Seek) => "Tired",
+        (Need::Sleep, Stage::Urgent) => "Very tired",
+        (Need::Sleep, Stage::Critical) => "Exhausted",
     }
 }
 
@@ -961,4 +1013,15 @@ pub(crate) fn plant_text(world: &World, at: sim::Pos, plant: &sim::Plant) -> Str
         s += ", being picked";
     }
     s
+}
+
+/// Status, hover and card words joined, for tests that read all three.
+#[cfg(test)]
+pub(crate) fn info_text(sim: &Sim, view: &View) -> String {
+    let mut lines = vec![status_text(view), hover_text(sim, view)];
+    if let Some(c) = card(sim, view) {
+        lines.extend([c.name, c.who, c.state, c.kin, c.bedroom, c.skills]);
+    }
+    lines.retain(|l| !l.is_empty());
+    lines.join("\n")
 }
