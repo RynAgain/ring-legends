@@ -23,7 +23,9 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
         let Some(old) = faction.ruler.filter(|&r| (r as usize) < people.len()) else {
             continue;
         };
-        let seat = faction.towns[0];
+        let Some(&seat) = faction.towns.first() else {
+            continue;
+        };
         if !people.get(old).alive() {
             let faction_id = f as FactionId;
             let Some(new) = people.heir_not(

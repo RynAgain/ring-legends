@@ -738,7 +738,11 @@ impl Register {
         let year = self.year;
         let grown = |c: &PersonId| {
             let p = self.get(*c);
-            p.alive() && *c != old && !ruling.contains(c) && p.stage(year) >= LifeStage::Adult
+            p.alive()
+                && *c != old
+                && !ruling.contains(c)
+                && p.allegiance != Allegiance::Colony
+                && p.stage(year) >= LifeStage::Adult
         };
         let eldest = |mut kin: Vec<PersonId>| {
             kin.retain(grown);
