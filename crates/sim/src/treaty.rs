@@ -75,3 +75,42 @@ pub struct ExportRequest {
     pub amount: u16,
     pub due: u64,
 }
+
+/// A war between the colony and a realm (see 14). One at most per realm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct ColonyWar {
+    pub faction: FactionId,
+    pub since: u64,
+    /// Bands of the realm that have come and gone.
+    pub battles: u16,
+    /// Value of the goods the realm's bands carried off.
+    pub colony_losses: u32,
+    /// Fighters of the realm that fell.
+    pub enemy_losses: u32,
+    /// 0 to 100: how tired of fighting both sides are.
+    pub exhaustion: u8,
+    /// The tick the last band left, or the war began.
+    pub last_battle: u64,
+    /// The colony's realm has sent its army to help.
+    pub relief_sent: bool,
+    /// Value of the tribute the realm offers to end the war, if it asks.
+    pub terms: Option<u32>,
+    /// The tick before which the realm will not ask again.
+    pub no_terms_before: u64,
+}
+
+/// A conquered town that sends tribute to the colony every year.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Tributary {
+    pub town: SettlementId,
+    pub since: u64,
+}
+
+/// The colony's answer to a realm's offered terms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum TermsReply {
+    Accept,
+    Refuse,
+    /// Ask for twice as much; the realm may break off.
+    Demand,
+}

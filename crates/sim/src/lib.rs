@@ -76,7 +76,7 @@ pub use skills::{LABORS, MAX_LEVEL, Skills, shift_roll, slowness, trade, work_ti
 pub use stamp::{Cell, Stamp};
 pub use store::{Id, Store};
 pub use tile::{MaterialId, Shape, Tile, material};
-pub use treaty::{ExportRequest, Treaty, TreatyKind};
+pub use treaty::{ColonyWar, ExportRequest, TermsReply, Treaty, TreatyKind, Tributary};
 pub use world::{
     AIM_TICKS, ASSIGN_PERIOD, Animal, AnimalId, AnimalOrder, ArmsCategory, BALLISTA_RANGE,
     BED_REST_PER_TICK, BERRIES_PER_PICK, BREED_PERIOD, BRIDGE_RETRY, BUILD_MATERIALS, BUILD_TICKS,

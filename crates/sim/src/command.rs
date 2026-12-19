@@ -269,6 +269,11 @@ pub enum Command {
     MakePeace {
         faction: FactionId,
     },
+    /// The answer to the terms a realm at war offers.
+    AnswerTerms {
+        faction: FactionId,
+        reply: crate::TermsReply,
+    },
     /// The answer to a petition by migrants waiting at the edge (see 15).
     AnswerPetition {
         party: PartyId,
@@ -1101,6 +1106,23 @@ pub enum Event {
     TreatyEnded {
         faction: FactionId,
         kind: TreatyKind,
+    },
+    /// A realm went to war with the colony.
+    WarBegun {
+        faction: FactionId,
+    },
+    /// A realm at war offers tribute to end it.
+    TermsOffered {
+        faction: FactionId,
+        tribute: u32,
+    },
+    /// A war ended, by peace or by dying away.
+    WarEnded {
+        faction: FactionId,
+    },
+    /// The colony's realm sent its army against a realm at war with it.
+    ReliefCame {
+        faction: FactionId,
     },
     /// A town with a trade treaty asked for goods.
     ExportAsked {

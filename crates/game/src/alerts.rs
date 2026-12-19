@@ -505,6 +505,35 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             ),
             None,
         ),
+        Event::WarBegun { faction } => (
+            Kind::Noble,
+            format!(
+                "The {} went to war with the colony",
+                realm_name(world, faction)
+            ),
+            None,
+        ),
+        Event::TermsOffered { faction, tribute } => (
+            Kind::Noble,
+            format!(
+                "The {} offers tribute worth {tribute} to end the war",
+                realm_name(world, faction)
+            ),
+            None,
+        ),
+        Event::WarEnded { faction } => (
+            Kind::Noble,
+            format!("The war with the {} is over", realm_name(world, faction)),
+            None,
+        ),
+        Event::ReliefCame { faction } => (
+            Kind::Noble,
+            format!(
+                "The army of the {} came to our aid",
+                realm_name(world, faction)
+            ),
+            None,
+        ),
         Event::GuildFormed { labor } => {
             (Kind::Noble, format!("A {} formed", guild_name(labor)), None)
         }
@@ -1125,4 +1154,8 @@ fn guild_name(labor: u8) -> String {
         "{} guild",
         sim::trade(sim::LABORS[usize::from(labor)]).to_lowercase()
     )
+}
+
+fn realm_name(world: &World, faction: sim::FactionId) -> &str {
+    &world.world_map().factions[usize::from(faction)].name
 }

@@ -186,7 +186,7 @@ impl World {
 
     /// The nearest town of a realm of Men, and its realm: the one that
     /// rules the colony's lands.
-    fn ruling_realm(&self) -> Option<(SettlementId, FactionId)> {
+    pub(super) fn ruling_realm(&self) -> Option<(SettlementId, FactionId)> {
         let map = &self.world_map;
         (0..map.settlements.len())
             .filter(|&t| !map.factions[usize::from(map.settlements[t].faction)].is_warren())
