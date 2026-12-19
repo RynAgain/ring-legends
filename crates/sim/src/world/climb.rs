@@ -249,6 +249,7 @@ impl World {
         if self.open_jobs() == 0
             || !citizen.labors.contains(Labors::MINING)
             || citizen.burrow.is_some()
+            || self.sheltered(cid)
         {
             return None;
         }

@@ -363,6 +363,24 @@ pub enum Command {
         area: Area,
         on: bool,
     },
+    /// Raises the alert: civilians shelter in the burrow.
+    RaiseAlert {
+        shelter: u32,
+    },
+    /// Lifts the alert.
+    ReleaseAlert,
+    /// Picks the burrow the alert shelters civilians in.
+    SetShelter {
+        shelter: Option<u32>,
+    },
+    /// Sets what able adults do while raiders are about.
+    SetAlertLevel {
+        level: crate::world::AlertLevel,
+    },
+    /// Raises the alert on its own when a raid is seen, or stops.
+    SetAlertAuto {
+        on: bool,
+    },
     /// Makes a new, empty burrow.
     AddBurrow,
     /// Removes a burrow; its citizens are free again.

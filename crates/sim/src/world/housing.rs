@@ -122,11 +122,7 @@ impl World {
                     .iter()
                     .enumerate()
                     .filter(|(_, room)| room.2 == region)
-                    .filter(|(_, room)| {
-                        self.citizens
-                            .get(cid)
-                            .is_some_and(|c| c.may_work_at(&self.burrows, room.1))
-                    })
+                    .filter(|(_, room)| self.may_work(cid, room.1))
                     .min_by_key(|(_, room)| distance(at, room.1))
                     .map(|(i, _)| i);
                 let Some(i) = nearest else {

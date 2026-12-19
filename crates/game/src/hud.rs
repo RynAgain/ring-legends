@@ -23,6 +23,15 @@ fn weather_words(world: &World) -> String {
     }
 }
 
+/// The banner on the top line while the alert is raised.
+fn alert_banner(world: &World) -> String {
+    let alert = world.alert();
+    match alert.shelter.filter(|_| alert.raised) {
+        Some(b) => format!("     ALERT: shelter in burrow {}", b + 1),
+        None => String::new(),
+    }
+}
+
 /// The line along the top of the window, after the date: the colony,
 /// who lives in it and what it has to eat and drink.
 pub(crate) fn top_line(sim: &Sim, _view: &View) -> String {
@@ -34,11 +43,12 @@ pub(crate) fn top_line(sim: &Sim, _view: &View) -> String {
     };
     let n = world.citizens().len();
     format!(
-        "{}     {n} citizen{}     Food {}     Drink {drink}     {}",
+        "{}     {n} citizen{}     Food {}     Drink {drink}     {}{}",
         sim.colony,
         if n == 1 { "" } else { "s" },
         supply(Need::Hunger),
         weather_words(world),
+        alert_banner(world),
     )
 }
 

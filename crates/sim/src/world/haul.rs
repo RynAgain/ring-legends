@@ -490,7 +490,10 @@ impl World {
     }
 
     pub(super) fn waiting(&self, labor: Labors) -> Waiting {
-        self.waiting_where(|_, c| self.takes(c, labor))
+        let outdoors = [Labors::WOODCUTTING, Labors::HUNTING, Labors::TAMING];
+        self.waiting_where(|cid, c| {
+            self.takes(c, labor) && !(outdoors.contains(&labor) && self.sheltered(cid))
+        })
     }
 
     /// Idle citizens `fit` accepts, by tile and region.
@@ -573,14 +576,14 @@ impl World {
         let mut back = std::mem::take(&mut self.scratch_path);
         let mut taken: Vec<(CitizenId, Pos)> = Vec::new();
         let at = &mut waiting.at;
-        let (citizens, burrows) = (&self.citizens, &self.burrows);
+        let (citizens, burrows, alert) = (&self.citizens, &self.burrows, &self.alert);
         self.search.best(&self.map, pile, &mut back, 0, |p| {
             let here = at.get_mut(&p)?;
             let mut i = 0;
             while i < here.len() && taken.len() < n {
                 let free = citizens
                     .get(here[i])
-                    .is_some_and(|c| c.may_work_at(burrows, spot) && keep(here[i], c));
+                    .is_some_and(|c| alert.may_work(here[i], c, burrows, spot) && keep(here[i], c));
                 if free {
                     taken.push((here.remove(i), p));
                 } else {

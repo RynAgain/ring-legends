@@ -92,6 +92,8 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::Battle { .. }
         | Happened::PeaceMade { .. }
         | Happened::Ruined { .. }
+        | Happened::AlertRaised
+        | Happened::AlertReleased
         | Happened::RaidSeen { .. }
         | Happened::RaidArrived { .. }
         | Happened::RaidLeft { .. } => Group::War,

@@ -102,6 +102,7 @@ pub use world::{
     Workshop, WorkshopKind, World, Zone, ZoneId, ZoneKind, biome_goods, goods_value,
     loadout_for_wealth, unit_value,
 };
+pub use world::{Alert, AlertLevel};
 pub use world::{Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, Demand, Rank};
 pub use world::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use world::{
