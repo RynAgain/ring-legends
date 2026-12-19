@@ -3,6 +3,7 @@ mod feel;
 mod founding;
 mod hud;
 mod legends;
+mod missions;
 mod motion;
 mod newworld;
 mod pages;
@@ -532,6 +533,8 @@ enum Panel {
     Burrows,
     /// Squads: members, loadout, schedule and orders.
     Squads,
+    /// Missions: send a squad to a town, and the squads away.
+    Missions,
     /// The colony's posts, their holders, and who to appoint.
     Posts,
     /// Crimes, who did them, and what to do with the culprit.
@@ -810,7 +813,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 54] = [
+const KEYS: [(When, KeyCode, Action, &str); 55] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -930,6 +933,12 @@ const KEYS: [(When, KeyCode, Action, &str); 54] = [
         KeyCode::Digit7,
         Action::Panel(Panel::Squads),
         "Show or hide the squads: members, loadout, schedule and orders",
+    ),
+    (
+        When::Always,
+        KeyCode::Digit8,
+        Action::Panel(Panel::Missions),
+        "Show or hide the missions: send a squad to a town",
     ),
     (
         When::Always,
@@ -1263,6 +1272,8 @@ enum Action {
     NewBurrow,
     /// One click in the squads panel.
     Squad(squads::Edit),
+    /// One click in the missions panel.
+    Mission(missions::Pick),
     /// Raises the alert, or lifts it.
     ToggleAlert,
     /// Next alert level: Off, Ready, Fight.
@@ -1600,6 +1611,8 @@ struct View {
     burrow: Option<u32>,
     /// The squad the squads panel shows.
     squad: Option<usize>,
+    /// What is picked in the missions panel.
+    mission: missions::Draft,
     /// The post the posts panel appoints to.
     post: Option<Post>,
     /// The crime the justice panel shows.
@@ -1916,6 +1929,7 @@ impl View {
             }
             Action::PickBurrow(id) => self.burrow = Some(id),
             Action::Squad(squads::Edit::Pick(i)) => self.squad = Some(i),
+            Action::Mission(pick) => self.mission.pick(pick),
             Action::PickPost(post) => self.post = Some(post),
             Action::PickCrime(id) => self.crime = Some(id),
             Action::ZoomIn => self.zoom_notches += 1.0,
@@ -2063,6 +2077,7 @@ impl View {
             }),
             Action::NewBurrow => Some(Command::AddBurrow),
             Action::Squad(edit) => squads::command(world, self.squad, self.burrow, edit),
+            Action::Mission(pick) => missions::command(world, &self.mission, pick),
             Action::ToggleAlert => alert_command(world, self.burrow),
             Action::CycleAlertLevel => Some(Command::SetAlertLevel {
                 level: world.alert().level.next(),
@@ -2305,6 +2320,7 @@ impl View {
             Action::SelectCitizen(id) => self.selected == Some(id),
             Action::PickBurrow(id) => self.burrow == Some(id),
             Action::Squad(squads::Edit::Pick(i)) => self.squad == Some(i),
+            Action::Mission(pick) => self.mission.is_picked(pick),
             Action::PickPost(post) => self.post == Some(post),
             Action::PickCrime(id) => self.crime == Some(id),
             Action::ToggleBlueprint => self.blueprint,
@@ -3016,6 +3032,7 @@ fn panel_buttons() -> Vec<(Action, &'static str)> {
         (Action::Panel(Panel::Work), "Work"),
         (Action::Panel(Panel::Burrows), "Burrows"),
         (Action::Panel(Panel::Squads), "Squads"),
+        (Action::Panel(Panel::Missions), "Missions"),
         (Action::Panel(Panel::Posts), "Posts"),
         (Action::Panel(Panel::Justice), "Justice"),
         (Action::Panel(Panel::Trade), "Trade"),
@@ -3146,6 +3163,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         painted: None,
         burrow: None,
         squad: None,
+        mission: missions::Draft::default(),
         post: None,
         crime: None,
         editing: None,
@@ -4702,6 +4720,9 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
                         });
                     format!("{who} set out for {town} as envoy")
                 }
+                sim::Purpose::Mission(kind) => {
+                    format!("{count} set out for {town}: {}", kind.name().to_lowercase())
+                }
                 sim::Purpose::Caravan => format!("A caravan set out from {town} for the colony"),
                 sim::Purpose::Noble => format!("A noble set out from {town} for the colony"),
                 sim::Purpose::Visitor(kind) => format!(
@@ -4729,6 +4750,23 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
                 kind.name().to_lowercase()
             )
         }
+        Event::MissionFought {
+            town,
+            kind,
+            won,
+            fallen,
+            ..
+        } => format!(
+            "The squad {} at {} and {}, {fallen} lost",
+            kind.name().to_lowercase(),
+            world.world_map().settlements[usize::from(town)].name,
+            if won { "won" } else { "was beaten" }
+        ),
+        Event::MissionReturned { town, kind, .. } => format!(
+            "The squad is back from {}: {}",
+            world.world_map().settlements[usize::from(town)].name,
+            kind.name().to_lowercase()
+        ),
         Event::EnvoyStopped { citizen, town } => format!(
             "{} gave up the way to {}",
             name(citizen),
@@ -5515,6 +5553,7 @@ fn hud(
             | Action::ZoomOut
             | Action::LevelUp
             | Action::Squad(_)
+            | Action::Mission(_)
             | Action::Edit(Field::SquadName)
             | Action::LevelDown => continue,
             Action::ToggleLabor(labor) => {
@@ -5911,6 +5950,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         Panel::Work => work_lines(&sim.world),
         Panel::Burrows => burrow_lines(&sim.world),
         Panel::Squads => rows_as_lines(squads::rows(&sim.world, None, None)),
+        Panel::Missions => rows_as_lines(missions::rows(&sim.world, &missions::Draft::default())),
         Panel::Posts => post_lines(&sim.world),
         Panel::Justice => rows_as_lines(justice_rows(&sim.world, None)),
         Panel::Trade => rows_as_lines(trade_rows(&sim.world)),
@@ -6200,6 +6240,7 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
                 let typed = (view.editing == Some(Field::SquadName)).then_some(view.typed.as_str());
                 return squads::rows(&sim.world, view.squad, typed);
             }
+            Some(Panel::Missions) => return missions::rows(&sim.world, &view.mission),
             Some(Panel::Posts) => return post_rows(&sim.world, view.post),
             Some(Panel::Justice) => return justice_rows(&sim.world, view.crime),
             Some(Panel::Trade) => return trade_rows(&sim.world),
@@ -8846,6 +8887,7 @@ mod tests {
             painted: None,
             burrow: None,
             squad: None,
+            mission: missions::Draft::default(),
             post: None,
             crime: None,
             editing: None,

@@ -27,6 +27,43 @@ pub enum Purpose {
     Noble,
     /// Guests bound for the tavern, who stay a few days and go home.
     Visitor(VisitorKind),
+    /// A squad of the colony sent to a town (see `world/missions.rs`).
+    Mission(MissionKind),
+}
+
+/// What a squad is sent to a town to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum MissionKind {
+    /// Take goods from the town.
+    Raid,
+    /// Demand goods of a realm the colony is at war with.
+    Tribute,
+    /// Bring home a child the town's realm carried off.
+    Rescue,
+    /// Take back an artifact the town holds.
+    Recover,
+    /// Hold the town for a month, so it pays the colony tribute.
+    Conquer,
+}
+
+impl MissionKind {
+    pub const ALL: [MissionKind; 5] = [
+        MissionKind::Raid,
+        MissionKind::Tribute,
+        MissionKind::Rescue,
+        MissionKind::Recover,
+        MissionKind::Conquer,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            MissionKind::Raid => "Raid",
+            MissionKind::Tribute => "Demand tribute",
+            MissionKind::Rescue => "Rescue",
+            MissionKind::Recover => "Recover",
+            MissionKind::Conquer => "Conquer",
+        }
+    }
 }
 
 /// What a sneaking party is after.
@@ -149,7 +186,12 @@ impl Party {
     /// At the colony end of its walk: migrants and caravans when they
     /// arrive, envoys when they come back.
     pub fn bound_for_colony(&self) -> bool {
-        self.homeward == (self.purpose == Purpose::Envoy)
+        self.homeward == self.walks_out()
+    }
+
+    /// Its route runs from the colony to the town.
+    fn walks_out(&self) -> bool {
+        matches!(self.purpose, Purpose::Envoy | Purpose::Mission(_))
     }
 
     /// One day's walk.

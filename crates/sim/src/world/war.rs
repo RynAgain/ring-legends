@@ -40,7 +40,7 @@ impl World {
 
     /// A sum that tribute and prices are scaled from: a tenth of what the
     /// colony is worth, within bounds.
-    fn war_base(&self) -> u64 {
+    pub(super) fn war_base(&self) -> u64 {
         (self.wealth() / 10).clamp(PRICE_LEAST, PRICE_MOST)
     }
 
@@ -87,7 +87,7 @@ impl World {
     }
 
     /// Goods worth `value` arrive at the depot; with none, they are lost.
-    fn receive_goods(&mut self, value: u64) {
+    pub(super) fn receive_goods(&mut self, value: u64) {
         let Some(depot) = self.depot() else {
             return;
         };
