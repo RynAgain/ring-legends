@@ -9,7 +9,9 @@ use super::{Item, ItemKind};
 use crate::{MaterialId, Quality, material as m};
 
 /// Where on the body a piece is carried.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Slot {
     Hand,
     OffHand,

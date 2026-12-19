@@ -218,16 +218,26 @@ impl World {
         )
     }
 
-    /// What a citizen fights with: any weapon they are carrying, else
-    /// their fists. Citizens carry no arrows yet, so none shoots.
+    /// What a citizen fights with: what they wear and any weapon they are
+    /// carrying, else their fists. A worn bow shoots from a quiver that
+    /// never empties.
     pub(super) fn citizen_kit(&self, id: CitizenId) -> Kit {
-        let held = self
-            .citizens
-            .get(id)
+        let c = self.citizens.get(id);
+        let held = c
             .and_then(|c| c.carry)
             .filter(|k| k.carrying)
             .and_then(|k| self.items.get(k.item));
-        Kit::new(held.map(|i| (i.kind, i.material, i.quality)).into_iter(), 0)
+        let worn = c.map(|c| c.arms.worn.as_slice()).unwrap_or_default();
+        let ammo = if worn.iter().any(|w| w.kind == ItemKind::Bow) {
+            QUIVER
+        } else {
+            0
+        };
+        let pieces = held
+            .map(|i| (i.kind, i.material, i.quality))
+            .into_iter()
+            .chain(worn.iter().map(|w| (w.kind, w.material, w.quality)));
+        Kit::new(pieces, ammo)
     }
 
     pub(super) fn citizen_stats(&self, id: CitizenId) -> Stats {

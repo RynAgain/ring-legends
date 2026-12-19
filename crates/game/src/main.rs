@@ -11,6 +11,7 @@ mod saves;
 mod scroll;
 mod site;
 mod sitemap;
+mod squads;
 mod stamps;
 mod title;
 mod watch;
@@ -116,6 +117,8 @@ enum Tool {
     Water(bool),
     /// Lights fires, or puts them out when false.
     Fire(bool),
+    /// A click on the map gives the picked squad an order or a station.
+    Squad(squads::Aim),
 }
 
 impl Tool {
@@ -180,6 +183,7 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Bookcase)) => "Build: bookcase",
             Tool::Build(Piece::Furniture(Furniture::WeaponRack)) => "Build: weapon rack",
             Tool::Build(Piece::Furniture(Furniture::ArmorStand)) => "Build: armor stand",
+            Tool::Build(Piece::Furniture(Furniture::ArcheryTarget)) => "Build: archery target",
             Tool::Build(Piece::Furniture(Furniture::Annex)) => "Build: bench",
             Tool::Build(Piece::Furniture(Furniture::Chair)) => "Set up: chair",
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table",
@@ -210,6 +214,8 @@ impl Tool {
             Tool::Zone(Some(ZoneKind::Library)) => "Zone: library",
             Tool::Zone(Some(ZoneKind::Office)) => "Zone: office",
             Tool::Zone(Some(ZoneKind::Armory)) => "Zone: armory",
+            Tool::Zone(Some(ZoneKind::Barracks)) => "Zone: barracks",
+            Tool::Zone(Some(ZoneKind::ArcheryRange)) => "Zone: archery range",
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
             Tool::Fell(false) => "Unmark trees",
@@ -230,6 +236,8 @@ impl Tool {
             Tool::Animals(None) => "Clear animal orders",
             Tool::Adopt(true) => "Adopt pet",
             Tool::Adopt(false) => "Release pet",
+            Tool::Squad(squads::Aim::Order) => "Order squad",
+            Tool::Squad(squads::Aim::Station) => "Squad station",
             Tool::Burrow(true) => "Paint burrow",
             Tool::Burrow(false) => "Clear burrow",
             Tool::Water(true) => "Pour water",
@@ -260,7 +268,9 @@ impl Tool {
             Some(ZoneKind::Tomb) => Some(ZoneKind::Office),
             Some(ZoneKind::Office) => Some(ZoneKind::Library),
             Some(ZoneKind::Library) => Some(ZoneKind::Armory),
-            Some(ZoneKind::Armory) => None,
+            Some(ZoneKind::Armory) => Some(ZoneKind::Barracks),
+            Some(ZoneKind::Barracks) => Some(ZoneKind::ArcheryRange),
+            Some(ZoneKind::ArcheryRange) => None,
             None => Some(ZoneKind::Bedroom),
         }
     }
@@ -329,6 +339,8 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(Some(ZoneKind::Office)), "Office"),
             (Tool::Zone(Some(ZoneKind::Library)), "Library"),
             (Tool::Zone(Some(ZoneKind::Armory)), "Armory"),
+            (Tool::Zone(Some(ZoneKind::Barracks)), "Barracks"),
+            (Tool::Zone(Some(ZoneKind::ArcheryRange)), "Archery range"),
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot"),
             (Tool::Farm(false), "Clear farm plot"),
@@ -396,6 +408,10 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
                 Tool::Build(Piece::Furniture(Furniture::ArmorStand)),
                 "Armor stand",
             ),
+            (
+                Tool::Build(Piece::Furniture(Furniture::ArcheryTarget)),
+                "Archery target",
+            ),
             (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
             (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
             (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
@@ -451,6 +467,7 @@ fn tool_group(tool: Tool) -> &'static str {
         Tool::Zone(_) => "Rooms",
         Tool::Farm(_) | Tool::Gather(_) | Tool::Fertilize(_) | Tool::Soil(_) => "Land",
         Tool::Burrow(_) => "Burrows",
+        Tool::Squad(_) => "Squads",
         Tool::Water(_) | Tool::Fire(_) => "Elements",
         Tool::Build(Piece::Furniture(Furniture::Workshop(_))) => "Workshops",
         Tool::Build(Piece::Furniture(_)) => "Furniture",
@@ -503,6 +520,8 @@ enum Panel {
     Work,
     /// Burrows, and which citizen is held to which.
     Burrows,
+    /// Squads: members, loadout, schedule and orders.
+    Squads,
     /// The colony's posts, their holders, and who to appoint.
     Posts,
     /// Crimes, who did them, and what to do with the culprit.
@@ -517,7 +536,7 @@ enum Panel {
     Settings,
 }
 
-const PIECES: [Piece; 30] = [
+const PIECES: [Piece; 31] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -534,6 +553,7 @@ const PIECES: [Piece; 30] = [
     Piece::Furniture(Furniture::Bookcase),
     Piece::Furniture(Furniture::WeaponRack),
     Piece::Furniture(Furniture::ArmorStand),
+    Piece::Furniture(Furniture::ArcheryTarget),
     Piece::Furniture(Furniture::Chair),
     Piece::Furniture(Furniture::Table),
     Piece::Furniture(Furniture::Well),
@@ -595,6 +615,7 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Bookcase) => "bookcase",
         Piece::Furniture(Furniture::WeaponRack) => "weapon rack",
         Piece::Furniture(Furniture::ArmorStand) => "armor stand",
+        Piece::Furniture(Furniture::ArcheryTarget) => "archery target",
         Piece::Furniture(Furniture::Annex) => "bench",
         Piece::Furniture(Furniture::Chair) => "chair",
         Piece::Furniture(Furniture::Table) => "table",
@@ -748,6 +769,8 @@ fn cost_text(piece: Piece) -> String {
 enum Field {
     Level,
     Zoom,
+    /// The picked squad's name, typed.
+    SquadName,
 }
 
 /// When a key in [`KEYS`] is live.
@@ -760,7 +783,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 53] = [
+const KEYS: [(When, KeyCode, Action, &str); 54] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -874,6 +897,12 @@ const KEYS: [(When, KeyCode, Action, &str); 53] = [
         KeyCode::F7,
         Action::Panel(Panel::Burrows),
         "Show or hide the burrows: areas citizens are held to",
+    ),
+    (
+        When::Always,
+        KeyCode::Digit7,
+        Action::Panel(Panel::Squads),
+        "Show or hide the squads: members, loadout, schedule and orders",
     ),
     (
         When::Always,
@@ -1205,6 +1234,8 @@ enum Action {
     WorkCell(CitizenId, Labors),
     /// Makes a new burrow and picks it.
     NewBurrow,
+    /// One click in the squads panel.
+    Squad(squads::Edit),
     /// Raises the alert, or lifts it.
     ToggleAlert,
     /// Next alert level: Off, Ready, Fight.
@@ -1526,6 +1557,8 @@ struct View {
     painted: Option<Pos>,
     /// The burrow the burrow tools paint and the panel shows.
     burrow: Option<u32>,
+    /// The squad the squads panel shows.
+    squad: Option<usize>,
     /// The post the posts panel appoints to.
     post: Option<Post>,
     /// The crime the justice panel shows.
@@ -1595,7 +1628,13 @@ impl View {
     }
 
     /// What the current tool does to `area`, if anything.
+    #[cfg(test)]
     fn command(&self, area: Area) -> Option<Command> {
+        self.command_in(None, area)
+    }
+
+    /// As `command`, with the world for tools that need it.
+    fn command_in(&self, world: Option<&World>, area: Area) -> Option<Command> {
         Some(match self.tool {
             Tool::Dig(kind) => Command::Designate {
                 area,
@@ -1634,6 +1673,16 @@ impl View {
                 area,
                 citizen: if on { Some(self.selected?) } else { None },
             },
+            Tool::Squad(aim) => {
+                let (squad, at) = (squads::current(world?, self.squad)? as u32, area.min());
+                match aim {
+                    squads::Aim::Order => Command::OrderAt { squad, at },
+                    squads::Aim::Station => Command::SetSchedule {
+                        squad,
+                        schedule: sim::Schedule::Station(at),
+                    },
+                }
+            }
             Tool::Burrow(on) => Command::PaintBurrow {
                 burrow: self.burrow?,
                 area,
@@ -1824,6 +1873,7 @@ impl View {
                 self.typed.clear();
             }
             Action::PickBurrow(id) => self.burrow = Some(id),
+            Action::Squad(squads::Edit::Pick(i)) => self.squad = Some(i),
             Action::PickPost(post) => self.post = Some(post),
             Action::PickCrime(id) => self.crime = Some(id),
             Action::ZoomIn => self.zoom_notches += 1.0,
@@ -1842,6 +1892,7 @@ impl View {
             | Action::ToggleDoctor
             | Action::WorkCell(..)
             | Action::NewBurrow
+            | Action::Squad(_)
             | Action::ToggleAlert
             | Action::CycleAlertLevel
             | Action::ToggleAlertAuto
@@ -1959,6 +2010,7 @@ impl View {
                 on: !world.allows_bans(),
             }),
             Action::NewBurrow => Some(Command::AddBurrow),
+            Action::Squad(edit) => squads::command(world, self.squad, self.burrow, edit),
             Action::ToggleAlert => alert_command(world, self.burrow),
             Action::CycleAlertLevel => Some(Command::SetAlertLevel {
                 level: world.alert().level.next(),
@@ -2196,6 +2248,7 @@ impl View {
             Action::Panel(p) => self.panel == Some(p),
             Action::SelectCitizen(id) => self.selected == Some(id),
             Action::PickBurrow(id) => self.burrow == Some(id),
+            Action::Squad(squads::Edit::Pick(i)) => self.squad == Some(i),
             Action::PickPost(post) => self.post == Some(post),
             Action::PickCrime(id) => self.crime == Some(id),
             Action::ToggleBlueprint => self.blueprint,
@@ -2232,6 +2285,7 @@ impl View {
             | Action::ToggleDoctor
             | Action::WorkCell(..)
             | Action::NewBurrow
+            | Action::Squad(_)
             | Action::ToggleAlert
             | Action::CycleAlertLevel
             | Action::ToggleAlertAuto
@@ -2896,6 +2950,7 @@ fn panel_buttons() -> Vec<(Action, &'static str)> {
         (Action::Panel(Panel::World), "World"),
         (Action::Panel(Panel::Work), "Work"),
         (Action::Panel(Panel::Burrows), "Burrows"),
+        (Action::Panel(Panel::Squads), "Squads"),
         (Action::Panel(Panel::Posts), "Posts"),
         (Action::Panel(Panel::Justice), "Justice"),
         (Action::Panel(Panel::Trade), "Trade"),
@@ -3024,6 +3079,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         brush: false,
         painted: None,
         burrow: None,
+        squad: None,
         post: None,
         crime: None,
         editing: None,
@@ -4103,7 +4159,11 @@ fn ui_buttons(
 }
 
 /// Typing into a focused HUD field. Enter applies, Escape cancels.
-fn text_entry(mut input: MessageReader<KeyboardInput>, mut view: ResMut<View>, sim: Res<Sim>) {
+fn text_entry(
+    mut input: MessageReader<KeyboardInput>,
+    mut view: ResMut<View>,
+    mut sim: ResMut<Sim>,
+) {
     view.keys_taken = false;
     if view.panel == Some(Panel::History) && view.site_page.is_none() && view.legends.typing() {
         view.keys_taken = true;
@@ -4132,6 +4192,16 @@ fn text_entry(mut input: MessageReader<KeyboardInput>, mut view: ResMut<View>, s
                         }
                     }
                     Field::Zoom => view.zoom_request = parse_zoom(&typed).or(view.zoom_request),
+                    Field::SquadName => {
+                        if let Some(squad) = squads::current(&sim.world, view.squad)
+                            && !typed.trim().is_empty()
+                        {
+                            sim.world.submit(Command::RenameSquad {
+                                squad: squad as u32,
+                                name: typed.trim().to_string(),
+                            });
+                        }
+                    }
                 }
                 return;
             }
@@ -4146,7 +4216,13 @@ fn text_entry(mut input: MessageReader<KeyboardInput>, mut view: ResMut<View>, s
             _ => {
                 if let Some(text) = &key.text {
                     for c in text.chars() {
-                        if (c.is_ascii_digit() || c == '.' || c == '-') && view.typed.len() < 6 {
+                        let name = field == Field::SquadName;
+                        let fits = if name {
+                            (c.is_ascii_alphanumeric() || c == ' ') && view.typed.len() < 20
+                        } else {
+                            (c.is_ascii_digit() || c == '.' || c == '-') && view.typed.len() < 6
+                        };
+                        if fits {
                             view.typed.push(c);
                         }
                     }
@@ -4389,7 +4465,7 @@ fn pointer(
                 }
             }
             _ => {
-                if let Some(command) = view.command(area) {
+                if let Some(command) = view.command_in(Some(&sim.world), area) {
                     sim.world.submit(command);
                 }
             }
@@ -4411,7 +4487,7 @@ fn nearest<I: Copy>(at: Vec2, drawn: impl Iterator<Item = (I, Vec2)>) -> Option<
 
 fn paint(view: &View, world: &mut World, from: Pos, to: Pos) {
     for p in line(from, to) {
-        if let Some(command) = view.command(Area::single(p)) {
+        if let Some(command) = view.command_in(Some(world), Area::single(p)) {
             world.submit(command);
         }
     }
@@ -5309,6 +5385,8 @@ fn hud(
             | Action::ZoomIn
             | Action::ZoomOut
             | Action::LevelUp
+            | Action::Squad(_)
+            | Action::Edit(Field::SquadName)
             | Action::LevelDown => continue,
             Action::ToggleLabor(labor) => {
                 let Some(label) = view
@@ -5699,6 +5777,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         ],
         Panel::Work => work_lines(&sim.world),
         Panel::Burrows => burrow_lines(&sim.world),
+        Panel::Squads => rows_as_lines(squads::rows(&sim.world, None, None)),
         Panel::Posts => post_lines(&sim.world),
         Panel::Justice => rows_as_lines(justice_rows(&sim.world, None)),
         Panel::Trade => rows_as_lines(trade_rows(&sim.world)),
@@ -5928,6 +6007,10 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
         match view.panel {
             Some(Panel::Work) => return work_rows(&sim.world),
             Some(Panel::Burrows) => return burrow_rows(&sim.world, view.burrow),
+            Some(Panel::Squads) => {
+                let typed = (view.editing == Some(Field::SquadName)).then_some(view.typed.as_str());
+                return squads::rows(&sim.world, view.squad, typed);
+            }
             Some(Panel::Posts) => return post_rows(&sim.world, view.post),
             Some(Panel::Justice) => return justice_rows(&sim.world, view.crime),
             Some(Panel::Trade) => return trade_rows(&sim.world),
@@ -7533,6 +7616,67 @@ mod tests {
     }
 
     #[test]
+    fn squads_are_reachable_by_clicking() {
+        assert!(
+            bar_buttons()
+                .iter()
+                .any(|b| b.0 == Action::Panel(Panel::Squads))
+        );
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1))));
+        for x in 0..2 {
+            sim.world.submit(Command::SpawnCitizen {
+                at: Pos::new(2 + x, 2, 10),
+            });
+        }
+        sim.world.apply_pending();
+        let mut view = test_view();
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::Squads));
+        assert_eq!(view.panel, Some(Panel::Squads));
+        dispatch(&mut view, &mut sim, Action::Squad(squads::Edit::New));
+        sim.world.apply_pending();
+        assert_eq!(sim.world.squads().len(), 1);
+        view.squad = Some(0);
+        let rows = side_rows(&sim, &view);
+        let cells: Vec<Action> = rows.iter().flatten().filter_map(|c| c.0).collect();
+        for want in [
+            Action::Squad(squads::Edit::Remove),
+            Action::Squad(squads::Edit::EquipAll),
+            Action::Squad(squads::Edit::Schedule(squads::Pick::Train)),
+            Action::Squad(squads::Edit::ClearOrder),
+            Action::Tool(Tool::Squad(squads::Aim::Order)),
+            Action::Tool(Tool::Squad(squads::Aim::Station)),
+            Action::Edit(Field::SquadName),
+        ] {
+            assert!(cells.contains(&want), "{want:?} is a button");
+        }
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        dispatch(&mut view, &mut sim, Action::Squad(squads::Edit::Join(id)));
+        sim.world.apply_pending();
+        assert_eq!(sim.world.squad_of(id), Some(0));
+        dispatch(
+            &mut view,
+            &mut sim,
+            Action::Squad(squads::Edit::Schedule(squads::Pick::Train)),
+        );
+        sim.world.apply_pending();
+        assert_eq!(sim.world.squads()[0].schedule, sim::Schedule::Train);
+        view.act(Action::Tool(Tool::Squad(squads::Aim::Order)));
+        let at = Pos::new(5, 5, 10);
+        let order = view
+            .command_in(Some(&sim.world), Area::single(at))
+            .expect("the order tool acts on a click");
+        sim.world.submit(order);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.squads()[0].order, Some(sim::Order::Move(at)));
+        dispatch(&mut view, &mut sim, Action::Squad(squads::Edit::ClearOrder));
+        sim.world.apply_pending();
+        assert_eq!(sim.world.squads()[0].order, None);
+        dispatch(&mut view, &mut sim, Action::Squad(squads::Edit::Remove));
+        sim.world.apply_pending();
+        assert!(sim.world.squads().is_empty());
+    }
+
+    #[test]
     fn burrows_are_reachable_by_clicking() {
         assert!(
             bar_buttons()
@@ -8485,6 +8629,7 @@ mod tests {
             brush: false,
             painted: None,
             burrow: None,
+            squad: None,
             post: None,
             crime: None,
             editing: None,

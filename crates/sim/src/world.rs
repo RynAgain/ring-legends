@@ -41,6 +41,7 @@ mod raid;
 mod rooms;
 mod rulers;
 mod siege;
+mod squads;
 mod stamps;
 mod tavern;
 mod tombs;
@@ -137,6 +138,10 @@ pub use plants::{
 };
 pub use posts::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
+pub use squads::{
+    Arms, Duty, MAX_MEMBERS, MAX_SQUADS, Order, SLOTS, SQUAD_FLEE_AT, Schedule, Squad, Want, Worn,
+    kinds_for, slot_name,
+};
 pub use tavern::{NOTABLE_SCORE, REVEL_EVERY, REVEL_TICKS, Revel, Revelry, Show};
 pub use trees::{
     CROWDED, FELL_TICKS, FELL_TRIPS_PER_PASS, Fell, GROW_PERIOD, GROWN_AT, SAPLING_WOOD,
@@ -192,6 +197,8 @@ pub struct Citizen {
     pub compost: Option<Compost>,
     /// Walking to a place of prayer, or praying there.
     pub pray: Option<Pray>,
+    /// What they wear and their duty to a squad; see [`squads`].
+    pub arms: Arms,
     /// The god they worship and when they last prayed.
     pub faith: Faith,
     /// Walking to a tavern, or passing time there.
@@ -277,6 +284,7 @@ impl Citizen {
             && self.farm.is_none()
             && self.compost.is_none()
             && self.pray.is_none()
+            && self.arms.duty.is_none()
             && self.revel.is_none()
             && self.reading.is_none()
             && self.forage.is_none()
@@ -549,6 +557,7 @@ pub struct World {
     burrows: BTreeMap<BurrowId, Burrow>,
     next_burrow: BurrowId,
     alert: Alert,
+    squads: Vec<Squad>,
     /// The holder of each post, in [`Post::ALL`] order.
     posts: [Option<CitizenId>; Post::ALL.len()],
     /// Crimes done, newest last; see [`justice`].
@@ -688,6 +697,7 @@ impl World {
             burrows: BTreeMap::new(),
             next_burrow: 0,
             alert: Alert::default(),
+            squads: Vec::new(),
             posts: [None; Post::ALL.len()],
             crimes: Vec::new(),
             next_crime: 0,
@@ -849,6 +859,7 @@ impl World {
             // Work first, so a citizen between jobs only breaks off once
             // a need is urgent, not at every pause.
             self.update_alert();
+            self.assign_squads();
             self.assign_work();
             self.assign_housing();
             self.assign_errands();
@@ -941,6 +952,33 @@ impl World {
             Command::SetShelter { shelter } => self.set_shelter(shelter),
             Command::SetAlertLevel { level } => self.set_alert_level(level),
             Command::SetAlertAuto { on } => self.set_alert_auto(on),
+            Command::AddSquad => self.add_squad(),
+            Command::RemoveSquad { squad } => self.remove_squad(squad as usize),
+            Command::RenameSquad { squad, name } => {
+                self.squad_edit(squad as usize, |s| s.name = name.chars().take(20).collect());
+            }
+            Command::JoinSquad { squad, citizen } => self.join_squad(squad as usize, citizen),
+            Command::LeaveSquad { citizen } => self.leave_squad(citizen),
+            Command::SetLoadout { squad, slot, want } => {
+                self.squad_edit(squad as usize, |s| {
+                    if let Some(i) = SLOTS.iter().position(|&x| x == slot) {
+                        s.loadout[i] = want;
+                    }
+                });
+            }
+            Command::SetSchedule { squad, schedule } => {
+                self.squad_edit(squad as usize, |s| s.schedule = schedule);
+            }
+            Command::OrderSquad { squad, order } => {
+                self.squad_edit(squad as usize, |s| s.order = order);
+            }
+            Command::OrderAt { squad, at } => self.order_at(squad as usize, at),
+            Command::EquipSquad { squad } => {
+                self.squad_edit(squad as usize, |s| s.equipping = true)
+            }
+            Command::SquadAnimal { squad, animal, on } => {
+                self.squad_animal(squad as usize, animal, on)
+            }
             Command::AddBurrow => self.add_burrow(),
             Command::RemoveBurrow { burrow } => self.remove_burrow(burrow),
             Command::PaintBurrow { burrow, area, on } => self.paint_burrow(burrow, area, on),
@@ -1506,6 +1544,10 @@ impl World {
                 self.work_pray(cid);
                 continue;
             }
+            if citizen.arms.duty.is_some() {
+                self.work_duty(cid);
+                continue;
+            }
             if citizen.revel.is_some() {
                 self.work_revel(cid);
                 continue;
@@ -1742,6 +1784,7 @@ impl World {
         self.drop_perch(cid);
         self.drop_care(cid);
         self.drop_pray(cid);
+        self.drop_duty(cid);
         self.drop_revel(cid);
         self.drop_reading(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
@@ -2491,6 +2534,61 @@ impl World {
                 if let Some(s) = f.seed {
                     h.pos(s.from);
                     h.write(u64::from(s.carrying));
+                }
+            }
+        }
+        for s in &self.squads {
+            h.write(s.members.len() as u64 | (s.animals.len() as u64) << 8);
+            for m in &s.members {
+                h.write(u64::from(m.index()));
+            }
+            for a in &s.animals {
+                h.write(u64::from(a.index()));
+            }
+            h.write(s.name.len() as u64);
+            for want in s.loadout {
+                h.write(match want {
+                    Want::Nothing => 0,
+                    Want::Any => 1,
+                    Want::Kind(k) => 2 + k as u64,
+                });
+            }
+            match s.schedule {
+                Schedule::Off => h.write(0),
+                Schedule::Train => h.write(1),
+                Schedule::Patrol(b) => h.write(2 | u64::from(b) << 8),
+                Schedule::Station(p) => {
+                    h.write(3);
+                    h.pos(p);
+                }
+            }
+            match s.order {
+                None => h.write(0),
+                Some(Order::Kill(r)) => h.write(1 | u64::from(r.index()) << 8),
+                Some(Order::Move(p)) => {
+                    h.write(2);
+                    h.pos(p);
+                }
+            }
+            h.write(u64::from(s.equipping));
+        }
+        for (_, c) in self.citizens.iter() {
+            for w in &c.arms.worn {
+                h.write(w.kind as u64 | u64::from(w.quality as u8) << 8);
+            }
+            match c.arms.duty {
+                None => {}
+                Some(Duty::Fetch { item, at }) => {
+                    h.write(1 | u64::from(item.index()) << 8);
+                    h.pos(at);
+                }
+                Some(Duty::Go { at, left }) => {
+                    h.write(2 | u64::from(left) << 8);
+                    h.pos(at);
+                }
+                Some(Duty::Drill { at, left }) => {
+                    h.write(3 | u64::from(left) << 8);
+                    h.pos(at);
                 }
             }
         }

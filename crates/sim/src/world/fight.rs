@@ -10,7 +10,7 @@
 
 use std::collections::BTreeSet;
 
-use super::blows::{DOWN_AT, Stats, Strike, Who, resolve};
+use super::blows::{BOW_RANGE, DOWN_AT, Stats, Strike, Who, resolve};
 use super::raid::{LORE_DREAD, Loot, RAID_GRACE, RAID_LOAD};
 use super::{AlertLevel, CitizenId, MOVE_TICKS, RaiderId, World};
 use crate::ArmyPlan;
@@ -36,6 +36,8 @@ pub const STRIKE_TICKS: u64 = 8;
 const RAIDER_THINK: u64 = 5;
 /// What a realm thinks less of the colony for each of its raiders slain.
 const RAIDER_SLAIN_STANDING: i8 = 1;
+/// An unsquadded citizen with this much harm runs rather than fights.
+const LIGHT_WOUND: u8 = 2;
 const BOOK_SALT: u64 = 0x1f83_d9ab_fb41_bd6b;
 const BLOW_SALT: u64 = 0x5be0_cd19_137e_2179;
 
@@ -79,6 +81,7 @@ impl World {
         }
         let foes: Vec<(RaiderId, Pos)> = self.raiders.iter().map(|(id, r)| (id, r.pos)).collect();
         let fighters = self.citizens_react(&foes);
+        self.war_animals_bite(&foes);
         self.trade_blows(&foes, &fighters);
         self.raiders_decide();
         self.raiders_move();
@@ -99,10 +102,11 @@ impl World {
     /// Citizens with raiders in sight fight or run. Returns those who
     /// fight.
     fn citizens_react(&mut self, foes: &[(RaiderId, Pos)]) -> Vec<CitizenId> {
+        let ranks = self.squad_ranks();
         let defenders: Vec<Pos> = self
             .citizens
             .iter()
-            .filter(|&(id, _)| self.can_fight(id))
+            .filter(|&(id, _)| self.can_fight(id) || ranks.contains_key(&id))
             .map(|(_, c)| c.pos)
             .collect();
         let mut fighting = Vec::new();
@@ -116,12 +120,27 @@ impl World {
                 .map(|&(_, p)| p)
                 .filter(|&p| near(at, p))
                 .collect();
-            if close.is_empty() || self.stage_of(cid) == LifeStage::Baby {
+            let squad = ranks.get(&cid).copied();
+            let hunted: Vec<(RaiderId, Pos)> = squad
+                .flatten()
+                .and_then(|r| foes.iter().find(|&&(id, _)| id == r))
+                .into_iter()
+                .copied()
+                .collect();
+            if (close.is_empty() && hunted.is_empty()) || self.stage_of(cid) == LifeStage::Baby {
                 continue;
             }
             let friends = defenders.iter().filter(|&&p| near(at, p)).count();
-            let able = self.can_fight(cid);
-            let fights = able && (friends >= close.len() || self.alert.level == AlertLevel::Fight);
+            let able = if squad.is_some() {
+                self.squad_can_fight(cid)
+            } else {
+                self.can_fight(cid)
+                    && self.citizens.get(cid).expect("live").body.harm() < LIGHT_WOUND
+            };
+            let fights = able
+                && (squad.is_some()
+                    || friends >= close.len()
+                    || self.alert.level == AlertLevel::Fight);
             if !fights && self.holds_still(cid, able) {
                 continue;
             }
@@ -135,7 +154,7 @@ impl World {
             }
             if fights {
                 fighting.push(cid);
-                self.close_in(cid, foes);
+                self.close_in(cid, if hunted.is_empty() { foes } else { &hunted });
             } else if self.tree_at(at) {
                 self.citizens.get_mut(cid).expect("live").path.clear();
                 self.reach_up(cid);
@@ -180,9 +199,11 @@ impl World {
 
     /// Walks a fighting citizen to the nearest raider.
     fn close_in(&mut self, cid: CitizenId, foes: &[(RaiderId, Pos)]) {
+        let at = self.citizens.get(cid).expect("live").pos;
+        let shooting = self.citizen_kit(cid).shoots()
+            && foes.iter().any(|&(_, p)| self.clear_line(at, p, BOW_RANGE));
         let c = self.citizens.get_mut(cid).expect("live");
-        let at = c.pos;
-        if foes.iter().any(|&(_, p)| beside(at, p)) {
+        if shooting || foes.iter().any(|&(_, p)| beside(at, p)) {
             c.path.clear();
             return;
         }
@@ -272,15 +293,30 @@ impl World {
                 continue;
             }
             let at = self.citizens.get(cid).expect("live").pos;
-            if let Some(&(id, _)) = foes.iter().find(|&&(_, p)| beside(at, p)) {
-                let kit = self.citizen_kit(cid);
+            let kit = self.citizen_kit(cid);
+            let shot = kit.shoots();
+            let ordered = self.kill_order_of(cid);
+            let hit = |&&(id, p): &&(RaiderId, Pos)| {
+                if shot {
+                    self.clear_line(at, p, BOW_RANGE)
+                } else {
+                    beside(at, p)
+                }
+                .then_some(id)
+            };
+            let target = foes
+                .iter()
+                .find(|&&(id, p)| Some(id) == ordered && hit(&&(id, p)).is_some())
+                .map(|&(id, _)| id)
+                .or_else(|| foes.iter().find_map(|f| hit(&f)));
+            if let Some(id) = target {
                 let against = self.raider_kit(id);
                 strikes.push(Strike {
                     by: Who::Citizen(cid),
                     at: Who::Raider(id),
                     result: resolve(&mut rng, self.citizen_stats(cid), &kit, &against),
                     weapon: kit.weapon,
-                    shot: false,
+                    shot,
                 });
             }
         }
