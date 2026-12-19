@@ -5465,25 +5465,33 @@ mod tests {
             picked |= sim.world.stock(material::BERRIES) > 0;
         }
         let ripe = &sim.world.plants()[&bush];
-        assert!(hud::plant_text(&sim.world, ripe).contains("berry bush"));
+        assert!(hud::plant_text(&sim.world, bush, ripe).contains("berry bush"));
         assert!(picked, "a citizen picked berries from the marked bush");
-        let text = hud::plant_text(&sim.world, &sim.world.plants()[&tree]);
+        let text = hud::plant_text(&sim.world, tree, &sim.world.plants()[&tree]);
         assert!(text.contains("apple tree"));
-        while sim.world.season() != sim::Season::Summer || sim.world.day() < 12 {
+        while !sim.world.plants()[&tree].ripe {
             sim.world.step();
         }
-        let text = hud::plant_text(&sim.world, &sim.world.plants()[&tree]);
+        let text = hud::plant_text(&sim.world, tree, &sim.world.plants()[&tree]);
         assert!(
-            text.contains("ripe") && text.contains("fruit falls in autumn"),
+            text.contains("ripe") && text.contains("picked by climbing"),
             "{text}"
         );
-        while sim.world.season() != sim::Season::Autumn {
+        assert!(!text.contains("ladder"), "{text}");
+        let mut up = String::new();
+        while sim.world.season() == sim::Season::Summer && sim.world.stock(material::APPLES) == 0 {
             sim.world.step();
+            for (id, c) in sim.world.citizens().iter() {
+                if c.perch.is_some() {
+                    up = hud::doing(&sim.world, id, c);
+                }
+            }
         }
-        for _ in 0..500 {
-            sim.world.step();
-        }
-        assert!(sim.world.stock(material::APPLES) > 0, "the apples fell");
+        assert_eq!(up, "Up a tree");
+        assert!(
+            sim.world.stock(material::APPLES) > 0,
+            "the apples were picked"
+        );
         view.act(Action::Pick(Tool::Gather(false)));
         assert_eq!(view.tool, Tool::Gather(false));
         sim.world

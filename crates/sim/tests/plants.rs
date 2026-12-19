@@ -45,15 +45,6 @@ fn gather(w: &mut World, at: Pos, on: bool) {
     w.apply_pending();
 }
 
-/// The Gather zone over the whole surface.
-fn gather_all(w: &mut World) {
-    w.submit(Command::SetGather {
-        area: Area::new(Pos::new(0, 0, Z), Pos::new(15, 15, Z)),
-        on: true,
-    });
-    w.apply_pending();
-}
-
 fn run_to(w: &mut World, tick: u64) {
     while w.tick() < tick {
         w.step();
@@ -237,17 +228,6 @@ fn clearing_the_zone_stops_the_picker() {
     run_to(&mut w, MIDSUMMER + 2000);
     assert_eq!(berries(&w), 0);
     assert!(w.gather_zone().is_empty());
-}
-
-#[test]
-fn fruit_is_not_picked_off_the_tree() {
-    let mut w = surface();
-    put(&mut w, BUSH, PlantKind::Pear);
-    gather_all(&mut w);
-    run_to(&mut w, AUTUMN - 250);
-    assert!(w.plants()[&BUSH].ripe, "ripe to see");
-    assert_eq!(fruit(&w, PlantKind::Pear), 0, "but out of reach");
-    assert!(w.plants()[&BUSH].picker.is_none());
 }
 
 #[test]

@@ -138,7 +138,7 @@ impl World {
         let climb = citizen.climb.expect("called for climbers");
         let (at, busy) = (
             citizen.pos,
-            citizen.job.is_some() || citizen.build.is_some(),
+            citizen.job.is_some() || citizen.build.is_some() || citizen.forage.is_some(),
         );
         if climb.up {
             if busy {
@@ -202,10 +202,12 @@ impl World {
 
     /// A worker up on a step with nothing left to do there climbs down.
     pub(super) fn settle_climb_if_done(&mut self, cid: CitizenId) {
-        let done = self
-            .citizens
-            .get(cid)
-            .is_some_and(|c| c.climb.is_some_and(|k| k.up) && c.job.is_none() && c.build.is_none());
+        let done = self.citizens.get(cid).is_some_and(|c| {
+            c.climb.is_some_and(|k| k.up)
+                && c.job.is_none()
+                && c.build.is_none()
+                && c.forage.is_none()
+        });
         if done {
             self.settle_climb(cid);
         }
