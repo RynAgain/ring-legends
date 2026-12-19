@@ -221,6 +221,7 @@ impl World {
             self.send_visitors();
             self.make_demand();
             self.send_raid();
+            self.send_threats();
         }
         if self.tick.is_multiple_of(YEAR_TICKS) {
             let kept: Vec<PersonId> = self
@@ -395,6 +396,7 @@ impl World {
         };
         let mut taken: Vec<PersonId> = self.citizens.iter().filter_map(|(_, c)| c.person).collect();
         taken.extend(&self.exiled);
+        taken.extend(self.kidnapped.iter().map(|c| c.person));
         let party = self.people.party(usize::from(count), &mut rng, &taken);
         for i in 0..usize::from(count) {
             let citizen = self.add_citizen(at, party.get(i).copied());

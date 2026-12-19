@@ -1120,6 +1120,19 @@ pub enum Event {
         at: Pos,
         count: u16,
     },
+    /// A sneaking band was seen, or an ambush sprang.
+    SneakSeen {
+        from: SettlementId,
+        at: Pos,
+        threat: crate::Threat,
+        count: u16,
+    },
+    /// Snatchers carried a child off.
+    ChildTaken {
+        person: crate::PersonId,
+        from: SettlementId,
+        at: Pos,
+    },
     /// A siege army has a new way of getting in: digging toward `aim`,
     /// laying ladders or waiting to starve the colony out.
     SiegePlan {

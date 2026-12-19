@@ -55,7 +55,7 @@ pub use ley::{Alignment, LeyNode, alignment, corruption_word, ley_word};
 pub use lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Library, Lore, Ruin, War, Work};
 pub use map::{CHUNK, Map};
 pub use mind::{Attribute, Facet, Mind, TASTES};
-pub use party::{Party, PartyId, Purpose, Shelter, VisitorKind};
+pub use party::{Party, PartyId, Purpose, Shelter, Threat, VisitorKind};
 pub use people::{
     Allegiance, DAY_TICKS, DAYS_PER_YEAR, Folk, Gone, HISTORY_LENGTHS, HISTORY_YEARS, Home,
     LifeStage, PREGNANCY_TICKS, Person, PersonId, Register, Sex, TOWN_ROOM, YEAR_TICKS,
@@ -117,6 +117,7 @@ pub use world::{
 };
 pub use world::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
 pub use world::{BookOffer, JOIN_ONE_IN, Stay, VISIT_DAYS};
+pub use world::{Captive, Sneak};
 pub use world::{Crime, CrimeKind, Fate, JAIL_CHOICES, Jail, Verdict};
 pub use world::{
     DISSOLVE_BELOW, FORM_MEMBERS, GUILD_DAYS, Guild, HALL_FAILED_MOOD, HALL_LEVELS, HALL_MET_MOOD,

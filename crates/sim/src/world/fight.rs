@@ -19,7 +19,7 @@ use crate::lore::Cause;
 use crate::path::for_each_step;
 use crate::people::{Allegiance, Home, PersonId};
 use crate::worldgen::deeds;
-use crate::{Event, Gone, Item, ItemKind, LifeStage, Pos, Quality, Rng};
+use crate::{Event, Gone, Item, ItemKind, LifeStage, Pos, Quality, Rng, Threat};
 
 /// Health of a citizen or raider.
 pub const HEALTH: u8 = 10;
@@ -79,7 +79,13 @@ impl World {
         if self.raiders.is_empty() {
             return;
         }
-        let foes: Vec<(RaiderId, Pos)> = self.raiders.iter().map(|(id, r)| (id, r.pos)).collect();
+        self.sneak_tick();
+        let foes: Vec<(RaiderId, Pos)> = self
+            .raiders
+            .iter()
+            .filter(|(_, r)| !self.raider_hidden(r.band))
+            .map(|(id, r)| (id, r.pos))
+            .collect();
         let fighters = self.citizens_react(&foes);
         self.war_animals_bite(&foes);
         self.trade_blows(&foes, &fighters);
@@ -269,6 +275,7 @@ impl World {
                 continue;
             }
             let kit = self.raider_kit(id);
+            let band = r.band;
             let target = if kit.shoots() {
                 self.shot_at(at, &targets)
             } else {
@@ -279,10 +286,12 @@ impl World {
             };
             if let Some(cid) = target {
                 let against = self.citizen_kit(cid);
+                let result = resolve(&mut rng, Stats::RAIDER, &kit, &against);
+                let result = self.opening_blow(band, result, &mut rng);
                 strikes.push(Strike {
                     by: Who::Raider(id),
                     at: Who::Citizen(cid),
-                    result: resolve(&mut rng, Stats::RAIDER, &kit, &against),
+                    result,
                     weapon: kit.weapon,
                     shot: kit.shoots(),
                 });
@@ -437,8 +446,20 @@ impl World {
                         let done = b.routed || b.army.plan == ArmyPlan::Retreat;
                         (b.army.age, b.stay(), done)
                     });
-            let leaving =
-                r.loot.is_some() || r.down() || routed || age >= stay || self.outnumbered(pos);
+            let sneak = self
+                .bands
+                .iter()
+                .find(|b| b.party == band)
+                .and_then(|b| b.sneak);
+            let hidden = sneak.is_some_and(|s| s.hidden);
+            if hidden && !routed && sneak.is_some_and(|s| s.threat == Threat::Ambush) {
+                continue;
+            }
+            let leaving = r.loot.is_some()
+                || r.down()
+                || routed
+                || age >= stay
+                || (!hidden && self.outnumbered(pos));
             let r = self.raiders.get_mut(id).expect("live");
             if leaving && !r.leaving {
                 r.path.clear();
@@ -446,6 +467,8 @@ impl World {
             r.leaving = leaving;
             if leaving {
                 self.head_for_edge(id, age >= stay + RAID_GRACE);
+            } else if let Some(s) = sneak {
+                self.sneak_hunt(id, s.threat);
             } else if !self.take_loot(id) && self.raiders.get(id).expect("live").path.is_empty() {
                 self.pick_target(id);
             }
@@ -684,6 +707,7 @@ pub(super) mod tests {
             hazards: Vec::new(),
             siege: None,
             reserve: Vec::new(),
+            sneak: None,
         });
         w
     }
