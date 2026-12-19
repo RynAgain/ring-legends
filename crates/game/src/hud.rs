@@ -642,6 +642,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (ZoneKind::Temple, _) => ", temple",
             (ZoneKind::Tavern, _) => ", tavern",
             (ZoneKind::Jail, _) => ", jail cells",
+            (ZoneKind::Guildhall, _) => ", guildhall",
         };
     } else if world.furniture().get(&p) == Some(&Furniture::Bed) {
         s += " (not in a bedroom or dormitory, so unused)";
@@ -1002,6 +1003,7 @@ fn room_word(kind: sim::ZoneKind) -> &'static str {
         sim::ZoneKind::Temple => "temple",
         sim::ZoneKind::Tavern => "tavern",
         sim::ZoneKind::Jail => "jail",
+        sim::ZoneKind::Guildhall => "guildhall",
     }
 }
 
@@ -1025,6 +1027,35 @@ pub(crate) fn demand_line(world: &World, d: &sim::Demand) -> String {
         ask_words(d.ask),
         if days == 1 { "" } else { "s" }
     )
+}
+
+/// A guild, its members and what it waits for.
+pub(crate) fn guild_line(world: &World, g: &sim::Guild) -> String {
+    let name = format!("{} ({})", g.name(), g.members.len());
+    match g.deadline {
+        Some(due) => {
+            let days = due.saturating_sub(world.tick()) / sim::DAY_TICKS;
+            format!(
+                "{name} wants a guildhall of {} tiles: {days} day{} left",
+                g.tiles,
+                if days == 1 { "" } else { "s" }
+            )
+        }
+        None if g.hall => format!("{name}: guildhall stands, members work faster"),
+        None => format!("{name}: resting"),
+    }
+}
+
+/// What failing a guild's demand costs, said before it is judged.
+pub(crate) fn guild_cost(g: &sim::Guild) -> Option<String> {
+    g.deadline.map(|_| {
+        format!(
+            "Unmet by the deadline the members sulk ({}); built, they cheer (+{}) and work {} levels better",
+            sim::HALL_FAILED_MOOD,
+            sim::HALL_MET_MOOD,
+            sim::HALL_LEVELS
+        )
+    })
 }
 
 /// What failing the demand costs, said before it is judged.

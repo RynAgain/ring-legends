@@ -65,6 +65,10 @@ pub enum ThoughtKind {
     HeardGreatShow,
     /// Held in a cell.
     Jailed,
+    /// The guild got its hall.
+    GuildhallBuilt,
+    /// The guild asked for a hall and the colony let it lapse.
+    GuildSlighted,
 }
 
 impl ThoughtKind {
@@ -94,6 +98,8 @@ impl ThoughtKind {
             ThoughtKind::HeardFineShow => 4,
             ThoughtKind::HeardGreatShow => 7,
             ThoughtKind::Jailed => -4,
+            ThoughtKind::GuildhallBuilt => super::guilds::HALL_MET_MOOD,
+            ThoughtKind::GuildSlighted => super::guilds::HALL_FAILED_MOOD,
         }
     }
 
@@ -114,6 +120,8 @@ impl ThoughtKind {
             ThoughtKind::KinDied => 10 * DAY_TICKS,
             ThoughtKind::DemandMet => 4 * DAY_TICKS,
             ThoughtKind::DemandFailed => 6 * DAY_TICKS,
+            ThoughtKind::GuildhallBuilt => 4 * DAY_TICKS,
+            ThoughtKind::GuildSlighted => 6 * DAY_TICKS,
             ThoughtKind::RivalNearby => 2 * BOND_PERIOD,
             _ => 2 * MOOD_PERIOD,
         }
@@ -149,6 +157,8 @@ impl ThoughtKind {
             ThoughtKind::HeardFineShow => "moved by a fine performance",
             ThoughtKind::HeardGreatShow => "thrilled by a great performance",
             ThoughtKind::Jailed => "locked in a cell",
+            ThoughtKind::GuildhallBuilt => "proud of the new guildhall",
+            ThoughtKind::GuildSlighted => "sore that the guild got no hall",
         }
     }
 }

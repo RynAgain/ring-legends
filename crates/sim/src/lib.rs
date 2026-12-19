@@ -104,6 +104,10 @@ pub use world::{
 };
 pub use world::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
 pub use world::{Crime, CrimeKind, Fate, JAIL_CHOICES, Jail, Verdict};
+pub use world::{
+    DISSOLVE_BELOW, FORM_MEMBERS, GUILD_DAYS, Guild, HALL_FAILED_MOOD, HALL_LEVELS, HALL_MET_MOOD,
+    SKILLED_LEVEL,
+};
 pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
 pub use world::{
     HOSTILE_STANDING, PEACE_STANDING, REQUEST_DAYS, REQUEST_MET_STANDING, REQUEST_MISSED_STANDING,

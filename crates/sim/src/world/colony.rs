@@ -67,6 +67,7 @@ impl World {
     /// from their skill and age.
     pub(super) fn work_ticks(&self, cid: CitizenId, labor: Labors, base: u32) -> u32 {
         let level = self.citizens.get(cid).map_or(0, |c| c.skills.level(labor));
+        let level = (level + self.guild_bonus(cid, labor)).min(crate::MAX_LEVEL);
         let ticks = crate::work_ticks(base, level, self.who_of(cid));
         let speed = self
             .citizens
@@ -235,6 +236,7 @@ impl World {
         self.live_together(&mut Rng::mixed(self.tick ^ LIFE_SALT));
         self.succeed_rulers();
         self.judge_demand();
+        self.judge_guilds();
     }
 
     /// Children who turned adult this year take up the usual labors.
