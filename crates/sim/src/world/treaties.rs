@@ -3,7 +3,7 @@
 //! and brings the town's answer back when they walk onto the map again. A caravan is a trader from a town
 //! the colony trades with, carrying a small load of goods.
 
-use super::{CitizenId, World};
+use super::{CitizenId, Post, World};
 use crate::{
     Event, FactionId, Happened, Home, LifeStage, Party, Pos, Purpose, Rng, SettlementId, Treaty,
     TreatyKind, material,
@@ -152,7 +152,9 @@ impl World {
             let standing = self.world_map.standing[usize::from(faction)];
             let mut rng =
                 Rng::mixed(self.tick ^ ENVOY_SALT ^ u64::from(party.id).wrapping_mul(0x9E37_79B9));
-            party.agreed = Some(rng.chance(kind.odds(standing)));
+            let odds = kind.odds(standing);
+            let pull = if odds > 0.0 { self.leader_pull() } else { 0.0 };
+            party.agreed = Some(rng.chance((odds + pull).min(1.0)));
             self.add_standing(faction, ENVOY_GOODWILL);
         }
         party.turn_back(&self.world_map);
@@ -183,15 +185,23 @@ impl World {
 
     /// A caravan drops its goods where it walked on, and starts home.
     pub(super) fn caravan_arrives(&mut self, party: &mut Party, at: Pos) {
-        for (material, amount) in CARAVAN_LOAD {
+        let traded = self.has_post(Post::Broker);
+        for (material, amount) in CARAVAN_LOAD.into_iter().filter(|_| traded) {
             self.goods_version += 1;
             self.drop_goods(at, material, amount);
         }
         let faction = self.world_map.settlements[usize::from(party.from)].faction;
         self.add_standing(faction, CARAVAN_GOODWILL);
-        self.events.push(Event::CaravanArrived {
-            from: party.from,
-            at,
+        self.events.push(if traded {
+            Event::CaravanArrived {
+                from: party.from,
+                at,
+            }
+        } else {
+            Event::CaravanTurnedAway {
+                from: party.from,
+                at,
+            }
         });
         party.turn_back(&self.world_map);
     }

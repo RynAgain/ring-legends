@@ -29,8 +29,9 @@ use render::{CitizenLook, Goods, ItemLook, Mark, Outfit, PlantLook, PlotLook, TI
 use sim::{
     AnimalId, AnimalOrder, Area, BUILD_TICKS, CHUNK, CitizenId, Command, CropKind, DigKind,
     DigOrder, Event, Furniture, Housing, HousingRule, ItemKind, Labors, LifeStage, Link,
-    MOVE_TICKS, Map, Mech, MechKind, Need, Piece, Pos, Priority, Product, Quality, Recipe, Season,
-    Select, Shape, Species, Stage, Stamp, TreatyKind, WorkshopKind, World, ZoneKind, material,
+    MOVE_TICKS, Map, Mech, MechKind, Need, Piece, Pos, Post, Priority, Product, Quality, Recipe,
+    Season, Select, Shape, Species, Stage, Stamp, TreatyKind, WorkshopKind, World, ZoneKind,
+    material,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -446,6 +447,8 @@ enum Panel {
     Work,
     /// Burrows, and which citizen is held to which.
     Burrows,
+    /// The colony's posts, their holders, and who to appoint.
+    Posts,
     /// The world's history, by year, with names that open pages.
     History,
     /// The news log, its filters and which news pauses the game.
@@ -673,7 +676,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 50] = [
+const KEYS: [(When, KeyCode, Action, &str); 51] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -787,6 +790,12 @@ const KEYS: [(When, KeyCode, Action, &str); 50] = [
         KeyCode::F7,
         Action::Panel(Panel::Burrows),
         "Show or hide the burrows: areas citizens are held to",
+    ),
+    (
+        When::Always,
+        KeyCode::Digit4,
+        Action::Panel(Panel::Posts),
+        "Show or hide the posts: leader, manager and the rest",
     ),
     (
         When::Always,
@@ -1096,6 +1105,12 @@ enum Action {
     RemoveBurrow(u32),
     /// Next burrow for a citizen: none, then each in turn.
     CycleBurrow(CitizenId),
+    /// Picks the post the panel appoints to.
+    PickPost(Post),
+    /// Names a citizen to a post.
+    Appoint(Post, CitizenId),
+    /// Empties a post.
+    Dismiss(Post),
     NextStamp,
     RotateStamp,
     MirrorStamp,
@@ -1367,6 +1382,8 @@ struct View {
     painted: Option<Pos>,
     /// The burrow the burrow tools paint and the panel shows.
     burrow: Option<u32>,
+    /// The post the posts panel appoints to.
+    post: Option<Post>,
     editing: Option<Field>,
     typed: String,
     /// Text entry used this frame's keys, so hotkeys ignore them.
@@ -1644,6 +1661,7 @@ impl View {
                 self.typed.clear();
             }
             Action::PickBurrow(id) => self.burrow = Some(id),
+            Action::PickPost(post) => self.post = Some(post),
             Action::ZoomIn => self.zoom_notches += 1.0,
             Action::ZoomOut => self.zoom_notches -= 1.0,
             Action::LevelUp | Action::LevelDown => {}
@@ -1662,6 +1680,8 @@ impl View {
             | Action::NewBurrow
             | Action::RemoveBurrow(_)
             | Action::CycleBurrow(_)
+            | Action::Appoint(..)
+            | Action::Dismiss(_)
             | Action::CycleHousing
             | Action::AssignRoom
             | Action::MoreOrders
@@ -1734,6 +1754,8 @@ impl View {
                 Some(Command::SetDoctor { citizen, on })
             }
             Action::WorkCell(citizen, labor) => work_cell_command(world, citizen, labor),
+            Action::Appoint(post, citizen) => Some(Command::Appoint { post, citizen }),
+            Action::Dismiss(post) => Some(Command::Dismiss { post }),
             Action::NewBurrow => Some(Command::AddBurrow),
             Action::RemoveBurrow(burrow) => Some(Command::RemoveBurrow { burrow }),
             Action::CycleBurrow(citizen) => {
@@ -1942,6 +1964,7 @@ impl View {
             Action::Panel(p) => self.panel == Some(p),
             Action::SelectCitizen(id) => self.selected == Some(id),
             Action::PickBurrow(id) => self.burrow == Some(id),
+            Action::PickPost(post) => self.post == Some(post),
             Action::ToggleBlueprint => self.blueprint,
             Action::ToggleBrush => self.brush,
             Action::Edit(field) => self.editing == Some(field),
@@ -1977,6 +2000,8 @@ impl View {
             | Action::NewBurrow
             | Action::RemoveBurrow(_)
             | Action::CycleBurrow(_)
+            | Action::Appoint(..)
+            | Action::Dismiss(_)
             | Action::NextStamp
             | Action::RotateStamp
             | Action::MirrorStamp
@@ -2619,6 +2644,7 @@ fn panel_buttons() -> Vec<(Action, &'static str)> {
         (Action::Panel(Panel::World), "World"),
         (Action::Panel(Panel::Work), "Work"),
         (Action::Panel(Panel::Burrows), "Burrows"),
+        (Action::Panel(Panel::Posts), "Posts"),
         (Action::Panel(Panel::History), "History"),
         (Action::Panel(Panel::News), "News"),
     ]
@@ -2744,6 +2770,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         brush: false,
         painted: None,
         burrow: None,
+        post: None,
         editing: None,
         typed: String::new(),
         keys_taken: false,
@@ -4042,6 +4069,11 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
             name(citizen),
             world.world_map().settlements[usize::from(town)].name
         ),
+        Event::CaravanTurnedAway { from, at } => format!(
+            "A caravan from {} found no broker and left {}",
+            world.world_map().settlements[usize::from(from)].name,
+            place(at)
+        ),
         Event::CaravanArrived { from, at } => format!(
             "A caravan from {} left goods {}",
             world.world_map().settlements[usize::from(from)].name,
@@ -4765,6 +4797,9 @@ fn hud(
             | Action::WorkCell(..)
             | Action::NewBurrow
             | Action::PickBurrow(_)
+            | Action::PickPost(_)
+            | Action::Appoint(..)
+            | Action::Dismiss(_)
             | Action::RemoveBurrow(_)
             | Action::CycleBurrow(_)
             | Action::PriorityDown
@@ -5079,6 +5114,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         ],
         Panel::Work => work_lines(&sim.world),
         Panel::Burrows => burrow_lines(&sim.world),
+        Panel::Posts => post_lines(&sim.world),
         Panel::History => Vec::new(),
         Panel::News => news_lines(&sim.watch),
         Panel::Settings => settings_lines(&feel::Feel::default()),
@@ -5205,6 +5241,7 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
         match view.panel {
             Some(Panel::Work) => return work_rows(&sim.world),
             Some(Panel::Burrows) => return burrow_rows(&sim.world, view.burrow),
+            Some(Panel::Posts) => return post_rows(&sim.world, view.post),
             Some(Panel::History) => return history_rows(&sim.world, view),
             Some(Panel::News) => return news_rows(&sim.watch),
             Some(Panel::Settings) => return settings_rows(&view.feel),
@@ -5358,6 +5395,58 @@ fn burrow_rows(world: &World, picked: Option<u32>) -> Vec<PanelRow> {
         ]);
     }
     rows
+}
+
+/// Each post with its holder and a remove button, then the citizens
+/// to appoint to the post picked.
+fn post_rows(world: &World, picked: Option<Post>) -> Vec<PanelRow> {
+    let current = picked.unwrap_or(Post::ALL[0]);
+    let mut rows: Vec<PanelRow> = vec![vec![(None, "Posts (4)".to_string())]];
+    for post in Post::ALL {
+        let mark = if post == current { "> " } else { "" };
+        let who = world
+            .holder(post)
+            .and_then(|id| world.citizens().get(id))
+            .map_or("empty".to_string(), |c| hud::citizen_name(world, c));
+        let mut row = vec![(
+            Some(Action::PickPost(post)),
+            format!("{mark}{}: {who}", post.name()),
+        )];
+        if world.has_post(post) {
+            row.push((Some(Action::Dismiss(post)), "Remove".to_string()));
+        }
+        rows.push(row);
+    }
+    rows.push(vec![(None, format!("Appoint {}", current.name()))]);
+    rows.push(vec![(None, current.unlocks().to_string())]);
+    let mut all: Vec<_> = world
+        .citizens()
+        .iter()
+        .filter(|(id, _)| world.can_appoint(*id))
+        .collect();
+    all.sort_by_key(|(_, c)| c.arrived);
+    for (id, c) in all {
+        let held = world
+            .post_of(id)
+            .map_or(String::new(), |p| format!(" ({})", p.name()));
+        rows.push(vec![(
+            Some(Action::Appoint(current, id)),
+            format!("{}{held}", hud::citizen_name(world, c)),
+        )]);
+    }
+    rows
+}
+
+fn post_lines(world: &World) -> Vec<(Option<Action>, String)> {
+    post_rows(world, None)
+        .into_iter()
+        .map(|row| {
+            (
+                None,
+                row.into_iter().map(|c| c.1).collect::<Vec<_>>().join(" "),
+            )
+        })
+        .collect()
 }
 
 /// The burrow the tools paint: the one picked, else the newest.
@@ -7342,6 +7431,7 @@ mod tests {
             brush: false,
             painted: None,
             burrow: None,
+            post: None,
             editing: None,
             typed: String::new(),
             keys_taken: false,

@@ -43,6 +43,8 @@ pub enum Kind {
     Death,
     /// A citizen lost control.
     Broke,
+    /// A post lost its holder.
+    PostEmpty,
     /// Miners broke into a cavern.
     Cavern,
     /// A deed in a town the colony knows, heard from afar.
@@ -55,7 +57,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 13] = [
+    pub const ALL: [Kind; 14] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::RaidLeft,
@@ -64,6 +66,7 @@ impl Kind {
         Kind::FireStarted,
         Kind::Death,
         Kind::Broke,
+        Kind::PostEmpty,
         Kind::Cavern,
         Kind::Afar,
         Kind::Needs,
@@ -92,6 +95,7 @@ impl Kind {
             Kind::FireStarted => "Fire started",
             Kind::Death => "Deaths",
             Kind::Broke => "Breakdowns",
+            Kind::PostEmpty => "Post empty",
             Kind::Cavern => "Caverns",
             Kind::Afar => "Word from afar",
             Kind::Needs => "Needs",
@@ -437,6 +441,14 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             };
             (kind, format!("Died of {}", died_of(cause)), Some(at))
         }
+        Event::PostEmpty { post } => (
+            Kind::PostEmpty,
+            format!(
+                "The {} is gone and the post is empty",
+                post.name().to_lowercase()
+            ),
+            None,
+        ),
         Event::CitizenSpiritedAway { at, .. } => (Kind::Death, SPIRITED.to_owned(), Some(at)),
         Event::Tantrum { at, broke, .. } => (
             Kind::Broke,

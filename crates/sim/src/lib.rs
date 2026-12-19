@@ -97,4 +97,5 @@ pub use world::{
 };
 pub use world::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
 pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
+pub use world::{Post, UNMANAGED_ORDERS, blurred};
 pub use worldgen::Worldgen;

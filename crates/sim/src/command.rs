@@ -295,6 +295,16 @@ pub enum Command {
         citizen: CitizenId,
         labors: Labors,
     },
+    /// Names a citizen to a post, taking them from any other post and
+    /// the post from its holder.
+    Appoint {
+        post: crate::Post,
+        citizen: CitizenId,
+    },
+    /// Empties a post.
+    Dismiss {
+        post: crate::Post,
+    },
     /// Marks a citizen to treat the hurt, or not.
     SetDoctor {
         citizen: CitizenId,
@@ -826,6 +836,15 @@ pub enum Event {
     CaravanArrived {
         from: SettlementId,
         at: Pos,
+    },
+    /// A caravan found no broker to trade with and left its goods.
+    CaravanTurnedAway {
+        from: SettlementId,
+        at: Pos,
+    },
+    /// A post's holder died or left, so the post is empty.
+    PostEmpty {
+        post: crate::Post,
     },
     /// Word reached the colony of a deed in a town it knows, the entry
     /// being its place in the history.
