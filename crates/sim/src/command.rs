@@ -1156,6 +1156,22 @@ pub enum Event {
     RaiderSlain {
         at: Pos,
     },
+    /// A megabeast walked onto the map.
+    BeastComes {
+        at: Pos,
+    },
+    /// A forgotten beast woke in the deepest cavern opened.
+    ForgottenBeast {
+        at: Pos,
+    },
+    /// Miners broke into the deep realm and something came up.
+    DeepStirs {
+        at: Pos,
+    },
+    /// A monster was killed on the map.
+    MonsterSlain {
+        at: Pos,
+    },
 }
 
 #[cfg(test)]

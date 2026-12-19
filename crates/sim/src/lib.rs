@@ -132,5 +132,6 @@ pub use world::{
     Revelry, Show,
 };
 pub use world::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
+pub use world::{Monster, MonsterAttack, MonsterBreed};
 pub use world::{WRITE_QUEUE, WRITE_TICKS, WriteKind, WriteOrder, labor_name, write_needs};
 pub use worldgen::Worldgen;

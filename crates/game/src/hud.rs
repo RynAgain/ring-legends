@@ -435,6 +435,12 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             s += &format!(", Raider of {town} ({})", b.words());
         }
     }
+    for m in world.monsters().iter().filter(|m| m.pos == p) {
+        s += &format!(", {} ({})", m.name, m.breed.name());
+        if !m.body.is_whole() {
+            s += &format!(", harm {} of {}", m.body.harm(), m.size);
+        }
+    }
     for b in world
         .bands()
         .iter()

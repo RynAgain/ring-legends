@@ -1,6 +1,6 @@
 //! Megabeasts and titans: a few great creatures, each alone in a lair far
-//! from any town (see 10). This is data and history only; fighting one is
-//! a later step.
+//! from any town (see 10). One that comes to the colony is fought as a
+//! monster (see `world/monster.rs`).
 
 use crate::atlas::Biome;
 
@@ -76,6 +76,8 @@ pub struct Megabeast {
     pub woke: i32,
     /// People it has killed so far.
     pub kills: u16,
+    /// The year the colony slew it, if it did.
+    pub slain: Option<i32>,
 }
 
 impl Megabeast {

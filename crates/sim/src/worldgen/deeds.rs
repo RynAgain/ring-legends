@@ -849,7 +849,7 @@ fn move_works(atlas: &mut Realms, rng: &mut Rng) {
 /// every other lair.
 const LAIR_SPACE: u32 = 10;
 /// A beast will come down on a place this many regions from its lair.
-const BEAST_REACH: u32 = 20;
+pub(crate) const BEAST_REACH: u32 = 20;
 /// Yearly odds that a beast of menace 10 falls on a place.
 const RAVAGE_ODDS: f32 = 0.03;
 
@@ -857,7 +857,7 @@ fn beast_slots(atlas: &Atlas) -> u32 {
     (atlas.size * atlas.size / 1500).clamp(2, 6)
 }
 
-fn cells_apart(a: (u32, u32), b: (u32, u32)) -> u32 {
+pub(crate) fn cells_apart(a: (u32, u32), b: (u32, u32)) -> u32 {
     a.0.abs_diff(b.0).max(a.1.abs_diff(b.1))
 }
 
@@ -889,6 +889,7 @@ fn wake_beasts(atlas: &mut Atlas) {
             lair,
             woke: year,
             kills: 0,
+            slain: None,
         });
         let beast = (atlas.people.lore.beasts.len() - 1) as u16;
         atlas
@@ -926,6 +927,9 @@ fn ravage(atlas: &mut Realms, rng: &mut Rng) {
     let year = atlas.people.year;
     for i in 0..atlas.people.lore.beasts.len() {
         let beast = &atlas.people.lore.beasts[i];
+        if beast.slain.is_some() {
+            continue;
+        }
         let (lair, menace) = (beast.lair, f32::from(beast.kind.def().menace));
         if !rng.chance(RAVAGE_ODDS * menace / 10.0) {
             continue;

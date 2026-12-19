@@ -1,0 +1,705 @@
+//! Creatures in play (see 10). A monster is one creature on the map with
+//! its own body, hide and attacks, fought through the same blows as
+//! raiders: squads and able citizens go for it and it goes for the nearest
+//! citizen. Cavern fauna wake when a cavern layer is first opened and stay
+//! near where they woke. The great ones are a megabeast that comes from
+//! its lair, a forgotten beast woken in the deepest cavern, and the demon
+//! that comes up when the deep realm is broken into; a megabeast or a
+//! forgotten beast only comes while no other great monster is about.
+
+use super::blows::{Kit, Outcome, Stats, Who, resolve};
+use super::fight::{beside, distance, near};
+use super::{AlertLevel, Body, CitizenId, MOVE_TICKS, STRIKE_TICKS, World};
+use crate::lore::Holder;
+use crate::worldgen::deeds::{BEAST_REACH, cells_apart};
+use crate::{
+    Allegiance, Area, BeastKind, BodyPart, DAY_TICKS, DEEP_LEVELS, Death, Event, Happened,
+    LifeStage, Pos, Rng, SIGHT, Wound, material,
+};
+
+/// Ticks between a monster's decisions.
+const THINK: u64 = 5;
+/// Tiles cavern fauna wander from where they woke.
+const LEASH: i32 = 12;
+/// Days a megabeast stays before it goes home.
+const STAY_DAYS: u64 = 4;
+/// Chance a newly opened cavern wakes a forgotten beast.
+const FORGOTTEN_ODDS: f32 = 0.5;
+/// Daily chance a megabeast of menace 10 comes to a colony in its reach.
+const ARRIVE_ODDS: f32 = 0.0015;
+/// Arrival odds are this many times higher when the colony holds an
+/// artifact.
+const ARTIFACT_LURE: f32 = 3.0;
+/// An unsquadded citizen with this much harm runs rather than fights.
+const LIGHT_WOUND: u8 = 2;
+const FAUNA_SALT: u64 = 0x2b99_6f1d_a3c5_e741;
+const FORGOTTEN_SALT: u64 = 0x7f4a_7c15_9e37_79b9;
+const ARRIVE_SALT: u64 = 0x1d8e_4e27_c47b_ef03;
+const DEEP_SALT: u64 = 0x94d0_49bb_1331_11eb;
+const BLOW_SALT: u64 = 0x6c07_8965_cc9e_d1f3;
+const SYLLABLES: [&str; 12] = [
+    "zul", "mor", "kra", "ish", "ul", "dra", "gor", "vek", "nox", "thar", "ghol", "rum",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum MonsterAttack {
+    Bite,
+    /// Burns what it strikes and lights the tile.
+    Fire,
+    /// A wound that bleeds.
+    Poison,
+}
+
+impl MonsterAttack {
+    fn verb(self) -> &'static str {
+        match self {
+            MonsterAttack::Bite => "bites",
+            MonsterAttack::Fire => "breathes fire on",
+            MonsterAttack::Poison => "poisons",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum MonsterBreed {
+    CaveSpider,
+    CaveCrawler,
+    /// A megabeast of the world's lore, by index in `Lore.beasts`.
+    Megabeast(u16),
+    Forgotten,
+    Demon,
+}
+
+impl MonsterBreed {
+    /// Cavern fauna: weak, and they keep to where they woke.
+    pub fn is_fauna(self) -> bool {
+        matches!(self, MonsterBreed::CaveSpider | MonsterBreed::CaveCrawler)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            MonsterBreed::CaveSpider => "cave spider",
+            MonsterBreed::CaveCrawler => "cave crawler",
+            MonsterBreed::Megabeast(_) => "megabeast",
+            MonsterBreed::Forgotten => "forgotten beast",
+            MonsterBreed::Demon => "demon",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Monster {
+    pub id: u32,
+    pub breed: MonsterBreed,
+    pub name: String,
+    pub body: Body,
+    /// Harm that kills it.
+    pub size: u8,
+    /// Percent of a fist's damage each blow does.
+    pub power: i32,
+    /// Cover on every part.
+    pub hide: i32,
+    /// Blows it can land on different citizens in one beat.
+    pub limbs: u8,
+    pub attacks: Vec<MonsterAttack>,
+    pub pos: Pos,
+    /// Remaining steps in reverse order: the next step is the last element.
+    pub path: Vec<Pos>,
+    pub move_cooldown: u32,
+    pub lair: Pos,
+    /// The tick it came.
+    pub came: u64,
+}
+
+impl Monster {
+    fn new(breed: MonsterBreed, name: String, at: Pos, came: u64) -> Monster {
+        Monster {
+            id: 0,
+            breed,
+            name,
+            body: Body::default(),
+            size: 4,
+            power: 150,
+            hide: 0,
+            limbs: 1,
+            attacks: vec![MonsterAttack::Bite],
+            pos: at,
+            path: Vec::new(),
+            move_cooldown: 0,
+            lair: at,
+            came,
+        }
+    }
+
+    fn cave_spider(at: Pos, came: u64) -> Monster {
+        let mut m = Monster::new(MonsterBreed::CaveSpider, "Cave spider".into(), at, came);
+        m.attacks = vec![MonsterAttack::Poison];
+        m.size = 3;
+        m.limbs = 2;
+        m
+    }
+
+    fn cave_crawler(at: Pos, came: u64) -> Monster {
+        let mut m = Monster::new(MonsterBreed::CaveCrawler, "Cave crawler".into(), at, came);
+        m.size = 5;
+        m.power = 200;
+        m.hide = 1;
+        m
+    }
+
+    fn megabeast(beast: u16, title: String, kind: BeastKind, at: Pos, came: u64) -> Monster {
+        let menace = i32::from(kind.def().menace);
+        let mut m = Monster::new(MonsterBreed::Megabeast(beast), title, at, came);
+        m.size = (menace * 3) as u8;
+        m.power = 200 + menace * 40;
+        m.hide = menace / 3;
+        m.limbs = match kind {
+            BeastKind::Hydra | BeastKind::Titan => 4,
+            _ => 2,
+        };
+        m.attacks = match kind {
+            BeastKind::Wyrm | BeastKind::Titan => vec![MonsterAttack::Bite, MonsterAttack::Fire],
+            BeastKind::Hydra => vec![MonsterAttack::Bite, MonsterAttack::Poison],
+            BeastKind::Giant | BeastKind::Roc => vec![MonsterAttack::Bite],
+        };
+        m
+    }
+
+    /// A seeded body: limbs, hide and one or two special attacks.
+    fn forgotten(rng: &mut Rng, at: Pos, came: u64) -> Monster {
+        let name = format!("{}, forgotten beast", made_up_name(rng));
+        let mut m = Monster::new(MonsterBreed::Forgotten, name, at, came);
+        m.limbs = rng.range_i32(2, 7) as u8;
+        m.hide = rng.range_i32(1, 5);
+        m.size = rng.range_i32(12, 25) as u8;
+        m.power = rng.range_i32(250, 451);
+        let first = if rng.chance(0.5) {
+            MonsterAttack::Fire
+        } else {
+            MonsterAttack::Poison
+        };
+        m.attacks.push(first);
+        if rng.chance(0.5) {
+            m.attacks.push(if first == MonsterAttack::Fire {
+                MonsterAttack::Poison
+            } else {
+                MonsterAttack::Fire
+            });
+        }
+        m
+    }
+
+    fn demon(rng: &mut Rng, at: Pos, came: u64) -> Monster {
+        let name = format!("{} of the deep", made_up_name(rng));
+        let mut m = Monster::new(MonsterBreed::Demon, name, at, came);
+        m.size = 36;
+        m.power = 600;
+        m.hide = 5;
+        m.limbs = 4;
+        m.attacks = vec![MonsterAttack::Bite, MonsterAttack::Fire];
+        m
+    }
+
+    fn dead(&self) -> bool {
+        self.body.harm() >= self.size
+    }
+
+    /// Anything but cavern fauna.
+    fn great(&self) -> bool {
+        !self.breed.is_fauna()
+    }
+}
+
+fn made_up_name(rng: &mut Rng) -> String {
+    let mut name = String::new();
+    for _ in 0..rng.range_i32(2, 4) {
+        name += SYLLABLES[rng.range_i32(0, SYLLABLES.len() as i32) as usize];
+    }
+    let mut chars = name.chars();
+    chars
+        .next()
+        .map(|c| c.to_ascii_uppercase().to_string() + chars.as_str())
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Monsters {
+    pub list: Vec<Monster>,
+    next_id: u32,
+    /// The deep realm has been broken into, and its demon came.
+    pub deep_broken: bool,
+    /// The world-year a forgotten beast last woke.
+    forgotten_year: Option<i32>,
+}
+
+impl Monsters {
+    /// A great monster is on the map.
+    pub(super) fn great_here(&self) -> bool {
+        self.list.iter().any(Monster::great)
+    }
+
+    pub(super) fn hash_into(&self, h: &mut super::Fnv) {
+        h.write(self.list.len() as u64);
+        for m in &self.list {
+            h.write(u64::from(m.id));
+            h.pos(m.pos);
+            h.pos(m.lair);
+            h.write(m.body.hash_word());
+            h.write(u64::from(m.size));
+            h.write(m.path.len() as u64);
+            h.write(u64::from(m.move_cooldown));
+            h.write(m.came);
+        }
+        h.write(u64::from(self.next_id));
+        h.write(u64::from(self.deep_broken));
+        h.write(self.forgotten_year.map_or(0, |y| 1 + y as u64));
+    }
+}
+
+fn part_word(part: BodyPart) -> &'static str {
+    match part {
+        BodyPart::Head => "head",
+        BodyPart::Torso => "torso",
+        BodyPart::Arm => "arm",
+        BodyPart::Leg => "leg",
+    }
+}
+
+impl World {
+    pub fn monsters(&self) -> &[Monster] {
+        &self.monsters.list
+    }
+
+    /// Whether the deep realm has been broken into.
+    pub fn deep_broken(&self) -> bool {
+        self.monsters.deep_broken
+    }
+
+    fn add_monster(&mut self, mut m: Monster) {
+        m.id = self.monsters.next_id;
+        self.monsters.next_id += 1;
+        self.monsters.list.push(m);
+    }
+
+    // ---- arrivals ----
+
+    /// A cavern layer was opened for the first time: fauna wake, and now
+    /// and then a forgotten beast.
+    pub(super) fn cavern_opened(&mut self, layer: usize, at: Pos) {
+        self.wake_fauna(layer, at);
+        self.wake_forgotten_beast();
+    }
+
+    /// One to three small creatures on the cavern floor around `at`.
+    fn wake_fauna(&mut self, layer: usize, at: Pos) {
+        let floor = material::CAVERN_FLOORS[layer];
+        let mut spots = Vec::new();
+        for dz in [0, 1, -1] {
+            for dy in -16..=16 {
+                for dx in -16..=16 {
+                    let p = at.offset(dx, dy, dz);
+                    let far = dx.abs().max(dy.abs()) >= 3;
+                    if far
+                        && self.map.get(p).is_some_and(|t| t.material() == floor)
+                        && self.map.walkable(p)
+                    {
+                        spots.push(p);
+                    }
+                }
+            }
+            if !spots.is_empty() {
+                break;
+            }
+        }
+        let mut rng = Rng::mixed(self.tick ^ FAUNA_SALT ^ layer as u64);
+        for _ in 0..rng.range_i32(1, 4) {
+            if spots.is_empty() {
+                break;
+            }
+            let p = spots.swap_remove(rng.range_i32(0, spots.len() as i32) as usize);
+            let m = if rng.chance(0.5) {
+                Monster::cave_spider(p, self.tick)
+            } else {
+                Monster::cave_crawler(p, self.tick)
+            };
+            self.add_monster(m);
+        }
+    }
+
+    /// At most once a world-year, with no other great monster about, a
+    /// forgotten beast wakes on the floor of the deepest cavern opened.
+    fn wake_forgotten_beast(&mut self) {
+        let year = self.people.year;
+        if self.monsters.great_here() || self.monsters.forgotten_year == Some(year) {
+            return;
+        }
+        let mut rng = Rng::mixed(self.tick ^ FORGOTTEN_SALT);
+        if !rng.chance(FORGOTTEN_ODDS) {
+            return;
+        }
+        let Some(deepest) = (0..self.caverns_found.len())
+            .rev()
+            .find(|&l| self.caverns_found[l])
+        else {
+            return;
+        };
+        let floor = material::CAVERN_FLOORS[deepest];
+        let spots: Vec<Pos> = (0..self.map.tiles().len())
+            .filter(|&i| self.map.tiles()[i].material() == floor)
+            .map(|i| self.map.pos_of(i))
+            .filter(|&p| self.map.walkable(p))
+            .collect();
+        if spots.is_empty() {
+            return;
+        }
+        let at = spots[rng.range_i32(0, spots.len() as i32) as usize];
+        self.monsters.forgotten_year = Some(year);
+        let m = Monster::forgotten(&mut rng, at, self.tick);
+        self.add_monster(m);
+        self.events.push(Event::ForgottenBeast { at });
+    }
+
+    /// A dig that reaches the sea over the deep realm lets its demon up,
+    /// once in a world.
+    pub(super) fn note_deep(&mut self, at: Pos) {
+        if self.monsters.deep_broken
+            || at.z > DEEP_LEVELS
+            || self
+                .map
+                .get(Pos::new(at.x, at.y, 0))
+                .is_none_or(|t| t.material() != material::DEEP_ROCK)
+        {
+            return;
+        }
+        self.monsters.deep_broken = true;
+        let mut rng = Rng::mixed(self.tick ^ DEEP_SALT);
+        let m = Monster::demon(&mut rng, at, self.tick);
+        self.add_monster(m);
+        self.events.push(Event::DeepStirs { at });
+    }
+
+    /// Once a day: a megabeast that has stayed long enough goes home, and
+    /// a woken one in reach of the colony may come.
+    pub(super) fn monsters_day(&mut self) {
+        let tick = self.tick;
+        self.monsters.list.retain(|m| {
+            !matches!(m.breed, MonsterBreed::Megabeast(_)) || tick < m.came + STAY_DAYS * DAY_TICKS
+        });
+        if self.citizens.is_empty() || self.monsters.great_here() {
+            return;
+        }
+        let site = self.world_map.site;
+        let lure = if self.colony_holds_artifact() {
+            ARTIFACT_LURE
+        } else {
+            1.0
+        };
+        let mut rng = Rng::mixed(self.tick ^ ARRIVE_SALT);
+        let coming = self
+            .people
+            .lore
+            .beasts
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.slain.is_none() && cells_apart(b.lair, site) <= BEAST_REACH)
+            .find(|(_, b)| rng.chance(ARRIVE_ODDS * lure * f32::from(b.kind.def().menace) / 10.0))
+            .map(|(i, b)| (i as u16, b.title(), b.kind, b.lair));
+        let Some((beast, title, kind, lair)) = coming else {
+            return;
+        };
+        let Some(at) = self.entry(lair) else {
+            return;
+        };
+        self.add_monster(Monster::megabeast(beast, title, kind, at, self.tick));
+        self.events.push(Event::BeastComes { at });
+    }
+
+    fn colony_holds_artifact(&self) -> bool {
+        self.people.lore.artifacts.iter().any(|a| {
+            matches!(a.holder, Holder::Person(p)
+                if self.people.get(p).allegiance == Allegiance::Colony)
+        })
+    }
+
+    // ---- a tick of fighting ----
+
+    pub(super) fn monsters_tick(&mut self) {
+        if self.monsters.list.is_empty() {
+            return;
+        }
+        let fighters = self.citizens_meet_monsters();
+        self.monsters_think();
+        self.monsters_trade_blows(&fighters);
+        self.monsters_move();
+        self.bury_monsters();
+    }
+
+    /// Whether a citizen at `at` sees a monster at `p`.
+    fn sees(&self, at: Pos, p: Pos) -> bool {
+        near(at, p) && self.clear_line(at, p, SIGHT)
+    }
+
+    /// Citizens with a monster in sight fight or run. Returns those who
+    /// fight.
+    fn citizens_meet_monsters(&mut self) -> Vec<CitizenId> {
+        let ranks = self.squad_ranks();
+        let foes: Vec<(Pos, u8)> = self.monsters.list.iter().map(|m| (m.pos, m.size)).collect();
+        let defenders: Vec<Pos> = self
+            .citizens
+            .iter()
+            .filter(|&(id, _)| self.can_fight(id) || ranks.contains_key(&id))
+            .map(|(_, c)| c.pos)
+            .collect();
+        let mut fighting = Vec::new();
+        for index in 0..self.citizens.slot_count() {
+            let Some(cid) = self.citizens.id_at(index) else {
+                continue;
+            };
+            let at = self.citizens.get(cid).expect("live").pos;
+            let close: Vec<(Pos, u8)> = foes
+                .iter()
+                .copied()
+                .filter(|&(p, _)| self.sees(at, p))
+                .collect();
+            if close.is_empty() || self.stage_of(cid) == LifeStage::Baby {
+                continue;
+            }
+            let squad = ranks.contains_key(&cid);
+            let able = if squad {
+                self.squad_can_fight(cid)
+            } else {
+                self.can_fight(cid)
+                    && self.citizens.get(cid).expect("live").body.harm() < LIGHT_WOUND
+            };
+            let friends = defenders.iter().filter(|&&p| near(at, p)).count();
+            let threat: usize = close.iter().map(|&(_, s)| usize::from(s) / 6 + 1).sum();
+            let fights =
+                able && (squad || friends >= threat || self.alert.level == AlertLevel::Fight);
+            if (!fights && self.holds_still(cid, able))
+                || self.citizens.get(cid).expect("live").perch.is_some()
+            {
+                continue;
+            }
+            let c = self.citizens.get(cid).expect("live");
+            if !c.idle() || c.errand.is_some() {
+                self.abandon(cid);
+            }
+            let spots: Vec<Pos> = close.iter().map(|&(p, _)| p).collect();
+            if fights {
+                fighting.push(cid);
+                self.close_in_on(cid, &spots);
+            } else {
+                self.run_from(cid, &spots);
+            }
+        }
+        fighting
+    }
+
+    /// Walks a fighting citizen to the nearest of `foes`.
+    fn close_in_on(&mut self, cid: CitizenId, foes: &[Pos]) {
+        let c = self.citizens.get_mut(cid).expect("live");
+        let at = c.pos;
+        if foes.iter().any(|&p| beside(at, p)) {
+            c.path.clear();
+            return;
+        }
+        if !c.path.is_empty() && !(self.tick + u64::from(cid.index())).is_multiple_of(THINK) {
+            return;
+        }
+        let mut path = std::mem::take(&mut c.path);
+        self.search.best(&self.map, at, &mut path, 0, |p| {
+            foes.contains(&p).then_some((0, ()))
+        });
+        // The path ends on the monster's tile: stop beside it.
+        if !path.is_empty() {
+            path.remove(0);
+        }
+        self.citizens.get_mut(cid).expect("live").path = path;
+    }
+
+    /// Each monster picks the nearest citizen to walk to. Fauna only go
+    /// for those they can see, and never far from where they woke.
+    fn monsters_think(&mut self) {
+        let folk: Vec<Pos> = self
+            .citizens
+            .iter()
+            .filter(|&(id, c)| {
+                self.stage_of(id) != LifeStage::Baby && !c.perch.is_some_and(|p| p.out_of_reach())
+            })
+            .map(|(_, c)| c.pos)
+            .collect();
+        for i in 0..self.monsters.list.len() {
+            let m = &self.monsters.list[i];
+            if !(self.tick + u64::from(m.id)).is_multiple_of(THINK) {
+                continue;
+            }
+            let (pos, fauna, lair) = (m.pos, m.breed.is_fauna(), m.lair);
+            let wanted: Vec<Pos> = folk
+                .iter()
+                .copied()
+                .filter(|&p| !fauna || (self.sees(pos, p) && distance(p, lair) <= LEASH * LEASH))
+                .collect();
+            if wanted.iter().any(|&p| beside(pos, p)) {
+                self.monsters.list[i].path.clear();
+                continue;
+            }
+            let mut path = Vec::new();
+            let found = !wanted.is_empty()
+                && self
+                    .search
+                    .best(&self.map, pos, &mut path, 0, |p| {
+                        wanted.contains(&p).then_some((0, ()))
+                    })
+                    .is_some();
+            if found && !path.is_empty() {
+                path.remove(0);
+            }
+            self.monsters.list[i].path = path;
+        }
+    }
+
+    /// Everyone beside a monster may land a blow on their own beat, and
+    /// each monster strikes with every limb.
+    fn monsters_trade_blows(&mut self, fighters: &[CitizenId]) {
+        let mut rng = Rng::mixed(self.tick ^ BLOW_SALT);
+        let targets: Vec<(CitizenId, Pos)> = self
+            .citizens
+            .iter()
+            .filter(|&(id, c)| {
+                self.stage_of(id) != LifeStage::Baby && !c.perch.is_some_and(|p| p.out_of_reach())
+            })
+            .map(|(id, c)| (id, c.pos))
+            .collect();
+        for i in 0..self.monsters.list.len() {
+            let m = &self.monsters.list[i];
+            if !(self.tick + u64::from(m.id)).is_multiple_of(STRIKE_TICKS) {
+                continue;
+            }
+            let (pos, power, limbs, name) = (m.pos, m.power, m.limbs, m.name.clone());
+            let beat = (self.tick / STRIKE_TICKS) as usize;
+            let attack = m.attacks[beat % m.attacks.len()];
+            let stats = Stats {
+                level: 0,
+                agility: 10,
+                power,
+            };
+            let victims: Vec<(CitizenId, Pos)> = targets
+                .iter()
+                .copied()
+                .filter(|&(_, p)| beside(pos, p))
+                .take(usize::from(limbs))
+                .collect();
+            for (cid, at) in victims {
+                let against = self.citizen_kit(cid);
+                let result = resolve(&mut rng, stats, &Kit::default(), &against);
+                let who = self.fighter_name(Who::Citizen(cid));
+                self.log_combat(match result {
+                    Outcome::Miss => format!("{name} misses {who}"),
+                    Outcome::Glance(part) => format!(
+                        "{name} {} {who}'s {} but the armour holds",
+                        attack.verb(),
+                        part_word(part)
+                    ),
+                    Outcome::Hurt(part, _, _) => {
+                        format!("{name} {} {who}'s {}", attack.verb(), part_word(part))
+                    }
+                });
+                let Outcome::Hurt(part, wound, points) = result else {
+                    continue;
+                };
+                let (wound, points) = match attack {
+                    MonsterAttack::Bite => (wound, points),
+                    MonsterAttack::Fire => (Wound::Burn, points),
+                    MonsterAttack::Poison => (Wound::Cut, points.max(2)),
+                };
+                if attack == MonsterAttack::Fire {
+                    self.light_fire(Area::single(at), true);
+                }
+                if self.injure(cid, part, wound, points, Death::Slain)
+                    && let MonsterBreed::Megabeast(b) = self.monsters.list[i].breed
+                {
+                    self.people.lore.beasts[usize::from(b)].kills += 1;
+                }
+            }
+        }
+        for &cid in fighters {
+            if !(self.tick + u64::from(cid.index())).is_multiple_of(STRIKE_TICKS) {
+                continue;
+            }
+            let at = self.citizens.get(cid).expect("live").pos;
+            let kit = self.citizen_kit(cid);
+            let shot = kit.shoots();
+            let target = self.monsters.list.iter().position(|m| {
+                if shot {
+                    self.clear_line(at, m.pos, super::BOW_RANGE)
+                } else {
+                    beside(at, m.pos)
+                }
+            });
+            let Some(i) = target else {
+                continue;
+            };
+            let m = &self.monsters.list[i];
+            let (name, against) = (m.name.clone(), Kit::hide(m.hide));
+            let result = resolve(&mut rng, self.citizen_stats(cid), &kit, &against);
+            let who = self.fighter_name(Who::Citizen(cid));
+            self.log_combat(match result {
+                Outcome::Miss => format!("{who} misses {name}"),
+                Outcome::Glance(part) => {
+                    format!(
+                        "{who} strikes {name}'s {} but the hide holds",
+                        part_word(part)
+                    )
+                }
+                Outcome::Hurt(part, _, _) => {
+                    format!("{who} strikes {name}'s {}", part_word(part))
+                }
+            });
+            if let Some(c) = self.citizens.get_mut(cid) {
+                c.skills.practice_fighting();
+            }
+            if let Outcome::Hurt(part, wound, points) = result {
+                self.monsters.list[i].body.hurt_part(part, wound, points);
+            }
+        }
+    }
+
+    fn monsters_move(&mut self) {
+        for m in &mut self.monsters.list {
+            let Some(&next) = m.path.last() else {
+                continue;
+            };
+            let strayed = m.breed.is_fauna()
+                && (next.z != m.lair.z || distance(next, m.lair) > LEASH * LEASH);
+            if m.move_cooldown > 0 {
+                m.move_cooldown -= 1;
+            } else if !strayed && self.map.walkable(next) {
+                m.pos = next;
+                m.path.pop();
+                m.move_cooldown = MOVE_TICKS - 1 + m.body.slowness();
+            } else {
+                m.path.clear();
+            }
+        }
+    }
+
+    /// Removes the monsters that fell this tick.
+    fn bury_monsters(&mut self) {
+        let fallen: Vec<Monster> = self
+            .monsters
+            .list
+            .iter()
+            .filter(|m| m.dead())
+            .cloned()
+            .collect();
+        self.monsters.list.retain(|m| !m.dead());
+        for m in fallen {
+            self.log_combat(format!("{} is slain", m.name));
+            self.events.push(Event::MonsterSlain { at: m.pos });
+            if let MonsterBreed::Megabeast(b) = m.breed {
+                self.people.lore.beasts[usize::from(b)].slain = Some(self.people.year);
+                self.chronicle(Happened::BeastSlain { beast: b });
+            }
+        }
+    }
+}

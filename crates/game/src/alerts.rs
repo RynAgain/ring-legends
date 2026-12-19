@@ -27,7 +27,7 @@ const LOG_KEPT: usize = 1_000;
 /// The file in a world's folder that keeps the settings.
 const SETTINGS_FILE: &str = "alerts.txt";
 
-/// What an alert is about. The first seven are urgent (they get the loud
+/// What an alert is about. The first ten are urgent (they get the loud
 /// banner and can pause the game) except a citizen lost: no death is
 /// urgent, but that one can still pause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -36,6 +36,12 @@ pub enum Kind {
     RaidersOnMap,
     /// A siege army's way of getting in.
     Siege,
+    /// A megabeast walked onto the map.
+    BeastComes,
+    /// A forgotten beast woke in a cavern.
+    ForgottenBeast,
+    /// The deep realm was broken into.
+    StirsBelow,
     RaidLeft,
     RulerDead,
     /// A citizen crushed or slain.
@@ -65,10 +71,13 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 18] = [
+    pub const ALL: [Kind; 21] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::Siege,
+        Kind::BeastComes,
+        Kind::ForgottenBeast,
+        Kind::StirsBelow,
         Kind::RaidLeft,
         Kind::RulerDead,
         Kind::CitizenLost,
@@ -102,6 +111,9 @@ impl Kind {
             Kind::RaidSeen => "Raid seen",
             Kind::RaidersOnMap => "Raiders on map",
             Kind::Siege => "Siege",
+            Kind::BeastComes => "Beast comes",
+            Kind::ForgottenBeast => "Forgotten beast",
+            Kind::StirsBelow => "Something stirs below",
             Kind::RaidLeft => "Raid left",
             Kind::RulerDead => "Ruler dead",
             Kind::CitizenLost => "Crushed or slain",
@@ -618,6 +630,15 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             Some(at),
         ),
         Event::FireStarted { at } => (Kind::FireStarted, "Fire started".to_owned(), Some(at)),
+        Event::BeastComes { at } => (Kind::BeastComes, "Beast comes".to_owned(), Some(at)),
+        Event::ForgottenBeast { at } => {
+            (Kind::ForgottenBeast, "Forgotten beast".to_owned(), Some(at))
+        }
+        Event::DeepStirs { at } => (
+            Kind::StirsBelow,
+            "Something stirs below".to_owned(),
+            Some(at),
+        ),
         _ => return None,
     })
 }
@@ -921,6 +942,9 @@ mod tests {
                 },
             ),
             (Kind::FireStarted, Event::FireStarted { at }),
+            (Kind::BeastComes, Event::BeastComes { at }),
+            (Kind::ForgottenBeast, Event::ForgottenBeast { at }),
+            (Kind::StirsBelow, Event::DeepStirs { at }),
         ]
     }
 

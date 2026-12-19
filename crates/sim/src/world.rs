@@ -31,6 +31,7 @@ mod justice;
 mod library;
 mod loss;
 mod mechanism;
+mod monster;
 mod mood;
 mod needs;
 mod nobles;
@@ -60,6 +61,7 @@ mod writing;
 
 pub use blows::{BOW_RANGE, DOWN_AT, LOG_CAP, QUIVER};
 pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
+pub use monster::{Monster, MonsterAttack, MonsterBreed};
 pub use petitions::{PETITION_DAYS, Petition, Reason, TURN_AWAY_STANDING};
 pub use raid::{
     Band, Loot, RAID_ANGER, RAID_CHANCE, RAID_GRACE, RAID_LOAD, RAID_MAX, RAID_MIN_ADULTS,
@@ -629,6 +631,9 @@ pub struct World {
     raiders: Store<Raider>,
     /// Raid parties that have walked onto the map.
     bands: Vec<Band>,
+    /// Cavern fauna, forgotten beasts, megabeasts and the deep realm's
+    /// demon, on the map.
+    monsters: monster::Monsters,
     /// One plain line per blow struck, the latest [`LOG_CAP`].
     combat_log: std::collections::VecDeque<String>,
     /// Value of the loot each warring settlement has carried home.
@@ -744,6 +749,7 @@ impl World {
             raid: false,
             raiders: Store::new(),
             bands: Vec::new(),
+            monsters: monster::Monsters::default(),
             combat_log: std::collections::VecDeque::new(),
             plunder: BTreeMap::new(),
             road_loot: BTreeMap::new(),
@@ -905,6 +911,7 @@ impl World {
         self.think_animals();
         self.track_hunts();
         self.fight();
+        self.monsters_tick();
         self.tick_mechanisms();
         self.move_citizens();
         self.carry_babies();
@@ -915,6 +922,7 @@ impl World {
         self.tick += 1;
         if self.tick.is_multiple_of(DAY_TICKS) {
             self.pass_day();
+            self.monsters_day();
         }
         self.run_background();
 
@@ -1709,6 +1717,7 @@ impl World {
         self.map
             .reveal_from(std::iter::once(job.target).chain(neighbours_3d(job.target)));
         self.note_caverns(job.target);
+        self.note_deep(job.target);
         if job.follow_vein {
             let order = DigOrder {
                 kind: job.kind,
@@ -1757,6 +1766,7 @@ impl World {
             if !std::mem::replace(&mut self.caverns_found[layer], true) {
                 let layer = layer as u8;
                 self.events.push(Event::CavernBroken { layer, at: p });
+                self.cavern_opened(usize::from(layer), p);
             }
         }
     }
@@ -2193,6 +2203,7 @@ impl World {
             h.write(u64::from(r.leaving));
             h.write(r.loot.map_or(0, |l| 1 + l.value()));
         }
+        self.monsters.hash_into(&mut h);
         h.write(self.combat_log.len() as u64);
         for byte in self.combat_log.back().map_or(&[][..], |l| l.as_bytes()) {
             h.write(u64::from(*byte));
