@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use super::craft::Craft;
-use super::{CitizenId, World};
+use super::{CitizenId, ItemKind, World};
 use crate::book::{BookId, Knowledge, Medium};
 use crate::{Folk, Known, Labors, MaterialId, Names, Pos, Rng, Subject, material};
 
@@ -16,6 +16,8 @@ use crate::{Folk, Known, Labors, MaterialId, Names, Pos, Rng, Subject, material}
 pub const WRITE_TICKS: u32 = 1200;
 /// Orders one scriptorium queues.
 pub const WRITE_QUEUE: usize = 8;
+/// How far from its bench a bookcase may stand to shelve its books.
+const SHELF_REACH: i32 = 8;
 const WRITE_SALT: u64 = 0x5be0_cd19_137e_2179;
 
 /// What a book is about.
@@ -123,7 +125,7 @@ impl World {
             && self.workshops.get(&at).is_some_and(|w| w.admits(cid))
     }
 
-    fn colony_known(&self) -> Known {
+    pub(super) fn colony_known(&self) -> Known {
         let map = &self.world_map;
         Known::of(
             &Names {
@@ -385,15 +387,45 @@ impl World {
         self.rooms_version += 1;
         self.citizens.get_mut(cid).expect("live").craft = None;
         let person = self.citizens.get(cid).and_then(|c| c.person);
+        let skill = self
+            .citizens
+            .get(cid)
+            .map_or(0, |c| c.skills.level(Labors::WRITING));
+        let shelf = self.shelf_for(craft.shop);
         match order.kind {
             WriteKind::Copy(original) => {
-                self.copy_book(craft.shop, original, person);
+                self.copy_book(shelf, original, person, skill);
             }
             _ => {
                 let language = person.map_or(Folk::Men, |p| self.people.get(p).folk);
-                self.write_book(craft.shop, title, person, order.medium, language, words);
+                self.write_book(shelf, title, person, order.medium, language, words);
             }
         }
+    }
+
+    /// Where a new book is laid: a bookcase with room in reach of the
+    /// bench, the nearest first, else the bench itself. Reach is the same
+    /// walkable region and `SHELF_REACH` tiles; there is no room map yet.
+    fn shelf_for(&self, bench: Pos) -> Pos {
+        let region = self.reach.region(&self.map, bench);
+        let books_at = |p: Pos| {
+            self.items_at(p)
+                .iter()
+                .filter(|&&i| self.items.get(i).is_some_and(|i| i.kind == ItemKind::Book))
+                .count()
+        };
+        self.furniture
+            .iter()
+            .filter(|(_, f)| f.book_capacity() > 0)
+            .filter(|(p, f)| {
+                p.z == bench.z
+                    && (p.x - bench.x).abs().max((p.y - bench.y).abs()) <= SHELF_REACH
+                    && books_at(**p) < usize::from(f.book_capacity())
+                    && self.reach.region(&self.map, **p) == region
+            })
+            .map(|(&p, _)| p)
+            .min_by_key(|p| ((p.x - bench.x).abs() + (p.y - bench.y).abs(), p.y, p.x))
+            .unwrap_or(bench)
     }
 
     pub(super) fn hash_writes(&self, h: &mut super::Fnv) {

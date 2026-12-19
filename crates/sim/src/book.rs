@@ -4,6 +4,7 @@
 //! people who can read it are asked of one place.
 
 use crate::Folk;
+use crate::history::Subject;
 use crate::people::PersonId;
 use crate::settlement::SettlementId;
 
@@ -66,6 +67,15 @@ impl Knowledge {
     }
 }
 
+/// One slip a copyist made: in the history entry at `entry` of the book's
+/// contents, the book names `shown` where the record names `original`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Drift {
+    pub entry: u8,
+    pub original: Subject,
+    pub shown: Subject,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Book {
     pub title: String,
@@ -78,9 +88,21 @@ pub struct Book {
     pub destroyed: bool,
     /// The book this one was copied from.
     pub copy_of: Option<BookId>,
+    /// What copyists got wrong. `contents` stays the true index, so the
+    /// legends stay true and only what the book says changes.
+    pub drift: Vec<Drift>,
 }
 
 impl Book {
+    /// The (original, shown) pairs of the contents entry at `entry`.
+    pub fn swaps(&self, entry: usize) -> Vec<(Subject, Subject)> {
+        self.drift
+            .iter()
+            .filter(|d| usize::from(d.entry) == entry)
+            .map(|d| (d.original, d.shown))
+            .collect()
+    }
+
     /// Keeps only as many history entries as one book holds; other kinds
     /// are not capped.
     pub fn capped(mut contents: Vec<Knowledge>) -> Vec<Knowledge> {

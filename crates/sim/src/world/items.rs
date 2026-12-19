@@ -10,14 +10,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{CitizenId, World};
+use crate::book::Drift;
 use crate::skills::shift_roll;
-use crate::{Book, Event, Happened, Id, Labors, MaterialId, PersonId, Pos, Rng, Store};
+use crate::{Book, Event, Happened, Id, Labors, MaterialId, PersonId, Pos, Rng, Store, Subject};
 
 /// Items one stockpile tile holds.
 pub const ITEMS_PER_TILE: usize = 4;
 /// Item carries one assignment pass hands out.
 pub const CARRY_TRIPS_PER_PASS: usize = 8;
 /// Mixed into the tick and place to seed each quality roll.
+/// Per mille chance a history entry slips in a copy by a copyist with no
+/// skill, and what each level of the WRITING skill takes off it.
+const COPY_SLIP: u64 = 350;
+const COPY_SKILL: u64 = 30;
+const COPY_SALT: u64 = 0x7f4a_7c15_9e37_79b9;
 const QUALITY_SALT: u64 = 0x3c6e_f372_fe94_f82b;
 
 #[derive(
@@ -659,26 +665,31 @@ impl World {
             contents: Book::capped(contents),
             destroyed: false,
             copy_of: None,
+            drift: Vec::new(),
         });
         self.chronicle(Happened::BookWritten { book: id, author });
         self.book_item(at, id)
     }
 
-    /// Copies a book to a new item at `at`, with the same words.
+    /// Copies a book to a new item at `at`. A copyist of little skill
+    /// slips: see `drift_copy`.
     pub fn copy_book(
         &mut self,
         at: Pos,
         original: crate::BookId,
         copyist: Option<PersonId>,
+        skill: u8,
     ) -> Option<ItemId> {
         let from = self.people.lore.books.get(original as usize)?;
         if from.destroyed {
             return None;
         }
-        let copy = Book {
+        let mut copy = Book {
             copy_of: Some(original),
             ..from.clone()
         };
+        let id = self.people.lore.books.len() as crate::BookId;
+        self.drift_copy(&mut copy, id, skill);
         let id = self.new_book(copy);
         self.chronicle(Happened::BookCopied {
             book: id,
@@ -686,6 +697,66 @@ impl World {
             copyist,
         });
         Some(self.book_item(at, id))
+    }
+
+    /// Each history entry of a new copy slips with a chance of
+    /// `COPY_SLIP - skill * COPY_SKILL` per mille: one of its people, places
+    /// or realms is swapped for another of the same kind the colony knows.
+    fn drift_copy(&self, copy: &mut Book, id: crate::BookId, skill: u8) {
+        let chance = COPY_SLIP.saturating_sub(u64::from(skill) * COPY_SKILL);
+        if chance == 0 {
+            return;
+        }
+        let known = self.colony_known();
+        let entries = self.people.history.entries();
+        for at in 0..copy.contents.len() {
+            let crate::Knowledge::History(index) = copy.contents[at] else {
+                continue;
+            };
+            let Some(entry) = entries.get(index as usize) else {
+                continue;
+            };
+            let mut rng = Rng::mixed(self.tick ^ u64::from(id) << 20 ^ at as u64 ^ COPY_SALT);
+            if rng.next_u64() % 1000 >= chance {
+                continue;
+            }
+            let subjects: Vec<Subject> = entry
+                .what
+                .subjects()
+                .into_iter()
+                .filter(|s| {
+                    matches!(
+                        s,
+                        Subject::Person(_) | Subject::Place(_) | Subject::Realm(_)
+                    )
+                })
+                .collect();
+            if subjects.is_empty() {
+                continue;
+            }
+            let original = subjects[(rng.next_u64() % subjects.len() as u64) as usize];
+            let shown_now = copy
+                .drift
+                .iter()
+                .find(|d| d.entry as usize == at && d.original == original)
+                .map(|d| d.shown);
+            let swaps: Vec<Subject> = known
+                .known_like(original)
+                .into_iter()
+                .filter(|s| !subjects.contains(s) && Some(*s) != shown_now)
+                .collect();
+            if swaps.is_empty() {
+                continue;
+            }
+            let shown = swaps[(rng.next_u64() % swaps.len() as u64) as usize];
+            copy.drift
+                .retain(|d| !(d.entry as usize == at && d.original == original));
+            copy.drift.push(Drift {
+                entry: at as u8,
+                original,
+                shown,
+            });
+        }
     }
 
     /// Marks a book gone and removes its item, wherever it lies.

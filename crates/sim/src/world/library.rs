@@ -53,16 +53,19 @@ impl World {
             .collect()
     }
 
-    /// 2 when no other living book tells the same things, else 1.
+    /// 2 when no other living book tells the same things the same way, else
+    /// 1. A copy with slips tells it differently.
     fn book_rarity(&self, book: BookId) -> u32 {
         let books = &self.people.lore.books;
         let Some(this) = books.get(book as usize) else {
             return 1;
         };
-        let copied = books
-            .iter()
-            .enumerate()
-            .any(|(i, b)| i != book as usize && !b.destroyed && b.contents == this.contents);
+        let copied = books.iter().enumerate().any(|(i, b)| {
+            i != book as usize
+                && !b.destroyed
+                && b.contents == this.contents
+                && b.drift == this.drift
+        });
         if copied { 1 } else { 2 }
     }
 

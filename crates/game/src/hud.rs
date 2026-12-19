@@ -799,6 +799,7 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
                                 f.amount,
                                 render::material_name(f.material),
                             ),
+                            None if k.writing && c.path.is_empty() => write_words(world, shop),
                             None if c.path.is_empty() => format!(
                                 "Working at the {name}, {}%",
                                 shop.progress * 100 / shop.recipe().ticks
@@ -806,12 +807,45 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
                             None => format!("Going to the {name}"),
                         };
                     }
-                    _ => s += "Idle",
+                    _ => s += &idle_words(world, c),
                 },
             },
         },
     }
     s
+}
+
+/// "Writing <title>" for the order a scribe is at; a book not yet
+/// written has no title, so it is named by what it is about.
+fn write_words(world: &World, shop: &sim::Workshop) -> String {
+    use sim::WriteKind;
+    let Some(order) = shop.writes.first() else {
+        return "Writing".to_string();
+    };
+    let what = match order.kind {
+        WriteKind::Copy(b) => world
+            .people()
+            .lore
+            .books
+            .get(b as usize)
+            .map_or("a book", |b| b.title.as_str()),
+        WriteKind::History => "a history",
+        WriteKind::Lore => "a book of lore",
+        WriteKind::Belief => "hymns",
+        WriteKind::Map => "a map",
+    };
+    format!("Writing {what}")
+}
+
+/// Reading or writing a book when there is no heavier work, else "Idle".
+fn idle_words(world: &World, c: &Citizen) -> String {
+    if let Some(r) = c.reading {
+        let books = &world.people().lore.books;
+        return books
+            .get(r.book as usize)
+            .map_or("Reading".to_string(), |b| format!("Reading {}", b.title));
+    }
+    "Idle".to_string()
 }
 
 /// A page the world panel opens from its list.

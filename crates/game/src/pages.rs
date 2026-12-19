@@ -421,22 +421,53 @@ fn book_page(world: &World, id: sim::BookId) -> Vec<PanelLine> {
     if world.read_books().contains(&id) {
         lines.push((None, "Read by the colony".to_string()));
     }
-    for &what in &book.contents {
-        lines.push((None, entry_words(&names, what)));
+    for (at, &what) in book.contents.iter().enumerate() {
+        let swaps = book.swaps(at);
+        let mut words = entry_words(&names, what, &swaps);
+        if !swaps.is_empty() {
+            words += " (per the book)";
+        }
+        lines.push((None, words));
     }
     lines
 }
 
-fn entry_words(names: &sim::Names, what: sim::Knowledge) -> String {
+/// The name a subject goes by in the book.
+fn subject_name(names: &sim::Names, who: sim::Subject) -> Option<String> {
+    match who {
+        sim::Subject::Person(p) => Some(names.people.get(p).name()),
+        sim::Subject::Place(p) => Some(names.settlements[usize::from(p)].name.clone()),
+        sim::Subject::Realm(f) => Some(names.factions[usize::from(f)].name.clone()),
+        _ => None,
+    }
+}
+
+/// What an entry says, with the names the book gives where a copyist
+/// slipped.
+fn entry_words(
+    names: &sim::Names,
+    what: sim::Knowledge,
+    swaps: &[(sim::Subject, sim::Subject)],
+) -> String {
     match what {
-        sim::Knowledge::History(i) => names
-            .people
-            .history
-            .entries()
-            .get(i as usize)
-            .map_or_else(String::new, |e| {
-                e.sentence(names).into_iter().map(|s| s.text).collect()
-            }),
+        sim::Knowledge::History(i) => {
+            names
+                .people
+                .history
+                .entries()
+                .get(i as usize)
+                .map_or_else(String::new, |e| {
+                    e.sentence(names)
+                        .into_iter()
+                        .map(|seg| {
+                            let shown = swaps.iter().find(|(was, _)| Some(*was) == seg.link);
+                            shown
+                                .and_then(|&(_, now)| subject_name(names, now))
+                                .unwrap_or(seg.text)
+                        })
+                        .collect()
+                })
+        }
         sim::Knowledge::Lore(i) => format!(
             "Lore of {}",
             LABORS.get(usize::from(i)).map_or("a craft", |l| l.1)
