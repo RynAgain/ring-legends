@@ -76,7 +76,8 @@ jobs:
         run: |
           for dir in ring-legends-*; do
             cp third-party/THIRD_PARTY_LICENSES.html "$dir/"
-            (cd "$dir" && chmod +x ring-legends 2>/dev/null; zip -qr "../$dir.zip" .)
+            if [ -f "$dir/ring-legends" ]; then chmod +x "$dir/ring-legends"; fi
+            (cd "$dir" && zip -qr "../$dir.zip" .)
           done
       - name: Publish
         env:
