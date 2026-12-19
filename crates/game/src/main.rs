@@ -354,7 +354,7 @@ fn tool_group(tool: Tool) -> &'static str {
         Tool::Select | Tool::Dig(_) | Tool::Animals(_) | Tool::Stamp | Tool::Capture => "",
         Tool::Stockpile(_) => "Storage",
         Tool::Zone(_) => "Rooms",
-        Tool::Farm(_) | Tool::Gather(_) => "Land",
+        Tool::Farm(_) | Tool::Gather(_) | Tool::Fertilize(_) | Tool::Soil(_) => "Land",
         Tool::Burrow(_) => "Burrows",
         Tool::Water(_) | Tool::Fire(_) => "Elements",
         Tool::Build(Piece::Furniture(Furniture::Workshop(_))) => "Workshops",
