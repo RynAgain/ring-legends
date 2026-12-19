@@ -5,12 +5,12 @@
 //! the days of the year.
 
 use super::{Citizen, CitizenId, Expecting, World};
-use crate::Skills;
 use crate::people::PAIRING_CHANCE;
 use crate::{
-    ADULT_AGE, Allegiance, DAYS_PER_YEAR, Death, Event, Home, Labors, LifeStage, MaterialId, Needs,
-    PREGNANCY_TICKS, PersonId, Pos, Register, Rng, SEASON_TICKS, YEAR_TICKS,
+    Allegiance, DAYS_PER_YEAR, Death, Event, Home, Labors, LifeStage, MaterialId, Needs,
+    PREGNANCY_TICKS, PersonId, Pos, Rng, SEASON_TICKS, YEAR_TICKS,
 };
+use crate::{Folk, Skills};
 
 const SETTLE_SALT: u64 = 0x6a09_e667_f3bc_c909;
 const YEAR_SALT: u64 = 0xbb67_ae85_84ca_a73b;
@@ -40,16 +40,23 @@ impl World {
         Some(self.people.get(person).age(self.people.year))
     }
 
+    /// Folk and age in whole years, for citizens in the register.
+    fn who_of(&self, cid: CitizenId) -> Option<(Folk, i32)> {
+        let person = self.people.get(self.citizens.get(cid)?.person?);
+        Some((person.folk, person.age(self.people.year)))
+    }
+
     /// The labors a citizen is old enough for.
     pub fn allowed_labors(&self, cid: CitizenId) -> Labors {
-        self.age_of(cid).map_or(Labors::ALL, Labors::for_age)
+        self.who_of(cid)
+            .map_or(Labors::ALL, |(folk, age)| Labors::for_age(folk, age))
     }
 
     /// Ticks a piece of `labor` work of `base` ticks takes this citizen,
     /// from their skill and age.
     pub(super) fn work_ticks(&self, cid: CitizenId, labor: Labors, base: u32) -> u32 {
         let level = self.citizens.get(cid).map_or(0, |c| c.skills.level(labor));
-        crate::work_ticks(base, level, self.age_of(cid))
+        crate::work_ticks(base, level, self.who_of(cid))
     }
 
     /// A tick of work teaches the citizen.
@@ -61,11 +68,12 @@ impl World {
 
     pub(super) fn add_citizen(&mut self, at: Pos, person: Option<PersonId>) -> CitizenId {
         let labors = person.map_or(Labors::default(), |p| {
-            Labors::starting(self.people.get(p).age(self.people.year))
+            let person = self.people.get(p);
+            Labors::starting(person.folk, person.age(self.people.year))
         });
         let skills = person.map_or(Skills::default(), |p| {
-            let age = self.people.get(p).age(self.people.year);
-            Skills::from_years(self.people.seed, p, age)
+            let years = self.people.get(p).skill_years(self.people.year);
+            Skills::from_years(self.people.seed, p, years)
         });
         if let Some(p) = person {
             self.people.resettle(p, Home::Colony, Allegiance::Colony);
@@ -137,7 +145,10 @@ impl World {
         let mut dying = Vec::new();
         for (id, c) in self.citizens.iter() {
             let Some(person) = c.person else { continue };
-            let odds = Register::age_death_odds(self.people.get(person).age(year));
+            let odds = {
+                let p = self.people.get(person);
+                p.folk.age_death_odds(p.age(year))
+            };
             if odds > 0.0 && rng.chance(odds / DAYS_PER_YEAR as f32) {
                 dying.push(id);
             }
@@ -189,7 +200,7 @@ impl World {
             };
             let c = self.citizens.get_mut(cid).expect("live");
             if let Some(p) = c.person
-                && self.people.get(p).age(year) == ADULT_AGE
+                && self.people.get(p).age(year) == self.people.get(p).folk.adult_age()
             {
                 c.labors = Labors::default();
             }

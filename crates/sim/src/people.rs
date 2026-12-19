@@ -10,7 +10,7 @@ use crate::atlas::hash;
 use crate::history::{Happened, History};
 use crate::names::{self, Role, Tongue};
 use crate::settlement::{FactionId, SettlementId, SuccessionLaw};
-use crate::skills::Skills;
+use crate::skills::{LEARNING_AGE, Skills};
 use crate::{Labors, Rng};
 
 pub type PersonId = u32;
@@ -21,21 +21,8 @@ pub const GENESIS_PER_TOWN: u32 = 10;
 pub const HISTORY_YEARS: i32 = 250;
 /// The lengths of history worldgen offers, in years.
 pub const HISTORY_LENGTHS: [i32; 4] = [50, 125, 250, 500];
-/// Ages for men (see 12). Other peoples come with attributes.
-pub const ADULT_AGE: i32 = 16;
-pub const OLD_AGE: i32 = 70;
-/// Nobody pairs younger.
-pub const PAIRING_AGE: i32 = 18;
-/// A child may haul from this age and farm from the next; every other
-/// labor waits for adulthood (see 13).
-pub const HAULING_AGE: i32 = 6;
-pub const FARMING_AGE: i32 = 10;
 /// Three seasons from conception to birth.
 pub const PREGNANCY_TICKS: u64 = crate::SEASON_TICKS * 3;
-/// A woman has no children past this age.
-pub const LAST_CHILD_AGE: i32 = 45;
-/// Most children a couple has.
-pub const CHILDREN_PER_FAMILY: u32 = 4;
 /// Four seasons of 5,000 ticks.
 pub const YEAR_TICKS: u64 = crate::SEASON_TICKS * 4;
 /// The world steps once a day: 20 days a season (see 14).
@@ -56,8 +43,13 @@ const SAME_SEX_SHARE: f32 = 0.05;
 const BIRTH_CHANCE: f32 = 0.3;
 /// Yearly odds that an adult under old age dies early.
 const EARLY_DEATH: f32 = 0.004;
-/// Yearly odds of dying of age rise by this much each year past old age.
+/// Yearly odds of dying of age rise by this much each year past old age,
+/// for men; other folk stretch the curve over their own old age.
 const AGE_DEATH_STEP: f32 = 0.05;
+/// Men's old age, the yardstick the other folk's curves are stretched by.
+const MEN_OLD_AGE: i32 = 70;
+/// Men's adult age, the yardstick for the ages of childhood.
+const MEN_ADULT_AGE: i32 = 16;
 /// Years between notes of how many people moved from town to town.
 const MOVES_EVERY: i32 = 10;
 /// The fewest who moved the same way in those years to be worth a record.
@@ -95,6 +87,97 @@ pub enum Folk {
 }
 
 impl Folk {
+    /// Age at which a person is grown, from the lifespan table in 12.
+    /// Wildblood live as men do.
+    pub fn adult_age(self) -> i32 {
+        match self {
+            Self::Dwarf => 30,
+            Self::Elf => 60,
+            Self::Orc => 12,
+            Self::Goblin => 10,
+            _ => MEN_ADULT_AGE,
+        }
+    }
+
+    /// Age at which a person is old (see 12).
+    pub fn old_age(self) -> i32 {
+        match self {
+            Self::Dwarf => 200,
+            Self::Elf => 600,
+            Self::Orc => 50,
+            Self::Goblin => 40,
+            _ => MEN_OLD_AGE,
+        }
+    }
+
+    /// A men's age of childhood stretched to this folk's years, in
+    /// proportion to how soon it is grown.
+    fn childhood(self, men_age: i32) -> i32 {
+        (men_age * self.adult_age() + MEN_ADULT_AGE / 2) / MEN_ADULT_AGE
+    }
+
+    /// Nobody pairs younger.
+    pub fn pairing_age(self) -> i32 {
+        self.childhood(18)
+    }
+
+    /// A child may haul from this age and farm from the next; every other
+    /// labor waits for adulthood (see 13).
+    pub fn hauling_age(self) -> i32 {
+        self.childhood(6)
+    }
+
+    pub fn farming_age(self) -> i32 {
+        self.childhood(10)
+    }
+
+    /// Age from which a person's years count toward skills.
+    pub fn learning_age(self) -> i32 {
+        self.childhood(LEARNING_AGE)
+    }
+
+    /// A woman has no children past this age; in proportion to old age.
+    pub fn last_child_age(self) -> i32 {
+        (45 * self.old_age() + MEN_OLD_AGE / 2) / MEN_OLD_AGE
+    }
+
+    /// Yearly odds of a child for a couple with none: men's odds spread
+    /// over this folk's years of bearing, so a short-lived folk has its
+    /// children sooner and a long-lived one later.
+    pub fn birth_chance(self) -> f32 {
+        let men_years = 45 - 18;
+        let years = self.last_child_age() - self.pairing_age();
+        BIRTH_CHANCE * men_years as f32 / years.max(1) as f32
+    }
+
+    /// Most children a couple has (see 12).
+    pub fn children_per_family(self) -> u32 {
+        match self {
+            Self::Dwarf => 3,
+            Self::Elf => 2,
+            Self::Orc => 6,
+            Self::Goblin => 8,
+            _ => 4,
+        }
+    }
+
+    /// Yearly odds that an adult under old age dies early, in proportion
+    /// to the folk's years so an elf is not worn down by a man's odds.
+    pub fn early_death_odds(self) -> f32 {
+        EARLY_DEATH * MEN_OLD_AGE as f32 / self.old_age() as f32
+    }
+
+    /// Yearly odds of dying of age: nothing under old age, then five
+    /// points more each year for men, the same curve stretched over a
+    /// longer or shorter old age for the others.
+    pub fn age_death_odds(self, age: i32) -> f32 {
+        if age < self.old_age() {
+            return 0.0;
+        }
+        let years_old = (age - self.old_age() + 1) as f32;
+        years_old * AGE_DEATH_STEP * MEN_OLD_AGE as f32 / self.old_age() as f32
+    }
+
     /// Whether the peoples of the world generally dislike this folk. A seam
     /// only: no opinion system reads it yet (see 14, step 7).
     pub fn disliked(self) -> bool {
@@ -216,10 +299,27 @@ impl Person {
     pub fn stage(&self, year: i32) -> LifeStage {
         match self.age(year) {
             ..1 => LifeStage::Baby,
-            1..ADULT_AGE => LifeStage::Child,
-            ADULT_AGE..OLD_AGE => LifeStage::Adult,
+            age if age < self.folk.adult_age() => LifeStage::Child,
+            age if age < self.folk.old_age() => LifeStage::Adult,
             _ => LifeStage::Elder,
         }
+    }
+
+    /// Age as a man would count it for skills: the years of learning
+    /// stretched to the folk's adult age, so an elf learns as slowly as
+    /// she grows.
+    pub fn skill_years(&self, year: i32) -> i32 {
+        let age = self.age(year);
+        let learning = self.folk.learning_age();
+        if age < learning {
+            return age;
+        }
+        LEARNING_AGE + (age - learning) * MEN_ADULT_AGE / self.folk.adult_age()
+    }
+
+    /// Whether they are grown and not yet old.
+    pub fn in_prime(&self, year: i32) -> bool {
+        self.stage(year) == LifeStage::Adult
     }
 
     pub fn genesis(&self) -> bool {
@@ -286,7 +386,7 @@ impl Register {
             let tongue = folk.tongue();
             let family = names::family(tongue, &mut rng);
             let given = names::given(tongue, &mut rng, sex, &family);
-            let born = -rng.range_i32(PAIRING_AGE, 35);
+            let born = -rng.range_i32(folk.pairing_age(), folk.childhood(35));
             reg.people.push(Person {
                 given,
                 family,
@@ -306,15 +406,6 @@ impl Register {
         (reg, rng)
     }
 
-    /// Yearly odds of dying of age, nothing under old age.
-    pub fn age_death_odds(age: i32) -> f32 {
-        if age >= OLD_AGE {
-            (age - OLD_AGE + 1) as f32 * AGE_DEATH_STEP
-        } else {
-            0.0
-        }
-    }
-
     /// One year of deaths, pairings and births for everyone but `kept`,
     /// whose lives a colony runs itself. A ruler in `rulers` never leaves
     /// their seat to follow a partner; the partner comes to them.
@@ -323,13 +414,13 @@ impl Register {
         let year = self.year;
         let free = |id: &PersonId| !kept.contains(id);
         for id in self.living().into_iter().filter(free) {
-            let age = self.people[id as usize].age(year);
-            let odds = if self.people[id as usize].demon {
+            let p = &self.people[id as usize];
+            let odds = if p.demon {
                 0.0
-            } else if age >= OLD_AGE {
-                Register::age_death_odds(age)
-            } else if age >= ADULT_AGE {
-                EARLY_DEATH
+            } else if p.stage(year) == LifeStage::Elder {
+                p.folk.age_death_odds(p.age(year))
+            } else if p.stage(year) == LifeStage::Adult {
+                p.folk.early_death_odds()
             } else {
                 0.0
             };
@@ -433,15 +524,16 @@ impl Register {
         (p.alive()
             && p.sex == Sex::Female
             && self.people[father as usize].sex == Sex::Male
-            && p.age(self.year) <= LAST_CHILD_AGE)
-            .then_some(father)
+            && p.age(self.year) <= p.folk.last_child_age())
+        .then_some(father)
     }
 
     /// Yearly odds of a child for a mother with room to spare, falling
     /// with each child she already has with her partner.
     pub fn birth_odds(&self, mother: PersonId) -> f32 {
-        let had = self.kids[mother as usize].min(CHILDREN_PER_FAMILY);
-        BIRTH_CHANCE * (1.0 - had as f32 / CHILDREN_PER_FAMILY as f32)
+        let most = self.people[mother as usize].folk.children_per_family();
+        let had = self.kids[mother as usize].min(most);
+        self.people[mother as usize].folk.birth_chance() * (1.0 - had as f32 / most as f32)
     }
 
     /// A child born now to `mother` and `father` at her home, taking
@@ -485,17 +577,22 @@ impl Register {
     pub fn end(&mut self, id: PersonId, how: Gone) {
         let year = self.year;
         let p = &mut self.people[id as usize];
-        let how = if p.age(year) < ADULT_AGE {
+        let how = if p.stage(year) < LifeStage::Adult {
             Gone::SpiritedAway
         } else {
             how
         };
         p.gone = Some((year, how));
-        let (age, demon, home) = (p.age(year), p.demon, p.home);
+        let (age, demon, home, elder) = (
+            p.age(year),
+            p.demon,
+            p.home,
+            p.stage(year) == LifeStage::Elder,
+        );
         if let Some(partner) = p.partner.take() {
             self.people[partner as usize].partner = None;
         }
-        if how == Gone::Died && (demon || age >= OLD_AGE) {
+        if how == Gone::Died && (demon || elder) {
             let longest = !demon && self.history.beats_longest(age);
             if demon || longest {
                 let at = match home {
@@ -573,7 +670,10 @@ impl Register {
         let mut out: Vec<PersonId> = (0..self.people.len() as PersonId)
             .filter(|&id| {
                 let p = self.get(id);
-                p.alive() && !p.demon && p.home == Home::Town(seat) && p.age(year) >= ADULT_AGE
+                p.alive()
+                    && !p.demon
+                    && p.home == Home::Town(seat)
+                    && p.stage(year) >= LifeStage::Adult
             })
             .collect();
         out.sort_by_key(|&id| (self.get(id).born, id));
@@ -583,7 +683,7 @@ impl Register {
     /// Years of skill someone has, the stand-in for what they have learned:
     /// skills of those off the map are reckoned from their years.
     fn skill_total(&self, id: PersonId) -> u32 {
-        Skills::from_years(self.seed, id, self.get(id).age(self.year)).total()
+        Skills::from_years(self.seed, id, self.get(id).skill_years(self.year)).total()
     }
 
     /// The adult of the seat with the most skill in total, the oldest if
@@ -635,7 +735,7 @@ impl Register {
         let year = self.year;
         let grown = |c: &PersonId| {
             let p = self.get(*c);
-            p.alive() && *c != old && !ruling.contains(c) && p.age(year) >= ADULT_AGE
+            p.alive() && *c != old && !ruling.contains(c) && p.stage(year) >= LifeStage::Adult
         };
         let eldest = |mut kin: Vec<PersonId>| {
             kin.retain(grown);
@@ -703,7 +803,7 @@ impl Register {
                 .into_iter()
                 .filter(|&id| {
                     let p = self.get(id);
-                    elf_man(p) && !p.demon && p.age(year) >= ADULT_AGE
+                    elf_man(p) && !p.demon && p.stage(year) >= LifeStage::Adult
                 })
                 .min_by_key(|&id| (self.get(id).born, id))
         })?;
@@ -781,7 +881,7 @@ impl Register {
         (0..self.people.len() as PersonId)
             .filter(|&id| {
                 let p = self.get(id);
-                p.alive() && !p.demon && fits(p) && (ADULT_AGE..OLD_AGE).contains(&p.age(year))
+                p.alive() && !p.demon && fits(p) && p.in_prime(year)
             })
             .collect()
     }
@@ -811,7 +911,7 @@ impl Register {
 
     /// Their best skills, as the years give them, highest first.
     pub fn top_skill(&self, id: PersonId) -> Option<(Labors, u8)> {
-        Skills::from_years(self.seed, id, self.get(id).age(self.year))
+        Skills::from_years(self.seed, id, self.get(id).skill_years(self.year))
             .best(1)
             .first()
             .copied()
@@ -828,7 +928,7 @@ impl Register {
             .flat_map(|&p| self.children(p))
             .filter(|&c| {
                 let k = self.get(c);
-                k.alive() && k.home == home && k.age(year) < ADULT_AGE
+                k.alive() && k.home == home && k.stage(year) < LifeStage::Adult
             })
             .collect();
         for k in kids {
@@ -846,7 +946,7 @@ impl Register {
         (0..self.people.len() as PersonId)
             .filter(|&id| {
                 let p = self.get(id);
-                p.alive() && p.home == home && (ADULT_AGE..OLD_AGE).contains(&p.age(year))
+                p.alive() && p.home == home && p.in_prime(year)
             })
             .collect()
     }
@@ -861,7 +961,7 @@ impl Register {
     /// Alive, unpaired and of pairing age.
     pub fn single(&self, id: PersonId) -> bool {
         let p = &self.people[id as usize];
-        p.alive() && !p.demon && p.partner.is_none() && p.age(self.year) >= PAIRING_AGE
+        p.alive() && !p.demon && p.partner.is_none() && p.age(self.year) >= p.folk.pairing_age()
     }
 
     /// Both single and not close kin.
@@ -921,13 +1021,13 @@ mod tests {
                 assert_eq!((m.sex, f.sex), (Sex::Female, Sex::Male));
                 for parent in [m, f] {
                     assert!(
-                        p.born - parent.born >= PAIRING_AGE,
+                        p.born - parent.born >= Folk::Men.pairing_age(),
                         "{} at {}",
                         parent.name(),
                         p.born
                     );
                 }
-                assert!(p.born - m.born <= LAST_CHILD_AGE);
+                assert!(p.born - m.born <= Folk::Men.last_child_age());
             } else {
                 assert!(p.mother.is_none() && p.father.is_none());
             }
@@ -944,10 +1044,10 @@ mod tests {
             living.len()
         );
         let ages: Vec<i32> = living.iter().map(|&id| r.get(id).age(r.year)).collect();
-        assert!(ages.iter().any(|&a| a < ADULT_AGE));
-        assert!(ages.iter().filter(|&&a| a >= ADULT_AGE).count() > 100);
-        assert!(ages.iter().any(|&a| a >= OLD_AGE - 10));
-        assert!(ages.iter().all(|&a| a < OLD_AGE + 30));
+        assert!(ages.iter().any(|&a| a < Folk::Men.adult_age()));
+        assert!(ages.iter().filter(|&&a| a >= Folk::Men.adult_age()).count() > 100);
+        assert!(ages.iter().any(|&a| a >= Folk::Men.old_age() - 10));
+        assert!(ages.iter().all(|&a| a < Folk::Men.old_age() + 30));
         let deepest = (0..r.len() as PersonId)
             .map(|id| generation(&r, id))
             .max()
@@ -966,7 +1066,7 @@ mod tests {
                 assert_eq!(r.get(q).partner, Some(id));
                 assert!(r.get(q).alive());
                 assert!(!r.close_kin(id, q));
-                assert!(p.age(r.year) >= PAIRING_AGE);
+                assert!(p.age(r.year) >= Folk::Men.pairing_age());
             }
         }
         assert!(couples > 50, "{couples}");
@@ -1038,7 +1138,7 @@ mod tests {
         let child = r
             .living()
             .into_iter()
-            .find(|&id| r.get(id).age(r.year) < ADULT_AGE)
+            .find(|&id| r.get(id).age(r.year) < Folk::Men.adult_age())
             .unwrap();
         r.end(child, Gone::Died);
         assert_eq!(r.get(child).gone, Some((r.year, Gone::SpiritedAway)));
@@ -1055,7 +1155,7 @@ mod tests {
         assert!((0..all.len() as PersonId).all(|id| {
             let p = all.get(id);
             match p.gone {
-                Some((y, Gone::Died)) => y - p.born >= ADULT_AGE,
+                Some((y, Gone::Died)) => y - p.born >= Folk::Men.adult_age(),
                 _ => true,
             }
         }));
@@ -1130,7 +1230,7 @@ mod tests {
                 .filter(|&c| r.get(c).father == Some(f))
                 .count() as u32;
             assert!(
-                full <= CHILDREN_PER_FAMILY,
+                full <= Folk::Men.children_per_family(),
                 "{} has {full}",
                 r.get(m).name()
             );
@@ -1167,7 +1267,7 @@ mod tests {
         let mut r = Register {
             people: vec![person(Sex::Female, 0), person(Sex::Male, -30)],
             kids: vec![0, 0],
-            year: PAIRING_AGE - 1,
+            year: Folk::Men.pairing_age() - 1,
             ..Register::default()
         };
         assert!(!r.can_pair(0, 1));

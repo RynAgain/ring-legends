@@ -1,5 +1,5 @@
 use sim::{
-    Area, Command, DIG_TICKS, DigKind, DigOrder, Labors, MAX_LEVEL, Map, OLD_AGE, PersonId, Pos,
+    Area, Command, DIG_TICKS, DigKind, DigOrder, Folk, Labors, MAX_LEVEL, Map, PersonId, Pos,
     Register, Rng, Shape, Skills, World, shift_roll, slowness, trade, work_ticks,
 };
 
@@ -23,9 +23,10 @@ fn miner(w: &World, age: i32, level: u8) -> PersonId {
     r.living()
         .into_iter()
         .find(|&id| {
-            let a = r.get(id).age(r.year);
-            (age..OLD_AGE).contains(&a)
-                && Skills::from_years(r.seed, id, a).level(Labors::MINING) >= level
+            let p = r.get(id);
+            (age..p.folk.old_age()).contains(&p.age(r.year))
+                && Skills::from_years(r.seed, id, p.skill_years(r.year)).level(Labors::MINING)
+                    >= level
         })
         .expect("a skilled miner among the living")
 }
@@ -58,19 +59,23 @@ fn ticks_to_dig(w: &mut World) -> u64 {
     panic!("never dug");
 }
 
+fn men(age: i32) -> Option<(Folk, i32)> {
+    Some((Folk::Men, age))
+}
+
 #[test]
 fn work_gets_quicker_with_level_and_slower_for_elders() {
-    assert_eq!(work_ticks(20, 0, Some(30)), 20);
+    assert_eq!(work_ticks(20, 0, men(30)), 20);
     assert_eq!(work_ticks(20, 0, None), 20);
-    assert_eq!(work_ticks(20, 10, Some(30)), 16);
-    assert_eq!(work_ticks(20, MAX_LEVEL, Some(30)), 13);
-    assert_eq!(work_ticks(20, 0, Some(OLD_AGE)), 25);
-    assert_eq!(work_ticks(20, 0, Some(OLD_AGE + 5)), 27);
-    assert_eq!(work_ticks(20, 0, Some(120)), 32);
-    assert_eq!(work_ticks(1, MAX_LEVEL, Some(30)), 1);
+    assert_eq!(work_ticks(20, 10, men(30)), 16);
+    assert_eq!(work_ticks(20, MAX_LEVEL, men(30)), 13);
+    assert_eq!(work_ticks(20, 0, men(70)), 25);
+    assert_eq!(work_ticks(20, 0, men(75)), 27);
+    assert_eq!(work_ticks(20, 0, men(120)), 32);
+    assert_eq!(work_ticks(1, MAX_LEVEL, men(30)), 1);
     let mut last = u32::MAX;
     for level in 0..=MAX_LEVEL {
-        let t = work_ticks(50, level, Some(40));
+        let t = work_ticks(50, level, men(40));
         assert!(t <= last);
         last = t;
     }
@@ -129,8 +134,8 @@ fn years_give_skills_from_age_spread_over_a_few_labors() {
 fn citizens_from_the_register_start_with_their_years_and_others_with_none() {
     let mut w = surface();
     let id = miner(&w, 30, 3);
-    let age = w.people().get(id).age(w.people().year);
-    let expect = Skills::from_years(w.people().seed, id, age);
+    let years = w.people().get(id).skill_years(w.people().year);
+    let expect = Skills::from_years(w.people().seed, id, years);
     w.submit(Command::SpawnPerson {
         at: Pos::new(2, 2, Z),
         person: id,
@@ -155,13 +160,15 @@ fn citizens_from_the_register_start_with_their_years_and_others_with_none() {
 fn a_skilled_miner_digs_sooner_by_the_work_ticks_and_practice_teaches() {
     let id = miner(&surface(), 30, 8);
     let r = surface();
-    let age = r.people().get(id).age(r.people().year);
-    let level = Skills::from_years(r.people().seed, id, age).level(Labors::MINING);
+    let person = r.people().get(id);
+    let (folk, age) = (person.folk, person.age(r.people().year));
+    let years = person.skill_years(r.people().year);
+    let level = Skills::from_years(r.people().seed, id, years).level(Labors::MINING);
     let mut plain = with_digger(None);
     let mut skilled = with_digger(Some(id));
     let slow = ticks_to_dig(&mut plain);
     let fast = ticks_to_dig(&mut skilled);
-    let saved = u64::from(DIG_TICKS - work_ticks(DIG_TICKS, level, Some(age)));
+    let saved = u64::from(DIG_TICKS - work_ticks(DIG_TICKS, level, Some((folk, age))));
     assert!(saved > 0);
     assert_eq!(slow - fast, saved);
     let learned = |w: &World| w.citizens().iter().next().unwrap().1.skills;
@@ -209,10 +216,10 @@ fn crafting_skill_lifts_quality_and_never_past_the_top_roll() {
 
 #[test]
 fn elders_slow_by_age_and_trades_have_names() {
-    assert_eq!(slowness(69), 100);
-    assert_eq!(slowness(70), 125);
-    assert_eq!(slowness(80), 145);
-    assert_eq!(slowness(110), 160);
+    assert_eq!(slowness(Folk::Men, 69), 100);
+    assert_eq!(slowness(Folk::Men, 70), 125);
+    assert_eq!(slowness(Folk::Men, 80), 145);
+    assert_eq!(slowness(Folk::Men, 110), 160);
     assert_eq!(trade(Labors::MINING), "Miner");
     assert_eq!(trade(Labors::FARMING), "Farmer");
     let mut s = Skills::default();
@@ -245,8 +252,8 @@ fn crafter(w: &World) -> PersonId {
     r.living()
         .into_iter()
         .find(|&id| {
-            let a = r.get(id).age(r.year);
-            Skills::from_years(r.seed, id, a).level(Labors::CRAFTING) >= 12
+            let years = r.get(id).skill_years(r.year);
+            Skills::from_years(r.seed, id, years).level(Labors::CRAFTING) >= 12
         })
         .expect("a crafter among the living")
 }

@@ -6,18 +6,19 @@
 //! 8,400 in all (about 420 digs of 20 ticks).
 //!
 //! Work takes `base * slow / (100 + 3 * level)` ticks, rounded up and at
-//! least 1, where `slow` is 100 for anyone under 70. So level 10 works
-//! 30% faster, level 20 about 38% faster. Elders (70 and over) work
-//! slower: `slow` is 125 at 70 and rises 2 a year to 160, so an elder of
+//! least 1, where `slow` is 100 for anyone under old age (70 for men). So level 10 works
+//! 30% faster, level 20 about 38% faster. Elders work
+//! slower: for men `slow` is 125 at 70 and rises 2 a year to 160 (the other
+//! folk climb over their own old age), so an elder of
 //! level 0 takes a quarter longer than an adult. Crafting skill also
 //! lifts the quality of what is made (see [`shift_roll`]).
 
-use crate::{Labors, PersonId, Rng};
+use crate::{Folk, Labors, PersonId, Rng};
 
 pub const MAX_LEVEL: u8 = 20;
 const EXPERIENCE_STEP: u16 = 40;
 /// Skills from the years: a person gets one level per two years past 10.
-const LEARNING_AGE: i32 = 10;
+pub(crate) const LEARNING_AGE: i32 = 10;
 const SKILLED_LABORS: usize = 3;
 const SKILL_SALT: u64 = 0x1f83_d9ab_fb41_bd6b;
 /// The labors in skill order, one per labor bit.
@@ -124,19 +125,23 @@ impl Skills {
     }
 }
 
-/// Ticks a piece of work of `base` ticks takes for `level`, at an age.
-pub fn work_ticks(base: u32, level: u8, age: Option<i32>) -> u32 {
-    let slow = age.map_or(100, slowness);
+/// Ticks a piece of work of `base` ticks takes for `level`, for a folk
+/// and age.
+pub fn work_ticks(base: u32, level: u8, who: Option<(Folk, i32)>) -> u32 {
+    let slow = who.map_or(100, |(folk, age)| slowness(folk, age));
     (base * slow).div_ceil(100 + 3 * u32::from(level)).max(1)
 }
 
-/// Percent of the usual time an age takes: 100 under 70, then 125 and
-/// two more a year up to 160.
-pub fn slowness(age: i32) -> u32 {
-    if age < crate::OLD_AGE {
+/// Percent of the usual time an age takes: 100 under old age, then 125
+/// and two more a year up to 160, for men; the others take the same
+/// climb over their own old age.
+pub fn slowness(folk: Folk, age: i32) -> u32 {
+    let old = folk.old_age();
+    if age < old {
         100
     } else {
-        (125 + 2 * (age - crate::OLD_AGE) as u32).min(160)
+        let years_old = (age - old) as u32 * 70 / old as u32;
+        (125 + 2 * years_old).min(160)
     }
 }
 

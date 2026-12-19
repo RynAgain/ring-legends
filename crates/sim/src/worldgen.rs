@@ -4,7 +4,7 @@
 
 use crate::atlas::{Atlas, hash};
 use crate::history::Happened;
-use crate::people::{ADULT_AGE, Allegiance, Folk, Home, PersonId, Register};
+use crate::people::{Allegiance, Folk, Home, PersonId, Register};
 use crate::road::{self, ROAD_REACH, Road, TOUCH_REACH};
 use crate::settlement::{
     FactionId, Settlement, SettlementId, SettlementKind, SuccessionLaw, TOWN_SPACING, neighbours,
@@ -538,7 +538,7 @@ fn household_to_send(atlas: &Atlas, town: SettlementId, rng: &mut Rng) -> Option
         .into_iter()
         .filter(|&id| {
             let p = people.get(id);
-            p.age(people.year) >= ADULT_AGE && !p.demon && p.partner.is_some()
+            p.stage(people.year) >= crate::LifeStage::Adult && !p.demon && p.partner.is_some()
         })
         .filter(|id| {
             people

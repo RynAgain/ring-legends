@@ -1,10 +1,14 @@
 use sim::{
-    ADULT_AGE, CitizenId, Command, DAY_TICKS, Death, Event, Gone, ItemKind, Labors, LifeStage, Map,
-    NEEDS, Need, OLD_AGE, PAIRING_AGE, PREGNANCY_TICKS, Person, PersonId, Pos, Register, Rng, Sex,
-    Species, World, YEAR_TICKS, material,
+    CitizenId, Command, DAY_TICKS, Death, Event, Folk, Gone, ItemKind, Labors, LifeStage, Map,
+    NEEDS, Need, PREGNANCY_TICKS, Person, PersonId, Pos, Register, Rng, Sex, Species, World,
+    YEAR_TICKS, material,
 };
 
 const Z: i32 = 10;
+/// Men's ages, for the worlds these tests use (see 12).
+const ADULT_AGE: i32 = 16;
+const OLD_AGE: i32 = 70;
+const PAIRING_AGE: i32 = 18;
 
 /// A 16 by 16 soil surface at z 10 with the people of a world.
 fn surface() -> World {
@@ -227,9 +231,9 @@ fn life_stages_follow_the_ages_of_men() {
     assert_eq!(at(ADULT_AGE), LifeStage::Adult);
     assert_eq!(at(OLD_AGE - 1), LifeStage::Adult);
     assert_eq!(at(OLD_AGE), LifeStage::Elder);
-    assert_eq!(Register::age_death_odds(OLD_AGE - 1), 0.0);
-    assert!(Register::age_death_odds(OLD_AGE) > 0.0);
-    assert!(Register::age_death_odds(OLD_AGE + 10) > Register::age_death_odds(OLD_AGE));
+    assert_eq!(Folk::Men.age_death_odds(OLD_AGE - 1), 0.0);
+    assert!(Folk::Men.age_death_odds(OLD_AGE) > 0.0);
+    assert!(Folk::Men.age_death_odds(OLD_AGE + 10) > Folk::Men.age_death_odds(OLD_AGE));
 }
 
 #[test]
@@ -724,7 +728,7 @@ fn a_labor_past_a_citizens_age_breaks_an_invariant() {
     w.apply_pending();
     assert!(w.check_invariants().is_ok());
     let mut people = w.people().clone();
-    people.year = people.get(person).born + sim::FARMING_AGE;
+    people.year = people.get(person).born + Folk::Men.farming_age();
     w.set_people(people);
     let id = w.citizens().iter().next().unwrap().0;
     assert_eq!(

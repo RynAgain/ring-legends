@@ -283,7 +283,7 @@ fn every_faction_has_a_living_adult_ruler_of_its_seat_or_a_demon() {
             assert_eq!(ruler.allegiance, sim::Allegiance::Faction(f as u16));
             assert_eq!(ruler.demon, faction.is_warren());
             if !faction.is_warren() {
-                assert!(ruler.age(a.people.year) >= sim::ADULT_AGE);
+                assert!(ruler.age(a.people.year) >= ruler.folk.adult_age());
             }
         }
         assert_eq!(
@@ -331,7 +331,7 @@ fn adults_of(a: &Atlas, seat: u16, not: u32) -> Vec<u32> {
         .filter(|&id| {
             let p = a.people.get(id);
             p.home == Home::Town(seat)
-                && p.age(a.people.year) >= sim::ADULT_AGE
+                && p.age(a.people.year) >= p.folk.adult_age()
                 && !p.demon
                 && id != not
         })
@@ -387,7 +387,7 @@ fn bloodline_goes_to_the_eldest_child_then_a_sibling_then_the_oldest_adult() {
             let ours = |c: &u32| {
                 let p = a.people.get(*c);
                 p.alive()
-                    && p.age(a.people.year) >= sim::ADULT_AGE
+                    && p.age(a.people.year) >= p.folk.adult_age()
                     && p.allegiance == sim::Allegiance::Faction(f as u16)
             };
             let children: Vec<u32> = a.people.children(old).filter(ours).collect();
@@ -426,7 +426,7 @@ fn elders_choose_the_adult_of_the_seat_with_the_most_skill() {
         let seat = a.factions[f].towns[0];
         let old = a.factions[f].ruler.unwrap();
         let skill = |id: u32| {
-            sim::Skills::from_years(a.seed, id, a.people.get(id).age(a.people.year)).total()
+            sim::Skills::from_years(a.seed, id, a.people.get(id).skill_years(a.people.year)).total()
         };
         let best = adults_of(&a, seat, old)
             .into_iter()
@@ -640,7 +640,7 @@ fn the_strongest_is_of_the_old_rulers_folk_even_when_another_folk_is_older() {
             let p = a.people.get(id);
             p.folk != Folk::Goblin
                 && !p.demon
-                && p.age(a.people.year) >= sim::ADULT_AGE
+                && p.age(a.people.year) >= p.folk.adult_age()
                 && p.born < a.people.get(goblin).born
         })
         .min_by_key(|&id| (a.people.get(id).born, id))

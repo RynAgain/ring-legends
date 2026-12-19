@@ -670,7 +670,7 @@ mod tests {
         let plan = Plan::standard(&people, 42);
         for &id in &plan.founders {
             let p = people.get(id);
-            assert!(p.alive() && p.age(people.year) >= sim::ADULT_AGE);
+            assert!(p.alive() && p.age(people.year) >= p.folk.adult_age());
         }
         assert_eq!(plan, Plan::standard(&people, 42));
         assert_ne!(plan.founders, Plan::standard(&people, 43).founders);
@@ -691,7 +691,7 @@ mod tests {
                         let p = atlas.people.get(id);
                         assert!(matches!(p.home, sim::Home::Town(t) if faction.towns.contains(&t)));
                         assert!(Some(id) != faction.ruler && !p.demon && p.alive());
-                        assert!(p.age(year) >= sim::ADULT_AGE);
+                        assert!(p.age(year) >= p.folk.adult_age());
                     }
                 }
             }

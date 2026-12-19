@@ -5707,14 +5707,14 @@ mod tests {
         let born = sim.world.people().get(c.person.unwrap()).born;
         view.selected = Some(id);
         let mut people = sim.world.people().clone();
-        people.year = born + sim::OLD_AGE - 1;
+        people.year = born + sim::Folk::Men.old_age() - 1;
         sim.world.set_people(people.clone());
         assert!(!hud::info_text(&sim, &view).contains("elder"));
         people.year += 1;
         sim.world.set_people(people);
         let info = hud::info_text(&sim, &view);
         assert!(
-            info.contains(&format!(", {}, elder at (", sim::OLD_AGE)),
+            info.contains(&format!(", {}, elder at (", sim::Folk::Men.old_age())),
             "{info}"
         );
     }
@@ -5730,11 +5730,11 @@ mod tests {
         assert_eq!(label(&sim, Labors::MINING), "Mining: on");
         assert_eq!(label(&sim, Labors::HUNTING), "Hunting: off");
         let mut people = sim.world.people().clone();
-        people.year = born + sim::HAULING_AGE;
+        people.year = born + sim::Folk::Men.hauling_age();
         sim.world.set_people(people.clone());
         let info = hud::info_text(&sim, &view);
         assert!(
-            info.contains(&format!(", {}, child at (", sim::HAULING_AGE)),
+            info.contains(&format!(", {}, child at (", sim::Folk::Men.hauling_age())),
             "{info}"
         );
         assert_eq!(label(&sim, Labors::MINING), "Mining: too young");
