@@ -19,7 +19,6 @@ use sim::{
     Atlas, Entry, Happened, Holder, Home, Known, Names, Seg, SettlementId, SettlementKind, Subject,
     World, WorldMap,
 };
-use std::path::PathBuf;
 
 /// Records shown at once.
 const PAGE: usize = 14;
