@@ -1,6 +1,7 @@
 //! Headless, deterministic Ring Legends simulation. No engine dependency:
 //! clients send [`Command`]s and read state and [`Event`]s.
 
+mod army;
 mod arts;
 mod atlas;
 mod beast;
@@ -35,6 +36,7 @@ mod treaty;
 mod world;
 mod worldgen;
 
+pub use army::{ARMY_MAX, ARMY_STAY, Army, ArmyGoal, ArmyPlan, Clash, clash};
 pub use arts::{ArtForm, ArtKind};
 pub use atlas::{
     ATLAS_SIZES, Atlas, Biome, HILLS_AT, MOUNTAINS_AT, Region, SEA_LEVEL, SiteInfo, WATER_REACH,

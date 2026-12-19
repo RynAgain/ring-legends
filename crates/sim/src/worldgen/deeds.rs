@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::LifeStage;
+use crate::army::{Army, ArmyGoal, clash};
 use crate::beast::{BEAST_NAMES, BeastKind, Megabeast};
 use crate::lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Ruin, War, Work};
 use crate::rule::Succeeded;
@@ -435,9 +436,10 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
     if att.is_empty() || def.is_empty() {
         return;
     }
-    let sa = att.len() as f32 * (0.6 + 0.8 * rng.next_f32());
-    let sd = def.len() as f32 * (0.6 + 0.8 * rng.next_f32()) * 1.15;
-    let won = sa > sd;
+    let mut army_a = Army::new(ArmyGoal::Conquer, att.len());
+    let mut army_d = Army::new(ArmyGoal::Conquer, def.len());
+    let result = clash(&mut army_a, &mut army_d, rng);
+    let won = result.attacker_won;
     let (losers, winners) = if won { (&def, &att) } else { (&att, &def) };
     let lost_n = (losers.len() as f32 * (0.08 + 0.1 * rng.next_f32())).ceil() as usize;
     let won_n = (winners.len() as f32 * (0.03 + 0.05 * rng.next_f32())) as usize;
@@ -469,7 +471,7 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
     if slain.is_some() {
         seated.extend(crate::rule::succeed(&mut atlas.people, &mut atlas.factions));
     }
-    let decisive = sa > 2.0 * sd;
+    let decisive = result.decisive;
     let seat = atlas.factions[usize::from(def_realm)].towns[0] == defender;
     let spare = atlas.factions[usize::from(def_realm)].towns.len() > 1;
     if won && decisive && !seat && spare && rng.chance(0.5) {

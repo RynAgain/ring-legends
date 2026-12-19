@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 use super::raid::{LORE_DREAD, Loot, RAID_GRACE, RAID_LOAD, RAID_STAY};
 use super::{CitizenId, MOVE_TICKS, RaiderId, World};
+use crate::ArmyPlan;
 use crate::atlas::hash;
 use crate::lore::Cause;
 use crate::path::for_each_step;
@@ -84,7 +85,7 @@ impl World {
         self.raiders_move();
         self.spring_traps();
         for band in &mut self.bands {
-            band.age += 1;
+            band.army.tick();
         }
         self.rout_bands();
         self.finish_bands();
@@ -323,8 +324,11 @@ impl World {
                 .filter(|(_, r)| r.band == band.party)
                 .count() as u16;
             let lost = band.size - present - band.gone.len() as u16;
-            if !band.routed && lost * 2 >= band.size {
+            self.bands[i].army.set_losses(lost);
+            let band = &self.bands[i];
+            if !band.routed && band.army.broken() {
                 self.bands[i].routed = true;
+                self.bands[i].army.set_plan(ArmyPlan::Retreat);
                 self.events.push(Event::RaidFled {
                     from: self.bands[i].from,
                 });
@@ -353,7 +357,7 @@ impl World {
                 .bands
                 .iter()
                 .find(|b| b.party == band)
-                .map_or((u64::MAX, true), |b| (b.age, b.routed));
+                .map_or((u64::MAX, true), |b| (b.army.age, b.routed));
             let leaving = r.loot.is_some()
                 || r.health <= RAIDER_FLEES_AT
                 || routed
@@ -595,7 +599,7 @@ pub(super) mod tests {
             from: 1,
             route,
             size: raiders as u16,
-            age: 0,
+            army: crate::Army::new(crate::ArmyGoal::Loot, raiders),
             gone: Vec::new(),
             loot: 0,
             routed: false,
@@ -857,9 +861,9 @@ pub(super) mod tests {
     #[test]
     fn a_band_that_stays_past_its_time_is_a_violation() {
         let mut w = scene(0, 1);
-        w.bands[0].age = RAID_STAY + RAID_GRACE;
+        w.bands[0].army.age = RAID_STAY + RAID_GRACE;
         assert_eq!(w.check_invariants(), Ok(()));
-        w.bands[0].age += 1;
+        w.bands[0].army.age += 1;
         assert_eq!(
             w.check_invariants(),
             Err(crate::Violation::RaidStalled { party: 77 })

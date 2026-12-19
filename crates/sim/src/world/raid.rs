@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 use super::World;
 use super::wealth::{item_value, unit_value};
 use crate::{
-    Allegiance, DAY_TICKS, Event, Happened, Home, Id, ItemKind, MaterialId, Party, PartyId,
-    PersonId, Pos, Purpose, Quality, Rng, SettlementId, YEAR_TICKS,
+    Allegiance, Army, ArmyGoal, ArmyPlan, DAY_TICKS, Event, Happened, Home, Id, ItemKind,
+    MaterialId, Party, PartyId, PersonId, Pos, Purpose, Quality, Rng, SettlementId, YEAR_TICKS,
 };
 
 const RAID_SALT: u64 = 0x1f83_d9ab_fb41_bd6b;
@@ -106,8 +106,9 @@ pub struct Band {
     /// The road they came by, from home to the colony's region.
     pub route: Vec<(u32, u32)>,
     pub size: u16,
-    /// Ticks since they arrived.
-    pub age: u64,
+    /// What they are after and how it is going; its age is the ticks
+    /// since they arrived.
+    pub army: Army,
     /// Those who walked off the map, to go home.
     pub gone: Vec<PersonId>,
     /// Value of what those carried off.
@@ -278,12 +279,14 @@ impl World {
             });
             size += 1;
         }
+        let mut army = Army::new(ArmyGoal::Loot, usize::from(size));
+        army.set_plan(ArmyPlan::Assault);
         self.bands.push(Band {
             party: party.id,
             from: party.from,
             route: party.route,
             size,
-            age: 0,
+            army,
             gone: Vec::new(),
             loot: 0,
             routed: false,
@@ -316,8 +319,9 @@ impl World {
         }
     }
 
-    pub(super) fn band_leaves(&mut self, band: Band) {
+    pub(super) fn band_leaves(&mut self, mut band: Band) {
         let survivors = band.gone.len() as u16;
+        band.army.set_plan(ArmyPlan::Home);
         self.chronicle(Happened::RaidLeft {
             from: band.from,
             survivors,

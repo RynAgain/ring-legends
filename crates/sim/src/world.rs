@@ -1847,7 +1847,7 @@ impl World {
             }
         }
         for band in &self.bands {
-            if band.age > RAID_STAY + RAID_GRACE {
+            if band.army.age > RAID_STAY + RAID_GRACE || band.army.stalled() {
                 return Err(Violation::RaidStalled { party: band.party });
             }
         }
@@ -2106,7 +2106,11 @@ impl World {
             h.write(u64::from(b.party));
             h.write(u64::from(b.from));
             h.write(u64::from(b.size));
-            h.write(b.age);
+            h.write(b.army.age);
+            h.write(b.army.plan as u64);
+            h.write(b.army.goal as u64);
+            h.write(b.army.plan_age);
+            h.write(u64::from(b.army.morale));
             h.write(b.gone.len() as u64);
             h.write(b.loot);
             h.write(u64::from(b.routed));
