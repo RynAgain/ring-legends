@@ -152,14 +152,14 @@ impl World {
         };
         let bridge = piece == Piece::Mechanism(MechKind::Bridge);
         match tile.shape() {
-            Shape::Floor => true,
+            Shape::Floor => piece != Piece::Floor,
             Shape::Liquid => bridge,
             Shape::Open => {
-                bridge
-                    && self
-                        .map
-                        .get(p.down())
-                        .is_some_and(|t| t.shape() != Shape::Open)
+                let over_something = self
+                    .map
+                    .get(p.down())
+                    .is_some_and(|t| t.shape() != Shape::Open);
+                piece == Piece::Floor || bridge && over_something
             }
             _ => false,
         }

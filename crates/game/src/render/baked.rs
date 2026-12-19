@@ -55,6 +55,7 @@ enum Layer {
     Mech(MechLook),
     Gore,
     Mark(Mark),
+    Roof,
 }
 
 /// The pixels a layer changes: index, colour and how much of it to blend
@@ -206,6 +207,9 @@ impl Art for Baked {
     fn paint(&self, map: &Map, decor: Decor, p: Pos, out: &mut [Rgb]) {
         let tile = map.get(p).expect("inside the map");
         self.base(map, tile, p, out);
+        if is_roof(map, tile, p) {
+            apply(out, &self.layer(Layer::Roof));
+        }
         let seed = noise(p.x, p.y, p.z ^ 0x7ee) % TREE_SEEDS;
         let layers = [
             decor.stockpile.then_some(Layer::Stockpile),
@@ -241,6 +245,13 @@ impl Art for Baked {
     fn animal(&self, species: Species, tame: bool) -> Vec<u8> {
         animal_sprite(species, tame)
     }
+}
+
+/// A built floor with a room under it, seen from above.
+fn is_roof(map: &Map, tile: Tile, p: Pos) -> bool {
+    tile.shape() == Shape::Floor
+        && matches!(tile.material(), material::BLOCK | material::WOOD)
+        && map.walkable(p.down())
 }
 
 fn side_bits(around: Around) -> usize {
@@ -319,6 +330,11 @@ fn bake_layer(layer: Layer) -> Overlay {
             let ring = dx <= 3 || dy <= 3 || dx >= PX - 4 || dy >= PX - 4;
             (inside && ring && (dx + dy) % 4 < 2).then_some((goods_color(material::BLOCK), 204))
         }),
+        Layer::Site(Piece::Floor) => overlay(|dx, dy| {
+            let frame = dx <= 1 || dy <= 1 || dx >= PX - 2 || dy >= PX - 2;
+            (frame && (dx + dy) % 4 < 2).then_some((goods_color(material::WOOD), 204))
+        }),
+        Layer::Roof => overlay(|_, dy| (dy % 4 == 0).then_some(([40, 28, 20], 90))),
         Layer::Site(Piece::Mechanism(_)) => overlay(|dx, dy| {
             let ring = dx <= 3 || dy <= 3 || dx >= PX - 4 || dy >= PX - 4;
             (ring && (dx + dy) % 4 < 2).then_some((goods_color(material::STONE), 204))

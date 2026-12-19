@@ -108,7 +108,9 @@ impl World {
                     .copied()
                     .or(self.sites.get(&p).and_then(|s| match s.piece {
                         crate::Piece::Furniture(f) => Some(f),
-                        crate::Piece::Wall | crate::Piece::Mechanism(_) => None,
+                        crate::Piece::Wall | crate::Piece::Floor | crate::Piece::Mechanism(_) => {
+                            None
+                        }
                     }))
                     .or(self.planned_sites.get(&p).copied())
                     .filter(|&f| f == crate::Furniture::Bed),

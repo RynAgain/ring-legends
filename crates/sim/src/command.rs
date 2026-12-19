@@ -356,6 +356,12 @@ pub enum Command {
     PlanWall {
         area: Area,
     },
+    /// Plans a floor of a block or wood on every open tile of the area that
+    /// a wall holds up: over open air, or as a roof over a room. Builders
+    /// bring the material, from a step when no floor is beside.
+    PlanFloor {
+        area: Area,
+    },
     /// Puts a lever, bridge or spike trap down at once on every tile of
     /// the area it fits, for testing and embarking.
     PlaceMechanism {
