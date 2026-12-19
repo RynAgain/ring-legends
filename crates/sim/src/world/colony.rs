@@ -186,6 +186,7 @@ impl World {
         }
         self.heal_wounds();
         self.fade_gore();
+        self.age_petitions();
         self.travel();
         self.expire_treaties();
         self.spread_word();

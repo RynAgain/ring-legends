@@ -53,7 +53,43 @@ pub fn unit_value(material: MaterialId) -> u64 {
     }
 }
 
+/// A kind of thing that counts toward wealth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WealthSource {
+    Goods(MaterialId),
+    Items,
+    Beds,
+    Workshops,
+    Wells,
+}
+
 impl World {
+    /// What wealth is made of, the largest first, ones worth nothing left
+    /// out. The values add up to [`World::wealth`].
+    pub fn wealth_sources(&self) -> Vec<(WealthSource, u64)> {
+        let mut sums: std::collections::BTreeMap<WealthSource, u64> = Default::default();
+        for p in self.piles.values() {
+            *sums.entry(WealthSource::Goods(p.material)).or_default() +=
+                u64::from(p.amount) * unit_value(p.material);
+        }
+        for (_, i) in self.items.iter() {
+            *sums.entry(WealthSource::Items).or_default() += item_value(i.material, i.quality);
+        }
+        for f in self.furniture.values() {
+            match f {
+                Furniture::Bed => *sums.entry(WealthSource::Beds).or_default() += BED_VALUE,
+                Furniture::Workshop(_) => {
+                    *sums.entry(WealthSource::Workshops).or_default() += WORKSHOP_VALUE
+                }
+                Furniture::Well => *sums.entry(WealthSource::Wells).or_default() += WELL_VALUE,
+                _ => {}
+            }
+        }
+        let mut list: Vec<_> = sums.into_iter().filter(|&(_, v)| v > 0).collect();
+        list.sort_by_key(|&(s, v)| (std::cmp::Reverse(v), s));
+        list
+    }
+
     /// Goods in piles, every item (placed furniture made from an item
     /// among them, worth its material times its quality) and furniture
     /// that was built rather than made.

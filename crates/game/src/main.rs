@@ -1042,6 +1042,10 @@ enum Action {
     Reclaim,
     /// Centres the camera on a tile and shows its level.
     Goto(Pos),
+    /// Accepts (true) or turns away (false) the migrants of a petition.
+    Answer(sim::PartyId, bool),
+    /// The wealth meter in the top bar; a click opens the stock panel.
+    WealthMeter,
     /// Turns pausing the game on one kind of news on or off.
     AlertPause(alerts::Kind),
     /// Shows or hides one kind of news in the log.
@@ -1622,7 +1626,13 @@ impl View {
                 let i = TreatyKind::ALL.iter().position(|&k| k == self.offer);
                 self.offer = TreatyKind::ALL[(i.unwrap_or(0) + 1) % TreatyKind::ALL.len()];
             }
-            Action::CycleEnvoy | Action::SendEnvoy => {}
+            Action::CycleEnvoy | Action::SendEnvoy | Action::Answer(..) => {}
+            Action::WealthMeter => {
+                self.panel = Some(Panel::Stock);
+                self.world_page = None;
+                self.site_page = None;
+                self.linking = None;
+            }
             Action::SelectCitizen(id) => self.selected = Some(id),
             Action::NextStamp => {
                 self.stamp = (self.stamp + 1) % self.stamps.len().max(1);
@@ -1731,6 +1741,7 @@ impl View {
     fn world_command(&self, action: Action, world: &World) -> Option<Command> {
         match action {
             Action::Reclaim => world.lost().then(reclaim),
+            Action::Answer(party, accept) => Some(Command::AnswerPetition { party, accept }),
             Action::SendEnvoy => {
                 let Some(hud::WorldPage::Town(town)) = self.world_page else {
                     return None;
@@ -2025,6 +2036,8 @@ impl View {
             | Action::History(_)
             | Action::AlertPause(_)
             | Action::AlertShown(_)
+            | Action::Answer(..)
+            | Action::WealthMeter
             | Action::Link(_) => false,
             Action::PickLink(_, link) => self.linking == Some(link),
             Action::Lever(_, edit) => edit == LeverEdit::Arm && self.lever_link,
@@ -2844,6 +2857,14 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         },
         &FIELD_BUTTONS,
     );
+    let meter = button_row(
+        &mut commands,
+        &Node {
+            margin: UiRect::right(Val::Px(12.0)),
+            ..default()
+        },
+        &[(Action::WealthMeter, "")],
+    );
     commands
         .spawn((
             Node {
@@ -2886,6 +2907,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
                 Hud,
             ));
         })
+        .add_child(meter)
         .add_child(clock)
         .add_child(fields);
 
@@ -3307,18 +3329,29 @@ const LOUD_EDGE: Color = Color::srgb(1.0, 0.85, 0.8);
 fn alert_list(
     mut commands: Commands,
     sim: Res<Sim>,
-    mut shown: Local<(Option<Entity>, Vec<alerts::Alert>)>,
+    mut shown: Local<(Option<Entity>, Vec<alerts::Alert>, Vec<String>)>,
     list: Query<Entity, With<AlertList>>,
 ) {
     let Ok(list) = list.single() else {
         return;
     };
     let now = sim.watch.alerts(&sim.world);
+    let asking: Vec<(sim::PartyId, String)> = sim
+        .world
+        .petitions()
+        .iter()
+        .map(|p| (p.party.id, hud::petition_text(&sim.world, p)))
+        .collect();
+    let asked: Vec<String> = asking.iter().map(|(_, t)| t.clone()).collect();
     // A new game brings a new, empty list, which needs filling.
-    if shown.0 == Some(list) && shown.1 == now {
+    if shown.0 == Some(list) && shown.1 == now && shown.2 == asked {
         return;
     }
     commands.entity(list).despawn_related::<Children>();
+    for (petition, (id, text)) in sim.world.petitions().iter().zip(&asking) {
+        let card = petition_card(&mut commands, &sim.world, petition, *id, text);
+        commands.entity(list).add_child(card);
+    }
     for alert in &now {
         let color = if alert.loud() {
             LOUD_ALERT
@@ -3351,7 +3384,73 @@ fn alert_list(
             .id();
         commands.entity(list).add_child(entry);
     }
-    *shown = (Some(list), now);
+    *shown = (Some(list), now, asked);
+}
+
+/// A petition: who waits, why, and Accept and Turn away with what each
+/// costs.
+fn petition_card(
+    commands: &mut Commands,
+    world: &World,
+    petition: &sim::Petition,
+    id: sim::PartyId,
+    text: &str,
+) -> Entity {
+    let buttons = [
+        (Action::Answer(id, true), "Accept".to_string()),
+        (
+            Action::Answer(id, false),
+            hud::turn_away_label(world, petition),
+        ),
+    ];
+    let card = commands
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(4.0),
+                padding: UiRect::all(Val::Px(8.0)),
+                max_width: Val::Px(460.0),
+                ..default()
+            },
+            BackgroundColor(PANEL),
+        ))
+        .with_child((
+            Text::new(text),
+            TextFont {
+                font_size: FontSize::Px(14.0),
+                ..default()
+            },
+        ))
+        .id();
+    let row = commands
+        .spawn(Node {
+            column_gap: Val::Px(6.0),
+            ..default()
+        })
+        .id();
+    for (action, label) in buttons {
+        let button = commands
+            .spawn((
+                Hovered::default(),
+                Node {
+                    padding: UiRect::axes(Val::Px(6.0), Val::Px(6.0)),
+                    ..default()
+                },
+                BackgroundColor(button_color(false, false)),
+                UiButton(action),
+            ))
+            .with_child((
+                Text::new(label),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+            ))
+            .id();
+        commands.entity(row).add_child(button);
+    }
+    commands.entity(card).add_child(row);
+    card
 }
 
 fn loss_panel(sim: Res<Sim>, mut panel: Query<&mut Visibility, With<LossPanel>>) {
@@ -3439,6 +3538,7 @@ fn button_width(action: Action, label: &str) -> f32 {
         Action::Edit(Field::Zoom) => 150.0,
         Action::Toggle25d => 170.0,
         Action::TogglePause => 140.0,
+        Action::WealthMeter => 330.0,
         Action::MoreShops => 90.0,
         Action::ToggleLabor(_) | Action::ToggleDoctor => 176.0,
         Action::QuickSave
@@ -4013,6 +4113,21 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
             if count == 1 { "" } else { "s" },
             world.world_map().settlements[usize::from(from)].name,
             place(at)
+        ),
+        Event::PetitionRaised { from, count, .. } => format!(
+            "{count} migrant{} from {} wait at the edge for an answer",
+            if count == 1 { "" } else { "s" },
+            world.world_map().settlements[usize::from(from)].name
+        ),
+        Event::MigrantsTurnedAway { from, count, .. } => format!(
+            "{count} migrant{} from {} were turned away",
+            if count == 1 { "" } else { "s" },
+            world.world_map().settlements[usize::from(from)].name
+        ),
+        Event::PetitionLapsed { from, count, .. } => format!(
+            "{count} migrant{} from {} gave up waiting and went home",
+            if count == 1 { "" } else { "s" },
+            world.world_map().settlements[usize::from(from)].name
         ),
         Event::MigrantsPassedBy {
             from, to, count, ..
@@ -4790,6 +4905,7 @@ fn hud(
                     format!("+{} more", extra_shops())
                 }
             }
+            Action::WealthMeter => hud::wealth_meter(&sim.world),
             Action::Toggle25d => format!("2.5D view: {} (`)", if view.deep { "on" } else { "off" }),
             Action::ToggleDebug => {
                 format!("Debug: {} (F12)", if view.debug { "on" } else { "off" })
@@ -4846,6 +4962,7 @@ fn hud(
             | Action::History(_)
             | Action::AlertPause(_)
             | Action::AlertShown(_)
+            | Action::Answer(..)
             | Action::NextZoomStep
             | Action::NextTrackpad
             | Action::Link(_) => continue,
@@ -4979,15 +5096,23 @@ fn hover_box(
     view: Res<View>,
     mut boxes: Query<&mut Node, With<HoverBox>>,
     mut texts: Query<&mut Text, With<HoverText>>,
+    buttons: Query<(&Hovered, &UiButton)>,
 ) {
     let (Ok(window), Ok(mut node), Ok(mut text)) =
         (windows.single(), boxes.single_mut(), texts.single_mut())
     else {
         return;
     };
-    let words = hud::hover_text(&sim, &view);
+    let on_meter = buttons
+        .iter()
+        .any(|(h, b)| h.get() && b.0 == Action::WealthMeter);
+    let words = if on_meter {
+        hud::wealth_hover(&sim.world)
+    } else {
+        hud::hover_text(&sim, &view)
+    };
     let cursor = window.cursor_position();
-    let show = cursor.is_some() && !view.pointer_on_ui && !words.is_empty();
+    let show = cursor.is_some() && (on_meter || !view.pointer_on_ui) && !words.is_empty();
     let display = if show { Display::Flex } else { Display::None };
     if node.display != display {
         node.display = display;

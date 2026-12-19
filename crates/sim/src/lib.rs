@@ -80,14 +80,15 @@ pub use world::{
     HUNT_TRIPS_PER_PASS, Habits, Haul, Housing, HousingRule, Hunt, ITEMS_PER_TILE, Item, ItemFetch,
     ItemId, ItemKind, Job, JobId, Lever, Link, MIGRANT_CHANCE, MIGRANT_GOODWILL, MIGRANT_MAX,
     MIGRANT_STANDING, MIGRATE_PERIOD, MOVE_TICKS, Mech, MechKind, NEEDS, Need, NeedDef, Needs,
-    PASTURE_RANGE, PERISHABLE, PICK_TICKS, PICK_TRIPS_PER_PASS, PISTON_REACH, PLANT_TICKS,
-    PRODUCE_PERIOD, Part, Perch, Piece, Pile, Piston, Plant, PlantKind, Plot, Product, Quality,
-    REGROW_DAYS, REST_PER_TICK, ROT_PERIOD, ROT_SHARE, Recipe, SAPLING_WOOD, SEASON_TICKS,
-    SEED_RANGE, SHOT_RANGE, SPREAD_TICKS, SPROUT_TRIES, STARVE_AT, STOCKPILE_CAPACITY, Scraps,
-    Season, Site, Species, Stage, Stock, TAME_TICKS, TEND_TICKS, THINK_PERIOD, TRAP_DAMAGE,
-    TRAP_RESET, TREE_LEVELS, TREE_TOP, TREE_WOOD, Trap, Tree, Violation, WAVE_WEALTH, WAVES_MAX,
-    WEALTH_FACTOR_MAX, WEALTH_FACTOR_MIN, WELL_DEPTH, WELL_REACH, WILD_CAP, Weather, Workshop,
-    WorkshopKind, World, Zone, ZoneId, ZoneKind, unit_value,
+    PASTURE_RANGE, PERISHABLE, PETITION_DAYS, PICK_TICKS, PICK_TRIPS_PER_PASS, PISTON_REACH,
+    PLANT_TICKS, PRODUCE_PERIOD, Part, Perch, Petition, Piece, Pile, Piston, Plant, PlantKind,
+    Plot, Product, Quality, REGROW_DAYS, REST_PER_TICK, ROT_PERIOD, ROT_SHARE, Reason, Recipe,
+    SAPLING_WOOD, SEASON_TICKS, SEED_RANGE, SHOT_RANGE, SPREAD_TICKS, SPROUT_TRIES, STARVE_AT,
+    STOCKPILE_CAPACITY, Scraps, Season, Site, Species, Stage, Stock, TAME_TICKS, TEND_TICKS,
+    THINK_PERIOD, TRAP_DAMAGE, TRAP_RESET, TREE_LEVELS, TREE_TOP, TREE_WOOD, TURN_AWAY_STANDING,
+    Trap, Tree, Violation, WAVE_WEALTH, WAVES_MAX, WEALTH_FACTOR_MAX, WEALTH_FACTOR_MIN,
+    WELL_DEPTH, WELL_REACH, WILD_CAP, WealthSource, Weather, Workshop, WorkshopKind, World, Zone,
+    ZoneId, ZoneKind, unit_value,
 };
 pub use world::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use world::{

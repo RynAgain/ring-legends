@@ -24,6 +24,7 @@ mod mechanism;
 mod mood;
 mod needs;
 mod perch;
+mod petitions;
 mod plants;
 mod posts;
 mod raid;
@@ -40,13 +41,16 @@ mod wells;
 mod word;
 
 pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
+pub use petitions::{PETITION_DAYS, Petition, Reason, TURN_AWAY_STANDING};
 pub use raid::{
     Band, Loot, RAID_ANGER, RAID_CHANCE, RAID_GRACE, RAID_LOAD, RAID_MAX, RAID_MIN_ADULTS,
     RAID_SHARE, RAID_STANDING, RAID_STAY, RAID_WARNING_DAYS, RAID_WEALTH, Raider, RaiderId,
 };
 pub use travel::{MIGRANT_CHANCE, MIGRANT_GOODWILL, MIGRANT_MAX, MIGRANT_STANDING};
 pub use treaties::{CARAVAN_GOODWILL, CARAVAN_LOAD, ENVOY_GOODWILL, EnvoyOrder};
-pub use wealth::{WAVE_WEALTH, WAVES_MAX, WEALTH_FACTOR_MAX, WEALTH_FACTOR_MIN, unit_value};
+pub use wealth::{
+    WAVE_WEALTH, WAVES_MAX, WEALTH_FACTOR_MAX, WEALTH_FACTOR_MIN, WealthSource, unit_value,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -544,6 +548,8 @@ pub struct World {
     trap_lore: BTreeMap<(crate::FactionId, Pos), u64>,
     /// Colony wealth at the last few season turns, oldest first.
     wealth_log: Vec<u64>,
+    /// Migrants waiting at the edge for an answer.
+    petitions: Vec<Petition>,
     /// The colony's copy of the world's register.
     people: Register,
     /// The world beyond the edge; empty for test colonies.
@@ -628,6 +634,7 @@ impl World {
             background: background::Background::default(),
             trap_lore: BTreeMap::new(),
             wealth_log: Vec::new(),
+            petitions: Vec::new(),
             people: Register::default(),
             world_map: WorldMap::default(),
         }
@@ -915,6 +922,7 @@ impl World {
             Command::SetFertilize { area, on } => self.set_fertilize(area, on),
             Command::SpreadSoil { area, on } => self.set_soil(area, on),
             Command::SpawnPerson { at, person } => self.spawn_person(at, person),
+            Command::AnswerPetition { party, accept } => self.answer_petition(party, accept),
             Command::SendEnvoy {
                 citizen,
                 town,
@@ -1689,6 +1697,9 @@ impl World {
                 return Err(Violation::PartyStalled { party: party.id });
             }
         }
+        if let Some(party) = self.petition_violation() {
+            return Err(Violation::PartyStalled { party });
+        }
         for (_, r) in self.raiders.iter() {
             let ok = self.map.walkable(r.pos)
                 && r.person < self.people.len() as PersonId
@@ -1992,6 +2003,12 @@ impl World {
         }
         for &w in &self.wealth_log {
             h.write(w);
+        }
+        for p in &self.petitions {
+            h.write(u64::from(p.party.id));
+            h.write(p.party.members.len() as u64);
+            h.pos(p.at);
+            h.write(u64::from(p.days_left));
         }
         for t in self.map.tiles() {
             h.write(u64::from(t.bits()));
