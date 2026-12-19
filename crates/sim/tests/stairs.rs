@@ -559,11 +559,12 @@ fn a_plan_above_a_stair_is_dropped_when_it_becomes_a_ramp() {
 const LOWER_STAIR: Pos = Pos::new(3, 0, FLOOR);
 const UPPER_STAIR: Pos = Pos::new(3, 0, FLOOR + 1);
 
-/// Two rooms one level apart joined only by a stairwell one tile wide.
+/// Two rooms one level apart joined only by a stairwell one tile wide,
+/// each big enough for a bench (three by three).
 fn two_rooms() -> World {
     let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
     let floor = Tile::new(material::STONE, Shape::Floor);
-    for y in 0..2 {
+    for y in 0..3 {
         for x in 0..3 {
             map.set(Pos::new(x, y, FLOOR), floor);
             map.set(Pos::new(x + 4, y, FLOOR + 1), floor);
@@ -600,7 +601,7 @@ fn two_citizens_cross_on_a_one_tile_stairwell_without_blocking() {
         w.submit(Command::SpawnCitizen { at });
     }
     let smelter = Pos::new(5, 1, FLOOR + 1);
-    let brewery = Pos::new(2, 1, FLOOR);
+    let brewery = Pos::new(1, 1, FLOOR);
     w.submit(Command::PlanFurniture {
         area: Area::single(smelter),
         furniture: sim::Furniture::Workshop(sim::WorkshopKind::Smelter),

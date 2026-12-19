@@ -209,3 +209,30 @@ fn sleeping_water_finds_a_tile_dug_open_beside_it() {
     assert_eq!(w.map().get(door).unwrap().shape(), Shape::Stair);
     assert!(w.water_depth(door) > 0, "the sleeping water never woke");
 }
+
+#[test]
+fn water_on_bare_rock_silts_to_mud_every_five_hundred_ticks_and_leaves_soil_alone() {
+    let (rock, late, soil) = (Pos::new(3, 3, Z), Pos::new(9, 3, Z), Pos::new(6, 3, Z));
+    let mut w = shaped(|m| {
+        set(m, rock, Shape::Floor, material::GRANITE);
+        set(m, late, Shape::Floor, material::GRANITE);
+        set(m, soil, Shape::Floor, material::SOIL);
+    });
+    let floor = |w: &World, p: Pos| w.map().get(p).unwrap().material();
+    pour(&mut w, rock);
+    pour(&mut w, soil);
+    assert_eq!(floor(&w, rock), material::GRANITE, "not at once");
+    run(&mut w, 10);
+    assert_eq!(floor(&w, rock), material::MUD, "at the first wake tick");
+    pour(&mut w, late);
+    run(&mut w, 400);
+    assert_eq!(
+        floor(&w, late),
+        material::GRANITE,
+        "waits for the next wake"
+    );
+    run(&mut w, 200);
+    assert_eq!(floor(&w, late), material::MUD);
+    assert_eq!(floor(&w, soil), material::SOIL);
+    assert_eq!(w.map().get(rock).unwrap().shape(), Shape::Floor);
+}

@@ -4,7 +4,7 @@ A colony simulation game in a living, simulated world, written in Rust. Run a se
 
 Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
 
-> **Status: early development.** The colony loop and the first parts of the world are in, and the game runs. It is not yet a finished game: the first raids are in but war is not, and save formats change often. See [Roadmap](#roadmap).
+> **Status: early development.** The colony loop and the first parts of the world are in, and the game runs. It is not yet a finished game: the colony loop (M2) is in, with injuries, doctors and lifespans from M3 started, but war is not, and save formats change often (save version 33). See [Roadmap](#roadmap).
 
 ## Why another colony game?
 
@@ -25,8 +25,8 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 - **World:** a world map from a seed (continent, rivers, lakes, rain, temperature, 10 biomes), with 250 years of family history for its people at worldgen.
 - **Sites:** pick a site and play area size. The ground follows its biome, with banded named stone, ores, precious metals, gems, mythril thread at the bottom, and rivers and shores.
 - **Founding:** name the colony, choose a realm and how many founders, drawn at random from its people (couples come together) and spend a points budget on supplies, tools and tame animals.
-- **Colony:** digging, stairs, channels and ramps, hidden rock, priorities and blueprints, stockpiles and hauling, constructions and walls, furniture, 8 workshops with recipes, orders, profiles and linked stockpiles, items with quality, trees and woodcutting, farming above and below ground with seeds and seasons, cooking and brewing, hunger, thirst and sleep, bedrooms, dormitories and a housing policy, and stamps for whole layouts.
-- **People:** every citizen is a person with a name, age, parents and partner. People age; elders die of old age, and the rest of the world lives on off the map. Citizens pair and have children; babies are carried by their mothers, children take on hauling and farming as they grow, and a child is never shown dying.
+- **Colony:** digging, stairs, channels and ramps, hidden rock, priorities and blueprints, stockpiles and hauling, constructions and walls, furniture, workshops that fill a 3x3 or 3x1 footprint with recipes, orders, profiles, skill limits, burrow-only input and linked stockpiles (including a mechanic's bench), compost bins that make fertilizer and soil, mud from water on bare rock, barrels that brewing fills, beds made as items, items with quality, trees and woodcutting, farming above and below ground with seeds and seasons, cooking and brewing, hunger, thirst and sleep, bedrooms, dormitories and a housing policy, and stamps for whole layouts.
+- **People:** every citizen is a person with a name, age, parents and partner. People age; elders die of old age, and the rest of the world lives on off the map. Citizens pair and have children; babies are carried by their mothers, children take on hauling and farming as they grow, and a child is never shown dying. Each folk has its own lifespan, and wounds are tracked by body part: bleeding, treatment by a doctor, and healing in hospital beds.
 - **World beyond the edge:** towns of Men on meadows, river valleys and coasts, each with its own families; the world panel lists them with the days it takes to walk there.
 - **Animals:** wild herds that roam and migrate, hunting, butchering and curing, taming, grazing around home and breeding.
 - **Saves:** quicksave, autosave and load, by world and colony.
@@ -39,8 +39,8 @@ The full plan, with exit criteria for each milestone, is in [docs/design/08-road
 |---|---|---|
 | M0 | Headless core | Done |
 | M1 | First pixels | Done |
-| M2 | Colony loop | Mostly done; still to come: priorities grid, burrows, cave-ins, fire, fluids |
-| M3 | Living people: skills, moods, relationships, children and aging, health | Started |
+| M2 | Colony loop | Done: priorities grid, burrows, fire, fluids, compost, multi-tile workshops, barrels and mud; cave-ins still to come |
+| M3 | Living people: skills, moods, relationships, children and aging, health | Started: lifespans, injuries, doctors and a hospital zone are in |
 | M4 | Worldgen and history: five peoples, history, migrants, weather | Started |
 | M5 | Society: nobles, justice, religion, taverns, trade and diplomacy | |
 | M6 | Books: writing, copying, libraries, lost knowledge | |
@@ -82,7 +82,10 @@ The title screen starts a **New world**: pick a seed and a world size, then a si
 |---|---|
 | Left drag | Use the current tool. Change level mid-drag for a 3D box |
 | Left click (Select) | Select a citizen; their labor buttons appear |
-| Toolbar | Pick a category (Dig, Zones, Build, Orders, Animals, Stamps) to show its tools. Options such as priority show only for tools that use them |
+| Toolbar | Pick a category (Dig, Zones, Build, Orders, Animals, Stamps) to show its tools; Build hides the rarer workshops behind "+N more". Land tools include fertilizing plots and spreading soil, and zones include the hospital. Options such as priority show only for tools that use them |
+| Menu button, `Esc` | Menu: Save, Load, Settings, Help, Debug, Title screen. `Esc` steps back one level, and opens the menu when there is nothing to step back from |
+| `F12` | Show or hide debug details (tile coordinates, ids) |
+| Citizen card | Click a citizen for their card: injuries, needs, skills and labors; toggle Doctor there |
 | `F2`, `F3`, `F4` | Citizen list (click a citizen to select and centre on them), stock, world (towns, how many days away and which way) |
 | Right click | Cancel the drag, or back to Select |
 | Wheel, `G` / `Z` | Zoom; type a level or zoom percent |

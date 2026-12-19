@@ -587,7 +587,7 @@ fn built_furniture_is_worth_a_fixed_value_each() {
     let mut world = bare();
     for (x, furniture) in [
         (0, sim::Furniture::Bed),
-        (1, sim::Furniture::Workshop(sim::WorkshopKind::Carpenter)),
+        (4, sim::Furniture::Workshop(sim::WorkshopKind::Carpenter)),
     ] {
         world.submit(Command::PlaceFurniture {
             area: sim::Area::single(at(x)),
@@ -595,8 +595,13 @@ fn built_furniture_is_worth_a_fixed_value_each() {
         });
     }
     world.step();
-    assert_eq!(world.furniture().len(), 2);
-    assert_eq!(world.wealth(), 10 + 30);
+    let pieces = world
+        .furniture()
+        .values()
+        .filter(|f| **f != sim::Furniture::Annex)
+        .count();
+    assert_eq!(pieces, 2, "the bench's other tiles are no pieces");
+    assert_eq!(world.wealth(), 10 + 30, "annex tiles add nothing");
 }
 
 #[test]

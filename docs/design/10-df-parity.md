@@ -57,7 +57,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Traffic designations (high, normal, low, restricted) | Match | M2 | Feeds pathing costs |
 | Item designations: claim, forbid, dump, melt, hide | Match | M2 (claim, forbid, dump), M3 (melt) | |
 | Dug stone and ore drop as items | Match | M2 | Auto-junk and stacking keep counts low (see 07). Started: dug stone and ore drop as bulk goods |
-| Cave-ins and structural support, falling terrain, dust, using cave-ins as traps | Deferred | M2 | Cave-ins are deferred for a rethink; nothing is built |
+| Cave-ins and structural support, falling terrain, dust, using cave-ins as traps | Decided out | M2 | Cave-ins are left out on purpose; structural support is not built |
 | Smoothing, engraving (engravings depict history) | Match | M3 + M4 | Engravings pull real history events |
 | Constructions (walls, floors, ramps, stairs, fortifications) | Match | M2 | Templates and drag-build (see 06) |
 | More constructions: reinforced walls, roads, grates, bars, windows, supports | Match | M2 (walls, roads, supports), M3 (rest) | Started: walls built from blocks |
@@ -72,9 +72,9 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Room value and quality | Match | M3 | Shown live while you build |
 | Zones: meeting area, bedroom, dormitory, dining hall, office | Improve | M2 | Stamps place, furnish and zone rooms in bulk, and a housing policy assigns them (see 11). Citizens claim a free bed on first sleep, couples share, manual choices win |
 | Zones: pen and pasture, pit and pond, garbage dump, water source, fishing, fruit gathering, sand and clay collection | Match | M2 (garbage, water, fruit), M3 (rest) | Started: the Gather order (Orders, drag an area) sends a farmer to pick ripe berries from wild bushes; tree fruit waits for ladders. |
-| Zones: hospital, tomb, barracks, archery range, dungeon, animal training | Match | M3 (hospital, tomb, training), M5 (dungeon), M7 (barracks, archery) | |
+| Zones: hospital, tomb, barracks, archery range, dungeon, animal training | Match (hospital built) | M3 (hospital, tomb, training), M5 (dungeon), M7 (barracks, archery) | |
 | Room value from furniture, floors and walls; overlapping rooms | Improve | M2 | Value shown live while you build |
-| Burrows: assign citizens, limit workshop material sourcing to a burrow | Match | M2 | Also used for civilian alerts. In: painting, assigning, work and bed limits. Material sourcing limit still to do |
+| Burrows: assign citizens, limit workshop material sourcing to a burrow | Match | M2 | Also used for civilian alerts. In: painting, assigning, work and bed limits. Material sourcing limit built: a bench fetches input only from piles in its burrow |
 | Forbid and dump designations | Match | M2 | Plus auto-junk (see 07) |
 | Tree cutting, plant gathering | Match | M2 | Started: trees on open soil that spread from grown trees, felled for wood by woodcutters |
 
@@ -83,7 +83,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
 | Workshops (carpentry, masonry, craft, jeweler, mechanic, kitchen, still, loom, clothier, tannery, butcher, farmer, fishery, ashery, kiln, glass, smelter, forge, siege) | Match | M2 (5 core), M3 (rest) | Same roles, our own names. Started: stonecutter, smelter, carpenter, forge, butcher, smokehouse, kitchen and brewery, one tile each, built like furniture, each with a list of recipes (Shift R) |
-| Workshop profiles (who may work there, skill limits) and linked stockpiles | Improve | M2 | Set from the workshop's page (click the workshop). Started: who may work there, linked input and product stockpiles; keys are shortcuts |
+| Workshop profiles (who may work there, skill limits) and linked stockpiles | Improve | M2 | Set from the workshop's page (click the workshop). Built: skill range (min and max) and burrow input limit; benches cover 3 by 3 or 3 by 1 tiles. Started: who may work there, linked input and product stockpiles; keys are shortcuts |
 | Food workshops: quern, millstone, screw press, nest box, hive | Match | M3 (millstone in M8) | |
 | Kitchen permissions (which ingredients may be cooked or brewed) | Match | M2 | |
 | Stone use rules (keep valuable stone out of construction) | Improve | M2 | Valuable stone is protected by default, overridable |
@@ -150,9 +150,9 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
 | Body parts, tissues, layered wounds, pain, bleeding | Match | M3 | Readable paper-doll |
-| Hospitals, diagnosis, surgery, setting bones, sutures, crutches, traction | Match | M3 | Nothing is treated before diagnosis, so a missing diagnoser raises an alert. Treatments have dependencies (casts need water and a bucket) |
+| Hospitals, diagnosis, surgery, setting bones, sutures, crutches, traction | Started | M3 | Nothing is treated before diagnosis, so a missing diagnoser raises an alert. Treatments have dependencies (casts need water and a bucket) |
 | Hospital supplies (thread, cloth, splints, crutches, plaster, soap) | Improve | M3 | A supply panel with minimum targets kept by standing orders |
-| Rescuing the wounded to a hospital or the nearest free bed | Match | M3 | Hospital beds are for patients only |
+| Rescuing the wounded to a hospital or the nearest free bed | Match (built) | M3 | Hospital beds are for patients only |
 | Infections, syndromes, poisons, diseases | Match | M3 | Cleaning wounds needs clean water and soap. Delay raises the risk |
 | Contaminants, blood, vomit, miasma, cleaning | Match | M3 | Sparse layers (see 01) |
 | Disabilities and crutches | Match | M3 | DF has crutches but no prosthetic limbs. Prosthetics are a Ring Legends addition (see below and 03) |

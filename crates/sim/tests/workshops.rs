@@ -7,11 +7,19 @@ use sim::{
 /// row, food and drink in the corners, and `stone` single units of stone
 /// along the top row.
 fn room(citizens: i32, stone: i32) -> World {
+    room_with(citizens, stone, &[])
+}
+
+/// [`room`] with soil floor on the tiles `soil`.
+fn room_with(citizens: i32, stone: i32, soil: &[Pos]) -> World {
     let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
     for y in 0..5 {
         for x in 0..8 {
             map.set(Pos::new(x, y, 5), Tile::new(material::STONE, Shape::Floor));
         }
+    }
+    for &p in soil {
+        map.set(p, Tile::new(material::SOIL, Shape::Floor));
     }
     map.reveal_from([Pos::new(0, 0, 5)]);
     let mut w = World::new(map);
@@ -309,8 +317,10 @@ fn a_profile_of_nobody_waiting_leaves_the_shop_idle_and_emptying_it_reopens() {
 #[test]
 fn the_dead_leave_every_profile() {
     let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
-    for x in 0..8 {
-        map.set(Pos::new(x, 0, 5), Tile::new(material::STONE, Shape::Floor));
+    for y in 0..3 {
+        for x in 0..8 {
+            map.set(Pos::new(x, y, 5), Tile::new(material::STONE, Shape::Floor));
+        }
     }
     map.reveal_from([Pos::new(0, 0, 5)]);
     let mut w = World::new(map);
@@ -318,32 +328,32 @@ fn the_dead_leave_every_profile() {
         at: Pos::new(0, 0, 5),
     });
     w.submit(Command::PlaceFurniture {
-        area: Area::single(Pos::new(3, 0, 5)),
+        area: Area::single(Pos::new(3, 1, 5)),
         furniture: Furniture::Workshop(WorkshopKind::Smelter),
     });
     w.apply_pending();
     let cid = w.citizens().iter().next().unwrap().0;
     w.submit(Command::SetAllowed {
-        at: Pos::new(3, 0, 5),
+        at: Pos::new(3, 1, 5),
         citizen: cid,
         allowed: true,
     });
     w.apply_pending();
-    assert_eq!(w.workshops()[&Pos::new(3, 0, 5)].allowed.len(), 1);
+    assert_eq!(w.workshops()[&Pos::new(3, 1, 5)].allowed.len(), 1);
     let events = run(&mut w, 200_000, |w| w.citizens().is_empty());
     assert!(
         events
             .iter()
             .any(|e| matches!(e, Event::CitizenDied { citizen, .. } if *citizen == cid))
     );
-    assert!(w.workshops()[&Pos::new(3, 0, 5)].allowed.is_empty());
+    assert!(w.workshops()[&Pos::new(3, 1, 5)].allowed.is_empty());
     w.submit(Command::SetAllowed {
-        at: Pos::new(3, 0, 5),
+        at: Pos::new(3, 1, 5),
         citizen: cid,
         allowed: true,
     });
     w.apply_pending();
-    assert!(w.workshops()[&Pos::new(3, 0, 5)].allowed.is_empty());
+    assert!(w.workshops()[&Pos::new(3, 1, 5)].allowed.is_empty());
 }
 
 fn stockpile(w: &mut World, area: Area, on: bool) {
@@ -521,4 +531,486 @@ fn crafting_teaches_the_crafter_a_point_for_each_tick_of_work() {
     let c = w.citizens().iter().next().unwrap().1;
     assert_ne!(c.skills, sim::Skills::default());
     assert_eq!(c.skills.level(Labors::MINING), 0);
+}
+
+fn bench_tiles(w: &World) -> usize {
+    w.furniture()
+        .values()
+        .filter(|f| matches!(f, Furniture::Workshop(_) | Furniture::Annex))
+        .count()
+}
+
+fn place_at(w: &mut World, kind: WorkshopKind, at: Pos) {
+    w.submit(Command::PlaceFurniture {
+        area: Area::single(at),
+        furniture: Furniture::Workshop(kind),
+    });
+    w.apply_pending();
+}
+
+#[test]
+fn a_bench_covers_its_footprint_and_every_tile_leads_to_it() {
+    let mut w = room(0, 0);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    w.apply_pending();
+    assert_eq!(bench_tiles(&w), 9);
+    assert_eq!(w.furniture()[&Pos::new(2, 1, 5)], Furniture::Annex);
+    assert_eq!(w.furniture()[&Pos::new(4, 3, 5)], Furniture::Annex);
+    assert_eq!(w.workshop_at(Pos::new(2, 1, 5)), Some(SHOP));
+    assert_eq!(w.workshop_at(SHOP), Some(SHOP));
+    assert_eq!(w.workshop_at(Pos::new(5, 2, 5)), None);
+
+    let mut w = room(0, 0);
+    place_shop(&mut w, WorkshopKind::Mechanic);
+    w.apply_pending();
+    assert_eq!(bench_tiles(&w), 3, "a mechanic's bench is three by one");
+    assert_eq!(w.workshop_at(Pos::new(4, 2, 5)), Some(SHOP));
+    assert_eq!(w.workshop_at(Pos::new(3, 3, 5)), None);
+}
+
+#[test]
+fn a_bench_needs_all_its_tiles_free_floor() {
+    let edge = Pos::new(0, 2, 5);
+    let mut w = room(0, 0);
+    place_at(&mut w, WorkshopKind::Stonecutter, edge);
+    assert!(w.workshops().is_empty(), "a wall is in the footprint");
+    assert_eq!(bench_tiles(&w), 0, "no partial annex");
+
+    for blocker in ["bed", "lever", "plot", "bench"] {
+        let tile = Pos::new(4, 3, 5);
+        let mut w = room_with(0, 0, &[tile]);
+        match blocker {
+            "bed" => {
+                w.submit(Command::PlaceFurniture {
+                    area: Area::single(tile),
+                    furniture: Furniture::Bed,
+                });
+            }
+            "lever" => {
+                w.submit(Command::PlaceMechanism {
+                    area: Area::single(tile),
+                    kind: sim::MechKind::Lever,
+                });
+            }
+            "plot" => {
+                w.submit(Command::SetFarm {
+                    area: Area::single(tile),
+                    on: true,
+                });
+            }
+            _ => {
+                w.submit(Command::PlaceFurniture {
+                    area: Area::single(Pos::new(5, 3, 5)),
+                    furniture: Furniture::Workshop(WorkshopKind::Stonecutter),
+                });
+            }
+        }
+        w.apply_pending();
+        let before = bench_tiles(&w);
+        place_shop(&mut w, WorkshopKind::Stonecutter);
+        w.apply_pending();
+        assert!(!w.workshops().contains_key(&SHOP), "{blocker}");
+        assert_eq!(bench_tiles(&w), before, "{blocker}");
+    }
+}
+
+#[test]
+fn a_planned_bench_blocks_an_overlapping_one() {
+    let mut w = room(0, 0);
+    w.submit(Command::PlanFurniture {
+        area: Area::single(SHOP),
+        furniture: Furniture::Workshop(WorkshopKind::Stonecutter),
+    });
+    w.apply_pending();
+    assert_eq!(w.sites().len(), 1);
+    w.submit(Command::PlanFurniture {
+        area: Area::single(Pos::new(4, 2, 5)),
+        furniture: Furniture::Workshop(WorkshopKind::Stonecutter),
+    });
+    place_at(&mut w, WorkshopKind::Smelter, Pos::new(5, 2, 5));
+    assert_eq!(w.sites().len(), 1, "the overlapping plan is refused");
+    assert!(w.workshops().is_empty());
+}
+
+#[test]
+fn a_drag_places_benches_that_do_not_overlap() {
+    let mut w = room(0, 0);
+    w.submit(Command::PlaceFurniture {
+        area: Area::new(Pos::new(0, 1, 5), Pos::new(7, 3, 5)),
+        furniture: Furniture::Workshop(WorkshopKind::Stonecutter),
+    });
+    w.apply_pending();
+    let n = w.workshops().len();
+    assert!((1..=2).contains(&n), "{n}");
+    assert_eq!(bench_tiles(&w), 9 * n);
+    for a in w.workshops().keys() {
+        for b in w.workshops().keys().filter(|b| b != &a) {
+            assert!((a.x - b.x).abs() > 2 || (a.y - b.y).abs() > 2);
+        }
+    }
+    w.check_invariants().unwrap();
+}
+
+#[test]
+fn digging_any_tile_of_a_bench_removes_the_whole_bench_and_returns_its_input() {
+    for dig in [
+        Pos::new(2, 1, 5),
+        Pos::new(4, 3, 5),
+        SHOP,
+        Pos::new(3, 1, 5),
+    ] {
+        let mut w = room(1, 5);
+        place_shop(&mut w, WorkshopKind::Stonecutter);
+        orders(&mut w, 1);
+        run(&mut w, 3_000, |w| w.workshops()[&SHOP].held > 0);
+        let cid = w.citizens().iter().next().unwrap().0;
+        w.submit(Command::SetLabors {
+            citizen: cid,
+            labors: Labors::MINING,
+        });
+        w.submit(Command::Designate {
+            area: Area::single(dig),
+            order: DigOrder::new(DigKind::Channel),
+        });
+        run(&mut w, 3_000, |w| w.workshops().is_empty());
+        assert!(w.workshops().is_empty(), "{dig:?}");
+        assert!(w.furniture().is_empty(), "{dig:?}: {:?}", w.furniture());
+        assert_eq!(stone(&w), 5, "{dig:?}");
+    }
+}
+
+#[test]
+fn commands_at_an_annex_tile_act_on_the_bench() {
+    let mut w = room(0, 0);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    w.apply_pending();
+    let annex = Pos::new(2, 1, 5);
+    w.submit(Command::SetOrders {
+        at: annex,
+        orders: 3,
+    });
+    w.submit(Command::SetKeep { at: annex, keep: 5 });
+    w.submit(Command::SetRecipe {
+        at: annex,
+        recipe: 1,
+    });
+    w.submit(Command::SetSkillRange {
+        at: annex,
+        min: 1,
+        max: 9,
+    });
+    w.submit(Command::SetBurrowInput {
+        at: annex,
+        on: true,
+    });
+    w.apply_pending();
+    let shop = &w.workshops()[&SHOP];
+    assert_eq!(shop.keep, 5);
+    assert_eq!(shop.recipe, 1);
+    assert_eq!((shop.min_skill, shop.max_skill), (1, 9));
+    assert!(shop.burrow_input);
+    assert_eq!(shop.orders, 0, "a new recipe ends the orders");
+    w.submit(Command::SetOrders {
+        at: annex,
+        orders: 3,
+    });
+    w.apply_pending();
+    assert_eq!(w.workshops()[&SHOP].orders, 3);
+    assert_eq!(w.workshops().len(), 1);
+}
+
+#[test]
+fn a_skill_range_keeps_out_those_below_the_minimum() {
+    let mut w = room(1, 5);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    w.submit(Command::SetSkillRange {
+        at: SHOP,
+        min: 1,
+        max: 20,
+    });
+    orders(&mut w, 1);
+    let events = run(&mut w, 1_500, |_| false);
+    assert_eq!(
+        crafted(&events),
+        0,
+        "a level 0 crafter is below the minimum"
+    );
+    assert_eq!(w.workshops()[&SHOP].worker, None);
+    w.submit(Command::SetSkillRange {
+        at: SHOP,
+        min: 0,
+        max: 20,
+    });
+    let events = run(&mut w, 3_000, |w| w.workshops()[&SHOP].orders == 0);
+    assert_eq!(crafted(&events), 1);
+}
+
+#[test]
+fn a_skill_range_keeps_out_those_above_the_maximum_and_drops_a_worker_outside_it() {
+    let mut w = room(1, 5);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    w.submit(Command::SetSkillRange {
+        at: SHOP,
+        min: 0,
+        max: 0,
+    });
+    orders(&mut w, 3);
+    run(&mut w, 3_000, |w| w.workshops()[&SHOP].held > 0);
+    assert!(w.workshops()[&SHOP].worker.is_some(), "level 0 fits 0 to 0");
+    w.submit(Command::SetSkillRange {
+        at: SHOP,
+        min: 1,
+        max: 20,
+    });
+    w.step();
+    assert_eq!(w.workshops()[&SHOP].worker, None, "outside the new range");
+    assert_eq!(stone(&w), 5, "nothing lost");
+}
+
+#[test]
+fn a_range_with_a_maximum_below_the_minimum_clamps_and_the_profile_also_applies() {
+    let mut w = room(2, 5);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    w.submit(Command::SetSkillRange {
+        at: SHOP,
+        min: 8,
+        max: 3,
+    });
+    w.apply_pending();
+    let shop = &w.workshops()[&SHOP];
+    assert_eq!((shop.min_skill, shop.max_skill), (3, 3));
+    assert!(shop.admits_level(3) && !shop.admits_level(2) && !shop.admits_level(4));
+    w.submit(Command::SetSkillRange {
+        at: SHOP,
+        min: 0,
+        max: 250,
+    });
+    w.apply_pending();
+    assert_eq!(w.workshops()[&SHOP].max_skill, sim::MAX_LEVEL);
+    let (a, b) = (citizen(&w, 0), citizen(&w, 1));
+    allow(&mut w, a, true);
+    orders(&mut w, 1);
+    let mut workers = Vec::new();
+    run(&mut w, 3_000, |w| {
+        workers.extend(w.workshops()[&SHOP].worker);
+        w.workshops()[&SHOP].orders == 0
+    });
+    assert!(
+        !workers.is_empty() && workers.iter().all(|&c| c == a),
+        "{b:?}"
+    );
+    w.submit(Command::SetSkillRange {
+        at: SHOP,
+        min: sim::MAX_LEVEL,
+        max: sim::MAX_LEVEL,
+    });
+    orders(&mut w, 1);
+    let events = run(&mut w, 1_500, |_| false);
+    assert_eq!(
+        crafted(&events),
+        0,
+        "the profile admits them, the range not"
+    );
+}
+
+fn burrow(w: &mut World, area: Area) {
+    w.submit(Command::AddBurrow);
+    w.apply_pending();
+    let id = *w.burrows().keys().last().unwrap();
+    w.submit(Command::PaintBurrow {
+        burrow: id,
+        area,
+        on: true,
+    });
+    w.apply_pending();
+}
+
+#[test]
+fn a_bench_set_to_its_burrow_fetches_only_from_piles_inside_it() {
+    let crafts = |limited: bool| {
+        let mut w = room(1, 6);
+        place_shop(&mut w, WorkshopKind::Stonecutter);
+        burrow(&mut w, Area::new(Pos::new(0, 2, 5), Pos::new(3, 4, 5)));
+        w.submit(Command::SetBurrowInput {
+            at: SHOP,
+            on: limited,
+        });
+        orders(&mut w, 3);
+        let events = run(&mut w, 6_000, |w| w.workshops()[&SHOP].orders == 0);
+        (crafted(&events), on_ground(&w, material::STONE))
+    };
+    assert_eq!(crafts(false), (3, 0));
+    assert_eq!(crafts(true), (2, 2), "stone beyond the burrow stays put");
+}
+
+#[test]
+fn a_burrow_limit_with_no_burrow_is_ignored_and_a_link_meets_it_as_an_intersection() {
+    let mut w = room(1, 6);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    w.submit(Command::SetBurrowInput { at: SHOP, on: true });
+    orders(&mut w, 3);
+    let events = run(&mut w, 6_000, |w| w.workshops()[&SHOP].orders == 0);
+    assert_eq!(crafted(&events), 3, "no burrow, no limit");
+
+    let mut w = room(1, 6);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    burrow(&mut w, Area::new(Pos::new(0, 2, 5), Pos::new(3, 4, 5)));
+    stockpile(
+        &mut w,
+        Area::new(Pos::new(2, 4, 5), Pos::new(7, 4, 5)),
+        true,
+    );
+    link(&mut w, Pos::new(2, 4, 5), Link::TakeFrom, true);
+    let cid = citizen(&w, 0);
+    w.submit(Command::SetLabors {
+        citizen: cid,
+        labors: Labors::CRAFTING,
+    });
+    w.submit(Command::SetBurrowInput { at: SHOP, on: true });
+    orders(&mut w, 3);
+    let events = run(&mut w, 6_000, |w| w.workshops()[&SHOP].orders == 0);
+    assert_eq!(
+        crafted(&events),
+        1,
+        "only x 2 and 3 are both linked and inside"
+    );
+}
+
+#[test]
+fn painting_the_burrow_away_mid_fetch_drops_the_craft_and_keeps_every_unit() {
+    let mut w = room(1, 6);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    burrow(&mut w, Area::new(Pos::new(0, 2, 5), Pos::new(7, 4, 5)));
+    w.submit(Command::SetBurrowInput { at: SHOP, on: true });
+    orders(&mut w, 3);
+    run(&mut w, 3_000, |w| {
+        w.citizens().iter().any(|(_, c)| c.craft.is_some())
+    });
+    let id = *w.burrows().keys().last().unwrap();
+    w.submit(Command::PaintBurrow {
+        burrow: id,
+        area: Area::new(Pos::new(0, 2, 5), Pos::new(7, 4, 5)),
+        on: false,
+    });
+    for _ in 0..200 {
+        w.step();
+        w.check_invariants().unwrap();
+    }
+    assert_eq!(stone(&w), 6 - 2 * crafted_so_far(&w), "nothing lost");
+}
+
+fn crafted_so_far(w: &World) -> u32 {
+    on_ground(w, material::BLOCK) / 2
+}
+
+fn recipe_of(kind: WorkshopKind, product: sim::ItemKind) -> u8 {
+    kind.recipes()
+        .iter()
+        .position(|r| matches!(r.product, sim::Product::Item(k) if k == product))
+        .unwrap() as u8
+}
+
+fn items_of(w: &World, kind: sim::ItemKind) -> usize {
+    w.items().iter().filter(|(_, i)| i.kind == kind).count()
+}
+
+#[test]
+fn a_mechanic_makes_mechanisms_from_metal_or_wood_and_a_lever_builds_from_one() {
+    for (input, recipe) in [(material::METAL, 0), (material::WOOD, 1)] {
+        let mut w = room(1, 0);
+        goods(&mut w, Pos::new(0, 4, 5), input, 2);
+        place_shop(&mut w, WorkshopKind::Mechanic);
+        w.submit(Command::SetRecipe { at: SHOP, recipe });
+        orders(&mut w, 2);
+        run(&mut w, 5_000, |w| w.workshops()[&SHOP].orders == 0);
+        assert_eq!(items_of(&w, sim::ItemKind::Mechanism), 2, "{input:?}");
+    }
+    let mut w = room(1, 0);
+    w.submit(Command::PlanMechanism {
+        area: Area::single(Pos::new(6, 3, 5)),
+        kind: sim::MechKind::Lever,
+    });
+    run(&mut w, 600, |_| false);
+    assert!(w.mechanisms().is_empty(), "no mechanism, no lever");
+    w.submit(Command::AddItem {
+        at: Pos::new(1, 1, 5),
+        kind: sim::ItemKind::Mechanism,
+        material: material::METAL,
+    });
+    run(&mut w, 3_000, |w| !w.mechanisms().is_empty());
+    assert_eq!(w.mechanisms().len(), 1);
+    assert_eq!(
+        items_of(&w, sim::ItemKind::Mechanism),
+        0,
+        "the item is used"
+    );
+}
+
+#[test]
+fn a_bed_is_made_by_a_carpenter_or_stonecutter_and_a_bed_site_waits_for_it() {
+    let bed_at = Pos::new(6, 1, 5);
+    let mut w = room(1, 0);
+    w.submit(Command::PlanFurniture {
+        area: Area::single(bed_at),
+        furniture: Furniture::Bed,
+    });
+    run(&mut w, 800, |_| false);
+    assert!(!w.furniture().contains_key(&bed_at), "no Bed item yet");
+
+    for (kind, input, stock) in [
+        (WorkshopKind::Carpenter, material::WOOD, 3),
+        (WorkshopKind::Stonecutter, material::STONE, 3),
+    ] {
+        let mut w = room(1, 0);
+        goods(&mut w, Pos::new(0, 4, 5), input, stock);
+        place_shop(&mut w, kind);
+        w.submit(Command::SetRecipe {
+            at: SHOP,
+            recipe: recipe_of(kind, sim::ItemKind::Bed),
+        });
+        orders(&mut w, 1);
+        run(&mut w, 5_000, |w| w.workshops()[&SHOP].orders == 0);
+        assert_eq!(items_of(&w, sim::ItemKind::Bed), 1, "{kind:?}");
+        assert_eq!(on_ground(&w, input), 0, "{kind:?} takes three");
+        w.submit(Command::PlanFurniture {
+            area: Area::single(bed_at),
+            furniture: Furniture::Bed,
+        });
+        run(&mut w, 5_000, |w| w.furniture().contains_key(&bed_at));
+        assert_eq!(w.furniture()[&bed_at], Furniture::Bed, "{kind:?}");
+        assert_eq!(w.item_count(sim::ItemKind::Bed, input), 0, "{kind:?}");
+        assert!(w.placed_items().contains_key(&bed_at), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_bench_with_annex_tiles_survives_a_save_and_keeps_the_hash() {
+    let mut w = room(1, 5);
+    place_shop(&mut w, WorkshopKind::Mechanic);
+    place_at(&mut w, WorkshopKind::Stonecutter, Pos::new(6, 3, 5));
+    w.submit(Command::SetSkillRange {
+        at: SHOP,
+        min: 2,
+        max: 9,
+    });
+    w.submit(Command::SetBurrowInput { at: SHOP, on: true });
+    w.apply_pending();
+    let hash = w.state_hash();
+    let loaded = World::load_bytes(&w.save_bytes()).expect("loads");
+    assert_eq!(loaded.state_hash(), hash);
+    assert_eq!(loaded.workshops(), w.workshops());
+    assert_eq!(loaded.furniture(), w.furniture());
+    assert_eq!(bench_tiles(&loaded), 12);
+    let shop = &loaded.workshops()[&SHOP];
+    assert_eq!(
+        (shop.min_skill, shop.max_skill, shop.burrow_input),
+        (2, 9, true)
+    );
+    w.submit(Command::SetSkillRange {
+        at: SHOP,
+        min: 3,
+        max: 9,
+    });
+    w.apply_pending();
+    assert_ne!(w.state_hash(), hash, "the range is in the hash");
 }

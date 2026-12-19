@@ -1286,6 +1286,185 @@ mod tests {
         assert!(r.can_pair(0, 1));
     }
 
+    const FOLKS: [Folk; 5] = [Folk::Men, Folk::Dwarf, Folk::Elf, Folk::Orc, Folk::Goblin];
+
+    fn born_at(folk: Folk, born: i32) -> Person {
+        Person {
+            given: "Test".into(),
+            family: "Test".into(),
+            sex: Sex::Female,
+            folk,
+            allegiance: Allegiance::Independent,
+            born,
+            gone: None,
+            mother: None,
+            father: None,
+            partner: None,
+            home: Home::Town(0),
+            demon: false,
+        }
+    }
+
+    #[test]
+    fn each_folk_has_its_own_adult_and_old_age() {
+        let table = [
+            (Folk::Men, 16, 70),
+            (Folk::Dwarf, 30, 200),
+            (Folk::Elf, 60, 600),
+            (Folk::Orc, 12, 50),
+            (Folk::Goblin, 10, 40),
+        ];
+        for (folk, adult, old) in table {
+            assert_eq!((folk.adult_age(), folk.old_age()), (adult, old), "{folk:?}");
+            let p = born_at(folk, 0);
+            assert_eq!(p.stage(adult - 1), LifeStage::Child, "{folk:?}");
+            assert_eq!(p.stage(adult), LifeStage::Adult, "{folk:?}");
+            assert_eq!(p.stage(old - 1), LifeStage::Adult, "{folk:?}");
+            assert_eq!(p.stage(old), LifeStage::Elder, "{folk:?}");
+        }
+        assert_eq!(Folk::StagWildblood.adult_age(), 16);
+        assert_eq!(Folk::HareWildblood.old_age(), 70);
+        assert_eq!(Folk::BoarWildblood.adult_age(), 16);
+        let elf = born_at(Folk::Elf, 0);
+        assert_eq!(elf.stage(30), LifeStage::Child);
+        assert_eq!(elf.stage(60), LifeStage::Adult);
+        assert_eq!(born_at(Folk::Dwarf, 0).stage(200), LifeStage::Elder);
+    }
+
+    #[test]
+    fn the_ages_of_childhood_scale_with_adulthood() {
+        let ages = |f: Folk| {
+            (
+                f.hauling_age(),
+                f.farming_age(),
+                f.learning_age(),
+                f.pairing_age(),
+                f.last_child_age(),
+            )
+        };
+        assert_eq!(ages(Folk::Men), (6, 10, 10, 18, 45));
+        assert_eq!(ages(Folk::Dwarf), (11, 19, 19, 34, 129));
+        assert_eq!(ages(Folk::Elf), (23, 38, 38, 68, 386));
+        assert_eq!(ages(Folk::Orc), (5, 8, 8, 14, 32));
+        assert_eq!(ages(Folk::Goblin), (4, 6, 6, 11, 26));
+    }
+
+    #[test]
+    fn death_odds_are_zero_under_old_age_and_stretch_with_it() {
+        for folk in FOLKS {
+            assert_eq!(folk.age_death_odds(folk.old_age() - 1), 0.0, "{folk:?}");
+            assert!(folk.age_death_odds(folk.old_age()) > 0.0, "{folk:?}");
+        }
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
+        assert!(close(Folk::Men.age_death_odds(70), 0.05));
+        assert!(close(Folk::Men.age_death_odds(75), 0.30));
+        assert!(close(Folk::Elf.age_death_odds(600), 0.05 * 70.0 / 600.0));
+        assert!(close(
+            Folk::Elf.age_death_odds(610),
+            11.0 * 0.05 * 70.0 / 600.0
+        ));
+        assert!(close(Folk::Goblin.age_death_odds(40), 0.05 * 70.0 / 40.0));
+        assert!(close(Folk::Men.early_death_odds(), 0.004));
+        assert!(close(Folk::Elf.early_death_odds(), 0.004 * 70.0 / 600.0));
+        assert!(close(Folk::Goblin.early_death_odds(), 0.004 * 70.0 / 40.0));
+    }
+
+    #[test]
+    fn births_scale_with_the_years_of_bearing_and_the_family_cap() {
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
+        assert!(close(Folk::Men.birth_chance(), 0.3));
+        assert!(close(Folk::Dwarf.birth_chance(), 0.3 * 27.0 / 95.0));
+        assert!(close(Folk::Elf.birth_chance(), 0.3 * 27.0 / 318.0));
+        assert!(close(Folk::Orc.birth_chance(), 0.3 * 27.0 / 18.0));
+        assert!(close(Folk::Goblin.birth_chance(), 0.3 * 27.0 / 15.0));
+        let caps: Vec<u32> = FOLKS.iter().map(|f| f.children_per_family()).collect();
+        assert_eq!(caps, [4, 3, 2, 6, 8]);
+        let mut r = Register {
+            people: vec![born_at(Folk::Elf, 0)],
+            kids: vec![2],
+            ..Register::default()
+        };
+        assert_eq!(r.birth_odds(0), 0.0);
+        r.kids[0] = 1;
+        assert!(close(r.birth_odds(0), Folk::Elf.birth_chance() * 0.5));
+    }
+
+    #[test]
+    fn a_woman_has_no_children_past_her_folks_last_child_age() {
+        let mut r = Register::default();
+        let mut man = born_at(Folk::Elf, 0);
+        man.sex = Sex::Male;
+        r.people = vec![born_at(Folk::Elf, 0), man];
+        r.kids = vec![0, 0];
+        r.people[0].partner = Some(1);
+        r.people[1].partner = Some(0);
+        r.year = Folk::Elf.last_child_age();
+        assert_eq!(r.father_for(0), Some(1));
+        r.year += 1;
+        assert_eq!(r.father_for(0), None);
+    }
+
+    #[test]
+    fn genesis_people_start_between_pairing_age_and_thirty_five_scaled() {
+        for folk in FOLKS {
+            let (reg, _) = Register::genesis(3, &[(folk, Allegiance::Independent)]);
+            assert_eq!(reg.len(), GENESIS_PER_TOWN as usize);
+            for id in 0..reg.len() as PersonId {
+                let age = reg.get(id).age(0);
+                assert!(
+                    (folk.pairing_age()..folk.childhood(35)).contains(&age),
+                    "{folk:?} {age}"
+                );
+                assert_eq!(reg.get(id).stage(0), LifeStage::Adult);
+            }
+        }
+    }
+
+    #[test]
+    fn every_folk_survives_the_years_of_history_in_numbers_like_mens() {
+        let living = |folk| {
+            let towns = [(folk, Allegiance::Independent); 4];
+            Register::seeded_lineage(7, &towns).living().len()
+        };
+        let men = living(Folk::Men);
+        for folk in FOLKS {
+            let n = living(folk);
+            assert!(n * 3 >= men && n <= men * 3, "{folk:?} {n} against {men}");
+        }
+    }
+
+    #[test]
+    fn skill_years_stretch_the_years_of_learning() {
+        let years = |folk, age| born_at(folk, 0).skill_years(age);
+        for age in [0, 9, 10, 30, 90] {
+            assert_eq!(years(Folk::Men, age), age);
+        }
+        assert_eq!(years(Folk::Elf, 37), 37);
+        assert_eq!(years(Folk::Elf, 38), 10);
+        assert_eq!(years(Folk::Elf, 60), 15);
+        assert_eq!(years(Folk::Elf, 160), 10 + 122 * 16 / 60);
+        assert_eq!(years(Folk::Goblin, 6), 10);
+        assert_eq!(years(Folk::Goblin, 16), 10 + 10 * 16 / 10);
+        let seed = 9;
+        let adult_elf = Skills::from_years(seed, 1, years(Folk::Elf, 60)).total();
+        let adult_man = Skills::from_years(seed, 1, years(Folk::Men, 60)).total();
+        assert!(adult_elf < adult_man);
+    }
+
+    #[test]
+    fn a_child_of_any_folk_who_would_die_is_spirited_away() {
+        let mut r = Register {
+            people: vec![born_at(Folk::Elf, 0), born_at(Folk::Goblin, 0)],
+            kids: vec![0, 0],
+            year: 20,
+            ..Default::default()
+        };
+        r.end(0, Gone::Died);
+        r.end(1, Gone::Died);
+        assert_eq!(r.get(0).gone, Some((20, Gone::SpiritedAway)));
+        assert_eq!(r.get(1).gone, Some((20, Gone::Died)));
+    }
+
     fn generation(r: &Register, id: PersonId) -> u32 {
         let p = r.get(id);
         p.parents().map(|q| generation(r, q) + 1).max().unwrap_or(0)

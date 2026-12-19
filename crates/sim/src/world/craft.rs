@@ -451,7 +451,7 @@ impl World {
                     && !self.sites.contains_key(&q)
                     && !self.trees.contains_key(&q)
                     && !self.farms.contains_key(&q)
-                    && self.planned_bench_over(q).is_none()
+                    && self.planned_bench_over(q).is_none_or(|a| a == at)
             })
     }
 
