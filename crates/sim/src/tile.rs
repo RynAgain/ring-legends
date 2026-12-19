@@ -77,6 +77,18 @@ pub mod material {
     pub const LEATHER: MaterialId = 50;
     /// The frozen surface of a lake: a floor, drunk from like water.
     pub const ICE: MaterialId = 51;
+    // Cavern floors, from the upper layer down. Soil in kind, so a miner
+    // can farm them, and the material says which layer a breach found.
+    pub const CAVERN_UPPER: MaterialId = 52;
+    pub const CAVERN_MIDDLE: MaterialId = 53;
+    pub const CAVERN_LOWER: MaterialId = 54;
+    /// The cavern floors, shallowest first.
+    pub const CAVERN_FLOORS: [MaterialId; 3] = [CAVERN_UPPER, CAVERN_MIDDLE, CAVERN_LOWER];
+
+    /// The cavern layer (0 the shallowest) a floor material belongs to.
+    pub fn cavern_layer(m: MaterialId) -> Option<usize> {
+        CAVERN_FLOORS.iter().position(|&f| f == m)
+    }
 
     /// What a material is, for digging, drawing and stock.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +108,7 @@ pub mod material {
     pub fn kind(m: MaterialId) -> Kind {
         match m {
             AIR => Kind::Air,
-            SOIL | MUD => Kind::Soil,
+            SOIL | MUD | CAVERN_UPPER | CAVERN_MIDDLE | CAVERN_LOWER => Kind::Soil,
             STONE | SANDSTONE | LIMESTONE | SHALE | SLATE | QUARTZITE | GRANITE | BASALT => {
                 Kind::Stone
             }

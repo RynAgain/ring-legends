@@ -582,6 +582,11 @@ pub enum Event {
     SpawnRejected {
         at: Pos,
     },
+    /// Miners dug into a cavern layer (0 the shallowest) for the first time.
+    CavernBroken {
+        layer: u8,
+        at: Pos,
+    },
     AnimalSpawned {
         animal: AnimalId,
         at: Pos,

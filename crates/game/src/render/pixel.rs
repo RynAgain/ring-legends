@@ -112,6 +112,9 @@ pub fn material_color(m: MaterialId) -> Rgb {
         material::SOIL => [128, 92, 60],
         material::MUD => [92, 70, 52],
         material::ICE => [176, 208, 228],
+        material::CAVERN_UPPER => [96, 84, 76],
+        material::CAVERN_MIDDLE => [78, 70, 80],
+        material::CAVERN_LOWER => [62, 56, 78],
         material::STONE => [126, 126, 134],
         material::ORE => [112, 104, 100],
         material::BLOCK => [150, 146, 138],
@@ -602,6 +605,9 @@ pub fn animal_color(species: Species, tame: bool) -> [u8; 3] {
         Species::Fernstag => [184, 136, 84],
         Species::Burrowhop => [214, 204, 180],
         Species::Tuskhog => [104, 70, 52],
+        Species::Pallidhop => [226, 224, 232],
+        Species::Delvehog => [120, 108, 124],
+        Species::Gloomback => [66, 58, 92],
     };
     if tame {
         wild.map(|c| c + (255 - c) / 3)
@@ -1096,8 +1102,8 @@ pub fn animal_sprite(species: Species, tame: bool) -> Vec<u8> {
     let body = animal_color(species, tame);
     let art = match species {
         Species::Fernstag => &FERNSTAG,
-        Species::Burrowhop => &BURROWHOP,
-        Species::Tuskhog => &TUSKHOG,
+        Species::Burrowhop | Species::Pallidhop => &BURROWHOP,
+        Species::Tuskhog | Species::Delvehog | Species::Gloomback => &TUSKHOG,
     };
     sprite(
         art,
@@ -1210,7 +1216,7 @@ mod tests {
                 Outfit::Tunic
             ))
         );
-        for species in Species::ALL {
+        for species in Species::EVERY {
             assert_ne!(animal_sprite(species, false), animal_sprite(species, true));
         }
     }

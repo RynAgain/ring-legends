@@ -2069,7 +2069,10 @@ struct Looks {
 
 impl Looks {
     fn animal(&self, species: Species, tame: bool) -> Handle<Image> {
-        let i = Species::ALL.iter().position(|&s| s == species).unwrap_or(0);
+        let i = Species::EVERY
+            .iter()
+            .position(|&s| s == species)
+            .unwrap_or(0);
         self.animals[i][usize::from(tame)].clone()
     }
 }
@@ -2669,7 +2672,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
             )
         })
         .collect();
-    let animals = Species::ALL
+    let animals = Species::EVERY
         .iter()
         .map(|&s| {
             [false, true]
@@ -4318,6 +4321,16 @@ fn sim_time(sim: &Sim) -> f32 {
     sim.world.tick() as f32 + sim.accumulator
 }
 
+/// Shown on the viewed level, and only where the player has seen the
+/// ground, so cave animals stay hidden until a breach.
+fn seen_on(p: Pos, view: &View, map: &sim::Map) -> Visibility {
+    if map.get(p).is_some_and(|t| t.revealed()) {
+        visible_on(p.z, view)
+    } else {
+        Visibility::Hidden
+    }
+}
+
 fn visible_on(z: i32, view: &View) -> Visibility {
     if z == view.z {
         Visibility::Inherited
@@ -4471,7 +4484,7 @@ fn sync_animals(
         glide.follow(p, to, now, ticks as f32);
         transform.translation = glide.drawn(now).extend(9.0);
         sprite.flip_x = glide.facing_left;
-        *visibility = visible_on(p.z, &view);
+        *visibility = seen_on(p, &view, sim.world.map());
     }
     for (id, animal) in sim.world.animals().iter() {
         if !seen.contains(&id) {
@@ -4480,7 +4493,7 @@ fn sync_animals(
             commands.spawn((
                 creature(looks.animal(animal.species, animal.tame()), 0.9),
                 Transform::from_translation(at.extend(9.0)),
-                visible_on(p.z, &view),
+                seen_on(p, &view, sim.world.map()),
                 Glide::standing(p, at),
                 AnimalSprite(id),
             ));

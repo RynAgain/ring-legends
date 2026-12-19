@@ -91,11 +91,17 @@ pub fn site_lines(atlas: &Atlas, x: u32, y: u32) -> Vec<String> {
         Water::NearRiver => "A river nearby",
         Water::Dry => "No water nearby",
     };
+    let caverns = match atlas.cavern_layers(x, y) {
+        0 => "No caverns".to_owned(),
+        1 => "Caverns: 1 layer".to_owned(),
+        n => format!("Caverns: {n} layers"),
+    };
     vec![
         describe(region),
         format!("{metres} m above the sea"),
         format!("{trees} ({}% cover)", site.trees),
         ore,
+        caverns,
         water.to_owned(),
     ]
 }

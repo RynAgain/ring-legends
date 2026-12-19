@@ -43,6 +43,8 @@ pub enum Kind {
     Death,
     /// A citizen lost control.
     Broke,
+    /// Miners broke into a cavern.
+    Cavern,
     /// Hungry, thirsty or tired citizens.
     Needs,
     /// Food or drink running low.
@@ -51,7 +53,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::RaidLeft,
@@ -60,6 +62,7 @@ impl Kind {
         Kind::FireStarted,
         Kind::Death,
         Kind::Broke,
+        Kind::Cavern,
         Kind::Needs,
         Kind::Supplies,
         Kind::Idle,
@@ -86,6 +89,7 @@ impl Kind {
             Kind::FireStarted => "Fire started",
             Kind::Death => "Deaths",
             Kind::Broke => "Breakdowns",
+            Kind::Cavern => "Caverns",
             Kind::Needs => "Needs",
             Kind::Supplies => "Supplies",
             Kind::Idle => "Idle citizens",
@@ -94,7 +98,7 @@ impl Kind {
 
     /// Comes from an event, rather than from how the colony stands now.
     fn is_event(self) -> bool {
-        self <= Kind::Broke
+        self <= Kind::Cavern
     }
 }
 
@@ -475,6 +479,11 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
                 world.world_map().factions[usize::from(faction)].name
             ),
             None,
+        ),
+        Event::CavernBroken { at, .. } => (
+            Kind::Cavern,
+            "Our miners broke into a cavern".to_owned(),
+            Some(at),
         ),
         Event::FireStarted { at } => (Kind::FireStarted, "Fire started".to_owned(), Some(at)),
         _ => return None,

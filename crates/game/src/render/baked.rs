@@ -556,11 +556,12 @@ fn floor_pixel(base: Rgb, m: MaterialId, wx: i32, wy: i32) -> Rgb {
     }
     let n = noise(wx, wy, 2);
     let grain = 0.93 + (n % 13) as f32 / 100.0;
-    let (cell, depth) = if m == material::SOIL || m == material::MUD {
-        (16, 0.16)
-    } else {
-        (32, 0.14)
-    };
+    let (cell, depth) =
+        if m == material::SOIL || m == material::MUD || material::cavern_layer(m).is_some() {
+            (16, 0.16)
+        } else {
+            (32, 0.14)
+        };
     scale(base, (0.5 + patches(wx, wy, 2, cell) * depth) * grain)
 }
 

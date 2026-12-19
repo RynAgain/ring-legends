@@ -21,6 +21,9 @@ const APPLE_RIPE: Rgb = [208, 52, 44];
 const PEAR_RIPE: Rgb = [214, 204, 76];
 const FRUIT_GREEN: Rgb = [140, 176, 88];
 const BARK: Rgb = [96, 66, 40];
+const CAP: Rgb = [132, 118, 168];
+const CAP_RIPE: Rgb = [178, 150, 214];
+const STALK: Rgb = [214, 208, 196];
 
 /// The pixel a plant shows at (`px`, `py`) of its tile, if any.
 pub(super) fn plant_pixel(look: PlantLook, px: i32, py: i32) -> Option<Rgb> {
@@ -30,7 +33,21 @@ pub(super) fn plant_pixel(look: PlantLook, px: i32, py: i32) -> Option<Rgb> {
         PlantKind::Shrub => round(look, winter, (SHRUB, SHRUB_DARK), 7, px, py),
         PlantKind::Berrybush => berry_bush(look, winter, px, py),
         PlantKind::Apple | PlantKind::Pear => fruit_tree(look, winter, px, py),
+        PlantKind::Dimcap => dimcap(look, px, py),
     }
+}
+
+/// A pale mushroom: a stalk under a domed cap, small when young.
+fn dimcap(look: PlantLook, px: i32, py: i32) -> Option<Rgb> {
+    let r = if look.grown { 6 } else { 3 };
+    let top = PX - 1 - r - 8;
+    let (dx, dy) = (px - 15, py - top);
+    let cap = dy <= 0 && dx * dx + dy * dy <= r * r;
+    let stalk = px.abs_diff(15) <= 1 && (top..PX - 4).contains(&py);
+    if cap {
+        return Some(if look.ripe { CAP_RIPE } else { CAP });
+    }
+    stalk.then_some(STALK)
 }
 
 /// Blades standing in the lower half of the tile, shorter when young.
