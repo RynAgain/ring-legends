@@ -63,6 +63,8 @@ pub struct Search {
     exhausted: bool,
     start: usize,
     cost: Vec<u32>,
+    recording: bool,
+    visits: Vec<u32>,
 }
 
 impl Search {
@@ -75,6 +77,8 @@ impl Search {
             exhausted: false,
             start: 0,
             cost: Vec::new(),
+            recording: false,
+            visits: Vec::new(),
         }
     }
 
@@ -88,6 +92,17 @@ impl Search {
     /// start, rather than stopping early on a good enough goal.
     pub fn exhausted(&self) -> bool {
         self.exhausted
+    }
+
+    /// Starts or stops noting how many tiles each search visits, for the
+    /// soak's measurements. Off by default, so play pays nothing.
+    pub fn record(&mut self, on: bool) {
+        self.recording = on;
+    }
+
+    /// Tiles visited by each search since the last call, oldest first.
+    pub fn take_visits(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.visits)
     }
 
     pub fn visited_by(&self, map: &Map, p: Pos, stamp: u32) -> bool {
@@ -125,7 +140,9 @@ impl Search {
         self.queue.push_back(start_index as u32);
 
         let mut found: Option<(usize, u8, R)> = None;
+        let mut popped = 0u32;
         while let Some(i) = self.queue.pop_front() {
+            popped += 1;
             let p = map.pos_of(i as usize);
             if let Some((rank, r)) = goal(p)
                 && found.as_ref().is_none_or(|(_, best, _)| rank < *best)
@@ -149,6 +166,9 @@ impl Search {
                     queue.push_back(ni as u32);
                 }
             });
+        }
+        if self.recording {
+            self.visits.push(popped);
         }
         self.exhausted = self.queue.is_empty()
             && found

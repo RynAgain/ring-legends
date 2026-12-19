@@ -18,6 +18,10 @@ fn hall() -> World {
 }
 
 fn hall_with(foot: Tile) -> World {
+    hall_flight(foot, open())
+}
+
+fn hall_flight(foot: Tile, top: Tile) -> World {
     let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
     for y in 0..5 {
         for x in 0..8 {
@@ -31,6 +35,7 @@ fn hall_with(foot: Tile) -> World {
         }
     }
     map.set(FOOT, foot);
+    map.set(TOP, top);
     map.set(LEDGE, Tile::new(material::STONE, Shape::Floor));
     map.set(POCKET, Tile::new(material::STONE, Shape::Wall));
     map.reveal_from([Pos::new(0, 0, FLOOR)]);
@@ -70,7 +75,7 @@ fn tile(w: &World, p: Pos) -> Tile {
 }
 
 fn plan_stair(w: &mut World, p: Pos) {
-    w.submit(Command::PlanStair {
+    w.submit(Command::PlanStairwell {
         area: Area::single(p),
     });
     w.step();
@@ -151,12 +156,15 @@ fn a_mix_is_made_of_whichever_there_is_more_of_and_blocks_on_a_tie() {
 }
 
 #[test]
-fn stone_is_not_taken_for_a_stair() {
-    let mut w = hall();
-    goods(&mut w, Pos::new(0, 4, FLOOR), material::STONE, 4);
-    plan_stair(&mut w, FOOT);
-    run(&mut w, 400);
-    assert_eq!(tile(&w, FOOT).shape(), Shape::Floor);
+fn every_building_material_makes_a_stair() {
+    for m in sim::BUILD_MATERIALS {
+        let mut w = hall();
+        goods(&mut w, Pos::new(0, 4, FLOOR), m, 2);
+        plan_stair(&mut w, FOOT);
+        run(&mut w, 600);
+        assert_eq!(tile(&w, FOOT).shape(), Shape::Stair, "{m:?}");
+        assert_eq!(tile(&w, FOOT).material(), m);
+    }
 }
 
 #[test]
@@ -205,15 +213,24 @@ fn a_ramp_needs_open_space_above_it() {
 }
 
 #[test]
-fn stairs_and_ramps_go_only_on_floors_or_above_a_stair() {
+fn a_ramp_goes_only_on_floor_with_open_space_above() {
     let mut w = hall();
-    plan_stair(&mut w, Pos::new(9, 9, FLOOR));
-    plan_stair(&mut w, Pos::new(2, 3, FLOOR + 1));
-    plan_stair(&mut w, Pos::new(2, 3, FLOOR - 1));
+    plan_ramp(&mut w, Pos::new(9, 9, FLOOR));
     plan_ramp(&mut w, Pos::new(2, 3, FLOOR + 1));
+    plan_ramp(&mut w, Pos::new(2, 3, FLOOR - 1));
+    plan_ramp(&mut w, POCKET);
+    assert!(w.sites().is_empty());
+    plan_ramp(&mut w, Pos::new(2, 3, FLOOR));
+    plan_ramp(&mut w, Pos::new(2, 3, FLOOR));
+    assert_eq!(w.sites().len(), 1);
+}
+
+#[test]
+fn a_stairwell_in_rock_is_a_dig_and_on_a_floor_a_site() {
+    let mut w = hall();
     plan_stair(&mut w, POCKET);
     assert!(w.sites().is_empty());
-    plan_stair(&mut w, Pos::new(2, 3, FLOOR));
+    assert!(w.jobs().iter().any(|(_, j)| j.target == POCKET));
     plan_stair(&mut w, Pos::new(2, 3, FLOOR));
     assert_eq!(w.sites().len(), 1);
 }
@@ -267,7 +284,7 @@ fn a_save_mid_build_loads_the_same_and_the_pieces_hash_apart() {
     let mut a = hall();
     blocks(&mut a, 2);
     let mut b = World::load_bytes(&a.save_bytes()).unwrap();
-    a.submit(Command::PlanStair {
+    a.submit(Command::PlanStairwell {
         area: Area::single(FOOT),
     });
     b.submit(Command::PlanRamp {
@@ -393,4 +410,228 @@ fn a_dig_planned_on_a_stair_site_is_cancelled_when_the_stair_is_built() {
     assert_eq!(tile(&w, FOOT).material(), material::BLOCK);
     assert_eq!(tile(&w, FOOT).shape(), Shape::Stair);
     assert!(w.jobs().iter().next().is_none());
+}
+
+fn well(w: &mut World, bottom: Pos, top_z: i32) {
+    w.submit(Command::PlanStairwell {
+        area: Area::new(bottom, Pos::new(bottom.x, bottom.y, top_z)),
+    });
+}
+
+#[test]
+fn a_stairwell_through_rock_is_dug_a_level_at_a_time() {
+    let mut w = rock();
+    w.submit(Command::AddItem {
+        at: Pos::new(6, 4, FLOOR),
+        kind: ItemKind::Ladder,
+        material: material::WOOD,
+    });
+    well(&mut w, FOOT, FLOOR + 2);
+    for _ in 0..2500 {
+        w.step();
+        let shapes: Vec<bool> = (0..=2)
+            .map(|dz| tile(&w, FOOT.offset(0, 0, dz)).shape() == Shape::Stair)
+            .collect();
+        assert!(shapes.windows(2).all(|p| p[0] || !p[1]), "bottom up");
+    }
+    for dz in 1..=2 {
+        assert_eq!(tile(&w, FOOT.offset(0, 0, dz)).shape(), Shape::Stair);
+    }
+    assert!(w.stairwells().is_empty(), "a finished well is forgotten");
+}
+
+#[test]
+fn a_stairwell_builds_where_open_and_digs_where_rock() {
+    let mut w = hall();
+    blocks(&mut w, 4);
+    w.submit(Command::AddItem {
+        at: Pos::new(6, 4, FLOOR),
+        kind: ItemKind::Ladder,
+        material: material::WOOD,
+    });
+    well(&mut w, FOOT, FLOOR + 2);
+    run(&mut w, 2500);
+    assert_eq!(tile(&w, FOOT).material(), material::BLOCK);
+    assert_eq!(tile(&w, TOP).material(), material::BLOCK);
+    let dug = tile(&w, FOOT.offset(0, 0, 2));
+    assert_eq!(dug.shape(), Shape::Stair);
+    assert_eq!(dug.material(), material::STONE, "the rock stays stone");
+}
+
+#[test]
+fn a_stairwell_takes_a_whole_rectangle_of_columns() {
+    let mut w = hall();
+    w.submit(Command::PlanStairwell {
+        area: Area::new(Pos::new(1, 1, FLOOR), Pos::new(2, 2, FLOOR + 1)),
+    });
+    w.step();
+    assert_eq!(w.stairwells().len(), 4);
+    assert_eq!(w.sites().len(), 4, "the floor tiles come first");
+}
+
+#[test]
+fn cancelling_clears_the_stairwell_orders() {
+    let mut w = hall();
+    well(&mut w, FOOT, FLOOR + 1);
+    w.step();
+    assert_eq!((w.stairwells().len(), w.sites().len()), (1, 1));
+    w.submit(Command::CancelDesignation {
+        area: Area::new(FOOT, TOP),
+    });
+    w.step();
+    assert!(w.stairwells().is_empty());
+    assert!(w.sites().is_empty());
+}
+
+#[test]
+fn a_save_mid_stairwell_loads_the_same() {
+    let mut a = hall();
+    blocks(&mut a, 4);
+    well(&mut a, FOOT, FLOOR + 1);
+    run(&mut a, 90);
+    assert!(!a.stairwells().is_empty());
+    let mut copy = World::load_bytes(&a.save_bytes()).unwrap();
+    assert_eq!(copy.state_hash(), a.state_hash());
+    assert_eq!(copy.stairwells(), a.stairwells());
+    for _ in 0..800 {
+        a.step();
+        copy.step();
+        assert_eq!(copy.state_hash(), a.state_hash());
+    }
+    assert_eq!(tile(&copy, TOP).shape(), Shape::Stair);
+}
+
+#[test]
+fn the_well_is_part_of_the_world_state() {
+    let mut a = hall();
+    let mut b = World::load_bytes(&a.save_bytes()).unwrap();
+    well(&mut a, FOOT, FLOOR + 1);
+    a.step();
+    b.step();
+    assert_ne!(a.state_hash(), b.state_hash());
+}
+
+fn swap(w: &mut World, p: Pos) {
+    w.submit(Command::SwapSlopes {
+        area: Area::single(p),
+    });
+    w.step();
+}
+
+#[test]
+fn a_stair_turns_into_a_ramp_and_back_with_one_order() {
+    let mut w = hall_with(Tile::new(material::WOOD, Shape::Stair));
+    swap(&mut w, FOOT);
+    assert_eq!(tile(&w, FOOT).shape(), Shape::Ramp);
+    assert_eq!(tile(&w, FOOT).material(), material::WOOD);
+    swap(&mut w, FOOT);
+    assert_eq!(tile(&w, FOOT).shape(), Shape::Stair);
+    assert!(w.piles().values().all(|p| p.material != material::WOOD));
+}
+
+#[test]
+fn a_stair_with_a_stair_above_stays_a_stair() {
+    let stair = Tile::new(material::BLOCK, Shape::Stair);
+    let mut w = hall_flight(stair, stair);
+    swap(&mut w, FOOT);
+    assert_eq!(tile(&w, FOOT).shape(), Shape::Stair);
+}
+
+#[test]
+fn a_ramp_made_of_a_stair_lets_the_colony_dig_the_ledge() {
+    let mut w = hall_with(Tile::new(material::BLOCK, Shape::Stair));
+    swap(&mut w, FOOT);
+    dig_pocket(&mut w);
+    run(&mut w, 600);
+    assert_eq!(tile(&w, POCKET).shape(), Shape::Floor);
+}
+
+#[test]
+fn a_plan_above_a_stair_is_dropped_when_it_becomes_a_ramp() {
+    let mut w = hall_with(Tile::new(material::BLOCK, Shape::Stair));
+    plan_stair(&mut w, TOP);
+    assert_eq!(w.sites().len(), 1);
+    swap(&mut w, FOOT);
+    assert_eq!(tile(&w, FOOT).shape(), Shape::Ramp);
+    assert!(w.sites().is_empty());
+}
+
+const LOWER_STAIR: Pos = Pos::new(3, 0, FLOOR);
+const UPPER_STAIR: Pos = Pos::new(3, 0, FLOOR + 1);
+
+/// Two rooms one level apart joined only by a stairwell one tile wide.
+fn two_rooms() -> World {
+    let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+    let floor = Tile::new(material::STONE, Shape::Floor);
+    for y in 0..2 {
+        for x in 0..3 {
+            map.set(Pos::new(x, y, FLOOR), floor);
+            map.set(Pos::new(x + 4, y, FLOOR + 1), floor);
+        }
+    }
+    map.set(LOWER_STAIR, Tile::new(material::STONE, Shape::Stair));
+    map.set(UPPER_STAIR, Tile::new(material::STONE, Shape::Stair));
+    map.reveal_from([Pos::new(0, 0, FLOOR)]);
+    map.reveal_from([Pos::new(4, 0, FLOOR + 1)]);
+    let mut w = World::new(map);
+    for z in [FLOOR, FLOOR + 1] {
+        goods(
+            &mut w,
+            Pos::new(if z == FLOOR { 0 } else { 6 }, 1, z),
+            material::FOOD,
+            50,
+        );
+        goods(
+            &mut w,
+            Pos::new(if z == FLOOR { 1 } else { 5 }, 1, z),
+            material::DRINK,
+            50,
+        );
+    }
+    w
+}
+
+#[test]
+fn two_citizens_cross_on_a_one_tile_stairwell_without_blocking() {
+    let mut w = two_rooms();
+    goods(&mut w, Pos::new(0, 0, FLOOR), material::STONE, 3);
+    goods(&mut w, Pos::new(6, 0, FLOOR + 1), material::WOOD, 3);
+    for at in [Pos::new(1, 0, FLOOR), Pos::new(5, 0, FLOOR + 1)] {
+        w.submit(Command::SpawnCitizen { at });
+    }
+    let smelter = Pos::new(5, 1, FLOOR + 1);
+    let brewery = Pos::new(2, 1, FLOOR);
+    w.submit(Command::PlanFurniture {
+        area: Area::single(smelter),
+        furniture: sim::Furniture::Workshop(sim::WorkshopKind::Smelter),
+    });
+    w.submit(Command::PlanFurniture {
+        area: Area::single(brewery),
+        furniture: sim::Furniture::Workshop(sim::WorkshopKind::Brewery),
+    });
+    let mut together = false;
+    for _ in 0..4000 {
+        w.step();
+        w.check_invariants().unwrap();
+        let on: Vec<Pos> = w.citizens().iter().map(|(_, c)| c.pos).collect();
+        together |= on
+            .iter()
+            .filter(|&&p| p == LOWER_STAIR || p == UPPER_STAIR)
+            .count()
+            == 2;
+        if w.sites().is_empty() {
+            break;
+        }
+    }
+    assert!(w.sites().is_empty(), "both pieces were built");
+    assert!(together, "both were on the stairwell at once");
+}
+
+#[test]
+fn a_ramp_in_a_stairwell_becomes_a_stair() {
+    let mut w = hall_flight(Tile::new(material::STONE, Shape::Ramp), open());
+    well(&mut w, FOOT, FOOT.z);
+    run(&mut w, 5);
+    assert!(w.stairwells().is_empty());
+    assert_eq!(tile(&w, FOOT).shape(), Shape::Stair);
 }

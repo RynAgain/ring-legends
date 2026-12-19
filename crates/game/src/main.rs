@@ -66,6 +66,8 @@ const MAX_ZOOM: f32 = 4.0;
 /// Most notches one frame can zoom, so a flick cannot jump the whole range.
 const MAX_NOTCHES_PER_FRAME: f32 = 3.0;
 const PAN_SPEED: f32 = 700.0;
+/// Most levels the stairwell tool reaches up or down from the dragged one.
+const MAX_WELL: u8 = 9;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tool {
@@ -82,8 +84,11 @@ enum Tool {
     Capture,
     /// Places the current stamp, repeated across a drag.
     Stamp,
-    /// Plans a piece on every floor tile dragged over.
+    /// Plans a piece on every floor tile dragged over. The stair piece is
+    /// the stairwell tool: it spans the levels set beside it.
     Build(Piece),
+    /// Turns stairs into ramps and ramps into stairs.
+    Convert,
     /// Draws a bedroom or dormitory, or clears zones when `None`.
     Zone(Option<ZoneKind>),
     /// Marks trees for felling, or unmarks them when false.
@@ -156,7 +161,8 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Well)) => "Build: well",
             Tool::Build(Piece::Wall) => "Build: wall",
             Tool::Build(Piece::Floor) => "Build: floor or roof",
-            Tool::Build(Piece::Stair) => "Build: stair",
+            Tool::Build(Piece::Stair) => "Build: stairwell",
+            Tool::Convert => "Swap stair and ramp",
             Tool::Build(Piece::Ramp) => "Build: ramp",
             Tool::Build(Piece::Mechanism(MechKind::Lever)) => "Build: lever",
             Tool::Build(Piece::Mechanism(MechKind::Bridge)) => "Build: bridge",
@@ -240,7 +246,6 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
         "Dig",
         &[
             (Tool::Dig(DigKind::Floor), "Mine (M)"),
-            (Tool::Dig(DigKind::Stair), "Stairs (U)"),
             (Tool::Dig(DigKind::Channel), "Channel (H)"),
             (Tool::Dig(DigKind::Ramp), "Ramp (R)"),
             (Tool::Dig(DigKind::Remove), "Remove stairs (E)"),
@@ -277,8 +282,9 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Build(Piece::Furniture(Furniture::Well)), "Well"),
             (Tool::Build(Piece::Wall), "Wall"),
             (Tool::Build(Piece::Floor), "Floor or roof"),
-            (Tool::Build(Piece::Stair), "Stair"),
+            (Tool::Build(Piece::Stair), "Stair (U)"),
             (Tool::Build(Piece::Ramp), "Ramp"),
+            (Tool::Convert, "Swap stair and ramp"),
             (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
             (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
             (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
@@ -521,6 +527,9 @@ fn cost_text(piece: Piece) -> String {
     }
     let made = mechanism.then(|| "1 mechanism".to_string());
     let parts = piece.cost().iter().map(|part| {
+        if part.materials == sim::BUILD_MATERIALS {
+            return format!("{} of any material", part.amount);
+        }
         let names: Vec<_> = part
             .materials
             .iter()
@@ -706,8 +715,8 @@ const KEYS: [(When, KeyCode, Action, &str); 48] = [
     (
         When::Always,
         KeyCode::KeyU,
-        Action::Tool(Tool::Dig(DigKind::Stair)),
-        "Dig stairs",
+        Action::Pick(Tool::Build(Piece::Stair)),
+        "Stairwell: dig or build stairs up and down",
     ),
     (
         When::Always,
@@ -920,6 +929,9 @@ enum Action {
     PriorityCycle,
     CycleSelect,
     ToggleBlueprint,
+    /// Next count of levels up, or down, the stairwell tool reaches.
+    WellUp,
+    WellDown,
     ToggleBrush,
     Edit(Field),
     /// Pauses or resumes the game.
@@ -1164,6 +1176,9 @@ struct View {
     tool: Tool,
     hover: Option<Pos>,
     drag_start: Option<Pos>,
+    /// Levels above and below the dragged one the stairwell tool joins.
+    well_up: u8,
+    well_down: u8,
     selected: Option<CitizenId>,
     pointer_on_ui: bool,
     priority: Priority,
@@ -1220,6 +1235,15 @@ impl View {
             .select(self.select)
     }
 
+    /// The dragged area stretched by the levels set for the stairwell.
+    fn well_area(&self, area: Area) -> Area {
+        let (lo, hi) = (area.min(), area.max());
+        Area::new(
+            lo.offset(0, 0, -i32::from(self.well_down)),
+            hi.offset(0, 0, i32::from(self.well_up)),
+        )
+    }
+
     /// What the current tool does to `area`, if anything.
     fn command(&self, area: Area) -> Option<Command> {
         Some(match self.tool {
@@ -1240,7 +1264,10 @@ impl View {
             Tool::Build(Piece::Furniture(furniture)) => Command::PlanFurniture { area, furniture },
             Tool::Build(Piece::Wall) => Command::PlanWall { area },
             Tool::Build(Piece::Floor) => Command::PlanFloor { area },
-            Tool::Build(Piece::Stair) => Command::PlanStair { area },
+            Tool::Build(Piece::Stair) => Command::PlanStairwell {
+                area: self.well_area(area),
+            },
+            Tool::Convert => Command::SwapSlopes { area },
             Tool::Build(Piece::Ramp) => Command::PlanRamp { area },
             Tool::Build(Piece::Mechanism(kind)) => Command::PlanMechanism { area, kind },
             Tool::Zone(zone) => Command::SetZone { area, zone },
@@ -1349,6 +1376,7 @@ impl View {
             }
             Action::Pick(tool) => {
                 self.tool = tool;
+                self.category = tool.category().or(self.category);
                 self.drag_start = None;
                 self.status = None;
             }
@@ -1395,6 +1423,8 @@ impl View {
             }
             Action::CycleSelect => self.select = next_select(self.select),
             Action::ToggleBlueprint => self.blueprint = !self.blueprint,
+            Action::WellUp => self.well_up = (self.well_up + 1) % (MAX_WELL + 1),
+            Action::WellDown => self.well_down = (self.well_down + 1) % (MAX_WELL + 1),
             Action::ToggleBrush => {
                 self.brush = !self.brush;
                 self.drag_start = None;
@@ -1664,6 +1694,7 @@ impl View {
             Action::PriorityCycle => tool.uses_priority(),
             Action::CycleSelect => matches!(tool, Tool::Dig(_)),
             Action::ToggleBlueprint => matches!(tool, Tool::Dig(_) | Tool::Stamp),
+            Action::WellUp | Action::WellDown => tool == Tool::Build(Piece::Stair),
             Action::ToggleBrush => tool.paints(),
             Action::NextStamp | Action::RotateStamp | Action::MirrorStamp => tool == Tool::Stamp,
             Action::CycleHousing => {
@@ -1707,6 +1738,8 @@ impl View {
             | Action::PriorityUp
             | Action::PriorityCycle
             | Action::CycleSelect
+            | Action::WellUp
+            | Action::WellDown
             | Action::ToggleLabor(_)
             | Action::WorkCell(..)
             | Action::NewBurrow
@@ -2394,6 +2427,8 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         tool: Tool::Select,
         hover: None,
         drag_start: None,
+        well_up: 0,
+        well_down: 0,
         selected: None,
         pointer_on_ui: false,
         priority: Priority::DEFAULT,
@@ -2572,6 +2607,8 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         (Action::PriorityCycle, ""),
         (Action::CycleSelect, ""),
         (Action::ToggleBlueprint, ""),
+        (Action::WellUp, ""),
+        (Action::WellDown, ""),
         (Action::ToggleBrush, ""),
         (Action::NextStamp, ""),
         (Action::RotateStamp, "Rotate (R)"),
@@ -3945,6 +3982,8 @@ fn hud(
                     if view.blueprint { "on" } else { "off" }
                 )
             }
+            Action::WellUp => format!("Levels up: {}", view.well_up),
+            Action::WellDown => format!("Levels down: {}", view.well_down),
             Action::ToggleBrush => {
                 format!("Shape: {} (T)", if view.brush { "paint" } else { "box" })
             }
@@ -5563,7 +5602,8 @@ mod tests {
     #[test]
     fn every_tool_button_names_the_key_that_picks_it_and_no_other() {
         for &(tool, label) in CATEGORIES.iter().flat_map(|c| c.2.iter()) {
-            match KEYS.iter().find(|k| k.2 == Action::Tool(tool)) {
+            let picks = |a: Action| a == Action::Tool(tool) || a == Action::Pick(tool);
+            match KEYS.iter().find(|k| picks(k.2)) {
                 Some(&(when, key, ..)) => {
                     let shown = match when {
                         When::Shift => format!("(Shift {})", key_name(key)),
@@ -5579,7 +5619,7 @@ mod tests {
     #[test]
     fn every_tool_the_keys_reach_opens_its_category() {
         for &(_, _, action, _) in &KEYS {
-            let Action::Tool(_) = action else {
+            let (Action::Tool(_) | Action::Pick(_)) = action else {
                 continue;
             };
             let mut view = test_view();
@@ -6387,6 +6427,8 @@ mod tests {
             tool: Tool::Select,
             hover: None,
             drag_start: None,
+            well_up: 0,
+            well_down: 0,
             selected: None,
             pointer_on_ui: false,
             priority: Priority::LOWEST,
@@ -6627,7 +6669,7 @@ mod tests {
         view.act(tool);
         assert_eq!(view.command(area), Some(Command::PlanFloor { area }));
         view.act(tool);
-        assert_eq!(view.command(area), Some(Command::PlanStair { area }));
+        assert_eq!(view.command(area), Some(Command::PlanStairwell { area }));
         view.act(tool);
         assert_eq!(view.command(area), Some(Command::PlanRamp { area }));
         view.act(tool);
@@ -7047,7 +7089,7 @@ mod tests {
         assert_eq!(view.tool, tool);
         assert!(view.tool.paints());
         assert_eq!(view.command(area), Some(Command::PlanFloor { area }));
-        assert_eq!(cost_text(Piece::Floor), "1 block or wood");
+        assert_eq!(cost_text(Piece::Floor), "1 of any material");
     }
 
     #[test]
@@ -7061,7 +7103,7 @@ mod tests {
         let area = Area::single(at);
         let mut view = test_view();
         for (piece, label, plan) in [
-            (Piece::Stair, "Stair", Command::PlanStair { area }),
+            (Piece::Stair, "Stair (U)", Command::PlanStairwell { area }),
             (Piece::Ramp, "Ramp", Command::PlanRamp { area }),
         ] {
             let tool = Tool::Build(piece);
@@ -7071,12 +7113,66 @@ mod tests {
             assert_eq!(view.tool, tool);
             assert_eq!(
                 tool.name().to_lowercase(),
-                format!("build: {label}").to_lowercase()
+                if piece == Piece::Stair {
+                    "build: stairwell"
+                } else {
+                    "build: ramp"
+                }
             );
             assert_eq!(view.command(area), Some(plan), "a drag with {label}");
-            assert_eq!(piece_name(piece), label.to_lowercase());
-            assert_eq!(cost_text(piece), "2 block or wood");
+            assert_eq!(cost_text(piece), "2 of any material");
         }
+    }
+
+    #[test]
+    fn the_stairwell_tool_is_the_only_stair_button_and_u_picks_it() {
+        let all: Vec<_> = CATEGORIES.iter().flat_map(|c| c.2.iter()).collect();
+        assert!(!all.iter().any(|&&(t, _)| t == Tool::Dig(DigKind::Stair)));
+        let (_, _, action, _) = KEYS
+            .iter()
+            .find(|k| k.1 == KeyCode::KeyU)
+            .expect("U is bound");
+        assert_eq!(*action, Action::Pick(Tool::Build(Piece::Stair)));
+    }
+
+    #[test]
+    fn the_level_buttons_stretch_a_stairwell_drag_up_and_down() {
+        let world = new_sim(1, AREA).world;
+        let mut view = test_view();
+        let (up, down) = (Action::WellUp, Action::WellDown);
+        assert!(!view.shown(&world, up) && !view.shown(&world, down));
+        view.act(Action::Pick(Tool::Build(Piece::Stair)));
+        assert!(view.shown(&world, up) && view.shown(&world, down));
+        let area = Area::new(Pos::new(2, 3, 5), Pos::new(4, 3, 5));
+        assert_eq!(view.command(area), Some(Command::PlanStairwell { area }));
+        view.act(up);
+        view.act(up);
+        view.act(down);
+        let tall = Area::new(Pos::new(2, 3, 4), Pos::new(4, 3, 7));
+        assert_eq!(
+            view.command(area),
+            Some(Command::PlanStairwell { area: tall })
+        );
+        for _ in 0..MAX_WELL {
+            view.act(up);
+        }
+        assert_eq!(view.well_up, 1, "the count wraps to none and on");
+        view.act(Action::Pick(Tool::Build(Piece::Ramp)));
+        assert!(!view.shown(&world, up));
+    }
+
+    #[test]
+    fn the_swap_button_picks_a_tool_and_a_drag_swaps_stairs_and_ramps() {
+        let build = CATEGORIES
+            .iter()
+            .find(|c| c.0 == Category::Build)
+            .expect("build category");
+        assert!(build.2.iter().any(|&(t, _)| t == Tool::Convert));
+        let area = Area::new(Pos::new(1, 1, 5), Pos::new(2, 2, 5));
+        let mut view = test_view();
+        view.act(Action::Pick(Tool::Convert));
+        assert_eq!(view.command(area), Some(Command::SwapSlopes { area }));
+        assert_eq!(view.tool.name(), "Swap stair and ramp");
     }
 
     #[test]
