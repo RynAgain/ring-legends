@@ -204,6 +204,11 @@ impl Tool {
             Tool::Build(Piece::Mechanism(MechKind::Bridge)) => "Build: bridge",
             Tool::Build(Piece::Mechanism(MechKind::Trap)) => "Build: spike trap",
             Tool::Build(Piece::Mechanism(MechKind::Piston)) => "Build: piston wall",
+            Tool::Build(Piece::Mechanism(MechKind::PlumbPipe)) => "Build: pipe",
+            Tool::Build(Piece::Mechanism(MechKind::Floodgate)) => "Build: floodgate",
+            Tool::Build(Piece::Mechanism(MechKind::Grate)) => "Build: grate",
+            Tool::Build(Piece::Mechanism(MechKind::Door)) => "Build: door",
+            Tool::Build(Piece::Mechanism(MechKind::Hatch)) => "Build: hatch",
             Tool::Zone(Some(ZoneKind::Bedroom)) => "Zone: bedroom",
             Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory",
             Tool::Zone(Some(ZoneKind::Hospital)) => "Zone: hospital",
@@ -430,6 +435,14 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
                 Tool::Build(Piece::Mechanism(MechKind::Piston)),
                 "Piston wall",
             ),
+            (Tool::Build(Piece::Mechanism(MechKind::PlumbPipe)), "Pipe"),
+            (
+                Tool::Build(Piece::Mechanism(MechKind::Floodgate)),
+                "Floodgate",
+            ),
+            (Tool::Build(Piece::Mechanism(MechKind::Grate)), "Grate"),
+            (Tool::Build(Piece::Mechanism(MechKind::Door)), "Door"),
+            (Tool::Build(Piece::Mechanism(MechKind::Hatch)), "Hatch"),
         ],
     ),
     (
@@ -551,7 +564,7 @@ enum Panel {
     Storyteller,
 }
 
-const PIECES: [Piece; 33] = [
+const PIECES: [Piece; 38] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -582,6 +595,11 @@ const PIECES: [Piece; 33] = [
     Piece::Mechanism(MechKind::Bridge),
     Piece::Mechanism(MechKind::Trap),
     Piece::Mechanism(MechKind::Piston),
+    Piece::Mechanism(MechKind::PlumbPipe),
+    Piece::Mechanism(MechKind::Floodgate),
+    Piece::Mechanism(MechKind::Grate),
+    Piece::Mechanism(MechKind::Door),
+    Piece::Mechanism(MechKind::Hatch),
     Piece::Floor,
     Piece::Stair,
     Piece::Ramp,
@@ -650,6 +668,11 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Mechanism(MechKind::Bridge) => "bridge",
         Piece::Mechanism(MechKind::Trap) => "spike trap",
         Piece::Mechanism(MechKind::Piston) => "piston wall",
+        Piece::Mechanism(MechKind::PlumbPipe) => "pipe",
+        Piece::Mechanism(MechKind::Floodgate) => "floodgate",
+        Piece::Mechanism(MechKind::Grate) => "grate",
+        Piece::Mechanism(MechKind::Door) => "door",
+        Piece::Mechanism(MechKind::Hatch) => "hatch",
     }
 }
 
@@ -688,6 +711,13 @@ fn piston_command(world: &World, at: Pos, edit: PistonEdit) -> Option<Command> {
     })
 }
 
+/// The gate page button: shuts or opens the gate, locks or unlocks the
+/// door.
+fn gate_command(world: &World, at: Pos) -> Option<Command> {
+    let shut = world.mechanisms().get(&at)?.gate()?.shut;
+    Some(Command::SetGate { at, shut: !shut })
+}
+
 /// An engine page button: the ballista's next side, or the fire hold.
 fn engine_command(world: &World, at: Pos, edit: EngineEdit) -> Option<Command> {
     let e = world.engines().get(&at)?;
@@ -698,8 +728,10 @@ fn engine_command(world: &World, at: Pos, edit: EngineEdit) -> Option<Command> {
     })
 }
 
-fn mech_look(mech: &Mech, tick: u64) -> render::MechLook {
+fn mech_look(mech: &Mech, tick: u64, wet: bool) -> render::MechLook {
     let on = match mech {
+        Mech::PlumbPipe => wet,
+        Mech::Floodgate(g) | Mech::Grate(g) | Mech::Door(g) | Mech::Hatch(g) => g.shut,
         Mech::Lever(l) => l.thrown,
         Mech::Bridge(b) => b.raised,
         Mech::Trap(t) => t.ready_at <= tick,
@@ -770,7 +802,7 @@ fn product_text(recipe: Recipe) -> String {
 
 /// What a piece costs, for example "2 stone or ore + 1 metal".
 fn cost_text(piece: Piece) -> String {
-    let mechanism = matches!(piece, Piece::Mechanism(_));
+    let mechanism = matches!(piece, Piece::Mechanism(_)) && piece.item().is_some();
     if let Some(kind) = piece.item()
         && !mechanism
     {
@@ -1344,6 +1376,9 @@ enum Action {
     Lever(Pos, LeverEdit),
     /// A button on a piston wall's page: changes that piston.
     Piston(Pos, PistonEdit),
+    /// The button on a floodgate, grate, door or hatch page: shuts or
+    /// opens it, locks or unlocks it.
+    Gate(Pos),
     /// A button on a siege engine's page: turns a ballista or holds fire.
     Engine(Pos, EngineEdit),
     /// A row on a bedroom's page: gives that room to the citizen, or
@@ -2001,6 +2036,7 @@ impl View {
                 }
             }
             Action::Piston(at, _) => self.site_page = Some(hud::SitePage::Piston(at)),
+            Action::Gate(at) => self.site_page = Some(hud::SitePage::Gate(at)),
             Action::Engine(at, _) => self.site_page = Some(hud::SitePage::Engine(at)),
             Action::OpenBook(id) => self.site_page = Some(hud::SitePage::Book(id)),
             Action::Back => {
@@ -2131,6 +2167,7 @@ impl View {
             Action::Shop(at, edit) => shop_command(world, at, edit),
             Action::Lever(lever, edit) => lever_command(world, lever, edit),
             Action::Piston(at, edit) => piston_command(world, at, edit),
+            Action::Gate(at) => gate_command(world, at),
             Action::Engine(at, edit) => engine_command(world, at, edit),
             Action::GiveRoom(zone, citizen) => world
                 .zones()
@@ -2166,6 +2203,17 @@ impl View {
             Some(hud::SitePage::Lever(at))
         } else if matches!(world.mechanisms().get(&at), Some(Mech::Piston(_))) {
             Some(hud::SitePage::Piston(at))
+        } else if matches!(
+            world.mechanisms().get(&at),
+            Some(
+                Mech::PlumbPipe
+                    | Mech::Floodgate(_)
+                    | Mech::Grate(_)
+                    | Mech::Door(_)
+                    | Mech::Hatch(_)
+            )
+        ) {
+            Some(hud::SitePage::Gate(at))
         } else if world.engines().contains_key(&at) {
             Some(hud::SitePage::Engine(at))
         } else if let Some(book) = world
@@ -2227,6 +2275,16 @@ impl View {
             Some(hud::SitePage::Piston(at)) => {
                 matches!(world.mechanisms().get(&at), Some(Mech::Piston(_)))
             }
+            Some(hud::SitePage::Gate(at)) => matches!(
+                world.mechanisms().get(&at),
+                Some(
+                    Mech::PlumbPipe
+                        | Mech::Floodgate(_)
+                        | Mech::Grate(_)
+                        | Mech::Door(_)
+                        | Mech::Hatch(_)
+                )
+            ),
             Some(hud::SitePage::Engine(at)) => world.engines().contains_key(&at),
             Some(hud::SitePage::Bedroom(zone)) => world
                 .zones()
@@ -2403,6 +2461,7 @@ impl View {
             Action::PickLink(_, link) => self.linking == Some(link),
             Action::Lever(_, edit) => edit == LeverEdit::Arm && self.lever_link,
             Action::Piston(..)
+            | Action::Gate(_)
             | Action::Engine(..)
             | Action::RefuseDemand
             | Action::ToggleBans
@@ -5028,7 +5087,7 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
         world
             .mechanisms()
             .iter()
-            .map(|(&p, m)| (p, mech_look(m, world.tick()))),
+            .map(|(&p, m)| (p, mech_look(m, world.tick(), world.pipe_wet(p)))),
         z,
     );
     let items = world.item_tiles().iter().filter_map(|(&p, ids)| {
@@ -5647,6 +5706,7 @@ fn hud(
             | Action::PickLink(..)
             | Action::Lever(..)
             | Action::Piston(..)
+            | Action::Gate(_)
             | Action::Engine(..)
             | Action::GiveRoom(..)
             | Action::OpenBook(_)

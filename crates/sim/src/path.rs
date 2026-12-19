@@ -49,7 +49,8 @@ fn is_open_ramp(map: &Map, p: Pos) -> bool {
 }
 
 fn is_stair(map: &Map, p: Pos) -> bool {
-    map.get(p).is_some_and(|t| t.shape() == Shape::Stair)
+    map.get(p)
+        .is_some_and(|t| t.shape() == Shape::Stair && !t.blocked())
 }
 
 /// Breadth-first search with buffers reused between calls, so searches do
