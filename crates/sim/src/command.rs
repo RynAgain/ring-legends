@@ -926,6 +926,22 @@ pub enum Event {
     NobleArrived {
         citizen: CitizenId,
     },
+    /// Skilled citizens of a labor formed a guild.
+    GuildFormed {
+        labor: u8,
+    },
+    /// A guild lost its members and fell apart.
+    GuildDisbanded {
+        labor: u8,
+    },
+    /// The guild got its hall.
+    GuildHallMet {
+        labor: u8,
+    },
+    /// The guild's hall demand ran out unmet.
+    GuildDemandFailed {
+        labor: u8,
+    },
     /// The noble asked something of the colony.
     DemandMade {
         ask: crate::Ask,

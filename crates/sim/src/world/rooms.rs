@@ -68,6 +68,8 @@ pub enum ZoneKind {
     /// Cells where convicted citizens serve their days. See
     /// [`super::justice`].
     Jail,
+    /// Where a guild of skilled citizens gathers. See [`super::guilds`].
+    Guildhall,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -240,7 +242,8 @@ impl World {
                 | ZoneKind::Pasture
                 | ZoneKind::Temple
                 | ZoneKind::Tavern
-                | ZoneKind::Jail => continue,
+                | ZoneKind::Jail
+                | ZoneKind::Guildhall => continue,
             };
             if !taken.contains(&p) && self.connected(start, p) {
                 beds.insert(p, rank);

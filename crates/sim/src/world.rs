@@ -17,6 +17,7 @@ mod fire;
 mod floor;
 mod fluid;
 mod gore;
+mod guilds;
 mod haul;
 mod housing;
 mod hunt;
@@ -94,6 +95,10 @@ pub use farm::{
     Season,
 };
 pub use gore::{CLEAN_TICKS, Clean, GORE_FADE};
+pub use guilds::{
+    DISSOLVE_BELOW, FORM_MEMBERS, GUILD_DAYS, Guild, HALL_FAILED_MOOD, HALL_LEVELS, HALL_MET_MOOD,
+    SKILLED_LEVEL,
+};
 pub use haul::{CARRY, GATHER, GATHER_REACH, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use housing::{Housing, HousingRule};
 pub use hunt::{
@@ -348,6 +353,7 @@ pub enum Violation {
     },
     /// A noble is seated in a colony that has not risen to a barony.
     NobleMismatch,
+    GuildMismatch,
     /// A party is not walking a region it can cross, or a member's home
     /// is not the road.
     PartyStalled {
@@ -427,6 +433,9 @@ impl fmt::Display for Violation {
             }
             Violation::PostMismatch { citizen } => {
                 write!(f, "a post is held wrongly by citizen {citizen:?}")
+            }
+            Violation::GuildMismatch => {
+                write!(f, "guilds out of order or holding a demand with a hall")
             }
             Violation::NobleMismatch => write!(f, "a noble sits in a colony below a barony"),
             Violation::FireMismatch { at } => write!(f, "fire is out of place at {at:?}"),
@@ -592,6 +601,8 @@ pub struct World {
     demand: Option<nobles::Demand>,
     /// Whether nobles may ban exports.
     allow_bans: bool,
+    /// The guilds the colony's skilled citizens have formed.
+    guilds: Vec<guilds::Guild>,
     /// Migrants waiting at the edge for an answer.
     petitions: Vec<Petition>,
     /// The caravan waiting at the depot and the offer on the table.
@@ -685,6 +696,7 @@ impl World {
             wealth_log: Vec::new(),
             rank: nobles::Rank::Outpost,
             demand: None,
+            guilds: Vec::new(),
             allow_bans: true,
             petitions: Vec::new(),
             visit: None,
@@ -1887,6 +1899,9 @@ impl World {
         if !self.nobles_consistent() {
             return Err(Violation::NobleMismatch);
         }
+        if !self.guilds_consistent() {
+            return Err(Violation::GuildMismatch);
+        }
         self.mechs_consistent()
             .map_err(|at| Violation::MechanismMismatch { at })?;
         self.water_ok()
@@ -2119,6 +2134,9 @@ impl World {
         h.write(u64::from(self.allow_bans));
         if let Some(d) = &self.demand {
             h.write(fingerprint(d));
+        }
+        for g in &self.guilds {
+            h.write(fingerprint(g));
         }
         for p in &self.petitions {
             h.write(u64::from(p.party.id));

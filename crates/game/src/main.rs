@@ -198,6 +198,7 @@ impl Tool {
             Tool::Zone(Some(ZoneKind::Temple)) => "Zone: temple",
             Tool::Zone(Some(ZoneKind::Tavern)) => "Zone: tavern",
             Tool::Zone(Some(ZoneKind::Jail)) => "Zone: jail",
+            Tool::Zone(Some(ZoneKind::Guildhall)) => "Zone: guildhall",
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
             Tool::Fell(false) => "Unmark trees",
@@ -242,7 +243,8 @@ impl Tool {
             Some(ZoneKind::Pasture) => Some(ZoneKind::Temple),
             Some(ZoneKind::Temple) => Some(ZoneKind::Tavern),
             Some(ZoneKind::Tavern) => Some(ZoneKind::Jail),
-            Some(ZoneKind::Jail) => None,
+            Some(ZoneKind::Jail) => Some(ZoneKind::Guildhall),
+            Some(ZoneKind::Guildhall) => None,
             None => Some(ZoneKind::Bedroom),
         }
     }
@@ -305,6 +307,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(Some(ZoneKind::Temple)), "Temple"),
             (Tool::Zone(Some(ZoneKind::Tavern)), "Tavern"),
             (Tool::Zone(Some(ZoneKind::Jail)), "Jail"),
+            (Tool::Zone(Some(ZoneKind::Guildhall)), "Guildhall"),
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot"),
             (Tool::Farm(false), "Clear farm plot"),
@@ -5823,6 +5826,7 @@ fn post_rows(world: &World, picked: Option<Post>) -> Vec<PanelRow> {
         rows.push(row);
     }
     rows.extend(noble_rows(world));
+    rows.extend(guild_rows(world));
     rows.push(vec![(None, format!("Appoint {}", current.name()))]);
     rows.push(vec![(None, current.unlocks().to_string())]);
     let mut all: Vec<_> = world
@@ -6111,6 +6115,28 @@ fn noble_rows(world: &World) -> Vec<PanelRow> {
         Some(Action::ToggleBans),
         format!("Allow export bans: {on}"),
     )]);
+    rows
+}
+
+/// Each guild with its demand and what failing costs, then its members
+/// to click.
+fn guild_rows(world: &World) -> Vec<PanelRow> {
+    let mut rows: Vec<PanelRow> = Vec::new();
+    for g in world.guilds() {
+        rows.push(vec![(None, hud::guild_line(world, g))]);
+        if let Some(cost) = hud::guild_cost(g) {
+            rows.push(vec![(None, cost)]);
+        }
+        for chunk in g.members.chunks(3) {
+            rows.push(
+                chunk
+                    .iter()
+                    .filter_map(|&id| Some((id, world.citizens().get(id)?)))
+                    .map(|(id, c)| (Some(Action::SelectCitizen(id)), hud::citizen_name(world, c)))
+                    .collect(),
+            );
+        }
+    }
     rows
 }
 

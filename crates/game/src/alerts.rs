@@ -485,6 +485,24 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             ),
             None,
         ),
+        Event::GuildFormed { labor } => {
+            (Kind::Noble, format!("A {} formed", guild_name(labor)), None)
+        }
+        Event::GuildDisbanded { labor } => (
+            Kind::Noble,
+            format!("The {} fell apart", guild_name(labor)),
+            None,
+        ),
+        Event::GuildHallMet { labor } => (
+            Kind::Noble,
+            format!("The {} has its hall", guild_name(labor)),
+            None,
+        ),
+        Event::GuildDemandFailed { labor } => (
+            Kind::Noble,
+            format!("The {} got no hall", guild_name(labor)),
+            None,
+        ),
         Event::DemandMet { ask } => (
             Kind::Noble,
             format!("Demand met: {}", crate::hud::ask_words(ask)),
@@ -1040,4 +1058,11 @@ mod tests {
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+fn guild_name(labor: u8) -> String {
+    format!(
+        "{} guild",
+        sim::trade(sim::LABORS[usize::from(labor)]).to_lowercase()
+    )
 }
