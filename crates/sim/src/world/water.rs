@@ -45,8 +45,13 @@ fn beside_water(map: &Map, p: Pos) -> bool {
         .any(|&(dx, dy)| is_water(map, p.offset(dx, dy, 0)) || is_water(map, p.offset(dx, dy, -1)))
 }
 
-fn is_well(furniture: &BTreeMap<Pos, Furniture>, p: Pos) -> bool {
-    furniture.get(&p) == Some(&Furniture::Well)
+/// A well, or a cistern with water in it.
+fn is_well(furniture: &BTreeMap<Pos, Furniture>, cisterns: &BTreeMap<Pos, u16>, p: Pos) -> bool {
+    match furniture.get(&p) {
+        Some(Furniture::Well) => true,
+        Some(Furniture::Cistern) => cisterns.get(&p).is_some_and(|&n| n > 0),
+        _ => false,
+    }
 }
 
 /// Whether a citizen standing at `p` can drink there. `wells` says
@@ -54,6 +59,7 @@ fn is_well(furniture: &BTreeMap<Pos, Furniture>, p: Pos) -> bool {
 pub(super) fn can_drink_at(
     map: &Map,
     furniture: &BTreeMap<Pos, Furniture>,
+    cisterns: &BTreeMap<Pos, u16>,
     wells: bool,
     p: Pos,
 ) -> bool {
@@ -61,7 +67,7 @@ pub(super) fn can_drink_at(
         || (wells
             && [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
                 .iter()
-                .any(|&(dx, dy)| is_well(furniture, p.offset(dx, dy, 0))))
+                .any(|&(dx, dy)| is_well(furniture, cisterns, p.offset(dx, dy, 0))))
 }
 
 impl Water {
@@ -123,7 +129,7 @@ impl World {
         for (&p, _) in self
             .furniture
             .iter()
-            .filter(|(_, f)| **f == Furniture::Well)
+            .filter(|&(&p, _)| is_well(&self.furniture, &self.fluid.cisterns, p))
         {
             wells = true;
             for (dx, dy) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -138,7 +144,13 @@ impl World {
     /// Whether a citizen standing at `p` drinks there from open water or
     /// a well.
     pub(super) fn drinks_at(&self, p: Pos) -> bool {
-        can_drink_at(&self.map, &self.furniture, self.water.wells, p)
+        can_drink_at(
+            &self.map,
+            &self.furniture,
+            &self.fluid.cisterns,
+            self.water.wells,
+            p,
+        )
     }
 
     /// Whether any citizen can walk to open water or a well.

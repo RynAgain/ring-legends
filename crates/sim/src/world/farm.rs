@@ -25,6 +25,8 @@ pub const FARM_TRIPS_PER_PASS: usize = 4;
 pub const SEASON_TICKS: u64 = 5_000;
 /// Extra growth steps a fertilized crop takes each growth pass.
 pub const FERTILIZED_GROWTH: u16 = 1;
+/// An irrigated crop skips one growth step in this many.
+const IRRIGATED_EVERY: u16 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Season {
@@ -243,11 +245,17 @@ impl World {
             .collect();
         let tick = self.tick;
         for p in growing {
+            let watered = self.irrigated(p);
             let plot = self.farms.get_mut(&p).expect("listed");
             let fertilized = plot.fertilized_until > tick;
             plot.fed |= fertilized;
             let crop = plot.crop.as_mut().expect("listed");
             crop.growth += 1 + if fertilized { FERTILIZED_GROWTH } else { 0 };
+            // Every fourth step an irrigated crop takes a second one, a
+            // quarter off its time.
+            if watered && crop.growth % IRRIGATED_EVERY == 0 {
+                crop.growth += 1;
+            }
             crop.growth = crop.growth.min(crop.kind.ripe_at());
             if crop.ripe() {
                 self.farms_version += 1;

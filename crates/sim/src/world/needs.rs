@@ -329,13 +329,14 @@ impl World {
                 self.abandon(cid);
                 let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
                 let (piles, furniture, wells) = (&self.piles, &self.furniture, self.water.wells);
+                let cisterns = &self.fluid.cisterns;
                 let (items, item_at) = (&self.items, &self.item_at);
                 let found = self.search.best(&self.map, start, &mut path, 0, |p| {
                     let pile = piles.get(&p).is_some_and(|pile| {
                         m.contains(&pile.material) && pile.amount > pile.reserved
                     });
-                    let water =
-                        need == Need::Thirst && water::can_drink_at(&self.map, furniture, wells, p);
+                    let water = need == Need::Thirst
+                        && water::can_drink_at(&self.map, furniture, cisterns, wells, p);
                     let barrel =
                         need == Need::Thirst && items::full_barrel_in(items, item_at, p).is_some();
                     (pile || water || barrel).then_some((0, ()))

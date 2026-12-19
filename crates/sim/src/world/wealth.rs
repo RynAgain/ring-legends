@@ -143,7 +143,10 @@ impl World {
                 | Furniture::WaterWheel
                 | Furniture::Windmill
                 | Furniture::Treadmill
-                | Furniture::Motor => 0,
+                | Furniture::Motor
+                | Furniture::Pump
+                | Furniture::ScrewPump
+                | Furniture::Cistern => 0,
             })
             .sum();
         goods + items + built

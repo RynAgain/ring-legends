@@ -43,6 +43,7 @@ mod plants;
 mod plumb;
 mod posts;
 mod power;
+mod pump;
 mod raid;
 mod rooms;
 mod rulers;
@@ -156,6 +157,9 @@ pub use posts::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use power::{
     MOTOR_UNITS, POWER_PERIOD, PowerInfo, PowerRole, SLOWEST_PERCENT, TILES_PER_LOSS,
     TREADMILL_REACH, TREADMILL_UNITS, WATER_WHEEL_UNITS, WHEEL_DEPTH,
+};
+pub use pump::{
+    CISTERN_CAPACITY, CRANK_PERCENT, PUMP_LIFT, PUMP_UNITS, PumpInfo, SCREW_LIFT, SCREW_PUMP_UNITS,
 };
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
 pub use squads::{
@@ -606,6 +610,9 @@ pub struct World {
     /// Power networks, worked out from the furniture.
     #[serde(skip)]
     power: power::Grid,
+    /// Pumps and what each is doing, worked out from the furniture.
+    #[serde(skip)]
+    pumps: pump::Pumps,
     /// Sites of placed stamps, waiting for their dig.
     planned_sites: BTreeMap<Pos, Furniture>,
     /// Stairwells being made: bottom tile to the highest level.
@@ -750,6 +757,7 @@ impl World {
             housed: None,
             water: water::Water::default(),
             power: power::Grid::default(),
+            pumps: pump::Pumps::default(),
             planned_sites: BTreeMap::new(),
             wells: BTreeMap::new(),
             replacing: BTreeSet::new(),
@@ -925,6 +933,9 @@ impl World {
         self.fire_engines();
         if self.tick % power::POWER_PERIOD == 4 {
             self.run_power();
+        }
+        if self.tick % pump::PUMP_PERIOD == 6 {
+            self.run_pumps();
         }
         if self.tick % husbandry::PRODUCE_PERIOD == 11 {
             self.produce();
@@ -2332,6 +2343,10 @@ impl World {
         for (&p, &heavy) in &self.fluid.seeps {
             h.pos(p);
             h.write(u64::from(heavy));
+        }
+        for (&p, &n) in &self.fluid.cisterns {
+            h.pos(p);
+            h.write(u64::from(n));
         }
         for (&p, &d) in &self.fires.left {
             h.pos(p);

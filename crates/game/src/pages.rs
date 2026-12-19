@@ -255,6 +255,15 @@ fn engine_page(world: &World, at: Pos) -> Vec<PanelLine> {
 }
 
 fn power_page(world: &World, at: Pos) -> Vec<PanelLine> {
+    if let Some(stored) = world.cistern_stored(at) {
+        return vec![
+            (None, "Cistern".to_string()),
+            (
+                None,
+                format!("Water: {stored} of {}", sim::CISTERN_CAPACITY),
+            ),
+        ];
+    }
     let Some(info) = world.power_info(at) else {
         return Vec::new();
     };
@@ -264,9 +273,21 @@ fn power_page(world: &World, at: Pos) -> Vec<PanelLine> {
         Some(Furniture::WaterWheel) => "Water wheel",
         Some(Furniture::Windmill) => "Windmill",
         Some(Furniture::Treadmill) => "Treadmill",
+        Some(Furniture::Pump) => "Pump",
+        Some(Furniture::ScrewPump) => "Screw pump",
         _ => "Motor",
     };
-    let mut lines = vec![(None, name.to_string()), (None, info.why.to_string())];
+    let mut lines = vec![(None, name.to_string())];
+    if let Some(pump) = world.pump_info(at) {
+        lines.push((None, pump.why.to_string()));
+        lines.push((None, format!("Lifts: {} units a pass", pump.rate)));
+        if pump.cranked {
+            lines.push((None, "Turned by hand".to_string()));
+        }
+        lines.push((None, format!("Power: {}", info.why)));
+    } else {
+        lines.push((None, info.why.to_string()));
+    }
     if info.own > 0 {
         lines.push((None, format!("This machine: {} units", info.own)));
     }

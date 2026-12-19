@@ -321,6 +321,10 @@ impl World {
     pub(super) fn work_crew(&mut self, cid: CitizenId) {
         let c = self.citizens.get(cid).expect("live");
         let (job, pos) = (c.crew.expect("called for crew"), c.pos);
+        if self.furniture.get(&job.engine) == Some(&Furniture::ScrewPump) {
+            self.work_crank(cid, job);
+            return;
+        }
         let Some(e) = self.engines.get(&job.engine).copied() else {
             self.drop_crew(cid);
             return;
@@ -370,7 +374,7 @@ impl World {
         self.walk_to_engine(cid, job);
     }
 
-    fn walk_to_engine(&mut self, cid: CitizenId, job: Crew) {
+    pub(super) fn walk_to_engine(&mut self, cid: CitizenId, job: Crew) {
         let start = self.citizens.get(cid).expect("live").pos;
         let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
         let found = self.search.best(&self.map, start, &mut path, 0, |p| {
@@ -533,6 +537,7 @@ impl World {
         for (_, c) in self.citizens.iter() {
             if let Some(k) = c.crew
                 && !self.engines.contains_key(&k.engine)
+                && self.furniture.get(&k.engine) != Some(&Furniture::ScrewPump)
             {
                 return Err(k.engine);
             }

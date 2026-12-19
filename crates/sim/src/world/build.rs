@@ -240,6 +240,30 @@ impl Piece {
                 materials: ROUGH,
                 amount: 4,
             }],
+            Piece::Furniture(Furniture::Pump) => &[
+                Part {
+                    materials: &[material::WOOD],
+                    amount: 3,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 2,
+                },
+            ],
+            Piece::Furniture(Furniture::ScrewPump) => &[
+                Part {
+                    materials: &[material::WOOD],
+                    amount: 4,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 1,
+                },
+            ],
+            Piece::Furniture(Furniture::Cistern) => &[Part {
+                materials: ROUGH,
+                amount: 6,
+            }],
             Piece::Floor => &[Part {
                 materials: &BUILD_MATERIALS,
                 amount: 1,
