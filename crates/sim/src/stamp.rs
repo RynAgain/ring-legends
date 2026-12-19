@@ -52,6 +52,8 @@ pub struct Cell {
     pub zone: Option<ZoneKind>,
     /// A floor or roof to build, where it can be held up.
     pub floor: bool,
+    /// The wall or floor already here is swapped for a new one.
+    pub replace: bool,
 }
 
 impl Cell {
@@ -66,6 +68,7 @@ impl Cell {
             furniture: None,
             zone: None,
             floor: false,
+            replace: false,
         }
     }
 
@@ -75,6 +78,7 @@ impl Cell {
             && self.furniture.is_none()
             && self.zone.is_none()
             && !self.floor
+            && !self.replace
     }
 
     fn has_room(self) -> bool {
@@ -193,11 +197,13 @@ impl Stamp {
         let mut grid = vec![b'.'; (w * h * d) as usize];
         let mut rooms = grid.clone();
         let mut floors = grid.clone();
+        let mut replaces = grid.clone();
         for c in &self.cells {
             let i = ((-c.dz * h + c.dy) * w + c.dx) as usize;
             grid[i] = cell_char(c.dig, c.stockpile);
             rooms[i] = room_char(c.furniture, c.zone);
             floors[i] = if c.floor { b'f' } else { b'.' };
+            replaces[i] = if c.replace { b'w' } else { b'.' };
         }
         let level_of = |level: i32| (level * h * w) as usize..((level + 1) * h * w) as usize;
         let rows = |out: &mut String, cells: &[u8]| {
@@ -217,6 +223,10 @@ impl Stamp {
             if self.cells.iter().any(|c| c.dz == -level && c.floor) {
                 out += &format!("floors {}\n", -level);
                 rows(&mut out, &floors[level_of(level)]);
+            }
+            if self.cells.iter().any(|c| c.dz == -level && c.replace) {
+                out += &format!("replaces {}\n", -level);
+                rows(&mut out, &replaces[level_of(level)]);
             }
         }
         out
@@ -239,6 +249,7 @@ impl Stamp {
                 ("level ", Grid::Digs),
                 ("rooms ", Grid::Rooms),
                 ("floors ", Grid::Floors),
+                ("replaces ", Grid::Replaces),
             ]
             .into_iter()
             .find_map(|(prefix, g)| Some((line.strip_prefix(prefix)?, g)));
@@ -263,6 +274,7 @@ impl Stamp {
                 match grid {
                     Grid::Rooms => (cell.furniture, cell.zone) = parse_room(ch).ok_or_else(bad)?,
                     Grid::Floors => cell.floor = parse_floor(ch).ok_or_else(bad)?,
+                    Grid::Replaces => cell.replace = parse_replace(ch).ok_or_else(bad)?,
                     Grid::Digs => (cell.dig, cell.stockpile) = parse_cell(ch).ok_or_else(bad)?,
                 }
             }
@@ -277,6 +289,15 @@ enum Grid {
     Digs,
     Rooms,
     Floors,
+    Replaces,
+}
+
+fn parse_replace(ch: char) -> Option<bool> {
+    match ch {
+        '.' | ' ' => Some(false),
+        'w' => Some(true),
+        _ => None,
+    }
 }
 
 fn parse_floor(ch: char) -> Option<bool> {

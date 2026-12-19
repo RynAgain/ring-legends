@@ -52,6 +52,11 @@ impl World {
                 self.add_site(p, crate::Piece::Furniture(piece));
             }
         }
+        for (p, cell) in stamp.place(at) {
+            if cell.replace {
+                self.plan_replace(Area::single(p));
+            }
+        }
         self.plan_floors(stamp.place(at).filter(|(_, c)| c.floor).map(|(p, _)| p));
         for (area, kind) in stamp.zones(at) {
             self.set_zone(area, Some(kind));
@@ -121,7 +126,9 @@ impl World {
                 floor: self
                     .sites
                     .get(&p)
-                    .is_some_and(|s| s.piece == crate::Piece::Floor),
+                    .is_some_and(|s| s.piece == crate::Piece::Floor)
+                    && !self.replacing.contains(&p),
+                replace: self.replacing.contains(&p),
             }
         });
         Stamp::new(name, cells.collect::<Vec<_>>())
