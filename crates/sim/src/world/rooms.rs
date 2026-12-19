@@ -84,6 +84,8 @@ pub enum ZoneKind {
     Jail,
     /// Where a guild of skilled citizens gathers. See [`super::guilds`].
     Guildhall,
+    /// Where books are kept and read. See [`super::library`].
+    Library,
     /// Piles here cannot be stolen. See [`super::justice`].
     Vault,
     /// Where the dead are buried. See [`World::bury`].
@@ -282,6 +284,7 @@ impl World {
                 | ZoneKind::Tavern
                 | ZoneKind::Jail
                 | ZoneKind::Guildhall
+                | ZoneKind::Library
                 | ZoneKind::Vault
                 | ZoneKind::Tomb
                 | ZoneKind::Office => continue,

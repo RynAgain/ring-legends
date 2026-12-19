@@ -205,6 +205,7 @@ impl Tool {
             Tool::Zone(Some(ZoneKind::Guildhall)) => "Zone: guildhall",
             Tool::Zone(Some(ZoneKind::Vault)) => "Zone: vault",
             Tool::Zone(Some(ZoneKind::Tomb)) => "Zone: tomb",
+            Tool::Zone(Some(ZoneKind::Library)) => "Zone: library",
             Tool::Zone(Some(ZoneKind::Office)) => "Zone: office",
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
@@ -254,7 +255,8 @@ impl Tool {
             Some(ZoneKind::Guildhall) => Some(ZoneKind::Vault),
             Some(ZoneKind::Vault) => Some(ZoneKind::Tomb),
             Some(ZoneKind::Tomb) => Some(ZoneKind::Office),
-            Some(ZoneKind::Office) => None,
+            Some(ZoneKind::Office) => Some(ZoneKind::Library),
+            Some(ZoneKind::Library) => None,
             None => Some(ZoneKind::Bedroom),
         }
     }
@@ -321,6 +323,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(Some(ZoneKind::Vault)), "Vault"),
             (Tool::Zone(Some(ZoneKind::Tomb)), "Tomb"),
             (Tool::Zone(Some(ZoneKind::Office)), "Office"),
+            (Tool::Zone(Some(ZoneKind::Library)), "Library"),
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot"),
             (Tool::Farm(false), "Clear farm plot"),
@@ -1232,6 +1235,9 @@ enum Action {
     /// A row on a bedroom's page: gives that room to the citizen, or
     /// frees it.
     GiveRoom(sim::ZoneId, Option<CitizenId>),
+    /// A row on a library page, or the book lying on a clicked tile: opens
+    /// the book to read.
+    OpenBook(sim::BookId),
     /// Opens a faction's or a town's page in the world panel.
     Page(hud::WorldPage),
     /// Next treaty to offer on a town's page.
@@ -1817,6 +1823,7 @@ impl View {
                 }
             }
             Action::Piston(at, _) => self.site_page = Some(hud::SitePage::Piston(at)),
+            Action::OpenBook(id) => self.site_page = Some(hud::SitePage::Book(id)),
             Action::Back => {
                 self.back();
             }
@@ -1959,11 +1966,25 @@ impl View {
             Some(hud::SitePage::Lever(at))
         } else if matches!(world.mechanisms().get(&at), Some(Mech::Piston(_))) {
             Some(hud::SitePage::Piston(at))
+        } else if let Some(book) = world
+            .items_at(at)
+            .iter()
+            .find_map(|&id| world.items().get(id)?.book)
+        {
+            Some(hud::SitePage::Book(book))
         } else {
             world
                 .zone_at(at)
-                .filter(|(_, z)| matches!(z.kind, ZoneKind::Bedroom | ZoneKind::Office))
-                .map(|(id, _)| hud::SitePage::Bedroom(id))
+                .filter(|(_, z)| {
+                    matches!(
+                        z.kind,
+                        ZoneKind::Bedroom | ZoneKind::Office | ZoneKind::Library
+                    )
+                })
+                .map(|(id, z)| match z.kind {
+                    ZoneKind::Library => hud::SitePage::Library(id),
+                    _ => hud::SitePage::Bedroom(id),
+                })
         };
         None
     }
@@ -2008,7 +2029,11 @@ impl View {
                 .zones()
                 .get(zone)
                 .is_some_and(|z| matches!(z.kind, ZoneKind::Bedroom | ZoneKind::Office)),
-            None => true,
+            Some(hud::SitePage::Library(zone)) => world
+                .zones()
+                .get(zone)
+                .is_some_and(|z| z.kind == ZoneKind::Library),
+            Some(hud::SitePage::Book(_)) | None => true,
         };
         if !live {
             self.site_page = None;
@@ -2154,6 +2179,7 @@ impl View {
             | Action::MakePeace(_)
             | Action::Shop(..)
             | Action::GiveRoom(..)
+            | Action::OpenBook(_)
             | Action::History(_)
             | Action::AlertPause(_)
             | Action::AlertShown(_)
@@ -5195,6 +5221,7 @@ fn hud(
             | Action::Lever(..)
             | Action::Piston(..)
             | Action::GiveRoom(..)
+            | Action::OpenBook(_)
             | Action::History(_)
             | Action::AlertPause(_)
             | Action::AlertShown(_)

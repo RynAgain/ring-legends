@@ -125,6 +125,8 @@ impl World {
                 last: self.tick,
                 ..Revelry::default()
             },
+            reading: None,
+            read_last: self.tick,
             forage: None,
             pull: None,
             arrived: self.spawned,

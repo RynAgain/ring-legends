@@ -468,6 +468,7 @@ pub fn zone_color(kind: ZoneKind) -> Rgb {
         ZoneKind::Vault => [230, 190, 40],
         ZoneKind::Tomb => [110, 110, 120],
         ZoneKind::Office => [120, 90, 60],
+        ZoneKind::Library => [150, 120, 190],
     }
 }
 

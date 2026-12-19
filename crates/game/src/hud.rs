@@ -80,7 +80,7 @@ pub(crate) fn status_text(view: &View) -> String {
 }
 
 /// A book on the ground: its title, author, medium and how much it holds.
-fn book_text(world: &World, id: sim::BookId) -> String {
+pub(crate) fn book_text(world: &World, id: sim::BookId) -> String {
     let b = &world.people().lore.books[id as usize];
     let by = b.author.map_or(String::new(), |a| {
         format!(" by {}", world.people().get(a).name())
@@ -639,7 +639,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             }
         );
     }
-    if let Some((_, zone)) = world.zone_at(p) {
+    if let Some((zone_id, zone)) = world.zone_at(p) {
         s += match (zone.kind, zone.owner) {
             (ZoneKind::Bedroom, Some(o)) if view.selected == Some(o) => {
                 if zone.locked {
@@ -660,9 +660,13 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (ZoneKind::Guildhall, _) => ", guildhall",
             (ZoneKind::Vault, _) => ", vault (nothing here is stolen)",
             (ZoneKind::Tomb, _) => ", tomb",
+            (ZoneKind::Library, _) => ", library",
             (ZoneKind::Office, Some(_)) => ", office (taken)",
             (ZoneKind::Office, None) => ", office (free)",
         };
+        if zone.kind == ZoneKind::Library {
+            s += &format!(" (value {})", world.library_value(zone_id));
+        }
     } else if world.furniture().get(&p) == Some(&Furniture::Bed) {
         s += " (not in a bedroom or dormitory, so unused)";
     }
@@ -826,6 +830,8 @@ pub(crate) enum SitePage {
     Lever(Pos),
     Piston(Pos),
     Bedroom(sim::ZoneId),
+    Library(sim::ZoneId),
+    Book(sim::BookId),
 }
 
 /// "8 days north-east", or "across water".
@@ -1042,6 +1048,7 @@ fn room_word(kind: sim::ZoneKind) -> &'static str {
         sim::ZoneKind::Vault => "vault",
         sim::ZoneKind::Tomb => "tomb",
         sim::ZoneKind::Office => "office",
+        sim::ZoneKind::Library => "library",
     }
 }
 

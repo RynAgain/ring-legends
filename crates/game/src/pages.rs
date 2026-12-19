@@ -43,6 +43,8 @@ pub(crate) fn site_page_lines(world: &World, view: &View, page: hud::SitePage) -
         hud::SitePage::Lever(at) => lever_page(world, view, at),
         hud::SitePage::Piston(at) => piston_page(world, at),
         hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
+        hud::SitePage::Library(zone) => library_page(world, zone),
+        hud::SitePage::Book(book) => book_page(world, book),
     };
     if !lines.is_empty() {
         lines.push((Some(Action::Back), "Back".to_string()));
@@ -315,4 +317,79 @@ fn bedroom_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     section(&mut lines, "Unassigned", &unassigned, row);
     section(&mut lines, "Assigned", &rest, row);
     lines
+}
+
+/// A library's value and its books, each a row that opens the book.
+fn library_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
+    let Some(room) = world
+        .zones()
+        .get(zone)
+        .filter(|z| z.kind == ZoneKind::Library)
+    else {
+        return Vec::new();
+    };
+    let mut lines = vec![
+        (None, "Library".to_string()),
+        (None, format!("Value: {}", world.library_value(zone))),
+    ];
+    let mut books: Vec<sim::BookId> = room
+        .area
+        .positions()
+        .flat_map(|p| world.items_at(p).iter().copied())
+        .filter_map(|id| world.items().get(id)?.book)
+        .collect();
+    books.sort_unstable();
+    for id in books {
+        lines.push((Some(Action::OpenBook(id)), hud::book_text(world, id)));
+    }
+    lines
+}
+
+/// A book's title, who wrote it and what it tells, plainly.
+fn book_page(world: &World, id: sim::BookId) -> Vec<PanelLine> {
+    let Some(book) = world.people().lore.books.get(id as usize) else {
+        return Vec::new();
+    };
+    let names = legends::names_of_world(world);
+    let mut lines = vec![(None, hud::book_text(world, id))];
+    if world.read_books().contains(&id) {
+        lines.push((None, "Read by the colony".to_string()));
+    }
+    for &what in &book.contents {
+        lines.push((None, entry_words(&names, what)));
+    }
+    lines
+}
+
+fn entry_words(names: &sim::Names, what: sim::Knowledge) -> String {
+    match what {
+        sim::Knowledge::History(i) => names
+            .people
+            .history
+            .entries()
+            .get(i as usize)
+            .map_or_else(String::new, |e| {
+                e.sentence(names).into_iter().map(|s| s.text).collect()
+            }),
+        sim::Knowledge::Lore(i) => format!(
+            "Lore of {}",
+            LABORS.get(usize::from(i)).map_or("a craft", |l| l.1)
+        ),
+        sim::Knowledge::Belief(i) => format!(
+            "Belief in {}",
+            names
+                .people
+                .pantheon
+                .get(usize::from(i))
+                .map_or("a god", |d| d.name.as_str())
+        ),
+        sim::Knowledge::Map(town) => format!(
+            "Map of {}",
+            names
+                .settlements
+                .get(usize::from(town))
+                .map_or("a town", |s| s.name.as_str())
+        ),
+        sim::Knowledge::Arcane(_) => "Arcane writing".to_string(),
+    }
 }
