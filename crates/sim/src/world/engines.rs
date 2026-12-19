@@ -203,9 +203,9 @@ impl World {
     }
 
     fn foes_near(&self, at: Pos) -> bool {
-        self.raiders
-            .iter()
-            .any(|(_, r)| r.pos.z == at.z && reach(r.pos, at) <= ALARM_RANGE)
+        self.raiders.iter().any(|(_, r)| {
+            !self.raider_hidden(r.band) && r.pos.z == at.z && reach(r.pos, at) <= ALARM_RANGE
+        })
     }
 
     /// Sends an idle hunter to fetch ammunition for each engine that has
@@ -455,7 +455,8 @@ impl World {
             .iter()
             .filter(|(_, r)| {
                 let (rx, ry) = (r.pos.x - at.x, r.pos.y - at.y);
-                r.pos.z == at.z
+                !self.raider_hidden(r.band)
+                    && r.pos.z == at.z
                     && rx * dx + ry * dy > 0
                     && rx * dy - ry * dx == 0
                     && self.clear_line(at, r.pos, BALLISTA_RANGE)
@@ -470,7 +471,9 @@ impl World {
         self.raiders
             .iter()
             .filter(|(_, r)| {
-                r.pos.z == at.z && (CATAPULT_MIN..=CATAPULT_MAX).contains(&reach(r.pos, at))
+                !self.raider_hidden(r.band)
+                    && r.pos.z == at.z
+                    && (CATAPULT_MIN..=CATAPULT_MAX).contains(&reach(r.pos, at))
             })
             .min_by_key(|(id, r)| (reach(r.pos, at), *id))
             .map(|(id, _)| id)

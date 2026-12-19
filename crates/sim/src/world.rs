@@ -2672,6 +2672,7 @@ impl World {
             for w in &c.arms.worn {
                 h.write(w.kind as u64 | u64::from(w.quality as u8) << 8);
             }
+            h.write(u64::from(c.arms.ammo));
             match c.arms.duty {
                 None => {}
                 Some(Duty::Fetch { item, at }) => {

@@ -437,6 +437,7 @@ impl World {
         self.monsters_think();
         self.monsters_trade_blows(&fighters);
         self.monsters_move();
+        self.spring_traps();
         self.bury_monsters();
     }
 
