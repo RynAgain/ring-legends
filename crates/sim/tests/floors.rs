@@ -49,34 +49,87 @@ fn site_xs(w: &World, y: i32) -> Vec<i32> {
         .collect()
 }
 
+/// Whether a lone floor at `spot` is accepted with a wall at (8, 8).
+fn lone_floor_held(wall_z: i32, spot: Pos) -> bool {
+    let mut map = yard();
+    wall(&mut map, at(8, 8, wall_z));
+    let mut w = World::new(map);
+    plan_floor(&mut w, Area::single(spot));
+    w.sites().contains_key(&spot)
+}
+
 #[test]
 fn a_wall_holds_a_floor_up_within_three_tiles() {
     assert_eq!(FLOOR_SUPPORT, 3);
-    let mut map = yard();
-    wall(&mut map, at(8, 8, GROUND));
-    let mut w = World::new(map);
-    plan_floor(&mut w, row(ROOF, 8, 0, 15));
-    assert_eq!(site_xs(&w, 8), (5..=11).collect::<Vec<_>>());
+    let held: Vec<i32> = (0..=15)
+        .filter(|&x| lone_floor_held(GROUND, at(x, 8, ROOF)))
+        .collect();
+    assert_eq!(held, (5..=11).collect::<Vec<_>>());
 }
 
 #[test]
 fn a_wall_on_the_same_level_holds_a_floor_up_too() {
-    let mut map = yard();
-    wall(&mut map, at(8, 8, ROOF));
-    let mut w = World::new(map);
-    plan_floor(&mut w, row(ROOF, 8, 0, 15));
-    assert_eq!(site_xs(&w, 8), vec![5, 6, 7, 9, 10, 11]);
+    let held: Vec<i32> = (0..=15)
+        .filter(|&x| lone_floor_held(ROOF, at(x, 8, ROOF)))
+        .collect();
+    assert_eq!(held, vec![5, 6, 7, 9, 10, 11]);
 }
 
 #[test]
 fn the_support_reaches_three_tiles_in_every_direction() {
+    let far = FLOOR_SUPPORT;
+    for (dx, dy, held) in [
+        (far, -far, true),
+        (-far, far, true),
+        (far, far, true),
+        (far + 1, 0, false),
+        (0, -far - 1, false),
+        (far + 1, far + 1, false),
+    ] {
+        assert_eq!(
+            lone_floor_held(GROUND, at(8 + dx, 8 + dy, ROOF)),
+            held,
+            "offset {dx},{dy}"
+        );
+    }
+}
+
+#[test]
+fn a_span_grows_out_from_the_wall_through_touching_floors() {
+    let mut map = yard();
+    wall(&mut map, at(8, 8, GROUND));
+    let mut w = World::new(map);
+    plan_floor(&mut w, row(ROOF, 8, 0, 15));
+    assert_eq!(site_xs(&w, 8), (0..=15).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_box_far_from_walls_takes_only_what_connects_to_support() {
     let mut map = yard();
     wall(&mut map, at(8, 8, GROUND));
     let mut w = World::new(map);
     plan_floor(&mut w, Area::new(at(0, 0, ROOF), at(15, 15, ROOF)));
-    assert_eq!(w.sites().len(), 49);
-    let corner = at(8 + FLOOR_SUPPORT, 8 - FLOOR_SUPPORT, ROOF);
-    assert!(w.sites().contains_key(&corner));
+    assert_eq!(w.sites().len(), 256, "a solid box grows from the wall");
+    let mut split = World::new(w.map().clone());
+    plan_floor(&mut split, Area::new(at(0, 0, ROOF), at(3, 3, ROOF)));
+    assert!(split.sites().is_empty(), "nothing far from the wall");
+    for area in [row(ROOF, 8, 12, 14), row(ROOF, 8, 1, 3)] {
+        plan_floor(&mut split, area);
+    }
+    assert!(split.sites().is_empty(), "islands beyond reach stay out");
+}
+
+#[test]
+fn only_the_four_sides_pass_support_on_not_the_corners() {
+    let mut map = yard();
+    wall(&mut map, at(8, 8, GROUND));
+    let mut w = World::new(map);
+    plan_floor(&mut w, Area::single(at(11, 11, ROOF)));
+    plan_floor(&mut w, Area::single(at(12, 12, ROOF)));
+    assert_eq!(w.sites().len(), 1, "a diagonal neighbour does not hold");
+    plan_floor(&mut w, Area::single(at(12, 11, ROOF)));
+    plan_floor(&mut w, Area::single(at(12, 12, ROOF)));
+    assert_eq!(w.sites().len(), 3);
 }
 
 #[test]
@@ -174,10 +227,10 @@ fn builders_walk_out_over_a_finished_floor() {
     run(&mut w, 1500);
     assert!(w.map().walkable(at(9, 3, ROOF)));
     plan_floor(&mut w, row(ROOF, 3, 10, 12));
-    assert_eq!(site_xs(&w, 3), vec![10]);
-    run(&mut w, 1500);
+    assert_eq!(site_xs(&w, 3), vec![10, 11, 12]);
+    run(&mut w, 3000);
     assert_eq!(shape(&w, at(10, 3, ROOF)), Shape::Floor);
-    assert_eq!(shape(&w, at(11, 3, ROOF)), Shape::Open);
+    assert_eq!(shape(&w, at(12, 3, ROOF)), Shape::Floor);
 }
 
 #[test]
@@ -325,4 +378,140 @@ fn a_built_floor_is_hashed() {
     run(&mut w, 1000);
     assert_eq!(shape(&w, at(8, 3, ROOF)), Shape::Floor);
     assert!(w.state_hash() != before && w.state_hash() != planned);
+}
+
+const POND_Y: i32 = 3;
+
+fn river(across: std::ops::RangeInclusive<i32>) -> World {
+    let mut map = yard();
+    for x in across {
+        map.set(
+            at(x, POND_Y, GROUND),
+            Tile::new(material::WATER, Shape::Liquid).with_revealed(true),
+        );
+    }
+    let mut w = World::new(map);
+    w.submit(Command::SpawnCitizen {
+        at: at(0, 0, GROUND),
+    });
+    w.submit(Command::AddGoods {
+        at: at(1, 0, GROUND),
+        material: material::BLOCK,
+        amount: 5,
+    });
+    w
+}
+
+#[test]
+fn a_bridge_of_floors_goes_out_over_a_river_from_the_bank() {
+    let mut w = river(6..=8);
+    plan_floor(&mut w, row(GROUND, POND_Y, 6, 8));
+    assert_eq!(site_xs(&w, POND_Y), vec![6, 7, 8]);
+    run(&mut w, 3000);
+    for x in 6..=8 {
+        assert_eq!(shape(&w, at(x, POND_Y, GROUND)), Shape::Floor, "x {x}");
+    }
+    assert!(w.map().walkable(at(8, POND_Y, GROUND)));
+    assert!(w.sites().is_empty());
+}
+
+#[test]
+fn a_floor_in_the_middle_of_a_lake_rests_on_the_lake_bed() {
+    let mut map = yard();
+    for y in 0..16 {
+        for x in 3..=12 {
+            map.set(
+                at(x, y, GROUND),
+                Tile::new(material::WATER, Shape::Liquid).with_revealed(true),
+            );
+        }
+    }
+    let mut w = World::new(map);
+    plan_floor(&mut w, row(GROUND, 8, 6, 9));
+    assert_eq!(site_xs(&w, 8), vec![6, 7, 8, 9]);
+}
+
+#[test]
+fn a_floored_only_pond_is_no_longer_water_in_reach() {
+    let mut w = river(6..=6);
+    run(&mut w, 2);
+    assert!(w.water_in_reach());
+    plan_floor(&mut w, Area::single(at(6, POND_Y, GROUND)));
+    run(&mut w, 2000);
+    assert_eq!(shape(&w, at(6, POND_Y, GROUND)), Shape::Floor);
+    assert!(!w.water_in_reach());
+}
+
+#[test]
+fn a_floor_over_a_river_keeps_the_rest_of_the_river_to_drink_from() {
+    let mut w = river(6..=8);
+    plan_floor(&mut w, Area::single(at(6, POND_Y, GROUND)));
+    run(&mut w, 2000);
+    assert_eq!(shape(&w, at(6, POND_Y, GROUND)), Shape::Floor);
+    assert!(w.water_in_reach());
+    assert_eq!(shape(&w, at(7, POND_Y, GROUND)), Shape::Liquid);
+}
+
+#[test]
+fn a_span_over_water_survives_a_save_and_hashes() {
+    let mut w = river(6..=8);
+    let before = w.state_hash();
+    plan_floor(&mut w, row(GROUND, POND_Y, 6, 8));
+    assert_ne!(w.state_hash(), before);
+    for _ in 0..3000 {
+        w.step();
+        if shape(&w, at(6, POND_Y, GROUND)) == Shape::Floor && !w.sites().is_empty() {
+            let mut c = World::load_bytes(&w.save_bytes()).expect("loads");
+            assert_eq!(c.state_hash(), w.state_hash());
+            for _ in 0..300 {
+                c.step();
+                w.step();
+                assert_eq!(c.state_hash(), w.state_hash());
+            }
+            assert_eq!(c.check_invariants(), Ok(()));
+            return;
+        }
+    }
+    panic!("never had a floor and a site at once");
+}
+
+#[test]
+fn a_stamp_carries_its_floor_plan() {
+    let mut map = yard();
+    wall(&mut map, at(8, 8, GROUND));
+    let mut w = World::new(map);
+    plan_floor(&mut w, row(ROOF, 8, 9, 11));
+    let stamp = w
+        .capture(Area::new(at(9, 8, ROOF), at(11, 8, ROOF)), "Deck")
+        .expect("floor plans are stamped");
+    assert_eq!(stamp.cells().iter().filter(|c| c.floor).count(), 3);
+    assert_eq!(sim::Stamp::from_text(&stamp.to_text()), Ok(stamp.clone()));
+    w.submit(Command::PlaceStamp {
+        stamp: stamp.clone(),
+        at: at(9, 10, ROOF),
+        priority: sim::Priority::DEFAULT,
+        blueprint: false,
+    });
+    w.apply_pending();
+    assert_eq!(site_xs(&w, 10), vec![9, 10, 11]);
+    assert_eq!(w.sites().len(), 6);
+}
+
+#[test]
+fn a_stamped_floor_plan_far_from_support_places_nothing() {
+    let mut map = yard();
+    wall(&mut map, at(8, 8, GROUND));
+    let mut w = World::new(map);
+    plan_floor(&mut w, row(ROOF, 8, 9, 11));
+    let stamp = w
+        .capture(Area::new(at(9, 8, ROOF), at(11, 8, ROOF)), "Deck")
+        .expect("stamped");
+    w.submit(Command::PlaceStamp {
+        stamp,
+        at: at(0, 0, ROOF),
+        priority: sim::Priority::DEFAULT,
+        blueprint: false,
+    });
+    w.apply_pending();
+    assert_eq!(w.sites().len(), 3, "only the original plan");
 }

@@ -61,6 +61,15 @@ pub(super) fn can_drink_at(
                 .any(|&(dx, dy)| is_well(furniture, p.offset(dx, dy, 0))))
 }
 
+impl Water {
+    /// Takes `p` off the list of open water, a floor is built there.
+    pub(super) fn forget(&mut self, p: Pos) {
+        if let Some(tiles) = &mut self.tiles {
+            tiles.retain(|&q| q != p);
+        }
+    }
+}
+
 impl World {
     /// Whether the tile at `p` may take a well: plain floor with open
     /// water within [`WELL_REACH`] tiles across and [`WELL_DEPTH`] levels

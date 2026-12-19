@@ -52,6 +52,7 @@ impl World {
                 self.add_site(p, crate::Piece::Furniture(piece));
             }
         }
+        self.plan_floors(stamp.place(at).filter(|(_, c)| c.floor).map(|(p, _)| p));
         for (area, kind) in stamp.zones(at) {
             self.set_zone(area, Some(kind));
         }
@@ -76,8 +77,8 @@ impl World {
     }
 
     /// A stamp of what is planned and dug in `area`: designations, dug
-    /// floors, stairs and ramps, stockpiles, beds built or to build, and
-    /// zones. Walls, open space and unexplored tiles are left out. `None`
+    /// floors, stairs and ramps, stockpiles, beds built or to build, floors
+    /// to build, and zones. Walls, open space and unexplored tiles are left out. `None`
     /// when the area holds nothing.
     pub fn capture(&self, area: Area, name: &str) -> Option<Stamp> {
         let area = area.clamped(self.map.size())?;
@@ -117,6 +118,10 @@ impl World {
                     .or(self.planned_sites.get(&p).copied())
                     .filter(|&f| f == crate::Furniture::Bed),
                 zone: self.zone_at(p).map(|(_, z)| z.kind),
+                floor: self
+                    .sites
+                    .get(&p)
+                    .is_some_and(|s| s.piece == crate::Piece::Floor),
             }
         });
         Stamp::new(name, cells.collect::<Vec<_>>())

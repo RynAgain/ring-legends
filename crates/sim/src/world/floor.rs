@@ -1,9 +1,15 @@
 //! Built floors and roofs. A floor goes on an open tile a wall holds up:
-//! one over open air, or a roof over a room, which is the same piece. What
-//! stood in the open air under it is roofed from then on.
+//! one over open air or water, or a roof over a room, which is the same
+//! piece. A floor is held up by a wall near it or by touching a floor
+//! that is, so a span grows out from the walls. What stood in the open air
+//! under it is roofed from then on.
+
+use std::collections::BTreeSet;
 
 use super::{BUILD_MATERIALS, Site, World};
-use crate::{MaterialId, Pos, Shape, Tile, material};
+use crate::{MaterialId, Piece, Pos, Shape, Tile, material};
+
+const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 /// How far, in tiles, a wall holds up a floor beside it.
 pub const FLOOR_SUPPORT: i32 = 3;
@@ -21,7 +27,7 @@ pub(super) fn floor_material(site: &Site) -> MaterialId {
 impl World {
     /// Whether a wall, or the top of one, stands within [`FLOOR_SUPPORT`]
     /// tiles of `p` on its level to hold a floor there up.
-    pub(super) fn floor_supported(&self, p: Pos) -> bool {
+    fn wall_near(&self, p: Pos) -> bool {
         (-FLOOR_SUPPORT..=FLOOR_SUPPORT).any(|dy| {
             (-FLOOR_SUPPORT..=FLOOR_SUPPORT).any(|dx| {
                 let q = p.offset(dx, dy, 0);
@@ -31,9 +37,86 @@ impl World {
         })
     }
 
-    /// Turns the open tile at `p` into a floor of `m`. What stood under
-    /// it in the open air is roofed now.
+    /// Whether `p` holds up by itself: a wall near, or a floor built
+    /// beside it on its level. Built floors stay up, so they anchor.
+    fn floor_anchored(&self, p: Pos) -> bool {
+        self.wall_near(p)
+            || SIDES.iter().any(|&(dx, dy)| {
+                self.map
+                    .get(p.offset(dx, dy, 0))
+                    .is_some_and(|t| t.shape() == Shape::Floor)
+            })
+    }
+
+    fn floor_site_beside(&self, p: Pos) -> bool {
+        SIDES.iter().any(|&(dx, dy)| {
+            self.sites
+                .get(&p.offset(dx, dy, 0))
+                .is_some_and(|s| s.piece == Piece::Floor)
+        })
+    }
+
+    /// Whether a floor at `p` is held up: anchored, or beside a floor
+    /// site, which is itself held or is dropped at the next sweep.
+    pub(super) fn floor_held(&self, p: Pos) -> bool {
+        self.floor_anchored(p) || self.floor_site_beside(p)
+    }
+
+    /// Plans floors on the spots that can take one. A span grows out from
+    /// what holds it up: a spot beside a new site is tried again.
+    pub(super) fn plan_floors(&mut self, spots: impl IntoIterator<Item = Pos>) {
+        let wanted: BTreeSet<Pos> = spots.into_iter().collect();
+        let mut todo: Vec<Pos> = wanted.iter().copied().collect();
+        while let Some(p) = todo.pop() {
+            if self.sites.contains_key(&p) {
+                continue;
+            }
+            self.add_site(p, Piece::Floor);
+            if self.sites.contains_key(&p) {
+                todo.extend(
+                    SIDES
+                        .iter()
+                        .map(|&(dx, dy)| p.offset(dx, dy, 0))
+                        .filter(|q| wanted.contains(q) && !self.sites.contains_key(q)),
+                );
+            }
+        }
+    }
+
+    /// Drops the floor sites that no chain of sites links to an anchor,
+    /// with what was delivered. One pass over the floor sites, not the map.
+    pub(super) fn drop_unheld_floor_sites(&mut self) {
+        let floors: Vec<Pos> = self
+            .sites
+            .iter()
+            .filter(|(_, s)| s.piece == Piece::Floor)
+            .map(|(&p, _)| p)
+            .collect();
+        let mut held: BTreeSet<Pos> = floors
+            .iter()
+            .copied()
+            .filter(|&p| self.floor_anchored(p))
+            .collect();
+        let mut todo: Vec<Pos> = held.iter().copied().collect();
+        while let Some(p) = todo.pop() {
+            for (dx, dy) in SIDES {
+                let q = p.offset(dx, dy, 0);
+                if self.sites.get(&q).is_some_and(|s| s.piece == Piece::Floor) && held.insert(q) {
+                    todo.push(q);
+                }
+            }
+        }
+        for p in floors {
+            if !held.contains(&p) {
+                self.drop_site(p);
+            }
+        }
+    }
+
+    /// Turns the open or watery tile at `p` into a floor of `m`. What
+    /// stood under it in the open air is roofed now.
     pub(super) fn lay_floor(&mut self, p: Pos, m: MaterialId) {
+        self.water.forget(p);
         self.map
             .set(p, Tile::new(m, Shape::Floor).with_revealed(true));
         self.drain_tile(p);
@@ -44,7 +127,8 @@ impl World {
     }
 
     /// Clears what cannot stand under a roof from the open-air column
-    /// below the new floor at `p`: its tree, and a crop the sky grew.
+    /// below the new floor at `p`: its tree. A crop the sky grew stays and
+    /// waits.
     fn roof_over(&mut self, p: Pos) {
         let Some(ground) = (0..p.z)
             .rev()
@@ -54,12 +138,11 @@ impl World {
             return;
         };
         self.drop_tree(ground);
-        let stale = self.farms.get(&ground).is_some_and(|plot| {
-            plot.crop
-                .is_some_and(|c| self.crop_for(ground).is_some_and(|k| k != c.kind))
-        });
-        if stale {
-            self.farms.get_mut(&ground).expect("listed").crop = None;
+        if self
+            .farms
+            .get(&ground)
+            .is_some_and(|plot| plot.crop.is_some())
+        {
             self.farms_version += 1;
         }
     }
@@ -85,8 +168,7 @@ mod tests {
         w
     }
 
-    #[test]
-    fn a_roof_over_a_crop_the_sky_grew_clears_it() {
+    fn sunroot_plot() -> (World, Pos) {
         let mut w = yard();
         let p = Pos::new(3, 3, GROUND);
         w.submit(Command::SetFarm {
@@ -94,14 +176,71 @@ mod tests {
             on: true,
         });
         w.apply_pending();
-        let crop = |kind| Crop { kind, growth: 5 };
-        w.farms.get_mut(&p).expect("plot").crop = Some(crop(CropKind::Sunroot));
+        let crop = Crop {
+            kind: CropKind::Sunroot,
+            growth: 5,
+        };
+        w.farms.get_mut(&p).expect("plot").crop = Some(crop);
+        (w, p)
+    }
+
+    #[test]
+    fn a_roof_over_a_sky_crop_keeps_it_and_stalls_it() {
+        let (mut w, p) = sunroot_plot();
+        w.grow_crops();
+        assert_eq!(w.farms[&p].crop.map(|c| c.growth), Some(6));
+        assert!(!w.crop_stalled(p));
         w.lay_floor(p.up(), material::BLOCK);
-        assert_eq!(w.farms[&p].crop, None);
         assert!(w.farms.contains_key(&p));
-        w.farms.get_mut(&p).expect("plot").crop = Some(crop(CropKind::Dimcap));
-        w.lay_floor(p.up().up(), material::BLOCK);
-        assert_eq!(w.farms[&p].crop, Some(crop(CropKind::Dimcap)));
+        assert!(w.crop_stalled(p));
+        for _ in 0..5 {
+            w.grow_crops();
+        }
+        assert_eq!(
+            w.farms[&p].crop,
+            Some(Crop {
+                kind: CropKind::Sunroot,
+                growth: 6
+            })
+        );
+    }
+
+    #[test]
+    fn a_stalled_crop_grows_again_when_the_roof_is_gone() {
+        let (mut w, p) = sunroot_plot();
+        w.lay_floor(p.up(), material::BLOCK);
+        w.map.set(p.up(), Tile::new(material::AIR, Shape::Open));
+        assert!(!w.crop_stalled(p));
+        w.grow_crops();
+        assert_eq!(w.farms[&p].crop.map(|c| c.growth), Some(6));
+    }
+
+    #[test]
+    fn a_covered_crop_grows_and_the_same_crop_in_the_open_does_not() {
+        let (mut w, p) = sunroot_plot();
+        w.lay_floor(p.up(), material::BLOCK);
+        w.farms.get_mut(&p).expect("plot").crop = Some(Crop {
+            kind: CropKind::Dimcap,
+            growth: 5,
+        });
+        assert!(!w.crop_stalled(p));
+        w.grow_crops();
+        assert_eq!(w.farms[&p].crop.map(|c| c.growth), Some(6));
+        w.map.set(p.up(), Tile::new(material::AIR, Shape::Open));
+        assert!(w.crop_stalled(p));
+        w.grow_crops();
+        assert_eq!(w.farms[&p].crop.map(|c| c.growth), Some(6));
+    }
+
+    #[test]
+    fn a_stalled_ripe_crop_can_still_be_taken() {
+        let (mut w, p) = sunroot_plot();
+        w.farms.get_mut(&p).expect("plot").crop = Some(Crop {
+            kind: CropKind::Sunroot,
+            growth: CropKind::Sunroot.ripe_at(),
+        });
+        w.lay_floor(p.up(), material::BLOCK);
+        assert!(w.farms[&p].crop.expect("kept").ripe());
     }
 
     #[test]
@@ -204,18 +343,8 @@ mod tests {
     }
 
     #[test]
-    fn a_roof_that_clears_a_crop_bumps_the_farm_version() {
-        let mut w = yard();
-        let p = Pos::new(3, 3, GROUND);
-        w.submit(Command::SetFarm {
-            area: Area::single(p),
-            on: true,
-        });
-        w.apply_pending();
-        w.farms.get_mut(&p).expect("plot").crop = Some(Crop {
-            kind: CropKind::Sunroot,
-            growth: 1,
-        });
+    fn a_roof_over_a_crop_bumps_the_farm_version_so_the_hover_redraws() {
+        let (mut w, p) = sunroot_plot();
         let before = w.farms_version;
         w.lay_floor(p.up(), material::BLOCK);
         assert_ne!(w.farms_version, before);
@@ -313,5 +442,116 @@ mod tests {
         assert!(!dropped_between, "the step goes straight on to the floor");
         assert_eq!(w.map.get(dug).unwrap().shape(), Shape::Floor);
         assert_eq!(w.map.get(gap).unwrap().shape(), Shape::Floor);
+    }
+
+    fn dry(w: &mut World, wall: Pos) {
+        w.map.set(
+            wall,
+            Tile::new(material::STONE, Shape::Floor).with_revealed(true),
+        );
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(0, 0, GROUND),
+        });
+    }
+
+    #[test]
+    fn a_span_site_that_loses_its_chain_is_dropped_with_all_its_links() {
+        let wall = Pos::new(8, 8, GROUND);
+        let mut w = walled(wall);
+        w.submit(Command::PlanFloor {
+            area: Area::new(Pos::new(9, 8, GROUND + 1), Pos::new(14, 8, GROUND + 1)),
+        });
+        w.apply_pending();
+        assert_eq!(w.sites.len(), 6);
+        dry(&mut w, wall);
+        for _ in 0..40 {
+            w.step();
+        }
+        assert!(w.sites.is_empty());
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn a_site_chain_stays_while_any_link_still_has_an_anchor() {
+        let wall = Pos::new(8, 8, GROUND);
+        let mut w = walled(wall);
+        w.map.set(
+            Pos::new(15, 8, GROUND),
+            Tile::new(material::BLOCK, Shape::Wall).with_revealed(true),
+        );
+        w.submit(Command::PlanFloor {
+            area: Area::new(Pos::new(9, 8, GROUND + 1), Pos::new(14, 8, GROUND + 1)),
+        });
+        w.apply_pending();
+        assert_eq!(w.sites.len(), 6);
+        dry(&mut w, wall);
+        for _ in 0..40 {
+            w.step();
+        }
+        let xs: Vec<i32> = w.sites.keys().map(|p| p.x).collect();
+        assert_eq!(xs, (9..=14).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn built_floors_stay_when_their_wall_goes() {
+        let wall = Pos::new(8, 8, GROUND);
+        let mut w = walled(wall);
+        let p = Pos::new(10, 8, GROUND + 1);
+        w.lay_floor(p, material::BLOCK);
+        dry(&mut w, wall);
+        for _ in 0..40 {
+            w.step();
+        }
+        assert_eq!(w.map.get(p).unwrap().shape(), Shape::Floor);
+    }
+
+    #[test]
+    fn a_site_over_water_is_taken_beside_a_bank_and_the_floor_hides_the_water() {
+        let mut w = yard();
+        let pond = [Pos::new(6, 3, GROUND), Pos::new(7, 3, GROUND)];
+        for p in pond {
+            w.map.set(
+                p,
+                Tile::new(material::WATER, Shape::Liquid).with_revealed(true),
+            );
+        }
+        w.submit(Command::PlanFloor {
+            area: Area::new(pond[0], pond[1]),
+        });
+        w.apply_pending();
+        assert_eq!(w.sites.len(), 2);
+        let bank = Pos::new(5, 3, GROUND);
+        w.refresh_water();
+        assert!(w.drinks_at(bank));
+        w.lay_floor(pond[0], material::BLOCK);
+        assert!(w.drinks_at(pond[0]), "the rest of the pond is beside it");
+        w.refresh_water();
+        let region = w.reach.region(&w.map, bank).expect("land");
+        assert!(w.water.regions[region as usize]);
+        w.lay_floor(pond[1], material::BLOCK);
+        w.refresh_water();
+        assert!(!w.drinks_at(pond[0]));
+        assert!(!w.drinks_at(bank));
+        assert!(!w.water.regions[region as usize]);
+    }
+
+    #[test]
+    fn water_poured_on_a_floored_tile_flows_like_on_any_floor() {
+        let mut w = yard();
+        let p = Pos::new(6, 3, GROUND);
+        w.map.set(
+            p,
+            Tile::new(material::WATER, Shape::Liquid).with_revealed(true),
+        );
+        w.lay_floor(p, material::BLOCK);
+        w.submit(Command::PourWater {
+            area: Area::single(p),
+            on: true,
+        });
+        for _ in 0..60 {
+            w.step();
+            assert_eq!(w.check_invariants(), Ok(()));
+        }
+        assert!(w.water_depth(p) > 0 || w.flowing_water().len() > 1);
     }
 }

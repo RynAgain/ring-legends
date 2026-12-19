@@ -315,7 +315,7 @@ impl World {
 
     pub(super) fn add_site(&mut self, p: Pos, piece: Piece) {
         let wet = piece != Piece::Furniture(Furniture::Well) || self.well_fits(p);
-        let held = piece != Piece::Floor || self.floor_supported(p);
+        let held = piece != Piece::Floor || self.floor_held(p);
         if wet && held && self.fits_site(p, piece) {
             self.sites.insert(
                 p,
@@ -336,6 +336,10 @@ impl World {
         let Some(area) = area.clamped(self.map.size()) else {
             return;
         };
+        if piece == Piece::Floor {
+            self.plan_floors(area.positions());
+            return;
+        }
         for p in area.positions() {
             self.add_site(p, piece);
         }
@@ -505,6 +509,7 @@ impl World {
         if self.sites.is_empty() {
             return;
         }
+        self.drop_unheld_floor_sites();
         let mut waiting = self.waiting(Labors::BUILDING);
         if waiting.is_empty() {
             return;
@@ -524,10 +529,6 @@ impl World {
                 break;
             }
             let site = self.sites[&p];
-            if site.piece == Piece::Floor && !self.floor_supported(p) {
-                self.drop_site(p);
-                continue;
-            }
             let reachable = self.site_stands(p).into_iter().find_map(|q| {
                 let region = self.reach.region(&self.map, q)?;
                 waiting.any_in(region).then_some((q, region))
@@ -727,7 +728,7 @@ impl World {
                 }
                 let (piece, item, delivered) = (site.piece, site.item, site.delivered);
                 let floor = super::floor::floor_material(site);
-                if piece == Piece::Floor && !self.floor_supported(build.site) {
+                if piece == Piece::Floor && !self.floor_held(build.site) {
                     self.drop_site(build.site);
                     return;
                 }

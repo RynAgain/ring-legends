@@ -6944,6 +6944,83 @@ mod tests {
     }
 
     #[test]
+    fn a_roofed_sunroot_plot_says_it_is_stalled_and_a_dragged_floor_spans_from_a_wall() {
+        let z = 10;
+        let mut map = Map::layered(1, 1, 1, z, &mut Rng::new(1));
+        map.set(
+            Pos::new(8, 4, z),
+            sim::Tile::new(material::BLOCK, Shape::Wall).with_revealed(true),
+        );
+        let mut sim = Sim::running(World::new(map));
+        let plot = Pos::new(6, 4, z);
+        for command in [
+            Command::SpawnCitizen {
+                at: Pos::new(2, 2, z),
+            },
+            Command::SetFarm {
+                area: Area::single(plot),
+                on: true,
+            },
+            Command::AddGoods {
+                at: Pos::new(3, 2, z),
+                material: material::SUNROOT_SEED,
+                amount: 2,
+            },
+            Command::AddGoods {
+                at: Pos::new(4, 2, z),
+                material: material::BLOCK,
+                amount: 6,
+            },
+            Command::AddGoods {
+                at: Pos::new(3, 3, z),
+                material: material::FOOD,
+                amount: 100,
+            },
+            Command::AddGoods {
+                at: Pos::new(4, 3, z),
+                material: material::DRINK,
+                amount: 100,
+            },
+            Command::AddItem {
+                at: Pos::new(2, 3, z),
+                kind: sim::ItemKind::Stool,
+                material: material::WOOD,
+            },
+        ] {
+            sim.world.submit(command);
+        }
+        sim.world.apply_pending();
+        let mut guard = 0;
+        while sim.world.farms()[&plot].crop.is_none() {
+            sim.world.step();
+            guard += 1;
+            assert!(guard < 3000, "the crop was never planted");
+        }
+        let mut view = test_view();
+        view.hover = Some(plot);
+        assert!(hud::info_text(&sim, &view).contains("sunroot growing"));
+        view.act(Action::Pick(Tool::Build(Piece::Floor)));
+        let area = Area::new(Pos::new(5, 4, z + 1), Pos::new(7, 4, z + 1));
+        sim.world
+            .submit(view.command(area).expect("the floor tool acts on a drag"));
+        sim.world.apply_pending();
+        assert_eq!(sim.world.sites().len(), 3);
+        while sim.world.map().get(plot.up()).unwrap().shape() != Shape::Floor {
+            sim.world.step();
+            guard += 1;
+            assert!(guard < 6000, "the roof was never built");
+        }
+        let grown = sim.world.farms()[&plot].crop.expect("kept").growth;
+        for _ in 0..3 * sim::GROW_PERIOD {
+            sim.world.step();
+        }
+        assert_eq!(sim.world.farms()[&plot].crop.expect("kept").growth, grown);
+        view.tool = Tool::Select;
+        let text = hud::info_text(&sim, &view);
+        assert!(text.contains("sunroot stalled under a roof"), "{text}");
+    }
+
+    #[test]
     fn the_stair_and_ramp_buttons_pick_their_tools_and_a_drag_plans_them() {
         let build = CATEGORIES
             .iter()

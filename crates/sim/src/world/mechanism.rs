@@ -159,7 +159,7 @@ impl World {
         }
         match tile.shape() {
             Shape::Floor => piece != Piece::Floor,
-            Shape::Liquid => bridge,
+            Shape::Liquid => bridge || piece == Piece::Floor && tile.material() == material::WATER,
             Shape::Open => {
                 let over_something = self
                     .map

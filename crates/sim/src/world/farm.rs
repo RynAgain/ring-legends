@@ -7,7 +7,9 @@
 //! A citizen with the farming labor fetches a seed and plants an empty
 //! plot, and once the crop is ripe harvests it, leaving the crop on the
 //! plot and its seeds nearby for haulers. Crops grow one step every
-//! growth pass, with the trees. Both crops are eaten as they are.
+//! growth pass, with the trees. A crop in the wrong light stays on its
+//! plot and stops growing: a sunroot under a roof waits for the sky.
+//! Both crops are eaten as they are.
 //!
 //! The year has four seasons. Sunroot is planted in spring and summer,
 //! and ripens well before winter; dimcap, out of the weather, is planted
@@ -209,15 +211,31 @@ impl World {
         }
     }
 
+    /// Whether the crop on `p` is in the wrong light for its kind, a
+    /// sunroot under a roof or a dimcap in the open, and so does not grow.
+    pub fn crop_stalled(&self, p: Pos) -> bool {
+        self.farms
+            .get(&p)
+            .and_then(|plot| plot.crop)
+            .is_some_and(|c| self.crop_for(p) != Some(c.kind))
+    }
+
     pub(super) fn grow_crops(&mut self) {
-        for plot in self.farms.values_mut() {
-            if let Some(crop) = &mut plot.crop
-                && !crop.ripe()
-            {
-                crop.growth += 1;
-                if crop.ripe() {
-                    self.farms_version += 1;
-                }
+        let growing: Vec<Pos> = self
+            .farms
+            .iter()
+            .filter(|&(&p, plot)| plot.crop.is_some_and(|c| !c.ripe()) && !self.crop_stalled(p))
+            .map(|(&p, _)| p)
+            .collect();
+        for p in growing {
+            let crop = self
+                .farms
+                .get_mut(&p)
+                .and_then(|plot| plot.crop.as_mut())
+                .expect("listed");
+            crop.growth += 1;
+            if crop.ripe() {
+                self.farms_version += 1;
             }
         }
     }
