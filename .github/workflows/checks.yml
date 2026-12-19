@@ -1,0 +1,96 @@
+name: Checks
+
+# The heavy milestone checks (tests, soak, mutation) run here so local
+# work can move on. Timings are reported, not enforced: shared runners
+# are slower and noisier than the machine the doc 07 budget was set on.
+on:
+  push:
+    branches: [main, "gate/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux libraries
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
+  soak:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: plain
+            flags: ""
+          - name: save-parity
+            flags: "--save-every 1000"
+          - name: living
+            flags: "--births true --raids true"
+          - name: hazards
+            flags: "--mechanisms true --fires 4 --water 4"
+          - name: tall-fort
+            flags: "--tall-fort true"
+    name: soak (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: soak
+      - name: Soak 8 seeds x 20000 ticks, 250 citizens
+        run: |
+          mkdir -p soak-csv
+          cargo run --release --locked -p tools --bin soak -- --seeds 8 --ticks 20000 --citizens 250 --csv soak-csv ${{ matrix.flags }} | tee soak.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: soak-${{ matrix.name }}
+          path: |
+            soak.txt
+            soak-csv
+
+  mutants:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    name: mutants (${{ matrix.shard }}/8)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: mutants
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+      - name: Mutate sim code changed since the last release tag
+        run: |
+          base=$(git describe --tags --abbrev=0 2>/dev/null || git rev-list --max-parents=0 HEAD)
+          git diff "$base"..HEAD -- crates/sim > changes.diff
+          if [ ! -s changes.diff ]; then echo "No sim changes since $base"; exit 0; fi
+          cargo mutants --package sim --in-diff changes.diff --shard ${{ matrix.shard }}/8 --no-shuffle --timeout-multiplier 3 -vV
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: mutants.out
