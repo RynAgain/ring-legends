@@ -196,6 +196,7 @@ impl World {
         self.heal_wounds();
         self.fade_gore();
         self.age_petitions();
+        self.stay_day();
         self.travel();
         self.visit_day();
         self.expire_treaties();
@@ -208,6 +209,7 @@ impl World {
             self.send_defectors();
             self.send_caravans();
             self.send_noble();
+            self.send_visitors();
             self.make_demand();
             self.send_raid();
         }
@@ -217,6 +219,7 @@ impl World {
                 .iter()
                 .filter_map(|(_, c)| c.person)
                 .chain(self.raiding_people())
+                .chain(self.stay.iter().flat_map(|s| s.party.members.clone()))
                 .chain(
                     self.world_map
                         .parties

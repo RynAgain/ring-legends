@@ -23,6 +23,37 @@ pub enum Purpose {
     Raid,
     /// A noble sent by the realm to take the noble post.
     Noble,
+    /// Guests bound for the tavern, who stay a few days and go home.
+    Visitor(VisitorKind),
+}
+
+/// What sort of guests they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum VisitorKind {
+    Performer,
+    Scholar,
+    Mercenary,
+    MonsterHunter,
+}
+
+impl VisitorKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            VisitorKind::Performer => "performer",
+            VisitorKind::Scholar => "scholar",
+            VisitorKind::Mercenary => "mercenary",
+            VisitorKind::MonsterHunter => "monster hunter",
+        }
+    }
+
+    pub fn plural(self) -> &'static str {
+        match self {
+            VisitorKind::Performer => "performers",
+            VisitorKind::Scholar => "scholars",
+            VisitorKind::Mercenary => "mercenaries",
+            VisitorKind::MonsterHunter => "monster hunters",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

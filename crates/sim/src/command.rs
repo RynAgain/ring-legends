@@ -1,7 +1,7 @@
 use crate::{
     AnimalId, AnimalOrder, CitizenId, CropKind, FactionId, Furniture, Housing, ItemId, ItemKind,
     JobId, Link, MaterialId, MechKind, Need, PartyId, PersonId, Piece, Pos, Purpose, Quality,
-    SettlementId, Species, Stamp, TreatyKind, ZoneId, ZoneKind,
+    SettlementId, Species, Stamp, TreatyKind, VisitorKind, ZoneId, ZoneKind,
 };
 
 #[derive(
@@ -837,6 +837,24 @@ pub enum Event {
     PetitionLapsed {
         party: PartyId,
         from: SettlementId,
+        count: u16,
+    },
+    /// Guests were let in and lodge at the tavern.
+    VisitStarted {
+        from: SettlementId,
+        kind: VisitorKind,
+        count: u16,
+    },
+    /// Guests were turned away or let the wait run out and walk home.
+    VisitTurnedAway {
+        from: SettlementId,
+        kind: VisitorKind,
+        count: u16,
+    },
+    /// The stay is over and the guests walk home.
+    VisitEnded {
+        from: SettlementId,
+        kind: VisitorKind,
         count: u16,
     },
     /// A party found no edge to walk onto and went home.

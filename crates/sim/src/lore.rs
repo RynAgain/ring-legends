@@ -121,6 +121,8 @@ pub struct Lore {
     pub ruins: Vec<Ruin>,
     pub artifacts: Vec<Artifact>,
     pub beasts: Vec<crate::beast::Megabeast>,
+    /// Towns whose history visiting scholars have told the colony.
+    pub taught: Vec<SettlementId>,
 }
 
 impl Lore {

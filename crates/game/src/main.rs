@@ -3431,7 +3431,9 @@ fn alert_list(
         .iter()
         .map(|p| (p.party.id, hud::petition_text(&sim.world, p)))
         .collect();
-    let asked: Vec<String> = asking.iter().map(|(_, t)| t.clone()).collect();
+    let mut asked: Vec<String> = asking.iter().map(|(_, t)| t.clone()).collect();
+    let guests = hud::stay_text(&sim.world);
+    asked.extend(guests.clone());
     // A new game brings a new, empty list, which needs filling.
     if shown.0 == Some(list) && shown.1 == now && shown.2 == asked {
         return;
@@ -3439,6 +3441,29 @@ fn alert_list(
     commands.entity(list).despawn_related::<Children>();
     for (petition, (id, text)) in sim.world.petitions().iter().zip(&asking) {
         let card = petition_card(&mut commands, &sim.world, petition, *id, text);
+        commands.entity(list).add_child(card);
+    }
+    if let Some(text) = guests {
+        let mut card = commands.spawn((
+            Node {
+                padding: UiRect::all(Val::Px(8.0)),
+                max_width: Val::Px(460.0),
+                ..default()
+            },
+            BackgroundColor(PANEL),
+        ));
+        if let Some(at) = sim.world.stay_spot() {
+            card.insert((Hovered::default(), UiButton(Action::Goto(at))));
+        }
+        let card = card
+            .with_child((
+                Text::new(text),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+            ))
+            .id();
         commands.entity(list).add_child(card);
     }
     for alert in &now {
@@ -4238,6 +4263,36 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
             world.world_map().settlements[usize::from(from)].name,
             world.world_map().settlements[usize::from(town)].name
         ),
+        Event::VisitStarted { from, kind, count } => {
+            let town = &world.world_map().settlements[usize::from(from)].name;
+            let tale = if kind == sim::VisitorKind::Scholar {
+                format!(", who tell of {town}")
+            } else {
+                String::new()
+            };
+            format!(
+                "{count} {} from {town} came to stay at the tavern{tale}",
+                if count == 1 {
+                    kind.name()
+                } else {
+                    kind.plural()
+                }
+            )
+        }
+        Event::VisitTurnedAway { from, kind, count } => format!(
+            "{count} {} from {} went home without a stay",
+            if count == 1 {
+                kind.name()
+            } else {
+                kind.plural()
+            },
+            world.world_map().settlements[usize::from(from)].name
+        ),
+        Event::VisitEnded { from, kind, count } => format!(
+            "The {} from {} ({count}) leave the tavern",
+            kind.plural(),
+            world.world_map().settlements[usize::from(from)].name
+        ),
         Event::PartySetOut {
             party,
             purpose,
@@ -4266,6 +4321,14 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
                 }
                 sim::Purpose::Caravan => format!("A caravan set out from {town} for the colony"),
                 sim::Purpose::Noble => format!("A noble set out from {town} for the colony"),
+                sim::Purpose::Visitor(kind) => format!(
+                    "{count} {} set out from {town} for the colony",
+                    if count == 1 {
+                        kind.name()
+                    } else {
+                        kind.plural()
+                    }
+                ),
                 // The colony learns of a raid only when it is seen (RaidSeen).
                 sim::Purpose::Raid => return None,
             }

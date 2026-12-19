@@ -63,6 +63,8 @@ pub enum ThoughtKind {
     HeardShow,
     HeardFineShow,
     HeardGreatShow,
+    /// A visiting performer's show.
+    HeardVisitors,
     /// Held in a cell.
     Jailed,
 }
@@ -93,6 +95,7 @@ impl ThoughtKind {
             ThoughtKind::HeardShow => 2,
             ThoughtKind::HeardFineShow => 4,
             ThoughtKind::HeardGreatShow => 7,
+            ThoughtKind::HeardVisitors => 10,
             ThoughtKind::Jailed => -4,
         }
     }
@@ -110,6 +113,7 @@ impl ThoughtKind {
             | ThoughtKind::HeardShow
             | ThoughtKind::HeardFineShow
             | ThoughtKind::HeardGreatShow => DAY_TICKS,
+            ThoughtKind::HeardVisitors => 2 * DAY_TICKS,
             ThoughtKind::FriendDied => 6 * DAY_TICKS,
             ThoughtKind::KinDied => 10 * DAY_TICKS,
             ThoughtKind::DemandMet => 4 * DAY_TICKS,
@@ -148,6 +152,7 @@ impl ThoughtKind {
             ThoughtKind::HeardShow => "enjoyed a performance",
             ThoughtKind::HeardFineShow => "moved by a fine performance",
             ThoughtKind::HeardGreatShow => "thrilled by a great performance",
+            ThoughtKind::HeardVisitors => "enchanted by visiting performers",
             ThoughtKind::Jailed => "locked in a cell",
         }
     }
