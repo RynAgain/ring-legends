@@ -11,12 +11,18 @@ use super::pixel::{
     piece_frame, piece_pixel, plot_pixel, scale, shade_leaf, tree_pixel, tree_shadow, zone_color,
 };
 use super::{
-    Around, Art, CitizenLook, Decor, Goods, ItemLook, Mark, MechLook, PlantLook, PlotLook, Rgb,
-    TreeLook, shore_banks,
+    Around, Art, CitizenLook, Decor, Ghost, Goods, ItemLook, Mark, MechLook, PlantLook, PlotLook,
+    Rgb, TreeLook, shore_banks,
 };
 use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Species, Tile, ZoneKind, material};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+
+const GHOST_WALL: Rgb = [200, 205, 220];
+const GHOST_FLOOR: Rgb = [210, 175, 120];
+const GHOST_PLAN: Rgb = [255, 215, 110];
+const MARK_UP: Rgb = [255, 215, 110];
+const MARK_DOWN: Rgb = [120, 200, 255];
 
 const AREA: usize = (PX * PX) as usize;
 /// Ground sheets repeat every this many tiles.
@@ -56,6 +62,8 @@ enum Layer {
     Gore,
     Mark(Mark),
     Roof,
+    Ghost(Ghost),
+    Elsewhere { up: bool, down: bool },
 }
 
 /// The pixels a layer changes: index, colour and how much of it to blend
@@ -212,6 +220,7 @@ impl Art for Baked {
         }
         let seed = noise(p.x, p.y, p.z ^ 0x7ee) % TREE_SEEDS;
         let layers = [
+            decor.ghost.map(Layer::Ghost),
             decor.stockpile.then_some(Layer::Stockpile),
             decor.burrow.then_some(Layer::Burrow),
             decor.gather.then_some(Layer::Gather),
@@ -228,6 +237,10 @@ impl Art for Baked {
             decor.gore.then_some(Layer::Gore),
             decor.item.map(Layer::Item),
             decor.mark.map(Layer::Mark),
+            (decor.up || decor.down).then_some(Layer::Elsewhere {
+                up: decor.up,
+                down: decor.down,
+            }),
         ];
         for layer in layers.into_iter().flatten() {
             apply(out, &self.layer(layer));
@@ -333,6 +346,30 @@ fn bake_layer(layer: Layer) -> Overlay {
         Layer::Site(Piece::Floor) => overlay(|dx, dy| {
             let frame = dx <= 1 || dy <= 1 || dx >= PX - 2 || dy >= PX - 2;
             (frame && (dx + dy) % 4 < 2).then_some((goods_color(material::WOOD), 204))
+        }),
+        Layer::Ghost(Ghost::Wall) => overlay(|dx, dy| {
+            let ring = dx <= 2 || dy <= 2 || dx >= PX - 3 || dy >= PX - 3;
+            (ring && (dx + dy) % 4 < 2).then_some((GHOST_WALL, 110))
+        }),
+        Layer::Ghost(Ghost::Floor) => overlay(|dx, dy| {
+            let near = |v: i32| v <= 5 || v >= PX - 6;
+            (near(dx) && near(dy) && (dx <= 1 || dy <= 1 || dx >= PX - 2 || dy >= PX - 2))
+                .then_some((GHOST_FLOOR, 110))
+        }),
+        Layer::Ghost(Ghost::Plan) => overlay(|dx, dy| {
+            let ring = (3..PX - 3).contains(&dx) && (3..PX - 3).contains(&dy);
+            let edge = dx <= 4 || dy <= 4 || dx >= PX - 5 || dy >= PX - 5;
+            (ring && edge && (dx + dy) % 6 < 3).then_some((GHOST_PLAN, 110))
+        }),
+        Layer::Elsewhere { up, down } => overlay(move |dx, dy| {
+            let off = (dx - (PX - 6)).abs();
+            if up && (3..8).contains(&dy) && off <= dy - 3 {
+                Some((MARK_UP, 255))
+            } else if down && (PX - 8..PX - 3).contains(&dy) && off <= PX - 4 - dy {
+                Some((MARK_DOWN, 255))
+            } else {
+                None
+            }
         }),
         Layer::Roof => overlay(|_, dy| (dy % 4 == 0).then_some(([40, 28, 20], 90))),
         Layer::Site(Piece::Stair | Piece::Ramp) => overlay(|dx, dy| {
@@ -625,6 +662,56 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn ghosts_and_markers_change_the_pixels_and_each_kind_looks_different() {
+        let art = Baked::new();
+        let map = Map::layered(1, 1, 1, 8, &mut sim::Rng::new(1));
+        let p = Pos::new(3, 3, 8);
+        let paint = |decor: Decor| {
+            let mut out = vec![[0; 3]; (PX * PX) as usize];
+            art.paint(&map, decor, p, &mut out);
+            out
+        };
+        let plain = paint(Decor::default());
+        let looks = [
+            Decor {
+                ghost: Some(Ghost::Wall),
+                ..Decor::default()
+            },
+            Decor {
+                ghost: Some(Ghost::Floor),
+                ..Decor::default()
+            },
+            Decor {
+                ghost: Some(Ghost::Plan),
+                ..Decor::default()
+            },
+            Decor {
+                up: true,
+                ..Decor::default()
+            },
+            Decor {
+                down: true,
+                ..Decor::default()
+            },
+        ]
+        .map(paint);
+        for (i, look) in looks.iter().enumerate() {
+            assert_ne!(*look, plain, "look {i} draws nothing");
+            for other in &looks[i + 1..] {
+                assert_ne!(look, other);
+            }
+        }
+        let faint = looks[0].iter().zip(&plain).filter(|(a, b)| a != b).count();
+        assert!(faint < (PX * PX) as usize / 2, "a ghost is an outline");
+        let up = Decor {
+            up: true,
+            ..Decor::default()
+        };
+        let both = paint(Decor { down: true, ..up });
+        assert!(both != looks[3] && both != looks[4]);
     }
 
     #[test]

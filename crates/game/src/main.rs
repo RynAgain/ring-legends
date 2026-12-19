@@ -929,6 +929,9 @@ enum Action {
     /// One wheel notch of zoom, from the buttons.
     ZoomIn,
     ZoomOut,
+    /// One level up or down, from the buttons beside the level field.
+    LevelUp,
+    LevelDown,
     /// Next zoom step in the settings panel.
     NextZoomStep,
     /// Next trackpad speed in the settings panel.
@@ -1312,6 +1315,10 @@ impl View {
         }
     }
 
+    fn step_level(&mut self, step: i32, levels: i32) {
+        self.z = (self.z + step).clamp(0, levels - 1);
+    }
+
     fn act(&mut self, action: Action) {
         let before = self.tool;
         self.apply(action);
@@ -1400,6 +1407,7 @@ impl View {
             Action::PickBurrow(id) => self.burrow = Some(id),
             Action::ZoomIn => self.zoom_notches += 1.0,
             Action::ZoomOut => self.zoom_notches -= 1.0,
+            Action::LevelUp | Action::LevelDown => {}
             Action::NextZoomStep => {
                 self.feel.next_zoom_step();
                 self.keep_feel();
@@ -1690,6 +1698,8 @@ impl View {
             | Action::Speed(_)
             | Action::ZoomIn
             | Action::ZoomOut
+            | Action::LevelUp
+            | Action::LevelDown
             | Action::NextZoomStep
             | Action::NextTrackpad
             | Action::Menu => false,
@@ -2259,9 +2269,11 @@ const CLOCK_BUTTONS: [(Action, &str); 4] = [
     (Action::Speed(2), "3"),
 ];
 
-/// Level and zoom, with zoom out and in, at the right of the top bar.
-const FIELD_BUTTONS: [(Action, &str); 4] = [
+/// Level with down and up, and zoom with out and in, at the right of the top bar.
+const FIELD_BUTTONS: [(Action, &str); 6] = [
+    (Action::LevelDown, "z - 1"),
     (Action::Edit(Field::Level), ""),
+    (Action::LevelUp, "z + 1"),
     (Action::ZoomOut, "-"),
     (Action::Edit(Field::Zoom), ""),
     (Action::ZoomIn, "+"),
@@ -2749,6 +2761,11 @@ fn button_color(active: bool, hovered: bool) -> Color {
 /// Carries out an action from a key or a button. Saving and loading touch
 /// the disk, so they are handled here rather than in the view.
 fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
+    if let Action::LevelUp | Action::LevelDown = action {
+        let step = if action == Action::LevelUp { 1 } else { -1 };
+        view.step_level(step, sim.world.map().size().2);
+        return;
+    }
     if let Action::History(act) = action {
         match act {
             legends::Act::Close => view.panel = None,
@@ -2987,10 +3004,10 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
     }
     let levels = sim.world.map().size().2;
     if keys.just_pressed(KeyCode::PageUp) || keys.just_pressed(KeyCode::Period) {
-        view.z = (view.z + 1).min(levels - 1);
+        view.step_level(1, levels);
     }
     if keys.just_pressed(KeyCode::PageDown) || keys.just_pressed(KeyCode::Comma) {
-        view.z = (view.z - 1).max(0);
+        view.step_level(-1, levels);
     }
     if keys.just_pressed(KeyCode::KeyN)
         && let Some(at) = view.hover
@@ -3030,7 +3047,7 @@ fn camera_controls(
         if shift {
             let levels = sim.world.map().size().2;
             let step = scroll.delta.y.signum() as i32;
-            view.z = (view.z + step).clamp(0, levels - 1);
+            view.step_level(step, levels);
         } else {
             let offset = windows
                 .single()
@@ -3450,6 +3467,14 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
         (j.target, mark)
     });
     let mut marks = render::designations(map, jobs, z);
+    let plans: Vec<Pos> = world
+        .jobs()
+        .iter()
+        .map(|(_, j)| j.target)
+        .chain(world.sites().keys().copied())
+        .collect();
+    render::lay_above(map, &mut marks, plans.iter().copied(), z);
+    render::lay_elsewhere(map, &mut marks, plans.iter().copied(), z);
     let piles = world
         .piles()
         .iter()
@@ -3933,7 +3958,11 @@ fn hud(
             Action::TogglePause => {
                 format!("{} (Space)", if sim.paused { "Resume" } else { "Pause" })
             }
-            Action::Speed(_) | Action::ZoomIn | Action::ZoomOut => continue,
+            Action::Speed(_)
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::LevelUp
+            | Action::LevelDown => continue,
             Action::ToggleLabor(labor) => {
                 let Some(label) = view
                     .selected
@@ -5999,6 +6028,84 @@ mod tests {
             }
             std::fs::write(format!("/tmp/rl_preview_{z}.rgba"), out).unwrap();
         }
+    }
+
+    #[test]
+    fn the_level_buttons_are_beside_the_level_field_and_step_and_clamp() {
+        let actions: Vec<_> = FIELD_BUTTONS.iter().map(|b| b.0).collect();
+        let at = |a| actions.iter().position(|&x| x == a).unwrap();
+        let level = at(Action::Edit(Field::Level));
+        assert_eq!(at(Action::LevelDown) + 1, level);
+        assert_eq!(at(Action::LevelUp), level + 1);
+        let labels: Vec<_> = FIELD_BUTTONS.iter().map(|b| b.1).collect();
+        assert_eq!((labels[level - 1], labels[level + 1]), ("z - 1", "z + 1"));
+        let mut sim = new_sim(1, AREA);
+        let top = sim.world.map().size().2 - 1;
+        let mut view = test_view();
+        view.z = 5;
+        dispatch(&mut view, &mut sim, Action::LevelUp);
+        assert_eq!(view.z, 6);
+        dispatch(&mut view, &mut sim, Action::LevelDown);
+        dispatch(&mut view, &mut sim, Action::LevelDown);
+        assert_eq!(view.z, 4);
+        view.z = 0;
+        dispatch(&mut view, &mut sim, Action::LevelDown);
+        assert_eq!(view.z, 0);
+        view.z = top;
+        dispatch(&mut view, &mut sim, Action::LevelUp);
+        assert_eq!(view.z, top);
+        assert!(!view.active(Action::LevelUp) && !view.active(Action::LevelDown));
+    }
+
+    #[test]
+    fn built_pieces_and_plans_above_show_as_ghosts_and_markers_on_other_levels() {
+        let mut sim = world_sim();
+        let wall = sim::Tile::new(sim::material::STONE, sim::Shape::Wall);
+        let mut map = sim::Map::new(1, 1, 1, wall);
+        for (x, y) in (0..6).flat_map(|x| (0..4).map(move |y| (x, y))) {
+            map.set(
+                Pos::new(x, y, 5),
+                sim::Tile::new(sim::material::STONE, sim::Shape::Floor),
+            );
+        }
+        let built = |m, shape| sim::Tile::new(m, shape).with_revealed(true);
+        map.set(
+            Pos::new(1, 1, 6),
+            built(sim::material::BLOCK, sim::Shape::Wall),
+        );
+        map.set(
+            Pos::new(2, 1, 6),
+            built(sim::material::WOOD, sim::Shape::Floor),
+        );
+        map.set(
+            Pos::new(3, 1, 6),
+            built(sim::material::WOOD, sim::Shape::Stair),
+        );
+        map.reveal_from([Pos::new(0, 0, 5)]);
+        sim.world = World::new(map);
+        for at in [Pos::new(3, 2, 6), Pos::new(1, 2, 4), Pos::new(2, 2, 7)] {
+            sim.world.submit(Command::Designate {
+                area: Area::single(at),
+                order: sim::DigOrder::new(sim::DigKind::Floor),
+            });
+        }
+        sim.world.apply_pending();
+        assert_eq!(sim.world.jobs().iter().count(), 3);
+        let sx = sim.world.map().size().0;
+        let tile = |z, x: i32, y: i32| level_decor(&sim.world, z)[(y * sx + x) as usize];
+        use render::Ghost;
+        assert_eq!(tile(5, 1, 1).ghost, Some(Ghost::Wall));
+        assert_eq!(tile(5, 2, 1).ghost, Some(Ghost::Floor));
+        assert_eq!(tile(5, 3, 1).ghost, Some(Ghost::Floor));
+        assert_eq!(tile(5, 3, 2).ghost, Some(Ghost::Plan));
+        assert_eq!(tile(5, 4, 1).ghost, None, "natural rock is not a ghost");
+        assert_eq!(tile(4, 1, 1).ghost, None, "only the level above ghosts");
+        assert!(tile(5, 3, 2).up && !tile(5, 3, 2).down);
+        assert!(tile(5, 1, 2).down && !tile(5, 1, 2).up);
+        assert!(tile(5, 2, 2).up, "a plan two levels up is a marker too");
+        assert!(!tile(6, 3, 2).up && !tile(6, 3, 2).down);
+        assert!(tile(6, 3, 2).mark.is_some());
+        assert!(tile(4, 3, 2).up && tile(6, 1, 2).down);
     }
 
     #[test]
