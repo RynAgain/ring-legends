@@ -202,4 +202,116 @@ mod tests {
         assert_eq!(w.map.get(site).unwrap().shape(), Shape::Open);
         assert!(w.sites.is_empty());
     }
+
+    #[test]
+    fn a_roof_that_clears_a_crop_bumps_the_farm_version() {
+        let mut w = yard();
+        let p = Pos::new(3, 3, GROUND);
+        w.submit(Command::SetFarm {
+            area: Area::single(p),
+            on: true,
+        });
+        w.apply_pending();
+        w.farms.get_mut(&p).expect("plot").crop = Some(Crop {
+            kind: CropKind::Sunroot,
+            growth: 1,
+        });
+        let before = w.farms_version;
+        w.lay_floor(p.up(), material::BLOCK);
+        assert_ne!(w.farms_version, before);
+    }
+
+    #[test]
+    fn a_floor_site_and_a_wall_site_hash_apart() {
+        let wall = Pos::new(8, 8, GROUND);
+        let site = Pos::new(9, 8, GROUND + 1);
+        let hash = |floor: bool| {
+            let mut w = walled(wall);
+            if floor {
+                w.submit(Command::PlanFloor {
+                    area: Area::single(site),
+                });
+            } else {
+                w.submit(Command::PlanWall {
+                    area: Area::single(Pos::new(9, 8, GROUND)),
+                });
+                w.apply_pending();
+                let s = w.sites.remove(&Pos::new(9, 8, GROUND)).expect("planned");
+                w.sites.insert(site, s);
+            }
+            w.apply_pending();
+            w.state_hash()
+        };
+        assert_ne!(hash(true), hash(false));
+    }
+
+    #[test]
+    fn a_lever_cannot_be_planned_over_open_air() {
+        let mut w = yard();
+        let p = Pos::new(3, 3, GROUND + 1);
+        w.map
+            .set(p, Tile::new(material::AIR, Shape::Open).with_revealed(true));
+        assert!(!w.site_ground(p, crate::Piece::Mechanism(crate::MechKind::Lever)));
+        assert!(w.site_ground(p, crate::Piece::Floor));
+    }
+
+    #[test]
+    fn the_step_goes_on_from_a_dig_to_a_supplied_floor_site_above() {
+        let gap = Pos::new(5, 2, GROUND + 1);
+        let dug = Pos::new(4, 2, GROUND + 1);
+        let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+        for y in 0..5 {
+            for x in 0..8 {
+                map.set(
+                    Pos::new(x, y, GROUND),
+                    Tile::new(material::STONE, Shape::Floor),
+                );
+            }
+        }
+        map.set(
+            gap,
+            Tile::new(material::AIR, Shape::Open).with_revealed(true),
+        );
+        map.reveal_from([Pos::new(0, 0, GROUND)]);
+        let mut w = World::new(map);
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(0, 0, GROUND),
+        });
+        w.submit(Command::AddItem {
+            at: Pos::new(6, 4, GROUND),
+            kind: crate::ItemKind::Stool,
+            material: material::WOOD,
+        });
+        for (x, m) in [(7, material::FOOD), (6, material::DRINK)] {
+            w.submit(Command::AddGoods {
+                at: Pos::new(x, 0, GROUND),
+                material: m,
+                amount: 100,
+            });
+        }
+        w.submit(Command::PlanFloor {
+            area: Area::single(gap),
+        });
+        w.apply_pending();
+        let block = BUILD_MATERIALS
+            .iter()
+            .position(|&m| m == material::BLOCK)
+            .expect("blocks build");
+        w.sites.get_mut(&gap).expect("planned").delivered[block] = 1;
+        w.submit(Command::Designate {
+            area: Area::single(dug),
+            order: crate::DigOrder::new(crate::DigKind::Floor),
+        });
+        let mut dropped_between = false;
+        for _ in 0..2500 {
+            w.step();
+            w.check_invariants().unwrap();
+            let c = w.citizens.iter().next().expect("one").1;
+            let dug_now = w.map.get(dug).unwrap().shape() == Shape::Floor;
+            dropped_between |= dug_now && !w.sites.is_empty() && c.climb.is_none();
+        }
+        assert!(!dropped_between, "the step goes straight on to the floor");
+        assert_eq!(w.map.get(dug).unwrap().shape(), Shape::Floor);
+        assert_eq!(w.map.get(gap).unwrap().shape(), Shape::Floor);
+    }
 }
