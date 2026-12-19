@@ -4,7 +4,7 @@ A colony simulation game in a living, simulated world, written in Rust. Run a se
 
 Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
 
-> **Status: early development.** The colony loop and the first parts of the world are in, and the game runs. It is not yet a finished game: the colony loop (M2) is in, with injuries, doctors and lifespans from M3 started, but war is not, and save formats change often (save version 33). Much more is built and waiting for the next release: see [In development](#in-development) and [Roadmap](#roadmap).
+> **Status: early development.** The colony loop and the first parts of the world are in, and the game runs. It is not yet a finished game: the colony loop (M2) is in, with injuries, doctors and lifespans from M3 started, but war is not, and save formats change often (save version 34). See [In development](#in-development) for what is still to come and [Roadmap](#roadmap).
 
 ## Why another colony game?
 
@@ -28,19 +28,20 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 - **Colony:** digging, stairs, channels and ramps, hidden rock, priorities and blueprints, stockpiles and hauling, constructions and walls, furniture, workshops that fill a 3x3 or 3x1 footprint with recipes, orders, profiles, skill limits, burrow-only input and linked stockpiles (including a mechanic's bench), compost bins that make fertilizer and soil, mud from water on bare rock, barrels that brewing fills, beds made as items, items with quality, trees and woodcutting, farming above and below ground with seeds and seasons, cooking and brewing, hunger, thirst and sleep, bedrooms, dormitories and a housing policy, and stamps for whole layouts.
 - **People:** every citizen is a person with a name, age, parents and partner. People age; elders die of old age, and the rest of the world lives on off the map. Citizens pair and have children; babies are carried by their mothers, children take on hauling and farming as they grow, and a child is never shown dying. Each folk has its own lifespan, and wounds are tracked by body part: bleeding, treatment by a doctor, and healing in hospital beds.
 - **World beyond the edge:** towns of Men on meadows, river valleys and coasts, each with its own families; the world panel lists them with the days it takes to walk there.
-- **Animals:** wild herds that roam and migrate, hunting, butchering and curing, taming, grazing around home and breeding.
+- **Animals:** wild herds that roam and migrate, hunting, butchering and curing, taming, grazing around home and breeding. Husbandry: tame animals get hungry and need pasture or hay, and give milk, wool and eggs; industries turn hide, cloth and leather into goods.
+- **Weather:** daily weather (rain, storms, snow, and lakes that freeze) that shows on the top line and slows walkers in snow.
+- **Caverns:** up to three sealed cavern layers under a site, with their own plants and animals, and an alert when miners break in.
+- **Site finder:** map layers (Realm, Ore, Trees, Water, Warmth, Danger), a finder with six filters and a Next match button, and a panel that gives the climate in words, the soil, plants and animals, and the days to the nearest town and goblin warren.
+- **Minds:** attributes, moods, thoughts and stress, and relationships between citizens.
 - **Saves:** quicksave, autosave and load, by world and colony.
 
 ## In development
 
-Built and merged on the integration branch, but not in a release yet. These come in the next release once the checks pass.
+Not built yet:
 
-- **Colony:** workshops that fill a 3x3 or 3x1 footprint, with skill limits, burrow-only input and a mechanic's bench; compost bins that make fertilizer and soil; mud from water on bare rock; barrels that brewing fills; beds made as items.
-- **People:** a lifespan for each folk; wounds by body part, with bleeding, doctors and hospital beds; attributes; moods, thoughts and stress; relationships.
-- **Animals and goods:** husbandry for hay, milk, wool and eggs, and industries for hide, cloth and leather.
-- **World:** daily weather (rain, storms, snow, and lakes that freeze), and up to three sealed cavern layers under a site, with their own plants and animals and an alert when miners break in.
-- **Site picker:** map layers (Realm, Ore, Trees, Water, Warmth, Danger), a finder with six filters and a Next match button, and a panel that gives the climate in words, the soil, plants and animals, and the days to the nearest town and goblin warren.
-- **Underway:** deeper world history, replacing a wall or floor in place, and a cutaway 2.5D view.
+- **World:** deeper world history.
+- **Colony:** replacing a wall or floor in place.
+- **View:** a cutaway 2.5D view.
 
 ## Roadmap
 
@@ -51,8 +52,8 @@ The full plan, with exit criteria for each milestone, is in [docs/design/08-road
 | M0 | Headless core | Done |
 | M1 | First pixels | Done |
 | M2 | Colony loop | Done: priorities grid, burrows, fire, fluids, compost, multi-tile workshops, barrels and mud; cave-ins still to come |
-| M3 | Living people: skills, moods, relationships, children and aging, health | Started: lifespans, injuries, doctors and a hospital zone are in |
-| M4 | Worldgen and history: five peoples, history, migrants, weather | Started |
+| M3 | Living people: skills, moods, relationships, children and aging, health | Mostly in: lifespans, injuries, doctors, a hospital zone, attributes, moods and thoughts, relationships and husbandry |
+| M4 | Worldgen and history: five peoples, history, migrants, weather | Started: weather, caverns, the site finder and map layers are in; deeper history is not |
 | M5 | Society: nobles, justice, religion, taverns, trade and diplomacy | |
 | M6 | Books: writing, copying, libraries, lost knowledge | |
 | M7 | Threats and war: squads, raids and sieges that never stall | |
