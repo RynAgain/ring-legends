@@ -105,6 +105,7 @@ pub use world::{
 pub use world::{Alert, AlertLevel};
 pub use world::{Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, Demand, Rank};
 pub use world::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
+pub use world::{BOW_RANGE, DOWN_AT, LOG_CAP, QUIVER};
 pub use world::{
     Band, HEALTH, HURT_AT, Loot, RAID_ANGER, RAID_CHANCE, RAID_GRACE, RAID_LOAD, RAID_MAX,
     RAID_MIN_ADULTS, RAID_SHARE, RAID_STANDING, RAID_STAY, RAID_WARNING_DAYS, RAID_WEALTH, Raider,

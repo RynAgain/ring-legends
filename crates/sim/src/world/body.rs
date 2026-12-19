@@ -171,7 +171,7 @@ impl Body {
             .any(|i| !i.treated && (i.bleeding || i.severity >= BAD_AT))
     }
 
-    fn lethal(&self) -> bool {
+    pub(super) fn lethal(&self) -> bool {
         self.worst(BodyPart::Head) >= MAX_SEVERITY
             || self.worst(BodyPart::Torso) >= MAX_SEVERITY
             || self.harm() >= HEALTH
@@ -205,6 +205,17 @@ impl Body {
         injury.treated = false;
         injury.days = 0;
         injury.bleeding |= wound == Wound::Cut && injury.severity >= BAD_AT;
+    }
+
+    /// Bleeding injuries worsen or clot.
+    pub(super) fn bleed_step(&mut self, rng: &mut Rng) {
+        for i in self.injuries.iter_mut().filter(|i| i.bleeding) {
+            if rng.chance(CLOT_CHANCE) {
+                i.bleeding = false;
+            } else {
+                i.severity = (i.severity + 1).min(MAX_SEVERITY);
+            }
+        }
     }
 
     /// A doctor binds every injury: bleeding stops and mending speeds up.
@@ -268,7 +279,7 @@ impl Body {
 }
 
 /// A blow's place and kind, from one roll each.
-fn random_hit(rng: &mut Rng) -> (BodyPart, Wound) {
+pub(super) fn random_hit(rng: &mut Rng) -> (BodyPart, Wound) {
     let part = match rng.range_i32(0, 10) {
         0 => BodyPart::Head,
         1..=3 => BodyPart::Torso,
@@ -350,19 +361,36 @@ impl World {
                 continue;
             }
             let mut rng = Rng::mixed(self.tick ^ BLEED_SALT ^ u64::from(cid.index()));
-            for i in c.body.injuries.iter_mut().filter(|i| i.bleeding) {
-                if rng.chance(CLOT_CHANCE) {
-                    i.bleeding = false;
-                } else {
-                    i.severity = (i.severity + 1).min(MAX_SEVERITY);
-                }
-            }
+            c.body.bleed_step(&mut rng);
             if c.body.lethal() {
                 dead.push(cid);
             }
         }
         for cid in dead {
             self.kill(cid, Death::Bled);
+        }
+        self.raiders_bleed();
+    }
+
+    /// Raiders' bleeding injuries worsen or clot too.
+    fn raiders_bleed(&mut self) {
+        let mut dead = Vec::new();
+        for index in 0..self.raiders.slot_count() {
+            let Some(id) = self.raiders.id_at(index) else {
+                continue;
+            };
+            let r = self.raiders.get_mut(id).expect("live");
+            if !r.body.is_bleeding() {
+                continue;
+            }
+            let mut rng = Rng::mixed(self.tick ^ BLEED_SALT ^ u64::from(id.index()).rotate_left(9));
+            r.body.bleed_step(&mut rng);
+            if r.body.lethal() {
+                dead.push(id);
+            }
+        }
+        for id in dead {
+            self.slay_raider(id);
         }
     }
 

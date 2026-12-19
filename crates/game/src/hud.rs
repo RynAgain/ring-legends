@@ -1638,3 +1638,22 @@ pub(crate) fn turn_away_label(world: &World, petition: &sim::Petition) -> String
         map.factions[usize::from(faction)].name
     )
 }
+
+/// How many of the latest combat log lines the alert stack shows.
+const COMBAT_LINES: usize = 12;
+
+/// What the combat log in the alert stack says: nothing when no blow
+/// has been struck, one marker while it is closed, else the latest lines.
+pub(crate) fn combat_log_lines(world: &World, open: bool) -> Vec<String> {
+    let log = world.combat_log();
+    if log.is_empty() {
+        Vec::new()
+    } else if open {
+        log.iter()
+            .skip(log.len().saturating_sub(COMBAT_LINES))
+            .cloned()
+            .collect()
+    } else {
+        vec![String::new()]
+    }
+}

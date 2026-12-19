@@ -1134,6 +1134,7 @@ enum Action {
     OpenSubject(sim::Subject),
     /// Takes the book a visiting scholar offers.
     TakeBook(u8),
+    ToggleCombatLog,
     /// Shows or hides the key list.
     ToggleHelp,
     /// Shows or hides the two levels below through open air.
@@ -1572,6 +1573,8 @@ struct View {
     offer: TreatyKind,
     /// The citizen picked to go as envoy.
     envoy: Option<CitizenId>,
+    /// Whether the combat log in the alert stack is open.
+    combat_log_open: bool,
 }
 
 impl View {
@@ -1774,6 +1777,7 @@ impl View {
             | Action::Declare(_)
             | Action::MakePeace(_)
             | Action::Answer(..) => {}
+            Action::ToggleCombatLog => self.combat_log_open = !self.combat_log_open,
             Action::WealthMeter => {
                 self.panel = Some(Panel::Stock);
                 self.world_page = None;
@@ -2263,6 +2267,7 @@ impl View {
             | Action::History(_)
             | Action::OpenSubject(_)
             | Action::TakeBook(_)
+            | Action::ToggleCombatLog
             | Action::AlertPause(_)
             | Action::AlertShown(_)
             | Action::Answer(..)
@@ -3054,6 +3059,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         world_page: None,
         offer: TreatyKind::Trade,
         envoy: None,
+        combat_log_open: false,
     });
 
     let t = TILE as f32;
@@ -3566,6 +3572,7 @@ const LOUD_EDGE: Color = Color::srgb(1.0, 0.85, 0.8);
 fn alert_list(
     mut commands: Commands,
     sim: Res<Sim>,
+    view: Res<View>,
     mut shown: Local<(Option<Entity>, Vec<alerts::Alert>, Vec<String>)>,
     list: Query<Entity, With<AlertList>>,
 ) {
@@ -3583,6 +3590,8 @@ fn alert_list(
     let guests = hud::stay_text(&sim.world);
     asked.extend(guests.clone());
     asked.extend(hud::offer_labels(&sim.world));
+    let fights = hud::combat_log_lines(&sim.world, view.combat_log_open);
+    asked.extend(fights.clone());
     // A new game brings a new, empty list, which needs filling.
     if shown.0 == Some(list) && shown.1 == now && shown.2 == asked {
         return;
@@ -3670,7 +3679,57 @@ fn alert_list(
             .id();
         commands.entity(list).add_child(entry);
     }
+    if !fights.is_empty() {
+        let card = combat_log_card(&mut commands, &view, fights);
+        commands.entity(list).add_child(card);
+    }
     *shown = (Some(list), now, asked);
+}
+
+/// The combat log: a button that opens it, and the latest blows below.
+fn combat_log_card(commands: &mut Commands, view: &View, lines: Vec<String>) -> Entity {
+    let text = |label: String| {
+        (
+            Text::new(label),
+            TextFont {
+                font_size: FontSize::Px(14.0),
+                ..default()
+            },
+        )
+    };
+    let card = commands
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(4.0),
+                padding: UiRect::all(Val::Px(8.0)),
+                max_width: Val::Px(460.0),
+                ..default()
+            },
+            BackgroundColor(PANEL),
+        ))
+        .id();
+    let verb = if view.combat_log_open { "Hide" } else { "Show" };
+    let button = commands
+        .spawn((
+            Hovered::default(),
+            Node {
+                padding: UiRect::axes(Val::Px(6.0), Val::Px(6.0)),
+                ..default()
+            },
+            BackgroundColor(button_color(false, false)),
+            UiButton(Action::ToggleCombatLog),
+        ))
+        .with_child(text(format!("{verb} combat log")))
+        .id();
+    commands.entity(card).add_child(button);
+    if view.combat_log_open {
+        for line in lines {
+            let row = commands.spawn(text(line)).id();
+            commands.entity(card).add_child(row);
+        }
+    }
+    card
 }
 
 /// A petition: who waits, why, and Accept and Turn away with what each
@@ -5101,7 +5160,7 @@ fn sync_raiders(
         glide.follow(p, to, now, MOVE_TICKS as f32);
         transform.translation = glide.drawn(now).extend(9.0);
         sprite.flip_x = glide.facing_left;
-        sprite.color = if raider.health <= sim::HURT_AT {
+        sprite.color = if raider.body.hurt() {
             Color::srgb(1.0, 0.6, 0.6)
         } else {
             Color::WHITE
@@ -5344,6 +5403,7 @@ fn hud(
             | Action::History(_)
             | Action::OpenSubject(_)
             | Action::TakeBook(_)
+            | Action::ToggleCombatLog
             | Action::AlertPause(_)
             | Action::AlertShown(_)
             | Action::Answer(..)
@@ -8452,6 +8512,7 @@ mod tests {
             world_page: None,
             offer: TreatyKind::Trade,
             envoy: None,
+            combat_log_open: false,
         }
     }
 

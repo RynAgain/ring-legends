@@ -46,6 +46,9 @@ pub struct Skills {
     level: [u8; 9],
     /// Experience toward the next level.
     xp: [u16; 9],
+    /// Fighting is no labor, so it keeps its own level and experience.
+    fighting: u8,
+    fighting_xp: u16,
 }
 
 impl Skills {
@@ -103,6 +106,22 @@ impl Skills {
         }
     }
 
+    pub fn fighting(&self) -> u8 {
+        self.fighting
+    }
+
+    /// One blow struck earns a point of fighting.
+    pub fn practice_fighting(&mut self) {
+        if self.fighting >= MAX_LEVEL {
+            return;
+        }
+        self.fighting_xp += 1;
+        if self.fighting_xp >= EXPERIENCE_STEP * (u16::from(self.fighting) + 1) {
+            self.fighting_xp = 0;
+            self.fighting += 1;
+        }
+    }
+
     /// Their best skills, highest first, ties in labor order, skipping
     /// level 0.
     pub fn best(&self, count: usize) -> Vec<(Labors, u8)> {
@@ -122,7 +141,7 @@ impl Skills {
         for i in 0..LABORS.len() {
             h = h.rotate_left(8) ^ u64::from(self.level[i]) ^ u64::from(self.xp[i]) << 40;
         }
-        h
+        h.rotate_left(8) ^ u64::from(self.fighting) ^ u64::from(self.fighting_xp) << 40
     }
 }
 

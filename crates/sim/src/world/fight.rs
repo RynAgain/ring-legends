@@ -10,6 +10,7 @@
 
 use std::collections::BTreeSet;
 
+use super::blows::{DOWN_AT, Stats, Strike, Who, resolve};
 use super::raid::{LORE_DREAD, Loot, RAID_GRACE, RAID_LOAD, RAID_STAY};
 use super::{AlertLevel, CitizenId, MOVE_TICKS, RaiderId, World};
 use crate::ArmyPlan;
@@ -18,22 +19,19 @@ use crate::lore::Cause;
 use crate::path::for_each_step;
 use crate::people::{Allegiance, Home, PersonId};
 use crate::worldgen::deeds;
-use crate::{Death, Event, Gone, Item, ItemKind, LifeStage, Pos, Rng};
+use crate::{Event, Gone, Item, ItemKind, LifeStage, Pos, Quality, Rng};
 
 /// Health of a citizen or raider.
 pub const HEALTH: u8 = 10;
 /// A fighter with this much health or less is wounded: slower, and a
 /// citizen this hurt no longer fights.
 pub const HURT_AT: u8 = 5;
-/// A raider this hurt runs for the edge.
-const RAIDER_FLEES_AT: u8 = 4;
 /// Tiles across on a level within which fighters see each other, and
 /// levels up or down.
 pub const SIGHT: i32 = 8;
 const SIGHT_LEVELS: i32 = 2;
 /// Ticks between one fighter's blows.
 pub const STRIKE_TICKS: u64 = 8;
-const HIT_CHANCE: f32 = 0.6;
 /// Ticks between a raider's decisions.
 const RAIDER_THINK: u64 = 5;
 /// What a realm thinks less of the colony for each of its raiders slain.
@@ -227,28 +225,45 @@ impl World {
         }
     }
 
-    /// Everyone beside a foe may land a blow, each on their own beat.
+    /// Everyone beside a foe may land a blow, each on their own beat, and
+    /// a raider with a bow and arrows shoots from afar.
     fn trade_blows(&mut self, foes: &[(RaiderId, Pos)], fighters: &[CitizenId]) {
         let mut rng = Rng::mixed(self.tick ^ BLOW_SALT);
-        let mut hurt_citizens: Vec<(CitizenId, u8)> = Vec::new();
-        let mut hurt_raiders: Vec<(RaiderId, u8)> = Vec::new();
-        for (i, &(_, at)) in foes.iter().enumerate() {
+        let mut strikes = Vec::new();
+        let targets: Vec<(CitizenId, Pos)> = self
+            .citizens
+            .iter()
+            .filter(|&(id, c)| {
+                self.stage_of(id) != LifeStage::Baby && !c.perch.is_some_and(|p| p.out_of_reach())
+            })
+            .map(|(id, c)| (id, c.pos))
+            .collect();
+        for (i, &(id, at)) in foes.iter().enumerate() {
             if !(self.tick + i as u64).is_multiple_of(STRIKE_TICKS) {
                 continue;
             }
-            let target = self
-                .citizens
-                .iter()
-                .find(|&(id, c)| {
-                    beside(at, c.pos)
-                        && self.stage_of(id) != LifeStage::Baby
-                        && !c.perch.is_some_and(|p| p.out_of_reach())
-                })
-                .map(|(id, _)| id);
-            if let Some(id) = target
-                && rng.chance(HIT_CHANCE)
-            {
-                hurt_citizens.push((id, rng.range_i32(1, 4) as u8));
+            let r = self.raiders.get(id).expect("live");
+            if r.body.harm() >= DOWN_AT || !r.body.hands_free() {
+                continue;
+            }
+            let kit = self.raider_kit(id);
+            let target = if kit.shoots() {
+                self.shot_at(at, &targets)
+            } else {
+                targets
+                    .iter()
+                    .find(|&&(_, p)| beside(at, p))
+                    .map(|&(c, _)| c)
+            };
+            if let Some(cid) = target {
+                let against = self.citizen_kit(cid);
+                strikes.push(Strike {
+                    by: Who::Raider(id),
+                    at: Who::Citizen(cid),
+                    result: resolve(&mut rng, Stats::RAIDER, &kit, &against),
+                    weapon: kit.weapon,
+                    shot: kit.shoots(),
+                });
             }
         }
         for &cid in fighters {
@@ -256,25 +271,19 @@ impl World {
                 continue;
             }
             let at = self.citizens.get(cid).expect("live").pos;
-            let target = foes.iter().find(|&&(_, p)| beside(at, p));
-            if let Some(&(id, _)) = target
-                && rng.chance(HIT_CHANCE)
-            {
-                hurt_raiders.push((id, rng.range_i32(1, 3) as u8));
+            if let Some(&(id, _)) = foes.iter().find(|&&(_, p)| beside(at, p)) {
+                let kit = self.citizen_kit(cid);
+                let against = self.raider_kit(id);
+                strikes.push(Strike {
+                    by: Who::Citizen(cid),
+                    at: Who::Raider(id),
+                    result: resolve(&mut rng, self.citizen_stats(cid), &kit, &against),
+                    weapon: kit.weapon,
+                    shot: false,
+                });
             }
         }
-        for (id, damage) in hurt_citizens {
-            self.wound_citizen(id, damage, Death::Slain);
-        }
-        for (id, damage) in hurt_raiders {
-            let Some(r) = self.raiders.get_mut(id) else {
-                continue;
-            };
-            r.health = r.health.saturating_sub(damage);
-            if r.health == 0 {
-                self.slay_raider(id);
-            }
-        }
+        self.deal_blows(strikes);
     }
 
     pub(super) fn slay_raider(&mut self, id: RaiderId) {
@@ -301,6 +310,19 @@ impl World {
                 self.place_item(item, r.pos);
             }
             None => {}
+        }
+        for g in &r.gear {
+            let item = self.items.insert(Item {
+                kind: g.kind,
+                material: g.material,
+                quality: Quality::Plain,
+                brew: 0,
+                maker: None,
+                book: None,
+                at: r.pos,
+                carrier: None,
+            });
+            self.place_item(item, r.pos);
         }
         self.events.push(Event::RaiderSlain { at: r.pos });
     }
@@ -375,11 +397,8 @@ impl World {
                 .iter()
                 .find(|b| b.party == band)
                 .map_or((u64::MAX, true), |b| (b.army.age, b.routed));
-            let leaving = r.loot.is_some()
-                || r.health <= RAIDER_FLEES_AT
-                || routed
-                || age >= RAID_STAY
-                || self.outnumbered(pos);
+            let leaving =
+                r.loot.is_some() || r.down() || routed || age >= RAID_STAY || self.outnumbered(pos);
             let r = self.raiders.get_mut(id).expect("live");
             if leaving && !r.leaving {
                 r.path.clear();
@@ -553,7 +572,7 @@ impl World {
             } else if self.map.walkable(next) {
                 r.pos = next;
                 r.path.pop();
-                r.move_cooldown = MOVE_TICKS - 1 + u32::from(r.health <= HURT_AT);
+                r.move_cooldown = MOVE_TICKS - 1 + r.body.slowness();
             } else {
                 r.path.clear();
             }
@@ -599,7 +618,9 @@ pub(super) mod tests {
                 pos: Pos::new(M + i as i32, M, Z),
                 person,
                 band: 77,
-                health: HEALTH,
+                body: crate::Body::default(),
+                gear: Vec::new(),
+                ammo: 0,
                 path: Vec::new(),
                 move_cooldown: 0,
                 loot: None,
@@ -638,7 +659,7 @@ pub(super) mod tests {
         let mut harmed = false;
         for _ in 0..600 {
             w.step();
-            harmed |= w.raiders.iter().any(|(_, r)| r.health < HEALTH)
+            harmed |= w.raiders.iter().any(|(_, r)| r.health() < HEALTH)
                 || w.citizens.iter().any(|(_, c)| c.body.harm() > 0)
                 || w.events
                     .iter()
@@ -663,7 +684,7 @@ pub(super) mod tests {
                 .find(|(_, x)| x.person == r.person)
                 .unwrap()
                 .0;
-            w.raiders.get_mut(id).unwrap().health = 1;
+            w.raiders.get_mut(id).unwrap().set_health(1);
             w.raiders.get_mut(id).unwrap().pos = Pos::new(M - 3, M + 1, Z);
         }
         let mut slain = false;
@@ -687,7 +708,7 @@ pub(super) mod tests {
         let mut w = scene(0, 2);
         for index in 0..w.raiders.slot_count() {
             let id = w.raiders.id_at(index).unwrap();
-            w.raiders.get_mut(id).unwrap().health = RAIDER_FLEES_AT;
+            w.raiders.get_mut(id).unwrap().set_health(HEALTH - DOWN_AT);
         }
         let mut left = false;
         for _ in 0..3000 {
@@ -807,7 +828,7 @@ pub(super) mod tests {
                 .raiders
                 .get_mut(w.raiders.id_at(0).unwrap())
                 .unwrap()
-                .health = 3)
+                .set_health(3))
         );
         assert_ne!(base, hash(|w| w.bands[0].loot = 5));
         assert_ne!(base, hash(|w| w.bands[0].routed = true));
@@ -868,11 +889,11 @@ pub(super) mod tests {
         let hurt = |health| {
             let mut w = scene(0, 1);
             let id = w.raiders.id_at(0).unwrap();
-            w.raiders.get_mut(id).unwrap().health = health;
+            w.raiders.get_mut(id).unwrap().set_health(health);
             leaving_after_thinking(&mut w)
         };
-        assert!(hurt(RAIDER_FLEES_AT));
-        assert!(!hurt(RAIDER_FLEES_AT + 1));
+        assert!(hurt(HEALTH - DOWN_AT));
+        assert!(!hurt((HEALTH - DOWN_AT) + 1));
     }
 
     #[test]
@@ -987,11 +1008,11 @@ pub(super) mod tests {
         });
         w.apply_pending();
         let id = w.raiders.id_at(0).unwrap();
-        let start = w.raiders.get(id).unwrap().health;
+        let start = w.raiders.get(id).unwrap().health();
         let mut hurt = false;
         for _ in 0..400 {
             w.step();
-            hurt |= w.raiders.iter().any(|(_, r)| r.health < start);
+            hurt |= w.raiders.iter().any(|(_, r)| r.health() < start);
         }
         assert!(hurt, "the trap hurt the raider");
     }
