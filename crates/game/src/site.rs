@@ -881,7 +881,7 @@ mod tests {
         let atlas = Atlas::generate(6, 65);
         let (x, y) = start(&atlas);
         let lines = site_lines(&atlas, x, y);
-        assert_eq!(lines.len(), 5);
+        assert_eq!(lines.len(), 8);
         assert!(lines[1].ends_with("m above the sea"), "{}", lines[1]);
         let ore = &lines[3];
         assert!(ore.starts_with("Ore: "), "{ore}");

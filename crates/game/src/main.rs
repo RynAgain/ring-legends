@@ -6799,7 +6799,7 @@ mod tests {
         assert_ne!(food, drink);
         let line = hud::top_line(&sim, &view);
         assert!(line.contains(&format!("Food {food} ")), "{line}");
-        assert!(line.ends_with(&format!("Drink {drink}")), "{line}");
+        assert!(line.contains(&format!("Drink {drink} ")), "{line}");
         assert!(
             line.contains(&format!("{START_CITIZENS} citizens ")),
             "{line}"
