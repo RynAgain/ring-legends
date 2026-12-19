@@ -680,6 +680,34 @@ impl World {
         copyist: Option<PersonId>,
         skill: u8,
     ) -> Option<ItemId> {
+        self.copy_changed(at, original, copyist, skill, |_| {})
+    }
+
+    /// Copies a book into another tongue, under the title `title`. It
+    /// drifts like any copy.
+    pub fn translate_book(
+        &mut self,
+        at: Pos,
+        original: crate::BookId,
+        to: crate::Folk,
+        title: String,
+        translator: Option<PersonId>,
+        skill: u8,
+    ) -> Option<ItemId> {
+        self.copy_changed(at, original, translator, skill, |b| {
+            b.language = to;
+            b.title = title;
+        })
+    }
+
+    fn copy_changed(
+        &mut self,
+        at: Pos,
+        original: crate::BookId,
+        copyist: Option<PersonId>,
+        skill: u8,
+        change: impl FnOnce(&mut Book),
+    ) -> Option<ItemId> {
         let from = self.people.lore.books.get(original as usize)?;
         if from.destroyed {
             return None;
@@ -688,6 +716,7 @@ impl World {
             copy_of: Some(original),
             ..from.clone()
         };
+        change(&mut copy);
         let id = self.people.lore.books.len() as crate::BookId;
         self.drift_copy(&mut copy, id, skill);
         let id = self.new_book(copy);

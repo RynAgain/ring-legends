@@ -196,6 +196,10 @@ pub struct Citizen {
     pub read_last: u64,
     /// Books they have read, for grieving one that is lost.
     pub had_read: Vec<crate::BookId>,
+    /// Tongues of other folk they have learned.
+    pub languages: Vec<crate::Folk>,
+    /// The tick they joined the colony.
+    pub joined: u64,
     pub forage: Option<Forage>,
     /// The lever the citizen is walking to pull.
     pub pull: Option<Pos>,
@@ -838,6 +842,7 @@ impl World {
             self.assign_prayers();
             self.assign_revels();
             self.assign_readings();
+            self.learn_tongues();
         }
         // Off the assignment and look-around ticks.
         if self.migration && self.tick % MIGRATE_PERIOD == 3 {
@@ -2467,6 +2472,10 @@ impl World {
                 h.write(u64::from(r.left));
             }
             h.write(c.read_last);
+            h.write(c.joined);
+            for &f in &c.languages {
+                h.write(f as u64);
+            }
             for &b in &c.had_read {
                 h.write(u64::from(b));
             }

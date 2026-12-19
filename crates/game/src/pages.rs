@@ -303,6 +303,21 @@ fn writing_lines(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
             format!("Copy {}", ascii(&book.title)),
         ));
     }
+    let tongues = world.tongues();
+    for (id, book) in books
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, b)| !b.destroyed)
+        .take(COPY_ROWS)
+    {
+        for &to in tongues.iter().filter(|&&t| t != book.language) {
+            lines.push(edit(
+                ShopEdit::Write(WriteKind::Translate(id as u32, to), medium),
+                format!("Translate {} to {}", ascii(&book.title), to.name()),
+            ));
+        }
+    }
     for order in &shop.writes {
         let what = match order.kind {
             WriteKind::History => "history".to_string(),
@@ -310,6 +325,9 @@ fn writing_lines(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
             WriteKind::Belief => "belief".to_string(),
             WriteKind::Map => "map".to_string(),
             WriteKind::Copy(id) => format!("copy of {}", ascii(&books[id as usize].title)),
+            WriteKind::Translate(id, to) => {
+                format!("{} in {}", ascii(&books[id as usize].title), to.name())
+            }
         };
         lines.push((None, format!("Queued: {what}, {}", order.medium.name())));
     }
@@ -406,7 +424,12 @@ fn library_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
         .collect();
     books.sort_unstable();
     for id in books {
-        lines.push((Some(Action::OpenBook(id)), hud::book_text(world, id)));
+        let mut text = hud::book_text(world, id);
+        let language = world.people().lore.books[id as usize].language;
+        if !world.anyone_reads(language) {
+            text += &format!(" (no reader knows {})", language.name());
+        }
+        lines.push((Some(Action::OpenBook(id)), text));
     }
     let lost = &world.people().lore.lost;
     if !lost.is_empty() {
@@ -425,7 +448,10 @@ fn book_page(world: &World, id: sim::BookId) -> Vec<PanelLine> {
         return Vec::new();
     };
     let names = legends::names_of_world(world);
-    let mut lines = vec![(None, hud::book_text(world, id))];
+    let mut lines = vec![
+        (None, hud::book_text(world, id)),
+        (None, format!("Language: {}", book.language.name())),
+    ];
     if world.read_books().contains(&id) {
         lines.push((None, "Read by the colony".to_string()));
     }

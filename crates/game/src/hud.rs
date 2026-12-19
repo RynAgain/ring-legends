@@ -235,6 +235,12 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
     } else {
         String::new()
     };
+    let who = if c.languages.is_empty() {
+        who
+    } else {
+        let tongues: Vec<&str> = c.languages.iter().map(|f| f.name()).collect();
+        format!("{who}. Speaks: {}", tongues.join(", "))
+    };
     Some(Card {
         name: citizen_name(world, c),
         who,
@@ -824,6 +830,12 @@ fn write_words(world: &World, shop: &sim::Workshop) -> String {
     };
     let what = match order.kind {
         WriteKind::Copy(b) => world
+            .people()
+            .lore
+            .books
+            .get(b as usize)
+            .map_or("a book", |b| b.title.as_str()),
+        WriteKind::Translate(b, _) => world
             .people()
             .lore
             .books

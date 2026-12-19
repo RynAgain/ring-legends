@@ -128,6 +128,8 @@ impl World {
             reading: None,
             read_last: self.tick,
             had_read: Vec::new(),
+            languages: Vec::new(),
+            joined: self.tick,
             forage: None,
             pull: None,
             arrived: self.spawned,

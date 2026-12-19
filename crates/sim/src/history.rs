@@ -215,6 +215,11 @@ pub enum Happened {
         copyist: Option<PersonId>,
     },
     /// A book was destroyed, or carried off and not seen again.
+    /// A citizen learned the tongue of another folk.
+    TongueLearned {
+        who: PersonId,
+        folk: crate::Folk,
+    },
     BookLost {
         book: u32,
         reason: crate::LossReason,
@@ -407,6 +412,7 @@ impl Happened {
                     || who == Subject::Book(original)
                     || copyist.is_some_and(person)
             }
+            Happened::TongueLearned { who: w, .. } => person(w),
             Happened::BookLost { book, .. } => who == Subject::Book(book),
         }
     }
@@ -507,6 +513,7 @@ impl Happened {
                 .into_iter()
                 .chain(copyist.map(Person))
                 .collect(),
+            Happened::TongueLearned { who, .. } => vec![Person(who)],
             Happened::BookLost { book, .. } => vec![Subject::Book(book)],
         }
     }
@@ -975,6 +982,9 @@ impl Entry {
                     None => line.text("."),
                 }
             }
+            Happened::TongueLearned { who, folk } => line
+                .person(names, who, None)
+                .text(&format!("learned the tongue of {}.", folk.name())),
             Happened::BookLost { book, reason } => line
                 .link(book_title(names, book), Subject::Book(book))
                 .text(reason.words()),

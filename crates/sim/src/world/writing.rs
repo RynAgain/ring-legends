@@ -29,6 +29,8 @@ pub enum WriteKind {
     Map,
     /// A copy of the book with this place in the registry.
     Copy(BookId),
+    /// A copy of the book with this place, written in this folk's tongue.
+    Translate(BookId, Folk),
 }
 
 /// One book to write.
@@ -70,6 +72,13 @@ pub fn labor_name(labor: Labors) -> &'static str {
     }
 }
 
+/// The title of a book put into the tongue of `to`; a book already
+/// translated keeps its first title.
+pub fn translated_title(title: &str, to: Folk) -> String {
+    let base = title.split(" (in ").next().unwrap_or(title);
+    format!("{base} (in {})", to.name())
+}
+
 impl World {
     /// Adds an order to the scriptorium at `at`. A copy takes its
     /// medium from the book it copies.
@@ -79,6 +88,12 @@ impl World {
                 Some(b) if !b.destroyed => b.medium,
                 _ => return,
             },
+            WriteKind::Translate(original, to) => {
+                match self.people.lore.books.get(original as usize) {
+                    Some(b) if !b.destroyed && b.language != to => b.medium,
+                    _ => return,
+                }
+            }
             _ => medium,
         };
         let Some(shop) = self.workshops.get_mut(&at) else {
@@ -226,6 +241,13 @@ impl World {
             WriteKind::Copy(original) => {
                 let from = self.people.lore.books.get(original as usize)?;
                 (!from.destroyed).then(|| (from.title.clone(), from.contents.clone()))
+            }
+            WriteKind::Translate(original, to) => {
+                let from = self.people.lore.books.get(original as usize)?;
+                if from.destroyed || !self.reads(cid, from.language) || !self.reads(cid, to) {
+                    return None;
+                }
+                Some((translated_title(&from.title, to), from.contents.clone()))
             }
         }
     }
@@ -396,6 +418,9 @@ impl World {
             WriteKind::Copy(original) => {
                 self.copy_book(shelf, original, person, skill);
             }
+            WriteKind::Translate(original, to) => {
+                self.translate_book(shelf, original, to, title, person, skill);
+            }
             _ => {
                 let language = person.map_or(Folk::Men, |p| self.people.get(p).folk);
                 self.write_book(shelf, title, person, order.medium, language, words);
@@ -440,6 +465,7 @@ impl World {
                     WriteKind::Belief => (2, 0),
                     WriteKind::Map => (3, 0),
                     WriteKind::Copy(b) => (4, u64::from(b)),
+                    WriteKind::Translate(b, to) => (5, u64::from(b) << 4 | to as u64),
                 };
                 h.write(tag << 40 | id << 8 | o.medium as u64);
             }
