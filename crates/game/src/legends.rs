@@ -642,7 +642,7 @@ fn head(page: Page, names: &Names, known: &Known) -> Vec<Row> {
         Page::Of(Subject::Artifact(a)) => {
             unknown(names.people.lore.artifacts[usize::from(a)].name.clone())
         }
-        Page::Of(Subject::Book(b)) => book_head(names, b),
+        Page::Of(Subject::Book(b)) => book_head(names, known, b),
         Page::Of(Subject::Colony) => vec![heading("The colony")],
     }
 }
@@ -698,7 +698,7 @@ fn artifact_rows(
     })
 }
 
-fn book_head(names: &Names, id: u32) -> Vec<Row> {
+fn book_head(names: &Names, known: &Known, id: u32) -> Vec<Row> {
     let b = &names.people.lore.books[id as usize];
     let mut made = vec![plain(format!("A {}", b.medium.name()))];
     if let Some(author) = b.author {
@@ -711,8 +711,20 @@ fn book_head(names: &Names, id: u32) -> Vec<Row> {
         if n == 1 { "entry" } else { "entries" }
     )));
     let mut rows = vec![heading(b.title.clone()), made];
+    if let Some(from) = b.copy_of {
+        let title = names.people.lore.books[from as usize].title.clone();
+        rows.push(vec![plain("A copy of"), link(title, Subject::Book(from))]);
+    }
     if b.destroyed {
         rows.push(vec![plain("Destroyed.")]);
+    }
+    let entries = names.people.history.entries();
+    for what in &b.contents {
+        if let sim::Knowledge::History(i) = *what {
+            if let Some(entry) = entries.get(i as usize).filter(|e| known.sees(e)) {
+                rows.push(sentence_row(names, entry));
+            }
+        }
     }
     rows
 }

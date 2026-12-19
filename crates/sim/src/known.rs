@@ -50,17 +50,18 @@ impl Known {
         known
     }
 
-    /// Reads a whole book: every history entry it holds is told, with the
-    /// people, places, realms, works and beasts it names, and a map entry
+    /// Reads a whole book: every history entry it holds is told as the book
+    /// says it (a copyist's slip teaches the shown name, not the true
+    /// one), with the people, places, realms, works and beasts it names, and a map entry
     /// opens its site. Lore, belief and arcane entries are only noted for
     /// now; nothing reads books yet.
     pub fn learn_from_book(&mut self, names: &Names, id: BookId, book: &Book) {
-        for &what in &book.contents {
+        for (at, &what) in book.contents.iter().enumerate() {
             if !self.learned_from_books.contains(&(id, what)) {
                 self.learned_from_books.push((id, what));
             }
             match what {
-                Knowledge::History(i) => self.learn_entry(names, i as usize),
+                Knowledge::History(i) => self.learn_entry(names, i as usize, &book.swaps(at)),
                 Knowledge::Map(town) => self.learn_town(names, town),
                 Knowledge::Lore(_) | Knowledge::Belief(_) | Knowledge::Arcane(_) => {}
             }
@@ -76,12 +77,38 @@ impl Known {
         }
     }
 
-    fn learn_entry(&mut self, names: &Names, index: usize) {
+    /// Every subject of the same kind as `like` that is known, lowest id
+    /// first. Only people, places and realms have any.
+    pub fn known_like(&self, like: Subject) -> Vec<Subject> {
+        let ids =
+            |known: &[bool]| -> Vec<usize> { (0..known.len()).filter(|&i| known[i]).collect() };
+        match like {
+            Subject::Person(_) => ids(&self.people)
+                .into_iter()
+                .map(|i| Subject::Person(i as PersonId))
+                .collect(),
+            Subject::Place(_) => ids(&self.places)
+                .into_iter()
+                .map(|i| Subject::Place(i as SettlementId))
+                .collect(),
+            Subject::Realm(_) => ids(&self.realms)
+                .into_iter()
+                .map(|i| Subject::Realm(i as FactionId))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn learn_entry(&mut self, names: &Names, index: usize, swaps: &[(Subject, Subject)]) {
         let Some(entry) = names.people.history.entries().get(index) else {
             return;
         };
         for subject in entry.what.subjects() {
-            match subject {
+            let told = swaps
+                .iter()
+                .find(|(was, _)| *was == subject)
+                .map_or(subject, |&(_, shown)| shown);
+            match told {
                 Subject::Person(p) => self.people[p as usize] = true,
                 Subject::Place(p) => self.learn_town(names, p),
                 Subject::Realm(f) => self.realms[usize::from(f)] = true,
