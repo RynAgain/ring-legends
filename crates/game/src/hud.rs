@@ -147,6 +147,8 @@ pub(crate) struct Card {
     pub needs: [(Need, f32, &'static str); 3],
     pub bedroom: String,
     pub skills: String,
+    /// "Fame: 2 masterworks", or empty before the first.
+    pub fame: String,
     /// Attributes, personality and tastes in words.
     pub nature: String,
     /// Empty unless the debug toggle is on.
@@ -230,9 +232,22 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
             .strip_prefix("Skills: ")
             .unwrap_or(&skills)
             .to_string(),
+        fame: fame_line(world, c),
         nature: c.mind.words(),
         debug,
     })
+}
+
+/// How many masterworks they made, as the history tells it.
+fn fame_line(world: &World, c: &Citizen) -> String {
+    let made = c
+        .person
+        .map_or(0, |p| world.people().history.masterworks_by(p));
+    match made {
+        0 => String::new(),
+        1 => "Fame: 1 masterwork".to_string(),
+        n => format!("Fame: {n} masterworks"),
+    }
 }
 
 /// "Friends: A, B; rival: C; married to D", whichever there are.
@@ -309,6 +324,11 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         format!("{} {shape}", render::material_name(tile.material()))
     };
     s += &what;
+    if let Some(e) = world.engraving(p) {
+        s += &format!(", engraved ({}: {})", quality_name(e.quality), e.subject);
+    } else if world.engrave_marks().contains(&p) {
+        s += ", to be engraved";
+    }
     if world.stockpile().contains(&p) {
         s += ", stockpile";
     }

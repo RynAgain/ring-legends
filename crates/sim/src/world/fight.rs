@@ -267,6 +267,7 @@ impl World {
                     material,
                     quality,
                     brew: 0,
+                    maker: None,
                     at: r.pos,
                     carrier: None,
                 });

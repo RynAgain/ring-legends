@@ -665,6 +665,33 @@ fn rebuild(
         let mark = spawn_mark(&mut commands, landmark, window, zoom.0.is_some());
         commands.entity(map).add_child(mark);
     }
+    for (at, _) in overlay.beasts.iter().filter(|(at, _)| window.contains(*at)) {
+        let mark = spawn_lair(&mut commands, window, *at, zoom.0.is_some());
+        commands.entity(map).add_child(mark);
+    }
+}
+
+/// A megabeast's lair: a purple diamond.
+fn spawn_lair(commands: &mut Commands, window: Window, at: (u32, u32), big: bool) -> Entity {
+    let size: f32 = if big { 12.0 } else { 7.0 };
+    let centre = window.centre_px(at);
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(centre.x - size / 2.0),
+                top: Val::Px(centre.y - size / 2.0),
+                width: Val::Px(size),
+                height: Val::Px(size),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgb_u8(150, 40, 200)),
+            BorderColor::from(Color::WHITE),
+            UiTransform::from_rotation(Rot2::degrees(45.0)),
+            Mark,
+        ))
+        .id()
 }
 
 fn picture(

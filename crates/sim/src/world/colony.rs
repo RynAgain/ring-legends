@@ -111,6 +111,7 @@ impl World {
             craft: None,
             fell: None,
             clean: None,
+            engrave: None,
             carry: None,
             hunt: None,
             farm: None,

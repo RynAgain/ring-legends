@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::LifeStage;
+use crate::beast::{BEAST_NAMES, BeastKind, Megabeast};
 use crate::lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Ruin, War, Work};
 use crate::rule::Succeeded;
 use crate::settlement::{Faction, Relations};
@@ -49,7 +50,7 @@ impl<'a> Realms<'a> {
 }
 
 /// The steps of a year of deeds, in order; play runs one a tick.
-pub(crate) const STEPS: u8 = 8;
+pub(crate) const STEPS: u8 = 9;
 
 /// The random stream of one year's deeds, shared by all its steps.
 pub(crate) fn year_rng(history_seed: u64, year: i32) -> Rng {
@@ -59,6 +60,7 @@ pub(crate) fn year_rng(history_seed: u64, year: i32) -> Rng {
 /// One year of deeds. `seated` holds the rulers who took a seat this year
 /// and grows with any that take one because of what happens here.
 pub(super) fn year_of_deeds(atlas: &mut Atlas, mut seated: Vec<Succeeded>) {
+    wake_beasts(atlas);
     let mut realms = Realms::of(atlas);
     let mut rng = year_rng(realms.history_seed, realms.people.year);
     for step in 0..STEPS {
@@ -76,6 +78,7 @@ pub(crate) fn run_step(atlas: &mut Realms, step: u8, rng: &mut Rng, seated: &mut
         4 => make_works(atlas, rng),
         5 => move_works(atlas, rng),
         6 => rival_grudges(atlas, seated),
+        7 => ravage(atlas, rng),
         _ => choose_goals(atlas, rng),
     }
 }
@@ -761,5 +764,124 @@ fn move_works(atlas: &mut Realms, rng: &mut Rng) {
             }
             _ => {}
         }
+    }
+}
+
+// ---- megabeasts ----
+
+/// A lair is at least this many regions from every settlement and from
+/// every other lair.
+const LAIR_SPACE: u32 = 10;
+/// A beast will come down on a place this many regions from its lair.
+const BEAST_REACH: u32 = 20;
+/// Yearly odds that a beast of menace 10 falls on a place.
+const RAVAGE_ODDS: f32 = 0.03;
+
+fn beast_slots(atlas: &Atlas) -> u32 {
+    (atlas.size * atlas.size / 1500).clamp(2, 6)
+}
+
+fn cells_apart(a: (u32, u32), b: (u32, u32)) -> u32 {
+    a.0.abs_diff(b.0).max(a.1.abs_diff(b.1))
+}
+
+/// Each slot of a world holds one beast, which takes its lair in a year
+/// of its own, far from towns.
+fn wake_beasts(atlas: &mut Atlas) {
+    let year = atlas.people.year;
+    for slot in 0..beast_slots(atlas) {
+        let slot_hash = hash(atlas.history_seed, 62, i64::from(slot), 0);
+        if year != 5 + (slot_hash % 100) as i32 {
+            continue;
+        }
+        let mut rng = Rng::mixed(slot_hash);
+        let kind = BeastKind::ALL[rng.range_i32(0, BeastKind::ALL.len() as i32) as usize];
+        let Some(lair) = find_lair(atlas, &mut rng, kind) else {
+            continue;
+        };
+        let start = rng.range_i32(0, BEAST_NAMES.len() as i32) as usize;
+        let taken = |n: &str| atlas.people.lore.beasts.iter().any(|b| b.name == n);
+        let Some(name) = (0..BEAST_NAMES.len())
+            .map(|i| BEAST_NAMES[(start + i) % BEAST_NAMES.len()])
+            .find(|n| !taken(n))
+        else {
+            continue;
+        };
+        atlas.people.lore.beasts.push(Megabeast {
+            name: name.to_owned(),
+            kind,
+            lair,
+            woke: year,
+            kills: 0,
+        });
+        let beast = (atlas.people.lore.beasts.len() - 1) as u16;
+        atlas
+            .people
+            .history
+            .push(year, Happened::BeastWoke { beast });
+    }
+}
+
+fn find_lair(atlas: &Atlas, rng: &mut Rng, kind: BeastKind) -> Option<(u32, u32)> {
+    let biomes = kind.def().lairs;
+    (0..400).find_map(|_| {
+        let at = (
+            rng.range_i32(0, atlas.size as i32) as u32,
+            rng.range_i32(0, atlas.size as i32) as u32,
+        );
+        let fits = biomes.contains(&atlas.get(at.0, at.1).biome)
+            && atlas
+                .settlements
+                .iter()
+                .all(|s| cells_apart(at, (s.x, s.y)) >= LAIR_SPACE)
+            && atlas
+                .people
+                .lore
+                .beasts
+                .iter()
+                .all(|b| cells_apart(at, b.lair) >= LAIR_SPACE);
+        fits.then_some(at)
+    })
+}
+
+/// A beast now and then falls on the nearest living place in its reach and
+/// kills a few of its people, never a ruler.
+fn ravage(atlas: &mut Realms, rng: &mut Rng) {
+    let year = atlas.people.year;
+    for i in 0..atlas.people.lore.beasts.len() {
+        let beast = &atlas.people.lore.beasts[i];
+        let (lair, menace) = (beast.lair, f32::from(beast.kind.def().menace));
+        if !rng.chance(RAVAGE_ODDS * menace / 10.0) {
+            continue;
+        }
+        let Some(place) = (0..atlas.settlements.len() as SettlementId)
+            .filter(|&p| !atlas.people.lore.is_ruin(p))
+            .map(|p| {
+                let s = &atlas.settlements[usize::from(p)];
+                (cells_apart(lair, (s.x, s.y)), p)
+            })
+            .filter(|&(d, _)| d <= BEAST_REACH)
+            .min()
+            .map(|(_, p)| p)
+        else {
+            continue;
+        };
+        let pool = atlas.people.adults_at(Home::Town(place));
+        let n = rng.range_i32(1, 4) as usize;
+        let dead = pick_dead(atlas, rng, &pool, n);
+        if dead.is_empty() {
+            continue;
+        }
+        for &p in &dead {
+            atlas.people.end(p, Gone::Died);
+        }
+        atlas.people.lore.beasts[i].kills += dead.len() as u16;
+        let what = Happened::BeastRavaged {
+            beast: i as u16,
+            place,
+            fallen: dead.len() as u16,
+            named: dead.first().copied(),
+        };
+        atlas.people.history.push(year, what);
     }
 }

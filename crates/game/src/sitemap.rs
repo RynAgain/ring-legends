@@ -84,7 +84,7 @@ impl Layer {
             Layer::Trees => "Deeper green: more trees",
             Layer::Water => "Blue: river, lake or coast. Dark: dry",
             Layer::Warmth => "Blue: cold. Red: warm",
-            Layer::Danger => "Red: goblin warrens near. Green: far",
+            Layer::Danger => "Red: goblin warrens or beast lairs near. Green: far",
             Layer::Ley => "Brighter blue: stronger ley. Purple: corrupt",
         }
     }
@@ -100,16 +100,18 @@ pub enum Filter {
     Warm,
     FarFromGoblins,
     NearMen,
+    NearBeast,
 }
 
 impl Filter {
-    pub const ALL: [Filter; 6] = [
+    pub const ALL: [Filter; 7] = [
         Filter::Water,
         Filter::Ore,
         Filter::Trees,
         Filter::Warm,
         Filter::FarFromGoblins,
         Filter::NearMen,
+        Filter::NearBeast,
     ];
 
     pub fn name(self) -> &'static str {
@@ -120,6 +122,7 @@ impl Filter {
             Filter::Warm => "Warm",
             Filter::FarFromGoblins => "Far from goblins",
             Filter::NearMen => "Near Men",
+            Filter::NearBeast => "Near a beast lair",
         }
     }
 }
@@ -259,6 +262,8 @@ pub struct Overlay {
     near_town: Vec<Near>,
     near_men: Vec<Near>,
     near_goblin: Vec<Near>,
+    /// Where each megabeast lairs, and its title.
+    pub beasts: Vec<((u32, u32), String)>,
     /// `Atlas::map_stamp` of the world this was built from.
     pub stamp: u64,
 }
@@ -355,6 +360,13 @@ impl Overlay {
             near_town: nearest(&map, |s| !s.kind.is_goblin()),
             near_men: nearest(&map, men),
             near_goblin: nearest(&map, |s| s.kind.is_goblin()),
+            beasts: atlas
+                .people
+                .lore
+                .beasts
+                .iter()
+                .map(|b| (b.lair, b.title()))
+                .collect(),
             ground,
             stamp: atlas.map_stamp(),
             size: atlas.size,
@@ -386,6 +398,24 @@ impl Overlay {
         (y * self.size + x) as usize
     }
 
+    /// Regions to the nearest megabeast lair.
+    fn beast_apart(&self, cell: (u32, u32)) -> u32 {
+        self.beasts
+            .iter()
+            .map(|(at, _)| at.0.abs_diff(cell.0).max(at.1.abs_diff(cell.1)))
+            .min()
+            .unwrap_or(u32::MAX)
+    }
+
+    /// The lair a region is at, or within the window's reach of.
+    pub fn beast_near(&self, window: Window, cell: (u32, u32)) -> Option<&str> {
+        let reach = window.reach();
+        self.beasts
+            .iter()
+            .find(|(at, _)| at.0.abs_diff(cell.0).max(at.1.abs_diff(cell.1)) <= reach)
+            .map(|(_, title)| title.as_str())
+    }
+
     /// Whether a region fits one finder filter.
     fn fits(&self, cell: (u32, u32), filter: Filter) -> bool {
         let i = self.index(cell);
@@ -398,6 +428,7 @@ impl Overlay {
                 Filter::Warm => g.temperature >= WARM,
                 Filter::FarFromGoblins => self.near_goblin[i].is_none_or(|(d, _)| d >= FAR_DAYS),
                 Filter::NearMen => self.near_men[i].is_some_and(|(d, _)| d <= NEAR_DAYS),
+                Filter::NearBeast => self.beast_apart(cell) <= NEAR_BEAST,
             }
     }
 
@@ -473,7 +504,13 @@ impl Overlay {
 
     /// What pointing at a region tells: the landmark or else the realm.
     pub fn hover_line(&self, window: Window, cell: (u32, u32)) -> String {
-        self.line(self.landmark_near(window, cell), cell)
+        match (
+            self.landmark_near(window, cell),
+            self.beast_near(window, cell),
+        ) {
+            (None, Some(lair)) => format!("Lair of {lair}"),
+            (landmark, _) => self.line(landmark, cell),
+        }
     }
 
     /// The same for exactly one region, as the site panel gives it.
@@ -580,11 +617,15 @@ impl Overlay {
                 let near = self.near_goblin[i].map_or(0.0, |(d, _)| {
                     (1.0 - d as f32 / (FAR_DAYS + 5) as f32).clamp(0.0, 1.0)
                 });
-                (mix([40, 170, 70], [230, 40, 30], near), 0.65)
+                let lair = 1.0 - (self.beast_apart(cell) as f32 / NEAR_BEAST as f32).min(1.0);
+                (mix([40, 170, 70], [230, 40, 30], near.max(lair)), 0.65)
             }
         })
     }
 }
+
+/// Regions from a lair that count as near it.
+const NEAR_BEAST: u32 = 8;
 
 /// Share of the light a region keeps when the finder rules it out.
 const DIM: f32 = 0.3;
