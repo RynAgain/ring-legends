@@ -10,6 +10,8 @@ use crate::scroll::{self, Bar, Scroll, reconcile};
 use crate::{Screen, button_color, title};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -17,7 +19,6 @@ use sim::{
     Atlas, Entry, Happened, Holder, Home, Known, Names, Seg, SettlementId, SettlementKind, Subject,
     World, WorldMap,
 };
-use std::path::PathBuf;
 
 /// Records shown at once.
 const PAGE: usize = 14;
@@ -29,6 +30,106 @@ const ROW_PX: f32 = 20.0;
 const MAP_PANE: f32 = 320.0;
 /// Names listed for a person's children before "and more".
 const MOST_CHILDREN: usize = 10;
+/// Longest search the box takes.
+const MOST_QUERY: usize = 24;
+/// Width of the search box, in characters.
+const QUERY_WIDTH: usize = 24;
+
+/// The kind of a record, which gives its line a colour and a toggle.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Group {
+    War,
+    Rulers,
+    Works,
+    Beasts,
+    Colony,
+    Other,
+}
+
+impl Group {
+    pub const ALL: [Group; 6] = [
+        Group::War,
+        Group::Rulers,
+        Group::Works,
+        Group::Beasts,
+        Group::Colony,
+        Group::Other,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Group::War => "War",
+            Group::Rulers => "Rulers",
+            Group::Works => "Works",
+            Group::Beasts => "Beasts",
+            Group::Colony => "Colony",
+            Group::Other => "Other",
+        }
+    }
+
+    fn bit(self) -> u8 {
+        1 << Group::ALL.iter().position(|&g| g == self).unwrap_or(0)
+    }
+
+    /// The text colour of the group; none keeps the default.
+    pub fn color(self) -> Option<Color> {
+        match self {
+            Group::War => Some(Color::srgb(0.95, 0.42, 0.40)),
+            Group::Rulers => Some(Color::srgb(0.95, 0.80, 0.35)),
+            Group::Works => Some(Color::srgb(0.45, 0.65, 1.0)),
+            Group::Beasts => Some(Color::srgb(0.78, 0.58, 0.95)),
+            Group::Colony => Some(Color::srgb(0.50, 0.85, 0.50)),
+            Group::Other => None,
+        }
+    }
+}
+
+/// The group each kind of record belongs to, kept here so the sim knows
+/// nothing of colours.
+pub fn group_of(what: &Happened) -> Group {
+    match what {
+        Happened::WarDeclared { .. }
+        | Happened::Battle { .. }
+        | Happened::PeaceMade { .. }
+        | Happened::Ruined { .. }
+        | Happened::RaidSeen { .. }
+        | Happened::RaidArrived { .. }
+        | Happened::RaidLeft { .. } => Group::War,
+        Happened::RingPassed { .. }
+        | Happened::Crowned { .. }
+        | Happened::Succeeded { .. }
+        | Happened::Betrayal { .. } => Group::Rulers,
+        Happened::ArtifactMade { .. }
+        | Happened::ArtifactStolen { .. }
+        | Happened::ArtifactLost { .. }
+        | Happened::MasterworkMade { .. } => Group::Works,
+        Happened::BeastWoke { .. } | Happened::BeastRavaged { .. } => Group::Beasts,
+        Happened::Settled { .. }
+        | Happened::Founded { .. }
+        | Happened::CampFounded { .. }
+        | Happened::Reclaimed { .. }
+        | Happened::Moved { .. }
+        | Happened::RoadBuilt { .. }
+        | Happened::ColonyFounded { .. }
+        | Happened::TreatySigned { .. }
+        | Happened::TreatyEnded { .. } => Group::Colony,
+        Happened::Died { .. } => Group::Other,
+    }
+}
+
+const LINK_COLOR: Color = Color::srgb(0.60, 0.95, 0.95);
+const OFF_COLOR: Color = Color::srgb(0.45, 0.45, 0.50);
+
+/// The text colour a cell is drawn in; none keeps the default.
+pub fn tint(look: Look) -> Option<Color> {
+    match look {
+        Look::Event(g) => g.color(),
+        Look::Link => Some(LINK_COLOR),
+        Look::Chip(g, true) => g.color(),
+        Look::Chip(_, false) => Some(OFF_COLOR),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -51,6 +152,12 @@ pub enum Act {
     Earlier,
     Later,
     Latest,
+    /// Focuses the search box.
+    Focus,
+    /// Empties the search.
+    Clear,
+    /// Shows or hides one kind of record.
+    Toggle(Group),
     /// Leaves the viewer; the screen or panel it is in handles this.
     Close,
 }
@@ -62,6 +169,12 @@ pub enum Look {
     /// A name that opens a page.
     Link,
     Button,
+    /// Words of a record of this kind.
+    Event(Group),
+    /// A kind toggle, and whether the kind is shown.
+    Chip(Group, bool),
+    /// The search box, and whether it has the keys.
+    Field(bool),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -95,6 +208,12 @@ struct Frame {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct State {
     frames: Vec<Frame>,
+    /// What the search box holds.
+    query: String,
+    /// Whether typing goes to the search box.
+    focused: bool,
+    /// Bits of the kinds hidden from the years.
+    hidden: u8,
 }
 
 impl Default for State {
@@ -104,6 +223,9 @@ impl Default for State {
                 page: Page::Years,
                 scroll: 0,
             }],
+            query: String::new(),
+            focused: false,
+            hidden: 0,
         }
     }
 }
@@ -132,11 +254,27 @@ impl State {
     /// Carries out a click or key. `Close` is left to the caller.
     pub fn apply(&mut self, act: Act, names: &Names, colony: bool) {
         let top = |page| Frame { page, scroll: 0 };
+        if act != Act::Focus {
+            self.focused = false;
+        }
         match act {
-            Act::Go(page) if page != self.page() => self.frames.push(top(page)),
-            Act::Top(page) => self.frames = vec![top(page)],
+            Act::Go(page) if page != self.page() => {
+                self.clear_search();
+                self.frames.push(top(page));
+            }
+            Act::Top(page) => {
+                self.clear_search();
+                self.frames = vec![top(page)];
+            }
             Act::Back if self.frames.len() > 1 => {
+                self.clear_search();
                 self.frames.pop();
+            }
+            Act::Focus => self.focused = true,
+            Act::Clear => self.clear_search(),
+            Act::Toggle(group) => {
+                self.hidden ^= group.bit();
+                self.to_top();
             }
             Act::Earlier => self.scroll_by(-(PAGE as i32), names, colony),
             Act::Later => self.scroll_by(PAGE as i32, names, colony),
@@ -158,19 +296,117 @@ impl State {
     /// How many rows the list has and how many show at once.
     pub fn extent(&self, names: &Names, colony: bool) -> (usize, usize) {
         (
-            body(self.page(), names, &Known::of(names, colony)).len(),
+            body(
+                self.page(),
+                names,
+                &Known::of(names, colony),
+                &self.filter(),
+            )
+            .len(),
             PAGE,
         )
     }
 
     pub fn scroll_to(&mut self, row: usize, names: &Names, colony: bool) {
-        let most = body(self.page(), names, &Known::of(names, colony))
-            .len()
-            .saturating_sub(PAGE);
+        let most = body(
+            self.page(),
+            names,
+            &Known::of(names, colony),
+            &self.filter(),
+        )
+        .len()
+        .saturating_sub(PAGE);
         self.frames
             .last_mut()
             .expect("a page is always open")
             .scroll = row.min(most);
+    }
+
+    /// Whether typing goes to the search box.
+    pub fn typing(&self) -> bool {
+        self.focused
+    }
+
+    /// Whether there is a search to empty.
+    pub fn searching(&self) -> bool {
+        self.focused || !self.query.is_empty()
+    }
+
+    /// Takes the keys from the search box.
+    pub fn blur(&mut self) {
+        self.focused = false;
+    }
+
+    /// Empties the search and lets go of the keys.
+    pub fn clear_search(&mut self) {
+        self.query.clear();
+        self.focused = false;
+        self.to_top();
+    }
+
+    fn to_top(&mut self) {
+        self.frames
+            .last_mut()
+            .expect("a page is always open")
+            .scroll = 0;
+    }
+
+    /// A key typed into the search box: Enter lets go, Escape empties it.
+    pub fn type_key(&mut self, key: &KeyboardInput) {
+        if key.state != ButtonState::Pressed {
+            return;
+        }
+        match &key.logical_key {
+            Key::Enter => self.focused = false,
+            Key::Escape => self.clear_search(),
+            Key::Backspace => {
+                self.query.pop();
+                self.to_top();
+            }
+            _ => {
+                for c in key.text.iter().flat_map(|t| t.chars()) {
+                    if (c.is_ascii_graphic() || c == ' ') && self.query.len() < MOST_QUERY {
+                        self.query.push(c);
+                    }
+                }
+                self.to_top();
+            }
+        }
+    }
+
+    fn filter(&self) -> Filter {
+        Filter {
+            query: self.query.to_ascii_lowercase(),
+            hidden: if self.page() == Page::Years {
+                self.hidden
+            } else {
+                0
+            },
+        }
+    }
+
+    fn search_row(&self) -> Row {
+        let cursor = if self.focused { "_" } else { "" };
+        vec![
+            plain("Search:"),
+            Cell {
+                text: format!("{:<QUERY_WIDTH$}", format!("{}{cursor}", self.query)),
+                act: Some(Act::Focus),
+                look: Look::Field(self.focused),
+            },
+            button("Clear", Act::Clear),
+        ]
+    }
+
+    /// The kind toggles, which are also the colour key.
+    fn chip_row(&self) -> Row {
+        let mut row = vec![plain("Kinds:")];
+        row.extend(Group::ALL.iter().map(|&g| Cell {
+            text: g.name().into(),
+            act: Some(Act::Toggle(g)),
+            look: Look::Chip(g, self.hidden & g.bit() == 0),
+        }));
+        row
     }
 
     /// The place whose page is open, which gets a map beside it.
@@ -186,9 +422,16 @@ impl State {
     pub fn rows(&self, names: &Names, colony: bool) -> Vec<Row> {
         let page = self.page();
         let known = Known::of(names, colony);
-        let mut rows = vec![controls(self.frames.len() > 1)];
+        let mut rows = vec![controls(self.frames.len() > 1), self.search_row()];
+        if page == Page::Years {
+            rows.push(self.chip_row());
+        }
         rows.extend(head(page, names, &known));
-        let list = body(page, names, &known);
+        let filter = self.filter();
+        let list = body(page, names, &known, &filter);
+        if list.len() == 0 && filter.active() {
+            rows.push(vec![plain("No records match.")]);
+        }
         let from = self.here().scroll.min(list.len().saturating_sub(PAGE));
         let to = (from + PAGE).min(list.len());
         rows.extend(list.window(names, from, to));
@@ -315,14 +558,40 @@ fn realm_link(names: &Names, id: sim::FactionId) -> Cell {
 }
 
 fn sentence_row(names: &Names, entry: &Entry) -> Row {
+    let group = group_of(&entry.what);
     entry
         .sentence(names)
         .into_iter()
         .map(|Seg { text, link: to }| match to {
             Some(to) => link(text, to),
-            None => plain(text),
+            None => Cell {
+                look: Look::Event(group),
+                ..plain(text)
+            },
         })
         .collect()
+}
+
+/// What the search and the kind toggles let through.
+struct Filter {
+    /// Lower case; empty keeps everything.
+    query: String,
+    hidden: u8,
+}
+
+impl Filter {
+    fn active(&self) -> bool {
+        !self.query.is_empty() || self.hidden != 0
+    }
+
+    fn has(&self, row: &Row) -> bool {
+        self.query.is_empty() || text(row).to_ascii_lowercase().contains(&self.query)
+    }
+
+    fn keeps(&self, names: &Names, entry: &Entry) -> bool {
+        self.hidden & group_of(&entry.what).bit() == 0
+            && (self.query.is_empty() || self.has(&sentence_row(names, entry)))
+    }
 }
 
 /// The facts at the top of a page, before its list.
@@ -602,13 +871,30 @@ impl List<'_> {
     }
 }
 
-fn body<'a>(page: Page, names: &'a Names, known: &Known) -> List<'a> {
+fn body<'a>(page: Page, names: &'a Names, known: &Known, filter: &Filter) -> List<'a> {
+    let list = unfiltered(page, names, known, filter);
+    match list {
+        List::Rows(mut rows) => {
+            rows.retain(|r| filter.has(r));
+            List::Rows(rows)
+        }
+        records => records,
+    }
+}
+
+fn unfiltered<'a>(page: Page, names: &'a Names, known: &Known, filter: &Filter) -> List<'a> {
     let history = &names.people.history;
     match page {
-        Page::Years => List::Records(history.entries().iter().filter(|e| known.sees(e)).collect()),
+        Page::Years => List::Records(
+            history
+                .entries()
+                .iter()
+                .filter(|e| known.sees(e) && filter.keeps(names, e))
+                .collect(),
+        ),
         Page::Of(who) => {
             let mut about = history.about(who, |p| names.faction_of(p));
-            about.retain(|e| known.sees(e));
+            about.retain(|e| known.sees(e) && filter.keeps(names, e));
             List::Records(about)
         }
         Page::Realms => List::Rows(
@@ -783,23 +1069,25 @@ fn play_pane(
 /// A saved world being read from the title screen.
 #[derive(Resource)]
 pub struct Reading {
-    pub dir: PathBuf,
     pub atlas: Atlas,
     pub state: State,
+    /// The title page Close goes back to.
+    pub back: title::Page,
 }
 
 impl Reading {
-    pub fn new(dir: PathBuf, atlas: Atlas) -> Reading {
+    pub fn new(atlas: Atlas, back: title::Page) -> Reading {
         Reading {
-            dir,
             atlas,
             state: State::default(),
+            back,
         }
     }
 }
 
+/// A clickable cell, and whether it is lit like a pressed button.
 #[derive(Component)]
-struct Link(Act);
+struct Link(Act, bool);
 
 #[derive(Component)]
 struct Shelf;
@@ -859,6 +1147,7 @@ fn read(
     mouse: Res<ButtonInput<MouseButton>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut reading: ResMut<Reading>,
+    mut input: MessageReader<KeyboardInput>,
     mut links: Query<(&Hovered, &Link, &mut BackgroundColor)>,
     mut shelf: Query<(Entity, &mut Scroll), With<Shelf>>,
     mut shown: Local<Vec<Row>>,
@@ -870,20 +1159,33 @@ fn read(
 ) {
     let mut act = None;
     for (hovered, link, mut color) in &mut links {
-        *color = BackgroundColor(button_color(false, hovered.get()));
+        *color = BackgroundColor(button_color(link.1, hovered.get()));
         if hovered.get() && mouse.just_pressed(MouseButton::Left) {
             act = Some(link.0);
         }
     }
-    if keyboard.just_pressed(KeyCode::Escape) {
-        act = Some(if reading.state.can_back() {
+    let typing = reading.state.typing();
+    if typing {
+        for key in input.read() {
+            reading.state.type_key(key);
+        }
+    } else {
+        input.clear();
+    }
+    if mouse.just_pressed(MouseButton::Left) && act.is_none() {
+        reading.state.blur();
+    }
+    if keyboard.just_pressed(KeyCode::Escape) && !typing {
+        act = Some(if reading.state.searching() {
+            Act::Clear
+        } else if reading.state.can_back() {
             Act::Back
         } else {
             Act::Close
         });
     }
     if act == Some(Act::Close) {
-        commands.insert_resource(title::Return(title::Page::World(reading.dir.clone())));
+        commands.insert_resource(title::Return(reading.back.clone()));
         shown.clear();
         next.set(Screen::Title);
         return;
@@ -951,6 +1253,7 @@ fn draw_cell(commands: &mut Commands, cell: &Cell, first: bool) -> Entity {
             font_size: FontSize::Px(size),
             ..default()
         },
+        TextColor(tint(cell.look).unwrap_or(Color::WHITE)),
     );
     match cell.act {
         Some(act) => commands
@@ -961,7 +1264,7 @@ fn draw_cell(commands: &mut Commands, cell: &Cell, first: bool) -> Entity {
                     ..default()
                 },
                 BackgroundColor(button_color(false, false)),
-                Link(act),
+                Link(act, cell.look == Look::Field(true)),
             ))
             .with_child(text)
             .id(),
@@ -969,8 +1272,7 @@ fn draw_cell(commands: &mut Commands, cell: &Cell, first: bool) -> Entity {
     }
 }
 
-/// What the readers of this page see as its list, for tests and drawing.
-#[cfg(test)]
+/// A row as the reader sees it, which the search looks through.
 pub fn text(row: &Row) -> String {
     let mut out = String::new();
     for cell in row {

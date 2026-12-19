@@ -1516,6 +1516,8 @@ impl View {
             self.site_page = None;
         } else if self.world_page.is_some() {
             self.world_page = None;
+        } else if self.panel == Some(Panel::History) && self.legends.searching() {
+            self.legends.clear_search();
         } else if self.panel == Some(Panel::History) && self.legends.can_back() {
             self.legends.step_back();
         } else if self.panel.is_some() {
@@ -1945,6 +1947,7 @@ impl View {
             Action::ToggleBlueprint => self.blueprint,
             Action::ToggleBrush => self.brush,
             Action::Edit(field) => self.editing == Some(field),
+            Action::History(legends::Act::Focus) => self.legends.typing(),
             Action::ToggleHelp => self.help,
             Action::Toggle25d => self.deep,
             Action::Menu => self.menu,
@@ -3455,7 +3458,10 @@ fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
     }
     if let Action::History(act) = action {
         match act {
-            legends::Act::Close => view.panel = None,
+            legends::Act::Close => {
+                view.legends.clear_search();
+                view.panel = None;
+            }
             _ => view
                 .legends
                 .apply(act, &legends::names_of_world(&sim.world), true),
@@ -3591,6 +3597,7 @@ fn ui_buttons(
     }
     if mouse.just_pressed(MouseButton::Left) || mouse.just_pressed(MouseButton::Right) {
         view.editing = None;
+        view.legends.blur();
     }
     match clicked {
         Some(Action::ToTitle) => match sim.autosave() {
@@ -3617,6 +3624,13 @@ fn ui_buttons(
 /// Typing into a focused HUD field. Enter applies, Escape cancels.
 fn text_entry(mut input: MessageReader<KeyboardInput>, mut view: ResMut<View>, sim: Res<Sim>) {
     view.keys_taken = false;
+    if view.panel == Some(Panel::History) && view.site_page.is_none() && view.legends.typing() {
+        view.keys_taken = true;
+        for key in input.read() {
+            view.legends.type_key(key);
+        }
+        return;
+    }
     let Some(field) = view.editing else {
         input.clear();
         return;
@@ -5301,6 +5315,16 @@ fn history_rows(world: &World, view: &View) -> Vec<PanelRow> {
         .collect()
 }
 
+/// The colour of each cell of the history reader's rows.
+fn history_tints(world: &World, view: &View) -> Vec<Vec<Option<Color>>> {
+    let names = legends::names_of_world(world);
+    view.legends
+        .rows(&names, true)
+        .iter()
+        .map(|row| row.iter().map(|c| legends::tint(c.look)).collect())
+        .collect()
+}
+
 /// The cell text for a labor a citizen holds at `level`, or does not.
 fn work_cell_text(on: bool, level: u8) -> String {
     if on { level.to_string() } else { "-".into() }
@@ -5447,7 +5471,7 @@ fn side_panel(
     mut commands: Commands,
     sim: Res<Sim>,
     view: Res<View>,
-    mut shown: Local<(Option<Entity>, Vec<PanelRow>)>,
+    mut shown: Local<(Option<Entity>, Vec<PanelRow>, Vec<Vec<Option<Color>>>)>,
     mut panel: Query<&mut Node, With<SidePanel>>,
     mut list: Query<(Entity, &mut scroll::Scroll, &mut ScrollPosition), With<SideList>>,
 ) {
@@ -5482,7 +5506,12 @@ fn side_panel(
     if node.display != display {
         node.display = display;
     }
-    if shown.0 == Some(entity) && shown.1 == now {
+    let tints = if reading {
+        history_tints(&sim.world, &view)
+    } else {
+        Vec::new()
+    };
+    if shown.0 == Some(entity) && shown.1 == now && shown.2 == tints {
         return;
     }
     commands.entity(entity).despawn_related::<Children>();
@@ -5491,12 +5520,14 @@ fn side_panel(
             .iter()
             .enumerate()
             .map(|(j, (action, line))| {
+                let tint = tints.get(i).and_then(|r| r.get(j)).copied().flatten();
                 let text = (
                     Text::new(line.clone()),
                     TextFont {
                         font_size: FontSize::Px(if i == 0 { 15.0 } else { 14.0 }),
                         ..default()
                     },
+                    TextColor(tint.unwrap_or(Color::WHITE)),
                 );
                 let width = if row.len() > 1 && !reading {
                     Val::Px(if j == 0 {
@@ -5542,7 +5573,7 @@ fn side_panel(
             .id();
         commands.entity(entity).add_child(line);
     }
-    *shown = (Some(entity), now);
+    *shown = (Some(entity), now, tints);
 }
 
 #[cfg(test)]

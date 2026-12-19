@@ -17,8 +17,8 @@ pub enum Choice {
     Load(PathBuf, String),
     Open(Page),
     Settle(PathBuf),
-    /// Reads the world's history.
-    History(PathBuf),
+    /// Reads the world's history; Close returns to the page.
+    History(PathBuf, Page),
     Quit,
 }
 
@@ -26,6 +26,8 @@ pub enum Choice {
 pub enum Page {
     Main,
     Worlds,
+    /// The worlds whose history can be read, when there are several.
+    Histories,
     World(PathBuf),
     Credits,
 }
@@ -62,6 +64,17 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
             if !known.is_empty() {
                 out.push((Choice::Open(Page::Worlds), "Load".to_owned()));
             }
+            let mut readable = known.iter().filter(|k| k.has_map);
+            match (readable.next(), readable.next()) {
+                (Some(only), None) => out.push((
+                    Choice::History(only.dir.clone(), Page::Main),
+                    "History".to_owned(),
+                )),
+                (Some(_), Some(_)) => {
+                    out.push((Choice::Open(Page::Histories), "History".to_owned()));
+                }
+                _ => {}
+            }
             out.push((Choice::Open(Page::Credits), "Credits".to_owned()));
             out.push((Choice::Quit, "Quit".to_owned()));
             out
@@ -81,6 +94,17 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
             })
             .chain([(Choice::Open(Page::Main), "Back".to_owned())])
             .collect(),
+        Page::Histories => known
+            .iter()
+            .filter(|k| k.has_map)
+            .map(|k| {
+                (
+                    Choice::History(k.dir.clone(), Page::Histories),
+                    format!("{}, {}", k.name, ago(k.written)),
+                )
+            })
+            .chain([(Choice::Open(Page::Main), "Back".to_owned())])
+            .collect(),
         Page::Credits => vec![(Choice::Open(Page::Main), "Back".to_owned())],
         Page::World(dir) => {
             let Some(world) = known.iter().find(|k| &k.dir == dir) else {
@@ -89,7 +113,10 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
             let map = |choice, label: &str| world.has_map.then(|| (choice, label.to_owned()));
             map(Choice::Settle(dir.clone()), "New colony here")
                 .into_iter()
-                .chain(map(Choice::History(dir.clone()), "History"))
+                .chain(map(
+                    Choice::History(dir.clone(), Page::World(dir.clone())),
+                    "History",
+                ))
                 .chain(world.saves.iter().map(|s| {
                     (
                         Choice::Load(dir.clone(), s.name.clone()),
@@ -106,7 +133,7 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
 pub fn back(page: &Page) -> Option<Page> {
     match page {
         Page::Main => None,
-        Page::Worlds | Page::Credits => Some(Page::Main),
+        Page::Worlds | Page::Histories | Page::Credits => Some(Page::Main),
         Page::World(_) => Some(Page::Worlds),
     }
 }
@@ -295,9 +322,9 @@ fn click(
             }
             Err(e) => say(format!("Could not open the world: {e}")),
         },
-        Choice::History(dir) => match worlds::read(&dir) {
+        Choice::History(dir, from) => match worlds::read(&dir) {
             Ok(atlas) => {
-                commands.insert_resource(legends::Reading::new(dir, atlas));
+                commands.insert_resource(legends::Reading::new(atlas, from));
                 next.set(Screen::Legends);
             }
             Err(e) => say(format!("Could not open the world: {e}")),
@@ -361,6 +388,7 @@ mod tests {
             [
                 Choice::NewWorld,
                 Choice::Open(Page::Worlds),
+                Choice::History("Vaeth".into(), Page::Main),
                 credits,
                 Choice::Quit
             ],
@@ -393,7 +421,7 @@ mod tests {
             choices(&Page::World("Draen".into()), &known),
             [
                 Choice::Settle("Draen".into()),
-                Choice::History("Draen".into()),
+                Choice::History("Draen".into(), Page::World("Draen".into())),
                 Choice::Load("Draen".into(), "Kelmor auto".into()),
                 Choice::Load("Draen".into(), saves::QUICK.into()),
                 Choice::Open(Page::Worlds),
