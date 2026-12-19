@@ -354,7 +354,8 @@ impl Atlas {
                     (f.depth.1 * low as f32) as i32,
                 );
                 let (x, y) = (rng.range_i32(0, sx), rng.range_i32(0, sy));
-                let (lo, hi) = (lo, hi.min(rock_top(x, y)));
+                // Veins start in rock only, never in the deep realm's two levels.
+                let (lo, hi) = (lo.max(deep), hi.min(rock_top(x, y)));
                 let length = rng.range_i32(f.length.0, f.length.1);
                 if lo >= hi {
                     continue;
