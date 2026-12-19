@@ -50,16 +50,18 @@ pub enum Layer {
     Water,
     Warmth,
     Danger,
+    Ley,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 6] = [
+    pub const ALL: [Layer; 7] = [
         Layer::Realm,
         Layer::Ore,
         Layer::Trees,
         Layer::Water,
         Layer::Warmth,
         Layer::Danger,
+        Layer::Ley,
     ];
 
     pub fn name(self) -> &'static str {
@@ -70,6 +72,7 @@ impl Layer {
             Layer::Water => "Water",
             Layer::Warmth => "Warmth",
             Layer::Danger => "Danger",
+            Layer::Ley => "Ley",
         }
     }
 
@@ -82,6 +85,7 @@ impl Layer {
             Layer::Water => "Blue: river, lake or coast. Dark: dry",
             Layer::Warmth => "Blue: cold. Red: warm",
             Layer::Danger => "Red: goblin warrens near. Green: far",
+            Layer::Ley => "Brighter blue: stronger ley. Purple: corrupt",
         }
     }
 }
@@ -159,6 +163,8 @@ struct Ground {
     ore: u8,
     water: Water,
     temperature: i8,
+    ley: u8,
+    corruption: u8,
 }
 
 /// Days to the nearest settlement of a kind, and which it is.
@@ -340,6 +346,8 @@ impl Overlay {
                     ore: site.ore,
                     water: site.water,
                     temperature: atlas.get(x, y).temperature,
+                    ley: atlas.get(x, y).ley,
+                    corruption: atlas.get(x, y).corruption,
                 }
             })
             .collect();
@@ -562,6 +570,11 @@ impl Overlay {
             Layer::Warmth => {
                 let heat = ((f32::from(g.temperature) + 10.0) / 40.0).clamp(0.0, 1.0);
                 (mix([40, 100, 255], [255, 60, 40], heat), 0.65)
+            }
+            Layer::Ley => {
+                let ley = [40, 150, 255];
+                let tint = mix(ley, [170, 30, 200], f32::from(g.corruption) / 100.0);
+                (tint, 0.15 + 0.75 * f32::from(g.ley) / 100.0)
             }
             Layer::Danger => {
                 let near = self.near_goblin[i].map_or(0.0, |(d, _)| {

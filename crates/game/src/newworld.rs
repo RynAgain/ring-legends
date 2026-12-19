@@ -620,6 +620,8 @@ mod tests {
             biome: Biome::Forest,
             river: true,
             down: 0,
+            ley: 0,
+            corruption: 0,
         };
         assert_eq!(describe(&region), "Forest, 14 C, rain 62%, river");
         region.biome = Biome::Ocean;

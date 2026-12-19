@@ -96,6 +96,10 @@ pub struct Region {
     pub river: bool,
     /// The cell this one drains into; ocean cells drain into themselves.
     pub down: u32,
+    /// Ley strength, 0 to 100 (see `ley.rs`).
+    pub ley: u8,
+    /// Corruption, 0 to 100; never on water.
+    pub corruption: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -119,6 +123,10 @@ pub struct Atlas {
     pub first_elven_king: Option<crate::PersonId>,
     /// Roads built over the years of history, oldest first (see 14).
     pub roads: Vec<crate::road::Road>,
+    /// Where the ley gathers, and the lines joining the strong ones (nodes
+    /// by index). Land seed only.
+    pub ley_nodes: Vec<crate::ley::LeyNode>,
+    pub ley_lines: Vec<[u32; 2]>,
 }
 
 /// What a site to settle offers, from its region and the ones around it.
@@ -213,8 +221,11 @@ impl Atlas {
                 biome,
                 river: !biome.is_water() && flow[i] >= river_flow,
                 down: down[i],
+                ley: 0,
+                corruption: 0,
             });
         }
+        let (ley_nodes, ley_lines) = crate::ley::grow(seed, size, &mut regions);
         let mut atlas = Atlas {
             seed,
             history_seed: 0,
@@ -228,6 +239,8 @@ impl Atlas {
             people: Register::default(),
             first_elven_king: None,
             roads: Vec::new(),
+            ley_nodes,
+            ley_lines,
         };
         let mut towns = place_towns(&atlas);
         let (mut factions, relations) = form_factions(seed, &mut towns);
