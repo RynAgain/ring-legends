@@ -136,10 +136,24 @@ impl Item {
 }
 
 /// One piece a raider carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Gear {
     pub kind: ItemKind,
     pub material: MaterialId,
+}
+
+/// A material as an adjective for a weapon, as the combat log says it.
+pub fn gear_word(material: MaterialId) -> &'static str {
+    match material {
+        m::WOOD => "wooden",
+        m::LEATHER => "leather",
+        m::CLOTH => "cloth",
+        m::SILVER => "silver",
+        m::GOLD => "gold",
+        m::METAL => "metal",
+        m::MYTHRIL => "mythril",
+        _ => "plain",
+    }
 }
 
 /// What a raider carries when the colony it comes against is worth

@@ -203,7 +203,12 @@ impl World {
 
     /// Within range on the same level, with no wall on the line between.
     fn in_shot(&self, from: Pos, to: Pos) -> bool {
-        if from.z != to.z || chebyshev(from, to) > SHOT_RANGE {
+        self.clear_line(from, to, SHOT_RANGE)
+    }
+
+    /// Within `range` on the same level, with no wall on the line between.
+    pub(super) fn clear_line(&self, from: Pos, to: Pos, range: i32) -> bool {
+        if from.z != to.z || chebyshev(from, to) > range {
             return false;
         }
         let (dx, dy) = (to.x - from.x, to.y - from.y);

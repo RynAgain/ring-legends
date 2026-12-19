@@ -1,6 +1,7 @@
 mod animals;
 mod arms;
 mod background;
+mod blows;
 mod body;
 mod bonds;
 mod build;
@@ -53,6 +54,7 @@ mod wells;
 mod word;
 mod writing;
 
+pub use blows::{BOW_RANGE, DOWN_AT, LOG_CAP, QUIVER};
 pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
 pub use petitions::{PETITION_DAYS, Petition, Reason, TURN_AWAY_STANDING};
 pub use raid::{
@@ -603,6 +605,8 @@ pub struct World {
     raiders: Store<Raider>,
     /// Raid parties that have walked onto the map.
     bands: Vec<Band>,
+    /// One plain line per blow struck, the latest [`LOG_CAP`].
+    combat_log: std::collections::VecDeque<String>,
     /// Value of the loot each warring settlement has carried home.
     plunder: BTreeMap<SettlementId, u64>,
     /// Loot on its way home with a returning raid party.
@@ -713,6 +717,7 @@ impl World {
             raid: false,
             raiders: Store::new(),
             bands: Vec::new(),
+            combat_log: std::collections::VecDeque::new(),
             plunder: BTreeMap::new(),
             road_loot: BTreeMap::new(),
             raid_rest: BTreeMap::new(),
@@ -2098,11 +2103,19 @@ impl World {
             h.pos(r.pos);
             h.write(u64::from(r.person));
             h.write(u64::from(r.band));
-            h.write(u64::from(r.health));
+            h.write(r.body.hash_word());
+            h.write(u64::from(r.ammo));
+            for g in &r.gear {
+                h.write(g.kind as u64 | u64::from(g.material) << 16);
+            }
             h.write(r.path.len() as u64);
             h.write(u64::from(r.move_cooldown));
             h.write(u64::from(r.leaving));
             h.write(r.loot.map_or(0, |l| 1 + l.value()));
+        }
+        h.write(self.combat_log.len() as u64);
+        for byte in self.combat_log.back().map_or(&[][..], |l| l.as_bytes()) {
+            h.write(u64::from(*byte));
         }
         for b in &self.bands {
             h.write(u64::from(b.party));

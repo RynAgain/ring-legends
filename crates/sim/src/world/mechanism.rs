@@ -645,11 +645,9 @@ impl World {
         for id in raiders {
             let band = self.raiders.get(id).expect("live").band;
             self.band_hurt_at(band, &[p]);
-            let r = self.raiders.get_mut(id).expect("live");
-            r.health = r.health.saturating_sub(TRAP_DAMAGE);
-            if r.health == 0 {
-                self.slay_raider(id);
-            }
+            let half = TRAP_DAMAGE / 2;
+            self.wound_raider(id, BodyPart::Leg, Wound::Break, half);
+            self.wound_raider(id, BodyPart::Leg, Wound::Cut, half);
         }
     }
 
@@ -781,7 +779,7 @@ mod tests {
     }
 
     fn raider_health(w: &World) -> u8 {
-        w.raiders.iter().next().expect("a raider").1.health
+        w.raiders.iter().next().expect("a raider").1.health()
     }
 
     /// A raider on a trap.
@@ -845,7 +843,7 @@ mod tests {
     fn a_trap_can_kill_a_hurt_raider() {
         let (mut w, _) = trapped();
         let id = w.raiders.iter().next().unwrap().0;
-        w.raiders.get_mut(id).unwrap().health = TRAP_DAMAGE;
+        w.raiders.get_mut(id).unwrap().set_health(TRAP_DAMAGE);
         w.spring_traps();
         assert!(w.raiders.is_empty());
         assert!(
