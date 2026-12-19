@@ -558,12 +558,32 @@ impl World {
                 self.band_hurt_at(band, zone);
                 self.slay_raider(*id);
             }
-            if !folk.is_empty() || !raiders.is_empty() {
-                dead += (folk.len() + raiders.len()) as u16;
+            let beasts = self.crush_monsters(q);
+            if !folk.is_empty() || !raiders.is_empty() || beasts > 0 {
+                dead += (folk.len() + raiders.len()) as u16 + beasts;
                 self.add_gore(q);
             }
         }
         dead
+    }
+
+    /// Crushes the monsters on a tile; they are buried on their next turn.
+    fn crush_monsters(&mut self, q: Pos) -> u16 {
+        let mut hit = 0;
+        for m in self.monsters.list.iter_mut().filter(|m| m.pos == q) {
+            m.body.hurt_part(BodyPart::Torso, Wound::Break, m.size);
+            hit += 1;
+        }
+        hit
+    }
+
+    /// A trap breaks and cuts a leg of every monster on the tile.
+    fn trap_monsters(&mut self, p: Pos) {
+        let half = TRAP_DAMAGE / 2;
+        for m in self.monsters.list.iter_mut().filter(|m| m.pos == p) {
+            m.body.hurt_part(BodyPart::Leg, Wound::Break, half);
+            m.body.hurt_part(BodyPart::Leg, Wound::Cut, half);
+        }
     }
 
     fn add_gore(&mut self, p: Pos) {
@@ -649,6 +669,7 @@ impl World {
             self.wound_raider(id, BodyPart::Leg, Wound::Break, half);
             self.wound_raider(id, BodyPart::Leg, Wound::Cut, half);
         }
+        self.trap_monsters(p);
     }
 
     /// Fires every trap no lever drives that a raider stands on.
@@ -660,6 +681,7 @@ impl World {
             .raiders
             .iter()
             .map(|(_, r)| r.pos)
+            .chain(self.monsters.list.iter().map(|m| m.pos))
             .filter(|p| matches!(self.mechs.get(p), Some(Mech::Trap(_))))
             .collect();
         for p in stepped {

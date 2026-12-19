@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 use super::animals::{AnimalId, Species};
 use super::arms::{ArmsCategory, Effect, Slot};
+use super::blows::QUIVER;
 use super::{AlertLevel, CitizenId, ItemId, ItemKind, RaiderId, World, ZoneKind};
 use crate::{BodyPart, LifeStage, MaterialId, Pos, Quality, Rng, Wound};
 
@@ -29,6 +30,8 @@ const STAND_TICKS: u16 = 150;
 pub const SQUAD_FLEE_AT: u8 = 8;
 /// Ticks between a war animal's bites.
 const BITE_TICKS: u64 = 10;
+/// A bow wearer with fewer arrows than this goes to fetch more.
+const REFILL_BELOW: u8 = 6;
 const PATROL_SALT: u64 = 0x2b99_a3c1_6d0f_4e57;
 
 /// The slots a loadout names, in the order they are shown.
@@ -174,6 +177,8 @@ pub enum Duty {
 pub struct Arms {
     pub worn: Vec<Worn>,
     pub duty: Option<Duty>,
+    /// Arrows in the quiver of a worn bow.
+    pub ammo: u8,
 }
 
 /// Damage points of a bite.
@@ -228,7 +233,10 @@ impl World {
             .raiders
             .iter()
             .find(|(_, r)| {
-                r.pos.z == at.z && (r.pos.x - at.x).abs() <= 1 && (r.pos.y - at.y).abs() <= 1
+                !self.raider_hidden(r.band)
+                    && r.pos.z == at.z
+                    && (r.pos.x - at.x).abs() <= 1
+                    && (r.pos.y - at.y).abs() <= 1
             })
             .map(|(id, _)| id);
         let order = raider.map_or(Order::Move(at), Order::Kill);
@@ -279,7 +287,14 @@ impl World {
         let mut out = std::collections::BTreeMap::new();
         for s in &self.squads {
             let target = match s.order {
-                Some(Order::Kill(r)) if self.raiders.get(r).is_some() => Some(r),
+                Some(Order::Kill(r))
+                    if self
+                        .raiders
+                        .get(r)
+                        .is_some_and(|x| !self.raider_hidden(x.band)) =>
+                {
+                    Some(r)
+                }
                 _ => None,
             };
             for &m in &s.members {
@@ -470,8 +485,15 @@ impl World {
         let c = self.citizens.get(cid).expect("live");
         let (at, mut path) = (c.pos, Vec::new());
         let bow = c.arms.worn.iter().any(|w| w.kind == ItemKind::Bow);
+        let low = c.arms.ammo < REFILL_BELOW;
         if squad.equipping
             && let Some(duty) = self.fetch_duty(&squad, cid, claimed)
+        {
+            return Some(duty);
+        }
+        if bow
+            && low
+            && let Some(duty) = self.arrow_duty(cid, claimed)
         {
             return Some(duty);
         }
@@ -524,6 +546,60 @@ impl World {
                     .zone_at(p)
                     .is_some_and(|(_, z)| z.kind == ZoneKind::ArcheryRange)
         })
+    }
+
+    /// A trip to the nearest free arrow in a stockpile or armory.
+    fn arrow_duty(&self, cid: CitizenId, claimed: &mut BTreeSet<ItemId>) -> Option<Duty> {
+        let start = self.citizens.get(cid).expect("live").pos;
+        let used = self.items_in_use();
+        let found = self
+            .items
+            .iter()
+            .filter(|(id, i)| {
+                i.kind == ItemKind::Arrow
+                    && i.carrier.is_none()
+                    && !used.contains(id)
+                    && !claimed.contains(id)
+                    && self.arrow_store(i.at)
+            })
+            .filter(|(_, i)| self.connected(start, i.at))
+            .min_by_key(|(id, i)| ((i.at.x - start.x).abs() + (i.at.y - start.y).abs(), *id));
+        let (item, at) = found.map(|(id, i)| (id, i.at))?;
+        claimed.insert(item);
+        Some(Duty::Fetch { item, at })
+    }
+
+    fn arrow_store(&self, p: Pos) -> bool {
+        self.stockpile.contains(&p)
+            || self
+                .zone_at(p)
+                .is_some_and(|(_, z)| z.kind == ZoneKind::Armory)
+    }
+
+    /// Fills the quiver from the free arrows on the tile, up to [`QUIVER`].
+    fn take_arrows(&mut self, cid: CitizenId, at: Pos) {
+        let used = self.items_in_use();
+        let free: Vec<ItemId> = self
+            .items_at(at)
+            .iter()
+            .copied()
+            .filter(|&id| {
+                !used.contains(&id)
+                    && self
+                        .items
+                        .get(id)
+                        .is_some_and(|i| i.kind == ItemKind::Arrow && i.carrier.is_none())
+            })
+            .collect();
+        for id in free {
+            let have = self.citizens.get(cid).expect("live").arms.ammo;
+            if have >= QUIVER {
+                break;
+            }
+            self.lift_item(id);
+            self.items.remove(id);
+            self.citizens.get_mut(cid).expect("live").arms.ammo = have + 1;
+        }
     }
 
     /// A trip to the nearest free piece the loadout lacks.
@@ -656,7 +732,13 @@ impl World {
                     .get(item)
                     .is_some_and(|i| i.at == at && i.carrier.is_none())
                     && self.items_at(at).contains(&item);
-                if here {
+                let arrow = self
+                    .items
+                    .get(item)
+                    .is_some_and(|i| i.kind == ItemKind::Arrow);
+                if here && arrow {
+                    self.take_arrows(cid, at);
+                } else if here {
                     self.lift_item(item);
                     let i = self.items.remove(item).expect("live");
                     self.citizens

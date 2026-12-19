@@ -15,7 +15,7 @@ use crate::{Attribute, BodyPart, Death, MaterialId, Pos, Rng, Wound};
 pub const LOG_CAP: usize = 200;
 /// Tiles a bow shoots across.
 pub const BOW_RANGE: i32 = 8;
-/// Arrows a raider with a bow carries.
+/// Arrows a raider with a bow carries, and the most a citizen's quiver holds.
 pub const QUIVER: u8 = 12;
 /// A raider with this much harm is down: they stop fighting and run.
 pub const DOWN_AT: u8 = 3;
@@ -237,7 +237,7 @@ impl World {
             .and_then(|k| self.items.get(k.item));
         let worn = c.map(|c| c.arms.worn.as_slice()).unwrap_or_default();
         let ammo = if worn.iter().any(|w| w.kind == ItemKind::Bow) {
-            QUIVER
+            c.map_or(0, |c| c.arms.ammo)
         } else {
             0
         };
@@ -282,6 +282,9 @@ impl World {
                 Who::Citizen(id) => {
                     if let Some(c) = self.citizens.get_mut(id) {
                         c.skills.practice_fighting();
+                        if strike.shot {
+                            c.arms.ammo = c.arms.ammo.saturating_sub(1);
+                        }
                     }
                 }
                 Who::Raider(id) => {

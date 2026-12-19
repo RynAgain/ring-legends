@@ -186,7 +186,9 @@ impl World {
 
     /// Whether any raider is in sight of `at`.
     pub(super) fn raider_near(&self, at: Pos) -> bool {
-        self.raiders.iter().any(|(_, r)| near(at, r.pos))
+        self.raiders
+            .iter()
+            .any(|(_, r)| !self.raider_hidden(r.band) && near(at, r.pos))
     }
 
     /// A citizen up a tree stays there while raiders are about, leaving
@@ -477,7 +479,11 @@ impl World {
 
     /// More than twice as many defenders as raiders in sight.
     fn outnumbered(&self, at: Pos) -> bool {
-        let raiders = self.raiders.iter().filter(|(_, r)| near(at, r.pos)).count();
+        let raiders = self
+            .raiders
+            .iter()
+            .filter(|(_, r)| !self.raider_hidden(r.band) && near(at, r.pos))
+            .count();
         let defenders = self
             .citizens
             .iter()
