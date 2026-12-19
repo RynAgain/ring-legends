@@ -359,7 +359,7 @@ impl World {
 
     pub(super) fn add_site(&mut self, p: Pos, piece: Piece) {
         let wet = piece != Piece::Furniture(Furniture::Well) || self.well_fits(p);
-        let held = piece != Piece::Floor || self.floor_held(p);
+        let held = piece != Piece::Floor || self.floor_held(p) || self.replacing.contains(&p);
         if wet && held && self.fits_site(p, piece) {
             self.sites.insert(
                 p,
@@ -372,6 +372,41 @@ impl World {
                 },
             );
             self.rooms_version += 1;
+        }
+    }
+
+    /// The wall and floor tiles of the area that were planned to be swapped.
+    pub fn replacing(&self) -> &std::collections::BTreeSet<Pos> {
+        &self.replacing
+    }
+
+    /// A wall site on every wall and a floor site on every floor of the
+    /// area that has no plan yet. Builders bring the new material to the
+    /// tile, and the old wall or floor is swapped out when it is there.
+    pub(super) fn plan_replace(&mut self, area: Area) {
+        let Some(area) = area.clamped(self.map.size()) else {
+            return;
+        };
+        for p in area.positions() {
+            let Some(tile) = self.map.get(p).filter(|t| t.revealed()) else {
+                continue;
+            };
+            let piece = match tile.shape() {
+                Shape::Wall => Piece::Wall,
+                Shape::Floor => Piece::Floor,
+                _ => continue,
+            };
+            if self.job_at.contains_key(&p)
+                || self.planned_sites.contains_key(&p)
+                || self.in_stairwell(p)
+            {
+                continue;
+            }
+            self.replacing.insert(p);
+            self.add_site(p, piece);
+            if !self.sites.contains_key(&p) {
+                self.replacing.remove(&p);
+            }
         }
     }
 
@@ -421,6 +456,7 @@ impl World {
             self.drop_build(cid);
         }
         self.sites.remove(&p);
+        self.replacing.remove(&p);
         self.rooms_version += 1;
         for (m, amount) in BUILD_MATERIALS.into_iter().zip(site.delivered) {
             self.drop_goods(p, m, amount);
@@ -772,7 +808,10 @@ impl World {
                 }
                 let (piece, item, delivered) = (site.piece, site.item, site.delivered);
                 let floor = super::floor::floor_material(site);
-                if piece == Piece::Floor && !self.floor_held(build.site) {
+                if piece == Piece::Floor
+                    && !self.floor_held(build.site)
+                    && !self.replacing.contains(&build.site)
+                {
                     self.drop_site(build.site);
                     return;
                 }
@@ -783,6 +822,7 @@ impl World {
                     return;
                 }
                 let landing = match piece {
+                    Piece::Wall if self.replacing.contains(&build.site) => None,
                     Piece::Wall if build.up.is_some() => build.up,
                     Piece::Wall | Piece::Mechanism(MechKind::Piston) => {
                         match self.landing_beside(build.site) {
@@ -801,6 +841,7 @@ impl World {
                     | Piece::Ramp => None,
                 };
                 self.sites.remove(&build.site);
+                let replaced = self.replacing.remove(&build.site);
                 self.rooms_version += 1;
                 self.citizens.get_mut(cid).expect("live").build = None;
                 match piece {
@@ -812,12 +853,20 @@ impl World {
                             self.placed.insert(build.site, item);
                         }
                     }
+                    Piece::Wall if replaced => {
+                        self.swap_wall(build.site, at, most_of(delivered));
+                    }
                     Piece::Wall => self.raise_wall(
                         build.site,
                         landing.expect("found above"),
                         most_of(delivered),
                     ),
-                    Piece::Floor => self.lay_floor(build.site, floor),
+                    Piece::Floor => {
+                        if replaced {
+                            self.drop_old_floor(build.site);
+                        }
+                        self.lay_floor(build.site, floor);
+                    }
                     Piece::Stair | Piece::Ramp => {
                         let shape = if piece == Piece::Stair {
                             Shape::Stair
@@ -928,6 +977,27 @@ impl World {
         self.map.set(p, Tile::new(made, shape));
         self.reach.link(&self.map, p);
         self.reach_version += 1;
+    }
+
+    /// Swaps the wall at `p` for one of `made`. What the old wall yields
+    /// drops at `at`, where the builder stands.
+    fn swap_wall(&mut self, p: Pos, at: Pos, made: MaterialId) {
+        let old = self.map.get(p).expect("sites are inside the map");
+        if let Some(goods) = material::dug(old.material()) {
+            self.drop_goods(at, goods, 1);
+        }
+        self.map
+            .set(p, Tile::new(made, Shape::Wall).with_revealed(true));
+        self.reach_version += 1;
+    }
+
+    /// Drops the old floor at `p` as goods when it was built of a building
+    /// material, before a new one is laid.
+    fn drop_old_floor(&mut self, p: Pos) {
+        let old = self.map.get(p).expect("sites are inside the map");
+        if BUILD_MATERIALS.contains(&old.material()) {
+            self.drop_goods(p, old.material(), 1);
+        }
     }
 
     /// Turns the floor at `p` into a wall of `made`. Anyone on it steps to

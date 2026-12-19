@@ -535,7 +535,12 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (None, _) => format!("{} of {} brought", site.brought(), site.piece.units()),
         };
         s += &format!(
-            ", {} to build ({brought}: {}{})",
+            ", {}{} to build ({brought}: {}{})",
+            if world.replacing().contains(&p) {
+                "swap for new "
+            } else {
+                ""
+            },
             piece_name(site.piece),
             cost_text(site.piece),
             if site.builder.is_some() {

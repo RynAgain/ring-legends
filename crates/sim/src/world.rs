@@ -469,6 +469,9 @@ pub struct World {
     planned_sites: BTreeMap<Pos, Furniture>,
     /// Stairwells being made: bottom tile to the highest level.
     wells: BTreeMap<Pos, i32>,
+    /// Wall and floor sites over an existing wall or floor, which the
+    /// builder swaps for a new one once the new material is at the tile.
+    replacing: BTreeSet<Pos>,
     #[serde(skip)]
     scratch_path: Vec<Pos>,
     pending: Vec<Command>,
@@ -573,6 +576,7 @@ impl World {
             water: water::Water::default(),
             planned_sites: BTreeMap::new(),
             wells: BTreeMap::new(),
+            replacing: BTreeSet::new(),
             mechs: BTreeMap::new(),
             gore: BTreeMap::new(),
             scrub: BTreeSet::new(),
@@ -850,6 +854,7 @@ impl World {
                 self.plan(area, Piece::Furniture(furniture))
             }
             Command::PlanWall { area } => self.plan(area, Piece::Wall),
+            Command::PlanReplace { area } => self.plan_replace(area),
             Command::PlanFloor { area } => self.plan(area, Piece::Floor),
             Command::PlanStairwell { area } => self.plan_stairwell(area),
             Command::SwapSlopes { area } => self.swap_slopes(area),
@@ -1003,6 +1008,7 @@ impl World {
             || !order.kind.can_dig(tile.shape())
             || self.mechs.contains_key(&p)
             || self.in_piston_zone(p)
+            || self.replacing.contains(&p)
         {
             return false;
         }
@@ -2207,6 +2213,9 @@ impl World {
         for (&bottom, &top) in &self.wells {
             h.pos(bottom);
             h.write(top as u64);
+        }
+        for &p in &self.replacing {
+            h.pos(p);
         }
         for (id, j) in self.jobs.iter() {
             h.write(u64::from(id.index()));

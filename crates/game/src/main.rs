@@ -89,6 +89,8 @@ enum Tool {
     Build(Piece),
     /// Turns stairs into ramps and ramps into stairs.
     Convert,
+    /// Swaps the walls and floors dragged over for new ones.
+    Replace,
     /// Draws a bedroom or dormitory, or clears zones when `None`.
     Zone(Option<ZoneKind>),
     /// Marks trees for felling, or unmarks them when false.
@@ -179,6 +181,7 @@ impl Tool {
             Tool::Build(Piece::Floor) => "Build: floor or roof",
             Tool::Build(Piece::Stair) => "Build: stairwell",
             Tool::Convert => "Swap stair and ramp",
+            Tool::Replace => "Replace wall or floor",
             Tool::Build(Piece::Ramp) => "Build: ramp",
             Tool::Build(Piece::Mechanism(MechKind::Lever)) => "Build: lever",
             Tool::Build(Piece::Mechanism(MechKind::Bridge)) => "Build: bridge",
@@ -321,6 +324,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Build(Piece::Stair), "Stair"),
             (Tool::Build(Piece::Ramp), "Ramp"),
             (Tool::Convert, "Swap"),
+            (Tool::Replace, "Replace"),
             (shop(WorkshopKind::Stonecutter), "Stonecutter"),
             (shop(WorkshopKind::Smelter), "Smelter"),
             (shop(WorkshopKind::Carpenter), "Carpenter"),
@@ -389,7 +393,7 @@ fn tool_group(tool: Tool) -> &'static str {
         Tool::Build(Piece::Furniture(Furniture::Workshop(_))) => "Workshops",
         Tool::Build(Piece::Furniture(_)) => "Furniture",
         Tool::Build(Piece::Mechanism(_)) => "Mechanisms",
-        Tool::Build(_) | Tool::Convert => "Structure",
+        Tool::Build(_) | Tool::Convert | Tool::Replace => "Structure",
         Tool::Fell(_) | Tool::Clean(_) => "Work",
         Tool::Prioritize | Tool::Activate | Tool::Cancel => "Plans",
     }
@@ -1442,6 +1446,7 @@ impl View {
                 area: self.well_area(area),
             },
             Tool::Convert => Command::SwapSlopes { area },
+            Tool::Replace => Command::PlanReplace { area },
             Tool::Build(Piece::Ramp) => Command::PlanRamp { area },
             Tool::Build(Piece::Mechanism(kind)) => Command::PlanMechanism { area, kind },
             Tool::Zone(zone) => Command::SetZone { area, zone },
