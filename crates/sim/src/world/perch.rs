@@ -330,4 +330,35 @@ mod tests {
         );
         assert_eq!(copy.state_hash(), w.state_hash());
     }
+
+    #[test]
+    fn a_climber_one_level_up_is_already_out_of_reach() {
+        let low = Perch {
+            height: CLIMB_TICKS,
+            down: false,
+        };
+        assert!(low.out_of_reach());
+        assert!(
+            !Perch {
+                height: CLIMB_TICKS - 1,
+                down: false
+            }
+            .out_of_reach()
+        );
+    }
+
+    #[test]
+    fn nobody_runs_to_a_tree_that_is_too_far_away() {
+        let mut w = scene(1, 1);
+        let far = Pos::new(M - 4 + FLEE_TREE_STEPS as i32 + 3, M + 3, Z);
+        w.plant_tree(far, true);
+        let cid = citizen(&w);
+        let raiders: Vec<Pos> = w.raiders.iter().map(|(_, r)| r.pos).collect();
+        assert!(!w.flee_to_tree(cid, &raiders));
+        assert!(w.citizens.get(cid).expect("live").path.is_empty());
+        let near = Pos::new(M - 4, M + 2, Z);
+        w.plant_tree(near, true);
+        assert!(w.flee_to_tree(cid, &raiders));
+        assert_eq!(w.citizens.get(cid).expect("live").path.first(), Some(&near));
+    }
 }
