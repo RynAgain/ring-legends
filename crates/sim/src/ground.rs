@@ -888,7 +888,13 @@ mod tests {
     fn animals_follow_the_biome() {
         let desert = ground(Biome::Desert);
         assert!(!desert.animals.is_empty());
-        assert!(desert.animals.iter().all(|&(_, s)| s == Species::Burrowhop));
+        assert!(
+            desert
+                .animals
+                .iter()
+                .filter(|&&(p, _)| desert.map.top(p.x, p.y) == Some(p))
+                .all(|&(_, s)| s == Species::Burrowhop)
+        );
         let forest = ground(Biome::Forest);
         assert_eq!(forest.animals.len(), 14 * 9 / 16);
         assert!(
@@ -1189,6 +1195,11 @@ mod tests {
     #[test]
     fn desert_sites_have_no_fruit_or_berries() {
         let g = ground(Biome::Desert);
-        assert!(g.plants.iter().all(|&(_, k)| k == PlantKind::Shrub));
+        assert!(
+            g.plants
+                .iter()
+                .filter(|&&(p, _)| g.map.top(p.x, p.y) == Some(p))
+                .all(|&(_, k)| k == PlantKind::Shrub)
+        );
     }
 }

@@ -164,6 +164,21 @@ fn herds_wander_in_at_the_map_edge_while_wild_animals_are_few() {
     assert!(off.animals().is_empty());
 }
 
+/// Tame animals starve, so a herd that breeds for a long time needs hay.
+fn feed_with_hay(w: &mut World) {
+    let at = Pos::new(2, 3, Z);
+    w.submit(Command::SetStockpile {
+        area: Area::single(at),
+        on: true,
+    });
+    w.submit(Command::AddGoods {
+        at,
+        material: material::HAY,
+        amount: 200,
+    });
+    w.apply_pending();
+}
+
 #[test]
 fn a_tame_pair_breeds_up_to_the_herd_cap_and_stays_in_its_pasture() {
     let mut w = open_room();
@@ -177,6 +192,7 @@ fn a_tame_pair_breeds_up_to_the_herd_cap_and_stays_in_its_pasture() {
         tamings == 2
     });
     assert_eq!(tamings, 2);
+    feed_with_hay(&mut w);
     let mut born = 0;
     for _ in 0..BREED_PERIOD * (HERD_CAP as u64 + 1) {
         w.step();

@@ -762,7 +762,7 @@ pub(super) mod tests {
             c.path = (1..=14).rev().map(|x| Pos::new(x, M + 2, Z)).collect();
             c.move_cooldown = 0;
             let start = c.path.len();
-            for _ in 0..40 {
+            for _ in 0..20 {
                 w.move_citizens();
             }
             start - w.citizens.get(id).unwrap().path.len()

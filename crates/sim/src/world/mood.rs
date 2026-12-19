@@ -377,7 +377,10 @@ impl World {
             .filter(|(p, f)| {
                 p.z == at.z
                     && (p.x - at.x).abs().max((p.y - at.y).abs()) <= SMASH_RANGE
-                    && !matches!(f, Furniture::Workshop(_) | Furniture::Well)
+                    && !matches!(
+                        f,
+                        Furniture::Workshop(_) | Furniture::Annex | Furniture::Well
+                    )
             })
             .min_by_key(|(p, _)| ((p.x - at.x).abs() + (p.y - at.y).abs(), **p))
             .map(|(&p, &f)| (p, f));
