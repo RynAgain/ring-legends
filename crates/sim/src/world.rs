@@ -57,7 +57,6 @@ pub use farm::{
     Crop, CropKind, FARM_TRIPS_PER_PASS, Farm, HARVEST_TICKS, PLANT_TICKS, Plot, SEASON_TICKS,
     Season,
 };
-pub use floor::FLOOR_SUPPORT;
 pub use gore::{CLEAN_TICKS, Clean, GORE_FADE};
 pub use haul::{CARRY, GATHER, GATHER_REACH, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use housing::{Housing, HousingRule};
