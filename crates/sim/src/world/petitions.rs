@@ -9,6 +9,8 @@ use crate::{Event, Happened, Party, PartyId, Pos, Purpose, SettlementId, Visitor
 pub const PETITION_DAYS: u8 = 5;
 /// Standing lost with their faction when the player turns migrants away.
 pub const TURN_AWAY_STANDING: i8 = 2;
+/// Standing lost, over the usual, when allies' migrants are turned away.
+pub const TURN_AWAY_ALLY_STANDING: i8 = 4;
 /// Years back from the latest record that still count as a reason to leave.
 const REASON_YEARS: i32 = 10;
 
@@ -104,8 +106,13 @@ impl World {
         }
         let faction = self.world_map.settlements[usize::from(party.from)].faction;
         if !self.world_map.factions[usize::from(faction)].is_warren() {
+            let lost = if self.world_map.holds(faction, crate::TreatyKind::Alliance) {
+                TURN_AWAY_ALLY_STANDING
+            } else {
+                TURN_AWAY_STANDING
+            };
             let standing = &mut self.world_map.standing[usize::from(faction)];
-            *standing = standing.saturating_sub(TURN_AWAY_STANDING).max(-100);
+            *standing = standing.saturating_sub(lost).max(-100);
         }
         self.events.push(Event::MigrantsTurnedAway {
             party: party.id,

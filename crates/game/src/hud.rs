@@ -1248,6 +1248,7 @@ pub(crate) fn stock_text(sim: &Sim) -> String {
         ),
         "\nColony".to_string(),
         format!("  {:<12} {:>5}", "Wealth", world.wealth()),
+        format!("  Folk {}", folk_mix_text(world)),
         format!(
             "  Dig jobs {} ({} waiting, {} planned, {} unreachable)",
             world.jobs().len(),
@@ -1434,6 +1435,19 @@ pub(crate) fn wealth_hover(world: &World) -> String {
     lines.join("\n")
 }
 
+/// The colony's citizens by folk, like "Human 6, Dwarf 3, Elf 1".
+fn folk_mix_text(world: &World) -> String {
+    let mix = world.folk_mix();
+    if mix.is_empty() {
+        return "none".to_string();
+    }
+    let parts: Vec<String> = mix
+        .iter()
+        .map(|(folk, n)| format!("{} {n}", folk.name()))
+        .collect();
+    parts.join(", ")
+}
+
 /// What waits at the edge, who and where from, why, and how long they stay.
 pub(crate) fn petition_text(world: &World, petition: &sim::Petition) -> String {
     let map = world.world_map();
@@ -1453,6 +1467,12 @@ pub(crate) fn petition_text(world: &World, petition: &sim::Petition) -> String {
     };
     let days = petition.days_left;
     let s = if days == 1 { "" } else { "s" };
+    let faction = map.settlements[usize::from(party.from)].faction;
+    let ally = if map.holds(faction, sim::TreatyKind::Alliance) {
+        format!(" Allies of {}.", map.factions[usize::from(faction)].name)
+    } else {
+        String::new()
+    };
     if let Some(kind) = petition.visitor {
         let a = if n == 1 {
             format!("a {}", kind.name())
@@ -1464,7 +1484,7 @@ pub(crate) fn petition_text(world: &World, petition: &sim::Petition) -> String {
             sim::VISIT_DAYS
         );
     }
-    format!("{who} of {town} ask to join.{why} They leave in {days} day{s}.")
+    format!("{who} of {town} ask to join.{ally}{why} They leave in {days} day{s}.")
 }
 
 /// The guests at the tavern: who, where from and how long they stay.

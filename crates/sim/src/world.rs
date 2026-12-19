@@ -2194,7 +2194,7 @@ impl World {
             h.write(u64::from(c.burn));
             h.write(u64::from(c.feelings.stress) << 16 | u64::from(c.feelings.sulk));
             for t in &c.feelings.thoughts {
-                h.write(t.kind as u64);
+                h.write(thought_code(t.kind));
                 h.write(t.until);
             }
             for b in &c.bonds.list {
@@ -2667,4 +2667,12 @@ impl Fnv {
     fn finish(&self) -> u64 {
         self.0
     }
+}
+
+/// A stable number for a thought kind, for the state hash.
+fn thought_code(kind: ThoughtKind) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    kind.hash(&mut hasher);
+    hasher.finish()
 }

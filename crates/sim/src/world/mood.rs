@@ -9,7 +9,7 @@
 
 use super::bonds::BOND_PERIOD;
 use super::{CitizenId, Furniture, World};
-use crate::{Attribute, DAY_TICKS, Event, Facet, LifeStage, Pos, Rng};
+use crate::{Attribute, DAY_TICKS, Event, Facet, Folk, LifeStage, Pos, Rng};
 
 use super::needs::{Need, Stage};
 
@@ -77,6 +77,8 @@ pub enum ThoughtKind {
     KinBuried,
     /// Holds a post that wants an office and has none.
     NoOffice,
+    /// How the mix of folk in the colony sits with them, -3 to 3.
+    FolkRegard(i8),
 }
 
 impl ThoughtKind {
@@ -112,6 +114,7 @@ impl ThoughtKind {
             ThoughtKind::Jailed => -4,
             ThoughtKind::GuildhallBuilt => super::guilds::HALL_MET_MOOD,
             ThoughtKind::GuildSlighted => super::guilds::HALL_FAILED_MOOD,
+            ThoughtKind::FolkRegard(n) => i32::from(n),
         }
     }
 
@@ -176,6 +179,8 @@ impl ThoughtKind {
             ThoughtKind::Jailed => "locked in a cell",
             ThoughtKind::GuildhallBuilt => "proud of the new guildhall",
             ThoughtKind::GuildSlighted => "sore that the guild got no hall",
+            ThoughtKind::FolkRegard(n) if n > 0 => "glad of the folk around them",
+            ThoughtKind::FolkRegard(_) => "uneasy among other folk",
         }
     }
 }
@@ -243,6 +248,15 @@ impl Feelings {
 
     fn forget(&mut self, kind: ThoughtKind) {
         self.thoughts.retain(|t| t.kind != kind);
+    }
+
+    /// Swaps the folk-regard thought for the current one, if any.
+    fn set_folk_regard(&mut self, regard: i8, now: u64) {
+        self.thoughts
+            .retain(|t| !matches!(t.kind, ThoughtKind::FolkRegard(_)));
+        if regard != 0 {
+            self.think(ThoughtKind::FolkRegard(regard), now);
+        }
     }
 
     /// The sum of thoughts. A quick temper makes the bad ones weigh more
@@ -395,7 +409,9 @@ impl World {
             .post_of(cid)
             .is_some_and(|p| p.needs_office() && self.office_of(cid).is_none())
             .then_some(ThoughtKind::NoOffice);
+        let regard = self.folk_regard_of(cid);
         let c = self.citizens.get_mut(cid).expect("live");
+        c.feelings.set_folk_regard(regard, now);
         for kind in outside.into_iter().chain(forsaken).chain(officeless) {
             c.feelings.think(kind, now);
         }
@@ -491,5 +507,81 @@ impl World {
         } else {
             100
         }
+    }
+}
+
+/// How a folk feels living beside another, -3 to 3. Wildblood count as one
+/// kin.
+fn regard(me: Folk, other: Folk) -> i32 {
+    use Folk::*;
+    let wild = |f: Folk| matches!(f, StagWildblood | HareWildblood | BoarWildblood);
+    if me == other || (wild(me) && wild(other)) {
+        return if me == Men { 1 } else { 2 };
+    }
+    let (a, b) = if wild(me) {
+        (Folk::StagWildblood, other)
+    } else {
+        (me, other)
+    };
+    match (a, if wild(b) { Folk::StagWildblood } else { b }) {
+        (Elf, StagWildblood) | (StagWildblood, Elf) => 1,
+        (Men, Orc) | (Orc, Men) | (Dwarf, Elf) | (Elf, Dwarf) | (Dwarf, Orc) | (Orc, Dwarf) => -1,
+        (Men, Goblin) | (Goblin, Men) | (Goblin, StagWildblood) | (StagWildblood, Goblin) => -2,
+        (Dwarf, Goblin)
+        | (Goblin, Dwarf)
+        | (Elf, Orc)
+        | (Orc, Elf)
+        | (Elf, Goblin)
+        | (Goblin, Elf) => -3,
+        _ => 0,
+    }
+}
+
+impl World {
+    pub(super) fn folk_of(&self, cid: CitizenId) -> Folk {
+        self.citizens
+            .get(cid)
+            .and_then(|c| c.person)
+            .map_or(Folk::Men, |p| self.people.get(p).folk)
+    }
+
+    /// The folk of the colony's citizens and how many of each, most first.
+    pub fn folk_mix(&self) -> Vec<(Folk, usize)> {
+        let mut mix: Vec<(Folk, usize)> = Vec::new();
+        for (id, _) in self.citizens.iter() {
+            let folk = self.folk_of(id);
+            match mix.iter_mut().find(|m| m.0 == folk) {
+                Some(m) => m.1 += 1,
+                None => mix.push((folk, 1)),
+            }
+        }
+        mix.sort_by_key(|&(f, n)| (std::cmp::Reverse(n), f as u8));
+        mix
+    }
+
+    /// How the folk among the other citizens sit with this one, by share.
+    /// A bad regard is dropped for someone nearby who shares their god.
+    fn folk_regard_of(&self, cid: CitizenId) -> i8 {
+        let me = self.citizens.get(cid).expect("live");
+        let mine = self.folk_of(cid);
+        let (mut total, mut others) = (0, 0);
+        for (id, c) in self.citizens.iter() {
+            if id == cid {
+                continue;
+            }
+            others += 1;
+            let r = regard(mine, self.folk_of(id));
+            let near = c.pos.z == me.pos.z
+                && (c.pos.x - me.pos.x).abs().max((c.pos.y - me.pos.y).abs()) <= WITNESS_RANGE;
+            let same_god = me.faith.deity.is_some() && me.faith.deity == c.faith.deity;
+            if r < 0 && near && same_god {
+                continue;
+            }
+            total += r;
+        }
+        if others == 0 {
+            return 0;
+        }
+        (total as f32 / others as f32).round().clamp(-3.0, 3.0) as i8
     }
 }
