@@ -4,7 +4,7 @@
 //! pair, have children and grow up at the register's odds, spread over
 //! the days of the year.
 
-use super::{Body, Citizen, CitizenId, Expecting, World};
+use super::{Body, Citizen, CitizenId, Expecting, Feelings, World};
 use crate::people::PAIRING_CHANCE;
 use crate::{
     Allegiance, DAYS_PER_YEAR, Death, Event, Home, Labors, LifeStage, MaterialId, Needs,
@@ -73,7 +73,9 @@ impl World {
             .get(cid)
             .zip(leans_on(labor))
             .map_or(100, |(c, attribute)| c.mind.speed(attribute));
-        (ticks * 100).div_ceil(speed).max(1)
+        (ticks * self.strain_slowdown(cid) * 100)
+            .div_ceil(speed * 100)
+            .max(1)
     }
 
     /// A tick of work teaches the citizen.
@@ -129,6 +131,7 @@ impl World {
             burn: 0,
             climb: None,
             perch: None,
+            feelings: Feelings::default(),
         });
         self.spawned += 1;
         self.reach_version += 1;

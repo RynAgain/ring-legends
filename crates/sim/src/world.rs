@@ -18,6 +18,7 @@ mod hunt;
 mod husbandry;
 mod items;
 mod mechanism;
+mod mood;
 mod needs;
 mod perch;
 mod plants;
@@ -80,6 +81,7 @@ pub use mechanism::{
     BRIDGE_RETRY, Bridge, Lever, Mech, MechKind, PISTON_REACH, Piston, TRAP_DAMAGE, TRAP_RESET,
     Trap,
 };
+pub use mood::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
 pub use perch::{CLIMB_TICKS, FLEE_TREE_STEPS, Perch, TREE_LEVELS, TREE_TOP};
 pub use plants::{
@@ -169,6 +171,8 @@ pub struct Citizen {
     /// Up a tree, to pick fruit, to fell it from above or to hide from
     /// raiders.
     pub perch: Option<Perch>,
+    /// Thoughts, stress and sulking; see [`mood`].
+    pub feelings: Feelings,
 }
 
 /// A child on the way.
@@ -203,6 +207,7 @@ impl Citizen {
             && self.climb.is_none()
             && self.perch.is_none()
             && self.care.is_none()
+            && self.feelings.sulk == 0
     }
 
     /// The item the citizen has claimed, and whether they carry it.
@@ -720,6 +725,7 @@ impl World {
         self.carry_babies();
         self.move_animals();
         self.work();
+        self.update_mood();
         self.tick += 1;
         if self.tick.is_multiple_of(DAY_TICKS) {
             self.pass_day();
@@ -1903,6 +1909,11 @@ impl World {
             }
             h.write(c.burrow.map_or(u64::MAX, u64::from));
             h.write(u64::from(c.burn));
+            h.write(u64::from(c.feelings.stress) << 16 | u64::from(c.feelings.sulk));
+            for t in &c.feelings.thoughts {
+                h.write(t.kind as u64);
+                h.write(t.until);
+            }
             h.write(u64::from(c.arrived));
             h.write(c.person.map_or(u64::MAX, u64::from));
             if let Some(e) = c.expecting {

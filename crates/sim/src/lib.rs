@@ -87,4 +87,5 @@ pub use world::{
     RAID_MIN_ADULTS, RAID_SHARE, RAID_STANDING, RAID_STAY, RAID_WARNING_DAYS, RAID_WEALTH, Raider,
     RaiderId, SIGHT, STRIKE_TICKS,
 };
+pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
 pub use worldgen::Worldgen;

@@ -664,6 +664,12 @@ pub enum Event {
         citizen: CitizenId,
         material: MaterialId,
     },
+    /// A citizen's stress broke and they smashed `broke`, if anything was near.
+    Tantrum {
+        citizen: CitizenId,
+        at: Pos,
+        broke: Option<Furniture>,
+    },
     CitizenDied {
         citizen: CitizenId,
         at: Pos,

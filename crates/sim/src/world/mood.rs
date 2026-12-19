@@ -1,0 +1,365 @@
+//! Thoughts, mood and stress.
+//!
+//! A thought is a short memory with a weight and a lifetime. Mood is the
+//! sum of a citizen's thoughts, shifted by their temper. Stress builds
+//! while mood is low and eases while it is high, slower to build in the
+//! strong-willed. A strained citizen works slower, a frayed one sometimes
+//! sulks and refuses work for a while, and at the top they have a tantrum
+//! and smash the nearest piece of furniture.
+
+use super::{CitizenId, Furniture, World};
+use crate::{Attribute, DAY_TICKS, Event, Facet, LifeStage, Pos, Rng};
+
+use super::needs::{Need, Stage};
+
+const MOOD_SALT: u64 = 0x2d99_787a_6c3f_41b5;
+/// Ticks between looks at each citizen's state.
+const MOOD_PERIOD: u64 = 25;
+/// Most thoughts a citizen keeps; the oldest go first.
+const MAX_THOUGHTS: usize = 12;
+/// How far from a death a citizen sees it.
+const WITNESS_RANGE: i32 = 12;
+/// How far a tantrum reaches for something to break.
+const SMASH_RANGE: i32 = 6;
+const SULK_TICKS: u16 = 150;
+
+pub const STRESS_MAX: u16 = 1_000;
+/// From here on work goes slower.
+pub const STRAINED_AT: u16 = 400;
+/// From here on a citizen may sulk.
+pub const FRAYED_AT: u16 = 700;
+/// Where stress stands after a tantrum.
+const AFTER_TANTRUM: u16 = 350;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum ThoughtKind {
+    AteFavorite,
+    SleptInOwnRoom,
+    SleptInDormitory,
+    SleptOnGround,
+    Hungry,
+    Starving,
+    Thirsty,
+    Parched,
+    Tired,
+    Exhausted,
+    Hurt,
+    SawDeath,
+    LostControl,
+}
+
+impl ThoughtKind {
+    /// How much it lifts or drags mood while it lasts.
+    pub fn weight(self) -> i32 {
+        match self {
+            ThoughtKind::AteFavorite => 3,
+            ThoughtKind::SleptInOwnRoom => 3,
+            ThoughtKind::SleptInDormitory => 1,
+            ThoughtKind::SleptOnGround => -3,
+            ThoughtKind::Hungry | ThoughtKind::Thirsty | ThoughtKind::Tired => -2,
+            ThoughtKind::Starving | ThoughtKind::Parched | ThoughtKind::Exhausted => -6,
+            ThoughtKind::Hurt => -3,
+            ThoughtKind::SawDeath => -5,
+            ThoughtKind::LostControl => -2,
+        }
+    }
+
+    /// Ticks the thought lasts once it is had.
+    fn lifetime(self) -> u64 {
+        match self {
+            ThoughtKind::AteFavorite | ThoughtKind::SleptInOwnRoom => 2 * DAY_TICKS,
+            ThoughtKind::SleptInDormitory => DAY_TICKS,
+            ThoughtKind::SleptOnGround => 2 * DAY_TICKS,
+            ThoughtKind::SawDeath => 4 * DAY_TICKS,
+            ThoughtKind::LostControl => DAY_TICKS,
+            _ => 2 * MOOD_PERIOD,
+        }
+    }
+
+    pub fn words(self) -> &'static str {
+        match self {
+            ThoughtKind::AteFavorite => "enjoyed a favorite meal",
+            ThoughtKind::SleptInOwnRoom => "slept well in their own room",
+            ThoughtKind::SleptInDormitory => "slept in a bed",
+            ThoughtKind::SleptOnGround => "slept on the bare ground",
+            ThoughtKind::Hungry => "hungry",
+            ThoughtKind::Starving => "starving",
+            ThoughtKind::Thirsty => "thirsty",
+            ThoughtKind::Parched => "dying of thirst",
+            ThoughtKind::Tired => "tired",
+            ThoughtKind::Exhausted => "worn out",
+            ThoughtKind::Hurt => "in pain",
+            ThoughtKind::SawDeath => "saw someone die",
+            ThoughtKind::LostControl => "ashamed of losing control",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Thought {
+    pub kind: ThoughtKind,
+    /// The tick it fades.
+    pub until: u64,
+}
+
+/// How a citizen is doing, for the card and the hover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mood {
+    Happy,
+    Content,
+    Unhappy,
+    Miserable,
+    CloseToBreaking,
+}
+
+impl Mood {
+    pub fn words(self) -> &'static str {
+        match self {
+            Mood::Happy => "happy",
+            Mood::Content => "content",
+            Mood::Unhappy => "unhappy",
+            Mood::Miserable => "miserable",
+            Mood::CloseToBreaking => "close to breaking",
+        }
+    }
+}
+
+/// What a citizen thinks and feels, kept on the citizen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Feelings {
+    pub thoughts: Vec<Thought>,
+    pub stress: u16,
+    /// Ticks left of refusing work.
+    pub sulk: u16,
+}
+
+impl Feelings {
+    /// Has the thought, or gives it a new lifetime from `now`.
+    fn think(&mut self, kind: ThoughtKind, now: u64) {
+        let until = now + kind.lifetime();
+        if let Some(t) = self.thoughts.iter_mut().find(|t| t.kind == kind) {
+            t.until = until;
+            return;
+        }
+        if self.thoughts.len() >= MAX_THOUGHTS {
+            self.thoughts.remove(0);
+        }
+        self.thoughts.push(Thought { kind, until });
+    }
+
+    fn forget(&mut self, kind: ThoughtKind) {
+        self.thoughts.retain(|t| t.kind != kind);
+    }
+
+    /// The sum of thoughts. A quick temper makes the bad ones weigh more
+    /// and a slow one less, 3% a point.
+    pub fn mood_score(&self, temper: i32) -> i32 {
+        let bad_scale = 100 + 3 * (temper - 10);
+        self.thoughts
+            .iter()
+            .map(|t| {
+                let w = t.kind.weight();
+                if w < 0 { w * bad_scale / 100 } else { w }
+            })
+            .sum()
+    }
+
+    /// The thoughts that weigh most either way, biggest first.
+    pub fn top_thoughts(&self, n: usize) -> Vec<ThoughtKind> {
+        let mut all: Vec<&Thought> = self.thoughts.iter().collect();
+        all.sort_by_key(|t| std::cmp::Reverse(t.kind.weight().abs()));
+        all.into_iter().take(n).map(|t| t.kind).collect()
+    }
+
+    pub fn strained(&self) -> bool {
+        self.stress >= STRAINED_AT
+    }
+
+    pub fn frayed(&self) -> bool {
+        self.stress >= FRAYED_AT
+    }
+}
+
+impl crate::Citizen {
+    pub fn mood(&self) -> Mood {
+        let score = self.feelings.mood_score(self.mind.facet(Facet::Temper));
+        if self.feelings.frayed() {
+            Mood::CloseToBreaking
+        } else if score >= 4 {
+            Mood::Happy
+        } else if score >= 0 {
+            Mood::Content
+        } else if score >= -5 {
+            Mood::Unhappy
+        } else {
+            Mood::Miserable
+        }
+    }
+
+    /// Words for the three heaviest thoughts.
+    pub fn thought_words(&self) -> Vec<&'static str> {
+        self.feelings
+            .top_thoughts(3)
+            .into_iter()
+            .map(ThoughtKind::words)
+            .collect()
+    }
+}
+
+impl World {
+    /// Reads what happened this step into thoughts, and every so often
+    /// looks at each citizen's state, their stress and their temper.
+    pub(super) fn update_mood(&mut self) {
+        self.think_from_events();
+        if self.tick % MOOD_PERIOD != 11 {
+            return;
+        }
+        let now = self.tick;
+        for index in 0..self.citizens.slot_count() {
+            let Some(cid) = self.citizens.id_at(index) else {
+                continue;
+            };
+            if self.stage_of(cid) == LifeStage::Baby {
+                continue;
+            }
+            self.feel_state(cid, now);
+            self.strain(cid, now);
+        }
+    }
+
+    fn think_from_events(&mut self) {
+        let now = self.tick;
+        let mut thoughts: Vec<(CitizenId, ThoughtKind)> = Vec::new();
+        for e in &self.events {
+            match *e {
+                Event::Relished { citizen, .. } => {
+                    thoughts.push((citizen, ThoughtKind::AteFavorite))
+                }
+                Event::NeedMet {
+                    citizen,
+                    need: Need::Sleep,
+                } => {
+                    if let Some(c) = self.citizens.get(citizen) {
+                        thoughts.push((citizen, self.sleep_thought(citizen, c.pos)));
+                    }
+                }
+                Event::CitizenDied { citizen, at, .. } => {
+                    for (id, c) in self.citizens.iter() {
+                        let near = c.pos.z == at.z
+                            && (c.pos.x - at.x).abs().max((c.pos.y - at.y).abs()) <= WITNESS_RANGE;
+                        if id != citizen && near {
+                            thoughts.push((id, ThoughtKind::SawDeath));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (cid, kind) in thoughts {
+            if let Some(c) = self.citizens.get_mut(cid) {
+                c.feelings.think(kind, now);
+                if kind == ThoughtKind::SleptOnGround {
+                    c.feelings.forget(ThoughtKind::SleptInOwnRoom);
+                }
+            }
+        }
+    }
+
+    /// How a citizen who woke at `at` slept.
+    fn sleep_thought(&self, cid: CitizenId, at: Pos) -> ThoughtKind {
+        if !self.in_bed(at) {
+            return ThoughtKind::SleptOnGround;
+        }
+        match self.zone_at(at) {
+            Some((_, z)) if z.owner == Some(cid) => ThoughtKind::SleptInOwnRoom,
+            _ => ThoughtKind::SleptInDormitory,
+        }
+    }
+
+    /// Hunger, thirst, tiredness and hurt, as thoughts that fade soon
+    /// after the state ends.
+    fn feel_state(&mut self, cid: CitizenId, now: u64) {
+        let c = self.citizens.get_mut(cid).expect("live");
+        let pairs = [
+            (Need::Hunger, ThoughtKind::Hungry, ThoughtKind::Starving),
+            (Need::Thirst, ThoughtKind::Thirsty, ThoughtKind::Parched),
+            (Need::Sleep, ThoughtKind::Tired, ThoughtKind::Exhausted),
+        ];
+        for (need, bad, worse) in pairs {
+            match c.needs.stage(need) {
+                Stage::Critical => c.feelings.think(worse, now),
+                Stage::Urgent => c.feelings.think(bad, now),
+                _ => {}
+            }
+        }
+        if c.body.hurt() || c.body.needs_care() {
+            c.feelings.think(ThoughtKind::Hurt, now);
+        }
+        c.feelings.thoughts.retain(|t| t.until > now);
+    }
+
+    /// Builds or eases stress, and acts on how high it is.
+    fn strain(&mut self, cid: CitizenId, now: u64) {
+        let c = self.citizens.get_mut(cid).expect("live");
+        let score = c.feelings.mood_score(c.mind.facet(Facet::Temper));
+        let will = c.mind.attribute(Attribute::Will);
+        let f = &mut c.feelings;
+        f.sulk = f.sulk.saturating_sub(MOOD_PERIOD as u16);
+        if score <= -4 {
+            let hard = ((-score - 3) * 6).max(1) as u32;
+            let scaled = (hard * (100 - 3 * (will - 10)).clamp(40, 160) as u32 / 100).max(1);
+            f.stress = (f.stress + scaled as u16).min(STRESS_MAX);
+        } else if score >= 1 {
+            f.stress = f.stress.saturating_sub(8);
+        } else {
+            f.stress = f.stress.saturating_sub(2);
+        }
+        let mut rng = Rng::mixed(now ^ MOOD_SALT ^ u64::from(cid.index()).rotate_left(23));
+        if f.stress >= STRESS_MAX {
+            f.stress = AFTER_TANTRUM;
+            f.sulk = 0;
+            self.tantrum(cid, now);
+        } else if f.frayed() && f.sulk == 0 && rng.chance(0.25) {
+            f.sulk = SULK_TICKS;
+            self.abandon(cid);
+        }
+    }
+
+    /// The citizen smashes the nearest piece of furniture in reach.
+    fn tantrum(&mut self, cid: CitizenId, now: u64) {
+        self.abandon(cid);
+        let c = self.citizens.get_mut(cid).expect("live");
+        c.feelings.think(ThoughtKind::LostControl, now);
+        let at = c.pos;
+        let target = self
+            .furniture
+            .iter()
+            .filter(|(p, f)| {
+                p.z == at.z
+                    && (p.x - at.x).abs().max((p.y - at.y).abs()) <= SMASH_RANGE
+                    && !matches!(f, Furniture::Workshop(_) | Furniture::Well)
+            })
+            .min_by_key(|(p, _)| ((p.x - at.x).abs() + (p.y - at.y).abs(), **p))
+            .map(|(&p, &f)| (p, f));
+        if let Some((p, _)) = target {
+            self.drop_furniture(p);
+        }
+        self.events.push(Event::Tantrum {
+            citizen: cid,
+            at,
+            broke: target.map(|(_, f)| f),
+        });
+    }
+
+    /// Percent of the usual time work takes: strain slows it.
+    pub(super) fn strain_slowdown(&self, cid: CitizenId) -> u32 {
+        let stress = self.citizens.get(cid).map_or(0, |c| c.feelings.stress);
+        if stress >= FRAYED_AT {
+            140
+        } else if stress >= STRAINED_AT {
+            120
+        } else {
+            100
+        }
+    }
+}

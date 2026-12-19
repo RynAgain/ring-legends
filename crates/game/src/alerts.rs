@@ -41,6 +41,8 @@ pub enum Kind {
     FireStarted,
     /// Any other death, or a child spirited away.
     Death,
+    /// A citizen lost control.
+    Broke,
     /// Hungry, thirsty or tired citizens.
     Needs,
     /// Food or drink running low.
@@ -49,7 +51,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 11] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::RaidLeft,
@@ -57,6 +59,7 @@ impl Kind {
         Kind::CitizenLost,
         Kind::FireStarted,
         Kind::Death,
+        Kind::Broke,
         Kind::Needs,
         Kind::Supplies,
         Kind::Idle,
@@ -82,6 +85,7 @@ impl Kind {
             Kind::CitizenLost => "Crushed or slain",
             Kind::FireStarted => "Fire started",
             Kind::Death => "Deaths",
+            Kind::Broke => "Breakdowns",
             Kind::Needs => "Needs",
             Kind::Supplies => "Supplies",
             Kind::Idle => "Idle citizens",
@@ -90,7 +94,7 @@ impl Kind {
 
     /// Comes from an event, rather than from how the colony stands now.
     fn is_event(self) -> bool {
-        self <= Kind::Death
+        self <= Kind::Broke
     }
 }
 
@@ -426,6 +430,14 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             (kind, format!("Died of {}", died_of(cause)), Some(at))
         }
         Event::CitizenSpiritedAway { at, .. } => (Kind::Death, SPIRITED.to_owned(), Some(at)),
+        Event::Tantrum { at, broke, .. } => (
+            Kind::Broke,
+            match broke {
+                Some(piece) => format!("Someone lost control and smashed a {}", piece_word(piece)),
+                None => "Someone lost control".to_owned(),
+            },
+            Some(at),
+        ),
         Event::RaidSeen {
             from, count, days, ..
         } => (
@@ -920,5 +932,15 @@ mod tests {
             Settings::default()
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// A piece of furniture in a word, for an alert.
+fn piece_word(piece: sim::Furniture) -> &'static str {
+    match piece {
+        sim::Furniture::Bed => "bed",
+        sim::Furniture::Chair => "chair",
+        sim::Furniture::Table => "table",
+        _ => "fixture",
     }
 }

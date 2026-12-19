@@ -128,6 +128,9 @@ pub(crate) struct Card {
     /// Injuries in words, and what is missing to treat them.
     pub injuries: String,
     pub kin: String,
+    /// "Mood: content", and the heaviest thoughts in words.
+    pub mood: String,
+    pub thoughts: String,
     /// Each need's bar, from full to empty, and its word.
     pub needs: [(Need, f32, &'static str); 3],
     pub bedroom: String,
@@ -199,6 +202,8 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
         state: doing(world, id, c),
         injuries: injury_words(world, c),
         kin,
+        mood: format!("Mood: {}", c.mood().words()),
+        thoughts: thoughts_line(c),
         needs,
         bedroom: format!(
             "Bedroom: {}",
@@ -215,6 +220,15 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
         nature: c.mind.words(),
         debug,
     })
+}
+
+/// "Thinks: hungry, slept on the bare ground", the three heaviest thoughts.
+fn thoughts_line(c: &Citizen) -> String {
+    let words = c.thought_words();
+    if words.is_empty() {
+        return String::new();
+    }
+    format!("Thinks: {}", words.join(", "))
 }
 
 /// "Hurt: bleeding leg, broken arm", and why no care is coming. Empty for
@@ -272,6 +286,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         if !c.body.is_whole() {
             s += &format!(", {}", injury_words(world, c).to_lowercase());
         }
+        s += &format!(", {}", c.mood().words());
     }
     for (_, a) in world.animals().iter().filter(|(_, a)| a.pos == p) {
         s += &format!(
@@ -555,6 +570,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
 pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
     let mut s = String::new();
     match c.job.and_then(|j| world.jobs().get(j)) {
+        _ if c.feelings.sulk > 0 => s += "Sulking, refusing work",
         _ if world.asleep(id) => {
             s += if world.furniture().get(&c.pos) == Some(&Furniture::Bed) {
                 "Sleeping in a bed"
