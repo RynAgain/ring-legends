@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches Cargo.toml version
+        run: |
+          want="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$want" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $want"
+            exit 1
+          fi
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: macos-arm64
+            exe: ring-legends
+          - os: windows-latest
+            name: windows-x64
+            exe: ring-legends.exe
+          - os: ubuntu-latest
+            name: linux-x64
+            exe: ring-legends
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - name: Build
+        run: cargo build --release --locked -p game
+      - name: Third-party licences
+        if: runner.os == 'Linux'
+        run: |
+          cargo install cargo-about --locked --features cli
+          cargo about generate about.hbs -o THIRD_PARTY_LICENSES.html
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: third-party
+          path: THIRD_PARTY_LICENSES.html
+      - name: Stage
+        shell: bash
+        run: |
+          dir="ring-legends-${GITHUB_REF_NAME}-${{ matrix.name }}"
+          mkdir "$dir"
+          cp "target/release/${{ matrix.exe }}" LICENSE CREDITS.md README.md licenses/FiraMono-OFL.txt "$dir/"
+          echo "DIR=$dir" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.DIR }}
+          path: ${{ env.DIR }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+      - name: Zip
+        run: |
+          for dir in ring-legends-*; do
+            cp third-party/THIRD_PARTY_LICENSES.html "$dir/"
+            (cd "$dir" && chmod +x ring-legends 2>/dev/null; zip -qr "../$dir.zip" .)
+          done
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" ring-legends-*.zip --repo "$GITHUB_REPOSITORY" --title "Ring Legends $GITHUB_REF_NAME" --generate-notes --prerelease

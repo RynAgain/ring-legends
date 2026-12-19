@@ -10,7 +10,7 @@ By opening a pull request, pushing a patch, or otherwise submitting code, art, t
 2. **Licence to the Owner.** You grant Ryan Satterfield (the "Owner") and his successors a perpetual, worldwide, non-exclusive, royalty-free, irrevocable licence to use, copy, change, distribute, sublicense, relicense and sell the Contribution, as part of Ring Legends or otherwise. This includes any patent rights you hold that the Contribution would otherwise infringe.
 3. **You keep your copyright.** You still own your Contribution and may use it elsewhere. The Owner is free to use it, change it or leave it out.
 4. **No payment, no warranty.** Contributions are voluntary and unpaid, and given "as is".
-5. **Credit.** Contributors are credited in the git history and, once the game ships, in its credits.
+5. **Credit.** Contributors are credited in the git history and in [CREDITS.md](CREDITS.md).
 6. **No borrowed IP.** The Contribution holds nothing taken from Dwarf Fortress, RimWorld, Tolkien's works or any other property: no names, text, art, sounds, data or decompiled code (see the IP rules in [docs/design/00-vision.md](docs/design/00-vision.md)). Genre mechanics are fine. Copying is not.
 
 Put this line in your pull request description to confirm:
@@ -57,3 +57,8 @@ The game is in development, and save and world formats change often. Old saves a
 - Commit with an email you are happy to make public. GitHub's noreply address works.
 - Screenshots help for anything on screen.
 - The game font is ASCII only. Keep player-facing text in plain, short English.
+- Anything you add from outside, such as a font, sound, image or new crate with an unusual licence, needs its licence in [CREDITS.md](CREDITS.md) (and its text in `licenses/`) in the same pull request. Only add what its licence lets us ship in a closed game.
+
+## Releases
+
+The Owner tags releases. Pushing a tag `vX.Y.Z` that matches the version in `Cargo.toml` builds the game for macOS, Windows and Linux and publishes it on the [releases page](https://github.com/RynAgain/ring-legends/releases), with `LICENSE`, `CREDITS.md` and the third-party licences in every zip. There is no CI on pull requests: run the checks above yourself.

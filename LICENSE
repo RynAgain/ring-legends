@@ -6,34 +6,45 @@ in this repository (the "Software") are the property of Ryan Satterfield
 (the "Owner"). No licence to the Software is granted except as written
 below.
 
-1. Permitted use. You may view the source, download or clone it, build it
-   and run it on your own devices for your personal, non-commercial use,
-   and change your local copy to prepare a contribution to the official
-   repository at https://github.com/RynAgain/ring-legends.
+1. Permitted use. You may:
+   a. view the source, download or clone it, build it and run it on your
+      own devices for your personal, non-commercial use;
+   b. download the official releases published by the Owner at
+      https://github.com/RynAgain/ring-legends/releases and run them on
+      your own devices for your personal, non-commercial use;
+   c. fork the official repository on GitHub and change your copy, only
+      to prepare and send contributions back to it.
 
 2. Not permitted without the Owner's written permission. You may not:
    a. copy, publish, distribute, sublicense or sell the Software or any
-      part of it, changed or not, including builds made from it;
-   b. host or share forks or mirrors of it, beyond what the hosting
-      platform's own terms require for contributing;
+      part of it, changed or not, including builds made from it, except
+      as section 1 allows;
+   b. host or share forks or mirrors of it for any purpose other than
+      section 1c;
    c. use the Software or any part of it, including its code, art,
       names or design documents, in another product or service;
    d. use it for any commercial purpose.
 
-3. Contributions. Contributions are welcome and are accepted only under
+3. Name. "Ring Legends" is the name of the Owner's game. This licence
+   gives no right to use the name or anything confusingly like it, except
+   to refer to the Software truthfully.
+
+4. Contributions. Contributions are welcome and are accepted only under
    the Contribution Terms in CONTRIBUTING.md. Submitting a contribution
    means you accept them.
 
-4. Third-party components. Libraries the Software depends on are under
-   their own licences, which this licence does not change.
+5. Third-party components. Libraries and fonts the Software uses are under
+   their own licences, which this licence does not change. They are listed
+   in CREDITS.md, and their full licence texts ship with every release in
+   THIRD_PARTY_LICENSES.html.
 
-5. No warranty. The Software is provided "as is", without warranty of any
+6. No warranty. The Software is provided "as is", without warranty of any
    kind, express or implied, including merchantability, fitness for a
    particular purpose and non-infringement. In no event shall the Owner be
    liable for any claim, damages or other liability arising from the
    Software or its use.
 
-6. Ending. Your rights under this licence end automatically if you break
+7. Ending. Your rights under this licence end automatically if you break
    it. On ending, delete your copies of the Software.
 
 For any use not covered here, contact the Owner through GitHub

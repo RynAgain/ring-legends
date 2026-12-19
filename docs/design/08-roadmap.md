@@ -27,3 +27,21 @@ M3 status: wild animals are started. Three surface species roam the map: the fer
 M4 status: the world map is in (see 02): continent, rivers, lakes, rain, temperature and 10 biomes from a seed, named and saved in its own folder. The title's Load page lists worlds, then the colonies in each. The site picker moves a marker over the map, shows biome, height, trees, ore and water, and sets the play area with a cost estimate. The ground under the site follows its biome: rise, soil depth, ore, trees and animals. It has bands of named stone, veins of ore, precious metal and gems by depth, fine stone, pockets of mythril thread at the bottom, and a river or shore where the site has one. Founding is in (see 13): a colony name, founders drawn at random from a realm the player chooses (the first 7 are free), and a 1,500 point budget for extra founders, goods, tools and tame animals. Aging and births are in (see 13): elders die of old age, citizens pair and have children, babies are carried, children work by age and are spirited away rather than die. Towns of Men are in (see 14): placed at worldgen, each with its own families, listed in play with the days to walk there. Next: the playability path in 14, which brings work from M3, M4 and M7 forward: parties that travel the world map, migrants and raids that travel from real places, water, skills, and then the M2 leftovers.
 
 After M10: adventure mode, retire and reclaim settlements, several settlements per world, scripting, more schools and mythic artifacts.
+
+## Legal, credits and releases
+
+The game is all rights reserved (see `LICENSE`), with the source public so people can play, read it and send contributions. These keep it that way:
+
+| Item | State |
+|---|---|
+| `LICENSE`: personal, non-commercial play from source or official releases; forks only to send contributions; the name "Ring Legends" not licensed | Done |
+| `CONTRIBUTING.md` Contribution Terms: contributors keep their copyright and give the Owner a licence that includes relicensing; the pull request template has the confirmation line | Done |
+| `CREDITS.md` and a Credits page on the title screen, kept in step by a test | Done |
+| Third-party licences: `cargo about generate about.hbs` writes `THIRD_PARTY_LICENSES.html`, shipped in every release zip; `about.toml` lists the licences accepted | Done |
+| Fira Mono (Bevy's built-in font) under the SIL Open Font License 1.1, its text in `licenses/` and in every release zip | Done |
+| `CODEOWNERS` (every change needs the Owner's review) and `SECURITY.md` | Done |
+| Releases: pushing a tag `vX.Y.Z` that matches the `Cargo.toml` version builds macOS (Apple Silicon), Windows and Linux and publishes a GitHub pre-release. There is no CI on pull requests; the checks and soaks run locally | Done |
+| Branch protection on `main`: pull requests only for others, Owner review required | To do, in the GitHub settings once public |
+| Check the name: no other game is called "Ring Legends" (a web search found only unrelated "Lord of the Rings: Legends" and "Ring: The Legend of the Nibelungen") | To do: a trademark search before 1.0 |
+| Code signing: release builds are unsigned, so macOS and Windows warn on first open | To do before 1.0 (an Apple developer account) |
+| Every new asset (font, sound, image) needs its licence in `CREDITS.md` and `licenses/` in the same commit | Rule |

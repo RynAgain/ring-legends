@@ -4,7 +4,7 @@ A colony simulation game in a living, simulated world, written in Rust. Run a se
 
 Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
 
-> **Status: early development.** The colony loop and the first parts of the world are in, and the game runs. It is not yet a finished game: there are no threats yet, and save formats change often. See [Roadmap](#roadmap).
+> **Status: early development.** The colony loop and the first parts of the world are in, and the game runs. It is not yet a finished game: the first raids are in but war is not, and save formats change often. See [Roadmap](#roadmap).
 
 ## Why another colony game?
 
@@ -66,9 +66,15 @@ Adventure mode, playing one person in the world, is planned for after 1.0. The w
 
 ## Play
 
+Download the zip for your system from the [releases page](https://github.com/RynAgain/ring-legends/releases), unzip it and run `ring-legends`. The builds are not signed yet, so the first time macOS says it cannot check the developer (right click the file, then Open) and Windows shows SmartScreen (More info, then Run anyway).
+
+Or build it from source with [Rust](https://rustup.rs):
+
 ```sh
 cargo run --release -p game
 ```
+
+On Linux, install `libasound2-dev`, `libudev-dev`, `libwayland-dev` and `libxkbcommon-dev` first.
 
 The title screen starts a **New world**: pick a seed and a world size, then a site and play area, then name the colony and choose its founders. **Continue** and **Load** pick up a saved colony. Press `F1` in the game for the full key list; it is built from the same table the game reads keys from.
 
@@ -110,14 +116,20 @@ cargo run --release -p tools --bin soak -- --seeds 8 --ticks 20000 --max-p99-ms 
 | `crates/game` | Bevy client: title, world, site and founding screens, map rendering with z-slicing, HUD, panels and tools |
 | `crates/tools` | `soak` harness: many seeds and ticks with random orders, invariant checks and tick-time percentiles |
 
+Releases are built by GitHub Actions when a version tag is pushed (see [CONTRIBUTING.md](CONTRIBUTING.md#releases)). There is no CI on pull requests; run the checks and soak locally.
+
 ## Design
 
 The design docs are in [docs/design](docs/design/README.md). Each one is a living proposal, updated in the same commit as the code that changes it.
 
 ## Contributing
 
-Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first: it has the contribution terms, the rules the code keeps and the checks every pull request passes.
+Contributions are welcome: bug reports, ideas and pull requests. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first: it has the contribution terms, the rules the code keeps and the checks every pull request passes. Bigger changes start as an issue.
+
+## Credits
+
+See [CREDITS.md](CREDITS.md), also on the title screen. Ring Legends is built with [Bevy](https://bevyengine.org); the licences of every library it uses ship with each release.
 
 ## License
 
-Copyright (c) 2026 Ryan Satterfield. All rights reserved. You may build and run the game for personal use and prepare contributions; anything else needs permission. See [LICENSE](LICENSE).
+Copyright (c) 2026 Ryan Satterfield. All rights reserved. Ring Legends is not open source: the source is public so you can play it, read it and help make it. You may download the official releases or build from source, and play for personal, non-commercial use, and fork it to send contributions. Anything else, including sharing builds, needs permission. See [LICENSE](LICENSE).
