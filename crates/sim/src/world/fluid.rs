@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::World;
+use super::{Mech, World};
 use crate::{Aquifer, Area, Pos, Shape, Tile, material};
 
 /// The deepest a tile can hold.
@@ -70,6 +70,14 @@ pub(super) struct Fluid {
     magma_active: BTreeSet<Pos>,
     #[serde(skip)]
     woken: bool,
+    /// Wet pipe ends, kept full. A cache of the pipe runs, worked out
+    /// again when `plumb_stale`.
+    #[serde(skip)]
+    pub(super) feeds: BTreeSet<Pos>,
+    #[serde(skip)]
+    pub(super) wet: BTreeSet<Pos>,
+    #[serde(skip)]
+    pub(super) plumb_stale: bool,
 }
 
 impl Fluid {
@@ -157,7 +165,7 @@ impl World {
             };
             if !on {
                 self.drain_tile(p);
-            } else if holds_fluid(tile.shape()) {
+            } else if holds_fluid(tile.shape()) && !self.shut_out(Liquid::Water, p) {
                 if self.magma_depth(p) > 0 {
                     self.quench(p);
                 } else {
@@ -214,14 +222,17 @@ impl World {
     pub(super) fn flow_water(&mut self) {
         if !self.fluid.woken {
             self.fluid.woken = true;
+            self.fluid.plumb_stale = true;
             self.fluid.wake_all();
             self.fluid.magma_active = self.fluid.magma.keys().copied().collect();
         }
         if self.tick % WAKE_PERIOD == 2 {
             self.fluid.wake_all();
+            self.fluid.plumb_stale = true;
             self.silt_floors();
         }
         self.seep();
+        self.feed_pipes();
         if !self.fluid.active.is_empty() {
             let cells = std::mem::take(&mut self.fluid.active);
             for p in cells {
@@ -243,6 +254,38 @@ impl World {
                 self.flow_cell(Liquid::Magma, p);
             }
         }
+    }
+
+    /// Whether a shut floodgate on `p` keeps this liquid out.
+    fn shut_out(&self, liquid: Liquid, p: Pos) -> bool {
+        liquid == Liquid::Water && matches!(self.mechs.get(&p), Some(Mech::Floodgate(g)) if g.shut)
+    }
+
+    /// Takes the water off a tile a floodgate just shut.
+    pub(super) fn dry_tile(&mut self, p: Pos) {
+        if self.fluid.depth.remove(&p).is_some() {
+            self.wake_around(Liquid::Water, p);
+        }
+    }
+
+    /// Fills each wet pipe end that has room. Only the ends are visited.
+    fn feed_pipes(&mut self) {
+        if self.mechs.is_empty() {
+            return;
+        }
+        if self.fluid.plumb_stale {
+            self.fluid.plumb_stale = false;
+            (self.fluid.wet, self.fluid.feeds) = self.pipe_runs();
+        }
+        let feeds = std::mem::take(&mut self.fluid.feeds);
+        for &p in &feeds {
+            let held = self.water_depth(p);
+            if held < MAX_DEPTH {
+                self.put(Liquid::Water, p, MAX_DEPTH - held);
+                self.wake_around(Liquid::Water, p);
+            }
+        }
+        self.fluid.feeds = feeds;
     }
 
     /// Lets one unit in at each open seep that is due one.
@@ -340,7 +383,7 @@ impl World {
             return;
         };
         let here = self.map.get(p).map(|t| t.shape());
-        if !here.is_some_and(holds_fluid) {
+        if !here.is_some_and(holds_fluid) || self.shut_out(liquid, p) {
             self.fluid.layer_mut(liquid).remove(&p);
             self.wake_around(liquid, p);
             return;
@@ -357,6 +400,7 @@ impl World {
                     return;
                 }
                 Shape::Liquid => {}
+                _ if self.shut_out(liquid, p.down()) => {}
                 _ => {
                     let at = p.down();
                     let there = self.fluid.layer(liquid).get(&at).copied().unwrap_or(0);
@@ -384,6 +428,7 @@ impl World {
                     moved = true;
                 }
                 Shape::Liquid => {}
+                _ if self.shut_out(liquid, at) => {}
                 _ => {
                     let there = self.fluid.layer(liquid).get(&at).copied().unwrap_or(0);
                     if d > there + 1 && there < MAX_DEPTH {

@@ -380,7 +380,76 @@ pub(super) fn mech_pixel(look: MechLook, px: i32, py: i32) -> Option<Rgb> {
         MechKind::Bridge => bridge_pixel(look.on, px, py),
         MechKind::Trap => trap_pixel(look.on, px, py),
         MechKind::Piston => piston_pixel(look, px, py),
+        MechKind::PlumbPipe => pipe_pixel(look.on, px, py),
+        MechKind::Floodgate => floodgate_pixel(look.on, px, py),
+        MechKind::Grate => grate_pixel(look.on, px, py),
+        MechKind::Door => door_pixel(look.on, px, py),
+        MechKind::Hatch => hatch_pixel(look.on, px, py),
     }
+}
+
+const PIPE_WATER: Rgb = [70, 120, 190];
+
+/// A ring of iron round a bore, blue when full of water.
+fn pipe_pixel(wet: bool, px: i32, py: i32) -> Option<Rgb> {
+    let d = (px - 16).pow(2) + (py - 16).pow(2);
+    if d > 10 * 10 {
+        None
+    } else if d > 7 * 7 {
+        Some(MECH_IRON)
+    } else {
+        Some(if wet {
+            PIPE_WATER
+        } else {
+            scale(MECH_IRON, 0.4)
+        })
+    }
+}
+
+/// Iron posts either side of a slab that drops across when shut.
+fn floodgate_pixel(shut: bool, px: i32, py: i32) -> Option<Rgb> {
+    if (3..=6).contains(&py) || (25..=28).contains(&py) {
+        return Some(MECH_IRON);
+    }
+    (shut && (7..=24).contains(&py) && (3..29).contains(&px)).then_some(scale(MECH_WOOD, 0.8))
+}
+
+/// Bars along the tile, thicker when shut.
+fn grate_pixel(shut: bool, px: i32, py: i32) -> Option<Rgb> {
+    let frame = !(3..29).contains(&px) && (2..30).contains(&py);
+    let bar = (4..28).contains(&py) && px % 6 < if shut { 3 } else { 1 };
+    (frame || bar).then_some(MECH_IRON)
+}
+
+/// A plank door in a frame, with a lock plate when locked.
+fn door_pixel(locked: bool, px: i32, py: i32) -> Option<Rgb> {
+    if !(5..27).contains(&px) || !(3..29).contains(&py) {
+        return None;
+    }
+    let frame = px < 7 || px > 24 || py < 5;
+    if (13..=18).contains(&px) && (14..=18).contains(&py) && locked {
+        return Some([200, 60, 50]);
+    }
+    Some(if frame {
+        scale(MECH_WOOD, 0.7)
+    } else {
+        MECH_WOOD
+    })
+}
+
+/// A square plank hatch with a ring, red when locked.
+fn hatch_pixel(locked: bool, px: i32, py: i32) -> Option<Rgb> {
+    if !(4..28).contains(&px) || !(4..28).contains(&py) {
+        return None;
+    }
+    let ring = (px - 16).pow(2) + (py - 16).pow(2) <= 9;
+    if ring {
+        return Some(if locked { [200, 60, 50] } else { MECH_IRON });
+    }
+    Some(match py % 8 {
+        0 => scale(MECH_WOOD, 0.7),
+        _ => MECH_WOOD,
+    })
 }
 
 /// The handle leans left when thrown and right when not.

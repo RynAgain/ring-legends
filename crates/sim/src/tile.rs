@@ -202,6 +202,7 @@ const DESIGNATED: u32 = 1 << 16;
 const REVEALED: u32 = 1 << 17;
 const AQUIFER: u32 = 1 << 18;
 const AQUIFER_HEAVY: u32 = 1 << 19;
+const BLOCKED: u32 = 1 << 20;
 
 /// One map cell packed into a `u32`: material (12 bits), shape (4 bits), flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -274,8 +275,21 @@ impl Tile {
         matches!(self.shape(), Shape::Open | Shape::Stair)
     }
 
+    /// Whether a shut door, hatch or grate bars the tile to walkers.
+    pub fn blocked(self) -> bool {
+        self.0 & BLOCKED != 0
+    }
+
+    pub fn with_blocked(self, on: bool) -> Tile {
+        if on {
+            Tile(self.0 | BLOCKED)
+        } else {
+            Tile(self.0 & !BLOCKED)
+        }
+    }
+
     pub fn walkable(self) -> bool {
-        matches!(self.shape(), Shape::Floor | Shape::Stair | Shape::Ramp)
+        matches!(self.shape(), Shape::Floor | Shape::Stair | Shape::Ramp) && !self.blocked()
     }
 
     pub fn bits(self) -> u32 {

@@ -657,6 +657,16 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             sim::Mech::Trap(_) => ", spike trap".to_string(),
             sim::Mech::Piston(p) if p.extended => ", piston wall, extended".to_string(),
             sim::Mech::Piston(_) => ", piston wall".to_string(),
+            sim::Mech::PlumbPipe if world.pipe_wet(p) => ", pipe, full".to_string(),
+            sim::Mech::PlumbPipe => ", pipe, dry".to_string(),
+            sim::Mech::Floodgate(g) if g.shut => ", floodgate, shut".to_string(),
+            sim::Mech::Floodgate(_) => ", floodgate, open".to_string(),
+            sim::Mech::Grate(g) if g.shut => ", grate, shut".to_string(),
+            sim::Mech::Grate(_) => ", grate, open".to_string(),
+            sim::Mech::Door(g) if g.shut => ", door, locked".to_string(),
+            sim::Mech::Door(_) => ", door".to_string(),
+            sim::Mech::Hatch(g) if g.shut => ", hatch, locked".to_string(),
+            sim::Mech::Hatch(_) => ", hatch".to_string(),
         };
     }
     if let Some(site) = world.sites().get(&p) {
@@ -914,6 +924,7 @@ pub(crate) enum SitePage {
     Workshop(Pos),
     Lever(Pos),
     Piston(Pos),
+    Gate(Pos),
     Engine(Pos),
     Power(Pos),
     Bedroom(sim::ZoneId),

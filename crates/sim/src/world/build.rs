@@ -274,6 +274,29 @@ impl Piece {
                 materials: &[material::BLOCK, material::WOOD],
                 amount: 1,
             }],
+            // Plumbing and doors are made on site, with no mechanism.
+            Piece::Mechanism(MechKind::PlumbPipe) => &[Part {
+                materials: ROUGH,
+                amount: 1,
+            }],
+            Piece::Mechanism(MechKind::Floodgate) => &[
+                Part {
+                    materials: ROUGH,
+                    amount: 1,
+                },
+                Part {
+                    materials: &[material::WOOD],
+                    amount: 1,
+                },
+            ],
+            Piece::Mechanism(MechKind::Grate) => &[Part {
+                materials: &[material::METAL],
+                amount: 1,
+            }],
+            Piece::Mechanism(MechKind::Door | MechKind::Hatch) => &[Part {
+                materials: &[material::WOOD],
+                amount: 2,
+            }],
         }
     }
 
@@ -283,7 +306,9 @@ impl Piece {
             Piece::Furniture(Furniture::Bed) => Some(ItemKind::Bed),
             Piece::Furniture(Furniture::Chair) => Some(ItemKind::Chair),
             Piece::Furniture(Furniture::Table) => Some(ItemKind::Table),
-            Piece::Mechanism(_) => Some(ItemKind::Mechanism),
+            Piece::Mechanism(
+                MechKind::Lever | MechKind::Bridge | MechKind::Trap | MechKind::Piston,
+            ) => Some(ItemKind::Mechanism),
             _ => None,
         }
     }

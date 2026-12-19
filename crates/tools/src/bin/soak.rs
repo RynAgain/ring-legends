@@ -265,6 +265,11 @@ fn check_mechanisms(world: &World, wait: &mut BTreeMap<Pos, u64>, tick: u64) -> 
             Mech::Bridge(b) => b.want_raised != b.raised,
             Mech::Lever(l) => l.queued,
             Mech::Trap(_) => false,
+            Mech::PlumbPipe
+            | Mech::Floodgate(_)
+            | Mech::Grate(_)
+            | Mech::Door(_)
+            | Mech::Hatch(_) => false,
             Mech::Piston(pi) => {
                 inside_extended(world, p, pi)?;
                 pi.want_extended != pi.extended

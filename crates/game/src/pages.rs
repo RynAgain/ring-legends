@@ -43,6 +43,7 @@ pub(crate) fn site_page_lines(world: &World, view: &View, page: hud::SitePage) -
         hud::SitePage::Workshop(at) => workshop_page(world, view, at),
         hud::SitePage::Lever(at) => lever_page(world, view, at),
         hud::SitePage::Piston(at) => piston_page(world, at),
+        hud::SitePage::Gate(at) => gate_page(world, at),
         hud::SitePage::Engine(at) => engine_page(world, at),
         hud::SitePage::Power(at) => power_page(world, at),
         hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
@@ -107,6 +108,10 @@ fn lever_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
         let name = match world.mechanisms().get(&target).map(Mech::kind) {
             Some(MechKind::Bridge) => "bridge",
             Some(MechKind::Piston) => "piston wall",
+            Some(MechKind::Floodgate) => "floodgate",
+            Some(MechKind::Grate) => "grate",
+            Some(MechKind::Door) => "door",
+            Some(MechKind::Hatch) => "hatch",
             _ => "spike trap",
         };
         lines.push((
@@ -181,6 +186,31 @@ fn piston_page(world: &World, at: Pos) -> Vec<PanelLine> {
             PistonEdit::Safety,
             format!("Safety: {}", if p.safety { "on" } else { "off" }),
         ),
+    ]
+}
+
+fn gate_page(world: &World, at: Pos) -> Vec<PanelLine> {
+    let Some(mech) = world.mechanisms().get(&at) else {
+        return Vec::new();
+    };
+    let Some(gate) = mech.gate() else {
+        let state = if world.pipe_wet(at) { "Full" } else { "Dry" };
+        return vec![(None, "Pipe".to_string()), (None, state.to_string())];
+    };
+    let (name, state, verb) = match (mech.kind(), gate.shut) {
+        (MechKind::Floodgate, true) => ("Floodgate", "Shut", "Open floodgate"),
+        (MechKind::Floodgate, false) => ("Floodgate", "Open", "Shut floodgate"),
+        (MechKind::Grate, true) => ("Grate", "Shut", "Open grate"),
+        (MechKind::Grate, false) => ("Grate", "Open", "Shut grate"),
+        (MechKind::Door, true) => ("Door", "Locked", "Unlock door"),
+        (MechKind::Door, false) => ("Door", "Unlocked", "Lock door"),
+        (_, true) => ("Hatch", "Locked", "Unlock hatch"),
+        (_, false) => ("Hatch", "Unlocked", "Lock hatch"),
+    };
+    vec![
+        (None, name.to_string()),
+        (None, state.to_string()),
+        (Some(Action::Gate(at)), verb.to_string()),
     ]
 }
 

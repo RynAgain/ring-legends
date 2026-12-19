@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::plumb::Gate;
 use super::{BodyPart, CitizenId, World, Wound};
 use crate::{Area, Death, Event, Piece, Pos, Shape, Tile, material};
 
@@ -39,6 +40,11 @@ pub enum MechKind {
     Bridge,
     Trap,
     Piston,
+    PlumbPipe,
+    Floodgate,
+    Grate,
+    Door,
+    Hatch,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -101,6 +107,12 @@ pub enum Mech {
     Bridge(Bridge),
     Trap(Trap),
     Piston(Piston),
+    /// A pipe tile; see plumb.rs.
+    PlumbPipe,
+    Floodgate(Gate),
+    Grate(Gate),
+    Door(Gate),
+    Hatch(Gate),
 }
 
 impl Mech {
@@ -110,6 +122,11 @@ impl Mech {
             Mech::Bridge(_) => MechKind::Bridge,
             Mech::Trap(_) => MechKind::Trap,
             Mech::Piston(_) => MechKind::Piston,
+            Mech::PlumbPipe => MechKind::PlumbPipe,
+            Mech::Floodgate(_) => MechKind::Floodgate,
+            Mech::Grate(_) => MechKind::Grate,
+            Mech::Door(_) => MechKind::Door,
+            Mech::Hatch(_) => MechKind::Hatch,
         }
     }
 }
@@ -159,7 +176,8 @@ impl World {
         }
         match tile.shape() {
             Shape::Floor if self.replacing.contains(&p) => piece == Piece::Floor,
-            Shape::Floor => piece != Piece::Floor,
+            Shape::Floor => piece != Piece::Floor && piece != Piece::Mechanism(MechKind::Hatch),
+            Shape::Stair => piece == Piece::Mechanism(MechKind::Hatch),
             Shape::Wall => piece == Piece::Wall && self.replacing.contains(&p),
             Shape::Liquid => bridge || piece == Piece::Floor && tile.material() == material::WATER,
             Shape::Open => {
@@ -228,6 +246,11 @@ impl World {
                 Mech::Piston(Piston::default())
             }
             MechKind::Lever => Mech::Lever(Lever::default()),
+            MechKind::PlumbPipe => Mech::PlumbPipe,
+            MechKind::Floodgate => Mech::Floodgate(Gate::default()),
+            MechKind::Grate => Mech::Grate(Gate::default()),
+            MechKind::Door => Mech::Door(Gate::default()),
+            MechKind::Hatch => Mech::Hatch(Gate::default()),
             MechKind::Trap => Mech::Trap(Trap { ready_at: 0 }),
             MechKind::Bridge => {
                 let under = tile.with_designated(false);
@@ -245,6 +268,7 @@ impl World {
             }
         };
         self.mechs.insert(p, mech);
+        self.fluid.plumb_stale = true;
         self.rooms_version += 1;
     }
 
@@ -256,8 +280,16 @@ impl World {
         {
             self.drop_pull(cid);
         }
-        if self.mechs.remove(&p).is_none() {
+        let Some(gone) = self.mechs.remove(&p) else {
             return;
+        };
+        self.fluid.plumb_stale = true;
+        if gone.gate().is_some_and(|g| g.shut)
+            && let Some(tile) = self.map.get(p)
+        {
+            self.map.set(p, tile.with_blocked(false));
+            self.reach.link(&self.map, p);
+            self.reach_version += 1;
         }
         for m in self.mechs.values_mut() {
             if let Mech::Lever(l) = m {
@@ -270,6 +302,7 @@ impl World {
         let drives = matches!(
             self.mechs.get(&target),
             Some(Mech::Bridge(_) | Mech::Trap(_) | Mech::Piston(_))
+                | Some(Mech::Floodgate(_) | Mech::Grate(_) | Mech::Door(_) | Mech::Hatch(_))
         );
         if let Some(Mech::Lever(l)) = self.mechs.get_mut(&lever)
             && (drives || !on)
@@ -354,7 +387,8 @@ impl World {
                     pi.want_extended = thrown;
                     self.settle_piston(target);
                 }
-                _ => {}
+                Some(_) => self.set_gate(target, thrown),
+                None => {}
             }
         }
     }
@@ -708,6 +742,10 @@ impl World {
                     h.write(u64::from(b.under.material()) << 8 | b.under.shape() as u64);
                 }
                 Mech::Trap(t) => h.write(t.ready_at),
+                Mech::PlumbPipe => {}
+                Mech::Floodgate(g) | Mech::Grate(g) | Mech::Door(g) | Mech::Hatch(g) => {
+                    h.write(self.hash_gate(*g));
+                }
                 Mech::Piston(pi) => {
                     h.write(u64::from(pi.facing) << 8 | u64::from(pi.reach));
                     h.write(
@@ -737,6 +775,10 @@ impl World {
             let shape = self.map.get(p).map(|t| t.shape());
             let tile_ok = match m {
                 Mech::Lever(_) | Mech::Trap(_) => shape == Some(Shape::Floor),
+                Mech::PlumbPipe | Mech::Floodgate(_) | Mech::Grate(_) | Mech::Door(_) => {
+                    shape == Some(Shape::Floor)
+                }
+                Mech::Hatch(_) => shape == Some(Shape::Stair),
                 Mech::Piston(pi) => {
                     let (dx, dy) = SIDES[usize::from(pi.facing % 4)];
                     shape == Some(Shape::Wall)
@@ -767,7 +809,15 @@ impl World {
                     l.links.iter().all(|t| {
                         matches!(
                             self.mechs.get(t),
-                            Some(Mech::Bridge(_) | Mech::Trap(_) | Mech::Piston(_))
+                            Some(
+                                Mech::Bridge(_)
+                                    | Mech::Trap(_)
+                                    | Mech::Piston(_)
+                                    | Mech::Floodgate(_)
+                                    | Mech::Grate(_)
+                                    | Mech::Door(_)
+                                    | Mech::Hatch(_)
+                            )
                         )
                     }) && l.puller.is_none_or(|cid| {
                         l.queued && self.citizens.get(cid).is_some_and(|c| c.pull == Some(p))

@@ -40,6 +40,7 @@ mod nobles;
 mod perch;
 mod petitions;
 mod plants;
+mod plumb;
 mod posts;
 mod power;
 mod raid;
@@ -150,6 +151,7 @@ pub use plants::{
     BERRIES_PER_PICK, FRUIT_PER_TREE, Forage, PICK_TICKS, PICK_TRIPS_PER_PASS, Plant, PlantKind,
     REGROW_DAYS,
 };
+pub use plumb::Gate;
 pub use posts::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use power::{
     MOTOR_UNITS, POWER_PERIOD, PowerInfo, PowerRole, SLOWEST_PERCENT, TILES_PER_LOSS,
@@ -1118,6 +1120,7 @@ impl World {
             Command::PlanMechanism { area, kind } => self.plan(area, Piece::Mechanism(kind)),
             Command::LinkLever { lever, target, on } => self.link_lever(lever, target, on),
             Command::PullLever { lever } => self.queue_pull(lever),
+            Command::SetGate { at, shut } => self.set_gate(at, shut),
             Command::SetPiston {
                 at,
                 reach,

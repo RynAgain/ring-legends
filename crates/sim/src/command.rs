@@ -552,6 +552,12 @@ pub enum Command {
     PullLever {
         lever: Pos,
     },
+    /// Shuts or opens the floodgate or grate at `at`, or locks or unlocks
+    /// the door or hatch there.
+    SetGate {
+        at: Pos,
+        shut: bool,
+    },
     /// Sets the reach (1 to 3), facing (east, west, south, north) and
     /// safety of the piston wall at `at`, while it is drawn back.
     SetPiston {
