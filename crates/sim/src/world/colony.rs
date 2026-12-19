@@ -199,6 +199,8 @@ impl World {
         self.travel();
         self.visit_day();
         self.expire_treaties();
+        self.keep_hostile();
+        self.run_requests();
         self.spread_word();
         if self.tick.is_multiple_of(SEASON_TICKS) {
             self.world_map.drift();

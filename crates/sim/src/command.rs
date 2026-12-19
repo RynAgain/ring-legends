@@ -259,6 +259,14 @@ pub enum Command {
         town: SettlementId,
         treaty: TreatyKind,
     },
+    /// The colony declares a realm Hostile (see 15).
+    DeclareHostile {
+        faction: FactionId,
+    },
+    /// The colony makes peace with a hostile realm.
+    MakePeace {
+        faction: FactionId,
+    },
     /// The answer to a petition by migrants waiting at the edge (see 15).
     AnswerPetition {
         party: PartyId,
@@ -962,6 +970,18 @@ pub enum Event {
     TreatyEnded {
         faction: FactionId,
         kind: TreatyKind,
+    },
+    /// A town with a trade treaty asked for goods.
+    ExportAsked {
+        town: SettlementId,
+    },
+    /// A trade met the town's request.
+    ExportMet {
+        town: SettlementId,
+    },
+    /// The town's request ran out unmet.
+    ExportMissed {
+        town: SettlementId,
     },
     /// A raid from `from` is within a few days of the colony.
     RaidSeen {

@@ -479,6 +479,10 @@ pub struct WorldMap {
     pub next_party: u32,
     /// What the colony has agreed with factions.
     pub treaties: Vec<Treaty>,
+    /// Realms the colony has declared Hostile, by faction (see 15).
+    pub declared: Vec<bool>,
+    /// What towns have asked the colony to send, one per town.
+    pub requests: Vec<crate::ExportRequest>,
     /// The roads of the world; `days` already counts them.
     pub roads: Vec<Road>,
     /// What the site's weather draws from; none in a world with no atlas.
@@ -521,6 +525,8 @@ impl WorldMap {
             parties: Vec::new(),
             next_party: 0,
             treaties: Vec::new(),
+            declared: vec![false; atlas.factions.len()],
+            requests: Vec::new(),
             roads: atlas.roads.clone(),
             climate: Some(crate::Climate {
                 temperature: atlas.get(site.0, site.1).temperature,
@@ -562,7 +568,20 @@ impl WorldMap {
     /// The faction stands so ill with the colony that its people mean it
     /// harm.
     pub fn hostile(&self, faction: FactionId) -> bool {
-        self.standing[usize::from(faction)] < -50
+        self.standing[usize::from(faction)] < -50 || self.declared(faction)
+    }
+
+    /// The colony has declared the faction Hostile and not made peace.
+    pub fn declared(&self, faction: FactionId) -> bool {
+        self.declared
+            .get(usize::from(faction))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// What the town asks of the colony, if it asks.
+    pub fn request_of(&self, town: SettlementId) -> Option<&crate::ExportRequest> {
+        self.requests.iter().find(|r| r.town == town)
     }
 
     /// Whether the settlement has heard of the colony and not forgotten it.

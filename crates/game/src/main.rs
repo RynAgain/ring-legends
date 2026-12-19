@@ -1214,6 +1214,10 @@ enum Action {
     CycleEnvoy,
     /// Sends the picked citizen to the town on the open page.
     SendEnvoy,
+    /// Declares a realm Hostile.
+    Declare(sim::FactionId),
+    /// Makes peace with a hostile realm.
+    MakePeace(sim::FactionId),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1683,7 +1687,11 @@ impl View {
                 let i = TreatyKind::ALL.iter().position(|&k| k == self.offer);
                 self.offer = TreatyKind::ALL[(i.unwrap_or(0) + 1) % TreatyKind::ALL.len()];
             }
-            Action::CycleEnvoy | Action::SendEnvoy | Action::Answer(..) => {}
+            Action::CycleEnvoy
+            | Action::SendEnvoy
+            | Action::Declare(_)
+            | Action::MakePeace(_)
+            | Action::Answer(..) => {}
             Action::WealthMeter => {
                 self.panel = Some(Panel::Stock);
                 self.world_page = None;
@@ -1806,6 +1814,8 @@ impl View {
         match action {
             Action::Reclaim => world.lost().then(reclaim),
             Action::Answer(party, accept) => Some(Command::AnswerPetition { party, accept }),
+            Action::Declare(faction) => Some(Command::DeclareHostile { faction }),
+            Action::MakePeace(faction) => Some(Command::MakePeace { faction }),
             Action::SendEnvoy => {
                 let Some(hud::WorldPage::Town(town)) = self.world_page else {
                     return None;
@@ -2112,6 +2122,8 @@ impl View {
             | Action::CycleOffer
             | Action::CycleEnvoy
             | Action::SendEnvoy
+            | Action::Declare(_)
+            | Action::MakePeace(_)
             | Action::Shop(..)
             | Action::GiveRoom(..)
             | Action::History(_)
@@ -4310,6 +4322,18 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
             world.world_map().settlements[usize::from(from)].name,
             place(at)
         ),
+        Event::ExportAsked { town } => format!(
+            "{} asks the colony for goods",
+            world.world_map().settlements[usize::from(town)].name
+        ),
+        Event::ExportMet { town } => format!(
+            "{} has the goods it asked for",
+            world.world_map().settlements[usize::from(town)].name
+        ),
+        Event::ExportMissed { town } => format!(
+            "{} did not get the goods it asked for",
+            world.world_map().settlements[usize::from(town)].name
+        ),
         Event::TreatyEnded { faction, kind } => format!(
             "The {} treaty with {} ended",
             kind.name().to_lowercase(),
@@ -5073,6 +5097,8 @@ fn hud(
             | Action::CycleOffer
             | Action::CycleEnvoy
             | Action::SendEnvoy
+            | Action::Declare(_)
+            | Action::MakePeace(_)
             | Action::Shop(..)
             | Action::PickLink(..)
             | Action::Lever(..)
@@ -5415,6 +5441,7 @@ fn world_page_lines(sim: &Sim, view: &View, page: hud::WorldPage) -> Vec<PanelLi
     let mut lines = match page {
         hud::WorldPage::Faction(f) => faction_page(world, f),
         hud::WorldPage::Town(t) => town_page(world, view, t),
+        hud::WorldPage::Diplomacy => diplomacy_page(world),
     };
     lines.push((Some(Action::Back), "Back".to_string()));
     lines
@@ -5437,6 +5464,7 @@ fn faction_page(world: &World, f: sim::FactionId) -> Vec<PanelLine> {
         let row = hud::town_row(world, t);
         lines.push((Some(Action::Page(hud::WorldPage::Town(t))), row));
     }
+    lines.extend(hostility_lines(world, f));
     let mut held = map.treaties.iter().filter(|t| t.faction == f).peekable();
     if held.peek().is_none() {
         lines.push((None, "No treaties".to_string()));
@@ -5446,6 +5474,103 @@ fn faction_page(world: &World, f: sim::FactionId) -> Vec<PanelLine> {
             None,
             format!("{}: {}", t.kind.name(), hud::time_left(world, t)),
         ));
+    }
+    lines
+}
+
+/// What the colony may do about a realm's hostility, with the effects
+/// on the buttons.
+fn hostility_lines(world: &World, f: sim::FactionId) -> Vec<PanelLine> {
+    let mut lines = Vec::new();
+    if world.world_map().declared(f) {
+        lines.push((None, "Declared Hostile".to_string()));
+    }
+    lines.push(match world.declare_blocked(f) {
+        None => (
+            Some(Action::Declare(f)),
+            "Declare Hostile: ends treaties, more raids, no caravans or migrants".to_string(),
+        ),
+        Some(why) => (None, format!("Declare Hostile: {why}")),
+    });
+    lines.push(match world.peace_blocked(f) {
+        None => (
+            Some(Action::MakePeace(f)),
+            "Make peace: ends hostility, standing wary".to_string(),
+        ),
+        Some(why) => (None, format!("Make peace: {why}")),
+    });
+    lines
+}
+
+/// "Asks 20 wood in 12 days", or none.
+fn request_line(world: &World, town: sim::SettlementId) -> Option<String> {
+    let r = world.world_map().request_of(town)?;
+    let days = world.request_days_left(r);
+    Some(format!(
+        "Asks {} {} in {days} day{}",
+        r.amount,
+        render::material_name(r.material),
+        if days == 1 { "" } else { "s" }
+    ))
+}
+
+/// Realms, standing, treaties, hostility, open requests and the liaison.
+fn diplomacy_page(world: &World) -> Vec<PanelLine> {
+    let map = world.world_map();
+    let mut lines = vec![(None, "Diplomacy".to_string())];
+    lines.push(
+        match world
+            .holder(Post::Liaison)
+            .and_then(|id| world.citizens().get(id))
+        {
+            Some(c) => (
+                None,
+                format!(
+                    "Liaison: {}, envoys +{}%",
+                    hud::citizen_name(world, c),
+                    (world.envoy_pull() * 100.0).round() as i32
+                ),
+            ),
+            None => (None, "No liaison (appoint one under Posts)".to_string()),
+        },
+    );
+    for (f, faction) in map.factions.iter().enumerate() {
+        if faction.is_warren() {
+            continue;
+        }
+        let f = f as sim::FactionId;
+        let held: Vec<String> = map
+            .treaties
+            .iter()
+            .filter(|t| t.faction == f)
+            .map(|t| t.kind.name().to_string())
+            .collect();
+        lines.push((
+            Some(Action::Page(hud::WorldPage::Faction(f))),
+            format!(
+                "{}: {}{}, {}",
+                faction.name,
+                sim::standing(map.standing[usize::from(f)]),
+                if map.declared(f) {
+                    " (declared Hostile)"
+                } else {
+                    ""
+                },
+                if held.is_empty() {
+                    "no treaties".to_string()
+                } else {
+                    held.join(", ")
+                }
+            ),
+        ));
+        for &t in &faction.towns {
+            if let Some(ask) = request_line(world, t) {
+                lines.push((
+                    Some(Action::Page(hud::WorldPage::Town(t))),
+                    format!("  {}: {ask}", map.settlements[usize::from(t)].name),
+                ));
+            }
+        }
     }
     lines
 }
@@ -5471,6 +5596,7 @@ fn town_page(world: &World, view: &View, t: sim::SettlementId) -> Vec<PanelLine>
             format!("Offer: {}", view.offer.name()),
         ),
     ];
+    lines.extend(request_line(world, t).map(|l| (None, l)));
     let envoy = view.picked_envoy(world);
     if let Some(c) = envoy.and_then(|c| world.citizens().get(c)) {
         lines.push((
@@ -5852,6 +5978,9 @@ fn trade_rows(world: &World) -> Vec<PanelRow> {
         None,
         format!("Caravan from {town}, {} days left", visit.days_left),
     )]);
+    if let Some(ask) = request_line(world, visit.party.from) {
+        rows.push(vec![(None, format!("{town} {}", ask.to_lowercase()))]);
+    }
     let Some(broker) = world
         .holder(Post::Broker)
         .and_then(|id| world.citizens().get(id))

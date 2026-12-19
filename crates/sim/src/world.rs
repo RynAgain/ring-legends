@@ -8,6 +8,7 @@ mod climb;
 mod colony;
 mod compost;
 mod craft;
+mod diplomacy;
 mod engrave;
 mod faith;
 mod farm;
@@ -83,6 +84,9 @@ pub use compost::{
 pub use craft::{
     CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Workshop, WorkshopKind,
 };
+pub use diplomacy::{
+    HOSTILE_STANDING, PEACE_STANDING, REQUEST_DAYS, REQUEST_MET_STANDING, REQUEST_MISSED_STANDING,
+};
 pub use engrave::{Engrave, Engraving};
 pub use faith::{FORSAKEN_AFTER, Faith, PRAY_EVERY, PRAY_TICKS, Pray};
 pub use farm::{
@@ -111,7 +115,7 @@ pub use plants::{
     BERRIES_PER_PICK, FRUIT_PER_TREE, Forage, PICK_TICKS, PICK_TRIPS_PER_PASS, Plant, PlantKind,
     REGROW_DAYS,
 };
-pub use posts::{Post, UNMANAGED_ORDERS, blurred};
+pub use posts::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
 pub use tavern::{NOTABLE_SCORE, REVEL_EVERY, REVEL_TICKS, Revel, Revelry, Show};
 pub use trees::{
@@ -990,6 +994,8 @@ impl World {
                 town,
                 treaty,
             } => self.send_envoy(citizen, town, treaty),
+            Command::DeclareHostile { faction } => self.declare_hostile(faction),
+            Command::MakePeace { faction } => self.make_peace(faction),
             Command::SpawnAnimal { at, species } => self.spawn_animal(at, species, false),
             Command::SpawnTame { at, species } => self.spawn_animal(at, species, true),
             Command::AddItem { at, kind, material } => {
@@ -2011,6 +2017,15 @@ impl World {
             h.write(u64::from(road.from));
             h.write(u64::from(road.to));
             h.write(road.cells.len() as u64);
+        }
+        for &d in &self.world_map.declared {
+            h.write(u64::from(d));
+        }
+        for r in &self.world_map.requests {
+            h.write(u64::from(r.town));
+            h.write(u64::from(r.material));
+            h.write(u64::from(r.amount));
+            h.write(r.due);
         }
         for t in &self.world_map.treaties {
             h.write(u64::from(t.faction));
