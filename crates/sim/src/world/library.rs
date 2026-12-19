@@ -34,7 +34,51 @@ pub struct Reading {
     pub left: u16,
 }
 
+/// How many regions from a ruined town its books still lie on a site.
+const RUIN_REACH: u32 = 1;
+/// Most books a ruin gives the embark.
+const RUIN_BOOKS: usize = 3;
+/// Where the loose books of a ruin lie, from the start.
+const RUIN_SPOT: (i32, i32) = (9, -7);
+
 impl World {
+    /// If the site lies on or beside the ground of a ruined town, some of
+    /// that town's library lies loose on the map: the books that did not
+    /// rot. Nothing is laid when no ruin is near.
+    pub fn lay_ruined_library(&mut self, start: Pos) {
+        let site = self.world_map.site;
+        let near = self
+            .world_map
+            .settlements
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| {
+                self.people.lore.is_ruin(*i as crate::SettlementId)
+                    && s.x.abs_diff(site.0) <= RUIN_REACH
+                    && s.y.abs_diff(site.1) <= RUIN_REACH
+            })
+            .map(|(i, s)| (s.x.abs_diff(site.0) + s.y.abs_diff(site.1), i))
+            .min();
+        let Some((_, place)) = near else {
+            return;
+        };
+        let books: Vec<crate::BookId> = self
+            .people
+            .lore
+            .library_of(place as crate::SettlementId)
+            .iter()
+            .copied()
+            .filter(|&b| !self.people.lore.books[b as usize].destroyed)
+            .take(RUIN_BOOKS)
+            .collect();
+        for (i, book) in books.into_iter().enumerate() {
+            let (x, y) = (start.x + RUIN_SPOT.0 + i as i32, start.y + RUIN_SPOT.1);
+            if let Some(at) = self.map.top(x, y) {
+                self.book_item(at, book);
+            }
+        }
+    }
+
     pub(super) fn library_spots(&self) -> BTreeSet<Pos> {
         self.zones
             .iter()

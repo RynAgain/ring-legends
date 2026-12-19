@@ -835,8 +835,33 @@ fn place_head(names: &Names, known: &Known, p: SettlementId) -> Vec<Row> {
             plain("."),
         ]);
     }
+    rows.extend(library_rows(names, p));
     let held = |a: &sim::Artifact| a.holder == Holder::Place(p);
     rows.extend(artifact_rows(names, known, "Keeps:", held));
+    rows
+}
+
+/// The books a town keeps, each a link to its page.
+fn library_rows(names: &Names, p: SettlementId) -> Vec<Row> {
+    let lore = &names.people.lore;
+    let books = lore.library_of(p);
+    if books.is_empty() {
+        return Vec::new();
+    }
+    let what = if lore.is_ruin(p) {
+        "Ruined library:"
+    } else {
+        "Library:"
+    };
+    let mut rows = vec![vec![plain(what)]];
+    for &id in books {
+        let book = &lore.books[id as usize];
+        let mut row = vec![link(book.title.clone(), Subject::Book(id))];
+        if book.destroyed {
+            row.push(plain("(rotted)"));
+        }
+        rows.push(row);
+    }
     rows
 }
 

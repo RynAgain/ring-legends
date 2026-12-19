@@ -3,6 +3,7 @@
 //! world a history of N years would (see 14, History seed).
 
 pub(crate) mod deeds;
+mod libraries;
 
 use crate::atlas::{Atlas, hash};
 use crate::history::Happened;
@@ -121,7 +122,8 @@ impl Worldgen {
         &self.atlas
     }
 
-    pub fn finish(self) -> Atlas {
+    pub fn finish(mut self) -> Atlas {
+        libraries::write_libraries(&mut self.atlas);
         self.atlas
     }
 

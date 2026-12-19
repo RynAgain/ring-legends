@@ -55,6 +55,8 @@ pub struct BookOffer {
     pub contents: Vec<Knowledge>,
     /// Goods value asked; 0 is a gift.
     pub price: u64,
+    /// The book of the home town's library this is a copy of.
+    pub copy_of: Option<crate::BookId>,
 }
 
 impl World {
@@ -186,6 +188,7 @@ impl World {
         let scholar = party.members[0];
         let language = self.people.get(scholar).folk;
         let mut rng = Rng::mixed(self.tick ^ u64::from(party.id) ^ BOOK_SALT);
+        let library = self.library_offer(party.from, &mut rng);
         let mut offers = Vec::new();
         let unknown: Vec<SettlementId> = faction
             .towns
@@ -203,6 +206,7 @@ impl World {
                 language,
                 contents: vec![Knowledge::Map(town)],
                 price: 0,
+                copy_of: None,
             });
         }
         let of_realm: Vec<u32> = self
@@ -221,7 +225,7 @@ impl World {
             .map(|(i, _)| i as u32)
             .collect();
         let from = of_realm.len().saturating_sub(HISTORY_BOOK_ENTRIES);
-        if of_realm.len() > from {
+        if library.is_none() && of_realm.len() > from {
             offers.push(BookOffer {
                 title: format!("A History of {}", faction.name),
                 author: Some(scholar),
@@ -232,8 +236,10 @@ impl World {
                     .map(|&i| Knowledge::History(i))
                     .collect(),
                 price: 0,
+                copy_of: None,
             });
         }
+        offers.extend(library);
         for offer in &mut offers {
             if rng.chance(0.5) {
                 offer.price = BOOK_PRICE * offer.contents.len() as u64;
@@ -241,6 +247,32 @@ impl World {
         }
         offers.truncate(2);
         offers
+    }
+
+    /// A copy of one of the books of the scholars' own town, if it keeps
+    /// any that still stand. It is offered over a freshly written one.
+    fn library_offer(&self, town: SettlementId, rng: &mut Rng) -> Option<BookOffer> {
+        let lore = &self.people.lore;
+        let held: Vec<crate::BookId> = lore
+            .library_of(town)
+            .iter()
+            .copied()
+            .filter(|&b| !lore.books[b as usize].destroyed)
+            .collect();
+        if held.is_empty() {
+            return None;
+        }
+        let id = held[rng.range_i32(0, held.len() as i32) as usize];
+        let book = &lore.books[id as usize];
+        Some(BookOffer {
+            title: book.title.clone(),
+            author: book.author,
+            medium: book.medium,
+            language: book.language,
+            contents: book.contents.clone(),
+            price: 0,
+            copy_of: Some(id),
+        })
     }
 
     /// Whether the colony has free goods worth `price`.
@@ -286,6 +318,11 @@ impl World {
             left = left.saturating_sub(u64::from(units) * value);
         }
         self.goods_version += 1;
+        if let Some(from) = offer.copy_of
+            && self.copy_book(spot, from, None, u8::MAX).is_some()
+        {
+            return;
+        }
         self.write_book(
             spot,
             offer.title,
