@@ -244,6 +244,9 @@ impl World {
         if let Some(person) = citizen.person {
             self.mourned.push((cid, person));
             self.people.end(person, Gone::Died);
+            if !young {
+                self.bury(cid, person, citizen.pos);
+            }
         }
         self.reach_version += 1;
         let at = citizen.pos;

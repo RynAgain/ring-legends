@@ -39,18 +39,28 @@ impl World {
         self.rooms_version += 1;
     }
 
-    /// Locks a bedroom to `citizen`, who leaves any other bedroom, or
-    /// frees and unlocks it for `None`.
+    /// Locks a bedroom or office to `citizen`, who leaves any other of
+    /// the same kind, or frees and unlocks it for `None`.
     pub(super) fn assign_bedroom(&mut self, zone: ZoneId, citizen: Option<CitizenId>) {
-        let is_bedroom = self
-            .zones
-            .get(zone)
-            .is_some_and(|z| z.kind == ZoneKind::Bedroom);
-        if !is_bedroom || citizen.is_some_and(|c| !self.citizens.contains(c)) {
+        let Some(kind) = self.zones.get(zone).map(|z| z.kind) else {
+            return;
+        };
+        if !matches!(kind, ZoneKind::Bedroom | ZoneKind::Office)
+            || citizen.is_some_and(|c| !self.citizens.contains(c))
+        {
             return;
         }
         if let Some(c) = citizen {
-            self.disown(c);
+            let old = if kind == ZoneKind::Bedroom {
+                self.bedroom_of(c)
+            } else {
+                self.office_of(c)
+            };
+            if let Some(old) = old {
+                let z = self.zones.get_mut(old).expect("live");
+                z.owner = None;
+                z.locked = false;
+            }
         }
         let z = self.zones.get_mut(zone).expect("checked");
         z.owner = citizen;

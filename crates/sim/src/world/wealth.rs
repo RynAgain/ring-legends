@@ -58,6 +58,8 @@ pub fn unit_value(material: MaterialId) -> u64 {
 pub enum WealthSource {
     Goods(MaterialId),
     Items,
+    /// Piles and items in vault zones, kept apart from the rest.
+    Vault,
     Beds,
     Workshops,
     Wells,
@@ -68,12 +70,22 @@ impl World {
     /// out. The values add up to [`World::wealth`].
     pub fn wealth_sources(&self) -> Vec<(WealthSource, u64)> {
         let mut sums: std::collections::BTreeMap<WealthSource, u64> = Default::default();
-        for p in self.piles.values() {
-            *sums.entry(WealthSource::Goods(p.material)).or_default() +=
-                u64::from(p.amount) * unit_value(p.material);
+        for (&at, p) in &self.piles {
+            let worth = u64::from(p.amount) * unit_value(p.material);
+            let source = if self.in_vault(at) {
+                WealthSource::Vault
+            } else {
+                WealthSource::Goods(p.material)
+            };
+            *sums.entry(source).or_default() += worth;
         }
         for (_, i) in self.items.iter() {
-            *sums.entry(WealthSource::Items).or_default() += item_value(i.material, i.quality);
+            let source = if self.in_vault(i.at) {
+                WealthSource::Vault
+            } else {
+                WealthSource::Items
+            };
+            *sums.entry(source).or_default() += item_value(i.material, i.quality);
         }
         for f in self.furniture.values() {
             match f {

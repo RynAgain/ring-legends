@@ -276,11 +276,13 @@ fn bedroom_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     let Some(room) = world
         .zones()
         .get(zone)
-        .filter(|z| z.kind == ZoneKind::Bedroom)
+        .filter(|z| matches!(z.kind, ZoneKind::Bedroom | ZoneKind::Office))
     else {
         return Vec::new();
     };
-    let mut lines = vec![(None, "Bedroom".to_string())];
+    let office = room.kind == ZoneKind::Office;
+    let title = if office { "Office" } else { "Bedroom" };
+    let mut lines = vec![(None, title.to_string())];
     match room.owner {
         Some(owner) => {
             let by_hand = if room.locked { ", given by hand" } else { "" };
@@ -295,9 +297,14 @@ fn bedroom_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     lines.push((None, "Assign to...".to_string()));
     let (unassigned, rest) = sleeper_sections(world);
     let row = |id: CitizenId| {
-        let state = match world.bedroom_of(id) {
-            Some(z) if z == zone => ", sleeps here",
-            Some(_) => ", has a bedroom",
+        let (have, here, other) = if office {
+            (world.office_of(id), ", works here", ", has an office")
+        } else {
+            (world.bedroom_of(id), ", sleeps here", ", has a bedroom")
+        };
+        let state = match have {
+            Some(z) if z == zone => here,
+            Some(_) => other,
             None => "",
         };
         (

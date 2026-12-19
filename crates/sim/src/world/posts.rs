@@ -71,8 +71,9 @@ impl Post {
         self != Post::Noble
     }
 
-    /// Whether the post wants an office room. No office room exists yet,
-    /// so nothing checks this.
+    /// Whether the post wants an Office zone of its own. Without one the
+    /// holder still works but is a little unhappy (see
+    /// [`super::mood::ThoughtKind::NoOffice`]).
     pub fn needs_office(self) -> bool {
         matches!(self, Post::Manager | Post::Bookkeeper)
     }

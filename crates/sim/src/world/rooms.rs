@@ -70,6 +70,13 @@ pub enum ZoneKind {
     Jail,
     /// Where a guild of skilled citizens gathers. See [`super::guilds`].
     Guildhall,
+    /// Piles here cannot be stolen. See [`super::justice`].
+    Vault,
+    /// Where the dead are buried. See [`World::bury`].
+    Tomb,
+    /// A room for a post holder who needs an office. See
+    /// [`super::posts::Post::needs_office`].
+    Office,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -120,7 +127,21 @@ impl World {
     pub fn bedroom_of(&self, cid: CitizenId) -> Option<ZoneId> {
         self.zones
             .iter()
-            .find(|(_, z)| z.owner == Some(cid))
+            .find(|(_, z)| z.kind == ZoneKind::Bedroom && z.owner == Some(cid))
+            .map(|(id, _)| id)
+    }
+
+    /// Whether `p` is in a vault, where nothing is stolen.
+    pub(super) fn in_vault(&self, p: Pos) -> bool {
+        self.zone_at(p)
+            .is_some_and(|(_, z)| z.kind == ZoneKind::Vault)
+    }
+
+    /// The office a citizen owns, if any.
+    pub fn office_of(&self, cid: CitizenId) -> Option<ZoneId> {
+        self.zones
+            .iter()
+            .find(|(_, z)| z.kind == ZoneKind::Office && z.owner == Some(cid))
             .map(|(id, _)| id)
     }
 
@@ -200,7 +221,10 @@ impl World {
     }
 
     pub(super) fn disown(&mut self, cid: CitizenId) {
-        if let Some(id) = self.bedroom_of(cid) {
+        for id in [self.bedroom_of(cid), self.office_of(cid)]
+            .into_iter()
+            .flatten()
+        {
             let z = self.zones.get_mut(id).expect("live");
             z.owner = None;
             z.locked = false;
@@ -243,7 +267,10 @@ impl World {
                 | ZoneKind::Temple
                 | ZoneKind::Tavern
                 | ZoneKind::Jail
-                | ZoneKind::Guildhall => continue,
+                | ZoneKind::Guildhall
+                | ZoneKind::Vault
+                | ZoneKind::Tomb
+                | ZoneKind::Office => continue,
             };
             if !taken.contains(&p) && self.connected(start, p) {
                 beds.insert(p, rank);
@@ -259,7 +286,7 @@ impl World {
     }
 
     /// Furniture on plain floor, zones apart, owners alive and owning one
-    /// bedroom each.
+    /// bedroom and one office each.
     pub(super) fn rooms_consistent(&self) -> Result<(), Pos> {
         if let Some((&at, _)) = self
             .furniture
@@ -272,9 +299,11 @@ impl World {
         for (i, z) in zones.iter().enumerate() {
             let bad_owner = (z.locked && z.owner.is_none())
                 || z.owner.is_some_and(|o| {
-                    z.kind != ZoneKind::Bedroom
+                    !matches!(z.kind, ZoneKind::Bedroom | ZoneKind::Office)
                         || !self.citizens.contains(o)
-                        || zones[..i].iter().any(|y| y.owner == Some(o))
+                        || zones[..i]
+                            .iter()
+                            .any(|y| y.owner == Some(o) && y.kind == z.kind)
                 });
             if bad_owner || zones[..i].iter().any(|y| overlaps(y.area, z.area)) {
                 return Err(z.area.min());
