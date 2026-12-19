@@ -882,7 +882,11 @@ mod tests {
         let (x, y) = start(&atlas);
         let lines = site_lines(&atlas, x, y);
         assert_eq!(lines.len(), 8);
-        assert!(lines[1].ends_with("m above the sea"), "{}", lines[1]);
+        assert!(
+            lines[1].contains("m above the sea. Ground rises"),
+            "{}",
+            lines[1]
+        );
         let ore = &lines[3];
         assert!(ore.starts_with("Ore: "), "{ore}");
         assert!(
