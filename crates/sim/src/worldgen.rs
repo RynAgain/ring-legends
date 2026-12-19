@@ -2,15 +2,15 @@
 //! all at once or watch it unfold. Stopping at year N gives exactly the
 //! world a history of N years would (see 14, History seed).
 
-mod deeds;
+pub(crate) mod deeds;
 
 use crate::atlas::{Atlas, hash};
 use crate::history::Happened;
 use crate::people::{Allegiance, Folk, Gone, Home, PersonId, Register};
 use crate::road::{self, ROAD_REACH, Road, TOUCH_REACH};
 use crate::settlement::{
-    FactionId, Settlement, SettlementId, SettlementKind, SuccessionLaw, TOWN_SPACING, neighbours,
-    town_score, warren_score,
+    Faction, FactionId, Settlement, SettlementId, SettlementKind, SuccessionLaw, TOWN_SPACING,
+    neighbours, town_score, warren_score,
 };
 use crate::{Rng, TOWN_ROOM};
 
@@ -238,7 +238,8 @@ impl Worldgen {
             {
                 continue;
             }
-            let Some(household) = household_to_send(atlas, from, &mut rng) else {
+            let Some(household) = household_to_send(&atlas.factions, &atlas.people, from, &mut rng)
+            else {
                 continue;
             };
             let Some((x, y)) = new_site(atlas, from, &mut rng) else {
@@ -533,9 +534,13 @@ fn people_of(atlas: &Atlas, seed: u64) -> Vec<(usize, Folk)> {
 
 /// A couple of `town` (adults, not a ruler) and their children at home,
 /// the person to name as the founder first.
-fn household_to_send(atlas: &Atlas, town: SettlementId, rng: &mut Rng) -> Option<Vec<PersonId>> {
-    let rulers = crate::rule::rulers(&atlas.factions);
-    let people = &atlas.people;
+fn household_to_send(
+    factions: &[Faction],
+    people: &Register,
+    town: SettlementId,
+    rng: &mut Rng,
+) -> Option<Vec<PersonId>> {
+    let rulers = crate::rule::rulers(factions);
     let couples: Vec<PersonId> = people
         .adults_at(Home::Town(town))
         .into_iter()
@@ -568,7 +573,7 @@ fn band_to_send(atlas: &Atlas, warren: SettlementId, rng: &mut Rng) -> Vec<Perso
         if households == CAMP_BAND {
             break;
         }
-        match household_to_send(atlas, warren, rng) {
+        match household_to_send(&atlas.factions, &atlas.people, warren, rng) {
             Some(more) if more.iter().all(|p| !band.contains(p)) => {
                 band.extend(more);
                 households += 1;

@@ -22,6 +22,11 @@ impl Rng {
         Rng::new(z ^ (z >> 31))
     }
 
+    /// The generator's whole state, for hashing a world.
+    pub fn state(&self) -> u64 {
+        self.state
+    }
+
     pub fn next_u64(&mut self) -> u64 {
         let mut x = self.state;
         x ^= x << 13;

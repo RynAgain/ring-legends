@@ -7,6 +7,7 @@ use crate::people::{Allegiance, Home, PersonId, Register};
 use crate::settlement::{Faction, FactionId, SuccessionLaw};
 
 /// A ruler who took over today.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Succeeded {
     pub faction: FactionId,
     pub old: PersonId,

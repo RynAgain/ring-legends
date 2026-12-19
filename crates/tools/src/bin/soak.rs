@@ -10,6 +10,11 @@
 //! `--births true` makes the citizens people of a world's towns, so they
 //! age, pair and have children, and friendly towns send migrants, and
 //! reports how many.
+//! `--background true` implies `--births`, runs the world beyond the colony
+//! for more than a year (use `--ticks 20100`) and reports tick mean, max and
+//! the slowest tick that ran the year's deeds; `--world-size 65|129|257`
+//! sets the world map (default 257). The century soak the milestone gate
+//! runs is `--background true --world-size 129 --ticks 2000100 --seeds N`.
 //! `--raids true` implies `--births` and makes every town hostile to the
 //! colony, so raids march in; any stalled party or band fails the run, and
 //! the raids are counted.
@@ -33,7 +38,7 @@ use std::time::Instant;
 use sim::{
     ATLAS_SIZES, AnimalOrder, Area, Atlas, CHUNK, Command, CropKind, DigKind, DigOrder, Event,
     Furniture, Housing, HousingRule, Labors, Link, Map, Mech, MechKind, Pos, Priority, Rng, Select,
-    Shape, Species, Stamp, Tile, WorkshopKind, World, WorldMap, ZoneKind, material,
+    Shape, Species, Stamp, Tile, WorkshopKind, World, WorldMap, YEAR_TICKS, ZoneKind, material,
 };
 
 struct Args {
@@ -47,6 +52,9 @@ struct Args {
     chunks: i32,
     births: bool,
     raids: bool,
+    /// Times the ticks that run the year's deeds, and sets the world.
+    background: bool,
+    world_size: u32,
     mechanisms: bool,
     tall_fort: bool,
     /// Boxes of water poured on the surface every 1,000 ticks.
@@ -67,6 +75,8 @@ fn parse_args() -> Result<Args, String> {
         chunks: 4,
         births: false,
         raids: false,
+        background: false,
+        world_size: ATLAS_SIZES[2],
         mechanisms: false,
         tall_fort: false,
         water: 0,
@@ -90,12 +100,21 @@ fn parse_args() -> Result<Args, String> {
             "--fires" => args.fires = value.parse().map_err(|_| bad())?,
             "--water" => args.water = value.parse().map_err(|_| bad())?,
             "--births" => args.births = value.parse().map_err(|_| bad())?,
+            "--background" => args.background = value.parse().map_err(|_| bad())?,
+            "--world-size" => {
+                args.world_size = value
+                    .parse()
+                    .ok()
+                    .filter(|n| ATLAS_SIZES.contains(n))
+                    .ok_or_else(bad)?
+            }
             "--raids" => args.raids = value.parse().map_err(|_| bad())?,
             "--mechanisms" => args.mechanisms = value.parse().map_err(|_| bad())?,
             "--tall-fort" => args.tall_fort = value.parse().map_err(|_| bad())?,
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
+    args.births |= args.background;
     Ok(args)
 }
 
@@ -140,6 +159,9 @@ struct Report {
     /// Animals no longer on the surface level, moved down by channels.
     below: usize,
     open_jobs: usize,
+    /// The ticks that ran the first year's deeds.
+    deeds_us: Vec<f64>,
+    mean_us: f64,
     p50_us: f64,
     p99_us: f64,
     max_us: f64,
@@ -485,7 +507,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         }
     }
     let people = if args.births || args.raids {
-        let atlas = Atlas::generate(seed, ATLAS_SIZES[2]);
+        let atlas = Atlas::generate(seed, args.world_size);
         let site = (0..atlas.size * atlas.size)
             .map(|i| (i % atlas.size, i / atlas.size))
             .find(|&(x, y)| {
@@ -522,6 +544,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let base =
         Stamp::from_text("stamp Soak\nlevel 0\nmmmm.\nmMMMh\nmMMMr\nrooms 0\nBb..d\nbb..D\nx...d\nlevel -1\n...u.\n....e\n")
             .expect("valid stamp");
+    let mut deeds_us = Vec::new();
     let mut times = Vec::with_capacity(args.ticks as usize);
     let mut windows = String::new();
     let mut saves = Vec::new();
@@ -877,7 +900,11 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
 
         let start = Instant::now();
         world.step();
-        times.push(start.elapsed().as_secs_f64() * 1e6);
+        let us = start.elapsed().as_secs_f64() * 1e6;
+        times.push(us);
+        if world.tick() >= YEAR_TICKS && (1..=8).contains(&(world.tick() % YEAR_TICKS)) {
+            deeds_us.push(us);
+        }
         if (tick + 1) % WINDOW == 0 {
             let mut window = times[times.len() - WINDOW as usize..].to_vec();
             window.sort_by(f64::total_cmp);
@@ -989,6 +1016,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     }
     world.check_invariants().map_err(|v| format!("end: {v}"))?;
 
+    let mean_us = times.iter().sum::<f64>() / times.len().max(1) as f64;
     times.sort_by(f64::total_cmp);
     let pct = |p: f64| times[((times.len() - 1) as f64 * p) as usize];
     Ok(Report {
@@ -1030,6 +1058,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             .filter(|(_, a)| a.pos.z != SURFACE)
             .count(),
         open_jobs: world.jobs().len(),
+        deeds_us,
+        mean_us,
         p50_us: pct(0.50),
         p99_us: pct(0.99),
         max_us: *times.last().unwrap_or(&0.0),
@@ -1044,7 +1074,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--mechanisms true] [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--background true] [--world-size N] [--mechanisms true] [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }
@@ -1103,6 +1133,16 @@ fn main() -> ExitCode {
                     eprintln!(
                         "seed {seed}: {} levers pulled, {} traps sprung, {} mechanisms standing, {} piston moves crushing {}",
                         r.mech[0], r.mech[1], r.mech[2], r.mech[3], r.mech[4]
+                    );
+                }
+                if args.background {
+                    let slowest = r.deeds_us.iter().copied().fold(0.0, f64::max);
+                    eprintln!(
+                        "seed {seed}: tick mean {:.3} ms, max {:.3} ms, slowest deeds tick {:.3} ms over {} ticks",
+                        r.mean_us / 1000.0,
+                        r.max_us / 1000.0,
+                        slowest / 1000.0,
+                        r.deeds_us.len()
                     );
                 }
                 if args.births {
