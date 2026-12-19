@@ -425,6 +425,7 @@ pub fn zone_color(kind: ZoneKind) -> Rgb {
     match kind {
         ZoneKind::Bedroom => [160, 100, 210],
         ZoneKind::Dormitory => [60, 180, 165],
+        ZoneKind::Hospital => [225, 90, 90],
     }
 }
 

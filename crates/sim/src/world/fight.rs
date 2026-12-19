@@ -65,17 +65,6 @@ fn distance(a: Pos, b: Pos) -> i32 {
 }
 
 impl World {
-    /// Citizens mend a wound a day.
-    pub(super) fn heal_wounds(&mut self) {
-        for index in 0..self.citizens.slot_count() {
-            let Some(id) = self.citizens.id_at(index) else {
-                continue;
-            };
-            let c = self.citizens.get_mut(id).expect("live");
-            c.wounds = c.wounds.saturating_sub(1);
-        }
-    }
-
     /// One tick of fighting, when raiders are on the map.
     pub(super) fn fight(&mut self) {
         if self.raiders.is_empty() {
@@ -97,10 +86,7 @@ impl World {
     /// Whether a citizen can fight: grown, not too old and not hurt.
     fn can_fight(&self, cid: CitizenId) -> bool {
         self.stage_of(cid) == LifeStage::Adult
-            && self
-                .citizens
-                .get(cid)
-                .is_some_and(|c| HEALTH - c.wounds > HURT_AT)
+            && self.citizens.get(cid).is_some_and(|c| c.body.can_fight())
     }
 
     /// Citizens with raiders in sight fight or run. Returns those who
@@ -252,16 +238,8 @@ impl World {
                 hurt_raiders.push((id, rng.range_i32(1, 3) as u8));
             }
         }
-        let mut dead = Vec::new();
         for (id, damage) in hurt_citizens {
-            let c = self.citizens.get_mut(id).expect("live");
-            c.wounds = (c.wounds + damage).min(HEALTH);
-            if c.wounds >= HEALTH && !dead.contains(&id) {
-                dead.push(id);
-            }
-        }
-        for id in dead {
-            self.kill(id, Death::Slain);
+            self.wound_citizen(id, damage, Death::Slain);
         }
         for (id, damage) in hurt_raiders {
             let Some(r) = self.raiders.get_mut(id) else {
@@ -581,7 +559,7 @@ pub(super) mod tests {
         for _ in 0..600 {
             w.step();
             harmed |= w.raiders.iter().any(|(_, r)| r.health < HEALTH)
-                || w.citizens.iter().any(|(_, c)| c.wounds > 0)
+                || w.citizens.iter().any(|(_, c)| c.body.harm() > 0)
                 || w.events
                     .iter()
                     .any(|e| matches!(e, Event::RaiderSlain { .. }));
@@ -687,16 +665,18 @@ pub(super) mod tests {
     fn nobody_fights_without_raiders() {
         let mut w = scene(4, 0);
         run(&mut w, 200);
-        assert!(w.citizens.iter().all(|(_, c)| c.wounds == 0));
+        assert!(w.citizens.iter().all(|(_, c)| c.body.harm() == 0));
     }
 
     #[test]
     fn wounds_mend_a_day_at_a_time() {
         let mut w = scene(1, 0);
         let id = w.citizens.id_at(0).unwrap();
-        w.citizens.get_mut(id).unwrap().wounds = 3;
-        w.heal_wounds();
-        assert_eq!(w.citizens.get(id).unwrap().wounds, 2);
+        w.citizens.get_mut(id).unwrap().body = crate::Body::of_harm(3);
+        for _ in 0..3 {
+            w.heal_wounds();
+        }
+        assert_eq!(w.citizens.get(id).unwrap().body.harm(), 2);
     }
 
     #[test]
@@ -739,7 +719,7 @@ pub(super) mod tests {
                 .citizens
                 .get_mut(w.citizens.id_at(0).unwrap())
                 .unwrap()
-                .wounds = 2)
+                .body = crate::Body::of_harm(2))
         );
         assert_ne!(
             base,
@@ -777,7 +757,7 @@ pub(super) mod tests {
             let mut w = scene(1, 0);
             let id = w.citizens.id_at(0).unwrap();
             let c = w.citizens.get_mut(id).unwrap();
-            c.wounds = wounds;
+            c.body = crate::Body::of_harm(wounds);
             c.path = (1..=14).rev().map(|x| Pos::new(x, M + 2, Z)).collect();
             c.move_cooldown = 0;
             let start = c.path.len();
@@ -904,7 +884,7 @@ pub(super) mod tests {
         }
         assert!(w.citizens.iter().any(|(_, c)| c.pos.x <= 1), "got there");
         assert!(stepped, "the citizen took the short way over the trap");
-        assert!(w.citizens.iter().all(|(_, c)| c.wounds == 0), "unhurt");
+        assert!(w.citizens.iter().all(|(_, c)| c.body.harm() == 0), "unhurt");
         let Some(crate::Mech::Trap(t)) = w.mechs.get(&trap) else {
             panic!("the trap is still there");
         };

@@ -198,7 +198,7 @@ mod tests {
             up += u32::from(perched(&w, TREE_TOP));
         }
         assert!(up > 400, "up the tree while the raiders are about");
-        assert!(w.citizens.iter().all(|(_, c)| c.wounds == 0));
+        assert!(w.citizens.iter().all(|(_, c)| c.body.harm() == 0));
     }
 
     #[test]
@@ -222,7 +222,7 @@ mod tests {
             w.step();
         }
         let c = w.citizens.get(cid).expect("alive");
-        assert_eq!(c.wounds, 0);
+        assert_eq!(c.body.harm(), 0);
         assert!(c.perch.is_some_and(|p| p.height == TREE_TOP));
     }
 

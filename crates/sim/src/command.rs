@@ -295,6 +295,11 @@ pub enum Command {
         citizen: CitizenId,
         labors: Labors,
     },
+    /// Marks a citizen to treat the hurt, or not.
+    SetDoctor {
+        citizen: CitizenId,
+        on: bool,
+    },
     /// Pours water onto the open tiles of the area (7 deep), or takes the
     /// water off them. It flows from there.
     PourWater {
@@ -535,6 +540,8 @@ pub enum Death {
     /// Cut down by raiders.
     Slain,
     Fire,
+    /// Bled out from an untreated wound.
+    Bled,
     /// Under a piston wall.
     Crushed,
 }

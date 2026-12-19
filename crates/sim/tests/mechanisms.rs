@@ -100,7 +100,11 @@ fn thrown(w: &World) -> bool {
 }
 
 fn wounds(w: &World) -> u8 {
-    w.citizens().iter().map(|(_, c)| c.wounds).max().unwrap()
+    w.citizens()
+        .iter()
+        .map(|(_, c)| c.body.harm())
+        .max()
+        .unwrap()
 }
 
 #[test]

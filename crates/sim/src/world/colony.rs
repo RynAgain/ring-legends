@@ -4,7 +4,7 @@
 //! pair, have children and grow up at the register's odds, spread over
 //! the days of the year.
 
-use super::{Citizen, CitizenId, Expecting, World};
+use super::{Body, Citizen, CitizenId, Expecting, World};
 use crate::people::PAIRING_CHANCE;
 use crate::{
     Allegiance, DAYS_PER_YEAR, Death, Event, Home, Labors, LifeStage, MaterialId, Needs,
@@ -102,7 +102,9 @@ impl World {
             expecting: None,
             skills,
             envoy: None,
-            wounds: 0,
+            body: Body::default(),
+            doctor: false,
+            care: None,
             priorities: [crate::Priority::DEFAULT; 8],
             burrow: None,
             burn: 0,
