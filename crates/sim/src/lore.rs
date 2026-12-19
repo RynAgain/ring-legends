@@ -127,6 +127,8 @@ pub struct Lore {
     pub books: Vec<crate::Book>,
     /// The books the colony has read, in order. `Known` is rebuilt from it.
     pub read: Vec<crate::BookId>,
+    /// The books the colony lost, in order, and how.
+    pub lost: Vec<(crate::BookId, crate::LossReason)>,
 }
 
 impl Lore {

@@ -53,6 +53,8 @@ pub enum Kind {
     Cavern,
     /// A deed in a town the colony knows, heard from afar.
     Afar,
+    /// A book destroyed or carried off.
+    BookLost,
     /// Hungry, thirsty or tired citizens.
     Needs,
     /// Food or drink running low.
@@ -61,7 +63,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 16] = [
+    pub const ALL: [Kind; 17] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::RaidLeft,
@@ -75,6 +77,7 @@ impl Kind {
         Kind::Crime,
         Kind::Cavern,
         Kind::Afar,
+        Kind::BookLost,
         Kind::Needs,
         Kind::Supplies,
         Kind::Idle,
@@ -106,6 +109,7 @@ impl Kind {
             Kind::Crime => "Crimes",
             Kind::Cavern => "Caverns",
             Kind::Afar => "Word from afar",
+            Kind::BookLost => "Books lost",
             Kind::Needs => "Needs",
             Kind::Supplies => "Supplies",
             Kind::Idle => "Idle citizens",
@@ -114,7 +118,7 @@ impl Kind {
 
     /// Comes from an event, rather than from how the colony stands now.
     fn is_event(self) -> bool {
-        self <= Kind::Afar
+        self <= Kind::BookLost
     }
 }
 
@@ -591,6 +595,15 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             let said = sim::plain(&entries.get(entry as usize)?.sentence(&names));
             (Kind::Afar, said, None)
         }
+        Event::BookLost { book, reason, at } => (
+            Kind::BookLost,
+            format!(
+                "{} lost to {}",
+                world.people().lore.books[book as usize].title,
+                reason.name()
+            ),
+            Some(at),
+        ),
         Event::FireStarted { at } => (Kind::FireStarted, "Fire started".to_owned(), Some(at)),
         _ => return None,
     })

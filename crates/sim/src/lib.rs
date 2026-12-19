@@ -41,7 +41,9 @@ pub use atlas::{
     Water, place_name,
 };
 pub use beast::{BEAST_NAMES, BeastDef, BeastKind, Megabeast};
-pub use book::{Book, BookId, Drift, HISTORY_BOOK_ENTRIES, Knowledge, KnowledgeKind, Medium};
+pub use book::{
+    Book, BookId, Drift, HISTORY_BOOK_ENTRIES, Knowledge, KnowledgeKind, LossReason, Medium,
+};
 pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
 pub use faith::{Deity, SPHERES};
 pub use ground::{Aquifer, DEEP_LEVELS, Flora, Ground, SKY, Terrain};

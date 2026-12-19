@@ -6,7 +6,8 @@
 //! named culprit until the player passes judgement.
 
 use super::mood::WITNESS_RANGE;
-use super::{CitizenId, Post, World, ZoneKind};
+use super::{CitizenId, ItemKind, Post, World, ZoneKind};
+use crate::atlas::hash;
 use crate::{DAY_TICKS, Death, Event, Happened, Pos};
 
 /// Ticks between investigation passes.
@@ -15,6 +16,7 @@ const JUSTICE_PERIOD: u64 = 25;
 /// more pass's worth to every pass.
 const INVESTIGATE_TICKS: u64 = DAY_TICKS;
 /// How far a thief reaches for stock.
+const BOOK_THEFT_SALT: u64 = 0x6a09_e667_f3bc_c908;
 const THEFT_RANGE: i32 = 10;
 /// How far a tantrum reaches for someone to hit.
 pub(super) const HIT_RANGE: i32 = 3;
@@ -196,6 +198,9 @@ impl World {
         let Some(at) = self.citizens.get(cid).map(|c| c.pos) else {
             return;
         };
+        if self.steal_book(cid, at) {
+            return;
+        }
         let target = self
             .piles
             .iter()
@@ -215,6 +220,36 @@ impl World {
         self.goods_version += 1;
         self.prune(p);
         self.commit_crime(CrimeKind::Theft, cid, None);
+    }
+
+    /// One theft in four takes a loose book in reach, if any lies outside a
+    /// vault.
+    fn steal_book(&mut self, cid: CitizenId, at: Pos) -> bool {
+        let roll = hash(self.tick ^ BOOK_THEFT_SALT, 53, i64::from(cid.index()), 0);
+        if roll % 4 != 0 {
+            return false;
+        }
+        let used = self.items_in_use();
+        let target = self
+            .items
+            .iter()
+            .filter(|(id, i)| {
+                i.kind == ItemKind::Book
+                    && i.carrier.is_none()
+                    && !used.contains(id)
+                    && !self.in_vault(i.at)
+                    && i.at.z == at.z
+                    && (i.at.x - at.x).abs().max((i.at.y - at.y).abs()) <= THEFT_RANGE
+            })
+            .filter_map(|(_, i)| Some((i.book?, i.at)))
+            .min_by_key(|&(b, p)| ((p.x - at.x).abs() + (p.y - at.y).abs(), b))
+            .map(|(b, _)| b);
+        let Some(book) = target else {
+            return false;
+        };
+        self.lose_book(book, crate::LossReason::Theft);
+        self.commit_crime(CrimeKind::Theft, cid, None);
+        true
     }
 
     /// A tantrum with nothing to smash hits the nearest person.

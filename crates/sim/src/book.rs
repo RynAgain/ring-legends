@@ -31,6 +31,46 @@ impl Medium {
     }
 }
 
+/// How a book left the colony.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum LossReason {
+    Fire,
+    Flood,
+    Rot,
+    /// Carried off by raiders.
+    Raid,
+    /// Taken by a thief of the colony.
+    Theft,
+}
+
+impl LossReason {
+    /// Ends a sentence that names the book.
+    pub fn words(self) -> &'static str {
+        match self {
+            LossReason::Fire => "burned in a fire.",
+            LossReason::Flood => "was ruined by flood water.",
+            LossReason::Rot => "rotted away in the open.",
+            LossReason::Raid => "was carried off by raiders.",
+            LossReason::Theft => "was stolen.",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            LossReason::Fire => "fire",
+            LossReason::Flood => "flood",
+            LossReason::Rot => "rot",
+            LossReason::Raid => "raid",
+            LossReason::Theft => "theft",
+        }
+    }
+
+    /// Stolen books still exist somewhere; the rest are gone for good.
+    pub fn destroys(self) -> bool {
+        !matches!(self, LossReason::Raid | LossReason::Theft)
+    }
+}
+
 /// One thing a book can teach.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Knowledge {

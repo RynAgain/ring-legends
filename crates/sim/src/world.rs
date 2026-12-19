@@ -25,6 +25,7 @@ mod husbandry;
 mod items;
 mod justice;
 mod library;
+mod loss;
 mod mechanism;
 mod mood;
 mod needs;
@@ -193,6 +194,8 @@ pub struct Citizen {
     pub reading: Option<Reading>,
     /// When they last read.
     pub read_last: u64,
+    /// Books they have read, for grieving one that is lost.
+    pub had_read: Vec<crate::BookId>,
     pub forage: Option<Forage>,
     /// The lever the citizen is walking to pull.
     pub pull: Option<Pos>,
@@ -855,6 +858,7 @@ impl World {
         if self.tick % fire::FIRE_PERIOD == 5 {
             self.burn();
         }
+        self.age_books();
         self.think_animals();
         self.track_hunts();
         self.fight();
@@ -2463,6 +2467,9 @@ impl World {
                 h.write(u64::from(r.left));
             }
             h.write(c.read_last);
+            for &b in &c.had_read {
+                h.write(u64::from(b));
+            }
             if let Some(r) = c.reading {
                 h.pos(r.at);
                 h.write(u64::from(r.book) << 16 | u64::from(r.left));

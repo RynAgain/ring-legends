@@ -759,30 +759,6 @@ impl World {
         }
     }
 
-    /// Marks a book gone and removes its item, wherever it lies.
-    pub fn destroy_book(&mut self, book: crate::BookId) {
-        let Some(entry) = self.people.lore.books.get_mut(book as usize) else {
-            return;
-        };
-        if entry.destroyed {
-            return;
-        }
-        entry.destroyed = true;
-        self.chronicle(Happened::BookDestroyed { book });
-        let found = self
-            .items
-            .iter()
-            .find(|(_, i)| i.book == Some(book))
-            .map(|(id, _)| id);
-        if let Some(item) = found {
-            if let Some(cid) = self.items.get(item).and_then(|i| i.carrier) {
-                self.drop_carry(cid);
-            }
-            self.lift_item(item);
-            self.items.remove(item);
-        }
-    }
-
     fn new_book(&mut self, book: Book) -> crate::BookId {
         self.people.lore.books.push(book);
         (self.people.lore.books.len() - 1) as crate::BookId

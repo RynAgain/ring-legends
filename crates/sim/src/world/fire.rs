@@ -138,6 +138,7 @@ impl World {
                 self.fires.left.remove(&p);
                 continue;
             }
+            self.burn_books_at(p);
             if self.flammable(p) {
                 self.consume(p);
             }

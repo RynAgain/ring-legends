@@ -127,6 +127,7 @@ impl World {
             },
             reading: None,
             read_last: self.tick,
+            had_read: Vec::new(),
             forage: None,
             pull: None,
             arrived: self.spawned,
