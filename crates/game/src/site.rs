@@ -273,6 +273,15 @@ pub fn click_map(overlay: &Overlay, size: u32, zoom: &mut Zoom, at: &mut (u32, u
 
 /// Steps back one level; false when already on the whole map, where Back
 /// leaves the screen.
+/// What a layer or filter button does to the lens.
+fn apply_lens(lens: &mut Lens, pick: Pick) {
+    match pick {
+        Pick::Layer(l) => lens.layer = l,
+        Pick::Filter(f) => lens.toggle(f),
+        _ => {}
+    }
+}
+
 pub fn go_back(zoom: &mut Zoom) -> bool {
     zoom.0.take().is_some()
 }
@@ -619,8 +628,7 @@ fn click(
             commands.insert_resource(Founding::new(&chosen, (x, y), picking.chunks));
             next.set(Screen::Founding);
         }
-        Some(Pick::Layer(l)) => lens.layer = l,
-        Some(Pick::Filter(f)) => lens.toggle(f),
+        Some(pick @ (Pick::Layer(_) | Pick::Filter(_))) => apply_lens(&mut lens, pick),
         Some(Pick::NextMatch) => {
             if let Some(found) = overlay.next_match(picking.at, &lens) {
                 picking.at = found;
@@ -1085,5 +1093,25 @@ mod tests {
         let mut whole = Zoom::default();
         follow(&mut whole, size, (50, 30));
         assert_eq!(whole.0, None);
+    }
+
+    #[test]
+    fn a_layer_button_picks_one_layer_and_a_filter_button_flips_one_filter() {
+        let mut lens = Lens::default();
+        for layer in Layer::ALL {
+            apply_lens(&mut lens, Pick::Layer(layer));
+            assert_eq!(lens.layer, layer);
+            assert!(!lens.any(), "a layer changes no filter");
+        }
+        for filter in Filter::ALL {
+            apply_lens(&mut lens, Pick::Filter(filter));
+            assert!(lens.on(filter));
+            assert_eq!(lens.layer, Layer::ALL[6], "a filter keeps the layer");
+        }
+        assert!(lens.filters.iter().all(|&f| f));
+        apply_lens(&mut lens, Pick::Filter(Filter::NoAquifer));
+        assert!(!lens.on(Filter::NoAquifer) && lens.on(Filter::NearBeast));
+        apply_lens(&mut lens, Pick::NextMatch);
+        assert_eq!(lens.filters.iter().filter(|&&f| f).count(), 7);
     }
 }

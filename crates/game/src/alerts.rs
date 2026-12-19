@@ -1047,4 +1047,26 @@ mod tests {
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn there_are_sixteen_kinds_each_with_its_own_ascii_label_and_the_new_ones_never_pause() {
+        assert_eq!(Kind::ALL.len(), 16);
+        let mut labels: Vec<_> = Kind::ALL.iter().map(|k| k.label()).collect();
+        assert!(labels.iter().all(|l| l.is_ascii() && !l.is_empty()));
+        labels.sort_unstable();
+        labels.dedup();
+        assert_eq!(labels.len(), 16, "labels are distinct");
+        for (i, kind) in Kind::ALL.into_iter().enumerate() {
+            assert_eq!(kind as usize, i, "ALL is in declaration order");
+        }
+        for kind in [
+            Kind::PostEmpty,
+            Kind::Noble,
+            Kind::Crime,
+            Kind::Cavern,
+            Kind::Afar,
+        ] {
+            assert!(!kind.urgent() && !kind.can_pause(), "{kind:?}");
+        }
+    }
 }
