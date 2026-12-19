@@ -535,16 +535,18 @@ pub fn draw_level(art: &dyn Art, map: &Map, decor: &[Decor], z: i32, out: &mut [
     let row = (sx * art.px()) as usize;
     assert_eq!(out.len(), row * (sy * art.px()) as usize * 4);
     let tiles = (0..sy).flat_map(|y| (0..sx).map(move |x| (x, y, x, y)));
-    draw_tiles(art, map, decor, z, tiles, row, out);
+    draw_tiles(art, map, decor, z, false, tiles, row, out);
 }
 
 /// Draws one chunk column of level `z` into `out`, which holds
-/// `CHUNK * px` square RGBA pixels for the art's `px`, top row first.
+/// `CHUNK * px` square RGBA pixels for the art's `px`, top row first. With
+/// `deep`, open air also shows the level two below (see [`DEEP_SHADE`]).
 pub fn draw_chunk(
     art: &dyn Art,
     map: &Map,
     decor: &[Decor],
     z: i32,
+    deep: bool,
     (cx, cy): (i32, i32),
     out: &mut [u8],
 ) {
@@ -552,8 +554,13 @@ pub fn draw_chunk(
     assert_eq!(out.len(), row * row * 4);
     let tiles = (0..CHUNK)
         .flat_map(|ly| (0..CHUNK).map(move |lx| (cx * CHUNK + lx, cy * CHUNK + ly, lx, ly)));
-    draw_tiles(art, map, decor, z, tiles, row, out);
+    draw_tiles(art, map, decor, z, deep, tiles, row, out);
 }
+
+/// How much darker the level two below is drawn, in percent, and how many
+/// pixels it sits higher, so it reads as further down.
+const DEEP_SHADE: u32 = 60;
+const DEEP_LIFT: i32 = 3;
 
 /// Paints each `(x, y, slot_x, slot_y)` tile into its slot of `out`, whose
 /// rows are `row` pixels wide.
@@ -562,6 +569,7 @@ fn draw_tiles(
     map: &Map,
     decor: &[Decor],
     z: i32,
+    deep: bool,
     tiles: impl Iterator<Item = (i32, i32, i32, i32)>,
     row: usize,
     out: &mut [u8],
@@ -575,6 +583,9 @@ fn draw_tiles(
             Pos::new(x, y, z),
             &mut tile,
         );
+        if deep && open_down(map, Pos::new(x, y, z)) {
+            show_deeper(art, map, Pos::new(x, y, z - 1), &mut tile);
+        }
         for (i, c) in tile.iter().enumerate() {
             let (dx, dy) = (i as i32 % px, i as i32 / px);
             let o = ((slot_y * px + dy) as usize * row + (slot_x * px + dx) as usize) * 4;
@@ -583,27 +594,57 @@ fn draw_tiles(
     }
 }
 
+/// Open air over open air that is known, so the level below it is no
+/// longer the last thing to see.
+fn open_down(map: &Map, p: Pos) -> bool {
+    let open = |t: Option<&Tile>| t.is_some_and(|t| t.revealed() && t.shape() == Shape::Open);
+    open(map.get(p)) && open(map.get(p.down()))
+}
+
+/// Replaces `tile`, which shows the open level `below` dimly, with what
+/// `below` itself shows of the level under it: darker and lifted a few
+/// pixels. The rows it vacates at the bottom repeat the last one.
+fn show_deeper(art: &dyn Art, map: &Map, below: Pos, tile: &mut [Rgb]) {
+    let px = art.px();
+    let mut far = vec![[0; 3]; (px * px) as usize];
+    art.paint(map, Decor::default(), below, &mut far);
+    for (i, c) in tile.iter_mut().enumerate() {
+        let (dx, dy) = (i as i32 % px, i as i32 / px);
+        let from = (dy + DEEP_LIFT).min(px - 1);
+        let f = far[(from * px + dx) as usize];
+        *c = f.map(|v| (u32::from(v) * DEEP_SHADE / 100) as u8);
+    }
+}
+
 /// The tile, the tile below, their surroundings and the things drawn
 /// over them. Equal keys draw equal pixels.
-type TileKey = (u32, u32, u32, u8, Decor);
+type TileKey = (u32, u32, u32, u8, u32, Decor);
 
 /// Remembers what each tile of one level looked like when last drawn, so
 /// only chunks with a changed tile are redrawn.
 #[derive(Default)]
 pub struct LevelCache {
-    z: Option<i32>,
+    z: Option<(i32, bool)>,
     keys: Vec<TileKey>,
 }
 
 impl LevelCache {
     /// Chunk columns of level `z` with any tile that changed since the
-    /// last call, in row order. A new level makes every chunk dirty.
-    pub fn dirty_chunks(&mut self, map: &Map, decor: &[Decor], z: i32) -> Vec<(i32, i32)> {
+    /// last call, in row order. A new level, or turning `deep` on or off,
+    /// makes every chunk dirty. With `deep` a tile also counts the two
+    /// levels under its open air.
+    pub fn dirty_chunks(
+        &mut self,
+        map: &Map,
+        decor: &[Decor],
+        z: i32,
+        deep: bool,
+    ) -> Vec<(i32, i32)> {
         let (sx, sy, _) = map.size();
-        let fresh = self.z != Some(z) || self.keys.len() != (sx * sy) as usize;
+        let fresh = self.z != Some((z, deep)) || self.keys.len() != (sx * sy) as usize;
         if fresh {
-            self.z = Some(z);
-            self.keys = vec![(0, 0, 0, 0, Decor::default()); (sx * sy) as usize];
+            self.z = Some((z, deep));
+            self.keys = vec![(0, 0, 0, 0, 0, Decor::default()); (sx * sy) as usize];
         }
         let (cw, ch) = (sx / CHUNK, sy / CHUNK);
         let mut dirty = vec![fresh; (cw * ch) as usize];
@@ -623,11 +664,17 @@ impl LevelCache {
                 } else {
                     0
                 };
+                let far = if deep && open_down(map, p) {
+                    deep_bits(map, p.down())
+                } else {
+                    0
+                };
                 let key = (
                     tile.bits(),
                     below.map_or(0, Tile::bits),
                     Around::of(map, p).bits(),
                     water,
+                    far,
                     decor[i],
                 );
                 if self.keys[i] != key {
@@ -641,6 +688,22 @@ impl LevelCache {
             .filter(|&(cx, cy)| dirty[(cy * cw + cx) as usize])
             .collect()
     }
+}
+
+/// What the open tile `p` shows of the level under it: that tile, its
+/// surroundings and its shore.
+fn deep_bits(map: &Map, p: Pos) -> u32 {
+    let under = p.down();
+    let tile = map.get(under).map_or(0, Tile::bits);
+    let shore = if map.get(under).is_some_and(|t| t.shape() == Shape::Liquid) {
+        u32::from(shore_banks(map, under))
+    } else {
+        0
+    };
+    let mix = tile
+        .wrapping_mul(31)
+        .wrapping_add(Around::of(map, under).bits());
+    mix.wrapping_mul(31).wrapping_add(shore)
 }
 
 /// World-space centre of a chunk column's image, matching [`tile_center`].
