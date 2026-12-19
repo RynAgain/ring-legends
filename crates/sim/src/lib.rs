@@ -49,7 +49,7 @@ pub use ley::{Alignment, LeyNode, alignment, corruption_word, ley_word};
 pub use lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Lore, Ruin, War, Work};
 pub use map::{CHUNK, Map};
 pub use mind::{Attribute, Facet, Mind, TASTES};
-pub use party::{Party, PartyId, Purpose, Shelter};
+pub use party::{Party, PartyId, Purpose, Shelter, VisitorKind};
 pub use people::{
     Allegiance, DAY_TICKS, DAYS_PER_YEAR, Folk, Gone, HISTORY_LENGTHS, HISTORY_YEARS, Home,
     LifeStage, PREGNANCY_TICKS, Person, PersonId, Register, Sex, TOWN_ROOM, YEAR_TICKS,
@@ -112,6 +112,7 @@ pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, Tho
 pub use world::{
     HOSTILE_STANDING, PEACE_STANDING, REQUEST_DAYS, REQUEST_MET_STANDING, REQUEST_MISSED_STANDING,
 };
+pub use world::{JOIN_ONE_IN, Stay, VISIT_DAYS};
 pub use world::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use world::{NOTABLE_SCORE, REVEL_EVERY, REVEL_TICKS, Revel, Revelry, Show};
 pub use worldgen::Worldgen;

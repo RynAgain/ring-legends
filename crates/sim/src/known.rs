@@ -37,6 +37,7 @@ impl Known {
         if colony {
             known.learn_people(names);
             known.learn_places(names);
+            known.learn_taught(names);
             known.learn_artifacts(names);
         }
         known
@@ -96,6 +97,23 @@ impl Known {
             if !self.realms[f] {
                 continue;
             }
+            if let Some(&seat) = faction.towns.first() {
+                self.places[usize::from(seat)] = true;
+            }
+            if let Some(ruler) = faction.ruler {
+                self.people[ruler as usize] = true;
+            }
+        }
+    }
+
+    /// Home realms of visiting scholars: the town, its realm, the realm's
+    /// seat and ruler.
+    fn learn_taught(&mut self, names: &Names) {
+        for &town in &names.people.lore.taught {
+            let realm = names.settlements[usize::from(town)].faction;
+            self.places[usize::from(town)] = true;
+            self.realms[usize::from(realm)] = true;
+            let faction = &names.factions[usize::from(realm)];
             if let Some(&seat) = faction.towns.first() {
                 self.places[usize::from(seat)] = true;
             }

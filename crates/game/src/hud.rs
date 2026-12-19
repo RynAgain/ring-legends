@@ -959,6 +959,19 @@ fn party_lines(world: &World) -> Vec<String> {
                         format!("from {town}")
                     },
                 ),
+                sim::Purpose::Visitor(kind) => (
+                    match kind {
+                        sim::VisitorKind::Performer => "Performers",
+                        sim::VisitorKind::Scholar => "Scholars",
+                        sim::VisitorKind::Mercenary => "Mercenaries",
+                        sim::VisitorKind::MonsterHunter => "Monster hunters",
+                    },
+                    if p.homeward {
+                        format!("going home to {town}")
+                    } else {
+                        format!("from {town}")
+                    },
+                ),
                 sim::Purpose::Caravan => (
                     "Caravan",
                     if p.homeward {
@@ -1428,14 +1441,49 @@ pub(crate) fn petition_text(world: &World, petition: &sim::Petition) -> String {
         None => "",
     };
     let days = petition.days_left;
-    format!(
-        "{who} of {town} ask to join.{why} They leave in {days} day{}.",
+    let s = if days == 1 { "" } else { "s" };
+    if let Some(kind) = petition.visitor {
+        let a = if n == 1 {
+            format!("a {}", kind.name())
+        } else {
+            kind.plural().to_string()
+        };
+        return format!(
+            "{who} of {town}, {a}, ask to stay {} days. They leave in {days} day{s}.",
+            sim::VISIT_DAYS
+        );
+    }
+    format!("{who} of {town} ask to join.{why} They leave in {days} day{s}.")
+}
+
+/// The guests at the tavern: who, where from and how long they stay.
+pub(crate) fn stay_text(world: &World) -> Option<String> {
+    let stay = world.stay()?;
+    let town = &world.world_map().settlements[usize::from(stay.party.from)].name;
+    let lead = world.people().get(stay.party.members[0]).name();
+    let n = stay.party.members.len();
+    let who = if n == 1 {
+        lead
+    } else {
+        format!("{lead} and {} more", n - 1)
+    };
+    let days = stay.days_left;
+    Some(format!(
+        "Visitors: {who} of {town}, {}, {days} day{} left",
+        if n == 1 {
+            stay.kind.name()
+        } else {
+            stay.kind.plural()
+        },
         if days == 1 { "" } else { "s" }
-    )
+    ))
 }
 
 /// The Turn away button, with what it costs.
 pub(crate) fn turn_away_label(world: &World, petition: &sim::Petition) -> String {
+    if petition.visitor.is_some() {
+        return "Turn away".to_string();
+    }
     let map = world.world_map();
     let faction = map.settlements[usize::from(petition.party.from)].faction;
     format!(

@@ -3,7 +3,7 @@
 //! way of not taking them sends them home on the road they came by.
 
 use super::World;
-use crate::{Event, Happened, Party, PartyId, Pos, SettlementId};
+use crate::{Event, Happened, Party, PartyId, Pos, Purpose, SettlementId, VisitorKind};
 
 /// Days a petition waits for an answer before the migrants leave.
 pub const PETITION_DAYS: u8 = 5;
@@ -28,6 +28,8 @@ pub struct Petition {
     pub at: Pos,
     pub days_left: u8,
     pub reason: Option<Reason>,
+    /// Set when they ask to stay a few days, not to join.
+    pub visitor: Option<VisitorKind>,
 }
 
 impl World {
@@ -37,17 +39,26 @@ impl World {
 
     /// The party waits at `at` for an answer.
     pub(super) fn raise_petition(&mut self, party: Party, at: Pos) {
-        let reason = self.leaving_reason(party.from);
-        self.events.push(Event::PetitionRaised {
-            party: party.id,
-            from: party.from,
-            count: party.members.len() as u16,
-        });
+        let visitor = match party.purpose {
+            Purpose::Visitor(kind) => Some(kind),
+            _ => None,
+        };
+        let reason = self
+            .leaving_reason(party.from)
+            .filter(|_| visitor.is_none());
+        if visitor.is_none() {
+            self.events.push(Event::PetitionRaised {
+                party: party.id,
+                from: party.from,
+                count: party.members.len() as u16,
+            });
+        }
         self.petitions.push(Petition {
             party,
             at,
             days_left: PETITION_DAYS,
             reason,
+            visitor,
         });
     }
 
@@ -76,7 +87,17 @@ impl World {
         let Some(i) = self.petitions.iter().position(|p| p.party.id == id) else {
             return;
         };
-        let Petition { party, at, .. } = self.petitions.remove(i);
+        let Petition {
+            party, at, visitor, ..
+        } = self.petitions.remove(i);
+        if let Some(kind) = visitor {
+            if accept {
+                self.begin_stay(party, kind, at);
+            } else {
+                self.turn_visitors_away(party, kind);
+            }
+            return;
+        }
         if accept {
             self.welcome_party(&party, at);
             return;
@@ -103,10 +124,15 @@ impl World {
                 at,
                 days_left,
                 reason,
+                visitor,
             } = petition;
             if self.under_raid() {
                 self.pass_by(party);
             } else if days_left <= 1 {
+                if let Some(kind) = visitor {
+                    self.turn_visitors_away(party, kind);
+                    continue;
+                }
                 self.events.push(Event::PetitionLapsed {
                     party: party.id,
                     from: party.from,
@@ -119,12 +145,13 @@ impl World {
                     at,
                     days_left: days_left - 1,
                     reason,
+                    visitor,
                 });
             }
         }
     }
 
-    fn send_home(&mut self, mut party: Party) {
+    pub(super) fn send_home(&mut self, mut party: Party) {
         party.turn_back(&self.world_map);
         if party.arrived() {
             self.settle_party(&party);

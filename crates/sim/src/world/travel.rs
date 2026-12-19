@@ -136,9 +136,11 @@ impl World {
         for &p in &members {
             let allegiance = match purpose {
                 Purpose::Defectors(_) => Allegiance::Independent,
-                Purpose::Migrants | Purpose::Envoy | Purpose::Caravan | Purpose::Noble => {
-                    self.people.get(p).allegiance
-                }
+                Purpose::Migrants
+                | Purpose::Envoy
+                | Purpose::Caravan
+                | Purpose::Noble
+                | Purpose::Visitor(_) => self.people.get(p).allegiance,
                 Purpose::Raid => {
                     Allegiance::Faction(self.world_map.settlements[usize::from(from)].faction)
                 }
@@ -193,7 +195,10 @@ impl World {
             } else if !colony_bound {
                 self.settle_party(&party);
             } else if self.under_raid() && party.purpose != Purpose::Envoy {
-                if matches!(party.purpose, Purpose::Caravan | Purpose::Noble) {
+                if matches!(
+                    party.purpose,
+                    Purpose::Caravan | Purpose::Noble | Purpose::Visitor(_)
+                ) {
                     party.turn_back(&self.world_map);
                     self.world_map.parties.push(party);
                 } else {
@@ -264,7 +269,7 @@ impl World {
                     self.world_map.parties.push(party);
                 }
             }
-            Purpose::Migrants => self.raise_petition(party, at),
+            Purpose::Migrants | Purpose::Visitor(_) => self.raise_petition(party, at),
             Purpose::Noble => self.noble_arrives(&party, at),
             _ => self.welcome_party(&party, at),
         }
@@ -297,7 +302,7 @@ impl World {
                 at,
                 count,
             },
-            Purpose::Envoy | Purpose::Caravan | Purpose::Noble => {
+            Purpose::Envoy | Purpose::Caravan | Purpose::Noble | Purpose::Visitor(_) => {
                 unreachable!("see welcome_arrival")
             }
         };

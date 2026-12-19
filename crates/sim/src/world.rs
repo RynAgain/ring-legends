@@ -41,6 +41,7 @@ mod trade;
 mod travel;
 mod treaties;
 mod trees;
+mod visitors;
 mod water;
 mod wealth;
 mod weather;
@@ -59,6 +60,7 @@ pub use trade::{
 };
 pub use travel::{MIGRANT_CHANCE, MIGRANT_GOODWILL, MIGRANT_MAX, MIGRANT_STANDING};
 pub use treaties::{CARAVAN_GOODWILL, CARAVAN_LOAD, ENVOY_GOODWILL, EnvoyOrder};
+pub use visitors::{JOIN_ONE_IN, Stay, VISIT_DAYS};
 pub use wealth::{
     WAVE_WEALTH, WAVES_MAX, WEALTH_FACTOR_MAX, WEALTH_FACTOR_MIN, WealthSource, unit_value,
 };
@@ -607,6 +609,8 @@ pub struct World {
     petitions: Vec<Petition>,
     /// The caravan waiting at the depot and the offer on the table.
     visit: Option<Visit>,
+    /// The guests lodging at the tavern.
+    stay: Option<Stay>,
     /// The colony's copy of the world's register.
     people: Register,
     /// The world beyond the edge; empty for test colonies.
@@ -700,6 +704,7 @@ impl World {
             allow_bans: true,
             petitions: Vec::new(),
             visit: None,
+            stay: None,
             people: Register::default(),
             world_map: WorldMap::default(),
         }
@@ -1996,6 +2001,7 @@ impl World {
                 Purpose::Envoy => u64::MAX - 1,
                 Purpose::Caravan => u64::MAX - 2,
                 Purpose::Noble => u64::MAX - 3,
+                Purpose::Visitor(kind) => (1 << 41) + kind as u64,
             });
             h.write(party.members.len() as u64);
             for &member in &party.members {
@@ -2138,7 +2144,15 @@ impl World {
         for g in &self.guilds {
             h.write(fingerprint(g));
         }
+        if let Some(s) = &self.stay {
+            h.write(u64::from(s.party.id));
+            h.write(s.party.members.len() as u64);
+            h.write(s.kind as u64);
+            h.pos(s.at);
+            h.write(u64::from(s.days_left));
+        }
         for p in &self.petitions {
+            h.write(p.visitor.map_or(u64::MAX, |k| k as u64));
             h.write(u64::from(p.party.id));
             h.write(p.party.members.len() as u64);
             h.pos(p.at);

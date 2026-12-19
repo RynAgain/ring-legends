@@ -12,7 +12,7 @@ use super::mood::ThoughtKind;
 use super::needs::{EDIBLE, Need};
 use super::{CitizenId, ItemKind, World, ZoneKind};
 use crate::atlas::hash;
-use crate::{DAY_TICKS, Event, Labors, LifeStage, Pos, Rng, material};
+use crate::{DAY_TICKS, Event, Labors, LifeStage, MaterialId, Pos, Rng, material};
 
 /// Ticks between one revel and the wish for another.
 pub const REVEL_EVERY: u64 = 3 * DAY_TICKS / 2;
@@ -69,8 +69,7 @@ impl World {
         self.citizens.get_mut(cid).expect("live").revel = None;
     }
 
-    /// Sends some idle adults who are due to the nearest tavern. Visitors
-    /// will lodge in a tavern once the visitors stream lands.
+    /// Sends some idle adults who are due to the nearest tavern.
     pub(super) fn assign_revels(&mut self) {
         let spots = self.tavern_spots();
         if spots.is_empty() {
@@ -119,6 +118,7 @@ impl World {
         }
         revel.left -= 1;
         if revel.left == REVEL_TICKS / 2 {
+            self.guests_perform();
             self.perform(cid);
         }
         let c = self.citizens.get_mut(cid).expect("live");
@@ -135,49 +135,63 @@ impl World {
     /// Eats and drinks from stock on the tavern's tiles, if the citizen
     /// is hungry or thirsty enough to want to.
     fn serve(&mut self, cid: CitizenId) {
-        let spots = self.tavern_spots();
         for need in [Need::Thirst, Need::Hunger] {
             let c = self.citizens.get(cid).expect("live");
             if c.needs.get(need) < need.def().seek / 2 {
                 continue;
             }
-            let relief = if need == Need::Hunger {
-                EDIBLE
-            } else {
-                need.relief()
-            };
-            let pile = spots.iter().copied().find(|p| {
-                self.piles
-                    .get(p)
-                    .is_some_and(|s| relief.contains(&s.material) && s.amount > s.reserved)
-            });
-            if let Some(p) = pile {
-                let pile = self.piles.get_mut(&p).expect("found");
-                pile.amount -= 1;
-                let taken = pile.material;
-                self.citizens
-                    .get_mut(cid)
-                    .expect("live")
-                    .needs
-                    .set(need, need.left_after(taken));
-                self.relish(cid, taken);
-                self.prune(p);
-            } else if need == Need::Thirst
-                && let Some(barrel) = spots.iter().find_map(|&p| self.full_barrel_at(p))
-            {
-                self.items.get_mut(barrel).expect("live").brew -= 1;
-                self.citizens.get_mut(cid).expect("live").needs.set(need, 0);
-                self.relish(cid, material::BREW);
-            } else {
+            let Some((taken, from_barrel)) = self.take_fare(need) else {
                 continue;
-            }
-            self.goods_version += 1;
+            };
+            let left = if from_barrel {
+                0
+            } else {
+                need.left_after(taken)
+            };
+            self.citizens
+                .get_mut(cid)
+                .expect("live")
+                .needs
+                .set(need, left);
+            self.relish(cid, taken);
             self.events.push(Event::NeedMet { citizen: cid, need });
         }
     }
 
+    /// One portion of food or drink from the tavern's tiles, and whether
+    /// it came from a barrel.
+    pub(super) fn take_fare(&mut self, need: Need) -> Option<(MaterialId, bool)> {
+        let spots = self.tavern_spots();
+        let relief = if need == Need::Hunger {
+            EDIBLE
+        } else {
+            need.relief()
+        };
+        let pile = spots.iter().copied().find(|p| {
+            self.piles
+                .get(p)
+                .is_some_and(|s| relief.contains(&s.material) && s.amount > s.reserved)
+        });
+        let taken = if let Some(p) = pile {
+            let pile = self.piles.get_mut(&p).expect("found");
+            pile.amount -= 1;
+            let taken = pile.material;
+            self.prune(p);
+            (taken, false)
+        } else if need == Need::Thirst
+            && let Some(barrel) = spots.iter().find_map(|&p| self.full_barrel_at(p))
+        {
+            self.items.get_mut(barrel).expect("live").brew -= 1;
+            (material::BREW, true)
+        } else {
+            return None;
+        };
+        self.goods_version += 1;
+        Some(taken)
+    }
+
     /// Whether an instrument of `kind` lies free in the colony.
-    fn instrument_in_stock(&self, kind: ItemKind) -> bool {
+    pub(super) fn instrument_in_stock(&self, kind: ItemKind) -> bool {
         let used = self.items_in_use();
         self.items
             .iter()
