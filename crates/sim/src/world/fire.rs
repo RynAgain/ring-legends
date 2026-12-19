@@ -118,6 +118,10 @@ impl World {
                 self.fires.left.remove(&p);
                 continue;
             }
+            if rng.chance(self.douse_at(p)) {
+                self.fires.left.remove(&p);
+                continue;
+            }
             if self.flammable(p) {
                 self.consume(p);
             }
@@ -126,7 +130,7 @@ impl World {
                 if self.flammable(n)
                     && self.can_burn(n)
                     && !self.fires.left.contains_key(&n)
-                    && rng.chance(SPREAD)
+                    && rng.chance(SPREAD * self.spread_left_at(n))
                 {
                     spread.push(n);
                 }

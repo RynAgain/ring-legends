@@ -166,6 +166,7 @@ impl World {
     pub(super) fn pass_day(&mut self) {
         self.chronicle_founding();
         self.grow_plants();
+        self.turn_ice();
         let year = self.people.year;
         let mut rng = Rng::mixed(self.tick ^ AGE_SALT);
         let mut dying = Vec::new();

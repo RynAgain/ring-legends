@@ -14,7 +14,9 @@ use super::{
     Around, Art, CitizenLook, Decor, Ghost, Goods, ItemLook, Mark, MechLook, PlantLook, PlotLook,
     Rgb, TreeLook, shore_banks,
 };
-use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Species, Tile, ZoneKind, material};
+use sim::{
+    Furniture, Map, MaterialId, Piece, Pos, Shape, Species, Tile, Weather, ZoneKind, material,
+};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -50,6 +52,7 @@ enum Layer {
     Gather,
     Flood(u8),
     Fire,
+    Sky(Weather),
     Zone(ZoneKind),
     Plot(PlotLook),
     Plant(PlantLook),
@@ -226,6 +229,7 @@ impl Art for Baked {
             decor.gather.then_some(Layer::Gather),
             (decor.water > 0).then_some(Layer::Flood(decor.water)),
             decor.fire.then_some(Layer::Fire),
+            decor.weather.map(Layer::Sky),
             decor.zone.map(Layer::Zone),
             decor.plot.map(Layer::Plot),
             decor.plant.map(Layer::Plant),
@@ -312,6 +316,17 @@ fn overlay(at: impl Fn(i32, i32) -> Option<(Rgb, u8)>) -> Overlay {
     out
 }
 
+/// Falling rain as slanting streaks and snow as flecks, spread so no two
+/// neighbouring tiles repeat the same line.
+fn sky_pixel(weather: Weather, x: i32, y: i32) -> Option<(Rgb, u8)> {
+    match weather {
+        Weather::Clear => None,
+        Weather::Rain => ((x + 2 * y) % 11 == 0 && y % 3 != 0).then_some(([170, 200, 235], 150)),
+        Weather::Storm => ((x + 2 * y) % 7 == 0 && y % 3 != 0).then_some(([140, 170, 215], 190)),
+        Weather::Snow => ((x * 5 + y * 3) % 13 == 0).then_some(([245, 248, 255], 200)),
+    }
+}
+
 fn bake_layer(layer: Layer) -> Overlay {
     match layer {
         Layer::Shore(banks) => shore(banks),
@@ -324,6 +339,7 @@ fn bake_layer(layer: Layer) -> Overlay {
             let flame = (x * 3 + y * 5) % 7 < 3;
             Some((if flame { [255, 190, 40] } else { [220, 70, 20] }, 170))
         }),
+        Layer::Sky(weather) => overlay(move |x, y| sky_pixel(weather, x, y)),
         Layer::Flood(depth) => overlay(move |_, _| Some(([40, 100, 200], 60 + 20 * depth))),
         Layer::Zone(kind) => overlay(|_, _| Some((zone_color(kind), 64))),
         Layer::Plot(look) => overlay(|dx, dy| plot_pixel(look, dx, dy).map(|c| (c, 255))),
@@ -534,6 +550,10 @@ fn rock_pixel(base: Rgb, wx: i32, wy: i32) -> Rgb {
 
 /// Dug floor: packed earth for soil, worn rock otherwise.
 fn floor_pixel(base: Rgb, m: MaterialId, wx: i32, wy: i32) -> Rgb {
+    if m == material::ICE {
+        let n = noise(wx, wy, 7);
+        return scale(base, 0.92 + (n % 9) as f32 / 60.0);
+    }
     let n = noise(wx, wy, 2);
     let grain = 0.93 + (n % 13) as f32 / 100.0;
     let (cell, depth) = if m == material::SOIL || m == material::MUD {

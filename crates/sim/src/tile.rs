@@ -75,6 +75,8 @@ pub mod material {
     pub const CLOTH: MaterialId = 49;
     /// Cured from hide at a tannery.
     pub const LEATHER: MaterialId = 50;
+    /// The frozen surface of a lake: a floor, drunk from like water.
+    pub const ICE: MaterialId = 51;
 
     /// What a material is, for digging, drawing and stock.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

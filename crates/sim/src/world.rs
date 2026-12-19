@@ -32,6 +32,7 @@ mod treaties;
 mod trees;
 mod water;
 mod wealth;
+mod weather;
 mod wells;
 mod word;
 
@@ -96,6 +97,7 @@ pub use trees::{
     SEED_RANGE, SPROUT_TRIES, TREE_WOOD, Tree,
 };
 pub use water::{WELL_DEPTH, WELL_REACH};
+pub use weather::{Climate, Weather};
 
 use crate::path::Search;
 use crate::reach::Reach;
@@ -458,6 +460,7 @@ pub struct World {
     next_burrow: BurrowId,
     fluid: fluid::Fluid,
     fires: fire::Fires,
+    ice: weather::Ice,
     /// Rooms and reach versions housing was last assigned at.
     housed: Option<(u64, u64)>,
     #[serde(skip)]
@@ -563,6 +566,7 @@ impl World {
             next_burrow: 0,
             fluid: fluid::Fluid::default(),
             fires: fire::Fires::default(),
+            ice: weather::Ice::default(),
             housed: None,
             water: water::Water::default(),
             planned_sites: BTreeMap::new(),
@@ -1246,6 +1250,7 @@ impl World {
 
     fn move_citizens(&mut self) {
         let tick = self.tick;
+        let snowing = self.weather() == Weather::Snow;
         for index in 0..self.citizens.slot_count() {
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
@@ -1254,7 +1259,8 @@ impl World {
             let Some(&next) = citizen.path.last() else {
                 continue;
             };
-            let slowed = citizen.body.slowness();
+            let in_snow = snowing && weather::open_sky(&self.map, next);
+            let slowed = citizen.body.slowness() + u32::from(in_snow);
             if citizen.move_cooldown > 0 {
                 citizen.move_cooldown -= 1;
                 continue;
@@ -1881,6 +1887,14 @@ impl World {
         }
         if let Some(p) = self.fires.fresh {
             h.pos(p);
+        }
+        h.write(u64::from(self.ice.frozen));
+        for &p in &self.ice.tiles {
+            h.pos(p);
+        }
+        if let Some(c) = self.world_map.climate {
+            h.write(c.temperature as u64);
+            h.write(u64::from(c.rain));
         }
         for (id, b) in &self.burrows {
             h.write(u64::from(*id));

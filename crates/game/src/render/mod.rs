@@ -10,7 +10,7 @@ pub use baked::Baked;
 pub use pixel::{BED_GHOST, dig_color, piece_color, zone_color};
 use sim::{
     CHUNK, CropKind, DigKind, Furniture, ItemKind, LifeStage, Map, MaterialId, Piece, Pos,
-    Priority, Sex, Shape, Species, Tile, ZoneKind, material,
+    Priority, Sex, Shape, Species, Tile, Weather, ZoneKind, material,
 };
 
 /// A look for the map. Tiles and creatures are drawn only from what the
@@ -169,6 +169,8 @@ pub struct Decor {
     /// Poured water on the tile, 1 to 7, 0 for none.
     pub water: u8,
     pub fire: bool,
+    /// Rain or snow falling on this tile, which is open to the sky.
+    pub weather: Option<Weather>,
     pub goods: Option<Goods>,
     pub piece: Option<Furniture>,
     /// A piece still to be built.
@@ -246,6 +248,7 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::AIR => "air",
         material::SOIL => "soil",
         material::MUD => "mud",
+        material::ICE => "ice",
         material::HAY => "hay",
         material::MILK => "milk",
         material::WOOL => "wool",

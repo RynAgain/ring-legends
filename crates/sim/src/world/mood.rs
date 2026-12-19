@@ -51,6 +51,8 @@ pub enum ThoughtKind {
     RivalNearby,
     FriendDied,
     KinDied,
+    SoakedInRain,
+    Cold,
 }
 
 impl ThoughtKind {
@@ -70,6 +72,7 @@ impl ThoughtKind {
             ThoughtKind::RivalNearby => -2,
             ThoughtKind::FriendDied => -8,
             ThoughtKind::KinDied => -12,
+            ThoughtKind::SoakedInRain | ThoughtKind::Cold => -1,
         }
     }
 
@@ -107,6 +110,8 @@ impl ThoughtKind {
             ThoughtKind::RivalNearby => "annoyed by a rival close by",
             ThoughtKind::FriendDied => "mourning a friend",
             ThoughtKind::KinDied => "mourning family",
+            ThoughtKind::SoakedInRain => "soaked by the rain",
+            ThoughtKind::Cold => "cold in the snow",
         }
     }
 }
@@ -307,7 +312,14 @@ impl World {
     /// Hunger, thirst, tiredness and hurt, as thoughts that fade soon
     /// after the state ends.
     fn feel_state(&mut self, cid: CitizenId, now: u64) {
+        let outside = self
+            .citizens
+            .get(cid)
+            .and_then(|c| self.weather_thought(c.pos));
         let c = self.citizens.get_mut(cid).expect("live");
+        if let Some(kind) = outside {
+            c.feelings.think(kind, now);
+        }
         let pairs = [
             (Need::Hunger, ThoughtKind::Hungry, ThoughtKind::Starving),
             (Need::Thirst, ThoughtKind::Thirsty, ThoughtKind::Parched),
