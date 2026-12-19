@@ -378,3 +378,308 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Area, Command, Map, Rng};
+
+    const Z: i32 = 10;
+
+    fn town(n: usize) -> World {
+        let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
+        w.set_migration(false);
+        for i in 0..n {
+            w.submit(Command::SpawnCitizen {
+                at: Pos::new(3 + 2 * i as i32, 3, Z),
+            });
+        }
+        w.step();
+        w
+    }
+
+    fn ids(w: &World) -> Vec<CitizenId> {
+        w.citizens.iter().map(|(id, _)| id).collect()
+    }
+
+    fn sheriff(w: &mut World, who: CitizenId) {
+        w.submit(Command::Appoint {
+            post: Post::Sheriff,
+            citizen: who,
+        });
+        w.step();
+    }
+
+    fn cell(w: &mut World, at: Pos) {
+        w.submit(Command::SetZone {
+            area: Area::new(at, at),
+            zone: Some(ZoneKind::Jail),
+        });
+        w.step();
+    }
+
+    fn solve(w: &mut World) {
+        for _ in 0..DAY_TICKS * 3 {
+            w.step();
+            if w.crimes.iter().all(|c| c.solved) {
+                return;
+            }
+        }
+    }
+
+    #[test]
+    fn theft_takes_one_unit_and_needs_a_pile_in_reach() {
+        let mut w = town(2);
+        let t = ids(&w)[0];
+        w.steal(t);
+        assert!(w.crimes.is_empty(), "no stockpile, no theft");
+        let at = Pos::new(4, 4, Z);
+        w.submit(Command::AddGoods {
+            at,
+            material: crate::material::WOOD,
+            amount: 5,
+        });
+        w.submit(Command::SetStockpile {
+            area: Area::new(at, at),
+            on: true,
+        });
+        w.step();
+        w.steal(t);
+        assert_eq!(w.crimes.len(), 1);
+        assert_eq!(w.crimes[0].kind, CrimeKind::Theft);
+        assert_eq!(w.piles[&at].amount, 4);
+        assert!(!w.crimes[0].witnesses.contains(&w.crimes[0].culprit_name));
+    }
+
+    #[test]
+    fn assault_hits_the_nearest_within_three_and_not_beyond() {
+        let mut w = town(1);
+        let t = ids(&w)[0];
+        assert!(!w.strike_nearest(t));
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(14, 14, Z),
+        });
+        w.step();
+        assert!(!w.strike_nearest(t));
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(5, 3, Z),
+        });
+        w.step();
+        assert!(w.strike_nearest(t));
+        assert_eq!(w.crimes[0].kind, CrimeKind::Assault);
+        assert!(w.crimes[0].victim.is_some());
+    }
+
+    #[test]
+    fn witnesses_are_within_twelve_on_the_same_level_and_never_the_culprit() {
+        let mut w = town(3);
+        let c = ids(&w);
+        w.commit_crime(CrimeKind::Theft, c[0], None);
+        let crime = &w.crimes[0];
+        assert!(crime.witnesses.len() <= 2);
+        assert!(!crime.witnesses.contains(&crime.culprit_name));
+        let far = Pos::new(3 + 13, 3, Z);
+        w.submit(Command::SpawnCitizen { at: far });
+        w.step();
+        let before = w.crimes[0].witnesses.len();
+        w.commit_crime(CrimeKind::Theft, c[0], None);
+        assert_eq!(w.crimes[1].witnesses.len(), before);
+    }
+
+    #[test]
+    fn nobody_is_named_without_a_sheriff_and_a_culprit_sheriff_never_solves() {
+        let mut w = town(3);
+        let c = ids(&w);
+        w.commit_crime(CrimeKind::Theft, c[0], None);
+        for _ in 0..DAY_TICKS * 2 {
+            w.step();
+        }
+        assert!(!w.crimes[0].solved);
+        sheriff(&mut w, c[0]);
+        for _ in 0..DAY_TICKS * 2 {
+            w.step();
+        }
+        assert!(!w.crimes[0].solved, "the culprit cannot investigate");
+        sheriff(&mut w, c[1]);
+        solve(&mut w);
+        assert!(w.crimes[0].solved && w.crimes[0].awaiting());
+    }
+
+    #[test]
+    fn witnesses_make_the_sheriff_faster() {
+        let mut alone = town(2);
+        let c = ids(&alone);
+        sheriff(&mut alone, c[1]);
+        alone.commit_crime(CrimeKind::Theft, c[0], None);
+        alone.crimes[0].witnesses.clear();
+        let mut seen = town(2);
+        let d = ids(&seen);
+        sheriff(&mut seen, d[1]);
+        seen.commit_crime(CrimeKind::Theft, d[0], None);
+        seen.crimes[0].witnesses = vec!["A".into(), "B".into(), "C".into()];
+        let time = |w: &mut World| {
+            let start = w.tick;
+            while !w.crimes[0].solved && w.tick < start + DAY_TICKS * 3 {
+                w.step();
+            }
+            w.tick - start
+        };
+        let slow = time(&mut alone);
+        let fast = time(&mut seen);
+        assert!(fast < slow, "{fast} vs {slow}");
+        assert!(slow >= DAY_TICKS / 2);
+    }
+
+    #[test]
+    fn a_later_sheriff_solves_old_crimes() {
+        let mut w = town(3);
+        let c = ids(&w);
+        w.commit_crime(CrimeKind::Assault, c[0], Some(c[2]));
+        for _ in 0..DAY_TICKS {
+            w.step();
+        }
+        assert!(!w.crimes[0].solved);
+        sheriff(&mut w, c[1]);
+        solve(&mut w);
+        assert!(w.crimes[0].solved);
+    }
+
+    #[test]
+    fn a_sentence_is_ignored_unless_the_crime_is_solved_and_open() {
+        let mut w = town(3);
+        let c = ids(&w);
+        w.commit_crime(CrimeKind::Theft, c[0], None);
+        w.submit(Command::Sentence {
+            crime: 0,
+            verdict: Verdict::Pardon,
+        });
+        w.submit(Command::Sentence {
+            crime: 99,
+            verdict: Verdict::Pardon,
+        });
+        w.step();
+        assert!(w.crimes[0].fate.is_none());
+        sheriff(&mut w, c[1]);
+        solve(&mut w);
+        w.submit(Command::Sentence {
+            crime: 0,
+            verdict: Verdict::Pardon,
+        });
+        w.step();
+        assert_eq!(w.crimes[0].fate, Some(Fate::Pardoned));
+        assert!(w.citizens.get(c[0]).is_some());
+        w.submit(Command::Sentence {
+            crime: 0,
+            verdict: Verdict::Exile,
+        });
+        w.step();
+        assert_eq!(w.crimes[0].fate, Some(Fate::Pardoned));
+        assert!(w.citizens.get(c[0]).is_some());
+    }
+
+    #[test]
+    fn jail_needs_a_cell_then_holds_and_releases() {
+        let mut w = town(3);
+        let c = ids(&w);
+        sheriff(&mut w, c[1]);
+        w.commit_crime(CrimeKind::Theft, c[0], None);
+        solve(&mut w);
+        w.submit(Command::Sentence {
+            crime: 0,
+            verdict: Verdict::Jail(2),
+        });
+        w.step();
+        assert!(w.crimes[0].fate.is_none(), "no cell, no jailing");
+        cell(&mut w, Pos::new(10, 10, Z));
+        w.submit(Command::Sentence {
+            crime: 0,
+            verdict: Verdict::Jail(2),
+        });
+        w.step();
+        assert_eq!(w.crimes[0].fate, Some(Fate::Jailed(2)));
+        let j = w.citizens.get(c[0]).unwrap().jail.expect("jailed");
+        assert_eq!(j.cell, Pos::new(10, 10, Z));
+        assert!(w.free_cells(w.citizens.get(c[0]).unwrap().pos).is_empty());
+        let mut freed = false;
+        for _ in 0..DAY_TICKS * 3 {
+            w.step();
+            assert_eq!(w.check_invariants(), Ok(()));
+            if w.events.iter().any(|e| matches!(e, Event::Released { .. })) {
+                freed = true;
+                break;
+            }
+        }
+        assert!(freed);
+        assert!(w.citizens.get(c[0]).unwrap().jail.is_none());
+        assert!(w.tick >= j.until);
+    }
+
+    #[test]
+    fn clearing_the_cell_frees_the_prisoner() {
+        let mut w = town(3);
+        let c = ids(&w);
+        sheriff(&mut w, c[1]);
+        cell(&mut w, Pos::new(10, 10, Z));
+        w.commit_crime(CrimeKind::Theft, c[0], None);
+        solve(&mut w);
+        w.submit(Command::Sentence {
+            crime: 0,
+            verdict: Verdict::Jail(10),
+        });
+        w.step();
+        assert!(w.citizens.get(c[0]).unwrap().jail.is_some());
+        w.submit(Command::SetZone {
+            area: Area::new(Pos::new(10, 10, Z), Pos::new(10, 10, Z)),
+            zone: None,
+        });
+        for _ in 0..JUSTICE_PERIOD * 2 {
+            w.step();
+        }
+        assert!(w.citizens.get(c[0]).unwrap().jail.is_none());
+    }
+
+    #[test]
+    fn exile_removes_the_citizen_for_good() {
+        let mut w = town(3);
+        let c = ids(&w);
+        sheriff(&mut w, c[1]);
+        w.commit_crime(CrimeKind::Assault, c[0], Some(c[2]));
+        solve(&mut w);
+        let h = w.state_hash();
+        w.submit(Command::Sentence {
+            crime: 0,
+            verdict: Verdict::Exile,
+        });
+        w.step();
+        assert!(w.citizens.get(c[0]).is_none());
+        assert_eq!(w.crimes[0].fate, Some(Fate::Exiled));
+        assert_ne!(w.state_hash(), h);
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn a_culprit_who_dies_gets_fate_gone() {
+        let mut w = town(3);
+        let c = ids(&w);
+        w.commit_crime(CrimeKind::Theft, c[0], None);
+        w.exile(c[0]);
+        for _ in 0..JUSTICE_PERIOD * 2 {
+            w.step();
+        }
+        assert_eq!(w.crimes[0].fate, Some(Fate::Gone));
+    }
+
+    #[test]
+    fn crimes_are_in_the_hash_and_the_save() {
+        let mut w = town(3);
+        let c = ids(&w);
+        let h = w.state_hash();
+        sheriff(&mut w, c[1]);
+        w.commit_crime(CrimeKind::Assault, c[0], Some(c[2]));
+        w.step();
+        assert_ne!(w.state_hash(), h);
+        let loaded = World::load_bytes(&w.save_bytes()).unwrap();
+        assert_eq!(loaded.crimes, w.crimes);
+        assert_eq!(loaded.state_hash(), w.state_hash());
+    }
+}

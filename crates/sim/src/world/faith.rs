@@ -131,3 +131,132 @@ impl World {
             .then_some(ThoughtKind::Forsaken)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ATLAS_SIZES, Area, Atlas, Command, Home, Map, Rng, material};
+
+    const Z: i32 = 10;
+
+    fn believers(n: usize, temple: bool) -> World {
+        let a = Atlas::generate(3, ATLAS_SIZES[0]);
+        let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
+        w.set_migration(false);
+        w.set_people(a.people.clone());
+        for (i, &p) in a.people.adults_at(Home::Town(1)).iter().take(n).enumerate() {
+            w.submit(Command::SpawnPerson {
+                at: Pos::new(3 + i as i32, 3, Z),
+                person: p,
+            });
+        }
+        for m in [material::FOOD, material::DRINK] {
+            w.submit(Command::AddGoods {
+                at: Pos::new(5, 8, Z),
+                material: m,
+                amount: 3000,
+            });
+        }
+        if temple {
+            let at = Pos::new(10, 10, Z);
+            w.submit(Command::SetZone {
+                area: Area::new(at, at),
+                zone: Some(ZoneKind::Temple),
+            });
+        }
+        w.step();
+        w
+    }
+
+    #[test]
+    fn a_colonist_from_a_town_has_a_god_and_a_test_colonist_none() {
+        let w = believers(2, false);
+        assert!(w.citizens.iter().all(|(_, c)| c.faith.deity.is_some()));
+        let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(3, 3, Z),
+        });
+        w.step();
+        assert!(w.citizens.iter().all(|(_, c)| c.faith.deity.is_none()));
+    }
+
+    #[test]
+    fn an_idle_adult_walks_to_the_temple_prays_and_is_comforted() {
+        let mut w = believers(1, true);
+        assert!(w.has_place_of_prayer());
+        let cid = w.citizens.iter().next().unwrap().0;
+        let start = w.citizens.get(cid).unwrap().faith.prayed;
+        let mut prayed = false;
+        let mut left = PRAY_TICKS + 1;
+        for _ in 0..PRAY_EVERY * 3 {
+            w.step();
+            assert_eq!(w.check_invariants(), Ok(()));
+            let c = w.citizens.get(cid).unwrap();
+            if let Some(p) = c.pray {
+                assert!(p.left <= left);
+                left = p.left;
+            }
+            if c.faith.prayed > start {
+                prayed = true;
+                break;
+            }
+        }
+        assert!(prayed, "never prayed");
+        assert!(w.citizens.get(cid).unwrap().pray.is_none());
+    }
+
+    #[test]
+    fn without_a_place_nobody_is_sent_and_the_forsaken_feel_it_after_five_days() {
+        let mut w = believers(1, false);
+        assert!(!w.has_place_of_prayer());
+        let cid = w.citizens.iter().next().unwrap().0;
+        for _ in 0..PRAY_EVERY * 2 {
+            w.step();
+            assert!(w.citizens.get(cid).unwrap().pray.is_none());
+        }
+        let start = w.citizens.get(cid).unwrap().faith.prayed;
+        assert_eq!(w.forsaken_thought(cid, start + FORSAKEN_AFTER - 1), None);
+        assert_eq!(
+            w.forsaken_thought(cid, start + FORSAKEN_AFTER),
+            Some(ThoughtKind::Forsaken)
+        );
+        assert_eq!(FORSAKEN_AFTER, 5 * DAY_TICKS);
+    }
+
+    #[test]
+    fn a_place_removed_mid_walk_is_safe() {
+        let mut w = believers(2, true);
+        for _ in 0..PRAY_EVERY * 4 {
+            w.step();
+            assert_eq!(w.check_invariants(), Ok(()));
+            if w.citizens.iter().any(|(_, c)| c.pray.is_some()) {
+                break;
+            }
+        }
+        assert!(w.citizens.iter().any(|(_, c)| c.pray.is_some()));
+        w.submit(Command::SetZone {
+            area: Area::new(Pos::new(10, 10, Z), Pos::new(10, 10, Z)),
+            zone: None,
+        });
+        for _ in 0..400 {
+            w.step();
+            assert_eq!(w.check_invariants(), Ok(()));
+        }
+        assert!(w.citizens.iter().all(|(_, c)| c.pray.is_none()));
+    }
+
+    #[test]
+    fn faith_and_prayer_are_in_the_hash_and_the_save() {
+        let mut w = believers(1, true);
+        for _ in 0..PRAY_EVERY + 20 {
+            w.step();
+        }
+        let loaded = World::load_bytes(&w.save_bytes()).unwrap();
+        assert_eq!(loaded.state_hash(), w.state_hash());
+        let cid = w.citizens.iter().next().unwrap().0;
+        assert_eq!(
+            loaded.citizens.get(cid).unwrap().faith,
+            w.citizens.get(cid).unwrap().faith
+        );
+    }
+}
