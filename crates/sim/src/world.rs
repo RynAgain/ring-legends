@@ -25,6 +25,7 @@ mod mood;
 mod needs;
 mod perch;
 mod plants;
+mod posts;
 mod raid;
 mod rooms;
 mod rulers;
@@ -94,6 +95,7 @@ pub use plants::{
     BERRIES_PER_PICK, FRUIT_PER_TREE, Forage, PICK_TICKS, PICK_TRIPS_PER_PASS, Plant, PlantKind,
     REGROW_DAYS,
 };
+pub use posts::{Post, UNMANAGED_ORDERS, blurred};
 pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
 pub use trees::{
     CROWDED, FELL_TICKS, FELL_TRIPS_PER_PASS, Fell, GROW_PERIOD, GROWN_AT, SAPLING_WOOD,
@@ -306,6 +308,10 @@ pub enum Violation {
     LaborTooYoung {
         citizen: CitizenId,
     },
+    /// A post is held by someone who is gone, or by one citizen twice.
+    PostMismatch {
+        citizen: CitizenId,
+    },
     /// A party is not walking a region it can cross, or a member's home
     /// is not the road.
     PartyStalled {
@@ -382,6 +388,9 @@ impl fmt::Display for Violation {
                     f,
                     "citizen {citizen:?} holds a labor they are too young for"
                 )
+            }
+            Violation::PostMismatch { citizen } => {
+                write!(f, "a post is held wrongly by citizen {citizen:?}")
             }
             Violation::FireMismatch { at } => write!(f, "fire is out of place at {at:?}"),
             Violation::WaterMismatch { at } => write!(f, "water is out of place at {at:?}"),
@@ -466,6 +475,8 @@ pub struct World {
     housing: Housing,
     burrows: BTreeMap<BurrowId, Burrow>,
     next_burrow: BurrowId,
+    /// The holder of each post, in [`Post::ALL`] order.
+    posts: [Option<CitizenId>; Post::ALL.len()],
     fluid: fluid::Fluid,
     fires: fire::Fires,
     ice: weather::Ice,
@@ -579,6 +590,7 @@ impl World {
             housing: Housing::default(),
             burrows: BTreeMap::new(),
             next_burrow: 0,
+            posts: [None; Post::ALL.len()],
             fluid: fluid::Fluid::default(),
             fires: fire::Fires::default(),
             ice: weather::Ice::default(),
@@ -713,6 +725,7 @@ impl World {
         self.apply_pending();
         self.announce_fire();
         self.update_needs();
+        self.clear_lost_posts();
         if self.tick.is_multiple_of(GROW_PERIOD) {
             self.grow_trees();
             self.grow_crops();
@@ -794,6 +807,8 @@ impl World {
             Command::SendSettlers { count, provisions } => self.send_settlers(count, &provisions),
             Command::PourWater { area, on } => self.pour_water(area, on),
             Command::LightFire { area, on } => self.light_fire(area, on),
+            Command::Appoint { post, citizen } => self.appoint(post, citizen),
+            Command::Dismiss { post } => self.dismiss(post),
             Command::AddBurrow => self.add_burrow(),
             Command::RemoveBurrow { burrow } => self.remove_burrow(burrow),
             Command::PaintBurrow { burrow, area, on } => self.paint_burrow(burrow, area, on),
@@ -1772,6 +1787,8 @@ impl World {
             .and_then(|()| self.compost_consistent())
             .and_then(|()| self.plants_consistent())
             .map_err(|at| Violation::RoomsMismatch { at })?;
+        self.posts_consistent()
+            .map_err(|citizen| Violation::PostMismatch { citizen })?;
         self.mechs_consistent()
             .map_err(|at| Violation::MechanismMismatch { at })?;
         self.water_ok()
@@ -2085,6 +2102,9 @@ impl World {
             h.write(s.builder.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(s.progress));
             h.write(s.item.map_or(u64::MAX, |i| u64::from(i.index())));
+        }
+        for holder in self.posts {
+            h.write(holder.map_or(u64::MAX, |c| u64::from(c.index())));
         }
         for (&p, w) in &self.workshops {
             h.pos(p);

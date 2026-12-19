@@ -485,10 +485,11 @@ impl World {
     }
 
     pub(super) fn set_orders(&mut self, at: Pos, orders: u16) {
+        let cap = self.orders_cap();
         let Some(shop) = self.workshops.get_mut(&at) else {
             return;
         };
-        shop.orders = orders;
+        shop.orders = orders.min(cap.max(shop.orders));
         let worker = shop.worker.filter(|_| orders == 0);
         self.rooms_version += 1;
         if let Some(cid) = worker {
@@ -757,13 +758,12 @@ impl World {
                 .entry(Stock::Item(item.kind, item.material))
                 .or_default() += 1;
         }
+        let cap = self.orders_cap();
         for shop in self.workshops.values_mut().filter(|w| w.keep > 0) {
             let recipe = shop.recipe();
             let have = stock.get(&recipe.stock()).copied().unwrap_or(0);
             let gap = u32::from(shop.keep).saturating_sub(have);
-            let needed = gap
-                .div_ceil(u32::from(recipe.makes()))
-                .min(u32::from(u16::MAX)) as u16;
+            let needed = gap.div_ceil(u32::from(recipe.makes())).min(u32::from(cap)) as u16;
             if shop.orders < needed {
                 shop.orders = needed;
                 self.rooms_version += 1;

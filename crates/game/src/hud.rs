@@ -180,6 +180,13 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
             p.age(world.year())
         );
     }
+    if let Some(post) = world.post_of(id) {
+        who = if who.is_empty() {
+            post.name().to_owned()
+        } else {
+            format!("{who}, {}", post.name().to_lowercase())
+        };
+    }
     let kin = kin_line(world, c)
         .unwrap_or_default()
         .replacen(", partner of ", "\nPartner: ", 1);
@@ -988,6 +995,7 @@ pub(crate) fn stock_text(sim: &Sim) -> String {
         list.iter()
             .map(|(name, ms)| {
                 let n: u32 = ms.iter().map(|&m| world.stock(m)).sum();
+                let n = world.counted(n);
                 format!("  {name:<12} {n:>5}")
             })
             .collect::<Vec<_>>()

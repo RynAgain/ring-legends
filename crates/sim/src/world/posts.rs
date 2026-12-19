@@ -1,0 +1,160 @@
+//! Colony posts: leader, manager, bookkeeper, broker and sheriff. Each
+//! has at most one holder, and a citizen holds at most one post. A post
+//! is empty until the player appoints someone; when its holder dies or
+//! leaves it falls empty again and what it unlocks falls back.
+//!
+//! Mandates and demands (see 15) will hang off the holders later: the
+//! post table is where each post says what it asks and what it gives.
+
+use super::{CitizenId, World};
+use crate::{Attribute, Event, LifeStage};
+
+/// Orders a workshop may queue with no manager.
+pub const UNMANAGED_ORDERS: u16 = 5;
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum Post {
+    Leader,
+    Manager,
+    Bookkeeper,
+    Broker,
+    Sheriff,
+}
+
+impl Post {
+    pub const ALL: [Post; 5] = [
+        Post::Leader,
+        Post::Manager,
+        Post::Bookkeeper,
+        Post::Broker,
+        Post::Sheriff,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Post::Leader => "Leader",
+            Post::Manager => "Manager",
+            Post::Bookkeeper => "Bookkeeper",
+            Post::Broker => "Broker",
+            Post::Sheriff => "Sheriff",
+        }
+    }
+
+    /// What holding the post gives the colony.
+    pub fn unlocks(self) -> &'static str {
+        match self {
+            Post::Leader => "Speaks to envoys: a strong presence helps treaties",
+            Post::Manager => "Workshops may queue more than a few orders",
+            Post::Bookkeeper => "Exact stock counts",
+            Post::Broker => "Caravans trade their goods",
+            Post::Sheriff => "Keeps the peace; justice will use it",
+        }
+    }
+
+    /// Whether the post wants an office room. No office room exists yet,
+    /// so nothing checks this.
+    pub fn needs_office(self) -> bool {
+        matches!(self, Post::Manager | Post::Bookkeeper)
+    }
+
+    /// A number for each post, for hashing and slots.
+    pub fn code(self) -> usize {
+        self as usize
+    }
+}
+
+/// A stock count as shown with no bookkeeper: exact under 10, else to
+/// the nearest 10.
+pub fn blurred(n: u32) -> u32 {
+    if n < 10 { n } else { (n + 5) / 10 * 10 }
+}
+
+impl World {
+    /// Who holds the post, if anyone.
+    pub fn holder(&self, post: Post) -> Option<CitizenId> {
+        self.posts[post.code()]
+    }
+
+    /// The post a citizen holds, if any.
+    pub fn post_of(&self, cid: CitizenId) -> Option<Post> {
+        Post::ALL.into_iter().find(|&p| self.holder(p) == Some(cid))
+    }
+
+    pub fn has_post(&self, post: Post) -> bool {
+        self.holder(post).is_some()
+    }
+
+    /// A count as the colony can read it: exact with a bookkeeper.
+    pub fn counted(&self, n: u32) -> u32 {
+        if self.has_post(Post::Bookkeeper) {
+            n
+        } else {
+            blurred(n)
+        }
+    }
+
+    /// Most orders one workshop may hold.
+    pub fn orders_cap(&self) -> u16 {
+        if self.has_post(Post::Manager) {
+            u16::MAX
+        } else {
+            UNMANAGED_ORDERS
+        }
+    }
+
+    /// Odds added to a treaty answer by the leader's presence; none
+    /// without a leader.
+    pub(super) fn leader_pull(&self) -> f32 {
+        let Some(c) = self.holder(Post::Leader).and_then(|l| self.citizens.get(l)) else {
+            return 0.0;
+        };
+        0.01 * (c.mind.attribute(Attribute::Presence) - 10) as f32
+    }
+
+    /// Whether the citizen may be appointed: a live adult.
+    pub fn can_appoint(&self, cid: CitizenId) -> bool {
+        self.citizens.get(cid).is_some() && self.stage_of(cid) == LifeStage::Adult
+    }
+
+    pub(super) fn appoint(&mut self, post: Post, cid: CitizenId) {
+        if !self.can_appoint(cid) {
+            return;
+        }
+        for slot in &mut self.posts {
+            if *slot == Some(cid) {
+                *slot = None;
+            }
+        }
+        self.posts[post.code()] = Some(cid);
+    }
+
+    pub(super) fn dismiss(&mut self, post: Post) {
+        self.posts[post.code()] = None;
+    }
+
+    /// A post whose holder is gone falls empty, with one alert.
+    pub(super) fn clear_lost_posts(&mut self) {
+        for post in Post::ALL {
+            let Some(cid) = self.holder(post) else {
+                continue;
+            };
+            if self.citizens.get(cid).is_none() {
+                self.posts[post.code()] = None;
+                self.events.push(Event::PostEmpty { post });
+            }
+        }
+    }
+
+    pub(super) fn posts_consistent(&self) -> Result<(), CitizenId> {
+        let mut seen = Vec::new();
+        for cid in self.posts.iter().flatten().copied() {
+            if self.citizens.get(cid).is_none() || seen.contains(&cid) {
+                return Err(cid);
+            }
+            seen.push(cid);
+        }
+        Ok(())
+    }
+}
