@@ -213,6 +213,7 @@ impl World {
             self.people
                 .pass_year(&mut Rng::mixed(self.tick ^ YEAR_SALT), &kept, &rulers);
             self.come_of_age();
+            self.start_deeds();
         }
         self.live_together(&mut Rng::mixed(self.tick ^ LIFE_SALT));
         self.succeed_rulers();

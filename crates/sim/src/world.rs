@@ -1,4 +1,5 @@
 mod animals;
+mod background;
 mod body;
 mod bonds;
 mod build;
@@ -518,6 +519,8 @@ pub struct World {
     road_loot: BTreeMap<PartyId, u64>,
     /// Tick before which a settlement will not raid again.
     raid_rest: BTreeMap<SettlementId, u64>,
+    /// The year's deeds beyond the colony, run a step a tick.
+    background: background::Background,
     /// Tiles each faction's raiders know hurt them, and the tick they
     /// last learned each.
     trap_lore: BTreeMap<(crate::FactionId, Pos), u64>,
@@ -601,6 +604,7 @@ impl World {
             plunder: BTreeMap::new(),
             road_loot: BTreeMap::new(),
             raid_rest: BTreeMap::new(),
+            background: background::Background::default(),
             trap_lore: BTreeMap::new(),
             wealth_log: Vec::new(),
             people: Register::default(),
@@ -749,6 +753,7 @@ impl World {
         if self.tick.is_multiple_of(DAY_TICKS) {
             self.pass_day();
         }
+        self.run_background();
 
         #[cfg(debug_assertions)]
         if self.tick.is_multiple_of(100)
@@ -1908,6 +1913,13 @@ impl World {
             h.write(u64::from(s));
             h.write(t);
         }
+        for w in self.background.words() {
+            h.write(w);
+        }
+        h.write(fingerprint(&(
+            &self.world_map.settlements,
+            &self.world_map.factions,
+        )));
         for (&p, &d) in &self.fluid.depth {
             h.pos(p);
             h.write(u64::from(d));
@@ -2373,6 +2385,14 @@ fn workable_from(map: &Map, at: Pos, target: Pos, kind: DigKind, lift: u8) -> bo
             && at == target.up()
             && map.get(at).is_some_and(|t| t.shape() == Shape::Stair))
         || rise_to(at, target).is_some_and(|up| up <= lift)
+}
+
+/// A hash of anything that derives `Hash`, for the state hash.
+fn fingerprint(value: &impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut h);
+    h.finish()
 }
 
 struct Fnv(u64);

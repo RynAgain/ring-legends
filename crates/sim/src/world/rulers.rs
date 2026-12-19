@@ -27,6 +27,7 @@ impl World {
 
     pub(super) fn succeed_rulers(&mut self) {
         let done = crate::rule::succeed(&mut self.people, &mut self.world_map.factions);
+        self.note_seated(&done);
         for s in done {
             self.events.push(Event::RulerSucceeded {
                 faction: s.faction,

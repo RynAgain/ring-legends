@@ -822,6 +822,11 @@ pub enum Event {
         from: SettlementId,
         at: Pos,
     },
+    /// Word reached the colony of a deed in a town it knows, the entry
+    /// being its place in the history.
+    WorldNews {
+        entry: u32,
+    },
     /// A treaty ran out.
     TreatyEnded {
         faction: FactionId,
