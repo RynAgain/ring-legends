@@ -75,7 +75,7 @@ impl Default for Priority {
 
 /// Kinds of work a citizen will take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct Labors(u8);
+pub struct Labors(u16);
 
 impl Labors {
     pub const NONE: Labors = Labors(0);
@@ -87,7 +87,9 @@ impl Labors {
     pub const HUNTING: Labors = Labors(1 << 5);
     pub const FARMING: Labors = Labors(1 << 6);
     pub const TAMING: Labors = Labors(1 << 7);
-    pub const ALL: Labors = Labors(0b1111_1111);
+    /// Copying and writing books at a scriptorium.
+    pub const WRITING: Labors = Labors(1 << 8);
+    pub const ALL: Labors = Labors(0b1_1111_1111);
 
     pub fn contains(self, other: Labors) -> bool {
         self.0 & other.0 == other.0
@@ -128,7 +130,7 @@ impl Labors {
         Labors(self.0 ^ other.0)
     }
 
-    pub fn bits(self) -> u8 {
+    pub fn bits(self) -> u16 {
         self.0
     }
 }
@@ -553,6 +555,17 @@ pub enum Command {
     SetKeep {
         at: Pos,
         keep: u16,
+    },
+    /// Queues a book at the scriptorium at `at`. A copy takes its medium
+    /// from the book it copies.
+    WriteBook {
+        at: Pos,
+        kind: crate::WriteKind,
+        medium: crate::Medium,
+    },
+    /// Ends the scriptorium's write orders.
+    ClearWrites {
+        at: Pos,
     },
     /// Switches the workshop at `at` to recipe `recipe` of its kind. Its
     /// orders end and the input it held goes back on the ground.

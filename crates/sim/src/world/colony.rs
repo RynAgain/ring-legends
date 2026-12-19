@@ -138,7 +138,7 @@ impl World {
             body: Body::default(),
             doctor: false,
             care: None,
-            priorities: [crate::Priority::DEFAULT; 8],
+            priorities: [crate::Priority::DEFAULT; 9],
             burrow: None,
             burn: 0,
             climb: None,

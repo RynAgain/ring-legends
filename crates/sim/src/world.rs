@@ -49,6 +49,7 @@ mod wealth;
 mod weather;
 mod wells;
 mod word;
+mod writing;
 
 pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
 pub use petitions::{PETITION_DAYS, Petition, Reason, TURN_AWAY_STANDING};
@@ -134,6 +135,7 @@ pub use trees::{
 };
 pub use water::{WELL_DEPTH, WELL_REACH};
 pub use weather::{Climate, Weather};
+pub use writing::{WRITE_QUEUE, WRITE_TICKS, WriteKind, WriteOrder, labor_name, write_needs};
 
 use crate::path::Search;
 use crate::reach::Reach;
@@ -213,7 +215,7 @@ pub struct Citizen {
     pub care: Option<Care>,
     /// How soon each labor is taken, one per labor bit (see [`crate::LABORS`]).
     /// Only labors the citizen holds count.
-    pub priorities: [Priority; 8],
+    pub priorities: [Priority; 9],
     /// The burrow they are held to, if any.
     pub burrow: Option<BurrowId>,
     /// Fire steps spent standing in flames, healing when out of them.
@@ -950,7 +952,10 @@ impl World {
                 if !labors.contains(Labors::BUILDING) {
                     self.drop_build(citizen);
                 }
-                if !labors.contains(Labors::CRAFTING) {
+                if !labors.contains(Labors::CRAFTING) && !self.is_scribe(citizen) {
+                    self.drop_craft(citizen);
+                }
+                if !labors.contains(Labors::WRITING) && self.is_scribe(citizen) {
                     self.drop_craft(citizen);
                 }
                 let chase = self.citizens.get(citizen).and_then(|c| c.hunt);
@@ -1001,6 +1006,10 @@ impl World {
                 safety,
             } => self.config_piston(at, reach, facing, safety),
             Command::SetOrders { at, orders } => self.set_orders(self.bench_of(at), orders),
+            Command::WriteBook { at, kind, medium } => {
+                self.queue_write(self.bench_of(at), kind, medium)
+            }
+            Command::ClearWrites { at } => self.clear_writes(self.bench_of(at)),
             Command::SetKeep { at, keep } => self.set_keep(self.bench_of(at), keep),
             Command::SetRecipe { at, recipe } => self.set_recipe(self.bench_of(at), recipe),
             Command::SetIngredient {
@@ -1212,6 +1221,7 @@ impl World {
             self.assign_carries();
             self.assign_builds();
             self.assign_crafts();
+            self.assign_writers();
             self.assign_fells();
             self.assign_cleans(true);
             self.assign_engraves();
@@ -2298,6 +2308,7 @@ impl World {
             h.write(holder.map_or(u64::MAX, |c| u64::from(c.index())));
         }
         self.hash_justice(&mut h);
+        self.hash_writes(&mut h);
         for (&p, w) in &self.workshops {
             h.pos(p);
             h.write(

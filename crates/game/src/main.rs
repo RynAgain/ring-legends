@@ -1285,6 +1285,12 @@ enum ShopEdit {
     MostSkill(bool),
     /// Holds input to the burrow the bench stands in, or lifts that.
     BurrowInput,
+    /// Queues a book of the kind in the medium.
+    Write(sim::WriteKind, sim::Medium),
+    /// Ends the queued books.
+    ClearWrites,
+    /// Picks the next medium for new books; the page keeps it.
+    NextMedium,
 }
 
 /// A skill level one up or down, kept from 0 to the top.
@@ -1351,6 +1357,9 @@ fn shop_command(world: &World, at: Pos, edit: ShopEdit) -> Option<Command> {
             at,
             on: !shop.burrow_input,
         },
+        ShopEdit::Write(kind, medium) => Command::WriteBook { at, kind, medium },
+        ShopEdit::ClearWrites => Command::ClearWrites { at },
+        ShopEdit::NextMedium => return None,
     })
 }
 
@@ -1395,7 +1404,7 @@ fn housing_index(h: &Housing) -> usize {
         .unwrap_or(0)
 }
 
-const LABORS: [(Labors, &str); 8] = [
+const LABORS: [(Labors, &str); 9] = [
     (Labors::MINING, "Mining"),
     (Labors::HAULING, "Hauling"),
     (Labors::BUILDING, "Building"),
@@ -1404,6 +1413,7 @@ const LABORS: [(Labors, &str); 8] = [
     (Labors::HUNTING, "Hunting"),
     (Labors::FARMING, "Farming"),
     (Labors::TAMING, "Taming"),
+    (Labors::WRITING, "Writing"),
 ];
 
 fn select_name(select: Select) -> &'static str {
@@ -1503,6 +1513,8 @@ struct View {
     site_page: Option<hud::SitePage>,
     /// Stockpiles clicked on the map are linked to the open workshop.
     linking: Option<Link>,
+    /// What new books at a scriptorium are written on.
+    write_medium: sim::Medium,
     /// The next bridge or trap clicked is linked to the lever on the page.
     lever_link: bool,
     /// Category whose tools the toolbar shows.
@@ -1806,12 +1818,21 @@ impl View {
             | Action::MoreKept
             | Action::FewerKept
             | Action::NextRecipe
-            | Action::Shop(..)
             | Action::GiveRoom(..)
             | Action::History(_)
             | Action::AlertPause(_)
             | Action::AlertShown(_)
             | Action::Link(_) => {}
+            Action::Shop(at, edit) => {
+                self.site_page = Some(hud::SitePage::Workshop(at));
+                if edit == ShopEdit::NextMedium {
+                    self.write_medium = match self.write_medium {
+                        sim::Medium::Scroll => sim::Medium::Codex,
+                        sim::Medium::Codex => sim::Medium::Slab,
+                        sim::Medium::Slab => sim::Medium::Scroll,
+                    };
+                }
+            }
             Action::PickLink(at, link) => {
                 self.site_page = Some(hud::SitePage::Workshop(at));
                 self.linking = (self.linking != Some(link)).then_some(link);
@@ -2961,6 +2982,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         status: None,
         site_page: None,
         linking: None,
+        write_medium: sim::Medium::Scroll,
         lever_link: false,
         category: None,
         menu: false,
@@ -5861,7 +5883,9 @@ fn work_cell_text(on: bool, level: u8) -> String {
     if on { level.to_string() } else { "-".into() }
 }
 
-const WORK_HEADS: [&str; 8] = ["Min", "Hau", "Bui", "Cra", "Woo", "Hun", "Far", "Tam"];
+const WORK_HEADS: [&str; 9] = [
+    "Min", "Hau", "Bui", "Cra", "Woo", "Hun", "Far", "Tam", "Wri",
+];
 
 /// Header, then a row for each citizen with name and a priority per labor.
 fn work_rows(world: &World) -> Vec<PanelRow> {
@@ -8280,6 +8304,7 @@ mod tests {
             status: None,
             site_page: None,
             linking: None,
+            write_medium: sim::Medium::Scroll,
             lever_link: false,
             category: None,
             menu: false,
