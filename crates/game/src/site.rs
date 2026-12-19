@@ -737,6 +737,23 @@ type Title = (
 
 type Lines<'a> = (With<Info>, Without<AreaSize>, Without<AreaNote>);
 
+type KeyText = (
+    With<LayerKey>,
+    Without<Matches>,
+    Without<Info>,
+    Without<AreaSize>,
+    Without<AreaNote>,
+    Without<Heading>,
+);
+type FoundText = (
+    With<Matches>,
+    Without<LayerKey>,
+    Without<Info>,
+    Without<AreaSize>,
+    Without<AreaNote>,
+    Without<Heading>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn show(
     chosen: Res<Chosen>,
@@ -749,28 +766,8 @@ fn show(
     mut size: Query<&mut Text, (With<AreaSize>, Without<AreaNote>)>,
     mut note: Query<&mut Text, With<AreaNote>>,
     mut heading: Query<&mut Text, Title>,
-    mut key: Query<
-        &mut Text,
-        (
-            With<LayerKey>,
-            Without<Matches>,
-            Without<Info>,
-            Without<AreaSize>,
-            Without<AreaNote>,
-            Without<Heading>,
-        ),
-    >,
-    mut found: Query<
-        &mut Text,
-        (
-            With<Matches>,
-            Without<LayerKey>,
-            Without<Info>,
-            Without<AreaSize>,
-            Without<AreaNote>,
-            Without<Heading>,
-        ),
-    >,
+    mut key: Query<&mut Text, KeyText>,
+    mut found: Query<&mut Text, FoundText>,
     mut reached: Local<Reached>,
 ) {
     if !picking.is_changed() && !zoom.is_changed() && !lens.is_changed() {

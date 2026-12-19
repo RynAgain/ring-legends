@@ -522,6 +522,16 @@ fn state(need: Need, stage: Stage) -> &'static str {
     }
 }
 
+/// A piece of furniture in a word, for an alert.
+fn piece_word(piece: sim::Furniture) -> &'static str {
+    match piece {
+        sim::Furniture::Bed => "bed",
+        sim::Furniture::Chair => "chair",
+        sim::Furniture::Table => "table",
+        _ => "fixture",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -941,15 +951,5 @@ mod tests {
             Settings::default()
         );
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-}
-
-/// A piece of furniture in a word, for an alert.
-fn piece_word(piece: sim::Furniture) -> &'static str {
-    match piece {
-        sim::Furniture::Bed => "bed",
-        sim::Furniture::Chair => "chair",
-        sim::Furniture::Table => "table",
-        _ => "fixture",
     }
 }
