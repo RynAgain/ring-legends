@@ -15,6 +15,7 @@ mod hunt;
 mod items;
 mod mechanism;
 mod needs;
+mod perch;
 mod plants;
 mod raid;
 mod rooms;
@@ -69,6 +70,7 @@ pub use mechanism::{
     Trap,
 };
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
+pub use perch::{CLIMB_TICKS, FLEE_TREE_STEPS, Perch, TREE_LEVELS, TREE_TOP};
 pub use plants::{
     BERRIES_PER_PICK, FRUIT_PER_TREE, Forage, PICK_TICKS, PICK_TRIPS_PER_PASS, Plant, PlantKind,
     REGROW_DAYS,
@@ -146,6 +148,9 @@ pub struct Citizen {
     /// The stool or ladder they fetch, carry or stand on to reach work
     /// above. It goes with a dig job or a build.
     pub climb: Option<Climb>,
+    /// Up a tree, to pick fruit, to fell it from above or to hide from
+    /// raiders.
+    pub perch: Option<Perch>,
 }
 
 /// A child on the way.
@@ -177,6 +182,7 @@ impl Citizen {
             && self.pull.is_none()
             && self.envoy.is_none()
             && self.climb.is_none()
+            && self.perch.is_none()
     }
 
     /// The item the citizen has claimed, and whether they carry it.
@@ -279,6 +285,10 @@ pub enum Violation {
     StuckOnStep {
         citizen: CitizenId,
     },
+    /// A citizen is up where there is no grown tree.
+    StuckInTree {
+        citizen: CitizenId,
+    },
 }
 
 impl fmt::Display for Violation {
@@ -320,6 +330,9 @@ impl fmt::Display for Violation {
             }
             Violation::RaidStalled { party } => {
                 write!(f, "raid band {party} has stayed past its time")
+            }
+            Violation::StuckInTree { citizen } => {
+                write!(f, "citizen {citizen:?} is stuck up where there is no tree")
             }
             Violation::StuckOnStep { citizen } => {
                 write!(f, "citizen {citizen:?} is stuck up on a stool or ladder")
@@ -1175,6 +1188,10 @@ impl World {
             if !citizen.path.is_empty() {
                 continue;
             }
+            if citizen.perch.is_some() && self.work_perch(cid) {
+                continue;
+            }
+            let citizen = self.citizens.get(cid).expect("live");
             if citizen.climb.is_some() && self.work_climb(cid) {
                 continue;
             }
@@ -1221,6 +1238,7 @@ impl World {
             }
             if citizen.forage.is_some() {
                 self.work_forage(cid);
+                self.settle_climb_if_done(cid);
                 continue;
             }
             if citizen.pull.is_some() {
@@ -1380,6 +1398,7 @@ impl World {
         self.drop_forage(cid);
         self.drop_pull(cid);
         self.drop_climb(cid);
+        self.drop_perch(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         citizen.errand = None;
@@ -1537,7 +1556,7 @@ impl World {
             }
             if let Some(k) = c.climb
                 && k.up
-                && (c.job.is_none() && c.build.is_none()
+                && (c.job.is_none() && c.build.is_none() && c.forage.is_none()
                     || self.items.get(k.item).is_none_or(|i| i.at != c.pos))
             {
                 return Err(Violation::StuckOnStep { citizen: cid });
@@ -1571,6 +1590,8 @@ impl World {
         if !self.reach.matches(&self.map) {
             return Err(Violation::RegionMismatch);
         }
+        self.perches_consistent()
+            .map_err(|citizen| Violation::StuckInTree { citizen })?;
         self.rooms_consistent()
             .and_then(|()| self.sites_consistent())
             .and_then(|()| self.workshops_consistent())
@@ -1900,6 +1921,9 @@ impl World {
             }
             if let Some(q) = c.build.and_then(|b| b.up) {
                 h.pos(q);
+            }
+            if let Some(p) = c.perch {
+                h.write(u64::from(p.height) << 1 | u64::from(p.down));
             }
         }
         for (id, a) in self.animals.iter() {

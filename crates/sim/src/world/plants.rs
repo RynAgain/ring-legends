@@ -20,10 +20,12 @@
 //!
 //! Citizens with the farming labor work the Gather zone: they pick the
 //! ripe berries of bushes in it and carry the berries and fallen fruit
-//! lying in it to a stockpile. Fruit on the tree is out of reach until
-//! ladders (03); it is only had when it falls.
+//! lying in it to a stockpile, and the ripe fruit of fruit trees in it:
+//! a picker takes a free stool or ladder to the tree if there is one,
+//! else climbs the tree (see `perch`). Fruit nobody picks falls in autumn.
 
-use super::{CitizenId, Haul, World};
+use super::climb::lift_of;
+use super::{CitizenId, Climb, Haul, World};
 use crate::{Area, Labors, Pos, Rng, Season, Shape, material};
 
 /// Days after being picked before a bush has ripe berries again.
@@ -31,7 +33,10 @@ pub const REGROW_DAYS: u8 = 6;
 /// Berries one picking gives.
 pub const BERRIES_PER_PICK: u16 = 3;
 pub const PICK_TICKS: u32 = 15;
-/// Fruit one tree lets fall in autumn.
+/// Days a picked fruit tree waits, which is longer than any season, so it
+/// bears again only next year (an out-of-season day resets it).
+const BARE_TILL_NEXT_YEAR: u8 = u8::MAX;
+/// Fruit one tree lets fall in autumn, or gives when picked in summer.
 pub const FRUIT_PER_TREE: u16 = 6;
 /// What the Gather zone carries off the ground.
 const GATHERED: [crate::MaterialId; 3] = [material::BERRIES, material::APPLES, material::PEARS];
@@ -263,6 +268,7 @@ impl World {
         if let Some(cid) = plant.picker {
             self.drop_forage(cid);
         }
+        self.drop_perches_at(p);
     }
 
     pub(super) fn drop_forage(&mut self, cid: CitizenId) {
@@ -384,7 +390,7 @@ impl World {
             .filter(|p| {
                 self.plants
                     .get(p)
-                    .is_some_and(|b| b.ripe && b.picker.is_none() && b.kind.windfall().is_none())
+                    .is_some_and(|b| b.ripe && b.picker.is_none())
             })
             .collect();
         let loose = self.loose_gatherables();
@@ -393,6 +399,7 @@ impl World {
         }
         let mut waiting = self.waiting(Labors::FARMING);
         let mut trips = 0;
+        let mut stock: Option<Vec<[u32; 2]>> = None;
         for p in ripe {
             if waiting.is_empty() || trips == PICK_TRIPS_PER_PASS {
                 break;
@@ -403,13 +410,27 @@ impl World {
             if !waiting.any_in(region) {
                 continue;
             }
-            let Some((cid, path)) = self.nearest_waiting(p, 1, &mut waiting).pop() else {
+            let Some((cid, mut path)) = self.nearest_waiting(p, 1, &mut waiting).pop() else {
                 continue;
             };
             trips += 1;
+            let mut climb = None;
+            if self.plants[&p].kind.windfall().is_some() {
+                let stock = stock.get_or_insert_with(|| self.free_steps());
+                if lift_of(stock[region as usize]) > 0 {
+                    let start = self.citizens.get(cid).expect("live").pos;
+                    let mut to_step = path.clone();
+                    if let Some(item) = self.claim_step(cid, start, 1, &mut to_step) {
+                        self.take_stock(stock, item);
+                        path = to_step;
+                        climb = Some(Climb::fetching(item, p));
+                    }
+                }
+            }
             self.plants.get_mut(&p).expect("listed").picker = Some(cid);
             let citizen = self.citizens.get_mut(cid).expect("live");
             citizen.path = path;
+            citizen.climb = climb;
             citizen.forage = Some(Forage {
                 bush: p,
                 progress: 0,
@@ -464,6 +485,10 @@ impl World {
             self.drop_forage(cid);
             return;
         }
+        let fruit = self.plants[&at].kind.windfall();
+        if fruit.is_some() && !self.reach_up(cid) {
+            return;
+        }
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.skills.practice(Labors::FARMING);
         if forage.progress + 1 < needed {
@@ -476,11 +501,18 @@ impl World {
         citizen.forage = None;
         let bush = self.plants.get_mut(&at).expect("checked");
         bush.ripe = false;
-        bush.rest = REGROW_DAYS;
+        bush.rest = if fruit.is_some() {
+            BARE_TILL_NEXT_YEAR
+        } else {
+            REGROW_DAYS
+        };
         bush.picker = None;
         self.plants_version += 1;
         self.goods_version += 1;
-        self.drop_goods(at, material::BERRIES, BERRIES_PER_PICK);
+        match fruit {
+            Some(material) => self.drop_goods(at, material, FRUIT_PER_TREE),
+            None => self.drop_goods(at, material::BERRIES, BERRIES_PER_PICK),
+        }
     }
 
     /// Pickers only on bushes in the Gather zone, pickers and bushes

@@ -203,7 +203,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         }
     }
     if let Some(plant) = world.plants().get(&p) {
-        s += &plant_text(world, plant);
+        s += &plant_text(world, p, plant);
     }
     if let Some(tree) = world.trees().get(&p) {
         s += if tree.grown() { ", tree" } else { ", sapling" };
@@ -392,6 +392,7 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
                 "Sleeping on the ground"
             }
         }
+        _ if c.perch.is_some() => s += "Up a tree",
         _ if c.errand.is_some() => {
             let e = c.errand.expect("checked");
             let verb = match e.need {
@@ -895,8 +896,9 @@ pub(crate) fn stage_name(stage: Stage) -> &'static str {
 }
 
 /// What the hover box says of a wild plant: its kind, how grown it is and
-/// whether its fruit is ripe, and that tree fruit falls in autumn.
-pub(crate) fn plant_text(world: &World, plant: &sim::Plant) -> String {
+/// whether its fruit is ripe, and whether it is picked by climbing (in
+/// the Gather zone) or falls in autumn.
+pub(crate) fn plant_text(world: &World, at: sim::Pos, plant: &sim::Plant) -> String {
     let mut s = format!(", {}", plant.kind.name());
     if !plant.grown() {
         return s + ", young";
@@ -915,7 +917,11 @@ pub(crate) fn plant_text(world: &World, plant: &sim::Plant) -> String {
         s += ", brown";
     }
     if plant.ripe && plant.kind.windfall().is_some() {
-        s += ", fruit falls in autumn";
+        s += if world.gather_zone().contains(&at) {
+            ", picked by climbing"
+        } else {
+            ", fruit falls in autumn"
+        };
     }
     if plant.picker.is_some() {
         s += ", being picked";

@@ -12,7 +12,9 @@
 //! - a grown tree stands in that box to seed it, or, rarely, a seed blew
 //!   in from off the map, so a cleared surface slowly comes back.
 //!
-//! A citizen with the woodcutting labor fells a marked tree for wood.
+//! A citizen with the woodcutting labor fells a marked tree for wood. A
+//! grown tree is felled from above: the woodcutter climbs it first (see
+//! `perch`), and chopping from the top takes half the time.
 
 use super::{CitizenId, World};
 use crate::{Area, Event, Labors, Pos, Rng, Shape, material};
@@ -151,6 +153,7 @@ impl World {
         }
         self.trees.remove(&p);
         self.trees_version += 1;
+        self.drop_perches_at(p);
     }
 
     pub(super) fn drop_fell(&mut self, cid: CitizenId) {
@@ -270,6 +273,12 @@ impl World {
             self.drop_fell(cid);
             return;
         }
+        let grown = self.trees.get(&at).is_some_and(Tree::grown);
+        if grown && !self.reach_up(cid) {
+            return;
+        }
+        let needed = if grown { needed.div_ceil(2) } else { needed };
+        let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.skills.practice(Labors::WOODCUTTING);
         if fell.progress + 1 < needed {
             citizen.fell = Some(Fell {
@@ -285,6 +294,7 @@ impl World {
         let wood = tree.wood();
         self.drop_goods(at, material::WOOD, wood);
         self.events.push(Event::TreeFelled { at, wood });
+        self.drop_perches_at(at);
     }
 
     /// Trees only on soil open to the sky with nothing built on them,

@@ -126,19 +126,46 @@ impl World {
             if close.is_empty() || self.stage_of(cid) == LifeStage::Baby {
                 continue;
             }
+            let friends = defenders.iter().filter(|&&p| near(at, p)).count();
+            let fights = self.can_fight(cid) && friends >= close.len();
+            if !fights && self.citizens.get(cid).expect("live").perch.is_some() {
+                self.stay_up(cid);
+                continue;
+            }
             let c = self.citizens.get(cid).expect("live");
             if !c.idle() || c.errand.is_some() {
                 self.abandon(cid);
             }
-            let friends = defenders.iter().filter(|&&p| near(at, p)).count();
-            if self.can_fight(cid) && friends >= close.len() {
+            if fights {
                 fighting.push(cid);
                 self.close_in(cid, foes);
-            } else {
+            } else if self.tree_at(at) {
+                self.citizens.get_mut(cid).expect("live").path.clear();
+                self.reach_up(cid);
+            } else if !self.flee_to_tree(cid, &close) {
                 self.run_from(cid, &close);
             }
         }
         fighting
+    }
+
+    /// Whether any raider is in sight of `at`.
+    pub(super) fn raider_near(&self, at: Pos) -> bool {
+        self.raiders.iter().any(|(_, r)| near(at, r.pos))
+    }
+
+    /// A citizen up a tree stays there while raiders are about, leaving
+    /// the work they were at.
+    fn stay_up(&mut self, cid: CitizenId) {
+        self.drop_forage(cid);
+        self.drop_fell(cid);
+        self.drop_climb(cid);
+        if let Some(c) = self.citizens.get_mut(cid) {
+            c.path.clear();
+            if let Some(perch) = &mut c.perch {
+                perch.down = false;
+            }
+        }
     }
 
     /// Walks a fighting citizen to the nearest raider.
@@ -201,7 +228,11 @@ impl World {
             let target = self
                 .citizens
                 .iter()
-                .find(|&(id, c)| beside(at, c.pos) && self.stage_of(id) != LifeStage::Baby)
+                .find(|&(id, c)| {
+                    beside(at, c.pos)
+                        && self.stage_of(id) != LifeStage::Baby
+                        && !c.perch.is_some_and(|p| p.out_of_reach())
+                })
                 .map(|(id, _)| id);
             if let Some(id) = target
                 && rng.chance(HIT_CHANCE)
@@ -434,7 +465,12 @@ impl World {
             goods || loose.contains(&p)
         });
         if !found {
-            let folk: BTreeSet<Pos> = self.citizens.iter().map(|(_, c)| c.pos).collect();
+            let folk: BTreeSet<Pos> = self
+                .citizens
+                .iter()
+                .filter(|(_, c)| !c.perch.is_some_and(|p| p.out_of_reach()))
+                .map(|(_, c)| c.pos)
+                .collect();
             let found = route_search(&mut self.search, &self.map, pos, &mut path, &dread, |p| {
                 folk.contains(&p)
             });

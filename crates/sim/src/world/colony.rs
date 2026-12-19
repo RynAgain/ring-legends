@@ -98,6 +98,7 @@ impl World {
             burrow: None,
             burn: 0,
             climb: None,
+            perch: None,
         });
         self.spawned += 1;
         self.reach_version += 1;
