@@ -183,14 +183,21 @@ impl World {
         });
     }
 
-    /// A caravan drops its goods where it walked on, and starts home.
-    pub(super) fn caravan_arrives(&mut self, party: &mut Party, at: Pos) {
+    /// A caravan with a broker to meet and a depot to go to waits there
+    /// (and true is returned: it has not turned back). Otherwise it
+    /// drops its goods where it walked on, and starts home.
+    pub(super) fn caravan_arrives(&mut self, party: &mut Party, at: Pos) -> bool {
         let traded = self.has_post(Post::Broker);
+        let faction = self.world_map.settlements[usize::from(party.from)].faction;
+        if let (true, None, Some(depot)) = (traded, &self.visit, self.depot()) {
+            self.add_standing(faction, CARAVAN_GOODWILL);
+            self.begin_visit(party, depot);
+            return true;
+        }
         for (material, amount) in CARAVAN_LOAD.into_iter().filter(|_| traded) {
             self.goods_version += 1;
             self.drop_goods(at, material, amount);
         }
-        let faction = self.world_map.settlements[usize::from(party.from)].faction;
         self.add_standing(faction, CARAVAN_GOODWILL);
         self.events.push(if traded {
             Event::CaravanArrived {
@@ -204,6 +211,7 @@ impl World {
             }
         });
         party.turn_back(&self.world_map);
+        false
     }
 
     pub(super) fn add_standing(&mut self, faction: FactionId, by: i8) {

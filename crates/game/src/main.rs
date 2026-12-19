@@ -179,6 +179,7 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table",
             Tool::Build(Piece::Furniture(Furniture::Well)) => "Build: well",
             Tool::Build(Piece::Furniture(Furniture::CompostBin)) => "Build: compost bin",
+            Tool::Build(Piece::Furniture(Furniture::Depot)) => "Build: trade depot",
             Tool::Build(Piece::Wall) => "Build: wall",
             Tool::Build(Piece::Floor) => "Build: floor or roof",
             Tool::Build(Piece::Stair) => "Build: stairwell",
@@ -323,6 +324,10 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
                 Tool::Build(Piece::Furniture(Furniture::CompostBin)),
                 "Compost bin",
             ),
+            (
+                Tool::Build(Piece::Furniture(Furniture::Depot)),
+                "Trade depot",
+            ),
             (Tool::Build(Piece::Wall), "Wall"),
             (Tool::Build(Piece::Floor), "Floor or roof"),
             (Tool::Build(Piece::Stair), "Stair"),
@@ -449,6 +454,8 @@ enum Panel {
     Burrows,
     /// The colony's posts, their holders, and who to appoint.
     Posts,
+    /// The caravan at the depot: its goods, yours, and the offer.
+    Trade,
     /// The world's history, by year, with names that open pages.
     History,
     /// The news log, its filters and which news pauses the game.
@@ -457,7 +464,7 @@ enum Panel {
     Settings,
 }
 
-const PIECES: [Piece; 24] = [
+const PIECES: [Piece; 25] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -474,6 +481,7 @@ const PIECES: [Piece; 24] = [
     Piece::Furniture(Furniture::Table),
     Piece::Furniture(Furniture::Well),
     Piece::Furniture(Furniture::CompostBin),
+    Piece::Furniture(Furniture::Depot),
     Piece::Wall,
     Piece::Mechanism(MechKind::Lever),
     Piece::Mechanism(MechKind::Bridge),
@@ -530,6 +538,7 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Table) => "table",
         Piece::Furniture(Furniture::Well) => "well",
         Piece::Furniture(Furniture::CompostBin) => "compost bin",
+        Piece::Furniture(Furniture::Depot) => "trade depot",
         Piece::Wall => "wall",
         Piece::Floor => "floor",
         Piece::Stair => "stair",
@@ -676,7 +685,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 51] = [
+const KEYS: [(When, KeyCode, Action, &str); 52] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -796,6 +805,12 @@ const KEYS: [(When, KeyCode, Action, &str); 51] = [
         KeyCode::Digit4,
         Action::Panel(Panel::Posts),
         "Show or hide the posts: leader, manager and the rest",
+    ),
+    (
+        When::Always,
+        KeyCode::Digit5,
+        Action::Panel(Panel::Trade),
+        "Show or hide the trade: the caravan at the depot and your offer",
     ),
     (
         When::Always,
@@ -1115,6 +1130,12 @@ enum Action {
     Appoint(Post, CitizenId),
     /// Empties a post.
     Dismiss(Post),
+    /// Adds or takes back a lot of goods in the trade offer.
+    TradeLot(sim::TradeSide, sim::MaterialId, bool),
+    /// Takes everything off the trade table.
+    TradeClear,
+    /// Swaps the goods in the offer.
+    TradeAccept,
     NextStamp,
     RotateStamp,
     MirrorStamp,
@@ -1694,6 +1715,9 @@ impl View {
             | Action::CycleBurrow(_)
             | Action::Appoint(..)
             | Action::Dismiss(_)
+            | Action::TradeLot(..)
+            | Action::TradeClear
+            | Action::TradeAccept
             | Action::CycleHousing
             | Action::AssignRoom
             | Action::MoreOrders
@@ -1769,6 +1793,13 @@ impl View {
             Action::WorkCell(citizen, labor) => work_cell_command(world, citizen, labor),
             Action::Appoint(post, citizen) => Some(Command::Appoint { post, citizen }),
             Action::Dismiss(post) => Some(Command::Dismiss { post }),
+            Action::TradeLot(side, material, add) => Some(Command::TradeLot {
+                side,
+                material,
+                add,
+            }),
+            Action::TradeClear => Some(Command::TradeClear),
+            Action::TradeAccept => Some(Command::TradeAccept),
             Action::NewBurrow => Some(Command::AddBurrow),
             Action::RemoveBurrow(burrow) => Some(Command::RemoveBurrow { burrow }),
             Action::CycleBurrow(citizen) => {
@@ -2016,6 +2047,9 @@ impl View {
             | Action::CycleBurrow(_)
             | Action::Appoint(..)
             | Action::Dismiss(_)
+            | Action::TradeLot(..)
+            | Action::TradeClear
+            | Action::TradeAccept
             | Action::NextStamp
             | Action::RotateStamp
             | Action::MirrorStamp
@@ -2346,6 +2380,7 @@ fn main() {
                 hud,
                 toolbar,
                 keep_burrow,
+                open_trade,
                 history_scroll,
                 side_panel,
                 (
@@ -2661,6 +2696,7 @@ fn panel_buttons() -> Vec<(Action, &'static str)> {
         (Action::Panel(Panel::Work), "Work"),
         (Action::Panel(Panel::Burrows), "Burrows"),
         (Action::Panel(Panel::Posts), "Posts"),
+        (Action::Panel(Panel::Trade), "Trade"),
         (Action::Panel(Panel::History), "History"),
         (Action::Panel(Panel::News), "News"),
     ]
@@ -4203,6 +4239,18 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
             world.world_map().settlements[usize::from(from)].name,
             place(at)
         ),
+        Event::CaravanAtDepot { from, .. } => format!(
+            "A caravan from {} waits at the depot",
+            world.world_map().settlements[usize::from(from)].name
+        ),
+        Event::CaravanLeft { from } => format!(
+            "The caravan from {} left the depot",
+            world.world_map().settlements[usize::from(from)].name
+        ),
+        Event::Traded { from } => format!(
+            "Traded with the caravan from {}",
+            world.world_map().settlements[usize::from(from)].name
+        ),
         Event::CaravanArrived { from, at } => format!(
             "A caravan from {} left goods {}",
             world.world_map().settlements[usize::from(from)].name,
@@ -4930,6 +4978,9 @@ fn hud(
             | Action::PickPost(_)
             | Action::Appoint(..)
             | Action::Dismiss(_)
+            | Action::TradeLot(..)
+            | Action::TradeClear
+            | Action::TradeAccept
             | Action::RemoveBurrow(_)
             | Action::CycleBurrow(_)
             | Action::PriorityDown
@@ -5254,6 +5305,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         Panel::Work => work_lines(&sim.world),
         Panel::Burrows => burrow_lines(&sim.world),
         Panel::Posts => post_lines(&sim.world),
+        Panel::Trade => rows_as_lines(trade_rows(&sim.world)),
         Panel::History => Vec::new(),
         Panel::News => news_lines(&sim.watch),
         Panel::Settings => settings_lines(&feel::Feel::default()),
@@ -5381,6 +5433,7 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             Some(Panel::Work) => return work_rows(&sim.world),
             Some(Panel::Burrows) => return burrow_rows(&sim.world, view.burrow),
             Some(Panel::Posts) => return post_rows(&sim.world, view.post),
+            Some(Panel::Trade) => return trade_rows(&sim.world),
             Some(Panel::History) => return history_rows(&sim.world, view),
             Some(Panel::News) => return news_rows(&sim.watch),
             Some(Panel::Settings) => return settings_rows(&view.feel),
@@ -5586,6 +5639,126 @@ fn post_rows(world: &World, picked: Option<Post>) -> Vec<PanelRow> {
     rows
 }
 
+/// The trade screen: their goods at the left, yours at the right, each
+/// with its value, then the offer and the buttons.
+fn trade_rows(world: &World) -> Vec<PanelRow> {
+    let mut rows: Vec<PanelRow> = vec![vec![(None, "Trade (5)".to_string())]];
+    let Some(visit) = world.visit() else {
+        rows.push(vec![(None, "No caravan at the depot".to_string())]);
+        return rows;
+    };
+    let map = world.world_map();
+    let town = &map.settlements[usize::from(visit.party.from)].name;
+    rows.push(vec![(
+        None,
+        format!("Caravan from {town}, {} days left", visit.days_left),
+    )]);
+    let Some(broker) = world
+        .holder(Post::Broker)
+        .and_then(|id| world.citizens().get(id))
+    else {
+        rows.push(vec![(None, "Appoint a broker to trade".to_string())]);
+        return rows;
+    };
+    rows.push(vec![(
+        None,
+        format!(
+            "Broker {}: presence {}, {}% off",
+            hud::citizen_name(world, broker),
+            broker.mind.attribute(sim::Attribute::Presence),
+            world.broker_edge()
+        ),
+    )]);
+    rows.push(vec![
+        (None, "Their goods".to_string()),
+        (None, "Your goods".to_string()),
+    ]);
+    let theirs: Vec<PanelLine> = visit
+        .goods
+        .iter()
+        .map(|&(m, n)| {
+            let left = n - sim_amount(&visit.ask, m);
+            (
+                Some(Action::TradeLot(sim::TradeSide::Ask, m, true)),
+                goods_line(m, u32::from(left)),
+            )
+        })
+        .collect();
+    let mine: Vec<PanelLine> = world
+        .trade_stock()
+        .into_iter()
+        .map(|(m, n)| {
+            let left = n.saturating_sub(u32::from(sim_amount(&visit.give, m)));
+            (
+                Some(Action::TradeLot(sim::TradeSide::Give, m, true)),
+                goods_line(m, left),
+            )
+        })
+        .collect();
+    for i in 0..theirs.len().max(mine.len()) {
+        let blank = || (None, String::new());
+        rows.push(vec![
+            theirs.get(i).cloned().unwrap_or_else(blank),
+            mine.get(i).cloned().unwrap_or_else(blank),
+        ]);
+    }
+    rows.push(vec![(None, "Offer".to_string())]);
+    for (side, list, word) in [
+        (sim::TradeSide::Ask, &visit.ask, "Ask"),
+        (sim::TradeSide::Give, &visit.give, "Give"),
+    ] {
+        for &(m, n) in list {
+            rows.push(vec![(
+                Some(Action::TradeLot(side, m, false)),
+                format!("{word} {}", goods_line(m, u32::from(n))),
+            )]);
+        }
+    }
+    rows.push(vec![(
+        None,
+        format!(
+            "You give {}, they ask {}",
+            visit.give_value(),
+            world.trade_price()
+        ),
+    )]);
+    let accept = match world.trade_blocked() {
+        None => (Some(Action::TradeAccept), "Accept".to_string()),
+        Some(why) => (None, format!("Accept ({why})")),
+    };
+    rows.push(vec![
+        accept,
+        (Some(Action::TradeClear), "Clear".to_string()),
+    ]);
+    rows
+}
+
+/// A material, its units and what they are worth.
+fn goods_line(material: sim::MaterialId, units: u32) -> String {
+    format!(
+        "{} {units} ({})",
+        render::material_name(material),
+        u64::from(units) * sim::unit_value(material)
+    )
+}
+
+fn sim_amount(list: &[(sim::MaterialId, u16)], material: sim::MaterialId) -> u16 {
+    list.iter()
+        .find(|(m, _)| *m == material)
+        .map_or(0, |&(_, n)| n)
+}
+
+fn rows_as_lines(rows: Vec<PanelRow>) -> Vec<PanelLine> {
+    rows.into_iter()
+        .map(|row| {
+            (
+                None,
+                row.into_iter().map(|c| c.1).collect::<Vec<_>>().join(" "),
+            )
+        })
+        .collect()
+}
+
 fn post_lines(world: &World) -> Vec<(Option<Action>, String)> {
     post_rows(world, None)
         .into_iter()
@@ -5659,6 +5832,15 @@ fn keep_burrow(sim: Res<Sim>, mut view: ResMut<View>) {
     if view.burrow != now {
         view.burrow = now;
     }
+}
+
+/// Opens the trade panel the moment a caravan can be traded with.
+fn open_trade(sim: Res<Sim>, mut view: ResMut<View>, mut was: Local<bool>) {
+    let now = sim.world.trade_open();
+    if now && !*was {
+        view.panel = Some(Panel::Trade);
+    }
+    *was = now;
 }
 
 /// The history's own place and the panel's scrollbar, kept the same.
