@@ -245,6 +245,7 @@ pub fn material_name(m: MaterialId) -> &'static str {
     match m {
         material::AIR => "air",
         material::SOIL => "soil",
+        material::MUD => "mud",
         material::STONE => "stone",
         material::ORE => "ore",
         material::FOOD => "food",

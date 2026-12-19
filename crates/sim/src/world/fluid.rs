@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::World;
-use crate::{Area, Pos, Shape, material};
+use crate::{Area, Pos, Shape, Tile, material};
 
 /// The deepest a tile can hold.
 pub const MAX_DEPTH: u8 = 7;
@@ -102,6 +102,7 @@ impl World {
         }
         if self.tick % WAKE_PERIOD == 2 {
             self.fluid.wake_all();
+            self.silt_floors();
         }
         if self.fluid.active.is_empty() {
             return;
@@ -109,6 +110,34 @@ impl World {
         let cells = std::mem::take(&mut self.fluid.active);
         for p in cells {
             self.flow_cell(p);
+        }
+    }
+
+    /// Turns each bare rock floor with water lying on it into mud. It
+    /// runs at the wake tick, so water has to be standing there then.
+    fn silt_floors(&mut self) {
+        let silted: Vec<Pos> = self
+            .fluid
+            .depth
+            .keys()
+            .copied()
+            .filter(|&p| {
+                self.map
+                    .get(p)
+                    .is_some_and(|t| t.shape() == Shape::Floor && material::is_rock(t.material()))
+            })
+            .collect();
+        for &p in &silted {
+            let tile = self.map.get(p).expect("listed");
+            self.map.set(
+                p,
+                Tile::new(material::MUD, Shape::Floor)
+                    .with_revealed(tile.revealed())
+                    .with_designated(tile.designated()),
+            );
+        }
+        if !silted.is_empty() {
+            self.farms_version += 1;
         }
     }
 

@@ -202,6 +202,10 @@ impl Citizen {
                 .build
                 .and_then(|b| b.item)
                 .map(|f| (f.item, f.carrying)))
+            .or(self
+                .craft
+                .and_then(|c| c.barrel)
+                .map(|f| (f.item, f.carrying)))
             .or(self.climb.map(|c| (c.item, c.carrying)))
     }
 }
@@ -816,6 +820,11 @@ impl World {
             Command::SetOrders { at, orders } => self.set_orders(at, orders),
             Command::SetKeep { at, keep } => self.set_keep(at, keep),
             Command::SetRecipe { at, recipe } => self.set_recipe(at, recipe),
+            Command::SetIngredient {
+                at,
+                material,
+                allowed,
+            } => self.set_ingredient(at, material, allowed),
             Command::PlantTree { at, grown } => self.plant_tree(at, grown),
             Command::SetFarm { area, on } => self.set_farm(area, on),
             Command::SetFertilize { area, on } => self.set_fertilize(area, on),
@@ -1930,6 +1939,11 @@ impl World {
             );
             h.write(w.worker.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(w.progress));
+            h.write(w.barrel.map_or(u64::MAX, |i| u64::from(i.index())));
+            h.write(w.refused.len() as u64);
+            for &m in &w.refused {
+                h.write(u64::from(m));
+            }
             h.write(w.allowed.len() as u64);
             for c in &w.allowed {
                 h.write(u64::from(c.index()) << 32 | u64::from(c.generation()));
@@ -1943,7 +1957,12 @@ impl World {
         }
         for (id, item) in self.items.iter() {
             h.write(u64::from(id.index()) << 32 | u64::from(id.generation()));
-            h.write(item.kind as u64 | (item.quality as u64) << 8 | u64::from(item.material) << 16);
+            h.write(
+                item.kind as u64
+                    | (item.quality as u64) << 8
+                    | u64::from(item.material) << 16
+                    | u64::from(item.brew) << 40,
+            );
             h.pos(item.at);
             h.write(item.carrier.map_or(u64::MAX, |c| u64::from(c.index())));
         }

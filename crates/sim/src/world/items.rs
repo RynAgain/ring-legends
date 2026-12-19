@@ -26,6 +26,7 @@ const QUALITY_SALT: u64 = 0x3c6e_f372_fe94_f82b;
 pub enum ItemKind {
     Chair,
     Table,
+    Bed,
     Barrel,
     Pick,
     Axe,
@@ -39,9 +40,10 @@ pub enum ItemKind {
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 8] = [
+    pub const ALL: [ItemKind; 9] = [
         ItemKind::Chair,
         ItemKind::Table,
+        ItemKind::Bed,
         ItemKind::Barrel,
         ItemKind::Pick,
         ItemKind::Axe,
@@ -100,6 +102,9 @@ pub struct Item {
     pub kind: ItemKind,
     pub material: MaterialId,
     pub quality: Quality,
+    /// Units of brew inside. Only a barrel holds any; one with none is
+    /// empty and free to be filled again.
+    pub brew: u8,
     /// Where it lies, or where it was picked up while carried.
     pub at: Pos,
     /// The hauler who claimed it.
@@ -145,12 +150,13 @@ impl World {
         &self.placed
     }
 
-    /// Items set up as furniture or brought to a site.
+    /// Items set up as furniture, brought to a site or held by a brewery.
     pub(super) fn items_in_use(&self) -> BTreeSet<ItemId> {
         self.placed
             .values()
             .copied()
             .chain(self.sites.values().filter_map(|s| s.item))
+            .chain(self.workshops.values().filter_map(|w| w.barrel))
             .collect()
     }
 
@@ -163,7 +169,7 @@ impl World {
             };
             for &i in ids {
                 let item = self.items.get(i).expect("listed items are live");
-                if item.carrier.is_none() {
+                if item.carrier.is_none() && item.brew == 0 {
                     *out.entry((region, item.kind)).or_default() += 1;
                 }
             }
@@ -186,7 +192,7 @@ impl World {
                 .copied()
                 .find(|&i| {
                     let item = items.get(i).expect("listed items are live");
-                    item.kind == kind && item.carrier.is_none()
+                    item.kind == kind && item.brew == 0 && item.carrier.is_none()
                 })
                 .map(|i| (0, i))
         });
@@ -225,6 +231,7 @@ impl World {
             kind,
             material,
             quality,
+            brew: 0,
             at,
             carrier: None,
         });
@@ -328,6 +335,19 @@ impl World {
             .collect();
         for cid in fetching {
             self.drop_build(cid);
+        }
+        let barrel_fetchers: Vec<CitizenId> = self
+            .citizens
+            .iter()
+            .filter(|(_, c)| {
+                c.craft
+                    .and_then(|k| k.barrel)
+                    .is_some_and(|f| !f.carrying && self.items.get(f.item).expect("live").at == p)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for cid in barrel_fetchers {
+            self.drop_craft(cid);
         }
         for item in self.item_at.remove(&p).unwrap_or_default() {
             self.place_item(item, to);
@@ -500,6 +520,20 @@ impl World {
                 }
             }
         }
+        // A barrel held by a brewery sits on its tile, empty.
+        let mut held: BTreeMap<ItemId, Pos> = BTreeMap::new();
+        for (&p, shop) in &self.workshops {
+            let Some(i) = shop.barrel else { continue };
+            let fits = self.items.get(i).is_some_and(|item| {
+                item.at == p
+                    && item.carrier.is_none()
+                    && item.kind == ItemKind::Barrel
+                    && item.brew == 0
+            });
+            if !fits || held.insert(i, p).is_some() {
+                return Err(p);
+            }
+        }
         // Items set up as furniture or brought to a site sit on its tile,
         // unlisted and unclaimed, and are of the kind the piece takes.
         let mut used: BTreeMap<ItemId, Pos> = BTreeMap::new();
@@ -515,10 +549,11 @@ impl World {
             let fits = self.items.get(i).is_some_and(|item| {
                 item.at == p && item.carrier.is_none() && piece.item() == Some(item.kind)
             });
-            if !fits || used.insert(i, p).is_some() {
+            if !fits || used.insert(i, p).is_some() || held.contains_key(&i) {
                 return Err(p);
             }
         }
+        used.extend(held);
         for (id, item) in self.items.iter() {
             let claim = item
                 .carrier
@@ -546,6 +581,18 @@ impl World {
         }
         Ok(())
     }
+}
+
+/// A barrel with brew in it lying free on `p`.
+pub(super) fn full_barrel_in(
+    items: &Store<Item>,
+    item_at: &BTreeMap<Pos, Vec<ItemId>>,
+    p: Pos,
+) -> Option<ItemId> {
+    item_at.get(&p)?.iter().copied().find(|&i| {
+        let item = items.get(i).expect("listed items are live");
+        item.brew > 0 && item.carrier.is_none()
+    })
 }
 
 pub(super) fn has_room(

@@ -491,6 +491,13 @@ pub enum Command {
         at: Pos,
         recipe: u8,
     },
+    /// Lets the workshop at `at` take an ingredient, or stops it. Only
+    /// inputs of the workshop's own recipes count.
+    SetIngredient {
+        at: Pos,
+        material: MaterialId,
+        allowed: bool,
+    },
     /// Adds a citizen to the profile of the workshop at `at`, or takes
     /// them off. While the profile names anyone, only they work there.
     SetAllowed {

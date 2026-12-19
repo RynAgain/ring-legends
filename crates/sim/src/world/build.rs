@@ -61,10 +61,6 @@ const BED_STUFF: &[MaterialId] = &[
 impl Piece {
     pub fn cost(self) -> &'static [Part] {
         match self {
-            Piece::Furniture(Furniture::Bed) => &[Part {
-                materials: BED_STUFF,
-                amount: 3,
-            }],
             Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)) => &[Part {
                 materials: ROUGH,
                 amount: 3,
@@ -161,7 +157,7 @@ impl Piece {
                 materials: &BUILD_MATERIALS,
                 amount: 1,
             }],
-            Piece::Furniture(Furniture::Chair | Furniture::Table) => &[],
+            Piece::Furniture(Furniture::Bed | Furniture::Chair | Furniture::Table) => &[],
             // Every mechanism brings a made mechanism with it. The spikes
             // of a trap are metal, a bridge takes a block or a plank a tile.
             Piece::Mechanism(MechKind::Lever) => &[],
@@ -185,6 +181,7 @@ impl Piece {
     /// The item the piece is set up from, of any material.
     pub fn item(self) -> Option<ItemKind> {
         match self {
+            Piece::Furniture(Furniture::Bed) => Some(ItemKind::Bed),
             Piece::Furniture(Furniture::Chair) => Some(ItemKind::Chair),
             Piece::Furniture(Furniture::Table) => Some(ItemKind::Table),
             Piece::Mechanism(_) => Some(ItemKind::Mechanism),
