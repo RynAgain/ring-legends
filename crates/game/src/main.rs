@@ -166,6 +166,10 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Mechanic))) => {
                 "Build: mechanic"
             }
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Loom))) => "Build: loom",
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Tannery))) => {
+                "Build: tannery"
+            }
             Tool::Build(Piece::Furniture(Furniture::Annex)) => "Build: bench",
             Tool::Build(Piece::Furniture(Furniture::Chair)) => "Set up: chair",
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table",
@@ -326,6 +330,8 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (shop(WorkshopKind::Kitchen), "Kitchen"),
             (shop(WorkshopKind::Brewery), "Brewery"),
             (shop(WorkshopKind::Mechanic), "Mechanic"),
+            (shop(WorkshopKind::Loom), "Loom"),
+            (shop(WorkshopKind::Tannery), "Tannery"),
             (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
             (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
             (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
@@ -439,7 +445,7 @@ enum Panel {
     Settings,
 }
 
-const PIECES: [Piece; 22] = [
+const PIECES: [Piece; 24] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -450,6 +456,8 @@ const PIECES: [Piece; 22] = [
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Kitchen)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Brewery)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Mechanic)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::Loom)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::Tannery)),
     Piece::Furniture(Furniture::Chair),
     Piece::Furniture(Furniture::Table),
     Piece::Furniture(Furniture::Well),
@@ -503,6 +511,8 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Kitchen)) => "kitchen",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Brewery)) => "brewery",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Mechanic)) => "mechanic",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Loom)) => "loom",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Tannery)) => "tannery",
         Piece::Furniture(Furniture::Annex) => "bench",
         Piece::Furniture(Furniture::Chair) => "chair",
         Piece::Furniture(Furniture::Table) => "table",
