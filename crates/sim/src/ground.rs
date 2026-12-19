@@ -41,6 +41,25 @@ const RIVER_BEND: f32 = 28.0;
 /// Most of the play area a shore reaches in from its edge.
 const SHORE: f32 = 0.25;
 
+/// Where each cavern layer's floor lies, as a share of the ground's depth
+/// (0 the bottom of the map, 1 the lowest ground), shallowest layer first.
+const CAVERN_DEPTH: [f32; 3] = [0.72, 0.45, 0.2];
+/// Noise above this is open cave, by layer: the deeper, the less open.
+const CAVERN_OPEN: [f32; 3] = [0.54, 0.56, 0.58];
+/// Tiles between lattice points of the cave noise.
+const CAVERN_CELL: f32 = 14.0;
+/// Fine noise above this leaves a pillar standing in the cave.
+const PILLAR: f32 = 0.82;
+/// Share of cavern floor that starts with a wild dimcap, by layer.
+const CAVERN_DIMCAP: [f32; 3] = [0.06, 0.04, 0.02];
+/// Cave animals of a layer on a 4 by 4 chunk area.
+const CAVERN_ANIMALS: [usize; 3] = [6, 4, 2];
+/// Percent of sites with 3, 2 and 1 cavern layers, cumulative, by how
+/// much rock the biome has.
+const CAVERN_ODDS_HIGH: [u64; 3] = [45, 75, 90];
+const CAVERN_ODDS_WET: [u64; 3] = [5, 20, 50];
+const CAVERN_ODDS_PLAIN: [u64; 3] = [15, 45, 75];
+
 /// Something found in the stone: its material, the share of the ground's
 /// depth it lies in (0 the bottom of the map, 1 the lowest ground), how
 /// often it turns up and how long its veins run.
@@ -337,6 +356,7 @@ impl Atlas {
                         .is_some_and(|t| t.shape() == Shape::Wall && is_rock(t.material()))
             });
         }
+        let cave_floors = carve_caverns(&mut map, seed, self.cavern_layers(x, y), low, rock_top);
         map.reveal_from_sky();
         let start = camp(&map);
         let in_camp = |p: Pos| {
@@ -358,7 +378,7 @@ impl Atlas {
         let flora = Flora::at(region.biome, region.temperature);
         let treed: std::collections::HashSet<Pos> = trees.iter().copied().collect();
         let mut rng = Rng::mixed(hash(seed, 14, 0, 0));
-        let plants = (0..sy)
+        let mut plants: Vec<(Pos, PlantKind)> = (0..sy)
             .flat_map(|y| (0..sx).map(move |x| (x, y)))
             .filter_map(|(x, y)| map.top(x, y))
             .filter(|&p| {
@@ -369,10 +389,15 @@ impl Atlas {
             })
             .filter_map(|p| Some((p, flora.pick(rng.next_f32())?)))
             .collect();
+        let mut rng = Rng::mixed(hash(seed, 60, 0, 0));
+        for (floor, share) in cave_floors.iter().zip(CAVERN_DIMCAP) {
+            let dimcaps = floor.iter().filter(|_| rng.chance(share)).copied();
+            plants.extend(dimcaps.map(|p| (p, PlantKind::Dimcap)));
+        }
         let mut rng = Rng::mixed(hash(seed, 12, 0, 0));
         let total: u32 = terrain.fauna.iter().sum();
         let count = terrain.animals * (chunks * chunks) as usize / 16;
-        let animals = (0..count)
+        let mut animals: Vec<(Pos, Species)> = (0..count)
             .filter_map(|_| {
                 let mut roll = rng.range_i32(0, total as i32) as u32;
                 let species = Species::ALL
@@ -389,6 +414,20 @@ impl Atlas {
                 Some((at, species))
             })
             .collect();
+        let mut rng = Rng::mixed(hash(seed, 61, 0, 0));
+        for ((floor, species), per_area) in
+            cave_floors.iter().zip(Species::CAVE).zip(CAVERN_ANIMALS)
+        {
+            if floor.is_empty() {
+                continue;
+            }
+            for _ in 0..per_area * (chunks * chunks) as usize / 16 {
+                animals.push((
+                    floor[rng.range_i32(0, floor.len() as i32) as usize],
+                    species,
+                ));
+            }
+        }
         Ground {
             map,
             start,
@@ -430,12 +469,56 @@ impl Atlas {
     /// The common metal a site's stone holds most of: "copper", "tin" or
     /// "iron". Land only; cheap, as it reads the same province noise the
     /// ground is made from.
+    /// How many cavern layers the site has, 0 to 3, shallowest first. Few
+    /// sites have all three, and more rock means more caverns.
+    pub fn cavern_layers(&self, x: u32, y: u32) -> usize {
+        let odds = match self.get(x, y).biome {
+            Biome::Hills | Biome::Mountains => CAVERN_ODDS_HIGH,
+            Biome::Wetland | Biome::Ocean | Biome::Lake => CAVERN_ODDS_WET,
+            _ => CAVERN_ODDS_PLAIN,
+        };
+        let roll = hash(self.site_seed(x, y), 30, 0, 0) % 100;
+        odds.iter().position(|&o| roll < o).map_or(0, |i| 3 - i)
+    }
+
     pub fn leading_ore(&self, x: u32, y: u32) -> &'static str {
         let odds = vein_odds(self, x, y);
         let names = ["copper", "tin", "iron"];
         let lead = (0..3).max_by_key(|&i| odds[i]).unwrap_or(0);
         names[lead]
     }
+}
+
+/// Cuts the cavern layers into the stone: wherever seeded noise is high a
+/// floor of cavern soil, with the stone above it left as the roof, and
+/// pillars where fine noise is high. A column is left alone unless two
+/// tiles of stone stay over the floor, so the surface is never touched.
+/// Returns each layer's floor tiles.
+fn carve_caverns(
+    map: &mut Map,
+    seed: u64,
+    layers: usize,
+    low: i32,
+    rock_top: impl Fn(i32, i32) -> i32,
+) -> Vec<Vec<Pos>> {
+    let (sx, sy, _) = map.size();
+    let mut floors = vec![Vec::new(); 3];
+    for k in 0..layers.min(3) {
+        let z = ((CAVERN_DEPTH[k] * low as f32) as i32).max(1);
+        for y in 0..sy {
+            for x in 0..sx {
+                let (fx, fy) = (x as f32, y as f32);
+                let open = layered(seed, 40 + k as u64, fx, fy, CAVERN_CELL, 3) > CAVERN_OPEN[k]
+                    && layered(seed, 50 + k as u64, fx, fy, 3.0, 1) < PILLAR;
+                if open && z + 2 <= rock_top(x, y) {
+                    let at = Pos::new(x, y, z);
+                    map.set(at, Tile::new(CAVERN_FLOORS[k], Shape::Floor));
+                    floors[k].push(at);
+                }
+            }
+        }
+    }
+    floors
 }
 
 /// Ground level of each column, `low` to `low + relief`, no column more

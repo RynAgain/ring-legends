@@ -498,6 +498,8 @@ pub struct World {
     migration: bool,
     /// No citizen is left alive.
     lost: bool,
+    /// Cavern layers the miners have broken into, shallowest first.
+    caverns_found: [bool; 3],
     /// Stands in for a raid in tests: the colony counts as under raid.
     raid: bool,
     /// Raiders on the map, one for each named person of a band.
@@ -584,6 +586,7 @@ impl World {
             labor_round: None,
             migration: true,
             lost: false,
+            caverns_found: [false; 3],
             raid: false,
             raiders: Store::new(),
             bands: Vec::new(),
@@ -1432,6 +1435,7 @@ impl World {
         self.citizens.get_mut(cid).expect("live").job = None;
         self.map
             .reveal_from(std::iter::once(job.target).chain(neighbours_3d(job.target)));
+        self.note_caverns(job.target);
         if job.follow_vein {
             let order = DigOrder {
                 kind: job.kind,
@@ -1465,6 +1469,23 @@ impl World {
             material: tile.material(),
             kind: job.kind,
         });
+    }
+
+    /// Tells the colony of each cavern layer a dig at `at` has just
+    /// revealed, once per layer.
+    fn note_caverns(&mut self, at: Pos) {
+        for p in std::iter::once(at).chain(neighbours_3d(at)) {
+            let Some(tile) = self.map.get(p).filter(|t| t.revealed()) else {
+                continue;
+            };
+            let Some(layer) = material::cavern_layer(tile.material()) else {
+                continue;
+            };
+            if !std::mem::replace(&mut self.caverns_found[layer], true) {
+                let layer = layer as u8;
+                self.events.push(Event::CavernBroken { layer, at: p });
+            }
+        }
     }
 
     /// Anyone standing on a tile that just stopped being walkable drops to
@@ -1757,6 +1778,9 @@ impl World {
         h.write(self.tick);
         h.write(u64::from(self.migration));
         h.write(u64::from(self.lost));
+        for found in self.caverns_found {
+            h.write(u64::from(found));
+        }
         h.write(self.people.year as u64);
         h.write(self.people.history.fingerprint());
         h.write(self.people.len() as u64);

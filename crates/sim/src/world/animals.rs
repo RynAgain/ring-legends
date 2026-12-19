@@ -67,6 +67,12 @@ pub enum Species {
     Burrowhop,
     /// A heavy rooter that does not run from anyone.
     Tuskhog,
+    /// A pale, blind cave runner of the upper cavern.
+    Pallidhop,
+    /// A heavy digger of the middle cavern that does not run.
+    Delvehog,
+    /// A huge, slow brute of the lower cavern that does not run.
+    Gloomback,
 }
 
 /// How a species moves. Ranges are `(min, max)` with `max` excluded.
@@ -83,7 +89,19 @@ pub struct Habits {
 }
 
 impl Species {
+    /// The species of the surface, which herds wander in from the map edge.
     pub const ALL: [Species; 3] = [Species::Fernstag, Species::Burrowhop, Species::Tuskhog];
+    /// The species of the caverns, shallowest layer first.
+    pub const CAVE: [Species; 3] = [Species::Pallidhop, Species::Delvehog, Species::Gloomback];
+    /// Every species, surface then cave.
+    pub const EVERY: [Species; 6] = [
+        Species::Fernstag,
+        Species::Burrowhop,
+        Species::Tuskhog,
+        Species::Pallidhop,
+        Species::Delvehog,
+        Species::Gloomback,
+    ];
 
     pub fn habits(self) -> Habits {
         match self {
@@ -108,6 +126,27 @@ impl Species {
                 rest: (60, 240),
                 shy: 0,
             },
+            Species::Pallidhop => Habits {
+                walk_ticks: 3,
+                run_ticks: 1,
+                roam: (2, 6),
+                rest: (20, 80),
+                shy: 4,
+            },
+            Species::Delvehog => Habits {
+                walk_ticks: 5,
+                run_ticks: 5,
+                roam: (2, 6),
+                rest: (60, 200),
+                shy: 0,
+            },
+            Species::Gloomback => Habits {
+                walk_ticks: 7,
+                run_ticks: 7,
+                roam: (1, 5),
+                rest: (100, 300),
+                shy: 0,
+            },
         }
     }
 
@@ -117,6 +156,9 @@ impl Species {
             Species::Fernstag => 3,
             Species::Burrowhop => 1,
             Species::Tuskhog => 4,
+            Species::Pallidhop => 1,
+            Species::Delvehog => 4,
+            Species::Gloomback => 8,
         }
     }
 
@@ -125,6 +167,9 @@ impl Species {
             Species::Fernstag => "fernstag",
             Species::Burrowhop => "burrowhop",
             Species::Tuskhog => "tuskhog",
+            Species::Pallidhop => "pallidhop",
+            Species::Delvehog => "delvehog",
+            Species::Gloomback => "gloomback",
         }
     }
 }
@@ -285,7 +330,7 @@ impl World {
     /// One young for each species with a tame pair and room in its herd.
     pub(super) fn breed(&mut self) {
         let mut rng = Rng::mixed(self.tick ^ MIGRATE_SALT.rotate_left(17));
-        for species in Species::ALL {
+        for species in Species::EVERY {
             let herd: Vec<(Pos, Pos)> = self
                 .animals
                 .iter()

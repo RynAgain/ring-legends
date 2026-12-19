@@ -246,6 +246,7 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::AIR => "air",
         material::SOIL => "soil",
         material::MUD => "mud",
+        material::CAVERN_UPPER | material::CAVERN_MIDDLE | material::CAVERN_LOWER => "cavern soil",
         material::HAY => "hay",
         material::MILK => "milk",
         material::WOOL => "wool",
@@ -453,7 +454,7 @@ pub fn lay_plants(
     z: i32,
 ) {
     let sx = map.size().0;
-    for (p, look) in plants.filter(|(p, _)| p.z == z) {
+    for (p, look) in plants.filter(|(p, _)| p.z == z && map.get(*p).is_some_and(|t| t.revealed())) {
         decor[(p.y * sx + p.x) as usize].plant = Some(look);
     }
 }

@@ -39,7 +39,12 @@ const BARE_TILL_NEXT_YEAR: u8 = u8::MAX;
 /// Fruit one tree lets fall in autumn, or gives when picked in summer.
 pub const FRUIT_PER_TREE: u16 = 6;
 /// What the Gather zone carries off the ground.
-const GATHERED: [crate::MaterialId; 3] = [material::BERRIES, material::APPLES, material::PEARS];
+const GATHERED: [crate::MaterialId; 4] = [
+    material::BERRIES,
+    material::APPLES,
+    material::PEARS,
+    material::DIMCAP,
+];
 /// Pickers one assignment pass sends out.
 pub const PICK_TRIPS_PER_PASS: usize = 6;
 /// Mixed into the tick to seed each day's seeding.
@@ -54,15 +59,18 @@ pub enum PlantKind {
     Berrybush,
     Apple,
     Pear,
+    /// Grows wild in the dark of a cavern, in any season.
+    Dimcap,
 }
 
 impl PlantKind {
-    pub const ALL: [PlantKind; 5] = [
+    pub const ALL: [PlantKind; 6] = [
         PlantKind::Grass,
         PlantKind::Shrub,
         PlantKind::Berrybush,
         PlantKind::Apple,
         PlantKind::Pear,
+        PlantKind::Dimcap,
     ];
 
     pub fn name(self) -> &'static str {
@@ -72,6 +80,7 @@ impl PlantKind {
             PlantKind::Berrybush => "berry bush",
             PlantKind::Apple => "apple tree",
             PlantKind::Pear => "pear tree",
+            PlantKind::Dimcap => "dimcap",
         }
     }
 
@@ -79,6 +88,7 @@ impl PlantKind {
     pub fn grown_at(self) -> u16 {
         match self {
             PlantKind::Grass => 4,
+            PlantKind::Dimcap => 10,
             PlantKind::Shrub => 20,
             PlantKind::Berrybush => 30,
             PlantKind::Apple | PlantKind::Pear => 120,
@@ -89,6 +99,7 @@ impl PlantKind {
     pub fn bears_in(self, season: Season) -> bool {
         match self {
             PlantKind::Grass | PlantKind::Shrub => false,
+            PlantKind::Dimcap => true,
             PlantKind::Berrybush => matches!(season, Season::Summer | Season::Autumn),
             PlantKind::Apple | PlantKind::Pear => season == Season::Summer,
         }
@@ -98,6 +109,7 @@ impl PlantKind {
     fn first_ripe(self) -> u8 {
         match self {
             PlantKind::Berrybush => 4,
+            PlantKind::Dimcap => 3,
             _ => 8,
         }
     }
@@ -109,6 +121,19 @@ impl PlantKind {
             PlantKind::Pear => Some(material::PEARS),
             _ => None,
         }
+    }
+
+    /// What picking one gives.
+    fn picked(self) -> crate::MaterialId {
+        match self {
+            PlantKind::Dimcap => material::DIMCAP,
+            _ => material::BERRIES,
+        }
+    }
+
+    /// Grows on cavern floor under a roof, not on soil under the sky.
+    pub fn cave(self) -> bool {
+        self == PlantKind::Dimcap
     }
 
     /// Whether the plant is a tree, which keeps room around it.
@@ -125,6 +150,7 @@ impl PlantKind {
             PlantKind::Grass => (0.1, 2),
             PlantKind::Shrub => (0.012, 3),
             PlantKind::Berrybush => (0.006, 3),
+            PlantKind::Dimcap => (0.004, 2),
             PlantKind::Apple | PlantKind::Pear => (0.003, 4),
         }
     }
@@ -202,15 +228,21 @@ impl World {
         self.plants_version
     }
 
-    /// Soil floor with open air above, where a plant can stand.
-    fn plantable(&self, p: Pos) -> bool {
-        self.map
-            .get(p)
-            .is_some_and(|t| t.material() == material::SOIL && t.shape() == Shape::Floor)
-            && self
-                .map
-                .get(p.up())
-                .is_some_and(|t| t.shape() == Shape::Open)
+    /// Soil floor with open air above, where a plant can stand; for a
+    /// cave plant, cavern floor with a roof over it.
+    fn plantable(&self, p: Pos, kind: PlantKind) -> bool {
+        let Some(floor) = self.map.get(p).filter(|t| t.shape() == Shape::Floor) else {
+            return false;
+        };
+        let open = self
+            .map
+            .get(p.up())
+            .is_some_and(|t| t.shape() == Shape::Open);
+        if kind.cave() {
+            material::cavern_layer(floor.material()).is_some() && !open
+        } else {
+            floor.material() == material::SOIL && open
+        }
     }
 
     /// Nothing on `p` that a plant would share the tile with.
@@ -225,10 +257,10 @@ impl World {
     }
 
     pub(super) fn plant_wild(&mut self, at: Pos, kind: PlantKind, grown: bool) {
-        if self.plantable(at)
+        if self.plantable(at, kind)
             && self.plant_room(at)
             && !self.plants.contains_key(&at)
-            && self.map.get(at).is_some_and(|t| t.revealed())
+            && (kind.cave() || self.map.get(at).is_some_and(|t| t.revealed()))
         {
             self.plants.insert(at, Plant::new(kind, grown));
             self.plants_version += 1;
@@ -291,9 +323,9 @@ impl World {
         let mut changed = self.tick.is_multiple_of(crate::SEASON_TICKS);
         let gone: Vec<Pos> = self
             .plants
-            .keys()
-            .copied()
-            .filter(|&p| !self.plantable(p) || !self.plant_room(p))
+            .iter()
+            .filter(|&(&p, plant)| !self.plantable(p, plant.kind) || !self.plant_room(p))
+            .map(|(&p, _)| p)
             .collect();
         changed |= !gone.is_empty();
         for p in gone {
@@ -334,14 +366,12 @@ impl World {
     /// Each grown plant may drop a seedling on a free tile near it. Winter
     /// is too hard for seedlings.
     fn seed_plants(&mut self, season: Season) -> bool {
-        if season == Season::Winter {
-            return false;
-        }
         let mut rng = Rng::mixed(self.tick ^ SEED_SALT);
         let mut born = Vec::new();
         for (&p, plant) in &self.plants {
             let (odds, reach) = plant.kind.seeding();
-            if !plant.grown() || !rng.chance(odds) {
+            let hard = season == Season::Winter && !plant.kind.cave();
+            if hard || !plant.grown() || !rng.chance(odds) {
                 continue;
             }
             let (dx, dy) = (
@@ -352,7 +382,11 @@ impl World {
         }
         let mut changed = false;
         for (at, kind) in born {
-            let Some(at) = self.map.top(at.x, at.y) else {
+            let Some(at) = (if kind.cave() {
+                Some(at)
+            } else {
+                self.map.top(at.x, at.y)
+            }) else {
                 continue;
             };
             if self.plants.contains_key(&at) || (kind.spaced() && self.crowded(at)) {
@@ -511,7 +545,10 @@ impl World {
         self.goods_version += 1;
         match fruit {
             Some(material) => self.drop_goods(at, material, FRUIT_PER_TREE),
-            None => self.drop_goods(at, material::BERRIES, BERRIES_PER_PICK),
+            None => {
+                let kind = self.plants[&at].kind;
+                self.drop_goods(at, kind.picked(), BERRIES_PER_PICK)
+            }
         }
     }
 
