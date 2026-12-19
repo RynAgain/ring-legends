@@ -2161,6 +2161,8 @@ enum CardPart {
     State,
     Injuries,
     Kin,
+    Mood,
+    Thoughts,
     Bedroom,
     Skills,
     Nature,
@@ -3094,6 +3096,8 @@ fn spawn_card(commands: &mut Commands) {
             TextColor(Color::srgb(0.95, 0.55, 0.5)),
         ))
         .with_child(card_text(CardPart::Kin, 14.0))
+        .with_child(card_text(CardPart::Mood, 14.0))
+        .with_child(card_text(CardPart::Thoughts, 14.0))
         .with_child(heading("Needs"))
         .id();
     for need in Need::ALL {
@@ -4774,6 +4778,8 @@ fn citizen_card(
             CardPart::State => card.state.clone(),
             CardPart::Injuries => card.injuries.clone(),
             CardPart::Kin => card.kin.clone(),
+            CardPart::Mood => card.mood.clone(),
+            CardPart::Thoughts => card.thoughts.clone(),
             CardPart::Bedroom => card.bedroom.clone(),
             CardPart::Skills => card.skills.clone(),
             CardPart::Nature => card.nature.clone(),
