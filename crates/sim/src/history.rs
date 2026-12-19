@@ -19,6 +19,8 @@ pub enum Subject {
     Realm(FactionId),
     Place(SettlementId),
     Person(PersonId),
+    /// A great work, by its index in `Lore.artifacts`.
+    Artifact(u16),
     /// The player's colony.
     Colony,
 }
@@ -252,6 +254,7 @@ impl Happened {
         };
         let person = |p: PersonId| who == Subject::Person(p);
         let realm = |f: FactionId| who == Subject::Realm(f);
+        let artifact = |a: u16| who == Subject::Artifact(a);
         match *self {
             Happened::Settled { place: p } => place(p),
             Happened::Founded {
@@ -299,9 +302,86 @@ impl Happened {
                 traitor,
                 victim,
             } => realm(f) || person(traitor) || person(victim),
-            Happened::ArtifactMade { maker, at, .. } => person(maker) || place(at),
-            Happened::ArtifactStolen { from, by, .. } => place(from) || person(by),
-            Happened::ArtifactLost { at, .. } => at.is_some_and(place),
+            Happened::ArtifactMade {
+                artifact: a,
+                maker,
+                at,
+            } => artifact(a) || person(maker) || place(at),
+            Happened::ArtifactStolen {
+                artifact: a,
+                from,
+                by,
+            } => artifact(a) || place(from) || person(by),
+            Happened::ArtifactLost { artifact: a, at } => artifact(a) || at.is_some_and(place),
+        }
+    }
+
+    /// Everyone and everything the record names, for what a reader knows
+    /// to decide whether to be told of it.
+    pub fn subjects(&self) -> Vec<Subject> {
+        use Subject::{Artifact, Colony, Person, Place, Realm};
+        match *self {
+            Happened::Settled { place } => vec![Place(place)],
+            Happened::Founded {
+                place, from, by, ..
+            } => vec![Place(place), Place(from), Person(by)],
+            Happened::RingPassed { realm, old, new } => {
+                vec![Realm(realm), Person(old), Person(new)]
+            }
+            Happened::Crowned { realm, person, at } => {
+                vec![Realm(realm), Person(person), Place(at)]
+            }
+            Happened::Succeeded {
+                realm,
+                old,
+                new,
+                at,
+            } => vec![Realm(realm), Person(old), Person(new), Place(at)],
+            Happened::Died { person, at, .. } => {
+                [Person(person)].into_iter().chain(at.map(Place)).collect()
+            }
+            Happened::Moved { from, to, .. } => vec![Place(from), Place(to)],
+            Happened::ColonyFounded { .. } => vec![Colony],
+            Happened::RaidSeen { from, .. }
+            | Happened::RaidArrived { from, .. }
+            | Happened::RaidLeft { from, .. } => vec![Colony, Place(from)],
+            Happened::TreatySigned { realm, .. } | Happened::TreatyEnded { realm, .. } => {
+                vec![Colony, Realm(realm)]
+            }
+            Happened::CampFounded { place, from, .. } => vec![Place(place), Place(from)],
+            Happened::RoadBuilt { from, to, .. } => vec![Place(from), Place(to)],
+            Happened::WarDeclared { realm, against } => vec![Realm(realm), Realm(against)],
+            Happened::Battle {
+                attacker,
+                defender,
+                ruler_slain,
+                ..
+            } => [Place(attacker), Place(defender)]
+                .into_iter()
+                .chain(ruler_slain.map(Person))
+                .collect(),
+            Happened::PeaceMade { a, b } => vec![Realm(a), Realm(b)],
+            Happened::Ruined { place, by } => vec![Place(place), Realm(by)],
+            Happened::Reclaimed { place, by, realm } => {
+                vec![Place(place), Person(by), Realm(realm)]
+            }
+            Happened::Betrayal {
+                realm,
+                traitor,
+                victim,
+            } => vec![Realm(realm), Person(traitor), Person(victim)],
+            Happened::ArtifactMade {
+                artifact,
+                maker,
+                at,
+            } => vec![Artifact(artifact), Person(maker), Place(at)],
+            Happened::ArtifactStolen { artifact, from, by } => {
+                vec![Artifact(artifact), Place(from), Person(by)]
+            }
+            Happened::ArtifactLost { artifact, at } => [Artifact(artifact)]
+                .into_iter()
+                .chain(at.map(Place))
+                .collect(),
         }
     }
 }
@@ -669,15 +749,14 @@ impl Entry {
                 at,
             } => {
                 let a = &names.people.lore.artifacts[usize::from(artifact)];
-                line.person(names, maker, Some(at)).text(format!(
-                    "made {}, a great {}.",
-                    a.name,
-                    a.work.name().to_lowercase()
-                ))
+                line.person(names, maker, Some(at))
+                    .text("made")
+                    .link(a.name.clone(), Subject::Artifact(artifact))
+                    .text(format!(", a great {}.", a.work.name().to_lowercase()))
             }
             Happened::ArtifactStolen { artifact, from, by } => {
                 let a = &names.people.lore.artifacts[usize::from(artifact)];
-                line.text(a.name.clone())
+                line.link(a.name.clone(), Subject::Artifact(artifact))
                     .text("was taken from")
                     .place(names, from)
                     .text("by")
@@ -686,7 +765,9 @@ impl Entry {
             }
             Happened::ArtifactLost { artifact, at } => {
                 let a = &names.people.lore.artifacts[usize::from(artifact)];
-                let line = line.text(a.name.clone()).text("was lost");
+                let line = line
+                    .link(a.name.clone(), Subject::Artifact(artifact))
+                    .text("was lost");
                 match at {
                     Some(p) => line.text("with the fall of").place(names, p).text("."),
                     None => line.text("."),
