@@ -122,7 +122,7 @@ impl Needs {
         self.0[need as usize]
     }
 
-    fn set(&mut self, need: Need, value: u16) {
+    pub(super) fn set(&mut self, need: Need, value: u16) {
         self.0[need as usize] = value.min(need.def().limit);
     }
 
@@ -404,7 +404,7 @@ impl World {
     }
 
     /// Notes that a citizen had something they like.
-    fn relish(&mut self, cid: CitizenId, material: MaterialId) {
+    pub(super) fn relish(&mut self, cid: CitizenId, material: MaterialId) {
         if self
             .citizens
             .get(cid)

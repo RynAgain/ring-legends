@@ -150,6 +150,8 @@ const CARPENTER: &[Recipe] = &[
     Recipe::item(material::WOOD, 2, 70, ItemKind::Barrel),
     Recipe::item(material::WOOD, 1, 50, ItemKind::Stool),
     Recipe::item(material::WOOD, 2, 70, ItemKind::Ladder),
+    Recipe::item(material::WOOD, 2, 70, ItemKind::Drum),
+    Recipe::item(material::WOOD, 1, 60, ItemKind::Pipe),
 ];
 const FORGE: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 90, ItemKind::Pick),

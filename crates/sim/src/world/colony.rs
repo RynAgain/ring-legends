@@ -4,7 +4,7 @@
 //! pair, have children and grow up at the register's odds, spread over
 //! the days of the year.
 
-use super::{Body, Bonds, Citizen, CitizenId, Expecting, Feelings, World};
+use super::{Body, Bonds, Citizen, CitizenId, Expecting, Feelings, Revelry, World};
 use crate::people::PAIRING_CHANCE;
 use crate::{
     Allegiance, DAYS_PER_YEAR, Death, Event, Home, Labors, LifeStage, MaterialId, Needs,
@@ -119,6 +119,11 @@ impl World {
             compost: None,
             pray: None,
             faith,
+            revel: None,
+            revelry: Revelry {
+                last: self.tick,
+                ..Revelry::default()
+            },
             forage: None,
             pull: None,
             arrived: self.spawned,
