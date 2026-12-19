@@ -5,6 +5,7 @@ mod atlas;
 mod command;
 mod ground;
 mod history;
+mod ley;
 mod lore;
 mod map;
 mod mind;
@@ -36,6 +37,7 @@ pub use atlas::{
 pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
 pub use ground::{Flora, Ground, SKY, Terrain};
 pub use history::{Entry, Happened, History, Names, Seg, Subject, plain};
+pub use ley::{Alignment, LeyNode, alignment, corruption_word, ley_word};
 pub use lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Lore, Ruin, War, Work};
 pub use map::{CHUNK, Map};
 pub use mind::{Attribute, Facet, Mind, TASTES};

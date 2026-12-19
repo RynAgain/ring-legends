@@ -152,6 +152,17 @@ pub fn site_lines(atlas: &Atlas, x: u32, y: u32) -> Vec<String> {
         Water::NearRiver => "A river nearby",
         Water::Dry => "No water nearby",
     };
+    let ley = {
+        let label = match sim::alignment(region) {
+            sim::Alignment::Neutral => String::new(),
+            other => format!(". {} region", other.name()),
+        };
+        format!(
+            "Ley: {}, {}{label}",
+            sim::ley_word(region.ley),
+            sim::corruption_word(region.corruption)
+        )
+    };
     let caverns = match atlas.cavern_layers(x, y) {
         0 => "No caverns".to_owned(),
         1 => "Caverns: 1 layer".to_owned(),
@@ -169,6 +180,7 @@ pub fn site_lines(atlas: &Atlas, x: u32, y: u32) -> Vec<String> {
         ),
         format!("{trees} ({}% cover)", site.trees),
         ore,
+        ley,
         caverns,
         water.to_owned(),
     ];
