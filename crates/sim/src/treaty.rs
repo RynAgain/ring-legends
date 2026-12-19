@@ -1,7 +1,8 @@
 //! Treaties the colony holds with factions (see 15).
 
+use crate::MaterialId;
 use crate::people::YEAR_TICKS;
-use crate::settlement::FactionId;
+use crate::settlement::{FactionId, SettlementId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TreatyKind {
@@ -64,4 +65,13 @@ pub struct Treaty {
     pub kind: TreatyKind,
     /// The tick it runs out.
     pub ends: u64,
+}
+
+/// A town's ask of the colony: `amount` units of `material` by day `due`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct ExportRequest {
+    pub town: SettlementId,
+    pub material: MaterialId,
+    pub amount: u16,
+    pub due: u64,
 }

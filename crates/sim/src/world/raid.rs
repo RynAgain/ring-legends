@@ -51,6 +51,8 @@ pub const RAID_REST: u64 = YEAR_TICKS;
 /// Standing a faction loses with the colony each time its band comes
 /// onto the map, so raids feed a feud.
 pub const RAID_ANGER: i8 = 3;
+/// Times likelier a raid is from a realm the colony declared Hostile.
+const DECLARED_RAID_BOOST: f32 = 1.5;
 
 pub type RaiderId = Id<Raider>;
 
@@ -180,7 +182,12 @@ impl World {
         let anger = f32::from(-map.standing[usize::from(faction)]) / f32::from(-RAID_STANDING);
         let rich = 1.0 + (wealth as f32 / RAID_WEALTH as f32).min(4.0);
         let days = map.days_away[usize::from(from)].unwrap_or(0) as f32;
-        (RAID_CHANCE * rich * anger.clamp(1.0, 3.0) / (1.0 + days / 30.0)).min(1.0)
+        let declared = if map.declared(faction) {
+            DECLARED_RAID_BOOST
+        } else {
+            1.0
+        };
+        (RAID_CHANCE * rich * anger.clamp(1.0, 3.0) * declared / (1.0 + days / 30.0)).min(1.0)
     }
 
     /// Once a season one hostile settlement may send a band, and only

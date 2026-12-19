@@ -260,6 +260,7 @@ impl World {
         self.goods_version += 1;
         let faction = self.world_map.settlements[usize::from(from)].faction;
         self.add_standing(faction, TRADE_GOODWILL);
+        self.meet_request(from, &give);
         self.events.push(Event::Traded { from });
     }
 

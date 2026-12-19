@@ -61,6 +61,13 @@ impl World {
         {
             return Some("Goblins do not treat");
         }
+        if map
+            .settlements
+            .get(usize::from(town))
+            .is_some_and(|s| map.declared(s.faction))
+        {
+            return Some("Declared Hostile");
+        }
         match self.world_map.days_away.get(usize::from(town)) {
             Some(Some(_)) => {}
             _ => return Some("Across water"),
@@ -153,8 +160,9 @@ impl World {
             let mut rng =
                 Rng::mixed(self.tick ^ ENVOY_SALT ^ u64::from(party.id).wrapping_mul(0x9E37_79B9));
             let odds = kind.odds(standing);
-            let pull = if odds > 0.0 { self.leader_pull() } else { 0.0 };
-            party.agreed = Some(rng.chance((odds + pull).min(1.0)));
+            let pull = if odds > 0.0 { self.envoy_pull() } else { 0.0 };
+            let hostile = self.world_map.declared(faction);
+            party.agreed = Some(!hostile && rng.chance((odds + pull).min(1.0)));
             self.add_standing(faction, ENVOY_GOODWILL);
         }
         party.turn_back(&self.world_map);
@@ -189,6 +197,10 @@ impl World {
     pub(super) fn caravan_arrives(&mut self, party: &mut Party, at: Pos) -> bool {
         let traded = self.has_post(Post::Broker);
         let faction = self.world_map.settlements[usize::from(party.from)].faction;
+        if self.world_map.declared(faction) {
+            party.turn_back(&self.world_map);
+            return false;
+        }
         if let (true, None, Some(depot)) = (traded, &self.visit, self.depot()) {
             self.add_standing(faction, CARAVAN_GOODWILL);
             self.begin_visit(party, depot);

@@ -43,7 +43,10 @@ impl World {
             let town = &self.world_map.settlements[usize::from(t)];
             let standing = self.world_map.standing[usize::from(town.faction)];
             let full = self.people.living_at(Home::Town(t)) as f32 / TOWN_ROOM as f32;
-            if standing < MIGRANT_STANDING || self.world_map.days_away[usize::from(t)].is_none() {
+            if standing < MIGRANT_STANDING
+                || self.world_map.declared(town.faction)
+                || self.world_map.days_away[usize::from(t)].is_none()
+            {
                 continue;
             }
             let Some(route) = self.world_map.route((town.x, town.y), self.world_map.site) else {

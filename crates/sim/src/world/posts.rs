@@ -1,4 +1,4 @@
-//! Colony posts: leader, manager, bookkeeper, broker and sheriff. Each
+//! Colony posts: leader, manager, bookkeeper, broker, sheriff and liaison. Each
 //! has at most one holder, and a citizen holds at most one post. A post
 //! is empty until the player appoints someone; when its holder dies or
 //! leaves it falls empty again and what it unlocks falls back.
@@ -12,6 +12,8 @@ use crate::{Attribute, Event, LifeStage};
 
 /// Orders a workshop may queue with no manager.
 pub const UNMANAGED_ORDERS: u16 = 5;
+/// Most the leader and liaison can add to a treaty answer together.
+pub const MOST_PULL: f32 = 0.3;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -22,17 +24,20 @@ pub enum Post {
     Bookkeeper,
     Broker,
     Sheriff,
+    /// Speaks for the colony to the realms; helps envoys like the leader.
+    Liaison,
     /// Sent by the realm; makes demands. Never appointed by hand.
     Noble,
 }
 
 impl Post {
-    pub const ALL: [Post; 6] = [
+    pub const ALL: [Post; 7] = [
         Post::Leader,
         Post::Manager,
         Post::Bookkeeper,
         Post::Broker,
         Post::Sheriff,
+        Post::Liaison,
         Post::Noble,
     ];
 
@@ -43,6 +48,7 @@ impl Post {
             Post::Bookkeeper => "Bookkeeper",
             Post::Broker => "Broker",
             Post::Sheriff => "Sheriff",
+            Post::Liaison => "Liaison",
             Post::Noble => "Noble",
         }
     }
@@ -55,6 +61,7 @@ impl Post {
             Post::Bookkeeper => "Exact stock counts",
             Post::Broker => "Caravans trade their goods",
             Post::Sheriff => "Keeps the peace; justice will use it",
+            Post::Liaison => "Speaks to realms: a strong presence helps envoys too",
             Post::Noble => "Makes demands; meeting them keeps the realm's goodwill",
         }
     }
@@ -115,13 +122,19 @@ impl World {
         }
     }
 
-    /// Odds added to a treaty answer by the leader's presence; none
-    /// without a leader.
-    pub(super) fn leader_pull(&self) -> f32 {
-        let Some(c) = self.holder(Post::Leader).and_then(|l| self.citizens.get(l)) else {
+    /// Odds added to a treaty answer by a post holder's presence; none
+    /// with the post empty.
+    fn presence_pull(&self, post: Post) -> f32 {
+        let Some(c) = self.holder(post).and_then(|l| self.citizens.get(l)) else {
             return 0.0;
         };
         0.01 * (c.mind.attribute(Attribute::Presence) - 10) as f32
+    }
+
+    /// Odds added to a treaty answer by the leader and the liaison
+    /// together, never more than [`MOST_PULL`].
+    pub fn envoy_pull(&self) -> f32 {
+        (self.presence_pull(Post::Leader) + self.presence_pull(Post::Liaison)).min(MOST_PULL)
     }
 
     /// Whether the citizen may be appointed: a live adult.

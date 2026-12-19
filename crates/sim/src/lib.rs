@@ -68,7 +68,7 @@ pub use skills::{LABORS, MAX_LEVEL, Skills, shift_roll, slowness, trade, work_ti
 pub use stamp::{Cell, Stamp};
 pub use store::{Id, Store};
 pub use tile::{MaterialId, Shape, Tile, material};
-pub use treaty::{Treaty, TreatyKind};
+pub use treaty::{ExportRequest, Treaty, TreatyKind};
 pub use world::{
     AIM_TICKS, ASSIGN_PERIOD, Animal, AnimalId, AnimalOrder, BED_REST_PER_TICK, BERRIES_PER_PICK,
     BREED_PERIOD, BRIDGE_RETRY, BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Bin, Bridge,
@@ -102,5 +102,8 @@ pub use world::{
 };
 pub use world::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
 pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
-pub use world::{Post, UNMANAGED_ORDERS, blurred};
+pub use world::{
+    HOSTILE_STANDING, PEACE_STANDING, REQUEST_DAYS, REQUEST_MET_STANDING, REQUEST_MISSED_STANDING,
+};
+pub use world::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use worldgen::Worldgen;

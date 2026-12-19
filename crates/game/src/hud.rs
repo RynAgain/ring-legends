@@ -768,6 +768,7 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
 pub(crate) enum WorldPage {
     Faction(sim::FactionId),
     Town(sim::SettlementId),
+    Diplomacy,
 }
 
 /// A page the side panel opens when a workshop or a bedroom is clicked
@@ -813,7 +814,8 @@ pub(crate) fn world_lines(world: &World) -> Vec<(Option<WorldPage>, String)> {
         .collect();
     factions.sort_by_key(|(_, towns)| towns.first().map_or(u32::MAX, days));
     let mut lines: Vec<(Option<WorldPage>, String)> =
-        party_lines(world).into_iter().map(|l| (None, l)).collect();
+        vec![(Some(WorldPage::Diplomacy), "Diplomacy".to_owned())];
+    lines.extend(party_lines(world).into_iter().map(|l| (None, l)));
     for (f, towns) in factions {
         let plural = |n: usize, noun: &str| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
         let places = if map.factions[f].is_warren() {

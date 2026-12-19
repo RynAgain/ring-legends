@@ -103,6 +103,14 @@ pub enum Happened {
         realm: FactionId,
         kind: TreatyKind,
     },
+    /// The colony declared the realm Hostile.
+    ColonyHostile {
+        realm: FactionId,
+    },
+    /// The colony made peace with the realm.
+    ColonyPeace {
+        realm: FactionId,
+    },
     /// A band left a warren and pitched a goblin camp on free ground, which
     /// joined the warren's realm.
     CampFounded {
@@ -312,9 +320,10 @@ impl Happened {
             Happened::RaidSeen { from, .. }
             | Happened::RaidArrived { from, .. }
             | Happened::RaidLeft { from, .. } => who == Subject::Colony || place(from),
-            Happened::TreatySigned { realm: f, .. } | Happened::TreatyEnded { realm: f, .. } => {
-                who == Subject::Colony || realm(f)
-            }
+            Happened::TreatySigned { realm: f, .. }
+            | Happened::TreatyEnded { realm: f, .. }
+            | Happened::ColonyHostile { realm: f }
+            | Happened::ColonyPeace { realm: f } => who == Subject::Colony || realm(f),
             Happened::CampFounded { place: p, from, .. } => place(p) || place(from),
             Happened::RoadBuilt { from, to, .. } => place(from) || place(to),
             Happened::WarDeclared { realm: f, against } => realm(f) || realm(against),
@@ -388,9 +397,10 @@ impl Happened {
             Happened::RaidSeen { from, .. }
             | Happened::RaidArrived { from, .. }
             | Happened::RaidLeft { from, .. } => vec![Colony, Place(from)],
-            Happened::TreatySigned { realm, .. } | Happened::TreatyEnded { realm, .. } => {
-                vec![Colony, Realm(realm)]
-            }
+            Happened::TreatySigned { realm, .. }
+            | Happened::TreatyEnded { realm, .. }
+            | Happened::ColonyHostile { realm }
+            | Happened::ColonyPeace { realm } => vec![Colony, Realm(realm)],
             Happened::CampFounded { place, from, .. } => vec![Place(place), Place(from)],
             Happened::RoadBuilt { from, to, .. } => vec![Place(from), Place(to)],
             Happened::WarDeclared { realm, against } => vec![Realm(realm), Realm(against)],
@@ -734,6 +744,16 @@ impl Entry {
                 };
                 line.text(format!(", {regions} regions long{over}."))
             }
+            Happened::ColonyHostile { realm } => line
+                .link("The colony", Subject::Colony)
+                .text("declared the")
+                .realm(names, realm)
+                .text("Hostile."),
+            Happened::ColonyPeace { realm } => line
+                .link("The colony", Subject::Colony)
+                .text("made peace with the")
+                .realm(names, realm)
+                .text("."),
             Happened::WarDeclared { realm, against } => line
                 .text("The")
                 .realm(names, realm)
