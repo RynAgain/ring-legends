@@ -813,9 +813,13 @@ impl World {
                 facing,
                 safety,
             } => self.config_piston(at, reach, facing, safety),
-            Command::SetOrders { at, orders } => self.set_orders(at, orders),
-            Command::SetKeep { at, keep } => self.set_keep(at, keep),
-            Command::SetRecipe { at, recipe } => self.set_recipe(at, recipe),
+            Command::SetOrders { at, orders } => self.set_orders(self.bench_of(at), orders),
+            Command::SetKeep { at, keep } => self.set_keep(self.bench_of(at), keep),
+            Command::SetRecipe { at, recipe } => self.set_recipe(self.bench_of(at), recipe),
+            Command::SetSkillRange { at, min, max } => {
+                self.set_skill_range(self.bench_of(at), min, max)
+            }
+            Command::SetBurrowInput { at, on } => self.set_burrow_input(self.bench_of(at), on),
             Command::PlantTree { at, grown } => self.plant_tree(at, grown),
             Command::SetFarm { area, on } => self.set_farm(area, on),
             Command::SetFertilize { area, on } => self.set_fertilize(area, on),
@@ -842,9 +846,9 @@ impl World {
                 at,
                 citizen,
                 allowed,
-            } => self.set_allowed(at, citizen, allowed),
+            } => self.set_allowed(self.bench_of(at), citizen, allowed),
             Command::LinkStockpile { at, tile, link, on } => {
-                self.link_stockpile(at, tile, link, on)
+                self.link_stockpile(self.bench_of(at), tile, link, on)
             }
             Command::SetZone { area, zone } => self.set_zone(area, zone),
             Command::AssignBedroom { zone, citizen } => self.assign_bedroom(zone, citizen),
@@ -1394,6 +1398,7 @@ impl World {
             self.drop_furniture(job.target);
             self.drop_mechanism(job.target);
             self.drop_site(job.target);
+            self.drop_planned_bench_over(job.target);
             self.drop_tree(job.target);
         }
         self.drop_unfit_plots(job.target);
@@ -1930,6 +1935,11 @@ impl World {
             );
             h.write(w.worker.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(w.progress));
+            h.write(
+                u64::from(w.min_skill) << 16
+                    | u64::from(w.max_skill) << 8
+                    | u64::from(w.burrow_input),
+            );
             h.write(w.allowed.len() as u64);
             for c in &w.allowed {
                 h.write(u64::from(c.index()) << 32 | u64::from(c.generation()));

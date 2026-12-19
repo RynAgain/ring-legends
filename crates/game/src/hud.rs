@@ -265,7 +265,11 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     if !items.is_empty() {
         s += &format!(", {}", items.join(", "));
     }
-    match (world.furniture().get(&p), world.workshops().get(&p)) {
+    let bench = world.workshop_at(p);
+    match (
+        world.furniture().get(&bench.unwrap_or(p)),
+        bench.and_then(|at| world.workshops().get(&at)),
+    ) {
         (Some(&Furniture::Bed), _) => s += ", bed",
         (Some(&piece @ (Furniture::Chair | Furniture::Table)), _) => {
             let made = world
@@ -314,6 +318,18 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
                     ""
                 }
             );
+            if shop.min_skill > 0 || shop.max_skill < sim::MAX_LEVEL {
+                s += &format!(", skill {} to {}", shop.min_skill, shop.max_skill);
+            }
+            if shop.burrow_input {
+                s += ", input from its burrow only";
+            }
+            if let Some(at) = bench
+                && shop.orders > 0
+                && world.qualified_crafters(at) == 0
+            {
+                s += ", nobody qualifies";
+            }
         }
         _ => {}
     }

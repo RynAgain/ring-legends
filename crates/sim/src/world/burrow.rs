@@ -53,6 +53,14 @@ impl World {
             self.citizens.get_mut(id).expect("live").burrow = None;
         }
         self.rooms_version += 1;
+        self.release_burrow_fetches();
+    }
+
+    /// Ends crafts fetching from piles a burrow no longer holds.
+    fn release_burrow_fetches(&mut self) {
+        if self.workshops.values().any(|w| w.burrow_input) {
+            self.release_unlinked_fetches();
+        }
     }
 
     pub(super) fn paint_burrow(&mut self, burrow: BurrowId, area: Area, on: bool) {
@@ -70,6 +78,7 @@ impl World {
             }
         }
         self.rooms_version += 1;
+        self.release_burrow_fetches();
     }
 
     pub(super) fn assign_burrow(&mut self, citizen: CitizenId, burrow: Option<BurrowId>) {

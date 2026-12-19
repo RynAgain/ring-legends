@@ -23,6 +23,9 @@ pub enum Furniture {
     /// Holds rotted food and turns it into fertilizer and soil. See
     /// [`super::compost`].
     CompostBin,
+    /// A tile of a bench other than its work tile. See
+    /// [`WorkshopKind::footprint`].
+    Annex,
 }
 
 impl Furniture {
@@ -35,6 +38,7 @@ impl Furniture {
             Furniture::Table => 101,
             Furniture::Well => 102,
             Furniture::CompostBin => 103,
+            Furniture::Annex => 104,
         }
     }
 }
@@ -114,11 +118,17 @@ impl World {
                 .get(at)
                 .is_some_and(|t| t.revealed() && t.shape() == Shape::Floor);
             let fits = fits && (piece != Furniture::Well || self.well_fits(at));
+            let room = match piece {
+                Furniture::Workshop(kind) => self.bench_room_around(at, kind),
+                _ => true,
+            };
             let taken = self.furniture.contains_key(&at)
                 || self.mechs.contains_key(&at)
                 || self.sites.contains_key(&at)
                 || self.trees.contains_key(&at)
-                || self.farms.contains_key(&at);
+                || self.farms.contains_key(&at)
+                || self.planned_bench_over(at).is_some();
+            let fits = fits && room;
             if fits && !taken {
                 self.furniture.insert(at, piece);
                 self.add_workshop(at, piece);
@@ -129,7 +139,9 @@ impl World {
     }
 
     /// Removes furniture from a tile that is no longer plain floor.
+    /// A bench goes whole, whichever of its tiles is hit.
     pub(super) fn drop_furniture(&mut self, at: Pos) {
+        let at = self.workshop_at(at).unwrap_or(at);
         self.drop_workshop(at);
         self.drop_bin(at);
         if self.furniture.remove(&at).is_some() {

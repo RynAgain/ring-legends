@@ -498,6 +498,19 @@ pub enum Command {
         citizen: CitizenId,
         allowed: bool,
     },
+    /// Sets the crafting skill the workshop at `at` asks of its crafters,
+    /// `min` to `max` (both 0 to 20; 20 as `max` is no cap).
+    SetSkillRange {
+        at: Pos,
+        min: u8,
+        max: u8,
+    },
+    /// Holds the input of the workshop at `at` to piles in the burrow it
+    /// stands in, or lifts that.
+    SetBurrowInput {
+        at: Pos,
+        on: bool,
+    },
     /// Links the stockpile `tile` belongs to (its tiles joined side by
     /// side on that level) to the workshop at `at`, or unlinks it.
     LinkStockpile {

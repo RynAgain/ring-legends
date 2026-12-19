@@ -161,7 +161,17 @@ impl Piece {
                 materials: &BUILD_MATERIALS,
                 amount: 1,
             }],
-            Piece::Furniture(Furniture::Chair | Furniture::Table) => &[],
+            Piece::Furniture(Furniture::Chair | Furniture::Table | Furniture::Annex) => &[],
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Mechanic)) => &[
+                Part {
+                    materials: ROUGH,
+                    amount: 2,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 1,
+                },
+            ],
             // Every mechanism brings a made mechanism with it. The spikes
             // of a trap are metal, a bridge takes a block or a plank a tile.
             Piece::Mechanism(MechKind::Lever) => &[],
@@ -318,6 +328,11 @@ impl World {
             && !self.sites.contains_key(&p)
             && !self.trees.contains_key(&p)
             && !self.farms.contains_key(&p)
+            && self.planned_bench_over(p).is_none()
+            && match piece {
+                Piece::Furniture(Furniture::Workshop(kind)) => self.bench_room_around(p, kind),
+                _ => true,
+            }
     }
 
     /// A ramp needs open space above it to climb into.
@@ -745,6 +760,12 @@ impl World {
                 let (piece, item, delivered) = (site.piece, site.item, site.delivered);
                 let floor = super::floor::floor_material(site);
                 if piece == Piece::Floor && !self.floor_held(build.site) {
+                    self.drop_site(build.site);
+                    return;
+                }
+                if let Piece::Furniture(Furniture::Workshop(kind)) = piece
+                    && !self.bench_room_around(build.site, kind)
+                {
                     self.drop_site(build.site);
                     return;
                 }
