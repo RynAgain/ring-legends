@@ -178,6 +178,8 @@ impl Tool {
                 "Build: scriptorium"
             }
             Tool::Build(Piece::Furniture(Furniture::Bookcase)) => "Build: bookcase",
+            Tool::Build(Piece::Furniture(Furniture::WeaponRack)) => "Build: weapon rack",
+            Tool::Build(Piece::Furniture(Furniture::ArmorStand)) => "Build: armor stand",
             Tool::Build(Piece::Furniture(Furniture::Annex)) => "Build: bench",
             Tool::Build(Piece::Furniture(Furniture::Chair)) => "Set up: chair",
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table",
@@ -207,6 +209,7 @@ impl Tool {
             Tool::Zone(Some(ZoneKind::Tomb)) => "Zone: tomb",
             Tool::Zone(Some(ZoneKind::Library)) => "Zone: library",
             Tool::Zone(Some(ZoneKind::Office)) => "Zone: office",
+            Tool::Zone(Some(ZoneKind::Armory)) => "Zone: armory",
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
             Tool::Fell(false) => "Unmark trees",
@@ -256,7 +259,8 @@ impl Tool {
             Some(ZoneKind::Vault) => Some(ZoneKind::Tomb),
             Some(ZoneKind::Tomb) => Some(ZoneKind::Office),
             Some(ZoneKind::Office) => Some(ZoneKind::Library),
-            Some(ZoneKind::Library) => None,
+            Some(ZoneKind::Library) => Some(ZoneKind::Armory),
+            Some(ZoneKind::Armory) => None,
             None => Some(ZoneKind::Bedroom),
         }
     }
@@ -324,6 +328,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(Some(ZoneKind::Tomb)), "Tomb"),
             (Tool::Zone(Some(ZoneKind::Office)), "Office"),
             (Tool::Zone(Some(ZoneKind::Library)), "Library"),
+            (Tool::Zone(Some(ZoneKind::Armory)), "Armory"),
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot"),
             (Tool::Farm(false), "Clear farm plot"),
@@ -382,6 +387,14 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (
                 Tool::Build(Piece::Furniture(Furniture::Bookcase)),
                 "Bookcase",
+            ),
+            (
+                Tool::Build(Piece::Furniture(Furniture::WeaponRack)),
+                "Weapon rack",
+            ),
+            (
+                Tool::Build(Piece::Furniture(Furniture::ArmorStand)),
+                "Armor stand",
             ),
             (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
             (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
@@ -504,7 +517,7 @@ enum Panel {
     Settings,
 }
 
-const PIECES: [Piece; 28] = [
+const PIECES: [Piece; 30] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -519,6 +532,8 @@ const PIECES: [Piece; 28] = [
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Tannery)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Scriptorium)),
     Piece::Furniture(Furniture::Bookcase),
+    Piece::Furniture(Furniture::WeaponRack),
+    Piece::Furniture(Furniture::ArmorStand),
     Piece::Furniture(Furniture::Chair),
     Piece::Furniture(Furniture::Table),
     Piece::Furniture(Furniture::Well),
@@ -578,6 +593,8 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Tannery)) => "tannery",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Scriptorium)) => "scriptorium",
         Piece::Furniture(Furniture::Bookcase) => "bookcase",
+        Piece::Furniture(Furniture::WeaponRack) => "weapon rack",
+        Piece::Furniture(Furniture::ArmorStand) => "armor stand",
         Piece::Furniture(Furniture::Annex) => "bench",
         Piece::Furniture(Furniture::Chair) => "chair",
         Piece::Furniture(Furniture::Table) => "table",
@@ -663,6 +680,15 @@ fn item_name(kind: ItemKind) -> &'static str {
         ItemKind::Drum => "drum",
         ItemKind::Pipe => "pipe",
         ItemKind::Book => "book",
+        ItemKind::Sword => "sword",
+        ItemKind::Spear => "spear",
+        ItemKind::Bow => "bow",
+        ItemKind::Shield => "shield",
+        ItemKind::Helm => "helm",
+        ItemKind::Mail => "mail",
+        ItemKind::Greaves => "greaves",
+        ItemKind::Arrow => "arrow",
+        ItemKind::Bolt => "bolt",
     }
 }
 

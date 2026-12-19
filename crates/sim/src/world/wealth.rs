@@ -29,6 +29,11 @@ pub fn item_value(material: MaterialId, quality: Quality) -> u64 {
     ITEM_UNITS * unit_value(material) * (quality as u64 + 1)
 }
 
+/// What an item is worth, arms by their own share of the usual value.
+fn worth_of(i: &super::Item) -> u64 {
+    item_value(i.material, i.quality) * super::arms::value_percent(i.kind) / 100
+}
+
 /// What one unit of a material is worth.
 pub fn unit_value(material: MaterialId) -> u64 {
     match material {
@@ -87,7 +92,7 @@ impl World {
             } else {
                 WealthSource::Items
             };
-            *sums.entry(source).or_default() += item_value(i.material, i.quality);
+            *sums.entry(source).or_default() += worth_of(i);
         }
         for f in self.furniture.values() {
             match f {
@@ -113,11 +118,7 @@ impl World {
             .values()
             .map(|p| u64::from(p.amount) * unit_value(p.material))
             .sum();
-        let items: u64 = self
-            .items
-            .iter()
-            .map(|(_, i)| item_value(i.material, i.quality))
-            .sum();
+        let items: u64 = self.items.iter().map(|(_, i)| worth_of(i)).sum();
         let built: u64 = self
             .furniture
             .values()
@@ -131,7 +132,9 @@ impl World {
                 | Furniture::Annex
                 | Furniture::Depot
                 | Furniture::OfferingPlace
-                | Furniture::Bookcase => 0,
+                | Furniture::Bookcase
+                | Furniture::WeaponRack
+                | Furniture::ArmorStand => 0,
             })
             .sum();
         goods + items + built

@@ -1,4 +1,5 @@
 mod animals;
+mod arms;
 mod background;
 mod body;
 mod bonds;
@@ -76,6 +77,7 @@ pub use animals::{
     Animal, AnimalId, AnimalOrder, BREED_PERIOD, FLEE_STEPS, HERD_CAP, Habits, MIGRATE_PERIOD,
     PASTURE_RANGE, Species, THINK_PERIOD, WILD_CAP,
 };
+pub use arms::{ArmsCategory, Effect, Gear, Slot, loadout_for_wealth};
 pub use body::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use bonds::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
 pub use build::{

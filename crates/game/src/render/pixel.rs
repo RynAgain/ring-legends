@@ -47,6 +47,15 @@ fn item_glyph(kind: ItemKind) -> [u8; 5] {
         ItemKind::Drum => [0b01110, 0b11111, 0b10001, 0b10001, 0b01110],
         ItemKind::Pipe => [0b00001, 0b00010, 0b00100, 0b01000, 0b10000],
         ItemKind::Book => [0b01110, 0b11011, 0b11011, 0b11011, 0b01110],
+        ItemKind::Sword => [0b00100, 0b00100, 0b00100, 0b11111, 0b00100],
+        ItemKind::Spear => [0b00100, 0b01110, 0b00100, 0b00100, 0b00100],
+        ItemKind::Bow => [0b01100, 0b10010, 0b10001, 0b10010, 0b01100],
+        ItemKind::Shield => [0b11111, 0b11111, 0b11111, 0b01110, 0b00100],
+        ItemKind::Helm => [0b01110, 0b11111, 0b10001, 0b10001, 0b00000],
+        ItemKind::Mail => [0b11011, 0b11111, 0b01110, 0b01110, 0b01110],
+        ItemKind::Greaves => [0b11011, 0b11011, 0b11011, 0b11011, 0b11011],
+        ItemKind::Arrow => [0b00001, 0b00010, 0b00100, 0b01000, 0b11100],
+        ItemKind::Bolt => [0b00000, 0b00100, 0b11111, 0b00100, 0b00000],
     }
 }
 
@@ -307,7 +316,11 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         Furniture::Table => table_pixel(px, py),
         Furniture::Well => well_pixel(px, py),
         Furniture::CompostBin | Furniture::OfferingPlace => bin_pixel(px, py),
-        Furniture::Annex | Furniture::Depot | Furniture::Bookcase => table_pixel(px, py),
+        Furniture::Annex
+        | Furniture::Depot
+        | Furniture::Bookcase
+        | Furniture::WeaponRack
+        | Furniture::ArmorStand => table_pixel(px, py),
     }
 }
 
@@ -431,6 +444,8 @@ pub(super) fn piece_frame(piece: Furniture) -> Rgb {
         | Furniture::Annex
         | Furniture::Depot
         | Furniture::Bookcase
+        | Furniture::WeaponRack
+        | Furniture::ArmorStand
         | Furniture::OfferingPlace => BENCH_FRAME,
     }
 }
@@ -448,6 +463,8 @@ pub fn piece_color(piece: Piece) -> Rgb {
             | Furniture::Annex
             | Furniture::Depot
             | Furniture::Bookcase
+            | Furniture::WeaponRack
+            | Furniture::ArmorStand
             | Furniture::OfferingPlace,
         ) => BENCH_TOP,
         Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp => goods_color(material::BLOCK),
@@ -469,6 +486,7 @@ pub fn zone_color(kind: ZoneKind) -> Rgb {
         ZoneKind::Tomb => [110, 110, 120],
         ZoneKind::Office => [120, 90, 60],
         ZoneKind::Library => [150, 120, 190],
+        ZoneKind::Armory => [170, 80, 70],
     }
 }
 

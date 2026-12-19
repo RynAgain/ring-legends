@@ -669,6 +669,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (ZoneKind::Library, _) => ", library",
             (ZoneKind::Office, Some(_)) => ", office (taken)",
             (ZoneKind::Office, None) => ", office (free)",
+            (ZoneKind::Armory, _) => ", armory",
         };
         if zone.kind == ZoneKind::Library {
             s += &format!(" (value {})", world.library_value(zone_id));
@@ -1098,6 +1099,7 @@ fn room_word(kind: sim::ZoneKind) -> &'static str {
         sim::ZoneKind::Tomb => "tomb",
         sim::ZoneKind::Office => "office",
         sim::ZoneKind::Library => "library",
+        sim::ZoneKind::Armory => "armory",
     }
 }
 
@@ -1315,6 +1317,11 @@ pub(crate) fn stock_text(sim: &Sim) -> String {
         "\nMaterials".to_string(),
         goods,
         format!("  {:<12} {:>5}", "Items", world.items().len()),
+        sim::ArmsCategory::ALL
+            .iter()
+            .map(|&c| format!("  {:<12} {:>5}", c.name(), world.arms_count(c)))
+            .collect::<Vec<_>>()
+            .join("\n"),
         format!(
             "  {:<12} {:>5}   {stored} in {} stockpile tiles",
             "Loose goods",

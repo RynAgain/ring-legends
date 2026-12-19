@@ -49,10 +49,22 @@ pub enum ItemKind {
     Pipe,
     /// One of a kind; its words are in the lore's book registry.
     Book,
+    /// Arms and armour. Stats are in [`super::arms`].
+    Sword,
+    Spear,
+    Bow,
+    Shield,
+    Helm,
+    Mail,
+    Greaves,
+    /// Ammunition. Items do not stack, so each arrow or bolt is its own
+    /// item, made one to an order.
+    Arrow,
+    Bolt,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 12] = [
+    pub const ALL: [ItemKind; 21] = [
         ItemKind::Chair,
         ItemKind::Table,
         ItemKind::Bed,
@@ -65,6 +77,15 @@ impl ItemKind {
         ItemKind::Drum,
         ItemKind::Pipe,
         ItemKind::Book,
+        ItemKind::Sword,
+        ItemKind::Spear,
+        ItemKind::Bow,
+        ItemKind::Shield,
+        ItemKind::Helm,
+        ItemKind::Mail,
+        ItemKind::Greaves,
+        ItemKind::Arrow,
+        ItemKind::Bolt,
     ];
 
     pub fn name(self) -> &'static str {
@@ -81,6 +102,15 @@ impl ItemKind {
             ItemKind::Drum => "drum",
             ItemKind::Pipe => "pipe",
             ItemKind::Book => "book",
+            ItemKind::Sword => "sword",
+            ItemKind::Spear => "spear",
+            ItemKind::Bow => "bow",
+            ItemKind::Shield => "shield",
+            ItemKind::Helm => "helm",
+            ItemKind::Mail => "mail",
+            ItemKind::Greaves => "greaves",
+            ItemKind::Arrow => "arrow",
+            ItemKind::Bolt => "bolt",
         }
     }
 

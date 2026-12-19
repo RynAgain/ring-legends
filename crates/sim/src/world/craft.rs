@@ -154,10 +154,21 @@ const CARPENTER: &[Recipe] = &[
     Recipe::item(material::WOOD, 2, 70, ItemKind::Ladder),
     Recipe::item(material::WOOD, 2, 70, ItemKind::Drum),
     Recipe::item(material::WOOD, 1, 60, ItemKind::Pipe),
+    Recipe::item(material::WOOD, 2, 80, ItemKind::Bow),
+    Recipe::item(material::WOOD, 2, 70, ItemKind::Spear),
+    Recipe::item(material::WOOD, 2, 70, ItemKind::Shield),
+    Recipe::item(material::WOOD, 1, 40, ItemKind::Arrow),
 ];
 const FORGE: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 90, ItemKind::Pick),
     Recipe::item(material::METAL, 1, 90, ItemKind::Axe),
+    Recipe::item(material::METAL, 2, 100, ItemKind::Sword),
+    Recipe::item(material::METAL, 1, 80, ItemKind::Spear),
+    Recipe::item(material::METAL, 2, 100, ItemKind::Shield),
+    Recipe::item(material::METAL, 1, 80, ItemKind::Helm),
+    Recipe::item(material::METAL, 3, 120, ItemKind::Mail),
+    Recipe::item(material::METAL, 2, 100, ItemKind::Greaves),
+    Recipe::item(material::METAL, 1, 40, ItemKind::Bolt),
 ];
 
 const BUTCHER: &[Recipe] = &[Recipe::bulk(material::CARCASS, 1, 50, material::MEAT, 3)];
