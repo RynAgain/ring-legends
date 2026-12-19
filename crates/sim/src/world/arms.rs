@@ -183,6 +183,12 @@ pub fn loadout_for_wealth(wealth: u64) -> Vec<Gear> {
     }
 }
 
+impl Gear {
+    pub fn slot(&self) -> Option<Slot> {
+        self.kind.slot()
+    }
+}
+
 impl super::World {
     /// Arms lying about, by group, items in use as furniture left out.
     pub fn arms_count(&self, category: ArmsCategory) -> usize {

@@ -71,6 +71,17 @@ pub enum Loot {
     },
 }
 
+/// Colony wealth from which some raiders carry bows.
+const ARCHER_WEALTH: u64 = 2000;
+
+/// One raider in four is an archer, by a stable hash of their id.
+fn is_archer(id: RaiderId) -> bool {
+    (u64::from(id.index()) ^ u64::from(id.generation()).rotate_left(7))
+        .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        >> 62
+        == 0
+}
+
 impl Raider {
     /// Health out of [`super::HEALTH`], for the colour of a sprite and the like.
     pub fn health(&self) -> u8 {
@@ -290,25 +301,30 @@ impl World {
 
     fn begin_raid(&mut self, party: Party, at: Pos) {
         let mut size = 0;
-        let gear = loadout_for_wealth(self.wealth());
-        let ammo = if gear.iter().any(|g| g.kind == ItemKind::Bow) {
-            super::blows::QUIVER
-        } else {
-            0
-        };
+        let wealth = self.wealth();
+        let gear = loadout_for_wealth(wealth);
         for &person in &party.members {
-            self.raiders.insert(Raider {
+            let id = self.raiders.insert(Raider {
                 pos: at,
                 person,
                 band: party.id,
                 body: super::Body::default(),
                 gear: gear.clone(),
-                ammo,
+                ammo: 0,
                 path: Vec::new(),
                 move_cooldown: 0,
                 loot: None,
                 leaving: false,
             });
+            if wealth >= ARCHER_WEALTH && is_archer(id) {
+                let r = self.raiders.get_mut(id).expect("just inserted");
+                r.gear.retain(|g| g.slot() != Some(super::Slot::Hand));
+                r.gear.push(super::Gear {
+                    kind: ItemKind::Bow,
+                    material: crate::material::WOOD,
+                });
+                r.ammo = super::blows::QUIVER;
+            }
             size += 1;
         }
         let mut army = Army::new(ArmyGoal::Loot, usize::from(size));
