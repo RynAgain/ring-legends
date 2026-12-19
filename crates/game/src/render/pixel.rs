@@ -399,7 +399,7 @@ pub fn piece_color(piece: Piece) -> Rgb {
         Piece::Furniture(
             Furniture::Workshop(_) | Furniture::Chair | Furniture::Table | Furniture::Well,
         ) => BENCH_TOP,
-        Piece::Wall => goods_color(material::BLOCK),
+        Piece::Wall | Piece::Stair | Piece::Ramp => goods_color(material::BLOCK),
         Piece::Mechanism(_) => MECH_IRON,
     }
 }

@@ -155,6 +155,8 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Table)) => "Set up: table",
             Tool::Build(Piece::Furniture(Furniture::Well)) => "Build: well",
             Tool::Build(Piece::Wall) => "Build: wall",
+            Tool::Build(Piece::Stair) => "Build: stair",
+            Tool::Build(Piece::Ramp) => "Build: ramp",
             Tool::Build(Piece::Mechanism(MechKind::Lever)) => "Build: lever",
             Tool::Build(Piece::Mechanism(MechKind::Bridge)) => "Build: bridge",
             Tool::Build(Piece::Mechanism(MechKind::Trap)) => "Build: spike trap",
@@ -273,6 +275,8 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Build(Piece::Furniture(Furniture::Table)), "Table"),
             (Tool::Build(Piece::Furniture(Furniture::Well)), "Well"),
             (Tool::Build(Piece::Wall), "Wall"),
+            (Tool::Build(Piece::Stair), "Stair"),
+            (Tool::Build(Piece::Ramp), "Ramp"),
             (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
             (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
             (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
@@ -340,7 +344,7 @@ enum Panel {
     Settings,
 }
 
-const PIECES: [Piece; 17] = [
+const PIECES: [Piece; 19] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -358,6 +362,8 @@ const PIECES: [Piece; 17] = [
     Piece::Mechanism(MechKind::Bridge),
     Piece::Mechanism(MechKind::Trap),
     Piece::Mechanism(MechKind::Piston),
+    Piece::Stair,
+    Piece::Ramp,
 ];
 
 /// Units one press changes a standing order by.
@@ -402,6 +408,8 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Table) => "table",
         Piece::Furniture(Furniture::Well) => "well",
         Piece::Wall => "wall",
+        Piece::Stair => "stair",
+        Piece::Ramp => "ramp",
         Piece::Mechanism(MechKind::Lever) => "lever",
         Piece::Mechanism(MechKind::Bridge) => "bridge",
         Piece::Mechanism(MechKind::Trap) => "spike trap",
@@ -1224,6 +1232,8 @@ impl View {
             Tool::Stockpile(on) => Command::SetStockpile { area, on },
             Tool::Build(Piece::Furniture(furniture)) => Command::PlanFurniture { area, furniture },
             Tool::Build(Piece::Wall) => Command::PlanWall { area },
+            Tool::Build(Piece::Stair) => Command::PlanStair { area },
+            Tool::Build(Piece::Ramp) => Command::PlanRamp { area },
             Tool::Build(Piece::Mechanism(kind)) => Command::PlanMechanism { area, kind },
             Tool::Zone(zone) => Command::SetZone { area, zone },
             Tool::Fell(on) => Command::MarkTrees { area, on },
@@ -6503,6 +6513,10 @@ mod tests {
             );
         }
         view.act(tool);
+        assert_eq!(view.command(area), Some(Command::PlanStair { area }));
+        view.act(tool);
+        assert_eq!(view.command(area), Some(Command::PlanRamp { area }));
+        view.act(tool);
         assert_eq!(view.tool, Tool::Build(BED));
         assert_eq!(
             cost_text(Piece::Furniture(shop)),
@@ -6897,6 +6911,51 @@ mod tests {
         assert_eq!(
             cost_text(Piece::Mechanism(MechKind::Trap)),
             "1 mechanism + 1 metal"
+        );
+    }
+
+    #[test]
+    fn the_stair_and_ramp_buttons_pick_their_tools_and_a_drag_plans_them() {
+        let build = CATEGORIES
+            .iter()
+            .find(|c| c.0 == Category::Build)
+            .expect("build category");
+        let sim = world_sim();
+        let at = sim.world.citizens().iter().next().unwrap().1.pos;
+        let area = Area::single(at);
+        let mut view = test_view();
+        for (piece, label, plan) in [
+            (Piece::Stair, "Stair", Command::PlanStair { area }),
+            (Piece::Ramp, "Ramp", Command::PlanRamp { area }),
+        ] {
+            let tool = Tool::Build(piece);
+            assert!(build.2.iter().any(|&(t, l)| t == tool && l == label));
+            assert!(PIECES.contains(&piece));
+            view.act(Action::Pick(tool));
+            assert_eq!(view.tool, tool);
+            assert_eq!(
+                tool.name().to_lowercase(),
+                format!("build: {label}").to_lowercase()
+            );
+            assert_eq!(view.command(area), Some(plan), "a drag with {label}");
+            assert_eq!(piece_name(piece), label.to_lowercase());
+            assert_eq!(cost_text(piece), "2 block or wood");
+        }
+    }
+
+    #[test]
+    fn a_stair_drag_puts_a_stair_site_in_the_world() {
+        let mut sim = world_sim();
+        let at = sim.world.citizens().iter().next().unwrap().1.pos;
+        let area = Area::single(at);
+        let mut view = test_view();
+        view.act(Action::Pick(Tool::Build(Piece::Stair)));
+        let command = view.command(area).expect("a stair plan");
+        sim.world.submit(command);
+        sim.world.apply_pending();
+        assert_eq!(
+            sim.world.sites().get(&at).map(|s| s.piece),
+            Some(Piece::Stair)
         );
     }
 

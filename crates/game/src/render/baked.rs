@@ -319,6 +319,10 @@ fn bake_layer(layer: Layer) -> Overlay {
             let ring = dx <= 3 || dy <= 3 || dx >= PX - 4 || dy >= PX - 4;
             (inside && ring && (dx + dy) % 4 < 2).then_some((goods_color(material::BLOCK), 204))
         }),
+        Layer::Site(Piece::Stair | Piece::Ramp) => overlay(|dx, dy| {
+            let inside = (2..PX - 2).contains(&dx) && (2..PX - 2).contains(&dy);
+            (inside && dy % 4 < 2).then_some((goods_color(material::WOOD), 204))
+        }),
         Layer::Site(Piece::Mechanism(_)) => overlay(|dx, dy| {
             let ring = dx <= 3 || dy <= 3 || dx >= PX - 4 || dy >= PX - 4;
             (ring && (dx + dy) % 4 < 2).then_some((goods_color(material::STONE), 204))

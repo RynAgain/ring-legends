@@ -33,6 +33,10 @@ pub enum Piece {
     Furniture(Furniture),
     Wall,
     Mechanism(MechKind),
+    /// An up/down stair of blocks or planks, on a floor or one level up a stair.
+    Stair,
+    /// A ramp of blocks or planks on a floor, up to the next level.
+    Ramp,
 }
 
 /// Part of a piece's cost: `amount` units of `materials` in any mix.
@@ -43,6 +47,7 @@ pub struct Part {
     pub amount: u16,
 }
 
+const STAIR_STUFF: &[MaterialId] = &[material::BLOCK, material::WOOD];
 const ROUGH: &[MaterialId] = &[material::STONE, material::ORE, material::BLOCK];
 const BED_STUFF: &[MaterialId] = &[
     material::STONE,
@@ -137,6 +142,10 @@ impl Piece {
                 materials: &[material::BLOCK],
                 amount: 1,
             }],
+            Piece::Stair | Piece::Ramp => &[Part {
+                materials: STAIR_STUFF,
+                amount: 2,
+            }],
             Piece::Furniture(Furniture::Well) => &[Part {
                 materials: ROUGH,
                 amount: 4,
@@ -182,6 +191,8 @@ impl Piece {
             Piece::Furniture(f) => f.code(),
             Piece::Wall => u64::MAX,
             Piece::Mechanism(kind) => 200 + kind as u64,
+            Piece::Stair => 300,
+            Piece::Ramp => 301,
         }
     }
 }
@@ -277,11 +288,21 @@ impl World {
 
     pub(super) fn fits_site(&self, p: Pos, piece: Piece) -> bool {
         self.site_ground(p, piece)
+            && self.slope_fits(p, piece)
             && !self.furniture.contains_key(&p)
             && !self.mechs.contains_key(&p)
             && !self.sites.contains_key(&p)
             && !self.trees.contains_key(&p)
             && !self.farms.contains_key(&p)
+    }
+
+    /// A ramp needs open space above it to climb into.
+    fn slope_fits(&self, p: Pos, piece: Piece) -> bool {
+        piece != Piece::Ramp
+            || self
+                .map
+                .get(p.up())
+                .is_some_and(|t| t.shape() == Shape::Open)
     }
 
     pub(super) fn add_site(&mut self, p: Pos, piece: Piece) {
@@ -322,6 +343,16 @@ impl World {
             .collect();
         for p in hit {
             self.drop_site(p);
+        }
+    }
+
+    /// Cancels a stair planned above `p` once nothing is left to stand on.
+    pub(super) fn drop_stair_above_unfit(&mut self, p: Pos) {
+        let above = p.up();
+        if let Some(site) = self.sites.get(&above)
+            && !self.site_ground(above, site.piece)
+        {
+            self.drop_site(above);
         }
     }
 
@@ -681,7 +712,7 @@ impl World {
                 if site.progress < needed {
                     return;
                 }
-                let (piece, item) = (site.piece, site.item);
+                let (piece, item, delivered) = (site.piece, site.item, site.delivered);
                 let landing = match piece {
                     Piece::Wall if build.up.is_some() => build.up,
                     Piece::Wall | Piece::Mechanism(MechKind::Piston) => {
@@ -694,7 +725,7 @@ impl World {
                             }
                         }
                     }
-                    Piece::Furniture(_) | Piece::Mechanism(_) => None,
+                    Piece::Furniture(_) | Piece::Mechanism(_) | Piece::Stair | Piece::Ramp => None,
                 };
                 self.sites.remove(&build.site);
                 self.rooms_version += 1;
@@ -708,6 +739,14 @@ impl World {
                         }
                     }
                     Piece::Wall => self.raise_wall(build.site, landing.expect("found above")),
+                    Piece::Stair | Piece::Ramp => {
+                        let shape = if piece == Piece::Stair {
+                            Shape::Stair
+                        } else {
+                            Shape::Ramp
+                        };
+                        self.raise_slope(build.site, shape, delivered);
+                    }
                     Piece::Mechanism(kind) => {
                         if let Some(item) = item {
                             self.items.remove(item);
@@ -798,6 +837,23 @@ impl World {
             .map(|(q, _)| q);
         self.scratch_path = path;
         landing
+    }
+
+    /// Turns the tile at `p` into a stair or ramp of whichever of blocks
+    /// and planks the builders brought more of, blocks on a tie.
+    fn raise_slope(&mut self, p: Pos, shape: Shape, delivered: [u16; BUILD_MATERIALS.len()]) {
+        let count = |m: MaterialId| delivered[slot(m).expect("building material")];
+        let made = if count(material::WOOD) > count(material::BLOCK) {
+            material::WOOD
+        } else {
+            material::BLOCK
+        };
+        if self.job_at.contains_key(&p) {
+            self.cancel(Area::single(p));
+        }
+        self.map.set(p, Tile::new(made, shape));
+        self.reach.link(&self.map, p);
+        self.reach_version += 1;
     }
 
     /// Turns the floor at `p` into a wall of blocks. Anyone on it steps to

@@ -151,6 +151,12 @@ impl World {
             return false;
         };
         let bridge = piece == Piece::Mechanism(MechKind::Bridge);
+        if piece == Piece::Stair && tile.shape() == Shape::Open {
+            return self
+                .map
+                .get(p.down())
+                .is_some_and(|t| t.shape() == Shape::Stair);
+        }
         match tile.shape() {
             Shape::Floor => true,
             Shape::Liquid => bridge,
@@ -171,10 +177,17 @@ impl World {
         if self.map.walkable(p) {
             return vec![p];
         }
+        let below = self
+            .sites
+            .get(&p)
+            .is_some_and(|s| s.piece == Piece::Stair)
+            .then(|| p.down())
+            .filter(|&q| self.map.walkable(q));
         SIDES
             .into_iter()
             .map(|(dx, dy)| p.offset(dx, dy, 0))
             .filter(|&q| self.map.walkable(q))
+            .chain(below)
             .collect()
     }
 

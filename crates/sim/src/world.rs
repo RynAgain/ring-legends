@@ -753,6 +753,8 @@ impl World {
                 self.plan(area, Piece::Furniture(furniture))
             }
             Command::PlanWall { area } => self.plan(area, Piece::Wall),
+            Command::PlanStair { area } => self.plan(area, Piece::Stair),
+            Command::PlanRamp { area } => self.plan(area, Piece::Ramp),
             Command::PlaceMechanism { area, kind } => self.place_mechanism(area, kind),
             Command::PlanMechanism { area, kind } => self.plan(area, Piece::Mechanism(kind)),
             Command::LinkLever { lever, target, on } => self.link_lever(lever, target, on),
@@ -1333,6 +1335,7 @@ impl World {
             self.drop_tree(job.target);
         }
         self.drop_unfit_plots(job.target);
+        self.drop_stair_above_unfit(job.target);
         self.events.push(Event::TileDug {
             at: job.target,
             material: tile.material(),
