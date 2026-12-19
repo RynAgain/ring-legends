@@ -29,9 +29,12 @@ pub(super) struct Water {
     pub(super) wells: bool,
 }
 
+/// Open water, or ice over it, which a citizen breaks to drink.
 fn is_water(map: &Map, p: Pos) -> bool {
-    map.get(p)
-        .is_some_and(|t| t.material() == material::WATER && t.shape() == Shape::Liquid)
+    map.get(p).is_some_and(|t| {
+        (t.material() == material::WATER && t.shape() == Shape::Liquid)
+            || (t.material() == material::ICE && t.shape() == Shape::Floor)
+    })
 }
 
 /// Whether open water lies beside `p`: a cardinal neighbour at the same
@@ -62,6 +65,16 @@ pub(super) fn can_drink_at(
 }
 
 impl Water {
+    /// Every tile of open water or ice, found on first use.
+    pub(super) fn tiles(&mut self, map: &Map) -> &[Pos] {
+        self.tiles.get_or_insert_with(|| {
+            (0..map.volume())
+                .map(|i| map.pos_of(i))
+                .filter(|&p| is_water(map, p))
+                .collect()
+        })
+    }
+
     /// Takes `p` off the list of open water, a floor is built there.
     pub(super) fn forget(&mut self, p: Pos) {
         if let Some(tiles) = &mut self.tiles {

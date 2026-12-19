@@ -479,6 +479,8 @@ pub struct WorldMap {
     pub treaties: Vec<Treaty>,
     /// The roads of the world; `days` already counts them.
     pub roads: Vec<Road>,
+    /// What the site's weather draws from; none in a world with no atlas.
+    pub climate: Option<crate::Climate>,
 }
 
 impl WorldMap {
@@ -517,6 +519,10 @@ impl WorldMap {
             next_party: 0,
             treaties: Vec::new(),
             roads: atlas.roads.clone(),
+            climate: Some(crate::Climate {
+                temperature: atlas.get(site.0, site.1).temperature,
+                rain: atlas.get(site.0, site.1).rain,
+            }),
         };
         map.days_away = map
             .settlements

@@ -111,6 +111,7 @@ pub fn material_color(m: MaterialId) -> Rgb {
     match m {
         material::SOIL => [128, 92, 60],
         material::MUD => [92, 70, 52],
+        material::ICE => [176, 208, 228],
         material::STONE => [126, 126, 134],
         material::ORE => [112, 104, 100],
         material::BLOCK => [150, 146, 138],

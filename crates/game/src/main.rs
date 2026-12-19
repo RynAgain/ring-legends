@@ -2054,7 +2054,7 @@ struct MapArt {
     cache: render::LevelCache,
     /// Era, then map, orders, goods, reach, rooms, trees and farms versions,
     /// and level last checked.
-    drawn: Option<([u64; 9], i32)>,
+    drawn: Option<([u64; 10], i32)>,
 }
 
 /// Sprite images for creatures, made once at start.
@@ -4158,6 +4158,18 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
             marks[(p.y * sx + p.x) as usize].fire = true;
         }
     }
+    if world.weather().falls() {
+        let weather = world.weather();
+        for y in 0..map.size().1 {
+            for x in 0..sx {
+                let p = Pos::new(x, y, z);
+                let covered = map.get(p).is_some_and(|t| t.shape() != Shape::Open);
+                if covered && world.open_sky(p) {
+                    marks[(y * sx + x) as usize].weather = Some(weather);
+                }
+            }
+        }
+    }
     for (p, &depth) in world.flowing_water() {
         if p.z == z {
             marks[(p.y * sx + p.x) as usize].water = depth;
@@ -4281,6 +4293,7 @@ fn draw_map(
             world.trees_version(),
             world.farms_version(),
             world.plants_version(),
+            world.weather() as u64,
         ],
         view.z,
     );

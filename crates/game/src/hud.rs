@@ -14,6 +14,15 @@ pub(crate) fn date_label(world: &World) -> String {
     )
 }
 
+/// The day's weather in words, for the top line.
+fn weather_words(world: &World) -> String {
+    let words = world.weather().words();
+    match world.frozen() {
+        true => format!("{words}, frozen"),
+        false => words.to_string(),
+    }
+}
+
 /// The line along the top of the window, after the date: the colony,
 /// who lives in it and what it has to eat and drink.
 pub(crate) fn top_line(sim: &Sim, _view: &View) -> String {
@@ -25,10 +34,11 @@ pub(crate) fn top_line(sim: &Sim, _view: &View) -> String {
     };
     let n = world.citizens().len();
     format!(
-        "{}     {n} citizen{}     Food {}     Drink {drink}",
+        "{}     {n} citizen{}     Food {}     Drink {drink}     {}",
         sim.colony,
         if n == 1 { "" } else { "s" },
         supply(Need::Hunger),
+        weather_words(world),
     )
 }
 

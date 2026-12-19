@@ -228,7 +228,10 @@ impl World {
         self.farms
             .get(&p)
             .and_then(|plot| plot.crop)
-            .is_some_and(|c| self.crop_for(p) != Some(c.kind))
+            .is_some_and(|c| {
+                self.crop_for(p) != Some(c.kind)
+                    || (c.kind == CropKind::Sunroot && self.ground_frozen(p))
+            })
     }
 
     pub(super) fn grow_crops(&mut self) {
