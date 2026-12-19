@@ -10,12 +10,23 @@ use crate::{
     Allegiance, DAYS_PER_YEAR, Death, Event, Home, Labors, LifeStage, MaterialId, Needs,
     PREGNANCY_TICKS, PersonId, Pos, Rng, SEASON_TICKS, YEAR_TICKS,
 };
-use crate::{Folk, Skills};
+use crate::{Attribute, Folk, Mind, Skills};
 
 const SETTLE_SALT: u64 = 0x6a09_e667_f3bc_c909;
 const YEAR_SALT: u64 = 0xbb67_ae85_84ca_a73b;
 const AGE_SALT: u64 = 0x3c6e_f372_fe94_f82b;
 const LIFE_SALT: u64 = 0xa54f_f53a_5f1d_36f1;
+
+/// The attribute a labor's work speed leans on, if any.
+fn leans_on(labor: Labors) -> Option<Attribute> {
+    if labor == Labors::MINING || labor == Labors::HAULING {
+        Some(Attribute::Strength)
+    } else if labor == Labors::CRAFTING {
+        Some(Attribute::Focus)
+    } else {
+        None
+    }
+}
 
 impl World {
     /// No citizen is left alive.
@@ -56,7 +67,13 @@ impl World {
     /// from their skill and age.
     pub(super) fn work_ticks(&self, cid: CitizenId, labor: Labors, base: u32) -> u32 {
         let level = self.citizens.get(cid).map_or(0, |c| c.skills.level(labor));
-        crate::work_ticks(base, level, self.who_of(cid))
+        let ticks = crate::work_ticks(base, level, self.who_of(cid));
+        let speed = self
+            .citizens
+            .get(cid)
+            .zip(leans_on(labor))
+            .map_or(100, |(c, attribute)| c.mind.speed(attribute));
+        (ticks * 100).div_ceil(speed).max(1)
     }
 
     /// A tick of work teaches the citizen.
@@ -75,6 +92,7 @@ impl World {
             let years = self.people.get(p).skill_years(self.people.year);
             Skills::from_years(self.people.seed, p, years)
         });
+        let mind = person.map_or(Mind::plain(), |p| Mind::of(&self.people, p));
         if let Some(p) = person {
             self.people.resettle(p, Home::Colony, Allegiance::Colony);
         }
@@ -101,6 +119,7 @@ impl World {
             person,
             expecting: None,
             skills,
+            mind,
             envoy: None,
             body: Body::default(),
             doctor: false,

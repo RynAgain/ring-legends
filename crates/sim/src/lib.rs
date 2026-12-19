@@ -6,6 +6,7 @@ mod command;
 mod ground;
 mod history;
 mod map;
+mod mind;
 pub mod names;
 mod names_block;
 mod party;
@@ -35,6 +36,7 @@ pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priori
 pub use ground::{Flora, Ground, SKY, Terrain};
 pub use history::{Entry, Happened, History, Names, Seg, Subject, plain};
 pub use map::{CHUNK, Map};
+pub use mind::{Attribute, Facet, Mind, TASTES};
 pub use party::{Party, PartyId, Purpose, Shelter};
 pub use people::{
     Allegiance, DAY_TICKS, DAYS_PER_YEAR, Folk, Gone, HISTORY_LENGTHS, HISTORY_YEARS, Home,

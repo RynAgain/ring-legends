@@ -307,7 +307,7 @@ impl World {
         let Some(c) = self.citizens.get_mut(cid) else {
             return false;
         };
-        c.body.hurt_part(part, wound, damage);
+        c.body.hurt_part(part, wound, c.mind.soften(damage));
         if c.body.lethal() {
             self.kill(cid, cause);
             return true;
