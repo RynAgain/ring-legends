@@ -4758,7 +4758,6 @@ fn hud(
             | Action::NextRecipe
             | Action::Back
             | Action::ToggleHelp
-            | Action::Toggle25d
             | Action::Reclaim
             | Action::Goto(_)
             | Action::QuickSave

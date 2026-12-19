@@ -597,7 +597,7 @@ fn draw_tiles(
 /// Open air over open air that is known, so the level below it is no
 /// longer the last thing to see.
 fn open_down(map: &Map, p: Pos) -> bool {
-    let open = |t: Option<&Tile>| t.is_some_and(|t| t.revealed() && t.shape() == Shape::Open);
+    let open = |t: Option<Tile>| t.is_some_and(|t| t.revealed() && t.shape() == Shape::Open);
     open(map.get(p)) && open(map.get(p.down()))
 }
 
@@ -770,7 +770,7 @@ mod tests {
         let decor = vec![Decor::default(); (map.size().0 * map.size().1) as usize];
         let side = (CHUNK * Flat.px()) as usize;
         let mut out = vec![7; side * side * 4];
-        draw_chunk(&Flat, &map, &decor, 8, (1, 0), &mut out);
+        draw_chunk(&Flat, &map, &decor, 8, false, (1, 0), &mut out);
         let at = |px: usize, py: usize| out[(py * side + px) * 4];
         let (lx, ly) = ((x - CHUNK) as usize * 2, y as usize * 2);
         for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
@@ -793,10 +793,13 @@ mod tests {
         map.set(east, bank);
         let decor = vec![Decor::default(); (3 * CHUNK * CHUNK) as usize];
         let mut cache = LevelCache::default();
-        assert_eq!(cache.dirty_chunks(&map, &decor, p.z).len(), 3);
-        assert!(cache.dirty_chunks(&map, &decor, p.z).is_empty());
+        assert_eq!(cache.dirty_chunks(&map, &decor, p.z, false).len(), 3);
+        assert!(cache.dirty_chunks(&map, &decor, p.z, false).is_empty());
         map.set(east, bank.with_revealed(true));
-        assert_eq!(cache.dirty_chunks(&map, &decor, p.z), [(0, 0), (1, 0)]);
+        assert_eq!(
+            cache.dirty_chunks(&map, &decor, p.z, false),
+            [(0, 0), (1, 0)]
+        );
     }
 
     #[test]
