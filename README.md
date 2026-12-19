@@ -4,7 +4,7 @@ A colony simulation game in a living, simulated world, written in Rust. Run a se
 
 Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
 
-> **Status: early development.** The colony loop and the first parts of the world are in, and the game runs. It is not yet a finished game: the colony loop (M2) is in, with injuries, doctors and lifespans from M3 started, but war is not, and save formats change often (save version 33). See [Roadmap](#roadmap).
+> **Status: early development.** The colony loop and the first parts of the world are in, and the game runs. It is not yet a finished game: the colony loop (M2) is in, with injuries, doctors and lifespans from M3 started, but war is not, and save formats change often (save version 33). Much more is built and waiting for the next release: see [In development](#in-development) and [Roadmap](#roadmap).
 
 ## Why another colony game?
 
@@ -30,6 +30,17 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 - **World beyond the edge:** towns of Men on meadows, river valleys and coasts, each with its own families; the world panel lists them with the days it takes to walk there.
 - **Animals:** wild herds that roam and migrate, hunting, butchering and curing, taming, grazing around home and breeding.
 - **Saves:** quicksave, autosave and load, by world and colony.
+
+## In development
+
+Built and merged on the integration branch, but not in a release yet. These come in the next release once the checks pass.
+
+- **Colony:** workshops that fill a 3x3 or 3x1 footprint, with skill limits, burrow-only input and a mechanic's bench; compost bins that make fertilizer and soil; mud from water on bare rock; barrels that brewing fills; beds made as items.
+- **People:** a lifespan for each folk; wounds by body part, with bleeding, doctors and hospital beds; attributes; moods, thoughts and stress; relationships.
+- **Animals and goods:** husbandry for hay, milk, wool and eggs, and industries for hide, cloth and leather.
+- **World:** daily weather (rain, storms, snow, and lakes that freeze), and up to three sealed cavern layers under a site, with their own plants and animals and an alert when miners break in.
+- **Site picker:** map layers (Realm, Ore, Trees, Water, Warmth, Danger), a finder with six filters and a Next match button, and a panel that gives the climate in words, the soil, plants and animals, and the days to the nearest town and goblin warren.
+- **Underway:** deeper world history, replacing a wall or floor in place, and a cutaway 2.5D view.
 
 ## Roadmap
 
