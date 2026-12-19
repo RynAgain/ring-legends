@@ -964,3 +964,147 @@ fn ravage(atlas: &mut Realms, rng: &mut Rng) {
         atlas.people.history.push(year, what);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ATLAS_SIZES;
+
+    /// Colony people are never a traitor or a victim, and no deed kills them.
+    #[test]
+    fn the_realms_deeds_never_touch_colony_people() {
+        for seed in [3, 4, 5] {
+            let mut atlas = Atlas::generate(seed, ATLAS_SIZES[0]);
+            let rulers: Vec<PersonId> = atlas.factions.iter().filter_map(|f| f.ruler).collect();
+            let mine: Vec<PersonId> = (0..atlas.people.len() as PersonId)
+                .filter(|&p| {
+                    let person = atlas.people.get(p);
+                    person.alive()
+                        && !rulers.contains(&p)
+                        && matches!(person.home, Home::Town(_))
+                        && p % 2 == 0
+                })
+                .collect();
+            assert!(mine.len() > 10);
+            for (i, &p) in mine.iter().enumerate() {
+                if i % 2 == 0 {
+                    atlas.people.set_home(p, Home::Colony);
+                } else {
+                    atlas
+                        .people
+                        .resettle(p, atlas.people.get(p).home, Allegiance::Colony);
+                }
+            }
+            let from = atlas.people.history.len();
+            for _ in 0..40 {
+                atlas.people.year += 1;
+                year_of_deeds(&mut atlas, Vec::new());
+            }
+            for e in &atlas.people.history.entries()[from..] {
+                if let Happened::Betrayal {
+                    traitor, victim, ..
+                } = e.what
+                {
+                    assert!(!mine.contains(&traitor), "colony traitor, seed {seed}");
+                    assert!(!mine.contains(&victim), "colony victim, seed {seed}");
+                }
+            }
+            for &p in &mine {
+                assert!(atlas.people.get(p).alive(), "deeds killed {p}, seed {seed}");
+            }
+            assert!(atlas.people.history.len() > from, "no deeds ran");
+        }
+    }
+
+    fn empty(atlas: &mut Atlas, town: SettlementId) {
+        let year = atlas.people.year;
+        for p in atlas.people.living() {
+            let person = atlas.people.get(p);
+            if person.home == Home::Town(town) && person.stage(year) >= LifeStage::Adult {
+                atlas.people.end(p, crate::Gone::Died);
+            }
+        }
+    }
+
+    fn two_town_realm(atlas: &Atlas) -> (usize, SettlementId, SettlementId) {
+        let (realm, f) = atlas
+            .factions
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.towns.len() >= 2 && !f.is_warren())
+            .expect("a realm with two towns");
+        (realm, f.towns[0], f.towns[1])
+    }
+
+    #[test]
+    fn an_emptied_town_that_is_not_the_seat_falls_to_ruin() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let (realm, _, town) = two_town_realm(&atlas);
+        empty(&mut atlas, town);
+        let before = atlas.people.history.len();
+        let mut rng = year_rng(atlas.history_seed, atlas.people.year);
+        let mut realms = Realms::of(&mut atlas);
+        empty_towns(&mut realms, &mut rng);
+        assert!(!atlas.factions[realm].towns.contains(&town));
+        assert!(atlas.people.lore.is_ruin(town));
+        assert!(
+            atlas.people.history.entries()[before..]
+                .iter()
+                .any(|e| matches!(e.what, Happened::Ruined { place, .. } if place == town))
+        );
+    }
+
+    #[test]
+    fn an_emptied_seat_is_settled_from_another_town_and_never_ruined() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let (realm, seat, _) = two_town_realm(&atlas);
+        empty(&mut atlas, seat);
+        assert_eq!(atlas.factions[realm].towns[0], seat);
+        let mut rng = year_rng(atlas.history_seed, atlas.people.year);
+        let mut realms = Realms::of(&mut atlas);
+        empty_towns(&mut realms, &mut rng);
+        assert_eq!(atlas.factions[realm].towns[0], seat);
+        assert!(!atlas.people.lore.is_ruin(seat));
+    }
+
+    #[test]
+    fn a_single_town_realm_emptied_does_not_panic_or_ruin_its_seat() {
+        let (mut atlas, realm, f) = (0..40)
+            .find_map(|seed| {
+                let atlas = Atlas::generate(seed, ATLAS_SIZES[0]);
+                let (realm, f) = atlas
+                    .factions
+                    .iter()
+                    .enumerate()
+                    .find(|(_, f)| f.towns.len() == 1 && !f.is_warren())
+                    .map(|(i, f)| (i, f.towns[0]))?;
+                Some((atlas, realm, f))
+            })
+            .expect("a one-town realm");
+        empty(&mut atlas, f);
+        let mut rng = year_rng(atlas.history_seed, atlas.people.year);
+        let mut realms = Realms::of(&mut atlas);
+        empty_towns(&mut realms, &mut rng);
+        assert_eq!(atlas.factions[realm].towns, vec![f]);
+    }
+
+    #[test]
+    fn chaos_five_years_after_killing_a_ruler_and_a_town_is_calm_and_deterministic() {
+        let run = || {
+            let mut atlas = Atlas::generate(4, ATLAS_SIZES[0]);
+            let (realm, _, town) = two_town_realm(&atlas);
+            if let Some(r) = atlas.factions[realm].ruler {
+                atlas.people.end(r, crate::Gone::Died);
+            }
+            empty(&mut atlas, town);
+            for _ in 0..5 {
+                atlas.people.year += 1;
+                year_of_deeds(&mut atlas, Vec::new());
+            }
+            atlas
+        };
+        let (a, b) = (run(), run());
+        assert_eq!(a.people.history.len(), b.people.history.len());
+        assert_eq!(a.save_bytes(), b.save_bytes());
+    }
+}

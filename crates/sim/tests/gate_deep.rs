@@ -23,7 +23,7 @@ fn total(w: &World, f: impl Fn(&World, Pos) -> u8) -> u32 {
 }
 
 fn never_both(w: &World) {
-    for (&p, _) in w.magma() {
+    for &p in w.magma().keys() {
         assert_eq!(w.water_depth(p), 0, "water and magma on {p:?}");
     }
 }
