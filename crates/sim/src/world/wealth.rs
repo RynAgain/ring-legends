@@ -36,6 +36,8 @@ pub fn unit_value(material: MaterialId) -> u64 {
         m::APPLES | m::PEARS | m::HAY | m::MILK | m::EGGS => 1,
         m::WOOL | m::HIDE => 2,
         m::CLOTH | m::LEATHER => 4,
+        m::PAPER | m::INK => 3,
+        m::PARCHMENT | m::BINDING => 4,
         m::SUNROOT_SEED | m::DIMCAP_SEED | m::WOOD => 1,
         m::CURED | m::MEAL | m::BREW => 2,
         m::STONE | m::SANDSTONE | m::LIMESTONE | m::SHALE | m::SLATE => 1,
@@ -128,7 +130,8 @@ impl World {
                 | Furniture::CompostBin
                 | Furniture::Annex
                 | Furniture::Depot
-                | Furniture::OfferingPlace => 0,
+                | Furniture::OfferingPlace
+                | Furniture::Bookcase => 0,
             })
             .sum();
         goods + items + built

@@ -40,6 +40,8 @@ pub enum WorkshopKind {
     Loom,
     /// Cures hides into leather.
     Tannery,
+    /// Makes paper, parchment, ink and bindings, which books are made of.
+    Scriptorium,
 }
 
 /// What an order makes.
@@ -179,13 +181,20 @@ const TANNERY: &[Recipe] = &[
     Recipe::bulk(material::HIDE, 1, 70, material::LEATHER, 1),
     Recipe::item(material::LEATHER, 2, 80, ItemKind::Bed),
 ];
+const SCRIPTORIUM: &[Recipe] = &[
+    Recipe::bulk(material::HAY, 2, 60, material::PAPER, 2),
+    Recipe::bulk(material::WOOD, 2, 70, material::PAPER, 2),
+    Recipe::bulk(material::HIDE, 1, 70, material::PARCHMENT, 2),
+    Recipe::bulk(material::WOOD, 2, 60, material::INK, 2),
+    Recipe::bulk(material::LEATHER, 1, 60, material::BINDING, 2),
+];
 const BREWERY: &[Recipe] = &[
     Recipe::brew(material::SUNROOT, 2, 90, SUNROOT_BREW),
     Recipe::brew(material::DIMCAP, 2, 90, DIMCAP_BREW),
 ];
 
 impl WorkshopKind {
-    pub const ALL: [WorkshopKind; 11] = [
+    pub const ALL: [WorkshopKind; 12] = [
         WorkshopKind::Stonecutter,
         WorkshopKind::Smelter,
         WorkshopKind::Carpenter,
@@ -197,6 +206,7 @@ impl WorkshopKind {
         WorkshopKind::Mechanic,
         WorkshopKind::Loom,
         WorkshopKind::Tannery,
+        WorkshopKind::Scriptorium,
     ];
 
     /// What the workshop can make. The first is what a new one works.
@@ -213,6 +223,7 @@ impl WorkshopKind {
             WorkshopKind::Mechanic => MECHANIC,
             WorkshopKind::Loom => LOOM,
             WorkshopKind::Tannery => TANNERY,
+            WorkshopKind::Scriptorium => SCRIPTORIUM,
         }
     }
 
@@ -222,7 +233,8 @@ impl WorkshopKind {
             WorkshopKind::Butcher
             | WorkshopKind::Smokehouse
             | WorkshopKind::Mechanic
-            | WorkshopKind::Tannery => (1, 0),
+            | WorkshopKind::Tannery
+            | WorkshopKind::Scriptorium => (1, 0),
             _ => (1, 1),
         }
     }

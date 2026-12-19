@@ -146,6 +146,20 @@ impl Piece {
                     amount: 1,
                 },
             ],
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Scriptorium)) => &[
+                Part {
+                    materials: &[material::WOOD],
+                    amount: 3,
+                },
+                Part {
+                    materials: &[material::LEATHER],
+                    amount: 1,
+                },
+            ],
+            Piece::Furniture(Furniture::Bookcase) => &[Part {
+                materials: &[material::WOOD],
+                amount: 3,
+            }],
             Piece::Furniture(Furniture::Workshop(WorkshopKind::Brewery)) => &[Part {
                 materials: &[material::WOOD],
                 amount: 3,

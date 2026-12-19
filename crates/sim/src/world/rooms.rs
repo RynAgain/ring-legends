@@ -31,9 +31,22 @@ pub enum Furniture {
     Annex,
     /// Where a trade caravan waits. See [`super::trade`].
     Depot,
+    /// Shelves for books. See [`BOOKCASE_CAPACITY`].
+    Bookcase,
 }
 
+/// Books one bookcase holds.
+pub const BOOKCASE_CAPACITY: u16 = 10;
+
 impl Furniture {
+    /// Books the piece holds, 0 for pieces that are not shelves.
+    pub fn book_capacity(self) -> u16 {
+        match self {
+            Furniture::Bookcase => BOOKCASE_CAPACITY,
+            _ => 0,
+        }
+    }
+
     /// A number for each piece, for hashing.
     pub fn code(self) -> u64 {
         match self {
@@ -46,6 +59,7 @@ impl Furniture {
             Furniture::Annex => 104,
             Furniture::Depot => 105,
             Furniture::OfferingPlace => 106,
+            Furniture::Bookcase => 107,
         }
     }
 }
