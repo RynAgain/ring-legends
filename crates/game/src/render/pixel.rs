@@ -46,6 +46,7 @@ fn item_glyph(kind: ItemKind) -> [u8; 5] {
         ItemKind::Ladder => [0b10001, 0b11111, 0b10001, 0b11111, 0b10001],
         ItemKind::Drum => [0b01110, 0b11111, 0b10001, 0b10001, 0b01110],
         ItemKind::Pipe => [0b00001, 0b00010, 0b00100, 0b01000, 0b10000],
+        ItemKind::Book => [0b01110, 0b11011, 0b11011, 0b11011, 0b01110],
     }
 }
 

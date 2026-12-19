@@ -24,6 +24,8 @@ pub enum Subject {
     Artifact(u16),
     /// A megabeast, by its index in `Lore.beasts`.
     Beast(u16),
+    /// A book, by its id in `Lore.books`.
+    Book(u32),
     /// The player's colony.
     Colony,
 }
@@ -203,6 +205,18 @@ pub enum Happened {
         maker: PersonId,
         kind: ItemKind,
     },
+    BookWritten {
+        book: u32,
+        author: Option<PersonId>,
+    },
+    BookCopied {
+        book: u32,
+        original: u32,
+        copyist: Option<PersonId>,
+    },
+    BookDestroyed {
+        book: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -379,6 +393,19 @@ impl Happened {
                 ..
             } => who == Subject::Beast(beast) || place(p) || named.is_some_and(person),
             Happened::MasterworkMade { maker, .. } => who == Subject::Colony || person(maker),
+            Happened::BookWritten { book, author } => {
+                who == Subject::Book(book) || author.is_some_and(person)
+            }
+            Happened::BookCopied {
+                book,
+                original,
+                copyist,
+            } => {
+                who == Subject::Book(book)
+                    || who == Subject::Book(original)
+                    || copyist.is_some_and(person)
+            }
+            Happened::BookDestroyed { book } => who == Subject::Book(book),
         }
     }
 
@@ -466,6 +493,19 @@ impl Happened {
                 .chain(named.map(Person))
                 .collect(),
             Happened::MasterworkMade { maker, .. } => vec![Colony, Person(maker)],
+            Happened::BookWritten { book, author } => [Subject::Book(book)]
+                .into_iter()
+                .chain(author.map(Person))
+                .collect(),
+            Happened::BookCopied {
+                book,
+                original,
+                copyist,
+            } => [Subject::Book(book), Subject::Book(original)]
+                .into_iter()
+                .chain(copyist.map(Person))
+                .collect(),
+            Happened::BookDestroyed { book } => vec![Subject::Book(book)],
         }
     }
 }
@@ -912,9 +952,37 @@ impl Entry {
             Happened::MasterworkMade { maker, kind } => line
                 .person(names, maker, None)
                 .text(format!("made a masterwork {}.", kind.name())),
+            Happened::BookWritten { book, author } => {
+                let line = line.link(book_title(names, book), Subject::Book(book));
+                match author {
+                    Some(a) => line.text("was written by").person(names, a, None).text("."),
+                    None => line.text("was written."),
+                }
+            }
+            Happened::BookCopied {
+                book,
+                original,
+                copyist,
+            } => {
+                let line = line
+                    .link(book_title(names, book), Subject::Book(book))
+                    .text("was copied from")
+                    .link(book_title(names, original), Subject::Book(original));
+                match copyist {
+                    Some(c) => line.text("by").person(names, c, None).text("."),
+                    None => line.text("."),
+                }
+            }
+            Happened::BookDestroyed { book } => line
+                .link(book_title(names, book), Subject::Book(book))
+                .text("was destroyed."),
         }
         .0
     }
+}
+
+fn book_title(names: &Names, book: u32) -> String {
+    names.people.lore.books[book as usize].title.clone()
 }
 
 /// A sentence as one string.

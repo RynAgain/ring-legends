@@ -123,6 +123,8 @@ pub struct Lore {
     pub beasts: Vec<crate::beast::Megabeast>,
     /// Towns whose history visiting scholars have told the colony.
     pub taught: Vec<SettlementId>,
+    /// Every book ever written, by id. A destroyed book stays listed.
+    pub books: Vec<crate::Book>,
 }
 
 impl Lore {

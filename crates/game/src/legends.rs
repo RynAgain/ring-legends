@@ -102,7 +102,10 @@ pub fn group_of(what: &Happened) -> Group {
         Happened::ArtifactMade { .. }
         | Happened::ArtifactStolen { .. }
         | Happened::ArtifactLost { .. }
-        | Happened::MasterworkMade { .. } => Group::Works,
+        | Happened::MasterworkMade { .. }
+        | Happened::BookWritten { .. }
+        | Happened::BookCopied { .. }
+        | Happened::BookDestroyed { .. } => Group::Works,
         Happened::BeastWoke { .. } | Happened::BeastRavaged { .. } => Group::Beasts,
         Happened::Settled { .. }
         | Happened::Founded { .. }
@@ -639,6 +642,7 @@ fn head(page: Page, names: &Names, known: &Known) -> Vec<Row> {
         Page::Of(Subject::Artifact(a)) => {
             unknown(names.people.lore.artifacts[usize::from(a)].name.clone())
         }
+        Page::Of(Subject::Book(b)) => book_head(names, b),
         Page::Of(Subject::Colony) => vec![heading("The colony")],
     }
 }
@@ -692,6 +696,25 @@ fn artifact_rows(
         row.extend(found.into_iter().map(|i| artifact_link(names, i)));
         row
     })
+}
+
+fn book_head(names: &Names, id: u32) -> Vec<Row> {
+    let b = &names.people.lore.books[id as usize];
+    let mut made = vec![plain(format!("A {}", b.medium.name()))];
+    if let Some(author) = b.author {
+        made.push(plain("written by"));
+        made.push(person_link(names, author));
+    }
+    let n = b.contents.len();
+    made.push(plain(format!(
+        ", {n} {}.",
+        if n == 1 { "entry" } else { "entries" }
+    )));
+    let mut rows = vec![heading(b.title.clone()), made];
+    if b.destroyed {
+        rows.push(vec![plain("Destroyed.")]);
+    }
+    rows
 }
 
 fn artifact_head(names: &Names, id: u16) -> Vec<Row> {

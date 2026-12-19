@@ -2,6 +2,7 @@
 //! the player"): the history viewer and the engravings both draw only on
 //! this.
 
+use crate::book::{Book, BookId, Knowledge};
 use crate::history::{Entry, Names, Subject};
 use crate::people::Home;
 use crate::people::PersonId;
@@ -12,7 +13,8 @@ use crate::settlement::{FactionId, SettlementId};
 /// people and their kin (parents, partners, children, siblings), the
 /// places those kin live in and the places the colony has dealt with
 /// (raids, treaties), the realms of those places, and the rulers and seats
-/// of those realms. Books and rumours will widen this (see 04).
+/// of those realms. Books widen it through `learn_from_book`; rumours will
+/// too (see 04).
 pub struct Known {
     pub all: bool,
     pub colony: bool,
@@ -21,6 +23,9 @@ pub struct Known {
     realms: Vec<bool>,
     artifacts: Vec<bool>,
     beasts: Vec<bool>,
+    /// What each book taught, so a reader can tell where a thing was
+    /// learned. Kept in the order it was learned.
+    pub learned_from_books: Vec<(BookId, Knowledge)>,
 }
 
 impl Known {
@@ -33,6 +38,7 @@ impl Known {
             realms: vec![false; names.factions.len()],
             artifacts: vec![false; names.people.lore.artifacts.len()],
             beasts: vec![false; names.people.lore.beasts.len()],
+            learned_from_books: Vec::new(),
         };
         if colony {
             known.learn_people(names);
@@ -41,6 +47,44 @@ impl Known {
             known.learn_artifacts(names);
         }
         known
+    }
+
+    /// Reads a whole book: every history entry it holds is told, with the
+    /// people, places, realms, works and beasts it names, and a map entry
+    /// opens its site. Lore, belief and arcane entries are only noted for
+    /// now; nothing reads books yet.
+    pub fn learn_from_book(&mut self, names: &Names, id: BookId, book: &Book) {
+        for &what in &book.contents {
+            if !self.learned_from_books.contains(&(id, what)) {
+                self.learned_from_books.push((id, what));
+            }
+            match what {
+                Knowledge::History(i) => self.learn_entry(names, i as usize),
+                Knowledge::Map(town) => self.learn_town(names, town),
+                Knowledge::Lore(_) | Knowledge::Belief(_) | Knowledge::Arcane(_) => {}
+            }
+        }
+    }
+
+    fn learn_entry(&mut self, names: &Names, index: usize) {
+        let Some(entry) = names.people.history.entries().get(index) else {
+            return;
+        };
+        for subject in entry.what.subjects() {
+            match subject {
+                Subject::Person(p) => self.people[p as usize] = true,
+                Subject::Place(p) => self.learn_town(names, p),
+                Subject::Realm(f) => self.realms[usize::from(f)] = true,
+                Subject::Artifact(a) => self.artifacts[usize::from(a)] = true,
+                Subject::Beast(b) => self.beasts[usize::from(b)] = true,
+                Subject::Book(_) | Subject::Colony => {}
+            }
+        }
+    }
+
+    fn learn_town(&mut self, names: &Names, town: crate::settlement::SettlementId) {
+        self.places[usize::from(town)] = true;
+        self.realms[usize::from(names.settlements[usize::from(town)].faction)] = true;
     }
 
     fn learn_people(&mut self, names: &Names) {
