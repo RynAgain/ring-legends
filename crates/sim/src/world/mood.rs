@@ -19,10 +19,12 @@ const MOOD_PERIOD: u64 = 25;
 /// Most thoughts a citizen keeps; the oldest go first.
 const MAX_THOUGHTS: usize = 12;
 /// How far from a death a citizen sees it.
-const WITNESS_RANGE: i32 = 12;
+pub(super) const WITNESS_RANGE: i32 = 12;
 /// How far a tantrum reaches for something to break.
 const SMASH_RANGE: i32 = 6;
 const SULK_TICKS: u16 = 150;
+/// Chance a citizen who starts sulking steals as well.
+const THEFT_CHANCE: f32 = 0.2;
 
 pub const STRESS_MAX: u16 = 1_000;
 /// From here on work goes slower.
@@ -53,6 +55,8 @@ pub enum ThoughtKind {
     KinDied,
     SoakedInRain,
     Cold,
+    /// Held in a cell.
+    Jailed,
 }
 
 impl ThoughtKind {
@@ -73,6 +77,7 @@ impl ThoughtKind {
             ThoughtKind::FriendDied => -8,
             ThoughtKind::KinDied => -12,
             ThoughtKind::SoakedInRain | ThoughtKind::Cold => -1,
+            ThoughtKind::Jailed => -4,
         }
     }
 
@@ -112,6 +117,7 @@ impl ThoughtKind {
             ThoughtKind::KinDied => "mourning family",
             ThoughtKind::SoakedInRain => "soaked by the rain",
             ThoughtKind::Cold => "cold in the snow",
+            ThoughtKind::Jailed => "locked in a cell",
         }
     }
 }
@@ -335,6 +341,9 @@ impl World {
         if c.body.hurt() || c.body.needs_care() {
             c.feelings.think(ThoughtKind::Hurt, now);
         }
+        if c.jail.is_some() {
+            c.feelings.think(ThoughtKind::Jailed, now);
+        }
         c.feelings.thoughts.retain(|t| t.until > now);
     }
 
@@ -362,6 +371,9 @@ impl World {
         } else if f.frayed() && f.sulk == 0 && rng.chance(0.25) {
             f.sulk = SULK_TICKS;
             self.abandon(cid);
+            if rng.chance(THEFT_CHANCE) {
+                self.steal(cid);
+            }
         }
     }
 
@@ -386,6 +398,8 @@ impl World {
             .map(|(&p, &f)| (p, f));
         if let Some((p, _)) = target {
             self.drop_furniture(p);
+        } else {
+            self.strike_nearest(cid);
         }
         self.events.push(Event::Tantrum {
             citizen: cid,

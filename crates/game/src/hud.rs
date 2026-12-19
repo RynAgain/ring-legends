@@ -603,6 +603,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (ZoneKind::Dormitory, _) => ", dormitory",
             (ZoneKind::Hospital, _) => ", hospital",
             (ZoneKind::Pasture, _) => ", pasture",
+            (ZoneKind::Jail, _) => ", jail cells",
         };
     } else if world.furniture().get(&p) == Some(&Furniture::Bed) {
         s += " (not in a bedroom or dormitory, so unused)";

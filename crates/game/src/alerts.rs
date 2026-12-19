@@ -45,6 +45,8 @@ pub enum Kind {
     Broke,
     /// A post lost its holder.
     PostEmpty,
+    /// A crime done, solved or judged.
+    Crime,
     /// Miners broke into a cavern.
     Cavern,
     /// A deed in a town the colony knows, heard from afar.
@@ -57,7 +59,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 14] = [
+    pub const ALL: [Kind; 15] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::RaidLeft,
@@ -67,6 +69,7 @@ impl Kind {
         Kind::Death,
         Kind::Broke,
         Kind::PostEmpty,
+        Kind::Crime,
         Kind::Cavern,
         Kind::Afar,
         Kind::Needs,
@@ -96,6 +99,7 @@ impl Kind {
             Kind::Death => "Deaths",
             Kind::Broke => "Breakdowns",
             Kind::PostEmpty => "Post empty",
+            Kind::Crime => "Crimes",
             Kind::Cavern => "Caverns",
             Kind::Afar => "Word from afar",
             Kind::Needs => "Needs",
@@ -449,6 +453,26 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             ),
             None,
         ),
+        Event::CrimeCommitted { kind, at, .. } => (
+            Kind::Crime,
+            format!("{} done by someone unknown", kind.name()),
+            Some(at),
+        ),
+        Event::CrimeSolved { .. } => (
+            Kind::Crime,
+            "The sheriff named a culprit; the Justice panel awaits your word".to_owned(),
+            None,
+        ),
+        Event::Sentenced { verdict, .. } => (
+            Kind::Crime,
+            match verdict {
+                sim::Verdict::Jail(days) => format!("A culprit was jailed for {days} days"),
+                sim::Verdict::Exile => "A culprit was exiled".to_owned(),
+                sim::Verdict::Pardon => "A culprit was pardoned".to_owned(),
+            },
+            None,
+        ),
+        Event::Released { .. } => (Kind::Crime, "A prisoner was released".to_owned(), None),
         Event::CitizenSpiritedAway { at, .. } => (Kind::Death, SPIRITED.to_owned(), Some(at)),
         Event::Tantrum { at, broke, .. } => (
             Kind::Broke,

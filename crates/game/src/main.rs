@@ -194,6 +194,7 @@ impl Tool {
             Tool::Zone(Some(ZoneKind::Dormitory)) => "Zone: dormitory",
             Tool::Zone(Some(ZoneKind::Hospital)) => "Zone: hospital",
             Tool::Zone(Some(ZoneKind::Pasture)) => "Zone: pasture",
+            Tool::Zone(Some(ZoneKind::Jail)) => "Zone: jail",
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
             Tool::Fell(false) => "Unmark trees",
@@ -235,7 +236,8 @@ impl Tool {
             Some(ZoneKind::Bedroom) => Some(ZoneKind::Dormitory),
             Some(ZoneKind::Dormitory) => Some(ZoneKind::Hospital),
             Some(ZoneKind::Hospital) => Some(ZoneKind::Pasture),
-            Some(ZoneKind::Pasture) => None,
+            Some(ZoneKind::Pasture) => Some(ZoneKind::Jail),
+            Some(ZoneKind::Jail) => None,
             None => Some(ZoneKind::Bedroom),
         }
     }
@@ -295,6 +297,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(Some(ZoneKind::Dormitory)), "Dormitory"),
             (Tool::Zone(Some(ZoneKind::Hospital)), "Hospital"),
             (Tool::Zone(Some(ZoneKind::Pasture)), "Pasture"),
+            (Tool::Zone(Some(ZoneKind::Jail)), "Jail"),
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot"),
             (Tool::Farm(false), "Clear farm plot"),
@@ -454,6 +457,8 @@ enum Panel {
     Burrows,
     /// The colony's posts, their holders, and who to appoint.
     Posts,
+    /// Crimes, who did them, and what to do with the culprit.
+    Justice,
     /// The caravan at the depot: its goods, yours, and the offer.
     Trade,
     /// The world's history, by year, with names that open pages.
@@ -685,7 +690,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 52] = [
+const KEYS: [(When, KeyCode, Action, &str); 53] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -805,6 +810,12 @@ const KEYS: [(When, KeyCode, Action, &str); 52] = [
         KeyCode::Digit4,
         Action::Panel(Panel::Posts),
         "Show or hide the posts: leader, manager and the rest",
+    ),
+    (
+        When::Always,
+        KeyCode::Digit6,
+        Action::Panel(Panel::Justice),
+        "Show or hide justice: crimes, culprits and what to do with them",
     ),
     (
         When::Always,
@@ -1130,6 +1141,10 @@ enum Action {
     Appoint(Post, CitizenId),
     /// Empties a post.
     Dismiss(Post),
+    /// Picks the crime the justice panel shows.
+    PickCrime(u32),
+    /// Passes judgement on a crime's culprit.
+    Sentence(u32, sim::Verdict),
     /// Adds or takes back a lot of goods in the trade offer.
     TradeLot(sim::TradeSide, sim::MaterialId, bool),
     /// Takes everything off the trade table.
@@ -1409,6 +1424,8 @@ struct View {
     burrow: Option<u32>,
     /// The post the posts panel appoints to.
     post: Option<Post>,
+    /// The crime the justice panel shows.
+    crime: Option<u32>,
     editing: Option<Field>,
     typed: String,
     /// Text entry used this frame's keys, so hotkeys ignore them.
@@ -1695,6 +1712,7 @@ impl View {
             }
             Action::PickBurrow(id) => self.burrow = Some(id),
             Action::PickPost(post) => self.post = Some(post),
+            Action::PickCrime(id) => self.crime = Some(id),
             Action::ZoomIn => self.zoom_notches += 1.0,
             Action::ZoomOut => self.zoom_notches -= 1.0,
             Action::LevelUp | Action::LevelDown => {}
@@ -1715,6 +1733,7 @@ impl View {
             | Action::CycleBurrow(_)
             | Action::Appoint(..)
             | Action::Dismiss(_)
+            | Action::Sentence(..)
             | Action::TradeLot(..)
             | Action::TradeClear
             | Action::TradeAccept
@@ -1793,6 +1812,7 @@ impl View {
             Action::WorkCell(citizen, labor) => work_cell_command(world, citizen, labor),
             Action::Appoint(post, citizen) => Some(Command::Appoint { post, citizen }),
             Action::Dismiss(post) => Some(Command::Dismiss { post }),
+            Action::Sentence(crime, verdict) => Some(Command::Sentence { crime, verdict }),
             Action::TradeLot(side, material, add) => Some(Command::TradeLot {
                 side,
                 material,
@@ -2009,6 +2029,7 @@ impl View {
             Action::SelectCitizen(id) => self.selected == Some(id),
             Action::PickBurrow(id) => self.burrow == Some(id),
             Action::PickPost(post) => self.post == Some(post),
+            Action::PickCrime(id) => self.crime == Some(id),
             Action::ToggleBlueprint => self.blueprint,
             Action::ToggleBrush => self.brush,
             Action::Edit(field) => self.editing == Some(field),
@@ -2047,6 +2068,7 @@ impl View {
             | Action::CycleBurrow(_)
             | Action::Appoint(..)
             | Action::Dismiss(_)
+            | Action::Sentence(..)
             | Action::TradeLot(..)
             | Action::TradeClear
             | Action::TradeAccept
@@ -2696,6 +2718,7 @@ fn panel_buttons() -> Vec<(Action, &'static str)> {
         (Action::Panel(Panel::Work), "Work"),
         (Action::Panel(Panel::Burrows), "Burrows"),
         (Action::Panel(Panel::Posts), "Posts"),
+        (Action::Panel(Panel::Justice), "Justice"),
         (Action::Panel(Panel::Trade), "Trade"),
         (Action::Panel(Panel::History), "History"),
         (Action::Panel(Panel::News), "News"),
@@ -2823,6 +2846,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         painted: None,
         burrow: None,
         post: None,
+        crime: None,
         editing: None,
         typed: String::new(),
         keys_taken: false,
@@ -4976,8 +5000,10 @@ fn hud(
             | Action::NewBurrow
             | Action::PickBurrow(_)
             | Action::PickPost(_)
+            | Action::PickCrime(_)
             | Action::Appoint(..)
             | Action::Dismiss(_)
+            | Action::Sentence(..)
             | Action::TradeLot(..)
             | Action::TradeClear
             | Action::TradeAccept
@@ -5305,6 +5331,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         Panel::Work => work_lines(&sim.world),
         Panel::Burrows => burrow_lines(&sim.world),
         Panel::Posts => post_lines(&sim.world),
+        Panel::Justice => rows_as_lines(justice_rows(&sim.world, None)),
         Panel::Trade => rows_as_lines(trade_rows(&sim.world)),
         Panel::History => Vec::new(),
         Panel::News => news_lines(&sim.watch),
@@ -5433,6 +5460,7 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             Some(Panel::Work) => return work_rows(&sim.world),
             Some(Panel::Burrows) => return burrow_rows(&sim.world, view.burrow),
             Some(Panel::Posts) => return post_rows(&sim.world, view.post),
+            Some(Panel::Justice) => return justice_rows(&sim.world, view.crime),
             Some(Panel::Trade) => return trade_rows(&sim.world),
             Some(Panel::History) => return history_rows(&sim.world, view),
             Some(Panel::News) => return news_rows(&sim.watch),
@@ -5636,6 +5664,127 @@ fn post_rows(world: &World, picked: Option<Post>) -> Vec<PanelRow> {
             format!("{}{held}", hud::citizen_name(world, c)),
         )]);
     }
+    rows
+}
+
+/// Each crime, newest first, then the one picked with its evidence and
+/// the verdicts open for it, each with what it does.
+fn justice_rows(world: &World, picked: Option<u32>) -> Vec<PanelRow> {
+    let mut rows: Vec<PanelRow> = vec![vec![(None, "Justice (6)".to_string())]];
+    let crimes = world.crimes();
+    if crimes.is_empty() {
+        rows.push(vec![(None, "No crimes".to_string())]);
+    }
+    let current = picked
+        .filter(|&id| crimes.iter().any(|c| c.id == id))
+        .or_else(|| crimes.last().map(|c| c.id));
+    for c in crimes.iter().rev() {
+        let mark = if current == Some(c.id) { "> " } else { "" };
+        let who = if c.solved {
+            c.culprit_name.as_str()
+        } else {
+            "unsolved"
+        };
+        rows.push(vec![(
+            Some(Action::PickCrime(c.id)),
+            format!(
+                "{mark}Day {} {}: {who}, {}",
+                c.tick / sim::DAY_TICKS + 1,
+                c.kind.name(),
+                crime_state(c)
+            ),
+        )]);
+    }
+    if let Some(c) = crimes.iter().find(|c| Some(c.id) == current) {
+        rows.extend(crime_rows(world, c));
+    }
+    let mut held: Vec<_> = world
+        .citizens()
+        .iter()
+        .filter_map(|(id, c)| c.jail.map(|j| (id, c, j)))
+        .collect();
+    held.sort_by_key(|(_, c, _)| c.arrived);
+    for (id, c, j) in held {
+        let days = j
+            .until
+            .saturating_sub(world.tick())
+            .div_ceil(sim::DAY_TICKS);
+        rows.push(vec![(
+            Some(Action::SelectCitizen(id)),
+            format!("Jailed: {}, {days} days left", hud::citizen_name(world, c)),
+        )]);
+    }
+    rows
+}
+
+fn crime_state(c: &sim::Crime) -> String {
+    match c.fate {
+        Some(sim::Fate::Jailed(d)) => format!("jailed {d} days"),
+        Some(sim::Fate::Exiled) => "exiled".to_string(),
+        Some(sim::Fate::Pardoned) => "pardoned".to_string(),
+        Some(sim::Fate::Gone) => "culprit gone".to_string(),
+        None if c.solved => "awaiting your word".to_string(),
+        None => "open".to_string(),
+    }
+}
+
+/// Evidence and verdict buttons for one crime.
+fn crime_rows(world: &World, c: &sim::Crime) -> Vec<PanelRow> {
+    let mut rows: Vec<PanelRow> = Vec::new();
+    if let Some(victim) = &c.victim {
+        rows.push(vec![(None, format!("Victim: {victim}"))]);
+    }
+    rows.push(vec![(
+        None,
+        if c.witnesses.is_empty() {
+            "Seen by no one".to_string()
+        } else {
+            format!("Seen by {}", c.witnesses.join(", "))
+        },
+    )]);
+    if !c.solved {
+        let line = if world.has_post(Post::Sheriff) {
+            "The sheriff is investigating"
+        } else {
+            "Appoint a sheriff to name the culprit"
+        };
+        rows.push(vec![(None, line.to_string())]);
+        return rows;
+    }
+    rows.push(vec![(None, format!("Culprit: {}", c.culprit_name))]);
+    if !c.awaiting() {
+        return rows;
+    }
+    let cells = world
+        .citizens()
+        .get(c.culprit)
+        .map_or(0, |cit| world.free_cells(cit.pos).len());
+    for days in sim::JAIL_CHOICES {
+        rows.push(vec![
+            (
+                (cells > 0).then_some(Action::Sentence(c.id, sim::Verdict::Jail(days))),
+                format!("Jail {days} days"),
+            ),
+            (
+                None,
+                format!("held in a cell, unhappy there; {cells} free cells"),
+            ),
+        ]);
+    }
+    rows.push(vec![
+        (
+            Some(Action::Sentence(c.id, sim::Verdict::Exile)),
+            "Exile".to_string(),
+        ),
+        (None, "leaves the colony for good".to_string()),
+    ]);
+    rows.push(vec![
+        (
+            Some(Action::Sentence(c.id, sim::Verdict::Pardon)),
+            "Pardon".to_string(),
+        ),
+        (None, "no punishment, the matter is closed".to_string()),
+    ]);
     rows
 }
 
@@ -7770,6 +7919,7 @@ mod tests {
             painted: None,
             burrow: None,
             post: None,
+            crime: None,
             editing: None,
             typed: String::new(),
             keys_taken: false,

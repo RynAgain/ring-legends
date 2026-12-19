@@ -134,6 +134,7 @@ impl World {
             perch: None,
             feelings: Feelings::default(),
             bonds: Bonds::default(),
+            jail: None,
         });
         self.spawned += 1;
         self.reach_version += 1;
@@ -367,7 +368,8 @@ impl World {
             self.events.push(Event::SettlersTurnedBack);
             return;
         };
-        let taken: Vec<PersonId> = self.citizens.iter().filter_map(|(_, c)| c.person).collect();
+        let mut taken: Vec<PersonId> = self.citizens.iter().filter_map(|(_, c)| c.person).collect();
+        taken.extend(&self.exiled);
         let party = self.people.party(usize::from(count), &mut rng, &taken);
         for i in 0..usize::from(count) {
             let citizen = self.add_citizen(at, party.get(i).copied());
