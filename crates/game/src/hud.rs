@@ -235,6 +235,12 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
     } else {
         String::new()
     };
+    let who = if c.languages.is_empty() {
+        who
+    } else {
+        let tongues: Vec<&str> = c.languages.iter().map(|f| f.name()).collect();
+        format!("{who}. Speaks: {}", tongues.join(", "))
+    };
     Some(Card {
         name: citizen_name(world, c),
         who,

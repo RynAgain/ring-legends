@@ -9,10 +9,14 @@ use std::collections::BTreeSet;
 use super::mood::ThoughtKind;
 use super::{CitizenId, ItemKind, World, ZoneId, ZoneKind};
 use crate::atlas::hash;
-use crate::{BookId, DAY_TICKS, Folk, Labors, LifeStage, Pos};
+use crate::{BookId, DAY_TICKS, Folk, Happened, Labors, LifeStage, Pos, YEAR_TICKS};
 
 /// Ticks between one reading and the wish for another.
 pub const READ_EVERY: u64 = 2 * DAY_TICKS;
+/// Ticks in the colony before a citizen learns another folk's tongue.
+pub const LEARN_AFTER: u64 = 2 * YEAR_TICKS;
+/// Citizens of another folk needed to learn from.
+pub const LEARN_BESIDE: usize = 3;
 /// Ticks spent reading one book.
 pub const READ_TICKS: u16 = 600;
 /// A library's value stops growing here.
@@ -106,11 +110,53 @@ impl World {
     /// Whether the citizen can read a book in `language`: their own
     /// folk's tongue. Learned tongues would be added here.
     pub fn reads(&self, cid: CitizenId, language: Folk) -> bool {
-        self.citizens
-            .get(cid)
-            .and_then(|c| c.person)
-            .map_or(Folk::Men, |p| self.people.get(p).folk)
-            == language
+        let Some(c) = self.citizens.get(cid) else {
+            return false;
+        };
+        let own = c.person.map_or(Folk::Men, |p| self.people.get(p).folk);
+        own == language || c.languages.contains(&language)
+    }
+
+    /// Once a day an adult of two years in the colony learns the tongue
+    /// of any other folk with `LEARN_BESIDE` citizens in it.
+    pub(super) fn learn_tongues(&mut self) {
+        if self.tick % DAY_TICKS != 29 {
+            return;
+        }
+        let mut count = [0usize; Folk::ALL.len()];
+        for (_, c) in self.citizens.iter() {
+            if let Some(p) = c.person {
+                let folk = self.people.get(p).folk;
+                if let Some(i) = Folk::ALL.iter().position(|&f| f == folk) {
+                    count[i] += 1;
+                }
+            }
+        }
+        let ids: Vec<CitizenId> = self.citizens.iter().map(|(id, _)| id).collect();
+        for cid in ids {
+            let c = self.citizens.get(cid).expect("live");
+            let Some(person) = c.person else {
+                continue;
+            };
+            if self.stage_of(cid) < LifeStage::Adult
+                || self.tick.saturating_sub(c.joined) < LEARN_AFTER
+            {
+                continue;
+            }
+            let own = self.people.get(person).folk;
+            let next = Folk::ALL
+                .iter()
+                .enumerate()
+                .find(|&(i, &f)| f != own && count[i] >= LEARN_BESIDE && !c.languages.contains(&f));
+            if let Some((_, &folk)) = next {
+                self.citizens
+                    .get_mut(cid)
+                    .expect("live")
+                    .languages
+                    .push(folk);
+                self.chronicle(Happened::TongueLearned { who: person, folk });
+            }
+        }
     }
 
     /// Whether any citizen can read `language`.
