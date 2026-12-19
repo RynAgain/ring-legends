@@ -242,6 +242,7 @@ impl World {
         self.forget_crafter(cid);
         let citizen = self.citizens.remove(cid).expect("live");
         if let Some(person) = citizen.person {
+            self.mourned.push((cid, person));
             self.people.end(person, Gone::Died);
         }
         self.reach_version += 1;

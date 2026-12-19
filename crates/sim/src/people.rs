@@ -964,6 +964,17 @@ impl Register {
         p.alive() && !p.demon && p.partner.is_none() && p.age(self.year) >= p.folk.pairing_age()
     }
 
+    /// Parent, child, sibling or partner.
+    pub fn direct_kin(&self, a: PersonId, b: PersonId) -> bool {
+        let (pa, pb) = (&self.people[a as usize], &self.people[b as usize]);
+        let shared = |x: Option<PersonId>, y: Option<PersonId>| x.is_some() && x == y;
+        pa.partner == Some(b)
+            || pa.parents().any(|p| p == b)
+            || pb.parents().any(|p| p == a)
+            || shared(pa.mother, pb.mother)
+            || shared(pa.father, pb.father)
+    }
+
     /// Both single and not close kin.
     pub fn can_pair(&self, a: PersonId, b: PersonId) -> bool {
         a != b && self.single(a) && self.single(b) && !self.close_kin(a, b)

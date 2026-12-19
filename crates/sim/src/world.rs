@@ -1,5 +1,6 @@
 mod animals;
 mod body;
+mod bonds;
 mod build;
 mod burrow;
 mod climb;
@@ -51,6 +52,7 @@ pub use animals::{
     PASTURE_RANGE, Species, THINK_PERIOD, WILD_CAP,
 };
 pub use body::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
+pub use bonds::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
 pub use build::{
     BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, ItemFetch, Part, Piece, Site,
 };
@@ -173,6 +175,8 @@ pub struct Citizen {
     pub perch: Option<Perch>,
     /// Thoughts, stress and sulking; see [`mood`].
     pub feelings: Feelings,
+    /// Friends and rivals; see [`bonds`].
+    pub bonds: Bonds,
 }
 
 /// A child on the way.
@@ -469,6 +473,9 @@ pub struct World {
     applying: Vec<Command>,
     #[serde(skip)]
     events: Vec<Event>,
+    /// Who died this step, for grief; read and cleared by the mood pass.
+    #[serde(skip)]
+    mourned: Vec<(CitizenId, PersonId)>,
     #[serde(skip)]
     search: Search,
     #[serde(skip)]
@@ -567,6 +574,7 @@ impl World {
             pending: Vec::new(),
             applying: Vec::new(),
             events: Vec::new(),
+            mourned: Vec::new(),
             search,
             reach,
             reach_version: 0,
@@ -1913,6 +1921,10 @@ impl World {
             for t in &c.feelings.thoughts {
                 h.write(t.kind as u64);
                 h.write(t.until);
+            }
+            for b in &c.bonds.list {
+                h.write(u64::from(b.other));
+                h.write(b.score as u64);
             }
             h.write(u64::from(c.arrived));
             h.write(c.person.map_or(u64::MAX, u64::from));
