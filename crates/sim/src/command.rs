@@ -362,6 +362,17 @@ pub enum Command {
     PlanFloor {
         area: Area,
     },
+    /// Plans a stair of blocks or planks on every free floor tile of the
+    /// area, and on open tiles directly above a stair, so a flight can be
+    /// raised a level at a time.
+    PlanStair {
+        area: Area,
+    },
+    /// Plans a ramp of blocks or planks on every free floor tile of the
+    /// area that has open space above it.
+    PlanRamp {
+        area: Area,
+    },
     /// Puts a lever, bridge or spike trap down at once on every tile of
     /// the area it fits, for testing and embarking.
     PlaceMechanism {
