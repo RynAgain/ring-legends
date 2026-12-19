@@ -541,6 +541,13 @@ pub enum Command {
         facing: u8,
         safety: bool,
     },
+    /// Turns the ballista at `at` to its next side when `turn`, and holds
+    /// or frees the fire of the engine.
+    SetEngine {
+        at: Pos,
+        turn: bool,
+        hold_fire: bool,
+    },
     /// Sets how many orders the workshop at `at` still has to make.
     SetOrders {
         at: Pos,

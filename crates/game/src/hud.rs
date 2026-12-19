@@ -902,6 +902,7 @@ pub(crate) enum SitePage {
     Workshop(Pos),
     Lever(Pos),
     Piston(Pos),
+    Engine(Pos),
     Bedroom(sim::ZoneId),
     Library(sim::ZoneId),
     Book(sim::BookId),

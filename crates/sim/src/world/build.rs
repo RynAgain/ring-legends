@@ -187,6 +187,27 @@ impl Piece {
                 materials: BED_STUFF,
                 amount: 2,
             }],
+            // Beams of wood with a metal fitting a unit of metal each.
+            Piece::Furniture(Furniture::Ballista) => &[
+                Part {
+                    materials: &[material::WOOD],
+                    amount: 6,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 2,
+                },
+            ],
+            Piece::Furniture(Furniture::Catapult) => &[
+                Part {
+                    materials: &[material::WOOD],
+                    amount: 8,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 1,
+                },
+            ],
             Piece::Furniture(Furniture::OfferingPlace) => &[Part {
                 materials: ROUGH,
                 amount: 1,
@@ -877,6 +898,7 @@ impl World {
                         self.furniture.insert(build.site, furniture);
                         self.add_workshop(build.site, furniture);
                         self.add_bin(build.site, furniture);
+                        self.add_engine(build.site, furniture);
                         if let Some(item) = item {
                             self.placed.insert(build.site, item);
                         }

@@ -61,10 +61,12 @@ pub enum ItemKind {
     /// item, made one to an order.
     Arrow,
     Bolt,
+    /// Ammunition for a ballista. See [`super::engines`].
+    BallistaBolt,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 21] = [
+    pub const ALL: [ItemKind; 22] = [
         ItemKind::Chair,
         ItemKind::Table,
         ItemKind::Bed,
@@ -86,6 +88,7 @@ impl ItemKind {
         ItemKind::Greaves,
         ItemKind::Arrow,
         ItemKind::Bolt,
+        ItemKind::BallistaBolt,
     ];
 
     pub fn name(self) -> &'static str {
@@ -111,6 +114,7 @@ impl ItemKind {
             ItemKind::Greaves => "greaves",
             ItemKind::Arrow => "arrow",
             ItemKind::Bolt => "bolt",
+            ItemKind::BallistaBolt => "ballista bolt",
         }
     }
 

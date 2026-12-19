@@ -135,7 +135,9 @@ impl World {
                 | Furniture::Bookcase
                 | Furniture::WeaponRack
                 | Furniture::ArmorStand
-                | Furniture::ArcheryTarget => 0,
+                | Furniture::ArcheryTarget
+                | Furniture::Ballista
+                | Furniture::Catapult => 0,
             })
             .sum();
         goods + items + built

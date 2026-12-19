@@ -728,6 +728,12 @@ impl World {
                 }
             }
         }
+        for (_, c) in self.citizens.iter() {
+            let Some(k) = c.crew else { continue };
+            if !k.carrying && k.item.is_none() {
+                expect.entry(k.from).or_default().0 += 1;
+            }
+        }
         for (&p, pile) in &self.piles {
             let (reserved, incoming) = expect.get(&p).copied().unwrap_or_default();
             if pile.idle()

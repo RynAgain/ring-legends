@@ -43,6 +43,7 @@ pub(crate) fn site_page_lines(world: &World, view: &View, page: hud::SitePage) -
         hud::SitePage::Workshop(at) => workshop_page(world, view, at),
         hud::SitePage::Lever(at) => lever_page(world, view, at),
         hud::SitePage::Piston(at) => piston_page(world, at),
+        hud::SitePage::Engine(at) => engine_page(world, at),
         hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
         hud::SitePage::Library(zone) => library_page(world, zone),
         hud::SitePage::Book(book) => book_page(world, book),
@@ -115,6 +116,26 @@ fn lever_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
             ),
         ));
     }
+    lines
+}
+
+fn engine_page(world: &World, at: Pos) -> Vec<PanelLine> {
+    let Some(e) = world.engines().get(&at) else {
+        return Vec::new();
+    };
+    let edit = |edit: EngineEdit, label: String| (Some(Action::Engine(at, edit)), label);
+    let mut lines = vec![
+        (None, e.kind.name().to_string()),
+        (None, world.engine_status(at).to_string()),
+    ];
+    if e.kind == sim::EngineKind::Ballista {
+        let side = ["east", "west", "south", "north"][usize::from(e.facing % 4)];
+        lines.push(edit(EngineEdit::Turn, format!("Facing: {side}")));
+    }
+    lines.push(edit(
+        EngineEdit::Hold,
+        format!("Hold fire: {}", if e.hold_fire { "on" } else { "off" }),
+    ));
     lines
 }
 
