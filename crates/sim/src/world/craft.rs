@@ -315,6 +315,9 @@ pub struct Workshop {
     /// Input brought for the current order.
     pub held: u16,
     pub worker: Option<CitizenId>,
+    /// The crafter this bench is their workplace, given by housing. It
+    /// only anchors where they live near; anyone allowed may still work it.
+    pub owner: Option<CitizenId>,
     pub progress: u32,
     /// The citizens who may work here. Empty lets in every crafter.
     pub allowed: BTreeSet<CitizenId>,
@@ -368,6 +371,7 @@ impl Workshop {
             orders: 0,
             held: 0,
             worker: None,
+            owner: None,
             progress: 0,
             allowed: BTreeSet::new(),
             take_from: BTreeSet::new(),

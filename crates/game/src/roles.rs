@@ -37,6 +37,8 @@ pub enum Edit {
     Add(RoleId),
     Burrow(Option<u32>),
     FreeBeds,
+    /// Holds everyone in the bulk set out of housing, or lets them in.
+    NoHousing(bool),
 }
 
 impl Edit {
@@ -67,7 +69,7 @@ impl State {
                 }
             }
             Edit::AllIdle => self.bulk = pick(world, |_, c| c.idle()),
-            Edit::NoBed => self.bulk = pick(world, |id, _| world.bedroom_of(id).is_none()),
+            Edit::NoBed => self.bulk = pick(world, |id, _| world.sleeps_in(id).is_none()),
             Edit::Clear => self.bulk.clear(),
             _ => {}
         }
@@ -139,6 +141,10 @@ pub fn command(world: &World, state: &State, edit: Edit) -> Option<Command> {
         }),
         Edit::FreeBeds => some(Command::FreeBedrooms {
             citizens: citizens.clone(),
+        }),
+        Edit::NoHousing(flag) => some(Command::SetNoHousing {
+            citizens: citizens.clone(),
+            flag,
         }),
         Edit::Pick(_) | Edit::Toggle(_) | Edit::AllIdle | Edit::NoBed | Edit::Clear => None,
     }
@@ -242,6 +248,16 @@ pub fn rows(world: &World, state: &State, typed: Option<&str>) -> Vec<PanelRow> 
             Some(Action::Roles(Edit::FreeBeds)),
             "Free bedrooms".to_string(),
         )]);
+        rows.push(vec![
+            (
+                Some(Action::Roles(Edit::NoHousing(true))),
+                "Hold out of housing".to_string(),
+            ),
+            (
+                Some(Action::Roles(Edit::NoHousing(false))),
+                "Let into housing".to_string(),
+            ),
+        ]);
     }
     let mut all: Vec<_> = world.citizens().iter().collect();
     all.sort_by_key(|(_, c)| c.arrived);

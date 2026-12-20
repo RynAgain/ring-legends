@@ -20,13 +20,18 @@ impl World {
 
     /// Lays `person`, who died at `at`, in the nearest free tomb tile.
     pub(super) fn bury(&mut self, cid: CitizenId, person: PersonId, at: Pos) {
+        let with_kin = self.buries_with_kin();
         let spot = self
             .zones
             .iter()
             .filter(|(_, z)| z.kind == ZoneKind::Tomb)
-            .flat_map(|(_, z)| z.area.positions())
-            .filter(|p| p.z == at.z && !self.tombs.contains_key(p) && self.map.walkable(*p))
-            .min_by_key(|p| ((p.x - at.x).abs() + (p.y - at.y).abs(), *p));
+            .flat_map(|(id, z)| {
+                let kin = with_kin && self.tomb_has_kin(id, person);
+                z.area.positions().map(move |p| (!kin, p))
+            })
+            .filter(|(_, p)| p.z == at.z && !self.tombs.contains_key(p) && self.map.walkable(*p))
+            .min_by_key(|(far, p)| (*far, (p.x - at.x).abs() + (p.y - at.y).abs(), *p))
+            .map(|(_, p)| p);
         let Some(spot) = spot else {
             return;
         };

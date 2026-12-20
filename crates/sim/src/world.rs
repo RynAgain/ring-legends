@@ -149,7 +149,7 @@ pub use guilds::{
     SKILLED_LEVEL,
 };
 pub use haul::{CARRY, GATHER, GATHER_REACH, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
-pub use housing::{Housing, HousingRule};
+pub use housing::{Housing, HousingMove, HousingRule, MoveWhy};
 pub use hunt::{
     AIM_TICKS, FRESH_PASSES, HUNT_TRIPS_PER_PASS, Hunt, PERISHABLE, ROT_PERIOD, ROT_SHARE,
     SHOT_RANGE, TAME_TICKS,
@@ -293,6 +293,9 @@ pub struct Citizen {
     pub override_labors: Labors,
     /// The burrow they are held to, if any.
     pub burrow: Option<BurrowId>,
+    /// Housing leaves them be: no bedroom is handed to them, and a
+    /// bedroom they free stays free.
+    pub no_housing: bool,
     /// Fire steps spent standing in flames, healing when out of them.
     pub burn: u8,
     /// The stool or ladder they fetch, carry or stand on to reach work
@@ -640,8 +643,12 @@ pub struct World {
     ice: weather::Ice,
     /// Degrees per chunk; see [`heat`].
     heat: heat::Heat,
-    /// Rooms and reach versions housing was last assigned at.
-    housed: Option<(u64, u64)>,
+    /// Rooms and reach versions and the year housing was last assigned at.
+    housed: Option<(u64, u64, i32)>,
+    /// Moves housing would make and waits for a yes to.
+    housing_moves: Vec<HousingMove>,
+    /// Moves the player turned down, not flagged again.
+    housing_dismissed: BTreeSet<(CitizenId, ZoneId)>,
     #[serde(skip)]
     water: water::Water,
     /// Power networks, worked out from the furniture.
@@ -807,6 +814,8 @@ impl World {
             ice: weather::Ice::default(),
             heat: heat::Heat::default(),
             housed: None,
+            housing_moves: Vec::new(),
+            housing_dismissed: BTreeSet::new(),
             water: water::Water::default(),
             power: power::Grid::default(),
             pumps: pump::Pumps::default(),
@@ -1277,6 +1286,9 @@ impl World {
             } => self.set_warehouse(at, filter, priority),
             Command::AssignBedroom { zone, citizen } => self.assign_bedroom(zone, citizen),
             Command::SetHousing { housing } => self.set_housing(housing),
+            Command::SetNoHousing { citizens, flag } => self.set_no_housing(&citizens, flag),
+            Command::AcceptHousingMoves { citizens } => self.accept_housing_moves(&citizens),
+            Command::DismissHousingMoves { citizens } => self.dismiss_housing_moves(&citizens),
             Command::PlaceStamp {
                 stamp,
                 at,
@@ -2531,6 +2543,7 @@ impl World {
                 h.write(u64::from(p.level()));
             }
             h.write(c.burrow.map_or(u64::MAX, u64::from));
+            h.write(u64::from(c.no_housing));
             for &r in &c.roles {
                 h.write(u64::from(r));
             }
@@ -2610,6 +2623,9 @@ impl World {
             h.pos(z.area.min());
             h.pos(z.area.max());
             h.write(z.owner.map_or(u64::MAX, |o| u64::from(o.index())));
+            for s in &z.shared {
+                h.write(u64::from(s.index()));
+            }
             h.write(u64::from(z.locked));
             h.write(z.filter.map_or(u64::MAX, u64::from));
             h.write(u64::from(z.priority));
@@ -2625,12 +2641,8 @@ impl World {
             h.write(u64::from(c.amount) << 32 | u64::from(c.progress) << 8 | u64::from(c.heading));
             h.write(u64::from(c.returning) << 32 | u64::from(c.entry_z as u32));
         }
-        for rule in &self.housing.rules {
-            h.write(match *rule {
-                HousingRule::Labor(l) => u64::from(l.bits()),
-                HousingRule::Seniority => u64::MAX,
-            });
-        }
+        self.housing.hash_into(&mut h);
+        self.hash_housing(&mut h);
         for (&p, s) in &self.sites {
             h.pos(p);
             h.write(s.piece.code());
@@ -2658,6 +2670,7 @@ impl World {
                     | u64::from(w.held),
             );
             h.write(w.worker.map_or(u64::MAX, |c| u64::from(c.index())));
+            h.write(w.owner.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(w.progress));
             h.write(w.barrel.map_or(u64::MAX, |i| u64::from(i.index())));
             h.write(w.refused.len() as u64);

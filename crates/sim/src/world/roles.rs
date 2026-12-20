@@ -187,6 +187,10 @@ impl World {
             if let Some(zone) = self.bedroom_of(citizen) {
                 self.assign_bedroom(zone, None);
             }
+            self.leave_shares(citizen);
+            if let Some(c) = self.citizens.get_mut(citizen) {
+                c.no_housing = true;
+            }
         }
     }
 

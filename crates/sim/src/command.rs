@@ -847,6 +847,22 @@ pub enum Command {
     SetHousing {
         housing: Housing,
     },
+    /// Holds citizens out of the housing policy (or lets them back in), so
+    /// a bedroom freed for them is not handed straight back.
+    SetNoHousing {
+        citizens: Vec<CitizenId>,
+        flag: bool,
+    },
+    /// Takes up the flagged moves of these citizens; an empty list takes
+    /// them all.
+    AcceptHousingMoves {
+        citizens: Vec<CitizenId>,
+    },
+    /// Drops the flagged moves of these citizens, and does not flag the
+    /// same move again; an empty list drops them all.
+    DismissHousingMoves {
+        citizens: Vec<CitizenId>,
+    },
     PlaceStamp {
         stamp: Stamp,
         at: Pos,

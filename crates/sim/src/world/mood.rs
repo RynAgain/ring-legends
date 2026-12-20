@@ -410,7 +410,7 @@ impl World {
             return ThoughtKind::SleptOnGround;
         }
         match self.zone_at(at) {
-            Some((_, z)) if z.owner == Some(cid) => ThoughtKind::SleptInOwnRoom,
+            Some((_, z)) if z.houses(cid) => ThoughtKind::SleptInOwnRoom,
             _ => ThoughtKind::SleptInDormitory,
         }
     }
