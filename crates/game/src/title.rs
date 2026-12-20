@@ -1,6 +1,7 @@
 //! The title screen: start a colony, carry on from the newest save, load
 //! another one, read the credits, or quit.
 
+use crate::arena;
 use crate::legends;
 use crate::scroll::{self, Scroll};
 use crate::site::Chosen;
@@ -14,6 +15,8 @@ use std::time::SystemTime;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
     NewWorld,
+    /// The sandbox world, with a panel to spawn and step things.
+    Arena,
     Load(PathBuf, String),
     Open(Page),
     Settle(PathBuf),
@@ -38,6 +41,8 @@ pub enum Page {
     Confirm(PathBuf, Option<String>),
     Credits,
 }
+
+const ARENA_CHUNKS: i32 = 4;
 
 /// Shown on the Credits page. Kept in step with CREDITS.md by a test.
 pub const CREDITS: &[&str] = &[
@@ -82,6 +87,7 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
                 }
                 _ => {}
             }
+            out.push((Choice::Arena, "Arena".to_owned()));
             out.push((Choice::Open(Page::Credits), "Credits".to_owned()));
             out.push((Choice::Quit, "Quit".to_owned()));
             out
@@ -368,6 +374,11 @@ fn click(
     };
     match choice {
         Choice::NewWorld => next.set(Screen::NewWorld),
+        Choice::Arena => {
+            commands.insert_resource(Sim::running(sim::arena_world(ARENA_CHUNKS)));
+            commands.insert_resource(arena::Arena::default());
+            next.set(Screen::Playing);
+        }
         Choice::Load(dir, name) => match saves::read(&dir, &name) {
             Ok(world) => {
                 let colony = saves::split(&name).0.to_owned();
@@ -465,7 +476,12 @@ mod tests {
         let credits = Choice::Open(Page::Credits);
         assert_eq!(
             choices(&Page::Main, &[]),
-            [Choice::NewWorld, credits.clone(), Choice::Quit]
+            [
+                Choice::NewWorld,
+                Choice::Arena,
+                credits.clone(),
+                Choice::Quit
+            ]
         );
         let fresh = known_world("Vaeth", &[], true, now);
         assert_eq!(
@@ -474,6 +490,7 @@ mod tests {
                 Choice::NewWorld,
                 Choice::Open(Page::Worlds),
                 Choice::History("Vaeth".into(), Page::Main),
+                Choice::Arena,
                 credits,
                 Choice::Quit
             ],
