@@ -23,10 +23,18 @@
 //! [`BREED_PERIOD`] ticks each species with two or more tame animals,
 //! and fewer than [`HERD_CAP`], has one young beside one of them. Tame
 //! animals are hunted only once marked for slaughter.
+//!
+//! Megafauna are giant wild animals (see [`Giant`]). At each season's
+//! turn, with no wild giant about, one may arrive: on the map edge in a
+//! biome it lives in, or on the floor of an opened cavern. An aggressive
+//! one, or any that has been hurt, charges a citizen within
+//! [`AGGRO_RANGE`] tiles and bites. Hunting one takes several shots, and
+//! hunters are only sent in a party (see `hunt.rs`).
 
 use super::{CitizenId, LIFT_TICKS, World};
+use crate::atlas::Biome;
 use crate::path::for_each_step;
-use crate::{Area, Event, Id, MaterialId, Pos, Rng};
+use crate::{Area, Death, Event, Id, MaterialId, Pos, Rng};
 
 /// Ticks between looks around.
 pub const THINK_PERIOD: u64 = 10;
@@ -45,6 +53,17 @@ pub const HERD_CAP: usize = 10;
 /// How far a tame animal grazes from its home tile.
 pub const PASTURE_RANGE: i32 = 8;
 const MIGRATE_SALT: u64 = 0x2127_599b_f432_5c37;
+const GIANT_SALT: u64 = 0x7c0b_52e1_9a3d_46f5;
+/// Chance a giant arrives at a season's turn, when none is about.
+const GIANT_ODDS: f32 = 0.5;
+/// Tiles from which a hostile giant goes for a citizen.
+pub const AGGRO_RANGE: i32 = 7;
+/// Tiles from a citizen at which a hostile giant is first reported.
+const NOTICE_RANGE: i32 = 24;
+/// Steps of one charge.
+const CHARGE_STEPS: usize = 4;
+/// Chance of a bite, each look around beside a citizen.
+const BITE_ODDS: f32 = 0.6;
 
 /// What the colony wants done with an animal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -73,6 +92,85 @@ pub enum Species {
     Delvehog,
     /// A huge, slow brute of the lower cavern that does not run.
     Gloomback,
+    /// A giant, skittish grazer of the open country.
+    GiantElk,
+    /// A shaggy giant of the cold plains and hills.
+    Mammoth,
+    /// A bristling giant that charges anything near.
+    GreatBoar,
+    /// A hunter of the plains and woods, big as a pony.
+    DireWolf,
+    /// A bear of the hills and mountains that holds its ground.
+    CaveBear,
+    /// A bird that carries off sheep, shy of crowds.
+    GiantEagle,
+    /// A giant spider of the middle cavern.
+    GiantSpider,
+    /// A great, placid beast of the wetlands.
+    RiverBehemoth,
+}
+
+/// How a giant meets citizens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Temper {
+    /// Fights only once hurt.
+    Calm,
+    /// Runs from citizens, and fights once hurt.
+    Skittish,
+    /// Charges any citizen near.
+    Aggressive,
+}
+
+impl Temper {
+    pub fn name(self) -> &'static str {
+        match self {
+            Temper::Calm => "calm",
+            Temper::Skittish => "skittish",
+            Temper::Aggressive => "aggressive",
+        }
+    }
+}
+
+/// What makes a species a giant.
+#[derive(Debug, Clone, Copy)]
+pub struct Giant {
+    /// Scales the sprite, the meat and the time to tame.
+    pub size: u8,
+    /// Shots it takes to kill.
+    pub health: u8,
+    /// Damage of a bite.
+    pub attack: u8,
+    pub temper: Temper,
+    /// Weight among the giants that may arrive.
+    pub rarity: u8,
+    /// Biomes it comes to; empty for the caverns.
+    pub biomes: &'static [Biome],
+    /// The cavern layer it comes to, if it is a cave giant.
+    pub layer: Option<usize>,
+    /// Feeds on grass rather than hay and meat.
+    pub grazer: bool,
+}
+
+const fn giant(
+    size: u8,
+    health: u8,
+    attack: u8,
+    temper: Temper,
+    rarity: u8,
+    biomes: &'static [Biome],
+    layer: Option<usize>,
+    grazer: bool,
+) -> Giant {
+    Giant {
+        size,
+        health,
+        attack,
+        temper,
+        rarity,
+        biomes,
+        layer,
+        grazer,
+    }
 }
 
 /// How a species moves. Ranges are `(min, max)` with `max` excluded.
@@ -93,15 +191,111 @@ impl Species {
     pub const ALL: [Species; 3] = [Species::Fernstag, Species::Burrowhop, Species::Tuskhog];
     /// The species of the caverns, shallowest layer first.
     pub const CAVE: [Species; 3] = [Species::Pallidhop, Species::Delvehog, Species::Gloomback];
-    /// Every species, surface then cave.
-    pub const EVERY: [Species; 6] = [
+    /// The giants, which arrive one at a time and rarely.
+    pub const GIANTS: [Species; 8] = [
+        Species::GiantElk,
+        Species::Mammoth,
+        Species::GreatBoar,
+        Species::DireWolf,
+        Species::CaveBear,
+        Species::GiantEagle,
+        Species::GiantSpider,
+        Species::RiverBehemoth,
+    ];
+    /// Every species, surface, then cave, then the giants.
+    pub const EVERY: [Species; 14] = [
         Species::Fernstag,
         Species::Burrowhop,
         Species::Tuskhog,
         Species::Pallidhop,
         Species::Delvehog,
         Species::Gloomback,
+        Species::GiantElk,
+        Species::Mammoth,
+        Species::GreatBoar,
+        Species::DireWolf,
+        Species::CaveBear,
+        Species::GiantEagle,
+        Species::GiantSpider,
+        Species::RiverBehemoth,
     ];
+
+    /// What makes this species a giant, if it is one.
+    pub fn giant(self) -> Option<Giant> {
+        use Biome::*;
+        use Temper::*;
+        Some(match self {
+            Species::GiantElk => {
+                giant(3, 3, 0, Skittish, 10, &[Meadow, Forest, Steppe], None, true)
+            }
+            Species::Mammoth => giant(5, 6, 3, Calm, 4, &[Tundra, Steppe, Hills], None, true),
+            Species::GreatBoar => giant(
+                3,
+                4,
+                2,
+                Aggressive,
+                8,
+                &[Forest, Wetland, Meadow],
+                None,
+                false,
+            ),
+            Species::DireWolf => giant(
+                2,
+                3,
+                2,
+                Aggressive,
+                8,
+                &[Steppe, Tundra, Forest, Hills],
+                None,
+                false,
+            ),
+            Species::CaveBear => giant(
+                4,
+                5,
+                3,
+                Aggressive,
+                5,
+                &[Hills, Mountains, Forest],
+                None,
+                false,
+            ),
+            Species::GiantEagle => giant(
+                2,
+                3,
+                1,
+                Skittish,
+                6,
+                &[Mountains, Hills, Desert],
+                None,
+                false,
+            ),
+            Species::GiantSpider => giant(3, 4, 2, Aggressive, 6, &[], Some(1), false),
+            Species::RiverBehemoth => giant(6, 7, 3, Calm, 3, &[Wetland, Meadow], None, true),
+            _ => return None,
+        })
+    }
+
+    pub fn is_giant(self) -> bool {
+        self.giant().is_some()
+    }
+
+    /// Hunters sent together after one.
+    pub fn party(self) -> usize {
+        self.giant().map_or(1, |g| if g.size >= 5 { 3 } else { 2 })
+    }
+
+    /// What a hunt order should say of the risk, for a wild giant.
+    pub fn risk_words(self) -> String {
+        let Some(g) = self.giant() else {
+            return String::new();
+        };
+        format!(
+            ", giant, {}, needs {} hunters, bites for {}",
+            g.temper.name(),
+            self.party(),
+            g.attack
+        )
+    }
 
     pub fn habits(self) -> Habits {
         match self {
@@ -147,6 +341,16 @@ impl Species {
                 rest: (100, 300),
                 shy: 0,
             },
+            giant => {
+                let g = giant.giant().expect("the rest are giants");
+                Habits {
+                    walk_ticks: 3 + u32::from(g.size) / 2,
+                    run_ticks: 2 + u32::from(g.size) / 3,
+                    roam: (3, 9),
+                    rest: (60, 220),
+                    shy: if g.temper == Temper::Skittish { 7 } else { 0 },
+                }
+            }
         }
     }
 
@@ -159,7 +363,13 @@ impl Species {
             Species::Pallidhop => 1,
             Species::Delvehog => 4,
             Species::Gloomback => 8,
+            giant => 3 * u16::from(giant.giant().expect("giant").size),
         }
+    }
+
+    /// Hide units a kill leaves; only giants leave any.
+    pub fn hide(self) -> u16 {
+        self.giant().map_or(0, |g| u16::from(g.size))
     }
 
     pub fn name(self) -> &'static str {
@@ -170,6 +380,14 @@ impl Species {
             Species::Pallidhop => "pallidhop",
             Species::Delvehog => "delvehog",
             Species::Gloomback => "gloomback",
+            Species::GiantElk => "giant elk",
+            Species::Mammoth => "mammoth",
+            Species::GreatBoar => "great boar",
+            Species::DireWolf => "dire wolf",
+            Species::CaveBear => "cave bear",
+            Species::GiantEagle => "giant eagle",
+            Species::GiantSpider => "giant spider",
+            Species::RiverBehemoth => "river behemoth",
         }
     }
 }
@@ -196,9 +414,23 @@ pub struct Animal {
     pub owner: Option<CitizenId>,
     /// A product waiting for a citizen to milk or shear it.
     pub ready: Option<MaterialId>,
+    /// Shots a giant has taken.
+    pub wounds: u8,
+    /// A hostile giant was reported to the colony.
+    pub noted: bool,
 }
 
 impl Animal {
+    /// A wild giant that goes for citizens: aggressive, or hurt.
+    pub fn fights(&self) -> bool {
+        !self.tame()
+            && !self.lured()
+            && self
+                .species
+                .giant()
+                .is_some_and(|g| g.temper == Temper::Aggressive || self.wounds > 0)
+    }
+
     pub fn tame(&self) -> bool {
         self.home.is_some()
     }
@@ -264,6 +496,8 @@ impl World {
             hunger: 0,
             owner: None,
             ready: None,
+            wounds: 0,
+            noted: false,
         })
     }
 
@@ -294,23 +528,16 @@ impl World {
 
     /// Brings a herd in at the map edge while wild animals are few.
     pub(super) fn migrate(&mut self) {
-        let wild = self.animals.iter().filter(|(_, a)| !a.tame()).count();
+        let wild = self
+            .animals
+            .iter()
+            .filter(|(_, a)| !a.tame() && !a.species.is_giant())
+            .count();
         if wild >= WILD_CAP {
             return;
         }
         let mut rng = Rng::mixed(self.tick ^ MIGRATE_SALT);
-        let (sx, sy, _) = self.map.size();
-        let edge = rng.range_i32(0, 2 * (sx + sy));
-        let (x, y) = if edge < sx {
-            (edge, 0)
-        } else if edge < 2 * sx {
-            (edge - sx, sy - 1)
-        } else if edge < 2 * sx + sy {
-            (0, edge - 2 * sx)
-        } else {
-            (sx - 1, edge - 2 * sx - sy)
-        };
-        let Some(at) = self.ground(x, y) else {
+        let Some(at) = self.edge_ground(&mut rng) else {
             return;
         };
         let species = Species::ALL[rng.range_i32(0, Species::ALL.len() as i32) as usize];
@@ -322,15 +549,92 @@ impl World {
             .push(Event::AnimalsArrived { species, at, count });
     }
 
+    /// The open ground at a random spot on the map edge, if there is any.
+    fn edge_ground(&self, rng: &mut Rng) -> Option<Pos> {
+        let (sx, sy, _) = self.map.size();
+        let edge = rng.range_i32(0, 2 * (sx + sy));
+        let (x, y) = if edge < sx {
+            (edge, 0)
+        } else if edge < 2 * sx {
+            (edge - sx, sy - 1)
+        } else if edge < 2 * sx + sy {
+            (0, edge - 2 * sx)
+        } else {
+            (sx - 1, edge - 2 * sx - sy)
+        };
+        self.ground(x, y)
+    }
+
     /// The walkable tile open to the sky in a column, if any.
     pub(super) fn ground(&self, x: i32, y: i32) -> Option<Pos> {
         self.map.top(x, y)
     }
 
+    /// At a season's turn, with no wild giant about, one may arrive in a
+    /// biome it lives in or on the floor of a cavern already opened.
+    pub(super) fn arrive_giant(&mut self) {
+        if self
+            .animals
+            .iter()
+            .any(|(_, a)| !a.tame() && a.species.is_giant())
+        {
+            return;
+        }
+        let mut rng = Rng::mixed(self.tick ^ GIANT_SALT);
+        if !rng.chance(GIANT_ODDS) {
+            return;
+        }
+        let here = self
+            .world_map
+            .biome(self.world_map.site.0, self.world_map.site.1);
+        let fits: Vec<(Species, Giant)> = Species::GIANTS
+            .into_iter()
+            .filter_map(|s| Some((s, s.giant()?)))
+            .filter(|(_, g)| match g.layer {
+                Some(layer) => self.caverns_found.get(layer).copied().unwrap_or(false),
+                None => here.is_some_and(|b| g.biomes.contains(&b)),
+            })
+            .collect();
+        let total: i32 = fits.iter().map(|(_, g)| i32::from(g.rarity)).sum();
+        if total == 0 {
+            return;
+        }
+        let mut roll = rng.range_i32(0, total);
+        let Some(&(species, def)) = fits.iter().find(|(_, g)| {
+            roll -= i32::from(g.rarity);
+            roll < 0
+        }) else {
+            return;
+        };
+        let Some(at) = (match def.layer {
+            Some(layer) => self.cavern_spot(layer, &mut rng),
+            None => self.edge_ground(&mut rng),
+        }) else {
+            return;
+        };
+        let count = if species == Species::DireWolf { 2 } else { 1 };
+        for _ in 0..count {
+            self.add_animal(at, species, None);
+        }
+        self.events
+            .push(Event::AnimalsArrived { species, at, count });
+    }
+
+    /// A walkable tile of a cavern layer's floor.
+    fn cavern_spot(&self, layer: usize, rng: &mut Rng) -> Option<Pos> {
+        let floor = crate::material::CAVERN_FLOORS[layer];
+        let spots: Vec<Pos> = (0..self.map.tiles().len())
+            .filter(|&i| self.map.tiles()[i].material() == floor)
+            .map(|i| self.map.pos_of(i))
+            .filter(|&p| self.map.walkable(p))
+            .collect();
+        (!spots.is_empty()).then(|| spots[rng.range_i32(0, spots.len() as i32) as usize])
+    }
+
     /// One young for each species with a tame pair and room in its herd.
     pub(super) fn breed(&mut self) {
         let mut rng = Rng::mixed(self.tick ^ MIGRATE_SALT.rotate_left(17));
-        for species in Species::EVERY {
+        for species in Species::EVERY.into_iter().filter(|s| !s.is_giant()) {
             let herd: Vec<(Pos, Pos)> = self
                 .animals
                 .iter()
@@ -367,6 +671,10 @@ impl World {
                 a.fleeing = false;
                 continue;
             }
+            if a.species.is_giant() && self.giant_look(id, &mut rng, &watchers) {
+                continue;
+            }
+            let a = self.animals.get(id).expect("live");
             let habits = a.species.habits();
             let threat = (habits.shy > 0 && !a.tame())
                 .then(|| {
@@ -380,7 +688,7 @@ impl World {
                 .flatten();
             if let Some((_, from)) = threat {
                 if !(a.fleeing && !a.path.is_empty()) {
-                    self.flee(id, from);
+                    self.run(id, from, false);
                 }
                 continue;
             }
@@ -424,21 +732,70 @@ impl World {
         self.watchers = watchers;
     }
 
-    /// Runs straight away from `from`, each step the one that gains the
-    /// most distance, until no step gains any.
-    fn flee(&mut self, id: AnimalId, from: Pos) {
+    /// What a giant does at a look around: report itself near the
+    /// colony, and when it fights, bite a citizen beside it or charge
+    /// the nearest in range. Whether it acted.
+    fn giant_look(&mut self, id: AnimalId, rng: &mut Rng, watchers: &[Pos]) -> bool {
+        let a = self.animals.get(id).expect("live");
+        let (at, def) = (a.pos, a.species.giant().expect("a giant"));
+        if def.temper == Temper::Aggressive
+            && !a.noted
+            && !a.tame()
+            && watchers.iter().any(|&w| chebyshev(w, at) <= NOTICE_RANGE)
+        {
+            let species = a.species;
+            self.animals.get_mut(id).expect("live").noted = true;
+            self.events.push(Event::GiantSeen { species, at });
+        }
+        if !self.animals.get(id).expect("live").fights() {
+            return false;
+        }
+        let prey = self
+            .citizens
+            .iter()
+            .filter(|(_, c)| c.pos.z == at.z && chebyshev(c.pos, at) <= AGGRO_RANGE)
+            .map(|(cid, c)| (chebyshev(c.pos, at), cid.index(), cid, c.pos))
+            .min();
+        let Some((near, _, cid, p)) = prey else {
+            return false;
+        };
+        if near > 1 {
+            self.run(id, p, true);
+            return true;
+        }
+        let a = self.animals.get_mut(id).expect("live");
+        a.path.clear();
+        a.rest = 0;
+        let name = a.species.name();
+        if rng.chance(BITE_ODDS) {
+            let text = format!("A {name} mauls a citizen");
+            self.log_combat(text);
+            self.wound_citizen(cid, def.attack.max(1), Death::Mauled);
+        }
+        true
+    }
+
+    /// Runs straight away from `from`, or charges at it, each step the
+    /// one that gains the most distance (or loses the most), until no
+    /// step does.
+    fn run(&mut self, id: AnimalId, from: Pos, charge: bool) {
         let a = self.animals.get_mut(id).expect("live");
         let mut path = std::mem::take(&mut a.path);
         path.clear();
         let mut at = a.pos;
         let far = |p: Pos| {
             let (dx, dy) = (p.x - from.x, p.y - from.y);
-            dx * dx + dy * dy
+            if charge {
+                -(dx * dx + dy * dy)
+            } else {
+                dx * dx + dy * dy
+            }
         };
-        while path.len() < FLEE_STEPS {
+        let steps = if charge { CHARGE_STEPS } else { FLEE_STEPS };
+        while path.len() < steps {
             let mut best = (far(at), at);
             for_each_step(&self.map, at, |n| {
-                if far(n) > best.0 {
+                if far(n) > best.0 && n != from {
                     best = (far(n), n);
                 }
             });

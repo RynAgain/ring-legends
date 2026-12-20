@@ -187,6 +187,7 @@ fn bite(species: Species) -> u8 {
         Species::Burrowhop | Species::Pallidhop | Species::Fernstag => 1,
         Species::Tuskhog | Species::Delvehog => 2,
         Species::Gloomback => 3,
+        giant => giant.giant().map_or(1, |g| g.attack.max(1)),
     }
 }
 

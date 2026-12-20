@@ -887,6 +887,8 @@ pub enum Death {
     Bled,
     /// Under a piston wall.
     Crushed,
+    /// Mauled by a giant wild animal.
+    Mauled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -949,6 +951,11 @@ pub enum Event {
         species: Species,
         at: Pos,
         by: CitizenId,
+    },
+    /// An aggressive giant came within sight of the colony.
+    GiantSeen {
+        species: Species,
+        at: Pos,
     },
     /// A tame animal starved.
     AnimalStarved {

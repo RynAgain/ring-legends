@@ -36,7 +36,10 @@ impl Species {
     /// Whether the species feeds on grass; the rest need fodder and can
     /// be adopted as pets.
     pub fn grazes(self) -> bool {
-        Species::ALL.contains(&self) && self != Species::Tuskhog
+        match self.giant() {
+            Some(g) => g.grazer,
+            None => Species::ALL.contains(&self) && self != Species::Tuskhog,
+        }
     }
 
     /// What a fed animal gives in one cycle, and whether a citizen must
@@ -46,7 +49,7 @@ impl Species {
             Species::Fernstag if cycle.is_multiple_of(2) => Some((material::MILK, true)),
             Species::Fernstag => Some((material::WOOL, true)),
             Species::Burrowhop => Some((material::EGGS, false)),
-            Species::Tuskhog | Species::Pallidhop | Species::Delvehog | Species::Gloomback => None,
+            _ => None,
         }
     }
 }
@@ -287,7 +290,7 @@ impl World {
     /// is wrong and what waits to be collected, each led by a comma.
     pub fn animal_words(&self, a: &Animal) -> String {
         if !a.tame() {
-            return String::new();
+            return a.species.risk_words();
         }
         let pastures = self.pasture_areas();
         let mut s = String::new();
