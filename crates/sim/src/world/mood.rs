@@ -105,6 +105,12 @@ pub enum ThoughtKind {
     RingParanoia,
     /// Misses The One; the number is how much, 1 to 5.
     RingLonging(i8),
+    /// Dragged down by a curse.
+    Cursed(super::CurseKind),
+    /// Sickened by corruption.
+    Corrupted,
+    /// Body wasting from corruption.
+    Wasting,
     /// Warmed by a spell.
     Warmed,
     /// Felt safe under a warding.
@@ -136,6 +142,9 @@ impl ThoughtKind {
             ThoughtKind::NoOffice => -2,
             ThoughtKind::SoakedInRain | ThoughtKind::Cold => -1,
             ThoughtKind::Prayed => 3,
+            ThoughtKind::Cursed(k) => -k.mood(),
+            ThoughtKind::Corrupted => -2,
+            ThoughtKind::Wasting => -4,
             ThoughtKind::Warmed => 2,
             ThoughtKind::Warded => 3,
             ThoughtKind::Forsaken => -2,
@@ -221,6 +230,9 @@ impl ThoughtKind {
             ThoughtKind::SoakedInRain => "soaked by the rain",
             ThoughtKind::Cold => "cold in the snow",
             ThoughtKind::Prayed => "felt close to their god",
+            ThoughtKind::Cursed(_) => "dragged down by a curse",
+            ThoughtKind::Corrupted => "sickened by corruption",
+            ThoughtKind::Wasting => "wasting from corruption",
             ThoughtKind::Warmed => "warmed by a spell",
             ThoughtKind::Warded => "felt safe under a warding",
             ThoughtKind::Forsaken => "forsaken by their god",
@@ -496,6 +508,14 @@ impl World {
                 _ => {}
             }
         }
+        if let Some(curse) = c.curse.filter(|k| k.kind.mood() > 0) {
+            c.feelings.think(ThoughtKind::Cursed(curse.kind), now);
+        }
+        if c.corruption >= super::WASTING_AT {
+            c.feelings.think(ThoughtKind::Wasting, now);
+        } else if c.corruption >= super::CORRUPTED_AT {
+            c.feelings.think(ThoughtKind::Corrupted, now);
+        }
         if c.body.hurt() || c.body.needs_care() {
             c.feelings.think(ThoughtKind::Hurt, now);
         }
@@ -574,13 +594,14 @@ impl World {
     /// Percent of the usual time work takes: strain slows it.
     pub(super) fn strain_slowdown(&self, cid: CitizenId) -> u32 {
         let stress = self.citizens.get(cid).map_or(0, |c| c.feelings.stress);
-        if stress >= FRAYED_AT {
+        let base = if stress >= FRAYED_AT {
             140
         } else if stress >= STRAINED_AT {
             120
         } else {
             100
-        }
+        };
+        base * self.curse_percent(cid) / 100
     }
 }
 

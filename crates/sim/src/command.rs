@@ -913,6 +913,9 @@ pub enum Death {
     Crushed,
     /// Mauled by a giant wild animal.
     Mauled,
+    /// Rotted away: an undead body at the end of its corruption, or a
+    /// body wasted by it.
+    Rotted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

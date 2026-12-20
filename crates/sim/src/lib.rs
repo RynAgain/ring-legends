@@ -38,6 +38,7 @@ mod treaty;
 mod world;
 mod worldgen;
 
+pub use arcane::Effect as SpellEffect;
 pub use arcane::{
     APTITUDE_ONE_IN, CastBlock, DEEPSTONE, EMBERS, FOUNDATION_LEVEL, ROT, SCHOOLS, SPELL_COUNT,
     SPELLS, SPELLS_PER_SCHOOL, SchoolDef, SchoolId, SpellDef, SpellId, Spells, WARDINGS,
@@ -158,6 +159,10 @@ pub use world::{
     injury_percent, limit_blocks,
 };
 pub use world::{CONQUER_DAYS, Kit, Mission};
+pub use world::{
+    CORRUPTED_AT, CURSE_PERIOD, CURSED_ONE_IN, Curse, CurseKind, LIFT_CASTS, MANY_CASTERS,
+    MAX_CORRUPTION, Pressure, WARD_EASE, WARD_REACH, WASTING_AT, curse_of,
+};
 pub use world::{Captive, Sneak};
 pub use world::{Crime, CrimeKind, Fate, JAIL_CHOICES, Jail, Verdict};
 pub use world::{

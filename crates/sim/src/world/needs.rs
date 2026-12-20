@@ -186,7 +186,7 @@ impl World {
                 continue;
             };
             // Babies are fed and rested by whoever carries them.
-            if self.stage_of(cid) == LifeStage::Baby {
+            if self.stage_of(cid) == LifeStage::Baby || self.is_undead(cid) {
                 continue;
             }
             let asleep = self.asleep(cid);
