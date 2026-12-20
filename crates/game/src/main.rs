@@ -4687,7 +4687,7 @@ mod tests {
     #[test]
     fn the_storyteller_is_reached_by_the_menu_and_its_rows_change_the_world() {
         assert!(
-            menu_buttons()
+            bar_buttons()
                 .iter()
                 .any(|b| b.0 == Action::Panel(Panel::Storyteller))
         );
