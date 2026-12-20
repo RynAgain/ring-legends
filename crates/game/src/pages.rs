@@ -335,7 +335,7 @@ fn belt_page(world: &World, at: Pos) -> Vec<PanelLine> {
         return cart_page(world, at);
     };
     let name = match world.furniture().get(&at) {
-        Some(Furniture::Belt(d)) => format!("Belt, east",).replace(
+        Some(Furniture::Belt(d)) => "Belt, east".to_string().replace(
             "east",
             ["east", "west", "south", "north"][usize::from(d % 4)],
         ),

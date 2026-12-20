@@ -152,9 +152,7 @@ pub struct Giant {
 }
 
 const fn giant(
-    size: u8,
-    health: u8,
-    attack: u8,
+    (size, health, attack): (u8, u8, u8),
     temper: Temper,
     rarity: u8,
     biomes: &'static [Biome],
@@ -225,14 +223,17 @@ impl Species {
         use Biome::*;
         use Temper::*;
         Some(match self {
-            Species::GiantElk => {
-                giant(3, 3, 0, Skittish, 10, &[Meadow, Forest, Steppe], None, true)
-            }
-            Species::Mammoth => giant(5, 6, 3, Calm, 4, &[Tundra, Steppe, Hills], None, true),
+            Species::GiantElk => giant(
+                (3, 3, 0),
+                Skittish,
+                10,
+                &[Meadow, Forest, Steppe],
+                None,
+                true,
+            ),
+            Species::Mammoth => giant((5, 6, 3), Calm, 4, &[Tundra, Steppe, Hills], None, true),
             Species::GreatBoar => giant(
-                3,
-                4,
-                2,
+                (3, 4, 2),
                 Aggressive,
                 8,
                 &[Forest, Wetland, Meadow],
@@ -240,9 +241,7 @@ impl Species {
                 false,
             ),
             Species::DireWolf => giant(
-                2,
-                3,
-                2,
+                (2, 3, 2),
                 Aggressive,
                 8,
                 &[Steppe, Tundra, Forest, Hills],
@@ -250,9 +249,7 @@ impl Species {
                 false,
             ),
             Species::CaveBear => giant(
-                4,
-                5,
-                3,
+                (4, 5, 3),
                 Aggressive,
                 5,
                 &[Hills, Mountains, Forest],
@@ -260,17 +257,15 @@ impl Species {
                 false,
             ),
             Species::GiantEagle => giant(
-                2,
-                3,
-                1,
+                (2, 3, 1),
                 Skittish,
                 6,
                 &[Mountains, Hills, Desert],
                 None,
                 false,
             ),
-            Species::GiantSpider => giant(3, 4, 2, Aggressive, 6, &[], Some(1), false),
-            Species::RiverBehemoth => giant(6, 7, 3, Calm, 3, &[Wetland, Meadow], None, true),
+            Species::GiantSpider => giant((3, 4, 2), Aggressive, 6, &[], Some(1), false),
+            Species::RiverBehemoth => giant((6, 7, 3), Calm, 3, &[Wetland, Meadow], None, true),
             _ => return None,
         })
     }

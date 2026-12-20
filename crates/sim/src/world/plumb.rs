@@ -88,10 +88,9 @@ impl World {
                     return None;
                 }
                 let full = self.fluid.cisterns.get(&q).is_some_and(|&n| n > 0);
-                if full && self.furniture.get(&q) == Some(&Furniture::Cistern) {
-                    if cistern.is_none_or(|c| q < c) {
-                        cistern = Some(q);
-                    }
+                let fed = full && self.furniture.get(&q) == Some(&Furniture::Cistern);
+                if fed && cistern.is_none_or(|c| q < c) {
+                    cistern = Some(q);
                 }
             }
         }
