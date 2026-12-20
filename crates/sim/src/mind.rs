@@ -253,9 +253,9 @@ impl Mind {
     pub fn step_shift(&self, tick: u64) -> i32 {
         let agility = self.attribute(Attribute::Agility) - MIDDLE;
         let slot = (tick % 20) as i32;
-        if agility > 0 && slot < agility {
+        if slot < agility {
             -1
-        } else if agility < 0 && slot < -agility {
+        } else if slot < -agility {
             1
         } else {
             0

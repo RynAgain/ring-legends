@@ -348,6 +348,22 @@ mod tests {
     }
 
     #[test]
+    fn only_open_water_freezes_not_other_liquid_or_water_that_became_a_floor() {
+        let mut w = lake();
+        w.water.tiles(&w.map);
+        w.map
+            .set(lake_pos(10), Tile::new(material::STONE, Shape::Liquid));
+        w.map
+            .set(lake_pos(11), Tile::new(material::WATER, Shape::Floor));
+        set_degrees(&mut w, -10);
+        w.turn_ice();
+        assert!(w.frozen());
+        assert_eq!(kind_at(&w, 10), (material::STONE, Shape::Liquid));
+        assert_eq!(kind_at(&w, 11), (material::WATER, Shape::Floor));
+        assert_eq!(kind_at(&w, 12), (material::ICE, Shape::Floor));
+    }
+
+    #[test]
     fn a_site_without_climate_has_fair_weather_and_no_degrees() {
         let mut w = testkit::hall();
         w.world_map.climate = None;

@@ -1252,6 +1252,30 @@ mod tests {
     }
 
     #[test]
+    fn a_doctor_on_an_errand_or_nursing_does_not_take_a_waiting_patient() {
+        let mut w = testkit::hall();
+        let patient = walker(&mut w, 20, 8);
+        needing_care(&mut w, patient);
+        let errand = walker(&mut w, 3, 1);
+        let nursing = walker(&mut w, 4, 1);
+        for id in [errand, nursing] {
+            w.citizens.get_mut(id).unwrap().doctor = true;
+        }
+        w.citizens.get_mut(errand).unwrap().errand = Some(Errand {
+            need: Need::Sleep,
+            at: Pos::new(9, 9, Z),
+        });
+        let bed = Care::Patient {
+            bed: Pos::new(9, 9, Z),
+        };
+        w.citizens.get_mut(nursing).unwrap().care = Some(bed);
+        w.send_doctors();
+        let care = |id| w.citizens.get(id).unwrap().care;
+        assert_eq!(care(errand), None);
+        assert_eq!(care(nursing), Some(bed));
+    }
+
+    #[test]
     fn a_free_doctor_takes_an_unclaimed_patient() {
         let mut w = testkit::hall();
         let patient = walker(&mut w, 20, 8);

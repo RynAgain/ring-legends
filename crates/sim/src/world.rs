@@ -2447,12 +2447,19 @@ mod tests {
         w.map = map;
         let before = w.events().len();
         w.note_caverns(at);
+        let broken = |w: &World| {
+            w.events()[before..]
+                .iter()
+                .filter(|e| matches!(e, Event::CavernBroken { .. }))
+                .count()
+        };
+        assert_eq!(broken(&w), 1, "the first dig announces it");
         w.note_caverns(at);
+        assert_eq!(broken(&w), 1, "the second says nothing");
         let broke: Vec<_> = w.events()[before..]
             .iter()
             .filter(|e| matches!(e, Event::CavernBroken { .. }))
             .collect();
-        assert_eq!(broke.len(), 1);
         assert!(matches!(
             broke[0],
             Event::CavernBroken { layer: 1, at: p } if *p == Pos::new(6, 5, Z)
