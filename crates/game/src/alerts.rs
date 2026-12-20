@@ -885,10 +885,11 @@ mod tests {
             at: Pos::new(12, 12, Z),
         });
         w.apply_pending();
+        // Stop before the third citizen, who came later, dies of thirst too.
         run(
             &mut w,
             &mut watch,
-            u64::from(thirst.limit - thirst.critical),
+            u64::from(thirst.limit - thirst.critical) - 200,
         );
         let deaths = |watch: &Watch, w: &World| {
             watch
@@ -903,9 +904,12 @@ mod tests {
             .iter()
             .filter(|a| a.text == "Died of thirst")
             .count();
-        assert_eq!(first, 1);
+        assert_eq!(first, 1, "{:?}", watch.alerts(&w));
         assert_eq!(deaths(&watch, &w), 2);
+        // Water for the one left, so the colony lives to show the fading.
+        supply(&mut w, Pos::new(1, 3, Z), material::DRINK, 40);
         run(&mut w, &mut watch, DEATH_SHOWN);
+        assert!(!w.lost(), "someone is left");
         assert_eq!(deaths(&watch, &w), 0);
         assert_eq!(died_of(Death::OldAge), "old age");
         assert_eq!(died_of(Death::Need(Need::Sleep)), "exhaustion");
@@ -1023,6 +1027,15 @@ mod tests {
                 },
             ),
             (Kind::FireStarted, Event::FireStarted { at }),
+            (
+                Kind::Siege,
+                Event::SiegePlan {
+                    from: 0,
+                    way: sim::Way::Dig,
+                    at,
+                    aim: Pos::new(9, 9, Z),
+                },
+            ),
             (Kind::BeastComes, Event::BeastComes { at }),
             (Kind::ForgottenBeast, Event::ForgottenBeast { at }),
             (Kind::StirsBelow, Event::DeepStirs { at }),
@@ -1191,13 +1204,13 @@ mod tests {
     }
 
     #[test]
-    fn there_are_sixteen_kinds_each_with_its_own_ascii_label_and_the_new_ones_never_pause() {
-        assert_eq!(Kind::ALL.len(), 16);
+    fn there_are_twenty_four_kinds_each_with_its_own_ascii_label_and_the_new_ones_never_pause() {
+        assert_eq!(Kind::ALL.len(), 24);
         let mut labels: Vec<_> = Kind::ALL.iter().map(|k| k.label()).collect();
         assert!(labels.iter().all(|l| l.is_ascii() && !l.is_empty()));
         labels.sort_unstable();
         labels.dedup();
-        assert_eq!(labels.len(), 16, "labels are distinct");
+        assert_eq!(labels.len(), 24, "labels are distinct");
         for (i, kind) in Kind::ALL.into_iter().enumerate() {
             assert_eq!(kind as usize, i, "ALL is in declaration order");
         }
