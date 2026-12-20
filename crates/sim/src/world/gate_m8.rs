@@ -969,7 +969,7 @@ mod conveyors {
         let mut w = yard(0);
         lay(&mut w, at(4, 6), material::STONE, 7);
         w.drop_furniture(at(4, 6));
-        assert!(w.belt_loads.get(&at(4, 6)).is_none());
+        assert!(!w.belt_loads.contains_key(&at(4, 6)));
         assert_eq!(
             w.piles
                 .values()
