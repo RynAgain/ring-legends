@@ -195,7 +195,8 @@ fn main() {
                     help_panel,
                     loss_panel,
                     alert_list,
-                    citizen_card,
+                    ui::inspector::panel,
+                    ui::links::draw,
                     hover_box,
                     menu_panel,
                 ),
@@ -2508,6 +2509,8 @@ mod tests {
             status: None,
             undo: undo::Undo::default(),
             site_page: None,
+            card_tab: ui::inspector::CardTab::Status,
+            shop_tab: ui::inspector::ShopTab::Orders,
             linking: None,
             write_medium: sim::Medium::Scroll,
             choose_workers: false,
@@ -3882,6 +3885,143 @@ mod tests {
         view.hover = Some(Pos::new(0, 0, at.z));
         view.click_site(&sim.world);
         assert_eq!(view.site_page, None, "bare ground closes the page");
+    }
+
+    fn drawn_rows(sim: &Sim, view: &View) -> Vec<panels::PanelRow> {
+        let site = view.site_page.unwrap();
+        pages::drawn_page(&sim.world, view, site).flatten()
+    }
+
+    fn has(rows: &[panels::PanelRow], label: &str) -> bool {
+        rows.iter().flatten().any(|c| c.1.starts_with(label))
+    }
+
+    #[test]
+    fn the_workshop_inspector_splits_into_three_tabs() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        open_shop_page(&mut sim, &mut view, at);
+        let orders = drawn_rows(&sim, &view);
+        assert_eq!(orders[0][0].1, "Forge");
+        assert_eq!(orders.last().unwrap()[0].1, "Back");
+        assert!(has(&orders, "Orders ") && has(&orders, "Keep"));
+        assert!(has(&orders, "> ") || has(&orders, "  "));
+        assert!(!has(&orders, "Choose workers") && !has(&orders, "Burrow only"));
+        view.act(Action::ShopTab(ui::inspector::ShopTab::Workers));
+        let workers = drawn_rows(&sim, &view);
+        assert!(has(&workers, "Choose workers") && !has(&workers, "Orders "));
+        view.act(Action::ShopTab(ui::inspector::ShopTab::Setup));
+        let setup = drawn_rows(&sim, &view);
+        assert!(has(&setup, "Burrow only") && has(&setup, "Input from"));
+        assert!(has(&setup, "Product to") && has(&setup, "Smithing skill"));
+        assert!(!has(&setup, "Choose workers"));
+    }
+
+    #[test]
+    fn every_workshop_tab_cell_has_its_old_action() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        open_shop_page(&mut sim, &mut view, at);
+        let old: Vec<_> = pages::site_page_rows(&sim.world, &view, view.site_page.unwrap())
+            .into_iter()
+            .flatten()
+            .filter(|c| c.0.is_some())
+            .collect();
+        let mut drawn = Vec::new();
+        for tab in ui::inspector::ShopTab::ALL {
+            view.shop_tab = tab;
+            drawn.extend(drawn_rows(&sim, &view).into_iter().flatten());
+        }
+        for cell in old {
+            assert!(drawn.contains(&cell), "tabs lost {cell:?}");
+        }
+    }
+
+    #[test]
+    fn the_tab_buttons_are_actions_that_light_the_open_tab() {
+        let mut view = test_view();
+        assert!(view.shown(
+            &world_sim().world,
+            Action::ShopTab(ui::inspector::ShopTab::Orders)
+        ));
+        view.act(Action::CardTab(ui::inspector::CardTab::Work));
+        assert_eq!(view.card_tab, ui::inspector::CardTab::Work);
+        assert!(view.shown(
+            &world_sim().world,
+            Action::CardTab(ui::inspector::CardTab::Work)
+        ));
+    }
+
+    #[test]
+    fn a_site_page_opens_in_the_inspector_not_the_hub() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        view.act(Action::Panel(Panel::Citizens));
+        open_shop_page(&mut sim, &mut view, at);
+        assert_eq!(
+            side_page(&sim, &view).title().as_deref(),
+            Some("Citizens (F2)")
+        );
+        let page = ui::inspector::page(&sim, &view).unwrap();
+        assert_eq!(page.title().as_deref(), Some("Forge"));
+    }
+
+    #[test]
+    fn the_citizen_inspector_has_five_tabs_with_their_content() {
+        let sim = new_sim(1, AREA);
+        let mut view = test_view();
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        view.selected = Some(id);
+        let rows = |view: &View| ui::inspector::page(&sim, view).unwrap().flatten();
+        let status = rows(&view);
+        assert!(status[0].iter().any(|c| c.0 == Some(Action::CloseCard)));
+        let strip: Vec<_> = status[1].iter().map(|c| c.1.as_str()).collect();
+        assert_eq!(strip, ["Status", "Needs", "Work", "Mind", "Magic"]);
+        view.card_tab = ui::inspector::CardTab::Needs;
+        assert!(has(&rows(&view), "Food") || has(&rows(&view), "Hunger"));
+        view.card_tab = ui::inspector::CardTab::Work;
+        let work = rows(&view);
+        assert!(
+            work.iter()
+                .flatten()
+                .any(|c| matches!(c.0, Some(Action::ToggleLabor(_))))
+        );
+        view.card_tab = ui::inspector::CardTab::Magic;
+        assert!(!rows(&view).is_empty());
+        view.selected = None;
+        assert!(ui::inspector::page(&sim, &view).is_none());
+    }
+
+    #[test]
+    fn the_links_of_the_open_workshop_are_drawn_on_the_map() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        view.z = at.z;
+        assert!(ui::links::ends(&sim.world, &view).is_empty());
+        open_shop_page(&mut sim, &mut view, at);
+        assert!(ui::links::ends(&sim.world, &view).is_empty());
+        let tile = at.offset(2, 0, 0);
+        sim.world.submit(Command::SetStockpile {
+            area: Area::single(tile),
+            on: true,
+        });
+        sim.world.apply_pending();
+        sim.world.submit(Command::LinkStockpile {
+            at,
+            tile,
+            link: Link::GiveTo,
+            on: true,
+        });
+        sim.world.apply_pending();
+        let ends = ui::links::ends(&sim.world, &view);
+        assert_eq!(ends.len(), 1);
+        assert_eq!((ends[0].0, ends[0].1), (at, tile));
+        view.z += 1;
+        assert!(ui::links::ends(&sim.world, &view).is_empty());
     }
 
     #[test]

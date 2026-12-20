@@ -81,6 +81,7 @@ pub(crate) fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, Strin
 
 /// Lines of the side panel: a workshop's or bedroom's page when one is
 /// open, else the open panel.
+#[cfg(test)]
 pub(crate) fn side_lines(sim: &Sim, view: &View) -> Vec<PanelLine> {
     match view.site_page {
         Some(page) => pages::site_page_lines(&sim.world, view, page),
@@ -108,49 +109,50 @@ pub(crate) type PanelRow = Vec<PanelLine>;
 /// cells a row; other panels and pages have one.
 #[cfg(test)]
 pub(crate) fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
-    side_page(sim, view).flatten()
+    match view.site_page {
+        Some(page) => pages::site_page_rows(&sim.world, view, page),
+        None => side_page(sim, view).flatten(),
+    }
 }
 
-/// The page of the side panel: the panels built as pages, and for every
-/// other panel its old rows drawn as they were.
+/// The page of the hub panel: a site's page opens in the inspector, not
+/// here. Panels built as pages return them; every other panel is its old
+/// rows drawn as they were.
 pub(crate) fn side_page(sim: &Sim, view: &View) -> Page {
-    if view.site_page.is_none() {
-        match view.panel {
-            Some(Panel::Citizens) => {
-                let typing =
-                    (view.editing == Some(Field::CitizenFilter)).then_some(view.typed.as_str());
-                return citizens_page(
-                    &sim.world,
-                    view.attention_sort,
-                    &view.citizen_filter,
-                    typing,
-                );
-            }
-            Some(Panel::Stock) => return stock_page(sim),
-            Some(Panel::Work) => return work_page(&sim.world, view.attention_sort),
-            Some(Panel::Burrows) => {
-                let typed =
-                    (view.editing == Some(Field::BurrowName)).then_some(view.typed.as_str());
-                return burrow_page(&sim.world, view.burrow, typed);
-            }
-            Some(Panel::Squads) => {
-                let typed = (view.editing == Some(Field::SquadName)).then_some(view.typed.as_str());
-                return squads::page(&sim.world, view.squad, typed);
-            }
-            Some(Panel::Roles) => {
-                let typed = (view.editing == Some(Field::RoleName)).then_some(view.typed.as_str());
-                return roles::page(&sim.world, &view.roles, typed);
-            }
-            Some(Panel::Housing) => return homes::page(&sim.world),
-            Some(Panel::Spells) => return spells::page(&sim.world),
-            _ => {}
+    match view.panel {
+        Some(Panel::Citizens) => {
+            let typing =
+                (view.editing == Some(Field::CitizenFilter)).then_some(view.typed.as_str());
+            return citizens_page(
+                &sim.world,
+                view.attention_sort,
+                &view.citizen_filter,
+                typing,
+            );
         }
+        Some(Panel::Stock) => return stock_page(sim),
+        Some(Panel::Work) => return work_page(&sim.world, view.attention_sort),
+        Some(Panel::Burrows) => {
+            let typed = (view.editing == Some(Field::BurrowName)).then_some(view.typed.as_str());
+            return burrow_page(&sim.world, view.burrow, typed);
+        }
+        Some(Panel::Squads) => {
+            let typed = (view.editing == Some(Field::SquadName)).then_some(view.typed.as_str());
+            return squads::page(&sim.world, view.squad, typed);
+        }
+        Some(Panel::Roles) => {
+            let typed = (view.editing == Some(Field::RoleName)).then_some(view.typed.as_str());
+            return roles::page(&sim.world, &view.roles, typed);
+        }
+        Some(Panel::Housing) => return homes::page(&sim.world),
+        Some(Panel::Spells) => return spells::page(&sim.world),
+        _ => {}
     }
     Page::from_rows(legacy_rows(sim, view))
 }
 
 fn legacy_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
-    if view.site_page.is_none() {
+    {
         match view.panel {
             Some(Panel::Missions) => return missions::rows(&sim.world, &view.mission),
             Some(Panel::Posts) => return post_rows(&sim.world, view.post),
@@ -168,10 +170,10 @@ fn legacy_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             _ => {}
         }
     }
-    match view.site_page {
-        Some(page) => pages::site_page_rows(&sim.world, view, page),
-        None => side_lines(sim, view).into_iter().map(|l| vec![l]).collect(),
-    }
+    let lines = view
+        .panel
+        .map_or_else(Vec::new, |p| shown_lines(sim, view, p));
+    lines.into_iter().map(|l| vec![l]).collect()
 }
 
 pub(crate) fn rows_as_lines(rows: Vec<PanelRow>) -> Vec<PanelLine> {

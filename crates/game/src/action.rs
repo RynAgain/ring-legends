@@ -451,6 +451,10 @@ pub(crate) enum Action {
     MakePeace(sim::FactionId),
     /// Answers the terms a realm at war offers.
     Terms(sim::FactionId, sim::TermsReply),
+    /// A tab of the citizen inspector.
+    CardTab(crate::ui::inspector::CardTab),
+    /// A tab of a workshop's inspector page.
+    ShopTab(crate::ui::inspector::ShopTab),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

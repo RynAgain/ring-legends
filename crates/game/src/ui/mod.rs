@@ -3,6 +3,8 @@
 //! read them back with `Page::flatten`, so the words and actions a test
 //! sees do not depend on how a block is drawn.
 
+pub(crate) mod inspector;
+pub(crate) mod links;
 pub(crate) mod nav;
 pub(crate) mod page;
 pub(crate) mod render;

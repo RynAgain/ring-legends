@@ -76,6 +76,9 @@ pub(crate) struct View {
     pub(crate) undo: undo::Undo,
     /// The workshop or bedroom whose page the side panel shows.
     pub(crate) site_page: Option<hud::SitePage>,
+    /// The tab of the citizen inspector, and of a workshop's page.
+    pub(crate) card_tab: ui::inspector::CardTab,
+    pub(crate) shop_tab: ui::inspector::ShopTab,
     /// Stockpiles clicked on the map are linked to the open workshop.
     pub(crate) linking: Option<Link>,
     /// What new books at a scriptorium are written on.
@@ -327,6 +330,8 @@ impl View {
                 self.linking = None;
             }
             Action::ToggleSort => self.attention_sort = !self.attention_sort,
+            Action::CardTab(tab) => self.card_tab = tab,
+            Action::ShopTab(tab) => self.shop_tab = tab,
             Action::ClearFilter => self.citizen_filter.clear(),
             Action::Page(page) => self.world_page = Some(page),
             Action::CycleOffer => {
@@ -986,6 +991,8 @@ impl View {
             Action::Panel(p) => self.panel == Some(p),
             Action::Hub(h) => self.panel.and_then(Hub::of) == Some(h),
             Action::ToggleSort => self.attention_sort,
+            Action::CardTab(tab) => self.card_tab == tab,
+            Action::ShopTab(tab) => self.shop_tab == tab,
             Action::Fix(_) | Action::FixAccept | Action::FixCancel => false,
             Action::SelectCitizen(id) => self.selected == Some(id),
             Action::PickBurrow(id) => self.burrow == Some(id),
