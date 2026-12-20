@@ -24,6 +24,10 @@ const LONGEST_WAR: i32 = 10;
 const HUNT_ODDS: f32 = 0.08;
 /// Years a hunt rides before it is called off and may be raised again.
 const HUNT_YEARS: i32 = 4;
+/// Realms rally this many times their numbers against a warren.
+const HUNTERS_RALLY: (usize, usize) = (5, 2);
+/// A warren realm with fewer adults than this is left alone.
+const HUNT_SPARES: usize = 36;
 /// Years a ruin lies empty before anyone comes back.
 const RUIN_WAIT: i32 = 8;
 const MOST_GRUDGES: usize = 64;
@@ -368,6 +372,9 @@ fn declare_wars(atlas: &mut Realms, rng: &mut Rng) {
             if odds <= 0.0 || !rng.chance(odds) {
                 continue;
             }
+            if hunt && warren_is_spent(atlas, if is_warren_realm(atlas, a) { a } else { b }) {
+                continue;
+            }
             let lore = &atlas.people.lore;
             let rested = lore
                 .peaces
@@ -395,6 +402,21 @@ fn declare_wars(atlas: &mut Realms, rng: &mut Rng) {
                 .push(year, Happened::WarDeclared { realm, against });
         }
     }
+}
+
+fn is_warren_realm(atlas: &Realms, realm: FactionId) -> bool {
+    atlas.factions[usize::from(realm)].is_warren()
+}
+
+/// Whether a warren realm is so few that a hunt would only finish it: the
+/// others keep goblins in check, they do not wipe them out.
+fn warren_is_spent(atlas: &Realms, realm: FactionId) -> bool {
+    let adults: usize = atlas.factions[usize::from(realm)]
+        .towns
+        .iter()
+        .map(|&t| atlas.people.adults_at(Home::Town(t)).len())
+        .sum();
+    adults < HUNT_SPARES
 }
 
 fn make_peace(atlas: &mut Realms, war: War) {
@@ -433,6 +455,18 @@ fn pick_dead(atlas: &Realms, rng: &mut Rng, pool: &[PersonId], n: usize) -> Vec<
 
 fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeeded>) {
     if !rng.chance(0.75) {
+        return;
+    }
+    if is_hunt(atlas, war.a, war.b)
+        && warren_is_spent(
+            atlas,
+            if is_warren_realm(atlas, war.a) {
+                war.a
+            } else {
+                war.b
+            },
+        )
+    {
         return;
     }
     let year = atlas.people.year;
@@ -475,8 +509,16 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
     if att.is_empty() || def.is_empty() {
         return;
     }
-    let mut army_a = Army::new(ArmyGoal::Conquer, att.len());
-    let mut army_d = Army::new(ArmyGoal::Conquer, def.len());
+    let hunt = is_hunt(atlas, war.a, war.b);
+    let rallied = |realm: FactionId, n: usize| {
+        if hunt && !atlas.factions[usize::from(realm)].is_warren() {
+            n * HUNTERS_RALLY.0 / HUNTERS_RALLY.1
+        } else {
+            n
+        }
+    };
+    let mut army_a = Army::new(ArmyGoal::Conquer, rallied(att_realm, att.len()));
+    let mut army_d = Army::new(ArmyGoal::Conquer, rallied(def_realm, def.len()));
     let result = clash(&mut army_a, &mut army_d, rng);
     let won = result.attacker_won;
     let (losers, winners) = if won { (&def, &att) } else { (&att, &def) };
@@ -487,12 +529,23 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
     } else {
         (att_realm, def_realm)
     };
+    let won_n = if hunt && !is_warren_realm(atlas, won_realm) {
+        won_n / 4
+    } else {
+        won_n
+    };
     let lost_seat =
         atlas.factions[usize::from(lost_realm)].towns[0] == if won { defender } else { attacker };
     let hunted =
         is_hunt(atlas, war.a, war.b) && atlas.factions[usize::from(lost_realm)].is_warren();
     let lost_most = if hunted { 24 } else { 12 };
-    let lost_n = if hunted { lost_n * 2 } else { lost_n };
+    let lost_n = if hunted {
+        lost_n * 2
+    } else if hunt {
+        lost_n.div_ceil(4)
+    } else {
+        lost_n
+    };
     let mut dead = pick_dead(atlas, rng, losers, lost_n.clamp(1, lost_most));
     dead.extend(pick_dead(atlas, rng, winners, won_n.min(6)));
     let ruler = ruler_of(atlas, lost_realm).filter(|&r| !atlas.people.get(r).demon);
@@ -518,7 +571,8 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
     let seat = atlas.factions[usize::from(def_realm)].towns[0] == defender;
     let spare = atlas.factions[usize::from(def_realm)].towns.len() > 1;
     let razed = hunted && won && !seat && spare && rng.chance(0.6);
-    if razed || (won && decisive && !seat && spare && rng.chance(0.5)) {
+    let sacked = won && decisive && !seat && spare && !hunt && rng.chance(0.5);
+    if razed || sacked {
         ruin(atlas, rng, defender, att_realm);
     }
 }
