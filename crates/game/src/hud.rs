@@ -590,10 +590,12 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             Some(book) => book_text(world, book),
             None if i.kind == ItemKind::Ring => "The One".to_string(),
             None => format!(
-                "{} {} {}",
+                "{} {} {}{}",
                 quality_name(i.quality),
                 render::material_name(i.material),
-                item_name(i.kind)
+                item_name(i.kind),
+                i.magic
+                    .map_or(String::new(), |m| format!(" ({})", m.describe()))
             ),
         })
         .collect();

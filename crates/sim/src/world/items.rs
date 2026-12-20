@@ -68,10 +68,13 @@ pub enum ItemKind {
     /// The One. There is only one, it never breaks and no one takes it
     /// from a pile; see [`super::ring`].
     Ring,
+    /// Forged with magic; see [`crate::Magic`].
+    MagicRing,
+    Amulet,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 24] = [
+    pub const ALL: [ItemKind; 26] = [
         ItemKind::Chair,
         ItemKind::Table,
         ItemKind::Bed,
@@ -96,6 +99,8 @@ impl ItemKind {
         ItemKind::BallistaBolt,
         ItemKind::Clothes,
         ItemKind::Ring,
+        ItemKind::MagicRing,
+        ItemKind::Amulet,
     ];
 
     pub fn name(self) -> &'static str {
@@ -124,7 +129,14 @@ impl ItemKind {
             ItemKind::BallistaBolt => "ballista bolt",
             ItemKind::Clothes => "clothes",
             ItemKind::Ring => "ring",
+            ItemKind::MagicRing => "magic ring",
+            ItemKind::Amulet => "amulet",
         }
+    }
+
+    /// Whether a forge makes it with magic, which takes arcane skill.
+    pub fn is_magic(self) -> bool {
+        matches!(self, ItemKind::MagicRing | ItemKind::Amulet)
     }
 
     /// Levels the item lifts a worker; 0 for anything that is no step.
@@ -184,6 +196,8 @@ pub struct Item {
     pub maker: Option<PersonId>,
     /// The book a Book item is, by id in the lore's registry.
     pub book: Option<crate::BookId>,
+    /// What a forged ring or amulet holds; see [`crate::Magic`].
+    pub magic: Option<crate::Magic>,
     /// Where it lies, or where it was picked up while carried.
     pub at: Pos,
     /// The hauler who claimed it.
@@ -328,6 +342,7 @@ impl World {
             brew: 0,
             maker,
             book: None,
+            magic: None,
             at,
             carrier: None,
         });
@@ -866,6 +881,7 @@ impl World {
             brew: 0,
             maker: self.people.lore.books[book as usize].author,
             book: Some(book),
+            magic: None,
             at,
             carrier: None,
         });

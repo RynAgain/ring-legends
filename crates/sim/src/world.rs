@@ -2790,6 +2790,7 @@ impl World {
             );
             h.write(item.maker.map_or(u64::MAX, u64::from));
             h.write(item.book.map_or(u64::MAX, u64::from));
+            h.write(item.magic.map_or(u64::MAX, |m| m.hash_word()));
             h.pos(item.at);
             h.write(item.carrier.map_or(u64::MAX, |c| u64::from(c.index())));
         }

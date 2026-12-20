@@ -76,7 +76,7 @@ impl World {
             if cast {
                 self.draw_cast(p);
             }
-            self.deliver(p, recipe, 0, None, cap);
+            self.deliver(p, recipe, (0, 0), None, cap);
         }
     }
 

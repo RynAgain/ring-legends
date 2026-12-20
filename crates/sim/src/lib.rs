@@ -14,6 +14,7 @@ mod history;
 mod known;
 mod ley;
 mod lore;
+mod magic;
 mod map;
 mod mind;
 pub mod names;
@@ -58,6 +59,9 @@ pub use history::{Entry, Happened, History, Names, Seg, Subject, plain};
 pub use known::Known;
 pub use ley::{Alignment, LeyNode, alignment, corruption_word, ley_word};
 pub use lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Library, Lore, Ruin, War, Work};
+pub use magic::{
+    Limiter, MAX_POWER, Magic, TRAITS, TraitDef, TraitEffect, TraitId, material_tier, skill_tier,
+};
 pub use map::{CHUNK, Map};
 pub use mind::{Attribute, Facet, Mind, TASTES};
 pub use party::{MissionKind, Party, PartyId, Purpose, Shelter, Threat, VisitorKind};

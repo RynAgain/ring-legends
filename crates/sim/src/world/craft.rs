@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::haul::Waiting;
 use super::items::Quality;
 use super::{Citizen, CitizenId, Fetch, Furniture, ItemFetch, ItemId, ItemKind, World};
-use crate::{Event, Labors, MAX_LEVEL, MaterialId, Pos, material};
+use crate::{Event, Labors, MAX_LEVEL, Magic, MaterialId, Pos, Skills, material};
 
 /// Crafters one assignment pass sends out.
 pub const CRAFT_TRIPS_PER_PASS: usize = 8;
@@ -182,6 +182,17 @@ const FORGE: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 40, ItemKind::Bolt),
     // Casting takes the magma and water beside the forge, not goods.
     Recipe::bulk(material::WATER, 0, 100, material::OBSIDIAN, 2),
+    // Magic items: the maker needs arcane skill too (see `crate::magic`).
+    Recipe::item(material::WOOD, 1, 120, ItemKind::MagicRing),
+    Recipe::item(material::SILVER, 1, 140, ItemKind::MagicRing),
+    Recipe::item(material::METAL, 1, 140, ItemKind::MagicRing),
+    Recipe::item(material::GOLD, 1, 160, ItemKind::MagicRing),
+    Recipe::item(material::MYTHRIL, 1, 200, ItemKind::MagicRing),
+    Recipe::item(material::WOOD, 2, 140, ItemKind::Amulet),
+    Recipe::item(material::SILVER, 2, 160, ItemKind::Amulet),
+    Recipe::item(material::METAL, 2, 160, ItemKind::Amulet),
+    Recipe::item(material::GOLD, 2, 180, ItemKind::Amulet),
+    Recipe::item(material::MYTHRIL, 2, 240, ItemKind::Amulet),
 ];
 
 const BUTCHER: &[Recipe] = &[Recipe::bulk(material::CARCASS, 1, 50, material::MEAT, 3)];
@@ -351,17 +362,20 @@ struct Crafters {
     allowed: BTreeSet<CitizenId>,
     low: u8,
     high: u8,
+    /// The recipe is magic, so a crafter needs some arcane skill.
+    arcane: bool,
 }
 
 impl Crafters {
-    fn admits(&self, cid: CitizenId, level: u8) -> bool {
+    fn admits(&self, cid: CitizenId, skills: &Skills) -> bool {
         (self.allowed.is_empty() || self.allowed.contains(&cid))
-            && (self.low..=self.high).contains(&level)
+            && (self.low..=self.high).contains(&skills.level(Labors::CRAFTING))
+            && (!self.arcane || skills.arcane() > 0)
     }
 
     /// Whether anyone at all is let in.
     fn open(&self) -> bool {
-        self.allowed.is_empty() && self.low == 0 && self.high >= MAX_LEVEL
+        self.allowed.is_empty() && self.low == 0 && self.high >= MAX_LEVEL && !self.arcane
     }
 }
 
@@ -435,6 +449,7 @@ impl Workshop {
             allowed: self.allowed.clone(),
             low: self.min_skill,
             high: self.max_skill,
+            arcane: matches!(self.recipe().product, Product::Item(k) if k.is_magic()),
         }
     }
 }
@@ -651,8 +666,7 @@ impl World {
         self.citizens
             .iter()
             .filter(|&(id, c)| {
-                self.allowed_labors(id).contains(Labors::CRAFTING)
-                    && crafters.admits(id, c.skills.level(Labors::CRAFTING))
+                self.allowed_labors(id).contains(Labors::CRAFTING) && crafters.admits(id, &c.skills)
             })
             .count()
     }
@@ -983,7 +997,7 @@ impl World {
                 (fetch.from, Some(fetch), None)
             };
             let found = self.nearest_fit(p, meet, &mut waiting, |cid, c| {
-                crafters.admits(cid, c.skills.level(Labors::CRAFTING))
+                crafters.admits(cid, &c.skills)
             });
             let Some((cid, path)) = found else {
                 continue;
@@ -1164,6 +1178,7 @@ impl World {
                     .citizens
                     .get(cid)
                     .map_or(0, |c| c.skills.level(Labors::CRAFTING));
+                let arcane = self.citizens.get(cid).map_or(0, |c| c.skills.arcane());
                 let maker = self.citizens.get(cid).and_then(|c| c.person);
                 let needed = self.work_ticks(cid, Labors::CRAFTING, recipe.ticks);
                 let mut needed = self.blown_ticks(craft.shop, needed);
@@ -1185,7 +1200,13 @@ impl World {
                 if recipe.input == material::WATER {
                     self.draw_cast(craft.shop);
                 }
-                self.deliver(craft.shop, recipe, level, maker, Quality::Masterwork);
+                self.deliver(
+                    craft.shop,
+                    recipe,
+                    (level, arcane),
+                    maker,
+                    Quality::Masterwork,
+                );
             }
         }
     }
@@ -1196,7 +1217,7 @@ impl World {
         &mut self,
         shop: Pos,
         recipe: Recipe,
-        level: u8,
+        (level, arcane): (u8, u8),
         maker: Option<crate::PersonId>,
         cap: Quality,
     ) {
@@ -1214,7 +1235,12 @@ impl World {
                 });
             }
             Product::Item(kind) => {
-                self.make_item_capped(shop, kind, recipe.input, level, maker, cap);
+                let item = self.make_item_capped(shop, kind, recipe.input, level, maker, cap);
+                if kind.is_magic() {
+                    let seed = self.tick ^ u64::from(item.index()) << 20;
+                    let magic = Magic::forge(recipe.input, level, arcane, seed);
+                    self.items.get_mut(item).expect("just made").magic = Some(magic);
+                }
             }
             Product::Brew { makes } => {
                 let barrel = self.workshops.get_mut(&shop).and_then(|w| w.barrel.take());
@@ -1304,7 +1330,7 @@ impl World {
             return true;
         }
         let fits = |cid: CitizenId, c: &Citizen| {
-            crafters.admits(cid, c.skills.level(Labors::CRAFTING))
+            crafters.admits(cid, &c.skills)
                 && waiting.holds(c.pos, cid)
                 && self.reach.region(&self.map, c.pos) == Some(region)
         };
