@@ -29,6 +29,8 @@ mod fight;
 mod fire;
 mod floor;
 mod fluid;
+#[cfg(test)]
+mod gate_m8;
 mod gore;
 mod guilds;
 mod haul;
