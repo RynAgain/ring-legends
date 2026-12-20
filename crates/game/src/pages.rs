@@ -2,6 +2,8 @@
 //! on the map, and the order their citizen lists come in.
 
 use super::*;
+use crate::ui::inspector::{self, ShopTab};
+use crate::ui::{Block, Cell, Page, Tone, widgets};
 use sim::WriteKind;
 use std::cmp::Reverse;
 
@@ -45,6 +47,7 @@ pub(crate) fn sleeper_sections(world: &World) -> Sections {
 }
 
 /// The cells of a site page, flat.
+#[cfg(test)]
 pub(crate) fn site_page_lines(world: &World, view: &View, page: hud::SitePage) -> Vec<PanelLine> {
     site_page_rows(world, view, page)
         .into_iter()
@@ -70,6 +73,99 @@ pub(crate) fn site_page_rows(world: &World, view: &View, page: hud::SitePage) ->
         hud::SitePage::Book(book) => book_page(world, book),
     };
     with_back(lines.into_iter().map(one).collect())
+}
+
+/// Headings of a workshop's rows, and the tab each one's rows live under.
+const SHOP_HEADS: [(&str, ShopTab); 6] = [
+    ("Making", ShopTab::Orders),
+    ("Orders", ShopTab::Orders),
+    ("Inputs", ShopTab::Setup),
+    ("Output", ShopTab::Setup),
+    ("Workers", ShopTab::Workers),
+    ("Skill", ShopTab::Setup),
+];
+
+fn head_tab(row: &PanelRow) -> Option<ShopTab> {
+    match row.as_slice() {
+        [(None, text)] => SHOP_HEADS.iter().find(|h| h.0 == text).map(|h| h.1),
+        _ => None,
+    }
+}
+
+/// A status line's tone: working lit, waiting warned, idle dim.
+fn status_tone(text: &str) -> Tone {
+    match text.split(':').next().unwrap_or("") {
+        "Working" | "Writing" => Tone::Good,
+        "Idle" => Tone::Dim,
+        t if t.starts_with("Waiting") => Tone::Warn,
+        _ => Tone::Normal,
+    }
+}
+
+/// A row as the page draws it: words alone are a note, the rest cells.
+fn block_of(row: PanelRow) -> Block {
+    match row.as_slice() {
+        [(None, text)] => Block::Note(text.clone(), Tone::Normal),
+        [(Some(a @ Action::PickLink(..)), label)] => Block::Line(vec![widgets::link(label, *a)]),
+        [(None, label), (Some(down), minus), (Some(up), plus)] if minus == "-" && plus == "+" => {
+            widgets::stepper(label, *down, *up)
+        }
+        [(Some(Action::Back), label)] => Block::Line(vec![widgets::button(label, Action::Back)]),
+        _ => Block::Line(row.into_iter().map(|(a, l)| Cell::new(a, l)).collect()),
+    }
+}
+
+/// The workshop's title and the blocks of its open tab: status above the
+/// tabs, the notes about magma and power with the setup.
+fn workshop_blocks(world: &World, view: &View, at: Pos) -> (String, Vec<Block>) {
+    let mut rows = workshop_rows(world, view, at).into_iter();
+    let mut first = || rows.next().and_then(|r| r.into_iter().next()).map(|c| c.1);
+    let title = first().unwrap_or_default();
+    let status = first().unwrap_or_default();
+    let mut blocks = vec![Block::Line(vec![widgets::chip(
+        &status,
+        status_tone(&status),
+    )])];
+    let tabs: Vec<(&str, Action, bool)> = ShopTab::ALL
+        .iter()
+        .map(|&t| (t.name(), Action::ShopTab(t), t == view.shop_tab))
+        .collect();
+    blocks.push(inspector::tabs(&tabs));
+    let mut tab = ShopTab::Setup;
+    for row in rows {
+        if let Some(t) = head_tab(&row) {
+            tab = t;
+            if t == view.shop_tab && row[0].1 != "Workers" {
+                blocks.push(Block::Section(row[0].1.clone()));
+            }
+        } else if tab == view.shop_tab {
+            blocks.push(block_of(row));
+        }
+    }
+    blocks.push(Block::Line(vec![widgets::button("Back", Action::Back)]));
+    (title, blocks)
+}
+
+/// What the inspector draws for a site: the same words and actions as
+/// `site_page_rows`, a workshop split into tabs.
+pub(crate) fn drawn_page(world: &World, view: &View, page: hud::SitePage) -> Page {
+    let (title, blocks) = match page {
+        hud::SitePage::Workshop(at) => workshop_blocks(world, view, at),
+        _ => {
+            let mut rows = site_page_rows(world, view, page).into_iter();
+            let title = rows
+                .next()
+                .and_then(|r| r.into_iter().next())
+                .map_or_else(String::new, |c| c.1);
+            (title, rows.map(block_of).collect())
+        }
+    };
+    if title.is_empty() {
+        return Page::default();
+    }
+    Page {
+        blocks: inspector::fitted(widgets::frame(&title, blocks)),
+    }
 }
 
 /// The rows with a Back row after them, unless there are none.

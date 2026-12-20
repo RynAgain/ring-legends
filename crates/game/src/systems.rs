@@ -1579,6 +1579,8 @@ pub(crate) fn hud(
             | Action::Declare(_)
             | Action::MakePeace(_)
             | Action::Terms(..)
+            | Action::CardTab(_)
+            | Action::ShopTab(_)
             | Action::Shop(..)
             | Action::PickLink(..)
             | Action::Lever(..)
@@ -1644,89 +1646,6 @@ pub(crate) fn hud(
         {
             node.display = display;
         }
-    }
-}
-
-/// Fills the citizen card from the selected citizen, or hides it.
-#[allow(clippy::type_complexity)]
-pub(crate) fn citizen_card(
-    sim: Res<Sim>,
-    view: Res<View>,
-    mut panel: Query<&mut Node, (With<CardPanel>, Without<AlertList>, Without<CardBar>)>,
-    mut texts: Query<(&CardText, &mut Text), Without<CardWord>>,
-    mut words: Query<(&CardWord, &mut Text, &mut TextColor), Without<CardText>>,
-    mut bars: Query<(&CardBar, &mut Node, &mut BackgroundColor), Without<CardPanel>>,
-) {
-    let card = hud::card(&sim, &view);
-    let display = if card.is_some() {
-        Display::Flex
-    } else {
-        Display::None
-    };
-    if let Ok(mut node) = panel.single_mut()
-        && node.display != display
-    {
-        node.display = display;
-    }
-    let Some(card) = card else {
-        return;
-    };
-    for (part, mut text) in &mut texts {
-        let s = match part.0 {
-            CardPart::Name => card.name.clone(),
-            CardPart::Who => card.who.clone(),
-            CardPart::State => card.state.clone(),
-            CardPart::Injuries => card.injuries.clone(),
-            CardPart::Kin => card.kin.clone(),
-            CardPart::Bonds => card.bonds.clone(),
-            CardPart::Mood => card.mood.clone(),
-            CardPart::Thoughts => card.thoughts.clone(),
-            CardPart::Ring => card.ring.clone(),
-            CardPart::Curse => card.curse.clone(),
-            CardPart::Faith => card.faith.clone(),
-            CardPart::Show => card.show.clone(),
-            CardPart::Bedroom => card.bedroom.clone(),
-            CardPart::Skills => card.skills.clone(),
-            CardPart::Fame => card.fame.clone(),
-            CardPart::Nature => card.nature.clone(),
-            CardPart::Debug => card.debug.clone(),
-        };
-        if text.0 != s {
-            text.0 = s;
-        }
-    }
-    for &(need, left, word) in &card.needs {
-        let color = match c_stage(left) {
-            0 => Color::srgb_u8(90, 200, 90),
-            1 => Color::srgb_u8(215, 190, 60),
-            2 => Color::srgb_u8(225, 130, 40),
-            _ => Color::srgb_u8(210, 55, 55),
-        };
-        for (bar, mut node, mut back) in &mut bars {
-            if bar.0 == need {
-                node.width = Val::Percent(left * 100.0);
-                back.0 = color;
-            }
-        }
-        for (w, mut text, mut tint) in &mut words {
-            if w.0 == need {
-                if text.0 != word {
-                    text.0 = word.to_string();
-                }
-                tint.0 = color;
-            }
-        }
-    }
-}
-
-/// The bar colour band for how much of a need is left: green, amber,
-/// orange, red. The bands follow the need stages' thresholds loosely.
-pub(crate) fn c_stage(left: f32) -> u8 {
-    match left {
-        l if l > 0.7 => 0,
-        l if l > 0.45 => 1,
-        l if l > 0.2 => 2,
-        _ => 3,
     }
 }
 
@@ -1993,12 +1912,17 @@ pub(crate) fn side_panel(
     }
     let tints = if reading {
         history_tints(&sim.world, &view)
-    } else if view.panel == Some(Panel::Needs) && view.site_page.is_none() {
+    } else if view.panel == Some(Panel::Needs) {
         planner::tints(view.needs.as_ref())
     } else {
         Vec::new()
     };
-    let page = side_page(&sim, &view).tinted(&tints);
+    let history_hidden = view.panel == Some(Panel::History) && view.site_page.is_some();
+    let page = if history_hidden {
+        ui::Page::default()
+    } else {
+        side_page(&sim, &view).tinted(&tints)
+    };
     let title = page.title();
     if title != shown.1 {
         bar.bar.move_to(0.0);

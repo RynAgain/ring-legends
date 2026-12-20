@@ -81,6 +81,7 @@ pub(crate) fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, Strin
 
 /// Lines of the side panel: a workshop's or bedroom's page when one is
 /// open, else the open panel.
+#[cfg(test)]
 pub(crate) fn side_lines(sim: &Sim, view: &View) -> Vec<PanelLine> {
     match view.site_page {
         Some(page) => pages::site_page_lines(&sim.world, view, page),
@@ -108,33 +109,35 @@ pub(crate) type PanelRow = Vec<PanelLine>;
 /// cells a row; other panels and pages have one.
 #[cfg(test)]
 pub(crate) fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
-    side_page(sim, view).flatten()
+    match view.site_page {
+        Some(page) => pages::site_page_rows(&sim.world, view, page),
+        None => side_page(sim, view).flatten(),
+    }
 }
 
-/// The page of the side panel: the pilots are built as pages, every other
+/// The page of the hub panel: a site's page opens in the inspector, not
+/// here. The pilots are built as pages, every other
 /// panel is its old rows drawn as they were.
 pub(crate) fn side_page(sim: &Sim, view: &View) -> Page {
-    if view.site_page.is_none() {
-        match view.panel {
-            Some(Panel::Citizens) => {
-                let typing =
-                    (view.editing == Some(Field::CitizenFilter)).then_some(view.typed.as_str());
-                return citizens_page(
-                    &sim.world,
-                    view.attention_sort,
-                    &view.citizen_filter,
-                    typing,
-                );
-            }
-            Some(Panel::Stock) => return stock_page(sim),
-            _ => {}
+    match view.panel {
+        Some(Panel::Citizens) => {
+            let typing =
+                (view.editing == Some(Field::CitizenFilter)).then_some(view.typed.as_str());
+            return citizens_page(
+                &sim.world,
+                view.attention_sort,
+                &view.citizen_filter,
+                typing,
+            );
         }
+        Some(Panel::Stock) => return stock_page(sim),
+        _ => {}
     }
     Page::from_rows(legacy_rows(sim, view))
 }
 
 fn legacy_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
-    if view.site_page.is_none() {
+    {
         match view.panel {
             Some(Panel::Work) => return work_rows(&sim.world, view.attention_sort),
             Some(Panel::Burrows) => {
@@ -168,10 +171,10 @@ fn legacy_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             _ => {}
         }
     }
-    match view.site_page {
-        Some(page) => pages::site_page_rows(&sim.world, view, page),
-        None => side_lines(sim, view).into_iter().map(|l| vec![l]).collect(),
-    }
+    let lines = view
+        .panel
+        .map_or_else(Vec::new, |p| shown_lines(sim, view, p));
+    lines.into_iter().map(|l| vec![l]).collect()
 }
 
 pub(crate) fn rows_as_lines(rows: Vec<PanelRow>) -> Vec<PanelLine> {

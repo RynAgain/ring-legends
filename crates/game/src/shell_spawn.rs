@@ -54,41 +54,9 @@ pub(crate) struct ButtonRow(pub(crate) Vec<Action>);
 #[derive(Component)]
 pub(crate) struct MenuPanel;
 
-/// The citizen card.
+/// The inspector's frame in the right column.
 #[derive(Component)]
 pub(crate) struct CardPanel;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CardPart {
-    Name,
-    Who,
-    State,
-    Injuries,
-    Kin,
-    Bonds,
-    Mood,
-    Thoughts,
-    Ring,
-    Curse,
-    Faith,
-    Show,
-    Bedroom,
-    Skills,
-    Fame,
-    Nature,
-    Debug,
-}
-
-#[derive(Component)]
-pub(crate) struct CardText(pub(crate) CardPart);
-
-/// The filled part of a need's bar on the card.
-#[derive(Component)]
-pub(crate) struct CardBar(pub(crate) Need);
-
-/// The word beside a need's bar, such as "Hungry".
-#[derive(Component)]
-pub(crate) struct CardWord(pub(crate) Need);
 
 /// The box of words that follows the pointer, and its text.
 #[derive(Component)]
@@ -330,6 +298,8 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
         status: None,
         undo: undo::Undo::default(),
         site_page: None,
+        card_tab: ui::inspector::CardTab::Status,
+        shop_tab: ui::inspector::ShopTab::Orders,
         linking: None,
         write_medium: sim::Medium::Scroll,
         choose_workers: false,
@@ -702,40 +672,12 @@ pub(crate) fn spawn_menu(commands: &mut Commands) {
         .add_child(rows);
 }
 
-/// Width of the citizen card, and of the alerts' shift to its left.
-pub(crate) const CARD_WIDTH: f32 = 380.0;
-
-pub(crate) fn card_text(part: CardPart, size: f32) -> impl Bundle {
-    (
-        Text::new(""),
-        TextFont {
-            font_size: FontSize::Px(size),
-            ..default()
-        },
-        TextLayout::no_wrap(),
-        CardText(part),
-    )
-}
-
-/// The citizen card: name, state, family, needs, bedroom, skills and labors.
+/// The inspector's frame: one scrolling list the open page is drawn into.
 pub(crate) fn spawn_card(commands: &mut Commands) -> Entity {
-    let close = button_row(commands, &Node::default(), &[(Action::CloseCard, "<")]);
-    let top = commands
-        .spawn(Node {
-            column_gap: Val::Px(10.0),
-            align_items: AlignItems::Center,
-            ..default()
-        })
-        .add_child(close)
-        .with_child((
-            card_text(CardPart::Name, 20.0),
-            TextColor(Color::srgb(1.0, 0.9, 0.55)),
-        ))
-        .id();
     let lists = scroll::spawn(
         commands,
         Node {
-            width: Val::Px(CARD_WIDTH),
+            width: Val::Percent(100.0),
             padding: UiRect::all(Val::Px(12.0)),
             display: Display::None,
             ..default()
@@ -751,102 +693,6 @@ pub(crate) fn spawn_card(commands: &mut Commands) -> Entity {
     commands
         .entity(lists.wrapper)
         .insert((BackgroundColor(PANEL), CardPanel));
-    let card = lists.viewport;
-    commands
-        .entity(card)
-        .add_child(top)
-        .with_child(card_text(CardPart::Who, 15.0))
-        .with_child(card_text(CardPart::State, 14.0))
-        .with_child((
-            card_text(CardPart::Injuries, 14.0),
-            TextColor(Color::srgb(0.95, 0.55, 0.5)),
-        ))
-        .with_child(card_text(CardPart::Kin, 14.0))
-        .with_child(card_text(CardPart::Bonds, 14.0))
-        .with_child(card_text(CardPart::Mood, 14.0))
-        .with_child(card_text(CardPart::Thoughts, 14.0))
-        .with_child(card_text(CardPart::Ring, 14.0))
-        .with_child(card_text(CardPart::Curse, 14.0))
-        .with_child(card_text(CardPart::Faith, 14.0))
-        .with_child(card_text(CardPart::Show, 14.0))
-        .with_child(heading("Needs"));
-    for need in Need::ALL {
-        let bar = commands
-            .spawn((
-                Node {
-                    width: Val::Px(150.0),
-                    height: Val::Px(12.0),
-                    ..default()
-                },
-                BackgroundColor(Color::srgb_u8(50, 50, 62)),
-            ))
-            .with_child((
-                Node {
-                    height: Val::Percent(100.0),
-                    ..default()
-                },
-                BackgroundColor(Color::WHITE),
-                CardBar(need),
-            ))
-            .id();
-        let row = commands
-            .spawn(Node {
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(10.0),
-                ..default()
-            })
-            .with_child((
-                Node {
-                    width: Val::Px(60.0),
-                    ..default()
-                },
-                Text::new(hud::need_title(need)),
-                TextFont {
-                    font_size: FontSize::Px(14.0),
-                    ..default()
-                },
-            ))
-            .add_child(bar)
-            .with_child((
-                Node {
-                    width: Val::Px(130.0),
-                    ..default()
-                },
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(14.0),
-                    ..default()
-                },
-                TextLayout::no_wrap(),
-                CardWord(need),
-            ))
-            .id();
-        commands.entity(card).add_child(row);
-    }
-    let labors = LABORS.map(|(labor, _)| (Action::ToggleLabor(labor), ""));
-    let labor_rows = button_row(commands, &wrapping_row(), &labors);
-    let doctor_row = button_row(commands, &wrapping_row(), &[(Action::ToggleDoctor, "")]);
-    let ring_row = button_row(commands, &wrapping_row(), &[(Action::WearRing, "")]);
-    commands
-        .entity(card)
-        .with_child((
-            card_text(CardPart::Bedroom, 14.0),
-            TextColor(AMBER),
-            Node {
-                margin: UiRect::top(Val::Px(6.0)),
-                ..default()
-            },
-        ))
-        .with_child(heading("Skills"))
-        .with_child(card_text(CardPart::Skills, 14.0))
-        .with_child(card_text(CardPart::Fame, 14.0))
-        .with_child(heading("Nature"))
-        .with_child(card_text(CardPart::Nature, 14.0))
-        .with_child(heading("Labors"))
-        .add_child(labor_rows)
-        .add_child(doctor_row)
-        .add_child(ring_row)
-        .with_child(card_text(CardPart::Debug, 12.0));
     lists.wrapper
 }
 
