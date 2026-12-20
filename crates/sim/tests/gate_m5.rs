@@ -115,6 +115,71 @@ mod mission {
         }
         panic!("no raid was won in 12 worlds");
     }
+
+    #[test]
+    fn a_won_rescue_brings_the_captive_home_in_the_party() {
+        for seed in 1..=12u64 {
+            let a = Atlas::generate(seed, ATLAS_SIZES[0]);
+            if a.people.adults_at(Home::Town(1)).len() < 8 {
+                continue;
+            }
+            let mut w = colony(&a);
+            w.submit(Command::AddSquad);
+            w.apply_pending();
+            let ids: Vec<_> = w.citizens().iter().map(|(id, _)| id).take(6).collect();
+            for citizen in ids {
+                w.submit(Command::JoinSquad { squad: 0, citizen });
+            }
+            w.step();
+            let Some(town) = (0..a.settlements.len() as u16)
+                .find(|&t| w.mission_blocked(0, t, MissionKind::Raid).is_none())
+            else {
+                continue;
+            };
+            assert_eq!(
+                w.mission_blocked(0, town, MissionKind::Rescue),
+                Some("Holds no captive")
+            );
+            let year = a.years as i32;
+            let Some(captive) = (0..a.people.len() as sim::PersonId).find(|&p| {
+                let person = a.people.get(p);
+                person.alive() && person.stage(year) == sim::LifeStage::Child
+            }) else {
+                continue;
+            };
+            w.kidnap_for_tests(captive, town);
+            assert_eq!(w.mission_blocked(0, town, MissionKind::Rescue), None);
+            let before = w.citizens().len();
+            w.submit(Command::SendMission {
+                squad: 0,
+                town,
+                kind: MissionKind::Rescue,
+            });
+            for _ in 0..(40 * sim::DAY_TICKS) {
+                w.step();
+                let back = w.events().iter().find_map(|e| match e {
+                    Event::MissionReturned { won, kind, .. } => Some((*won, *kind)),
+                    _ => None,
+                });
+                let Some((won, kind)) = back else { continue };
+                assert_eq!(kind, MissionKind::Rescue);
+                if !won {
+                    break;
+                }
+                assert!(
+                    w.kidnapped().iter().all(|c| c.person != captive),
+                    "the captive is no longer held (seed {seed})"
+                );
+                assert!(
+                    w.citizens().iter().any(|(_, c)| c.person == Some(captive)),
+                    "the rescued captive walks in with the party (seed {seed})"
+                );
+                assert!(w.citizens().len() > before - 6);
+                return;
+            }
+        }
+        panic!("no rescue was won in 12 worlds");
+    }
 }
 
 mod knowledge {
