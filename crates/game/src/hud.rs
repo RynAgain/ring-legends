@@ -432,6 +432,10 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         }
         s += &format!(", {}", c.mood().words());
     }
+    for pr in world.prisoners().iter().filter(|pr| pr.cell == p) {
+        let who = world.people().get(pr.person);
+        s += &format!(", prisoner {} {}", who.given, who.family);
+    }
     for (_, r) in world.raiders().iter().filter(|(_, r)| r.pos == p) {
         if let Some(b) = world.bands().iter().find(|b| b.party == r.band) {
             let town = &world.world_map().settlements[usize::from(b.from)].name;
@@ -654,13 +658,10 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             sim::Mech::Lever(l) => format!(", lever driving {}", l.links.len()),
             sim::Mech::Bridge(b) if b.raised => ", bridge, raised".to_string(),
             sim::Mech::Bridge(_) => ", bridge".to_string(),
-            sim::Mech::Trap(t) if t.ready_at == sim::TRAP_SPENT => {
-                ", spike trap, waiting to be rearmed".to_string()
-            }
-            sim::Mech::Trap(t) if t.ready_at > world.tick() => {
-                ", spike trap, resetting".to_string()
-            }
-            sim::Mech::Trap(_) => ", spike trap".to_string(),
+            sim::Mech::Trap(t) => match world.trap_status(p) {
+                "Ready" => format!(", {}", t.kind.trap_name()),
+                status => format!(", {}, {}", t.kind.trap_name(), status.to_lowercase()),
+            },
             sim::Mech::Piston(p) if p.extended => ", piston wall, extended".to_string(),
             sim::Mech::Piston(_) => ", piston wall".to_string(),
             sim::Mech::PlumbPipe if world.pipe_wet(p) => ", pipe, full".to_string(),

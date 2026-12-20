@@ -223,6 +223,9 @@ impl Tool {
             Tool::Build(Piece::Mechanism(MechKind::Lever)) => "Build: lever",
             Tool::Build(Piece::Mechanism(MechKind::Bridge)) => "Build: bridge",
             Tool::Build(Piece::Mechanism(MechKind::Trap)) => "Build: spike trap",
+            Tool::Build(Piece::Mechanism(MechKind::CageTrap)) => "Build: cage trap",
+            Tool::Build(Piece::Mechanism(MechKind::StoneFallTrap)) => "Build: stone-fall trap",
+            Tool::Build(Piece::Mechanism(MechKind::WeaponTrap)) => "Build: weapon trap",
             Tool::Build(Piece::Mechanism(MechKind::Piston)) => "Build: piston wall",
             Tool::Build(Piece::Mechanism(MechKind::PlumbPipe)) => "Build: pipe",
             Tool::Build(Piece::Mechanism(MechKind::Floodgate)) => "Build: floodgate",
@@ -482,6 +485,18 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
             (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
             (
+                Tool::Build(Piece::Mechanism(MechKind::CageTrap)),
+                "Cage trap",
+            ),
+            (
+                Tool::Build(Piece::Mechanism(MechKind::StoneFallTrap)),
+                "Stone-fall trap",
+            ),
+            (
+                Tool::Build(Piece::Mechanism(MechKind::WeaponTrap)),
+                "Weapon trap",
+            ),
+            (
                 Tool::Build(Piece::Mechanism(MechKind::Piston)),
                 "Piston wall",
             ),
@@ -630,7 +645,7 @@ enum Panel {
     Storyteller,
 }
 
-const PIECES: [Piece; 56] = [
+const PIECES: [Piece; 59] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -674,6 +689,9 @@ const PIECES: [Piece; 56] = [
     Piece::Mechanism(MechKind::Lever),
     Piece::Mechanism(MechKind::Bridge),
     Piece::Mechanism(MechKind::Trap),
+    Piece::Mechanism(MechKind::CageTrap),
+    Piece::Mechanism(MechKind::StoneFallTrap),
+    Piece::Mechanism(MechKind::WeaponTrap),
     Piece::Mechanism(MechKind::Piston),
     Piece::Mechanism(MechKind::PlumbPipe),
     Piece::Mechanism(MechKind::Floodgate),
@@ -765,6 +783,9 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Mechanism(MechKind::Lever) => "lever",
         Piece::Mechanism(MechKind::Bridge) => "bridge",
         Piece::Mechanism(MechKind::Trap) => "spike trap",
+        Piece::Mechanism(MechKind::CageTrap) => "cage trap",
+        Piece::Mechanism(MechKind::StoneFallTrap) => "stone-fall trap",
+        Piece::Mechanism(MechKind::WeaponTrap) => "weapon trap",
         Piece::Mechanism(MechKind::Piston) => "piston wall",
         Piece::Mechanism(MechKind::PlumbPipe) => "pipe",
         Piece::Mechanism(MechKind::Floodgate) => "floodgate",
@@ -844,13 +865,14 @@ fn mech_look(mech: &Mech, tick: u64, wet: bool) -> render::MechLook {
         Mech::Floodgate(g) | Mech::Grate(g) | Mech::Door(g) | Mech::Hatch(g) => g.shut,
         Mech::Lever(l) => l.thrown,
         Mech::Bridge(b) => b.raised,
-        Mech::Trap(t) => t.ready_at <= tick,
+        Mech::Trap(t) => t.ready(tick),
         Mech::Piston(p) => p.extended,
         Mech::Plate(p) => p.down,
         Mech::Sensor(s) => s.on,
     };
     let facing = match mech {
         Mech::Piston(p) => p.facing,
+        Mech::Trap(t) => u8::from(t.held.is_some()),
         _ => 0,
     };
     render::MechLook {
@@ -1496,6 +1518,9 @@ enum Action {
     /// The reset button on a spike trap's page: a citizen rearms it, or it
     /// resets on its own.
     TrapReset(Pos),
+    /// A button on a cage trap's page: lets out its catch, a beast tame
+    /// when the flag is set.
+    OpenCage(Pos, bool),
     /// A button on a siege engine's page: turns a ballista or holds fire.
     Engine(Pos, EngineEdit),
     /// A row on a bedroom's page: gives that room to the citizen, or
@@ -2156,7 +2181,9 @@ impl View {
             }
             Action::Piston(at, _) => self.site_page = Some(hud::SitePage::Piston(at)),
             Action::Gate(at) => self.site_page = Some(hud::SitePage::Gate(at)),
-            Action::TrapReset(at) => self.site_page = Some(hud::SitePage::Sink(at)),
+            Action::TrapReset(at) | Action::OpenCage(at, _) => {
+                self.site_page = Some(hud::SitePage::Sink(at))
+            }
             Action::Engine(at, _) => self.site_page = Some(hud::SitePage::Engine(at)),
             Action::OpenBook(id) => self.site_page = Some(hud::SitePage::Book(id)),
             Action::Back => {
@@ -2288,6 +2315,7 @@ impl View {
             Action::Lever(lever, edit) => lever_command(world, lever, edit),
             Action::Piston(at, edit) => piston_command(world, at, edit),
             Action::Gate(at) => gate_command(world, at),
+            Action::OpenCage(at, tame) => Some(Command::OpenCage { at, tame }),
             Action::TrapReset(at) => match world.mechanisms().get(&at) {
                 Some(Mech::Trap(t)) => Some(Command::SetTrapReset {
                     at,
@@ -2617,6 +2645,7 @@ impl View {
             Action::Piston(..)
             | Action::Gate(_)
             | Action::TrapReset(_)
+            | Action::OpenCage(..)
             | Action::Engine(..)
             | Action::RefuseDemand
             | Action::ToggleBans
@@ -5921,6 +5950,7 @@ fn hud(
             | Action::Piston(..)
             | Action::Gate(_)
             | Action::TrapReset(_)
+            | Action::OpenCage(..)
             | Action::Engine(..)
             | Action::GiveRoom(..)
             | Action::OpenBook(_)

@@ -209,14 +209,11 @@ fn sink_page(world: &World, at: Pos) -> Vec<PanelLine> {
             lines
         }
         Some(Mech::Trap(t)) => {
-            let state = if t.ready_at == sim::TRAP_SPENT {
-                "Waiting to be rearmed"
-            } else if t.ready_at > world.tick() {
-                "Resetting"
-            } else {
-                "Ready"
-            };
-            let mut lines = vec![(None, "Spike trap".to_string()), (None, state.to_string())];
+            let mut lines = vec![
+                (None, capital(t.kind.trap_name())),
+                (None, world.trap_status(at).to_string()),
+            ];
+            lines.extend(load_lines(at, t));
             lines.push((
                 Some(Action::TrapReset(at)),
                 format!("Reset: {}", if t.by_hand { "by hand" } else { "automatic" }),
@@ -230,6 +227,26 @@ fn sink_page(world: &World, at: Pos) -> Vec<PanelLine> {
             }
             lines
         }
+        _ => Vec::new(),
+    }
+}
+
+/// What a trap holds, and the buttons that let a cage's catch out.
+fn load_lines(at: Pos, t: &sim::Trap) -> Vec<PanelLine> {
+    match (t.held, t.arm) {
+        (Some(sim::Held::Raider(_)), _) => vec![
+            (None, "Holds a raider".to_string()),
+            (Some(Action::OpenCage(at, false)), "Release".to_string()),
+        ],
+        (Some(sim::Held::Beast(sp)), _) => vec![
+            (None, format!("Holds a {}", sp.name())),
+            (Some(Action::OpenCage(at, true)), "Tame".to_string()),
+            (Some(Action::OpenCage(at, false)), "Release".to_string()),
+        ],
+        (None, Some(a)) => vec![(
+            None,
+            format!("Weapon: {} ({} uses left)", a.kind.name(), a.uses),
+        )],
         _ => Vec::new(),
     }
 }

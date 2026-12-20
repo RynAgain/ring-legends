@@ -119,6 +119,7 @@ impl World {
             .citizens
             .iter()
             .filter_map(|(_, c)| c.jail.map(|j| j.cell))
+            .chain(self.prisoners.iter().map(|c| c.cell))
             .collect();
         self.zones
             .iter()
@@ -128,7 +129,7 @@ impl World {
             .collect()
     }
 
-    fn cell_is_jail(&self, p: Pos) -> bool {
+    pub(super) fn cell_is_jail(&self, p: Pos) -> bool {
         self.zone_at(p)
             .is_some_and(|(_, z)| z.kind == ZoneKind::Jail)
     }
@@ -281,6 +282,7 @@ impl World {
             return;
         }
         self.release_prisoners();
+        self.release_caged();
         let sheriff = self.holder(Post::Sheriff);
         for i in 0..self.crimes.len() {
             let crime = &mut self.crimes[i];

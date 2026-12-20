@@ -306,6 +306,10 @@ impl World {
         };
         c.path.clear();
         if job.carrying {
+            if let Some(i) = job.item {
+                let at = self.citizens.get(cid).expect("live").pos;
+                self.place_item(i, at);
+            }
             return;
         }
         if let Some(i) = job.item {
@@ -321,6 +325,10 @@ impl World {
     pub(super) fn work_crew(&mut self, cid: CitizenId) {
         let c = self.citizens.get(cid).expect("live");
         let (job, pos) = (c.crew.expect("called for crew"), c.pos);
+        if self.mechs.contains_key(&job.engine) {
+            self.work_load(cid, job);
+            return;
+        }
         if self.furniture.get(&job.engine) == Some(&Furniture::ScrewPump) {
             self.work_crank(cid, job);
             return;

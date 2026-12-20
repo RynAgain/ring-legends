@@ -401,6 +401,9 @@ pub(super) fn mech_pixel(look: MechLook, px: i32, py: i32) -> Option<Rgb> {
         MechKind::Lever => lever_pixel(look.on, px, py),
         MechKind::Bridge => bridge_pixel(look.on, px, py),
         MechKind::Trap => trap_pixel(look.on, px, py),
+        MechKind::CageTrap => cage_pixel(look, px, py),
+        MechKind::StoneFallTrap => stone_fall_pixel(look.on, px, py),
+        MechKind::WeaponTrap => weapon_trap_pixel(look.on, px, py),
         MechKind::Piston => piston_pixel(look, px, py),
         MechKind::PressurePlate => plate_pixel(look.on, px, py),
         MechKind::StockpileSensor => sensor_pixel(SENSOR_AMBER, look.on, px, py),
@@ -540,6 +543,45 @@ fn trap_pixel(ready: bool, px: i32, py: i32) -> Option<Rgb> {
     let inside = (4..28).contains(&px) && (4..28).contains(&py);
     (inside && cx.abs() + cy.abs() < height).then_some(if ready {
         MECH_IRON
+    } else {
+        scale(MECH_IRON, 0.6)
+    })
+}
+
+/// Iron bars round a floor plate, with a figure inside when it holds one.
+fn cage_pixel(look: MechLook, px: i32, py: i32) -> Option<Rgb> {
+    let inside = (4..28).contains(&px) && (4..28).contains(&py);
+    if !inside {
+        return None;
+    }
+    if look.facing > 0 && (px - 16).pow(2) + (py - 16).pow(2) <= 16 {
+        return Some([200, 150, 110]);
+    }
+    let bar = (px - 4) % 6 == 0 || py == 4 || py == 27;
+    let iron = if look.on {
+        MECH_IRON
+    } else {
+        scale(MECH_IRON, 0.6)
+    };
+    bar.then_some(iron)
+}
+
+/// A block hung over the tile; rubble once it has fallen.
+fn stone_fall_pixel(loaded: bool, px: i32, py: i32) -> Option<Rgb> {
+    let size = if loaded { 9 } else { 4 };
+    ((px - 16).abs() <= size && (py - 16).abs() <= size).then_some(if loaded {
+        [140, 140, 148]
+    } else {
+        [100, 100, 106]
+    })
+}
+
+/// A blade slanting across a plate, dull while it has none loaded.
+fn weapon_trap_pixel(loaded: bool, px: i32, py: i32) -> Option<Rgb> {
+    let inside = (4..28).contains(&px) && (4..28).contains(&py);
+    let blade = (px - py).abs() <= 1 || (px + py - 31).abs() <= 1;
+    (inside && blade).then_some(if loaded {
+        [190, 195, 205]
     } else {
         scale(MECH_IRON, 0.6)
     })
@@ -1392,6 +1434,9 @@ mod tests {
             MechKind::Lever,
             MechKind::Bridge,
             MechKind::Trap,
+            MechKind::CageTrap,
+            MechKind::StoneFallTrap,
+            MechKind::WeaponTrap,
             MechKind::Piston,
         ];
         for (i, &a) in kinds.iter().enumerate() {
