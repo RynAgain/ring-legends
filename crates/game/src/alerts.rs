@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use sim::{AutoPart, CitizenId, Death, Event, LifeStage, Need, Pos, Stage, World};
+use sim::{AutoPart, CitizenId, Death, Event, LifeStage, Need, Pos, Stage, Subject, World};
 
 use crate::planner;
 
@@ -73,6 +73,22 @@ pub enum Kind {
     Ambush,
     /// A book destroyed or carried off.
     BookLost,
+    /// A craftsman's strange mood, and what came of it.
+    Inspired,
+    /// An artifact of the lore reached the colony.
+    ArtifactCame,
+    /// A caster's strain passed the point that taints the land.
+    StrainHigh,
+    /// A citizen came under a curse.
+    Cursed,
+    /// A citizen put on The One.
+    RingWorn,
+    /// The One came off its wearer, or left the colony.
+    RingTaken,
+    /// An envoy, or a citizen, wants The One.
+    RingWanted,
+    /// The wearer of The One holds every skill at the top.
+    Keeper,
     /// The auto fort did something.
     Auto,
     /// Hungry, thirsty or tired citizens.
@@ -144,7 +160,7 @@ impl FixKind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 35] = [
+    pub const ALL: [Kind; 43] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::Siege,
@@ -167,6 +183,14 @@ impl Kind {
         Kind::ChildTaken,
         Kind::Ambush,
         Kind::BookLost,
+        Kind::Inspired,
+        Kind::ArtifactCame,
+        Kind::StrainHigh,
+        Kind::Cursed,
+        Kind::RingWorn,
+        Kind::RingTaken,
+        Kind::RingWanted,
+        Kind::Keeper,
         Kind::Auto,
         Kind::Needs,
         Kind::Supplies,
@@ -188,9 +212,15 @@ impl Kind {
         self <= Kind::FireStarted && self != Kind::CitizenLost
     }
 
-    /// Kinds with a pause setting: the urgent ones, and a citizen lost.
+    /// Kinds with a pause setting: the urgent ones, a citizen lost, and
+    /// the magic ones.
     pub fn can_pause(self) -> bool {
-        self.urgent() || self == Kind::CitizenLost
+        self.urgent() || self == Kind::CitizenLost || self.magic()
+    }
+
+    /// Kinds from the ring, curses, strain and artifacts.
+    fn magic(self) -> bool {
+        (Kind::Inspired..=Kind::Keeper).contains(&self)
     }
 
     pub fn label(self) -> &'static str {
@@ -217,6 +247,14 @@ impl Kind {
             Kind::ChildTaken => "Child taken",
             Kind::Ambush => "Ambush!",
             Kind::BookLost => "Books lost",
+            Kind::Inspired => "Artifact inspired",
+            Kind::ArtifactCame => "Artifact came",
+            Kind::StrainHigh => "Strain high",
+            Kind::Cursed => "Cursed",
+            Kind::RingWorn => "Ring worn",
+            Kind::RingTaken => "Ring off or taken",
+            Kind::RingWanted => "Ring wanted",
+            Kind::Keeper => "Keeper",
             Kind::Auto => "Auto fort",
             Kind::Needs => "Needs",
             Kind::Supplies => "Supplies",
@@ -345,6 +383,13 @@ impl Alert {
     }
 }
 
+/// The page a news line is about, for the line to open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Citizen(CitizenId),
+    Subject(Subject),
+}
+
 /// One line of the news log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -352,6 +397,7 @@ pub struct Entry {
     pub kind: Kind,
     pub text: String,
     pub at: Option<Pos>,
+    pub page: Option<Page>,
 }
 
 /// An event that is still on the banner.
@@ -361,6 +407,17 @@ struct Recent {
     kind: Kind,
     text: String,
     at: Option<Pos>,
+}
+
+/// What the last look at the magic state found, to tell what changed.
+#[derive(Debug, Default)]
+struct MagicSeen {
+    cursed: BTreeSet<CitizenId>,
+    strained: BTreeSet<CitizenId>,
+    wanters: BTreeSet<CitizenId>,
+    ring_here: bool,
+    wearer: Option<CitizenId>,
+    keeper: Option<CitizenId>,
 }
 
 #[derive(Debug, Default)]
@@ -377,6 +434,8 @@ pub struct Watch {
     policy_seen: Option<u64>,
     /// Alerts for unmet policy, rebuilt with that read.
     policy: Vec<Alert>,
+    /// The curses, strain and ring as last seen; none before the first look.
+    magic: Option<MagicSeen>,
 }
 
 impl Watch {
@@ -428,6 +487,7 @@ impl Watch {
         }
         if now.is_multiple_of(LOG_EVERY) {
             self.log_new_states(world);
+            self.look_at_magic(world);
         }
     }
 
@@ -452,26 +512,61 @@ impl Watch {
     /// Puts each event that makes news on the banner and in the log, and
     /// asks for a pause when the player set one for its kind.
     pub(crate) fn note(&mut self, world: &World, events: &[Event]) {
-        let now = world.tick();
         for e in events {
-            let Some((kind, text, at)) = news(world, e) else {
-                continue;
-            };
-            self.add_log(world, kind, &text, at);
-            if self.settings.pauses(kind) && self.pause_for.is_none() {
-                self.pause_for = Some(kind);
+            let said = magic_news(world, e)
+                .or_else(|| news(world, e).map(|(kind, text, at)| (kind, text, at, None)));
+            if let Some((kind, text, at, page)) = said {
+                self.announce(world, kind, text, at, page);
             }
-            self.recent.push(Recent {
-                tick: now,
-                kind,
-                text,
-                at,
-            });
         }
+        let now = world.tick();
         self.recent.retain(|r| now - r.tick < DEATH_SHOWN);
     }
 
-    fn add_log(&mut self, world: &World, kind: Kind, text: &str, at: Option<Pos>) {
+    /// Logs one piece of news, puts it on the banner and asks for a pause
+    /// when the player set one for its kind.
+    fn announce(
+        &mut self,
+        world: &World,
+        kind: Kind,
+        text: String,
+        at: Option<Pos>,
+        page: Option<Page>,
+    ) {
+        self.add_log(world, kind, &text, at, page);
+        if self.settings.pauses(kind) && self.pause_for.is_none() {
+            self.pause_for = Some(kind);
+        }
+        self.recent.push(Recent {
+            tick: world.tick(),
+            kind,
+            text,
+            at,
+        });
+    }
+
+    /// Notes what changed in curses, strain and the ring since the last
+    /// look. The first look only records, so a loaded colony does not
+    /// announce what it already had.
+    fn look_at_magic(&mut self, world: &World) {
+        let before = self.magic.take();
+        let (now, news) = magic_state(world, before.as_ref());
+        self.magic = Some(now);
+        if before.is_some() {
+            for (kind, text, at, page) in news {
+                self.announce(world, kind, text, at, page);
+            }
+        }
+    }
+
+    fn add_log(
+        &mut self,
+        world: &World,
+        kind: Kind,
+        text: &str,
+        at: Option<Pos>,
+        page: Option<Page>,
+    ) {
         if self.log.len() >= LOG_KEPT {
             self.log.drain(..LOG_KEPT / 10);
         }
@@ -480,6 +575,7 @@ impl Watch {
             kind,
             text: text.to_owned(),
             at,
+            page,
         });
     }
 
@@ -494,7 +590,7 @@ impl Watch {
         let keys: BTreeSet<_> = now.iter().map(|a| (a.kind, a.sub, a.urgent)).collect();
         for a in &now {
             if !self.active.contains(&(a.kind, a.sub, a.urgent)) {
-                self.add_log(world, a.kind, &a.text, a.at);
+                self.add_log(world, a.kind, &a.text, a.at, None);
             }
         }
         self.active = keys;
@@ -679,11 +775,6 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
                 world.world_map().factions[usize::from(realm)].name,
                 crate::hud::ask_words(ask)
             ),
-            None,
-        ),
-        Event::RingDemanded { realm, .. } => (
-            Kind::Noble,
-            format!("An envoy of {} asks for The One", realm_name(world, realm)),
             None,
         ),
         Event::WarBegun { faction } => (
@@ -878,6 +969,164 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
         ),
         _ => return None,
     })
+}
+
+type Said = (Kind, String, Option<Pos>, Option<Page>);
+
+/// News from the magic events: artifacts, strange moods, the ring asked for.
+fn magic_news(world: &World, e: &Event) -> Option<Said> {
+    let who = |id: CitizenId| {
+        let name = crate::pages::name_of(world, id);
+        if name.is_empty() {
+            "A craftsman".to_owned()
+        } else {
+            name
+        }
+    };
+    let at_of = |id: CitizenId| world.citizens().get(id).map(|c| c.pos);
+    let artifact = |i: u16| world.people().lore.artifacts[usize::from(i)].name.clone();
+    Some(match *e {
+        Event::InspirationStruck { citizen, material } => (
+            Kind::Inspired,
+            format!(
+                "{} is in a strange mood and asks for {}",
+                who(citizen),
+                crate::render::material_name(material)
+            ),
+            at_of(citizen),
+            Some(Page::Citizen(citizen)),
+        ),
+        Event::InspirationPassed {
+            citizen,
+            artifact: Some(a),
+        } => (
+            Kind::Inspired,
+            format!("{} made {}", who(citizen), artifact(a)),
+            at_of(citizen),
+            Some(Page::Subject(Subject::Artifact(a))),
+        ),
+        Event::InspirationPassed {
+            citizen,
+            artifact: None,
+        } => (
+            Kind::Inspired,
+            format!("{}'s strange mood ended with nothing made", who(citizen)),
+            at_of(citizen),
+            Some(Page::Citizen(citizen)),
+        ),
+        Event::ArtifactArrived {
+            artifact: a,
+            at,
+            how,
+        } => {
+            let how = match how {
+                sim::Arrival::Gift => "as a gift",
+                sim::Arrival::Trade => "in a trade",
+                sim::Arrival::Loot => "in a raider's pack",
+                sim::Arrival::Ruin => "from a ruin",
+            };
+            (
+                Kind::ArtifactCame,
+                format!("{} came to the colony {how}", artifact(a)),
+                Some(at),
+                Some(Page::Subject(Subject::Artifact(a))),
+            )
+        }
+        Event::RingDemanded { realm, .. } => (
+            Kind::RingWanted,
+            format!("An envoy of {} asks for The One", realm_name(world, realm)),
+            None,
+            Some(Page::Subject(Subject::Ring)),
+        ),
+        _ => return None,
+    })
+}
+
+/// The curses, strain and ring now, and the news of what differs from
+/// `before`.
+fn magic_state(world: &World, before: Option<&MagicSeen>) -> (MagicSeen, Vec<Said>) {
+    let empty = MagicSeen::default();
+    let seen = before.unwrap_or(&empty);
+    let mut now = MagicSeen::default();
+    let mut out: Vec<Said> = Vec::new();
+    let the_one = world.the_one();
+    now.ring_here = the_one.item.is_some();
+    now.wearer = the_one.wearer;
+    now.keeper = the_one.wearer.filter(|&w| world.is_keeper(w));
+    let ring = Some(Page::Subject(Subject::Ring));
+    let mut tell = |kind: Kind, id: CitizenId, text: String, page: Option<Page>| {
+        let at = world.citizens().get(id).map(|c| c.pos);
+        out.push((kind, text, at, page));
+    };
+    for (id, c) in world.citizens().iter() {
+        let name = crate::hud::citizen_name(world, c);
+        let page = Some(Page::Citizen(id));
+        if let Some(curse) = c.curse {
+            now.cursed.insert(id);
+            if !seen.cursed.contains(&id) {
+                tell(
+                    Kind::Cursed,
+                    id,
+                    format!("{name} bears the curse of a {}", curse.kind.name()),
+                    page,
+                );
+            }
+        }
+        let level = c.strain.level;
+        let high = level >= sim::TAINT_STRAIN
+            || (seen.strained.contains(&id) && level >= sim::SAFE_STRAIN);
+        if high {
+            now.strained.insert(id);
+            if !seen.strained.contains(&id) {
+                tell(
+                    Kind::StrainHigh,
+                    id,
+                    format!("{name} is strained to {level}"),
+                    page,
+                );
+            }
+        }
+        if let Some(wish) = world.ring_wish(id) {
+            now.wanters.insert(id);
+            if !seen.wanters.contains(&id) {
+                let how = match wish {
+                    sim::RingWish::Longs => "longs for",
+                    sim::RingWish::Covets => "covets",
+                };
+                tell(Kind::RingWanted, id, format!("{name} {how} The One"), page);
+            }
+        }
+    }
+    if let Some(id) = now.wearer.filter(|&w| seen.wearer != Some(w)) {
+        let name = crate::pages::name_of(world, id);
+        tell(Kind::RingWorn, id, format!("{name} put on The One"), ring);
+    }
+    if let Some(id) = now.keeper.filter(|&w| seen.keeper != Some(w)) {
+        let name = crate::pages::name_of(world, id);
+        tell(
+            Kind::Keeper,
+            id,
+            format!("{name} is a Keeper of The One"),
+            ring,
+        );
+    }
+    if seen.ring_here && !now.ring_here {
+        out.push((
+            Kind::RingTaken,
+            "The One was carried off".to_owned(),
+            None,
+            ring,
+        ));
+    } else if let Some(id) = seen.wearer.filter(|_| now.wearer.is_none()) {
+        let name = crate::pages::name_of(world, id);
+        let text = if name.is_empty() {
+            "The One came off its wearer".to_owned()
+        } else {
+            format!("{name} took off The One")
+        };
+        out.push((Kind::RingTaken, text, None, ring));
+    }
+    (now, out)
 }
 
 fn citizens(n: usize) -> String {

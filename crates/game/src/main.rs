@@ -7330,7 +7330,15 @@ fn news_rows(watch: &alerts::Watch) -> Vec<PanelRow> {
     let before = rows.len();
     rows.extend(watch.log().map(|e| {
         let action = e.at.map(Action::Goto);
-        vec![(action, format!("{}: {}", e.date, e.text))]
+        let mut row = vec![(action, format!("{}: {}", e.date, e.text))];
+        row.extend(e.page.map(|page| {
+            let open = match page {
+                alerts::Page::Citizen(id) => Action::SelectCitizen(id),
+                alerts::Page::Subject(who) => Action::OpenSubject(who),
+            };
+            (Some(open), "Open".to_string())
+        }));
+        row
     }));
     if rows.len() == before {
         rows.push(vec![(None, "No news".to_string())]);
