@@ -165,13 +165,16 @@ impl World {
     }
 
     fn walk_animal(&mut self, id: AnimalId, goal: Goal) -> bool {
-        let from = self.animals.get(id).expect("live").pos;
+        let a = self.animals.get(id).expect("live");
+        let (from, home) = (a.pos, a.home);
         let mut path = std::mem::take(&mut self.scratch_path);
         let (piles, stockpile) = (&self.piles, &self.stockpile);
         let found = self.search.best(&self.map, from, &mut path, 0, |q| {
             let hit = match goal {
+                // Hay out of its range would take a tame animal off its pasture.
                 Goal::Hay => {
-                    stockpile.contains(&q)
+                    home.is_none_or(|h| chebyshev(h, q) <= super::animals::PASTURE_RANGE)
+                        && stockpile.contains(&q)
                         && piles
                             .get(&q)
                             .is_some_and(|p| p.material == material::HAY && p.amount > p.reserved)

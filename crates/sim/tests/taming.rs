@@ -164,9 +164,16 @@ fn herds_wander_in_at_the_map_edge_while_wild_animals_are_few() {
     assert!(off.animals().is_empty());
 }
 
-/// Tame animals starve, so a herd that breeds for a long time needs hay.
+/// Tame animals starve, so a herd that breeds for a long time needs hay,
+/// laid at each one's home so going to eat never takes it out of range.
 fn feed_with_hay(w: &mut World) {
-    let at = Pos::new(2, 3, Z);
+    let homes: Vec<Pos> = w.animals().iter().filter_map(|(_, a)| a.home).collect();
+    for at in homes {
+        hay_at(w, at);
+    }
+}
+
+fn hay_at(w: &mut World, at: Pos) {
     w.submit(Command::SetStockpile {
         area: Area::single(at),
         on: true,
