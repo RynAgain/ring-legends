@@ -19,6 +19,9 @@ pub enum Choice {
     Settle(PathBuf),
     /// Reads the world's history; Close returns to the page.
     History(PathBuf, Page),
+    /// Deletes one save of the world, or all of it. Asked for twice: this
+    /// choice is only on the confirm page.
+    Delete(PathBuf, Option<String>),
     Quit,
 }
 
@@ -29,6 +32,10 @@ pub enum Page {
     /// The worlds whose history can be read, when there are several.
     Histories,
     World(PathBuf),
+    /// What can be deleted from a world.
+    Manage(PathBuf),
+    /// Asks again before deleting a save, or the world when none is named.
+    Confirm(PathBuf, Option<String>),
     Credits,
 }
 
@@ -62,7 +69,7 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
                 ));
             }
             if !known.is_empty() {
-                out.push((Choice::Open(Page::Worlds), "Load".to_owned()));
+                out.push((Choice::Open(Page::Worlds), "Worlds".to_owned()));
             }
             let mut readable = known.iter().filter(|k| k.has_map);
             match (readable.next(), readable.next()) {
@@ -89,7 +96,12 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
                 };
                 (
                     Choice::Open(Page::World(k.dir.clone())),
-                    format!("{}, {saved}, {}", k.name, ago(k.written)),
+                    format!(
+                        "{}, {saved}, {}, {}",
+                        k.name,
+                        worlds::size_text(k.bytes),
+                        ago(k.written)
+                    ),
                 )
             })
             .chain([(Choice::Open(Page::Main), "Back".to_owned())])
@@ -123,8 +135,55 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
                         format!("{}, {}", label(&s.name), ago(s.written)),
                     )
                 }))
-                .chain([(Choice::Open(Page::Worlds), "Back".to_owned())])
+                .chain([
+                    (Choice::Open(Page::Manage(dir.clone())), "Delete".to_owned()),
+                    (Choice::Open(Page::Worlds), "Back".to_owned()),
+                ])
                 .collect()
+        }
+        Page::Manage(dir) => {
+            let Some(world) = known.iter().find(|k| &k.dir == dir) else {
+                return vec![(Choice::Open(Page::Worlds), "Back".to_owned())];
+            };
+            let whole = if world.has_map {
+                format!("Delete world {}", world.name)
+            } else {
+                "Delete all older saves".to_owned()
+            };
+            world
+                .saves
+                .iter()
+                .map(|s| {
+                    (
+                        Choice::Open(Page::Confirm(dir.clone(), Some(s.name.clone()))),
+                        format!("Delete {}, {}", label(&s.name), ago(s.written)),
+                    )
+                })
+                .chain([
+                    (Choice::Open(Page::Confirm(dir.clone(), None)), whole),
+                    (Choice::Open(Page::World(dir.clone())), "Back".to_owned()),
+                ])
+                .collect()
+        }
+        Page::Confirm(dir, save) => {
+            let cancel = (Choice::Open(Page::Manage(dir.clone())), "Cancel".to_owned());
+            let Some(world) = known.iter().find(|k| &k.dir == dir) else {
+                return vec![cancel];
+            };
+            let what = match save {
+                Some(name) => format!("Delete {} for good", label(name)),
+                None => {
+                    let n = world.saves.len();
+                    let plural = if n == 1 { "" } else { "s" };
+                    let map = if world.has_map { "the map and " } else { "" };
+                    format!(
+                        "Delete {} for good: {map}{n} save{plural}, {}",
+                        world.name,
+                        worlds::size_text(world.bytes)
+                    )
+                }
+            };
+            vec![(Choice::Delete(dir.clone(), save.clone()), what), cancel]
         }
     }
 }
@@ -135,6 +194,8 @@ pub fn back(page: &Page) -> Option<Page> {
         Page::Main => None,
         Page::Worlds | Page::Histories | Page::Credits => Some(Page::Main),
         Page::World(_) => Some(Page::Worlds),
+        Page::Manage(dir) => Some(Page::World(dir.clone())),
+        Page::Confirm(dir, _) => Some(Page::Manage(dir.clone())),
     }
 }
 
@@ -329,6 +390,20 @@ fn click(
             }
             Err(e) => say(format!("Could not open the world: {e}")),
         },
+        Choice::Delete(dir, save) => {
+            let root = worlds::root().unwrap_or_default();
+            let done = worlds::delete(&root, saves::user_dir().as_deref(), &dir, save.as_deref());
+            let page = match (save, known().iter().any(|k| k.dir == dir)) {
+                (Some(_), true) => Page::Manage(dir),
+                (None, true) => Page::World(dir),
+                _ => Page::Worlds,
+            };
+            fill(&mut commands, menu, &page);
+            say(match done {
+                Ok(()) => "Deleted".to_owned(),
+                Err(e) => e,
+            });
+        }
         Choice::Open(page) => fill(&mut commands, menu, &page),
         Choice::Quit => {
             exit.write(AppExit::Success);
@@ -353,6 +428,7 @@ mod tests {
             dir: PathBuf::from(dir),
             name: dir.into(),
             has_map,
+            bytes: 0,
             written: saves
                 .first()
                 .map_or(now - Duration::from_secs(5_000), |s| s.written),

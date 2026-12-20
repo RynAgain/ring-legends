@@ -25,6 +25,8 @@ pub struct Known {
     /// False for the older saves, which have no map to settle again.
     pub has_map: bool,
     pub saves: Vec<Saved>,
+    /// Bytes the folder's files take.
+    pub bytes: u64,
     /// The newest save, or when the world was made if it has none.
     pub written: SystemTime,
 }
@@ -63,13 +65,74 @@ fn known(dir: PathBuf, name: String, has_map: bool) -> Option<Known> {
             .ok()
     };
     let written = saves.first().map(|s| s.written).or_else(made)?;
+    let bytes = folder_bytes(&dir);
     Some(Known {
         dir,
         name,
         has_map,
         saves,
+        bytes,
         written,
     })
+}
+
+fn folder_bytes(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.metadata().ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// A size for people: whole bytes, KB or MB.
+pub fn size_text(bytes: u64) -> String {
+    match bytes {
+        0..1_024 => format!("{bytes} B"),
+        1_024..1_048_576 => format!("{} KB", bytes / 1_024),
+        _ => format!("{} MB", bytes / 1_048_576),
+    }
+}
+
+/// True when `dir` is a real folder (not a link) straight under `root`, or
+/// is the older-saves folder itself. Nothing else may be deleted.
+fn deletable(root: &Path, older: Option<&Path>, dir: &Path) -> bool {
+    let plain = |p: &Path| {
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
+            && !p.components().any(|c| c == std::path::Component::ParentDir)
+    };
+    plain(dir) && (dir.parent() == Some(root) || older == Some(dir))
+}
+
+/// Deletes one save of a world, or the whole world with its map. The
+/// older-saves folder only ever loses its saves, never the folder.
+pub fn delete(
+    root: &Path,
+    older: Option<&Path>,
+    dir: &Path,
+    save: Option<&str>,
+) -> Result<(), String> {
+    if !deletable(root, older, dir) {
+        return Err(format!("{} is not a world", dir.display()));
+    }
+    let fail = |e: io::Error| format!("could not delete: {e}");
+    let remove = |name: &str| {
+        let path = saves::path(dir, name);
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+            std::fs::remove_file(path).map_err(fail)?;
+        }
+        Ok(())
+    };
+    match save {
+        Some(name) if name.contains(['/', '\\']) || name.contains("..") => {
+            Err(format!("{name} is not a save name"))
+        }
+        Some(name) => remove(name),
+        None if older == Some(dir) => saves::list(dir).iter().try_for_each(|s| remove(&s.name)),
+        None => std::fs::remove_dir_all(dir).map_err(fail),
+    }
 }
 
 /// Every world under `root`, then the older saves in `older` if there are
