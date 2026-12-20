@@ -325,6 +325,16 @@ impl World {
         })
     }
 
+    /// The lowest share of full speed among networks that have a load.
+    pub(super) fn worst_power_percent(&self) -> Option<u8> {
+        self.power
+            .nets
+            .iter()
+            .filter(|n| n.demand > 0)
+            .map(Net::percent)
+            .min()
+    }
+
     /// Share of full speed, 0 to 100, a machine at `at` gets from its
     /// network. 0 where there is no network.
     pub fn power_ratio(&self, at: Pos) -> u8 {

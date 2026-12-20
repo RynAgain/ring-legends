@@ -183,6 +183,7 @@ impl World {
     /// the rest of the register lives a year off the map.
     pub(super) fn pass_day(&mut self) {
         self.chronicle_founding();
+        self.roll_needs_log();
         self.grow_plants();
         self.turn_ice();
         let year = self.people.year;
