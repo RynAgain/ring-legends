@@ -69,6 +69,8 @@ pub enum Kind {
     Ambush,
     /// A book destroyed or carried off.
     BookLost,
+    /// The auto fort did something.
+    Auto,
     /// Hungry, thirsty or tired citizens.
     Needs,
     /// Food or drink running low.
@@ -77,7 +79,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 24] = [
+    pub const ALL: [Kind; 25] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::Siege,
@@ -99,6 +101,7 @@ impl Kind {
         Kind::ChildTaken,
         Kind::Ambush,
         Kind::BookLost,
+        Kind::Auto,
         Kind::Needs,
         Kind::Supplies,
         Kind::Idle,
@@ -138,6 +141,7 @@ impl Kind {
             Kind::ChildTaken => "Child taken",
             Kind::Ambush => "Ambush!",
             Kind::BookLost => "Books lost",
+            Kind::Auto => "Auto fort",
             Kind::Needs => "Needs",
             Kind::Supplies => "Supplies",
             Kind::Idle => "Idle citizens",
@@ -146,7 +150,7 @@ impl Kind {
 
     /// Comes from an event, rather than from how the colony stands now.
     fn is_event(self) -> bool {
-        self <= Kind::BookLost
+        self <= Kind::Auto
     }
 }
 
@@ -392,7 +396,7 @@ impl Watch {
             sub: 0,
         };
         for r in self.recent.iter().rev() {
-            if r.kind != Kind::Death && r.kind != Kind::CitizenLost {
+            if r.kind != Kind::Death && r.kind != Kind::CitizenLost && r.kind != Kind::Auto {
                 out.push(event_alert(r));
             }
         }
@@ -474,6 +478,7 @@ impl Watch {
 fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
     let town = |id: sim::SettlementId| world.world_map().settlements[usize::from(id)].name.clone();
     Some(match *e {
+        Event::AutoDid { at, ref text } => (Kind::Auto, text.clone(), at),
         Event::CitizenDied { at, cause, .. } => {
             let kind = match cause {
                 Death::Slain | Death::Bled | Death::Crushed => Kind::CitizenLost,
