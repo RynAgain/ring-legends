@@ -253,7 +253,10 @@ impl World {
         true
     }
 
-    /// A tantrum with nothing to smash hits the nearest person.
+    /// A tantrum with nothing to smash hits the nearest person who is not
+    /// already hurt. Each death makes everyone near it stressed, so blows
+    /// that bled people out, again and again, spread tantrums until the
+    /// colony was gone.
     pub(super) fn strike_nearest(&mut self, cid: CitizenId) -> bool {
         let Some(at) = self.citizens.get(cid).map(|c| c.pos) else {
             return false;
@@ -263,6 +266,7 @@ impl World {
             .iter()
             .filter(|&(id, c)| {
                 id != cid
+                    && !c.body.needs_care()
                     && c.pos.z == at.z
                     && (c.pos.x - at.x).abs().max((c.pos.y - at.y).abs()) <= HIT_RANGE
             })
@@ -272,7 +276,7 @@ impl World {
             return false;
         };
         self.commit_crime(CrimeKind::Assault, cid, Some(victim));
-        self.wound_citizen(victim, HIT_DAMAGE, Death::Bled);
+        self.bruise_citizen(victim, HIT_DAMAGE, Death::Bled);
         true
     }
 

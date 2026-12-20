@@ -3,6 +3,8 @@
 //!
 //! cargo run --release -p tools --bin soak -- --seeds 8 --ticks 20000
 //!
+//! `--citizens N` sets how many citizens start (default 250, so passing 250
+//! changes nothing).
 //! `--save-every N` saves and reloads the world every N ticks and goes on
 //! with the loaded copy; the final hash must match a run without it.
 //! `--csv DIR` writes per-window tick timings and save timings there.
@@ -1276,26 +1278,6 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 world.jobs().len(),
             );
         }
-        if args.save_every.is_some_and(|n| (tick + 1) % n == 0) {
-            let start = Instant::now();
-            let bytes = world.save_bytes();
-            let save_us = start.elapsed().as_secs_f64() * 1e6;
-            let start = Instant::now();
-            let loaded = World::load_bytes(&bytes).map_err(|e| format!("tick {tick}: {e}"))?;
-            let load_us = start.elapsed().as_secs_f64() * 1e6;
-            if loaded.state_hash() != world.state_hash() {
-                return Err(format!(
-                    "tick {tick}: loaded world differs from the saved one"
-                ));
-            }
-            saves.push(Save {
-                tick: tick + 1,
-                bytes: bytes.len(),
-                save_us,
-                load_us,
-            });
-            world = loaded;
-        }
         dug += world
             .events()
             .iter()
@@ -1381,6 +1363,28 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             }
         }
 
+        // After the events are read: a loaded world has none, and the orders
+        // answering them would be lost.
+        if args.save_every.is_some_and(|n| (tick + 1) % n == 0) {
+            let start = Instant::now();
+            let bytes = world.save_bytes();
+            let save_us = start.elapsed().as_secs_f64() * 1e6;
+            let start = Instant::now();
+            let loaded = World::load_bytes(&bytes).map_err(|e| format!("tick {tick}: {e}"))?;
+            let load_us = start.elapsed().as_secs_f64() * 1e6;
+            if loaded.state_hash() != world.state_hash() {
+                return Err(format!(
+                    "tick {tick}: loaded world differs from the saved one"
+                ));
+            }
+            saves.push(Save {
+                tick: tick + 1,
+                bytes: bytes.len(),
+                save_us,
+                load_us,
+            });
+            world = loaded;
+        }
         if tick % 100 == 0 {
             if args.machines {
                 for (peak, now) in machine_peak.iter_mut().zip(machine_census(&world)) {

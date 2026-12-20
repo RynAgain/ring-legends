@@ -694,8 +694,8 @@ pub struct World {
     applying: Vec<Command>,
     #[serde(skip)]
     events: Vec<Event>,
-    /// Who died this step, for grief; read and cleared by the mood pass.
-    #[serde(skip)]
+    /// Who died since the last mood pass, for grief; read and cleared by it.
+    /// Saved: a death after the pass is grieved at the next one, load or not.
     mourned: Vec<(CitizenId, PersonId)>,
     #[serde(skip)]
     search: Search,
@@ -2433,6 +2433,10 @@ impl World {
             h.write(t.ends);
         }
         h.write(u64::from(self.raid));
+        for &(citizen, person) in &self.mourned {
+            h.write(u64::from(citizen.index()));
+            h.write(u64::from(person));
+        }
         for (_, r) in self.raiders.iter() {
             h.pos(r.pos);
             h.write(u64::from(r.person));
