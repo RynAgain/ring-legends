@@ -99,7 +99,7 @@ impl World {
         let Some(shop) = self.workshops.get_mut(&at) else {
             return;
         };
-        if shop.kind != super::WorkshopKind::Scriptorium || shop.writes.len() >= WRITE_QUEUE {
+        if shop.kind != crate::WorkshopKind::Scriptorium || shop.writes.len() >= WRITE_QUEUE {
             return;
         }
         shop.writes.push(WriteOrder { kind, medium });
@@ -470,5 +470,46 @@ impl World {
                 h.write(tag << 40 | id << 8 | o.medium as u64);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_translated_title_names_the_tongue_and_keeps_the_first_title() {
+        assert_eq!(translated_title("Mining", Folk::Elf), "Mining (in Elf)");
+        assert_eq!(
+            translated_title("Mining (in Elf)", Folk::Dwarf),
+            "Mining (in Dwarf)"
+        );
+    }
+
+    #[test]
+    fn a_translation_to_the_books_own_tongue_or_of_a_lost_book_is_not_queued() {
+        use crate::{Knowledge, Map, Medium, Rng};
+        let mut w = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
+        let at = crate::Pos::new(5, 5, 10);
+        w.add_workshop(
+            at,
+            crate::world::Furniture::Workshop(crate::WorkshopKind::Scriptorium),
+        );
+        w.write_book(
+            at,
+            "Notes".into(),
+            None,
+            Medium::Scroll,
+            Folk::Men,
+            vec![Knowledge::Lore(0)],
+        );
+        let queued = |w: &World| w.workshops.get(&at).unwrap().writes.len();
+        w.queue_write(at, WriteKind::Translate(0, Folk::Men), Medium::Scroll);
+        assert_eq!(queued(&w), 0, "already in that tongue");
+        w.queue_write(at, WriteKind::Translate(0, Folk::Elf), Medium::Scroll);
+        assert_eq!(queued(&w), 1);
+        w.lose_book(0, crate::LossReason::Fire);
+        w.queue_write(at, WriteKind::Copy(0), Medium::Scroll);
+        assert_eq!(queued(&w), 1, "a destroyed book is not copied");
     }
 }

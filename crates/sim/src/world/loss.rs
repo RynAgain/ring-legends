@@ -116,3 +116,80 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Command, DAY_TICKS, Folk, Knowledge, Map, Rng};
+
+    const AT: Pos = Pos::new(5, 5, 10);
+
+    fn world() -> World {
+        let mut w = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(2, 2, 10),
+        });
+        for m in [crate::material::FOOD, crate::material::DRINK] {
+            w.submit(Command::AddGoods {
+                at: Pos::new(3, 3, 10),
+                material: m,
+                amount: 3000,
+            });
+        }
+        w.submit(Command::PauseThreats { on: true });
+        w.apply_pending();
+        w
+    }
+
+    fn book(w: &mut World, at: Pos, medium: Medium) -> BookId {
+        w.write_book(
+            at,
+            "Notes".into(),
+            None,
+            medium,
+            Folk::Men,
+            vec![Knowledge::Lore(0)],
+        );
+        (w.people.lore.books.len() - 1) as BookId
+    }
+
+    fn on_map(w: &World, id: BookId) -> bool {
+        w.items.iter().any(|(_, i)| i.book == Some(id))
+    }
+
+    #[test]
+    fn fire_destroys_a_book_and_a_raid_only_carries_it_off() {
+        let mut w = world();
+        let (a, b) = (
+            book(&mut w, AT, Medium::Scroll),
+            book(&mut w, AT, Medium::Codex),
+        );
+        w.lose_book(a, LossReason::Fire);
+        w.lose_book(b, LossReason::Raid);
+        assert!(w.people.lore.books[a as usize].destroyed);
+        assert!(!w.people.lore.books[b as usize].destroyed);
+        assert!(!on_map(&w, a) && !on_map(&w, b));
+        assert_eq!(
+            w.people.lore.lost,
+            vec![(a, LossReason::Fire), (b, LossReason::Raid)]
+        );
+        w.lose_book(a, LossReason::Rot);
+        assert_eq!(w.people.lore.lost.len(), 2, "a book is lost once");
+    }
+
+    #[test]
+    fn a_scroll_in_the_open_rots_but_a_slab_or_a_shelved_one_does_not() {
+        let mut w = world();
+        let open = book(&mut w, AT, Medium::Scroll);
+        let slab = book(&mut w, AT.offset(1, 0, 0), Medium::Slab);
+        let shelf = AT.offset(0, 1, 0);
+        w.furniture.insert(shelf, Furniture::Bookcase);
+        let shelved = book(&mut w, shelf, Medium::Scroll);
+        for _ in 0..40 * DAY_TICKS {
+            w.step();
+        }
+        assert!(w.people.lore.books[open as usize].destroyed, "rotted");
+        assert!(!w.people.lore.books[slab as usize].destroyed);
+        assert!(!w.people.lore.books[shelved as usize].destroyed);
+    }
+}

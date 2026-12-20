@@ -972,4 +972,34 @@ mod tests {
         }
         assert!(bitten, "the animal bit nobody");
     }
+
+    #[test]
+    fn a_child_never_counts_as_able_to_fight() {
+        let mut w = plain(0);
+        w.set_people(crate::Register::lineage(3, 6));
+        let reg = w.people();
+        let pick = |stage| {
+            reg.living()
+                .into_iter()
+                .find(|&id| reg.get(id).stage(reg.year) == stage)
+                .expect("someone")
+        };
+        let (child, adult) = (pick(LifeStage::Child), pick(LifeStage::Adult));
+        for (x, person) in [(2, child), (3, adult)] {
+            w.submit(crate::Command::SpawnPerson {
+                at: Pos::new(x, 2, 10),
+                person,
+            });
+        }
+        w.apply_pending();
+        let of = |p| {
+            w.citizens()
+                .iter()
+                .find(|(_, c)| c.person == Some(p))
+                .unwrap()
+                .0
+        };
+        assert!(!w.squad_can_fight(of(child)));
+        assert!(w.squad_can_fight(of(adult)));
+    }
 }

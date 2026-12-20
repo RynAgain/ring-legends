@@ -376,3 +376,18 @@ impl World {
 pub(super) fn is_siege_size(members: usize) -> bool {
     members > RAID_MAX
 }
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+    use crate::{Map, Rng};
+
+    #[test]
+    fn a_town_sends_an_army_from_forty_adults_of_half_its_adults_within_bounds() {
+        let w = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
+        assert_eq!(w.siege_size(39), None);
+        assert_eq!(w.siege_size(40), Some(20));
+        assert_eq!(w.siege_size(50), Some(25));
+        assert_eq!(w.siege_size(200), Some(SIEGE_MAX));
+    }
+}
