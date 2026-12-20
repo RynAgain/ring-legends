@@ -117,7 +117,9 @@ pub use bonds::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
 pub use build::{
     BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, ItemFetch, Part, Piece, Site,
 };
-pub use burrow::{Burrow, BurrowId};
+pub use burrow::{
+    Burrow, BurrowId, DistrictBeds, NAME_MAX as DISTRICT_NAME_MAX, SPARE_MAX as DISTRICT_SPARE_MAX,
+};
 pub use carts::{CART_CAPACITY, Cart, CartInfo, LIFT_TICKS};
 pub use climb::Climb;
 use climb::lift_of;
@@ -1126,6 +1128,11 @@ impl World {
             Command::AddBurrow => self.add_burrow(),
             Command::RemoveBurrow { burrow } => self.remove_burrow(burrow),
             Command::PaintBurrow { burrow, area, on } => self.paint_burrow(burrow, area, on),
+            Command::RenameBurrow { burrow, name } => self.rename_burrow(burrow, name),
+            Command::SetBurrowHousing { burrow, housing } => {
+                self.set_burrow_housing(burrow, housing)
+            }
+            Command::SetBurrowSpare { burrow, spare } => self.set_burrow_spare(burrow, spare),
             Command::AssignBurrow { citizen, burrow } => self.assign_burrow(citizen, burrow),
             Command::SetLaborPriority {
                 citizen,
@@ -2459,9 +2466,7 @@ impl World {
         }
         for (id, b) in &self.burrows {
             h.write(u64::from(*id));
-            for &p in &b.tiles {
-                h.pos(p);
-            }
+            b.hash_into(&mut h);
         }
         for &w in &self.wealth_log {
             h.write(w);

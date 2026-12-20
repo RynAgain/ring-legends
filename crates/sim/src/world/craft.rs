@@ -1101,12 +1101,30 @@ impl World {
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
                     let input = recipe.input;
                     let want = recipe.cost - held;
-                    let found = self.supply_for(
-                        at,
-                        |m| if m == input { want } else { 0 },
-                        |q| limit.as_ref().is_none_or(|tiles| tiles.contains(&q)),
-                        &mut path,
-                    );
+                    let ok = |q: Pos| limit.as_ref().is_none_or(|tiles| tiles.contains(&q));
+                    let home = self
+                        .citizens
+                        .get(cid)
+                        .and_then(|c| c.burrow)
+                        .and_then(|b| self.burrows.get(&b))
+                        .map(|b| b.tiles.clone());
+                    // A district's citizens fetch from its own stores first.
+                    let mut found = home.as_ref().and_then(|tiles| {
+                        self.supply_for(
+                            at,
+                            |m| if m == input { want } else { 0 },
+                            |q| ok(q) && tiles.contains(&q),
+                            &mut path,
+                        )
+                    });
+                    if found.is_none() {
+                        found = self.supply_for(
+                            at,
+                            |m| if m == input { want } else { 0 },
+                            ok,
+                            &mut path,
+                        );
+                    }
                     self.citizens.get_mut(cid).expect("live").path = path;
                     match found {
                         Some(fetch) => {

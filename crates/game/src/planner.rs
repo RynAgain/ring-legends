@@ -2,7 +2,9 @@
 //! `World::needs_report` and refreshed at most once per [`REFRESH_TICKS`].
 
 use bevy::prelude::Color;
-use sim::{Furniture, NeedsReport, Pos, StoreTier, Trend, WorkshopKind, World, ZoneKind};
+use sim::{
+    DistrictBeds, Furniture, NeedsReport, Pos, StoreTier, Trend, WorkshopKind, World, ZoneKind,
+};
 
 use crate::{Action, PanelRow};
 
@@ -58,6 +60,7 @@ pub struct Snapshot {
     pub tick: u64,
     pub report: NeedsReport,
     pub spots: Spots,
+    pub districts: Vec<DistrictBeds>,
 }
 
 impl Snapshot {
@@ -66,6 +69,7 @@ impl Snapshot {
             tick: world.tick(),
             report: world.needs_report(),
             spots: spots(world),
+            districts: world.district_beds(),
         }
     }
 
@@ -145,6 +149,24 @@ fn beds_line(report: &NeedsReport, at: Option<Pos>) -> Line {
         Status::Good
     };
     row(format!("Beds {have}/{need}"), status, at)
+}
+
+fn district_lines(snap: &Snapshot) -> Vec<Line> {
+    snap.districts
+        .iter()
+        .map(|d| {
+            let status = if d.have < d.need {
+                Status::Warn
+            } else {
+                Status::Good
+            };
+            row(
+                format!("{} beds {}/{}", d.name, d.have, d.need),
+                status,
+                None,
+            )
+        })
+        .collect()
 }
 
 fn stock_line(name: &str, row_: &sim::StockRow, at: Option<Pos>) -> Line {
@@ -284,12 +306,13 @@ fn machine_lines(snap: &Snapshot) -> Vec<Line> {
 
 fn lines(snap: &Snapshot) -> Vec<Line> {
     let r = &snap.report;
-    let mut out = vec![
-        beds_line(r, snap.spots.free_bed),
+    let mut out = vec![beds_line(r, snap.spots.free_bed)];
+    out.extend(district_lines(snap));
+    out.extend([
         stock_line("Food", &r.food, snap.spots.stockpile),
         stock_line("Drink", &r.drink, snap.spots.stockpile),
         seats_line(r),
-    ];
+    ]);
     out.extend(workshop_lines(snap));
     out.extend(store_lines(snap));
     out.push(jobs_line(r));
