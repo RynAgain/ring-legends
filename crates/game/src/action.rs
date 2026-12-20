@@ -162,6 +162,8 @@ pub(crate) enum Field {
     CitizenFilter,
     /// The help's find text, typed.
     HelpFilter,
+    /// The Build tray's find text, typed.
+    BuildFind,
 }
 
 /// A direction a held key moves the camera, or a step a key makes in levels.
@@ -240,6 +242,10 @@ pub(crate) enum Action {
     CloseCard,
     /// Shows or hides the workshops past the first few in the Build tray.
     MoreShops,
+    /// Narrows the Build tray to one group of pieces; none shows all.
+    BuildGroup(Option<BuildGroup>),
+    /// Empties the Build tray's find text.
+    ClearBuildFind,
     /// Shows or hides the debug details in the hover box and citizen card.
     ToggleDebug,
     /// A tool key: pressing it again moves to the tool's next kind.

@@ -2,6 +2,7 @@
 //! big colony.
 
 use super::*;
+use crate::render::icons::Icon;
 use crate::ui::{Block, Cell, Page, Row, Tone, widgets};
 use sim::Mood;
 
@@ -11,9 +12,9 @@ pub(crate) const ATTENTION_ABOVE: usize = 20;
 const COLUMNS: [(&str, f32); 6] = [
     ("Name", 130.0),
     ("Doing", 130.0),
-    ("Food", 44.0),
-    ("Drink", 44.0),
-    ("Sleep", 44.0),
+    ("Food", 60.0),
+    ("Drink", 66.0),
+    ("Sleep", 66.0),
     ("Mood", 80.0),
 ];
 
@@ -114,7 +115,15 @@ pub(crate) fn citizens_page(
     if rows.is_empty() {
         blocks.push(Block::Empty("No one matches".to_string()));
     } else {
-        blocks.push(widgets::table(&COLUMNS, rows));
+        let icons = [
+            None,
+            None,
+            Some(Icon::Need(Need::Hunger)),
+            Some(Icon::Need(Need::Thirst)),
+            Some(Icon::Need(Need::Sleep)),
+            None,
+        ];
+        blocks.push(widgets::with_icons(widgets::table(&COLUMNS, rows), &icons));
     }
     Page { blocks }
 }

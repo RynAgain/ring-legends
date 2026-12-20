@@ -3,6 +3,7 @@
 
 use super::page::{Block, Cell, Col, Row, Tone};
 use crate::Action;
+use crate::render::icons::Icon;
 
 pub(crate) fn button(label: &str, action: Action) -> Cell {
     Cell::new(Some(action), label)
@@ -65,9 +66,24 @@ pub(crate) fn table(cols: &[(&str, f32)], rows: Vec<Row>) -> Block {
         .map(|&(title, width)| Col {
             title: title.to_string(),
             width,
+            icon: None,
         })
         .collect();
     Block::Table(cols, rows)
+}
+
+/// A table with a picture before each column title that has one. The
+/// words stay the same.
+pub(crate) fn with_icons(block: Block, icons: &[Option<Icon>]) -> Block {
+    match block {
+        Block::Table(mut cols, rows) => {
+            for (col, icon) in cols.iter_mut().zip(icons) {
+                col.icon = *icon;
+            }
+            Block::Table(cols, rows)
+        }
+        other => other,
+    }
 }
 
 #[allow(dead_code)] // other streams use it

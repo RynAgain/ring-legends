@@ -158,6 +158,7 @@ fn main() {
             founding::plugin,
             legends::plugin,
             scroll::plugin,
+            render::icons::plugin,
         ))
         .init_resource::<Layout>()
         .add_systems(Update, apply_ui_scale)
@@ -2535,6 +2536,8 @@ mod tests {
             category: None,
             menu: false,
             more_shops: false,
+            build_group: None,
+            build_find: String::new(),
             debug: false,
             deep: false,
             overlay: overlay::Overlay::Off,

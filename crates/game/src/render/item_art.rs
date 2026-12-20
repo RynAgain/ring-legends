@@ -4,7 +4,7 @@
 
 use super::pixel::{goods_color, scale};
 use super::{ItemLook, Rgb};
-use sim::{ItemKind, MaterialId, Quality};
+use sim::{ItemKind, MaterialId, Quality, material};
 
 /// Dots to a side of a picture.
 const DOTS: i32 = 12;
@@ -406,6 +406,58 @@ fn dot_color(c: u8, material: MaterialId, quality: Quality) -> Option<Rgb> {
         b'f' => [240, 240, 235],
         _ => return None,
     })
+}
+
+/// The six shapes a good's icon takes, six dots to a side, in the same
+/// letters as the item pictures.
+type Shape = [&'static str; 6];
+
+const LUMP: Shape = ["..kk..", ".kllk.", "kllmmk", "kmmmdk", ".kddk.", "..kk.."];
+const ROUND: Shape = ["..gg..", ".kllk.", "klmmmk", "kmmmdk", ".kddk.", "..kk.."];
+const LOG: Shape = [".kkkk.", "kllllk", "kmllmk", "kmmmmk", "kddddk", ".kkkk."];
+const PLANK: Shape = ["kkkkkk", "kllllk", "kkkkkk", "kmmmmk", "kddddk", "kkkkkk"];
+const SACK: Shape = [".kmmk.", "..kk..", ".kllk.", "kllmmk", "kmmmdk", ".kkkk."];
+const DROP: Shape = ["..kk..", "..kk..", ".kllk.", "kllmmk", "kmmmdk", ".kkkk."];
+const SHEET: Shape = ["kkkkk.", "kllllk", "kmmmmk", "kmmmmk", "kddddk", ".kkkkk"];
+
+/// The shape a good is drawn as: what it looks like in a pile.
+fn goods_shape(material: MaterialId) -> &'static Shape {
+    match material {
+        material::WOOD => &LOG,
+        material::PLANKS => &PLANK,
+        material::DRINK | material::BREW | material::MILK | material::INK | material::WATER => {
+            &DROP
+        }
+        material::FLOUR | material::HAY | material::SUNROOT_SEED | material::DIMCAP_SEED => &SACK,
+        material::WOOL
+        | material::HIDE
+        | material::CLOTH
+        | material::LEATHER
+        | material::PAPER
+        | material::PARCHMENT
+        | material::BINDING => &SHEET,
+        material::FOOD
+        | material::MEAL
+        | material::MEAT
+        | material::CURED
+        | material::CARCASS
+        | material::SUNROOT
+        | material::DIMCAP
+        | material::BERRIES
+        | material::APPLES
+        | material::PEARS
+        | material::EGGS => &ROUND,
+        _ => &LUMP,
+    }
+}
+
+/// The dot of a good's icon, `dx`, `dy` from its corner.
+pub(super) fn goods_icon_pixel(material: MaterialId, dx: usize, dy: usize) -> Option<Rgb> {
+    let c = *goods_shape(material).get(dy)?.as_bytes().get(dx)?;
+    if c == b'g' {
+        return Some([70, 150, 70]);
+    }
+    dot_color(c, material, Quality::Plain)
 }
 
 /// A sparkle over the top corner of Fine and better work: one dot, then a

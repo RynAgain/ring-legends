@@ -293,6 +293,7 @@ pub(crate) fn text_entry(
                     }
                     Field::CitizenFilter => view.citizen_filter = typed.trim().to_string(),
                     Field::HelpFilter => view.help_filter = typed.trim().to_string(),
+                    Field::BuildFind => view.build_find = typed.trim().to_string(),
                     Field::SquadName => {
                         if let Some(squad) = squads::current(&sim.world, view.squad)
                             && !typed.trim().is_empty()
@@ -324,6 +325,7 @@ pub(crate) fn text_entry(
                                 | Field::BurrowName
                                 | Field::CitizenFilter
                                 | Field::HelpFilter
+                                | Field::BuildFind
                         );
                         let fits = if name {
                             (c.is_ascii_alphanumeric() || c == ' ') && view.typed.len() < 20
@@ -1460,6 +1462,7 @@ pub(crate) fn hud(
             | Action::Edit(Field::BurrowName)
             | Action::Edit(Field::CitizenFilter)
             | Action::Edit(Field::HelpFilter)
+            | Action::BuildGroup(_)
             | Action::LevelDown => continue,
             Action::ToggleLabor(labor) => {
                 let Some(label) = view
@@ -1488,6 +1491,15 @@ pub(crate) fn hud(
                     continue;
                 }
             }
+            Action::Edit(Field::BuildFind) => format!(
+                "Find: {}{}",
+                view.find_text(),
+                if view.editing == Some(Field::BuildFind) {
+                    "_"
+                } else {
+                    ""
+                }
+            ),
             Action::MoreShops => {
                 if view.more_shops {
                     "Fewer".to_string()
@@ -1631,6 +1643,7 @@ pub(crate) fn hud(
             | Action::PrevTrackpad
             | Action::PrevUiScale
             | Action::ClearHelpFilter
+            | Action::ClearBuildFind
             | Action::Link(_) => continue,
         };
         if text.0 != s {
