@@ -305,6 +305,16 @@ impl World {
         self.injure(cid, part, wound, damage, cause)
     }
 
+    /// A blow that breaks and does not bleed, so alone it cannot be the end
+    /// of anyone.
+    pub(super) fn bruise_citizen(&mut self, cid: CitizenId, damage: u8, cause: Death) -> bool {
+        let mut rng = Rng::mixed(
+            self.tick ^ HIT_SALT ^ u64::from(cid.index()).rotate_left(17) ^ u64::from(damage),
+        );
+        let (part, _) = random_hit(&mut rng);
+        self.injure(cid, part, Wound::Break, damage, cause)
+    }
+
     /// Adds an injury, and kills the citizen if it is too much. Returns
     /// whether they died.
     pub(super) fn injure(
