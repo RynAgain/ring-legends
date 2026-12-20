@@ -40,6 +40,7 @@ mod missions;
 mod monster;
 mod mood;
 mod needs;
+mod needs_report;
 mod nobles;
 mod perch;
 mod petitions;
@@ -154,6 +155,10 @@ pub use mechanism::{
 };
 pub use mood::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
+pub use needs_report::{
+    BedsRow, DayCount, HISTORY_DAYS, MachinesRow, NeedsLog, NeedsReport, SeatsRow, StockRow,
+    StoreRow, StoreTier, Trend, WaterRow, WorkshopRow,
+};
 pub use nobles::{Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, Demand, Rank};
 pub use perch::{CLIMB_TICKS, FLEE_TREE_STEPS, Perch, TREE_LEVELS, TREE_TOP};
 pub use plants::{
@@ -694,6 +699,8 @@ pub struct World {
     prisoners: Vec<traps::Prisoner>,
     /// Colony wealth at the last few season turns, oldest first.
     wealth_log: Vec<u64>,
+    /// Food, drink and bench counters of the last few days.
+    needs_log: needs_report::NeedsLog,
     /// The storyteller: when threats may come.
     director: director::Director,
     /// Who lies in each tomb tile. See [`rooms::ZoneKind::Tomb`].
@@ -812,6 +819,7 @@ impl World {
             trap_lore: BTreeMap::new(),
             prisoners: Vec::new(),
             wealth_log: Vec::new(),
+            needs_log: needs_report::NeedsLog::default(),
             director: director::Director::default(),
             tombs: BTreeMap::new(),
             rank: nobles::Rank::Outpost,
@@ -988,6 +996,7 @@ impl World {
         self.carry_babies();
         self.move_animals();
         self.work();
+        self.log_bench_ticks();
         self.update_mood();
         self.update_justice();
         self.clear_lost_posts();
@@ -2421,6 +2430,7 @@ impl World {
             h.write(w);
         }
         self.director.hash_into(&mut h);
+        self.needs_log.hash_into(&mut h);
         for (&p, &who) in &self.tombs {
             h.pos(p);
             h.write(u64::from(who));

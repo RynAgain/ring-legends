@@ -395,6 +395,7 @@ impl World {
                 self.items.get_mut(barrel).expect("live").brew -= 1;
                 c.needs.set(Need::Thirst, 0);
                 self.relish(cid, material::BREW);
+                self.log_use(Need::Thirst);
                 self.goods_version += 1;
                 self.events.push(Event::NeedMet {
                     citizen: cid,
@@ -407,6 +408,7 @@ impl World {
         let eaten = pile.material;
         c.needs.set(errand.need, errand.need.left_after(eaten));
         self.relish(cid, eaten);
+        self.log_use(errand.need);
         self.prune(at);
         self.goods_version += 1;
         self.events.push(Event::NeedMet {

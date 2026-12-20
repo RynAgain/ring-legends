@@ -126,6 +126,10 @@ pub use world::{
     RAID_MIN_ADULTS, RAID_SHARE, RAID_STANDING, RAID_STAY, RAID_WARNING_DAYS, RAID_WEALTH, Raider,
     RaiderId, SIEGE_MAX, SIEGE_MIN, SIEGE_MIN_ADULTS, SIGHT, STRIKE_TICKS, Siege, Way, compass,
 };
+pub use world::{
+    BedsRow, DayCount, HISTORY_DAYS, MachinesRow, NeedsLog, NeedsReport, SeatsRow, StockRow,
+    StoreRow, StoreTier, Trend, WaterRow, WorkshopRow,
+};
 pub use world::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
 pub use world::{BookOffer, JOIN_ONE_IN, Stay, VISIT_DAYS};
 pub use world::{CART_CAPACITY, Cart, CartInfo, LIFT_TICKS};
