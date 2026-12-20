@@ -52,7 +52,7 @@ fn stamp(text: &str) -> Stamp {
     Stamp::from_text(text).expect("starter stamps are valid")
 }
 
-fn advice(label: String, at: Option<Pos>) -> Proposal {
+pub(super) fn advice(label: String, at: Option<Pos>) -> Proposal {
     Proposal {
         label,
         at,
@@ -73,7 +73,7 @@ fn cancel(area: Area) -> Command {
 }
 
 /// The part of `a` inside `b`, if `b` is set.
-fn clip(a: Area, b: Option<Area>) -> Option<Area> {
+pub(super) fn clip(a: Area, b: Option<Area>) -> Option<Area> {
     let Some(b) = b else {
         return Some(a);
     };
@@ -96,7 +96,7 @@ fn block(stamp: &Stamp, at: Pos) -> Area {
     Area::new(at.offset(0, 0, 1 - d), at.offset(w - 1, h - 1, 0))
 }
 
-fn distance(a: Pos, b: Pos) -> i64 {
+pub(super) fn distance(a: Pos, b: Pos) -> i64 {
     let (dx, dy, dz) = (
         i64::from(a.x - b.x),
         i64::from(a.y - b.y),
@@ -106,7 +106,7 @@ fn distance(a: Pos, b: Pos) -> i64 {
 }
 
 /// The tile columns of the window around `core`, clamped to the map.
-fn window(world: &World, core: Pos) -> impl Iterator<Item = (i32, i32)> {
+pub(super) fn window(world: &World, core: Pos) -> impl Iterator<Item = (i32, i32)> {
     let (w, h, _) = world.map.size();
     let (x0, x1) = ((core.x - WINDOW).max(0), (core.x + WINDOW).min(w - 1));
     let (y0, y1) = ((core.y - WINDOW).max(0), (core.y + WINDOW).min(h - 1));
@@ -116,7 +116,7 @@ fn window(world: &World, core: Pos) -> impl Iterator<Item = (i32, i32)> {
 impl World {
     /// The middle of the colony: the average spot of its citizens, on the
     /// level of the citizen nearest to it.
-    fn colony_core(&self) -> Option<Pos> {
+    pub(super) fn colony_core(&self) -> Option<Pos> {
         let n = self.citizens.iter().count() as i64;
         if n == 0 {
             return None;
@@ -203,7 +203,7 @@ impl World {
     }
 
     /// Levels the citizens stand on, nearest the core's first.
-    fn site_levels(&self, core: Pos) -> Vec<i32> {
+    pub(super) fn site_levels(&self, core: Pos) -> Vec<i32> {
         let zs: BTreeSet<i32> = self.citizens.iter().map(|(_, c)| c.pos.z).collect();
         let mut zs: Vec<i32> = zs.into_iter().collect();
         zs.sort_by_key(|&z| ((z - core.z).abs(), z));

@@ -344,6 +344,9 @@ fn plan_for(part: AutoPart) -> Plan {
         AutoPart::Dig => super::autoplan::plan_dig,
         AutoPart::Mining => super::autoplan::plan_mining,
         AutoPart::Housing => super::autoplan_housing::plan_housing,
+        AutoPart::Zones => super::autoplan_ops::plan_zones,
+        AutoPart::Jobs => super::autoplan_ops::plan_jobs,
+        AutoPart::Production => super::autoplan_ops::plan_production,
         AutoPart::Machines => plan_machines,
         _ => plan_nothing,
     }

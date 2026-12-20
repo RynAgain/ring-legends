@@ -4,6 +4,7 @@ mod arms;
 mod autofort;
 mod autoplan;
 mod autoplan_housing;
+mod autoplan_ops;
 mod background;
 mod belts;
 mod blows;
