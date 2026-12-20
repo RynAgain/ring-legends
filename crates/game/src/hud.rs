@@ -32,23 +32,47 @@ fn alert_banner(world: &World) -> String {
     }
 }
 
-/// The line along the top of the window, after the date: the colony,
-/// who lives in it and what it has to eat and drink.
-pub(crate) fn top_line(sim: &Sim, _view: &View) -> String {
+/// What the colony has to eat or drink, as the chips count it.
+fn supply(world: &World, need: Need) -> u32 {
+    need.relief().iter().map(|&m| world.stock(m)).sum()
+}
+
+/// The words of a top bar chip.
+pub(crate) fn chip_text(sim: &Sim, chip: Chip) -> String {
     let world = &sim.world;
-    let supply = |need: Need| -> u32 { need.relief().iter().map(|&m| world.stock(m)).sum() };
-    let drink = match world.water_in_reach() {
-        true => format!("{} and water", supply(Need::Thirst)),
-        false => supply(Need::Thirst).to_string(),
-    };
-    let n = world.citizens().len();
+    match chip {
+        Chip::Citizens => format!("Citizens {}", world.citizens().len()),
+        Chip::Food => format!("Food {}", supply(world, Need::Hunger)),
+        Chip::Drink => match world.water_in_reach() {
+            true => format!("Drink {} and water", supply(world, Need::Thirst)),
+            false => format!("Drink {}", supply(world, Need::Thirst)),
+        },
+        Chip::Alerts => format!("Alerts {}", sim.watch.alerts(world).len()),
+    }
+}
+
+/// The top bar after the chips: the colony, the weather and the alert banner.
+pub(crate) fn status_line(sim: &Sim) -> String {
     format!(
-        "{}     {n} citizen{}     Food {}     Drink {drink}     {}{}",
+        "{}     {}{}",
+        sim.colony,
+        weather_words(&sim.world),
+        alert_banner(&sim.world),
+    )
+}
+
+/// The whole top bar as one line, the chips and the status line together.
+#[cfg(test)]
+pub(crate) fn top_line(sim: &Sim, _view: &View) -> String {
+    let n = sim.world.citizens().len();
+    format!(
+        "{}     {n} citizen{}     {}     {}     {}{}",
         sim.colony,
         if n == 1 { "" } else { "s" },
-        supply(Need::Hunger),
-        weather_words(world),
-        alert_banner(world),
+        chip_text(sim, Chip::Food),
+        chip_text(sim, Chip::Drink),
+        weather_words(&sim.world),
+        alert_banner(&sim.world),
     )
 }
 

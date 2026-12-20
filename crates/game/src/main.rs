@@ -60,6 +60,7 @@ use sim::{
 use std::collections::{BTreeMap, HashMap};
 pub(crate) use systems::*;
 pub(crate) use tools::*;
+pub(crate) use ui::shell::{Hub, Layout};
 pub(crate) use view::*;
 
 /// Levels of chunks under a new colony.
@@ -136,6 +137,12 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Ring Legends".into(),
+                resolution: (1600, 900).into(),
+                resize_constraints: WindowResizeConstraints {
+                    min_width: 1280.0,
+                    min_height: 720.0,
+                    ..default()
+                },
                 ..default()
             }),
             ..default()
@@ -152,6 +159,7 @@ fn main() {
             legends::plugin,
             scroll::plugin,
         ))
+        .init_resource::<Layout>()
         .add_systems(Update, apply_ui_scale)
         .add_systems(OnEnter(Screen::Playing), setup)
         .add_systems(OnExit(Screen::Playing), leave_play)
@@ -178,6 +186,12 @@ fn main() {
                 (history_scroll, refresh_needs),
                 side_panel,
                 (
+                    (
+                        ui::shell::update_layout,
+                        ui::shell::place_regions,
+                        ui::shell::fit_lists,
+                        ui::shell::hub_title,
+                    ),
                     help_panel,
                     loss_panel,
                     alert_list,
@@ -2513,6 +2527,7 @@ mod tests {
             offer: TreatyKind::Trade,
             envoy: None,
             combat_log_open: false,
+            last_tab: Hub::first_tabs(),
         }
     }
 
@@ -4672,7 +4687,7 @@ mod tests {
     #[test]
     fn the_storyteller_is_reached_by_the_menu_and_its_rows_change_the_world() {
         assert!(
-            menu_buttons()
+            bar_buttons()
                 .iter()
                 .any(|b| b.0 == Action::Panel(Panel::Storyteller))
         );

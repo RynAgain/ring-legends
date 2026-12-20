@@ -1,6 +1,7 @@
 //! The in-play chrome: its marker components, bar buttons and the spawn functions.
 
 use super::*;
+use crate::ui::shell::{CardList, Dock, HubTitle, RightColumn, TopBar, tab_name};
 
 #[derive(Component)]
 pub(crate) struct MainCamera;
@@ -120,7 +121,7 @@ pub(crate) const FIELD_BUTTONS: [(Action, &str); 8] = [
     (Action::Menu, "Menu"),
 ];
 
-/// Select and the tool categories, at the left of the bottom bar.
+/// Select, the tool categories, the overlay and Undo, at the left of the dock.
 pub(crate) fn tool_buttons() -> Vec<(Action, &'static str)> {
     let mut bar = vec![(Action::Tool(Tool::Select), "Select")];
     bar.extend(
@@ -129,36 +130,34 @@ pub(crate) fn tool_buttons() -> Vec<(Action, &'static str)> {
             .map(|&(c, label, _)| (Action::Category(c), label)),
     );
     bar.push((Action::CycleOverlay, ""));
+    bar.push((Action::Undo, ""));
     bar
 }
 
-/// The panels, at the right of the bottom bar.
-pub(crate) fn panel_buttons() -> Vec<(Action, &'static str)> {
-    vec![
-        (Action::Panel(Panel::Citizens), "Citizens"),
-        (Action::Panel(Panel::Stock), "Stock"),
-        (Action::Panel(Panel::World), "World"),
-        (Action::Panel(Panel::Work), "Work"),
-        (Action::Panel(Panel::Burrows), "Burrows"),
-        (Action::Panel(Panel::Squads), "Squads"),
-        (Action::Panel(Panel::Roles), "Roles"),
-        (Action::Panel(Panel::Missions), "Missions"),
-        (Action::Panel(Panel::Posts), "Posts"),
-        (Action::Panel(Panel::Justice), "Justice"),
-        (Action::Panel(Panel::Trade), "Trade"),
-        (Action::Panel(Panel::History), "History"),
-        (Action::Panel(Panel::News), "News"),
-        (Action::Panel(Panel::Needs), "Needs"),
-        (Action::Panel(Panel::Housing), "Housing"),
-        (Action::Panel(Panel::Spells), "Spells"),
-    ]
+/// The three hubs, at the right of the dock.
+pub(crate) fn hub_buttons() -> Vec<(Action, &'static str)> {
+    Hub::ALL
+        .iter()
+        .map(|&h| (Action::Hub(h), h.name()))
+        .collect()
 }
 
-/// The buttons of the bottom bar, in order.
+/// The tabs of one hub.
+pub(crate) fn tab_buttons(hub: Hub) -> Vec<(Action, &'static str)> {
+    hub.tabs()
+        .iter()
+        .map(|&p| (Action::Panel(p), tab_name(p)))
+        .collect()
+}
+
+/// The buttons of the dock, then every hub's tabs, in order.
 #[cfg(test)]
 pub(crate) fn bar_buttons() -> Vec<(Action, &'static str)> {
     let mut bar = tool_buttons();
-    bar.extend(panel_buttons());
+    bar.extend(hub_buttons());
+    for hub in Hub::ALL {
+        bar.extend(tab_buttons(hub));
+    }
     bar
 }
 
@@ -168,8 +167,6 @@ pub(crate) fn menu_buttons() -> Vec<(Action, &'static str)> {
         (Action::QuickSave, "Save (F5)"),
         (Action::QuickLoad, "Load (F9)"),
         (Action::Panel(Panel::Settings), "Settings (F11)"),
-        (Action::Panel(Panel::Storyteller), "Storyteller"),
-        (Action::Panel(Panel::AutoFort), "Auto fort (')"),
         (Action::ToggleHelp, "Help (F1)"),
         (Action::ToggleDebug, ""),
         (Action::ToTitle, "Title screen"),
@@ -352,6 +349,7 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
         offer: TreatyKind::Trade,
         envoy: None,
         combat_log_open: false,
+        last_tab: Hub::first_tabs(),
     });
 
     let t = TILE as f32;
@@ -392,11 +390,16 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
     );
     let meter = button_row(
         &mut commands,
+        &Node::default(),
+        &[(Action::WealthMeter, "")],
+    );
+    let chips = button_row(
+        &mut commands,
         &Node {
-            margin: UiRect::right(Val::Px(12.0)),
+            column_gap: Val::Px(4.0),
             ..default()
         },
-        &[(Action::WealthMeter, "")],
+        &Chip::ALL.map(|c| (Action::Chip(c), "")),
     );
     commands
         .spawn((
@@ -406,11 +409,14 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
                 left: Val::Px(0.0),
                 right: Val::Px(0.0),
                 padding: UiRect::axes(Val::Px(12.0), Val::Px(5.0)),
-                justify_content: JustifyContent::SpaceBetween,
+                flex_wrap: FlexWrap::Wrap,
+                row_gap: Val::Px(4.0),
+                column_gap: Val::Px(12.0),
                 align_items: AlignItems::Center,
                 ..default()
             },
             BackgroundColor(PANEL),
+            TopBar,
         ))
         .with_children(|bar| {
             bar.spawn((
@@ -420,10 +426,6 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
                     ..default()
                 },
                 TextColor(Color::srgb(1.0, 0.9, 0.55)),
-                Node {
-                    margin: UiRect::right(Val::Px(18.0)),
-                    ..default()
-                },
                 DateLabel,
             ));
             bar.spawn((
@@ -433,31 +435,44 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
                     ..default()
                 },
                 TextLayout::no_wrap(),
-                Node {
-                    flex_grow: 1.0,
-                    ..default()
-                },
                 Hud,
             ));
         })
+        .add_child(chips)
         .add_child(meter)
         .add_child(clock)
         .add_child(fields);
 
     spawn_panels(&mut commands);
 
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(BELOW_TOP),
-            right: Val::Px(10.0),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::FlexEnd,
-            row_gap: Val::Px(4.0),
-            ..default()
-        },
-        AlertList,
-    ));
+    let alerts = commands
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::FlexEnd,
+                row_gap: Val::Px(4.0),
+                overflow: Overflow::clip_y(),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            AlertList,
+        ))
+        .id();
+    let inspector = spawn_card(&mut commands);
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(BELOW_TOP),
+                right: Val::Px(8.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::FlexEnd,
+                row_gap: Val::Px(ui::shell::MARGIN),
+                ..default()
+            },
+            RightColumn,
+        ))
+        .add_children(&[alerts, inspector]);
 
     let loss = commands
         .spawn((
@@ -497,7 +512,6 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
 
     spawn_dock(&mut commands);
     spawn_menu(&mut commands);
-    spawn_card(&mut commands);
     spawn_hover_box(&mut commands);
 }
 
@@ -529,36 +543,26 @@ pub(crate) fn spawn_dock(commands: &mut Commands) {
             row_gap: Val::Px(6.0),
             ..default()
         })
+        .insert(Dock)
         .id();
 
-    let tools = button_row(
-        commands,
-        &Node {
-            column_gap: Val::Px(6.0),
-            ..default()
-        },
-        &tool_buttons(),
-    );
-    let panels = button_row(
-        commands,
-        &Node {
-            column_gap: Val::Px(6.0),
-            ..default()
-        },
-        &panel_buttons(),
-    );
+    let tools = button_row(commands, &wrapping_row(), &tool_buttons());
+    let hubs = button_row(commands, &wrapping_row(), &hub_buttons());
     let bar = commands
         .spawn((
             Node {
                 justify_content: JustifyContent::SpaceBetween,
                 align_items: AlignItems::Center,
+                flex_wrap: FlexWrap::Wrap,
+                row_gap: Val::Px(6.0),
+                column_gap: Val::Px(12.0),
                 padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
                 ..default()
             },
             BackgroundColor(PANEL),
         ))
         .add_child(tools)
-        .add_child(panels)
+        .add_child(hubs)
         .id();
     commands.entity(dock).add_child(bar);
 
@@ -631,7 +635,6 @@ pub(crate) fn spawn_tray(commands: &mut Commands) -> Entity {
         }
     }
     let options = [
-        (Action::Undo, ""),
         (Action::PriorityCycle, ""),
         (Action::CycleSelect, ""),
         (Action::ToggleBlueprint, ""),
@@ -715,36 +718,42 @@ pub(crate) fn card_text(part: CardPart, size: f32) -> impl Bundle {
 }
 
 /// The citizen card: name, state, family, needs, bedroom, skills and labors.
-pub(crate) fn spawn_card(commands: &mut Commands) {
-    let close = button_row(commands, &Node::default(), &[(Action::CloseCard, "x")]);
+pub(crate) fn spawn_card(commands: &mut Commands) -> Entity {
+    let close = button_row(commands, &Node::default(), &[(Action::CloseCard, "<")]);
     let top = commands
         .spawn(Node {
-            justify_content: JustifyContent::SpaceBetween,
+            column_gap: Val::Px(10.0),
             align_items: AlignItems::Center,
             ..default()
         })
+        .add_child(close)
         .with_child((
             card_text(CardPart::Name, 20.0),
             TextColor(Color::srgb(1.0, 0.9, 0.55)),
         ))
-        .add_child(close)
         .id();
-    let card = commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(BELOW_TOP + 8.0),
-                right: Val::Px(8.0),
-                width: Val::Px(CARD_WIDTH),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(4.0),
-                padding: UiRect::all(Val::Px(12.0)),
-                display: Display::None,
-                ..default()
-            },
-            BackgroundColor(PANEL),
-            CardPanel,
-        ))
+    let lists = scroll::spawn(
+        commands,
+        Node {
+            width: Val::Px(CARD_WIDTH),
+            padding: UiRect::all(Val::Px(12.0)),
+            display: Display::None,
+            ..default()
+        },
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(4.0),
+            ..default()
+        },
+        Val::Vh(70.0),
+        CardList,
+    );
+    commands
+        .entity(lists.wrapper)
+        .insert((BackgroundColor(PANEL), CardPanel));
+    let card = lists.viewport;
+    commands
+        .entity(card)
         .add_child(top)
         .with_child(card_text(CardPart::Who, 15.0))
         .with_child(card_text(CardPart::State, 14.0))
@@ -760,8 +769,7 @@ pub(crate) fn spawn_card(commands: &mut Commands) {
         .with_child(card_text(CardPart::Curse, 14.0))
         .with_child(card_text(CardPart::Faith, 14.0))
         .with_child(card_text(CardPart::Show, 14.0))
-        .with_child(heading("Needs"))
-        .id();
+        .with_child(heading("Needs"));
     for need in Need::ALL {
         let bar = commands
             .spawn((
@@ -839,6 +847,7 @@ pub(crate) fn spawn_card(commands: &mut Commands) {
         .add_child(doctor_row)
         .add_child(ring_row)
         .with_child(card_text(CardPart::Debug, 12.0));
+    lists.wrapper
 }
 
 /// The words about the tile under the pointer, which follows it.
@@ -1245,6 +1254,9 @@ pub(crate) fn button_width(action: Action, label: &str) -> f32 {
         Action::PriorityCycle | Action::ToggleBlueprint | Action::ToggleBrush => 170.0,
         Action::CycleSelect => 130.0,
         Action::Undo => 150.0,
+        Action::Chip(Chip::Drink) => 190.0,
+        Action::Chip(Chip::Citizens) => 130.0,
+        Action::Chip(_) => 120.0,
         Action::WellUp | Action::WellDown => 140.0,
         Action::NextStamp => 220.0,
         Action::FillMore => 150.0,
@@ -1287,17 +1299,13 @@ pub(crate) fn button_color(active: bool, hovered: bool) -> Color {
     }
 }
 
-/// The side panel and the help, both scrolling lists.
+/// The hub frame (a header with Back, the tabs, the page's list) and the
+/// help, both scrolling lists.
 pub(crate) fn spawn_panels(commands: &mut Commands) {
     let side = scroll::spawn(
         commands,
         Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(BELOW_TOP),
-            left: Val::Px(8.0),
-            max_width: Val::Percent(60.0),
-            padding: UiRect::all(Val::Px(10.0)),
-            display: Display::None,
+            width: Val::Percent(100.0),
             ..default()
         },
         Node {
@@ -1308,9 +1316,48 @@ pub(crate) fn spawn_panels(commands: &mut Commands) {
         Val::Vh(70.0),
         SideList,
     );
-    commands
-        .entity(side.wrapper)
-        .insert((BackgroundColor(PANEL), SidePanel));
+    let back = button_row(commands, &Node::default(), &[(Action::Back, "<")]);
+    let header = commands
+        .spawn(Node {
+            column_gap: Val::Px(10.0),
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .add_child(back)
+        .with_child((
+            Text::new(""),
+            TextFont {
+                font_size: FontSize::Px(20.0),
+                ..default()
+            },
+            TextColor(Color::srgb(1.0, 0.9, 0.55)),
+            TextLayout::no_wrap(),
+            HubTitle,
+        ))
+        .id();
+    let frame = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(BELOW_TOP),
+                left: Val::Px(8.0),
+                width: Val::Px(PANEL_WIDTH),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.0),
+                padding: UiRect::all(Val::Px(10.0)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(PANEL),
+            SidePanel,
+        ))
+        .add_child(header)
+        .id();
+    for hub in Hub::ALL {
+        let tabs = button_row(commands, &wrapping_row(), &tab_buttons(hub));
+        commands.entity(frame).add_child(tabs);
+    }
+    commands.entity(frame).add_child(side.wrapper);
 
     let help = scroll::spawn(
         commands,

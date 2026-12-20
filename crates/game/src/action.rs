@@ -171,8 +171,33 @@ pub(crate) enum Way {
     Right,
 }
 
+/// A fact in the top bar that opens the panel that says more.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Chip {
+    Citizens,
+    Food,
+    Drink,
+    Alerts,
+}
+
+impl Chip {
+    pub(crate) const ALL: [Chip; 4] = [Chip::Citizens, Chip::Food, Chip::Drink, Chip::Alerts];
+
+    pub(crate) fn panel(self) -> Panel {
+        match self {
+            Chip::Citizens => Panel::Citizens,
+            Chip::Food | Chip::Drink => Panel::Stock,
+            Chip::Alerts => Panel::News,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Action {
+    /// Opens a hub on the tab it was last on; closes it when it is open.
+    Hub(Hub),
+    /// A top bar chip: opens its panel.
+    Chip(Chip),
     /// Steps back one level: a drag, help, the side panel, a category's
     /// tools, the tool, then the selection (see 16).
     Back,

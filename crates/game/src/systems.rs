@@ -520,8 +520,21 @@ pub(crate) fn pointer(
     if !mouse.pressed(MouseButton::Left) {
         view.painted = None;
     }
+    let drawn_citizens = || {
+        citizens
+            .iter()
+            .filter(|(.., v)| **v != Visibility::Hidden)
+            .map(|(id, t, _)| (id.0, t.translation.truncate()))
+    };
     if mouse.just_pressed(MouseButton::Right) {
-        view.act(Action::Back);
+        let found = !view.pointer_on_ui
+            && view.inspect(
+                &sim.world,
+                cursor.and_then(|at| nearest(at, drawn_citizens())),
+            );
+        if !found {
+            view.act(Action::Back);
+        }
     }
     if view.pointer_on_ui {
         return;
@@ -535,11 +548,7 @@ pub(crate) fn pointer(
             }
             Tool::Select => {
                 view.roles.box_start = None;
-                let drawn = citizens
-                    .iter()
-                    .filter(|(.., v)| **v != Visibility::Hidden)
-                    .map(|(id, t, _)| (id.0, t.translation.truncate()));
-                view.selected = cursor.and_then(|at| nearest(at, drawn));
+                view.selected = cursor.and_then(|at| nearest(at, drawn_citizens()));
                 if view.selected.is_none() {
                     view.click_site(&sim.world);
                     view.roles.box_start = view.hover;
@@ -1480,6 +1489,7 @@ pub(crate) fn hud(
                 }
             }
             Action::WealthMeter => hud::wealth_meter(&sim.world),
+            Action::Chip(chip) => hud::chip_text(&sim, chip),
             Action::Toggle25d => format!("2.5D view: {} (`)", if view.deep { "on" } else { "off" }),
             Action::CycleOverlay => format!("Overlay: {} (\\)", view.overlay.name()),
             Action::ToggleDebug => {
@@ -1505,6 +1515,7 @@ pub(crate) fn hud(
             | Action::Pick(_)
             | Action::Category(_)
             | Action::Panel(_)
+            | Action::Hub(_)
             | Action::Menu
             | Action::CloseCard
             | Action::SelectCitizen(_)
@@ -1615,7 +1626,7 @@ pub(crate) fn hud(
         }
     };
     if let Ok(mut text) = top.single_mut() {
-        set(&mut text, hud::top_line(&sim, &view));
+        set(&mut text, hud::status_line(&sim));
     }
     if let Ok(mut text) = date.single_mut() {
         set(&mut text, hud::date_label(&sim.world));
@@ -1642,7 +1653,6 @@ pub(crate) fn citizen_card(
     sim: Res<Sim>,
     view: Res<View>,
     mut panel: Query<&mut Node, (With<CardPanel>, Without<AlertList>, Without<CardBar>)>,
-    mut alerts: Query<&mut Node, (With<AlertList>, Without<CardPanel>, Without<CardBar>)>,
     mut texts: Query<(&CardText, &mut Text), Without<CardWord>>,
     mut words: Query<(&CardWord, &mut Text, &mut TextColor), Without<CardText>>,
     mut bars: Query<(&CardBar, &mut Node, &mut BackgroundColor), Without<CardPanel>>,
@@ -1657,16 +1667,6 @@ pub(crate) fn citizen_card(
         && node.display != display
     {
         node.display = display;
-    }
-    let right = Val::Px(if card.is_some() {
-        CARD_WIDTH + 24.0
-    } else {
-        10.0
-    });
-    if let Ok(mut node) = alerts.single_mut()
-        && node.right != right
-    {
-        node.right = right;
     }
     let Some(card) = card else {
         return;
@@ -2002,10 +2002,6 @@ pub(crate) fn side_panel(
     let title = page.title();
     if title != shown.1 {
         bar.bar.move_to(0.0);
-    }
-    let width = Val::Px(PANEL_WIDTH);
-    if node.width != width {
-        node.width = width;
     }
     let display = if page.blocks.is_empty() {
         Display::None
