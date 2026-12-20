@@ -387,6 +387,7 @@ impl World {
                 brew: 0,
                 maker: None,
                 book: None,
+                magic: None,
                 at,
                 carrier: None,
             });

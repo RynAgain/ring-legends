@@ -358,6 +358,7 @@ impl World {
                     brew: 0,
                     maker: None,
                     book: None,
+                    magic: None,
                     at: r.pos,
                     carrier: None,
                 });
@@ -373,6 +374,7 @@ impl World {
                 brew: 0,
                 maker: None,
                 book: None,
+                magic: None,
                 at: r.pos,
                 carrier: None,
             });

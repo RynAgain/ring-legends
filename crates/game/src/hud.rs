@@ -589,10 +589,12 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         .map(|i| match i.book {
             Some(book) => book_text(world, book),
             None => format!(
-                "{} {} {}",
+                "{} {} {}{}",
                 quality_name(i.quality),
                 render::material_name(i.material),
-                item_name(i.kind)
+                item_name(i.kind),
+                i.magic
+                    .map_or(String::new(), |m| format!(" ({})", m.describe()))
             ),
         })
         .collect();

@@ -1018,6 +1018,8 @@ fn item_name(kind: ItemKind) -> &'static str {
         ItemKind::Mail => "mail",
         ItemKind::Greaves => "greaves",
         ItemKind::Clothes => "clothes",
+        ItemKind::MagicRing => "ring",
+        ItemKind::Amulet => "amulet",
         ItemKind::Arrow => "arrow",
         ItemKind::Bolt => "bolt",
         ItemKind::BallistaBolt => "ballista bolt",
