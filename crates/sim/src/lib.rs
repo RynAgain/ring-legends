@@ -72,7 +72,7 @@ pub use settlement::{
     UPLAND_PER_WARREN, WARREN_SPACING, WARREN_STANDING, WORD_SLOWNESS, WorldMap, crossing_days,
     direction, form_factions, form_warren_factions, place_warrens, road_days, standing,
 };
-pub use skills::{LABORS, MAX_LEVEL, Skills, shift_roll, slowness, trade, work_ticks};
+pub use skills::{LABORS, MAX_LEVEL, Skills, labor_index, shift_roll, slowness, trade, work_ticks};
 pub use stamp::{Cell, Stamp};
 pub use store::{Id, Store};
 pub use tile::{MaterialId, Shape, Tile, material};
@@ -148,6 +148,7 @@ pub use world::{
     LIBRARY_CAP, NOTABLE_SCORE, READ_EVERY, READ_TICKS, REVEL_EVERY, REVEL_TICKS, Reading, Revel,
     Revelry, Show,
 };
+pub use world::{MAX_ROLES, Role, RoleId};
 pub use world::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use world::{Monster, MonsterAttack, MonsterBreed};
 pub use world::{WRITE_QUEUE, WRITE_TICKS, WriteKind, WriteOrder, labor_name, write_needs};
