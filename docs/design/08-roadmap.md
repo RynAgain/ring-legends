@@ -34,6 +34,8 @@ M6 status: built. The Scriptorium makes paper, parchment, ink and binding; Bookc
 
 M7 status: built. An army model (goal, plan, morale) shared by raids and background battles; arms, armour and ammo with forge and carpenter recipes, Armory zone, weapon rack and armor stand; alert levels with a civilian shelter and an auto alert; combat with body parts, bows and a combat log; sieges by declared-hostile realms with 40 or more adults (dig, ladder, starve) and a reserve; squads with loadouts, schedules, orders, Barracks, Archery range and war animals; ballista and catapult; sneaking thieves, snatchers and ambushes; cavern fauna, a forgotten beast, a deep demon and megabeasts; war state per realm with terms and tribute; a storyteller threat budget with Menu controls; world missions (raid, tribute, rescue, recover, conquer).
 
+M3b status: built (auto fort and needs planner, doc 11). Needs panel with Fix, stamp layers and Fill area, Roles, Housing rules and districts, seats, smoothing, clothes, and the Auto fort governor with 11 parts at levels 0 to 3, presets, a pending list and an undo log. Megafauna (wild giants, party hunts, taming) and artifact history (The One held, passed or lost from year 0) came in with it.
+
 After M10: adventure mode, retire and reclaim settlements, several settlements per world, scripting, more schools and mythic artifacts.
 
 ## Legal, credits and releases

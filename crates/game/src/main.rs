@@ -1121,7 +1121,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 58] = [
+const KEYS: [(When, KeyCode, Action, &str); 59] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -1301,6 +1301,12 @@ const KEYS: [(When, KeyCode, Action, &str); 58] = [
         KeyCode::Semicolon,
         Action::Panel(Panel::Housing),
         "Show or hide the housing: rules in order, moves they would make, who is held out",
+    ),
+    (
+        When::Always,
+        KeyCode::Quote,
+        Action::Panel(Panel::AutoFort),
+        "Show or hide the auto fort: presets, part levels, pending changes and the log",
     ),
     (
         When::Always,
@@ -1485,6 +1491,7 @@ fn key_name(key: KeyCode) -> String {
     let name = name.strip_prefix("Key").unwrap_or(&name);
     match name {
         "Equal" => "=".into(),
+        "Quote" => "'".into(),
         "Minus" => "-".into(),
         "BracketRight" => "]".into(),
         "BracketLeft" => "[".into(),
@@ -3647,7 +3654,7 @@ fn menu_buttons() -> Vec<(Action, &'static str)> {
         (Action::QuickLoad, "Load (F9)"),
         (Action::Panel(Panel::Settings), "Settings (F11)"),
         (Action::Panel(Panel::Storyteller), "Storyteller"),
-        (Action::Panel(Panel::AutoFort), "Auto fort"),
+        (Action::Panel(Panel::AutoFort), "Auto fort (')"),
         (Action::ToggleHelp, "Help (F1)"),
         (Action::ToggleDebug, ""),
         (Action::ToTitle, "Title screen"),
@@ -7222,7 +7229,7 @@ fn settings_rows(feel: &feel::Feel) -> Vec<PanelRow> {
 /// The auto fort panel: the presets, a row a part with its level buttons
 /// and area, the advice, the pending list and what auto did, newest first.
 fn auto_fort_rows(world: &World) -> Vec<PanelRow> {
-    let mut rows: Vec<PanelRow> = vec![vec![(None, "Auto fort".to_string())]];
+    let mut rows: Vec<PanelRow> = vec![vec![(None, "Auto fort (')".to_string())]];
     rows.push(
         sim::Preset::ALL
             .iter()
@@ -11904,8 +11911,8 @@ mod tests {
     }
 
     #[test]
-    fn f12_toggles_debug_and_the_key_table_has_fifty_eight_bindings() {
-        assert_eq!(KEYS.len(), 58);
+    fn f12_toggles_debug_and_the_key_table_has_fifty_nine_bindings() {
+        assert_eq!(KEYS.len(), 59);
         assert!(
             KEYS.iter()
                 .any(|k| (k.1, k.2) == (KeyCode::F12, Action::ToggleDebug))
