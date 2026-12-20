@@ -718,15 +718,50 @@ mod tests {
     #[test]
     fn herds_come_in_at_the_edge_until_the_wild_are_many() {
         let mut log = Vec::new();
+        let mut spots = Vec::new();
         for t in 0..32u64 {
             let mut w = meadow();
             w.tick = t * 977;
             w.migrate();
             log.push(w.animals.iter().count());
             let (_, a) = w.animals.iter().next().expect("arrived");
-            let (sx, sy, _) = w.map.size();
-            assert!(a.pos.x == 0 || a.pos.y == 0 || a.pos.x == sx - 1 || a.pos.y == sy - 1);
+            spots.push((a.pos.x, a.pos.y));
         }
+        let gold = [
+            (33, 63),
+            (44, 0),
+            (61, 0),
+            (62, 63),
+            (9, 63),
+            (63, 23),
+            (0, 35),
+            (29, 0),
+            (14, 63),
+            (0, 37),
+            (0, 43),
+            (0, 29),
+            (0, 23),
+            (63, 29),
+            (63, 52),
+            (63, 29),
+            (26, 63),
+            (0, 38),
+            (0, 39),
+            (63, 24),
+            (4, 0),
+            (63, 22),
+            (13, 63),
+            (57, 63),
+            (0, 54),
+            (0, 53),
+            (57, 0),
+            (49, 0),
+            (0, 55),
+            (63, 60),
+            (42, 0),
+            (34, 0),
+        ];
+        assert_eq!(spots, gold);
         assert_eq!(log, GOLD_MIGRATE);
         let z = crate::world::testkit::Z;
         for (wild, tame) in [(WILD_CAP - 1, 0), (WILD_CAP, 0), (WILD_CAP - 1, 9)] {
@@ -737,7 +772,7 @@ mod tests {
                     w.spawn_animal(Pos::new(i as i32, 3, z), Species::Fernstag, false);
                 }
                 for i in 0..tame {
-                    w.spawn_animal(Pos::new(i as i32, 5, z), Species::Fernstag, true);
+                    w.spawn_animal(Pos::new(i, 5, z), Species::Fernstag, true);
                 }
                 w.tick = t * 977;
                 let before = w.animals.iter().count();
@@ -746,5 +781,47 @@ mod tests {
             }
             assert_eq!(grew, usize::from(wild < WILD_CAP) * 32, "{wild} {tame}");
         }
+    }
+
+    #[test]
+    fn breeding_needs_a_pair_and_room() {
+        let z = crate::world::testkit::Z;
+        for (tame, born) in [(1, 0), (2, 1), (HERD_CAP - 1, 1), (HERD_CAP, 0)] {
+            let mut w = crate::world::testkit::hall();
+            for i in 0..tame {
+                w.spawn_animal(Pos::new(i as i32, 2, z), Species::Fernstag, true);
+            }
+            w.breed();
+            assert_eq!(w.animals.iter().count(), tame + born, "{tame}");
+        }
+    }
+
+    #[test]
+    fn animals_think_only_in_their_phase_and_roam_by_the_tick() {
+        let z = crate::world::testkit::Z;
+        let mut w = crate::world::testkit::hall();
+        w.spawn_animal(Pos::new(10, 8, z), Species::Fernstag, true);
+        for t in [
+            THINK_PHASE + 1,
+            THINK_PHASE + THINK_PERIOD - 1,
+            THINK_PHASE + 2,
+        ] {
+            w.tick = t;
+            w.think_animals();
+            let (_, a) = w.animals.iter().next().expect("one");
+            assert!(a.path.is_empty(), "{t}");
+        }
+        let mut ends = Vec::new();
+        for t in 0..12 {
+            let mut w = crate::world::testkit::hall();
+            w.spawn_animal(Pos::new(10, 8, z), Species::Fernstag, true);
+            w.tick = THINK_PHASE + t * THINK_PERIOD;
+            w.think_animals();
+            let (_, a) = w.animals.iter().next().expect("one");
+            let end = a.path.last().copied().expect("walks");
+            ends.push((end.x, end.y));
+        }
+        let gold = [(11, 9), (9, 9), (9, 7), (11, 7)];
+        assert_eq!(ends, gold.repeat(3));
     }
 }
