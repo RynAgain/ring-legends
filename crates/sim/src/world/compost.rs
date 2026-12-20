@@ -129,7 +129,7 @@ impl World {
     pub(super) fn age_bins(&mut self) {
         let tick = self.tick;
         for bin in self.bins.values_mut() {
-            if bin.rotted > 0 && tick >= bin.started + COMPOST_TICKS {
+            if tick >= bin.started + COMPOST_TICKS {
                 bin.fertilizer += bin.rotted.div_ceil(2);
                 bin.soil += bin.rotted / 2;
                 bin.rotted = 0;
@@ -157,10 +157,10 @@ impl World {
         };
         for p in area.positions() {
             if !on {
-                if let Some(Some(cid)) = self.soil_orders.remove(&p) {
-                    self.drop_compost(cid);
-                    self.farms_version += 1;
-                } else if self.soil_orders.contains_key(&p) {
+                if let Some(who) = self.soil_orders.remove(&p) {
+                    if let Some(cid) = who {
+                        self.drop_compost(cid);
+                    }
                     self.farms_version += 1;
                 }
                 continue;
@@ -267,7 +267,7 @@ impl World {
             })
             .map(|(&p, _)| p)
             .collect();
-        if work.is_empty() || self.compost_stock().0 == 0 {
+        if work.is_empty() {
             return;
         }
         let mut waiting = self.waiting(Labors::FARMING);
@@ -944,8 +944,8 @@ mod tests {
         w.scraps.insert(
             at(5, 5),
             Scraps {
-                amount: 6,
-                claimed: 5,
+                amount: 8,
+                claimed: 7,
             },
         );
         let a = worker(&mut w, 0, 0, Labors::ALL);
@@ -958,7 +958,7 @@ mod tests {
         };
         give(&mut w, a, scraps);
         w.drop_compost(a);
-        assert_eq!(w.scraps[&at(5, 5)].claimed, 1);
+        assert_eq!(w.scraps[&at(5, 5)].claimed, 3);
         give(
             &mut w,
             b,
@@ -968,7 +968,7 @@ mod tests {
             },
         );
         w.drop_compost(b);
-        assert_eq!(w.scraps[&at(5, 5)].claimed, 1);
+        assert_eq!(w.scraps[&at(5, 5)].claimed, 3);
 
         w.farms.insert(
             at(6, 6),
