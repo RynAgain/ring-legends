@@ -33,6 +33,7 @@ mod hunt;
 mod husbandry;
 mod items;
 mod justice;
+pub mod layout;
 mod library;
 mod loss;
 mod mechanism;

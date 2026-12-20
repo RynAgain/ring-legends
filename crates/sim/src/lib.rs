@@ -73,10 +73,11 @@ pub use settlement::{
     direction, form_factions, form_warren_factions, place_warrens, road_days, standing,
 };
 pub use skills::{LABORS, MAX_LEVEL, Skills, labor_index, shift_roll, slowness, trade, work_ticks};
-pub use stamp::{Cell, Stamp};
+pub use stamp::{Cell, Stamp, misfit};
 pub use store::{Id, Store};
 pub use tile::{MaterialId, Shape, Tile, material};
 pub use treaty::{ColonyWar, ExportRequest, TermsReply, Treaty, TreatyKind, Tributary};
+pub use world::layout;
 pub use world::{
     AIM_TICKS, ASSIGN_PERIOD, Animal, AnimalId, AnimalOrder, Arm, ArmsCategory, BALLISTA_RANGE,
     BED_REST_PER_TICK, BERRIES_PER_PICK, BREED_PERIOD, BRIDGE_RETRY, BUILD_MATERIALS, BUILD_TICKS,

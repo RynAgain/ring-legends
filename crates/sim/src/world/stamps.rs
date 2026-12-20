@@ -1,7 +1,9 @@
 //! Placing and capturing stamps.
 
 use super::World;
-use crate::{Area, Cell, DigKind, DigOrder, MechKind, Piece, Pos, Priority, Shape, Stamp};
+use crate::{
+    Area, Cell, DigKind, DigOrder, Furniture, MechKind, Piece, Pos, Priority, Shape, Stamp,
+};
 
 /// What a cell builds, in the order to try: a door or wall, else the
 /// furniture and its variants.
@@ -13,6 +15,14 @@ fn cell_pieces(cell: &Cell) -> Vec<Piece> {
         return vec![Piece::Wall];
     }
     cell.choices().map(Piece::Furniture).collect()
+}
+
+/// The bench kind of the first choice, if it is a bench.
+fn bench_kind(choices: &[Piece]) -> Option<crate::WorkshopKind> {
+    match choices.first() {
+        Some(&Piece::Furniture(Furniture::Workshop(kind))) => Some(kind),
+        _ => None,
+    }
 }
 
 impl World {
@@ -87,13 +97,22 @@ impl World {
     /// A site for the first of `choices` that fits at `p`, or all of them
     /// kept for when the dig there is done.
     fn plan_pieces(&mut self, p: Pos, choices: Vec<Piece>) {
-        if self.job_at.contains_key(&p) {
+        if self.job_at.contains_key(&p) || self.bench_waits_for_dig(p, &choices) {
             if self.planned_sites.insert(p, choices).is_none() {
                 self.rooms_version += 1;
             }
             return;
         }
         self.site_first_fit(p, &choices);
+    }
+
+    /// Whether the first choice is a bench with a tile still to be dug.
+    fn bench_waits_for_dig(&self, p: Pos, choices: &[Piece]) -> bool {
+        bench_kind(choices).is_some_and(|kind| {
+            kind.footprint(p)
+                .iter()
+                .any(|q| self.job_at.contains_key(q))
+        })
     }
 
     fn site_first_fit(&mut self, p: Pos, choices: &[Piece]) {
@@ -112,9 +131,20 @@ impl World {
             self.goods_version += 1;
             self.set_stockpile(Area::single(p), true);
         }
-        if let Some(choices) = self.planned_sites.remove(&p) {
-            self.rooms_version += 1;
-            self.site_first_fit(p, &choices);
+        let ready: Vec<Pos> = self
+            .tiles_near(p)
+            .into_iter()
+            .filter(|&q| {
+                self.planned_sites.get(&q).is_some_and(|c| {
+                    !self.bench_waits_for_dig(q, c) && (q == p || bench_kind(c).is_some())
+                })
+            })
+            .collect();
+        for q in ready {
+            if let Some(choices) = self.planned_sites.remove(&q) {
+                self.rooms_version += 1;
+                self.site_first_fit(q, &choices);
+            }
         }
         if self.planned_engrave.remove(&p) {
             self.mark_engrave(Area::single(p), true);

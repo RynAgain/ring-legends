@@ -316,8 +316,14 @@ fn hand_area(command: &Command) -> Option<Area> {
         Command::SetKeep { at, .. }
         | Command::SetOrders { at, .. }
         | Command::SetRecipe { at, .. }
-        | Command::SetWarehouse { at, .. }
-        | Command::PlaceStamp { at, .. } => Some(Area::single(*at)),
+        | Command::SetWarehouse { at, .. } => Some(Area::single(*at)),
+        Command::PlaceStamp { stamp, at, .. } => {
+            let (w, h, d) = stamp.size();
+            Some(Area::new(
+                at.offset(0, 0, 1 - d),
+                at.offset(w - 1, h - 1, 0),
+            ))
+        }
         _ => None,
     }
 }

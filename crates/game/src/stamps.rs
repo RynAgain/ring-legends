@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use sim::{Area, Cell, DigKind, Map, Pos, Shape, Stamp, material};
+use sim::layout::{self, Placement, Target};
+use sim::{Area, Cell, Command, DigKind, DigOrder, Map, Pos, Priority, Stamp, World};
 
 const STARTER: [&str; 9] = [
     include_str!("../../../assets/stamps/bedroom.txt"),
@@ -75,48 +76,104 @@ pub fn copies(stamp: &Stamp, area: Area) -> Vec<Pos> {
         .collect()
 }
 
+/// The fill-area tool: the dragged box, the copies that fit in it, and how
+/// many of them to place.
+#[derive(Default)]
+pub struct Fill {
+    pub area: Option<Area>,
+    plan: Vec<Placement>,
+    /// Copies to place; `None` for as many as fit.
+    count: Option<usize>,
+    /// The plan is out of date with the box or the stamp.
+    stale: bool,
+}
+
+impl Fill {
+    pub fn pick(&mut self, area: Area) {
+        self.area = Some(area);
+        self.count = None;
+        self.stale = true;
+    }
+
+    pub fn clear(&mut self) {
+        *self = Fill::default();
+    }
+
+    pub fn restamp(&mut self) {
+        self.stale = true;
+    }
+
+    pub fn has_plan(&self) -> bool {
+        !self.plan.is_empty()
+    }
+
+    /// Packs the current stamp into the box again, if the plan is old.
+    /// Returns false when nothing fits.
+    pub fn refresh(&mut self, world: &World, stamp: Option<&Stamp>) -> bool {
+        if !self.stale {
+            return true;
+        }
+        self.stale = false;
+        self.plan = match (self.area, stamp) {
+            (Some(area), Some(stamp)) => layout::fill(world, area, stamp, Target::AsManyAsFit),
+            _ => Vec::new(),
+        };
+        self.has_plan()
+    }
+
+    /// The copies that will be placed.
+    pub fn shown(&self) -> &[Placement] {
+        let n = self.count.unwrap_or(self.plan.len());
+        &self.plan[..n.min(self.plan.len())]
+    }
+
+    pub fn total(&self) -> usize {
+        self.plan.len()
+    }
+
+    pub fn more(&mut self) {
+        let n = self.shown().len() + 1;
+        self.count = Some(n.min(self.plan.len()));
+    }
+
+    pub fn fewer(&mut self) {
+        self.count = Some(self.shown().len().saturating_sub(1).max(1));
+    }
+
+    pub fn most(&mut self) {
+        self.count = None;
+    }
+
+    /// A stamp placement per copy, and a floor dig for each corridor tile.
+    pub fn commands(&self, priority: Priority, blueprint: bool) -> Vec<Command> {
+        let order = DigOrder::new(DigKind::Floor)
+            .priority(priority)
+            .blueprint(blueprint);
+        let mut out = Vec::new();
+        for copy in self.shown() {
+            for &p in &copy.corridor {
+                out.push(Command::Designate {
+                    area: Area::single(p),
+                    order,
+                });
+            }
+            out.push(Command::PlaceStamp {
+                stamp: copy.stamp.clone(),
+                at: copy.at,
+                priority,
+                blueprint,
+            });
+        }
+        out
+    }
+}
+
 /// Whether the cell can do its work at `p`.
 pub fn fits(map: &Map, p: Pos, cell: &Cell) -> bool {
     misfit(map, p, cell).is_none()
 }
 
-/// Why the cell cannot do its work at `p`: it is off the map, unexplored,
-/// its dig does not apply, or a later layer has no ground. `None` when it
-/// fits. A cell with a dig only needs the dig, as the layers after it wait.
-pub fn misfit(map: &Map, p: Pos, cell: &Cell) -> Option<&'static str> {
-    let Some(tile) = map.get(p) else {
-        return Some("Off the map");
-    };
-    if let Some(kind) = cell.dig {
-        let done = match kind {
-            DigKind::Floor | DigKind::Remove => Shape::Floor,
-            DigKind::Stair => Shape::Stair,
-            DigKind::Channel => Shape::Open,
-            DigKind::Ramp => Shape::Ramp,
-        };
-        let ok = kind.can_dig(tile.shape()) || tile.shape() == done;
-        return (!ok).then_some("Cannot dig here");
-    }
-    let builds = cell.furniture.is_some() || cell.wall || cell.door;
-    if builds && tile.shape() != Shape::Floor {
-        return Some("Needs a floor");
-    }
-    if cell.stockpile && !tile.walkable() {
-        return Some("Needs a floor to store on");
-    }
-    if cell.floor && !matches!(tile.shape(), Shape::Open | Shape::Liquid) {
-        return Some("Needs open space");
-    }
-    if cell.replace && !matches!(tile.shape(), Shape::Wall | Shape::Floor) {
-        return Some("Nothing to replace");
-    }
-    let stone =
-        matches!(tile.shape(), Shape::Wall | Shape::Floor) && material::is_rock(tile.material());
-    if (cell.engrave || cell.smooth) && !stone {
-        return Some("Needs bare stone");
-    }
-    None
-}
+pub use sim::misfit;
 
 /// A short name for a new captured stamp, unique in `library`.
 pub fn fresh_name(library: &[Stamp]) -> String {
@@ -129,7 +186,7 @@ pub fn fresh_name(library: &[Stamp]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim::{Furniture, Rng, Tile, ZoneKind, material};
+    use sim::{DigKind, Furniture, Rng, Shape, Tile, ZoneKind, material};
 
     #[test]
     fn starter_stamps_parse() {

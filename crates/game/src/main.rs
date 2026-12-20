@@ -91,6 +91,8 @@ enum Tool {
     Capture,
     /// Places the current stamp, repeated across a drag.
     Stamp,
+    /// Packs copies of the current stamp into a dragged box.
+    FillArea,
     /// Plans a piece on every floor tile dragged over. The stair piece is
     /// the stairwell tool: it spans the levels set beside it.
     Build(Piece),
@@ -138,7 +140,10 @@ impl Tool {
 
     /// Whether the priority applies to what this tool orders.
     fn uses_priority(self) -> bool {
-        matches!(self, Tool::Dig(_) | Tool::Prioritize | Tool::Stamp)
+        matches!(
+            self,
+            Tool::Dig(_) | Tool::Prioritize | Tool::Stamp | Tool::FillArea
+        )
     }
 
     fn name(self) -> &'static str {
@@ -153,6 +158,7 @@ impl Tool {
             Tool::Stockpile(false) => "Clear stockpile",
             Tool::Capture => "Capture stamp",
             Tool::Stamp => "Stamp",
+            Tool::FillArea => "Fill area",
             Tool::Build(BED) => "Set up: bed",
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter))) => {
                 "Build: stonecutter"
@@ -344,7 +350,12 @@ impl Tool {
     fn paints(self) -> bool {
         !matches!(
             self,
-            Tool::Select | Tool::Capture | Tool::Stamp | Tool::Zone(_) | Tool::AutoArea
+            Tool::Select
+                | Tool::Capture
+                | Tool::Stamp
+                | Tool::FillArea
+                | Tool::Zone(_)
+                | Tool::AutoArea
         )
     }
 }
@@ -596,7 +607,11 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
     (
         Category::Stamps,
         "Stamps",
-        &[(Tool::Stamp, "Stamp"), (Tool::Capture, "Capture stamp")],
+        &[
+            (Tool::Stamp, "Stamp"),
+            (Tool::FillArea, "Fill area"),
+            (Tool::Capture, "Capture stamp"),
+        ],
     ),
 ];
 
@@ -608,6 +623,7 @@ fn tool_group(tool: Tool) -> &'static str {
         | Tool::Animals(_)
         | Tool::Adopt(_)
         | Tool::Stamp
+        | Tool::FillArea
         | Tool::Capture
         | Tool::AutoArea => "",
         Tool::Stockpile(_) => "Storage",
@@ -1621,6 +1637,13 @@ enum Action {
     NextStamp,
     RotateStamp,
     MirrorStamp,
+    /// One more or one fewer copy in the fill, or as many as fit.
+    FillMore,
+    FillFewer,
+    FillMost,
+    /// Places the filled copies, or drops them.
+    FillAccept,
+    FillCancel,
     /// Next of [`HOUSING`].
     CycleHousing,
     /// Locks the bedroom under the pointer to the selected citizen, or
@@ -1965,6 +1988,8 @@ struct View {
     stamps: Vec<Stamp>,
     /// Index of the current stamp in `stamps`.
     stamp: usize,
+    /// The box and copies of the fill-area tool.
+    fill: stamps::Fill,
     /// Result of the last capture, shown until the tool changes.
     status: Option<String>,
     /// The workshop or bedroom whose page the side panel shows.
@@ -2083,7 +2108,7 @@ impl View {
                 part: self.auto_part?,
                 area: Some(area),
             },
-            Tool::Select | Tool::Capture | Tool::Stamp => return None,
+            Tool::Select | Tool::Capture | Tool::Stamp | Tool::FillArea => return None,
         })
     }
 
@@ -2115,6 +2140,8 @@ impl View {
             self.drag_start = None;
             self.painted = None;
             self.roles.box_start = None;
+        } else if self.fill.area.is_some() {
+            self.fill.clear();
         } else if self.menu {
             self.menu = false;
         } else if self.help {
@@ -2243,7 +2270,8 @@ impl View {
             Action::SelectCitizen(id) => self.selected = Some(id),
             Action::NextStamp => {
                 self.stamp = (self.stamp + 1) % self.stamps.len().max(1);
-                self.tool = Tool::Stamp;
+                self.fill.restamp();
+                self.stamp_tool();
             }
             Action::RotateStamp
                 if matches!(self.tool, Tool::Build(Piece::Furniture(Furniture::Belt(_)))) =>
@@ -2260,8 +2288,13 @@ impl View {
                         stamp.mirrored()
                     };
                 }
-                self.tool = Tool::Stamp;
+                self.fill.restamp();
+                self.stamp_tool();
             }
+            Action::FillMore => self.fill.more(),
+            Action::FillFewer => self.fill.fewer(),
+            Action::FillMost => self.fill.most(),
+            Action::FillCancel | Action::FillAccept => self.fill.clear(),
             Action::PriorityDown => {
                 self.priority = Priority::new(self.priority.level().saturating_sub(1));
             }
@@ -2700,6 +2733,13 @@ impl View {
         }
     }
 
+    /// Keeps the fill tool if it is the one in use, else the stamp tool.
+    fn stamp_tool(&mut self) {
+        if self.tool != Tool::FillArea {
+            self.tool = Tool::Stamp;
+        }
+    }
+
     fn current_stamp(&self) -> Option<&Stamp> {
         self.stamps.get(self.stamp)
     }
@@ -2751,11 +2791,16 @@ impl View {
             Action::MoreShops => self.category == Some(Category::Build),
             Action::PriorityCycle => tool.uses_priority(),
             Action::CycleSelect => matches!(tool, Tool::Dig(_)),
-            Action::ToggleBlueprint => matches!(tool, Tool::Dig(_) | Tool::Stamp),
+            Action::ToggleBlueprint => matches!(tool, Tool::Dig(_) | Tool::Stamp | Tool::FillArea),
             Action::WellUp | Action::WellDown => tool == Tool::Build(Piece::Stair),
             Action::ToggleBrush => tool.paints(),
-            Action::RotateStamp => tool == Tool::Stamp || tool.is_belt(),
-            Action::NextStamp | Action::MirrorStamp => tool == Tool::Stamp,
+            Action::RotateStamp => matches!(tool, Tool::Stamp | Tool::FillArea) || tool.is_belt(),
+            Action::NextStamp | Action::MirrorStamp => matches!(tool, Tool::Stamp | Tool::FillArea),
+            Action::FillMore
+            | Action::FillFewer
+            | Action::FillMost
+            | Action::FillAccept
+            | Action::FillCancel => tool == Tool::FillArea && self.fill.has_plan(),
             Action::CycleHousing => {
                 matches!(tool, Tool::Zone(_)) || self.category == Some(Category::Zones)
             }
@@ -2832,6 +2877,11 @@ impl View {
             | Action::NextStamp
             | Action::RotateStamp
             | Action::MirrorStamp
+            | Action::FillMore
+            | Action::FillFewer
+            | Action::FillMost
+            | Action::FillAccept
+            | Action::FillCancel
             | Action::CycleHousing
             | Action::AssignRoom
             | Action::MoreOrders
@@ -3183,6 +3233,7 @@ fn main() {
                 sync_animals,
                 (sync_raiders, sync_monsters),
                 (markers, power_overlay),
+                refresh_fill,
                 stamp_ghosts,
                 hud,
                 toolbar,
@@ -3660,6 +3711,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
             library
         },
         stamp: 0,
+        fill: stamps::Fill::default(),
         status: None,
         site_page: None,
         linking: None,
@@ -3965,6 +4017,11 @@ fn spawn_tray(commands: &mut Commands) -> Entity {
         (Action::NextStamp, ""),
         (Action::RotateStamp, "Rotate (R)"),
         (Action::MirrorStamp, "Mirror (F)"),
+        (Action::FillMore, ""),
+        (Action::FillFewer, "Fewer"),
+        (Action::FillMost, "Max"),
+        (Action::FillAccept, "Accept"),
+        (Action::FillCancel, "Cancel"),
         (Action::CycleHousing, ""),
     ];
     every.extend(options.iter().map(|o| o.0));
@@ -4495,6 +4552,9 @@ fn button_width(action: Action, label: &str) -> f32 {
         Action::CycleSelect => 130.0,
         Action::WellUp | Action::WellDown => 140.0,
         Action::NextStamp => 220.0,
+        Action::FillMore => 150.0,
+        Action::FillFewer | Action::FillMost => 90.0,
+        Action::FillAccept | Action::FillCancel => 100.0,
         Action::CycleHousing => 200.0,
         Action::Edit(Field::Level) => 130.0,
         Action::Edit(Field::Zoom) => 150.0,
@@ -4592,6 +4652,13 @@ fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
     match action {
         Action::TogglePause => {
             sim.paused = !sim.paused;
+            return;
+        }
+        Action::FillAccept => {
+            for command in view.fill.commands(view.priority, view.blueprint) {
+                sim.world.submit(command);
+            }
+            view.fill.clear();
             return;
         }
         Action::Speed(i) => {
@@ -4832,7 +4899,9 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
     let action = KEYS
         .iter()
         .filter(|&&(when, ..)| match when {
-            When::Stamping => view.tool == Tool::Stamp || view.tool.is_belt(),
+            When::Stamping => {
+                matches!(view.tool, Tool::Stamp | Tool::FillArea) || view.tool.is_belt()
+            }
             When::Shift => shift,
             When::Always => true,
         })
@@ -5061,6 +5130,7 @@ fn pointer(
         let area = Area::new(start, end);
         match view.tool {
             Tool::Capture => view.capture(&sim.world, area),
+            Tool::FillArea => view.fill.pick(area),
             Tool::Stamp => {
                 for command in view.stamp_commands(area) {
                     sim.world.submit(command);
@@ -6042,7 +6112,7 @@ fn markers(
                     Tool::Soil(true) => [120, 84, 48],
                     Tool::Gather(true) => [232, 112, 168],
                     Tool::Animals(Some(AnimalOrder::Tame)) => [210, 180, 96],
-                    Tool::Capture | Tool::Stamp => [200, 200, 120],
+                    Tool::Capture | Tool::Stamp | Tool::FillArea => [200, 200, 120],
                     Tool::Build(piece) => render::piece_color(piece),
                     Tool::Zone(Some(kind)) => render::zone_color(kind),
                     _ => [220, 70, 70],
@@ -6205,6 +6275,11 @@ fn hud(
                 "Stamp: {} (])",
                 view.current_stamp().map_or("none", |s| s.name())
             ),
+            Action::FillMore => format!(
+                "More ({} of {})",
+                view.fill.shown().len(),
+                view.fill.total()
+            ),
             Action::CycleHousing => {
                 format!("Housing: {}", HOUSING[housing_index(sim.world.housing())].1)
             }
@@ -6249,6 +6324,10 @@ fn hud(
             | Action::PriorityUp
             | Action::RotateStamp
             | Action::MirrorStamp
+            | Action::FillFewer
+            | Action::FillMost
+            | Action::FillAccept
+            | Action::FillCancel
             | Action::AssignRoom
             | Action::MoreOrders
             | Action::FewerOrders
@@ -6495,27 +6574,45 @@ fn stamp_ghosts(
 ) {
     let map = sim.world.map();
     let mut cells = Vec::new();
+    let mut copies: Vec<(&Stamp, Pos, &[Pos])> = Vec::new();
     if view.tool == Tool::Stamp
         && !view.pointer_on_ui
         && let (Some(stamp), Some(hover)) = (view.current_stamp(), view.hover)
     {
         let area = Area::new(view.drag_start.unwrap_or(hover), hover);
-        'copies: for at in stamps::copies(stamp, area) {
-            for (p, cell) in stamp.place(at).filter(|(p, _)| p.z == view.z) {
-                if cells.len() == MAX_GHOSTS {
-                    break 'copies;
-                }
-                let [r, g, b] = match cell.dig {
-                    _ if !stamps::fits(map, p, &cell) => [230, 60, 60],
-                    _ if cell.furniture.is_some() => render::BED_GHOST,
-                    None if cell.door => [190, 140, 70],
-                    None if cell.wall => [150, 150, 150],
-                    Some(kind) => render::dig_color(kind),
-                    None if cell.stockpile => [70, 120, 190],
-                    None => cell.zone.map_or([70, 120, 190], render::zone_color),
-                };
-                cells.push((p, Color::srgba_u8(r, g, b, 110)));
+        copies.extend(
+            stamps::copies(stamp, area)
+                .into_iter()
+                .map(|at| (stamp, at, &[][..])),
+        );
+    }
+    if view.tool == Tool::FillArea {
+        copies.extend(
+            view.fill
+                .shown()
+                .iter()
+                .map(|c| (&c.stamp, c.at, &c.corridor[..])),
+        );
+    }
+    'copies: for (stamp, at, corridor) in copies {
+        for (p, cell) in stamp.place(at).filter(|(p, _)| p.z == view.z) {
+            if cells.len() == MAX_GHOSTS {
+                break 'copies;
             }
+            let [r, g, b] = match cell.dig {
+                _ if !stamps::fits(map, p, &cell) => [230, 60, 60],
+                _ if cell.furniture.is_some() => render::BED_GHOST,
+                None if cell.door => [190, 140, 70],
+                None if cell.wall => [150, 150, 150],
+                Some(kind) => render::dig_color(kind),
+                None if cell.stockpile => [70, 120, 190],
+                None => cell.zone.map_or([70, 120, 190], render::zone_color),
+            };
+            cells.push((p, Color::srgba_u8(r, g, b, 110)));
+        }
+        let [r, g, b] = render::dig_color(DigKind::Floor);
+        for &p in corridor.iter().filter(|p| p.z == view.z) {
+            cells.push((p, Color::srgba_u8(r, g, b, 110)));
         }
     }
     let size = map.size();
@@ -6539,6 +6636,19 @@ fn stamp_ghosts(
             Transform::from_xyz(x, y, 7.0),
             StampGhost,
         ));
+    }
+}
+
+/// Packs the fill-area box again when the box or the stamp changed.
+fn refresh_fill(sim: Res<Sim>, mut view: ResMut<View>) {
+    let view = &mut *view;
+    if view.tool != Tool::FillArea || view.fill.area.is_none() {
+        return;
+    }
+    let stamp = view.stamps.get(view.stamp);
+    let no_room = !view.fill.refresh(&sim.world, stamp);
+    if no_room && view.status.is_none() {
+        view.status = Some("No room for that stamp in the box".into());
     }
 }
 
@@ -9715,6 +9825,7 @@ mod tests {
             feel_dir: None,
             stamps: stamps::starter(),
             stamp: 0,
+            fill: stamps::Fill::default(),
             status: None,
             site_page: None,
             linking: None,
