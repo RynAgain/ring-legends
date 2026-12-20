@@ -40,6 +40,13 @@ fn with_digger(person: Option<PersonId>) -> World {
         Some(person) => w.submit(Command::SpawnPerson { at, person }),
         None => w.submit(Command::SpawnCitizen { at }),
     }
+    for kind in [sim::ItemKind::Pick, sim::ItemKind::Axe] {
+        w.submit(Command::AddItem {
+            at,
+            kind,
+            material: sim::material::STONE,
+        });
+    }
     w.apply_pending();
     w
 }

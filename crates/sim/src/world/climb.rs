@@ -413,6 +413,11 @@ mod tests {
             at: Pos::new(0, 0, Z),
         });
         w.submit(Command::AddItem {
+            at: Pos::new(0, 0, Z),
+            kind: ItemKind::Pick,
+            material: material::STONE,
+        });
+        w.submit(Command::AddItem {
             at: Pos::new(6, 4, Z),
             kind: ItemKind::Stool,
             material: material::WOOD,
@@ -473,6 +478,11 @@ mod tests {
         let mut w = World::new(map);
         w.submit(Command::SpawnCitizen {
             at: Pos::new(0, 0, Z),
+        });
+        w.submit(Command::AddItem {
+            at: Pos::new(0, 0, Z),
+            kind: ItemKind::Pick,
+            material: material::STONE,
         });
         w.submit(Command::AddItem {
             at: Pos::new(6, 4, Z),

@@ -1063,6 +1063,11 @@ pub(super) mod tests {
         w.submit(Command::SpawnCitizen {
             at: Pos::new(10, 5, Z),
         });
+        w.submit(Command::AddItem {
+            at: Pos::new(10, 5, Z),
+            kind: crate::ItemKind::Pick,
+            material: material::STONE,
+        });
         w.apply_pending();
         w.submit(Command::Designate {
             area: crate::Area::single(Pos::new(0, 4, Z)),

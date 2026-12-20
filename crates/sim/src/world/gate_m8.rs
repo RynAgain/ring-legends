@@ -752,6 +752,11 @@ mod conveyors {
         w.set_migration(false);
         w.submit(Command::PauseThreats { on: true });
         w.submit(Command::SpawnCitizen { at: at(0, 0) });
+        w.submit(Command::AddItem {
+            at: at(0, 0),
+            kind: crate::ItemKind::Pick,
+            material: material::STONE,
+        });
         for m in [material::FOOD, material::DRINK] {
             w.submit(Command::AddGoods {
                 at: at(0, 1),

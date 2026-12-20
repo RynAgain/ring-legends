@@ -10,6 +10,16 @@ fn both(mining: u8, hauling: u8) -> World {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(2, 6, Z),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(2, 6, Z),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(2, 6, Z),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w.apply_pending();
     let citizen = w.citizens().iter().next().unwrap().0;
     for (labor, level) in [(Labors::MINING, mining), (Labors::HAULING, hauling)] {

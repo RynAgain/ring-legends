@@ -11,6 +11,16 @@ fn open_world(citizens: i32) -> World {
         w.submit(Command::SpawnCitizen {
             at: Pos::new(x, 6, Z),
         });
+        w.submit(Command::AddItem {
+            at: Pos::new(x, 6, Z),
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        });
+        w.submit(Command::AddItem {
+            at: Pos::new(x, 6, Z),
+            kind: sim::ItemKind::Axe,
+            material: sim::material::STONE,
+        });
     }
     w.apply_pending();
     w
@@ -146,6 +156,16 @@ fn a_burrowed_citizen_takes_only_a_bedroom_inside_the_burrow() {
     let mut w = World::new(map);
     w.submit(Command::SpawnCitizen {
         at: Pos::new(0, 0, 5),
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, 5),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, 5),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
     });
     for x in [0, 6] {
         let at = Pos::new(x, 4, 5);

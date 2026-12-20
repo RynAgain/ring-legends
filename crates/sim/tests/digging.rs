@@ -19,6 +19,18 @@ fn run(world: &mut World, ticks: u64) -> Vec<Event> {
     events
 }
 
+/// Runs until a citizen has a job, after fetching the pick it needs.
+fn run_until_job(world: &mut World) -> Vec<Event> {
+    let mut events = Vec::new();
+    for _ in 0..60 {
+        events.extend(run(world, 1));
+        if world.citizens().iter().any(|(_, c)| c.job.is_some()) {
+            break;
+        }
+    }
+    events
+}
+
 fn shape(world: &World, p: Pos) -> Shape {
     world.map().get(p).unwrap().shape()
 }
@@ -35,8 +47,40 @@ fn shaft_and_tunnel() -> Replay {
     );
     replay.push(
         0,
+        Command::AddItem {
+            at: Pos::new(2, 2, SURFACE),
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        },
+    );
+    replay.push(
+        0,
+        Command::AddItem {
+            at: Pos::new(2, 2, SURFACE),
+            kind: sim::ItemKind::Axe,
+            material: sim::material::STONE,
+        },
+    );
+    replay.push(
+        0,
         Command::SpawnCitizen {
             at: Pos::new(3, 2, SURFACE),
+        },
+    );
+    replay.push(
+        0,
+        Command::AddItem {
+            at: Pos::new(3, 2, SURFACE),
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        },
+    );
+    replay.push(
+        0,
+        Command::AddItem {
+            at: Pos::new(3, 2, SURFACE),
+            kind: sim::ItemKind::Axe,
+            material: sim::material::STONE,
         },
     );
     replay.push(
@@ -88,6 +132,22 @@ fn replay_is_deterministic() {
             at: Pos::new(5, 5, SURFACE),
         },
     );
+    changed.push(
+        6,
+        Command::AddItem {
+            at: Pos::new(5, 5, SURFACE),
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        },
+    );
+    changed.push(
+        6,
+        Command::AddItem {
+            at: Pos::new(5, 5, SURFACE),
+            kind: sim::ItemKind::Axe,
+            material: sim::material::STONE,
+        },
+    );
     assert_ne!(a, changed.run(world(1), 2_000).state_hash());
 }
 
@@ -96,6 +156,16 @@ fn unreachable_jobs_are_never_assigned() {
     let mut w = world(2);
     w.submit(Command::SpawnCitizen {
         at: Pos::new(1, 1, SURFACE),
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(1, 1, SURFACE),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(1, 1, SURFACE),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
     });
     w.submit(Command::Designate {
         area: Area::new(Pos::new(5, 5, 2), Pos::new(7, 7, 2)),
@@ -142,6 +212,16 @@ fn cancelling_releases_the_worker() {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(1, 1, SURFACE),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(1, 1, SURFACE),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(1, 1, SURFACE),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     let target = Pos::new(12, 12, SURFACE);
     w.submit(Command::Designate {
         area: Area::single(target),
@@ -178,6 +258,16 @@ fn spawning_inside_rock_is_rejected() {
     let mut w = world(4);
     let at = Pos::new(1, 1, SURFACE - 1);
     w.submit(Command::SpawnCitizen { at });
+    w.submit(Command::AddItem {
+        at: at,
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: at,
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w.step();
     assert_eq!(w.events(), &[Event::SpawnRejected { at }]);
     assert!(w.citizens().is_empty());
@@ -189,11 +279,23 @@ fn digging_takes_dig_ticks_once_adjacent() {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(4, 4, SURFACE),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(4, 4, SURFACE),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(4, 4, SURFACE),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w.submit(Command::Designate {
         area: Area::single(Pos::new(5, 4, SURFACE)),
         order: DigOrder::new(DigKind::Stair),
     });
-    let events = run(&mut w, u64::from(DIG_TICKS) - 1);
+    let assigned = run_until_job(&mut w);
+    assert!(!assigned.iter().any(|e| matches!(e, Event::TileDug { .. })));
+    let events = run(&mut w, u64::from(DIG_TICKS) - 2);
     assert!(!events.iter().any(|e| matches!(e, Event::TileDug { .. })));
     let events = run(&mut w, 1);
     assert!(events.iter().any(|e| matches!(e, Event::TileDug { .. })));
@@ -221,6 +323,16 @@ fn channel_opens_a_hole_with_a_ramp_down() {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(4, 4, SURFACE),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(4, 4, SURFACE),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(4, 4, SURFACE),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     let hole = Pos::new(6, 4, SURFACE);
     w.submit(Command::Designate {
         area: Area::single(hole),
@@ -247,7 +359,27 @@ fn citizens_on_a_channelled_tile_drop_onto_the_ramp() {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(5, 4, SURFACE),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(5, 4, SURFACE),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(5, 4, SURFACE),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w.submit(Command::SpawnCitizen { at: hole });
+    w.submit(Command::AddItem {
+        at: hole,
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: hole,
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w.submit(Command::Designate {
         area: Area::single(hole),
         order: DigOrder::new(DigKind::Channel),
@@ -289,8 +421,28 @@ fn applying_early_matches_applying_on_step() {
     a.submit(Command::SpawnCitizen {
         at: Pos::new(2, 3, SURFACE),
     });
+    a.submit(Command::AddItem {
+        at: Pos::new(2, 3, SURFACE),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    a.submit(Command::AddItem {
+        at: Pos::new(2, 3, SURFACE),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     b.submit(Command::SpawnCitizen {
         at: Pos::new(2, 3, SURFACE),
+    });
+    b.submit(Command::AddItem {
+        at: Pos::new(2, 3, SURFACE),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    b.submit(Command::AddItem {
+        at: Pos::new(2, 3, SURFACE),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
     });
     a.submit(order.clone());
     b.submit(order);
@@ -319,6 +471,16 @@ fn room_with_vein() -> World {
     let mut w = World::new(map);
     w.submit(Command::SpawnCitizen {
         at: Pos::new(0, 4, 5),
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 4, 5),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 4, 5),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
     });
     w
 }
@@ -364,7 +526,7 @@ fn set_priority_reorders_jobs() {
         area: Area::single(far),
         priority: Priority::HIGHEST,
     });
-    let events = run(&mut w, 1);
+    let events = run_until_job(&mut w);
     let first = events.iter().find_map(|e| match e {
         Event::JobAssigned { job, .. } => Some(*job),
         _ => None,
@@ -406,7 +568,7 @@ fn blueprinting_a_job_in_progress_frees_the_worker() {
         area: Area::single(target),
         order: DigOrder::new(DigKind::Floor),
     });
-    run(&mut w, 5);
+    run_until_job(&mut w);
     assert!(w.citizens().iter().all(|(_, c)| c.job.is_some()));
     w.submit(Command::SetBlueprint {
         area: Area::single(target),
@@ -552,6 +714,16 @@ fn layer_stone_digs_to_stone_and_a_vein_leaves_a_stone_floor() {
     let mut w = World::new(map);
     w.submit(Command::SpawnCitizen {
         at: Pos::new(0, 0, 5),
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, 5),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, 5),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
     });
     w.submit(Command::Designate {
         area: Area::new(Pos::new(5, 0, 5), Pos::new(8, 0, 5)),
@@ -715,6 +887,16 @@ fn one_pile_sends_haulers_to_the_nearest_tiles_with_room() {
         w.submit(Command::SpawnCitizen {
             at: Pos::new(x, 1, SURFACE),
         });
+        w.submit(Command::AddItem {
+            at: Pos::new(x, 1, SURFACE),
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        });
+        w.submit(Command::AddItem {
+            at: Pos::new(x, 1, SURFACE),
+            kind: sim::ItemKind::Axe,
+            material: sim::material::STONE,
+        });
     }
     let from = Pos::new(2, 10, SURFACE);
     w.submit(Command::AddGoods {
@@ -758,6 +940,16 @@ fn a_hauler_standing_on_goods_takes_them_without_moving() {
     let mut w = world(4);
     let at = Pos::new(3, 3, SURFACE);
     w.submit(Command::SpawnCitizen { at });
+    w.submit(Command::AddItem {
+        at: at,
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: at,
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w.submit(Command::AddGoods {
         at,
         material: material::STONE,

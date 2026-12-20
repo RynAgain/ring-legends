@@ -82,6 +82,16 @@ fn a_farmer_plants_a_surface_plot_and_harvests_sunroot() {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(0, 0, z),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, z),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, z),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     let plot = Pos::new(6, 6, z);
     farm(&mut w, plot);
     goods(&mut w, Pos::new(3, 3, z), material::SUNROOT_SEED, 1);
@@ -120,6 +130,16 @@ fn without_a_seed_nothing_is_planted() {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(0, 0, z),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, z),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, z),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     farm(&mut w, Pos::new(6, 6, z));
     goods(&mut w, Pos::new(3, 3, z), material::DIMCAP_SEED, 5);
     assert!(!run(&mut w, 600, planted).iter().any(planted));
@@ -142,6 +162,16 @@ fn sunroot_waits_for_spring_while_dimcap_is_planted_in_winter() {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(0, 0, z),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, z),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, z),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     for material in [material::FOOD, material::DRINK] {
         goods(&mut w, Pos::new(1, i32::from(material), z), material, 200);
     }
@@ -161,6 +191,16 @@ fn sunroot_waits_for_spring_while_dimcap_is_planted_in_winter() {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(4, 5, 5),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(4, 5, 5),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(4, 5, 5),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     farm(&mut w, Pos::new(6, 5, 5));
     goods(&mut w, Pos::new(5, 5, 5), material::DIMCAP_SEED, 1);
     assert!(run(&mut w, 300, planted).iter().any(planted));
@@ -172,6 +212,16 @@ fn a_roofed_stone_plot_grows_dimcap() {
     let mut w = cave();
     w.submit(Command::SpawnCitizen {
         at: Pos::new(4, 5, 5),
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(4, 5, 5),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(4, 5, 5),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
     });
     let plot = Pos::new(6, 5, 5);
     farm(&mut w, plot);
@@ -203,6 +253,16 @@ fn opening_the_roof_over_a_soil_plot_turns_it_to_sunroot_and_over_mud_ends_it() 
         let mut w = cave_of(floor);
         w.submit(Command::SpawnCitizen {
             at: Pos::new(4, 5, 6),
+        });
+        w.submit(Command::AddItem {
+            at: Pos::new(4, 5, 6),
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        });
+        w.submit(Command::AddItem {
+            at: Pos::new(4, 5, 6),
+            kind: sim::ItemKind::Axe,
+            material: sim::material::STONE,
         });
         let plot = Pos::new(5, 5, 5);
         farm(&mut w, plot);

@@ -142,6 +142,16 @@ fn seeping(rock: Aquifer, ticks: u64) -> World {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(1, 2, Z),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(1, 2, Z),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(1, 2, Z),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     for (at, m) in [
         (Pos::new(0, 2, Z), material::FOOD),
         (Pos::new(0, 2, Z), material::DRINK),

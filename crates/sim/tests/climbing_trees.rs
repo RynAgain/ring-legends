@@ -14,6 +14,16 @@ fn surface() -> World {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(0, 0, Z),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, Z),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, Z),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w.submit(Command::AddGoods {
         at: Pos::new(1, 0, Z),
         material: material::FOOD,

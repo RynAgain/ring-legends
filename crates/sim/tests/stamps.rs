@@ -16,6 +16,16 @@ fn room() -> World {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(0, 0, 5),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, 5),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, 5),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w
 }
 

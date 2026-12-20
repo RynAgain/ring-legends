@@ -90,6 +90,16 @@ fn a_shy_animal_runs_from_a_citizen_and_a_bold_one_does_not() {
         let mut w = surface();
         let citizen = Pos::new(8, 8, Z);
         w.submit(Command::SpawnCitizen { at: citizen });
+        w.submit(Command::AddItem {
+            at: citizen,
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        });
+        w.submit(Command::AddItem {
+            at: citizen,
+            kind: sim::ItemKind::Axe,
+            material: sim::material::STONE,
+        });
         spawn(&mut w, Pos::new(9, 8, Z), species);
         run(&mut w, THINK_PERIOD);
         let a = only_animal(&w);
@@ -114,6 +124,16 @@ fn a_channel_under_an_animal_moves_it_down_the_new_ramp() {
     map.set(dig_from, floor);
     let mut w = World::new(map);
     w.submit(Command::SpawnCitizen { at: dig_from });
+    w.submit(Command::AddItem {
+        at: dig_from,
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: dig_from,
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     spawn(&mut w, pen, Species::Tuskhog);
     w.submit(Command::Designate {
         area: Area::single(pen),
@@ -132,6 +152,16 @@ fn animals_are_deterministic() {
         let mut w = surface();
         w.submit(Command::SpawnCitizen {
             at: Pos::new(2, 2, Z),
+        });
+        w.submit(Command::AddItem {
+            at: Pos::new(2, 2, Z),
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        });
+        w.submit(Command::AddItem {
+            at: Pos::new(2, 2, Z),
+            kind: sim::ItemKind::Axe,
+            material: sim::material::STONE,
         });
         for (i, species) in Species::ALL.into_iter().cycle().take(9).enumerate() {
             spawn(&mut w, Pos::new(3 + i as i32, 10, Z), species);

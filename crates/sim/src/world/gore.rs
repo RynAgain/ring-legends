@@ -224,6 +224,7 @@ mod tests {
         });
         w.apply_pending();
         let (cid, _) = w.citizens.iter().next().unwrap();
+        w.equip(cid, crate::ItemKind::Pick);
         for (labor, level) in [(Labors::HAULING, 2), (Labors::MINING, 5)] {
             w.submit(Command::SetLaborPriority {
                 citizen: cid,

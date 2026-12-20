@@ -47,6 +47,16 @@ fn spawn(w: &mut World, x: i32, y: i32) {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(x, y, FLOOR),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(x, y, FLOOR),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(x, y, FLOOR),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
 }
 
 fn item(w: &mut World, kind: ItemKind, x: i32, y: i32) {

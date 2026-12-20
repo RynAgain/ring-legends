@@ -179,6 +179,16 @@ fn a_citizen_walled_in_with_a_fire_burns_to_death() {
         }
     });
     w.submit(Command::SpawnCitizen { at });
+    w.submit(Command::AddItem {
+        at: at,
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: at,
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w.submit(Command::PlaceFurniture {
         area: Area::single(at),
         furniture: Furniture::Bed,
@@ -203,6 +213,16 @@ fn a_citizen_out_of_the_flames_heals() {
     let mut w = world();
     let at = Pos::new(8, 8, Z);
     w.submit(Command::SpawnCitizen { at });
+    w.submit(Command::AddItem {
+        at: at,
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: at,
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w.apply_pending();
     let id = w.citizens().iter().next().unwrap().0;
     light(&mut w, at);
@@ -254,6 +274,16 @@ fn burns_are_in_the_hash() {
     let mut a = world();
     let at = Pos::new(8, 8, Z);
     a.submit(Command::SpawnCitizen { at });
+    a.submit(Command::AddItem {
+        at: at,
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    a.submit(Command::AddItem {
+        at: at,
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     a.apply_pending();
     let mut b = World::load_bytes(&a.save_bytes()).unwrap();
     assert_eq!(a.state_hash(), b.state_hash());
@@ -303,6 +333,16 @@ fn walled_in_with_a_bed(at: Pos) -> World {
         }
     });
     w.submit(Command::SpawnCitizen { at });
+    w.submit(Command::AddItem {
+        at: at,
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: at,
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w.submit(Command::PlaceFurniture {
         area: Area::single(at),
         furniture: Furniture::Bed,
@@ -340,6 +380,16 @@ fn a_citizen_caught_in_flames_drops_the_job() {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(4, 8, Z),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(4, 8, Z),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(4, 8, Z),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w.submit(Command::Designate {
         area: Area::single(Pos::new(14, 8, Z)),
         order: sim::DigOrder::new(sim::DigKind::Stair),
@@ -348,8 +398,10 @@ fn a_citizen_caught_in_flames_drops_the_job() {
     let cid = w.citizens().iter().next().unwrap().0;
     let mut had = false;
     let mut lost = false;
-    for tick in 0..14 {
-        if tick == 1 {
+    let mut lit = false;
+    for _ in 0..40 {
+        if had && !lit {
+            lit = true;
             w.submit(Command::LightFire {
                 area: Area::new(Pos::new(0, 0, Z), Pos::new(10, 15, Z)),
                 on: true,

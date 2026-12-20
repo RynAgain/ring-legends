@@ -786,6 +786,11 @@ fn corridor() -> World {
 /// end, and says whether they set foot on `tile` on the way.
 fn walks_over(w: &mut World, tile: Pos) -> bool {
     let cid = spawn_at(w, Pos::new(0, 2, Z));
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 2, Z),
+        kind: sim::ItemKind::Pick,
+        material: material::STONE,
+    });
     w.submit(Command::Designate {
         area: Area::single(Pos::new(13, 2, Z)),
         order: sim::DigOrder::new(sim::DigKind::Floor),

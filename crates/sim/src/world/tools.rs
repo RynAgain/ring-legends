@@ -181,3 +181,15 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+impl World {
+    /// Puts a new `kind` in `cid`'s hand, for tests that start mid-work.
+    pub(super) fn equip(&mut self, cid: CitizenId, kind: ItemKind) {
+        let at = self.citizens.get(cid).expect("live").pos;
+        let item = self.make_item(at, kind, crate::material::STONE, 0, None);
+        self.claim_item(item, cid);
+        self.lift_item(item);
+        self.citizens.get_mut(cid).expect("live").tool = Some(Tool { item, held: true });
+    }
+}

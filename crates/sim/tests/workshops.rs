@@ -27,6 +27,16 @@ fn room_with(citizens: i32, stone: i32, soil: &[Pos]) -> World {
         w.submit(Command::SpawnCitizen {
             at: Pos::new(x, 0, 5),
         });
+        w.submit(Command::AddItem {
+            at: Pos::new(x, 0, 5),
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        });
+        w.submit(Command::AddItem {
+            at: Pos::new(x, 0, 5),
+            kind: sim::ItemKind::Axe,
+            material: sim::material::STONE,
+        });
     }
     for (at, material) in [
         (Pos::new(7, 0, 5), material::FOOD),
@@ -303,6 +313,16 @@ fn a_profile_of_nobody_waiting_leaves_the_shop_idle_and_emptying_it_reopens() {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(1, 0, 5),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(1, 0, 5),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(1, 0, 5),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w.apply_pending();
     allow(&mut w, cid, true);
     orders(&mut w, 1);
@@ -326,6 +346,16 @@ fn the_dead_leave_every_profile() {
     let mut w = World::new(map);
     w.submit(Command::SpawnCitizen {
         at: Pos::new(0, 0, 5),
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, 5),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, 5),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
     });
     w.submit(Command::PlaceFurniture {
         area: Area::single(Pos::new(3, 1, 5)),

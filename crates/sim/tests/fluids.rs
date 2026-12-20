@@ -95,6 +95,16 @@ fn a_wall_built_over_water_pushes_it_out() {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(4, 8, Z),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(4, 8, Z),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(4, 8, Z),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w.submit(Command::AddGoods {
         at: Pos::new(5, 8, Z),
         material: material::BLOCK,
@@ -196,6 +206,16 @@ fn sleeping_water_finds_a_tile_dug_open_beside_it() {
     });
     w.submit(Command::SpawnCitizen {
         at: Pos::new(12, 8, Z),
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(12, 8, Z),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(12, 8, Z),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
     });
     w.apply_pending();
     pour(&mut w, at);

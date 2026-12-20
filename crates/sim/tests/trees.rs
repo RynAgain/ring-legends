@@ -13,6 +13,16 @@ fn surface(citizens: i32) -> World {
         w.submit(Command::SpawnCitizen {
             at: Pos::new(x, 0, Z),
         });
+        w.submit(Command::AddItem {
+            at: Pos::new(x, 0, Z),
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        });
+        w.submit(Command::AddItem {
+            at: Pos::new(x, 0, Z),
+            kind: sim::ItemKind::Axe,
+            material: sim::material::STONE,
+        });
     }
     w.apply_pending();
     w
