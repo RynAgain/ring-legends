@@ -175,6 +175,33 @@ pub fn fits(map: &Map, p: Pos, cell: &Cell) -> bool {
 
 pub use sim::misfit;
 
+/// How many stamps come built in; the library lists them first.
+pub fn starter_count() -> usize {
+    STARTER.len()
+}
+
+/// The file in `dir` holding the stamp called `name`.
+pub fn file_of(dir: &Path, name: &str) -> Option<PathBuf> {
+    let files = std::fs::read_dir(dir).ok()?;
+    files
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "txt"))
+        .find(|p| {
+            std::fs::read_to_string(p)
+                .ok()
+                .and_then(|t| Stamp::from_text(&t).ok())
+                .is_some_and(|s| s.name() == name)
+        })
+}
+
+/// Deletes the file of the stamp called `name`.
+pub fn remove(dir: &Path, name: &str) -> std::io::Result<()> {
+    match file_of(dir, name) {
+        Some(path) => std::fs::remove_file(path),
+        None => Ok(()),
+    }
+}
+
 /// A short name for a new captured stamp, unique in `library`.
 pub fn fresh_name(library: &[Stamp]) -> String {
     (1..)

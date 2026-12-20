@@ -62,6 +62,8 @@ pub(crate) struct View {
     /// Where `feel` is kept; none in tests.
     pub(crate) feel_dir: Option<std::path::PathBuf>,
     pub(crate) stamps: Vec<Stamp>,
+    /// Repeats of hand placements, and the stamp offered for them.
+    pub(crate) suggest: suggest::Suggest,
     /// Index of the current stamp in `stamps`.
     pub(crate) stamp: usize,
     /// The box and copies of the fill-area tool.
@@ -462,6 +464,7 @@ impl View {
             | Action::ZoomKeyIn
             | Action::ZoomKeyOut
             | Action::Undo
+            | Action::Stamp(_)
             | Action::SpawnCitizen => {}
             Action::KeysPage => {
                 self.keys_page = !self.keys_page;
@@ -962,11 +965,17 @@ impl View {
     /// stamp folder.
     pub(crate) fn capture(&mut self, world: &World, area: Area) {
         let name = stamps::fresh_name(&self.stamps);
-        let Some(stamp) = world.capture(area, &name) else {
+        self.capture_as(world, area, &name);
+    }
+
+    /// As `capture`, with the player's name for it. False when the box
+    /// held nothing.
+    pub(crate) fn capture_as(&mut self, world: &World, area: Area, name: &str) -> bool {
+        let Some(stamp) = world.capture(area, name) else {
             self.status = Some("Nothing to capture: no digs, dug tiles or stockpiles".into());
-            return;
+            return false;
         };
-        let saved = stamps::user_dir().map(|dir| stamps::save(&dir, &stamp));
+        let saved = self.stamp_dir().map(|dir| stamps::save(&dir, &stamp));
         self.status = Some(match saved {
             Some(Ok(path)) => format!("Captured {name}, saved to {}", path.display()),
             Some(Err(e)) => format!("Captured {name}, not saved: {e}"),
@@ -975,6 +984,7 @@ impl View {
         self.stamps.push(stamp);
         self.stamp = self.stamps.len() - 1;
         self.tool = Tool::Stamp;
+        true
     }
 
     /// The Build tray's find text, as typed so far while it is being typed.
@@ -1098,6 +1108,7 @@ impl View {
             | Action::ZoomKeyOut
             | Action::SpawnCitizen
             | Action::Undo
+            | Action::Stamp(_)
             | Action::KeysPage
             | Action::Rebind(_)
             | Action::KeysReset

@@ -40,6 +40,8 @@ pub(crate) enum Panel {
     Housing,
     /// Casters, their spells, and a Cast button for each.
     Spells,
+    /// The stamp library: list, rename, delete and where the files are.
+    Stamps,
 }
 
 /// Units one press changes a standing order by.
@@ -164,6 +166,10 @@ pub(crate) enum Field {
     HelpFilter,
     /// The Build tray's find text, typed.
     BuildFind,
+    /// The name of the stamp the suggestion row saves, typed.
+    StampName,
+    /// The picked stamp's new name in the library, typed.
+    StampRename,
 }
 
 /// A direction a held key moves the camera, or a step a key makes in levels.
@@ -268,6 +274,8 @@ pub(crate) enum Action {
     WellDown,
     ToggleBrush,
     Edit(Field),
+    /// The stamp suggestion row and the stamp library.
+    Stamp(suggest::Act),
     /// Pauses or resumes the game.
     TogglePause,
     /// Runs the game at speed 1, 2 or 3 (0, 1 or 2 here).
@@ -808,6 +816,10 @@ pub(crate) fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
         }
         Action::Undo => {
             view.status = view.undo.undo(&mut sim.world, sim.era);
+            return;
+        }
+        Action::Stamp(act) => {
+            view.stamp_act(&sim.world, act);
             return;
         }
         _ => {}
