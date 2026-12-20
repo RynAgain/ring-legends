@@ -698,3 +698,406 @@ mod heat {
         }
     }
 }
+
+mod conveyors {
+    use super::*;
+    use crate::{Map, Rng, Tile, WorkshopKind};
+    use crate::{MaterialId, Shape};
+
+    const SURFACE: i32 = 10;
+
+    fn flat(x: i32, y: i32) -> Pos {
+        at(x, y)
+    }
+
+    /// A 16 by 16 surface with a citizen at the corner, a wheel at (2, 5)
+    /// fed from (2, 4), axles (3..=8, 5), `motors` motors under them, and
+    /// belts east along y = 6 from x = 3 to x = 5. `dug` is a hole one
+    /// level down at (9, 9).
+    fn yard(motors: i32) -> World {
+        let mut map = Map::layered(1, 1, 1, SURFACE, &mut Rng::new(1));
+        let below = Pos::new(9, 9, SURFACE - 1);
+        map.set(below, Tile::new(0, Shape::Floor).with_revealed(true));
+        let mut w = World::new(map);
+        w.set_migration(false);
+        w.submit(Command::PauseThreats { on: true });
+        w.submit(Command::SpawnCitizen { at: at(0, 0) });
+        for m in [material::FOOD, material::DRINK] {
+            w.submit(Command::AddGoods {
+                at: at(0, 1),
+                material: m,
+                amount: 2000,
+            });
+        }
+        w.apply_pending();
+        put(&mut w, flat(2, 5), Furniture::WaterWheel);
+        for x in 3..=8 {
+            put(&mut w, flat(x, 5), Furniture::Axle);
+        }
+        for i in 0..motors {
+            put(&mut w, flat(4 + i, 4), Furniture::Motor);
+        }
+        for x in 3..=5 {
+            put(&mut w, flat(x, 6), Furniture::Belt(0));
+        }
+        w
+    }
+
+    fn step(w: &mut World) {
+        w.submit(Command::PourWater {
+            area: Area::single(at(2, 4)),
+            on: true,
+        });
+        w.step();
+    }
+
+    /// A stockpile at `area` that takes stone only, so the citizen's food
+    /// does not claim it.
+    fn stock(w: &mut World, corner: Pos) {
+        let area = Area::new(corner, at(corner.x + 1, corner.y + 1));
+        w.submit(Command::SetZone {
+            area,
+            zone: Some(ZoneKind::Warehouse),
+        });
+        w.submit(Command::SetWarehouse {
+            at: corner,
+            filter: Some(material::STONE),
+            priority: 0,
+        });
+        w.apply_pending();
+    }
+
+    fn lay(w: &mut World, p: Pos, material: MaterialId, amount: u16) {
+        w.belt_loads.insert(
+            p,
+            super::super::BeltLoad {
+                material,
+                amount,
+                progress: 0,
+            },
+        );
+    }
+
+    /// Ticks until the stockpile tile at `to` holds `material`, up to `max`.
+    fn arrival(w: &mut World, to: Pos, max: u32) -> Option<u32> {
+        (1..=max).find(|_| {
+            step(w);
+            w.piles.get(&to).is_some_and(|p| p.amount > 0 && p.material == material::STONE)
+        })
+    }
+
+    fn timed(motors: i32) -> Option<u32> {
+        let mut w = yard(motors);
+        stock(&mut w, at(6, 6));
+        lay(&mut w, at(3, 6), material::STONE, 5);
+        arrival(&mut w, at(6, 6), 400)
+    }
+
+    #[test]
+    fn a_stack_crosses_a_tile_in_ten_ticks_at_full_power_and_slower_when_short() {
+        let full = timed(0).expect("arrives");
+        assert!((30..=45).contains(&full), "3 belts at 10 ticks: {full}");
+        let short = timed(5).expect("arrives, slowly");
+        assert!(short > full + 10, "short power slows the belt: {full} -> {short}");
+    }
+
+    #[test]
+    fn with_no_power_a_belt_never_moves_its_stack_but_a_chute_does() {
+        let mut w = yard(0);
+        w.submit(Command::PourWater {
+            area: Area::single(at(2, 4)),
+            on: false,
+        });
+        w.apply_pending();
+        stock(&mut w, at(6, 6));
+        lay(&mut w, at(3, 6), material::STONE, 5);
+        for _ in 0..300 {
+            w.step();
+        }
+        assert!(w.piles.get(&at(6, 6)).is_none_or(|p| p.material != material::STONE));
+        assert_eq!(w.belt_loads[&at(3, 6)].amount, 5);
+        let mut w = yard(0);
+        put(&mut w, at(9, 9), Furniture::Chute);
+        lay(&mut w, at(9, 9), material::STONE, 4);
+        for _ in 0..40 {
+            w.step();
+        }
+        let below = Pos::new(9, 9, SURFACE - 1);
+        assert_eq!(w.piles.get(&below).map(|p| p.amount), Some(4));
+        assert!(w.belt_loads.is_empty());
+    }
+
+    #[test]
+    fn a_belt_says_why_its_stack_waits() {
+        let mut w = yard(0);
+        lay(&mut w, at(5, 6), material::STONE, 5);
+        let why = |w: &World| w.belt_info(at(5, 6)).expect("a belt").stalled;
+        assert_eq!(why(&w), "Ends at nothing");
+        w.submit(Command::SetStockpile {
+            area: Area::single(at(6, 6)),
+            on: true,
+        });
+        w.apply_pending();
+        w.add_goods(at(6, 6), material::WOOD, 3);
+        assert_eq!(why(&w), "Stockpile holds other goods");
+        w.piles.get_mut(&at(6, 6)).unwrap().material = material::STONE;
+        w.piles.get_mut(&at(6, 6)).unwrap().amount = 40;
+        assert_eq!(why(&w), "Stockpile is full");
+        w.piles.remove(&at(6, 6));
+        assert_eq!(why(&w), "");
+        lay(&mut w, at(4, 6), material::STONE, 1);
+        assert_eq!(w.belt_info(at(3, 6)).unwrap().stalled, "");
+        lay(&mut w, at(3, 6), material::STONE, 1);
+        assert_eq!(w.belt_info(at(3, 6)).unwrap().stalled, "Next tile is full");
+        put(&mut w, at(7, 6), Furniture::Belt(1));
+        w.belt_loads.remove(&at(7, 6));
+        put(&mut w, at(6, 7), Furniture::Belt(3));
+        lay(&mut w, at(6, 7), material::STONE, 1);
+        w.belt_loads.clear();
+        put(&mut w, at(6, 6), Furniture::Belt(1));
+        lay(&mut w, at(5, 6), material::STONE, 1);
+        assert_eq!(why(&w), "Faces back at the belt");
+        assert!(w.belt_info(at(0, 0)).is_none());
+    }
+
+    #[test]
+    fn a_warehouse_filter_turns_other_goods_away_at_the_belt_end() {
+        let mut w = yard(0);
+        w.submit(Command::SetZone {
+            area: Area::new(at(6, 6), at(7, 7)),
+            zone: Some(ZoneKind::Warehouse),
+        });
+        w.submit(Command::SetWarehouse {
+            at: at(6, 6),
+            filter: Some(material::WOOD),
+            priority: 1,
+        });
+        w.apply_pending();
+        lay(&mut w, at(5, 6), material::STONE, 5);
+        assert_eq!(
+            w.belt_info(at(5, 6)).unwrap().stalled,
+            "Warehouse takes other goods"
+        );
+        lay(&mut w, at(5, 6), material::WOOD, 5);
+        assert_eq!(w.belt_info(at(5, 6)).unwrap().stalled, "");
+    }
+
+    fn bench(orders: u16) -> World {
+        let mut w = yard(0);
+        put(&mut w, at(6, 6), Furniture::Workshop(WorkshopKind::Millstone));
+        w.submit(Command::SetRecipe {
+            at: at(6, 6),
+            recipe: 0,
+        });
+        w.submit(Command::SetOrders {
+            at: at(6, 6),
+            orders,
+        });
+        w.apply_pending();
+        w
+    }
+
+    #[test]
+    fn a_belt_ending_at_a_bench_feeds_the_order_waiting_there() {
+        let mut w = bench(0);
+        lay(&mut w, at(5, 6), material::SUNROOT, 2);
+        assert_eq!(
+            w.belt_info(at(5, 6)).unwrap().stalled,
+            "Workshop has no orders"
+        );
+        let mut w = bench(1);
+        lay(&mut w, at(5, 6), material::STONE, 2);
+        assert_eq!(
+            w.belt_info(at(5, 6)).unwrap().stalled,
+            "Workshop wants other input"
+        );
+        let mut w = bench(1);
+        lay(&mut w, at(5, 6), material::SUNROOT, 2);
+        assert_eq!(w.belt_info(at(5, 6)).unwrap().stalled, "");
+        for _ in 0..25 {
+            step(&mut w);
+        }
+        assert!(w.belt_loads.is_empty(), "the stack went in");
+        let held = w.workshops.values().map(|s| s.held).max().unwrap_or(0);
+        assert!(held >= 2 || w.piles.is_empty(), "held {held}");
+    }
+
+    #[test]
+    fn a_chute_with_nothing_to_land_on_holds_its_stack() {
+        let mut w = yard(0);
+        put(&mut w, at(11, 11), Furniture::Chute);
+        lay(&mut w, at(11, 11), material::STONE, 4);
+        assert_eq!(
+            w.belt_info(at(11, 11)).unwrap().stalled,
+            "Nothing to land on"
+        );
+        for _ in 0..60 {
+            w.step();
+        }
+        assert_eq!(w.belt_loads[&at(11, 11)].amount, 4);
+    }
+
+    #[test]
+    fn taking_up_a_belt_gives_its_goods_back_to_the_ground() {
+        let mut w = yard(0);
+        lay(&mut w, at(4, 6), material::STONE, 7);
+        w.drop_furniture(at(4, 6));
+        assert!(w.belt_loads.get(&at(4, 6)).is_none());
+        assert_eq!(
+            w.piles
+                .values()
+                .filter(|p| p.material == material::STONE)
+                .map(|p| u32::from(p.amount))
+                .sum::<u32>(),
+            7
+        );
+        w.check_invariants().unwrap();
+    }
+
+    #[test]
+    fn a_stack_on_a_belt_is_saved_and_hashed() {
+        let mut w = yard(0);
+        lay(&mut w, at(4, 6), material::STONE, 7);
+        let back = World::load_bytes(&w.save_bytes()).unwrap();
+        assert_eq!(back.belt_loads, w.belt_loads);
+        assert_eq!(back.state_hash(), w.state_hash());
+        let empty = yard(0);
+        assert_ne!(empty.state_hash(), w.state_hash(), "the load is in the hash");
+    }
+
+    fn food_in(w: &World, corner: Pos) -> u32 {
+        (0..2)
+            .flat_map(|dx| (0..2).map(move |dy| at(corner.x + dx, corner.y + dy)))
+            .filter_map(|p| w.piles.get(&p))
+            .filter(|p| p.material == material::FOOD)
+            .map(|p| u32::from(p.amount))
+            .sum()
+    }
+
+    fn warehouse(w: &mut World, corner: Pos, filter: Option<MaterialId>, priority: u8) {
+        w.submit(Command::SetZone {
+            area: Area::new(corner, at(corner.x + 1, corner.y + 1)),
+            zone: Some(ZoneKind::Warehouse),
+        });
+        w.submit(Command::SetWarehouse {
+            at: corner,
+            filter,
+            priority,
+        });
+        w.apply_pending();
+    }
+
+    #[test]
+    fn a_warehouse_needs_four_tiles_is_a_stockpile_and_clearing_it_frees_the_tiles() {
+        let mut w = yard(0);
+        w.submit(Command::SetZone {
+            area: Area::new(at(6, 6), at(7, 6)),
+            zone: Some(ZoneKind::Warehouse),
+        });
+        w.apply_pending();
+        assert!(w.zone_at(at(6, 6)).is_none(), "two tiles are too few");
+        assert!(!w.stockpile.contains(&at(6, 6)));
+        warehouse(&mut w, at(6, 6), None, 1);
+        assert!(w.stockpile.contains(&at(7, 7)));
+        w.submit(Command::SetZone {
+            area: Area::new(at(6, 6), at(7, 7)),
+            zone: None,
+        });
+        w.apply_pending();
+        assert!(w.zone_at(at(6, 6)).is_none());
+        assert!(!w.stockpile.contains(&at(7, 7)), "no longer a stockpile");
+        warehouse(&mut w, at(6, 6), None, 1);
+        w.submit(Command::SetZone {
+            area: Area::new(at(6, 6), at(7, 7)),
+            zone: Some(ZoneKind::Temple),
+        });
+        w.apply_pending();
+        assert!(!w.stockpile.contains(&at(6, 6)), "replaced by another zone");
+        w.check_invariants().unwrap();
+    }
+
+    #[test]
+    fn the_priority_is_clamped_and_the_filter_is_kept_and_saved() {
+        let mut w = yard(0);
+        warehouse(&mut w, at(6, 6), Some(material::WOOD), 9);
+        let (_, z) = w.zone_at(at(7, 7)).expect("a zone");
+        assert_eq!((z.filter, z.priority), (Some(material::WOOD), 2));
+        let back = World::load_bytes(&w.save_bytes()).unwrap();
+        let (_, z) = back.zone_at(at(7, 7)).expect("a zone");
+        assert_eq!((z.filter, z.priority), (Some(material::WOOD), 2));
+        assert_eq!(back.state_hash(), w.state_hash());
+        w.submit(Command::SetWarehouse {
+            at: at(0, 0),
+            filter: None,
+            priority: 0,
+        });
+        w.apply_pending();
+        let (_, z) = w.zone_at(at(7, 7)).unwrap();
+        assert_eq!(z.priority, 2, "a tile outside any warehouse changes nothing");
+    }
+
+    #[test]
+    fn haulers_fill_the_higher_priority_warehouse_first_and_keep_off_other_goods() {
+        let mut w = yard(0);
+        warehouse(&mut w, at(6, 6), None, 0);
+        warehouse(&mut w, at(11, 11), None, 2);
+        for _ in 0..150 {
+            w.step();
+        }
+        let (low, high) = (food_in(&w, at(6, 6)), food_in(&w, at(11, 11)));
+        assert!(high > 0, "the far warehouse of priority 2 is filled");
+        assert_eq!(low, 0, "the near one of priority 0 waits: {low}");
+        let mut w = yard(0);
+        warehouse(&mut w, at(6, 6), Some(material::STONE), 2);
+        for _ in 0..300 {
+            w.step();
+        }
+        assert_eq!(food_in(&w, at(6, 6)), 0, "the filter keeps food out");
+    }
+
+    #[test]
+    fn a_hauler_lays_its_load_on_a_powered_belt_that_ends_at_the_warehouse() {
+        let mut w = yard(0);
+        for x in 3..=5 {
+            w.drop_furniture(at(x, 6));
+            put(&mut w, at(x, 6), Furniture::Axle);
+            put(&mut w, at(x, 7), Furniture::Belt(0));
+        }
+        warehouse(&mut w, at(6, 6), None, 2);
+        w.submit(Command::AddGoods {
+            at: at(2, 7),
+            material: material::STONE,
+            amount: 20,
+        });
+        let mut seen = false;
+        for _ in 0..400 {
+            step(&mut w);
+            seen |= !w.belt_loads.is_empty();
+        }
+        assert!(seen, "some stack rode a belt");
+        w.check_invariants().unwrap();
+    }
+
+    #[test]
+    fn a_warehouse_stamps_as_w_and_reads_back() {
+        let mut w = yard(0);
+        warehouse(&mut w, at(6, 6), None, 1);
+        put(&mut w, at(3, 8), Furniture::Belt(2));
+        put(&mut w, at(4, 8), Furniture::Chute);
+        let stamp = w
+            .capture(Area::new(at(3, 6), at(7, 8)), "Dock")
+            .expect("captured");
+        let text = stamp.to_text();
+        assert!(text.contains('w'), "{text}");
+        assert!(text.contains("Belt2") && text.contains("Chute"), "{text}");
+        let back = crate::Stamp::from_text(&text).expect("reads");
+        assert_eq!(back.zones(at(0, 0)), stamp.zones(at(0, 0)));
+        assert_eq!(back.cells(), stamp.cells());
+        assert!(
+            stamp
+                .zones(at(0, 0))
+                .iter()
+                .any(|(_, k)| *k == ZoneKind::Warehouse)
+        );
+    }
+}
