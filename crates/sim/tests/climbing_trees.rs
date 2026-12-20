@@ -115,6 +115,7 @@ fn the_picker_climbs_down_and_the_tree_stays_bare_till_next_year() {
     gather(&mut w, true);
     while pears(&w) == 0 {
         step(&mut w);
+        assert!(w.tick() < MIDSUMMER + 1000, "never picked");
     }
     for _ in 0..TREE_TOP + 2 {
         step(&mut w);
@@ -259,6 +260,7 @@ fn a_save_up_a_tree_loads_the_same() {
     gather(&mut w, true);
     while height(&w).is_none_or(|h| h < 5) {
         step(&mut w);
+        assert!(w.tick() < MIDSUMMER + 1000, "never climbed");
     }
     let mut copy = World::load_bytes(&w.save_bytes()).unwrap();
     assert_eq!(copy.state_hash(), w.state_hash());

@@ -266,3 +266,65 @@ impl World {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DAY_TICKS;
+    use crate::world::Tree;
+    use crate::world::fight::tests::{M, Z, scene};
+
+    /// Tiles lit beside a burning tree by one step, summed over `ticks`
+    /// ticks from the start of `day`, each from a fresh grove.
+    fn spread_over(day: u64, ticks: u64) -> usize {
+        let mut w = scene(1, 0);
+        let p = Pos::new(M, M + 3, Z);
+        let mut lit = 0;
+        for t in 0..ticks {
+            w.tick = day * DAY_TICKS + t;
+            w.fires.left.clear();
+            for (dx, dy) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let q = p.offset(dx, dy, 0);
+                let tree = Tree {
+                    growth: 100,
+                    marked: false,
+                    feller: None,
+                };
+                w.trees.insert(q, tree);
+            }
+            w.fires.left.insert(p, FUEL_STEPS);
+            w.burn();
+            lit += SIDES
+                .iter()
+                .filter(|&&(dx, dy)| w.fire_at(p.offset(dx, dy, 0)) > 0)
+                .count();
+        }
+        lit
+    }
+
+    #[test]
+    fn rain_slows_the_spread_of_fire() {
+        assert_eq!(spread_over(0, 400), 507);
+        assert_eq!(spread_over(3, 400), 364);
+    }
+
+    #[test]
+    fn flames_hurt_each_citizen_by_a_roll_of_their_own() {
+        let mut seen = 0u64;
+        for t in 0..40 {
+            let mut w = scene(3, 0);
+            w.tick = t * 7;
+            for i in 0..3 {
+                w.fires.left.insert(Pos::new(M - 4 + i, M, Z), FUEL_STEPS);
+            }
+            w.burn();
+            for (_, c) in w.citizens.iter() {
+                assert_eq!(c.burn, 1);
+                seen = seen
+                    .wrapping_mul(1_000_003)
+                    .wrapping_add(c.body.hash_word());
+            }
+        }
+        assert_eq!(seen, 2_387_047_698_305_513_749);
+    }
+}

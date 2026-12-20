@@ -478,3 +478,37 @@ impl World {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Tile;
+    use crate::world::fight::tests::{M, Z, scene};
+
+    #[test]
+    fn frost_stalls_sunroots_under_the_open_sky_only() {
+        let mut w = scene(1, 0);
+        let p = Pos::new(M, M + 3, Z);
+        w.map.set(
+            p,
+            Tile::new(material::SOIL, Shape::Floor).with_revealed(true),
+        );
+        let crop = Crop {
+            kind: CropKind::Sunroot,
+            growth: 0,
+        };
+        w.farms.insert(
+            p,
+            Plot {
+                crop: Some(crop),
+                ..Plot::default()
+            },
+        );
+        assert_eq!(w.crop_for(p), Some(CropKind::Sunroot));
+        assert!(!w.crop_stalled(p));
+        w.ice.frozen = true;
+        assert!(w.crop_stalled(p));
+        w.ice.frozen = false;
+        assert!(!w.crop_stalled(p));
+    }
+}

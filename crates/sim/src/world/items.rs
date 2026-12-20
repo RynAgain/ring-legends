@@ -663,7 +663,7 @@ impl World {
             let fits = self.items.get(i).is_some_and(|item| {
                 item.at == p && item.carrier.is_none() && piece.item() == Some(item.kind)
             });
-            if !fits || used.insert(i, p).is_some() || held.contains_key(&i) {
+            if !fits || used.insert(i, p).is_some() {
                 return Err(p);
             }
         }
@@ -888,5 +888,190 @@ impl World {
         self.place_item(item, at);
         self.goods_version += 1;
         item
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::testkit::{Z, citizen, hall};
+    use crate::{Furniture, Piece, WorkshopKind, material};
+
+    fn at(x: i32, y: i32) -> Pos {
+        Pos::new(x, y, Z)
+    }
+
+    fn stool(w: &mut World, p: Pos) -> ItemId {
+        w.make_item(p, ItemKind::Stool, material::WOOD, 0, None)
+    }
+
+    /// `cid` is sent for `item` to bring to `to`.
+    fn claim(w: &mut World, cid: CitizenId, item: ItemId, to: Pos, carrying: bool) {
+        if carrying {
+            w.lift_item(item);
+        }
+        w.items.get_mut(item).expect("live").carrier = Some(cid);
+        *w.items_bound.entry(to).or_default() += 1;
+        w.citizens.get_mut(cid).expect("live").carry = Some(Carry { item, to, carrying });
+    }
+
+    #[test]
+    fn free_items_are_the_unclaimed_unbrewing_ones() {
+        let mut w = hall();
+        let c = citizen(&mut w, 1, 1);
+        let region = w.reach.region(&w.map, at(5, 5)).expect("floor");
+        let claimed = stool(&mut w, at(5, 5));
+        stool(&mut w, at(6, 5));
+        let brewing = w.make_item(at(7, 5), ItemKind::Barrel, material::WOOD, 0, None);
+        w.items.get_mut(brewing).expect("live").brew = 3;
+        let both = w.make_item(at(8, 5), ItemKind::Barrel, material::WOOD, 0, None);
+        w.items.get_mut(both).expect("live").brew = 3;
+        claim(&mut w, c, claimed, at(20, 5), false);
+        w.items.get_mut(both).expect("live").carrier = Some(c);
+        let free = w.free_items_by_region();
+        assert_eq!(free.get(&(region, ItemKind::Stool)), Some(&1));
+        assert_eq!(free.get(&(region, ItemKind::Barrel)), None);
+        w.items.get_mut(brewing).expect("live").brew = 0;
+        assert_eq!(
+            w.free_items_by_region().get(&(region, ItemKind::Barrel)),
+            Some(&1)
+        );
+    }
+
+    #[test]
+    fn displacing_items_ends_only_the_carries_that_touch_the_tile() {
+        let mut w = hall();
+        let (a, b, d, e) = (
+            citizen(&mut w, 1, 1),
+            citizen(&mut w, 2, 1),
+            citizen(&mut w, 3, 1),
+            citizen(&mut w, 4, 1),
+        );
+        let p = at(10, 5);
+        w.stockpile.extend([p, at(20, 5), at(21, 5), at(22, 5)]);
+        let (on_p, elsewhere, brought, lifted) = (
+            stool(&mut w, p),
+            stool(&mut w, at(12, 5)),
+            stool(&mut w, at(14, 5)),
+            stool(&mut w, p),
+        );
+        claim(&mut w, a, on_p, at(20, 5), false);
+        claim(&mut w, b, elsewhere, at(21, 5), false);
+        claim(&mut w, d, brought, p, false);
+        claim(&mut w, e, lifted, at(22, 5), true);
+        w.items.get_mut(lifted).expect("live").at = p;
+        assert_eq!(w.items_consistent(), Ok(()));
+        w.displace_items(p, at(11, 5));
+        assert!(w.citizens.get(a).expect("live").carry.is_none());
+        assert!(w.citizens.get(b).expect("live").carry.is_some());
+        assert!(w.citizens.get(d).expect("live").carry.is_none());
+        assert!(w.citizens.get(e).expect("live").carry.is_some());
+        assert_eq!(w.items.get(on_p).expect("live").at, at(11, 5));
+    }
+
+    #[test]
+    fn displacing_items_ends_only_barrel_fetches_that_head_for_the_tile() {
+        use crate::world::{Craft, ItemFetch};
+        let mut w = hall();
+        let p = at(10, 5);
+        let shop = at(30, 5);
+        let crafter = |w: &mut World, x: i32, item_at: Pos, carrying: bool| {
+            let c = citizen(w, x, 1);
+            let barrel = w.make_item(item_at, ItemKind::Barrel, material::WOOD, 0, None);
+            w.claim_item(barrel, c);
+            if carrying {
+                w.lift_item(barrel);
+                w.items.get_mut(barrel).expect("live").at = item_at;
+            }
+            w.citizens.get_mut(c).expect("live").craft = Some(Craft {
+                shop,
+                fetch: None,
+                barrel: Some(ItemFetch {
+                    item: barrel,
+                    carrying,
+                }),
+                writing: false,
+            });
+            c
+        };
+        let heading = crafter(&mut w, 1, p, false);
+        let elsewhere = crafter(&mut w, 2, at(12, 5), false);
+        let carrying_here = crafter(&mut w, 3, p, true);
+        let carrying_away = crafter(&mut w, 4, at(12, 5), true);
+        w.displace_items(p, at(11, 5));
+        let has = |w: &World, c| w.citizens.get(c).expect("live").craft.is_some();
+        assert!(!has(&w, heading));
+        assert!(has(&w, elsewhere));
+        assert!(has(&w, carrying_here));
+        assert!(has(&w, carrying_away));
+    }
+
+    #[test]
+    fn a_carry_must_end_on_stockpile() {
+        let mut w = hall();
+        let c = citizen(&mut w, 1, 1);
+        let s = stool(&mut w, at(5, 5));
+        assert_eq!(w.items_consistent(), Ok(()));
+        claim(&mut w, c, s, at(20, 5), false);
+        assert_eq!(w.items_consistent(), Err(at(20, 5)));
+        w.stockpile.insert(at(20, 5));
+        assert_eq!(w.items_consistent(), Ok(()));
+        w.stockpile.remove(&at(20, 5));
+        assert_eq!(w.items_consistent(), Err(at(20, 5)));
+    }
+
+    fn brewery(w: &mut World, p: Pos) -> ItemId {
+        w.add_workshop(p, Furniture::Workshop(WorkshopKind::Brewery));
+        let barrel = w.make_item(p, ItemKind::Barrel, material::WOOD, 0, None);
+        w.lift_item(barrel);
+        w.workshops.get_mut(&p).expect("shop").barrel = Some(barrel);
+        barrel
+    }
+
+    #[test]
+    fn a_brewery_barrel_sits_on_its_tile_empty() {
+        let mut w = hall();
+        let p = at(10, 5);
+        let barrel = brewery(&mut w, p);
+        assert_eq!(w.items_consistent(), Ok(()));
+        w.items.get_mut(barrel).expect("live").at = at(11, 5);
+        assert_eq!(w.items_consistent(), Err(p));
+        w.items.get_mut(barrel).expect("live").at = p;
+        w.items.get_mut(barrel).expect("live").brew = 2;
+        assert_eq!(w.items_consistent(), Err(p));
+        w.items.get_mut(barrel).expect("live").brew = 0;
+        w.items.get_mut(barrel).expect("live").kind = ItemKind::Stool;
+        assert_eq!(w.items_consistent(), Err(p));
+    }
+
+    #[test]
+    fn items_brought_to_a_site_sit_on_its_tile() {
+        let mut w = hall();
+        let p = at(10, 5);
+        w.add_site(p, Piece::Furniture(Furniture::Bed));
+        let bed = w.make_item(p, ItemKind::Bed, material::WOOD, 0, None);
+        w.lift_item(bed);
+        w.sites.get_mut(&p).expect("site").item = Some(bed);
+        assert_eq!(w.items_consistent(), Ok(()));
+        w.items.get_mut(bed).expect("live").at = at(11, 5);
+        assert_eq!(w.items_consistent(), Err(p));
+        w.items.get_mut(bed).expect("live").at = p;
+        w.items.get_mut(bed).expect("live").kind = ItemKind::Chair;
+        assert_eq!(w.items_consistent(), Err(p));
+    }
+
+    #[test]
+    fn an_item_may_not_be_in_two_places() {
+        let mut w = hall();
+        let p = at(10, 5);
+        w.add_site(p, Piece::Furniture(Furniture::Bed));
+        let bed = w.make_item(p, ItemKind::Bed, material::WOOD, 0, None);
+        w.sites.get_mut(&p).expect("site").item = Some(bed);
+        assert_eq!(w.items_consistent(), Err(p));
+        w.lift_item(bed);
+        assert_eq!(w.items_consistent(), Ok(()));
+        w.add_workshop(p, Furniture::Workshop(WorkshopKind::Brewery));
+        w.workshops.get_mut(&p).expect("shop").barrel = Some(bed);
+        assert_eq!(w.items_consistent(), Err(p));
     }
 }

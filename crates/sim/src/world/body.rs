@@ -1066,4 +1066,443 @@ mod tests {
             "burnt arm"
         );
     }
+
+    #[test]
+    fn a_body_is_whole_until_hurt() {
+        let mut b = Body::default();
+        assert!(b.is_whole());
+        b.hurt_part(BodyPart::Arm, Wound::Cut, 1);
+        assert!(!b.is_whole());
+    }
+
+    #[test]
+    fn the_body_hash_is_fixed_by_each_injury_field() {
+        let inj = |part, wound, severity, bleeding, treated, days| Injury {
+            part,
+            wound,
+            severity,
+            bleeding,
+            treated,
+            days,
+        };
+        let bodies = [
+            vec![],
+            vec![inj(BodyPart::Leg, Wound::Burn, 3, false, false, 0)],
+            vec![inj(BodyPart::Arm, Wound::Break, 2, false, true, 0)],
+            vec![inj(BodyPart::Head, Wound::Cut, 1, true, false, 1)],
+            vec![inj(BodyPart::Torso, Wound::Cut, 4, false, false, 2)],
+            vec![
+                inj(BodyPart::Torso, Wound::Break, 5, true, true, 3),
+                inj(BodyPart::Head, Wound::Burn, 2, false, false, 1),
+            ],
+        ];
+        let got: Vec<u64> = bodies
+            .into_iter()
+            .map(|injuries| Body { injuries }.hash_word())
+            .collect();
+        assert_eq!(got, [0, 187, 678, 1424, 2241, 470696]);
+    }
+
+    #[test]
+    fn blows_land_on_every_part_by_the_roll() {
+        let mut rng = Rng::new(5);
+        let hits: Vec<_> = (0..12).map(|_| random_hit(&mut rng)).collect();
+        use BodyPart::*;
+        use Wound::*;
+        assert_eq!(
+            hits,
+            [
+                (Leg, Cut),
+                (Arm, Cut),
+                (Arm, Cut),
+                (Arm, Break),
+                (Torso, Cut),
+                (Torso, Cut),
+                (Leg, Break),
+                (Leg, Cut),
+                (Arm, Break),
+                (Arm, Cut),
+                (Arm, Break),
+                (Arm, Break)
+            ]
+        );
+        let mut counts = std::collections::BTreeMap::new();
+        let mut rng = Rng::new(9);
+        for _ in 0..1000 {
+            *counts.entry(random_hit(&mut rng)).or_insert(0) += 1;
+        }
+        let want = [
+            ((Head, Cut), 57),
+            ((Head, Break), 49),
+            ((Torso, Cut), 169),
+            ((Torso, Break), 132),
+            ((Arm, Cut), 165),
+            ((Arm, Break), 103),
+            ((Leg, Cut), 188),
+            ((Leg, Break), 137),
+        ];
+        assert_eq!(counts, want.into_iter().collect());
+    }
+
+    #[test]
+    fn a_blow_reports_whether_it_killed() {
+        let mut w = ward(&[5, 6]);
+        let [a, b] = ids(&w)[..] else { panic!() };
+        assert!(!w.wound_citizen(a, 1, Death::OldAge));
+        assert!(w.citizens.get(a).is_some());
+        assert!(!w.citizens.get(a).unwrap().body.is_whole());
+        assert!(w.wound_citizen(b, 200, Death::OldAge));
+        assert!(w.citizens.get(b).is_none());
+    }
+
+    use super::super::needs::Errand;
+    use super::super::rooms::Zone;
+    use super::super::testkit::{self, Z};
+    use crate::Need;
+
+    fn hall_bed(w: &mut World, p: Pos, hospital: bool) {
+        w.furniture.insert(p, Furniture::Bed);
+        if hospital {
+            w.zones.insert(Zone {
+                kind: ZoneKind::Hospital,
+                area: Area::single(p),
+                owner: None,
+                locked: false,
+                shared: Vec::new(),
+                filter: None,
+                priority: 0,
+            });
+        }
+    }
+
+    fn walker(w: &mut World, x: i32, y: i32) -> CitizenId {
+        testkit::citizen(w, x, y)
+    }
+
+    fn hurt_cut(w: &mut World, id: CitizenId) {
+        hurt(w, id, BodyPart::Leg, Wound::Cut, 2);
+    }
+
+    fn needing_care(w: &mut World, id: CitizenId) {
+        hurt(w, id, BodyPart::Arm, Wound::Break, 2);
+    }
+
+    #[test]
+    fn a_bed_counts_only_inside_a_hospital() {
+        let mut w = testkit::hall();
+        assert!(!w.has_hospital_bed());
+        hall_bed(&mut w, Pos::new(3, 3, Z), false);
+        assert!(!w.has_hospital_bed(), "a bed outside a hospital");
+        assert!(!w.in_hospital(Pos::new(3, 3, Z)));
+        hall_bed(&mut w, Pos::new(5, 3, Z), true);
+        assert!(w.has_hospital_bed());
+        assert!(w.in_hospital(Pos::new(5, 3, Z)));
+    }
+
+    #[test]
+    fn a_doctor_is_found_among_the_citizens() {
+        let mut w = testkit::hall();
+        let id = walker(&mut w, 3, 3);
+        assert!(!w.has_doctor());
+        w.citizens.get_mut(id).unwrap().doctor = true;
+        assert!(w.has_doctor());
+    }
+
+    #[test]
+    fn mending_in_a_hospital_needs_a_bed_in_it() {
+        let mut w = testkit::hall();
+        let on_ward_bed = walker(&mut w, 3, 3);
+        let on_floor_of_ward = walker(&mut w, 5, 3);
+        let on_other_bed = walker(&mut w, 7, 3);
+        hall_bed(&mut w, Pos::new(3, 3, Z), true);
+        w.zones.insert(Zone {
+            kind: ZoneKind::Hospital,
+            area: Area::single(Pos::new(5, 3, Z)),
+            owner: None,
+            locked: false,
+            shared: Vec::new(),
+            filter: None,
+            priority: 0,
+        });
+        hall_bed(&mut w, Pos::new(7, 3, Z), false);
+        for id in [on_ward_bed, on_floor_of_ward, on_other_bed] {
+            hurt(&mut w, id, BodyPart::Arm, Wound::Break, 3);
+            w.citizens.get_mut(id).unwrap().body.treat();
+        }
+        w.heal_wounds();
+        let harm = |id| w.citizens.get(id).unwrap().body.harm();
+        assert_eq!(harm(on_ward_bed), 2);
+        assert_eq!(harm(on_floor_of_ward), 3);
+        assert_eq!(harm(on_other_bed), 3);
+    }
+
+    #[test]
+    fn the_hurt_who_are_busy_or_not_hurt_enough_stay_put() {
+        let mut w = testkit::hall();
+        hall_bed(&mut w, Pos::new(20, 8, Z), true);
+        let doc_patient = walker(&mut w, 1, 1);
+        let errand = walker(&mut w, 2, 1);
+        let scratched = walker(&mut w, 3, 1);
+        let free = walker(&mut w, 4, 1);
+        let other = walker(&mut w, 5, 1);
+        for id in [doc_patient, errand, free] {
+            needing_care(&mut w, id);
+        }
+        hurt(&mut w, scratched, BodyPart::Arm, Wound::Break, 1);
+        w.citizens.get_mut(doc_patient).unwrap().care = Some(Care::Doctor {
+            patient: other,
+            left: 5,
+        });
+        w.citizens.get_mut(errand).unwrap().errand = Some(Errand {
+            need: Need::Sleep,
+            at: Pos::new(9, 9, Z),
+        });
+        w.send_patients();
+        let care = |id| w.citizens.get(id).unwrap().care;
+        assert_eq!(
+            care(doc_patient),
+            Some(Care::Doctor {
+                patient: other,
+                left: 5
+            })
+        );
+        assert_eq!(care(errand), None);
+        assert_eq!(care(scratched), None);
+        assert_eq!(
+            care(free),
+            Some(Care::Patient {
+                bed: Pos::new(20, 8, Z)
+            })
+        );
+    }
+
+    #[test]
+    fn a_doctor_leaves_the_claimed_and_the_busy_alone() {
+        let mut w = testkit::hall();
+        let patient = walker(&mut w, 20, 8);
+        needing_care(&mut w, patient);
+        let first = walker(&mut w, 1, 1);
+        let second = walker(&mut w, 2, 1);
+        let errand = walker(&mut w, 3, 1);
+        let nursing = walker(&mut w, 4, 1);
+        for id in [first, second, errand, nursing] {
+            w.citizens.get_mut(id).unwrap().doctor = true;
+        }
+        let claim = Care::Doctor {
+            patient,
+            left: TREAT_TICKS,
+        };
+        w.citizens.get_mut(first).unwrap().care = Some(claim);
+        w.citizens.get_mut(errand).unwrap().errand = Some(Errand {
+            need: Need::Sleep,
+            at: Pos::new(9, 9, Z),
+        });
+        let bed = Care::Patient {
+            bed: Pos::new(9, 9, Z),
+        };
+        w.citizens.get_mut(nursing).unwrap().care = Some(bed);
+        w.send_doctors();
+        let care = |id| w.citizens.get(id).unwrap().care;
+        assert_eq!(care(first), Some(claim));
+        assert_eq!(care(second), None, "already claimed");
+        assert_eq!(care(errand), None);
+        assert_eq!(care(nursing), Some(bed));
+    }
+
+    #[test]
+    fn a_doctor_on_an_errand_or_nursing_does_not_take_a_waiting_patient() {
+        let mut w = testkit::hall();
+        let patient = walker(&mut w, 20, 8);
+        needing_care(&mut w, patient);
+        let errand = walker(&mut w, 3, 1);
+        let nursing = walker(&mut w, 4, 1);
+        for id in [errand, nursing] {
+            w.citizens.get_mut(id).unwrap().doctor = true;
+        }
+        w.citizens.get_mut(errand).unwrap().errand = Some(Errand {
+            need: Need::Sleep,
+            at: Pos::new(9, 9, Z),
+        });
+        let bed = Care::Patient {
+            bed: Pos::new(9, 9, Z),
+        };
+        w.citizens.get_mut(nursing).unwrap().care = Some(bed);
+        w.send_doctors();
+        let care = |id| w.citizens.get(id).unwrap().care;
+        assert_eq!(care(errand), None);
+        assert_eq!(care(nursing), Some(bed));
+    }
+
+    #[test]
+    fn a_free_doctor_takes_an_unclaimed_patient() {
+        let mut w = testkit::hall();
+        let patient = walker(&mut w, 20, 8);
+        needing_care(&mut w, patient);
+        let doc = walker(&mut w, 1, 1);
+        w.citizens.get_mut(doc).unwrap().doctor = true;
+        w.send_doctors();
+        assert_eq!(
+            w.citizens.get(doc).unwrap().care,
+            Some(Care::Doctor {
+                patient,
+                left: TREAT_TICKS
+            })
+        );
+    }
+
+    #[test]
+    fn a_patient_keeps_the_bed_only_while_lying_in_it_and_hurt() {
+        let bed = Pos::new(3, 3, Z);
+        let mut w = testkit::hall();
+        let lying = walker(&mut w, 3, 3);
+        let walking = walker(&mut w, 6, 3);
+        let healed = walker(&mut w, 3, 3);
+        for id in [lying, walking] {
+            needing_care(&mut w, id);
+        }
+        for id in [lying, walking, healed] {
+            w.citizens.get_mut(id).unwrap().care = Some(Care::Patient { bed });
+            w.work_care(id);
+        }
+        assert_eq!(
+            w.citizens.get(lying).unwrap().care,
+            Some(Care::Patient { bed })
+        );
+        assert_eq!(w.citizens.get(walking).unwrap().care, None);
+        assert_eq!(w.citizens.get(healed).unwrap().care, None);
+    }
+
+    /// A doctor at `doc` with `left` ticks of work, and a patient at
+    /// `patient`; the doctor's care afterwards.
+    fn treat_step(doc: Pos, patient: Pos, left: u8) -> (Option<Care>, bool, usize) {
+        let mut w = testkit::hall();
+        let d = w.add_citizen(doc, None);
+        let p = w.add_citizen(patient, None);
+        needing_care(&mut w, p);
+        w.citizens.get_mut(d).unwrap().care = Some(Care::Doctor { patient: p, left });
+        w.work_care(d);
+        let c = w.citizens.get(d).unwrap();
+        let treated = w.citizens.get(p).unwrap().body.injuries()[0].treated;
+        (c.care, treated, c.path.len())
+    }
+
+    #[test]
+    fn a_doctor_beside_the_patient_counts_down_then_treats() {
+        let patient = Pos::new(11, 8, Z);
+        let doc = |dx, dy| Pos::new(11 + dx, 8 + dy, Z);
+        for (dx, dy) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1)] {
+            let (care, treated, _) = treat_step(doc(dx, dy), patient, 3);
+            let p = patient;
+            assert_eq!(
+                care,
+                Some(Care::Doctor {
+                    patient: care_patient(care),
+                    left: 2
+                }),
+                "{dx} {dy} {p:?}"
+            );
+            assert!(!treated);
+        }
+        let (care, treated, _) = treat_step(doc(1, 0), patient, 2);
+        assert!(matches!(care, Some(Care::Doctor { left: 1, .. })));
+        assert!(!treated);
+        let (care, treated, _) = treat_step(doc(1, 0), patient, 1);
+        assert_eq!(care, None);
+        assert!(treated);
+    }
+
+    fn care_patient(care: Option<Care>) -> CitizenId {
+        match care {
+            Some(Care::Doctor { patient, .. }) => patient,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_doctor_out_of_reach_follows_instead_of_treating() {
+        let patient = Pos::new(12, 8, Z);
+        for (dx, dy) in [(2, 0), (-2, 0), (0, 2), (0, -2), (-5, 0), (0, 5)] {
+            let doc = Pos::new(12 + dx, 8 + dy, Z);
+            let (care, treated, path) = treat_step(doc, patient, 3);
+            assert!(
+                matches!(care, Some(Care::Doctor { left: 3, .. })),
+                "{dx} {dy}"
+            );
+            assert!(!treated);
+            assert!(path > 0, "{dx} {dy} walks");
+        }
+        let (care, treated, _) = treat_step(Pos::new(12, 8, Z + 1), patient, 3);
+        assert_eq!(care, None, "no way up to another level");
+        assert!(!treated);
+    }
+
+    #[test]
+    fn blows_fall_by_tick_citizen_and_damage() {
+        let mut out = String::new();
+        for tick in [0u64, 1, 7, 100, 1234, 99_999, 1 << 20, 3_000_017] {
+            for index in 0..3 {
+                for damage in 1..=3u8 {
+                    let mut w = testkit::hall();
+                    let ids: Vec<_> = (0..3).map(|i| testkit::citizen(&mut w, i, 0)).collect();
+                    w.tick = tick;
+                    w.wound_citizen(ids[index], damage, Death::Slain);
+                    let i = w.citizens.get(ids[index]).unwrap().body.injuries()[0];
+                    out.push(match i.part {
+                        BodyPart::Head => 'h',
+                        BodyPart::Torso => 't',
+                        BodyPart::Arm => 'a',
+                        BodyPart::Leg => 'l',
+                    });
+                    out.push(if i.wound == Wound::Cut { 'c' } else { 'b' });
+                }
+            }
+        }
+        assert_eq!(
+            out,
+            "aclchbtblchbtbhcaclbhblcabhblclbachchctbaclcacabtchclclclctctctblchblblbhclclbtblbacaclbaclclbtctctctcachctclbactchbabtctbtctbabtcabacabacablbtb"
+        );
+    }
+
+    #[test]
+    fn bleeding_steps_fall_by_tick_and_citizen() {
+        let mut out = String::new();
+        for tick in [0u64, 50, 100, 350, 1234, 5000, 99_950, 1 << 20, 3_000_050] {
+            let mut w = testkit::hall();
+            let ids: Vec<_> = (0..6).map(|i| testkit::citizen(&mut w, i, 0)).collect();
+            for &id in &ids {
+                hurt_cut(&mut w, id);
+            }
+            w.tick = tick;
+            w.bleed();
+            for &id in &ids {
+                let i = w.citizens.get(id).unwrap().body.injuries()[0];
+                out.push_str(&format!(
+                    "{}{}",
+                    i.severity,
+                    if i.bleeding { 'b' } else { 'c' }
+                ));
+            }
+            out.push(' ');
+        }
+        assert_eq!(
+            out,
+            "3b2c3b2c3b3b 2c2c2c2c3b2c 3b2c3b3b3b3b 3b3b2c3b3b2c 2c2c2c3b3b3b 3b2c2c3b3b3b 2c2c2c3b3b3b 3b2c2c3b3b3b 2c3b2c3b2c2c "
+        );
+    }
+
+    #[test]
+    fn the_hash_tells_two_injuries_with_care_and_days_apart() {
+        let injury = |days| Injury {
+            part: BodyPart::Head,
+            wound: Wound::Cut,
+            severity: 1,
+            bleeding: false,
+            treated: false,
+            days,
+        };
+        let body = Body {
+            injuries: vec![injury(0), injury(2)],
+        };
+        assert_eq!(body.hash_word(), 32784);
+    }
 }

@@ -189,3 +189,21 @@ impl World {
         (1 + more as usize).min(WAVES_MAX)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_material_has_its_own_unit_value() {
+        for good in [m::APPLES, m::PEARS, m::HAY, m::MILK, m::EGGS] {
+            assert_eq!(unit_value(good), 1);
+        }
+        for good in [m::WOOL, m::HIDE] {
+            assert_eq!(unit_value(good), 2);
+        }
+        for good in [m::CLOTH, m::LEATHER] {
+            assert_eq!(unit_value(good), 4);
+        }
+    }
+}

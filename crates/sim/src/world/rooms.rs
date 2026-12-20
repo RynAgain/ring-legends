@@ -490,3 +490,50 @@ fn overlaps(a: Area, b: Area) -> bool {
     let (a0, a1, b0, b1) = (a.min(), a.max(), b.min(), b.max());
     a0.x <= b1.x && b0.x <= a1.x && a0.y <= b1.y && b0.y <= a1.y && a0.z <= b1.z && b0.z <= a1.z
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_piece_has_its_own_hash_code() {
+        assert_eq!(Furniture::Bed.code(), 0);
+        assert_eq!(Furniture::Chair.code(), 100);
+        assert_eq!(Furniture::Table.code(), 101);
+        assert_eq!(Furniture::Well.code(), 102);
+        assert_eq!(Furniture::CompostBin.code(), 103);
+        assert_eq!(Furniture::Annex.code(), 104);
+        let kinds = WorkshopKind::ALL;
+        for (i, kind) in kinds.into_iter().enumerate() {
+            assert_eq!(Furniture::Workshop(kind).code(), 1 + i as u64);
+        }
+    }
+    #[test]
+    fn furniture_goes_only_on_free_floor() {
+        use crate::world::testkit::{Z, hall};
+        use crate::{Area, Piece, Plot, Tree};
+        let mut w = hall();
+        let at = |x| Pos::new(x, 5, Z);
+        w.furniture.insert(at(1), Furniture::Table);
+        w.trees.insert(
+            at(2),
+            Tree {
+                growth: 0,
+                marked: false,
+                feller: None,
+            },
+        );
+        w.farms.insert(at(3), Plot::default());
+        w.add_site(at(4), Piece::Furniture(Furniture::Bed));
+        w.add_site(
+            at(6),
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::ALL[0])),
+        );
+        w.place_furniture(Area::new(at(0), at(5)), Furniture::Chair);
+        for x in 1..=4 {
+            assert_ne!(w.furniture.get(&at(x)), Some(&Furniture::Chair), "tile {x}");
+        }
+        assert_eq!(w.furniture.get(&at(0)), Some(&Furniture::Chair));
+        assert_eq!(w.furniture.get(&at(5)), None, "under the planned bench");
+    }
+}

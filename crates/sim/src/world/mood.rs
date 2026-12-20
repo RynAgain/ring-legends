@@ -297,7 +297,7 @@ impl Feelings {
             .iter()
             .map(|t| {
                 let w = t.kind.weight();
-                if w < 0 { w * bad_scale / 100 } else { w }
+                w.min(0) * bad_scale / 100 + w.max(0)
             })
             .sum()
     }
@@ -620,5 +620,734 @@ impl World {
             return 0;
         }
         (total as f32 / others as f32).round().clamp(-3.0, 3.0) as i8
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testkit::{self, Z};
+    use super::*;
+    use crate::Mind;
+
+    const ALL: [ThoughtKind; 19] = [
+        ThoughtKind::AteFavorite,
+        ThoughtKind::SleptInOwnRoom,
+        ThoughtKind::SleptInDormitory,
+        ThoughtKind::SleptOnGround,
+        ThoughtKind::Hungry,
+        ThoughtKind::Starving,
+        ThoughtKind::Thirsty,
+        ThoughtKind::Parched,
+        ThoughtKind::Tired,
+        ThoughtKind::Exhausted,
+        ThoughtKind::Hurt,
+        ThoughtKind::SawDeath,
+        ThoughtKind::LostControl,
+        ThoughtKind::TalkedWithFriend,
+        ThoughtKind::RivalNearby,
+        ThoughtKind::FriendDied,
+        ThoughtKind::KinDied,
+        ThoughtKind::SoakedInRain,
+        ThoughtKind::Cold,
+    ];
+
+    fn feelings(kinds: &[ThoughtKind]) -> Feelings {
+        let mut f = Feelings::default();
+        for &k in kinds {
+            f.think(k, 0);
+        }
+        f
+    }
+
+    #[test]
+    fn every_weight_is_exact() {
+        let weights = [
+            3, 3, 1, -3, -2, -6, -2, -6, -2, -6, -3, -5, -2, 2, -2, -8, -12, -1, -1,
+        ];
+        for (k, w) in ALL.into_iter().zip(weights) {
+            assert_eq!(k.weight(), w, "{k:?}");
+        }
+    }
+
+    #[test]
+    fn every_lifetime_is_exact() {
+        let day = DAY_TICKS;
+        let lives = [
+            2 * day,
+            2 * day,
+            day,
+            2 * day,
+            50,
+            50,
+            50,
+            50,
+            50,
+            50,
+            50,
+            4 * day,
+            day,
+            day,
+            2 * BOND_PERIOD,
+            6 * day,
+            10 * day,
+            50,
+            50,
+        ];
+        for (k, l) in ALL.into_iter().zip(lives) {
+            assert_eq!(k.lifetime(), l, "{k:?}");
+        }
+    }
+
+    #[test]
+    fn every_thought_has_its_words() {
+        let words = [
+            "enjoyed a favorite meal",
+            "slept well in their own room",
+            "slept in a bed",
+            "slept on the bare ground",
+            "hungry",
+            "starving",
+            "thirsty",
+            "dying of thirst",
+            "tired",
+            "worn out",
+            "in pain",
+            "saw someone die",
+            "ashamed of losing control",
+            "enjoyed talking with a friend",
+            "annoyed by a rival close by",
+            "mourning a friend",
+            "mourning family",
+            "soaked by the rain",
+            "cold in the snow",
+        ];
+        for (k, w) in ALL.into_iter().zip(words) {
+            assert_eq!(k.words(), w);
+        }
+        assert_eq!(Mood::Happy.words(), "happy");
+        assert_eq!(Mood::Content.words(), "content");
+        assert_eq!(Mood::Unhappy.words(), "unhappy");
+        assert_eq!(Mood::Miserable.words(), "miserable");
+        assert_eq!(Mood::CloseToBreaking.words(), "close to breaking");
+    }
+
+    #[test]
+    fn thinking_again_renews_instead_of_repeating() {
+        let mut f = Feelings::default();
+        f.think(ThoughtKind::Hungry, 7);
+        f.think(ThoughtKind::Tired, 8);
+        f.think(ThoughtKind::Hungry, 20);
+        assert_eq!(f.thoughts.len(), 2);
+        assert_eq!(f.thoughts[0].until, 70);
+        assert_eq!(f.thoughts[1].until, 58);
+    }
+
+    #[test]
+    fn the_oldest_thought_goes_when_full() {
+        let mut f = Feelings::default();
+        for k in &ALL[..13] {
+            f.think(*k, 0);
+        }
+        assert_eq!(f.thoughts.len(), MAX_THOUGHTS);
+        assert_eq!(f.thoughts[0].kind, ThoughtKind::SleptInOwnRoom);
+        assert_eq!(f.thoughts[11].kind, ALL[12]);
+    }
+
+    #[test]
+    fn forgetting_drops_only_that_kind() {
+        let mut f = feelings(&[ThoughtKind::Hungry, ThoughtKind::Tired, ThoughtKind::Hurt]);
+        f.forget(ThoughtKind::Tired);
+        let kinds: Vec<_> = f.thoughts.iter().map(|t| t.kind).collect();
+        assert_eq!(kinds, [ThoughtKind::Hungry, ThoughtKind::Hurt]);
+    }
+
+    #[test]
+    fn temper_scales_only_the_bad() {
+        let kin = feelings(&[ThoughtKind::KinDied]);
+        assert_eq!(kin.mood_score(10), -12);
+        assert_eq!(kin.mood_score(20), -15);
+        assert_eq!(kin.mood_score(0), -8);
+        assert_eq!(kin.mood_score(1), -8);
+        let good = feelings(&[ThoughtKind::AteFavorite, ThoughtKind::TalkedWithFriend]);
+        assert_eq!(good.mood_score(20), 5);
+        assert_eq!(good.mood_score(0), 5);
+        let mixed = feelings(&[ThoughtKind::Starving, ThoughtKind::AteFavorite]);
+        assert_eq!(mixed.mood_score(20), -4);
+        assert_eq!(Feelings::default().mood_score(3), 0);
+    }
+
+    #[test]
+    fn the_heaviest_thoughts_come_first() {
+        let f = feelings(&[
+            ThoughtKind::Hungry,
+            ThoughtKind::KinDied,
+            ThoughtKind::TalkedWithFriend,
+            ThoughtKind::SleptOnGround,
+        ]);
+        assert_eq!(
+            f.top_thoughts(2),
+            [ThoughtKind::KinDied, ThoughtKind::SleptOnGround]
+        );
+        assert_eq!(f.top_thoughts(9).len(), 4);
+    }
+
+    #[test]
+    fn strain_and_fray_start_at_their_marks() {
+        let at = |stress| Feelings {
+            stress,
+            ..Feelings::default()
+        };
+        assert!(!at(STRAINED_AT - 1).strained());
+        assert!(at(STRAINED_AT).strained());
+        assert!(!at(STRAINED_AT - 1).frayed());
+        assert!(!at(FRAYED_AT - 1).frayed());
+        assert!(at(FRAYED_AT).frayed());
+        assert!(at(FRAYED_AT).strained());
+    }
+
+    fn mood_with(kinds: &[ThoughtKind], stress: u16) -> Mood {
+        let mut w = testkit::hall();
+        let id = testkit::citizen(&mut w, 0, 0);
+        let c = w.citizens.get_mut(id).unwrap();
+        c.mind = Mind::plain();
+        c.feelings = feelings(kinds);
+        c.feelings.stress = stress;
+        c.mood()
+    }
+
+    #[test]
+    fn mood_moves_at_four_zero_and_minus_five() {
+        use ThoughtKind::*;
+        assert_eq!(mood_with(&[AteFavorite, SleptInDormitory], 0), Mood::Happy);
+        assert_eq!(mood_with(&[AteFavorite], 0), Mood::Content);
+        assert_eq!(mood_with(&[], 0), Mood::Content);
+        assert_eq!(mood_with(&[Cold], 0), Mood::Unhappy);
+        assert_eq!(mood_with(&[Hungry, Hurt], 0), Mood::Unhappy);
+        assert_eq!(mood_with(&[Starving], 0), Mood::Miserable);
+        assert_eq!(mood_with(&[AteFavorite], FRAYED_AT), Mood::CloseToBreaking);
+        assert_eq!(mood_with(&[AteFavorite], FRAYED_AT - 1), Mood::Content);
+    }
+
+    #[test]
+    fn thought_words_name_the_three_heaviest() {
+        let mut w = testkit::hall();
+        let id = testkit::citizen(&mut w, 0, 0);
+        let c = w.citizens.get_mut(id).unwrap();
+        c.feelings = feelings(&[
+            ThoughtKind::Cold,
+            ThoughtKind::KinDied,
+            ThoughtKind::Hungry,
+            ThoughtKind::Hurt,
+        ]);
+        let words = w.citizens.get(id).unwrap().thought_words();
+        assert_eq!(words, ["mourning family", "in pain", "hungry"]);
+    }
+
+    fn thoughts_of(w: &World, id: CitizenId) -> Vec<ThoughtKind> {
+        w.citizens
+            .get(id)
+            .unwrap()
+            .feelings
+            .thoughts
+            .iter()
+            .map(|t| t.kind)
+            .collect()
+    }
+
+    #[test]
+    fn a_favorite_meal_and_a_sleep_become_thoughts() {
+        let mut w = testkit::hall();
+        let a = testkit::citizen(&mut w, 0, 0);
+        let b = testkit::citizen(&mut w, 1, 0);
+        w.tick = 40;
+        w.events.push(Event::Relished {
+            citizen: a,
+            material: 0,
+        });
+        w.events.push(Event::NeedMet {
+            citizen: b,
+            need: Need::Sleep,
+        });
+        w.events.push(Event::NeedMet {
+            citizen: a,
+            need: Need::Hunger,
+        });
+        w.think_from_events();
+        assert_eq!(thoughts_of(&w, a), [ThoughtKind::AteFavorite]);
+        assert_eq!(thoughts_of(&w, b), [ThoughtKind::SleptOnGround]);
+        let until = w.citizens.get(a).unwrap().feelings.thoughts[0].until;
+        assert_eq!(until, 40 + 2 * DAY_TICKS);
+    }
+
+    #[test]
+    fn sleeping_on_the_ground_clears_the_good_night() {
+        let mut w = testkit::hall();
+        let a = testkit::citizen(&mut w, 0, 0);
+        w.citizens
+            .get_mut(a)
+            .unwrap()
+            .feelings
+            .think(ThoughtKind::SleptInOwnRoom, 0);
+        w.events.push(Event::NeedMet {
+            citizen: a,
+            need: Need::Sleep,
+        });
+        w.think_from_events();
+        assert_eq!(thoughts_of(&w, a), [ThoughtKind::SleptOnGround]);
+    }
+
+    fn put_bed(w: &mut World, at: Pos, owner: Option<CitizenId>) {
+        w.furniture.insert(at, Furniture::Bed);
+        let kind = match owner {
+            Some(_) => crate::ZoneKind::Bedroom,
+            None => crate::ZoneKind::Dormitory,
+        };
+        w.zones.insert(super::super::rooms::Zone {
+            kind,
+            area: crate::Area::new(at, at),
+            owner,
+            locked: false,
+            shared: Vec::new(),
+            filter: None,
+            priority: 0,
+        });
+    }
+
+    #[test]
+    fn where_one_slept_decides_the_thought() {
+        let mut w = testkit::hall();
+        let a = testkit::citizen(&mut w, 0, 0);
+        let b = testkit::citizen(&mut w, 1, 0);
+        let c = testkit::citizen(&mut w, 2, 0);
+        let bare = Pos::new(3, 0, Z);
+        put_bed(&mut w, Pos::new(0, 0, Z), Some(a));
+        put_bed(&mut w, Pos::new(1, 0, Z), Some(a));
+        put_bed(&mut w, Pos::new(2, 0, Z), None);
+        assert_eq!(
+            w.sleep_thought(a, Pos::new(0, 0, Z)),
+            ThoughtKind::SleptInOwnRoom
+        );
+        assert_eq!(
+            w.sleep_thought(b, Pos::new(1, 0, Z)),
+            ThoughtKind::SleptInDormitory
+        );
+        assert_eq!(
+            w.sleep_thought(c, Pos::new(2, 0, Z)),
+            ThoughtKind::SleptInDormitory
+        );
+        assert_eq!(w.sleep_thought(a, bare), ThoughtKind::SleptOnGround);
+    }
+
+    fn death_at(w: &mut World, who: CitizenId, x: i32, y: i32, z: i32) {
+        w.events.push(Event::CitizenDied {
+            citizen: who,
+            at: Pos::new(x, y, z),
+            cause: crate::Death::OldAge,
+        });
+    }
+
+    #[test]
+    fn a_death_is_seen_within_twelve_tiles_on_the_same_level() {
+        let mut w = testkit::hall();
+        let dead = testkit::citizen(&mut w, 20, 4);
+        let near_x = testkit::citizen(&mut w, 32, 4);
+        let far_x = testkit::citizen(&mut w, 33, 4);
+        let near_x_back = testkit::citizen(&mut w, 8, 4);
+        let far_x_back = testkit::citizen(&mut w, 7, 4);
+        let above = w.add_citizen(Pos::new(21, 4, Z + 1), None);
+        death_at(&mut w, dead, 20, 4, Z);
+        w.think_from_events();
+        let saw = |id| thoughts_of(&w, id) == [ThoughtKind::SawDeath];
+        assert!(saw(near_x));
+        assert!(!saw(far_x));
+        assert!(saw(near_x_back));
+        assert!(!saw(far_x_back));
+        assert!(!saw(above));
+        assert!(thoughts_of(&w, dead).is_empty());
+    }
+
+    #[test]
+    fn a_death_is_seen_twelve_tiles_up_or_down_the_map() {
+        let mut w = testkit::hall();
+        let dead = testkit::citizen(&mut w, 20, 2);
+        let near = testkit::citizen(&mut w, 20, 14);
+        let far = testkit::citizen(&mut w, 21, 15);
+        death_at(&mut w, dead, 20, 2, Z);
+        w.think_from_events();
+        assert_eq!(thoughts_of(&w, near), [ThoughtKind::SawDeath]);
+        assert!(thoughts_of(&w, far).is_empty());
+    }
+
+    #[test]
+    fn a_death_is_seen_twelve_tiles_back_up_the_map() {
+        let mut w = testkit::hall();
+        let dead = testkit::citizen(&mut w, 20, 14);
+        let near = testkit::citizen(&mut w, 20, 2);
+        let far = testkit::citizen(&mut w, 20, 1);
+        death_at(&mut w, dead, 20, 14, Z);
+        w.think_from_events();
+        assert_eq!(thoughts_of(&w, near), [ThoughtKind::SawDeath]);
+        assert!(thoughts_of(&w, far).is_empty());
+    }
+
+    #[test]
+    fn kin_and_friends_grieve_by_name() {
+        let mut w = testkit::hall();
+        let folk = testkit::folk(&mut w, 12);
+        let dead_person = folk[0].1;
+        let kin = folk
+            .iter()
+            .skip(1)
+            .find(|(_, p)| w.people.direct_kin(*p, dead_person));
+        let stranger = folk
+            .iter()
+            .skip(1)
+            .find(|(_, p)| !w.people.direct_kin(*p, dead_person))
+            .unwrap();
+        let (dead, _) = folk[0];
+        w.mourned.push((dead, dead_person));
+        let friend = stranger.0;
+        w.citizens
+            .get_mut(friend)
+            .unwrap()
+            .bonds
+            .shift(dead_person, crate::FRIEND_AT);
+        let other = folk
+            .iter()
+            .skip(1)
+            .find(|(c, p)| *c != friend && !w.people.direct_kin(*p, dead_person));
+        death_at(&mut w, dead, 0, 0, Z);
+        w.think_from_events();
+        assert_eq!(thoughts_of(&w, friend), [ThoughtKind::FriendDied]);
+        if let Some((c, _)) = kin {
+            assert_eq!(thoughts_of(&w, *c), [ThoughtKind::KinDied]);
+        }
+        if let Some((c, _)) = other {
+            assert_eq!(thoughts_of(&w, *c), [ThoughtKind::SawDeath]);
+        }
+        assert!(w.mourned.is_empty());
+    }
+
+    #[test]
+    fn a_mourned_entry_of_someone_else_does_not_grieve() {
+        let mut w = testkit::hall();
+        let folk = testkit::folk(&mut w, 3);
+        let (dead, dead_person) = folk[0];
+        let (other, other_person) = folk[1];
+        let (watcher, _) = folk[2];
+        w.mourned.push((other, other_person));
+        w.citizens
+            .get_mut(watcher)
+            .unwrap()
+            .bonds
+            .shift(other_person, crate::FRIEND_AT);
+        let _ = dead_person;
+        death_at(&mut w, dead, 0, 0, Z);
+        w.think_from_events();
+        assert_eq!(thoughts_of(&w, watcher), [ThoughtKind::SawDeath]);
+    }
+
+    #[test]
+    fn needs_become_thoughts_every_mood_period() {
+        let mut w = testkit::hall();
+        let a = testkit::citizen(&mut w, 0, 0);
+        let c = w.citizens.get_mut(a).unwrap();
+        c.mind = Mind::plain();
+        let critical = Need::Hunger.def().critical;
+        c.needs.set(Need::Hunger, critical);
+        for tick in [10, 12, 36 + 1] {
+            w.tick = tick;
+            w.update_mood();
+            assert!(thoughts_of(&w, a).is_empty(), "tick {tick}");
+        }
+        w.tick = 11;
+        w.update_mood();
+        assert_eq!(thoughts_of(&w, a), [ThoughtKind::Starving]);
+        assert_eq!(w.citizens.get(a).unwrap().feelings.stress, 18);
+        w.citizens.get_mut(a).unwrap().feelings = Feelings::default();
+        w.tick = 36;
+        w.update_mood();
+        assert_eq!(thoughts_of(&w, a), [ThoughtKind::Starving]);
+    }
+
+    #[test]
+    fn babies_are_left_alone() {
+        let mut w = testkit::hall();
+        let folk = testkit::folk(&mut w, 1);
+        let (a, p) = folk[0];
+        w.people.year = w.people.get(p).born;
+        assert_eq!(w.stage_of(a), LifeStage::Baby);
+        let critical = Need::Hunger.def().critical;
+        w.citizens
+            .get_mut(a)
+            .unwrap()
+            .needs
+            .set(Need::Hunger, critical);
+        w.tick = 11;
+        w.update_mood();
+        assert!(thoughts_of(&w, a).is_empty());
+    }
+
+    #[test]
+    fn friends_are_looked_at_every_fifty_ticks() {
+        let mut w = testkit::hall();
+        let folk = testkit::folk(&mut w, 8);
+        for tick in [28, 30, 80] {
+            w.tick = tick;
+            w.update_mood();
+        }
+        let any = |w: &World| {
+            folk.iter()
+                .any(|(c, _)| !w.citizens.get(*c).unwrap().bonds.list.is_empty())
+        };
+        assert!(!any(&w));
+        w.tick = 29;
+        w.update_mood();
+        assert!(any(&w));
+    }
+
+    const GOLDEN_SULKS: u64 = 7_186_839_777_708_072;
+
+    fn feeler(w: &mut World, x: i32, y: i32, mind: Mind) -> CitizenId {
+        let id = testkit::citizen(w, x, y);
+        w.citizens.get_mut(id).unwrap().mind = mind;
+        id
+    }
+
+    #[test]
+    fn urgent_needs_are_the_milder_thought_and_critical_the_worse() {
+        let mut w = testkit::hall();
+        let id = feeler(&mut w, 0, 0, Mind::plain());
+        for (need, bad, worse) in [
+            (Need::Hunger, ThoughtKind::Hungry, ThoughtKind::Starving),
+            (Need::Thirst, ThoughtKind::Thirsty, ThoughtKind::Parched),
+            (Need::Sleep, ThoughtKind::Tired, ThoughtKind::Exhausted),
+        ] {
+            let c = w.citizens.get_mut(id).unwrap();
+            c.feelings = Feelings::default();
+            c.needs.set(need, need.def().urgent);
+            w.feel_state(id, 100);
+            assert_eq!(thoughts_of(&w, id), [bad], "{need:?}");
+            let c = w.citizens.get_mut(id).unwrap();
+            c.feelings = Feelings::default();
+            c.needs.set(need, need.def().critical);
+            w.feel_state(id, 100);
+            assert_eq!(thoughts_of(&w, id), [worse], "{need:?}");
+            w.citizens.get_mut(id).unwrap().needs.set(need, 0);
+        }
+    }
+
+    #[test]
+    fn a_thought_is_gone_the_tick_it_fades() {
+        let mut w = testkit::hall();
+        let id = feeler(&mut w, 0, 0, Mind::plain());
+        w.citizens
+            .get_mut(id)
+            .unwrap()
+            .feelings
+            .think(ThoughtKind::Hungry, 100);
+        w.feel_state(id, 149);
+        assert_eq!(thoughts_of(&w, id), [ThoughtKind::Hungry]);
+        w.feel_state(id, 150);
+        assert!(thoughts_of(&w, id).is_empty());
+    }
+
+    #[test]
+    fn pain_is_felt_when_hurt_or_in_need_of_care_alone() {
+        use super::super::body::{BodyPart, Wound};
+        let mut w = testkit::hall();
+        let id = feeler(&mut w, 0, 0, Mind::plain());
+        w.feel_state(id, 100);
+        assert!(thoughts_of(&w, id).is_empty());
+        let body = &mut w.citizens.get_mut(id).unwrap().body;
+        for (part, wound) in [
+            (BodyPart::Arm, Wound::Break),
+            (BodyPart::Arm, Wound::Burn),
+            (BodyPart::Leg, Wound::Break),
+            (BodyPart::Leg, Wound::Burn),
+            (BodyPart::Torso, Wound::Break),
+        ] {
+            body.hurt_part(part, wound, 1);
+        }
+        assert!(body.hurt() && !body.needs_care());
+        w.feel_state(id, 100);
+        assert_eq!(thoughts_of(&w, id), [ThoughtKind::Hurt]);
+
+        let id = feeler(&mut w, 1, 0, Mind::plain());
+        let body = &mut w.citizens.get_mut(id).unwrap().body;
+        body.hurt_part(BodyPart::Arm, Wound::Break, 2);
+        assert!(!body.hurt() && body.needs_care());
+        w.feel_state(id, 100);
+        let kinds = thoughts_of(&w, id);
+        let pain: Vec<_> = kinds
+            .into_iter()
+            .filter(|k| !matches!(k, ThoughtKind::FolkRegard(_)))
+            .collect();
+        assert_eq!(pain, [ThoughtKind::Hurt]);
+    }
+
+    fn stress_after(mind: Mind, kinds: &[ThoughtKind], start: u16) -> u16 {
+        let mut w = testkit::hall();
+        let id = feeler(&mut w, 0, 0, mind);
+        let c = w.citizens.get_mut(id).unwrap();
+        c.feelings = feelings(kinds);
+        c.feelings.stress = start;
+        w.strain(id, 1000);
+        w.citizens.get(id).unwrap().feelings.stress
+    }
+
+    #[test]
+    fn stress_builds_by_how_bad_and_how_weak_willed() {
+        assert_eq!(stress_after(Mind::plain(), &[ThoughtKind::SawDeath], 0), 12);
+        assert_eq!(stress_after(Mind::plain(), &[ThoughtKind::KinDied], 0), 54);
+        assert_eq!(
+            stress_after(Mind::default(), &[ThoughtKind::KinDied], 0),
+            39
+        );
+        assert_eq!(
+            stress_after(Mind::plain(), &[ThoughtKind::KinDied], 900),
+            954
+        );
+        assert_eq!(
+            stress_after(Mind::plain(), &[ThoughtKind::KinDied], 990),
+            350
+        );
+    }
+
+    #[test]
+    fn stress_eases_by_eight_when_content_and_two_otherwise() {
+        let good = [ThoughtKind::TalkedWithFriend];
+        let fine: [ThoughtKind; 0] = [];
+        let low = [ThoughtKind::Hurt];
+        assert_eq!(stress_after(Mind::plain(), &good, 100), 92);
+        assert_eq!(
+            stress_after(Mind::plain(), &[ThoughtKind::SleptInDormitory], 100),
+            92
+        );
+        assert_eq!(stress_after(Mind::plain(), &fine, 100), 98);
+        assert_eq!(stress_after(Mind::plain(), &low, 100), 98);
+        assert_eq!(stress_after(Mind::plain(), &fine, 1), 0);
+    }
+
+    #[test]
+    fn a_frayed_citizen_sulks_on_a_fixed_pattern_of_ticks() {
+        let mut w = testkit::hall();
+        testkit::citizen(&mut w, 5, 5);
+        let id = feeler(&mut w, 0, 0, Mind::plain());
+        let mut mask = 0u64;
+        for k in 0..64u64 {
+            let c = w.citizens.get_mut(id).unwrap();
+            c.feelings = Feelings::default();
+            c.feelings.stress = 800;
+            w.strain(id, 25 * k + 3);
+            let f = &w.citizens.get(id).unwrap().feelings;
+            assert_eq!(f.stress, 798);
+            if f.sulk > 0 {
+                assert_eq!(f.sulk, 150);
+                mask |= 1 << k;
+            }
+        }
+        assert_eq!(mask, GOLDEN_SULKS);
+    }
+
+    #[test]
+    fn a_sulking_citizen_does_not_start_another_sulk() {
+        let mut w = testkit::hall();
+        testkit::citizen(&mut w, 5, 5);
+        let id = feeler(&mut w, 0, 0, Mind::plain());
+        for k in 0..64u64 {
+            let c = w.citizens.get_mut(id).unwrap();
+            c.feelings.stress = 800;
+            c.feelings.sulk = 100;
+            w.strain(id, 25 * k + 3);
+            assert_eq!(w.citizens.get(id).unwrap().feelings.sulk, 75);
+        }
+    }
+
+    #[test]
+    fn full_stress_breaks_something_and_drops_to_the_mark() {
+        let mut w = testkit::hall();
+        let id = feeler(&mut w, 10, 8, Mind::plain());
+        w.furniture.insert(Pos::new(12, 8, Z), Furniture::Chair);
+        let c = w.citizens.get_mut(id).unwrap();
+        c.feelings = feelings(&[ThoughtKind::KinDied]);
+        c.feelings.stress = 990;
+        c.feelings.sulk = 40;
+        w.strain(id, 1000);
+        let f = &w.citizens.get(id).unwrap().feelings;
+        assert_eq!((f.stress, f.sulk), (350, 0));
+        assert!(
+            f.thoughts
+                .iter()
+                .any(|t| t.kind == ThoughtKind::LostControl)
+        );
+        assert!(w.furniture.is_empty());
+        assert!(matches!(
+            w.events.last(),
+            Some(Event::Tantrum {
+                broke: Some(Furniture::Chair),
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_tantrum_reaches_six_tiles_on_its_own_level() {
+        let at = Pos::new(10, 8, Z);
+        for (p, hit) in [
+            (Pos::new(16, 8, Z), true),
+            (Pos::new(4, 8, Z), true),
+            (Pos::new(10, 14, Z), true),
+            (Pos::new(10, 2, Z), true),
+            (Pos::new(17, 8, Z), false),
+            (Pos::new(3, 8, Z), false),
+            (Pos::new(10, 15, Z), false),
+            (Pos::new(10, 1, Z), false),
+            (Pos::new(10, 8, Z + 1), false),
+        ] {
+            let mut w = testkit::hall();
+            let id = feeler(&mut w, at.x, at.y, Mind::plain());
+            w.furniture.insert(p, Furniture::Chair);
+            w.tantrum(id, 100);
+            assert_eq!(w.furniture.is_empty(), hit, "{p:?}");
+            let broke = match w.events.last() {
+                Some(Event::Tantrum { broke, .. }) => *broke,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(broke.is_some(), hit, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_tantrum_leaves_benches_wells_and_annexes_alone() {
+        let mut w = testkit::hall();
+        let id = feeler(&mut w, 10, 8, Mind::plain());
+        w.furniture.insert(Pos::new(11, 8, Z), Furniture::Well);
+        w.furniture.insert(Pos::new(12, 8, Z), Furniture::Annex);
+        w.furniture.insert(Pos::new(13, 8, Z), Furniture::Table);
+        w.tantrum(id, 100);
+        assert!(w.furniture.contains_key(&Pos::new(11, 8, Z)));
+        assert!(w.furniture.contains_key(&Pos::new(12, 8, Z)));
+        assert!(!w.furniture.contains_key(&Pos::new(13, 8, Z)));
+    }
+
+    #[test]
+    fn a_tantrum_smashes_the_nearest_piece() {
+        let at = (10, 8);
+        let cases = [
+            ([(12, 4), (9, 11), (7, 11)], (9, 11)),
+            ([(12, 5), (7, 13), (11, 6)], (11, 6)),
+            ([(10, 12), (11, 10), (12, 9)], (11, 10)),
+        ];
+        for (pieces, hit) in cases {
+            let mut w = testkit::hall();
+            let id = feeler(&mut w, at.0, at.1, Mind::plain());
+            for (x, y) in pieces {
+                w.furniture.insert(Pos::new(x, y, Z), Furniture::Chair);
+            }
+            w.tantrum(id, 100);
+            assert!(!w.furniture.contains_key(&Pos::new(hit.0, hit.1, Z)));
+            assert_eq!(w.furniture.len(), 2);
+        }
     }
 }
