@@ -49,6 +49,9 @@ pub struct Skills {
     /// Fighting is no labor, so it keeps its own level and experience.
     fighting: u8,
     fighting_xp: u16,
+    /// The tenth slot: Arcane, learned only by those with aptitude.
+    arcane: u8,
+    arcane_xp: u16,
 }
 
 impl Skills {
@@ -122,6 +125,23 @@ impl Skills {
         }
     }
 
+    pub fn arcane(&self) -> u8 {
+        self.arcane
+    }
+
+    /// One tick of study earns a point of arcane skill, but only for a
+    /// person with aptitude.
+    pub fn practice_arcane(&mut self, aptitude: bool) {
+        if !aptitude || self.arcane >= MAX_LEVEL {
+            return;
+        }
+        self.arcane_xp += 1;
+        if self.arcane_xp >= EXPERIENCE_STEP * (u16::from(self.arcane) + 1) {
+            self.arcane_xp = 0;
+            self.arcane += 1;
+        }
+    }
+
     /// Their best skills, highest first, ties in labor order, skipping
     /// level 0.
     pub fn best(&self, count: usize) -> Vec<(Labors, u8)> {
@@ -141,7 +161,8 @@ impl Skills {
         for i in 0..LABORS.len() {
             h = h.rotate_left(8) ^ u64::from(self.level[i]) ^ u64::from(self.xp[i]) << 40;
         }
-        h.rotate_left(8) ^ u64::from(self.fighting) ^ u64::from(self.fighting_xp) << 40
+        h = h.rotate_left(8) ^ u64::from(self.fighting) ^ u64::from(self.fighting_xp) << 40;
+        h.rotate_left(8) ^ u64::from(self.arcane) ^ u64::from(self.arcane_xp) << 40
     }
 }
 

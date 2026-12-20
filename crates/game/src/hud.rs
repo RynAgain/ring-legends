@@ -287,10 +287,11 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
                 "none"
             }
         ),
-        skills: skills
-            .strip_prefix("Skills: ")
-            .unwrap_or(&skills)
-            .to_string(),
+        skills: format!(
+            "{}{}",
+            skills.strip_prefix("Skills: ").unwrap_or(&skills),
+            arcane_lines(world, c)
+        ),
         fame: fame_line(world, c),
         nature: c.mind.words(),
         debug,
@@ -1301,6 +1302,41 @@ pub(crate) fn skills_line(c: &Citizen) -> String {
         .map(|&(labor, level)| format!("{} {level}", sim::trade(labor)))
         .collect();
     format!("Skills: {}", words.join(", "))
+}
+
+/// Aptitude, arcane skill and what each school still asks, as extra
+/// lines under the skills; empty for a person without aptitude.
+pub(crate) fn arcane_lines(world: &World, c: &Citizen) -> String {
+    let Some(person) = c.person else {
+        return String::new();
+    };
+    if !sim::has_aptitude(world.people().seed, person) {
+        return String::new();
+    }
+    let mut text = format!("\nArcane aptitude, skill {}", c.skills.arcane());
+    for (school, name) in sim::SchoolId::ALL.iter().zip(SCHOOL_NAMES) {
+        let blocks = sim::cast_blocks(&c.skills, true, *school);
+        let words: Vec<String> = blocks.iter().map(|&b| block_words(b)).collect();
+        let state = if words.is_empty() {
+            "can cast".to_owned()
+        } else {
+            words.join(", ")
+        };
+        text.push_str(&format!("\n{name}: {state}"));
+    }
+    text
+}
+
+const SCHOOL_NAMES: [&str; 4] = ["Embers", "Deepstone", "Wardings", "Rot"];
+
+fn block_words(block: sim::CastBlock) -> String {
+    match block {
+        sim::CastBlock::NoAptitude => "no aptitude".to_owned(),
+        sim::CastBlock::NoArcaneSkill => "needs Arcane 1".to_owned(),
+        sim::CastBlock::Foundation { best, have, need } => {
+            format!("needs {} {need} (has {have})", sim::trade(best))
+        }
+    }
 }
 
 /// Parents and partner, from the register.

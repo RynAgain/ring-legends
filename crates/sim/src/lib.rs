@@ -1,6 +1,7 @@
 //! Headless, deterministic Ring Legends simulation. No engine dependency:
 //! clients send [`Command`]s and read state and [`Event`]s.
 
+mod arcane;
 mod army;
 mod arts;
 mod atlas;
@@ -36,6 +37,10 @@ mod treaty;
 mod world;
 mod worldgen;
 
+pub use arcane::{
+    APTITUDE_ONE_IN, CastBlock, DEEPSTONE, EMBERS, FOUNDATION_LEVEL, ROT, SCHOOLS, SchoolDef,
+    SchoolId, WARDINGS, cast_blocks, has_aptitude,
+};
 pub use army::{ARMY_MAX, ARMY_STAY, Army, ArmyGoal, ArmyPlan, Clash, clash};
 pub use arts::{ArtForm, ArtKind};
 pub use atlas::{
