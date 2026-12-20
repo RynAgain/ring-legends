@@ -494,25 +494,3 @@ pub(crate) fn key_name(key: KeyCode) -> String {
         _ => name.strip_prefix("Digit").unwrap_or(name).into(),
     }
 }
-
-/// The help overlay's text, built from the bindings themselves.
-pub(crate) fn help_text(binds: &[Bind]) -> String {
-    let mut out = String::from("Keys (F1)\n");
-    for (when, title) in [
-        (When::Always, "\nTools and options"),
-        (When::Shift, "\nWith Shift held"),
-        (When::Ctrl, "\nWith Ctrl held"),
-        (When::Stamping, "\nWith the stamp tool"),
-    ] {
-        out.push_str(title);
-        out.push('\n');
-        for &(_, key, _, what) in binds.iter().filter(|k| k.0 == when) {
-            out.push_str(&format!("  {:<6} {what}\n", key_name(key)));
-        }
-    }
-    out.push_str("\nMouse\n");
-    for (key, what) in OTHER_KEYS {
-        out.push_str(&format!("  {key:<28} {what}\n"));
-    }
-    out
-}

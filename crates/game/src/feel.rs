@@ -32,6 +32,14 @@ impl Default for Feel {
     }
 }
 
+/// The entry before `now` in `list`, wrapping; the last if `now` is not in it.
+fn prev_in(list: &[u32], now: u32) -> u32 {
+    match list.iter().position(|&v| v == now) {
+        Some(i) => list[(i + list.len() - 1) % list.len()],
+        None => list[list.len() - 1],
+    }
+}
+
 /// The entry after `now` in `list`, wrapping; the first if `now` is not in it.
 fn next_in(list: &[u32], now: u32) -> u32 {
     match list.iter().position(|&v| v == now) {
@@ -56,6 +64,18 @@ impl Feel {
 
     pub fn next_ui_scale(&mut self) {
         self.ui_scale = next_in(&UI_SCALES, self.ui_scale);
+    }
+
+    pub fn prev_zoom_step(&mut self) {
+        self.zoom_step = prev_in(&ZOOM_STEPS, self.zoom_step);
+    }
+
+    pub fn prev_trackpad(&mut self) {
+        self.trackpad_pixels = prev_in(&TRACKPAD_PIXELS, self.trackpad_pixels);
+    }
+
+    pub fn prev_ui_scale(&mut self) {
+        self.ui_scale = prev_in(&UI_SCALES, self.ui_scale);
     }
 
     /// What every UI size is multiplied by.

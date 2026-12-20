@@ -1,71 +1,108 @@
-//! The auto fort panel rows.
+//! The auto fort panel: a form of presets and a level row a part, then the
+//! advice, the pending list and what auto did.
 
 use super::*;
+use crate::ui::{Block, Cell, Row, Tone, widgets};
+
+const LEVEL: f32 = 56.0;
+const COLUMNS: [(&str, f32); 7] = [
+    ("Part", 230.0),
+    ("Off", LEVEL),
+    ("Advise", LEVEL),
+    ("Plan", LEVEL),
+    ("Auto", LEVEL),
+    ("Area", 90.0),
+    ("", 90.0),
+];
+
+/// One part: its name, the level cells with the current one lit, then
+/// the area buttons. Parts with fewer levels keep the area under its heading.
+fn part_row(world: &World, part: sim::AutoPart) -> Row {
+    let level = world.auto_level(part);
+    let name = format!(
+        "{} (max {}/day)",
+        part.name(),
+        world.auto_caps(part).per_day
+    );
+    let mut cells = vec![Cell::text(name)];
+    for l in 0..=part.max_level() {
+        let text = if l == level {
+            format!("[{l}]")
+        } else {
+            l.to_string()
+        };
+        cells.push(widgets::toggle(
+            &text,
+            l == level,
+            Action::AutoLevel(part, l),
+        ));
+    }
+    for _ in part.max_level()..3 {
+        cells.push(Cell::text(""));
+    }
+    cells.push(Cell::new(Some(Action::AutoSetArea(part)), "Set area"));
+    if world.auto_area(part).is_some() {
+        cells.push(Cell::new(Some(Action::AutoClearArea(part)), "Clear area"));
+    }
+    Row {
+        action: None,
+        cells,
+        flat: None,
+    }
+}
 
 /// The auto fort panel: the presets, a row a part with its level buttons
 /// and area, the advice, the pending list and what auto did, newest first.
-pub(crate) fn auto_fort_rows(world: &World) -> Vec<PanelRow> {
-    let mut rows: Vec<PanelRow> = vec![vec![(None, "Auto fort (')".to_string())]];
-    rows.push(
-        sim::Preset::ALL
-            .iter()
-            .map(|&p| (Some(Action::AutoPreset(p)), p.name().to_string()))
-            .collect(),
+pub(crate) fn auto_fort_page(world: &World) -> Page {
+    let presets: Vec<Cell> = sim::Preset::ALL
+        .iter()
+        .map(|&p| Cell::new(Some(Action::AutoPreset(p)), p.name()))
+        .collect();
+    let parts: Vec<Row> = sim::AutoPart::ALL
+        .iter()
+        .map(|&part| part_row(world, part))
+        .collect();
+    let mut blocks = widgets::frame(
+        "Auto fort (')",
+        vec![Block::Buttons(presets), widgets::table(&COLUMNS, parts)],
     );
-    for part in sim::AutoPart::ALL {
-        let level = world.auto_level(part);
-        let mut row: PanelRow = vec![(
-            None,
-            format!(
-                "{} (max {}/day)",
-                part.name(),
-                world.auto_caps(part).per_day
-            ),
-        )];
-        for l in 0..=part.max_level() {
-            let text = if l == level {
-                format!("[{l}]")
-            } else {
-                l.to_string()
-            };
-            row.push((Some(Action::AutoLevel(part, l)), text));
-        }
-        row.push((Some(Action::AutoSetArea(part)), "Set area".to_string()));
-        if world.auto_area(part).is_some() {
-            row.push((Some(Action::AutoClearArea(part)), "Clear area".to_string()));
-        }
-        rows.push(row);
-    }
     for a in world.auto_advice() {
         let text = format!("{}: {}", a.part.name(), a.label);
-        rows.push(vec![(a.at.map(Action::Goto), text)]);
+        blocks.push(Block::Line(vec![Cell::new(a.at.map(Action::Goto), text)]));
     }
     let pending = world.auto_pending();
     if !pending.is_empty() {
-        rows.push(vec![
-            (None, format!("Pending ({})", pending.len())),
-            (Some(Action::AutoAcceptAll), "Accept all".to_string()),
-        ]);
+        blocks.push(Block::Line(vec![
+            Cell::text(format!("Pending ({})", pending.len())).tone(Tone::Warn),
+            widgets::button("Accept all", Action::AutoAcceptAll),
+        ]));
     }
     for p in pending {
-        rows.push(vec![
-            (
+        blocks.push(Block::Line(vec![
+            Cell::new(
                 p.at.map(Action::Goto),
                 format!("{}: {}", p.part.name(), p.label),
             ),
-            (Some(Action::AutoAccept(p.id)), "Accept".to_string()),
-            (Some(Action::AutoReject(p.id)), "Reject".to_string()),
-        ]);
+            widgets::button("Accept", Action::AutoAccept(p.id)),
+            widgets::button("Reject", Action::AutoReject(p.id)),
+        ]));
     }
     for d in world.auto_log().take(10) {
-        let mut row = vec![(
-            d.at.map(Action::Goto),
-            format!("auto: {}: {}", d.part.name().to_lowercase(), d.label),
-        )];
+        let mut row = vec![
+            Cell::new(
+                d.at.map(Action::Goto),
+                format!("auto: {}: {}", d.part.name().to_lowercase(), d.label),
+            )
+            .tone(Tone::Dim),
+        ];
         if d.can_undo() {
-            row.push((Some(Action::AutoUndo(d.id)), "Undo".to_string()));
+            row.push(widgets::button("Undo", Action::AutoUndo(d.id)));
         }
-        rows.push(row);
+        blocks.push(Block::Line(row));
     }
-    rows
+    Page { blocks }
+}
+
+pub(crate) fn auto_fort_rows(world: &World) -> Vec<PanelRow> {
+    auto_fort_page(world).flatten()
 }

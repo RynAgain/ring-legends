@@ -104,6 +104,10 @@ pub(crate) struct View {
     pub(crate) attention_sort: bool,
     /// What the citizen list is narrowed to, by name or what they do.
     pub(crate) citizen_filter: String,
+    /// The news filter drawer is open.
+    pub(crate) news_filters: bool,
+    /// What the key help is narrowed to.
+    pub(crate) help_filter: String,
     /// The page open in the world panel; none shows the list.
     pub(crate) world_page: Option<hud::WorldPage>,
     /// The treaty an envoy is sent to ask for.
@@ -425,6 +429,21 @@ impl View {
                 self.feel.next_ui_scale();
                 self.keep_feel();
             }
+            Action::PrevZoomStep => {
+                self.feel.prev_zoom_step();
+                self.keep_feel();
+            }
+            Action::PrevTrackpad => {
+                self.feel.prev_trackpad();
+                self.keep_feel();
+            }
+            Action::PrevUiScale => {
+                self.feel.prev_ui_scale();
+                self.keep_feel();
+            }
+            Action::ToggleNewsFilters => self.news_filters = !self.news_filters,
+            Action::ClearHelpFilter => self.help_filter.clear(),
+            Action::PickOffer(kind) => self.offer = kind,
             Action::TogglePause | Action::Speed(_) => {}
             Action::Pan(_)
             | Action::PanAlt(_)
@@ -488,6 +507,8 @@ impl View {
             | Action::AutoAcceptAll
             | Action::AutoUndo(_)
             | Action::CycleDifficulty
+            | Action::SetDifficulty(_)
+            | Action::PickEnvoy(_)
             | Action::TogglePauseThreats
             | Action::CycleHousing
             | Action::AssignRoom
@@ -624,6 +645,7 @@ impl View {
             Action::CycleDifficulty => Some(Command::SetDifficulty {
                 difficulty: world.difficulty().next(),
             }),
+            Action::SetDifficulty(difficulty) => Some(Command::SetDifficulty { difficulty }),
             Action::TogglePauseThreats => Some(Command::PauseThreats {
                 on: !world.threats_paused(),
             }),
@@ -1038,6 +1060,14 @@ impl View {
             | Action::NextTrackpad
             | Action::NextUiScale
             | Action::ClearFilter
+            | Action::SetDifficulty(_)
+            | Action::PickOffer(_)
+            | Action::PickEnvoy(_)
+            | Action::ToggleNewsFilters
+            | Action::PrevZoomStep
+            | Action::PrevTrackpad
+            | Action::PrevUiScale
+            | Action::ClearHelpFilter
             | Action::CloseCard
             | Action::ToTitle => false,
             Action::PriorityDown

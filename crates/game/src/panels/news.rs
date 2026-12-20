@@ -1,6 +1,7 @@
 //! The news and alert rows, and the news text of sim events.
 
 use super::*;
+use crate::ui::{Block, Cell, Row, widgets};
 
 /// The status line for a death, a loss, a birth or a new couple.
 pub(crate) fn life_news(world: &World, e: &Event) -> Option<String> {
@@ -311,56 +312,75 @@ pub(crate) fn life_news(world: &World, e: &Event) -> Option<String> {
     })
 }
 
-/// The news panel: a row a kind (its filter, and for kinds that can pause the
-/// pause setting), then the log, newest first.
-pub(crate) fn news_rows(watch: &alerts::Watch) -> Vec<PanelRow> {
-    let settings = watch.settings();
-    let mut rows: Vec<PanelRow> = vec![vec![(None, "News (F10)".to_string())]];
-    for kind in alerts::Kind::ALL {
-        let shown = if settings.shows(kind) {
-            "shown"
-        } else {
-            "hidden"
-        };
-        let mut row = vec![(
-            Some(Action::AlertShown(kind)),
-            format!("{}: {shown}", kind.label()),
-        )];
-        if kind.can_pause() {
-            let pause = if settings.pauses(kind) { "on" } else { "off" };
-            row.push((Some(Action::AlertPause(kind)), format!("Pause: {pause}")));
-        }
-        rows.push(row);
+/// A row a kind: its filter, and for kinds that can pause the pause
+/// setting.
+fn filter_row(settings: &alerts::Settings, kind: alerts::Kind) -> Row {
+    let shown = if settings.shows(kind) {
+        "shown"
+    } else {
+        "hidden"
+    };
+    let mut cells = vec![widgets::toggle(
+        &format!("{}: {shown}", kind.label()),
+        settings.shows(kind),
+        Action::AlertShown(kind),
+    )];
+    if kind.can_pause() {
+        let pause = if settings.pauses(kind) { "on" } else { "off" };
+        cells.push(widgets::toggle(
+            &format!("Pause: {pause}"),
+            settings.pauses(kind),
+            Action::AlertPause(kind),
+        ));
     }
-    let before = rows.len();
-    rows.extend(watch.log().map(|e| {
-        let action = e.at.map(Action::Goto);
-        let mut row = vec![(action, format!("{}: {}", e.date, e.text))];
-        row.extend(e.page.map(|page| {
-            let open = match page {
-                alerts::Page::Citizen(id) => Action::SelectCitizen(id),
-                alerts::Page::Subject(who) => Action::OpenSubject(who),
-            };
-            (Some(open), "Open".to_string())
-        }));
-        row
-    }));
-    if rows.len() == before {
-        rows.push(vec![(None, "No news".to_string())]);
+    Row {
+        action: None,
+        cells,
+        flat: None,
     }
-    rows
 }
 
-pub(crate) fn news_lines(watch: &alerts::Watch) -> Vec<(Option<Action>, String)> {
-    news_rows(watch)
-        .into_iter()
-        .map(|row| {
-            (
-                None,
-                row.into_iter().map(|c| c.1).collect::<Vec<_>>().join(" "),
-            )
-        })
-        .collect()
+/// A log line, newest first: where it happened, and the page it names.
+fn log_block(e: &alerts::Entry) -> Block {
+    let mut cells = vec![Cell::new(
+        e.at.map(Action::Goto),
+        format!("{}: {}", e.date, e.text),
+    )];
+    cells.extend(e.page.map(|page| {
+        let open = match page {
+            alerts::Page::Citizen(id) => Action::SelectCitizen(id),
+            alerts::Page::Subject(who) => Action::OpenSubject(who),
+        };
+        widgets::button("Open", open)
+    }));
+    Block::Line(cells)
+}
+
+/// The news panel: the log, newest first, under a Filters drawer that
+/// holds a row a kind when open.
+pub(crate) fn news_page(watch: &alerts::Watch, drawer: bool) -> Page {
+    let settings = watch.settings();
+    let mut blocks = widgets::frame(
+        "News (F10)",
+        vec![Block::Line(vec![widgets::toggle(
+            "Filters",
+            drawer,
+            Action::ToggleNewsFilters,
+        )])],
+    );
+    if drawer {
+        let rows = alerts::Kind::ALL
+            .into_iter()
+            .map(|kind| filter_row(settings, kind))
+            .collect();
+        blocks.push(widgets::table(&[("", 300.0), ("", 100.0)], rows));
+    }
+    let before = blocks.len();
+    blocks.extend(watch.log().map(log_block));
+    if blocks.len() == before {
+        blocks.push(Block::Empty("No news".to_string()));
+    }
+    Page { blocks }
 }
 
 /// Raises the alert in the shelter picked, else the burrow the tools

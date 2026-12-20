@@ -30,9 +30,9 @@ pub(crate) struct DateLabel;
 #[derive(Component)]
 pub(crate) struct HelpPanel;
 
-/// The help overlay's text, rewritten from the live keys when it opens.
+/// The help overlay's scrolling list, redrawn from the live keys.
 #[derive(Component)]
-pub(crate) struct HelpText;
+pub(crate) struct HelpList;
 #[derive(Component)]
 pub(crate) struct LossPanel;
 #[derive(Component)]
@@ -318,6 +318,8 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
         needs: None,
         attention_sort: false,
         citizen_filter: String::new(),
+        news_filters: false,
+        help_filter: String::new(),
         world_page: None,
         offer: TreatyKind::Trade,
         envoy: None,
@@ -1022,20 +1024,21 @@ pub(crate) fn loss_panel(sim: Res<Sim>, mut panel: Query<&mut Visibility, With<L
 }
 
 pub(crate) fn help_panel(
+    mut commands: Commands,
     view: Res<View>,
+    mut shown: Local<ui::render::Shown>,
     mut panel: Query<&mut Visibility, With<HelpPanel>>,
-    mut text: Query<&mut Text, With<HelpText>>,
+    list: Query<Entity, With<HelpList>>,
 ) {
     if !view.is_changed() {
         return;
     }
-    if view.help {
-        let now = help_text(&view.binds);
-        for mut t in &mut text {
-            if t.0 != now {
-                t.0 = now.clone();
-            }
-        }
+    if view.help
+        && let Ok(list) = list.single()
+    {
+        let typing = (view.editing == Some(Field::HelpFilter)).then_some(view.typed.as_str());
+        let page = help_page(&view.binds, &view.help_filter, typing);
+        ui::render::sync(&mut commands, list, &mut shown, page.lines(), false);
     }
     for mut v in &mut panel {
         *v = if view.help {
@@ -1217,22 +1220,19 @@ pub(crate) fn spawn_panels(commands: &mut Commands) {
             padding: UiRect::all(Val::Px(14.0)),
             ..default()
         },
-        Node::default(),
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(3.0),
+            width: Val::Px(860.0),
+            ..default()
+        },
         Val::Vh(85.0),
-        (),
+        HelpList,
     );
     commands.entity(help.wrapper).insert((
         BackgroundColor(Color::srgba(0.04, 0.04, 0.06, 0.94)),
         GlobalZIndex(10),
         Visibility::Hidden,
         HelpPanel,
-    ));
-    commands.entity(help.viewport).with_child((
-        Text::new(help_text(&KEYS)),
-        HelpText,
-        TextFont {
-            font_size: FontSize::Px(14.0),
-            ..default()
-        },
     ));
 }

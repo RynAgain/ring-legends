@@ -6,8 +6,12 @@ use crate::ui::Page;
 mod auto_fort;
 mod burrows;
 mod citizens;
+#[cfg(test)]
+mod colony_world_tests;
+mod help;
 mod history;
 mod justice;
+mod needs;
 mod news;
 mod posts;
 mod settings;
@@ -20,8 +24,10 @@ mod world;
 pub(crate) use auto_fort::*;
 pub(crate) use burrows::*;
 pub(crate) use citizens::*;
+pub(crate) use help::*;
 pub(crate) use history::*;
 pub(crate) use justice::*;
+pub(crate) use needs::*;
 pub(crate) use news::*;
 pub(crate) use posts::*;
 pub(crate) use settings::*;
@@ -58,23 +64,21 @@ pub(crate) fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, Strin
         Panel::Squads => rows_as_lines(squads::rows(&sim.world, None, None)),
         Panel::Roles => rows_as_lines(roles::rows(&sim.world, &roles::State::default(), None)),
         Panel::Missions => rows_as_lines(missions::rows(&sim.world, &missions::Draft::default())),
-        Panel::Posts => post_lines(&sim.world),
+        Panel::Posts => rows_as_lines(post_rows(&sim.world, None)),
         Panel::Justice => rows_as_lines(justice_rows(&sim.world, None)),
         Panel::Trade => rows_as_lines(trade_rows(&sim.world)),
         Panel::History => Vec::new(),
-        Panel::News => news_lines(&sim.watch),
-        Panel::Settings => settings_lines(&feel::Feel::default()),
+        Panel::News => rows_as_lines(news_page(&sim.watch, true).flatten()),
+        Panel::Settings => rows_as_lines(settings_rows(&feel::Feel::default(), false)),
         Panel::Storyteller => rows_as_lines(storyteller_rows(&sim.world)),
         Panel::AutoFort => rows_as_lines(auto_fort_rows(&sim.world)),
         Panel::Needs => rows_as_lines(planner::rows(None, None)),
         Panel::Housing => rows_as_lines(homes::rows(&sim.world)),
         Panel::Spells => rows_as_lines(spells::rows(&sim.world)),
-        Panel::World => std::iter::once((None, "World (F4)".to_string()))
-            .chain(
-                hud::world_lines(&sim.world)
-                    .into_iter()
-                    .map(|(page, line)| (page.map(Action::Page), line)),
-            )
+        Panel::World => world_list_page(&sim.world)
+            .flatten()
+            .into_iter()
+            .flatten()
             .collect(),
     }
 }
@@ -146,6 +150,23 @@ pub(crate) fn side_page(sim: &Sim, view: &View) -> Page {
         }
         Some(Panel::Housing) => return homes::page(&sim.world),
         Some(Panel::Spells) => return spells::page(&sim.world),
+        Some(Panel::Posts) => return post_page(&sim.world, view.post),
+        Some(Panel::Justice) => return justice_page(&sim.world, view.crime),
+        Some(Panel::Trade) => return trade_page(&sim.world),
+        Some(Panel::News) => return news_page(&sim.watch, view.news_filters),
+        Some(Panel::Settings) if view.keys_page => {
+            return keys::page(&view.binds, view.rebinding);
+        }
+        Some(Panel::Settings) => return settings_page(&view.feel, view.debug),
+        Some(Panel::Storyteller) => return storyteller_page(&sim.world),
+        Some(Panel::AutoFort) => return auto_fort_page(&sim.world),
+        Some(Panel::Needs) => return needs_page(view.needs.as_ref(), view.fix_row),
+        Some(Panel::World) => {
+            return match view.world_page {
+                Some(page) => world_page_page(sim, view, page),
+                None => world_list_page(&sim.world),
+            };
+        }
         _ => {}
     }
     Page::from_rows(legacy_rows(sim, view))
@@ -155,18 +176,7 @@ fn legacy_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
     {
         match view.panel {
             Some(Panel::Missions) => return missions::rows(&sim.world, &view.mission),
-            Some(Panel::Posts) => return post_rows(&sim.world, view.post),
-            Some(Panel::Justice) => return justice_rows(&sim.world, view.crime),
-            Some(Panel::Trade) => return trade_rows(&sim.world),
             Some(Panel::History) => return history_rows(&sim.world, view),
-            Some(Panel::News) => return news_rows(&sim.watch),
-            Some(Panel::Settings) if view.keys_page => {
-                return keys::rows(&view.binds, view.rebinding);
-            }
-            Some(Panel::Settings) => return settings_rows(&view.feel),
-            Some(Panel::Storyteller) => return storyteller_rows(&sim.world),
-            Some(Panel::AutoFort) => return auto_fort_rows(&sim.world),
-            Some(Panel::Needs) => return planner::rows(view.needs.as_ref(), view.fix_row),
             _ => {}
         }
     }

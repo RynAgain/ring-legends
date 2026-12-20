@@ -1,17 +1,57 @@
 //! The world panel and its faction, diplomacy and town pages.
 
 use super::*;
+use crate::ui::{Block, Cell, Row, Tone, widgets};
 
 /// A faction's or a town's page: its name, what is known, actions, Back.
-pub(crate) fn world_page_lines(sim: &Sim, view: &View, page: hud::WorldPage) -> Vec<PanelLine> {
+/// The town page is blocks, with the treaty and envoy picked from lists;
+/// the others are their lines.
+pub(crate) fn world_page_page(sim: &Sim, view: &View, page: hud::WorldPage) -> Page {
     let world = &sim.world;
-    let mut lines = match page {
-        hud::WorldPage::Faction(f) => faction_page(world, f),
-        hud::WorldPage::Town(t) => town_page(world, view, t),
-        hud::WorldPage::Diplomacy => diplomacy_page(world),
+    let back = Block::Line(vec![widgets::button("Back", Action::Back)]);
+    let mut blocks = match page {
+        hud::WorldPage::Town(t) => town_blocks(world, view, t),
+        hud::WorldPage::Faction(f) => line_blocks(faction_page(world, f)),
+        hud::WorldPage::Diplomacy => line_blocks(diplomacy_page(world)),
     };
-    lines.push((Some(Action::Back), "Back".to_string()));
-    lines
+    blocks.push(back);
+    Page { blocks }
+}
+
+/// The world panel's list: realms, towns and what they ask, each a link
+/// to its page.
+pub(crate) fn world_list_page(world: &World) -> Page {
+    let mut blocks = vec![Block::Header(Cell::text("World (F4)"))];
+    blocks.extend(hud::world_lines(world).into_iter().map(|(page, line)| {
+        let cell = Cell::new(page.map(Action::Page), line);
+        Block::Line(vec![if page.is_some() {
+            cell.tone(Tone::Link)
+        } else {
+            cell
+        }])
+    }));
+    Page { blocks }
+}
+
+pub(crate) fn world_page_lines(sim: &Sim, view: &View, page: hud::WorldPage) -> Vec<PanelLine> {
+    world_page_page(sim, view, page)
+        .flatten()
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// Lines as one block each, the first the title.
+fn line_blocks(lines: Vec<PanelLine>) -> Vec<Block> {
+    let mut blocks: Vec<Block> = Vec::new();
+    for (action, label) in lines {
+        blocks.push(if blocks.is_empty() {
+            Block::Header(Cell::text(label))
+        } else {
+            Block::Line(vec![Cell::new(action, label)])
+        });
+    }
+    blocks
 }
 
 pub(crate) fn faction_page(world: &World, f: sim::FactionId) -> Vec<PanelLine> {
@@ -205,43 +245,75 @@ pub(crate) fn diplomacy_page(world: &World) -> Vec<PanelLine> {
     lines
 }
 
-pub(crate) fn town_page(world: &World, view: &View, t: sim::SettlementId) -> Vec<PanelLine> {
+/// A town: how far, who lives there, the treaty to offer and the envoy
+/// to send, each picked from a list.
+fn town_blocks(world: &World, view: &View, t: sim::SettlementId) -> Vec<Block> {
     let map = world.world_map();
     let town = &map.settlements[usize::from(t)];
     let faction = &map.factions[usize::from(town.faction)];
     let standing = sim::standing(map.standing[usize::from(town.faction)]);
-    let mut lines = vec![
-        (None, format!("Town of {}", town.name)),
-        (None, hud::way_text(map, t)),
-        (
-            None,
+    let offers: Vec<(&str, Action, bool)> = sim::TreatyKind::ALL
+        .iter()
+        .map(|&k| (k.name(), Action::PickOffer(k), k == view.offer))
+        .collect();
+    let mut blocks = vec![
+        Block::Header(Cell::text(format!("Town of {}", town.name))),
+        Block::Note(hud::way_text(map, t), Tone::Normal),
+        Block::Note(
             format!("{} living", world.people().living_at(sim::Home::Town(t))),
+            Tone::Normal,
         ),
-        (
-            Some(Action::Page(hud::WorldPage::Faction(town.faction))),
-            format!("{}: {standing}", faction.name),
-        ),
-        (
+        Block::Line(vec![widgets::link(
+            &format!("{}: {standing}", faction.name),
+            Action::Page(hud::WorldPage::Faction(town.faction)),
+        )]),
+        Block::Line(vec![Cell::new(
             Some(Action::CycleOffer),
             format!("Offer: {}", view.offer.name()),
-        ),
+        )]),
+        widgets::radio(&offers),
     ];
-    lines.extend(request_line(world, t).map(|l| (None, l)));
+    blocks.extend(request_line(world, t).map(|l| Block::Note(l, Tone::Warn)));
     let envoy = view.picked_envoy(world);
     if let Some(c) = envoy.and_then(|c| world.citizens().get(c)) {
-        lines.push((
+        blocks.push(Block::Line(vec![Cell::new(
             Some(Action::CycleEnvoy),
             format!("Envoy: {}", hud::citizen_name(world, c)),
-        ));
+        )]));
     }
     let blocked = match envoy {
         Some(c) => world.envoy_blocked(c, t),
         None if map.days_away[usize::from(t)].is_none() => Some("Across water"),
         None => Some("Needs an adult citizen"),
     };
-    lines.push(match blocked {
-        Some(why) => (None, format!("Send envoy: {why}")),
-        None => (Some(Action::SendEnvoy), "Send envoy".to_string()),
-    });
-    lines
+    blocks.push(Block::Line(vec![match blocked {
+        Some(why) => Cell::text(format!("Send envoy: {why}")).tone(Tone::Warn),
+        None => widgets::button("Send envoy", Action::SendEnvoy),
+    }]));
+    blocks.extend(envoy_list(world, envoy));
+    blocks
+}
+
+/// The adults who could go, the one picked lit.
+fn envoy_list(world: &World, picked: Option<CitizenId>) -> Vec<Block> {
+    let rows: Vec<Row> = View::adults(world)
+        .into_iter()
+        .filter_map(|id| Some((id, world.citizens().get(id)?)))
+        .map(|(id, c)| Row {
+            action: None,
+            cells: vec![widgets::toggle(
+                &hud::citizen_name(world, c),
+                picked == Some(id),
+                Action::PickEnvoy(id),
+            )],
+            flat: None,
+        })
+        .collect();
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    vec![
+        Block::Section("Envoys".to_string()),
+        widgets::table(&[("", 300.0)], rows),
+    ]
 }

@@ -160,6 +160,8 @@ pub(crate) enum Field {
     BurrowName,
     /// The citizen list's find text, typed.
     CitizenFilter,
+    /// The help's find text, typed.
+    HelpFilter,
 }
 
 /// A direction a held key moves the camera, or a step a key makes in levels.
@@ -455,6 +457,22 @@ pub(crate) enum Action {
     CardTab(crate::ui::inspector::CardTab),
     /// A tab of a workshop's inspector page.
     ShopTab(crate::ui::inspector::ShopTab),
+    /// Sets the storyteller difficulty.
+    SetDifficulty(sim::Difficulty),
+    /// Picks the treaty to offer on a town's page.
+    PickOffer(sim::TreatyKind),
+    /// Picks the citizen to send as envoy.
+    PickEnvoy(CitizenId),
+    /// Opens or closes the news filter drawer.
+    ToggleNewsFilters,
+    /// Previous zoom step in the settings panel.
+    PrevZoomStep,
+    /// Previous trackpad speed in the settings panel.
+    PrevTrackpad,
+    /// Previous UI size in the settings panel.
+    PrevUiScale,
+    /// Clears the help's find text.
+    ClearHelpFilter,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -728,6 +746,10 @@ pub(crate) fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
         && edit.is_view()
     {
         view.roles.apply(&sim.world, edit);
+        return;
+    }
+    if let Action::PickEnvoy(citizen) = action {
+        view.envoy = Some(citizen);
         return;
     }
     if action == Action::CycleEnvoy {
