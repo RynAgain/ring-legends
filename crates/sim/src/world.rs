@@ -4,6 +4,7 @@ mod arms;
 mod autofort;
 mod autoplan;
 mod autoplan_housing;
+mod autoplan_life;
 mod autoplan_ops;
 mod background;
 mod belts;
@@ -14,6 +15,7 @@ mod build;
 mod burrow;
 mod carts;
 mod climb;
+mod clothes;
 mod colony;
 mod compost;
 mod craft;
@@ -60,6 +62,7 @@ mod rooms;
 mod rulers;
 mod seats;
 mod siege;
+mod smooth;
 mod squads;
 mod stamps;
 mod tavern;
@@ -189,6 +192,7 @@ pub use pump::{
 };
 pub use roles::{MAX_ROLES, Role, RoleId};
 pub use rooms::{BED_REST_PER_TICK, Furniture, WAREHOUSE_TILES, Zone, ZoneId, ZoneKind};
+pub use smooth::{SMOOTH_TICKS, Smooth};
 pub use squads::{
     Arms, Duty, MAX_MEMBERS, MAX_SQUADS, Order, SLOTS, SQUAD_FLEE_AT, Schedule, Squad, Want, Worn,
     kinds_for, slot_name,
@@ -242,6 +246,9 @@ pub struct Citizen {
     pub fell: Option<Fell>,
     pub clean: Option<Clean>,
     pub engrave: Option<Engrave>,
+    pub smooth: Option<Smooth>,
+    /// Days of wear left in the clothes they have on.
+    pub clothes: u16,
     pub carry: Option<Carry>,
     pub hunt: Option<Hunt>,
     pub farm: Option<Farm>,
@@ -339,6 +346,7 @@ impl Citizen {
             && self.fell.is_none()
             && self.clean.is_none()
             && self.engrave.is_none()
+            && self.smooth.is_none()
             && self.carry.is_none()
             && self.hunt.is_none()
             && self.farm.is_none()
@@ -579,6 +587,11 @@ pub struct World {
     planned_stockpile: BTreeSet<Pos>,
     /// Engrave marks of placed stamps, waiting for their dig.
     planned_engrave: BTreeSet<Pos>,
+    /// Smooth marks of placed stamps, waiting for their dig.
+    planned_smooth: BTreeSet<Pos>,
+    /// Stone tiles ordered smoothed, and those done.
+    smooth: BTreeSet<Pos>,
+    smoothed: BTreeSet<Pos>,
     goods_version: u64,
     furniture: BTreeMap<Pos, Furniture>,
     zones: Store<Zone>,
@@ -777,6 +790,9 @@ impl World {
             stockpile: BTreeSet::new(),
             planned_stockpile: BTreeSet::new(),
             planned_engrave: BTreeSet::new(),
+            planned_smooth: BTreeSet::new(),
+            smooth: BTreeSet::new(),
+            smoothed: BTreeSet::new(),
             goods_version: 0,
             furniture: BTreeMap::new(),
             zones: Store::new(),
@@ -1272,6 +1288,7 @@ impl World {
             Command::PlantWild { at, kind, grown } => self.plant_wild(at, kind, grown),
             Command::MarkGore { area, on } => self.mark_gore(area, on),
             Command::MarkEngrave { area, on } => self.mark_engrave(area, on),
+            Command::MarkSmooth { area, on } => self.mark_smooth(area, on),
             Command::MarkAnimals { area, order } => self.mark_animals(area, order),
             Command::AdoptPets { area, citizen } => self.adopt_pets(area, citizen),
             Command::SetAllowed {
@@ -1437,6 +1454,7 @@ impl World {
                 self.goods_version += 1;
             }
             self.planned_engrave.remove(&p);
+            self.planned_smooth.remove(&p);
             self.events.push(Event::JobCancelled { job: job_id });
         }
     }
@@ -1461,6 +1479,7 @@ impl World {
             self.assign_fells();
             self.assign_cleans(true);
             self.assign_engraves();
+            self.assign_smooths();
             self.assign_hunts();
             self.assign_farms();
             self.assign_compost();
@@ -1763,6 +1782,10 @@ impl World {
                 self.work_engrave(cid);
                 continue;
             }
+            if citizen.smooth.is_some() {
+                self.work_smooth(cid);
+                continue;
+            }
             if citizen.hunt.is_some() {
                 continue;
             }
@@ -1955,6 +1978,7 @@ impl World {
         self.drop_fell(cid);
         self.drop_clean(cid);
         self.drop_engrave(cid);
+        self.drop_smooth(cid);
         self.drop_hunt(cid);
         self.drop_farm(cid);
         self.drop_compost(cid);
@@ -2119,6 +2143,7 @@ impl World {
                 c.fell.is_some(),
                 c.clean.is_some(),
                 c.engrave.is_some(),
+                c.smooth.is_some(),
                 c.carry.is_some(),
                 c.hunt.is_some(),
                 c.farm.is_some(),
@@ -2180,6 +2205,7 @@ impl World {
             .and_then(|()| self.trees_consistent())
             .and_then(|()| self.gore_consistent())
             .and_then(|()| self.engrave_consistent())
+            .and_then(|()| self.smooth_consistent())
             .and_then(|()| self.hunts_consistent())
             .and_then(|()| self.farms_consistent())
             .and_then(|()| self.compost_consistent())
@@ -2216,6 +2242,7 @@ impl World {
         if let Some(&at) = self
             .planned_engrave
             .iter()
+            .chain(&self.planned_smooth)
             .find(|p| !self.job_at.contains_key(p))
         {
             return Err(Violation::DesignationMismatch { at });

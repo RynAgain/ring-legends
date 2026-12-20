@@ -114,6 +114,8 @@ impl World {
             fell: None,
             clean: None,
             engrave: None,
+            smooth: None,
+            clothes: super::clothes::CLOTHES_DAYS,
             carry: None,
             hunt: None,
             farm: None,
@@ -187,6 +189,7 @@ impl World {
     pub(super) fn pass_day(&mut self) {
         self.chronicle_founding();
         self.roll_needs_log();
+        self.wear_clothes();
         self.grow_plants();
         self.turn_ice();
         let year = self.people.year;

@@ -1,0 +1,232 @@
+//! Smoothing. A Smooth order on a revealed wall or floor of natural stone
+//! sends a citizen who mines or crafts, whichever stands nearer, to grind
+//! it flat. A smoothed tile is saved and hashed, adds to its room's value,
+//! and is what an Engrave order waits for.
+
+use std::collections::BTreeSet;
+
+use super::{CitizenId, Furniture, World, Zone};
+use crate::{Area, Labors, Pos};
+
+/// Ticks of work to smooth one tile.
+pub const SMOOTH_TICKS: u32 = 20;
+/// Smoothers one assignment pass sends out.
+const SMOOTH_TRIPS_PER_PASS: usize = 4;
+
+/// A citizen smoothing a tile from `stand`, the tile or one beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Smooth {
+    pub at: Pos,
+    pub stand: Pos,
+    pub progress: u32,
+}
+
+impl World {
+    /// Orders the stone in the area smoothed, or takes the order back.
+    pub(super) fn mark_smooth(&mut self, area: Area, on: bool) {
+        for p in area.positions() {
+            if !on {
+                if self.smooth.remove(&p) {
+                    self.drop_smoothers_at(p);
+                }
+            } else if self.smoothable(p) && !self.smoothed.contains(&p) {
+                self.smooth.insert(p);
+            }
+        }
+    }
+
+    /// Whether `p` is revealed natural stone that is not smoothed yet.
+    fn smoothable(&self, p: Pos) -> bool {
+        self.engravable(p) && self.map.get(p).is_some_and(|t| t.revealed())
+    }
+
+    /// Whether `p` is stone that could be smoothed and has no order yet.
+    pub(super) fn smooth_open(&self, p: Pos) -> bool {
+        self.smoothable(p) && !self.smoothed.contains(&p) && !self.smooth.contains(&p)
+    }
+
+    /// A room and the ring of wall around it, where smoothing and
+    /// engraving count toward its value.
+    pub(super) fn room_box(&self, zone: &Zone) -> Area {
+        let (min, max) = (zone.area.min(), zone.area.max());
+        Area::new(min.offset(-1, -1, 0), max.offset(1, 1, 0))
+            .clamped(self.map.size())
+            .unwrap_or(zone.area)
+    }
+
+    /// The tiles ordered smoothed.
+    pub fn smooth_marks(&self) -> &BTreeSet<Pos> {
+        &self.smooth
+    }
+
+    /// Whether the tile has been smoothed.
+    pub fn is_smoothed(&self, p: Pos) -> bool {
+        self.smoothed.contains(&p)
+    }
+
+    /// The smoothed tiles.
+    pub fn smoothed_tiles(&self) -> &BTreeSet<Pos> {
+        &self.smoothed
+    }
+
+    /// What a room is worth: a point for each smoothed tile, three and the
+    /// cut for each engraved one, a point for each chair, table or
+    /// bookcase.
+    pub fn room_value(&self, zone: &Zone) -> u32 {
+        let tiles: u32 = self
+            .room_box(zone)
+            .positions()
+            .map(|p| {
+                let cut = self.engravings.get(&p).map_or(0, |e| 3 + e.quality as u32);
+                u32::from(self.smoothed.contains(&p)) + cut
+            })
+            .sum();
+        let pieces = self
+            .furniture
+            .iter()
+            .filter(|&(&p, &f)| {
+                zone.area.contains(p)
+                    && matches!(f, Furniture::Chair | Furniture::Table | Furniture::Bookcase)
+            })
+            .count() as u32;
+        tiles + pieces
+    }
+
+    fn drop_smoothers_at(&mut self, p: Pos) {
+        let smoothers: Vec<CitizenId> = self
+            .citizens
+            .iter()
+            .filter(|(_, c)| c.smooth.is_some_and(|s| s.at == p))
+            .map(|(id, _)| id)
+            .collect();
+        for cid in smoothers {
+            self.drop_smooth(cid);
+        }
+    }
+
+    pub(super) fn drop_smooth(&mut self, cid: CitizenId) {
+        let citizen = self.citizens.get_mut(cid).expect("live");
+        if citizen.smooth.take().is_some() {
+            citizen.path.clear();
+        }
+    }
+
+    /// Sends idle miners and crafters to the nearest ordered tile nobody is
+    /// smoothing.
+    pub(super) fn assign_smooths(&mut self) {
+        if self.smooth.is_empty() {
+            return;
+        }
+        let taken: BTreeSet<Pos> = self
+            .citizens
+            .iter()
+            .filter_map(|(_, c)| c.smooth.map(|s| s.at))
+            .collect();
+        let open: Vec<Pos> = self
+            .smooth
+            .iter()
+            .copied()
+            .filter(|p| !taken.contains(p))
+            .collect();
+        let mut waiting = self
+            .waiting_where(|_, c| self.takes(c, Labors::MINING) || self.takes(c, Labors::CRAFTING));
+        let mut trips = 0;
+        for at in open {
+            if waiting.is_empty() || trips == SMOOTH_TRIPS_PER_PASS {
+                break;
+            }
+            let Some(stand) = self.engrave_stand(at) else {
+                continue;
+            };
+            let Some(region) = self.reach.region(&self.map, stand) else {
+                continue;
+            };
+            if !waiting.any_in(region) {
+                continue;
+            }
+            let Some((cid, path)) = self.nearest_waiting(stand, 1, &mut waiting).pop() else {
+                continue;
+            };
+            trips += 1;
+            let citizen = self.citizens.get_mut(cid).expect("live");
+            citizen.path = path;
+            citizen.smooth = Some(Smooth {
+                at,
+                stand,
+                progress: 0,
+            });
+        }
+    }
+
+    /// Grinds the tile a smoother stands at, marking it smoothed when done.
+    pub(super) fn work_smooth(&mut self, cid: CitizenId) {
+        let labor = self.smoothing_labor(cid);
+        let needed = self.work_ticks(cid, labor, SMOOTH_TICKS);
+        let citizen = self.citizens.get_mut(cid).expect("live");
+        let (pos, job) = (citizen.pos, citizen.smooth.expect("called for smoothers"));
+        if pos != job.stand || !self.smooth.contains(&job.at) {
+            self.drop_smooth(cid);
+            return;
+        }
+        citizen.skills.practice(labor);
+        if job.progress + 1 < needed {
+            citizen.smooth = Some(Smooth {
+                progress: job.progress + 1,
+                ..job
+            });
+            return;
+        }
+        citizen.smooth = None;
+        self.smooth.remove(&job.at);
+        self.smoothed.insert(job.at);
+        self.rooms_version += 1;
+    }
+
+    /// The labor a smoother works with: mining when they hold it.
+    fn smoothing_labor(&self, cid: CitizenId) -> Labors {
+        let c = self.citizens.get(cid).expect("live");
+        if c.labors.contains(Labors::MINING) {
+            Labors::MINING
+        } else {
+            Labors::CRAFTING
+        }
+    }
+
+    /// A dug tile is no longer smooth stone.
+    pub(super) fn forget_smooth(&mut self, p: Pos) {
+        self.smoothed.remove(&p);
+        if self.smooth.remove(&p) {
+            self.drop_smoothers_at(p);
+        }
+    }
+
+    pub(super) fn hash_smooth(&self, h: &mut super::Fnv) {
+        for &p in &self.smooth {
+            h.pos(p);
+        }
+        for &p in &self.smoothed {
+            h.pos(p);
+        }
+        for &p in &self.planned_smooth {
+            h.pos(p);
+        }
+        for (_, c) in self.citizens.iter() {
+            if let Some(s) = c.smooth {
+                h.pos(s.at);
+                h.write(u64::from(s.progress));
+            }
+        }
+    }
+
+    /// Smoothers only on tiles still ordered smoothed.
+    pub(super) fn smooth_consistent(&self) -> Result<(), Pos> {
+        for (_, c) in self.citizens.iter() {
+            if let Some(s) = c.smooth
+                && !self.smooth.contains(&s.at)
+            {
+                return Err(s.at);
+            }
+        }
+        Ok(())
+    }
+}

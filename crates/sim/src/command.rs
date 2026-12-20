@@ -763,6 +763,11 @@ pub enum Command {
         area: Area,
         on: bool,
     },
+    /// Orders the stone in the area smoothed, or takes the order back.
+    MarkSmooth {
+        area: Area,
+        on: bool,
+    },
     /// Orders the stone in the area engraved, or takes the order back.
     MarkEngrave {
         area: Area,

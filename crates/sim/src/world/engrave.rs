@@ -41,19 +41,20 @@ impl World {
                 }
             } else if self.engravable(p) && !self.engravings.contains_key(&p) {
                 self.engrave.insert(p);
+                self.mark_smooth(Area::single(p), true);
             }
         }
     }
 
     /// Whether `p` is a wall or floor of natural stone.
-    fn engravable(&self, p: Pos) -> bool {
+    pub(super) fn engravable(&self, p: Pos) -> bool {
         self.map.get(p).is_some_and(|t| {
             matches!(t.shape(), Shape::Wall | Shape::Floor) && material::is_rock(t.material())
         })
     }
 
     /// Where a citizen stands to cut `p`: on a floor, else beside a wall.
-    fn engrave_stand(&self, p: Pos) -> Option<Pos> {
+    pub(super) fn engrave_stand(&self, p: Pos) -> Option<Pos> {
         if self.map.walkable(p) {
             return Some(p);
         }
@@ -106,7 +107,7 @@ impl World {
             .engrave
             .iter()
             .copied()
-            .filter(|p| !taken.contains(p))
+            .filter(|p| !taken.contains(p) && self.smoothed.contains(p))
             .collect();
         let mut waiting = self.waiting(Labors::CRAFTING);
         let mut trips = 0;
@@ -142,7 +143,7 @@ impl World {
         let needed = self.work_ticks(cid, Labors::CRAFTING, ENGRAVE_TICKS);
         let citizen = self.citizens.get_mut(cid).expect("live");
         let (pos, job) = (citizen.pos, citizen.engrave.expect("called for engravers"));
-        if pos != job.stand || !self.engrave.contains(&job.at) {
+        if pos != job.stand || !self.engrave.contains(&job.at) || !self.smoothed.contains(&job.at) {
             self.drop_engrave(cid);
             return;
         }

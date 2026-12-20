@@ -418,6 +418,11 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     } else if world.engrave_marks().contains(&p) {
         s += ", to be engraved";
     }
+    if world.is_smoothed(p) {
+        s += ", smoothed";
+    } else if world.smooth_marks().contains(&p) {
+        s += ", to be smoothed";
+    }
     let digging = tile.designated() || matches!(view.tool, crate::Tool::Dig(_));
     if tile.revealed()
         && tile.shape() == Shape::Wall

@@ -200,10 +200,12 @@ const MECHANIC: &[Recipe] = &[
 const LOOM: &[Recipe] = &[
     Recipe::bulk(material::WOOL, 2, 70, material::CLOTH, 1),
     Recipe::item(material::CLOTH, 2, 80, ItemKind::Bed),
+    Recipe::item(material::CLOTH, 2, 80, ItemKind::Clothes),
 ];
 const TANNERY: &[Recipe] = &[
     Recipe::bulk(material::HIDE, 1, 70, material::LEATHER, 1),
     Recipe::item(material::LEATHER, 2, 80, ItemKind::Bed),
+    Recipe::item(material::LEATHER, 2, 80, ItemKind::Clothes),
 ];
 const SCRIPTORIUM: &[Recipe] = &[
     Recipe::bulk(material::HAY, 2, 60, material::PAPER, 2),
