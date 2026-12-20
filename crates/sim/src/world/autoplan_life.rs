@@ -66,27 +66,45 @@ fn is_meal(r: &Recipe) -> bool {
 /// keeps its days of stock. Seeds are never made into food: the benches
 /// work crops, and no plot is added for a crop with no seeds.
 pub(super) fn plan_food(world: &World, cfg: &PartCfg) -> Vec<Proposal> {
+    plan_food_for(world, cfg, true, true)
+}
+
+/// [`plan_food`] for the food side, the drink side or both.
+pub(super) fn plan_food_for(
+    world: &World,
+    cfg: &PartCfg,
+    food: bool,
+    drink: bool,
+) -> Vec<Proposal> {
     let report = world.needs_report();
     let mut out = Vec::new();
-    plan_plots(world, cfg, &report.food, report.beds.people, &mut out);
-    plan_keep(
-        world,
-        &report.drink,
-        "drink",
-        "brewery",
-        is_drink,
-        DRINK_DAYS,
-        &mut out,
-    );
-    plan_keep(
-        world,
-        &report.food,
-        "food",
-        "kitchen",
-        is_meal,
-        FOOD_DAYS,
-        &mut out,
-    );
+    if food {
+        plan_plots(world, cfg, &report.food, report.beds.people, &mut out);
+    }
+    if drink {
+        let days = DRINK_DAYS;
+        plan_keep(
+            world,
+            &report.drink,
+            "drink",
+            "brewery",
+            is_drink,
+            days,
+            &mut out,
+        );
+    }
+    if food {
+        let days = FOOD_DAYS;
+        plan_keep(
+            world,
+            &report.food,
+            "food",
+            "kitchen",
+            is_meal,
+            days,
+            &mut out,
+        );
+    }
     out
 }
 

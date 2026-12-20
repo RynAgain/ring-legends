@@ -115,7 +115,7 @@ pub use animals::{
 };
 pub use arms::{ArmsCategory, Effect, Gear, Slot, loadout_for_wealth};
 pub use autofort::{
-    Advice, AutoFort, AutoPart, Caps, Done, LOG_CAP as AUTO_LOG_CAP,
+    Advice, AutoFort, AutoPart, Caps, Done, FixGoal, LOG_CAP as AUTO_LOG_CAP,
     PENDING_MAX as AUTO_PENDING_MAX, Pending, Preset,
 };
 pub use belts::{BELT_SIDES, BeltInfo, BeltLoad, WAREHOUSE_FILTERS, WAREHOUSE_TOP};

@@ -7,6 +7,9 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
+use super::autoplan::{RoomFor, plan_rooms};
+use super::autoplan_life::{plan_clothing, plan_food_for};
+use super::autoplan_ops::plan_inputs;
 use super::{Fnv, World};
 use crate::{Area, CitizenId, Command, DAY_TICKS, Event, Pos, ZoneId};
 
@@ -163,6 +166,20 @@ pub struct Proposal {
     pub commands: Vec<Command>,
     /// Empty when there is no inverse.
     pub undo: Vec<Command>,
+}
+
+/// What the player's Fix button asks the planners to put right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixGoal {
+    Beds,
+    Seats,
+    Bay,
+    Store,
+    Food,
+    Drink,
+    /// A workshop with orders and no input.
+    Starved,
+    Clothes,
 }
 
 /// A proposal waiting for the player.
@@ -377,6 +394,29 @@ fn plan_machines(world: &World, _: &PartCfg) -> Vec<Proposal> {
 }
 
 impl World {
+    /// What the part for `goal` would do now, as the auto fort would pick
+    /// it, without doing it: the first proposal with commands, else the
+    /// first line of advice. Changes nothing, whatever the part's level.
+    pub fn preview_fix(&self, goal: FixGoal) -> Option<Proposal> {
+        let cfg = PartCfg::new(AutoPart::Layout);
+        let found = match goal {
+            FixGoal::Beds => plan_rooms(self, &cfg, Some(RoomFor::Beds)),
+            FixGoal::Seats => plan_rooms(self, &cfg, Some(RoomFor::Seats)),
+            FixGoal::Bay => plan_rooms(self, &cfg, Some(RoomFor::Bay)),
+            FixGoal::Store => plan_rooms(self, &cfg, Some(RoomFor::Store)),
+            FixGoal::Food => plan_food_for(self, &cfg, true, false),
+            FixGoal::Drink => plan_food_for(self, &cfg, false, true),
+            FixGoal::Starved => {
+                let mut out = Vec::new();
+                plan_inputs(self, &mut out);
+                out
+            }
+            FixGoal::Clothes => plan_clothing(self, &cfg),
+        };
+        let at = found.iter().position(|p| !p.commands.is_empty());
+        found.into_iter().nth(at.unwrap_or(0))
+    }
+
     pub fn auto_level(&self, part: AutoPart) -> u8 {
         self.autofort.parts[part.index()].level
     }

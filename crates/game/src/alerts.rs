@@ -106,6 +106,8 @@ pub enum FixKind {
     Drink,
     Seats,
     Workshop,
+    /// A workshop that needs a bay. Needs panel only.
+    Bay,
     Store,
     Power,
     Water,
@@ -119,7 +121,7 @@ impl FixKind {
             FixKind::Food => Kind::FoodDays,
             FixKind::Drink => Kind::DrinkDays,
             FixKind::Seats => Kind::SeatsShort,
-            FixKind::Workshop => Kind::Starved,
+            FixKind::Workshop | FixKind::Bay => Kind::Starved,
             FixKind::Store => Kind::StoreFull,
             FixKind::Power => Kind::PowerShort,
             FixKind::Water => Kind::WaterShort,
@@ -130,7 +132,7 @@ impl FixKind {
     /// The auto fort part that works on this.
     fn part(self) -> AutoPart {
         match self {
-            FixKind::Beds | FixKind::Seats | FixKind::Store => AutoPart::Layout,
+            FixKind::Beds | FixKind::Seats | FixKind::Bay | FixKind::Store => AutoPart::Layout,
             FixKind::Food | FixKind::Drink => AutoPart::Food,
             FixKind::Workshop => AutoPart::Production,
             FixKind::Power | FixKind::Water => AutoPart::Machines,

@@ -3,11 +3,12 @@
 
 use bevy::prelude::Color;
 use sim::{
-    DistrictBeds, Furniture, NeedsReport, Pos, StoreTier, Trend, WorkshopKind, World, ZoneKind,
+    Command, DistrictBeds, FixGoal, Furniture, NeedsReport, Pos, Stamp, StoreTier, Trend,
+    WorkshopKind, World, ZoneKind,
 };
 
 use crate::alerts::FixKind;
-use crate::{Action, PanelRow};
+use crate::{Action, PanelRow, View};
 
 /// Ticks between two reads of the world while the panel is open.
 pub const REFRESH_TICKS: u64 = 50;
@@ -53,6 +54,8 @@ pub struct Spots {
     pub vault: Option<Pos>,
     pub benches: Vec<(WorkshopKind, Pos)>,
     pub pump: Option<Pos>,
+    /// The machine on the network with the least power.
+    pub short_power: Option<Pos>,
     /// Benches with orders waiting and none of their input in the colony.
     pub starved: Vec<(WorkshopKind, Pos)>,
 }
@@ -114,6 +117,14 @@ fn spots(world: &World) -> Spots {
         warehouse: first_zone(ZoneKind::Warehouse),
         vault: first_zone(ZoneKind::Vault),
         benches,
+        short_power: world
+            .furniture()
+            .iter()
+            .filter(|(_, f)| f.power_role() == Some(sim::PowerRole::Load))
+            .filter_map(|(&p, _)| world.power_info(p).map(|i| (i.percent, p)))
+            .filter(|&(percent, _)| percent < POWER_WARN)
+            .min()
+            .map(|(_, p)| p),
         pump: world
             .furniture()
             .keys()
@@ -140,9 +151,16 @@ fn go(at: Option<Pos>) -> Vec<(Option<Action>, String)> {
     vec![(at.map(Action::Goto), "Go".to_string())]
 }
 
-fn row(text: String, status: Status, at: Option<Pos>) -> Line {
+/// The Fix button of a line, when the line is not fine.
+fn fix_cell(status: Status, what: FixKind) -> Option<(Option<Action>, String)> {
+    matches!(status, Status::Warn | Status::Bad)
+        .then(|| (Some(Action::Fix(what)), "Fix".to_string()))
+}
+
+fn row(text: String, status: Status, at: Option<Pos>, what: Option<FixKind>) -> Line {
     let mut cells = vec![(None, text)];
     cells.extend(go(at));
+    cells.extend(what.and_then(|w| fix_cell(status, w)));
     (cells, status)
 }
 
@@ -157,7 +175,12 @@ fn beds_line(report: &NeedsReport, at: Option<Pos>) -> Line {
     } else {
         Status::Good
     };
-    row(format!("Beds {have}/{need}"), status, at)
+    row(
+        format!("Beds {have}/{need}"),
+        status,
+        at,
+        Some(FixKind::Beds),
+    )
 }
 
 fn district_lines(snap: &Snapshot) -> Vec<Line> {
@@ -173,12 +196,13 @@ fn district_lines(snap: &Snapshot) -> Vec<Line> {
                 format!("{} beds {}/{}", d.name, d.have, d.need),
                 status,
                 None,
+                None,
             )
         })
         .collect()
 }
 
-fn stock_line(name: &str, row_: &sim::StockRow, at: Option<Pos>) -> Line {
+fn stock_line(name: &str, row_: &sim::StockRow, at: Option<Pos>, what: FixKind) -> Line {
     let arrow = match row_.trend {
         Trend::Up => "^",
         Trend::Flat => "=",
@@ -197,20 +221,30 @@ fn stock_line(name: &str, row_: &sim::StockRow, at: Option<Pos>) -> Line {
             (format!("{name} {} ({d}d) {arrow}", row_.stock), status)
         }
     };
-    row(text, status, at)
+    row(text, status, at, Some(what))
 }
 
 fn seats_line(report: &NeedsReport) -> Line {
     let s = &report.seats;
     match s.have {
-        None => row(format!("Seats -/{}", s.peak_eaters), Status::Plain, None),
+        None => row(
+            format!("Seats -/{}", s.peak_eaters),
+            Status::Plain,
+            None,
+            None,
+        ),
         Some(have) => {
             let status = if have < s.peak_eaters {
                 Status::Warn
             } else {
                 Status::Good
             };
-            row(format!("Seats {have}/{}", s.peak_eaters), status, None)
+            row(
+                format!("Seats {have}/{}", s.peak_eaters),
+                status,
+                None,
+                Some(FixKind::Seats),
+            )
         }
     }
 }
@@ -233,11 +267,18 @@ fn workshop_lines(snap: &Snapshot) -> Vec<Line> {
                 (None, bay.to_string()),
             ];
             cells.extend(go(at));
-            let status = if w.needs_bay {
+            let starved = snap.spots.starved.iter().any(|b| b.0 == w.kind);
+            let status = if w.needs_bay || starved {
                 Status::Warn
             } else {
                 Status::Good
             };
+            let what = if w.needs_bay {
+                FixKind::Bay
+            } else {
+                FixKind::Workshop
+            };
+            cells.extend(fix_cell(status, what));
             (cells, status)
         })
         .collect()
@@ -262,7 +303,12 @@ fn store_lines(snap: &Snapshot) -> Vec<Line> {
             } else {
                 Status::Good
             };
-            row(format!("{name} {}%", s.fill_percent), status, at)
+            row(
+                format!("{name} {}%", s.fill_percent),
+                status,
+                at,
+                Some(FixKind::Store),
+            )
         })
         .collect()
 }
@@ -304,11 +350,12 @@ fn machine_lines(snap: &Snapshot) -> Vec<Line> {
         Status::Good
     };
     vec![
-        (vec![(None, power)], status),
+        row(power, status, snap.spots.short_power, Some(FixKind::Power)),
         row(
             format!("Water {}/{} pumps", w.pumps_running, w.pumps),
             water_status,
             snap.spots.pump,
+            Some(FixKind::Water),
         ),
     ]
 }
@@ -318,8 +365,8 @@ fn lines(snap: &Snapshot) -> Vec<Line> {
     let mut out = vec![beds_line(r, snap.spots.free_bed)];
     out.extend(district_lines(snap));
     out.extend([
-        stock_line("Food", &r.food, snap.spots.stockpile),
-        stock_line("Drink", &r.drink, snap.spots.stockpile),
+        stock_line("Food", &r.food, snap.spots.stockpile, FixKind::Food),
+        stock_line("Drink", &r.drink, snap.spots.stockpile, FixKind::Drink),
         seats_line(r),
     ]);
     out.extend(workshop_lines(snap));
@@ -329,14 +376,103 @@ fn lines(snap: &Snapshot) -> Vec<Line> {
     out
 }
 
-/// The panel's rows: the title, then a line a need. Read-only for now;
-/// fix buttons go after each Go.
-pub fn rows(snap: Option<&Snapshot>) -> Vec<PanelRow> {
+/// The panel's rows: the title, then a line a need, with a Fix after its
+/// Go. The line of `marked` starts with a `>`.
+pub fn rows(snap: Option<&Snapshot>, marked: Option<FixKind>) -> Vec<PanelRow> {
     let mut rows: Vec<PanelRow> = vec![vec![(None, "Needs (0)".to_string())]];
     if let Some(s) = snap {
-        rows.extend(lines(s).into_iter().map(|l| l.0));
+        rows.extend(lines(s).into_iter().map(|(mut cells, _)| {
+            let is_marked = cells
+                .iter()
+                .any(|c| marked.is_some_and(|m| c.0 == Some(Action::Fix(m))));
+            if is_marked {
+                cells[0].1.insert_str(0, "> ");
+            }
+            cells
+        }));
     }
     rows
+}
+
+/// A fix the player is looking at: the commands to send on Accept and
+/// what to draw for them.
+pub struct FixPreview {
+    pub label: String,
+    pub commands: Vec<Command>,
+    pub rooms: Vec<(Stamp, Pos)>,
+    /// Floor to dig for a corridor.
+    pub digs: Vec<Pos>,
+    pub farms: Vec<Pos>,
+}
+
+impl FixPreview {
+    fn new(label: String, commands: Vec<Command>) -> FixPreview {
+        let mut fix = FixPreview {
+            label,
+            rooms: Vec::new(),
+            digs: Vec::new(),
+            farms: Vec::new(),
+            commands: Vec::new(),
+        };
+        for command in &commands {
+            match command {
+                Command::PlaceStamp { stamp, at, .. } => fix.rooms.push((stamp.clone(), *at)),
+                Command::Designate { area, .. } => fix.digs.extend(area.positions()),
+                Command::SetFarm { area, on: true } => fix.farms.extend(area.positions()),
+                _ => {}
+            }
+        }
+        fix.commands = commands;
+        fix
+    }
+}
+
+fn goal(what: FixKind) -> Option<FixGoal> {
+    Some(match what {
+        FixKind::Beds => FixGoal::Beds,
+        FixKind::Seats => FixGoal::Seats,
+        FixKind::Bay => FixGoal::Bay,
+        FixKind::Store => FixGoal::Store,
+        FixKind::Food => FixGoal::Food,
+        FixKind::Drink => FixGoal::Drink,
+        FixKind::Workshop => FixGoal::Starved,
+        FixKind::Clothes => FixGoal::Clothes,
+        FixKind::Power | FixKind::Water => return None,
+    })
+}
+
+/// A Fix click. Power and water: go to the machine and open its page.
+/// Others: the auto fort's own choice, shown as a preview to accept, or
+/// its advice line when it has nothing to do.
+pub fn start_fix(world: &World, view: &mut View, what: FixKind) {
+    view.fix = None;
+    let Some(goal) = goal(what) else {
+        let snap = Snapshot::take(world);
+        let at = match what {
+            FixKind::Power => snap.spots.short_power,
+            _ => snap.spots.pump,
+        };
+        match at {
+            Some(at) => {
+                view.act(Action::Goto(at));
+                view.site_page = Some(crate::hud::SitePage::Power(at));
+            }
+            None => view.status = Some("No machine to look at".to_string()),
+        }
+        return;
+    };
+    let Some(found) = world.preview_fix(goal) else {
+        view.status = Some("Nothing to fix".to_string());
+        return;
+    };
+    if let Some(at) = found.at {
+        view.act(Action::Goto(at));
+    }
+    if found.commands.is_empty() {
+        view.status = Some(found.label);
+        return;
+    }
+    view.fix = Some(FixPreview::new(found.label, found.commands));
 }
 
 /// The colour of each cell of [`rows`]. A line's status colours its text.
@@ -454,9 +590,9 @@ fn store_gap(snap: &Snapshot) -> Option<Gap> {
     ))
 }
 
-fn power_gap(report: &NeedsReport) -> Option<Gap> {
+fn power_gap(report: &NeedsReport, at: Option<Pos>) -> Option<Gap> {
     let p = report.machines.worst_power_percent?;
-    (p < POWER_WARN).then(|| gap(FixKind::Power, format!("Power {p}%"), p < POWER_BAD, None))
+    (p < POWER_WARN).then(|| gap(FixKind::Power, format!("Power {p}%"), p < POWER_BAD, at))
 }
 
 fn water_gap(snap: &Snapshot) -> Option<Gap> {
@@ -491,7 +627,7 @@ pub fn gaps(snap: &Snapshot) -> Vec<Gap> {
         seat_gap(r),
         starved_gap(snap),
         store_gap(snap),
-        power_gap(r),
+        power_gap(r, snap.spots.short_power),
         water_gap(snap),
     ]
     .into_iter()

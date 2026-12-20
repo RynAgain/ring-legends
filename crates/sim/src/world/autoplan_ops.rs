@@ -390,7 +390,7 @@ fn plan_stock(
 }
 
 /// A bench with orders and no input, where another bench makes that input.
-fn plan_inputs(world: &World, out: &mut Vec<Proposal>) {
+pub(super) fn plan_inputs(world: &World, out: &mut Vec<Proposal>) {
     let mut advised = 0;
     let mut asked: BTreeSet<Pos> = BTreeSet::new();
     for shop in world.workshops.values().filter(|w| w.orders > 0) {
