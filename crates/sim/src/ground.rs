@@ -1404,3 +1404,129 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod pinned {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn rock(depth: i32) -> Map {
+        Map::new(1, 1, depth, Tile::new(material::STONE, Shape::Wall))
+    }
+
+    #[test]
+    fn aquifers_and_caverns_follow_the_biome_and_the_roll() {
+        let atlas = Atlas::generate(3, 65);
+        let mut tally: BTreeMap<String, [u32; 7]> = BTreeMap::new();
+        for y in 0..atlas.size {
+            for x in 0..atlas.size {
+                let t = tally
+                    .entry(format!("{:?}", atlas.get(x, y).biome))
+                    .or_default();
+                t[atlas.aquifer(x, y) as usize] += 1;
+                t[3 + atlas.cavern_layers(x, y)] += 1;
+            }
+        }
+        let want = r#"{"Desert": [40, 1, 1, 10, 13, 13, 6], "Forest": [237, 84, 48, 87, 112, 121, 49], "Hills": [151, 34, 18, 21, 28, 63, 91], "Lake": [66, 43, 23, 56, 46, 23, 7], "Meadow": [281, 68, 24, 102, 106, 108, 57], "Mountains": [78, 27, 6, 11, 17, 30, 53], "Ocean": [1190, 778, 371, 1179, 700, 347, 113], "Steppe": [140, 30, 12, 47, 58, 55, 22], "Tundra": [168, 56, 37, 61, 90, 70, 40], "Wetland": [100, 84, 29, 106, 74, 26, 7]}"#;
+        assert_eq!(format!("{tally:?}"), want);
+    }
+
+    #[test]
+    fn aquifers_have_names() {
+        assert_eq!(Aquifer::None.name(), "none");
+        assert_eq!(Aquifer::Light.name(), "light");
+        assert_eq!(Aquifer::Heavy.name(), "heavy");
+    }
+
+    #[test]
+    fn the_magma_sea_needs_stone_over_it() {
+        let mut shallow = rock(3);
+        assert!(carve_sea(&mut shallow, SEA_MIN_LOW - 1).is_empty());
+        assert_eq!(
+            shallow.get(Pos::new(0, 0, 0)).unwrap().material(),
+            material::STONE
+        );
+        let mut deep = rock(3);
+        let sea = carve_sea(&mut deep, SEA_MIN_LOW);
+        assert_eq!(sea.len(), 16 * 16);
+        assert!(sea.iter().all(|p| p.z == 1));
+        assert_eq!(deep.get(Pos::new(3, 4, 0)).unwrap().material(), DEEP_ROCK);
+        assert_eq!(deep.get(Pos::new(3, 4, 1)).unwrap().shape(), Shape::Open);
+        assert_eq!(
+            deep.get(Pos::new(3, 4, 2)).unwrap().material(),
+            material::STONE
+        );
+    }
+
+    fn soaked(map: &Map) -> Vec<i32> {
+        let mut zs: Vec<i32> = (0..map.size().2)
+            .filter(|&z| map.get(Pos::new(2, 2, z)).unwrap().aquifer() != Aquifer::None)
+            .collect();
+        zs.dedup();
+        zs
+    }
+
+    #[test]
+    fn the_aquifer_soaks_a_band_of_rock() {
+        let mut m = rock(3);
+        soak_band(&mut m, 40, Aquifer::None);
+        assert!(soaked(&m).is_empty());
+        soak_band(&mut m, 40, Aquifer::Heavy);
+        assert_eq!(soaked(&m), vec![22, 23, 24, 25]);
+        assert_eq!(m.get(Pos::new(2, 2, 22)).unwrap().aquifer(), Aquifer::Heavy);
+        let mut thin = rock(3);
+        soak_band(&mut thin, 3, Aquifer::Light);
+        assert_eq!(soaked(&thin), vec![1, 2]);
+    }
+
+    #[test]
+    fn the_aquifer_skips_open_and_loose_ground() {
+        let mut m = rock(3);
+        m.set(Pos::new(2, 2, 23), Tile::new(material::AIR, Shape::Open));
+        m.set(Pos::new(2, 2, 24), Tile::new(material::SOIL, Shape::Wall));
+        soak_band(&mut m, 40, Aquifer::Light);
+        assert_eq!(soaked(&m), vec![22, 25]);
+    }
+
+    #[test]
+    fn caverns_lie_at_their_depths_and_under_two_tiles_of_roof() {
+        let mut m = rock(3);
+        let floors = carve_caverns(&mut m, 5, 3, 40, |_, _| 100);
+        assert_eq!(
+            floors.iter().map(Vec::len).collect::<Vec<_>>(),
+            vec![9, 101, 125]
+        );
+        for (k, z) in [28, 18, 8].into_iter().enumerate() {
+            assert!(floors[k].iter().all(|p| p.z == z));
+            let t = m.get(floors[k][0]).unwrap();
+            assert_eq!((t.material(), t.shape()), (CAVERN_FLOORS[k], Shape::Floor));
+        }
+        assert_eq!(floors[0][0], Pos::new(0, 6, 28));
+        assert_eq!(floors[1][0], Pos::new(13, 2, 18));
+        let mut few = rock(3);
+        let two = carve_caverns(&mut few, 5, 2, 40, |_, _| 100);
+        assert_eq!(two[1].len(), 101);
+        assert!(two[2].is_empty());
+        let mut many = rock(3);
+        let capped = carve_caverns(&mut many, 5, 9, 40, |_, _| 100);
+        assert_eq!(capped[2].len(), 125);
+        let mut snug = rock(3);
+        assert_eq!(carve_caverns(&mut snug, 5, 1, 40, |_, _| 30)[0].len(), 9);
+        let mut lid = rock(3);
+        assert!(carve_caverns(&mut lid, 5, 1, 40, |_, _| 29)[0].is_empty());
+    }
+
+    #[test]
+    fn cave_animals_scale_with_the_area() {
+        let atlas = Atlas::generate(3, 65);
+        let (x, y) = (0..65 * 65)
+            .map(|i| (i % 65, i / 65))
+            .find(|&(x, y)| atlas.can_settle(x, y) && atlas.cavern_layers(x, y) == 3)
+            .expect("a site with three caverns");
+        for (chunks, want) in [(4, [6, 4, 2]), (2, [1, 1, 0])] {
+            let g = atlas.ground(x, y, chunks, 3);
+            let got = Species::CAVE.map(|sp| g.animals.iter().filter(|a| a.1 == sp).count());
+            assert_eq!(got, want, "{chunks} chunks");
+        }
+    }
+}
