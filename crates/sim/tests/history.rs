@@ -212,6 +212,10 @@ fn filters_keep_what_touches_the_subject() {
             Happened::ArtifactMade { at, .. } => faction_of(at) == 0,
             Happened::ArtifactStolen { from, .. } => faction_of(from) == 0,
             Happened::ArtifactLost { at, .. } => at.is_some_and(|p| faction_of(p) == 0),
+            Happened::ArtifactKept { at, .. } => faction_of(at) == 0,
+            Happened::RingHeld { realm, .. }
+            | Happened::RingLost { realm, .. }
+            | Happened::RingPassed { realm, .. } => realm == 0,
             Happened::BeastRavaged { place, .. } => faction_of(place) == 0,
             _ => false,
         };
