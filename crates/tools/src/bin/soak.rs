@@ -28,6 +28,12 @@
 //! pull nobody answers for too long fails the run, with the usual
 //! invariants (no one in a wall or inside an extended piston wall, regions
 //! in step).
+//! `--machines true` raises the M8 machines around the middle of the map:
+//! axles, gears, water wheels, windmills, treadmills, motors, pumps,
+//! cisterns, bellows, belts, chutes, lifts, tracks, carts, mills and
+//! warehouses, with orders for the mills. The usual invariants hold, and the
+//! run reports how many pieces stand, how many are powered, and how many
+//! carts, belt loads and goods the machines moved.
 //! `--tall-fort true` runs a different world instead: ten levels of halls
 //! joined by stairwells dug through rock, with work on every level. It
 //! reports tiles visited per path search (mean, p99, max) and the slowest
@@ -65,6 +71,8 @@ struct Args {
     world_size: u32,
     mechanisms: bool,
     tall_fort: bool,
+    /// Places and runs the M8 machines: power, pumps, mills, belts, lifts, carts.
+    machines: bool,
     /// Boxes of water poured on the surface every 1,000 ticks.
     water: u32,
     /// Fires lit on the surface every 1,000 ticks.
@@ -89,6 +97,7 @@ fn parse_args() -> Result<Args, String> {
         world_size: ATLAS_SIZES[2],
         mechanisms: false,
         tall_fort: false,
+        machines: false,
         water: 0,
         fires: 0,
     };
@@ -122,6 +131,7 @@ fn parse_args() -> Result<Args, String> {
             "--siege" => args.siege = value.parse().map_err(|_| bad())?,
             "--raids" => args.raids = value.parse().map_err(|_| bad())?,
             "--mechanisms" => args.mechanisms = value.parse().map_err(|_| bad())?,
+            "--machines" => args.machines = value.parse().map_err(|_| bad())?,
             "--tall-fort" => args.tall_fort = value.parse().map_err(|_| bad())?,
             _ => return Err(format!("unknown flag {flag}")),
         }
@@ -155,6 +165,10 @@ struct Report {
     raid: [u64; 5],
     /// Levers pulled, traps sprung, and mechanisms standing at the end.
     mech: [u64; 5],
+    /// Machine pieces standing, powered, carts loaded and belts loaded at the end.
+    machines: [u64; 4],
+    /// Citizens alive at the end.
+    alive: usize,
     /// Animals that wandered in from the map edge.
     arrived: u64,
     /// Crop units harvested under the sky and underground.
@@ -258,6 +272,157 @@ fn drive_mechanisms(world: &mut World, rng: &mut Rng, tick: u64, size: (i32, i32
             order: DigOrder::new(DigKind::Channel),
         });
     }
+}
+
+/// The M8 pieces the machine soak raises, round the middle of the map.
+const MACHINE_PIECES: [Furniture; 24] = [
+    Furniture::Axle,
+    Furniture::Axle,
+    Furniture::Axle,
+    Furniture::Gear,
+    Furniture::WaterWheel,
+    Furniture::Windmill,
+    Furniture::Treadmill,
+    Furniture::Motor,
+    Furniture::Motor,
+    Furniture::Pump,
+    Furniture::ScrewPump,
+    Furniture::Cistern,
+    Furniture::Bellows,
+    Furniture::Belt(0),
+    Furniture::Belt(1),
+    Furniture::Belt(2),
+    Furniture::Belt(3),
+    Furniture::Chute,
+    Furniture::Lift,
+    Furniture::Track,
+    Furniture::Track,
+    Furniture::MotorTrack,
+    Furniture::TrackStop,
+    Furniture::Workshop(WorkshopKind::Millstone),
+];
+
+/// Machines, carts, mills and warehouses near the middle of the map, now
+/// and then, and orders for the mills.
+fn drive_machines(world: &mut World, rng: &mut Rng, tick: u64, size: (i32, i32)) {
+    let (hx, hy) = (size.0 / 2 - 8, size.1 / 2 - 4);
+    let near =
+        |rng: &mut Rng| Pos::new(hx + rng.range_i32(0, 16), hy + rng.range_i32(0, 8), SURFACE);
+    if tick == 3 {
+        let row = hy + 10;
+        let put = |world: &mut World, x: i32, y: i32, furniture: Furniture| {
+            world.submit(Command::PlaceFurniture {
+                area: Area::single(Pos::new(hx + x, row + y, SURFACE)),
+                furniture,
+            });
+        };
+        put(world, 0, 0, Furniture::Windmill);
+        put(world, 0, 1, Furniture::Windmill);
+        for x in 1..=8 {
+            put(world, x, 0, Furniture::Axle);
+        }
+        put(world, 4, 1, Furniture::Motor);
+        put(world, 5, 1, Furniture::Motor);
+        put(world, 6, 1, Furniture::Pump);
+        put(world, 8, 1, Furniture::Workshop(WorkshopKind::Millstone));
+        for x in 0..=6 {
+            put(world, x, 3, Furniture::Belt(0));
+        }
+        put(world, 7, 3, Furniture::Chute);
+        for x in 0..=5 {
+            put(world, x, 5, Furniture::Track);
+        }
+        put(world, 6, 5, Furniture::MotorTrack);
+        put(world, 9, 0, Furniture::Axle);
+        put(world, 9, 1, Furniture::Lift);
+        put(world, 10, 0, Furniture::Cistern);
+        world.submit(Command::PlaceCart {
+            at: Pos::new(hx + 2, row + 5, SURFACE),
+            on: true,
+        });
+    }
+    if tick % 40 == 10 {
+        let piece = MACHINE_PIECES[rng.range_i32(0, MACHINE_PIECES.len() as i32) as usize];
+        let furniture = match rng.range_i32(0, 12) {
+            0 => Furniture::Workshop(WorkshopKind::Quern),
+            1 => Furniture::Workshop(WorkshopKind::Saw),
+            2 => Furniture::Workshop(WorkshopKind::TripHammer),
+            _ => piece,
+        };
+        let at = near(rng);
+        world.submit(Command::PlaceFurniture {
+            area: Area::single(at),
+            furniture,
+        });
+    }
+    if tick % 200 == 60 {
+        let at = near(rng);
+        world.submit(Command::PlaceCart {
+            at,
+            on: rng.chance(0.9),
+        });
+    }
+    if tick % 600 == 120 {
+        let at = near(rng);
+        world.submit(Command::SetZone {
+            area: Area::new(at, at.offset(rng.range_i32(1, 3), rng.range_i32(1, 3), 0)),
+            zone: Some(ZoneKind::Warehouse),
+        });
+        world.submit(Command::SetWarehouse {
+            at,
+            filter: [None, Some(material::FOOD), Some(material::WOOD)]
+                [rng.range_i32(0, 3) as usize],
+            priority: rng.range_i32(0, 3) as u8,
+        });
+    }
+    if tick % 300 == 180 {
+        let shops: Vec<Pos> = world
+            .workshops()
+            .iter()
+            .filter(|(_, w)| w.kind.powered())
+            .map(|(&p, _)| p)
+            .collect();
+        if !shops.is_empty() {
+            let at = shops[rng.range_i32(0, shops.len() as i32) as usize];
+            world.submit(Command::SetOrders { at, orders: 3 });
+        }
+    }
+    if tick % 700 == 400 {
+        let kind = [
+            MechKind::PlumbPipe,
+            MechKind::Floodgate,
+            MechKind::WaterSensor,
+            MechKind::CageTrap,
+            MechKind::StoneFallTrap,
+            MechKind::WeaponTrap,
+        ][rng.range_i32(0, 6) as usize];
+        let at = near(rng);
+        world.submit(Command::PlaceMechanism {
+            area: Area::single(at),
+            kind,
+        });
+    }
+}
+
+/// How many machine pieces stand, how many carry power, and what moves.
+fn machine_census(world: &World) -> [u64; 4] {
+    let mut out = [0u64; 4];
+    for (&p, f) in world.furniture() {
+        if f.power_role().is_none() && !matches!(f, Furniture::Track | Furniture::TrackStop) {
+            continue;
+        }
+        out[0] += 1;
+        if world.power_info(p).is_some_and(|i| i.supply > 0) {
+            out[1] += 1;
+        }
+        if world.cart_info(p).is_some_and(|c| c.load.is_some()) {
+            out[2] += 1;
+        }
+        if world.belt_info(p).is_some_and(|b| b.load.is_some()) {
+            out[3] += 1;
+        }
+    }
+    out
 }
 
 /// Fails on a bridge that has waited long to rise or a lever pulled long
@@ -602,7 +767,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut water_rng = Rng::new(seed ^ 0x3a7f_19c4_55d2_0b61);
     let mut animal_rng = Rng::new(seed ^ 0x8ebc_6af0_9c88_c6e3);
     let mut mech_rng = Rng::new(seed ^ 0x51f1_5eb4_2c7d_93a7);
+    let mut machine_rng = Rng::new(seed ^ 0x7c15_a3d9_e6b1_4f28);
     let mut mech_wait: BTreeMap<Pos, u64> = BTreeMap::new();
+    let mut machine_peak = [0u64; 4];
     let map = Map::layered(args.chunks, args.chunks, 1, SURFACE, &mut rng);
     let (sx, sy) = (args.chunks * CHUNK, args.chunks * CHUNK);
     let mut world = World::new(map);
@@ -1022,6 +1189,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         if args.mechanisms {
             drive_mechanisms(&mut world, &mut mech_rng, tick, (sx, sy));
         }
+        if args.machines {
+            drive_machines(&mut world, &mut machine_rng, tick, (sx, sy));
+        }
 
         let start = Instant::now();
         world.step();
@@ -1145,6 +1315,11 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         }
 
         if tick % 100 == 0 {
+            if args.machines {
+                for (peak, now) in machine_peak.iter_mut().zip(machine_census(&world)) {
+                    *peak = (*peak).max(now);
+                }
+            }
             world
                 .check_invariants()
                 .map_err(|v| format!("tick {tick}: {v}"))?;
@@ -1182,6 +1357,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             mech[3],
             mech[4],
         ],
+        machines: machine_peak,
+        alive: world.citizens().len(),
         arrived,
         sunroot,
         dimcap,
@@ -1213,7 +1390,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }
@@ -1281,6 +1458,13 @@ fn main() -> ExitCode {
                         r.raid[0], r.raid[1], r.raid[2], r.raid[3], r.raid[4]
                     );
                 }
+                if args.machines {
+                    eprintln!(
+                        "seed {seed}: {} machine pieces standing, {} powered, {} carts and {} belts loaded (peak over the run)",
+                        r.machines[0], r.machines[1], r.machines[2], r.machines[3]
+                    );
+                }
+                eprintln!("seed {seed}: {} citizens alive at the end", r.alive);
                 if args.mechanisms {
                     eprintln!(
                         "seed {seed}: {} levers pulled, {} traps sprung, {} mechanisms standing, {} piston moves crushing {}",

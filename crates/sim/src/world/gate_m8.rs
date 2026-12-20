@@ -473,6 +473,22 @@ mod traps2 {
     }
 
     #[test]
+    fn a_citizen_bringing_a_stone_to_a_trap_is_not_an_invariant_violation() {
+        let mut w = scene(1, 1);
+        let on = raider_at(&w);
+        mech(&mut w, on, MechKind::StoneFallTrap);
+        let cid = w.citizens.iter().next().unwrap().0;
+        w.citizens.get_mut(cid).unwrap().crew = Some(super::super::engines::Crew {
+            engine: on,
+            from: on,
+            carrying: true,
+            item: None,
+            idle: 0,
+        });
+        w.check_invariants().unwrap();
+    }
+
+    #[test]
     fn a_weapon_trap_swings_three_times_and_the_weapon_wears_out() {
         let mut w = scene(1, 1);
         let on = raider_at(&w);

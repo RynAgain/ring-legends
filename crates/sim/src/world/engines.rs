@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 
 use super::body::random_hit;
+use super::mechanism::Mech;
 use super::{CitizenId, Furniture, ItemKind, RaiderId, World};
 use crate::{Labors, LifeStage, Pos, Rng, Wound, material};
 
@@ -109,9 +110,7 @@ impl World {
     }
 
     pub(super) fn drop_engine(&mut self, at: Pos) {
-        if self.engines.remove(&at).is_none() {
-            return;
-        }
+        self.engines.remove(&at);
         let crew: Vec<CitizenId> = self
             .citizens
             .iter()
@@ -550,6 +549,8 @@ impl World {
             if let Some(k) = c.crew
                 && !self.engines.contains_key(&k.engine)
                 && self.furniture.get(&k.engine) != Some(&Furniture::ScrewPump)
+                && !self.pushes_cart(k.engine)
+                && !matches!(self.mechs.get(&k.engine), Some(Mech::Trap(_)))
             {
                 return Err(k.engine);
             }
