@@ -55,7 +55,9 @@ impl Furniture {
             | Furniture::Pump
             | Furniture::ScrewPump
             | Furniture::Bellows
-            | Furniture::Belt(_) => Some(PowerRole::Load),
+            | Furniture::Belt(_)
+            | Furniture::Lift
+            | Furniture::MotorTrack => Some(PowerRole::Load),
             Furniture::Workshop(kind) if kind.powered() => Some(PowerRole::Load),
             _ => None,
         }
@@ -69,6 +71,8 @@ impl Furniture {
             Furniture::ScrewPump => super::pump::SCREW_PUMP_UNITS,
             Furniture::Bellows => MACHINE_UNITS,
             Furniture::Belt(_) => BELT_UNITS,
+            Furniture::Lift => super::carts::LIFT_UNITS,
+            Furniture::MotorTrack => super::carts::MOTOR_TRACK_UNITS,
             Furniture::Workshop(kind) if kind.powered() => MACHINE_UNITS,
             _ => 0,
         }

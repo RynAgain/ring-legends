@@ -8,6 +8,7 @@ mod body;
 mod bonds;
 mod build;
 mod burrow;
+mod carts;
 mod climb;
 mod colony;
 mod compost;
@@ -107,6 +108,7 @@ pub use build::{
     BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, ItemFetch, Part, Piece, Site,
 };
 pub use burrow::{Burrow, BurrowId};
+pub use carts::{CART_CAPACITY, Cart, CartInfo, LIFT_TICKS};
 pub use climb::Climb;
 use climb::lift_of;
 pub use compost::{
@@ -542,6 +544,8 @@ pub struct World {
     piles: BTreeMap<Pos, Pile>,
     /// Goods on belt and chute tiles. Only tiles with goods are here.
     belt_loads: BTreeMap<Pos, belts::BeltLoad>,
+    /// Minecarts, one to a tile of track or lift.
+    carts: BTreeMap<Pos, carts::Cart>,
     stockpile: BTreeSet<Pos>,
     /// Stockpile cells of placed stamps, waiting for their dig.
     planned_stockpile: BTreeSet<Pos>,
@@ -724,6 +728,7 @@ impl World {
             orders_version: 0,
             piles: BTreeMap::new(),
             belt_loads: BTreeMap::new(),
+            carts: BTreeMap::new(),
             stockpile: BTreeSet::new(),
             planned_stockpile: BTreeSet::new(),
             goods_version: 0,
@@ -943,6 +948,7 @@ impl World {
         self.fire_engines();
         self.run_machines();
         self.run_belts();
+        self.run_carts();
         if self.tick % power::POWER_PERIOD == 4 {
             self.run_power();
         }
@@ -1018,6 +1024,7 @@ impl World {
             Command::SendSettlers { count, provisions } => self.send_settlers(count, &provisions),
             Command::PourWater { area, on } => self.pour_water(area, on),
             Command::LightFire { area, on } => self.light_fire(area, on),
+            Command::PlaceCart { at, on } => self.place_cart(at, on),
             Command::Appoint { post, citizen } => self.appoint(post, citizen),
             Command::Dismiss { post } => self.dismiss(post),
             Command::Sentence { crime, verdict } => self.sentence(crime, verdict),
@@ -1592,10 +1599,18 @@ impl World {
                 continue;
             }
             if self.map.walkable(next) {
+                let on_lift = next.z != citizen.pos.z
+                    && next.x == citizen.pos.x
+                    && next.y == citizen.pos.y
+                    && self.map.get(next).is_some_and(|t| t.lift());
                 citizen.pos = next;
                 citizen.path.pop();
                 let shift = citizen.mind.step_shift(tick);
-                citizen.move_cooldown = (MOVE_TICKS - 1 + slowed).saturating_add_signed(shift);
+                citizen.move_cooldown = if on_lift {
+                    LIFT_TICKS
+                } else {
+                    (MOVE_TICKS - 1 + slowed).saturating_add_signed(shift)
+                };
                 if citizen.haul.is_some_and(|h| h.carrying)
                     || citizen.carry.is_some_and(|k| k.carrying)
                 {
@@ -2100,6 +2115,7 @@ impl World {
         self.perches_consistent()
             .map_err(|citizen| Violation::StuckInTree { citizen })?;
         self.belts_consistent()
+            .and_then(|()| self.carts_consistent())
             .and_then(|()| self.rooms_consistent())
             .and_then(|()| self.engines_consistent())
             .and_then(|()| self.sites_consistent())
@@ -2536,6 +2552,12 @@ impl World {
             h.pos(p);
             h.write(u64::from(l.material));
             h.write(u64::from(l.amount) << 16 | u64::from(l.progress));
+        }
+        for (&p, c) in &self.carts {
+            h.pos(p);
+            h.write(u64::from(c.material));
+            h.write(u64::from(c.amount) << 32 | u64::from(c.progress) << 8 | u64::from(c.heading));
+            h.write(u64::from(c.returning) << 32 | u64::from(c.entry_z as u32));
         }
         for rule in &self.housing.rules {
             h.write(match *rule {

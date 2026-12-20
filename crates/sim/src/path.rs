@@ -6,7 +6,7 @@ use crate::{Map, Pos, Shape};
 /// Calls `f` for every tile a walker on `p` can step to: the eight
 /// horizontal neighbours (diagonals only when both sides are open, so nobody
 /// squeezes between two walls), the stair above or below, and ramp moves.
-/// A ramp climbs to the walkable tile one level up and one tile over in a
+/// A running lift joins the lift tiles above and below it. A ramp climbs to the walkable tile one level up and one tile over in a
 /// cardinal direction, and only when the space above the ramp is open.
 pub fn for_each_step(map: &Map, p: Pos, mut f: impl FnMut(Pos)) {
     for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -24,6 +24,13 @@ pub fn for_each_step(map: &Map, p: Pos, mut f: impl FnMut(Pos)) {
     if is_stair(map, p) {
         for n in [p.up(), p.down()] {
             if is_stair(map, n) {
+                f(n);
+            }
+        }
+    }
+    if map.get(p).is_some_and(|t| t.lift()) {
+        for n in [p.up(), p.down()] {
+            if map.get(n).is_some_and(|t| t.lift() && t.walkable()) {
                 f(n);
             }
         }

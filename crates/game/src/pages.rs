@@ -287,9 +287,35 @@ fn warehouse_page(world: &World, id: sim::ZoneId) -> Vec<PanelLine> {
     ]
 }
 
+fn cart_page(world: &World, at: Pos) -> Vec<PanelLine> {
+    let Some(info) = world.cart_info(at) else {
+        return Vec::new();
+    };
+    let name = match world.furniture().get(&at) {
+        Some(Furniture::TrackStop) => "Track stop",
+        Some(Furniture::MotorTrack) => "Motor track",
+        Some(Furniture::Lift) => "Lift",
+        _ => "Track",
+    };
+    let mut lines = vec![(None, name.to_string())];
+    if world.carts().contains_key(&at) {
+        lines.push((
+            None,
+            match info.load {
+                Some((m, n)) => format!("Cart: {n} {}", render::material_name(m)),
+                None => "Cart: empty".to_string(),
+            },
+        ));
+    }
+    if !info.why.is_empty() {
+        lines.push((None, format!("Waiting: {}", info.why)));
+    }
+    lines
+}
+
 fn belt_page(world: &World, at: Pos) -> Vec<PanelLine> {
     let Some(belt) = world.belt_info(at) else {
-        return Vec::new();
+        return cart_page(world, at);
     };
     let name = match world.furniture().get(&at) {
         Some(Furniture::Belt(d)) => format!("Belt, east",).replace(
@@ -332,6 +358,8 @@ fn power_page(world: &World, at: Pos) -> Vec<PanelLine> {
         Some(Furniture::ScrewPump) => "Screw pump",
         Some(Furniture::Bellows) => "Bellows",
         Some(Furniture::Belt(_)) => "",
+        Some(Furniture::Lift) => "Lift",
+        Some(Furniture::MotorTrack) => "Motor track",
         _ => "Motor",
     };
     let mut lines = if name.is_empty() {
@@ -339,6 +367,12 @@ fn power_page(world: &World, at: Pos) -> Vec<PanelLine> {
     } else {
         vec![(None, name.to_string())]
     };
+    if matches!(
+        world.furniture().get(&at),
+        Some(Furniture::Lift | Furniture::MotorTrack)
+    ) {
+        lines.extend(cart_page(world, at).into_iter().skip(1));
+    }
     if let Some(pump) = world.pump_info(at) {
         lines.push((None, pump.why.to_string()));
         lines.push((None, format!("Lifts: {} units a pass", pump.rate)));

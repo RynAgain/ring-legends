@@ -281,7 +281,7 @@ impl World {
     }
 
     /// Sends the nearest idle hauler to turn a screw pump.
-    fn send_cranker(&mut self, at: Pos) {
+    pub(super) fn send_cranker(&mut self, at: Pos) {
         if self
             .citizens
             .iter()

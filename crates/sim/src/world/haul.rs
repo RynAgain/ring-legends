@@ -669,7 +669,7 @@ impl World {
                     next.carrying = true;
                 }
             }
-            if next.carrying && self.lay_on_belt(cid, &next) {
+            if next.carrying && (self.lay_on_belt(cid, &next) || self.lay_on_cart(cid, &next)) {
                 let citizen = self.citizens.get_mut(cid).expect("live");
                 citizen.path.clear();
                 citizen.haul = None;

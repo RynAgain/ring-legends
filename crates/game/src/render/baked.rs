@@ -59,6 +59,7 @@ enum Layer {
     Plant(PlantLook),
     Tree(TreeLook, u32),
     Piece(Furniture),
+    Cart,
     Site(Piece),
     Goods(Goods),
     Item(ItemLook),
@@ -237,6 +238,7 @@ impl Art for Baked {
             decor.plant.map(Layer::Plant),
             decor.tree.map(|t| Layer::Tree(t, seed)),
             decor.piece.map(Layer::Piece),
+            decor.cart.then_some(Layer::Cart),
             decor.site.map(Layer::Site),
             decor.goods.map(Layer::Goods),
             decor.mech.map(Layer::Mech),
@@ -337,6 +339,11 @@ fn bake_layer(layer: Layer) -> Overlay {
         Layer::Gather => {
             overlay(|x, y| ((x % 4 == 1) && (y % 4 == 1)).then_some(([232, 112, 168], 200)))
         }
+        Layer::Cart => overlay(|x, y| {
+            let body = (8..24).contains(&x) && (9..23).contains(&y);
+            let inside = (10..22).contains(&x) && (11..21).contains(&y);
+            body.then_some((if inside { [96, 70, 44] } else { [48, 48, 56] }, 255))
+        }),
         Layer::Fire => overlay(|x, y| {
             let flame = (x * 3 + y * 5) % 7 < 3;
             Some((if flame { [255, 190, 40] } else { [220, 70, 20] }, 170))
