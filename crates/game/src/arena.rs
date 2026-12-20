@@ -63,6 +63,10 @@ pub struct Arena {
 #[derive(Component)]
 struct ArenaButton(Press);
 
+/// The arena's tool panel, which the shell layout places.
+#[derive(Component)]
+pub(crate) struct ArenaPanel;
+
 /// A group of buttons that show only while its page is open.
 #[derive(Component)]
 struct Shelf(Page);
@@ -156,12 +160,14 @@ fn open(mut commands: Commands) {
                 left: Val::Px(8.0),
                 top: Val::Px(120.0),
                 width: Val::Px(320.0),
+                overflow: Overflow::clip_y(),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(6.0),
                 padding: UiRect::all(Val::Px(6.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.1, 0.1, 0.13, 0.9)),
+            ArenaPanel,
             DespawnOnExit(Screen::Playing),
         ))
         .id();

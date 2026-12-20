@@ -109,6 +109,8 @@ pub(crate) struct View {
     pub(crate) envoy: Option<CitizenId>,
     /// Whether the combat log in the alert stack is open.
     pub(crate) combat_log_open: bool,
+    /// The tab each hub was last on.
+    pub(crate) last_tab: [Panel; 3],
 }
 
 impl View {
@@ -222,51 +224,6 @@ impl View {
             .or_else(|| adults.first().copied())
     }
 
-    /// Steps back one level. False when there was nothing left to step
-    /// back from, so the key can open the menu instead.
-    pub(crate) fn back(&mut self) -> bool {
-        if self.drag_start.is_some() || self.painted.is_some() || self.roles.box_start.is_some() {
-            self.drag_start = None;
-            self.painted = None;
-            self.roles.box_start = None;
-        } else if self.fill.area.is_some() {
-            self.fill.clear();
-        } else if self.fix.is_some() {
-            self.fix = None;
-        } else if self.menu {
-            self.menu = false;
-        } else if self.help {
-            self.help = false;
-        } else if self.linking.is_some() || self.lever_link {
-            self.linking = None;
-            self.lever_link = false;
-        } else if self.keys_page && self.panel == Some(Panel::Settings) {
-            self.keys_page = false;
-        } else if self.site_page.is_some() {
-            self.site_page = None;
-        } else if self.world_page.is_some() {
-            self.world_page = None;
-        } else if self.panel == Some(Panel::History) && self.legends.searching() {
-            self.legends.clear_search();
-        } else if self.panel == Some(Panel::History) && self.legends.can_back() {
-            self.legends.step_back();
-        } else if self.panel.is_some() {
-            self.panel = None;
-        } else if !self.roles.bulk.is_empty() {
-            self.roles.bulk.clear();
-        } else if self.category.is_some() {
-            self.category = None;
-        } else if self.tool != Tool::Select {
-            self.tool = Tool::Select;
-            self.status = None;
-        } else if self.selected.is_some() {
-            self.selected = None;
-        } else {
-            return false;
-        }
-        true
-    }
-
     /// Writes the zoom settings where the player keeps them.
     pub(crate) fn keep_feel(&self) {
         if let Some(dir) = &self.feel_dir {
@@ -340,8 +297,20 @@ impl View {
                     self.status = None;
                 }
             }
+            Action::Hub(hub) => {
+                let open = self.panel.filter(|&p| Hub::of(p) == Some(hub));
+                self.apply(Action::Panel(open.unwrap_or(self.last_tab[hub.index()])));
+            }
+            Action::Chip(chip) => {
+                if self.panel != Some(chip.panel()) {
+                    self.apply(Action::Panel(chip.panel()));
+                }
+            }
             Action::Panel(p) => {
                 self.panel = (self.panel != Some(p)).then_some(p);
+                if let Some(hub) = Hub::of(p) {
+                    self.last_tab[hub.index()] = p;
+                }
                 self.world_page = None;
                 self.site_page = None;
                 self.linking = None;
@@ -840,6 +809,26 @@ impl View {
         }
     }
 
+    /// A right click on the map, whatever the tool: selects the citizen
+    /// under it, else opens the page of the thing under it. False when
+    /// there is nothing to inspect there. A link in progress is left alone.
+    pub(crate) fn inspect(&mut self, world: &World, citizen: Option<CitizenId>) -> bool {
+        if self.linking.is_some() || self.lever_link {
+            return false;
+        }
+        if citizen.is_some() {
+            self.selected = citizen;
+            return true;
+        }
+        let before = self.site_page;
+        self.click_site(world);
+        if self.site_page.is_none() {
+            self.site_page = before;
+            return false;
+        }
+        true
+    }
+
     /// The link key over a workshop opens its page and arms linking.
     pub(crate) fn pick_workshop(&mut self, world: &World, link: Link) {
         if let Some(at) = self.hover.and_then(|at| world.workshop_at(at)) {
@@ -952,6 +941,7 @@ impl View {
     pub(crate) fn shown(&self, world: &World, action: Action) -> bool {
         let tool = self.tool;
         match action {
+            Action::Panel(p) => Hub::of(p).is_none_or(|h| self.panel.and_then(Hub::of) == Some(h)),
             Action::Pick(t) => {
                 t.category().is_some_and(|c| self.category == Some(c))
                     && (self.more_shops || tool == t || !extra_shop(t))
@@ -992,6 +982,7 @@ impl View {
             Action::Tool(tool) | Action::Pick(tool) => tool == self.tool,
             Action::Category(c) => self.category == Some(c),
             Action::Panel(p) => self.panel == Some(p),
+            Action::Hub(h) => self.panel.and_then(Hub::of) == Some(h),
             Action::ToggleSort => self.attention_sort,
             Action::Fix(_) | Action::FixAccept | Action::FixCancel => false,
             Action::SelectCitizen(id) => self.selected == Some(id),
@@ -1123,6 +1114,7 @@ impl View {
             | Action::AutoAcceptAll
             | Action::AutoUndo(_)
             | Action::CycleDifficulty
+            | Action::Chip(_)
             | Action::TogglePauseThreats => false,
         }
     }
