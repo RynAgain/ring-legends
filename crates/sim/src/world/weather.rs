@@ -349,4 +349,184 @@ mod tests {
         assert!(w.is_ice(p));
         assert!(!w.is_ice(Pos::new(4, 3, Z)));
     }
+
+    fn on_day(w: &mut World, want: Weather) {
+        w.world_map.climate = Some(Climate {
+            temperature: 10,
+            rain: 100,
+        });
+        w.tick = (0..DAYS_PER_YEAR)
+            .map(|d| u64::from(d) * DAY_TICKS)
+            .find(|&t| {
+                w.tick = t;
+                w.weather() == want
+            })
+            .expect("such a day");
+    }
+
+    fn open_above(w: &mut World, p: Pos) {
+        for z in p.z + 1..w.map.size().2 {
+            w.map.set(
+                Pos::new(p.x, p.y, z),
+                Tile::new(material::STONE, Shape::Open),
+            );
+        }
+    }
+
+    #[test]
+    fn weather_falls_only_where_the_sky_is_open() {
+        let (open, roofed) = (Pos::new(3, 3, Z), Pos::new(6, 3, Z));
+        let mut w = hall();
+        open_above(&mut w, open);
+        assert!(w.open_sky(open));
+        assert!(!w.open_sky(roofed));
+        on_day(&mut w, Weather::Clear);
+        assert!(!w.exposed(open));
+        assert_eq!(w.douse_at(open), 0.0);
+        assert_eq!(w.spread_left_at(open), 1.0);
+        on_day(&mut w, Weather::Rain);
+        assert!(w.exposed(open));
+        assert!(!w.exposed(roofed));
+        assert_eq!(w.douse_at(open), 0.5);
+        assert_eq!(w.douse_at(roofed), 0.0);
+        assert_eq!(w.spread_left_at(open), 0.5);
+        assert_eq!(w.spread_left_at(roofed), 1.0);
+        assert_eq!(
+            w.weather_thought(open),
+            Some(crate::world::ThoughtKind::SoakedInRain)
+        );
+        assert_eq!(w.weather_thought(roofed), None);
+        on_day(&mut w, Weather::Storm);
+        assert_eq!(
+            w.weather_thought(open),
+            Some(crate::world::ThoughtKind::SoakedInRain)
+        );
+        assert_eq!(w.weather_thought(roofed), None);
+        on_day(&mut w, Weather::Snow);
+        assert_eq!(
+            w.weather_thought(open),
+            Some(crate::world::ThoughtKind::Cold)
+        );
+        assert_eq!(w.weather_thought(roofed), None);
+        on_day(&mut w, Weather::Clear);
+        assert_eq!(w.weather_thought(open), None);
+    }
+
+    #[test]
+    fn frozen_ground_needs_a_freeze_and_open_sky() {
+        let (open, roofed) = (Pos::new(3, 3, Z), Pos::new(6, 3, Z));
+        let mut w = hall();
+        open_above(&mut w, open);
+        assert!(!w.ground_frozen(open));
+        w.ice.frozen = true;
+        assert!(w.ground_frozen(open));
+        assert!(!w.ground_frozen(roofed));
+        w.ice.frozen = false;
+        assert!(!w.ground_frozen(roofed));
+    }
+
+    fn lake(w: &mut World, at: &[Pos]) {
+        for &p in at {
+            w.map.set(
+                p,
+                Tile::new(material::WATER, Shape::Liquid).with_revealed(true),
+            );
+            open_above(w, p);
+        }
+    }
+
+    fn day_at(w: &mut World, degrees: i32) {
+        w.world_map.climate = Some(Climate {
+            temperature: 10,
+            rain: 0,
+        });
+        w.tick = (0..DAYS_PER_YEAR)
+            .map(|d| u64::from(d) * DAY_TICKS)
+            .find(|&t| {
+                w.tick = t;
+                w.temperature() == Some(degrees)
+            })
+            .expect("such a day");
+    }
+
+    #[test]
+    fn lakes_freeze_at_minus_three_and_hold_until_warm() {
+        let mut w = hall();
+        let (a, roofed) = (Pos::new(3, 3, Z), Pos::new(6, 3, Z));
+        lake(&mut w, &[a, roofed]);
+        w.map
+            .set(roofed.up(), Tile::new(material::STONE, Shape::Floor));
+        day_at(&mut w, -2);
+        w.turn_ice();
+        assert!(!w.frozen());
+        day_at(&mut w, -3);
+        let reach = w.reach_version;
+        w.turn_ice();
+        assert!(w.frozen());
+        assert!(w.is_ice(a));
+        assert!(!w.is_ice(roofed));
+        assert_eq!(w.map.get(a).map(|t| t.material()), Some(material::ICE));
+        assert_eq!(
+            w.map.get(roofed).map(|t| t.material()),
+            Some(material::WATER)
+        );
+        assert_eq!(w.reach_version, reach + 1);
+        w.turn_ice();
+        assert_eq!(w.reach_version, reach + 1);
+        day_at(&mut w, 1);
+        w.turn_ice();
+        assert!(w.frozen());
+        day_at(&mut w, 6);
+        w.turn_ice();
+        assert!(!w.frozen());
+        assert!(!w.is_ice(a));
+        assert_eq!(w.map.get(a).map(|t| t.material()), Some(material::WATER));
+        assert_eq!(w.reach_version, reach + 2);
+    }
+
+    #[test]
+    fn thaws_leave_ice_that_is_in_use() {
+        use crate::world::build::{Piece, Site};
+        use crate::world::{Furniture, testkit};
+        let mut w = hall();
+        let spots: Vec<Pos> = (0..6).map(|i| Pos::new(3 + i, 3, Z)).collect();
+        lake(&mut w, &spots);
+        day_at(&mut w, -3);
+        w.turn_ice();
+        assert!(spots.iter().all(|&p| w.is_ice(p)));
+        w.furniture.insert(spots[1], Furniture::Bed);
+        w.sites.insert(
+            spots[2],
+            Site {
+                piece: Piece::Stair,
+                delivered: Default::default(),
+                builder: None,
+                progress: 0,
+                item: None,
+            },
+        );
+        w.submit(crate::Command::AddGoods {
+            at: spots[3],
+            material: material::WOOD,
+            amount: 1,
+        });
+        w.step();
+        testkit::citizen(&mut w, 3, 3);
+        w.map
+            .set(spots[5], Tile::new(material::STONE, Shape::Floor));
+        day_at(&mut w, 6);
+        w.turn_ice();
+        let kept: Vec<bool> = spots.iter().map(|&p| w.is_ice(p)).collect();
+        assert_eq!(kept, [true, true, true, true, false, false]);
+        assert_eq!(
+            w.map.get(spots[4]).map(|t| t.material()),
+            Some(material::WATER)
+        );
+        assert_eq!(
+            w.map.get(spots[5]).map(|t| t.material()),
+            Some(material::STONE)
+        );
+        w.turn_ice();
+        assert!(w.is_ice(spots[0]));
+    }
 }
