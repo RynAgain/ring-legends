@@ -1,0 +1,480 @@
+//! What the Zones, Jobs and Production parts of the auto fort would do.
+//! Like the other plans they read the world and change nothing. Zones and
+//! Jobs pick their own sites and citizens near the colony core; the part's
+//! area, if set, only limits them. Whatever the player painted, assigned
+//! or ordered by hand is never touched.
+
+use std::cmp::Reverse;
+use std::collections::BTreeSet;
+
+use super::autofort::{AutoPart, PartCfg, Proposal};
+use super::autoplan::{advice, distance, window};
+use super::craft::{Product, Recipe, Workshop};
+use super::needs::Need;
+use super::needs_report::{NeedsReport, StockRow, StoreTier};
+use super::{Citizen, CitizenId, World, ZoneKind};
+use crate::skills::LABORS;
+use crate::{Area, Command, DAY_TICKS, ItemKind, Labors, LifeStage, Pos, Priority, Shape};
+
+/// Side of the stockpile and farm boxes.
+const BOX: i32 = 3;
+/// A stockpile this full (percent) gets a box beside it.
+const STORE_FULL: u8 = 75;
+/// Free grave tiles under which a tomb is added.
+const GRAVES_MIN: usize = 2;
+/// Size of a tomb box.
+const TOMB_SIZE: (i32, i32) = (3, 2);
+/// Days a kind of zone waits before the part adds another.
+const ZONE_WAIT_DAYS: u64 = 2;
+/// Food stock (days) under which a farm box is added, if plots are short.
+const FARM_DAYS: u32 = 10;
+
+/// Adults under which Jobs leaves everyone as they are.
+const JOBS_MIN_ADULTS: usize = 4;
+/// Share of the adults kept on hauling first (REVIEW 293 guess).
+const HAULER_PERCENT: usize = 20;
+/// A citizen who takes a labor first at or under this level counts as its
+/// specialist.
+const SPECIALIST_LEVEL: u8 = 2;
+/// Open dig jobs, build sites, farm plots and queued orders one
+/// specialist is asked to cover.
+const MINER_JOBS: usize = 6;
+const BUILDER_SITES: usize = 8;
+const FARMER_PLOTS: usize = 6;
+const CRAFTER_ORDERS: usize = 4;
+
+/// Days of food or drink under which Production sets a standing order.
+const STOCK_DAYS: u32 = 5;
+/// Days of use a standing order for food or drink keeps, and its bounds
+/// (the per-good cap).
+const KEEP_DAYS: u32 = 6;
+const KEEP_MIN: u32 = 10;
+const KEEP_MAX: u32 = 120;
+/// Ammo: below LOW the workshop keeps AMMO_KEEP (also the per-good cap).
+const AMMO_LOW: usize = 20;
+const AMMO_KEEP: u16 = 40;
+/// Cap of a standing order made for an input another bench lacks.
+const INPUT_KEEP_MAX: u32 = 60;
+/// Advice lines about inputs per pass.
+const INPUT_ADVICE_MAX: usize = 2;
+
+impl World {
+    /// Whether this part has a pending or recent action starting with
+    /// `prefix`.
+    fn did_lately(&self, part: AutoPart, prefix: &str, days: u64) -> bool {
+        let since = self.tick.saturating_sub(days * DAY_TICKS);
+        self.auto_pending()
+            .iter()
+            .any(|p| p.part == part && p.label.starts_with(prefix))
+            || self
+                .auto_log()
+                .any(|d| d.part == part && d.tick >= since && d.label.starts_with(prefix))
+    }
+
+    /// A bare floor tile nobody has claimed: no zone, furniture, site,
+    /// tree or hand edit on it.
+    fn floor_is_free(&self, p: Pos, farm: bool) -> bool {
+        let Some(t) = self.map.get(p) else {
+            return false;
+        };
+        t.shape() == Shape::Floor
+            && t.walkable()
+            && t.revealed()
+            && !t.designated()
+            && !self.in_any_zone(p)
+            && !self.is_manual(p)
+            && !self.furniture.contains_key(&p)
+            && !self.mechs.contains_key(&p)
+            && !self.sites.contains_key(&p)
+            && !self.planned_sites.contains_key(&p)
+            && !self.trees.contains_key(&p)
+            && !self.workshops.contains_key(&p)
+            && (!farm || self.crop_for(p).is_some())
+    }
+
+    /// The free box of `size` nearest the core, on the levels citizens
+    /// stand on; boxes touching `beside` come first. The part's area, if
+    /// set, must hold the whole box.
+    fn find_box(
+        &self,
+        cfg: &PartCfg,
+        core: Pos,
+        size: (i32, i32),
+        beside: Option<&BTreeSet<Pos>>,
+        farm: bool,
+        taken: &[Area],
+    ) -> Option<Area> {
+        let mut best: Option<((bool, i64, Pos), Area)> = None;
+        for z in self.site_levels(core) {
+            for (x, y) in window(self, core) {
+                let at = Pos::new(x, y, z);
+                let area = Area::new(at, at.offset(size.0 - 1, size.1 - 1, 0));
+                let inside = cfg
+                    .area
+                    .is_none_or(|a| a.contains(area.min()) && a.contains(area.max()));
+                let free = inside
+                    && area.positions().all(|p| {
+                        self.floor_is_free(p, farm) && !taken.iter().any(|t| t.contains(p))
+                    });
+                if !free {
+                    continue;
+                }
+                let touches = beside.is_some_and(|set| {
+                    area.positions().any(|p| {
+                        [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                            .iter()
+                            .any(|&(dx, dy)| set.contains(&p.offset(dx, dy, 0)))
+                    })
+                });
+                let key = (!touches, distance(at, core), at);
+                if best.as_ref().is_none_or(|(k, _)| key < *k) {
+                    best = Some((key, area));
+                }
+            }
+        }
+        best.map(|(_, area)| area)
+    }
+
+    fn free_graves(&self) -> usize {
+        self.zones
+            .iter()
+            .filter(|(_, z)| z.kind == ZoneKind::Tomb)
+            .flat_map(|(_, z)| z.area.positions())
+            .filter(|p| self.map.walkable(*p) && !self.tombs.contains_key(p))
+            .count()
+    }
+}
+
+/// A box proposal: the commands that make it and take it back.
+fn box_proposal(label: String, area: Area, make: Command, undo: Command) -> Proposal {
+    Proposal {
+        label,
+        at: Some(area.min()),
+        commands: vec![make],
+        undo: vec![undo],
+    }
+}
+
+/// A tomb, stockpile and farm where the needs report asks for one.
+pub(super) fn plan_zones(world: &World, cfg: &PartCfg) -> Vec<Proposal> {
+    let Some(core) = world.colony_core() else {
+        return Vec::new();
+    };
+    let report = world.needs_report();
+    let mut out = Vec::new();
+    let mut taken: Vec<Area> = Vec::new();
+
+    let graves = world.free_graves();
+    if graves < GRAVES_MIN && !world.did_lately(AutoPart::Zones, "Tomb", ZONE_WAIT_DAYS) {
+        let label = format!("Tomb: {graves} graves free");
+        match world.find_box(cfg, core, TOMB_SIZE, None, false, &taken) {
+            Some(area) => {
+                let zone = Some(ZoneKind::Tomb);
+                let make = Command::SetZone { area, zone };
+                let undo = Command::SetZone { area, zone: None };
+                out.push(box_proposal(label, area, make, undo));
+                taken.push(area);
+            }
+            None => out.push(advice(format!("{label}, no room"), None)),
+        }
+    }
+
+    let plain = report
+        .stores
+        .iter()
+        .find(|s| s.tier == StoreTier::Stockpile);
+    let any_store = report.stores.iter().any(|s| s.tiles > 0);
+    let label = match plain {
+        Some(s) if s.tiles > 0 && s.fill_percent >= STORE_FULL => {
+            Some(format!("Stockpile {}% full", s.fill_percent))
+        }
+        _ if !any_store => Some("Stockpile: none".to_string()),
+        _ => None,
+    };
+    if let Some(label) =
+        label.filter(|_| !world.did_lately(AutoPart::Zones, "Stockpile", ZONE_WAIT_DAYS))
+    {
+        match world.find_box(cfg, core, (BOX, BOX), Some(&world.stockpile), false, &taken) {
+            Some(area) => {
+                let make = Command::SetStockpile { area, on: true };
+                let undo = Command::SetStockpile { area, on: false };
+                out.push(box_proposal(label, area, make, undo));
+                taken.push(area);
+            }
+            None => out.push(advice(format!("{label}, no room"), None)),
+        }
+    }
+
+    plan_farm_box(world, cfg, core, &report, &taken, &mut out);
+    out
+}
+
+fn plan_farm_box(
+    world: &World,
+    cfg: &PartCfg,
+    core: Pos,
+    report: &NeedsReport,
+    taken: &[Area],
+    out: &mut Vec<Proposal>,
+) {
+    let plots = world.farms.len();
+    let people = report.beds.people;
+    let short = report.food.days_left.is_none_or(|d| d < FARM_DAYS);
+    if plots >= people || !short || world.did_lately(AutoPart::Zones, "Farm", ZONE_WAIT_DAYS) {
+        return;
+    }
+    let label = format!("Farm: {plots} plots for {people} people");
+    let beside: BTreeSet<Pos> = world.farms.keys().copied().collect();
+    match world.find_box(cfg, core, (BOX, BOX), Some(&beside), true, taken) {
+        Some(area) => {
+            let make = Command::SetFarm { area, on: true };
+            let undo = Command::SetFarm { area, on: false };
+            out.push(box_proposal(label, area, make, undo));
+        }
+        None => out.push(advice(format!("{label}, no farmable room"), None)),
+    }
+}
+
+/// One labor Jobs can hand out, and how many specialists the colony's
+/// work calls for.
+struct Want {
+    labor: Labors,
+    name: &'static str,
+    count: usize,
+}
+
+fn is_specialist(c: &Citizen, labor: Labors) -> bool {
+    c.labors.contains(labor) && c.priority(labor).level() <= SPECIALIST_LEVEL
+}
+
+/// Citizens Jobs may change: adults with no role, no labor edit by hand
+/// and no labor already first. Idle ones and new arrivals come first.
+fn free_citizens(world: &World, adults: &[CitizenId]) -> Vec<CitizenId> {
+    let mut pool: Vec<CitizenId> = adults
+        .iter()
+        .copied()
+        .filter(|&id| {
+            let c = world.citizens.get(id).expect("live");
+            c.roles.is_empty()
+                && !world.is_manual_citizen(id)
+                && LABORS.iter().all(|&l| !is_specialist(c, l))
+        })
+        .collect();
+    pool.sort_by_key(|&id| {
+        let c = world.citizens.get(id).expect("live");
+        (!c.idle(), Reverse(c.joined), id)
+    });
+    pool
+}
+
+/// Hauling first for a share of the adults, and the labors with the most
+/// waiting work get their own specialists.
+pub(super) fn plan_jobs(world: &World, _: &PartCfg) -> Vec<Proposal> {
+    let adults: Vec<CitizenId> = world
+        .citizens
+        .iter()
+        .map(|(id, _)| id)
+        .filter(|&id| world.stage_of(id) == LifeStage::Adult)
+        .collect();
+    let n = adults.len();
+    if n < JOBS_MIN_ADULTS {
+        return Vec::new();
+    }
+    let queued: usize = world
+        .workshops
+        .values()
+        .map(|w| usize::from(w.orders))
+        .sum();
+    let wants = [
+        Want {
+            labor: Labors::HAULING,
+            name: "hauling",
+            count: (n * HAULER_PERCENT).div_ceil(100),
+        },
+        Want {
+            labor: Labors::MINING,
+            name: "mining",
+            count: world.open_jobs().div_ceil(MINER_JOBS).min(n / 4),
+        },
+        Want {
+            labor: Labors::BUILDING,
+            name: "building",
+            count: world.sites.len().div_ceil(BUILDER_SITES).min(n / 4),
+        },
+        Want {
+            labor: Labors::FARMING,
+            name: "farming",
+            count: world.farms.len().div_ceil(FARMER_PLOTS).min(n / 3),
+        },
+        Want {
+            labor: Labors::CRAFTING,
+            name: "crafting",
+            count: queued.div_ceil(CRAFTER_ORDERS).min(n / 4),
+        },
+    ];
+    let mut pool = free_citizens(world, &adults).into_iter();
+    let mut out = Vec::new();
+    for want in &wants {
+        let have = adults
+            .iter()
+            .filter(|&&id| is_specialist(world.citizens.get(id).expect("live"), want.labor))
+            .count();
+        for short in 0..want.count.saturating_sub(have) {
+            let Some(id) = pool.next() else {
+                let left = want.count - have - short;
+                let label = format!("{left} more on {} wanted, nobody free", want.name);
+                out.push(advice(label, None));
+                break;
+            };
+            let c = world.citizens.get(id).expect("live");
+            out.push(Proposal {
+                label: format!("{} takes {} first", world.name_of(id), want.name),
+                at: Some(c.pos),
+                commands: vec![Command::SetLaborPriority {
+                    citizen: id,
+                    labor: want.labor,
+                    priority: Priority::HIGHEST,
+                }],
+                undo: vec![Command::SetLaborPriority {
+                    citizen: id,
+                    labor: want.labor,
+                    priority: c.priority(want.labor),
+                }],
+            });
+        }
+    }
+    out
+}
+
+fn keep_proposal(at: Pos, keep: u16, label: String) -> Proposal {
+    Proposal {
+        label,
+        at: Some(at),
+        commands: vec![Command::SetKeep { at, keep }],
+        undo: vec![Command::SetKeep { at, keep: 0 }],
+    }
+}
+
+/// A standing order at a workshop that makes `row`'s good, when it runs
+/// short; advice when none can.
+fn plan_stock(
+    world: &World,
+    row: &StockRow,
+    what: &str,
+    maker: &str,
+    makes: impl Fn(&Recipe) -> bool,
+    out: &mut Vec<Proposal>,
+) {
+    let Some(days) = row.days_left.filter(|&d| d < STOCK_DAYS) else {
+        return;
+    };
+    let shops: Vec<(&Pos, &Workshop)> = world
+        .workshops
+        .iter()
+        .filter(|(_, w)| makes(&w.recipe()))
+        .collect();
+    if shops.is_empty() {
+        out.push(advice(
+            format!("{days} days of {what} left, no {maker}"),
+            None,
+        ));
+        return;
+    }
+    let keep = (row.used_last_day * KEEP_DAYS).clamp(KEEP_MIN, KEEP_MAX) as u16;
+    if let Some((at, _)) = shops.iter().find(|(_, w)| w.keep == 0) {
+        let label = format!("{days} days of {what} left: keep {keep}");
+        out.push(keep_proposal(**at, keep, label));
+    }
+}
+
+/// A bench with orders and no input, where another bench makes that input.
+fn plan_inputs(world: &World, out: &mut Vec<Proposal>) {
+    let mut advised = 0;
+    let mut asked: BTreeSet<Pos> = BTreeSet::new();
+    for shop in world.workshops.values().filter(|w| w.orders > 0) {
+        let recipe = shop.recipe();
+        if world.stock(recipe.input) >= u32::from(recipe.cost) {
+            continue;
+        }
+        let maker = world.workshops.iter().find(|(at, w)| {
+            let makes = matches!(
+                w.recipe().product,
+                Product::Bulk { material, .. } if material == recipe.input
+            );
+            makes && w.keep == 0 && w.orders == 0 && !asked.contains(*at)
+        });
+        match maker {
+            Some((&at, _)) => {
+                asked.insert(at);
+                let keep = (u32::from(recipe.cost) * u32::from(shop.orders)).min(INPUT_KEEP_MAX);
+                let label = format!("{:?} waits on input: keep {keep}", shop.kind);
+                out.push(keep_proposal(at, keep as u16, label));
+            }
+            None if advised < INPUT_ADVICE_MAX => {
+                advised += 1;
+                let label = format!("{:?} has {} orders and no input", shop.kind, shop.orders);
+                out.push(advice(label, None));
+            }
+            None => {}
+        }
+    }
+}
+
+/// Arrows, and ballista bolts if there is an engine, once a squad or an
+/// engine can use them.
+fn plan_ammo(world: &World, out: &mut Vec<Proposal>) {
+    if world.squads.is_empty() && world.engines.is_empty() {
+        return;
+    }
+    let mut kinds = vec![(ItemKind::Arrow, "arrows")];
+    if !world.engines.is_empty() {
+        kinds.push((ItemKind::BallistaBolt, "bolts"));
+    }
+    for (kind, name) in kinds {
+        let have = world
+            .items
+            .iter()
+            .filter(|(_, i)| i.kind == kind && i.carrier.is_none())
+            .count();
+        if have >= AMMO_LOW {
+            continue;
+        }
+        let makes = |w: &Workshop| w.recipe().product == Product::Item(kind);
+        let shop = world
+            .workshops
+            .iter()
+            .find(|(_, w)| makes(w) && w.keep == 0);
+        if let Some((&at, _)) = shop {
+            let label = format!("{have} {name} left: keep {AMMO_KEEP}");
+            out.push(keep_proposal(at, AMMO_KEEP, label));
+        } else if !world.workshops.values().any(makes) {
+            out.push(advice(
+                format!("{have} {name} left, no bench makes them"),
+                None,
+            ));
+        }
+    }
+}
+
+/// Standing orders for food, drink, inputs and ammo.
+pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
+    let report = world.needs_report();
+    let mut out = Vec::new();
+    let drink = |r: &Recipe| match r.product {
+        Product::Brew { .. } => true,
+        Product::Bulk { material, .. } => Need::Thirst.relief().contains(&material),
+        Product::Item(_) => false,
+    };
+    let food = |r: &Recipe| {
+        matches!(
+            r.product,
+            Product::Bulk { material, .. }
+                if Need::Hunger.relief().contains(&material) && material != r.input
+        )
+    };
+    plan_stock(world, &report.drink, "drink", "brewery", drink, &mut out);
+    plan_stock(world, &report.food, "food", "kitchen", food, &mut out);
+    plan_inputs(world, &mut out);
+    plan_ammo(world, &mut out);
+    out
+}

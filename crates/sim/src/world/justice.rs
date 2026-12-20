@@ -134,7 +134,7 @@ impl World {
             .is_some_and(|(_, z)| z.kind == ZoneKind::Jail)
     }
 
-    fn name_of(&self, cid: CitizenId) -> String {
+    pub(super) fn name_of(&self, cid: CitizenId) -> String {
         let Some(c) = self.citizens.get(cid) else {
             return "Someone".to_string();
         };
