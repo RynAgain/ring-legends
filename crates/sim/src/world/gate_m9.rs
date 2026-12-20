@@ -616,6 +616,23 @@ fn mark_of(w: &World, cid: CitizenId) -> RingMark {
 }
 
 #[test]
+fn only_the_wearer_can_take_the_ring_off() {
+    let (mut w, cid) = ringed();
+    let other = crate::world::testkit::citizen(&mut w, 8, 5);
+    put_on(&mut w, cid);
+    w.take_off_ring(other);
+    assert_eq!(
+        w.the_one.wearer,
+        Some(cid),
+        "a bystander cannot take it off"
+    );
+    assert!(w.citizens.get(cid).unwrap().skills.ring_labor().is_some());
+    w.take_off_ring(cid);
+    assert_eq!(w.the_one.wearer, None);
+    assert!(w.citizens.get(cid).unwrap().skills.ring_labor().is_none());
+}
+
+#[test]
 fn there_is_one_ring_and_it_cannot_lie_in_a_wall() {
     let (mut w, _) = ringed();
     assert!(w.place_the_one(at(6, 5)).is_none(), "a second ring");
@@ -1450,6 +1467,23 @@ mod keepers_and_masters {
     }
 
     #[test]
+    fn a_keeper_needs_arcane_at_the_top_only_when_gifted() {
+        let (mut w, cid) = ringed();
+        assert!(!w.has_aptitude(cid));
+        w.citizens.get_mut(cid).unwrap().skills.max_crafts();
+        put_on(&mut w, cid);
+        assert!(w.is_keeper(cid), "no gift, no arcane needed");
+        let mut g = hall_for(true);
+        let gid = g.add_citizen(at(5, 5), Some(0));
+        assert!(g.has_aptitude(gid));
+        g.citizens.get_mut(gid).unwrap().skills.max_crafts();
+        g.place_the_one(at(5, 5)).expect("a ring");
+        put_on(&mut g, gid);
+        assert_eq!(g.the_one.wearer, Some(gid));
+        assert!(!g.is_keeper(gid), "gifted but arcane not at the top");
+    }
+
+    #[test]
     fn an_unmaxed_or_unworn_citizen_is_no_keeper() {
         let (mut w, cid) = ringed();
         assert!(!w.is_keeper(cid), "not worn");
@@ -1591,7 +1625,7 @@ mod curses_and_rot {
     use super::super::fight::tests::scene;
     use super::{at, cast, caster, hall_for, happened};
     use crate::arcane::{ROT, SpellId, WARDINGS};
-    use crate::{Command, DAY_TICKS, Death, Happened, Pos, World};
+    use crate::{DAY_TICKS, Death, Happened, Pos, World};
 
     fn cursed(w: &mut World, kind: CurseKind) -> super::CitizenId {
         let cid = crate::world::testkit::citizen(w, 5, 5);
@@ -1853,6 +1887,17 @@ mod curses_and_rot {
         let f = (0..w.world_map.factions.len())
             .find(|&f| w.pressure_on(f as crate::FactionId) != 0)
             .unwrap();
+        let warren = (0..w.world_map.factions.len())
+            .find(|&g| g != near && !w.world_map.factions[g].towns.is_empty())
+            .unwrap();
+        w.world_map.factions[warren].folk = crate::Folk::Goblin;
+        let wt = w.world_map.factions[warren].towns[0];
+        w.world_map.days_away[usize::from(wt)] = Some(1);
+        assert_eq!(
+            w.pressure_on(warren as crate::FactionId),
+            0,
+            "a warren a day away still feels no pressure"
+        );
         let before = w.world_map.standing[f];
         w.tick = 3 * DAY_TICKS;
         w.run_curses();
@@ -1869,7 +1914,6 @@ mod curses_and_rot {
         assert_eq!(w.cast_corruption(WARDINGS, 0, 0), 0);
         assert_eq!(w.cast_corruption(WARDINGS, 3, 0), 3);
         assert_eq!(w.cast_corruption(WARDINGS, 0, 90), 1);
-        let _ = Command::AddSquad;
     }
 }
 
@@ -1954,6 +1998,22 @@ mod picks_and_axes {
             "skipped 'Mine': no pick available"
         );
         assert!(w.lacks_tool(ItemKind::Pick));
+    }
+
+    #[test]
+    fn the_no_pick_reason_clears_when_the_digging_is_called_off() {
+        let mut w = yard(1);
+        only_labor(&mut w, Labors::MINING);
+        dig(&mut w);
+        run(&mut w, 200);
+        let cid = citizen_ids(&w)[0];
+        assert_eq!(w.citizens.get(cid).unwrap().skipped, Some(Skipped::NoPick));
+        w.submit(Command::CancelDesignation {
+            area: Area::new(Pos::new(0, 0, S - 4), Pos::new(40, 40, S)),
+        });
+        w.apply_pending();
+        run(&mut w, 100);
+        assert!(w.citizens.get(cid).unwrap().skipped.is_none());
     }
 
     #[test]
@@ -2634,3 +2694,12 @@ mod forge_tiers {
 }
 
 type Edit = (&'static str, Box<dyn Fn(&mut World)>);
+
+#[test]
+fn aptitude_is_one_in_thirty_exactly_for_a_known_seed() {
+    let count = (0..60_000u32)
+        .filter(|&p| crate::has_aptitude(7, p))
+        .count();
+    assert_eq!(crate::APTITUDE_ONE_IN, 30);
+    assert_eq!(count, 1_959, "the odds for this seed are pinned");
+}

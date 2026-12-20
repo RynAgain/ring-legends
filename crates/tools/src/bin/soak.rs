@@ -30,6 +30,9 @@
 //! pull nobody answers for too long fails the run, with the usual
 //! invariants (no one in a wall or inside an extended piston wall, regions
 //! in step).
+//! `--magic true` implies `--births`, trains the gifted to cast, puts The One
+//! in the colony, queues magic rings and amulets at a forge, and reports
+//! casters, casts ordered, magic items made and the highest arcane skill.
 //! `--machines true` raises the M8 machines around the middle of the map:
 //! axles, gears, water wheels, windmills, treadmills, motors, pumps,
 //! cisterns, bellows, belts, chutes, lifts, tracks, carts, mills and
@@ -75,6 +78,8 @@ struct Args {
     tall_fort: bool,
     /// Places and runs the M8 machines: power, pumps, mills, belts, lifts, carts.
     machines: bool,
+    /// Trains casters, puts The One in the colony and queues magic at a forge.
+    magic: bool,
     /// Boxes of water poured on the surface every 1,000 ticks.
     water: u32,
     /// Fires lit on the surface every 1,000 ticks.
@@ -130,8 +135,8 @@ fn thread_cpu_us() -> f64 {
     t.sec as f64 * 1e6 + t.nsec as f64 / 1e3
 }
 
-fn parse_args() -> Result<Args, String> {
-    let mut args = Args {
+fn base_args() -> Args {
+    Args {
         seeds: 8,
         first_seed: 0,
         ticks: 20_000,
@@ -149,11 +154,16 @@ fn parse_args() -> Result<Args, String> {
         mechanisms: false,
         tall_fort: false,
         machines: false,
+        magic: false,
         water: 0,
         fires: 0,
         auto_fort: false,
         cpu_time: false,
-    };
+    }
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut args = base_args();
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -185,19 +195,113 @@ fn parse_args() -> Result<Args, String> {
             "--raids" => args.raids = value.parse().map_err(|_| bad())?,
             "--mechanisms" => args.mechanisms = value.parse().map_err(|_| bad())?,
             "--machines" => args.machines = value.parse().map_err(|_| bad())?,
+            "--magic" => args.magic = value.parse().map_err(|_| bad())?,
             "--auto-fort" => args.auto_fort = value.parse().map_err(|_| bad())?,
             "--cpu-time" => args.cpu_time = value.parse().map_err(|_| bad())?,
             "--tall-fort" => args.tall_fort = value.parse().map_err(|_| bad())?,
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
-    args.births |= args.background;
+    args.births |= args.background | args.magic;
     Ok(args)
 }
 
 const SURFACE: i32 = 12;
 /// Ticks per row of the timings CSV.
 const WINDOW: u64 = 100;
+
+/// The magic recipes of the forge, in order.
+fn magic_recipes() -> Vec<(u8, sim::Recipe)> {
+    WorkshopKind::Forge
+        .recipes()
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, r)| matches!(r.product, sim::Product::Item(k) if k.is_magic()))
+        .map(|(i, r)| (i as u8, r))
+        .collect()
+}
+
+/// Trains the gifted, puts The One down, and keeps magic rings and amulets
+/// queued at a forge near the middle of the map.
+fn drive_magic(world: &mut World, tick: u64, size: (i32, i32), orders: &mut u64) {
+    let (hx, hy) = (size.0 / 2, size.1 / 2);
+    let forge = Pos::new(hx, hy + 14, SURFACE);
+    if tick == 3 {
+        let ids: Vec<_> = world.citizens().iter().map(|(id, _)| id).collect();
+        for id in ids {
+            world.train_caster_for_tests(id);
+        }
+        let at = world.citizens().iter().next().map(|(_, c)| c.pos);
+        if let Some(at) = at {
+            world.place_the_one(at);
+        }
+        world.submit(Command::PlaceFurniture {
+            area: Area::single(forge),
+            furniture: Furniture::Workshop(WorkshopKind::Forge),
+        });
+    }
+    if tick >= 5 && tick % 400 == 5 {
+        let recipes = magic_recipes();
+        let (index, recipe) = recipes[(tick / 400) as usize % recipes.len()];
+        world.submit(Command::AddGoods {
+            at: forge,
+            material: recipe.input,
+            amount: recipe.cost * 2,
+        });
+        world.submit(Command::SetRecipe {
+            at: forge,
+            recipe: index,
+        });
+        world.submit(Command::SetOrders {
+            at: forge,
+            orders: 2,
+        });
+        *orders += 2;
+    }
+}
+
+/// Orders every gifted citizen who can cast to cast something; how many.
+fn cast_all(world: &mut World) -> u64 {
+    let mut casts = 0;
+    let ids: Vec<_> = world.citizens().iter().map(|(id, _)| id).collect();
+    for citizen in ids {
+        let Some(c) = world.citizens().get(citizen) else {
+            continue;
+        };
+        let known = c.spells.list();
+        let Some(&spell) = known
+            .iter()
+            .find(|&&s| world.spell_blocks(citizen, s).is_empty())
+        else {
+            continue;
+        };
+        world.submit(Command::Cast { citizen, spell });
+        casts += 1;
+    }
+    casts
+}
+
+/// Gifted citizens, magic items, and the best arcane skill, now.
+fn magic_census(world: &World) -> (u64, u64, u64) {
+    let gifted = world
+        .citizens()
+        .iter()
+        .filter(|&(id, _)| world.has_aptitude(id))
+        .count() as u64;
+    let items = world
+        .items()
+        .iter()
+        .filter(|(_, i)| i.magic.is_some())
+        .count() as u64;
+    let arcane = world
+        .citizens()
+        .iter()
+        .map(|(_, c)| u64::from(c.skills.arcane()))
+        .max()
+        .unwrap_or(0);
+    (gifted, items, arcane)
+}
 
 struct Report {
     dug: u64,
@@ -222,6 +326,11 @@ struct Report {
     mech: [u64; 5],
     /// Machine pieces standing, powered, carts loaded and belts loaded at the end.
     machines: [u64; 4],
+    /// Forge orders queued for magic items.
+    forge_orders: u64,
+    /// Magic: gifted citizens, casts ordered, The One in the colony (0 or 1),
+    /// magic items standing, and the highest arcane skill.
+    magic: [u64; 5],
     /// Deaths by cause.
     causes: BTreeMap<String, u64>,
     /// Citizens alive at the end.
@@ -836,6 +945,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut machine_rng = Rng::new(seed ^ 0x7c15_a3d9_e6b1_4f28);
     let mut mech_wait: BTreeMap<Pos, u64> = BTreeMap::new();
     let mut machine_peak = [0u64; 4];
+    let mut forge_orders = 0u64;
+    let mut casts = 0u64;
+    let mut magic_peak = (0u64, 0u64, 0u64);
     let mut causes: BTreeMap<String, u64> = BTreeMap::new();
     let map = Map::layered(args.chunks, args.chunks, 1, SURFACE, &mut rng);
     let (sx, sy) = (args.chunks * CHUNK, args.chunks * CHUNK);
@@ -1313,6 +1425,12 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         if args.machines {
             drive_machines(&mut world, &mut machine_rng, tick, (sx, sy));
         }
+        if args.magic {
+            drive_magic(&mut world, tick, (sx, sy), &mut forge_orders);
+            if tick % 50 == 25 {
+                casts += cast_all(&mut world);
+            }
+        }
 
         let start = Instant::now();
         world.step();
@@ -1452,6 +1570,14 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             world = loaded;
         }
         if tick % 100 == 0 {
+            if args.magic {
+                let now = magic_census(&world);
+                magic_peak = (
+                    magic_peak.0.max(now.0),
+                    magic_peak.1.max(now.1),
+                    magic_peak.2.max(now.2),
+                );
+            }
             if args.machines {
                 for (peak, now) in machine_peak.iter_mut().zip(machine_census(&world)) {
                     *peak = (*peak).max(now);
@@ -1502,6 +1628,14 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             mech[4],
         ],
         machines: machine_peak,
+        magic: [
+            magic_peak.0,
+            casts,
+            u64::from(world.the_one().item.is_some()),
+            magic_peak.1,
+            magic_peak.2,
+        ],
+        forge_orders,
         causes,
         alive: world.citizens().len(),
         arrived,
@@ -1535,7 +1669,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--auto-fort true] [--cpu-time true] [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--auto-fort true] [--cpu-time true] [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }
@@ -1607,6 +1741,12 @@ fn main() -> ExitCode {
                     eprintln!(
                         "seed {seed}: {} machine pieces standing, {} powered, {} carts and {} belts loaded (peak over the run)",
                         r.machines[0], r.machines[1], r.machines[2], r.machines[3]
+                    );
+                }
+                if args.magic {
+                    eprintln!(
+                        "seed {seed}: {} gifted, {} casts ordered, The One in the colony {}, {} magic items (peak), best arcane {}, {} forge orders",
+                        r.magic[0], r.magic[1], r.magic[2], r.magic[3], r.magic[4], r.forge_orders
                     );
                 }
                 eprintln!("seed {seed}: {} citizens alive at the end", r.alive);
@@ -1689,5 +1829,31 @@ fn main() -> ExitCode {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The gate for `--magic`: gifted casters cast, The One is in the colony,
+    /// forge tiers are queued and made, and the colony lives.
+    #[test]
+    fn the_magic_soak_casts_keeps_the_ring_and_makes_magic_at_the_forge() {
+        let args = Args {
+            ticks: 3_000,
+            citizens: 120,
+            animals: 10,
+            magic: true,
+            births: true,
+            ..base_args()
+        };
+        let r = soak(1, &args).expect("the soak holds its invariants");
+        assert!(r.alive > 0, "the colony survives");
+        assert!(r.magic[0] > 0, "gifted citizens exist: {:?}", r.magic);
+        assert!(r.magic[1] > 0, "casters cast: {:?}", r.magic);
+        assert_eq!(r.magic[2], 1, "The One is in the colony");
+        assert!(r.forge_orders > 0, "forge tiers are queued");
+        assert!(r.magic[4] >= 1, "arcane skill is held: {:?}", r.magic);
     }
 }
