@@ -2,10 +2,10 @@
 //! machines running. The ones that only need the public interface are in
 //! `tests/gate_m8.rs`.
 
+use super::PRISON_DAYS;
 use super::fight::tests::{M, Z, scene};
 use super::mechanism::{Held, TRAP_RESET, TRAP_SPENT};
 use super::{Furniture, Mech, MechKind, World};
-use super::PRISON_DAYS;
 use crate::{Area, Command, DAY_TICKS, Pos, ZoneKind, material};
 
 fn at(x: i32, y: i32) -> Pos {
@@ -145,7 +145,10 @@ mod signals {
         let sensor_off = Pos::new(M + 1, M + 5, Z);
         mech(&mut w, sensor_off, MechKind::StockpileSensor);
         poll(&mut w);
-        assert!(!sensor_on(&w, sensor_off), "pointed at nothing it stays off");
+        assert!(
+            !sensor_on(&w, sensor_off),
+            "pointed at nothing it stays off"
+        );
         assert_eq!(w.sensor_reason(sensor_off), "no stockpile is linked");
     }
 
@@ -303,10 +306,7 @@ mod traps2 {
         jail(&mut w, Area::new(at(M + 6, M + 6), at(M + 7, M + 6)));
         w.spring_traps();
         assert_eq!(w.raiders.len(), 0, "the raider is out of the fight");
-        assert!(matches!(
-            w.trap_at(on).unwrap().held,
-            Some(Held::Raider(_))
-        ));
+        assert!(matches!(w.trap_at(on).unwrap().held, Some(Held::Raider(_))));
         assert_eq!(w.trap_status(on), "Holding a catch");
         for _ in 0..1500 {
             w.step();
@@ -319,7 +319,10 @@ mod traps2 {
         assert!(w.cell_is_jail(cell));
         assert!(w.trap_at(on).unwrap().held.is_none());
         let until = w.prisoners()[0].until;
-        assert!(until > w.tick + (PRISON_DAYS - 1) * DAY_TICKS, "days are served from now");
+        assert!(
+            until > w.tick + (PRISON_DAYS - 1) * DAY_TICKS,
+            "days are served from now"
+        );
         assert!(until <= w.tick + PRISON_DAYS * DAY_TICKS);
     }
 
@@ -348,8 +351,7 @@ mod traps2 {
                 break;
             }
         }
-        let cells: std::collections::BTreeSet<Pos> =
-            w.prisoners().iter().map(|c| c.cell).collect();
+        let cells: std::collections::BTreeSet<Pos> = w.prisoners().iter().map(|c| c.cell).collect();
         assert_eq!(w.prisoners().len(), 2);
         assert_eq!(cells.len(), 2);
     }
@@ -461,7 +463,10 @@ mod traps2 {
         }
         assert_eq!(w.trap_status(on), "Ready");
         w.fire_trap(on);
-        assert!(health(&w).iter().zip(&before).all(|(a, b)| a < b), "both hurt");
+        assert!(
+            health(&w).iter().zip(&before).all(|(a, b)| a < b),
+            "both hurt"
+        );
         assert!(!w.trap_at(on).unwrap().stone);
         assert_eq!(w.piles().get(&on).map(|p| p.amount), Some(1));
         assert_eq!(w.trap_at(on).unwrap().ready_at, w.tick + TRAP_RESET);
@@ -488,7 +493,10 @@ mod traps2 {
             w.raiders.get(id).is_none_or(|r| r.health() < before),
             "three swings hurt or kill"
         );
-        assert!(w.trap_at(on).unwrap().arm.is_none(), "the last use broke it");
+        assert!(
+            w.trap_at(on).unwrap().arm.is_none(),
+            "the last use broke it"
+        );
         assert_eq!(w.trap_at(on).unwrap().ready_at, w.tick + TRAP_RESET);
         assert_eq!(w.trap_status(on), "Nothing to load");
     }
@@ -615,7 +623,10 @@ mod heat {
             skies.insert(w.temperature_at(sky));
             cellars.insert(w.temperature_at(cellar));
         }
-        assert!(skies.len() > 1, "the day's weather moves the sky: {skies:?}");
+        assert!(
+            skies.len() > 1,
+            "the day's weather moves the sky: {skies:?}"
+        );
         assert_eq!(cellars.len(), 1, "the cellar never moves: {cellars:?}");
     }
 
@@ -635,7 +646,10 @@ mod heat {
     #[test]
     fn a_cold_pile_rots_on_every_other_pass_only() {
         let (warm, cold) = (rotted(30), rotted(0));
-        assert!(cold > warm + 10, "a cellar keeps food: {cold} against {warm}");
+        assert!(
+            cold > warm + 10,
+            "a cellar keeps food: {cold} against {warm}"
+        );
     }
 
     #[test]
@@ -782,7 +796,9 @@ mod conveyors {
     fn arrival(w: &mut World, to: Pos, max: u32) -> Option<u32> {
         (1..=max).find(|_| {
             step(w);
-            w.piles.get(&to).is_some_and(|p| p.amount > 0 && p.material == material::STONE)
+            w.piles
+                .get(&to)
+                .is_some_and(|p| p.amount > 0 && p.material == material::STONE)
         })
     }
 
@@ -798,7 +814,10 @@ mod conveyors {
         let full = timed(0).expect("arrives");
         assert!((30..=45).contains(&full), "3 belts at 10 ticks: {full}");
         let short = timed(5).expect("arrives, slowly");
-        assert!(short > full + 10, "short power slows the belt: {full} -> {short}");
+        assert!(
+            short > full + 10,
+            "short power slows the belt: {full} -> {short}"
+        );
     }
 
     #[test]
@@ -814,7 +833,11 @@ mod conveyors {
         for _ in 0..300 {
             w.step();
         }
-        assert!(w.piles.get(&at(6, 6)).is_none_or(|p| p.material != material::STONE));
+        assert!(
+            w.piles
+                .get(&at(6, 6))
+                .is_none_or(|p| p.material != material::STONE)
+        );
         assert_eq!(w.belt_loads[&at(3, 6)].amount, 5);
         let mut w = yard(0);
         put(&mut w, at(9, 9), Furniture::Chute);
@@ -884,7 +907,11 @@ mod conveyors {
 
     fn bench(orders: u16) -> World {
         let mut w = yard(0);
-        put(&mut w, at(6, 6), Furniture::Workshop(WorkshopKind::Millstone));
+        put(
+            &mut w,
+            at(6, 6),
+            Furniture::Workshop(WorkshopKind::Millstone),
+        );
         w.submit(Command::SetRecipe {
             at: at(6, 6),
             recipe: 0,
@@ -962,7 +989,11 @@ mod conveyors {
         assert_eq!(back.belt_loads, w.belt_loads);
         assert_eq!(back.state_hash(), w.state_hash());
         let empty = yard(0);
-        assert_ne!(empty.state_hash(), w.state_hash(), "the load is in the hash");
+        assert_ne!(
+            empty.state_hash(),
+            w.state_hash(),
+            "the load is in the hash"
+        );
     }
 
     fn food_in(w: &World, corner: Pos) -> u32 {
@@ -1033,7 +1064,10 @@ mod conveyors {
         });
         w.apply_pending();
         let (_, z) = w.zone_at(at(7, 7)).unwrap();
-        assert_eq!(z.priority, 2, "a tile outside any warehouse changes nothing");
+        assert_eq!(
+            z.priority, 2,
+            "a tile outside any warehouse changes nothing"
+        );
     }
 
     #[test]
@@ -1347,7 +1381,10 @@ mod carts {
 
     #[test]
     fn a_rolling_cart_cuts_a_raider_in_its_way_and_leaves_one_off_the_track_alone() {
-        assert!(raider_hurt_after_cart(true), "the cart rolled onto the raider");
+        assert!(
+            raider_hurt_after_cart(true),
+            "the cart rolled onto the raider"
+        );
         assert!(!raider_hurt_after_cart(false), "nobody else was there");
     }
 }

@@ -1,8 +1,8 @@
 //! Milestone-gate checks for M8: power, pressure, signals, pumps, mills,
 //! temperature, conveyors, traps, lifts and carts, and the m8fix follow-ups.
 use sim::{
-    Area, Command, DigKind, DigOrder, Furniture, Map, MechKind, Pos, Rng, Shape, Tile, World,
-    WorkshopKind, material,
+    Area, Command, DigKind, DigOrder, Furniture, Map, MechKind, Pos, Rng, Shape, Tile,
+    WorkshopKind, World, material,
 };
 
 const Z: i32 = 10;
@@ -362,7 +362,10 @@ mod pressure {
         });
         run(&mut w, 700);
         assert!(w.pipe_wet(at(4, 4)) && w.pipe_wet(at(5, 4)), "upstream wet");
-        assert!(!w.pipe_wet(at(7, 4)) && !w.pipe_wet(at(8, 4)), "downstream dry");
+        assert!(
+            !w.pipe_wet(at(7, 4)) && !w.pipe_wet(at(8, 4)),
+            "downstream dry"
+        );
         assert_eq!(w.water_depth(at(6, 4)), 0, "no water in the shut gate");
         w.submit(Command::SetGate {
             at: at(6, 4),
@@ -375,13 +378,19 @@ mod pressure {
     #[test]
     fn a_shut_grate_door_and_hatch_bar_walkers_and_unlocking_frees_them() {
         let mut w = yard_with(|m| {
-            m.set(at(9, 9), Tile::new(material::STONE, Shape::Stair).with_revealed(true));
+            m.set(
+                at(9, 9),
+                Tile::new(material::STONE, Shape::Stair).with_revealed(true),
+            );
         });
         mech(&mut w, at(5, 5), MechKind::Grate);
         mech(&mut w, at(6, 5), MechKind::Door);
         mech(&mut w, at(9, 9), MechKind::Hatch);
         mech(&mut w, at(7, 7), MechKind::Hatch);
-        assert!(w.mechanisms().get(&at(7, 7)).is_none(), "a hatch needs a stair");
+        assert!(
+            w.mechanisms().get(&at(7, 7)).is_none(),
+            "a hatch needs a stair"
+        );
         for p in [at(5, 5), at(6, 5), at(9, 9)] {
             assert!(!w.barred(p));
             w.submit(Command::SetGate { at: p, shut: true });
@@ -509,8 +518,15 @@ mod pumps {
     fn pumpyard(piece: Furniture, extra: i32, wall: bool) -> World {
         let mut w = yard_with(|m| {
             for x in 3..9 {
-                let shape = if wall && x == 3 { Shape::Wall } else { Shape::Floor };
-                m.set(at(x, 4).up(), Tile::new(material::STONE, shape).with_revealed(true));
+                let shape = if wall && x == 3 {
+                    Shape::Wall
+                } else {
+                    Shape::Floor
+                };
+                m.set(
+                    at(x, 4).up(),
+                    Tile::new(material::STONE, shape).with_revealed(true),
+                );
             }
         });
         put(&mut w, at(2, 5), Furniture::WaterWheel);
@@ -591,10 +607,16 @@ mod pumps {
             mech(&mut w, above(x), MechKind::PlumbPipe);
         }
         run(&mut w, 300);
-        assert!((4..=6).all(|x| !w.pipe_wet(above(x))), "an empty cistern gives none");
+        assert!(
+            (4..=6).all(|x| !w.pipe_wet(above(x))),
+            "an empty cistern gives none"
+        );
         wet_run(&mut w, 400);
         assert!((4..=6).all(|x| w.pipe_wet(above(x))));
-        assert!(w.irrigated(above(7)), "a plot beside the wet end is watered");
+        assert!(
+            w.irrigated(above(7)),
+            "a plot beside the wet end is watered"
+        );
         assert!(!w.irrigated(above(8)));
     }
 
@@ -717,7 +739,11 @@ mod mills {
 
     fn milled(len: i32) -> Option<u64> {
         let mut w = powered(len);
-        put(&mut w, at(3, 6), Furniture::Workshop(WorkshopKind::Millstone));
+        put(
+            &mut w,
+            at(3, 6),
+            Furniture::Workshop(WorkshopKind::Millstone),
+        );
         goods(&mut w, material::SUNROOT, 2);
         order(&mut w, at(3, 6), 0, 1);
         until(&mut w, 600, flour)
@@ -738,7 +764,11 @@ mod mills {
     #[test]
     fn a_millstone_with_no_power_never_works_and_says_why() {
         let mut w = yard();
-        put(&mut w, at(3, 6), Furniture::Workshop(WorkshopKind::Millstone));
+        put(
+            &mut w,
+            at(3, 6),
+            Furniture::Workshop(WorkshopKind::Millstone),
+        );
         run(&mut w, 12);
         assert_eq!(w.power_info(at(3, 6)).unwrap().why, "No axle");
         put(&mut w, at(3, 5), Furniture::Axle);
@@ -755,7 +785,11 @@ mod mills {
     #[test]
     fn a_powered_shop_with_no_orders_or_no_input_says_so() {
         let mut w = powered(1);
-        put(&mut w, at(3, 6), Furniture::Workshop(WorkshopKind::Millstone));
+        put(
+            &mut w,
+            at(3, 6),
+            Furniture::Workshop(WorkshopKind::Millstone),
+        );
         for _ in 0..40 {
             wet_step(&mut w);
         }
@@ -770,7 +804,11 @@ mod mills {
     #[test]
     fn a_trip_hammer_never_makes_better_than_fine() {
         let mut w = powered(1);
-        put(&mut w, at(3, 6), Furniture::Workshop(WorkshopKind::TripHammer));
+        put(
+            &mut w,
+            at(3, 6),
+            Furniture::Workshop(WorkshopKind::TripHammer),
+        );
         goods(&mut w, material::METAL, 30);
         order(&mut w, at(3, 6), 0, 10);
         let mut made = 0;
@@ -793,9 +831,7 @@ mod mills {
         put(&mut w, at(3, 6), Furniture::Workshop(WorkshopKind::Quern));
         goods(&mut w, material::SUNROOT, 2);
         order(&mut w, at(3, 6), 0, 1);
-        let done = |e: &Event| {
-            matches!(e, Event::Crafted { material, amount: 1, .. } if *material == material::FLOUR)
-        };
+        let done = |e: &Event| matches!(e, Event::Crafted { material, amount: 1, .. } if *material == material::FLOUR);
         let t = until(&mut w, 1500, done).expect("a hand makes flour");
         assert!(t > 100, "a hand takes its 120 ticks: {t}");
         assert!(!WorkshopKind::Quern.powered());
@@ -827,19 +863,29 @@ mod mills {
         let plain = forged(false);
         let blown = forged(true);
         assert!(blown < plain, "{blown} against {plain}");
-        assert!(plain - blown >= 15, "a third of the work is saved: {blown} vs {plain}");
+        assert!(
+            plain - blown >= 15,
+            "a third of the work is saved: {blown} vs {plain}"
+        );
         let mut w = long_line();
         put(&mut w, at(8, 6), Furniture::Bellows);
         for _ in 0..30 {
             wet_step(&mut w);
         }
-        assert_eq!(w.power_info(at(8, 6)).unwrap().why, "No forge or smelter beside");
+        assert_eq!(
+            w.power_info(at(8, 6)).unwrap().why,
+            "No forge or smelter beside"
+        );
     }
 
     #[test]
     fn a_millstone_mid_order_survives_a_save_and_finishes_the_same() {
         let mut w = powered(1);
-        put(&mut w, at(3, 6), Furniture::Workshop(WorkshopKind::Millstone));
+        put(
+            &mut w,
+            at(3, 6),
+            Furniture::Workshop(WorkshopKind::Millstone),
+        );
         goods(&mut w, material::SUNROOT, 2);
         order(&mut w, at(3, 6), 0, 1);
         for _ in 0..25 {
@@ -893,8 +939,15 @@ mod temperature {
             assert_eq!(w.temperature_at(cellar), steady, "the cellar never moves");
             sky_seen.insert(w.temperature_at(sky));
         }
-        assert_eq!(sky_seen.len(), 1, "no climate here, so one mild day: {sky_seen:?}");
-        assert!(steady < *sky_seen.iter().next().unwrap(), "a cellar is cooler than the day");
+        assert_eq!(
+            sky_seen.len(),
+            1,
+            "no climate here, so one mild day: {sky_seen:?}"
+        );
+        assert!(
+            steady < *sky_seen.iter().next().unwrap(),
+            "a cellar is cooler than the day"
+        );
     }
 
     #[test]
@@ -908,12 +961,17 @@ mod temperature {
         let p = at(8, 8);
         assert_eq!(busy.temperature_at(p), bare.temperature_at(p) + 6);
         assert_eq!(idle.temperature_at(p), bare.temperature_at(p));
-        assert_eq!(busy.temperature_at(Pos::new(8, 8, Z - 1)), bare.temperature_at(Pos::new(8, 8, Z - 1)));
+        assert_eq!(
+            busy.temperature_at(Pos::new(8, 8, Z - 1)),
+            bare.temperature_at(Pos::new(8, 8, Z - 1))
+        );
     }
 
     #[test]
     fn sources_in_one_chunk_never_add_more_than_forty_degrees() {
-        let tiles: Vec<Pos> = (0..5).flat_map(|x| (0..5).map(move |y| at(x + 5, y + 5))).collect();
+        let tiles: Vec<Pos> = (0..5)
+            .flat_map(|x| (0..5).map(move |y| at(x + 5, y + 5)))
+            .collect();
         let build = |forges: i32, magma: bool| {
             let mut w = yard();
             for i in 0..forges {
@@ -943,7 +1001,10 @@ mod temperature {
         run(&mut w, 150);
         let back = World::load_bytes(&w.save_bytes()).unwrap();
         for z in [Z - 1, Z] {
-            assert_eq!(back.temperature_at(at(3, 3).offset(0, 0, z - Z)), w.temperature_at(at(3, 3).offset(0, 0, z - Z)));
+            assert_eq!(
+                back.temperature_at(at(3, 3).offset(0, 0, z - Z)),
+                w.temperature_at(at(3, 3).offset(0, 0, z - Z))
+            );
         }
         assert_eq!(back.state_hash(), w.state_hash());
     }
@@ -973,7 +1034,10 @@ mod temperature {
                 on: true,
             });
             w.step();
-            if w.events().iter().any(|e| matches!(e, Event::ItemMade { .. })) {
+            if w.events()
+                .iter()
+                .any(|e| matches!(e, Event::ItemMade { .. }))
+            {
                 return t;
             }
         }
