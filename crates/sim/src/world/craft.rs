@@ -1453,6 +1453,7 @@ mod tests {
             allowed: allowed.iter().copied().collect(),
             low,
             high,
+            arcane: false,
         }
     }
 
