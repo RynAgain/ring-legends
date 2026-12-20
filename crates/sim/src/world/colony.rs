@@ -447,40 +447,62 @@ mod tests {
 
     #[test]
     fn pairing_is_a_chance_spread_over_the_days_of_a_year() {
-        let mut w = crate::world::fight::tests::scene(13, 0);
-        let here: Vec<_> = w.citizens.iter().filter_map(|(_, c)| c.person).collect();
-        for &p in &here {
-            if let Some(q) = w.people.get(p).partner
-                && !here.contains(&q)
-            {
+        const TRIALS: u64 = 60;
+        let widowed_world = || {
+            let mut w = crate::world::fight::tests::scene(13, 0);
+            let here: Vec<_> = w.citizens.iter().filter_map(|(_, c)| c.person).collect();
+            for &p in &here {
+                if let Some(q) = w.people.get(p).partner
+                    && !here.contains(&q)
+                {
+                    w.people.end(q, crate::Gone::Died);
+                }
+            }
+            let widowed: Vec<_> = here
+                .iter()
+                .filter_map(|&p| w.people.get(p).partner)
+                .enumerate()
+                .filter(|&(i, _)| i == 0 || i == 2)
+                .map(|(_, q)| q)
+                .collect();
+            for q in widowed {
                 w.people.end(q, crate::Gone::Died);
             }
+            w
+        };
+        let paired = |w: &World| w.events.iter().any(|e| matches!(e, Event::Paired { .. }));
+        let (mut soon, mut within, mut late) = (0, 0, 0);
+        for seed in 0..TRIALS {
+            let mut w = widowed_world();
+            let singles = w
+                .citizens
+                .iter()
+                .filter(|(_, c)| c.person.is_some_and(|p| w.people.single(p)))
+                .count();
+            assert!(singles >= 2, "two were widowed, {singles} single");
+            let mut rng = Rng::new(seed);
+            for day in 0..300 {
+                w.live_together(&mut rng);
+                if paired(&w) {
+                    if day < 3 {
+                        soon += 1;
+                    }
+                    if day >= 30 {
+                        late += 1;
+                    }
+                    within += 1;
+                    break;
+                }
+            }
         }
-        let widowed: Vec<_> = here
-            .iter()
-            .filter_map(|&p| w.people.get(p).partner)
-            .enumerate()
-            .filter(|&(i, _)| i == 0 || i == 2)
-            .map(|(_, q)| q)
-            .collect();
-        for q in widowed {
-            w.people.end(q, crate::Gone::Died);
-        }
-        let mut rng = Rng::new(5);
-        for _ in 0..3 {
-            w.live_together(&mut rng);
-        }
-        let pairs = w
-            .events
-            .iter()
-            .filter(|e| matches!(e, Event::Paired { .. }))
-            .count();
-        let singles = w
-            .citizens
-            .iter()
-            .filter(|(_, c)| c.person.is_some_and(|p| w.people.single(p)))
-            .count();
-        assert!(singles >= 2, "two were widowed, {singles} single");
-        assert_eq!(pairs, 0);
+        assert!(
+            soon <= TRIALS / 6,
+            "{soon} of {TRIALS} paired in the first 3 days"
+        );
+        assert!(late > 0, "every pairing came in the first month");
+        assert!(
+            within >= TRIALS / 2,
+            "{within} of {TRIALS} paired within 300 days"
+        );
     }
 }
