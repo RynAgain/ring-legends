@@ -1121,7 +1121,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 58] = [
+const KEYS: [(When, KeyCode, Action, &str); 59] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -1301,6 +1301,12 @@ const KEYS: [(When, KeyCode, Action, &str); 58] = [
         KeyCode::Semicolon,
         Action::Panel(Panel::Housing),
         "Show or hide the housing: rules in order, moves they would make, who is held out",
+    ),
+    (
+        When::Always,
+        KeyCode::Quote,
+        Action::Panel(Panel::AutoFort),
+        "Show or hide the auto fort: presets, part levels, pending changes and the log",
     ),
     (
         When::Always,
@@ -1485,6 +1491,7 @@ fn key_name(key: KeyCode) -> String {
     let name = name.strip_prefix("Key").unwrap_or(&name);
     match name {
         "Equal" => "=".into(),
+        "Quote" => "'".into(),
         "Minus" => "-".into(),
         "BracketRight" => "]".into(),
         "BracketLeft" => "[".into(),
@@ -3647,7 +3654,7 @@ fn menu_buttons() -> Vec<(Action, &'static str)> {
         (Action::QuickLoad, "Load (F9)"),
         (Action::Panel(Panel::Settings), "Settings (F11)"),
         (Action::Panel(Panel::Storyteller), "Storyteller"),
-        (Action::Panel(Panel::AutoFort), "Auto fort"),
+        (Action::Panel(Panel::AutoFort), "Auto fort (')"),
         (Action::ToggleHelp, "Help (F1)"),
         (Action::ToggleDebug, ""),
         (Action::ToTitle, "Title screen"),
@@ -7222,7 +7229,7 @@ fn settings_rows(feel: &feel::Feel) -> Vec<PanelRow> {
 /// The auto fort panel: the presets, a row a part with its level buttons
 /// and area, the advice, the pending list and what auto did, newest first.
 fn auto_fort_rows(world: &World) -> Vec<PanelRow> {
-    let mut rows: Vec<PanelRow> = vec![vec![(None, "Auto fort".to_string())]];
+    let mut rows: Vec<PanelRow> = vec![vec![(None, "Auto fort (')".to_string())]];
     rows.push(
         sim::Preset::ALL
             .iter()
@@ -10007,7 +10014,7 @@ mod tests {
         assert!(!view.help);
     }
 
-    fn test_view() -> View {
+    pub(crate) fn test_view() -> View {
         View {
             help: false,
             look_at: None,
@@ -11904,8 +11911,8 @@ mod tests {
     }
 
     #[test]
-    fn f12_toggles_debug_and_the_key_table_has_fifty_eight_bindings() {
-        assert_eq!(KEYS.len(), 58);
+    fn f12_toggles_debug_and_the_key_table_has_fifty_nine_bindings() {
+        assert_eq!(KEYS.len(), 59);
         assert!(
             KEYS.iter()
                 .any(|k| (k.1, k.2) == (KeyCode::F12, Action::ToggleDebug))
@@ -12260,6 +12267,393 @@ mod tests {
         assert!(
             !cells.contains(&Action::Mission(missions::Pick::Send)),
             "no squad, nothing to send"
+        );
+    }
+}
+
+#[cfg(test)]
+mod gate_m3b_tests {
+    use super::*;
+
+    fn colony_sim(citizens: i32) -> Sim {
+        let mut sim = Sim::running(World::new(Map::layered(2, 2, 1, 10, &mut sim::Rng::new(3))));
+        sim.world.set_migration(false);
+        for i in 0..citizens {
+            sim.world.submit(Command::SpawnCitizen {
+                at: Pos::new(8 + i, 8, 10),
+            });
+        }
+        for m in [
+            sim::material::FOOD,
+            sim::material::DRINK,
+            sim::material::STONE,
+        ] {
+            sim.world.submit(Command::AddGoods {
+                at: Pos::new(8, 11, 10),
+                material: m,
+                amount: 400,
+            });
+        }
+        sim.world.apply_pending();
+        sim
+    }
+
+    fn view() -> View {
+        let mut view = tests_view();
+        view.panel = None;
+        view
+    }
+
+    fn tests_view() -> View {
+        crate::tests::test_view()
+    }
+
+    fn all_buttons() -> Vec<(Action, &'static str)> {
+        let mut all = bar_buttons();
+        all.extend(menu_buttons());
+        all
+    }
+
+    #[test]
+    fn every_m3b_panel_has_a_button_and_a_key() {
+        for (panel, key) in [
+            (Panel::Needs, KeyCode::Digit0),
+            (Panel::Housing, KeyCode::Semicolon),
+            (Panel::Roles, KeyCode::Digit9),
+            (Panel::AutoFort, KeyCode::Quote),
+        ] {
+            assert!(
+                all_buttons().iter().any(|b| b.0 == Action::Panel(panel)),
+                "{panel:?} has no button"
+            );
+            assert!(
+                KEYS.iter()
+                    .any(|k| k.1 == key && k.2 == Action::Panel(panel)),
+                "{panel:?} has no key"
+            );
+        }
+    }
+
+    #[test]
+    fn the_panels_open_and_close_by_clicking() {
+        let mut sim = colony_sim(2);
+        let mut v = view();
+        for panel in [Panel::Needs, Panel::Housing, Panel::Roles, Panel::AutoFort] {
+            v.needs = Some(planner::Snapshot::take(&sim.world));
+            dispatch(&mut v, &mut sim, Action::Panel(panel));
+            assert_eq!(v.panel, Some(panel));
+            assert!(side_rows(&sim, &v).len() > 1, "{panel:?} is empty");
+            dispatch(&mut v, &mut sim, Action::Panel(panel));
+            assert_eq!(v.panel, None);
+        }
+    }
+
+    #[test]
+    fn the_auto_fort_panel_controls_all_send_orders() {
+        let mut sim = colony_sim(3);
+        let mut v = view();
+        dispatch(&mut v, &mut sim, Action::Panel(Panel::AutoFort));
+        let rows = side_rows(&sim, &v);
+        let preset = rows[1]
+            .iter()
+            .find(|c| c.1 == sim::Preset::Overseer.name())
+            .and_then(|c| c.0)
+            .expect("a button per preset");
+        dispatch(&mut v, &mut sim, preset);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.auto_level(sim::AutoPart::Zones), 2);
+        let rows = side_rows(&sim, &v);
+        let zones = rows
+            .iter()
+            .find(|r| r[0].1.starts_with("Zones"))
+            .expect("a row per part");
+        let set = zones
+            .iter()
+            .find(|c| c.1 == "1")
+            .and_then(|c| c.0)
+            .expect("a level button");
+        dispatch(&mut v, &mut sim, set);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.auto_level(sim::AutoPart::Zones), 1);
+        let area = zones
+            .iter()
+            .find(|c| c.1 == "Set area")
+            .and_then(|c| c.0)
+            .unwrap();
+        dispatch(&mut v, &mut sim, area);
+        assert_eq!(v.tool, Tool::AutoArea);
+        assert_eq!(v.auto_part, Some(sim::AutoPart::Zones));
+        sim.world.submit(Command::SetAutoArea {
+            part: sim::AutoPart::Zones,
+            area: Some(Area::new(Pos::new(0, 0, 10), Pos::new(5, 5, 10))),
+        });
+        sim.world.apply_pending();
+        let rows = side_rows(&sim, &v);
+        let clear = rows
+            .iter()
+            .flatten()
+            .find(|c| c.1 == "Clear area")
+            .and_then(|c| c.0)
+            .expect("Clear area shows once an area is set");
+        dispatch(&mut v, &mut sim, clear);
+        sim.world.apply_pending();
+        assert!(sim.world.auto_area(sim::AutoPart::Zones).is_none());
+    }
+
+    #[test]
+    fn pending_changes_accept_reject_undo_by_clicking() {
+        let mut sim = colony_sim(12);
+        let mut v = view();
+        dispatch(&mut v, &mut sim, Action::Panel(Panel::AutoFort));
+        dispatch(&mut v, &mut sim, Action::AutoPreset(sim::Preset::Overseer));
+        for _ in 0..(sim::DAY_TICKS * 6) {
+            sim.world.step();
+        }
+        assert!(
+            !sim.world.auto_pending().is_empty(),
+            "an Overseer colony queues changes"
+        );
+        let rows = side_rows(&sim, &v);
+        let all: Vec<Action> = rows.iter().flatten().filter_map(|c| c.0).collect();
+        assert!(all.contains(&Action::AutoAcceptAll));
+        let first = sim.world.auto_pending().first().unwrap().id;
+        assert!(all.contains(&Action::AutoAccept(first)));
+        assert!(all.contains(&Action::AutoReject(first)));
+        dispatch(&mut v, &mut sim, Action::AutoReject(first));
+        sim.world.apply_pending();
+        assert!(sim.world.auto_pending().iter().all(|p| p.id != first));
+        dispatch(&mut v, &mut sim, Action::AutoAcceptAll);
+        sim.world.apply_pending();
+        assert!(sim.world.auto_pending().is_empty());
+        dispatch(&mut v, &mut sim, Action::AutoPreset(sim::Preset::FullAuto));
+        for _ in 0..(sim::DAY_TICKS * 6) {
+            sim.world.step();
+        }
+        let undo = side_rows(&sim, &v)
+            .iter()
+            .flatten()
+            .find_map(|c| match c.0 {
+                Some(Action::AutoUndo(id)) => Some(id),
+                _ => None,
+            });
+        if let Some(id) = undo {
+            dispatch(&mut v, &mut sim, Action::AutoUndo(id));
+            sim.world.apply_pending();
+            assert!(sim.world.check_invariants().is_ok());
+        }
+    }
+
+    #[test]
+    fn fix_opens_the_needs_panel_and_accept_or_cancel_closes_the_preview() {
+        let mut sim = colony_sim(12);
+        let mut v = view();
+        v.needs = Some(planner::Snapshot::take(&sim.world));
+        dispatch(&mut v, &mut sim, Action::Panel(Panel::Needs));
+        let rows = side_rows(&sim, &v);
+        let fixes: Vec<alerts::FixKind> = rows
+            .iter()
+            .flatten()
+            .filter_map(|c| match c.0 {
+                Some(Action::Fix(k)) => Some(k),
+                _ => None,
+            })
+            .collect();
+        assert!(!fixes.is_empty(), "twelve citizens lack something");
+        let kind = fixes[0];
+        v.panel = None;
+        dispatch(&mut v, &mut sim, Action::Fix(kind));
+        assert_eq!(v.panel, Some(Panel::Needs));
+        assert_eq!(v.fix_row, Some(kind));
+        let marked = side_rows(&sim, &v)
+            .iter()
+            .flatten()
+            .any(|c| c.1.starts_with("> "));
+        assert!(marked, "the fixed row is marked");
+        dispatch(&mut v, &mut sim, Action::FixCancel);
+        assert!(v.fix.is_none());
+        let before = sim.world.state_hash();
+        dispatch(&mut v, &mut sim, Action::Fix(kind));
+        assert_eq!(sim.world.state_hash(), before, "a preview changes nothing");
+        if v.fix.is_some() {
+            dispatch(&mut v, &mut sim, Action::FixAccept);
+            assert!(v.fix.is_none());
+            sim.world.apply_pending();
+            assert_ne!(sim.world.state_hash(), before, "accepting sends the orders");
+        }
+    }
+
+    #[test]
+    fn the_sort_row_flips_by_clicking() {
+        let mut sim = colony_sim(2);
+        let mut v = view();
+        for panel in [Panel::Citizens, Panel::Work] {
+            dispatch(&mut v, &mut sim, Action::Panel(panel));
+            let rows = side_rows(&sim, &v);
+            let sort = rows
+                .iter()
+                .flatten()
+                .find(|c| c.0 == Some(Action::ToggleSort))
+                .unwrap_or_else(|| panic!("{panel:?} has a sort button"));
+            let _ = sort;
+            let was = v.attention_sort;
+            dispatch(&mut v, &mut sim, Action::ToggleSort);
+            assert_ne!(v.attention_sort, was);
+            dispatch(&mut v, &mut sim, Action::ToggleSort);
+            assert_eq!(v.attention_sort, was);
+        }
+    }
+
+    #[test]
+    fn the_housing_panel_edits_the_rules_by_clicking() {
+        let mut sim = colony_sim(2);
+        let mut v = view();
+        sim.world.submit(Command::SetHousing {
+            housing: sim::Housing {
+                rules: vec![
+                    sim::HousingRule::Seniority,
+                    sim::HousingRule::Family,
+                    sim::HousingRule::NearWork,
+                ],
+            },
+        });
+        sim.world.apply_pending();
+        dispatch(&mut v, &mut sim, Action::Panel(Panel::Housing));
+        let before = sim.world.housing().rules.clone();
+        let rows = side_rows(&sim, &v);
+        let click_of = |rows: &[PanelRow], text: &str| {
+            rows.iter()
+                .flatten()
+                .find(|c| c.1 == text)
+                .and_then(|c| c.0)
+        };
+        let up = rows
+            .iter()
+            .flatten()
+            .find_map(|c| match c.0 {
+                Some(Action::Housing(homes::Click::Up(i))) => Some(i),
+                _ => None,
+            })
+            .expect("an Up button past the first rule");
+        dispatch(&mut v, &mut sim, Action::Housing(homes::Click::Up(up)));
+        sim.world.apply_pending();
+        let after = sim.world.housing().rules.clone();
+        assert_eq!(after[up - 1], before[up]);
+        assert_eq!(after[up], before[up - 1]);
+        dispatch(&mut v, &mut sim, Action::Housing(homes::Click::Drop(0)));
+        sim.world.apply_pending();
+        assert_eq!(sim.world.housing().rules.len(), before.len() - 1);
+        let rows = side_rows(&sim, &v);
+        let add = rows
+            .iter()
+            .flatten()
+            .find_map(|c| match c.0 {
+                Some(a @ Action::Housing(homes::Click::Add(_))) => Some(a),
+                _ => None,
+            })
+            .expect("a dropped rule can be added back");
+        dispatch(&mut v, &mut sim, add);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.housing().rules.len(), before.len());
+        let _ = click_of;
+    }
+
+    #[test]
+    fn the_roles_panel_edits_roles_by_clicking() {
+        let mut sim = colony_sim(3);
+        let mut v = view();
+        dispatch(&mut v, &mut sim, Action::Panel(Panel::Roles));
+        let n = sim.world.roles().len();
+        dispatch(&mut v, &mut sim, Action::Roles(roles::Edit::New));
+        sim.world.apply_pending();
+        assert_eq!(sim.world.roles().len(), n + 1);
+        let newest = *sim.world.roles().keys().max().unwrap();
+        dispatch(&mut v, &mut sim, Action::Roles(roles::Edit::Pick(newest)));
+        assert_eq!(v.roles.role, Some(newest));
+        dispatch(
+            &mut v,
+            &mut sim,
+            Action::Roles(roles::Edit::Labor(Labors::MINING)),
+        );
+        sim.world.apply_pending();
+        assert!(sim.world.roles()[&newest].labors.contains(Labors::MINING));
+        dispatch(&mut v, &mut sim, Action::Roles(roles::Edit::Doctor));
+        sim.world.apply_pending();
+        assert!(sim.world.roles()[&newest].doctor);
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        dispatch(&mut v, &mut sim, Action::Roles(roles::Edit::Toggle(id)));
+        dispatch(&mut v, &mut sim, Action::Roles(roles::Edit::Set(newest)));
+        sim.world.apply_pending();
+        assert!(
+            sim.world
+                .citizens()
+                .get(id)
+                .unwrap()
+                .roles
+                .contains(&newest)
+        );
+        dispatch(
+            &mut v,
+            &mut sim,
+            Action::Roles(roles::Edit::NoHousing(true)),
+        );
+        sim.world.apply_pending();
+        assert!(sim.world.citizens().get(id).unwrap().no_housing);
+        dispatch(&mut v, &mut sim, Action::Roles(roles::Edit::Clear));
+        dispatch(&mut v, &mut sim, Action::Roles(roles::Edit::Copy));
+        sim.world.apply_pending();
+        assert_eq!(sim.world.roles().len(), n + 2);
+        dispatch(&mut v, &mut sim, Action::Roles(roles::Edit::Remove));
+        sim.world.apply_pending();
+        assert_eq!(sim.world.roles().len(), n + 1);
+        dispatch(&mut v, &mut sim, Action::Roles(roles::Edit::FreeBeds));
+        sim.world.apply_pending();
+        assert!(sim.world.check_invariants().is_ok());
+    }
+
+    #[test]
+    fn burrow_buttons_send_orders() {
+        let mut sim = colony_sim(2);
+        let mut v = view();
+        dispatch(&mut v, &mut sim, Action::NewBurrow);
+        sim.world.apply_pending();
+        let id = *sim.world.burrows().keys().next().expect("a burrow");
+        dispatch(&mut v, &mut sim, Action::PickBurrow(id));
+        assert_eq!(v.burrow, Some(id));
+        let cid = sim.world.citizens().iter().next().unwrap().0;
+        dispatch(&mut v, &mut sim, Action::CycleBurrow(cid));
+        sim.world.apply_pending();
+        assert_eq!(sim.world.citizens().get(cid).unwrap().burrow, Some(id));
+        dispatch(&mut v, &mut sim, Action::RemoveBurrow(id));
+        sim.world.apply_pending();
+        assert!(sim.world.burrows().is_empty());
+    }
+
+    #[test]
+    fn the_fill_and_smooth_tools_are_picked_by_clicking() {
+        let all = bar_buttons();
+        let _ = all;
+        let mut sim = colony_sim(1);
+        let mut v = view();
+        for tool in [Tool::FillArea, Tool::Smooth(true), Tool::Capture] {
+            let listed = CATEGORIES
+                .iter()
+                .any(|c| c.2.iter().any(|&(t, _)| t == tool));
+            assert!(listed, "{tool:?} is in a tray");
+            dispatch(&mut v, &mut sim, Action::Tool(tool));
+            assert_eq!(v.tool, tool);
+        }
+        let on = Tool::Smooth(true);
+        assert!(
+            CATEGORIES
+                .iter()
+                .any(|c| c.2.iter().any(|&(t, _)| t == Tool::Smooth(false)))
+        );
+        dispatch(&mut v, &mut sim, Action::Tool(on));
+        dispatch(&mut v, &mut sim, Action::Tool(Tool::Smooth(false)));
+        assert_eq!(v.tool, Tool::Smooth(false));
+        assert!(
+            !v.shown(&sim.world, Action::FillAccept),
+            "no plan, no Accept"
         );
     }
 }

@@ -79,6 +79,55 @@ struct Args {
     water: u32,
     /// Fires lit on the surface every 1,000 ticks.
     fires: u32,
+    /// Sets the Full auto preset at the start and reports what auto fort did.
+    auto_fort: bool,
+    /// Times each tick in thread CPU time, so a busy machine does not show.
+    cpu_time: bool,
+}
+
+/// A tick's start, in wall time or in this thread's CPU time.
+enum Clock {
+    Wall(Instant),
+    Cpu(f64),
+}
+
+impl Clock {
+    fn now(cpu: bool) -> Clock {
+        if cpu {
+            Clock::Cpu(thread_cpu_us())
+        } else {
+            Clock::Wall(Instant::now())
+        }
+    }
+
+    fn elapsed_us(&self) -> f64 {
+        match self {
+            Clock::Wall(start) => start.elapsed().as_secs_f64() * 1e6,
+            Clock::Cpu(start) => thread_cpu_us() - start,
+        }
+    }
+}
+
+#[repr(C)]
+struct TimeSpec {
+    sec: i64,
+    nsec: i64,
+}
+
+unsafe extern "C" {
+    fn clock_gettime(clock: i32, out: *mut TimeSpec) -> i32;
+}
+
+#[cfg(target_os = "macos")]
+const THREAD_CPU_CLOCK: i32 = 16;
+#[cfg(not(target_os = "macos"))]
+const THREAD_CPU_CLOCK: i32 = 3;
+
+fn thread_cpu_us() -> f64 {
+    let mut t = TimeSpec { sec: 0, nsec: 0 };
+    // SAFETY: `t` is a valid out pointer for the length of the call.
+    unsafe { clock_gettime(THREAD_CPU_CLOCK, &mut t) };
+    t.sec as f64 * 1e6 + t.nsec as f64 / 1e3
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -102,6 +151,8 @@ fn parse_args() -> Result<Args, String> {
         machines: false,
         water: 0,
         fires: 0,
+        auto_fort: false,
+        cpu_time: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -134,6 +185,8 @@ fn parse_args() -> Result<Args, String> {
             "--raids" => args.raids = value.parse().map_err(|_| bad())?,
             "--mechanisms" => args.mechanisms = value.parse().map_err(|_| bad())?,
             "--machines" => args.machines = value.parse().map_err(|_| bad())?,
+            "--auto-fort" => args.auto_fort = value.parse().map_err(|_| bad())?,
+            "--cpu-time" => args.cpu_time = value.parse().map_err(|_| bad())?,
             "--tall-fort" => args.tall_fort = value.parse().map_err(|_| bad())?,
             _ => return Err(format!("unknown flag {flag}")),
         }
@@ -579,9 +632,9 @@ fn tall_fort(seed: u64, args: &Args) -> Result<(), String> {
                 order: DigOrder::new(kind),
             });
         }
-        let start = Instant::now();
+        let start = Clock::now(args.cpu_time);
         world.step();
-        let us = start.elapsed().as_secs_f64() * 1e6;
+        let us = start.elapsed_us();
         times.push(us);
         let dug_well = world.events().iter().any(|e| {
             matches!(e, Event::TileDug { at, kind: DigKind::Stair, .. } if at.x == FORT_WELL_X && FORT_WELLS.contains(&at.y))
@@ -873,6 +926,12 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         });
     }
 
+    if args.auto_fort {
+        world.submit(Command::SetAutoPreset {
+            preset: sim::Preset::FullAuto,
+        });
+    }
+
     let base =
         Stamp::from_text("stamp Soak\nlevel 0\nmmmm.\nmMMMh\nmMMMr\nrooms 0\nBb..d\nbb..D\nx...d\nlevel -1\n...u.\n....e\n")
             .expect("valid stamp");
@@ -885,6 +944,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut met = 0;
     let mut died = 0;
     let mut claimed = 0;
+    let mut auto_did: std::collections::BTreeMap<String, u64> = Default::default();
     let mut built = 0;
     let mut crafted = 0;
     let mut felled = 0;
@@ -1278,6 +1338,12 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 world.jobs().len(),
             );
         }
+        for e in world.events() {
+            if let Event::AutoDid { text, .. } = e {
+                let part = text.split(':').nth(1).unwrap_or("").trim().to_string();
+                *auto_did.entry(part).or_insert(0u64) += 1;
+            }
+        }
         dug += world
             .events()
             .iter()
@@ -1400,6 +1466,13 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         }
     }
     world.check_invariants().map_err(|v| format!("end: {v}"))?;
+    if args.auto_fort {
+        println!(
+            "{seed:>4} auto fort did {auto_did:?}; pending {}, advice {}",
+            world.auto_pending().len(),
+            world.auto_advice().len()
+        );
+    }
 
     let mean_us = times.iter().sum::<f64>() / times.len().max(1) as f64;
     times.sort_by(f64::total_cmp);
@@ -1462,7 +1535,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--auto-fort true] [--cpu-time true] [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }

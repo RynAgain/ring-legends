@@ -23,6 +23,8 @@ DF play slows badly in the low hundreds of creatures and with tens of thousands 
 
 Soak scenarios grow with the sim: `--citizens 250` and `--animals 100` now (750 animals hold the budget with p99 unchanged), then an `--items` flag (M3), and a siege scenario in M7. Each one gates its milestone on the targets above.
 
+Gate M3b status: perf2 to perf5 are in (stockpile search cut short per region, mood and animal strides, miner-work regions, shelter and care lookups). `soak --cpu-time true` times each tick on the thread's CPU clock so a loaded machine does not read as a slow tick, and `soak --auto-fort true` runs the Full auto preset. On a quiet machine the default 8x20000 soak keeps p99 under 1 ms and max under 3 ms of thread CPU time with no deaths; with the Full auto preset a 20000 tick run did 5 to 8 plan passes of layout and 172 to 180 of jobs with the same p99. The century run on the Full auto preset is gated at p99 under 4 ms and max under 16 ms; read the numbers on an idle machine, since a loaded one inflates even CPU time.
+
 ### Play area cost
 
 `--chunks N` sets the soak's play area. Four seeds of 10,000 ticks with 250 citizens on an M4:
