@@ -451,11 +451,12 @@ pub fn road_days(biome: Biome) -> u8 {
 }
 
 type Region = (u32, u32);
+type Routes = BTreeMap<(Region, Region), Option<Vec<Region>>>;
 
 /// Remembered routes between regions. Not part of the map's identity: it
 /// compares equal, hashes to nothing and clones empty.
 #[derive(Debug, Default)]
-struct RouteCache(Mutex<BTreeMap<(Region, Region), Option<Vec<Region>>>>);
+struct RouteCache(Mutex<Routes>);
 
 impl Clone for RouteCache {
     fn clone(&self) -> Self {

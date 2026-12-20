@@ -75,6 +75,21 @@ impl World {
         &self.kidnapped
     }
 
+    /// Stands in for a snatching in tests: `person` is held by town `by`.
+    pub fn kidnap_for_tests(&mut self, person: crate::PersonId, by: crate::SettlementId) {
+        let faction = self.world_map.settlements[usize::from(by)].faction;
+        self.people.resettle(
+            person,
+            crate::Home::Town(by),
+            crate::Allegiance::Faction(faction),
+        );
+        self.kidnapped.push(Captive {
+            person,
+            by,
+            since: self.tick,
+        });
+    }
+
     /// Whether this raider is of a band the colony has not seen.
     pub fn raider_hidden(&self, band: PartyId) -> bool {
         self.bands.iter().any(|b| b.party == band && b.hidden())

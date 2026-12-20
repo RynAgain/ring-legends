@@ -124,6 +124,12 @@ fn without_a_world_nothing_is_queued_and_nothing_is_told() {
 #[test]
 fn the_years_deeds_never_kill_a_colonist() {
     let mut w = colony(true);
+    // Count from the turn of the year: a tantrum's assault earlier in the
+    // year can still kill (it did, at 15151 with this seed), and that is not
+    // the year's deeds.
+    while w.tick() < YEAR_TICKS - 1 {
+        w.step();
+    }
     let before = w.citizens().iter().count();
     while w.tick() < YEAR_TICKS + 30 {
         w.step();

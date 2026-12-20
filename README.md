@@ -4,7 +4,7 @@ A colony simulation game in a living, simulated world, written in Rust. Run a se
 
 Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
 
-> **Status: early development.** The colony loop, the living world and the first parts of society are in, and the game runs. It is not yet a finished game: M2 to M7 are done (society, books and knowledge, squads, raids and sieges), but machines, artifacts and magic are not, and save formats change often (save version 36). The current version is 0.4.0, pending release. See [In development](#in-development) for what is still to come and [Roadmap](#roadmap).
+> **Status: early development.** The colony loop, the living world and the first parts of society are in, and the game runs. It is not yet a finished game: M2 to M8 are done (society, books and knowledge, squads, raids and sieges, machines and fluids), but artifacts and magic are not, and save formats change often (save version 37). The current version is 0.4.0; 0.5.0 (M8) is pending release. See [In development](#in-development) for what is still to come and [Roadmap](#roadmap).
 
 ## Why another colony game?
 
@@ -38,6 +38,7 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 - **Society (M5):** posts you appoint (leader, manager, bookkeeper, broker and sheriff, `4`), petitions from walkers at the gate, a trade depot where caravans come to trade with a broker (`5`), nobles who arrive as the colony grows rich and make demands, crime and justice with a sheriff, a jail, exile and pardon (`6`), temples and prayer, taverns with revels and performers, a wealth meter, diplomacy and treaties with the realms, guilds, visitors and vaults.
 - **Books and knowledge (M6):** scriptoriums that write books on paper, parchment or slab, copying (with copyists' slips) and translation, libraries and bookcases where citizens read and learn, books lost to fire, flood, rot or theft, and knowledge that grows from what the colony has read; the history screen shows only what it knows.
 - **War (M7):** squads (`7`) with arms, armour, drill at a barracks and an archery range, orders and stations, an alert with levels, fighting by body part with weapons and shields, siege armies that dig or climb, ballistae and catapults, missions to other towns (`8`), wars and tribute, and a storyteller (Menu, Storyteller; also chosen when founding) that spends a threat budget so raids, sieges and sneaks come at a pace set by difficulty.
+- **Machines and fluids (M8):** power from water wheels, windmills and treadmills along axles and gears to motors, pumps and screw pumps (which lift water to cisterns), bellows, millstones, querns, saws and trip hammers; belts and chutes that carry goods (turned with `R` while the belt tool is held), warehouses (a zone with a goods filter and a priority), lifts between levels, tracks, motor tracks and carts; pressure with plumbing, floodgates, grates, doors and hatches; logic with levers, pressure plates and stockpile, enemy and water sensors; cage, stone-fall and weapon traps; and heat that rots food, evaporates water and casts metal. Click a machine for its page: what it carries, why it stalls, and its buttons.
 - **Minds:** attributes, moods, thoughts and stress, and relationships between citizens.
 - **Saves:** quicksave, autosave and load, by world and colony.
 
@@ -45,7 +46,6 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 
 Not built yet:
 
-- **Machines and fluids:** power, conveyors, mills, lifts and logic (M8).
 - **Artifacts and magic:** learned magic, forging tiers, The One (M9).
 - **Polish** (M10).
 
@@ -63,7 +63,7 @@ The full plan, with exit criteria for each milestone, is in [docs/design/08-road
 | M5 | Society: nobles, justice, religion, taverns, trade and diplomacy | Done: posts, petitions, trade, nobles, justice, religion, taverns, diplomacy, guilds, visitors and vaults |
 | M6 | Books: writing, copying, libraries, lost knowledge | Done: scriptoriums, copying and translation, libraries, lost books and what the colony knows |
 | M7 | Threats and war: squads, raids and sieges that never stall | Done: squads, arms, alerts, sieges, engines, missions, wars and the storyteller |
-| M8 | Machines and fluids: power, conveyors, mills, lifts, logic | |
+| M8 | Machines and fluids: power, conveyors, mills, lifts, logic | Done: power networks, pumps and cisterns, pressure, mills and workshops, belts and warehouses, lifts, tracks and carts, signals and traps, heat |
 | M9 | Artifacts and magic: learned magic, forging tiers, The One | |
 | M10 | Polish | |
 
@@ -119,8 +119,8 @@ The title screen starts a **New world**: pick a seed and a world size, then a si
 | `-` / `=`, `O`, `T` | Priority for new designations, ore or vein selection, box or paint |
 | `K`, `L` | Mark or clear stockpile tiles |
 | `Y`, `]`, `C` | Stamp tool, next stamp, capture a stamp. With the stamp tool, `R` rotates and `F` mirrors |
-| `Q` | Build; press again for the next piece: bed, workshops, wall, chair, table, depot, offering place. The Build tray also has Replace, to swap a wall or floor for new material, and the Orders tray has Engrave |
-| `I`, `J` | Zones (bedroom, dormitory, hospital, pasture, temple, tavern, jail, guildhall, library, barracks, archery range, clear); give a bedroom to the selected citizen |
+| `Q` | Build; press again for the next piece: bed, workshops, wall, chair, table, depot, offering place, then the M8 machines (axles, wheels, pumps, belts, lifts, tracks) and traps. With a belt piece held, `R` turns it. The Build tray also has Replace, to swap a wall or floor for new material, and the Orders tray has Engrave |
+| `I`, `J` | Zones (bedroom, dormitory, hospital, pasture, temple, tavern, jail, guildhall, library, barracks, archery range, warehouse, clear); give a bedroom to the selected citizen |
 | Shift `X`, Shift `F`, Shift `T` | Fell trees, farm plots, animal orders (tame, slaughter, clear) |
 | Shift `=` / `-`, Shift `]` / `[`, Shift `R` | Workshop orders, standing order, next recipe |
 | Shift `J`, Shift `K` / `L` | Workshop profile; link input or product stockpiles |

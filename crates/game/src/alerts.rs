@@ -937,7 +937,11 @@ mod tests {
     const Z: i32 = 10;
 
     fn world(citizens: i32) -> World {
-        let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
+        world_on(Map::layered(1, 1, 1, Z, &mut Rng::new(1)), citizens)
+    }
+
+    fn world_on(map: Map, citizens: i32) -> World {
+        let mut w = World::new(map);
         w.set_migration(false);
         for x in 0..citizens {
             w.submit(Command::SpawnCitizen {
@@ -970,9 +974,27 @@ mod tests {
 
     #[test]
     fn a_well_supplied_busy_colony_has_no_alerts() {
-        let mut w = world(2);
+        let mut map = Map::layered(1, 1, 1, Z, &mut Rng::new(1));
+        map.set(
+            Pos::new(12, 2, Z),
+            sim::Tile::new(material::WATER, sim::Shape::Liquid).with_revealed(true),
+        );
+        let mut w = world_on(map, 2);
         supply(&mut w, Pos::new(1, 1, Z), material::FOOD, 40);
         supply(&mut w, Pos::new(1, 3, Z), material::DRINK, 40);
+        // The policy alerts want beds for the colony's plan and water in
+        // reach, so a well supplied colony has both.
+        for x in 0..8 {
+            w.submit(Command::PlaceFurniture {
+                area: sim::Area::single(Pos::new(8 + x, 12, Z)),
+                furniture: sim::Furniture::Bed,
+            });
+        }
+        w.submit(Command::SetZone {
+            area: sim::Area::new(Pos::new(8, 12, Z), Pos::new(15, 12, Z)),
+            zone: Some(sim::ZoneKind::Dormitory),
+        });
+        w.apply_pending();
         let mut watch = Watch::default();
         run(&mut w, &mut watch, IDLE_AFTER - 10);
         assert_eq!(texts(&watch.alerts(&w)), Vec::<&str>::new());
@@ -1374,13 +1396,13 @@ mod tests {
     }
 
     #[test]
-    fn there_are_twenty_four_kinds_each_with_its_own_ascii_label_and_the_new_ones_never_pause() {
-        assert_eq!(Kind::ALL.len(), 24);
+    fn there_are_thirty_five_kinds_each_with_its_own_ascii_label_and_the_new_ones_never_pause() {
+        assert_eq!(Kind::ALL.len(), 35);
         let mut labels: Vec<_> = Kind::ALL.iter().map(|k| k.label()).collect();
         assert!(labels.iter().all(|l| l.is_ascii() && !l.is_empty()));
         labels.sort_unstable();
         labels.dedup();
-        assert_eq!(labels.len(), 24, "labels are distinct");
+        assert_eq!(labels.len(), 35, "labels are distinct");
         for (i, kind) in Kind::ALL.into_iter().enumerate() {
             assert_eq!(kind as usize, i, "ALL is in declaration order");
         }

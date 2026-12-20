@@ -341,7 +341,7 @@ impl World {
                 if benches == 0 {
                     return None;
                 }
-                let idle_percent = if seen == 0 { 100 } else { idle * 100 / seen };
+                let idle_percent = (idle * 100).checked_div(seen).unwrap_or(100);
                 Some(WorkshopRow {
                     kind,
                     benches,
@@ -387,11 +387,7 @@ impl World {
                     .map(|pile| u32::from(pile.amount))
                     .sum();
                 let room = tiles.len() as u32 * u32::from(STOCKPILE_CAPACITY);
-                let fill = if room == 0 {
-                    0
-                } else {
-                    (units * 100 / room).min(100)
-                };
+                let fill = (units * 100).checked_div(room).map_or(0, |f| f.min(100));
                 StoreRow {
                     tier,
                     tiles: tiles.len(),

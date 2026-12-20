@@ -8656,8 +8656,8 @@ mod tests {
         assert!(!step(&mut w).0);
         assert_eq!(step(&mut w), (true, 1));
         let rows = work_rows(&w, false);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[1].len(), 10);
+        assert_eq!(rows.len(), 3, "heads, the sort row, then one citizen");
+        assert_eq!(rows[2].len(), 10);
     }
 
     #[test]
@@ -8676,7 +8676,8 @@ mod tests {
         dispatch(&mut view, &mut sim, Action::Panel(Panel::Work));
         assert_eq!(view.panel, Some(Panel::Work));
         let rows = side_rows(&sim, &view);
-        let cell = rows[1][1].0.expect("an adult's labor cell is a button");
+        assert!(rows[1][0].0.is_some(), "the sort row is a button");
+        let cell = rows[2][1].0.expect("an adult's labor cell is a button");
         dispatch(&mut view, &mut sim, cell);
         sim.world.apply_pending();
         let id = sim.world.citizens().iter().next().unwrap().0;
@@ -10249,6 +10250,7 @@ mod tests {
             ZoneKind::Armory,
             ZoneKind::Barracks,
             ZoneKind::ArcheryRange,
+            ZoneKind::Warehouse,
         ] {
             view.act(zone);
             assert_eq!(view.tool, Tool::Zone(Some(kind)));
@@ -10288,6 +10290,9 @@ mod tests {
             MechKind::Lever,
             MechKind::Bridge,
             MechKind::Trap,
+            MechKind::CageTrap,
+            MechKind::StoneFallTrap,
+            MechKind::WeaponTrap,
             MechKind::Piston,
             MechKind::PlumbPipe,
             MechKind::Floodgate,
@@ -10582,6 +10587,375 @@ mod tests {
             sim.world.mechanisms().get(&lever),
             Some(Mech::Lever(l)) if l.queued
         ));
+    }
+
+    /// Like `place_mech`, over a wider square, for pages that need many.
+    fn place_mech_wide(sim: &mut Sim, kind: MechKind, skip: &[Pos]) -> Pos {
+        let start = sim.world.citizens().iter().next().unwrap().1.pos;
+        for (dx, dy) in (-30..=30).flat_map(|dx| (-30..=30).map(move |dy| (dx, dy))) {
+            let at = start.offset(dx, dy, 0);
+            if skip.contains(&at) {
+                continue;
+            }
+            sim.world.submit(Command::PlaceMechanism {
+                area: Area::single(at),
+                kind,
+            });
+            sim.world.apply_pending();
+            if sim.world.mechanisms().contains_key(&at) {
+                return at;
+            }
+        }
+        panic!("no room for a {kind:?}");
+    }
+
+    const M8_PIECES: [Piece; 29] = [
+        Piece::Furniture(Furniture::Axle),
+        Piece::Furniture(Furniture::Gear),
+        Piece::Furniture(Furniture::WaterWheel),
+        Piece::Furniture(Furniture::Windmill),
+        Piece::Furniture(Furniture::Treadmill),
+        Piece::Furniture(Furniture::Motor),
+        Piece::Furniture(Furniture::Pump),
+        Piece::Furniture(Furniture::ScrewPump),
+        Piece::Furniture(Furniture::Cistern),
+        Piece::Furniture(Furniture::Bellows),
+        Piece::Furniture(Furniture::Belt(0)),
+        Piece::Furniture(Furniture::Chute),
+        Piece::Furniture(Furniture::Lift),
+        Piece::Furniture(Furniture::Track),
+        Piece::Furniture(Furniture::MotorTrack),
+        Piece::Furniture(Furniture::TrackStop),
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Millstone)),
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Quern)),
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Saw)),
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::TripHammer)),
+        Piece::Mechanism(MechKind::CageTrap),
+        Piece::Mechanism(MechKind::StoneFallTrap),
+        Piece::Mechanism(MechKind::WeaponTrap),
+        Piece::Mechanism(MechKind::Floodgate),
+        Piece::Mechanism(MechKind::Grate),
+        Piece::Mechanism(MechKind::Door),
+        Piece::Mechanism(MechKind::Hatch),
+        Piece::Mechanism(MechKind::PlumbPipe),
+        Piece::Mechanism(MechKind::Trap),
+    ];
+
+    #[test]
+    fn every_m8_piece_is_in_the_tray_and_is_picked_and_planned_by_clicking() {
+        let sim = world_sim();
+        let at = sim.world.citizens().iter().next().unwrap().1.pos;
+        let area = Area::single(at);
+        let mut view = test_view();
+        for piece in M8_PIECES {
+            let tool = Tool::Build(piece);
+            assert!(PIECES.contains(&piece), "{piece:?} in PIECES");
+            assert!(in_category(Category::Build, tool), "{piece:?} in the tray");
+            view.act(Action::Pick(tool));
+            assert_eq!(view.tool, tool);
+            assert!(tool.name().starts_with("Build: "), "{piece:?} named");
+            let planned = match piece {
+                Piece::Furniture(furniture) => Command::PlanFurniture { area, furniture },
+                Piece::Mechanism(kind) => Command::PlanMechanism { area, kind },
+                _ => unreachable!(),
+            };
+            assert_eq!(view.command(area), Some(planned), "{piece:?} plans");
+            assert!(!cost_text(piece).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_cart_and_warehouse_tools_are_picked_by_clicking() {
+        let sim = world_sim();
+        let at = sim.world.citizens().iter().next().unwrap().1.pos;
+        let area = Area::single(at);
+        let mut view = test_view();
+        for on in [true, false] {
+            let tool = Tool::Cart(on);
+            assert!(
+                CATEGORIES
+                    .iter()
+                    .any(|c| c.2.iter().any(|&(t, _)| t == tool))
+            );
+            view.act(Action::Pick(tool));
+            assert_eq!(view.tool, tool);
+            assert_eq!(view.command(area), Some(Command::PlaceCart { at, on }));
+        }
+        let tool = Tool::Zone(Some(ZoneKind::Warehouse));
+        assert!(in_category(Category::Zones, tool));
+        view.act(Action::Pick(tool));
+        assert_eq!(
+            view.command(area),
+            Some(Command::SetZone {
+                area,
+                zone: Some(ZoneKind::Warehouse)
+            })
+        );
+    }
+
+    #[test]
+    fn the_belt_tool_turns_on_a_rotate_click() {
+        let mut view = test_view();
+        view.act(Action::Pick(Tool::Build(Piece::Furniture(
+            Furniture::Belt(0),
+        ))));
+        assert!(view.tool.is_belt());
+        for want in [1, 2, 3, 0] {
+            view.act(Action::RotateStamp);
+            assert_eq!(
+                view.tool,
+                Tool::Build(Piece::Furniture(Furniture::Belt(want)))
+            );
+        }
+        assert!(KEYS.iter().any(|k| k.2 == Action::RotateStamp));
+    }
+
+    #[test]
+    fn a_gate_page_is_reached_by_clicking_and_shuts_and_opens_the_gate() {
+        // A hatch only fits a stair tile; it shares the Gate action.
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let mut taken = Vec::new();
+        for (kind, name, open_verb, shut_verb) in [
+            (
+                MechKind::Floodgate,
+                "Floodgate",
+                "Open floodgate",
+                "Shut floodgate",
+            ),
+            (MechKind::Grate, "Grate", "Open grate", "Shut grate"),
+            (MechKind::Door, "Door", "Unlock door", "Lock door"),
+        ] {
+            let at = place_mech_wide(&mut sim, kind, &taken);
+            taken.push(at);
+            view.hover = Some(at);
+            assert_eq!(view.click_site(&sim.world), None);
+            assert_eq!(view.site_page, Some(hud::SitePage::Gate(at)));
+            let shut = |sim: &Sim| {
+                sim.world
+                    .mechanisms()
+                    .get(&at)
+                    .and_then(|m| m.gate())
+                    .unwrap()
+                    .shut
+            };
+            let before = shut(&sim);
+            assert_eq!(side_lines(&sim, &view)[0].1, name);
+            let first = if before { open_verb } else { shut_verb };
+            click_line(&mut sim, &mut view, first);
+            assert_ne!(shut(&sim), before, "{name} flips");
+            let second = if before { shut_verb } else { open_verb };
+            click_line(&mut sim, &mut view, second);
+            assert_eq!(shut(&sim), before, "{name} flips back");
+        }
+        let pipe = place_mech_wide(&mut sim, MechKind::PlumbPipe, &taken);
+        view.hover = Some(pipe);
+        view.click_site(&sim.world);
+        assert_eq!(view.site_page, Some(hud::SitePage::Gate(pipe)));
+        assert_eq!(side_lines(&sim, &view)[0].1, "Pipe");
+    }
+
+    #[test]
+    fn a_trap_page_toggles_its_reset_and_the_cage_buttons_send_their_commands() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let mut taken = Vec::new();
+        for kind in [
+            MechKind::Trap,
+            MechKind::CageTrap,
+            MechKind::StoneFallTrap,
+            MechKind::WeaponTrap,
+        ] {
+            let at = place_mech_wide(&mut sim, kind, &taken);
+            taken.push(at);
+            view.hover = Some(at);
+            assert_eq!(view.click_site(&sim.world), None);
+            assert_eq!(view.site_page, Some(hud::SitePage::Sink(at)), "{kind:?}");
+            let by_hand = |sim: &Sim| match sim.world.mechanisms().get(&at) {
+                Some(Mech::Trap(t)) => t.by_hand,
+                _ => panic!("no trap"),
+            };
+            let before = by_hand(&sim);
+            let label = if before {
+                "Reset: by hand"
+            } else {
+                "Reset: automatic"
+            };
+            assert!(side_lines(&sim, &view).iter().any(|l| l.1 == label));
+            click_line(&mut sim, &mut view, "Reset:");
+            assert_ne!(by_hand(&sim), before, "{kind:?} reset flips");
+            click_line(&mut sim, &mut view, "Reset:");
+            assert_eq!(by_hand(&sim), before);
+        }
+        let at = taken[1];
+        assert_eq!(
+            view.world_command(Action::OpenCage(at, true), &sim.world),
+            Some(Command::OpenCage { at, tame: true })
+        );
+        assert_eq!(
+            view.world_command(Action::OpenCage(at, false), &sim.world),
+            Some(Command::OpenCage { at, tame: false })
+        );
+        view.act(Action::OpenCage(at, false));
+        assert_eq!(view.site_page, Some(hud::SitePage::Sink(at)));
+    }
+
+    #[test]
+    fn a_warehouse_page_is_reached_by_clicking_and_edits_its_filter_and_priority() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let (sx, sy, _) = sim.world.map().size();
+        let min = Pos::new(sx / 2 + 6, sy / 2 + 6, SURFACE);
+        let area = Area::new(min, min.offset(1, 1, 0));
+        view.act(Action::Pick(Tool::Zone(Some(ZoneKind::Warehouse))));
+        let command = view.command(area).expect("zone command");
+        sim.world.submit(command);
+        sim.world.apply_pending();
+        let id = sim.world.zone_at(min).expect("a zone").0;
+        view.hover = Some(min);
+        view.act(Action::Pick(Tool::Select));
+        assert_eq!(view.click_site(&sim.world), None);
+        assert_eq!(view.site_page, Some(hud::SitePage::Warehouse(id)));
+        let lines = side_lines(&sim, &view);
+        assert_eq!(lines[0].1, "Warehouse");
+        assert!(lines.iter().any(|l| l.1 == "Takes: any goods"));
+        assert!(
+            lines.iter().any(|l| l.1.starts_with("Priority:")),
+            "{lines:?}"
+        );
+        let zone = |sim: &Sim| {
+            sim.world
+                .zones()
+                .get(id)
+                .map(|z| (z.filter, z.priority))
+                .unwrap()
+        };
+        click_line(&mut sim, &mut view, "Takes:");
+        assert_eq!(zone(&sim).0, Some(sim::WAREHOUSE_FILTERS[0]));
+        for _ in 0..sim::WAREHOUSE_FILTERS.len() {
+            click_line(&mut sim, &mut view, "Takes:");
+        }
+        assert_eq!(zone(&sim).0, None, "the filters wrap to any goods");
+        let start = zone(&sim).1;
+        for step in 1..=sim::WAREHOUSE_TOP + 1 {
+            click_line(&mut sim, &mut view, "Priority:");
+            assert_eq!(zone(&sim).1, (start + step) % (sim::WAREHOUSE_TOP + 1));
+        }
+        assert_eq!(zone(&sim).1, start, "the priorities wrap");
+    }
+
+    #[test]
+    fn power_belt_cart_and_cistern_pages_are_reached_by_clicking_a_piece() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let start = sim.world.citizens().iter().next().unwrap().1.pos;
+        let mut row = 0;
+        for (furniture, title) in [
+            (Furniture::Axle, "Axle"),
+            (Furniture::Gear, "Gear"),
+            (Furniture::WaterWheel, "Water wheel"),
+            (Furniture::Windmill, "Windmill"),
+            (Furniture::Treadmill, "Treadmill"),
+            (Furniture::Motor, "Motor"),
+            (Furniture::Pump, "Pump"),
+            (Furniture::ScrewPump, "Screw pump"),
+            (Furniture::Bellows, "Bellows"),
+            (Furniture::Lift, "Lift"),
+            (Furniture::MotorTrack, "Motor track"),
+            (Furniture::Cistern, "Cistern"),
+            (Furniture::Belt(2), "Belt, south"),
+            (Furniture::Chute, "Chute"),
+            (Furniture::Track, "Track"),
+            (Furniture::TrackStop, "Track stop"),
+        ] {
+            let at = start.offset(-3 + (row % 7), 3 + row / 7, 0);
+            row += 1;
+            sim.world.submit(Command::PlaceFurniture {
+                area: Area::single(at),
+                furniture,
+            });
+            sim.world.apply_pending();
+            if sim.world.furniture().get(&at) != Some(&furniture) {
+                continue;
+            }
+            for _ in 0..12 {
+                sim.world.step();
+            }
+            view.hover = Some(at);
+            assert_eq!(view.click_site(&sim.world), None);
+            let Some(hud::SitePage::Power(page)) = view.site_page else {
+                panic!("{title}: no power page ({:?})", view.site_page);
+            };
+            assert_eq!(page, at);
+            let lines = side_lines(&sim, &view);
+            assert_eq!(lines[0].1, title, "{furniture:?}");
+            assert_eq!(lines.last().unwrap().1, "Back");
+        }
+        assert!(row >= 16);
+    }
+
+    #[test]
+    fn a_sensor_page_is_reached_by_clicking_and_links_watches_and_sets_its_level() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let mut taken = Vec::new();
+        for kind in [
+            MechKind::StockpileSensor,
+            MechKind::EnemySensor,
+            MechKind::WaterSensor,
+            MechKind::PressurePlate,
+        ] {
+            let at = place_mech_wide(&mut sim, kind, &taken);
+            taken.push(at);
+            view.hover = Some(at);
+            assert_eq!(view.click_site(&sim.world), None);
+            assert_eq!(view.site_page, Some(hud::SitePage::Lever(at)), "{kind:?}");
+            assert!(
+                side_lines(&sim, &view)
+                    .iter()
+                    .any(|l| l.1.starts_with("Link to..."))
+            );
+        }
+        let (sensor, door_spot) = (taken[2], place_mech_wide(&mut sim, MechKind::Door, &taken));
+        let level = |sim: &Sim| match sim.world.mechanisms().get(&sensor) {
+            Some(Mech::Sensor(s)) => s.level,
+            _ => panic!("no sensor"),
+        };
+        view.hover = Some(sensor);
+        view.click_site(&sim.world);
+        let start = level(&sim);
+        click_line(&mut sim, &mut view, "Raise level");
+        assert_eq!(level(&sim), start + 1);
+        click_line(&mut sim, &mut view, "Lower level");
+        click_line(&mut sim, &mut view, "Lower level");
+        assert_eq!(level(&sim), start - 1);
+        click_line(&mut sim, &mut view, "Link to...");
+        view.hover = Some(door_spot);
+        let command = view.click_site(&sim.world).expect("links the door");
+        sim.world.submit(command);
+        sim.world.apply_pending();
+        assert!(
+            side_lines(&sim, &view)
+                .iter()
+                .any(|l| l.1.starts_with("Unlink door"))
+        );
+        click_line(&mut sim, &mut view, "Unlink door");
+        assert!(
+            !side_lines(&sim, &view)
+                .iter()
+                .any(|l| l.1.starts_with("Unlink door"))
+        );
+        assert!(view.lever_link, "linking stays armed");
+        let near = sim.world.citizens().iter().next().unwrap().1.pos;
+        view.hover = Some(near);
+        let command = view.click_site(&sim.world).expect("a tile to watch");
+        sim.world.submit(command);
+        sim.world.apply_pending();
+        assert!(
+            side_lines(&sim, &view)
+                .iter()
+                .any(|l| l.1.starts_with("Watching"))
+        );
     }
 
     fn piston_of(sim: &Sim, at: Pos) -> sim::Piston {
@@ -11530,8 +11904,8 @@ mod tests {
     }
 
     #[test]
-    fn f12_toggles_debug_and_the_key_table_has_fifty_five_bindings() {
-        assert_eq!(KEYS.len(), 55);
+    fn f12_toggles_debug_and_the_key_table_has_fifty_eight_bindings() {
+        assert_eq!(KEYS.len(), 58);
         assert!(
             KEYS.iter()
                 .any(|k| (k.1, k.2) == (KeyCode::F12, Action::ToggleDebug))
@@ -11613,7 +11987,7 @@ mod tests {
             view.act(Action::Pick(tool));
             assert_eq!(view.tool, tool);
         }
-        assert_eq!(PIECES.len(), 56);
+        assert_eq!(PIECES.len(), 65);
     }
 
     #[test]

@@ -29,6 +29,8 @@ mod fight;
 mod fire;
 mod floor;
 mod fluid;
+#[cfg(test)]
+mod gate_m8;
 mod gore;
 mod guilds;
 mod haul;
@@ -671,6 +673,9 @@ pub struct World {
     /// Power networks, worked out from the furniture.
     #[serde(skip)]
     power: power::Grid,
+    /// What each power source gave at the last read, so a loaded world
+    /// goes on with the supply the saved one had.
+    power_units: BTreeMap<Pos, u32>,
     /// Pumps and what each is doing, worked out from the furniture.
     #[serde(skip)]
     pumps: pump::Pumps,
@@ -836,6 +841,7 @@ impl World {
             housed: None,
             housing_moves: Vec::new(),
             housing_dismissed: BTreeSet::new(),
+            power_units: BTreeMap::new(),
             water: water::Water::default(),
             power: power::Grid::default(),
             pumps: pump::Pumps::default(),
@@ -906,6 +912,9 @@ impl World {
         self.search = Search::new(self.map.volume());
         self.reach = Reach::new(&self.map);
         self.water = water::Water::default();
+        // A loaded world reads its supply now, as the saved one had read
+        // it a few ticks ago, so machines do not stand still after a load.
+        self.read_power(true);
     }
 
     /// Turns wild herds arriving from the map edge on or off.
