@@ -2,6 +2,8 @@
 
 Magic is rare, learned, predictable and costly. It flavours the world and gives late-game goals, but the colony loop stays the main game (see 00).
 
+Status: built (M9). Aptitude, Arcane as the tenth skill slot, four schools and their foundations, 20 spells (5 per school) with cost and risk shown before casting, learning from an idle gifted teacher within 3 tiles or an arcane book, a ley charge pool shared by casters, strain with injury risk, corruption and Wardings cures, forging tiers 1 to 4 with 12 traits and rings and amulets, lore artifacts as items (unidentified until studied in a library, legend growth capped by material tier), strange moods, The One as an item (worn, skill lift and lock, decline, recovery, longing, theft, ring in the wider world), Keepers, master wizards and their order, curses and Rot thralls with faction opinion of casters. Not built: towers, wizards' apprentices and magic limbs, a separate jewelcrafting workshop, cursed history figures and raiders, werebeast and vampire day-night behaviour. Spells all centre on the caster (no targeting). Hunting needs no weapon.
+
 ## Design rules
 
 1. **Learned, never random.** Nobody wakes up a wizard. Magic comes from skill plus study: a teacher or an arcane book.

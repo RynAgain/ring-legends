@@ -219,4 +219,67 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&older);
     }
+    #[test]
+    fn delete_removes_one_save_or_the_whole_world_and_nothing_else() {
+        let root = scratch("delete");
+        let older = scratch("delete-older");
+        let w = create(&root, &Atlas::generate(3, 65)).unwrap();
+        touch(&w, saves::AUTO, 10);
+        touch(&w, saves::QUICK, 20);
+        delete(&root, Some(&older), &w, Some(saves::QUICK)).unwrap();
+        let names: Vec<_> = saves::list(&w).into_iter().map(|s| s.name).collect();
+        assert_eq!(names, [saves::AUTO.to_string()]);
+        assert!(w.join(WORLD_FILE).is_file(), "the map stays");
+        delete(&root, Some(&older), &w, None).unwrap();
+        assert!(!w.exists(), "the whole world goes");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_refuses_paths_that_are_not_worlds() {
+        let root = scratch("refuse");
+        let other = scratch("refuse-other");
+        std::fs::create_dir_all(root.join("a").join("deep")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let w = create(&root, &Atlas::generate(4, 65)).unwrap();
+        touch(&w, saves::AUTO, 1);
+        let bad = [
+            root.join("a").join("deep"),
+            root.join("a").join("..").join(w.file_name().unwrap()),
+            other.clone(),
+            root.clone(),
+        ];
+        for dir in &bad {
+            assert!(delete(&root, None, dir, None).is_err(), "{dir:?}");
+        }
+        assert!(delete(&root, None, &w, Some("../x")).is_err());
+        assert!(delete(&root, None, &w, Some("a/b")).is_err());
+        assert!(w.exists() && root.join("a").join("deep").exists() && other.exists());
+        #[cfg(unix)]
+        {
+            let link = root.join("link");
+            std::os::unix::fs::symlink(&other, &link).unwrap();
+            assert!(delete(&root, None, &link, None).is_err());
+            assert!(other.exists(), "a link never takes its target with it");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn deleting_older_saves_removes_only_saves_and_keeps_the_folder() {
+        let root = scratch("older-root");
+        let older = scratch("older-dir");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&older).unwrap();
+        touch(&older, saves::AUTO, 5);
+        touch(&older, saves::QUICK, 9);
+        std::fs::write(older.join("notes.txt"), "mine").unwrap();
+        delete(&root, Some(&older), &older, None).unwrap();
+        assert!(saves::list(&older).is_empty());
+        assert!(older.join("notes.txt").is_file(), "only .rlsave files go");
+        assert!(older.is_dir());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&older);
+    }
 }

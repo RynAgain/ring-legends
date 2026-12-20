@@ -33,6 +33,18 @@ impl World {
             .is_some_and(|p| has_aptitude(self.people.seed, p))
     }
 
+    /// Trains a gifted citizen up to casting, for the soak: every craft at
+    /// the foundation level and a first point of arcane.
+    pub fn train_caster_for_tests(&mut self, cid: CitizenId) {
+        if !self.has_aptitude(cid) {
+            return;
+        }
+        if let Some(c) = self.citizens.get_mut(cid) {
+            c.skills
+                .raise_for_tests(crate::FOUNDATION_LEVEL, 1.max(c.skills.arcane()));
+        }
+    }
+
     /// Every reason `cid` cannot cast `spell` now; empty means it can.
     pub fn spell_blocks(&self, cid: CitizenId, spell: SpellId) -> Vec<CastBlock> {
         let Some(c) = self.citizens.get(cid) else {

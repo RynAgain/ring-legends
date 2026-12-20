@@ -33,6 +33,8 @@ mod floor;
 mod fluid;
 #[cfg(test)]
 mod gate_m8;
+#[cfg(test)]
+mod gate_m9;
 mod gore;
 mod guilds;
 mod haul;
