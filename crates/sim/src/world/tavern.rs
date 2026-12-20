@@ -280,6 +280,7 @@ fn performer_score(crafting: u8, presence: i32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::fight::tests::populous_town;
     use crate::{ATLAS_SIZES, Area, Atlas, Command, Home, Map, material};
 
     const Z: i32 = 10;
@@ -289,7 +290,13 @@ mod tests {
         let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
         w.set_migration(false);
         w.set_people(a.people.clone());
-        for (i, &p) in a.people.adults_at(Home::Town(1)).iter().take(n).enumerate() {
+        for (i, &p) in a
+            .people
+            .adults_at(Home::Town(populous_town(&a, n)))
+            .iter()
+            .take(n)
+            .enumerate()
+        {
             w.submit(Command::SpawnPerson {
                 at: Pos::new(3 + i as i32, 3, Z),
                 person: p,

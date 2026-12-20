@@ -450,11 +450,10 @@ mod tests {
             crate::sitemap::ROAD
         };
         assert_eq!(at(mid.0, mid.1), want);
-        if let Some(c) = atlas
-            .settlements
-            .iter()
-            .find(|s| s.kind == sim::SettlementKind::Camp)
-        {
+        if let Some(c) = atlas.settlements.iter().enumerate().find_map(|(i, s)| {
+            let standing = !atlas.people.lore.is_ruin(i as sim::SettlementId);
+            (s.kind == sim::SettlementKind::Camp && standing).then_some(s)
+        }) {
             assert_eq!(at(c.x, c.y), [225, 120, 90]);
         }
     }

@@ -790,7 +790,9 @@ mod tests {
     #[test]
     fn each_raid_that_arrives_lowers_the_factions_standing() {
         let mut w = scene(2, 0);
-        let from = 1;
+        let from = (1..w.world_map.settlements.len())
+            .find(|&t| w.people.adults_at(Home::Town(t as SettlementId)).len() >= 2)
+            .expect("a town with two adults");
         let f = w.world_map.settlements[from].faction;
         w.world_map.standing[usize::from(f)] = -30;
         let town = &w.world_map.settlements[from];

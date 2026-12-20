@@ -671,6 +671,14 @@ pub(super) mod tests {
     /// Near the middle of the one-chunk map.
     pub(in crate::world) const M: i32 = crate::CHUNK / 2;
 
+    /// The first town after town 0 with at least `n` adults; the realms'
+    /// wars decide which towns are still full.
+    pub(in crate::world) fn populous_town(a: &Atlas, n: usize) -> crate::SettlementId {
+        (1..a.settlements.len() as crate::SettlementId)
+            .find(|&t| a.people.adults_at(Home::Town(t)).len() >= n)
+            .expect("a town with enough adults")
+    }
+
     /// A colony of `folk` adults near the middle and `raiders` raiders
     /// beside them, as one band that has just arrived.
     pub(in crate::world) fn scene(folk: usize, raiders: usize) -> World {
@@ -683,7 +691,9 @@ pub(super) mod tests {
         w.set_migration(false);
         w.set_world_map(WorldMap::new(&a, site));
         w.set_people(a.people.clone());
-        let adults = a.people.adults_at(Home::Town(1));
+        let adults = a
+            .people
+            .adults_at(Home::Town(populous_town(&a, folk + raiders)));
         for (i, &person) in adults.iter().take(folk).enumerate() {
             w.submit(Command::SpawnPerson {
                 at: Pos::new(M - 4 + i as i32, M, Z),

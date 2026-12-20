@@ -561,7 +561,7 @@ fn ruin(atlas: &mut Realms, rng: &mut Rng, place: SettlementId, by: FactionId) {
         return;
     };
     for id in atlas.people.living() {
-        if atlas.people.get(id).home == Home::Town(place) {
+        if atlas.people.get(id).home == Home::Town(place) && !in_colony(atlas.people, id) {
             let allegiance = Allegiance::Faction(was);
             atlas.people.resettle(id, Home::Town(refuge), allegiance);
         }
