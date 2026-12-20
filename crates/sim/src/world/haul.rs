@@ -424,32 +424,58 @@ impl World {
             &[None]
         };
         let mut full = true;
-        for &level in levels {
-            let done = self.search.best(&self.map, from, &mut path, 0, |p| {
-                if !stockpile.contains(&p) || only.is_some_and(|o| !o.contains(&p)) {
-                    return None;
+        // Goods lying in a district go to its own stores first, then to
+        // any store.
+        let home = if only.is_none() {
+            self.burrows
+                .values()
+                .find(|b| b.tiles.contains(&from))
+                .map(|b| &b.tiles)
+        } else {
+            None
+        };
+        let passes: &[Option<bool>] = if home.is_some() {
+            &[Some(true), Some(false)]
+        } else {
+            &[None]
+        };
+        'passes: for &pass in passes {
+            for &level in levels {
+                let done = self.search.best(&self.map, from, &mut path, 0, |p| {
+                    if !stockpile.contains(&p) || only.is_some_and(|o| !o.contains(&p)) {
+                        return None;
+                    }
+                    if let (Some(inside), Some(tiles)) = (pass, home)
+                        && tiles.contains(&p) != inside
+                    {
+                        return None;
+                    }
+                    let store = warehouse_in(zones, p);
+                    if level.is_some_and(|l| l != store.map_or(1, |z| z.priority))
+                        || store.and_then(|z| z.filter).is_some_and(|f| f != material)
+                    {
+                        return None;
+                    }
+                    let mut room = match piles.get(&p) {
+                        Some(pile) if !pile.accepts(material) => 0,
+                        Some(pile) => {
+                            STOCKPILE_CAPACITY.saturating_sub(pile.amount + pile.incoming)
+                        }
+                        None => STOCKPILE_CAPACITY,
+                    };
+                    while room > 0 && amount > 0 && plan.len() < most {
+                        let load = amount.min(room).min(CARRY);
+                        plan.push((p, load));
+                        (room, amount) = (room - load, amount - load);
+                    }
+                    (amount == 0 || plan.len() == most).then_some((0, ()))
+                });
+                if pass != Some(true) {
+                    full &= done.is_none();
                 }
-                let store = warehouse_in(zones, p);
-                if level.is_some_and(|l| l != store.map_or(1, |z| z.priority))
-                    || store.and_then(|z| z.filter).is_some_and(|f| f != material)
-                {
-                    return None;
+                if done.is_some() {
+                    break 'passes;
                 }
-                let mut room = match piles.get(&p) {
-                    Some(pile) if !pile.accepts(material) => 0,
-                    Some(pile) => STOCKPILE_CAPACITY.saturating_sub(pile.amount + pile.incoming),
-                    None => STOCKPILE_CAPACITY,
-                };
-                while room > 0 && amount > 0 && plan.len() < most {
-                    let load = amount.min(room).min(CARRY);
-                    plan.push((p, load));
-                    (room, amount) = (room - load, amount - load);
-                }
-                (amount == 0 || plan.len() == most).then_some((0, ()))
-            });
-            full &= done.is_none();
-            if done.is_some() {
-                break;
             }
         }
         self.scratch_path = path;

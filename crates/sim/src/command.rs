@@ -491,6 +491,21 @@ pub enum Command {
         area: Area,
         on: bool,
     },
+    /// Names a burrow (its district).
+    RenameBurrow {
+        burrow: u32,
+        name: String,
+    },
+    /// Housing rules for a burrow's citizens, or the colony's for `None`.
+    SetBurrowHousing {
+        burrow: u32,
+        housing: Option<Housing>,
+    },
+    /// Beds a burrow wants beyond its citizens.
+    SetBurrowSpare {
+        burrow: u32,
+        spare: u16,
+    },
     /// Holds a citizen to a burrow, or frees them for `None`.
     AssignBurrow {
         citizen: CitizenId,

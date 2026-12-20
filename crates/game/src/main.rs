@@ -1062,6 +1062,16 @@ fn cost_text(piece: Piece) -> String {
         .join(" + ")
 }
 
+/// A click on a district row, for the burrow with this id.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum District {
+    /// Next housing rule set of [`HOUSING`] for its citizens, then the
+    /// colony's again.
+    Housing(u32),
+    SpareUp(u32),
+    SpareDown(u32),
+}
+
 /// A HUD number the player can click and type into.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Field {
@@ -1071,6 +1081,8 @@ enum Field {
     SquadName,
     /// The picked role's name, typed.
     RoleName,
+    /// The picked burrow's (district's) name, typed.
+    BurrowName,
 }
 
 /// When a key in [`KEYS`] is live.
@@ -1570,6 +1582,8 @@ enum Action {
     RemoveBurrow(u32),
     /// Next burrow for a citizen: none, then each in turn.
     CycleBurrow(CitizenId),
+    /// One click on a district's housing or spare-bed row.
+    District(District),
     /// Picks the post the panel appoints to.
     PickPost(Post),
     /// Names a citizen to a post.
@@ -2301,6 +2315,7 @@ impl View {
             | Action::PickShelter(_)
             | Action::RemoveBurrow(_)
             | Action::CycleBurrow(_)
+            | Action::District(_)
             | Action::Appoint(..)
             | Action::Dismiss(_)
             | Action::Sentence(..)
@@ -2465,6 +2480,7 @@ impl View {
                 };
                 Some(Command::AssignBurrow { citizen, burrow })
             }
+            Action::District(edit) => district_command(world, edit),
             Action::CycleHousing => {
                 let next = (housing_index(world.housing()) + 1) % HOUSING.len();
                 Some(Command::SetHousing {
@@ -2806,6 +2822,7 @@ impl View {
             | Action::PickShelter(_)
             | Action::RemoveBurrow(_)
             | Action::CycleBurrow(_)
+            | Action::District(_)
             | Action::Appoint(..)
             | Action::Dismiss(_)
             | Action::Sentence(..)
@@ -4754,6 +4771,16 @@ fn text_entry(
                             });
                         }
                     }
+                    Field::BurrowName => {
+                        if let Some(burrow) = current_burrow(&sim.world, view.burrow)
+                            && !typed.trim().is_empty()
+                        {
+                            sim.world.submit(Command::RenameBurrow {
+                                burrow,
+                                name: typed.trim().to_string(),
+                            });
+                        }
+                    }
                     Field::SquadName => {
                         if let Some(squad) = squads::current(&sim.world, view.squad)
                             && !typed.trim().is_empty()
@@ -4778,7 +4805,10 @@ fn text_entry(
             _ => {
                 if let Some(text) = &key.text {
                     for c in text.chars() {
-                        let name = matches!(field, Field::SquadName | Field::RoleName);
+                        let name = matches!(
+                            field,
+                            Field::SquadName | Field::RoleName | Field::BurrowName
+                        );
                         let fits = if name {
                             (c.is_ascii_alphanumeric() || c == ' ') && view.typed.len() < 20
                         } else {
@@ -6142,6 +6172,7 @@ fn hud(
             | Action::Mission(_)
             | Action::Edit(Field::SquadName)
             | Action::Edit(Field::RoleName)
+            | Action::Edit(Field::BurrowName)
             | Action::LevelDown => continue,
             Action::ToggleLabor(labor) => {
                 let Some(label) = view
@@ -6213,6 +6244,7 @@ fn hud(
             | Action::TogglePauseThreats
             | Action::RemoveBurrow(_)
             | Action::CycleBurrow(_)
+            | Action::District(_)
             | Action::PriorityDown
             | Action::PriorityUp
             | Action::RotateStamp
@@ -6839,7 +6871,11 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
     if view.site_page.is_none() {
         match view.panel {
             Some(Panel::Work) => return work_rows(&sim.world),
-            Some(Panel::Burrows) => return burrow_rows(&sim.world, view.burrow),
+            Some(Panel::Burrows) => {
+                let typed =
+                    (view.editing == Some(Field::BurrowName)).then_some(view.typed.as_str());
+                return burrow_rows(&sim.world, view.burrow, typed);
+            }
             Some(Panel::Squads) => {
                 let typed = (view.editing == Some(Field::SquadName)).then_some(view.typed.as_str());
                 return squads::rows(&sim.world, view.squad, typed);
@@ -7116,7 +7152,7 @@ fn alert_rows(world: &World) -> Vec<PanelRow> {
 /// The alert, new burrow, then each burrow with its size, a shelter
 /// button and a remove button, then each citizen with the burrow they
 /// are held to.
-fn burrow_rows(world: &World, picked: Option<u32>) -> Vec<PanelRow> {
+fn burrow_rows(world: &World, picked: Option<u32>, typed: Option<&str>) -> Vec<PanelRow> {
     let mut rows: Vec<PanelRow> = vec![vec![(None, "Burrows (F7)".to_string())]];
     rows.extend(alert_rows(world));
     rows.push(vec![(Some(Action::NewBurrow), "New burrow".to_string())]);
@@ -7126,7 +7162,7 @@ fn burrow_rows(world: &World, picked: Option<u32>) -> Vec<PanelRow> {
         rows.push(vec![
             (
                 Some(Action::PickBurrow(id)),
-                format!("{mark}Burrow {}: {} tiles", id + 1, b.tiles.len()),
+                format!("{mark}{}: {} tiles", world.district_name(id), b.tiles.len()),
             ),
             (
                 Some(Action::PickShelter(id)),
@@ -7138,19 +7174,87 @@ fn burrow_rows(world: &World, picked: Option<u32>) -> Vec<PanelRow> {
             ),
             (Some(Action::RemoveBurrow(id)), "Remove".to_string()),
         ]);
+        if current == Some(id) {
+            rows.extend(district_rows(world, id, typed));
+        }
     }
     let mut all: Vec<_> = world.citizens().iter().collect();
     all.sort_by_key(|(_, c)| c.arrived);
     for (id, c) in all {
         let held = c
             .burrow
-            .map_or("no burrow".to_string(), |b| format!("Burrow {}", b + 1));
+            .map_or("no burrow".to_string(), |b| world.district_name(b));
         rows.push(vec![
             (Some(Action::SelectCitizen(id)), hud::citizen_name(world, c)),
             (Some(Action::CycleBurrow(id)), held),
         ]);
     }
     rows
+}
+
+/// The name field, housing, spare beds and member count of one district.
+fn district_rows(world: &World, id: u32, typed: Option<&str>) -> Vec<PanelRow> {
+    let Some(b) = world.burrows().get(&id) else {
+        return Vec::new();
+    };
+    let name = typed.map_or_else(|| world.district_name(id), |t| format!("{t}_"));
+    let housing = b
+        .housing
+        .as_ref()
+        .map_or("colony's", |h| HOUSING[housing_index(h)].1);
+    let members = world
+        .citizens()
+        .iter()
+        .filter(|(_, c)| c.burrow == Some(id))
+        .count();
+    vec![
+        vec![(
+            Some(Action::Edit(Field::BurrowName)),
+            format!("Name: {name}"),
+        )],
+        vec![(
+            Some(Action::District(District::Housing(id))),
+            format!("Housing: {housing}"),
+        )],
+        vec![
+            (None, format!("Spare beds {}", b.spare_beds)),
+            (
+                Some(Action::District(District::SpareDown(id))),
+                "-".to_string(),
+            ),
+            (
+                Some(Action::District(District::SpareUp(id))),
+                "+".to_string(),
+            ),
+        ],
+        vec![(None, format!("Members {members}"))],
+    ]
+}
+
+/// The command a click on a district row makes.
+fn district_command(world: &World, edit: District) -> Option<Command> {
+    match edit {
+        District::Housing(burrow) => {
+            let now = world.burrows().get(&burrow)?.housing.as_ref();
+            let next = match now {
+                None => Some(0),
+                Some(h) => Some(housing_index(h) + 1).filter(|&i| i < HOUSING.len()),
+            };
+            Some(Command::SetBurrowHousing {
+                burrow,
+                housing: next.map(|i| housing(HOUSING[i].0)),
+            })
+        }
+        District::SpareUp(burrow) | District::SpareDown(burrow) => {
+            let now = world.burrows().get(&burrow)?.spare_beds;
+            let spare = if matches!(edit, District::SpareUp(_)) {
+                now.saturating_add(1)
+            } else {
+                now.saturating_sub(1)
+            };
+            Some(Command::SetBurrowSpare { burrow, spare })
+        }
+    }
 }
 
 /// Each post with its holder and a remove button, then the citizens
@@ -7513,7 +7617,7 @@ fn current_burrow(world: &World, picked: Option<u32>) -> Option<u32> {
 }
 
 fn burrow_lines(world: &World) -> Vec<(Option<Action>, String)> {
-    burrow_rows(world, None)
+    burrow_rows(world, None, None)
         .into_iter()
         .map(|row| {
             (

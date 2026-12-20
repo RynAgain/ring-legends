@@ -21,6 +21,18 @@ pub struct Housing {
     pub rules: Vec<HousingRule>,
 }
 
+impl Housing {
+    pub(super) fn hash_into(&self, h: &mut super::Fnv) {
+        for rule in &self.rules {
+            h.write(match *rule {
+                HousingRule::Labor(l) => u64::from(l.bits()),
+                HousingRule::Seniority => u64::MAX - 1,
+            });
+        }
+        h.write(u64::MAX - 2);
+    }
+}
+
 impl Default for Housing {
     fn default() -> Housing {
         Housing {
@@ -100,9 +112,14 @@ impl World {
                     self.bedroom_of(id).is_none() && self.stage_of(id) != crate::LifeStage::Baby
                 })
                 .map(|(id, c)| {
-                    let rank = self
-                        .housing
+                    let rules = c
+                        .burrow
+                        .and_then(|b| self.burrows.get(&b))
+                        .and_then(|b| b.housing.as_ref())
+                        .unwrap_or(&self.housing)
                         .rules
+                        .clone();
+                    let rank = rules
                         .iter()
                         .map(|rule| match *rule {
                             HousingRule::Labor(l) => u32::from(!c.labors.contains(l)),
@@ -122,8 +139,8 @@ impl World {
                     .iter()
                     .enumerate()
                     .filter(|(_, room)| room.2 == region)
-                    .filter(|(_, room)| self.may_work(cid, room.1))
-                    .min_by_key(|(_, room)| distance(at, room.1))
+                    .filter(|(_, room)| self.may_take_room(cid, room.1))
+                    .min_by_key(|(_, room)| self.room_cost(cid, at, room.1))
                     .map(|(i, _)| i);
                 let Some(i) = nearest else {
                     continue;
@@ -139,6 +156,32 @@ impl World {
             }
         }
         self.housed = Some((self.rooms_version, self.reach_version));
+    }
+}
+
+impl World {
+    /// Whether the citizen may be given the room at `bed`. A district
+    /// with housing rules of its own lets its citizens take any room.
+    fn may_take_room(&self, cid: CitizenId, bed: Pos) -> bool {
+        self.district_housing(cid).is_some() || self.may_work(cid, bed)
+    }
+
+    /// Distance to a room, with rooms outside the citizen's district
+    /// last.
+    fn room_cost(&self, cid: CitizenId, at: Pos, bed: Pos) -> i32 {
+        let outside = self.district_housing(cid).is_some() && !self.may_work_at_all(cid, bed);
+        distance(at, bed) + if outside { 10_000 } else { 0 }
+    }
+
+    fn district_housing(&self, cid: CitizenId) -> Option<&Housing> {
+        let burrow = self.citizens.get(cid)?.burrow?;
+        self.burrows.get(&burrow)?.housing.as_ref()
+    }
+
+    fn may_work_at_all(&self, cid: CitizenId, at: Pos) -> bool {
+        self.citizens
+            .get(cid)
+            .is_some_and(|c| c.may_work_at(&self.burrows, at))
     }
 }
 
