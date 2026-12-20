@@ -86,7 +86,6 @@ pub use stamp::{Cell, Stamp, misfit};
 pub use store::{Id, Store};
 pub use tile::{MaterialId, Shape, Tile, material};
 pub use treaty::{ColonyWar, ExportRequest, TermsReply, Treaty, TreatyKind, Tributary};
-pub use world::TheOne;
 pub use world::layout;
 pub use world::{
     AGGRO_RANGE, AIM_TICKS, ASSIGN_PERIOD, Animal, AnimalId, AnimalOrder, Arm, ArmsCategory,
@@ -169,5 +168,6 @@ pub use world::{
 pub use world::{MAX_ROLES, Role, RoleId};
 pub use world::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use world::{Monster, MonsterAttack, MonsterBreed};
+pub use world::{RingMark, RingWish, TheOne, WornStage};
 pub use world::{WRITE_QUEUE, WRITE_TICKS, WriteKind, WriteOrder, labor_name, write_needs};
 pub use worldgen::Worldgen;
