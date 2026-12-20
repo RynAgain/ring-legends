@@ -5958,7 +5958,8 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
 fn advance(sim: &mut Sim, view: &mut View) {
     sim.world.step();
     sim.watch.observe(&sim.world);
-    if sim.world.tick().is_multiple_of(AUTOSAVE_TICKS)
+    if sim.dir.is_some()
+        && sim.world.tick().is_multiple_of(AUTOSAVE_TICKS)
         && let Err(e) = sim.autosave()
     {
         view.status = Some(format!("Autosave failed: {e}"));
