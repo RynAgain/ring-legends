@@ -418,7 +418,8 @@ impl World {
         let (piles, stockpile, zones) = (&self.piles, &self.stockpile, &self.zones);
         // Warehouses are filled in order of priority, plain stockpiles
         // counting as 1; without any, one search serves.
-        let levels: &[Option<u8>] = if self.has_warehouse() {
+        let warehouses = self.has_warehouse();
+        let levels: &[Option<u8>] = if warehouses {
             &[Some(WAREHOUSE_TOP), Some(1), Some(0)]
         } else {
             &[None]
@@ -439,37 +440,67 @@ impl World {
         } else {
             &[None]
         };
+        let region = self.reach.region(&self.map, from);
+        // Room a stockpile tile offers this pass and level, 0 if it is
+        // not one to fill now.
+        let room_at = |p: Pos, pass: Option<bool>, level: Option<u8>| -> u16 {
+            if !stockpile.contains(&p) || only.is_some_and(|o| !o.contains(&p)) {
+                return 0;
+            }
+            if let (Some(inside), Some(tiles)) = (pass, home)
+                && tiles.contains(&p) != inside
+            {
+                return 0;
+            }
+            let store = if warehouses {
+                warehouse_in(zones, p)
+            } else {
+                None
+            };
+            if level.is_some_and(|l| l != store.map_or(1, |z| z.priority))
+                || store.and_then(|z| z.filter).is_some_and(|f| f != material)
+            {
+                return 0;
+            }
+            match piles.get(&p) {
+                Some(pile) if !pile.accepts(material) => 0,
+                Some(pile) => STOCKPILE_CAPACITY.saturating_sub(pile.amount + pile.incoming),
+                None => STOCKPILE_CAPACITY,
+            }
+        };
         'passes: for &pass in passes {
             for &level in levels {
+                // Counting the tiles with room in the region lets a search
+                // skip a region with none, and stop once it has seen the
+                // last of them, instead of covering the whole region.
+                let mut left = stockpile
+                    .iter()
+                    .filter(|&&p| {
+                        self.reach.region(&self.map, p) == region && room_at(p, pass, level) > 0
+                    })
+                    .count();
+                if left == 0 {
+                    continue;
+                }
+                let mut drained = false;
                 let done = self.search.best(&self.map, from, &mut path, 0, |p| {
-                    if !stockpile.contains(&p) || only.is_some_and(|o| !o.contains(&p)) {
+                    let mut room = room_at(p, pass, level);
+                    if room == 0 {
                         return None;
                     }
-                    if let (Some(inside), Some(tiles)) = (pass, home)
-                        && tiles.contains(&p) != inside
-                    {
-                        return None;
-                    }
-                    let store = warehouse_in(zones, p);
-                    if level.is_some_and(|l| l != store.map_or(1, |z| z.priority))
-                        || store.and_then(|z| z.filter).is_some_and(|f| f != material)
-                    {
-                        return None;
-                    }
-                    let mut room = match piles.get(&p) {
-                        Some(pile) if !pile.accepts(material) => 0,
-                        Some(pile) => {
-                            STOCKPILE_CAPACITY.saturating_sub(pile.amount + pile.incoming)
-                        }
-                        None => STOCKPILE_CAPACITY,
-                    };
+                    left -= 1;
                     while room > 0 && amount > 0 && plan.len() < most {
                         let load = amount.min(room).min(CARRY);
                         plan.push((p, load));
                         (room, amount) = (room - load, amount - load);
                     }
-                    (amount == 0 || plan.len() == most).then_some((0, ()))
+                    if amount == 0 || plan.len() == most {
+                        return Some((0, ()));
+                    }
+                    drained = left == 0;
+                    drained.then_some((0, ()))
                 });
+                let done = done.filter(|_| !drained || amount == 0 || plan.len() == most);
                 if pass != Some(true) {
                     full &= done.is_none();
                 }
