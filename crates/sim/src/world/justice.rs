@@ -746,12 +746,13 @@ mod tests {
         fn crime_ids_count_up_and_old_settled_ones_go_first() {
             let mut w = hall();
             let a = at(&mut w, 10, 10);
-            for _ in 0..MAX_CRIMES {
+            for _ in 0..MAX_CRIMES - 1 {
                 w.commit_crime(CrimeKind::Theft, a, None);
             }
+            w.crimes[1].fate = Some(Fate::Pardoned);
+            w.commit_crime(CrimeKind::Theft, a, None);
             assert_eq!(w.crimes.len(), MAX_CRIMES);
             assert!(w.crimes.iter().enumerate().all(|(i, c)| c.id == i as u32));
-            w.crimes[1].fate = Some(Fate::Pardoned);
             w.commit_crime(CrimeKind::Theft, a, None);
             assert_eq!(w.crimes.len(), MAX_CRIMES);
             assert_eq!(w.crimes[0].id, 0);
