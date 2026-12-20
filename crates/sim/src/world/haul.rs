@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::belts::{WAREHOUSE_TOP, warehouse_in};
 use super::{Citizen, CitizenId, World};
 use crate::{Area, Event, Labors, MaterialId, Pos};
 
@@ -42,7 +43,7 @@ impl Pile {
         self.amount == 0 && self.reserved == 0 && self.incoming == 0
     }
 
-    fn accepts(&self, material: MaterialId) -> bool {
+    pub(super) fn accepts(&self, material: MaterialId) -> bool {
         self.material == material || self.idle()
     }
 }
@@ -414,25 +415,45 @@ impl World {
             return (plan, false);
         }
         let mut path = std::mem::take(&mut self.scratch_path);
-        let (piles, stockpile) = (&self.piles, &self.stockpile);
-        let done = self.search.best(&self.map, from, &mut path, 0, |p| {
-            if !stockpile.contains(&p) || only.is_some_and(|o| !o.contains(&p)) {
-                return None;
+        let (piles, stockpile, zones) = (&self.piles, &self.stockpile, &self.zones);
+        // Warehouses are filled in order of priority, plain stockpiles
+        // counting as 1; without any, one search serves.
+        let levels: &[Option<u8>] = if self.has_warehouse() {
+            &[Some(WAREHOUSE_TOP), Some(1), Some(0)]
+        } else {
+            &[None]
+        };
+        let mut full = true;
+        for &level in levels {
+            let done = self.search.best(&self.map, from, &mut path, 0, |p| {
+                if !stockpile.contains(&p) || only.is_some_and(|o| !o.contains(&p)) {
+                    return None;
+                }
+                let store = warehouse_in(zones, p);
+                if level.is_some_and(|l| l != store.map_or(1, |z| z.priority))
+                    || store.and_then(|z| z.filter).is_some_and(|f| f != material)
+                {
+                    return None;
+                }
+                let mut room = match piles.get(&p) {
+                    Some(pile) if !pile.accepts(material) => 0,
+                    Some(pile) => STOCKPILE_CAPACITY.saturating_sub(pile.amount + pile.incoming),
+                    None => STOCKPILE_CAPACITY,
+                };
+                while room > 0 && amount > 0 && plan.len() < most {
+                    let load = amount.min(room).min(CARRY);
+                    plan.push((p, load));
+                    (room, amount) = (room - load, amount - load);
+                }
+                (amount == 0 || plan.len() == most).then_some((0, ()))
+            });
+            full &= done.is_none();
+            if done.is_some() {
+                break;
             }
-            let mut room = match piles.get(&p) {
-                Some(pile) if !pile.accepts(material) => 0,
-                Some(pile) => STOCKPILE_CAPACITY.saturating_sub(pile.amount + pile.incoming),
-                None => STOCKPILE_CAPACITY,
-            };
-            while room > 0 && amount > 0 && plan.len() < most {
-                let load = amount.min(room).min(CARRY);
-                plan.push((p, load));
-                (room, amount) = (room - load, amount - load);
-            }
-            (amount == 0 || plan.len() == most).then_some((0, ()))
-        });
+        }
         self.scratch_path = path;
-        (plan, done.is_none())
+        (plan, full)
     }
 
     /// Tops up a light load from piles of the same material close to
@@ -647,6 +668,12 @@ impl World {
                     next.take = 0;
                     next.carrying = true;
                 }
+            }
+            if next.carrying && self.lay_on_belt(cid, &next) {
+                let citizen = self.citizens.get_mut(cid).expect("live");
+                citizen.path.clear();
+                citizen.haul = None;
+                return;
             }
             let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
             let to = if next.carrying { next.to } else { next.from };

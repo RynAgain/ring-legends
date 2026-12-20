@@ -258,6 +258,10 @@ impl Piece {
                     amount: 3,
                 },
             ],
+            Piece::Furniture(Furniture::Belt(_) | Furniture::Chute) => &[Part {
+                materials: &[material::WOOD],
+                amount: 1,
+            }],
             Piece::Furniture(Furniture::Bellows) => &[
                 Part {
                     materials: &[material::WOOD],

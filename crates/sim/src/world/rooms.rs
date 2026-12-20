@@ -65,7 +65,15 @@ pub enum Furniture {
     /// Blows a forge or smelter beside it faster, when powered. See
     /// [`super::mills`].
     Bellows,
+    /// Carries one stack of goods a tile the way it faces: 0 east, 1 west,
+    /// 2 south, 3 north. See [`super::belts`].
+    Belt(u8),
+    /// Drops goods one level down. See [`super::belts`].
+    Chute,
 }
+
+/// Tiles the smallest warehouse covers.
+pub const WAREHOUSE_TILES: usize = 4;
 
 /// Books one bookcase holds.
 pub const BOOKCASE_CAPACITY: u16 = 10;
@@ -107,6 +115,9 @@ impl Furniture {
             Furniture::ScrewPump => 121,
             Furniture::Cistern => 122,
             Furniture::Bellows => 125,
+            // The way a belt faces is hashed with its load.
+            Furniture::Belt(_) => 126,
+            Furniture::Chute => 127,
         }
     }
 }
@@ -146,6 +157,9 @@ pub enum ZoneKind {
     Barracks,
     /// Where squad members with bows practise at targets.
     ArcheryRange,
+    /// Four tiles or more with one filter and one priority, one store for
+    /// hauling. See [`super::belts`].
+    Warehouse,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -156,6 +170,10 @@ pub struct Zone {
     pub owner: Option<CitizenId>,
     /// Assigned by hand, so the housing policy leaves it alone.
     pub locked: bool,
+    /// The one material a warehouse takes. None takes any.
+    pub filter: Option<crate::MaterialId>,
+    /// Warehouses with a higher number are filled first.
+    pub priority: u8,
 }
 
 pub type ZoneId = Id<Zone>;
@@ -259,6 +277,7 @@ impl World {
         self.drop_bin(at);
         self.drop_engine(at);
         self.drop_power(at);
+        self.drop_belt(at);
         if self.furniture.remove(&at).is_some() {
             self.rooms_version += 1;
         }
@@ -279,8 +298,15 @@ impl World {
             .filter(|(_, z)| overlaps(z.area, area))
             .map(|(id, _)| id)
             .collect();
+        if kind == Some(ZoneKind::Warehouse) && area.positions().count() < WAREHOUSE_TILES {
+            return;
+        }
         for id in hit {
-            self.zones.remove(id);
+            if let Some(old) = self.zones.remove(id)
+                && old.kind == ZoneKind::Warehouse
+            {
+                self.set_stockpile(old.area, false);
+            }
         }
         if let Some(kind) = kind {
             self.zones.insert(Zone {
@@ -288,7 +314,12 @@ impl World {
                 area,
                 owner: None,
                 locked: false,
+                filter: None,
+                priority: 1,
             });
+            if kind == ZoneKind::Warehouse {
+                self.set_stockpile(area, true);
+            }
         }
         self.rooms_version += 1;
     }
@@ -347,7 +378,8 @@ impl World {
                 | ZoneKind::Office
                 | ZoneKind::Armory
                 | ZoneKind::Barracks
-                | ZoneKind::ArcheryRange => continue,
+                | ZoneKind::ArcheryRange
+                | ZoneKind::Warehouse => continue,
             };
             if !taken.contains(&p) && self.connected(start, p) {
                 beds.insert(p, rank);
