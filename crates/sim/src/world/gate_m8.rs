@@ -493,3 +493,106 @@ mod traps2 {
         assert_eq!(w.trap_status(on), "Nothing to load");
     }
 }
+
+mod cisterns {
+    use super::*;
+    use crate::world::fluid::CISTERN_DRAW_PERIOD;
+
+    fn colony() -> World {
+        scene(1, 0)
+    }
+
+    fn cistern(w: &mut World, p: Pos, held: u16) {
+        put(w, p, Furniture::Cistern);
+        w.fluid.cisterns.insert(p, held);
+        w.fluid.plumb_stale = true;
+    }
+
+    #[test]
+    fn a_drink_takes_one_unit_and_an_empty_cistern_is_no_longer_a_well() {
+        let mut w = colony();
+        let c = at(M + 2, M + 2);
+        let stand = at(M + 3, M + 2);
+        cistern(&mut w, c, 2);
+        assert_eq!(w.drink_cistern(stand), Some(c));
+        w.draw_cistern(c);
+        assert_eq!(w.cistern_stored(c), Some(1));
+        w.draw_cistern(c);
+        assert_eq!(w.cistern_stored(c), Some(0));
+        assert_eq!(w.drink_cistern(stand), None, "dry");
+        w.draw_cistern(c);
+        assert_eq!(w.cistern_stored(c), Some(0), "never below nothing");
+        assert!(!w.irrigated(stand));
+    }
+
+    #[test]
+    fn nobody_draws_from_a_cistern_with_a_well_beside_them() {
+        let mut w = colony();
+        let c = at(M + 2, M + 2);
+        cistern(&mut w, c, 50);
+        w.furniture.insert(at(M + 4, M + 2), Furniture::Well);
+        assert_eq!(w.drink_cistern(at(M + 3, M + 2)), None);
+        assert_eq!(w.drink_cistern(at(M + 1, M + 2)), Some(c));
+    }
+
+    #[test]
+    fn a_cistern_fed_run_with_an_open_end_loses_a_unit_each_draw_period() {
+        let mut w = colony();
+        let c = at(M + 2, M + 2);
+        cistern(&mut w, c, 100);
+        for x in M + 3..=M + 5 {
+            mech(&mut w, at(x, M + 2), MechKind::PlumbPipe);
+        }
+        run(&mut w, 100);
+        let at_start = w.cistern_stored(c).unwrap();
+        assert!(w.pipe_wet(at(M + 5, M + 2)), "the cistern feeds the run");
+        run(&mut w, CISTERN_DRAW_PERIOD * 10);
+        let lost = at_start - w.cistern_stored(c).unwrap();
+        assert_eq!(lost, 10, "one unit a period");
+    }
+
+    #[test]
+    fn a_run_with_a_well_beside_it_never_draws_the_cistern() {
+        let mut w = colony();
+        let c = at(M + 2, M + 2);
+        cistern(&mut w, c, 100);
+        for x in M + 3..=M + 5 {
+            mech(&mut w, at(x, M + 2), MechKind::PlumbPipe);
+        }
+        w.furniture.insert(at(M + 6, M + 2), Furniture::Well);
+        w.fluid.plumb_stale = true;
+        run(&mut w, CISTERN_DRAW_PERIOD * 6);
+        assert_eq!(w.cistern_stored(c), Some(100));
+    }
+
+    #[test]
+    fn a_cistern_that_runs_dry_dries_its_pipe_run() {
+        let mut w = colony();
+        let c = at(M + 2, M + 2);
+        cistern(&mut w, c, 3);
+        for x in M + 3..=M + 5 {
+            mech(&mut w, at(x, M + 2), MechKind::PlumbPipe);
+        }
+        run(&mut w, CISTERN_DRAW_PERIOD * 6);
+        assert_eq!(w.cistern_stored(c), Some(0));
+        run(&mut w, 300);
+        assert!(!w.pipe_wet(at(M + 5, M + 2)), "no water, no run");
+    }
+
+    #[test]
+    fn taking_a_pump_or_a_cistern_away_clears_what_it_held() {
+        let mut w = colony();
+        let c = at(M + 2, M + 2);
+        cistern(&mut w, c, 40);
+        w.pump_removed(c);
+        assert!(w.fluid.cisterns.is_empty());
+        assert!(w.fluid.plumb_stale);
+        let p = at(M + 5, M + 5);
+        put(&mut w, p, Furniture::Pump);
+        w.fluid.pumped.insert(p.up(), 3);
+        w.fluid.plumb_stale = false;
+        w.pump_removed(p);
+        assert!(w.fluid.pumped.is_empty());
+        assert!(w.fluid.plumb_stale);
+    }
+}

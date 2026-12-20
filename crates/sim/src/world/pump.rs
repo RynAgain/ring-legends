@@ -250,6 +250,7 @@ impl World {
         match self.power_info(at) {
             None => "No axle",
             Some(_) if piece == Furniture::ScrewPump => "No power, needs a hand",
+            Some(info) if info.why == "No axle" => "No axle",
             Some(_) => "No power",
         }
     }

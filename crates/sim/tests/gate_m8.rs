@@ -483,3 +483,178 @@ mod pressure {
         assert!(back.pipe_wet(at(5, 4)) && !back.pipe_wet(at(8, 4)));
     }
 }
+
+mod pumps {
+    use super::*;
+    use sim::{CISTERN_CAPACITY, PUMP_LIFT, SCREW_LIFT};
+
+    fn above(x: i32) -> Pos {
+        at(x, 4).up()
+    }
+
+    /// Pours 7 deep water at (2, 4) every tick, as a lake would hold.
+    fn wet_run(w: &mut World, ticks: u64) {
+        for _ in 0..ticks {
+            w.submit(Command::PourWater {
+                area: Area::single(at(2, 4)),
+                on: true,
+            });
+            w.step();
+        }
+    }
+
+    /// A wheel at (2, 5) beside the water, `1 + extra` axles from (3, 5)
+    /// with a motor under each extra one, and `piece` at (3, 4) with floor
+    /// above it for an outlet. `wall` shuts the outlet.
+    fn pumpyard(piece: Furniture, extra: i32, wall: bool) -> World {
+        let mut w = yard_with(|m| {
+            for x in 3..9 {
+                let shape = if wall && x == 3 { Shape::Wall } else { Shape::Floor };
+                m.set(at(x, 4).up(), Tile::new(material::STONE, shape).with_revealed(true));
+            }
+        });
+        put(&mut w, at(2, 5), Furniture::WaterWheel);
+        for i in 0..=extra {
+            put(&mut w, at(3 + i, 5), Furniture::Axle);
+        }
+        for i in 1..=extra {
+            put(&mut w, at(3 + i, 6), Furniture::Motor);
+        }
+        put(&mut w, at(3, 4), piece);
+        w
+    }
+
+    #[test]
+    fn a_pump_at_full_power_wets_a_pipe_run_one_level_up() {
+        let mut w = pumpyard(Furniture::Pump, 0, false);
+        for x in 3..=8 {
+            mech(&mut w, above(x), MechKind::PlumbPipe);
+        }
+        wet_run(&mut w, 600);
+        let info = w.pump_info(at(3, 4)).unwrap();
+        assert_eq!((info.rate as u32, info.why), (PUMP_LIFT, "Pumping"));
+        assert!((3..=8).all(|x| w.pipe_wet(above(x))));
+        assert!(w.water_depth(above(8)) > 0, "the open end is kept wet");
+        assert_eq!(w.pump_info(at(2, 5)), None, "not a pump");
+    }
+
+    #[test]
+    fn half_power_halves_the_lift_exactly_over_ten_passes() {
+        let mut got = Vec::new();
+        for extra in [0, 3] {
+            let mut w = pumpyard(Furniture::Pump, extra, false);
+            put(&mut w, above(3), Furniture::Cistern);
+            wet_run(&mut w, 30);
+            let start = w.cistern_stored(above(3)).unwrap();
+            wet_run(&mut w, 100);
+            got.push(w.cistern_stored(above(3)).unwrap() - start);
+        }
+        assert_eq!(got, vec![PUMP_LIFT as u16 * 10, PUMP_LIFT as u16 * 5]);
+    }
+
+    #[test]
+    fn a_pump_without_power_water_or_outlet_says_why() {
+        let mut w = yard_with(|m| make_lake(m, at(2, 4)));
+        put(&mut w, at(3, 4), Furniture::Pump);
+        run(&mut w, 30);
+        let info = w.pump_info(at(3, 4)).unwrap();
+        assert_eq!((info.rate, info.why), (0, "No axle"));
+        put(&mut w, at(3, 5), Furniture::Axle);
+        run(&mut w, 30);
+        let info = w.pump_info(at(3, 4)).unwrap();
+        assert_eq!((info.rate, info.why), (0, "No power"));
+        let mut dry = pumpyard(Furniture::Pump, 0, false);
+        run(&mut dry, 30);
+        assert_eq!(dry.pump_info(at(3, 4)).unwrap().why, "No water to draw");
+        let mut walled = pumpyard(Furniture::Pump, 0, true);
+        wet_run(&mut walled, 30);
+        assert_eq!(walled.pump_info(at(3, 4)).unwrap().why, "No outlet above");
+    }
+
+    #[test]
+    fn a_pump_fills_a_cistern_to_the_brim_and_then_says_it_is_full() {
+        let mut w = pumpyard(Furniture::Pump, 0, false);
+        put(&mut w, above(3), Furniture::Cistern);
+        assert_eq!(w.cistern_stored(above(3)), Some(0));
+        wet_run(&mut w, 600);
+        assert_eq!(w.cistern_stored(above(3)), Some(CISTERN_CAPACITY));
+        let info = w.pump_info(at(3, 4)).unwrap();
+        assert_eq!((info.rate, info.why), (0, "Cistern full"));
+        assert_eq!(w.cistern_stored(at(3, 4)), None, "not a cistern");
+    }
+
+    #[test]
+    fn a_pipe_beside_a_filled_cistern_is_wet_and_beside_an_empty_one_dry() {
+        let mut w = pumpyard(Furniture::Pump, 0, false);
+        put(&mut w, above(3), Furniture::Cistern);
+        for x in 4..=6 {
+            mech(&mut w, above(x), MechKind::PlumbPipe);
+        }
+        run(&mut w, 300);
+        assert!((4..=6).all(|x| !w.pipe_wet(above(x))), "an empty cistern gives none");
+        wet_run(&mut w, 400);
+        assert!((4..=6).all(|x| w.pipe_wet(above(x))));
+        assert!(w.irrigated(above(7)), "a plot beside the wet end is watered");
+        assert!(!w.irrigated(above(8)));
+    }
+
+    #[test]
+    fn removing_a_pump_dries_the_run_it_fed() {
+        let mut w = pumpyard(Furniture::Pump, 0, false);
+        mech(&mut w, above(3), MechKind::PlumbPipe);
+        wet_run(&mut w, 200);
+        assert!(w.pipe_wet(above(3)));
+        remove(&mut w, at(3, 4));
+        run(&mut w, 300);
+        assert!(!w.pipe_wet(above(3)), "the run dries when the pump goes");
+        assert_eq!(w.pump_info(at(3, 4)), None);
+    }
+
+    #[test]
+    fn a_screw_pump_without_power_is_turned_by_hand_at_half_speed() {
+        let mut w = yard_with(|m| {
+            m.set(
+                above(3),
+                Tile::new(material::STONE, Shape::Floor).with_revealed(true),
+            );
+        });
+        put(&mut w, at(3, 5), Furniture::Axle);
+        put(&mut w, at(3, 4), Furniture::ScrewPump);
+        let mut cranked = false;
+        for _ in 0..400 {
+            w.submit(Command::PourWater {
+                area: Area::single(at(2, 4)),
+                on: true,
+            });
+            w.step();
+            let info = w.pump_info(at(3, 4)).unwrap();
+            if info.cranked {
+                assert_eq!(info.rate, 1, "3 lift at half speed");
+                cranked = true;
+            }
+        }
+        assert!(cranked, "a hauler came to turn it");
+        assert!(w.water_depth(above(3)) > 0, "it lifted water one level");
+        put(&mut w, at(2, 5), Furniture::WaterWheel);
+        wet_run(&mut w, 40);
+        let info = w.pump_info(at(3, 4)).unwrap();
+        assert_eq!((info.rate as u32, info.cranked), (SCREW_LIFT, false));
+    }
+
+    #[test]
+    fn cisterns_and_a_running_pump_survive_a_save() {
+        let mut w = pumpyard(Furniture::Pump, 0, false);
+        put(&mut w, above(4), Furniture::Cistern);
+        mech(&mut w, above(5), MechKind::PlumbPipe);
+        wet_run(&mut w, 150);
+        let stored = w.cistern_stored(above(4)).unwrap();
+        assert!(stored > 0);
+        let mut back = World::load_bytes(&w.save_bytes()).unwrap();
+        assert_eq!(back.cistern_stored(above(4)), Some(stored));
+        assert_eq!(back.state_hash(), w.state_hash());
+        wet_run(&mut back, 100);
+        wet_run(&mut w, 100);
+        assert_eq!(back.state_hash(), w.state_hash());
+        assert_eq!(back.cistern_stored(above(4)), w.cistern_stored(above(4)));
+    }
+}
