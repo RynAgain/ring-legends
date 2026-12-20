@@ -4,7 +4,7 @@ A colony simulation game in a living, simulated world, written in Rust. Run a se
 
 Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
 
-> **Status: early development.** The colony loop and the first parts of the world are in, and the game runs. It is not yet a finished game: the colony loop (M2) is in, with injuries, doctors and lifespans from M3 started, but war is not, and save formats change often (save version 34). See [In development](#in-development) for what is still to come and [Roadmap](#roadmap).
+> **Status: early development (v0.2.0).** The colony loop and the first parts of the world are in, and the game runs. It is not yet a finished game: the colony loop (M2) is in, with injuries, doctors and lifespans from M3 started, but war is not, and save formats change often (save version 34). See [In development](#in-development) for what is still to come and [Roadmap](#roadmap).
 
 ## Why another colony game?
 
