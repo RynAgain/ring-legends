@@ -34,6 +34,28 @@ impl Overlay {
         }
     }
 
+    /// Every overlay in the order the key cycles them, off first.
+    pub const ALL: [Overlay; 9] = [
+        Overlay::Off,
+        Overlay::Temperature,
+        Overlay::Rooms,
+        Overlay::Beauty,
+        Overlay::Danger,
+        Overlay::Paths,
+        Overlay::Ley,
+        Overlay::Power,
+        Overlay::Fluids,
+    ];
+
+    /// What the button for it says.
+    pub fn label(self) -> &'static str {
+        match self {
+            Overlay::Off => "Normal",
+            Overlay::Temperature => "Heat",
+            other => other.name(),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Overlay::Off => "off",
@@ -82,14 +104,66 @@ fn tint(world: &World, overlay: Overlay, p: Pos, value: u8) -> Rgba {
     match overlay {
         Overlay::Off => [0; 4],
         Overlay::Temperature => heat_tint(world.temperature_at(p)),
-        Overlay::Rooms => scaled([240, 200, 90], v, 3, 40),
-        Overlay::Beauty => scaled([130, 220, 150], v, 1, 20),
-        Overlay::Danger => scaled([230, 60, 50], v, 1, 0),
-        Overlay::Paths => scaled([240, 150, 60], v, 1, 20),
+        Overlay::Rooms | Overlay::Beauty | Overlay::Danger | Overlay::Paths => graded(overlay, v),
         Overlay::Ley => ley_tint(world),
         Overlay::Power => power_tint(world, p),
         Overlay::Fluids => fluid_tint(world, p),
     }
+}
+
+/// The overlays that grade a number per tile: colour and strength.
+fn graded(overlay: Overlay, v: u32) -> Rgba {
+    match overlay {
+        Overlay::Rooms => scaled([240, 200, 90], v, 3, 40),
+        Overlay::Beauty => scaled([130, 220, 150], v, 1, 20),
+        Overlay::Danger => scaled([230, 60, 50], v, 1, 0),
+        _ => scaled([240, 150, 60], v, 1, 20),
+    }
+}
+
+/// What the legend strip says: the two ends of the scale and colours
+/// from the low end to the high end.
+pub struct Legend {
+    pub low: &'static str,
+    pub high: &'static str,
+    pub ramp: Vec<Rgba>,
+}
+
+/// The legend of an overlay, none when it is off.
+pub fn legend(overlay: Overlay) -> Option<Legend> {
+    let (low, high, ramp) = match overlay {
+        Overlay::Off => return None,
+        Overlay::Temperature => ("cold", "hot", [-10, 5, 15, 27, 40].map(heat_tint).to_vec()),
+        Overlay::Rooms | Overlay::Beauty | Overlay::Danger | Overlay::Paths => {
+            let (low, high) = match overlay {
+                Overlay::Rooms => ("plain", "rich"),
+                Overlay::Beauty => ("ugly", "lovely"),
+                Overlay::Danger => ("safe", "deadly"),
+                _ => ("quiet", "busy"),
+            };
+            (
+                low,
+                high,
+                [1, 20, 50, 100, 200].map(|v| graded(overlay, v)).to_vec(),
+            )
+        }
+        Overlay::Ley => (
+            "weak",
+            "charged",
+            vec![[150, 90, 230, 40], [150, 90, 230, 150]],
+        ),
+        Overlay::Power => (
+            "none",
+            "full",
+            vec![[215, 50, 50, 150], [230, 180, 50, 150], [75, 205, 90, 150]],
+        ),
+        Overlay::Fluids => (
+            "water",
+            "magma",
+            vec![[60, 130, 240, 120], [240, 110, 30, 150]],
+        ),
+    };
+    Some(Legend { low, high, ramp })
 }
 
 /// `color` at `value` times `num` over 2 plus `base` of 255, or clear

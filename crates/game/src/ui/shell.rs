@@ -17,6 +17,11 @@ const ALERTS_SHARE: f32 = 0.4;
 /// Share of the room beside the map the hub and the column may each take.
 const HUB_SHARE: f32 = 0.42;
 const COLUMN_SHARE: f32 = 0.38;
+/// Width of the level strip at the left edge of the map.
+pub(crate) const STRIP_WIDTH: f32 = 28.0;
+/// The box about the pointer: widest, and tall enough for four lines.
+pub(crate) const HOVER_WIDTH: f32 = 460.0;
+pub(crate) const HOVER_HEIGHT: f32 = 84.0;
 /// Smallest a list is cut to, however little room is left.
 const LEAST_LIST: f32 = 60.0;
 
@@ -38,7 +43,7 @@ impl Rect {
     }
 
     /// Whether the two share any area; touching edges do not count.
-    #[allow(dead_code)] // the layout test at the milestone check uses it
+    #[cfg(test)]
     pub(crate) fn overlaps(&self, other: &Rect) -> bool {
         self.w > 0.0
             && self.h > 0.0
@@ -61,6 +66,10 @@ pub(crate) struct Layout {
     pub(crate) alerts: Rect,
     pub(crate) inspector: Rect,
     pub(crate) arena: Rect,
+    /// The level strip, at the left edge.
+    pub(crate) strip: Rect,
+    /// The box about what is under the pointer, above the dock.
+    pub(crate) hover: Rect,
 }
 
 impl Default for Layout {
@@ -91,13 +100,27 @@ impl Layout {
         let room = (window.x - 3.0 * MARGIN).max(0.0);
         let hub_w = (room * HUB_SHARE).min(HUB_WIDTH).floor();
         let column_w = (room * COLUMN_SHARE).min(COLUMN_WIDTH).floor();
-        let hub = Rect {
+        let strip = Rect {
             x: MARGIN,
             y,
-            w: hub_w,
+            w: STRIP_WIDTH,
             h,
         };
+        let left = strip.right() + MARGIN;
         let column_x = window.x - MARGIN - column_w;
+        let hover_h = HOVER_HEIGHT.min(h);
+        let hover = Rect {
+            x: left,
+            y: dock.y - MARGIN - hover_h,
+            w: HOVER_WIDTH.min(column_x - MARGIN - left).max(0.0),
+            h: hover_h,
+        };
+        let hub = Rect {
+            x: left,
+            y,
+            w: hub_w,
+            h: (h - hover_h - MARGIN).max(0.0),
+        };
         let alerts_h = (h * ALERTS_SHARE).floor();
         let alerts = Rect {
             x: column_x,
@@ -126,13 +149,17 @@ impl Layout {
             alerts,
             inspector,
             arena,
+            strip,
+            hover,
         }
     }
 
     /// Every region, for checking that none overlap.
-    #[allow(dead_code)] // the layout test at the milestone check uses it
-    pub(crate) fn regions(&self) -> [Rect; 6] {
+    #[cfg(test)]
+    pub(crate) fn regions(&self) -> [Rect; 8] {
         [
+            self.strip,
+            self.hover,
             self.top,
             self.dock,
             self.hub,

@@ -160,6 +160,7 @@ fn main() {
             scroll::plugin,
         ))
         .init_resource::<Layout>()
+        .init_resource::<ui::map::Ping>()
         .add_systems(Update, apply_ui_scale)
         .add_systems(OnEnter(Screen::Playing), setup)
         .add_systems(OnExit(Screen::Playing), leave_play)
@@ -197,6 +198,14 @@ fn main() {
                     alert_list,
                     ui::inspector::panel,
                     ui::links::draw,
+                    (
+                        ui::map::alert_ping,
+                        ui::map::marks,
+                        ui::map::name_tags,
+                        ui::map::level_strip,
+                        ui::map::legend,
+                    )
+                        .chain(),
                     hover_box,
                     menu_panel,
                 ),
@@ -221,7 +230,7 @@ enum Screen {
     Legends,
 }
 
-type Drawn = Or<(With<Sprite>, With<Node>, With<Camera>)>;
+type Drawn = Or<(With<Sprite>, With<Node>, With<Camera>, With<Text2d>)>;
 
 /// Clears everything play drew, including sprites and panels spawned
 /// after setup, so the next colony starts from an empty scene.
@@ -710,7 +719,7 @@ mod tests {
         assert!(hud::date_label(&bare.world).starts_with("Spring 1, Year "));
     }
 
-    fn world_sim() -> Sim {
+    pub(crate) fn world_sim() -> Sim {
         world_sim_seeded(5)
     }
 
@@ -2983,7 +2992,7 @@ mod tests {
     }
 
     /// Puts a workshop on the first free tile near the first citizen.
-    fn place_shop(sim: &mut Sim, kind: WorkshopKind) -> Pos {
+    pub(crate) fn place_shop(sim: &mut Sim, kind: WorkshopKind) -> Pos {
         let start = sim.world.citizens().iter().next().unwrap().1.pos;
         for (dx, dy) in (-6..=6).flat_map(|dx| (-6..=6).map(move |dy| (dx, dy))) {
             let at = start.offset(dx, dy, 0);
@@ -5485,6 +5494,7 @@ mod gate_m3b_tests {
 #[cfg(test)]
 mod people_page_tests {
     use super::*;
+    use crate::tests::{place_shop, test_view, world_sim};
     use crate::ui::Block;
 
     fn colony(citizens: i32) -> Sim {
@@ -5661,5 +5671,141 @@ mod people_page_tests {
         let sim = colony(2);
         let (_, rows) = open(&sim, Panel::Spells);
         assert!(rows[0][0].1.starts_with("Spells, charge "));
+    }
+
+    #[test]
+    fn hover_names_the_top_thing_in_at_most_three_lines() {
+        use ui::map::hover_lines;
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let (id, c) = sim.world.citizens().iter().next().unwrap();
+        let (home, name) = (c.pos, hud::citizen_name(&sim.world, c));
+        let doing = hud::doing(&sim.world, id, c);
+        view.hover = Some(home);
+        let lines = hover_lines(&sim, &view);
+        assert!(lines[0].text.starts_with(&name));
+        assert_eq!(lines[1].text, doing);
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        view.hover = Some(at);
+        let shop = hover_lines(&sim, &view);
+        let forge = piece_name(Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge)));
+        assert!(shop.len() == 3 && shop[0].text == forge);
+        let (w, h, _) = sim.world.map().size();
+        for y in 0..h {
+            for x in 0..w {
+                view.hover = Some(Pos::new(x, y, SURFACE));
+                let n = hover_lines(&sim, &view).len();
+                assert!(n <= 3, "{x},{y} gave {n} lines");
+            }
+        }
+    }
+
+    #[test]
+    fn the_hover_box_clears_the_dock_hub_and_right_column() {
+        for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0)] {
+            for dock in [60.0, 140.0, 240.0] {
+                let l = Layout::compute(Vec2::new(w, h), 44.0, dock);
+                assert!(l.hover.h > 0.0 && l.hover.w > 0.0);
+                for other in l.regions() {
+                    if other == l.hover {
+                        continue;
+                    }
+                    assert!(!l.hover.overlaps(&other), "{w}x{h} dock {dock}: {other:?}");
+                }
+                assert!(!l.strip.overlaps(&l.hub));
+                assert!(l.hover.bottom() < l.dock.y);
+            }
+        }
+    }
+
+    #[test]
+    fn name_tags_follow_the_mode() {
+        use ui::map::{NameTags, TagAt, tags};
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let ids: Vec<CitizenId> = sim.world.citizens().iter().map(|(id, _)| id).collect();
+        assert!(ids.len() > 1);
+        view.z = sim.world.citizens().get(ids[0]).unwrap().pos.z;
+        view.selected = Some(ids[0]);
+        let named = |tags: &[ui::map::Tag], id: CitizenId| {
+            let who = hud::citizen_name(&sim.world, sim.world.citizens().get(id).unwrap());
+            tags.iter()
+                .any(|t| t.at == TagAt::Citizen(id) && t.text.starts_with(&who))
+        };
+        let selected = tags(&sim.world, &view, NameTags::Selected);
+        assert!(named(&selected, ids[0]));
+        for &other in &ids[1..] {
+            assert!(!named(&selected, other));
+        }
+        let all = tags(&sim.world, &view, NameTags::All);
+        for &id in &ids {
+            if sim.world.citizens().get(id).unwrap().pos.z == view.z {
+                assert!(named(&all, id));
+            }
+        }
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        view.z = at.z;
+        let bench = |t: &[ui::map::Tag]| t.iter().any(|t| t.at == TagAt::Bench(at));
+        assert!(bench(&tags(&sim.world, &view, NameTags::Selected)));
+        assert!(bench(&tags(&sim.world, &view, NameTags::All)));
+        assert!(tags(&sim.world, &view, NameTags::Off).is_empty());
+        let mut feel = feel::Feel::default();
+        assert_eq!(NameTags::of(&feel), NameTags::Selected);
+        feel.next_name_tags();
+        assert_eq!(NameTags::of(&feel), NameTags::All);
+        feel.next_name_tags();
+        assert_eq!(NameTags::of(&feel), NameTags::Off);
+        feel.next_name_tags();
+        assert_eq!(NameTags::of(&feel), NameTags::Selected);
+    }
+
+    #[test]
+    fn the_level_strip_jumps_and_scrolls_to_the_current_level() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let top = sim.world.map().size().2;
+        dispatch(&mut view, &mut sim, Action::GoLevel(3));
+        assert_eq!(view.z, 3);
+        dispatch(&mut view, &mut sim, Action::GoLevel(top + 50));
+        assert_eq!(view.z, top - 1);
+        assert!(view.active(Action::GoLevel(top - 1)));
+        assert_eq!(ui::map::strip_levels(4, 1, 10), vec![3, 2, 1, 0]);
+        for current in 0..top {
+            let shown = ui::map::strip_levels(top, current, 6);
+            assert_eq!(shown.len(), 6);
+            assert!(shown.contains(&current));
+            assert!(shown.windows(2).all(|w| w[0] == w[1] + 1));
+        }
+    }
+
+    #[test]
+    fn the_overlay_buttons_match_the_key_cycle() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let mut keyed = test_view();
+        for o in overlay::Overlay::ALL {
+            assert_eq!(keyed.overlay, o);
+            dispatch(&mut view, &mut sim, Action::SetOverlay(o));
+            assert_eq!(view.overlay, o);
+            assert!(view.active(Action::SetOverlay(o)));
+            dispatch(&mut keyed, &mut sim, Action::CycleOverlay);
+        }
+        assert_eq!(keyed.overlay, overlay::Overlay::Off);
+        let buttons = shell_spawn::overlay_buttons();
+        assert_eq!(buttons.len(), overlay::Overlay::ALL.len());
+        assert_eq!(buttons[0].1, "Normal");
+        assert!(overlay::legend(overlay::Overlay::Off).is_none());
+        for o in &overlay::Overlay::ALL[1..] {
+            assert!(overlay::legend(*o).is_some_and(|l| !l.ramp.is_empty()));
+        }
+    }
+
+    #[test]
+    fn hovering_an_alert_row_sets_the_ping_target() {
+        let (a, b) = (Pos::new(1, 2, 3), Pos::new(4, 5, 3));
+        let rows = [(false, Action::Goto(a)), (true, Action::Goto(b))];
+        assert_eq!(ui::map::ping_of(rows), Some(b));
+        assert_eq!(ui::map::ping_of([(false, Action::Goto(a))]), None);
+        assert_eq!(ui::map::ping_of([(true, Action::Undo)]), None);
     }
 }

@@ -1622,6 +1622,9 @@ pub(crate) fn hud(
             | Action::NextZoomStep
             | Action::NextTrackpad
             | Action::NextUiScale
+            | Action::NextNameTags
+            | Action::SetOverlay(_)
+            | Action::GoLevel(_)
             | Action::ClearFilter
             | Action::SetDifficulty(_)
             | Action::PickOffer(_)
@@ -1665,58 +1668,79 @@ pub(crate) fn hud(
     }
 }
 
-/// Puts the hover box beside the pointer, on whichever side has room.
+/// Fills the box above the dock at the left with the lines about the
+/// pointer; it never follows the pointer.
+#[allow(clippy::type_complexity)]
 pub(crate) fn hover_box(
     windows: Query<&Window>,
+    layout: Res<Layout>,
     sim: Res<Sim>,
     view: Res<View>,
     mut boxes: Query<&mut Node, With<HoverBox>>,
-    mut texts: Query<&mut Text, With<HoverText>>,
+    mut lines: Query<(&HoverLine, &mut Text, &mut TextColor, &mut Node), Without<HoverBox>>,
     buttons: Query<(&Hovered, &UiButton)>,
 ) {
-    let (Ok(window), Ok(mut node), Ok(mut text)) =
-        (windows.single(), boxes.single_mut(), texts.single_mut())
-    else {
+    let (Ok(window), Ok(mut node)) = (windows.single(), boxes.single_mut()) else {
         return;
     };
     let on_meter = buttons
         .iter()
         .any(|(h, b)| h.get() && b.0 == Action::WealthMeter);
-    let words = if on_meter {
-        hud::wealth_hover(&sim.world)
+    let pointing = window.cursor_position().is_some() && (on_meter || !view.pointer_on_ui);
+    let words: Vec<ui::map::Line> = if !pointing {
+        Vec::new()
+    } else if on_meter {
+        vec![ui::map::Line {
+            text: hud::wealth_hover(&sim.world),
+            warn: false,
+        }]
+    } else if view.debug {
+        vec![ui::map::Line {
+            text: hud::hover_text(&sim, &view),
+            warn: false,
+        }]
     } else {
-        hud::hover_text(&sim, &view)
+        ui::map::hover_lines(&sim, &view)
     };
-    let cursor = window.cursor_position();
-    let show = cursor.is_some() && (on_meter || !view.pointer_on_ui) && !words.is_empty();
+    let show = words.iter().any(|l| !l.text.is_empty()) || !hud::status_text(&view).is_empty();
     let display = if show { Display::Flex } else { Display::None };
     if node.display != display {
         node.display = display;
     }
-    if !show {
-        return;
+    let at = layout.hover;
+    let (left, bottom) = (Val::Px(at.x), Val::Px(layout.window.y - at.bottom()));
+    if node.left != left {
+        node.left = left;
     }
-    if text.0 != words {
-        text.0 = words;
+    if node.bottom != bottom {
+        node.bottom = bottom;
     }
-    let Some(at) = cursor else {
-        return;
-    };
-    let gap = 18.0;
-    let (left, right) = if at.x > window.width() * 0.6 {
-        (Val::Auto, Val::Px(window.width() - at.x + gap))
-    } else {
-        (Val::Px(at.x + gap), Val::Auto)
-    };
-    let (top, bottom) = if at.y > window.height() * 0.6 {
-        (Val::Auto, Val::Px(window.height() - at.y + gap))
-    } else {
-        (Val::Px(at.y + gap), Val::Auto)
-    };
-    node.left = left;
-    node.right = right;
-    node.top = top;
-    node.bottom = bottom;
+    if node.max_width != Val::Px(at.w) {
+        node.max_width = Val::Px(at.w);
+    }
+    for (slot, mut text, mut color, mut line_node) in &mut lines {
+        let line = words.get(slot.0);
+        let want = line.map_or("", |l| l.text.as_str());
+        if text.0 != want {
+            text.0 = want.to_string();
+        }
+        let tone = if line.is_some_and(|l| l.warn) {
+            ui::theme::WARN
+        } else {
+            ui::theme::TEXT
+        };
+        if color.0 != tone {
+            color.0 = tone;
+        }
+        let display = if want.is_empty() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        if line_node.display != display {
+            line_node.display = display;
+        }
+    }
 }
 
 /// Shows the menu while it is open.

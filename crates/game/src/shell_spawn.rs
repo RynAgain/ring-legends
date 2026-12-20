@@ -64,6 +64,9 @@ pub(crate) struct HoverBox;
 
 #[derive(Component)]
 pub(crate) struct HoverText;
+/// One of the three lines about the pointer, top first.
+#[derive(Component)]
+pub(crate) struct HoverLine(pub(crate) usize);
 #[derive(Component)]
 pub(crate) struct UiButton(pub(crate) Action);
 /// What a right click on the button does.
@@ -103,6 +106,14 @@ pub(crate) fn tool_buttons() -> Vec<(Action, &'static str)> {
     bar.push((Action::CycleOverlay, ""));
     bar.push((Action::Undo, ""));
     bar
+}
+
+/// Normal and each overlay, one lit, at the right of the dock.
+pub(crate) fn overlay_buttons() -> Vec<(Action, &'static str)> {
+    overlay::Overlay::ALL
+        .iter()
+        .map(|&o| (Action::SetOverlay(o), o.label()))
+        .collect()
 }
 
 /// The three hubs, at the right of the dock.
@@ -488,6 +499,7 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
     spawn_dock(&mut commands);
     spawn_menu(&mut commands);
     spawn_hover_box(&mut commands);
+    ui::map::spawn_strip(&mut commands);
 }
 
 pub(crate) const AMBER: Color = Color::srgb(1.0, 0.75, 0.35);
@@ -523,6 +535,7 @@ pub(crate) fn spawn_dock(commands: &mut Commands) {
 
     let tools = button_row(commands, &wrapping_row(), &tool_buttons());
     let hubs = button_row(commands, &wrapping_row(), &hub_buttons());
+    let views = button_row(commands, &wrapping_row(), &overlay_buttons());
     let bar = commands
         .spawn((
             Node {
@@ -538,34 +551,15 @@ pub(crate) fn spawn_dock(commands: &mut Commands) {
         ))
         .add_child(tools)
         .add_child(hubs)
+        .add_child(views)
         .id();
     commands.entity(dock).add_child(bar);
 
     let tray = spawn_tray(commands);
     commands.entity(dock).add_child(tray);
 
-    let info = commands
-        .spawn((
-            Node {
-                align_self: AlignSelf::FlexStart,
-                margin: UiRect::left(Val::Px(8.0)),
-                max_width: Val::Px(560.0),
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
-                display: Display::None,
-                ..default()
-            },
-            BackgroundColor(PANEL),
-        ))
-        .with_child((
-            Text::new(""),
-            TextFont {
-                font_size: FontSize::Px(14.0),
-                ..default()
-            },
-            Info,
-        ))
-        .id();
-    commands.entity(dock).add_child(info);
+    let legend = ui::map::spawn_legend(commands);
+    commands.entity(dock).insert_children(0, &[legend]);
 }
 
 /// Every category's tools under their headings, then the one thin line
@@ -701,13 +695,19 @@ pub(crate) fn spawn_card(commands: &mut Commands) -> Entity {
     lists.wrapper
 }
 
-/// The words about the tile under the pointer, which follows it.
+/// The box above the dock at the left: the status words, then up to three
+/// lines about what is under the pointer.
 pub(crate) fn spawn_hover_box(commands: &mut Commands) {
+    let font = || TextFont {
+        font_size: FontSize::Px(14.0),
+        ..default()
+    };
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                max_width: Val::Px(460.0),
+                flex_direction: FlexDirection::Column,
+                max_width: Val::Px(ui::shell::HOVER_WIDTH),
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
                 display: Display::None,
                 ..default()
@@ -716,14 +716,16 @@ pub(crate) fn spawn_hover_box(commands: &mut Commands) {
             GlobalZIndex(6),
             HoverBox,
         ))
-        .with_child((
-            Text::new(""),
-            TextFont {
-                font_size: FontSize::Px(14.0),
+        .with_children(|b| {
+            b.spawn(Node {
+                display: Display::None,
                 ..default()
-            },
-            HoverText,
-        ));
+            })
+            .with_child((Text::new(""), font(), Info));
+            b.spawn((Text::new(""), font(), HoverText, HoverLine(0)));
+            b.spawn((Text::new(""), font(), HoverLine(1)));
+            b.spawn((Text::new(""), font(), HoverLine(2)));
+        });
 }
 
 /// The banner of an urgent alert: bright red with a pale edge, so it

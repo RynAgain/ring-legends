@@ -31,6 +31,10 @@ pub(crate) fn settings_page(feel: &feel::Feel, debug: bool) -> Page {
                     debug,
                     Action::ToggleDebug,
                 )]),
+                Block::Line(vec![Cell::new(
+                    Some(Action::NextNameTags),
+                    format!("Name tags: {}", crate::ui::map::NameTags::of(feel).name()),
+                )]),
                 Block::Line(vec![Cell::new(Some(Action::KeysPage), "Keys")]),
             ],
         ),
