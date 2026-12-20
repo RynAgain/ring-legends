@@ -172,7 +172,7 @@ impl Atlas {
     /// A finished world: land from `land`, history from `history`.
     pub fn generate_with(land: u64, history: u64, size: u32, years: i32) -> Atlas {
         let mut run = Worldgen::start(Atlas::generate_land(land, size), history);
-        while run.year() < years {
+        for _ in 0..years {
             run.step();
         }
         run.finish()

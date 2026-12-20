@@ -1001,6 +1001,16 @@ impl Register {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_year_passed_is_counted() {
+        let (mut reg, mut rng) = Register::genesis(3, &[(Folk::Men, Allegiance::Independent)]);
+        let start = reg.year;
+        for n in 1..=3 {
+            reg.pass_year(&mut rng, &[], &[]);
+            assert_eq!(reg.year, start + n);
+        }
+    }
+
     use super::*;
     use crate::names_block::blocked;
 

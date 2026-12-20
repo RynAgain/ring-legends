@@ -444,3 +444,166 @@ impl World {
                 .sum::<u32>()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::testkit::{Z, citizen, folk, hall};
+    use crate::{ItemKind, Shape, Tile};
+
+    fn at(x: i32, y: i32) -> Pos {
+        Pos::new(x, y, Z)
+    }
+
+    fn errand_of(w: &World, cid: CitizenId) -> Option<Errand> {
+        w.citizens.get(cid).expect("live").errand
+    }
+
+    fn pressed(w: &mut World, cid: CitizenId, need: Need) {
+        let seek = need.def().seek;
+        w.citizens
+            .get_mut(cid)
+            .expect("live")
+            .needs
+            .set(need, seek + 1);
+    }
+
+    #[test]
+    fn only_those_who_like_a_good_relish_it() {
+        let mut w = hall();
+        let ids = folk(&mut w, 30);
+        let goods = [
+            material::BREW,
+            material::PEARS,
+            material::MEAT,
+            material::WATER,
+        ];
+        let mut likers = 0;
+        for &(cid, _) in &ids {
+            for m in goods {
+                let before = w.events().len();
+                w.relish(cid, m);
+                let liked = w.citizens.get(cid).expect("live").mind.likes_good(m);
+                let told = w.events()[before..]
+                    .iter()
+                    .filter(|e| matches!(e, Event::Relished { citizen, material } if *citizen == cid && *material == m))
+                    .count();
+                assert_eq!(told, usize::from(liked));
+                likers += told;
+            }
+        }
+        assert!(likers > 0);
+    }
+
+    #[test]
+    fn the_hungry_go_to_food_not_to_water() {
+        let mut w = hall();
+        w.map
+            .set(at(3, 1), Tile::new(material::WATER, Shape::Liquid));
+        let c = citizen(&mut w, 2, 1);
+        w.add_goods(at(30, 10), material::FOOD, 2);
+        pressed(&mut w, c, Need::Hunger);
+        w.assign_errands();
+        assert_eq!(
+            errand_of(&w, c),
+            Some(Errand {
+                need: Need::Hunger,
+                at: at(30, 10)
+            })
+        );
+    }
+
+    #[test]
+    fn the_thirsty_go_to_drink_water_or_a_full_barrel() {
+        let mut w = hall();
+        let c = citizen(&mut w, 2, 1);
+        w.add_goods(at(30, 10), material::DRINK, 2);
+        pressed(&mut w, c, Need::Thirst);
+        w.assign_errands();
+        assert_eq!(
+            errand_of(&w, c),
+            Some(Errand {
+                need: Need::Thirst,
+                at: at(30, 10)
+            })
+        );
+
+        let mut w = hall();
+        let c = citizen(&mut w, 2, 1);
+        let barrel = w.make_item(at(30, 10), ItemKind::Barrel, material::WOOD, 0);
+        w.items.get_mut(barrel).expect("live").brew = 3;
+        pressed(&mut w, c, Need::Thirst);
+        w.assign_errands();
+        assert_eq!(
+            errand_of(&w, c),
+            Some(Errand {
+                need: Need::Thirst,
+                at: at(30, 10)
+            })
+        );
+
+        let mut w = hall();
+        w.map
+            .set(at(3, 1), Tile::new(material::WATER, Shape::Liquid));
+        let c = citizen(&mut w, 2, 1);
+        pressed(&mut w, c, Need::Thirst);
+        w.assign_errands();
+        assert_eq!(
+            errand_of(&w, c),
+            Some(Errand {
+                need: Need::Thirst,
+                at: at(2, 1)
+            })
+        );
+    }
+
+    #[test]
+    fn no_errand_for_relief_that_is_not_there() {
+        let mut w = hall();
+        w.map
+            .set(at(3, 1), Tile::new(material::WATER, Shape::Liquid));
+        let c = citizen(&mut w, 2, 1);
+        pressed(&mut w, c, Need::Hunger);
+        w.assign_errands();
+        assert_eq!(errand_of(&w, c), None);
+    }
+
+    #[test]
+    fn drinking_from_a_barrel_uses_a_swallow_and_stirs_the_goods_version() {
+        let mut w = hall();
+        let c = citizen(&mut w, 30, 10);
+        let barrel = w.make_item(at(30, 10), ItemKind::Barrel, material::WOOD, 0);
+        w.items.get_mut(barrel).expect("live").brew = 3;
+        pressed(&mut w, c, Need::Thirst);
+        w.citizens.get_mut(c).expect("live").errand = Some(Errand {
+            need: Need::Thirst,
+            at: at(30, 10),
+        });
+        let version = w.goods_version;
+        w.work_errand(c);
+        assert_eq!(w.items.get(barrel).expect("live").brew, 2);
+        assert_eq!(w.citizens.get(c).expect("live").needs.get(Need::Thirst), 0);
+        assert_eq!(w.goods_version, version + 1);
+        assert!(errand_of(&w, c).is_none());
+    }
+
+    #[test]
+    fn eating_uses_a_unit_and_sets_what_is_left() {
+        let mut w = hall();
+        let c = citizen(&mut w, 5, 5);
+        w.add_goods(at(5, 5), material::PEARS, 2);
+        pressed(&mut w, c, Need::Hunger);
+        w.citizens.get_mut(c).expect("live").errand = Some(Errand {
+            need: Need::Hunger,
+            at: at(5, 5),
+        });
+        let version = w.goods_version;
+        w.work_errand(c);
+        assert_eq!(w.piles[&at(5, 5)].amount, 1);
+        assert_eq!(
+            w.citizens.get(c).expect("live").needs.get(Need::Hunger),
+            Need::Hunger.left_after(material::PEARS)
+        );
+        assert_eq!(w.goods_version, version + 1);
+    }
+}
