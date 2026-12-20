@@ -343,7 +343,7 @@ fn an_atlas_keeps_its_ley_through_a_save_and_an_old_one_is_refused() {
     let mut old = bytes.clone();
     // The version follows the four-byte magic as a little-endian word.
     let version = u32::from_le_bytes(old[4..8].try_into().unwrap());
-    assert_eq!(version, 16, "the atlas version this gate shipped");
+    assert_eq!(version, 17, "the atlas version this gate shipped");
     old[4..8].copy_from_slice(&(version - 1).to_le_bytes());
     assert_eq!(
         Atlas::load_bytes(&old),
