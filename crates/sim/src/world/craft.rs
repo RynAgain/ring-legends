@@ -1749,4 +1749,152 @@ mod tests {
         assert_eq!(w.workshops[&p].worker, None);
         assert_eq!(w.workshops[&q].worker, Some(c));
     }
+
+    fn idle_crafter(w: &mut World, x: i32, y: i32) -> CitizenId {
+        let id = crafter(w, x, y, 0);
+        w.citizens.get_mut(id).unwrap().labors = Labors::ALL;
+        id
+    }
+
+    fn open_shop(w: &mut World, p: Pos, kind: WorkshopKind, held: u16) {
+        shop(w, p, kind);
+        let s = w.workshops.get_mut(&p).unwrap();
+        s.orders = 1;
+        s.held = held;
+    }
+
+    #[test]
+    fn refusing_an_ingredient_stops_only_a_crafter_who_uses_it() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Kitchen);
+        let c = crafter(&mut w, 1, 1, 0);
+        working(&mut w, p, c, None);
+        w.rooms_version = 5;
+        w.set_ingredient(p, material::DIMCAP, false);
+        assert_eq!(w.rooms_version, 6);
+        assert!(w.citizens.get(c).unwrap().craft.is_some());
+        w.set_ingredient(p, material::SUNROOT, false);
+        assert_eq!(w.rooms_version, 7);
+        assert!(w.citizens.get(c).unwrap().craft.is_none());
+        w.set_ingredient(p, material::SUNROOT, true);
+        assert_eq!(w.rooms_version, 8);
+        assert!(!w.workshops[&p].refused.contains(&material::SUNROOT));
+    }
+
+    #[test]
+    fn a_standing_order_raises_orders_and_redraws_once() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Smelter);
+        w.workshops.get_mut(&p).unwrap().keep = 3;
+        w.rooms_version = 5;
+        w.top_up_orders();
+        assert_eq!(w.workshops[&p].orders, 3);
+        assert_eq!(w.rooms_version, 6);
+        w.top_up_orders();
+        assert_eq!(w.rooms_version, 6);
+    }
+
+    #[test]
+    fn one_empty_barrel_starts_one_brewery() {
+        let mut w = testkit::hall();
+        let (a, b) = (at(10, 3), at(10, 9));
+        open_shop(&mut w, a, WorkshopKind::Brewery, 2);
+        open_shop(&mut w, b, WorkshopKind::Brewery, 2);
+        w.make_item(at(3, 3), ItemKind::Barrel, material::WOOD, 0);
+        let c1 = idle_crafter(&mut w, 1, 1);
+        let c2 = idle_crafter(&mut w, 1, 12);
+        w.assign_crafts();
+        let busy = [c1, c2]
+            .into_iter()
+            .filter(|&c| w.citizens.get(c).unwrap().craft.is_some())
+            .count();
+        assert_eq!(busy, 1);
+        let workers = w.workshops.values().filter(|s| s.worker.is_some()).count();
+        assert_eq!(workers, 1);
+        assert_eq!(w.workshops_consistent(), Ok(()));
+    }
+
+    #[test]
+    fn input_is_not_promised_twice() {
+        let mut w = testkit::hall();
+        open_shop(&mut w, at(10, 3), WorkshopKind::Carpenter, 0);
+        open_shop(&mut w, at(10, 9), WorkshopKind::Carpenter, 0);
+        w.add_goods(at(20, 6), material::WOOD, 1);
+        let c1 = idle_crafter(&mut w, 1, 1);
+        let c2 = idle_crafter(&mut w, 1, 12);
+        w.assign_crafts();
+        let busy = [c1, c2]
+            .into_iter()
+            .filter(|&c| w.citizens.get(c).unwrap().craft.is_some())
+            .count();
+        assert_eq!(busy, 1);
+        assert_eq!(w.piles[&at(20, 6)].reserved, 1);
+    }
+
+    #[test]
+    fn a_limited_bench_counts_only_unreserved_input_on_its_tiles() {
+        let mut w = testkit::hall();
+        let t = at(20, 6);
+        w.add_goods(t, material::WOOD, 2);
+        let region = region_of(&w, t);
+        let tiles: BTreeSet<Pos> = [t].into_iter().collect();
+        let none = BTreeMap::new();
+        assert!(w.input_in(Some(&tiles), region, material::WOOD, &none));
+        w.piles.get_mut(&t).unwrap().reserved = 1;
+        assert!(w.input_in(Some(&tiles), region, material::WOOD, &none));
+        w.piles.get_mut(&t).unwrap().reserved = 2;
+        assert!(!w.input_in(Some(&tiles), region, material::WOOD, &none));
+        let mut have = BTreeMap::new();
+        have.insert((region, material::WOOD), 0);
+        assert!(!w.input_in(None, region, material::WOOD, &have));
+        have.insert((region, material::WOOD), 1);
+        assert!(w.input_in(None, region, material::WOOD, &have));
+    }
+
+    #[test]
+    fn a_bench_holding_input_keeps_its_recipe() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        open_shop(&mut w, p, WorkshopKind::Kitchen, 2);
+        let region = region_of(&w, p);
+        let mut supplies = BTreeMap::new();
+        supplies.insert((region, material::DIMCAP), 5);
+        assert!(w.choose_recipe(p, region, &supplies));
+        assert_eq!(w.workshops[&p].recipe, 0);
+        w.workshops.get_mut(&p).unwrap().held = 0;
+        assert!(w.choose_recipe(p, region, &supplies));
+        assert_eq!(w.workshops[&p].recipe, 1);
+    }
+
+    #[test]
+    fn only_the_butcher_gets_a_hide_from_its_work() {
+        for (kind, input, hide) in [
+            (WorkshopKind::Butcher, material::CARCASS, 1),
+            (WorkshopKind::Smelter, material::ORE, 0),
+        ] {
+            let mut w = testkit::hall();
+            let p = at(10, 5);
+            let cost = kind.recipes()[0].cost;
+            open_shop(&mut w, p, kind, cost);
+            assert_eq!(kind.recipes()[0].input, input);
+            let c = crafter(&mut w, 10, 5, 0);
+            working(&mut w, p, c, None);
+            for _ in 0..1000 {
+                if w.citizens.get(c).unwrap().craft.is_none() {
+                    break;
+                }
+                w.work_craft(c);
+            }
+            assert!(w.citizens.get(c).unwrap().craft.is_none());
+            let hides: u32 = w
+                .piles
+                .values()
+                .filter(|pile| pile.material == material::HIDE)
+                .map(|pile| u32::from(pile.amount))
+                .sum();
+            assert_eq!(hides, hide, "{kind:?}");
+        }
+    }
 }
