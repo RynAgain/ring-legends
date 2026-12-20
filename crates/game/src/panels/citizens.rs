@@ -1,6 +1,21 @@
-//! The citizens panel rows.
+//! The citizens panel: a table, the ones needing attention first in a
+//! big colony.
 
 use super::*;
+use crate::ui::{Block, Cell, Page, Row, Tone, widgets};
+use sim::Mood;
+
+/// Above this many citizens the list starts with those needing attention.
+pub(crate) const ATTENTION_ABOVE: usize = 20;
+
+const COLUMNS: [(&str, f32); 6] = [
+    ("Name", 130.0),
+    ("Doing", 130.0),
+    ("Food", 44.0),
+    ("Drink", 44.0),
+    ("Sleep", 44.0),
+    ("Mood", 80.0),
+];
 
 /// The cell that switches citizen lists between arrival order and
 /// those needing attention first.
@@ -9,14 +24,97 @@ pub(crate) fn sort_cell(attention: bool) -> PanelLine {
     (Some(Action::ToggleSort), format!("Sort: {how}"))
 }
 
-/// The citizens panel: a sort cell, then a row a citizen.
-pub(crate) fn citizen_rows(world: &World, attention: bool) -> Vec<PanelRow> {
-    let mut rows = vec![vec![(None, "Citizens (F2)".to_string())]];
-    rows.push(vec![sort_cell(attention)]);
-    rows.extend(
-        hud::citizen_lines(world, attention)
-            .into_iter()
-            .map(|(id, line)| vec![(Some(Action::SelectCitizen(id)), line)]),
-    );
-    rows
+/// Whether the list leads with those needing attention: by default in a
+/// big colony, and the sort cell turns that round.
+pub(crate) fn sorts_by_attention(citizens: usize, turned: bool) -> bool {
+    (citizens > ATTENTION_ABOVE) != turned
+}
+
+fn stage_tone(stage: Stage) -> Tone {
+    match stage {
+        Stage::Fine => Tone::Good,
+        Stage::Seek | Stage::Urgent => Tone::Warn,
+        Stage::Critical => Tone::Bad,
+    }
+}
+
+fn mood_tone(mood: Mood) -> Tone {
+    match mood {
+        Mood::Happy | Mood::Content => Tone::Normal,
+        Mood::Unhappy => Tone::Warn,
+        Mood::Miserable | Mood::CloseToBreaking => Tone::Bad,
+    }
+}
+
+fn capital(word: &str) -> String {
+    let mut chars = word.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
+fn citizen_row(world: &World, id: CitizenId, c: &sim::Citizen) -> Row {
+    let mut cells = vec![
+        Cell::text(hud::citizen_name(world, c)),
+        Cell::text(hud::doing(world, id, c)).tone(Tone::Dim),
+    ];
+    for need in Need::ALL {
+        let left = 1.0 - f32::from(c.needs.get(need)) / f32::from(need.def().limit);
+        cells.push(widgets::bar(left, stage_tone(c.needs.stage(need)), 40.0));
+    }
+    let mood = c.mood();
+    cells.push(Cell::text(capital(mood.words())).tone(mood_tone(mood)));
+    Row {
+        action: Some(Action::SelectCitizen(id)),
+        cells,
+        flat: Some((
+            Some(Action::SelectCitizen(id)),
+            hud::citizen_line(world, id, c),
+        )),
+    }
+}
+
+fn matches(row: &Row, filter: &str) -> bool {
+    let filter = filter.to_lowercase();
+    row.flat
+        .as_ref()
+        .is_some_and(|(_, line)| line.to_lowercase().contains(&filter))
+}
+
+/// The citizens panel: a sort cell, a find cell, then a table row a
+/// citizen. `typing` is the find text being typed, if any.
+pub(crate) fn citizens_page(
+    world: &World,
+    turned: bool,
+    filter: &str,
+    typing: Option<&str>,
+) -> Page {
+    let attention = sorts_by_attention(world.citizens().len(), turned);
+    let shown = typing.unwrap_or(filter);
+    let mut find = vec![Cell::new(
+        Some(Action::Edit(Field::CitizenFilter)),
+        format!("Find: {shown}{}", if typing.is_some() { "_" } else { "" }),
+    )];
+    if !filter.is_empty() || typing.is_some_and(|t| !t.is_empty()) {
+        find.push(Cell::new(Some(Action::ClearFilter), "Clear"));
+    }
+    let rows: Vec<Row> = hud::sorted_citizens(world, attention)
+        .into_iter()
+        .map(|(id, c)| citizen_row(world, id, c))
+        .filter(|row| matches(row, shown))
+        .collect();
+    let mut blocks = vec![
+        Block::Header(Cell::text("Citizens (F2)")),
+        Block::Line(vec![Cell::new(
+            sort_cell(attention).0,
+            sort_cell(attention).1,
+        )]),
+        Block::Line(find),
+    ];
+    if rows.is_empty() {
+        blocks.push(Block::Empty("No one matches".to_string()));
+    } else {
+        blocks.push(widgets::table(&COLUMNS, rows));
+    }
+    Page { blocks }
 }

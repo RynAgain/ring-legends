@@ -158,6 +158,8 @@ pub(crate) enum Field {
     RoleName,
     /// The picked burrow's (district's) name, typed.
     BurrowName,
+    /// The citizen list's find text, typed.
+    CitizenFilter,
 }
 
 /// A direction a held key moves the camera, or a step a key makes in levels.
@@ -270,6 +272,8 @@ pub(crate) enum Action {
     NextTrackpad,
     /// Next UI size in the settings panel.
     NextUiScale,
+    /// Clears the citizen list's find text.
+    ClearFilter,
     /// Turns a labor on or off for the selected citizen.
     ToggleLabor(Labors),
     /// Makes the selected citizen a doctor, or not.

@@ -347,6 +347,7 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
         legends: legends::State::default(),
         needs: None,
         attention_sort: false,
+        citizen_filter: String::new(),
         world_page: None,
         offer: TreatyKind::Trade,
         envoy: None,

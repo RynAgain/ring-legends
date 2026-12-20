@@ -287,6 +287,7 @@ pub(crate) fn text_entry(
                             });
                         }
                     }
+                    Field::CitizenFilter => view.citizen_filter = typed.trim().to_string(),
                     Field::SquadName => {
                         if let Some(squad) = squads::current(&sim.world, view.squad)
                             && !typed.trim().is_empty()
@@ -313,7 +314,10 @@ pub(crate) fn text_entry(
                     for c in text.chars() {
                         let name = matches!(
                             field,
-                            Field::SquadName | Field::RoleName | Field::BurrowName
+                            Field::SquadName
+                                | Field::RoleName
+                                | Field::BurrowName
+                                | Field::CitizenFilter
                         );
                         let fits = if name {
                             (c.is_ascii_alphanumeric() || c == ' ') && view.typed.len() < 20
@@ -1439,6 +1443,7 @@ pub(crate) fn hud(
             | Action::Edit(Field::SquadName)
             | Action::Edit(Field::RoleName)
             | Action::Edit(Field::BurrowName)
+            | Action::Edit(Field::CitizenFilter)
             | Action::LevelDown => continue,
             Action::ToggleLabor(labor) => {
                 let Some(label) = view
@@ -1596,6 +1601,7 @@ pub(crate) fn hud(
             | Action::NextZoomStep
             | Action::NextTrackpad
             | Action::NextUiScale
+            | Action::ClearFilter
             | Action::Link(_) => continue,
         };
         if text.0 != s {
@@ -1963,12 +1969,11 @@ pub(crate) fn refresh_needs(sim: Res<Sim>, mut view: ResMut<View>) {
 
 /// Rebuilds the side panel when what it says changes. The list keeps its
 /// place through that, and starts at the top when the title line changes.
-#[allow(clippy::type_complexity)]
 pub(crate) fn side_panel(
     mut commands: Commands,
     sim: Res<Sim>,
     view: Res<View>,
-    mut shown: Local<(Option<Entity>, Vec<PanelRow>, Vec<Vec<Option<Color>>>)>,
+    mut shown: Local<(ui::render::Shown, Option<String>)>,
     mut panel: Query<&mut Node, With<SidePanel>>,
     mut list: Query<(Entity, &mut scroll::Scroll, &mut ScrollPosition), With<SideList>>,
 ) {
@@ -1977,7 +1982,6 @@ pub(crate) fn side_panel(
     else {
         return;
     };
-    let now = side_rows(&sim, &view);
     let reading = view.panel == Some(Panel::History) && view.site_page.is_none();
     if reading == bar.measured {
         *bar = if reading {
@@ -1987,22 +1991,6 @@ pub(crate) fn side_panel(
         };
         position.0 = Vec2::ZERO;
     }
-    let title = |rows: &[PanelRow]| rows.first().and_then(|r| r.first()).map(|c| c.1.clone());
-    if title(&now) != title(&shown.1) {
-        bar.bar.move_to(0.0);
-    }
-    let width = Val::Px(PANEL_WIDTH);
-    if node.width != width {
-        node.width = width;
-    }
-    let display = if now.is_empty() {
-        Display::None
-    } else {
-        Display::Flex
-    };
-    if node.display != display {
-        node.display = display;
-    }
     let tints = if reading {
         history_tints(&sim.world, &view)
     } else if view.panel == Some(Panel::Needs) && view.site_page.is_none() {
@@ -2010,69 +1998,25 @@ pub(crate) fn side_panel(
     } else {
         Vec::new()
     };
-    if shown.0 == Some(entity) && shown.1 == now && shown.2 == tints {
-        return;
+    let page = side_page(&sim, &view).tinted(&tints);
+    let title = page.title();
+    if title != shown.1 {
+        bar.bar.move_to(0.0);
     }
-    commands.entity(entity).despawn_related::<Children>();
-    for (i, row) in now.iter().enumerate() {
-        let cells: Vec<Entity> = row
-            .iter()
-            .enumerate()
-            .map(|(j, (action, line))| {
-                let tint = tints.get(i).and_then(|r| r.get(j)).copied().flatten();
-                let text = (
-                    Text::new(line.clone()),
-                    TextFont {
-                        font_size: FontSize::Px(if i == 0 { 15.0 } else { 14.0 }),
-                        ..default()
-                    },
-                    TextColor(tint.unwrap_or(Color::WHITE)),
-                );
-                let width = if row.len() > 1 && !reading {
-                    Val::Px(if j == 0 {
-                        190.0f32.max(line.len() as f32 * 9.0 + 16.0)
-                    } else {
-                        38.0f32.max(line.len() as f32 * 9.0 + 16.0)
-                    })
-                } else {
-                    Val::Auto
-                };
-                match action {
-                    Some(action) => commands
-                        .spawn((
-                            Hovered::default(),
-                            Node {
-                                padding: UiRect::axes(
-                                    Val::Px(if reading { 3.0 } else { 8.0 }),
-                                    Val::Px(3.0),
-                                ),
-                                width,
-                                ..default()
-                            },
-                            BackgroundColor(button_color(false, false)),
-                            UiButton(*action),
-                        ))
-                        .with_child(text)
-                        .id(),
-                    None => commands.spawn((Node { width, ..default() }, text)).id(),
-                }
-            })
-            .collect();
-        let line = commands
-            .spawn(Node {
-                flex_direction: FlexDirection::Row,
-                flex_wrap: if reading {
-                    FlexWrap::Wrap
-                } else {
-                    FlexWrap::NoWrap
-                },
-                ..default()
-            })
-            .add_children(&cells)
-            .id();
-        commands.entity(entity).add_child(line);
+    let width = Val::Px(PANEL_WIDTH);
+    if node.width != width {
+        node.width = width;
     }
-    *shown = (Some(entity), now, tints);
+    let display = if page.blocks.is_empty() {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    if node.display != display {
+        node.display = display;
+    }
+    ui::render::sync(&mut commands, entity, &mut shown.0, page.lines(), reading);
+    shown.1 = title;
 }
 
 /// Keeps Bevy's UI scale at the player's UI size setting.

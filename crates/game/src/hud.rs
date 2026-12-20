@@ -2,7 +2,7 @@
 //! pointer and who is selected, and the side panels.
 
 use super::*;
-use sim::{Citizen, MaterialId, RingWish, Tile};
+use sim::{Citizen, RingWish, Tile};
 
 /// The big date at the top left, for example "Spring 4, Year 251".
 pub(crate) fn date_label(world: &World) -> String {
@@ -1577,154 +1577,20 @@ pub(crate) fn sorted_citizens(world: &World, attention: bool) -> Vec<(CitizenId,
 pub(crate) fn citizen_lines(world: &World, attention: bool) -> Vec<(CitizenId, String)> {
     sorted_citizens(world, attention)
         .into_iter()
-        .map(|(id, c)| {
-            let mut line = format!("{}: {}", citizen_name(world, c), doing(world, id, c));
-            for need in Need::ALL {
-                let stage = c.needs.stage(need);
-                if stage != Stage::Fine {
-                    line += &format!(", {}", need_word(need, stage).to_lowercase());
-                }
-            }
-            (id, line)
-        })
+        .map(|(id, c)| (id, citizen_line(world, id, c)))
         .collect()
 }
 
-/// The stock panel: goods first, then the state of the colony.
-pub(crate) fn stock_text(sim: &Sim) -> String {
-    let world = &sim.world;
-    let count = |list: &[(&str, &[MaterialId])]| {
-        list.iter()
-            .map(|(name, ms)| {
-                let n: u32 = ms.iter().map(|&m| world.stock(m)).sum();
-                let n = world.counted(n);
-                format!("  {name:<12} {n:>5}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    let food = count(&[
-        ("Meals", &[material::MEAL]),
-        ("Food", &[material::FOOD]),
-        ("Cured meat", &[material::CURED]),
-        ("Meat", &[material::MEAT]),
-        ("Carcasses", &[material::CARCASS]),
-        ("Milk", &[material::MILK]),
-        ("Eggs", &[material::EGGS]),
-        ("Hay", &[material::HAY]),
-        ("Wool", &[material::WOOL]),
-        ("Hides", &[material::HIDE]),
-        ("Cloth", &[material::CLOTH]),
-        ("Leather", &[material::LEATHER]),
-        ("Paper", &[material::PAPER]),
-        ("Flour", &[material::FLOUR]),
-        ("Planks", &[material::PLANKS]),
-        ("Parchment", &[material::PARCHMENT]),
-        ("Ink", &[material::INK]),
-        ("Bindings", &[material::BINDING]),
-        ("Crops", &[material::SUNROOT, material::DIMCAP]),
-        ("Berries", &[material::BERRIES]),
-        ("Fruit", &[material::APPLES, material::PEARS]),
-        ("Seeds", &[material::SUNROOT_SEED, material::DIMCAP_SEED]),
-        ("Drink", &[material::DRINK]),
-        ("Brew", &[material::BREW]),
-    ]);
-    let water = format!(
-        "  {:<12} {:>5}",
-        "Water",
-        if world.water_in_reach() { "yes" } else { "no" }
-    );
-    let food = format!("{food}\n{water}");
-    let goods = count(&[
-        ("Wood", &[material::WOOD]),
-        ("Blocks", &[material::BLOCK]),
-        ("Metal", &[material::METAL]),
-        (
-            "Fine stone",
-            &[material::ALABASTER, material::MARBLE, material::OBSIDIAN],
-        ),
-        (
-            "Gems",
-            &[
-                material::AMETHYST,
-                material::GARNET,
-                material::SAPPHIRE,
-                material::RUBY,
-                material::DIAMOND,
-            ],
-        ),
-        ("Silver", &[material::SILVER]),
-        ("Gold", &[material::GOLD]),
-        ("Mythril", &[material::MYTHRIL]),
-    ]);
-    let stored: u32 = world
-        .stockpile()
-        .iter()
-        .filter_map(|p| world.piles().get(p))
-        .map(|pile| u32::from(pile.amount))
-        .sum();
-    let beds = world
-        .furniture()
-        .values()
-        .filter(|&&f| f == Furniture::Bed)
-        .count();
-    let rooms = world
-        .zones()
-        .iter()
-        .filter(|(_, z)| z.kind == ZoneKind::Bedroom);
-    let (bedrooms, taken) = rooms.fold((0, 0), |(n, t), (_, z)| {
-        (n + 1, t + usize::from(z.owner.is_some()))
-    });
-    let lines = [
-        "Food and drink".to_string(),
-        food,
-        "\nMaterials".to_string(),
-        goods,
-        format!("  {:<12} {:>5}", "Items", world.items().len()),
-        sim::ArmsCategory::ALL
-            .iter()
-            .map(|&c| format!("  {:<12} {:>5}", c.name(), world.arms_count(c)))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        format!(
-            "  {:<12} {:>5}   {stored} in {} stockpile tiles",
-            "Loose goods",
-            world.loose_goods(),
-            world.stockpile().len()
-        ),
-        "\nColony".to_string(),
-        format!("  {:<12} {:>5}", "Wealth", world.wealth()),
-        format!("  Folk {}", folk_mix_text(world)),
-        format!(
-            "  Dig jobs {} ({} waiting, {} planned, {} unreachable)",
-            world.jobs().len(),
-            world.open_jobs(),
-            world.jobs().iter().filter(|(_, j)| j.blueprint).count(),
-            world.unreachable_jobs().len()
-        ),
-        format!(
-            "  Beds {beds} built, {} to build   Bedrooms {taken} of {bedrooms} taken",
-            world.sites().values().filter(|s| s.piece == BED).count()
-        ),
-        format!(
-            "  Workshops {}, {} orders   Farm plots {}",
-            world.workshops().len(),
-            world
-                .workshops()
-                .values()
-                .map(|w| u32::from(w.orders))
-                .sum::<u32>(),
-            world.farms().len()
-        ),
-        format!(
-            "  Trees {}   Animals {} ({} tame)   Deaths {}",
-            world.trees().len(),
-            world.animals().len(),
-            world.animals().iter().filter(|(_, a)| a.tame()).count(),
-            sim.deaths
-        ),
-    ];
-    lines.join("\n")
+/// A citizen's name, what they are doing and the needs not fine.
+pub(crate) fn citizen_line(world: &World, id: CitizenId, c: &sim::Citizen) -> String {
+    let mut line = format!("{}: {}", citizen_name(world, c), doing(world, id, c));
+    for need in Need::ALL {
+        let stage = c.needs.stage(need);
+        if stage != Stage::Fine {
+            line += &format!(", {}", need_word(need, stage).to_lowercase());
+        }
+    }
+    line
 }
 
 /// The label of a need's bar on the citizen card.
@@ -1869,7 +1735,7 @@ pub(crate) fn wealth_hover(world: &World) -> String {
 }
 
 /// The colony's citizens by folk, like "Human 6, Dwarf 3, Elf 1".
-fn folk_mix_text(world: &World) -> String {
+pub(crate) fn folk_mix_text(world: &World) -> String {
     let mix = world.folk_mix();
     if mix.is_empty() {
         return "none".to_string();

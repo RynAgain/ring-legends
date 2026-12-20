@@ -152,7 +152,7 @@ mod tests {
         f.save(&dir).unwrap();
         assert_eq!(Feel::load(&dir), f);
         let _ = std::fs::remove_dir_all(&dir);
-        let bad = Feel::from_text("zoom_step 0\ntrackpad_pixels abc\nzoom_step\n");
+        let bad = Feel::from_text("zoom_step 0\ntrackpad_pixels abc\nzoom_step\nui_scale 130\n");
         assert_eq!(bad, Feel::default());
     }
 }

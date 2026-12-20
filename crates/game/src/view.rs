@@ -99,6 +99,8 @@ pub(crate) struct View {
     pub(crate) needs: Option<planner::Snapshot>,
     /// Citizen lists put those needing attention first.
     pub(crate) attention_sort: bool,
+    /// What the citizen list is narrowed to, by name or what they do.
+    pub(crate) citizen_filter: String,
     /// The page open in the world panel; none shows the list.
     pub(crate) world_page: Option<hud::WorldPage>,
     /// The treaty an envoy is sent to ask for.
@@ -356,6 +358,7 @@ impl View {
                 self.linking = None;
             }
             Action::ToggleSort => self.attention_sort = !self.attention_sort,
+            Action::ClearFilter => self.citizen_filter.clear(),
             Action::Page(page) => self.world_page = Some(page),
             Action::CycleOffer => {
                 let i = TreatyKind::ALL.iter().position(|&k| k == self.offer);
@@ -1034,6 +1037,7 @@ impl View {
             | Action::NextZoomStep
             | Action::NextTrackpad
             | Action::NextUiScale
+            | Action::ClearFilter
             | Action::CloseCard
             | Action::ToTitle => false,
             Action::PriorityDown

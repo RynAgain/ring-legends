@@ -29,6 +29,7 @@ mod stamps;
 mod systems;
 mod title;
 mod tools;
+mod ui;
 mod undo;
 mod view;
 mod watch;
@@ -1918,12 +1919,93 @@ mod tests {
         let seeds =
             sim.world.stock(material::SUNROOT_SEED) + sim.world.stock(material::DIMCAP_SEED);
         assert!(seeds > 0);
-        let text = hud::stock_text(&sim);
+        let rows = stock_page(&sim).flatten();
         let seeds = seeds.to_string();
         assert!(
-            text.lines()
-                .any(|l| l.split_whitespace().eq(["Seeds", seeds.as_str()])),
-            "{text}"
+            rows.iter()
+                .any(|r| r.len() == 2 && r[0].1 == "Seeds" && r[1].1 == seeds),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn every_ledger_good_is_in_one_category_and_food_holds_only_food_and_drink() {
+        let mut seen = std::collections::BTreeSet::new();
+        for (_, goods) in panels::LEDGER {
+            for (_, ms) in *goods {
+                for &m in *ms {
+                    assert!(seen.insert(m), "material {m} is in two places");
+                }
+            }
+        }
+        let (_, food) = panels::LEDGER[0];
+        let eaten: Vec<_> = Need::ALL.iter().flat_map(|n| n.relief()).collect();
+        for (name, ms) in food {
+            assert!(ms.iter().all(|m| eaten.contains(&m)), "{name} is not food");
+        }
+        for name in ["Wool", "Cloth", "Planks", "Ink", "Hay", "Seeds"] {
+            assert!(!food.iter().any(|(n, _)| *n == name), "{name} is not food");
+            let all = panels::LEDGER.iter().flat_map(|(_, g)| g.iter());
+            assert!(all.into_iter().any(|(n, _)| *n == name), "{name} listed");
+        }
+    }
+
+    #[test]
+    fn the_citizens_page_reads_back_as_the_old_rows() {
+        let sim = new_sim(1, AREA);
+        let world = &sim.world;
+        assert!(world.citizens().len() <= panels::ATTENTION_ABOVE);
+        let rows = citizens_page(world, false, "", None).flatten();
+        let mut old = vec![vec![(None, "Citizens (F2)".to_string())]];
+        old.push(vec![sort_cell(false)]);
+        let lines = hud::citizen_lines(world, false);
+        old.extend(
+            lines
+                .into_iter()
+                .map(|(id, l)| vec![(Some(Action::SelectCitizen(id)), l)]),
+        );
+        let mut flat = rows.clone();
+        flat.remove(2);
+        assert_eq!(flat, old);
+        assert_eq!(rows[2][0].0, Some(Action::Edit(Field::CitizenFilter)));
+        let name = old[2][0].1.split(':').next().unwrap().to_lowercase();
+        let found = citizens_page(world, false, &name, None).flatten();
+        assert!(found.len() > 3 && found.len() < rows.len() + 1, "{found:?}");
+        assert!(
+            found
+                .iter()
+                .any(|r| r[0].0 == Some(Action::ClearFilter) || r.len() > 1)
+        );
+        let none = citizens_page(world, false, "zzzz", None).flatten();
+        assert_eq!(none.last().unwrap()[0].1, "No one matches");
+    }
+
+    #[test]
+    fn the_citizen_list_leads_with_attention_only_above_twenty() {
+        assert!(!panels::sorts_by_attention(20, false));
+        assert!(panels::sorts_by_attention(21, false));
+        assert!(panels::sorts_by_attention(5, true));
+        assert!(!panels::sorts_by_attention(21, true));
+    }
+
+    #[test]
+    fn old_rows_wrapped_in_a_page_read_back_the_same() {
+        let rows = vec![
+            vec![(None, "Title".to_string())],
+            vec![
+                (Some(Action::NextZoomStep), "a".to_string()),
+                (None, "b".to_string()),
+            ],
+        ];
+        assert_eq!(ui::Page::from_rows(rows.clone()).flatten(), rows);
+        let stepper = ui::widgets::stepper("Size", Action::ZoomOut, Action::ZoomIn);
+        let flat = ui::Page {
+            blocks: vec![stepper],
+        }
+        .flatten();
+        assert_eq!(
+            flat[0].iter().map(|c| c.1.as_str()).collect::<Vec<_>>(),
+            ["Size", "-", "+"]
         );
     }
 
@@ -2426,6 +2508,7 @@ mod tests {
             legends: legends::State::default(),
             needs: None,
             attention_sort: false,
+            citizen_filter: String::new(),
             world_page: None,
             offer: TreatyKind::Trade,
             envoy: None,

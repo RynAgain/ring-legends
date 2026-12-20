@@ -1,6 +1,7 @@
 //! The side panels, each a list of rows the player can click.
 
 use super::*;
+use crate::ui::Page;
 
 mod auto_fort;
 mod burrows;
@@ -10,6 +11,7 @@ mod justice;
 mod news;
 mod posts;
 mod settings;
+mod stock;
 mod storyteller;
 mod trade;
 mod work;
@@ -23,6 +25,7 @@ pub(crate) use justice::*;
 pub(crate) use news::*;
 pub(crate) use posts::*;
 pub(crate) use settings::*;
+pub(crate) use stock::*;
 pub(crate) use storyteller::*;
 pub(crate) use trade::*;
 pub(crate) use work::*;
@@ -40,10 +43,16 @@ pub(crate) fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, Strin
             );
             lines
         }
-        Panel::Stock => vec![
-            (None, "Stock (F3)".to_string()),
-            (None, hud::stock_text(sim)),
-        ],
+        Panel::Stock => stock_page(sim)
+            .flatten()
+            .into_iter()
+            .map(|row| {
+                (
+                    None,
+                    row.into_iter().map(|c| c.1).collect::<Vec<_>>().join(" "),
+                )
+            })
+            .collect(),
         Panel::Work => work_lines(&sim.world),
         Panel::Burrows => burrow_lines(&sim.world),
         Panel::Squads => rows_as_lines(squads::rows(&sim.world, None, None)),
@@ -97,10 +106,36 @@ pub(crate) type PanelRow = Vec<PanelLine>;
 
 /// The rows of the side panel. The work grid and burrows have several
 /// cells a row; other panels and pages have one.
+#[cfg(test)]
 pub(crate) fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
+    side_page(sim, view).flatten()
+}
+
+/// The page of the side panel: the pilots are built as pages, every other
+/// panel is its old rows drawn as they were.
+pub(crate) fn side_page(sim: &Sim, view: &View) -> Page {
     if view.site_page.is_none() {
         match view.panel {
-            Some(Panel::Citizens) => return citizen_rows(&sim.world, view.attention_sort),
+            Some(Panel::Citizens) => {
+                let typing =
+                    (view.editing == Some(Field::CitizenFilter)).then_some(view.typed.as_str());
+                return citizens_page(
+                    &sim.world,
+                    view.attention_sort,
+                    &view.citizen_filter,
+                    typing,
+                );
+            }
+            Some(Panel::Stock) => return stock_page(sim),
+            _ => {}
+        }
+    }
+    Page::from_rows(legacy_rows(sim, view))
+}
+
+fn legacy_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
+    if view.site_page.is_none() {
+        match view.panel {
             Some(Panel::Work) => return work_rows(&sim.world, view.attention_sort),
             Some(Panel::Burrows) => {
                 let typed =
