@@ -343,6 +343,7 @@ fn plan_for(part: AutoPart) -> Plan {
         AutoPart::Layout => super::autoplan::plan_layout,
         AutoPart::Dig => super::autoplan::plan_dig,
         AutoPart::Mining => super::autoplan::plan_mining,
+        AutoPart::Housing => super::autoplan_housing::plan_housing,
         AutoPart::Machines => plan_machines,
         _ => plan_nothing,
     }
@@ -485,6 +486,9 @@ impl World {
         if cfg.level == 0 {
             return;
         }
+        if part == AutoPart::Housing && cfg.level >= 2 {
+            self.surface_housing_moves();
+        }
         let mut found = plan_for(part)(self, &cfg);
         found.retain(|p| self.may_do(&cfg, p));
         let (advice, doable): (Vec<_>, Vec<_>) =
@@ -521,7 +525,7 @@ impl World {
         id
     }
 
-    fn add_pending(&mut self, part: AutoPart, p: Proposal) {
+    pub(super) fn add_pending(&mut self, part: AutoPart, p: Proposal) {
         let same = |q: &Pending| q.part == part && q.label == p.label;
         if self.autofort.pending.len() >= PENDING_MAX || self.autofort.pending.iter().any(same) {
             return;
