@@ -488,7 +488,11 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             ", a {}{}{}{}{}{}{}",
             if a.tame() { "tame " } else { "" },
             a.species.name(),
-            if a.fleeing { " running away" } else { "" },
+            if a.fleeing && !a.fights() {
+                " running away"
+            } else {
+                ""
+            },
             match a.order {
                 Some(AnimalOrder::Tame) => ", to tame",
                 Some(AnimalOrder::Slaughter) => ", to slaughter",

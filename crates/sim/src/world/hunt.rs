@@ -14,12 +14,18 @@
 //! leave animals marked for taming and tame animals alone, unless a tame
 //! one is marked for slaughter.
 //!
+//! A giant (see `animals.rs`) takes several shots, and hunters go after
+//! it only in a party: [`Species::party`] of them are sent together, the
+//! nearest leading and the rest joining. Taming one takes a tamer of at
+//! least [`GIANT_TAMER_LEVEL`], and as many times [`TAME_TICKS`] as it is
+//! big.
+//!
 //! Carcasses and raw meat rot on the ground. Every [`ROT_PERIOD`] ticks a
 //! pile of them ages, and once older than [`FRESH_PASSES`] it loses a
 //! share of its free units each pass. Goods hauled to a pile bring their
 //! age along. Cured meat keeps.
 
-use super::animals::{AnimalId, AnimalOrder};
+use super::animals::{AnimalId, AnimalOrder, Species};
 use super::husbandry::TEND_TICKS;
 use super::{ASSIGN_PERIOD, CitizenId, World};
 use crate::{Event, Labors, MaterialId, Pos, Shape, material};
@@ -27,6 +33,8 @@ use crate::{Event, Labors, MaterialId, Pos, Shape, material};
 pub const SHOT_RANGE: i32 = 6;
 pub const AIM_TICKS: u32 = 10;
 pub const TAME_TICKS: u32 = 60;
+/// Taming skill a tamer needs before going after a giant.
+pub const GIANT_TAMER_LEVEL: u8 = 3;
 /// Hunters one assignment pass sends out.
 pub const HUNT_TRIPS_PER_PASS: usize = 4;
 /// Ticks between rot passes.
@@ -56,6 +64,8 @@ pub struct Hunt {
     pub tame: bool,
     /// Out to milk or shear the animal rather than kill it.
     pub tend: bool,
+    /// Backing up the party's lead, which the animal knows as its hunter.
+    pub join: bool,
 }
 
 /// What an idle citizen is sent after an animal for.
@@ -77,7 +87,7 @@ impl World {
     }
 
     fn assign_chases(&mut self, kind: Chase) {
-        let prey: Vec<(AnimalId, Pos)> = self
+        let prey: Vec<(AnimalId, Pos, Species)> = self
             .animals
             .iter()
             .filter(|(_, a)| {
@@ -90,7 +100,7 @@ impl World {
                         _ => false,
                     }
             })
-            .map(|(id, a)| (id, a.pos))
+            .map(|(id, a)| (id, a.pos, a.species))
             .collect();
         if prey.is_empty() {
             return;
@@ -102,7 +112,7 @@ impl World {
         };
         let mut waiting = self.waiting(labor);
         let mut trips = 0;
-        for (id, p) in prey {
+        for (id, p, species) in prey {
             if waiting.is_empty() || trips == HUNT_TRIPS_PER_PASS {
                 break;
             }
@@ -112,19 +122,36 @@ impl World {
             if !waiting.any_in(region) {
                 continue;
             }
-            let Some((cid, path)) = self.nearest_waiting(p, 1, &mut waiting).pop() else {
-                continue;
+            let party = if kind == Chase::Kill {
+                species.party()
+            } else {
+                1
             };
+            let found = if kind == Chase::Tame && species.is_giant() {
+                let trained = |_, c: &crate::Citizen| c.skills.level(labor) >= GIANT_TAMER_LEVEL;
+                let tamer = self.nearest_fit(p, p, &mut waiting, trained);
+                tamer.into_iter().collect()
+            } else {
+                self.nearest_waiting(p, party, &mut waiting)
+            };
+            if found.len() < party {
+                continue;
+            }
             trips += 1;
-            self.animals.get_mut(id).expect("listed").hunter = Some(cid);
-            let citizen = self.citizens.get_mut(cid).expect("live");
-            citizen.path = path;
-            citizen.hunt = Some(Hunt {
-                animal: id,
-                aim: 0,
-                tame: kind == Chase::Tame,
-                tend: kind == Chase::Tend,
-            });
+            for (i, (cid, path)) in found.into_iter().enumerate() {
+                if i == 0 {
+                    self.animals.get_mut(id).expect("listed").hunter = Some(cid);
+                }
+                let citizen = self.citizens.get_mut(cid).expect("live");
+                citizen.path = path;
+                citizen.hunt = Some(Hunt {
+                    animal: id,
+                    aim: 0,
+                    tame: kind == Chase::Tame,
+                    tend: kind == Chase::Tend,
+                    join: i > 0,
+                });
+            }
         }
     }
 
@@ -139,7 +166,8 @@ impl World {
             let Some(hunt) = c.hunt else {
                 continue;
             };
-            let Some(prey) = self.animals.get(hunt.animal).map(|a| a.pos) else {
+            let Some((prey, species)) = self.animals.get(hunt.animal).map(|a| (a.pos, a.species))
+            else {
                 self.drop_hunt(cid);
                 continue;
             };
@@ -147,7 +175,11 @@ impl World {
             let (reached, base, labor) = if hunt.tame || hunt.tend {
                 (
                     at.z == prey.z && chebyshev(at, prey) <= 1,
-                    if hunt.tame { TAME_TICKS } else { TEND_TICKS },
+                    if hunt.tame {
+                        TAME_TICKS * species.giant().map_or(1, |g| u32::from(g.size))
+                    } else {
+                        TEND_TICKS
+                    },
                     Labors::TAMING,
                 )
             } else {
@@ -224,10 +256,31 @@ impl World {
     }
 
     fn shoot(&mut self, cid: CitizenId, id: AnimalId) {
+        let a = self.animals.get_mut(id).expect("hunts keep their animal");
+        if let Some(g) = a.species.giant() {
+            a.wounds += 1;
+            if a.wounds < g.health {
+                let c = self.citizens.get_mut(cid).expect("live");
+                c.hunt = c.hunt.map(|h| Hunt { aim: 0, ..h });
+                return;
+            }
+        }
         self.citizens.get_mut(cid).expect("live").hunt = None;
         let animal = self.animals.remove(id).expect("hunts keep their animal");
+        let party: Vec<CitizenId> = self
+            .citizens
+            .iter()
+            .filter(|(_, c)| c.hunt.is_some_and(|h| h.animal == id))
+            .map(|(cid, _)| cid)
+            .collect();
+        for member in party {
+            self.drop_hunt(member);
+        }
         let units = animal.species.carcass();
         self.drop_goods(animal.pos, material::CARCASS, units);
+        if animal.species.hide() > 0 {
+            self.drop_goods(animal.pos, material::HIDE, animal.species.hide());
+        }
         self.goods_version += 1;
         self.events.push(Event::AnimalKilled {
             species: animal.species,
@@ -255,7 +308,9 @@ impl World {
             return;
         };
         citizen.path.clear();
-        if let Some(a) = self.animals.get_mut(hunt.animal) {
+        if let Some(a) = self.animals.get_mut(hunt.animal)
+            && a.hunter == Some(cid)
+        {
             a.hunter = None;
         }
     }
@@ -307,6 +362,9 @@ impl World {
                 None => true,
             };
             let chase = a.hunter.and_then(|cid| self.citizens.get(cid)?.hunt);
+            if chase.is_some_and(|h| h.join) {
+                return Err(a.pos);
+            }
             let wants = |h: Hunt| {
                 h.tame == (a.order == Some(AnimalOrder::Tame))
                     && (h.tame || h.tend || !a.tame() || a.order == Some(AnimalOrder::Slaughter))
@@ -329,7 +387,7 @@ impl World {
                 && self
                     .animals
                     .get(h.animal)
-                    .is_none_or(|a| a.hunter != Some(cid))
+                    .is_none_or(|a| a.hunter != Some(cid) && !h.join)
             {
                 return Err(c.pos);
             }

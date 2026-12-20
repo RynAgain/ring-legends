@@ -65,6 +65,8 @@ pub enum Kind {
     Afar,
     /// Thieves or snatchers seen near the colony.
     ThiefSeen,
+    /// An aggressive giant animal came near.
+    GiantSeen,
     /// A child carried off.
     ChildTaken,
     /// An ambush sprang.
@@ -142,7 +144,7 @@ impl FixKind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 34] = [
+    pub const ALL: [Kind; 35] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::Siege,
@@ -161,6 +163,7 @@ impl Kind {
         Kind::Cavern,
         Kind::Afar,
         Kind::ThiefSeen,
+        Kind::GiantSeen,
         Kind::ChildTaken,
         Kind::Ambush,
         Kind::BookLost,
@@ -210,6 +213,7 @@ impl Kind {
             Kind::Cavern => "Caverns",
             Kind::Afar => "Word from afar",
             Kind::ThiefSeen => "Thief seen",
+            Kind::GiantSeen => "Giant beast seen",
             Kind::ChildTaken => "Child taken",
             Kind::Ambush => "Ambush!",
             Kind::BookLost => "Books lost",
@@ -636,7 +640,7 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
         Event::AutoDid { at, ref text } => (Kind::Auto, text.clone(), at),
         Event::CitizenDied { at, cause, .. } => {
             let kind = match cause {
-                Death::Slain | Death::Bled | Death::Crushed => Kind::CitizenLost,
+                Death::Slain | Death::Bled | Death::Crushed | Death::Mauled => Kind::CitizenLost,
                 _ => Kind::Death,
             };
             (kind, format!("Died of {}", died_of(cause)), Some(at))
@@ -853,6 +857,11 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             Some(at),
         ),
         Event::FireStarted { at } => (Kind::FireStarted, "Fire started".to_owned(), Some(at)),
+        Event::GiantSeen { species, at } => (
+            Kind::GiantSeen,
+            format!("A {} is near", species.name()),
+            Some(at),
+        ),
         Event::BeastComes { at } => (Kind::BeastComes, "Beast comes".to_owned(), Some(at)),
         Event::ForgottenBeast { at } => {
             (Kind::ForgottenBeast, "Forgotten beast".to_owned(), Some(at))
@@ -884,6 +893,7 @@ pub fn died_of(cause: Death) -> &'static str {
         Death::Fire => "fire",
         Death::Bled => "blood loss",
         Death::Crushed => "being crushed",
+        Death::Mauled => "a mauling",
     }
 }
 

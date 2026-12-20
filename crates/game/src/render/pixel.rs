@@ -905,6 +905,14 @@ pub fn animal_color(species: Species, tame: bool) -> [u8; 3] {
         Species::Pallidhop => [226, 224, 232],
         Species::Delvehog => [120, 108, 124],
         Species::Gloomback => [66, 58, 92],
+        Species::GiantElk => [150, 108, 64],
+        Species::Mammoth => [92, 62, 46],
+        Species::GreatBoar => [74, 56, 48],
+        Species::DireWolf => [112, 112, 118],
+        Species::CaveBear => [84, 66, 54],
+        Species::GiantEagle => [150, 120, 80],
+        Species::GiantSpider => [48, 40, 56],
+        Species::RiverBehemoth => [96, 118, 104],
     };
     if tame {
         wild.map(|c| c + (255 - c) / 3)
@@ -1398,9 +1406,19 @@ fn resize_citizen(src: &[u8], width: usize, height: usize) -> Vec<u8> {
 pub fn animal_sprite(species: Species, tame: bool) -> Vec<u8> {
     let body = animal_color(species, tame);
     let art = match species {
-        Species::Fernstag => &FERNSTAG,
-        Species::Burrowhop | Species::Pallidhop => &BURROWHOP,
-        Species::Tuskhog | Species::Delvehog | Species::Gloomback => &TUSKHOG,
+        Species::Fernstag | Species::GiantElk => &FERNSTAG,
+        Species::Burrowhop
+        | Species::Pallidhop
+        | Species::DireWolf
+        | Species::GiantEagle
+        | Species::GiantSpider => &BURROWHOP,
+        Species::Tuskhog
+        | Species::Delvehog
+        | Species::Gloomback
+        | Species::Mammoth
+        | Species::GreatBoar
+        | Species::CaveBear
+        | Species::RiverBehemoth => &TUSKHOG,
     };
     sprite(
         art,

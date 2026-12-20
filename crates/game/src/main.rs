@@ -3141,6 +3141,13 @@ fn sprite_image(images: &mut Assets<Image>, side: usize, rgba: Vec<u8>) -> Handl
     images.add(image)
 }
 
+/// Giants are drawn larger by their size.
+fn animal_scale(species: Species) -> f32 {
+    species
+        .giant()
+        .map_or(1.0, |g| 1.0 + 0.15 * f32::from(g.size - 1))
+}
+
 fn creature(image: Handle<Image>, scale: f32) -> Sprite {
     Sprite {
         image,
@@ -6037,7 +6044,10 @@ fn sync_animals(
             let p = animal.pos;
             let at = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::animal(id));
             commands.spawn((
-                creature(looks.animal(animal.species, animal.tame()), 0.9),
+                creature(
+                    looks.animal(animal.species, animal.tame()),
+                    0.9 * animal_scale(animal.species),
+                ),
                 Transform::from_translation(at_depth(at, Who::animal(id))),
                 seen_on(p, &view, sim.world.map()),
                 Glide::standing(p, at),

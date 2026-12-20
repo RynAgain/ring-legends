@@ -110,8 +110,8 @@ use std::fmt;
 
 pub use alert::{Alert, AlertLevel};
 pub use animals::{
-    Animal, AnimalId, AnimalOrder, BREED_PERIOD, FLEE_STEPS, HERD_CAP, Habits, MIGRATE_PERIOD,
-    PASTURE_RANGE, Species, THINK_PERIOD, WILD_CAP,
+    AGGRO_RANGE, Animal, AnimalId, AnimalOrder, BREED_PERIOD, FLEE_STEPS, Giant, HERD_CAP, Habits,
+    MIGRATE_PERIOD, PASTURE_RANGE, Species, THINK_PERIOD, Temper, WILD_CAP,
 };
 pub use arms::{ArmsCategory, Effect, Gear, Slot, loadout_for_wealth};
 pub use autofort::{
@@ -158,8 +158,8 @@ pub use guilds::{
 pub use haul::{CARRY, GATHER, GATHER_REACH, HAUL_TRIPS_PER_PASS, Haul, Pile, STOCKPILE_CAPACITY};
 pub use housing::{Housing, HousingMove, HousingRule, MoveWhy};
 pub use hunt::{
-    AIM_TICKS, FRESH_PASSES, HUNT_TRIPS_PER_PASS, Hunt, PERISHABLE, ROT_PERIOD, ROT_SHARE,
-    SHOT_RANGE, TAME_TICKS,
+    AIM_TICKS, FRESH_PASSES, GIANT_TAMER_LEVEL, HUNT_TRIPS_PER_PASS, Hunt, PERISHABLE, ROT_PERIOD,
+    ROT_SHARE, SHOT_RANGE, TAME_TICKS,
 };
 pub use husbandry::{HUNGRY_AT, PRODUCE_PERIOD, STARVE_AT, TEND_TICKS};
 pub use items::{CARRY_TRIPS_PER_PASS, Carry, ITEMS_PER_TILE, Item, ItemId, ItemKind, Quality};
@@ -1028,6 +1028,9 @@ impl World {
         }
         if self.tick % husbandry::PRODUCE_PERIOD == 11 {
             self.produce();
+        }
+        if self.migration && self.tick % SEASON_TICKS == 23 {
+            self.arrive_giant();
         }
         if self.tick % BREED_PERIOD == 7 {
             self.breed();
@@ -2783,6 +2786,7 @@ impl World {
             h.write(u64::from(a.hunger));
             h.write(a.owner.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(a.ready.map_or(0, u64::from));
+            h.write(u64::from(a.wounds) | u64::from(a.noted) << 8);
         }
         for (&p, plot) in &self.farms {
             h.pos(p);
