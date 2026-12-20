@@ -61,7 +61,7 @@ const INPUT_ADVICE_MAX: usize = 2;
 impl World {
     /// Whether this part has a pending or recent action starting with
     /// `prefix`.
-    fn did_lately(&self, part: AutoPart, prefix: &str, days: u64) -> bool {
+    pub(super) fn did_lately(&self, part: AutoPart, prefix: &str, days: u64) -> bool {
         let since = self.tick.saturating_sub(days * DAY_TICKS);
         self.auto_pending()
             .iter()
@@ -73,7 +73,7 @@ impl World {
 
     /// A bare floor tile nobody has claimed: no zone, furniture, site,
     /// tree or hand edit on it.
-    fn floor_is_free(&self, p: Pos, farm: bool) -> bool {
+    pub(super) fn floor_is_free(&self, p: Pos, farm: bool) -> bool {
         let Some(t) = self.map.get(p) else {
             return false;
         };
@@ -205,7 +205,9 @@ pub(super) fn plan_zones(world: &World, cfg: &PartCfg) -> Vec<Proposal> {
         }
     }
 
-    plan_farm_box(world, cfg, core, &report, &taken, &mut out);
+    if world.auto_level(AutoPart::Food) == 0 {
+        plan_farm_box(world, cfg, core, &report, &taken, &mut out);
+    }
     out
 }
 
@@ -472,8 +474,10 @@ pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
                 if Need::Hunger.relief().contains(&material) && material != r.input
         )
     };
-    plan_stock(world, &report.drink, "drink", "brewery", drink, &mut out);
-    plan_stock(world, &report.food, "food", "kitchen", food, &mut out);
+    if world.auto_level(AutoPart::Food) == 0 {
+        plan_stock(world, &report.drink, "drink", "brewery", drink, &mut out);
+        plan_stock(world, &report.food, "food", "kitchen", food, &mut out);
+    }
     plan_inputs(world, &mut out);
     plan_ammo(world, &mut out);
     out

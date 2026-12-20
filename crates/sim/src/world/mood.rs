@@ -26,6 +26,8 @@ const SULK_TICKS: u16 = 150;
 /// Chance a citizen who starts sulking steals as well.
 const THEFT_CHANCE: f32 = 0.2;
 
+/// Room value from which sleeping in one's own room feels fine.
+pub const FINE_ROOM: u32 = 12;
 pub const STRESS_MAX: u16 = 1_000;
 /// From here on work goes slower.
 pub const STRAINED_AT: u16 = 400;
@@ -42,6 +44,10 @@ pub enum ThoughtKind {
     SleptInOwnRoom,
     SleptInDormitory,
     SleptOnGround,
+    /// Slept in an own room worth a good deal (smoothed, engraved, furnished).
+    SleptInFineRoom,
+    /// Goes about in clothes worn to nothing.
+    Ragged,
     Hungry,
     Starving,
     Thirsty,
@@ -96,6 +102,8 @@ impl ThoughtKind {
             ThoughtKind::AteFavorite => 3,
             ThoughtKind::AteStanding => -1,
             ThoughtKind::SleptInOwnRoom => 3,
+            ThoughtKind::SleptInFineRoom => 5,
+            ThoughtKind::Ragged => -2,
             ThoughtKind::SleptInDormitory => 1,
             ThoughtKind::SleptOnGround => -3,
             ThoughtKind::Hungry | ThoughtKind::Thirsty | ThoughtKind::Tired => -2,
@@ -133,7 +141,9 @@ impl ThoughtKind {
     /// Ticks the thought lasts once it is had.
     fn lifetime(self) -> u64 {
         match self {
-            ThoughtKind::AteFavorite | ThoughtKind::SleptInOwnRoom => 2 * DAY_TICKS,
+            ThoughtKind::AteFavorite
+            | ThoughtKind::SleptInOwnRoom
+            | ThoughtKind::SleptInFineRoom => 2 * DAY_TICKS,
             ThoughtKind::SleptInDormitory => DAY_TICKS,
             ThoughtKind::SleptOnGround => 2 * DAY_TICKS,
             ThoughtKind::SawDeath => 4 * DAY_TICKS,
@@ -163,6 +173,8 @@ impl ThoughtKind {
             ThoughtKind::AteStanding => "ate without a table",
             ThoughtKind::SleptInOwnRoom => "slept well in their own room",
             ThoughtKind::SleptInDormitory => "slept in a bed",
+            ThoughtKind::SleptInFineRoom => "slept in a fine room",
+            ThoughtKind::Ragged => "ashamed of ragged clothes",
             ThoughtKind::SleptOnGround => "slept on the bare ground",
             ThoughtKind::Hungry => "hungry",
             ThoughtKind::Starving => "starving",
@@ -399,6 +411,7 @@ impl World {
                 c.feelings.think(kind, now);
                 if kind == ThoughtKind::SleptOnGround {
                     c.feelings.forget(ThoughtKind::SleptInOwnRoom);
+                    c.feelings.forget(ThoughtKind::SleptInFineRoom);
                 }
             }
         }
@@ -410,6 +423,9 @@ impl World {
             return ThoughtKind::SleptOnGround;
         }
         match self.zone_at(at) {
+            Some((_, z)) if z.houses(cid) && self.room_value(z) >= FINE_ROOM => {
+                ThoughtKind::SleptInFineRoom
+            }
             Some((_, z)) if z.houses(cid) => ThoughtKind::SleptInOwnRoom,
             _ => ThoughtKind::SleptInDormitory,
         }
@@ -450,6 +466,9 @@ impl World {
         }
         if c.jail.is_some() {
             c.feelings.think(ThoughtKind::Jailed, now);
+        }
+        if c.clothes == 0 {
+            c.feelings.think(ThoughtKind::Ragged, now);
         }
         c.feelings.thoughts.retain(|t| t.until > now);
     }

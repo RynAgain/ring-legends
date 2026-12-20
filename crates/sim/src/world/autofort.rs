@@ -347,13 +347,11 @@ fn plan_for(part: AutoPart) -> Plan {
         AutoPart::Zones => super::autoplan_ops::plan_zones,
         AutoPart::Jobs => super::autoplan_ops::plan_jobs,
         AutoPart::Production => super::autoplan_ops::plan_production,
+        AutoPart::Food => super::autoplan_life::plan_food,
+        AutoPart::Clothing => super::autoplan_life::plan_clothing,
+        AutoPart::BedroomQuality => super::autoplan_life::plan_bedroom,
         AutoPart::Machines => plan_machines,
-        _ => plan_nothing,
     }
-}
-
-fn plan_nothing(_: &World, _: &PartCfg) -> Vec<Proposal> {
-    Vec::new()
 }
 
 /// Power and water alerts from the needs report. Advice only.

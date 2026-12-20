@@ -75,6 +75,15 @@ impl World {
         }
         self.plan_floors(stamp.place(at).filter(|(_, c)| c.floor).map(|(p, _)| p));
         for (p, cell) in stamp.place(at) {
+            if cell.smooth {
+                if self.job_at.contains_key(&p) {
+                    self.planned_smooth.insert(p);
+                } else {
+                    self.mark_smooth(Area::single(p), true);
+                }
+            }
+        }
+        for (p, cell) in stamp.place(at) {
             if cell.engrave {
                 if self.job_at.contains_key(&p) {
                     self.planned_engrave.insert(p);
@@ -145,6 +154,10 @@ impl World {
                 self.rooms_version += 1;
                 self.site_first_fit(q, &choices);
             }
+        }
+        self.forget_smooth(p);
+        if self.planned_smooth.remove(&p) {
+            self.mark_smooth(Area::single(p), true);
         }
         if self.planned_engrave.remove(&p) {
             self.mark_engrave(Area::single(p), true);
@@ -220,7 +233,7 @@ impl World {
                     .get(&p)
                     .is_some_and(|m| m.kind() == MechKind::Door)
                     || self.site_or_plan(p) == Some(Piece::Mechanism(MechKind::Door)),
-                smooth: false,
+                smooth: self.smooth.contains(&p) || self.planned_smooth.contains(&p),
                 engrave: self.engrave.contains(&p) || self.planned_engrave.contains(&p),
                 variants: Vec::new(),
             }

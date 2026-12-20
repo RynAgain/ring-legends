@@ -110,6 +110,8 @@ enum Tool {
     /// Order citizens to scrub the gore from marked tiles, or take it back.
     Clean(bool),
     Engrave(bool),
+    /// Order stone grinded smooth, or take the order back.
+    Smooth(bool),
     Farm(bool),
     /// Marks farm plots to be fertilized, or stops it when false.
     Fertilize(bool),
@@ -284,6 +286,8 @@ impl Tool {
             Tool::Clean(false) => "Unmark cleaning",
             Tool::Engrave(true) => "Engrave",
             Tool::Engrave(false) => "Unmark engraving",
+            Tool::Smooth(true) => "Smooth",
+            Tool::Smooth(false) => "Unmark smoothing",
             Tool::Farm(true) => "Farm plot",
             Tool::Farm(false) => "Clear farm plot",
             Tool::Fertilize(true) => "Fertilize plot",
@@ -589,6 +593,8 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Clean(false), "Unmark cleaning"),
             (Tool::Engrave(true), "Engrave"),
             (Tool::Engrave(false), "Unmark engraving"),
+            (Tool::Smooth(true), "Smooth"),
+            (Tool::Smooth(false), "Unmark smoothing"),
             (Tool::Prioritize, "Set priority"),
             (Tool::Activate, "Activate plans"),
             (Tool::Cancel, "Cancel"),
@@ -638,7 +644,7 @@ fn tool_group(tool: Tool) -> &'static str {
         Tool::Build(Piece::Furniture(_)) => "Furniture",
         Tool::Build(Piece::Mechanism(_)) => "Mechanisms",
         Tool::Build(_) | Tool::Convert | Tool::Replace => "Structure",
-        Tool::Fell(_) | Tool::Clean(_) | Tool::Engrave(_) => "Work",
+        Tool::Fell(_) | Tool::Clean(_) | Tool::Engrave(_) | Tool::Smooth(_) => "Work",
         Tool::Prioritize | Tool::Activate | Tool::Cancel => "Plans",
     }
 }
@@ -1011,6 +1017,7 @@ fn item_name(kind: ItemKind) -> &'static str {
         ItemKind::Helm => "helm",
         ItemKind::Mail => "mail",
         ItemKind::Greaves => "greaves",
+        ItemKind::Clothes => "clothes",
         ItemKind::Arrow => "arrow",
         ItemKind::Bolt => "bolt",
         ItemKind::BallistaBolt => "ballista bolt",
@@ -2095,6 +2102,7 @@ impl View {
             Tool::Gather(on) => Command::SetGather { area, on },
             Tool::Clean(on) => Command::MarkGore { area, on },
             Tool::Engrave(on) => Command::MarkEngrave { area, on },
+            Tool::Smooth(on) => Command::MarkSmooth { area, on },
             Tool::Farm(on) => Command::SetFarm { area, on },
             Tool::Fertilize(on) => Command::SetFertilize { area, on },
             Tool::Soil(on) => Command::SpreadSoil { area, on },
@@ -2226,6 +2234,7 @@ impl View {
                     (Tool::Gather(on), Tool::Gather(_)) => Tool::Gather(!on),
                     (Tool::Clean(on), Tool::Clean(_)) => Tool::Clean(!on),
                     (Tool::Engrave(on), Tool::Engrave(_)) => Tool::Engrave(!on),
+                    (Tool::Smooth(on), Tool::Smooth(_)) => Tool::Smooth(!on),
                     (Tool::Farm(on), Tool::Farm(_)) => Tool::Farm(!on),
                     (Tool::Fertilize(on), Tool::Fertilize(_)) => Tool::Fertilize(!on),
                     (Tool::Soil(on), Tool::Soil(_)) => Tool::Soil(!on),
