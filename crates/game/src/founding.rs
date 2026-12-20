@@ -875,6 +875,7 @@ mod tests {
             Pick::FewerFounders,
             Pick::MoreFounders,
             Pick::DrawAgain,
+            Pick::CycleDifficulty,
             Pick::Found,
             Pick::Standard,
             Pick::Back,
@@ -887,7 +888,7 @@ mod tests {
         for pick in want {
             assert!(picks.contains(&pick), "{pick:?} has no button");
         }
-        assert_eq!(picks.len(), 6 + want_realms + 2 * Supply::ALL.len());
+        assert_eq!(picks.len(), 7 + want_realms + 2 * Supply::ALL.len());
     }
 
     #[test]

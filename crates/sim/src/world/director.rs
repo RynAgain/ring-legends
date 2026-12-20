@@ -178,6 +178,12 @@ impl World {
         self.director.paused = on;
     }
 
+    /// Sets the storyteller's budget, so a fixed-seed test can hold
+    /// further threats back (0) or let them through (the cap).
+    pub fn set_threat_budget_for_tests(&mut self, n: u32) {
+        self.director.budget = n;
+    }
+
     /// Daily: the budget fills with wealth (on a log scale) and calm.
     pub(super) fn director_day(&mut self) {
         let fighting = !self.bands.is_empty() || !self.monsters.list.is_empty();
@@ -217,7 +223,7 @@ impl World {
             "Day {}: {}{} held back ({why})",
             self.tick / DAY_TICKS,
             what.name(),
-            self.from_words(from)
+            self.words_from(from)
         );
         self.director.note(line);
         false
@@ -232,14 +238,178 @@ impl World {
             "Day {}: {}{} allowed (budget {before} -> {after})",
             self.tick / DAY_TICKS,
             what.name(),
-            self.from_words(from)
+            self.words_from(from)
         );
         self.director.note(line);
     }
 
-    fn from_words(&self, from: Option<SettlementId>) -> String {
+    fn words_from(&self, from: Option<SettlementId>) -> String {
         from.map_or(String::new(), |s| {
             format!(" from {}", self.world_map.settlements[usize::from(s)].name)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Command, Death, Map, Pos, Rng};
+
+    fn colony() -> World {
+        let mut w = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(3, 3, 10),
+        });
+        w.apply_pending();
+        w
+    }
+
+    #[test]
+    fn a_new_colony_starts_with_the_starting_budget_and_standard_difficulty() {
+        let w = colony();
+        assert_eq!(w.threat_budget(), BUDGET_START);
+        assert_eq!(w.difficulty(), Difficulty::Standard);
+        assert!(!w.threats_paused());
+    }
+
+    #[test]
+    fn the_cost_of_each_event_is_as_written_and_capped() {
+        assert_eq!(Spend::Raid(4).cost(), 30);
+        assert_eq!(Spend::Siege(20).cost(), 90);
+        assert_eq!(Spend::Sneak(3).cost(), 14);
+        assert_eq!(Spend::Beast(3).cost(), 28);
+        assert_eq!(Spend::Siege(1000).cost(), BUDGET_CAP);
+    }
+
+    #[test]
+    fn an_event_goes_ahead_only_with_the_budget_and_pays_for_it() {
+        let mut w = colony();
+        w.set_threat_budget_for_tests(29);
+        assert!(!w.director_allows(Spend::Raid(4), None), "29 is under 30");
+        assert_eq!(w.threat_budget(), 29, "a refusal costs nothing");
+        w.set_threat_budget_for_tests(30);
+        assert!(w.director_allows(Spend::Raid(4), None));
+        w.director_spend(Spend::Raid(4), None);
+        assert_eq!(w.threat_budget(), 0);
+        let log: Vec<&str> = w.director_log().collect();
+        assert!(log[0].contains("allowed"), "{log:?}");
+        assert!(log[1].contains("held back") && log[1].contains("budget 29"));
+    }
+
+    #[test]
+    fn pause_and_recovery_hold_threats_back_whatever_the_budget() {
+        let mut w = colony();
+        w.set_threat_budget_for_tests(BUDGET_CAP);
+        w.set_threats_paused(true);
+        assert!(!w.director_allows(Spend::Sneak(2), None));
+        assert!(w.director_log().next().unwrap().contains("paused"));
+        w.set_threats_paused(false);
+        assert!(w.director_allows(Spend::Sneak(2), None));
+        w.director_loss();
+        assert_eq!(w.recovery_days_left(), 5);
+        assert!(!w.director_allows(Spend::Sneak(2), None));
+        assert!(w.director_log().next().unwrap().contains("recovering"));
+        for (d, days) in [
+            (Difficulty::Gentle, 10),
+            (Difficulty::Standard, 5),
+            (Difficulty::Harsh, 2),
+        ] {
+            assert_eq!(d.recovery_days(), days);
+        }
+    }
+
+    #[test]
+    fn only_a_slaying_starts_the_recovery_window() {
+        let mut w = colony();
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(5, 5, 10),
+        });
+        w.apply_pending();
+        let ids: Vec<_> = w.citizens().iter().map(|(id, _)| id).collect();
+        w.kill(ids[0], Death::OldAge);
+        assert_eq!(w.recovery_days_left(), 0);
+        w.kill(ids[1], Death::Slain);
+        assert_eq!(w.recovery_days_left(), 5);
+    }
+
+    #[test]
+    fn the_budget_fills_daily_by_difficulty_and_caps() {
+        let mut fills = Vec::new();
+        for d in [Difficulty::Gentle, Difficulty::Standard, Difficulty::Harsh] {
+            let mut w = colony();
+            w.set_difficulty(d);
+            w.set_threat_budget_for_tests(0);
+            w.director_day();
+            fills.push(w.threat_budget());
+        }
+        assert!(fills[0] < fills[1] && fills[1] < fills[2], "{fills:?}");
+        let mut w = colony();
+        w.set_threat_budget_for_tests(BUDGET_CAP - 1);
+        w.director_day();
+        assert_eq!(w.threat_budget(), BUDGET_CAP);
+    }
+
+    #[test]
+    fn calm_days_raise_the_fill() {
+        let mut w = colony();
+        w.set_threat_budget_for_tests(0);
+        w.director_day();
+        let first = w.threat_budget();
+        w.set_threat_budget_for_tests(0);
+        for _ in 0..10 {
+            w.director_day();
+            w.set_threat_budget_for_tests(0);
+        }
+        w.director_day();
+        assert!(
+            w.threat_budget() > first,
+            "{} vs {first}",
+            w.threat_budget()
+        );
+    }
+
+    #[test]
+    fn the_log_keeps_fifty_lines_newest_first() {
+        let mut w = colony();
+        w.set_threat_budget_for_tests(0);
+        for _ in 0..LOG_CAP + 10 {
+            w.director_allows(Spend::Raid(2), None);
+        }
+        assert_eq!(w.director_log().count(), LOG_CAP);
+        w.set_threat_budget_for_tests(BUDGET_CAP);
+        w.director_spend(Spend::Raid(2), None);
+        assert!(w.director_log().next().unwrap().contains("allowed"));
+    }
+
+    #[test]
+    fn difficulty_cycles_and_the_commands_reach_the_world() {
+        let mut d = Difficulty::Gentle;
+        for want in [Difficulty::Standard, Difficulty::Harsh, Difficulty::Gentle] {
+            d = d.next();
+            assert_eq!(d, want);
+        }
+        let mut w = colony();
+        w.submit(Command::SetDifficulty {
+            difficulty: Difficulty::Harsh,
+        });
+        w.submit(Command::PauseThreats { on: true });
+        w.apply_pending();
+        assert_eq!(w.difficulty(), Difficulty::Harsh);
+        assert!(w.threats_paused());
+    }
+
+    #[test]
+    fn the_director_is_part_of_the_state_hash() {
+        let a = colony();
+        let mut b = colony();
+        assert_eq!(a.state_hash(), b.state_hash());
+        b.set_threat_budget_for_tests(1);
+        assert_ne!(a.state_hash(), b.state_hash());
+        let mut c = colony();
+        c.set_threats_paused(true);
+        assert_ne!(a.state_hash(), c.state_hash());
+        let loaded = World::load_bytes(&b.save_bytes()).unwrap();
+        assert_eq!(loaded.state_hash(), b.state_hash());
+        assert_eq!(loaded.threat_budget(), 1);
     }
 }

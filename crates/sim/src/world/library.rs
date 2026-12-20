@@ -266,7 +266,7 @@ impl World {
                 continue;
             }
             let roll = hash(self.tick ^ READ_SALT, 41, i64::from(cid.index()), 0);
-            if roll % 3 != 0 {
+            if !roll.is_multiple_of(3) {
                 continue;
             }
             let book = self.pick_book(&books, roll);

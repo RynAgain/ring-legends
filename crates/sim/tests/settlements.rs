@@ -202,7 +202,18 @@ fn every_town_belongs_to_the_faction_with_the_nearest_seat() {
                 }
             }
         }
-        assert_eq!(seen, towns);
+        let ruined = (0..a.settlements.len() as u16)
+            .filter(|&t| {
+                a.settlements[usize::from(t)].kind == SettlementKind::Town
+                    && !later.contains(&t)
+                    && a.people.lore.is_ruin(t)
+            })
+            .count();
+        assert_eq!(
+            seen + ruined,
+            towns,
+            "a ruin leaves its realm, the rest stay"
+        );
         for x in 0..a.factions.len() as u16 {
             assert_eq!(a.relations.get(x, x), 0);
             for y in 0..a.factions.len() as u16 {

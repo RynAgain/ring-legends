@@ -318,3 +318,60 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Rng;
+
+    fn first_blow(by: Stats, against: &Kit) -> Outcome {
+        let mut rng = Rng::new(7);
+        for _ in 0..200 {
+            let o = resolve(&mut rng, by, &Kit::default(), against);
+            if !matches!(o, Outcome::Miss) {
+                return o;
+            }
+        }
+        panic!("every blow missed");
+    }
+
+    #[test]
+    fn a_fist_hurts_bare_skin() {
+        assert!(matches!(
+            first_blow(Stats::RAIDER, &Kit::default()),
+            Outcome::Hurt(_, Wound::Break, 1)
+        ));
+    }
+
+    #[test]
+    fn cover_as_big_as_the_blow_turns_it() {
+        assert!(matches!(
+            first_blow(Stats::RAIDER, &Kit::hide(FIST)),
+            Outcome::Glance(_)
+        ));
+        assert!(matches!(
+            first_blow(Stats::RAIDER, &Kit::hide(FIST + 5)),
+            Outcome::Glance(_)
+        ));
+    }
+
+    #[test]
+    fn cover_one_short_of_the_blow_still_hurts() {
+        assert!(matches!(
+            first_blow(Stats::RAIDER, &Kit::hide(FIST - 1)),
+            Outcome::Hurt(_, _, 1)
+        ));
+    }
+
+    #[test]
+    fn a_stronger_arm_hurts_more() {
+        let strong = Stats {
+            power: 600,
+            ..Stats::RAIDER
+        };
+        match first_blow(strong, &Kit::default()) {
+            Outcome::Hurt(_, _, points) => assert_eq!(points, 3),
+            _ => panic!("a hurt"),
+        }
+    }
+}

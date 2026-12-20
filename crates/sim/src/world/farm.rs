@@ -253,7 +253,7 @@ impl World {
             crop.growth += 1 + if fertilized { FERTILIZED_GROWTH } else { 0 };
             // Every fourth step an irrigated crop takes a second one, a
             // quarter off its time.
-            if watered && crop.growth % IRRIGATED_EVERY == 0 {
+            if watered && crop.growth.is_multiple_of(IRRIGATED_EVERY) {
                 crop.growth += 1;
             }
             crop.growth = crop.growth.min(crop.kind.ripe_at());

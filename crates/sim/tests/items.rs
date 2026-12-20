@@ -201,7 +201,7 @@ fn switching_recipe_ends_orders_and_puts_held_input_back() {
     assert_eq!(wood(&w), 4);
     w.submit(Command::SetRecipe {
         at: SHOP,
-        recipe: 9,
+        recipe: 99,
     });
     w.submit(Command::SetOrders {
         at: SHOP,

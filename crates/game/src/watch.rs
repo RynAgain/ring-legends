@@ -68,6 +68,11 @@ impl Watching {
         self.run.atlas()
     }
 
+    /// The world as it is kept when the player stops now.
+    pub fn settled(&self) -> Atlas {
+        self.run.settled()
+    }
+
     /// Whether anything the map shows (towns, camps, roads, borders)
     /// differs from what was drawn last; says so once per change.
     pub fn map_changed(&mut self) -> bool {
@@ -302,7 +307,7 @@ fn click(
         Some(Pick::Faster) => run.faster(),
         Some(Pick::Back) => next.set(Screen::NewWorld),
         Some(Pick::UseNow) => {
-            let atlas = run.atlas().clone();
+            let atlas = run.settled();
             match keep(&atlas) {
                 Ok(chosen) => {
                     commands.insert_resource(chosen);
@@ -484,7 +489,7 @@ mod tests {
             w.advance(1.0);
         }
         let year = w.year();
-        let stopped = w.atlas().clone();
+        let stopped = w.settled();
         assert_eq!(
             stopped,
             Atlas::generate_with(3, 9, 65, year),

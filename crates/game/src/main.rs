@@ -8158,15 +8158,30 @@ mod tests {
             .expect("a site nearer a later faction");
         let sim = site_sim(&atlas, site, AREA, &plan);
         let map = sim.world.world_map();
-        let mut want: Vec<&sim::Faction> = map.factions.iter().collect();
-        want.sort_by_key(|f| nearest(map, f));
+        let known = sim::Known::of(&legends::names_of_world(&sim.world), true);
+        let near = |f: &sim::Faction| {
+            f.towns
+                .iter()
+                .filter(|&&t| known.place(t))
+                .filter_map(|&t| map.days_away[usize::from(t)])
+                .min()
+                .unwrap_or(u32::MAX)
+        };
+        let mut want: Vec<(usize, &sim::Faction)> = map
+            .factions
+            .iter()
+            .enumerate()
+            .filter(|&(f, _)| known.realm(f as sim::FactionId))
+            .collect();
+        want.sort_by_key(|&(_, f)| near(f));
         let heads: Vec<String> = panel_lines(&sim, Panel::World)
             .into_iter()
+            .filter(|(a, _)| matches!(a, Some(Action::Page(hud::WorldPage::Faction(_)))))
             .map(|(_, l)| l)
-            .filter(|l| l.starts_with("Realm of ") || l.starts_with("Warrens of "))
             .collect();
+        assert!(!heads.is_empty());
         assert_eq!(heads.len(), want.len());
-        for (head, f) in heads.iter().zip(want) {
+        for (head, (_, f)) in heads.iter().zip(want) {
             assert!(head.starts_with(&format!("{}:", f.name)), "{head}");
         }
     }
@@ -8181,12 +8196,19 @@ mod tests {
             .into_iter()
             .map(|(_, l)| l)
             .collect();
-        for faction in &atlas.factions {
+        let known = sim::Known::of(&legends::names_of_world(&sim.world), true);
+        let mut shown = 0;
+        for (f, faction) in atlas.factions.iter().enumerate() {
             let ruler = atlas.people.get(faction.ruler.unwrap());
             let head = lines
                 .iter()
-                .find(|l| l.starts_with(&format!("{}:", faction.name)))
-                .unwrap();
+                .find(|l| l.starts_with(&format!("{}:", faction.name)));
+            if !known.realm(f as sim::FactionId) {
+                assert!(head.is_none(), "an unheard realm is not listed");
+                continue;
+            }
+            shown += 1;
+            let head = head.unwrap();
             assert!(
                 head.contains(&format!(", ruled by {}", ruler.name())),
                 "{head}"
@@ -8199,16 +8221,21 @@ mod tests {
             };
             assert!(head.contains(&format!(" {noun}")), "{head}");
         }
-        let warren = atlas
-            .settlements
-            .iter()
-            .find(|s| s.kind == sim::SettlementKind::Warren)
-            .unwrap();
-        assert!(
-            lines
+        assert!(shown > 0);
+        for (i, warren) in atlas.settlements.iter().enumerate() {
+            if warren.kind != sim::SettlementKind::Warren {
+                continue;
+            }
+            let listed = lines
                 .iter()
-                .any(|l| l.starts_with(&format!("  Warren of {}:", warren.name)))
-        );
+                .any(|l| l.starts_with(&format!("  Warren of {}:", warren.name)));
+            let in_a_realm = atlas.factions[usize::from(warren.faction)]
+                .towns
+                .contains(&(i as sim::SettlementId));
+            let heard =
+                known.place(i as sim::SettlementId) && known.realm(warren.faction) && in_a_realm;
+            assert_eq!(listed, heard, "{}", warren.name);
+        }
     }
 
     #[test]
@@ -8220,22 +8247,49 @@ mod tests {
         let lines = panel_lines(&sim, Panel::World);
         assert_eq!(lines[0].1, "World (F4)");
         let map = sim.world.world_map();
-        // A town the history ruined belongs to no realm and is not listed.
-        let held: usize = map.factions.iter().map(|f| f.towns.len()).sum();
+        // Only the realms and towns the colony has heard of are listed, and
+        // a town the history ruined belongs to no realm.
+        let known = sim::Known::of(&legends::names_of_world(&sim.world), true);
+        let heard = |f: usize| known.realm(f as sim::FactionId);
+        let shown = |f: usize| -> Vec<sim::SettlementId> {
+            map.factions[f]
+                .towns
+                .iter()
+                .copied()
+                .filter(|&t| known.place(t))
+                .collect()
+        };
+        let realms = (0..map.factions.len()).filter(|&f| heard(f)).count();
+        let held: usize = (0..map.factions.len())
+            .filter(|&f| heard(f))
+            .map(|f| shown(f).len())
+            .sum();
+        assert!(realms > 0 && held > 0);
         assert!(held < atlas.settlements.len());
-        assert_eq!(lines.len(), held + atlas.factions.len() + 1);
-        let mut days: Vec<_> = map
-            .days_away
+        let listed = lines
             .iter()
-            .map(|d| d.unwrap_or(u32::MAX))
-            .collect();
-        days.sort();
-        let (i, town) = atlas
-            .settlements
+            .filter(|(a, _)| {
+                matches!(
+                    a,
+                    Some(Action::Page(
+                        hud::WorldPage::Faction(_) | hud::WorldPage::Town(_)
+                    ))
+                )
+            })
+            .count();
+        assert_eq!(listed, held + realms);
+        let first = lines
             .iter()
-            .enumerate()
-            .find(|(i, _)| map.days_away[*i].is_some_and(|d| d == days[0]))
+            .position(|(a, _)| matches!(a, Some(Action::Page(hud::WorldPage::Faction(_)))))
             .unwrap();
+        let (i, town) = (0..atlas.settlements.len())
+            .filter(|&i| heard(usize::from(atlas.settlements[i].faction)))
+            .filter(|&i| known.place(i as sim::SettlementId))
+            .filter_map(|i| map.days_away[i].map(|d| (d, i)))
+            .min()
+            .map(|(_, i)| (i, &atlas.settlements[i]))
+            .unwrap();
+        let days = map.days_away[i].unwrap();
         let living = sim
             .world
             .people()
@@ -8253,9 +8307,9 @@ mod tests {
             .count() as i8;
         let standing = (from_there * sim::FOUNDER_GOODWILL).min(sim::MOST_GOODWILL);
         assert_eq!(sim.world.world_map().standing[f], standing);
-        let n = faction.towns.len();
+        let n = shown(f).len();
         assert_eq!(
-            lines[1].1,
+            lines[first].1,
             format!(
                 "{}: {}, {n} town{}, ruled by {}",
                 faction.name,
@@ -8265,12 +8319,12 @@ mod tests {
             )
         );
         assert_eq!(
-            lines[2].1,
+            lines[first + 1].1,
             format!(
                 "  Town of {}: {} day{} {}, {living} living",
                 town.name,
-                days[0],
-                if days[0] == 1 { "" } else { "s" },
+                days,
+                if days == 1 { "" } else { "s" },
                 sim::direction(site, (town.x, town.y))
             )
         );
@@ -8603,7 +8657,7 @@ mod tests {
         assert_eq!(step(&mut w), (true, 1));
         let rows = work_rows(&w, false);
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[1].len(), 9);
+        assert_eq!(rows[1].len(), 10);
     }
 
     #[test]
@@ -9034,7 +9088,11 @@ mod tests {
         dispatch(&mut view, &mut sim, Action::Panel(Panel::Burrows));
         assert_eq!(view.panel, Some(Panel::Burrows));
         let rows = side_rows(&sim, &view);
-        let new = rows[1][0].0.expect("New burrow is a button");
+        let new = rows
+            .iter()
+            .flatten()
+            .find_map(|(a, _)| a.filter(|&a| a == Action::NewBurrow))
+            .expect("New burrow is a button");
         dispatch(&mut view, &mut sim, new);
         sim.world.apply_pending();
         assert_eq!(sim.world.burrows().len(), 1);
@@ -10182,6 +10240,19 @@ mod tests {
         assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Tavern)));
         view.act(zone);
         assert_eq!(view.tool, Tool::Zone(Some(ZoneKind::Jail)));
+        for kind in [
+            ZoneKind::Guildhall,
+            ZoneKind::Vault,
+            ZoneKind::Tomb,
+            ZoneKind::Office,
+            ZoneKind::Library,
+            ZoneKind::Armory,
+            ZoneKind::Barracks,
+            ZoneKind::ArcheryRange,
+        ] {
+            view.act(zone);
+            assert_eq!(view.tool, Tool::Zone(Some(kind)));
+        }
         view.act(zone);
         assert_eq!(view.tool, Tool::Zone(None));
         assert!(!view.tool.paints());
@@ -10210,7 +10281,7 @@ mod tests {
         while view.tool != Tool::Build(Piece::Wall) {
             view.act(tool);
             presses += 1;
-            assert!(presses < 30, "the cycle never reaches the wall");
+            assert!(presses < PIECES.len(), "the cycle never reaches the wall");
         }
         assert_eq!(view.command(area), Some(Command::PlanWall { area }));
         for kind in [
@@ -10218,6 +10289,15 @@ mod tests {
             MechKind::Bridge,
             MechKind::Trap,
             MechKind::Piston,
+            MechKind::PlumbPipe,
+            MechKind::Floodgate,
+            MechKind::Grate,
+            MechKind::Door,
+            MechKind::Hatch,
+            MechKind::PressurePlate,
+            MechKind::StockpileSensor,
+            MechKind::EnemySensor,
+            MechKind::WaterSensor,
         ] {
             view.act(tool);
             assert_eq!(
@@ -10345,17 +10425,23 @@ mod tests {
         }
         sim.world.apply_pending();
         view.hover = Some(at);
-        let next = view.world_command(Action::NextRecipe, &sim.world).unwrap();
-        assert_eq!(next, Command::SetRecipe { at, recipe: 1 });
-        sim.world.submit(next);
-        sim.world.apply_pending();
-        assert_eq!(
-            view.world_command(Action::NextRecipe, &sim.world),
-            Some(Command::SetRecipe { at, recipe: 0 })
-        );
+        let count = WorkshopKind::Forge.recipes().len();
+        assert!(count >= 2);
+        for want in (1..count).chain([0]) {
+            let next = view.world_command(Action::NextRecipe, &sim.world).unwrap();
+            assert_eq!(
+                next,
+                Command::SetRecipe {
+                    at,
+                    recipe: want as u8
+                }
+            );
+            sim.world.submit(next);
+            sim.world.apply_pending();
+        }
         assert_eq!(
             product_text(sim.world.workshops()[&at].recipe()),
-            "1 metal axe"
+            product_text(WorkshopKind::Forge.recipes()[0])
         );
         view.hover = Some(smelter);
         assert_eq!(view.world_command(Action::NextRecipe, &sim.world), None);
@@ -11175,7 +11261,10 @@ mod tests {
             assert!(!text.contains("Shift"), "{text}");
         }
         view.hover = Some(at);
-        assert!(hud::info_text(&sim, &view).contains("recipe 1 of 2)"));
+        assert!(hud::info_text(&sim, &view).contains(&format!(
+            "recipe 1 of {})",
+            WorkshopKind::Forge.recipes().len()
+        )));
         view.hover = Some(tile);
         click_line(&mut sim, &mut view, "Link input stockpile");
         let command = view.click_site(&sim.world).expect("links");
@@ -11441,8 +11530,8 @@ mod tests {
     }
 
     #[test]
-    fn f12_toggles_debug_and_the_key_table_has_fifty_three_bindings() {
-        assert_eq!(KEYS.len(), 53);
+    fn f12_toggles_debug_and_the_key_table_has_fifty_five_bindings() {
+        assert_eq!(KEYS.len(), 55);
         assert!(
             KEYS.iter()
                 .any(|k| (k.1, k.2) == (KeyCode::F12, Action::ToggleDebug))
@@ -11524,7 +11613,7 @@ mod tests {
             view.act(Action::Pick(tool));
             assert_eq!(view.tool, tool);
         }
-        assert_eq!(PIECES.len(), 26);
+        assert_eq!(PIECES.len(), 56);
     }
 
     #[test]
@@ -11553,7 +11642,7 @@ mod tests {
         let mut sim = new_sim(1, AREA);
         let mut view = test_view();
         view.act(Action::Panel(Panel::Posts));
-        assert_eq!(Post::ALL.len(), 6);
+        assert_eq!(Post::ALL.len(), 7);
         let lines: Vec<(Option<Action>, String)> = post_rows(&sim.world, view.post)
             .into_iter()
             .flatten()
@@ -11714,6 +11803,89 @@ mod tests {
             Some(Command::AllowBans {
                 on: !sim.world.allows_bans()
             })
+        );
+    }
+    #[test]
+    fn the_storyteller_is_reached_by_the_menu_and_its_rows_change_the_world() {
+        assert!(
+            menu_buttons()
+                .iter()
+                .any(|b| b.0 == Action::Panel(Panel::Storyteller))
+        );
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1))));
+        let mut view = test_view();
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::Storyteller));
+        assert_eq!(view.panel, Some(Panel::Storyteller));
+        let rows = storyteller_rows(&sim.world);
+        let cells: Vec<Action> = rows.iter().flatten().filter_map(|c| c.0).collect();
+        assert!(cells.contains(&Action::CycleDifficulty));
+        assert!(cells.contains(&Action::TogglePauseThreats));
+        let before = sim.world.difficulty();
+        dispatch(&mut view, &mut sim, Action::CycleDifficulty);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.difficulty(), before.next());
+        assert!(!sim.world.threats_paused());
+        dispatch(&mut view, &mut sim, Action::TogglePauseThreats);
+        sim.world.apply_pending();
+        assert!(sim.world.threats_paused());
+        dispatch(&mut view, &mut sim, Action::TogglePauseThreats);
+        sim.world.apply_pending();
+        assert!(!sim.world.threats_paused());
+    }
+
+    #[test]
+    fn the_alert_rows_raise_set_the_level_and_the_auto_switch() {
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1))));
+        let mut view = test_view();
+        let level = sim.world.alert().level;
+        dispatch(&mut view, &mut sim, Action::CycleAlertLevel);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.alert().level, level.next());
+        let auto = sim.world.alert().auto;
+        dispatch(&mut view, &mut sim, Action::ToggleAlertAuto);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.alert().auto, !auto);
+        let cells: Vec<Action> = alert_rows(&sim.world)
+            .iter()
+            .flatten()
+            .filter_map(|c| c.0)
+            .collect();
+        for want in [
+            Action::ToggleAlert,
+            Action::CycleAlertLevel,
+            Action::ToggleAlertAuto,
+        ] {
+            assert!(cells.contains(&want), "{want:?} is a button");
+        }
+    }
+
+    #[test]
+    fn the_missions_panel_is_reached_by_clicking_and_its_picks_stick() {
+        assert!(
+            bar_buttons()
+                .iter()
+                .any(|b| b.0 == Action::Panel(Panel::Missions))
+        );
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1))));
+        let mut view = test_view();
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::Missions));
+        assert_eq!(view.panel, Some(Panel::Missions));
+        for kind in [sim::MissionKind::Tribute, sim::MissionKind::Raid] {
+            dispatch(
+                &mut view,
+                &mut sim,
+                Action::Mission(missions::Pick::Kind(kind)),
+            );
+            assert!(view.mission.is_picked(missions::Pick::Kind(kind)));
+        }
+        let cells: Vec<Action> = missions::rows(&sim.world, &view.mission)
+            .iter()
+            .flatten()
+            .filter_map(|c| c.0)
+            .collect();
+        assert!(
+            !cells.contains(&Action::Mission(missions::Pick::Send)),
+            "no squad, nothing to send"
         );
     }
 }

@@ -735,10 +735,10 @@ fn book_head(names: &Names, known: &Known, id: u32) -> Vec<Row> {
     }
     let entries = names.people.history.entries();
     for what in &b.contents {
-        if let sim::Knowledge::History(i) = *what {
-            if let Some(entry) = entries.get(i as usize).filter(|e| known.sees(e)) {
-                rows.push(sentence_row(names, entry));
-            }
+        if let sim::Knowledge::History(i) = *what
+            && let Some(entry) = entries.get(i as usize).filter(|e| known.sees(e))
+        {
+            rows.push(sentence_row(names, entry));
         }
     }
     rows

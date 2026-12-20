@@ -2,6 +2,8 @@
 
 In DF, books exist but are mostly flavour. In Ring Legends, knowledge is a simulated resource and books are how it moves.
 
+Status: built in M6: Scriptorium and Bookcase, written and copied books with drift, Library zone and reading, reveal of places, folk languages and translation, book loss, and town and ruin libraries from worldgen. Not built: Arcane books.
+
 ## Knowledge model
 
 A `Knowledge` item is one of:

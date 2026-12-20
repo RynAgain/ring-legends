@@ -124,11 +124,11 @@ fn the_noble_post_is_never_appointed_by_hand() {
     w.step();
     assert_eq!(w.holder(Post::Noble), None);
     assert!(!Post::Noble.appointable());
-    assert_eq!(Post::ALL.len(), 6);
+    assert_eq!(Post::ALL.len(), 7);
     let mut codes: Vec<usize> = Post::ALL.iter().map(|p| p.code()).collect();
     codes.sort();
     codes.dedup();
-    assert_eq!(codes.len(), 6);
+    assert_eq!(codes.len(), 7);
 }
 
 #[test]
@@ -382,6 +382,22 @@ fn every_furniture_code_is_unique() {
         Furniture::OfferingPlace,
         Furniture::Annex,
         Furniture::Depot,
+        Furniture::Bookcase,
+        Furniture::WeaponRack,
+        Furniture::ArmorStand,
+        Furniture::ArcheryTarget,
+        Furniture::Ballista,
+        Furniture::Catapult,
+        Furniture::Axle,
+        Furniture::Gear,
+        Furniture::WaterWheel,
+        Furniture::Windmill,
+        Furniture::Treadmill,
+        Furniture::Motor,
+        Furniture::Pump,
+        Furniture::ScrewPump,
+        Furniture::Cistern,
+        Furniture::Bellows,
     ];
     for kind in [
         WorkshopKind::Stonecutter,
@@ -395,6 +411,11 @@ fn every_furniture_code_is_unique() {
         WorkshopKind::Mechanic,
         WorkshopKind::Loom,
         WorkshopKind::Tannery,
+        WorkshopKind::Scriptorium,
+        WorkshopKind::Quern,
+        WorkshopKind::Millstone,
+        WorkshopKind::Saw,
+        WorkshopKind::TripHammer,
     ] {
         all.push(Furniture::Workshop(kind));
     }

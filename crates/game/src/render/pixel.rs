@@ -351,11 +351,8 @@ fn power_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
     let (dx, dy) = (px - 16, py - 16);
     let d2 = dx * dx + dy * dy;
     match piece {
-        Furniture::Axle => (py >= 14 && py <= 17 && px >= 1 && px <= 30).then_some(if px % 8 < 2 {
-            POWER_BRASS
-        } else {
-            MECH_WOOD
-        }),
+        Furniture::Axle => ((14..=17).contains(&py) && (1..=30).contains(&px))
+            .then_some(if px % 8 < 2 { POWER_BRASS } else { MECH_WOOD }),
         Furniture::Gear => {
             let tooth = dx.abs() < 3 || dy.abs() < 3 || (dx.abs() - dy.abs()).abs() < 3;
             (d2 < 12 || (49..100).contains(&d2) || (100..169).contains(&d2) && tooth)
@@ -368,21 +365,18 @@ fn power_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         Furniture::Windmill => (d2 < 12
             || ((dx - dy).abs() < 3 || (dx + dy).abs() < 3) && d2 < 196)
             .then_some(if d2 < 12 { MECH_IRON } else { BENCH_TOP }),
-        Furniture::Treadmill => (px >= 3 && px <= 28 && py >= 6 && py <= 25)
+        Furniture::Treadmill => ((3..=28).contains(&px) && (6..=25).contains(&py))
             .then_some(if py % 4 == 0 { MECH_IRON } else { MECH_WOOD }),
-        Furniture::Pump => (d2 < 100 || (px >= 14 && px <= 17 && py <= 6)).then_some(if d2 < 36 {
-            PIPE_WATER
-        } else {
-            MECH_IRON
-        }),
+        Furniture::Pump => (d2 < 100 || ((14..=17).contains(&px) && py <= 6))
+            .then_some(if d2 < 36 { PIPE_WATER } else { MECH_IRON }),
         Furniture::ScrewPump => {
-            (px >= 12 && px <= 19 && py >= 3 && py <= 28).then_some(if (px + py) % 6 < 3 {
+            ((12..=19).contains(&px) && (3..=28).contains(&py)).then_some(if (px + py) % 6 < 3 {
                 MECH_IRON
             } else {
                 POWER_BRASS
             })
         }
-        _ => (px >= 6 && px <= 25 && py >= 8 && py <= 23).then_some(
+        _ => ((6..=25).contains(&px) && (8..=23).contains(&py)).then_some(
             if (11..=20).contains(&px) && (11..=20).contains(&py) {
                 POWER_BRASS
             } else {
@@ -455,7 +449,7 @@ fn door_pixel(locked: bool, px: i32, py: i32) -> Option<Rgb> {
     if !(5..27).contains(&px) || !(3..29).contains(&py) {
         return None;
     }
-    let frame = px < 7 || px > 24 || py < 5;
+    let frame = !(7..=24).contains(&px) || py < 5;
     if (13..=18).contains(&px) && (14..=18).contains(&py) && locked {
         return Some([200, 60, 50]);
     }

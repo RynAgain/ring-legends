@@ -575,7 +575,7 @@ impl World {
 
     /// One raider in four goes for books as well as goods.
     fn takes_books(&self, id: RaiderId) -> bool {
-        hash(BOOK_SALT, 47, i64::from(id.index()), 0) % 4 == 0
+        hash(BOOK_SALT, 47, i64::from(id.index()), 0).is_multiple_of(4)
     }
 
     fn free_item_at(

@@ -4,7 +4,7 @@ A colony simulation game in a living, simulated world, written in Rust. Run a se
 
 Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
 
-> **Status: early development.** The colony loop, the living world and the first parts of society are in, and the game runs. It is not yet a finished game: M2, M3 and M4 are done and M5 (society) is partly in, but books, war and machines are not, and save formats change often (save version 35). The next release is 0.3.0, pending. See [In development](#in-development) for what is still to come and [Roadmap](#roadmap).
+> **Status: early development.** The colony loop, the living world and the first parts of society are in, and the game runs. It is not yet a finished game: M2 to M7 are done (society, books and knowledge, squads, raids and sieges), but machines, artifacts and magic are not, and save formats change often (save version 36). The current version is 0.4.0, pending release. See [In development](#in-development) for what is still to come and [Roadmap](#roadmap).
 
 ## Why another colony game?
 
@@ -35,7 +35,9 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 - **Deep world (M4):** two deep rock levels under every site with magma that flows and cools to obsidian, aquifers that seep into digging, ley lines and corruption, megabeasts with lairs, and a history that keeps running: once a year the world's wars, ruins and deeds play on in the background, and the news log tells what the colony hears of.
 - **Legends:** the history screen (`F8`) lists what the colony knows with search, filters and clickable names; masterworks and engravings (Engrave order on natural stone) add to the colony's own record.
 - **Colony tools:** replace a wall or floor in place (Build, Replace), and a 2.5D view (`` ` ``) that shows the level two below through open air.
-- **Society (M5, partial):** posts you appoint (leader, manager, bookkeeper, broker and sheriff, `4`), petitions from walkers at the gate, a trade depot where caravans come to trade with a broker (`5`), nobles who arrive as the colony grows rich and make demands, crime and justice with a sheriff, a jail, exile and pardon (`6`), temples and prayer, taverns with revels and performers, and a wealth meter. Diplomacy, guilds, visitors and vaults are not in yet.
+- **Society (M5):** posts you appoint (leader, manager, bookkeeper, broker and sheriff, `4`), petitions from walkers at the gate, a trade depot where caravans come to trade with a broker (`5`), nobles who arrive as the colony grows rich and make demands, crime and justice with a sheriff, a jail, exile and pardon (`6`), temples and prayer, taverns with revels and performers, a wealth meter, diplomacy and treaties with the realms, guilds, visitors and vaults.
+- **Books and knowledge (M6):** scriptoriums that write books on paper, parchment or slab, copying (with copyists' slips) and translation, libraries and bookcases where citizens read and learn, books lost to fire, flood, rot or theft, and knowledge that grows from what the colony has read; the history screen shows only what it knows.
+- **War (M7):** squads (`7`) with arms, armour, drill at a barracks and an archery range, orders and stations, an alert with levels, fighting by body part with weapons and shields, siege armies that dig or climb, ballistae and catapults, missions to other towns (`8`), wars and tribute, and a storyteller (Menu, Storyteller; also chosen when founding) that spends a threat budget so raids, sieges and sneaks come at a pace set by difficulty.
 - **Minds:** attributes, moods, thoughts and stress, and relationships between citizens.
 - **Saves:** quicksave, autosave and load, by world and colony.
 
@@ -43,9 +45,9 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 
 Not built yet:
 
-- **Society:** diplomacy beyond envoys, guilds, visitors and vaults (the rest of M5).
-- **Books:** writing, copying, libraries and lost knowledge (M6).
-- **War:** squads, sieges and raids that never stall (M7).
+- **Machines and fluids:** power, conveyors, mills, lifts and logic (M8).
+- **Artifacts and magic:** learned magic, forging tiers, The One (M9).
+- **Polish** (M10).
 
 ## Roadmap
 
@@ -58,9 +60,9 @@ The full plan, with exit criteria for each milestone, is in [docs/design/08-road
 | M2 | Colony loop | Done: priorities grid, burrows, fire, fluids, compost, multi-tile workshops, barrels and mud; cave-ins still to come |
 | M3 | Living people: skills, moods, relationships, children and aging, health | Done: lifespans, injuries, doctors, a hospital zone, attributes, moods and thoughts, relationships and husbandry |
 | M4 | Worldgen and history: five peoples, history, migrants, weather | Done: weather, caverns, deep rock, magma and aquifers, ley, megabeasts, the site finder and map layers, history that runs in play, legends and replace |
-| M5 | Society: nobles, justice, religion, taverns, trade and diplomacy | Partly in: posts, petitions, trade, nobles, justice, religion and taverns; diplomacy, guilds, visitors and vaults are not |
-| M6 | Books: writing, copying, libraries, lost knowledge | |
-| M7 | Threats and war: squads, raids and sieges that never stall | |
+| M5 | Society: nobles, justice, religion, taverns, trade and diplomacy | Done: posts, petitions, trade, nobles, justice, religion, taverns, diplomacy, guilds, visitors and vaults |
+| M6 | Books: writing, copying, libraries, lost knowledge | Done: scriptoriums, copying and translation, libraries, lost books and what the colony knows |
+| M7 | Threats and war: squads, raids and sieges that never stall | Done: squads, arms, alerts, sieges, engines, missions, wars and the storyteller |
 | M8 | Machines and fluids: power, conveyors, mills, lifts, logic | |
 | M9 | Artifacts and magic: learned magic, forging tiers, The One | |
 | M10 | Polish | |
@@ -102,7 +104,8 @@ The title screen starts a **New world**: pick a seed and a world size, then a si
 | Menu button, `Esc` | Menu: Save, Load, Settings, Help, Debug, Title screen. `Esc` steps back one level, and opens the menu when there is nothing to step back from |
 | `F12` | Show or hide debug details (tile coordinates, ids) |
 | Citizen card | Click a citizen for their card: injuries, needs, skills and labors; toggle Doctor there |
-| `4`, `5`, `6` | Posts, trade and justice panels |
+| `4`, `5`, `6`, `7`, `8` | Posts, trade, justice, squads and missions panels |
+| Menu, Storyteller | Difficulty, pause threats, the threat budget and the storyteller's log |
 | `F8`, `F10` | History (legends) and the news log |
 | `` ` `` (Backquote) | 2.5D view: show the level two below through open air |
 | `F2`, `F3`, `F4` | Citizen list (click a citizen to select and centre on them), stock, world (towns, how many days away and which way) |
@@ -117,7 +120,7 @@ The title screen starts a **New world**: pick a seed and a world size, then a si
 | `K`, `L` | Mark or clear stockpile tiles |
 | `Y`, `]`, `C` | Stamp tool, next stamp, capture a stamp. With the stamp tool, `R` rotates and `F` mirrors |
 | `Q` | Build; press again for the next piece: bed, workshops, wall, chair, table, depot, offering place. The Build tray also has Replace, to swap a wall or floor for new material, and the Orders tray has Engrave |
-| `I`, `J` | Zones (bedroom, dormitory, hospital, pasture, temple, tavern, jail, clear); give a bedroom to the selected citizen |
+| `I`, `J` | Zones (bedroom, dormitory, hospital, pasture, temple, tavern, jail, guildhall, library, barracks, archery range, clear); give a bedroom to the selected citizen |
 | Shift `X`, Shift `F`, Shift `T` | Fell trees, farm plots, animal orders (tame, slaughter, clear) |
 | Shift `=` / `-`, Shift `]` / `[`, Shift `R` | Workshop orders, standing order, next recipe |
 | Shift `J`, Shift `K` / `L` | Workshop profile; link input or product stockpiles |

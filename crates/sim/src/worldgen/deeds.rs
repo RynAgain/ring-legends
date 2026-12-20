@@ -80,7 +80,11 @@ pub(crate) fn run_step(atlas: &mut Realms, step: u8, rng: &mut Rng, seated: &mut
         5 => move_works(atlas, rng),
         6 => rival_grudges(atlas, seated),
         7 => ravage(atlas, rng),
-        _ => choose_goals(atlas, rng),
+        _ => {
+            choose_goals(atlas, rng);
+            // Wars and ravages above can kill a holder after step 0 ran.
+            drop_stale(atlas);
+        }
     }
 }
 

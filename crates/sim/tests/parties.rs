@@ -37,6 +37,8 @@ fn colony(map: Map, a: &Atlas, standing: i8) -> World {
         person,
     });
     supply(&mut world, Pos::new(CHUNK / 2 + 2, CHUNK / 2, SURFACE));
+    // The storyteller's megabeast would end a one-person colony mid-wait.
+    world.submit(Command::PauseThreats { on: true });
     world.step();
     world
 }
@@ -320,6 +322,7 @@ fn defectors_keep_their_ancestry_and_join_the_colony_or_another_faction() {
         person: founder,
     });
     supply(&mut world, camp);
+    world.submit(Command::PauseThreats { on: true });
     let mut travelers = std::collections::BTreeMap::new();
     let mut mixed_colony = false;
     let mut another_faction = false;
@@ -416,6 +419,8 @@ fn one_faction(a: &Atlas, only_sender: Option<usize>) -> World {
         person: a.people.adults_at(Home::Town(1))[0],
     });
     supply(&mut world, Pos::new(CHUNK / 2 + 2, CHUNK / 2, SURFACE));
+    // The storyteller's megabeast would end a one-person colony mid-wait.
+    world.submit(Command::PauseThreats { on: true });
     world.step();
     world
 }

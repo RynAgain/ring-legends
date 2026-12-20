@@ -49,7 +49,7 @@ fn stopping_at_a_year_gives_the_world_of_that_length() {
         for year in 1..=500 {
             run.step();
             if HISTORY_LENGTHS.contains(&year) {
-                seen.push((year, run.atlas().clone()));
+                seen.push((year, run.settled()));
             }
         }
         assert_eq!(seen.len(), 4);
