@@ -7487,6 +7487,19 @@ mod tests {
     use sim::Rng;
 
     #[test]
+    fn every_buildable_piece_costs_only_build_materials() {
+        for piece in PIECES {
+            for part in piece.cost() {
+                for m in part.materials {
+                    assert!(
+                        sim::BUILD_MATERIALS.contains(m),
+                        "{piece:?} costs material {m:?}, which sites cannot hold"
+                    );
+                }
+            }
+        }
+    }
+    #[test]
     fn a_site_colony_camps_on_its_own_ground() {
         let atlas = sim::Atlas::generate(5, 65);
         let hills = (0..65)
