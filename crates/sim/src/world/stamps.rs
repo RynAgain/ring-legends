@@ -1,7 +1,19 @@
 //! Placing and capturing stamps.
 
 use super::World;
-use crate::{Area, Cell, DigKind, DigOrder, Pos, Priority, Shape, Stamp};
+use crate::{Area, Cell, DigKind, DigOrder, MechKind, Piece, Pos, Priority, Shape, Stamp};
+
+/// What a cell builds, in the order to try: a door or wall, else the
+/// furniture and its variants.
+fn cell_pieces(cell: &Cell) -> Vec<Piece> {
+    if cell.door {
+        return vec![Piece::Mechanism(MechKind::Door)];
+    }
+    if cell.wall {
+        return vec![Piece::Wall];
+    }
+    cell.choices().map(Piece::Furniture).collect()
+}
 
 impl World {
     /// Stockpile tiles waiting for their dig to finish.
@@ -41,15 +53,9 @@ impl World {
             }
         }
         for (p, cell) in stamp.place(at) {
-            let Some(piece) = cell.furniture else {
-                continue;
-            };
-            if self.job_at.contains_key(&p) {
-                if self.planned_sites.insert(p, piece).is_none() {
-                    self.rooms_version += 1;
-                }
-            } else {
-                self.add_site(p, crate::Piece::Furniture(piece));
+            let choices = cell_pieces(&cell);
+            if !choices.is_empty() {
+                self.plan_pieces(p, choices);
             }
         }
         for (p, cell) in stamp.place(at) {
@@ -58,14 +64,45 @@ impl World {
             }
         }
         self.plan_floors(stamp.place(at).filter(|(_, c)| c.floor).map(|(p, _)| p));
+        for (p, cell) in stamp.place(at) {
+            if cell.engrave {
+                if self.job_at.contains_key(&p) {
+                    self.planned_engrave.insert(p);
+                } else {
+                    self.mark_engrave(Area::single(p), true);
+                }
+            }
+        }
         for (area, kind) in stamp.zones(at) {
             self.set_zone(area, Some(kind));
         }
     }
 
-    /// Furniture of placed stamps waiting for its dig.
-    pub fn planned_sites(&self) -> &std::collections::BTreeMap<Pos, crate::Furniture> {
+    /// Pieces of placed stamps waiting for their dig, the ones to try at
+    /// each tile in order.
+    pub fn planned_sites(&self) -> &std::collections::BTreeMap<Pos, Vec<Piece>> {
         &self.planned_sites
+    }
+
+    /// A site for the first of `choices` that fits at `p`, or all of them
+    /// kept for when the dig there is done.
+    fn plan_pieces(&mut self, p: Pos, choices: Vec<Piece>) {
+        if self.job_at.contains_key(&p) {
+            if self.planned_sites.insert(p, choices).is_none() {
+                self.rooms_version += 1;
+            }
+            return;
+        }
+        self.site_first_fit(p, &choices);
+    }
+
+    fn site_first_fit(&mut self, p: Pos, choices: &[Piece]) {
+        for &piece in choices {
+            self.add_site(p, piece);
+            if self.sites.contains_key(&p) {
+                break;
+            }
+        }
     }
 
     /// Turns a planned stockpile tile into stockpile, and planned
@@ -75,16 +112,48 @@ impl World {
             self.goods_version += 1;
             self.set_stockpile(Area::single(p), true);
         }
-        if let Some(piece) = self.planned_sites.remove(&p) {
+        if let Some(choices) = self.planned_sites.remove(&p) {
             self.rooms_version += 1;
-            self.add_site(p, crate::Piece::Furniture(piece));
+            self.site_first_fit(p, &choices);
+        }
+        if self.planned_engrave.remove(&p) {
+            self.mark_engrave(Area::single(p), true);
         }
     }
 
+    /// The piece sited at `p`, or the first planned there.
+    fn site_or_plan(&self, p: Pos) -> Option<Piece> {
+        self.sites
+            .get(&p)
+            .map(|s| s.piece)
+            .or(self.planned_sites.get(&p).and_then(|c| c.first().copied()))
+    }
+
+    /// The furniture built, to build or planned at `p`. A bench's other
+    /// tiles are left out, since placing the bench makes them.
+    fn furniture_for_stamp(&self, p: Pos) -> Option<crate::Furniture> {
+        self.furniture
+            .get(&p)
+            .copied()
+            .or(self.sites.get(&p).and_then(|s| match s.piece {
+                Piece::Furniture(f) => Some(f),
+                _ => None,
+            }))
+            .or(self
+                .planned_sites
+                .get(&p)
+                .and_then(|choices| match choices.first() {
+                    Some(&Piece::Furniture(f)) => Some(f),
+                    _ => None,
+                }))
+            .filter(|&f| f != crate::Furniture::Annex)
+    }
+
     /// A stamp of what is planned and dug in `area`: designations, dug
-    /// floors, stairs and ramps, stockpiles, beds built or to build, floors
-    /// to build, and zones. Walls, open space and unexplored tiles are left out. `None`
-    /// when the area holds nothing.
+    /// floors, stairs and ramps, stockpiles, furniture built or to build,
+    /// floors, walls and doors to build, engrave marks, and zones. Built walls,
+    /// open space and unexplored tiles are left out. `None` when the area
+    /// holds nothing.
     pub fn capture(&self, area: Area, name: &str) -> Option<Stamp> {
         let area = area.clamped(self.map.size())?;
         let (min, max) = (area.min(), area.max());
@@ -107,21 +176,7 @@ impl World {
                 dz: p.z - max.z,
                 dig: planned.or(dug),
                 stockpile: self.stockpile.contains(&p) || self.planned_stockpile.contains(&p),
-                // Stamps only carry beds so far.
-                furniture: self
-                    .furniture
-                    .get(&p)
-                    .copied()
-                    .or(self.sites.get(&p).and_then(|s| match s.piece {
-                        crate::Piece::Furniture(f) => Some(f),
-                        crate::Piece::Wall
-                        | crate::Piece::Floor
-                        | crate::Piece::Mechanism(_)
-                        | crate::Piece::Stair
-                        | crate::Piece::Ramp => None,
-                    }))
-                    .or(self.planned_sites.get(&p).copied())
-                    .filter(|&f| f == crate::Furniture::Bed),
+                furniture: self.furniture_for_stamp(p),
                 zone: self.zone_at(p).map(|(_, z)| z.kind),
                 floor: self
                     .sites
@@ -129,6 +184,15 @@ impl World {
                     .is_some_and(|s| s.piece == crate::Piece::Floor)
                     && !self.replacing.contains(&p),
                 replace: self.replacing.contains(&p),
+                wall: self.site_or_plan(p) == Some(Piece::Wall) && !self.replacing.contains(&p),
+                door: self
+                    .mechs
+                    .get(&p)
+                    .is_some_and(|m| m.kind() == MechKind::Door)
+                    || self.site_or_plan(p) == Some(Piece::Mechanism(MechKind::Door)),
+                smooth: false,
+                engrave: self.engrave.contains(&p) || self.planned_engrave.contains(&p),
+                variants: Vec::new(),
             }
         });
         Stamp::new(name, cells.collect::<Vec<_>>())

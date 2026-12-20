@@ -114,10 +114,26 @@ pub(crate) fn hover_text(sim: &Sim, view: &View) -> String {
         return String::new();
     };
     let mut lines = phrases(&tile_text(world, view, p, tile));
+    lines.extend(stamp_reason(world, view, p));
     if view.debug {
         lines.push(format!("Debug: tile {}, {}, {}", p.x, p.y, p.z));
     }
     lines.join("\n")
+}
+
+/// Why the stamp being placed cannot build on the hovered tile, if the
+/// preview shows it red there.
+fn stamp_reason(world: &World, view: &View, p: Pos) -> Option<String> {
+    if view.tool != Tool::Stamp {
+        return None;
+    }
+    let stamp = view.current_stamp()?;
+    let area = Area::new(view.drag_start.unwrap_or(p), p);
+    stamps::copies(stamp, area).into_iter().find_map(|at| {
+        let (q, cell) = stamp.place(at).find(|(q, _)| *q == p)?;
+        let why = stamps::misfit(world.map(), q, &cell)?;
+        Some(format!("Stamp cannot go here: {why}"))
+    })
 }
 
 /// Splits a comma-joined description into phrases, keeping what sits in

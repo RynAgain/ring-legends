@@ -34,12 +34,19 @@
 //! floors 0
 //! fff
 //! ```
+//!
+//! Further grids per level, each `.` for nothing: `walls` with `w` for a
+//! wall and `d` for a door to build, `smooth` with `s` and `engrave` with
+//! `e` for the stone to finish. A `pieces` list names any furniture, one
+//! cell a line, `<column> <row> <name> [<name> ...]`. The first name is
+//! the piece wanted, the others are variants built instead where it
+//! cannot go, in order.
 
 use std::collections::BTreeMap;
 
-use crate::{Area, DigKind, Furniture, Pos, ZoneKind};
+use crate::{Area, DigKind, Furniture, Pos, WorkshopKind, ZoneKind};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Cell {
     pub dx: i32,
     pub dy: i32,
@@ -54,6 +61,16 @@ pub struct Cell {
     pub floor: bool,
     /// The wall or floor already here is swapped for a new one.
     pub replace: bool,
+    /// A wall to build, once the dig is done.
+    pub wall: bool,
+    /// A door to build, once the dig is done.
+    pub door: bool,
+    /// The stone here is to be smoothed.
+    pub smooth: bool,
+    /// The stone here is to be engraved.
+    pub engrave: bool,
+    /// Pieces built where `furniture` cannot go, tried in order.
+    pub variants: Vec<Furniture>,
 }
 
 impl Cell {
@@ -69,20 +86,47 @@ impl Cell {
             zone: None,
             floor: false,
             replace: false,
+            wall: false,
+            door: false,
+            smooth: false,
+            engrave: false,
+            variants: Vec::new(),
         }
     }
 
-    fn empty(self) -> bool {
+    /// The furniture to try, the wanted piece first.
+    pub fn choices(&self) -> impl Iterator<Item = Furniture> + '_ {
+        self.furniture
+            .into_iter()
+            .chain(self.variants.iter().copied())
+    }
+
+    fn empty(&self) -> bool {
         self.dig.is_none()
             && !self.stockpile
             && self.furniture.is_none()
             && self.zone.is_none()
             && !self.floor
             && !self.replace
+            && !self.wall
+            && !self.door
+            && !self.smooth
+            && !self.engrave
     }
 
-    fn has_room(self) -> bool {
-        self.furniture.is_some() || self.zone.is_some()
+    /// A bed alone fits the rooms grid. Other pieces and variants go in
+    /// the pieces list.
+    fn grid_bed(&self) -> Option<Furniture> {
+        self.furniture
+            .filter(|&f| f == Furniture::Bed && self.variants.is_empty())
+    }
+
+    fn has_room(&self) -> bool {
+        self.grid_bed().is_some() || self.zone.is_some()
+    }
+
+    fn has_piece(&self) -> bool {
+        self.furniture.is_some() && self.grid_bed().is_none()
     }
 }
 
@@ -132,7 +176,7 @@ impl Stamp {
     pub fn place(&self, at: Pos) -> impl Iterator<Item = (Pos, Cell)> + '_ {
         self.cells
             .iter()
-            .map(move |&c| (at.offset(c.dx, c.dy, c.dz), c))
+            .map(move |c| (at.offset(c.dx, c.dy, c.dz), c.clone()))
     }
 
     /// One box per connected patch of each zone kind on each level, with
@@ -188,7 +232,7 @@ impl Stamp {
     }
 
     fn remap(&self, f: impl Fn(Cell) -> Cell) -> Stamp {
-        Stamp::new(self.name.clone(), self.cells.iter().map(|&c| f(c)))
+        Stamp::new(self.name.clone(), self.cells.iter().map(|c| f(c.clone())))
             .expect("remapping keeps the cells")
     }
 
@@ -198,12 +242,22 @@ impl Stamp {
         let mut rooms = grid.clone();
         let mut floors = grid.clone();
         let mut replaces = grid.clone();
+        let mut walls = grid.clone();
+        let mut smooth = grid.clone();
+        let mut engrave = grid.clone();
         for c in &self.cells {
             let i = ((-c.dz * h + c.dy) * w + c.dx) as usize;
             grid[i] = cell_char(c.dig, c.stockpile);
-            rooms[i] = room_char(c.furniture, c.zone);
+            rooms[i] = room_char(c.grid_bed(), c.zone);
             floors[i] = if c.floor { b'f' } else { b'.' };
             replaces[i] = if c.replace { b'w' } else { b'.' };
+            walls[i] = match (c.door, c.wall) {
+                (true, _) => b'd',
+                (_, true) => b'w',
+                _ => b'.',
+            };
+            smooth[i] = if c.smooth { b's' } else { b'.' };
+            engrave[i] = if c.engrave { b'e' } else { b'.' };
         }
         let level_of = |level: i32| (level * h * w) as usize..((level + 1) * h * w) as usize;
         let rows = |out: &mut String, cells: &[u8]| {
@@ -228,6 +282,43 @@ impl Stamp {
                 out += &format!("replaces {}\n", -level);
                 rows(&mut out, &replaces[level_of(level)]);
             }
+            let extra = [
+                (
+                    "walls",
+                    &walls,
+                    self.cells
+                        .iter()
+                        .any(|c| c.dz == -level && (c.wall || c.door)),
+                ),
+                (
+                    "smooth",
+                    &smooth,
+                    self.cells.iter().any(|c| c.dz == -level && c.smooth),
+                ),
+                (
+                    "engrave",
+                    &engrave,
+                    self.cells.iter().any(|c| c.dz == -level && c.engrave),
+                ),
+            ];
+            for (head, layer, used) in extra {
+                if used {
+                    out += &format!("{head} {}\n", -level);
+                    rows(&mut out, &layer[level_of(level)]);
+                }
+            }
+            let mut pieces = self
+                .cells
+                .iter()
+                .filter(|c| c.dz == -level && c.has_piece())
+                .peekable();
+            if pieces.peek().is_some() {
+                out += &format!("pieces {}\n", -level);
+                for c in pieces {
+                    let names: Vec<String> = c.choices().map(furniture_name).collect();
+                    out += &format!("{} {} {}\n", c.dx, c.dy, names.join(" "));
+                }
+            }
         }
         out
     }
@@ -250,6 +341,10 @@ impl Stamp {
                 ("rooms ", Grid::Rooms),
                 ("floors ", Grid::Floors),
                 ("replaces ", Grid::Replaces),
+                ("walls ", Grid::Walls),
+                ("smooth ", Grid::Smooth),
+                ("engrave ", Grid::Engrave),
+                ("pieces ", Grid::Pieces),
             ]
             .into_iter()
             .find_map(|(prefix, g)| Some((line.strip_prefix(prefix)?, g)));
@@ -267,6 +362,14 @@ impl Stamp {
                 continue;
             }
             let dz = level.ok_or(format!("line {}: cells before a level line", i + 1))?;
+            if grid == Grid::Pieces {
+                let (dx, dy, piece, variants) =
+                    parse_piece(line).ok_or(format!("line {}: bad piece", i + 1))?;
+                let cell = cells.entry((dx, dy, dz)).or_insert(Cell::at(dx, dy, dz));
+                cell.furniture = Some(piece);
+                cell.variants = variants;
+                continue;
+            }
             for (dx, ch) in line.chars().enumerate() {
                 let bad = || format!("line {}: unknown cell {ch:?}", i + 1);
                 let key = (dx as i32, row, dz);
@@ -275,6 +378,17 @@ impl Stamp {
                     Grid::Rooms => (cell.furniture, cell.zone) = parse_room(ch).ok_or_else(bad)?,
                     Grid::Floors => cell.floor = parse_floor(ch).ok_or_else(bad)?,
                     Grid::Replaces => cell.replace = parse_replace(ch).ok_or_else(bad)?,
+                    Grid::Walls => {
+                        (cell.wall, cell.door) = match ch {
+                            '.' | ' ' => (false, false),
+                            'w' => (true, false),
+                            'd' => (false, true),
+                            _ => return Err(bad()),
+                        }
+                    }
+                    Grid::Smooth => cell.smooth = parse_flag(ch, 's').ok_or_else(bad)?,
+                    Grid::Engrave => cell.engrave = parse_flag(ch, 'e').ok_or_else(bad)?,
+                    Grid::Pieces => unreachable!("pieces lines are read above"),
                     Grid::Digs => (cell.dig, cell.stockpile) = parse_cell(ch).ok_or_else(bad)?,
                 }
             }
@@ -284,12 +398,87 @@ impl Stamp {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Grid {
     Digs,
     Rooms,
     Floors,
     Replaces,
+    Walls,
+    Smooth,
+    Engrave,
+    Pieces,
+}
+
+fn parse_flag(ch: char, on: char) -> Option<bool> {
+    match ch {
+        '.' | ' ' => Some(false),
+        c if c == on => Some(true),
+        _ => None,
+    }
+}
+
+/// Every piece a stamp can name, with its text name from
+/// [`furniture_name`].
+fn all_furniture() -> Vec<Furniture> {
+    use Furniture::*;
+    let mut all: Vec<Furniture> = [
+        Bed,
+        Chair,
+        Table,
+        Well,
+        CompostBin,
+        OfferingPlace,
+        Annex,
+        Depot,
+        Bookcase,
+        WeaponRack,
+        ArmorStand,
+        ArcheryTarget,
+        Ballista,
+        Catapult,
+        Axle,
+        Gear,
+        WaterWheel,
+        Windmill,
+        Treadmill,
+        Motor,
+        Pump,
+        ScrewPump,
+        Cistern,
+        Bellows,
+        Chute,
+        Lift,
+        Track,
+        MotorTrack,
+        TrackStop,
+    ]
+    .into();
+    all.extend(WorkshopKind::ALL.map(Workshop));
+    all.extend((0..4).map(Belt));
+    all
+}
+
+/// The plain word for a piece in stamp text.
+pub fn furniture_name(f: Furniture) -> String {
+    match f {
+        Furniture::Workshop(kind) => format!("{kind:?}"),
+        Furniture::Belt(way) => format!("Belt{way}"),
+        other => format!("{other:?}"),
+    }
+}
+
+fn parse_piece(line: &str) -> Option<(i32, i32, Furniture, Vec<Furniture>)> {
+    let mut words = line.split_whitespace();
+    let dx = words.next()?.parse().ok()?;
+    let dy = words.next()?.parse().ok()?;
+    let all = all_furniture();
+    let mut named = words
+        .map(|w| all.iter().copied().find(|&f| furniture_name(f) == w))
+        .collect::<Option<Vec<_>>>()?
+        .into_iter();
+    let first = named.next()?;
+    Some((dx, dy, first, named.collect()))
 }
 
 fn parse_replace(ch: char) -> Option<bool> {

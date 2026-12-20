@@ -165,7 +165,10 @@ fn a_bedroom_stamp_zones_at_once_and_builds_its_bed_once_dug() {
     place(&mut w, &bedroom(), Pos::new(5, 1, 5), false);
     let bed = Pos::new(5, 1, 5);
     assert_eq!(w.jobs().len(), 6);
-    assert_eq!(w.planned_sites().get(&bed), Some(&Furniture::Bed));
+    assert_eq!(
+        w.planned_sites().get(&bed),
+        Some(&vec![sim::Piece::Furniture(Furniture::Bed)])
+    );
     assert!(w.sites().is_empty());
     let zones: Vec<_> = w.zones().iter().map(|(_, z)| (z.kind, z.area)).collect();
     assert_eq!(

@@ -1,0 +1,13 @@
+stamp Family suite
+level 0
+mmmmmmm
+mmmmmmm
+mmmmmmm
+mmmmmmm
+mmmmmmm
+rooms 0
+Bb.Bb..
+bb.bb..
+.......
+DdDdDdD
+ddddddd
