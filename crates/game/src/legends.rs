@@ -107,6 +107,9 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::RingRemoved { .. }
         | Happened::RingTaken { .. }
         | Happened::RingPassed { .. }
+        | Happened::MasterNamed { .. }
+        | Happened::OrderFounded { .. }
+        | Happened::KeeperNamed { .. }
         | Happened::Crowned { .. }
         | Happened::Succeeded { .. }
         | Happened::Betrayal { .. } => Group::Rulers,
@@ -973,6 +976,12 @@ fn person_head(names: &Names, known: &Known, id: sim::PersonId) -> Vec<Row> {
             row.push(plain(format!("and {} more", kids.len() - MOST_CHILDREN)));
         }
         rows.push(row);
+    }
+    if names.people.is_master_wizard(id) {
+        rows.push(vec![plain("A master wizard.")]);
+    }
+    if names.people.was_keeper(id) {
+        rows.push(vec![plain("A Keeper of"), link("The One", Subject::Ring)]);
     }
     for (f, faction) in names.factions.iter().enumerate() {
         if faction.ruler == Some(id) {

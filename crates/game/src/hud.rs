@@ -233,6 +233,20 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
             format!("{who}, {}", post.name().to_lowercase())
         };
     }
+    if world.is_keeper(id) {
+        who = if who.is_empty() {
+            "Keeper".to_owned()
+        } else {
+            format!("{who}, Keeper")
+        };
+    }
+    if world.is_master(id) {
+        who = if who.is_empty() {
+            "Master wizard".to_owned()
+        } else {
+            format!("{who}, master wizard")
+        };
+    }
     let kin = kin_line(world, c)
         .unwrap_or_default()
         .replacen(", partner of ", "\nPartner: ", 1);

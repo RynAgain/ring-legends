@@ -110,7 +110,13 @@ impl World {
         } else {
             Labors::TAMING
         };
-        let mut waiting = self.waiting(labor);
+        let mut waiting = if kind == Chase::Kill {
+            self.waiting_where(|cid, c| {
+                self.takes(c, labor) && !self.sheltered(cid) && !self.is_keeper(cid)
+            })
+        } else {
+            self.waiting(labor)
+        };
         let mut trips = 0;
         for (id, p, species) in prey {
             if waiting.is_empty() || trips == HUNT_TRIPS_PER_PASS {

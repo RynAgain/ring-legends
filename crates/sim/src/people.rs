@@ -358,6 +358,9 @@ pub struct Register {
     /// cleared when the ring passes on.
     #[serde(default)]
     pub ring_lost: bool,
+    /// The order of master wizards (see 05).
+    #[serde(default)]
+    pub order: crate::WizardOrder,
     /// The gods of each people, made with the world (see 10, Religion).
     #[serde(default)]
     pub pantheon: Vec<crate::faith::Deity>,

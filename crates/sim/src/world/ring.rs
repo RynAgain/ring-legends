@@ -223,6 +223,9 @@ impl World {
         self.set_labors(cid, labors);
         if let Some(person) = person {
             self.chronicle(Happened::RingWorn { person });
+            if self.is_keeper(cid) {
+                self.people.note_keeper(person);
+            }
         }
     }
 
@@ -331,7 +334,8 @@ impl World {
             };
             let c = self.citizens.get_mut(id).expect("live");
             if wearer == Some(id) {
-                if c.skills.ring_labor().is_some() {
+                let master = c.person.is_some_and(|p| self.people.is_master_wizard(p));
+                if c.skills.ring_labor().is_some() && !master {
                     c.ring_mark.wear_day();
                 }
             } else if c.ring_mark.toll > 0 {
@@ -478,6 +482,10 @@ impl World {
             u64::from(c.index()) << 32 | u64::from(c.generation())
         }));
         h.write(u64::from(one.worn_days));
+        for &m in &self.people.order.masters {
+            h.write(u64::from(m));
+        }
+        h.write(self.people.order.keepers.len() as u64);
     }
 }
 

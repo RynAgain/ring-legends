@@ -41,6 +41,7 @@ mod hunt;
 mod husbandry;
 mod items;
 mod justice;
+mod keepers;
 pub mod layout;
 mod leycharge;
 mod library;
@@ -1095,6 +1096,12 @@ impl World {
         }
         if on_beat(self.tick, spells::TEACH_PERIOD, spells::TEACH_BEAT) {
             self.run_teaching();
+        }
+        if on_beat(self.tick, keepers::ORDER_PERIOD, keepers::ORDER_BEAT) {
+            self.run_order();
+        }
+        if on_beat(self.tick, keepers::KEEPER_PERIOD, keepers::KEEPER_BEAT) {
+            self.run_keepers();
         }
         if on_beat(self.tick, artifacts::STUDY_PERIOD, artifacts::STUDY_BEAT) {
             self.run_study();

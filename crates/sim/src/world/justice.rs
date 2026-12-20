@@ -258,6 +258,9 @@ impl World {
     /// that bled people out, again and again, spread tantrums until the
     /// colony was gone.
     pub(super) fn strike_nearest(&mut self, cid: CitizenId) -> bool {
+        if self.is_keeper(cid) {
+            return false;
+        }
         let Some(at) = self.citizens.get(cid).map(|c| c.pos) else {
             return false;
         };

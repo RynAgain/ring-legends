@@ -252,6 +252,9 @@ impl World {
         if self.stage_of(cid) != LifeStage::Adult || self.citizens.get(cid).is_none() {
             return;
         }
+        if self.is_keeper(cid) {
+            return;
+        }
         self.leave_squad(cid);
         self.squads[squad].members.push(cid);
     }
@@ -457,7 +460,7 @@ impl World {
                 .members
                 .iter()
                 .copied()
-                .filter(|&m| self.citizens.get(m).is_some())
+                .filter(|&m| self.citizens.get(m).is_some() && !self.is_keeper(m))
                 .collect();
             let beasts: Vec<AnimalId> = self.squads[i]
                 .animals

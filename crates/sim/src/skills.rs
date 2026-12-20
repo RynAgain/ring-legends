@@ -130,6 +130,15 @@ impl Skills {
         best.map(|(i, _)| LABORS[i])
     }
 
+    /// Every skill is at the top by earned level, the ring's lift not
+    /// counted. Arcane counts only for one with the gift, who alone can
+    /// raise it.
+    pub fn all_maxed(&self, gifted: bool) -> bool {
+        self.level.iter().all(|&l| l >= MAX_LEVEL)
+            && self.fighting >= MAX_LEVEL
+            && (!gifted || self.arcane >= MAX_LEVEL)
+    }
+
     /// One tick of work at `labor` earns a point.
     pub fn practice(&mut self, labor: Labors) {
         let i = Self::index(labor);

@@ -462,7 +462,7 @@ impl World {
     /// Where a new book is laid: a bookcase with room in reach of the
     /// bench, the nearest first, else the bench itself. Reach is the same
     /// walkable region and `SHELF_REACH` tiles; there is no room map yet.
-    fn shelf_for(&self, bench: Pos) -> Pos {
+    pub(super) fn shelf_for(&self, bench: Pos) -> Pos {
         let region = self.reach.region(&self.map, bench);
         let books_at = |p: Pos| {
             self.items_at(p)

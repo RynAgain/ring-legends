@@ -75,6 +75,19 @@ pub enum Happened {
     RingTaken {
         person: PersonId,
     },
+    /// A master wizard named a wizard at the top of their skill a master.
+    MasterNamed {
+        by: PersonId,
+        person: PersonId,
+    },
+    /// A colonist wore The One and it had no hold on them: a Keeper.
+    KeeperNamed {
+        person: PersonId,
+    },
+    /// An order of master wizards was founded, the first time or anew.
+    OrderFounded {
+        first: PersonId,
+    },
     /// A realm's first ruler took the seat.
     Crowned {
         realm: FactionId,
@@ -459,6 +472,9 @@ impl Happened {
             Happened::RingWorn { person: p }
             | Happened::RingRemoved { person: p }
             | Happened::RingTaken { person: p } => who == Subject::Ring || person(p),
+            Happened::MasterNamed { by, person: p } => person(by) || person(p),
+            Happened::OrderFounded { first } => person(first),
+            Happened::KeeperNamed { person: p } => who == Subject::Ring || person(p),
             Happened::Crowned {
                 realm: f,
                 person: p,
@@ -599,6 +615,9 @@ impl Happened {
             Happened::RingPassed { realm, old, new } => {
                 vec![Subject::Ring, Realm(realm), Person(old), Person(new)]
             }
+            Happened::MasterNamed { by, person } => vec![Person(by), Person(person)],
+            Happened::OrderFounded { first } => vec![Person(first)],
+            Happened::KeeperNamed { person } => vec![Subject::Ring, Person(person)],
             Happened::Crowned { realm, person, at } => {
                 vec![Realm(realm), Person(person), Place(at)]
             }
@@ -895,6 +914,19 @@ impl Entry {
                 .text("who rules the")
                 .realm(names, realm)
                 .text("."),
+            Happened::MasterNamed { by, person } => line
+                .person(names, by, None)
+                .text("named")
+                .person(names, person, None)
+                .text("a master wizard."),
+            Happened::KeeperNamed { person } => line
+                .person(names, person, None)
+                .text("is a Keeper: the")
+                .link("The One", Subject::Ring)
+                .text("has no hold on them."),
+            Happened::OrderFounded { first } => line
+                .person(names, first, None)
+                .text("founded an order of master wizards."),
             Happened::Crowned { realm, person, at } => {
                 let demon = names.person(person).demon;
                 let king = names.first_king == Some(person);

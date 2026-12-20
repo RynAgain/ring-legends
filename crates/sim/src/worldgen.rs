@@ -58,6 +58,9 @@ pub struct Worldgen {
     joined: Vec<bool>,
 }
 
+/// A master wizard names a new master one year in this many.
+const NAMING_ONE_IN: u64 = 8;
+
 impl Worldgen {
     /// Year 0: the peoples, their laws, the first families and the first
     /// rulers, set on `land` by `history_seed`.
@@ -147,6 +150,18 @@ impl Worldgen {
         self.found_camps();
         self.build_roads();
         deeds::year_of_deeds(&mut self.atlas, seated);
+        self.keep_order();
+    }
+
+    /// The order of master wizards: founded when there is none, and its
+    /// masters name new ones. Its own draw, so the rest of history is
+    /// the same with or without it.
+    fn keep_order(&mut self) {
+        let people = &mut self.atlas.people;
+        let mut rng = Rng::mixed(hash(self.atlas.history_seed, 41, i64::from(people.year), 0));
+        people.keep_order(&mut rng, NAMING_ONE_IN, &|reg, id| {
+            crate::derived_arcane(reg, id)
+        });
     }
 
     /// Every town and warren stands from year 0; the ones history adds are

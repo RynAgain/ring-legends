@@ -217,6 +217,7 @@ pub fn rows(world: &World, picked: Option<usize>, typed: Option<&str>) -> Vec<Pa
     for (id, c) in adults {
         let name = crate::hud::citizen_name(world, c);
         let cell = match world.squad_of(id) {
+            _ if world.is_keeper(id) => (None, "Keeper: no fighting".to_string()),
             Some(i) if i == squad => (Some(Action::Squad(Edit::Leave(id))), "Leave".to_string()),
             Some(i) => (
                 Some(Action::Squad(Edit::Join(id))),
