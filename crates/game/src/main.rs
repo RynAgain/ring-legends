@@ -8656,8 +8656,8 @@ mod tests {
         assert!(!step(&mut w).0);
         assert_eq!(step(&mut w), (true, 1));
         let rows = work_rows(&w, false);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[1].len(), 10);
+        assert_eq!(rows.len(), 3, "heads, the sort row, then one citizen");
+        assert_eq!(rows[2].len(), 10);
     }
 
     #[test]
@@ -8676,7 +8676,8 @@ mod tests {
         dispatch(&mut view, &mut sim, Action::Panel(Panel::Work));
         assert_eq!(view.panel, Some(Panel::Work));
         let rows = side_rows(&sim, &view);
-        let cell = rows[1][1].0.expect("an adult's labor cell is a button");
+        assert!(rows[1][0].0.is_some(), "the sort row is a button");
+        let cell = rows[2][1].0.expect("an adult's labor cell is a button");
         dispatch(&mut view, &mut sim, cell);
         sim.world.apply_pending();
         let id = sim.world.citizens().iter().next().unwrap().0;
@@ -10249,6 +10250,7 @@ mod tests {
             ZoneKind::Armory,
             ZoneKind::Barracks,
             ZoneKind::ArcheryRange,
+            ZoneKind::Warehouse,
         ] {
             view.act(zone);
             assert_eq!(view.tool, Tool::Zone(Some(kind)));
@@ -10288,6 +10290,9 @@ mod tests {
             MechKind::Lever,
             MechKind::Bridge,
             MechKind::Trap,
+            MechKind::CageTrap,
+            MechKind::StoneFallTrap,
+            MechKind::WeaponTrap,
             MechKind::Piston,
             MechKind::PlumbPipe,
             MechKind::Floodgate,
@@ -11530,8 +11535,8 @@ mod tests {
     }
 
     #[test]
-    fn f12_toggles_debug_and_the_key_table_has_fifty_five_bindings() {
-        assert_eq!(KEYS.len(), 55);
+    fn f12_toggles_debug_and_the_key_table_has_fifty_eight_bindings() {
+        assert_eq!(KEYS.len(), 58);
         assert!(
             KEYS.iter()
                 .any(|k| (k.1, k.2) == (KeyCode::F12, Action::ToggleDebug))
@@ -11613,7 +11618,7 @@ mod tests {
             view.act(Action::Pick(tool));
             assert_eq!(view.tool, tool);
         }
-        assert_eq!(PIECES.len(), 56);
+        assert_eq!(PIECES.len(), 65);
     }
 
     #[test]
