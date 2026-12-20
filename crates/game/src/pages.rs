@@ -44,9 +44,20 @@ pub(crate) fn sleeper_sections(world: &World) -> Sections {
     (unassigned, rest)
 }
 
+/// The cells of a site page, flat.
 pub(crate) fn site_page_lines(world: &World, view: &View, page: hud::SitePage) -> Vec<PanelLine> {
-    let mut lines = match page {
-        hud::SitePage::Workshop(at) => workshop_page(world, view, at),
+    site_page_rows(world, view, page)
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// The rows of a site page; a workshop's hold several cells.
+pub(crate) fn site_page_rows(world: &World, view: &View, page: hud::SitePage) -> Vec<PanelRow> {
+    let lines = match page {
+        hud::SitePage::Workshop(at) => {
+            return with_back(workshop_rows(world, view, at));
+        }
         hud::SitePage::Lever(at) => lever_page(world, view, at),
         hud::SitePage::Piston(at) => piston_page(world, at),
         hud::SitePage::Gate(at) => gate_page(world, at),
@@ -58,10 +69,15 @@ pub(crate) fn site_page_lines(world: &World, view: &View, page: hud::SitePage) -
         hud::SitePage::Warehouse(zone) => warehouse_page(world, zone),
         hud::SitePage::Book(book) => book_page(world, book),
     };
-    if !lines.is_empty() {
-        lines.push((Some(Action::Back), "Back".to_string()));
+    with_back(lines.into_iter().map(one).collect())
+}
+
+/// The rows with a Back row after them, unless there are none.
+fn with_back(mut rows: Vec<PanelRow>) -> Vec<PanelRow> {
+    if !rows.is_empty() {
+        rows.push(one((Some(Action::Back), "Back".to_string())));
     }
-    lines
+    rows
 }
 
 pub(crate) fn name_of(world: &World, id: CitizenId) -> String {
@@ -465,14 +481,25 @@ fn gate_page(world: &World, at: Pos) -> Vec<PanelLine> {
     ]
 }
 
-fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
+/// A heading row of a page.
+fn heading(text: &str) -> PanelRow {
+    vec![(None, text.to_string())]
+}
+
+/// A row of one cell.
+fn one(line: PanelLine) -> PanelRow {
+    vec![line]
+}
+
+/// The rows of a workshop page: what the bench is doing, then its recipe,
+/// orders, inputs, output, workers and skill range, each under a heading.
+pub(crate) fn workshop_rows(world: &World, view: &View, at: Pos) -> Vec<PanelRow> {
     let Some(shop) = world.workshops().get(&at) else {
         return Vec::new();
     };
     let recipe = shop.recipe();
-    let recipes = shop.kind.recipes().len();
     let product = product_text(recipe);
-    let edit = |edit: ShopEdit, label: String| (Some(Action::Shop(at, edit)), label);
+    let edit = |edit: ShopEdit, label: &str| (Some(Action::Shop(at, edit)), label.to_string());
     let link = |link: Link, name: &str| {
         let label = if view.linking == Some(link) {
             format!("{name}: click a stockpile")
@@ -481,52 +508,122 @@ fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
         };
         (Some(Action::PickLink(at, link)), label)
     };
-    let mut lines = vec![
-        (None, title_of(shop.kind)),
-        (None, recipe_text(&product, recipe)),
-        (None, format!("Orders: {}", shop.orders)),
-        edit(ShopEdit::MoreOrders, "More orders".to_string()),
-        edit(ShopEdit::FewerOrders, "Fewer orders".to_string()),
-        (
-            None,
-            match shop.keep {
-                0 => "No standing order".to_string(),
-                n => format!(
-                    "Keep {n} {}",
-                    product.split_once(' ').map_or("", |(_, name)| name)
-                ),
-            },
-        ),
-        edit(ShopEdit::MoreKept, format!("Keep {KEEP_STEP} more")),
-        edit(ShopEdit::FewerKept, format!("Keep {KEEP_STEP} fewer")),
-        if recipes > 1 {
-            edit(
-                ShopEdit::NextRecipe,
-                format!("Next recipe ({} of {recipes})", shop.recipe + 1),
-            )
-        } else {
-            (None, "Next recipe: only one recipe".to_string())
-        },
-        edit(
-            ShopEdit::BurrowInput,
-            format!(
-                "Input from its burrow only: {}",
-                if shop.burrow_input { "on" } else { "off" }
-            ),
-        ),
-        link(Link::TakeFrom, "Link input stockpile"),
-        link(Link::GiveTo, "Link product stockpile"),
-        (
-            None,
-            match shop.allowed.len() {
-                0 => "Workers: any crafter".to_string(),
-                n => format!("Workers: {n} allowed"),
-            },
-        ),
+    let mut rows = vec![
+        heading(&title_of(shop.kind)),
+        heading(&status_text(world, at)),
     ];
     if world.magma_forge(at) {
-        lines.insert(3, (None, "Fired by magma: twice as fast".to_string()));
+        rows.push(heading("Magma: twice as fast"));
     }
+    if let Some(info) = world.power_info(at).filter(|_| shop.kind.powered()) {
+        rows.push(heading(&format!("Power: {}, {}%", info.why, info.percent)));
+    }
+    rows.push(heading("Making"));
+    rows.extend(recipe_rows(shop, at));
+    if shop.kind == WorkshopKind::Scriptorium {
+        rows.extend(writing_rows(world, view, at));
+    }
+    rows.push(heading("Orders"));
+    rows.push(vec![
+        (None, format!("Orders {}", shop.orders)),
+        edit(ShopEdit::FewerOrders, "-"),
+        edit(ShopEdit::MoreOrders, "+"),
+    ]);
+    let kept = match shop.keep {
+        0 => "Keep: none".to_string(),
+        n => format!(
+            "Keep {n} {}",
+            product.split_once(' ').map_or("", |(_, name)| name)
+        ),
+    };
+    rows.push(vec![
+        (None, kept),
+        edit(ShopEdit::FewerKept, "-"),
+        edit(ShopEdit::MoreKept, "+"),
+    ]);
+    rows.push(heading("Inputs"));
+    rows.extend(ingredient_rows(shop, at));
+    let burrow = if shop.burrow_input { "on" } else { "off" };
+    rows.push(one(edit(
+        ShopEdit::BurrowInput,
+        &format!("Burrow only: {burrow}"),
+    )));
+    rows.push(one(link(Link::TakeFrom, "Input from")));
+    rows.push(heading("Output"));
+    rows.push(one(link(Link::GiveTo, "Product to")));
+    rows.extend(worker_rows(world, view, at));
+    rows.push(heading("Skill"));
+    rows.push(skill_row(shop, at));
+    rows
+}
+
+/// Every recipe the bench knows, the one it works marked; a click picks one.
+fn recipe_rows(shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
+    let recipes = shop.kind.recipes();
+    recipes
+        .iter()
+        .enumerate()
+        .map(|(i, &recipe)| {
+            let from = if recipe.input == sim::material::WATER {
+                "magma and water".to_string()
+            } else {
+                format!("{} {}", recipe.cost, render::material_name(recipe.input))
+            };
+            let mark = if i == usize::from(shop.recipe) {
+                "> "
+            } else {
+                "  "
+            };
+            let label = format!("{mark}{} <- {from}", product_text(recipe));
+            let action =
+                (recipes.len() > 1).then(|| Action::Shop(at, ShopEdit::SetRecipe(i as u8)));
+            vec![(action, label)]
+        })
+        .collect()
+}
+
+/// Plainly what the bench is doing, or why it waits.
+fn status_text(world: &World, at: Pos) -> String {
+    let Some(shop) = world.workshops().get(&at) else {
+        return String::new();
+    };
+    let recipe = shop.recipe();
+    let who = |id: CitizenId| name_of(world, id);
+    if shop.kind == WorkshopKind::Scriptorium && !shop.writes.is_empty() {
+        return match (shop.worker, world.write_blocker(at)) {
+            (Some(id), _) => format!("Writing: {}", who(id)),
+            (None, Some(why)) => format!("Waiting: {why}"),
+            (None, None) => "Waiting for a scribe".to_string(),
+        };
+    }
+    if let Some(id) = shop.worker {
+        return format!("Working: {} on {}", who(id), product_text(recipe));
+    }
+    if shop.orders == 0 {
+        return if shop.keep > 0 {
+            "Idle: stock is enough".to_string()
+        } else {
+            "Idle: no orders".to_string()
+        };
+    }
+    if world.qualified_crafters(at) == 0 {
+        return "Waiting: nobody qualifies".to_string();
+    }
+    if shop.kind.powered() && world.power_info(at).is_some_and(|p| p.percent == 0) {
+        return "Waiting: no power".to_string();
+    }
+    let input = render::material_name(recipe.input);
+    if shop.refused.contains(&recipe.input) {
+        return format!("Waiting: not taking {input}");
+    }
+    if recipe.input != sim::material::WATER && shop.held == 0 && world.stock(recipe.input) == 0 {
+        return format!("Waiting: no {input}");
+    }
+    "Waiting for a crafter".to_string()
+}
+
+/// The ingredient on/off cells, a few to a row; none when there is one.
+fn ingredient_rows(shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
     let mut inputs: Vec<sim::MaterialId> = shop
         .kind
         .recipes()
@@ -535,60 +632,58 @@ fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
         .filter(|&m| m != sim::material::WATER)
         .collect();
     inputs.dedup();
-    if inputs.len() > 1 {
-        for m in inputs {
+    if inputs.len() < 2 {
+        return Vec::new();
+    }
+    let cells: Vec<PanelLine> = inputs
+        .into_iter()
+        .map(|m| {
             let state = if shop.refused.contains(&m) {
-                "no"
+                "off"
             } else {
-                "yes"
+                "on"
             };
-            lines.push(edit(
-                ShopEdit::Ingredient(m),
-                format!("Takes {}: {state}", render::material_name(m)),
-            ));
-        }
-    }
-    if shop.kind == WorkshopKind::Scriptorium {
-        lines.extend(writing_lines(world, view, at));
-    }
-    if let Some(info) = world.power_info(at).filter(|_| shop.kind.powered()) {
-        lines.insert(1, (None, info.why.to_string()));
-        lines.insert(2, (None, format!("Speed: {}%", info.percent)));
-    }
-    lines.push((
-        None,
-        format!(
-            "{} skill: {} to {}",
-            if shop.kind.labor() == Labors::SMITHING {
-                "Smithing"
-            } else {
-                "Crafting"
-            },
-            shop.min_skill,
-            shop.max_skill
+            (
+                Some(Action::Shop(at, ShopEdit::Ingredient(m))),
+                format!("{}: {state}", render::material_name(m)),
+            )
+        })
+        .collect();
+    cells.chunks(3).map(<[PanelLine]>::to_vec).collect()
+}
+
+/// Who may work here, and with "Choose workers" open, every crafter.
+fn worker_rows(world: &World, view: &View, at: Pos) -> Vec<PanelRow> {
+    let Some(shop) = world.workshops().get(&at) else {
+        return Vec::new();
+    };
+    let who = match shop.allowed.len() {
+        0 => "Workers: any crafter".to_string(),
+        1 => format!(
+            "Workers: {}",
+            shop.allowed
+                .first()
+                .map_or_else(String::new, |&id| name_of(world, id))
         ),
-    ));
-    lines.push(edit(
-        ShopEdit::LeastSkill(true),
-        "Raise least skill".to_string(),
-    ));
-    lines.push(edit(
-        ShopEdit::LeastSkill(false),
-        "Lower least skill".to_string(),
-    ));
-    lines.push(edit(
-        ShopEdit::MostSkill(true),
-        "Raise most skill".to_string(),
-    ));
-    lines.push(edit(
-        ShopEdit::MostSkill(false),
-        "Lower most skill".to_string(),
-    ));
-    if shop.orders > 0 && world.qualified_crafters(at) == 0 {
-        lines.push((
-            None,
-            "Nobody qualifies: check skill and workers".to_string(),
-        ));
+        n => format!("Workers: {n} allowed"),
+    };
+    let toggle = if view.choose_workers {
+        "Done choosing"
+    } else {
+        "Choose workers"
+    };
+    let mut rows = vec![
+        heading("Workers"),
+        vec![
+            (None, who),
+            (
+                Some(Action::Shop(at, ShopEdit::ChooseWorkers)),
+                toggle.to_string(),
+            ),
+        ],
+    ];
+    if !view.choose_workers {
+        return rows;
     }
     let (unassigned, rest) = sections_for(world, shop.kind.labor());
     let row = |id: CitizenId| {
@@ -606,58 +701,91 @@ fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
             format!("{}: crafter {level}{state}", name_of(world, id)),
         )
     };
+    let mut lines = Vec::new();
     section(&mut lines, "Unassigned", &unassigned, row);
     section(&mut lines, "Assigned", &rest, row);
-    lines
+    rows.extend(lines.into_iter().map(one));
+    rows
+}
+
+/// The skill range with a pair of buttons for each end.
+fn skill_row(shop: &sim::Workshop, at: Pos) -> PanelRow {
+    let edit = |edit: ShopEdit, label: &str| (Some(Action::Shop(at, edit)), label.to_string());
+    let name = if shop.kind.labor() == Labors::SMITHING {
+        "Smithing"
+    } else {
+        "Crafting"
+    };
+    vec![
+        (
+            None,
+            format!("{name} skill {} to {}", shop.min_skill, shop.max_skill),
+        ),
+        (None, "least".to_string()),
+        edit(ShopEdit::LeastSkill(false), "-"),
+        edit(ShopEdit::LeastSkill(true), "+"),
+        (None, "most".to_string()),
+        edit(ShopEdit::MostSkill(false), "-"),
+        edit(ShopEdit::MostSkill(true), "+"),
+    ]
 }
 
 /// The write orders of a scriptorium: what is queued, buttons to queue a
-/// book or a copy, and why the first one waits.
-fn writing_lines(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
+/// book or a copy.
+fn writing_rows(world: &World, view: &View, at: Pos) -> Vec<PanelRow> {
     let Some(shop) = world.workshops().get(&at) else {
         return Vec::new();
     };
     let medium = view.write_medium;
     let edit = |edit: ShopEdit, label: String| (Some(Action::Shop(at, edit)), label);
-    let mut lines = vec![
-        (None, format!("Books queued: {}", shop.writes.len())),
-        edit(ShopEdit::NextMedium, format!("Medium: {}", medium.name())),
+    let mut rows = vec![heading("Writing")];
+    let mut queued = vec![(None, format!("Books queued: {}", shop.writes.len()))];
+    if !shop.writes.is_empty() {
+        queued.push(edit(ShopEdit::ClearWrites, "Clear".to_string()));
+    }
+    rows.push(queued);
+    rows.push(one(edit(
+        ShopEdit::NextMedium,
+        format!("Medium: {}", medium.name()),
+    )));
+    let kinds = [
+        (WriteKind::History, "history"),
+        (WriteKind::Lore, "lore"),
+        (WriteKind::Belief, "belief"),
+        (WriteKind::Map, "map"),
+        (WriteKind::Spells, "spells"),
     ];
-    for (kind, label) in [
-        (WriteKind::History, "Write history"),
-        (WriteKind::Lore, "Write lore"),
-        (WriteKind::Belief, "Write belief"),
-        (WriteKind::Map, "Write map"),
-        (WriteKind::Spells, "Write spells"),
-    ] {
-        lines.push(edit(ShopEdit::Write(kind, medium), label.to_string()));
+    for (n, group) in kinds.chunks(3).enumerate() {
+        let mut row = vec![(None, if n == 0 { "Write" } else { "" }.to_string())];
+        row.extend(
+            group
+                .iter()
+                .map(|&(kind, label)| edit(ShopEdit::Write(kind, medium), label.to_string())),
+        );
+        rows.push(row);
     }
     let books = &world.people().lore.books;
-    for (id, book) in books
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, b)| !b.destroyed)
-        .take(COPY_ROWS)
-    {
-        lines.push(edit(
+    let recent = || {
+        books
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, b)| !b.destroyed)
+            .take(COPY_ROWS)
+    };
+    for (id, book) in recent() {
+        rows.push(one(edit(
             ShopEdit::Write(WriteKind::Copy(id as u32), medium),
-            format!("Copy {}", ascii(&book.title)),
-        ));
+            format!("Copy {}", short(&book.title)),
+        )));
     }
     let tongues = world.tongues();
-    for (id, book) in books
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, b)| !b.destroyed)
-        .take(COPY_ROWS)
-    {
+    for (id, book) in recent() {
         for &to in tongues.iter().filter(|&&t| t != book.language) {
-            lines.push(edit(
+            rows.push(one(edit(
                 ShopEdit::Write(WriteKind::Translate(id as u32, to), medium),
-                format!("Translate {} to {}", ascii(&book.title), to.name()),
-            ));
+                format!("Translate {} to {}", short(&book.title), to.name()),
+            )));
         }
     }
     for order in &shop.writes {
@@ -667,21 +795,23 @@ fn writing_lines(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
             WriteKind::Belief => "belief".to_string(),
             WriteKind::Map => "map".to_string(),
             WriteKind::Spells => "spells".to_string(),
-            WriteKind::Copy(id) => format!("copy of {}", ascii(&books[id as usize].title)),
+            WriteKind::Copy(id) => format!("copy of {}", short(&books[id as usize].title)),
             WriteKind::Translate(id, to) => {
-                format!("{} in {}", ascii(&books[id as usize].title), to.name())
+                format!("{} in {}", short(&books[id as usize].title), to.name())
             }
         };
-        lines.push((None, format!("Queued: {what}, {}", order.medium.name())));
+        rows.push(heading(&format!("Queued: {what}, {}", order.medium.name())));
     }
-    if let Some(why) = world.write_blocker(at) {
-        lines.push((None, format!("Waiting: {why}")));
-    }
-    if !shop.writes.is_empty() {
-        lines.push(edit(ShopEdit::ClearWrites, "Clear books".to_string()));
-    }
-    lines
+    rows
 }
+
+/// A book title cut to fit a row.
+fn short(title: &str) -> String {
+    ascii(title).chars().take(TITLE_FIT).collect()
+}
+
+/// Letters of a book title a row has room for.
+const TITLE_FIT: usize = 22;
 
 /// The text with anything outside ASCII shown as `?`, as the font has no more.
 fn ascii(text: &str) -> String {

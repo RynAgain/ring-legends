@@ -1790,6 +1790,10 @@ enum ShopEdit {
     MoreKept,
     FewerKept,
     NextRecipe,
+    /// Works the recipe at this index of the bench's recipes.
+    SetRecipe(u8),
+    /// Shows or hides the crafter list; the page keeps it.
+    ChooseWorkers,
     /// Lets the citizen work there, or takes them off.
     Allow(CitizenId),
     /// Lets the workshop take an ingredient, or stops it.
@@ -1848,6 +1852,12 @@ fn shop_command(world: &World, at: Pos, edit: ShopEdit) -> Option<Command> {
                 recipe: ((usize::from(shop.recipe) + 1) % count) as u8,
             }
         }
+        ShopEdit::SetRecipe(recipe) => {
+            if usize::from(recipe) >= shop.kind.recipes().len() {
+                return None;
+            }
+            Command::SetRecipe { at, recipe }
+        }
         ShopEdit::Ingredient(material) => Command::SetIngredient {
             at,
             material,
@@ -1874,7 +1884,7 @@ fn shop_command(world: &World, at: Pos, edit: ShopEdit) -> Option<Command> {
         },
         ShopEdit::Write(kind, medium) => Command::WriteBook { at, kind, medium },
         ShopEdit::ClearWrites => Command::ClearWrites { at },
-        ShopEdit::NextMedium => return None,
+        ShopEdit::NextMedium | ShopEdit::ChooseWorkers => return None,
     })
 }
 
@@ -2052,6 +2062,8 @@ struct View {
     linking: Option<Link>,
     /// What new books at a scriptorium are written on.
     write_medium: sim::Medium,
+    /// The workshop page lists every crafter to allow.
+    choose_workers: bool,
     /// The next bridge or trap clicked is linked to the lever on the page.
     lever_link: bool,
     /// Category whose tools the toolbar shows.
@@ -2455,6 +2467,9 @@ impl View {
             | Action::Link(_) => {}
             Action::Shop(at, edit) => {
                 self.site_page = Some(hud::SitePage::Workshop(at));
+                if edit == ShopEdit::ChooseWorkers {
+                    self.choose_workers = !self.choose_workers;
+                }
                 if edit == ShopEdit::NextMedium {
                     self.write_medium = match self.write_medium {
                         sim::Medium::Scroll => sim::Medium::Codex,
@@ -3825,6 +3840,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         site_page: None,
         linking: None,
         write_medium: sim::Medium::Scroll,
+        choose_workers: false,
         lever_link: false,
         category: None,
         menu: false,
@@ -7228,7 +7244,10 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             _ => {}
         }
     }
-    side_lines(sim, view).into_iter().map(|l| vec![l]).collect()
+    match view.site_page {
+        Some(page) => pages::site_page_rows(&sim.world, view, page),
+        None => side_lines(sim, view).into_iter().map(|l| vec![l]).collect(),
+    }
 }
 
 /// The news panel: a row a kind (its filter, and for kinds that can pause the
@@ -8105,7 +8124,7 @@ fn side_panel(
                 );
                 let width = if row.len() > 1 && !reading {
                     Val::Px(if j == 0 {
-                        190.0
+                        190.0f32.max(line.len() as f32 * 9.0 + 16.0)
                     } else {
                         38.0f32.max(line.len() as f32 * 9.0 + 16.0)
                     })
@@ -10107,6 +10126,7 @@ mod tests {
             site_page: None,
             linking: None,
             write_medium: sim::Medium::Scroll,
+            choose_workers: false,
             lever_link: false,
             category: None,
             menu: false,
