@@ -73,6 +73,48 @@ impl World {
         })
     }
 
+    /// The cistern a run lives off: it touches one with water and no lake
+    /// or well.
+    fn run_cistern(&self, run: &[Pos]) -> Option<Pos> {
+        let mut cistern = None;
+        for &p in run {
+            for (dx, dy) in SIDES {
+                let q = p.offset(dx, dy, 0);
+                let lake = self
+                    .map
+                    .get(q)
+                    .is_some_and(|t| t.shape() == Shape::Liquid && t.material() == material::WATER);
+                if lake || self.furniture.get(&q) == Some(&Furniture::Well) {
+                    return None;
+                }
+                let full = self.fluid.cisterns.get(&q).is_some_and(|&n| n > 0);
+                if full && self.furniture.get(&q) == Some(&Furniture::Cistern) {
+                    if cistern.is_none_or(|c| q < c) {
+                        cistern = Some(q);
+                    }
+                }
+            }
+        }
+        cistern
+    }
+
+    /// Each run fed by a cistern with an open end draws a unit from it.
+    pub(super) fn draw_for_pipes(&mut self) {
+        let mut seen = BTreeSet::new();
+        let mut drawn = Vec::new();
+        for &end in self.fluid.feeds.keys() {
+            if seen.contains(&end) {
+                continue;
+            }
+            let run = self.pipe_run(end);
+            seen.extend(run.iter().copied());
+            drawn.extend(self.run_cistern(&run));
+        }
+        for q in drawn {
+            self.draw_cistern(q);
+        }
+    }
+
     /// The pipe tiles joined to `start`.
     fn pipe_run(&self, start: Pos) -> Vec<Pos> {
         let mut run = vec![start];

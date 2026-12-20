@@ -376,6 +376,9 @@ impl World {
         }
         if drinks {
             c.needs.set(Need::Thirst, 0);
+            if let Some(cistern) = self.drink_cistern(at) {
+                self.draw_cistern(cistern);
+            }
             self.relish(cid, material::WATER);
             self.events.push(Event::NeedMet {
                 citizen: cid,

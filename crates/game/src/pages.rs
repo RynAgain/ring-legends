@@ -477,14 +477,7 @@ fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
     };
     let mut lines = vec![
         (None, title_of(shop.kind)),
-        (
-            None,
-            format!(
-                "Makes {product} from {} {}",
-                recipe.cost,
-                render::material_name(recipe.input)
-            ),
-        ),
+        (None, recipe_text(&product, recipe)),
         (None, format!("Orders: {}", shop.orders)),
         edit(ShopEdit::MoreOrders, "More orders".to_string()),
         edit(ShopEdit::FewerOrders, "Fewer orders".to_string()),
@@ -528,7 +521,13 @@ fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
     if world.magma_forge(at) {
         lines.insert(3, (None, "Fired by magma: twice as fast".to_string()));
     }
-    let mut inputs: Vec<sim::MaterialId> = shop.kind.recipes().iter().map(|r| r.input).collect();
+    let mut inputs: Vec<sim::MaterialId> = shop
+        .kind
+        .recipes()
+        .iter()
+        .map(|r| r.input)
+        .filter(|&m| m != sim::material::WATER)
+        .collect();
     inputs.dedup();
     if inputs.len() > 1 {
         for m in inputs {

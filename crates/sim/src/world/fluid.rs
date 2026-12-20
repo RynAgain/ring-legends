@@ -31,6 +31,8 @@ pub const MAX_DEPTH: u8 = 7;
 pub const FLOW_PERIOD: u64 = 5;
 /// Ticks between waking every wet tile.
 pub const WAKE_PERIOD: u64 = 500;
+/// Ticks between the units a cistern-fed pipe run draws.
+pub const CISTERN_DRAW_PERIOD: u64 = 50;
 /// Ticks between magma passes; a multiple of `FLOW_PERIOD`.
 pub const MAGMA_PERIOD: u64 = 20;
 /// Magma tiles worked in one pass; the rest wait for the next, so a
@@ -282,6 +284,9 @@ impl World {
         if self.fluid.plumb_stale {
             self.fluid.plumb_stale = false;
             (self.fluid.wet, self.fluid.feeds) = self.pipe_runs();
+        }
+        if self.tick % CISTERN_DRAW_PERIOD == 2 {
+            self.draw_for_pipes();
         }
         let feeds = std::mem::take(&mut self.fluid.feeds);
         for (&p, &cap) in &feeds {

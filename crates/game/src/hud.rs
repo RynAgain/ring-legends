@@ -599,10 +599,9 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             let product = product_text(recipe);
             let (_, kept) = product.split_once(' ').expect("count then name");
             s += &format!(
-                ", {}: {product} from {} {}{}, {} orders, {}, {}, input from {}, products to {}{}",
+                ", {}: {}{}, {} orders, {}, {}, input from {}, products to {}{}",
                 piece_name(Piece::Furniture(piece)),
-                recipe.cost,
-                render::material_name(recipe.input),
+                recipe_text(&product, recipe),
                 if recipes > 1 {
                     format!(" (recipe {} of {recipes})", shop.recipe + 1)
                 } else {

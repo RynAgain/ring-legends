@@ -92,6 +92,10 @@ pub enum Happened {
     ColonyExile {
         person: PersonId,
     },
+    /// A caged raider was let out of the colony's jail.
+    ColonyRelease {
+        person: PersonId,
+    },
     /// A colonist who held a post was laid in a tomb.
     ColonyBurial {
         person: PersonId,
@@ -410,6 +414,7 @@ impl Happened {
             Happened::ColonyRose { realm: f, .. } => who == Subject::Colony || realm(f),
             Happened::ColonyAssault { person: p }
             | Happened::ColonyExile { person: p }
+            | Happened::ColonyRelease { person: p }
             | Happened::ColonyBurial { person: p } => who == Subject::Colony || person(p),
             Happened::RaidSeen { from, .. }
             | Happened::RaidArrived { from, .. }
@@ -525,6 +530,7 @@ impl Happened {
             Happened::ColonyRose { realm, .. } => vec![Colony, Realm(realm)],
             Happened::ColonyAssault { person }
             | Happened::ColonyExile { person }
+            | Happened::ColonyRelease { person }
             | Happened::ColonyBurial { person } => {
                 vec![Colony, Person(person)]
             }
@@ -828,6 +834,11 @@ impl Entry {
             Happened::ColonyExile { person } => line
                 .person(names, person, None)
                 .text("was exiled from the")
+                .link("colony", Subject::Colony)
+                .text("."),
+            Happened::ColonyRelease { person } => line
+                .person(names, person, None)
+                .text("was released from the jail of the")
                 .link("colony", Subject::Colony)
                 .text("."),
             Happened::ColonyBurial { person } => line

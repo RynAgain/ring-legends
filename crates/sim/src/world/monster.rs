@@ -10,7 +10,7 @@
 use super::blows::{Kit, Outcome, Stats, Who, resolve};
 use super::director::Spend;
 use super::fight::{beside, distance, near};
-use super::{AlertLevel, Body, CitizenId, MOVE_TICKS, STRIKE_TICKS, World};
+use super::{AlertLevel, Body, CitizenId, LIFT_TICKS, MOVE_TICKS, STRIKE_TICKS, World};
 use crate::lore::Holder;
 use crate::worldgen::deeds::{BEAST_REACH, cells_apart};
 use crate::{
@@ -681,9 +681,14 @@ impl World {
             if m.move_cooldown > 0 {
                 m.move_cooldown -= 1;
             } else if !strayed && self.map.walkable(next) {
+                let on_lift = super::carts::is_lift_step(&self.map, m.pos, next);
                 m.pos = next;
                 m.path.pop();
-                m.move_cooldown = MOVE_TICKS - 1 + m.body.slowness();
+                m.move_cooldown = if on_lift {
+                    LIFT_TICKS
+                } else {
+                    MOVE_TICKS - 1 + m.body.slowness()
+                };
             } else {
                 m.path.clear();
             }

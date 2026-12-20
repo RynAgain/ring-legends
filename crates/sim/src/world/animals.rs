@@ -24,7 +24,7 @@
 //! and fewer than [`HERD_CAP`], has one young beside one of them. Tame
 //! animals are hunted only once marked for slaughter.
 
-use super::{CitizenId, World};
+use super::{CitizenId, LIFT_TICKS, World};
 use crate::path::for_each_step;
 use crate::{Area, Event, Id, MaterialId, Pos, Rng};
 
@@ -470,13 +470,16 @@ impl World {
             }
             if can_step(&self.map, a.pos, next) {
                 let habits = a.species.habits();
+                let on_lift = super::carts::is_lift_step(&self.map, a.pos, next);
                 a.pos = next;
                 a.path.pop();
-                a.move_cooldown = if a.fleeing {
-                    habits.run_ticks
+                a.move_cooldown = if on_lift {
+                    LIFT_TICKS
+                } else if a.fleeing {
+                    habits.run_ticks - 1
                 } else {
-                    habits.walk_ticks
-                } - 1;
+                    habits.walk_ticks - 1
+                };
             } else {
                 a.path.clear();
             }

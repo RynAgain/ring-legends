@@ -1011,6 +1011,19 @@ fn product_text(recipe: Recipe) -> String {
     }
 }
 
+/// The recipe line of a workshop page, for example "Makes 2 block from 1 stone".
+/// Casting takes magma and water beside the forge, so it has no count.
+fn recipe_text(product: &str, recipe: Recipe) -> String {
+    if recipe.input == sim::material::WATER {
+        return format!("Casts {product} from magma and water");
+    }
+    format!(
+        "Makes {product} from {} {}",
+        recipe.cost,
+        render::material_name(recipe.input)
+    )
+}
+
 /// What a piece costs, for example "2 stone or ore + 1 metal".
 fn cost_text(piece: Piece) -> String {
     let mechanism = matches!(piece, Piece::Mechanism(_)) && piece.item().is_some();

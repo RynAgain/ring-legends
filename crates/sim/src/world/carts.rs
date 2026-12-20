@@ -18,7 +18,15 @@ use std::collections::BTreeSet;
 
 use super::belts::BELT_SIDES;
 use super::{CitizenId, Furniture, Haul, World};
-use crate::{BodyPart, MaterialId, Pos, Wound};
+use crate::{BodyPart, Map, MaterialId, Pos, Wound, material};
+
+/// What placing a cart takes from the stockpiles; removing it gives this back.
+const CART_COST: &[(MaterialId, u16)] = &[(material::WOOD, 2), (material::METAL, 1)];
+
+/// Whether stepping from `from` to `to` rides a lift up or down a level.
+pub(super) fn is_lift_step(map: &Map, from: Pos, to: Pos) -> bool {
+    to.z != from.z && to.x == from.x && to.y == from.y && map.get(to).is_some_and(|t| t.lift())
+}
 
 /// Units one cart holds.
 pub const CART_CAPACITY: u16 = 10;
@@ -119,6 +127,13 @@ impl World {
         if !is_track(self.furniture.get(&at)) || self.carts.contains_key(&at) {
             return;
         }
+        if !self.can_afford_cart(CART_COST) {
+            return;
+        }
+        for &(material, n) in CART_COST {
+            self.take_goods(material, n);
+        }
+        self.goods_version += 1;
         let cart = Cart {
             material: 0,
             amount: 0,
@@ -130,12 +145,29 @@ impl World {
         self.carts.insert(at, cart);
     }
 
-    /// Gives a removed cart's goods back to the ground.
+    /// Whether stockpiles hold these goods, not counting what is reserved.
+    fn can_afford_cart(&self, cost: &[(MaterialId, u16)]) -> bool {
+        cost.iter().all(|&(material, n)| {
+            let free: u32 = self
+                .piles
+                .values()
+                .filter(|p| p.material == material)
+                .map(|p| u32::from(p.amount.saturating_sub(p.reserved)))
+                .sum();
+            free >= u32::from(n)
+        })
+    }
+
+    /// Gives a removed cart's goods and its cost back to the ground.
     fn drop_cart(&mut self, at: Pos) {
-        if let Some(cart) = self.carts.remove(&at)
-            && cart.amount > 0
-        {
+        let Some(cart) = self.carts.remove(&at) else {
+            return;
+        };
+        if cart.amount > 0 {
             self.drop_goods(at, cart.material, cart.amount);
+        }
+        for &(material, n) in CART_COST {
+            self.drop_goods(at, material, n);
         }
     }
 
