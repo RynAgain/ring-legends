@@ -47,6 +47,8 @@ use sim::{
 
 struct Args {
     seeds: u64,
+    /// The first seed; a run covers `first_seed..first_seed + seeds`.
+    first_seed: u64,
     ticks: u64,
     citizens: u32,
     animals: u32,
@@ -72,6 +74,7 @@ struct Args {
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         seeds: 8,
+        first_seed: 0,
         ticks: 20_000,
         citizens: 250,
         animals: 100,
@@ -94,6 +97,7 @@ fn parse_args() -> Result<Args, String> {
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
         let bad = || format!("bad value for {flag}: {value}");
         match flag.as_str() {
+            "--first-seed" => args.first_seed = value.parse().map_err(|_| bad())?,
             "--seeds" => args.seeds = value.parse().map_err(|_| bad())?,
             "--ticks" => args.ticks = value.parse().map_err(|_| bad())?,
             "--citizens" => args.citizens = value.parse().map_err(|_| bad())?,
@@ -1209,7 +1213,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }
@@ -1224,7 +1228,7 @@ fn main() -> ExitCode {
     let mut windows = String::from("seed,tick,p50_us,p99_us,max_us,citizens,animals,items,jobs\n");
     let mut saves = String::from("seed,tick,bytes,save_us,load_us\n");
     if args.siege {
-        for seed in 0..args.seeds {
+        for seed in args.first_seed..args.first_seed + args.seeds {
             if let Err(e) = siege_fort(seed, &args) {
                 println!("{seed:>4} FAILED: {e}");
                 failed = true;
@@ -1237,7 +1241,7 @@ fn main() -> ExitCode {
         };
     }
     if args.tall_fort {
-        for seed in 0..args.seeds {
+        for seed in args.first_seed..args.first_seed + args.seeds {
             if let Err(e) = tall_fort(seed, &args) {
                 println!("{seed:>4} FAILED: {e}");
                 failed = true;
@@ -1249,7 +1253,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         };
     }
-    for seed in 0..args.seeds {
+    for seed in args.first_seed..args.first_seed + args.seeds {
         match soak(seed, &args) {
             Ok(r) => {
                 windows.push_str(&r.windows);

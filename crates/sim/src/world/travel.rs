@@ -19,6 +19,8 @@ const DEFECTION_CHANCE: f32 = 0.06;
 /// Seasonal odds that a full town sends migrants; a town half full sends
 /// half as often.
 pub const MIGRANT_CHANCE: f32 = 0.25;
+/// Ticks between warming one more route.
+pub(super) const ROUTE_WARM_PERIOD: u64 = 8;
 /// A faction must stand at least this well with the colony to send them.
 pub const MIGRANT_STANDING: i8 = 11;
 /// Most people in one party of migrants.
@@ -29,6 +31,24 @@ pub const MIGRANT_GOODWILL: i8 = 5;
 impl World {
     pub fn parties(&self) -> &[Party] {
         &self.world_map.parties
+    }
+
+    /// Works out one route between a town and the colony's site every few
+    /// ticks, so the first season that sends parties finds them ready
+    /// instead of searching for all of them in one tick.
+    pub(super) fn warm_routes(&mut self) {
+        let towns = self.world_map.settlements.len();
+        if towns == 0 {
+            return;
+        }
+        let step = (self.tick / ROUTE_WARM_PERIOD) as usize;
+        let town = &self.world_map.settlements[step / 2 % towns];
+        let (town, site) = ((town.x, town.y), self.world_map.site);
+        let _ = if step.is_multiple_of(2) {
+            self.world_map.route(town, site)
+        } else {
+            self.world_map.route(site, town)
+        };
     }
 
     /// Each town whose faction is friendly may send families, a wave of
