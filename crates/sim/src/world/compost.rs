@@ -1082,4 +1082,459 @@ mod tests {
         w.bins.insert(at(9, 9), Bin::default());
         assert!(w.compost_consistent().is_err());
     }
+
+    fn plot(w: &mut World, p: Pos, fertilize: bool) {
+        w.farms.insert(
+            p,
+            Plot {
+                fertilize,
+                ..Plot::default()
+            },
+        );
+    }
+
+    fn scraps(w: &mut World, p: Pos, amount: u16, claimed: u16) {
+        w.scraps.insert(p, Scraps { amount, claimed });
+    }
+
+    #[test]
+    fn accessors_show_what_the_world_holds() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(3, 3), 2, 5);
+        bin(&mut w, at(6, 3), 1, 1);
+        scraps(&mut w, at(1, 1), 4, 0);
+        w.soil_orders.insert(at(2, 2), None);
+        assert_eq!(w.bins().len(), 2);
+        assert_eq!(w.scraps().len(), 1);
+        assert_eq!(w.soil_orders().len(), 1);
+        assert_eq!(w.compost_stock(), (3, 6));
+        plot(&mut w, at(8, 8), false);
+        w.farms.get_mut(&at(8, 8)).unwrap().fertilized_until = 150;
+        w.tick = 100;
+        assert_eq!(w.fertilized_left(at(8, 8)), 50);
+        assert_eq!(w.fertilized_left(at(9, 8)), 0);
+        w.tick = 200;
+        assert_eq!(w.fertilized_left(at(8, 8)), 0);
+    }
+
+    #[test]
+    fn only_a_compost_bin_piece_makes_a_bin() {
+        let mut w = testkit::hall();
+        w.add_bin(at(3, 3), Furniture::Bed);
+        assert!(w.bins.is_empty());
+        w.add_bin(at(3, 3), Furniture::CompostBin);
+        assert_eq!(w.bins.get(&at(3, 3)), Some(&Bin::default()));
+    }
+
+    #[test]
+    fn scraps_pile_up_only_with_a_bin_to_take_them() {
+        let mut w = testkit::hall();
+        w.leave_scraps(at(5, 5), 3);
+        assert!(w.scraps.is_empty());
+        bin(&mut w, at(3, 3), 0, 0);
+        w.leave_scraps(at(5, 5), 0);
+        assert!(w.scraps.is_empty());
+        w.leave_scraps(at(5, 5), 3);
+        w.leave_scraps(at(5, 5), 4);
+        assert_eq!(w.scraps.get(&at(5, 5)).unwrap().amount, 7);
+        w.leave_scraps(at(5, 5), u16::MAX);
+        assert_eq!(w.scraps.get(&at(5, 5)).unwrap().amount, u16::MAX);
+    }
+
+    #[test]
+    fn a_batch_turns_to_compost_on_the_third_day() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(3, 3), 1, 1);
+        w.bins.get_mut(&at(3, 3)).unwrap().rotted = 5;
+        w.bins.get_mut(&at(3, 3)).unwrap().started = 10;
+        w.tick = 10 + COMPOST_TICKS - 1;
+        w.age_bins();
+        assert_eq!(w.bins.get(&at(3, 3)).unwrap().rotted, 5);
+        w.tick = 10 + COMPOST_TICKS;
+        w.age_bins();
+        let b = w.bins.get(&at(3, 3)).unwrap();
+        assert_eq!((b.rotted, b.fertilizer, b.soil), (0, 4, 3));
+        w.age_bins();
+        assert_eq!(w.compost_stock(), (4, 3));
+    }
+
+    #[test]
+    fn fertilizing_orders_change_the_farms_version_only_when_they_flip() {
+        let mut w = testkit::hall();
+        plot(&mut w, at(5, 5), false);
+        plot(&mut w, at(6, 5), true);
+        let v = w.farms_version;
+        let both = Area::new(at(5, 5), at(6, 5));
+        w.set_fertilize(both, true);
+        assert!(w.farms.values().all(|p| p.fertilize));
+        assert_eq!(w.farms_version, v + 1);
+        w.set_fertilize(both, true);
+        assert_eq!(w.farms_version, v + 1);
+        w.set_fertilize(both, false);
+        assert!(w.farms.values().all(|p| !p.fertilize));
+        assert_eq!(w.farms_version, v + 3);
+        w.set_fertilize(Area::new(at(5, 5), at(5, 5)), true);
+        assert!(w.farms.get(&at(5, 5)).unwrap().fertilize);
+        assert!(!w.farms.get(&at(6, 5)).unwrap().fertilize);
+    }
+
+    #[test]
+    fn soil_orders_are_made_and_taken_back() {
+        let mut w = testkit::hall();
+        let v = w.farms_version;
+        let area = Area::new(at(5, 5), at(6, 5));
+        w.set_soil(area, true);
+        assert_eq!(w.soil_orders.len(), 2);
+        assert_eq!(w.farms_version, v + 2);
+        w.set_soil(area, true);
+        assert_eq!(w.farms_version, v + 2);
+        let c = worker(&mut w, 5, 4, Labors::ALL);
+        w.soil_orders.insert(at(5, 5), Some(c));
+        give(&mut w, c, job(CompostKind::Soil, at(3, 3), at(5, 5)));
+        bin(&mut w, at(3, 3), 0, 0);
+        w.set_soil(Area::new(at(5, 5), at(5, 5)), false);
+        assert!(!has_job(&w, c));
+        assert_eq!(w.soil_orders.len(), 1);
+        assert_eq!(w.farms_version, v + 3);
+        assert_eq!(w.bins.get(&at(3, 3)).unwrap().soil, 1);
+        w.set_soil(area, false);
+        assert!(w.soil_orders.is_empty());
+        assert_eq!(w.farms_version, v + 4);
+        w.set_soil(area, false);
+        assert_eq!(w.farms_version, v + 4);
+    }
+
+    #[test]
+    fn soil_goes_only_on_bare_revealed_stone_floor() {
+        let mut w = testkit::hall();
+        let p = at(5, 5);
+        assert!(w.soil_fits(p));
+        assert!(!w.soil_fits(at(5, 16)), "a wall");
+        assert!(!w.soil_fits(Pos::new(5, 5, Z + 3)), "open air");
+        w.map.set(
+            p,
+            Tile::new(material::SOIL, Shape::Floor).with_revealed(true),
+        );
+        assert!(!w.soil_fits(p), "soil already");
+        w.map.set(
+            p,
+            Tile::new(material::STONE, Shape::Floor).with_revealed(false),
+        );
+        assert!(!w.soil_fits(p), "hidden");
+        w.map.set(
+            p,
+            Tile::new(material::STONE, Shape::Floor).with_revealed(true),
+        );
+        assert!(w.soil_fits(p));
+        w.furniture.insert(p, Furniture::Bed);
+        assert!(!w.soil_fits(p));
+        w.furniture.clear();
+        w.sites.insert(
+            p,
+            crate::world::build::Site {
+                piece: crate::world::build::Piece::Stair,
+                delivered: Default::default(),
+                builder: None,
+                progress: 0,
+                item: None,
+            },
+        );
+        assert!(!w.soil_fits(p));
+    }
+
+    #[test]
+    fn the_nearest_bin_weighs_depth_and_breaks_ties_by_position() {
+        let mut w = testkit::hall();
+        let region = w.reach.region(&w.map, at(10, 5)).unwrap();
+        bin(&mut w, at(14, 5), 0, 0);
+        bin(&mut w, at(6, 5), 0, 0);
+        assert_eq!(w.nearest_bin(at(10, 5), region, |_| true), Some(at(6, 5)));
+        bin(&mut w, at(10, 8), 1, 0);
+        assert_eq!(w.nearest_bin(at(10, 5), region, |_| true), Some(at(10, 8)));
+        assert_eq!(w.nearest_bin(at(10, 5), region, |b| b.fertilizer > 5), None);
+        w.bins.clear();
+        bin(&mut w, at(10, 12), 0, 0);
+        bin(&mut w, at(15, 5), 0, 0);
+        let above = Pos::new(10, 5, Z + 1);
+        assert_eq!(w.nearest_bin(above, region, |_| true), Some(at(15, 5)));
+        assert_eq!(w.nearest_bin(at(10, 5), region, |_| true), Some(at(15, 5)));
+        assert_eq!(w.nearest_bin(at(10, 9), region, |_| true), Some(at(10, 12)));
+        assert_eq!(w.nearest_bin(at(10, 5), region + 1, |_| true), None);
+    }
+
+    #[test]
+    fn scraps_trips_take_the_free_units_up_to_a_load() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(20, 5), 0, 0);
+        let h = worker(&mut w, 5, 5, Labors::HAULING);
+        scraps(&mut w, at(6, 5), 25, 20);
+        w.assign_scraps();
+        let k = w.citizens.get(h).unwrap().compost.unwrap();
+        assert_eq!(
+            (k.kind, k.from, k.to, k.amount),
+            (CompostKind::Scraps, at(6, 5), at(20, 5), 5)
+        );
+        assert_eq!(w.scraps.get(&at(6, 5)).unwrap().claimed, 25);
+        assert!(!w.citizens.get(h).unwrap().path.is_empty() || at(6, 5) == at(5, 5));
+        let h2 = worker(&mut w, 5, 6, Labors::HAULING);
+        scraps(&mut w, at(6, 5), 25, 25);
+        scraps(&mut w, at(7, 5), 40, 0);
+        w.assign_scraps();
+        assert!(!has_job(&w, h2) || w.scraps.get(&at(7, 5)).unwrap().claimed == CARRY);
+        assert_eq!(w.scraps.get(&at(6, 5)).unwrap().claimed, 25);
+        assert_eq!(w.scraps.get(&at(7, 5)).unwrap().claimed, CARRY);
+        assert_eq!(w.citizens.get(h2).unwrap().compost.unwrap().amount, CARRY);
+    }
+
+    #[test]
+    fn nobody_without_the_hauling_labor_carries_scraps() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(20, 5), 0, 0);
+        let h = worker(&mut w, 5, 5, Labors::FARMING);
+        scraps(&mut w, at(6, 5), 3, 0);
+        w.assign_scraps();
+        assert!(!has_job(&w, h));
+    }
+
+    #[test]
+    fn fertilizing_waits_for_a_dry_plot_and_stock() {
+        let mut w = testkit::hall();
+        let f = worker(&mut w, 5, 5, Labors::FARMING);
+        plot(&mut w, at(8, 8), true);
+        bin(&mut w, at(20, 5), 0, 0);
+        w.assign_fertilizing();
+        assert!(!has_job(&w, f), "no fertilizer in the bin");
+        w.bins.get_mut(&at(20, 5)).unwrap().fertilizer = 2;
+        w.tick = 100;
+        w.farms.get_mut(&at(8, 8)).unwrap().fertilized_until = 101;
+        w.assign_fertilizing();
+        assert!(!has_job(&w, f), "still fertilized");
+        w.farms.get_mut(&at(8, 8)).unwrap().fertilized_until = 100;
+        w.farms.get_mut(&at(8, 8)).unwrap().farmer = Some(f);
+        w.assign_fertilizing();
+        assert!(!has_job(&w, f), "a farmer is on it");
+        w.farms.get_mut(&at(8, 8)).unwrap().farmer = None;
+        w.farms.get_mut(&at(8, 8)).unwrap().fertilize = false;
+        w.assign_fertilizing();
+        assert!(!has_job(&w, f), "not ordered");
+        w.farms.get_mut(&at(8, 8)).unwrap().fertilize = true;
+        w.assign_fertilizing();
+        let k = w.citizens.get(f).unwrap().compost.unwrap();
+        assert_eq!(
+            (k.kind, k.from, k.to),
+            (CompostKind::Fertilizer, at(20, 5), at(8, 8))
+        );
+        assert_eq!(w.bins.get(&at(20, 5)).unwrap().fertilizer, 1);
+        assert_eq!(w.farms.get(&at(8, 8)).unwrap().spreader, Some(f));
+        let g = worker(&mut w, 5, 6, Labors::FARMING);
+        w.assign_fertilizing();
+        assert!(!has_job(&w, g), "a spreader is already on it");
+    }
+
+    #[test]
+    fn soil_orders_that_no_longer_fit_are_struck_but_not_those_in_hand() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(20, 5), 0, 3);
+        let f = worker(&mut w, 5, 5, Labors::FARMING);
+        w.soil_orders.insert(at(8, 8), None);
+        w.soil_orders.insert(at(9, 8), None);
+        w.furniture.insert(at(9, 8), Furniture::Bed);
+        let v = w.farms_version;
+        w.assign_soil();
+        assert!(!w.soil_orders.contains_key(&at(9, 8)));
+        assert_eq!(w.soil_orders.get(&at(8, 8)), Some(&Some(f)));
+        assert_eq!(w.farms_version, v + 1);
+        assert_eq!(w.bins.get(&at(20, 5)).unwrap().soil, 2);
+        w.furniture.insert(at(8, 8), Furniture::Bed);
+        w.assign_soil();
+        assert!(
+            w.soil_orders.contains_key(&at(8, 8)),
+            "an errand is out for it"
+        );
+        assert_eq!(w.farms_version, v + 1);
+    }
+
+    #[test]
+    fn a_worker_off_the_pickup_gives_up_and_a_bad_pickup_gives_up() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(20, 5), 0, 0);
+        let c = worker(&mut w, 5, 5, Labors::ALL);
+        give(&mut w, c, job(CompostKind::Scraps, at(6, 5), at(20, 5)));
+        w.work_compost(c);
+        assert!(!has_job(&w, c), "not at the scraps");
+        give(&mut w, c, job(CompostKind::Scraps, at(5, 5), at(20, 5)));
+        w.work_compost(c);
+        assert!(!has_job(&w, c), "no scraps there");
+        give(&mut w, c, job(CompostKind::Fertilizer, at(5, 5), at(20, 5)));
+        w.work_compost(c);
+        assert!(!has_job(&w, c), "no bin there");
+    }
+
+    #[test]
+    fn picking_up_scraps_sets_off_for_the_bin() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(20, 5), 0, 0);
+        scraps(&mut w, at(5, 5), 6, 4);
+        let c = worker(&mut w, 5, 5, Labors::ALL);
+        give(
+            &mut w,
+            c,
+            Compost {
+                amount: 4,
+                ..job(CompostKind::Scraps, at(5, 5), at(20, 5))
+            },
+        );
+        w.work_compost(c);
+        let k = w.citizens.get(c).unwrap().compost.unwrap();
+        assert!(k.carrying);
+        assert!(!w.citizens.get(c).unwrap().path.is_empty());
+        assert_eq!(
+            w.scraps.get(&at(5, 5)),
+            Some(&Scraps {
+                amount: 2,
+                claimed: 0
+            })
+        );
+        let mut w2 = testkit::hall();
+        bin(&mut w2, at(20, 5), 0, 0);
+        scraps(&mut w2, at(5, 5), 4, 4);
+        let c = worker(&mut w2, 5, 5, Labors::ALL);
+        give(
+            &mut w2,
+            c,
+            Compost {
+                amount: 4,
+                ..job(CompostKind::Scraps, at(5, 5), at(20, 5))
+            },
+        );
+        w2.work_compost(c);
+        assert!(w2.scraps.is_empty());
+    }
+
+    #[test]
+    fn a_trip_with_no_way_to_the_bin_ends_with_the_scraps_lost() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(20, 5), 0, 0);
+        scraps(&mut w, at(5, 5), 4, 4);
+        for y in 0..16 {
+            w.map
+                .set(at(10, y), Tile::new(material::STONE, Shape::Wall));
+        }
+        let c = worker(&mut w, 5, 5, Labors::ALL);
+        give(
+            &mut w,
+            c,
+            Compost {
+                amount: 4,
+                ..job(CompostKind::Scraps, at(5, 5), at(20, 5))
+            },
+        );
+        w.work_compost(c);
+        assert!(!has_job(&w, c));
+        assert!(w.scraps.is_empty());
+        assert_eq!(w.bins.get(&at(20, 5)).unwrap().rotted, 0);
+    }
+
+    #[test]
+    fn a_carrier_off_the_dropoff_gives_up() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(20, 5), 0, 0);
+        let c = worker(&mut w, 5, 5, Labors::ALL);
+        give(
+            &mut w,
+            c,
+            carrying(CompostKind::Scraps, at(5, 5), at(20, 5)),
+        );
+        w.work_compost(c);
+        assert!(!has_job(&w, c));
+        assert_eq!(w.bins.get(&at(20, 5)).unwrap().rotted, 0);
+    }
+
+    #[test]
+    fn delivered_scraps_start_a_batch_and_join_a_running_one() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(20, 5), 0, 0);
+        let c = worker(&mut w, 20, 5, Labors::ALL);
+        let base = w.citizens.get(c).unwrap().clone();
+        w.tick = 500;
+        give(
+            &mut w,
+            c,
+            Compost {
+                amount: 3,
+                ..carrying(CompostKind::Scraps, at(5, 5), at(20, 5))
+            },
+        );
+        w.work_compost(c);
+        let b = *w.bins.get(&at(20, 5)).unwrap();
+        assert_eq!((b.rotted, b.started), (3, 500));
+        assert!(!has_job(&w, c));
+        assert!(practiced(&w, c, Labors::HAULING, &base));
+        w.tick = 900;
+        give(
+            &mut w,
+            c,
+            Compost {
+                amount: 4,
+                ..carrying(CompostKind::Scraps, at(5, 5), at(20, 5))
+            },
+        );
+        w.work_compost(c);
+        let b = *w.bins.get(&at(20, 5)).unwrap();
+        assert_eq!((b.rotted, b.started), (7, 500));
+        w.bins.clear();
+        give(
+            &mut w,
+            c,
+            carrying(CompostKind::Scraps, at(5, 5), at(20, 5)),
+        );
+        w.work_compost(c);
+        assert!(!has_job(&w, c));
+    }
+
+    #[test]
+    fn consistency_names_the_slip() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(20, 5), 0, 0);
+        let c = worker(&mut w, 5, 5, Labors::ALL);
+        give(
+            &mut w,
+            c,
+            carrying(CompostKind::Scraps, at(6, 5), at(20, 5)),
+        );
+        assert_eq!(w.compost_consistent(), Ok(()), "carrying needs no scraps");
+        give(&mut w, c, job(CompostKind::Scraps, at(6, 5), at(20, 5)));
+        assert_eq!(
+            w.compost_consistent(),
+            Err(at(5, 5)),
+            "fetching needs scraps"
+        );
+        scraps(&mut w, at(6, 5), 2, 1);
+        assert_eq!(w.compost_consistent(), Ok(()));
+        give(&mut w, c, job(CompostKind::Scraps, at(6, 5), at(21, 5)));
+        assert_eq!(w.compost_consistent(), Err(at(5, 5)), "no bin to take it");
+        w.scraps.clear();
+        give(&mut w, c, job(CompostKind::Soil, at(20, 5), at(8, 8)));
+        assert_eq!(w.compost_consistent(), Err(at(5, 5)), "no order");
+        w.soil_orders.insert(at(8, 8), Some(c));
+        assert_eq!(w.compost_consistent(), Ok(()));
+        give(&mut w, c, job(CompostKind::Soil, at(21, 5), at(8, 8)));
+        assert_eq!(
+            w.compost_consistent(),
+            Err(at(5, 5)),
+            "no bin to take it from"
+        );
+        w.soil_orders.clear();
+        give(&mut w, c, job(CompostKind::Soil, at(20, 5), at(8, 8)));
+        w.soil_orders.insert(at(8, 8), None);
+        assert_eq!(
+            w.compost_consistent(),
+            Err(at(5, 5)),
+            "ordered for someone else"
+        );
+        w.soil_orders.clear();
+        w.citizens.get_mut(c).unwrap().compost = None;
+        w.soil_orders.insert(at(8, 8), Some(c));
+        assert_eq!(w.compost_consistent(), Err(at(8, 8)));
+    }
 }
