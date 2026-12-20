@@ -445,7 +445,9 @@ mod tests {
 
     #[test]
     fn every_weight_is_exact() {
-        let weights = [3, 3, 1, -3, -2, -6, -2, -6, -2, -6, -3, -5, -2, 2, -2, -8, -12, -1, -1];
+        let weights = [
+            3, 3, 1, -3, -2, -6, -2, -6, -2, -6, -3, -5, -2, 2, -2, -8, -12, -1, -1,
+        ];
         for (k, w) in ALL.into_iter().zip(weights) {
             assert_eq!(k.weight(), w, "{k:?}");
         }
@@ -702,9 +704,18 @@ mod tests {
         put_bed(&mut w, Pos::new(0, 0, Z), Some(a));
         put_bed(&mut w, Pos::new(1, 0, Z), Some(a));
         put_bed(&mut w, Pos::new(2, 0, Z), None);
-        assert_eq!(w.sleep_thought(a, Pos::new(0, 0, Z)), ThoughtKind::SleptInOwnRoom);
-        assert_eq!(w.sleep_thought(b, Pos::new(1, 0, Z)), ThoughtKind::SleptInDormitory);
-        assert_eq!(w.sleep_thought(c, Pos::new(2, 0, Z)), ThoughtKind::SleptInDormitory);
+        assert_eq!(
+            w.sleep_thought(a, Pos::new(0, 0, Z)),
+            ThoughtKind::SleptInOwnRoom
+        );
+        assert_eq!(
+            w.sleep_thought(b, Pos::new(1, 0, Z)),
+            ThoughtKind::SleptInDormitory
+        );
+        assert_eq!(
+            w.sleep_thought(c, Pos::new(2, 0, Z)),
+            ThoughtKind::SleptInDormitory
+        );
         assert_eq!(w.sleep_thought(a, bare), ThoughtKind::SleptOnGround);
     }
 
@@ -724,7 +735,7 @@ mod tests {
         let far_x = testkit::citizen(&mut w, 33, 4);
         let near_x_back = testkit::citizen(&mut w, 8, 4);
         let far_x_back = testkit::citizen(&mut w, 7, 4);
-                let above = w.add_citizen(Pos::new(21, 4, Z + 1), None);
+        let above = w.add_citizen(Pos::new(21, 4, Z + 1), None);
         death_at(&mut w, dead, 20, 4, Z);
         w.think_from_events();
         let saw = |id| thoughts_of(&w, id) == [ThoughtKind::SawDeath];
@@ -782,9 +793,10 @@ mod tests {
             .unwrap()
             .bonds
             .shift(dead_person, crate::FRIEND_AT);
-        let other = folk.iter().skip(1).find(|(c, p)| {
-            *c != friend && !w.people.direct_kin(*p, dead_person)
-        });
+        let other = folk
+            .iter()
+            .skip(1)
+            .find(|(c, p)| *c != friend && !w.people.direct_kin(*p, dead_person));
         death_at(&mut w, dead, 0, 0, Z);
         w.think_from_events();
         assert_eq!(thoughts_of(&w, friend), [ThoughtKind::FriendDied]);
@@ -847,7 +859,11 @@ mod tests {
         w.people.year = w.people.get(p).born;
         assert_eq!(w.stage_of(a), LifeStage::Baby);
         let critical = Need::Hunger.def().critical;
-        w.citizens.get_mut(a).unwrap().needs.set(Need::Hunger, critical);
+        w.citizens
+            .get_mut(a)
+            .unwrap()
+            .needs
+            .set(Need::Hunger, critical);
         w.tick = 11;
         w.update_mood();
         assert!(thoughts_of(&w, a).is_empty());

@@ -153,9 +153,7 @@ impl World {
             Lean::Cold => -1,
             Lean::Neutral => 0,
         };
-        let pair = u64::from(a.person.min(b.person)) << 32 | u64::from(a.person.max(b.person));
-        let mut rng = Rng::mixed(now ^ BOND_SALT ^ pair.rotate_left(11));
-        let chat = a.idle && b.idle && rng.chance(0.3);
+        let chat = a.idle && b.idle && chat_roll(now, a.person, b.person);
         if chat {
             by += match lean {
                 Lean::Friendly => CHAT_STEP,
@@ -224,19 +222,368 @@ impl World {
     }
 }
 
-/// Sociable pairs lean friendly and hot-tempered ones cold.
-fn lean_of(a: &Near, b: &Near) -> Lean {
+/// One number for a pair, the same whichever way round.
+fn pair_key(a: PersonId, b: PersonId) -> u64 {
+    (u64::from(a.min(b)) << 32) + u64::from(a.max(b))
+}
+
+/// Whether a pair that has the time chats at `now`.
+fn chat_roll(now: u64, a: PersonId, b: PersonId) -> bool {
+    let mut rng = Rng::mixed(now ^ BOND_SALT ^ pair_key(a, b).rotate_left(11));
+    rng.chance(0.3)
+}
+
+/// Out of 100, the odds a pair leans friendly and the odds it leans cold.
+fn lean_odds(a: &Near, b: &Near) -> (i32, i32) {
     let sociable = (a.sociability + b.sociability) / 2 - 10;
     let temper = a.temper.max(b.temper) - 10;
     let friendly = (30 + 4 * sociable - 2 * temper).clamp(5, 80);
     let cold = (8 + 3 * temper - 2 * sociable).clamp(2, 40);
-    let pair = u64::from(a.person.min(b.person)) << 32 | u64::from(a.person.max(b.person));
-    let roll = Rng::mixed(pair ^ BOND_SALT).range_i32(0, 100);
+    (friendly, cold)
+}
+
+/// Where a roll of 0 to 99 lands among the odds.
+fn lean_at(roll: i32, friendly: i32, cold: i32) -> Lean {
     if roll < friendly {
         Lean::Friendly
     } else if roll < friendly + cold {
         Lean::Cold
     } else {
         Lean::Neutral
+    }
+}
+
+/// The pair's own roll, 0 to 99.
+fn lean_roll(a: PersonId, b: PersonId) -> i32 {
+    Rng::mixed(pair_key(a, b) ^ BOND_SALT).range_i32(0, 100)
+}
+
+/// Sociable pairs lean friendly and hot-tempered ones cold.
+fn lean_of(a: &Near, b: &Near) -> Lean {
+    let (friendly, cold) = lean_odds(a, b);
+    lean_at(lean_roll(a.person, b.person), friendly, cold)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testkit::{self, Z};
+    use super::*;
+    use crate::{Mind, Need};
+
+    #[test]
+    fn friends_and_rivals_start_at_their_marks() {
+        let b = |other, score| Bond { other, score };
+        let bonds = Bonds {
+            list: vec![
+                b(1, FRIEND_AT),
+                b(2, FRIEND_AT - 1),
+                b(3, RIVAL_AT),
+                b(4, RIVAL_AT + 1),
+            ],
+        };
+        assert_eq!(bonds.friends().collect::<Vec<_>>(), [1]);
+        assert_eq!(bonds.rivals().collect::<Vec<_>>(), [3]);
+        assert_eq!(bonds.score(2), FRIEND_AT - 1);
+        assert_eq!(bonds.score(9), 0);
+    }
+
+    fn near(person: PersonId, sociability: i32, temper: i32) -> Near {
+        let mut w = testkit::hall();
+        Near {
+            cid: testkit::citizen(&mut w, 0, 0),
+            person,
+            pos: Pos::new(0, 0, Z),
+            idle: true,
+            sociability,
+            temper,
+        }
+    }
+
+    #[test]
+    fn odds_follow_sociability_and_the_hotter_temper() {
+        let odds = |sa, sb, ta, tb| lean_odds(&near(0, sa, ta), &near(1, sb, tb));
+        assert_eq!(odds(10, 10, 10, 10), (30, 8));
+        assert_eq!(odds(11, 10, 10, 10), (30, 8));
+        assert_eq!(odds(12, 10, 10, 10), (34, 6));
+        assert_eq!(odds(13, 10, 10, 10), (34, 6));
+        assert_eq!(odds(14, 16, 10, 10), (50, 2));
+        assert_eq!(odds(20, 20, 10, 10), (70, 2));
+        assert_eq!(odds(1, 1, 10, 10), (5, 26));
+        assert_eq!(odds(10, 10, 15, 3), (20, 23));
+        assert_eq!(odds(10, 10, 3, 15), (20, 23));
+        assert_eq!(odds(10, 10, 20, 1), (10, 38));
+        assert_eq!(odds(10, 10, 1, 1), (48, 2));
+        assert_eq!(odds(20, 20, 1, 1), (80, 2));
+        assert_eq!(odds(1, 1, 20, 20), (5, 40));
+        assert_eq!(odds(20, 20, 20, 20), (50, 18));
+        assert_eq!(odds(14, 14, 14, 14), (38, 12));
+        assert_eq!(odds(18, 6, 6, 12), (34, 10));
+    }
+
+    #[test]
+    fn rolls_land_on_the_right_lean() {
+        assert!(lean_at(0, 5, 2) == Lean::Friendly);
+        assert!(lean_at(4, 5, 2) == Lean::Friendly);
+        assert!(lean_at(5, 5, 2) == Lean::Cold);
+        assert!(lean_at(6, 5, 2) == Lean::Cold);
+        assert!(lean_at(7, 5, 2) == Lean::Neutral);
+        assert!(lean_at(99, 5, 2) == Lean::Neutral);
+    }
+
+    #[test]
+    fn a_pair_has_one_key_whichever_way_round() {
+        assert_eq!(pair_key(3, 9), pair_key(9, 3));
+        assert_eq!(pair_key(3, 9), (3 << 32) + 9);
+        assert_ne!(pair_key(3, 9), pair_key(3, 10));
+        assert_ne!(pair_key(3, 9), pair_key(4, 9));
+    }
+
+    const GOLDEN_ROLLS: [i32; 7] = [88, 88, 89, 55, 78, 34, 5];
+    const GOLDEN_CHATS: [bool; 40] = [
+        false, false, true, false, false, false, false, true, false, true, false, false, false,
+        false, false, false, true, true, true, false, true, true, false, false, true, true, false,
+        false, false, false, false, true, true, false, false, true, false, false, false, false,
+    ];
+
+    #[test]
+    fn pair_rolls_are_fixed() {
+        let rolls: Vec<i32> = [
+            (0, 1),
+            (1, 0),
+            (2, 5),
+            (3, 100),
+            (40, 41),
+            (7, 8),
+            (9, 70000),
+        ]
+        .iter()
+        .map(|&(a, b)| lean_roll(a, b))
+        .collect();
+        assert_eq!(rolls, GOLDEN_ROLLS);
+        let chats: Vec<bool> = (0..40)
+            .map(|i| chat_roll(i * 7919, (i % 5) as PersonId, (i % 3 + 5) as PersonId))
+            .collect();
+        assert_eq!(chats, GOLDEN_CHATS);
+    }
+
+    fn plain_folk(w: &mut World, at: &[(i32, i32, i32, PersonId)]) -> Vec<CitizenId> {
+        w.people = crate::Register::lineage(7, 1);
+        at.iter()
+            .map(|&(x, y, z, p)| {
+                let id = w.add_citizen(Pos::new(x, y, z), Some(p));
+                w.citizens.get_mut(id).unwrap().mind = Mind::plain();
+                id
+            })
+            .collect()
+    }
+
+    fn lean_between(want: Lean) -> (PersonId, PersonId) {
+        for a in 0..60 {
+            for b in a + 1..60 {
+                if lean_of(&near(a, 10, 10), &near(b, 10, 10)) == want {
+                    return (a, b);
+                }
+            }
+        }
+        panic!("no such pair");
+    }
+
+    fn tick_where(chat: bool, a: PersonId, b: PersonId) -> u64 {
+        (0..500).find(|&t| chat_roll(t, a, b) == chat).unwrap()
+    }
+
+    fn score(w: &World, id: CitizenId, other: PersonId) -> i16 {
+        w.citizens.get(id).unwrap().bonds.score(other)
+    }
+
+    #[test]
+    fn a_friendly_pair_in_range_grows_a_bond() {
+        let (p, q) = lean_between(Lean::Friendly);
+        for (dx, dy, near) in [
+            (4, 0, true),
+            (5, 0, false),
+            (0, 4, true),
+            (0, 5, false),
+            (-4, 0, true),
+            (0, -5, false),
+        ] {
+            let mut w = testkit::hall();
+            let ids = plain_folk(&mut w, &[(10, 8, Z, p), (10 + dx, 8 + dy, Z, q)]);
+            w.tick = tick_where(false, p, q);
+            w.update_bonds();
+            let got = (score(&w, ids[0], q), score(&w, ids[1], p));
+            assert_eq!(got, if near { (1, 1) } else { (0, 0) }, "{dx} {dy}");
+        }
+    }
+
+    #[test]
+    fn a_pair_bonds_once_and_never_with_itself() {
+        let (p, q) = lean_between(Lean::Friendly);
+        let mut w = testkit::hall();
+        let ids = plain_folk(&mut w, &[(10, 8, Z, p), (11, 8, Z, q)]);
+        w.tick = tick_where(false, p, q);
+        w.update_bonds();
+        for id in ids {
+            assert_eq!(w.citizens.get(id).unwrap().bonds.list.len(), 1);
+        }
+    }
+
+    #[test]
+    fn levels_apart_do_not_bond() {
+        let (p, q) = lean_between(Lean::Friendly);
+        let mut w = testkit::hall();
+        let ids = plain_folk(&mut w, &[(10, 8, Z, p), (10, 8, Z + 1, q)]);
+        w.update_bonds();
+        assert_eq!(score(&w, ids[0], q), 0);
+    }
+
+    #[test]
+    fn cold_pairs_drift_apart_and_neutral_ones_stay_clear() {
+        let (p, q) = lean_between(Lean::Cold);
+        let mut w = testkit::hall();
+        let ids = plain_folk(&mut w, &[(10, 8, Z, p), (11, 8, Z, q)]);
+        w.tick = tick_where(false, p, q);
+        w.update_bonds();
+        assert_eq!(score(&w, ids[0], q), -1);
+        let (p, q) = lean_between(Lean::Neutral);
+        let mut w = testkit::hall();
+        let ids = plain_folk(&mut w, &[(10, 8, Z, p), (11, 8, Z, q)]);
+        w.tick = tick_where(false, p, q);
+        w.update_bonds();
+        assert!(w.citizens.get(ids[0]).unwrap().bonds.list.is_empty());
+        assert!(w.citizens.get(ids[1]).unwrap().bonds.list.is_empty());
+    }
+
+    #[test]
+    fn idle_pairs_chat_and_busy_ones_do_not() {
+        for (lean, plain, chatty) in [
+            (Lean::Friendly, 1, 1 + CHAT_STEP),
+            (Lean::Cold, -1, -1 - CHAT_STEP),
+            (Lean::Neutral, 0, 1),
+        ] {
+            let (p, q) = lean_between(lean);
+            let tick = tick_where(true, p, q);
+            for (a_busy, b_busy) in [(false, false), (true, false), (false, true), (true, true)] {
+                let mut w = testkit::hall();
+                let ids = plain_folk(&mut w, &[(10, 8, Z, p), (11, 8, Z, q)]);
+                w.citizens.get_mut(ids[0]).unwrap().feelings.sulk = a_busy as u16;
+                w.citizens.get_mut(ids[1]).unwrap().feelings.sulk = b_busy as u16;
+                w.tick = tick;
+                w.update_bonds();
+                let want = if a_busy || b_busy { plain } else { chatty };
+                assert_eq!(score(&w, ids[0], q), want);
+                assert_eq!(score(&w, ids[1], p), want);
+            }
+        }
+    }
+
+    #[test]
+    fn babies_sleepers_and_the_unregistered_do_not_bond() {
+        let (p, q) = lean_between(Lean::Friendly);
+        let tick = tick_where(false, p, q);
+        let mut w = testkit::hall();
+        let ids = plain_folk(&mut w, &[(10, 8, Z, p), (11, 8, Z, q)]);
+        let loner = testkit::citizen(&mut w, 12, 8);
+        w.tick = tick;
+        w.citizens.get_mut(ids[1]).unwrap().errand = Some(crate::world::Errand {
+            need: Need::Sleep,
+            at: Pos::new(11, 8, Z),
+        });
+        w.update_bonds();
+        assert_eq!(score(&w, ids[0], q), 0);
+        assert!(w.citizens.get(loner).unwrap().bonds.list.is_empty());
+
+        let mut w = testkit::hall();
+        let ids = plain_folk(&mut w, &[(10, 8, Z, p), (11, 8, Z, q)]);
+        w.tick = tick;
+        w.people.year = w.people.get(q).born;
+        assert_eq!(w.stage_of(ids[1]), LifeStage::Baby);
+        w.update_bonds();
+        assert_eq!(score(&w, ids[0], q), 0);
+    }
+
+    #[test]
+    fn rivals_grate_and_friends_cheer_only_while_chatting() {
+        let mut w = testkit::hall();
+        let ids = plain_folk(&mut w, &[(10, 8, Z, 0)]);
+        let id = ids[0];
+        let thoughts = |w: &World| {
+            let t: Vec<_> = w
+                .citizens
+                .get(id)
+                .unwrap()
+                .feelings
+                .thoughts
+                .iter()
+                .map(|t| t.kind)
+                .collect();
+            t
+        };
+        let set = |w: &mut World, score: i16| {
+            let c = w.citizens.get_mut(id).unwrap();
+            c.bonds = Bonds::default();
+            c.bonds.shift(5, score);
+            c.feelings = Default::default();
+        };
+        for (score, chat, want) in [
+            (RIVAL_AT, false, vec![ThoughtKind::RivalNearby]),
+            (RIVAL_AT, true, vec![ThoughtKind::RivalNearby]),
+            (RIVAL_AT + 1, true, vec![]),
+            (FRIEND_AT, true, vec![ThoughtKind::TalkedWithFriend]),
+            (FRIEND_AT, false, vec![]),
+            (FRIEND_AT - 1, true, vec![]),
+        ] {
+            set(&mut w, score);
+            w.bond_thoughts(id, 5, chat);
+            assert_eq!(thoughts(&w), want, "{score} {chat}");
+        }
+    }
+
+    #[test]
+    fn grief_goes_to_kin_then_friends() {
+        let mut w = testkit::hall();
+        let ids = plain_folk(&mut w, &[(10, 8, Z, 0)]);
+        let id = ids[0];
+        let kin = (1..60).find(|&p| w.people.direct_kin(0, p)).unwrap();
+        let other = (1..60).find(|&p| !w.people.direct_kin(0, p)).unwrap();
+        assert_eq!(w.grief_for(id, kin), Some(ThoughtKind::KinDied));
+        assert_eq!(w.grief_for(id, other), None);
+        let c = w.citizens.get_mut(id).unwrap();
+        c.bonds.shift(other, FRIEND_AT - 1);
+        assert_eq!(w.grief_for(id, other), None);
+        let c = w.citizens.get_mut(id).unwrap();
+        c.bonds.shift(other, 1);
+        assert_eq!(w.grief_for(id, other), Some(ThoughtKind::FriendDied));
+        let loner = testkit::citizen(&mut w, 12, 8);
+        assert_eq!(w.grief_for(loner, kin), None);
+    }
+
+    #[test]
+    fn the_dead_are_forgotten_by_everyone() {
+        let mut w = testkit::hall();
+        let ids = plain_folk(&mut w, &[(10, 8, Z, 0), (11, 8, Z, 1), (12, 8, Z, 2)]);
+        for id in &ids {
+            let c = w.citizens.get_mut(*id).unwrap();
+            c.bonds.shift(7, 5);
+            c.bonds.shift(8, 5);
+        }
+        w.forget_dead(7);
+        for id in ids {
+            let bonds = &w.citizens.get(id).unwrap().bonds;
+            assert_eq!((bonds.score(7), bonds.score(8)), (0, 5));
+        }
+    }
+
+    #[test]
+    fn friends_in_the_pool_are_named_for_the_right_person() {
+        let mut w = testkit::hall();
+        let ids = plain_folk(&mut w, &[(10, 8, Z, 0), (11, 8, Z, 1)]);
+        let me = w.citizens.get_mut(ids[0]).unwrap();
+        me.bonds.shift(20, FRIEND_AT);
+        me.bonds.shift(21, FRIEND_AT - 1);
+        me.bonds.shift(22, FRIEND_AT);
+        assert_eq!(w.friends_in(0, &[20, 21]), [20]);
+        assert!(w.friends_in(1, &[20, 21]).is_empty());
+        assert!(w.friends_in(9, &[20, 21]).is_empty());
     }
 }
