@@ -4,7 +4,7 @@ A colony simulation game in a living, simulated world, written in Rust. Run a se
 
 Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
 
-> **Status: early development.** The colony loop, the living world and the first parts of society are in, and the game runs. It is not yet a finished game: M2 to M8 are done (society, books and knowledge, squads, raids and sieges, machines and fluids), but artifacts and magic are not, and save formats change often (save version 37). The current version is 0.4.0; 0.5.0 (M8) is pending release. See [In development](#in-development) for what is still to come and [Roadmap](#roadmap).
+> **Status: early development.** The colony loop, the living world, society, books and knowledge, war, machines and fluids are in (M2 to M8), and artifacts and magic (M9) are built but still being checked. The game runs, but it is not yet a finished game, and save formats change often (save version 37). The latest release is 0.2.0; 0.3.0 is being checked. See [In development](#in-development) for what is still to come and [Roadmap](#roadmap).
 
 ## Why another colony game?
 
@@ -40,14 +40,17 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 - **War (M7):** squads (`7`) with arms, armour, drill at a barracks and an archery range, orders and stations, an alert with levels, fighting by body part with weapons and shields, siege armies that dig or climb, ballistae and catapults, missions to other towns (`8`), wars and tribute, and a storyteller (Menu, Storyteller; also chosen when founding) that spends a threat budget so raids, sieges and sneaks come at a pace set by difficulty.
 - **Machines and fluids (M8):** power from water wheels, windmills and treadmills along axles and gears to motors, pumps and screw pumps (which lift water to cisterns), bellows, millstones, querns, saws and trip hammers; belts and chutes that carry goods (turned with `R` while the belt tool is held), warehouses (a zone with a goods filter and a priority), lifts between levels, tracks, motor tracks and carts; pressure with plumbing, floodgates, grates, doors and hatches; logic with levers, pressure plates and stockpile, enemy and water sensors; cage, stone-fall and weapon traps; and heat that rots food, evaporates water and casts metal. Click a machine for its page: what it carries, why it stalls, and its buttons.
 - **Auto fort and needs planner (M3b):** a Needs panel (`0`) that counts beds, food, drink, seats, stores, workshops, power and water against the colony and says what is short, each with a Fix button that previews what the auto fort would do and lets you Accept or Cancel; the Auto fort panel (`'`, or Menu) with presets (Manual, Advisor, Architect, Overseer, Full auto) and a level 0 to 3 for each of its parts (layout, dig, mining, zones, jobs, production, food, clothing, bedroom quality, housing, machines): level 1 only advises, level 2 queues changes to Accept or Reject, level 3 does them and logs them with an Undo, and each part can be limited to a dragged area. Hand-made plans are left alone. Also roles with bulk edits (`9`), a Housing panel (`;`) with ranked rules and the moves they would make, districts (burrows) with housing and spare beds, a Smooth tool for rough stone, clothes that wear out and are replaced, seats for diners, Fill area to pack copies of a stamp into a box, a sort by attention in the citizen and work lists, megafauna that arrive, hunts and can be tamed, and the One Ring in the history from year 0.
+- **Artifacts and magic (M9, being checked):** one in thirty is born with the gift; four schools (Embers, Deepstone, Wardings, Rot) of five spells each, cast from a Spells panel that shows charge, strain and risk before the click; ley charge per region, strain and corruption; spells learned from a teacher or an arcane book; magic items forged in four material tiers; history's artifacts reach the colony through scholars, raiders and ruins, gain legend and are identified in a library; strange moods that make named masterworks; The One as a real ring that lifts a skill and slowly breaks its wearer, Keepers and the order of master wizards; curses (werebeast, vampire, necromancer, undead), Rot thralls and the Wardings cure; and realms that hear where the ring is send envoys, thieves or armies for it.
+- **Tools and labors:** miners need a pick and woodcutters an axe (the card says when none is free); Smithing and Medicine are labors of their own.
+- **Goblins:** warrens breed fast and spread camps, and the other folk hunt them to keep them in check.
 - **Minds:** attributes, moods, thoughts and stress, and relationships between citizens.
-- **Saves:** quicksave, autosave and load, by world and colony.
+- **Saves:** quicksave, autosave and load, by world and colony, and a Worlds screen on the title to open or delete a world or a save.
 
 ## In development
 
 Not built yet:
 
-- **Artifacts and magic:** learned magic, forging tiers, The One (M9).
+- **Artifacts and magic (M9):** built; its checks (milestone tests, soak with magic, docs) are still to do.
 - **Polish** (M10).
 
 ## Roadmap
