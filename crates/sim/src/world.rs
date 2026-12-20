@@ -2443,7 +2443,7 @@ impl World {
         h.write(self.world_map.first_elven_king.map_or(u64::MAX, u64::from));
         h.write(self.people.ring.map_or(u64::MAX, u64::from));
         h.write(u64::from(self.people.ring_lost));
-        h.write(self.people.ring_at.map_or(u64::MAX, |s| u64::from(s)));
+        h.write(self.people.ring_at.map_or(u64::MAX, u64::from));
         h.write(u64::from(self.people.ring_colony));
         for faction in &self.world_map.factions {
             h.write(faction.ruler.map_or(u64::MAX, u64::from));

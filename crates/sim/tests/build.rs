@@ -360,12 +360,12 @@ fn a_wall_that_would_shut_its_builder_in_is_not_raised() {
     let mut w = World::new(map);
     w.submit(Command::SpawnCitizen { at });
     w.submit(Command::AddItem {
-        at: at,
+        at,
         kind: sim::ItemKind::Pick,
         material: sim::material::STONE,
     });
     w.submit(Command::AddItem {
-        at: at,
+        at,
         kind: sim::ItemKind::Axe,
         material: sim::material::STONE,
     });

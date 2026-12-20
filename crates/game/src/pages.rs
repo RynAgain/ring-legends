@@ -576,7 +576,7 @@ fn recipe_rows(shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
             };
             let label = format!("{mark}{} <- {from}", product_text(recipe));
             let action =
-                (recipes.len() > 1).then(|| Action::Shop(at, ShopEdit::SetRecipe(i as u8)));
+                (recipes.len() > 1).then_some(Action::Shop(at, ShopEdit::SetRecipe(i as u8)));
             vec![(action, label)]
         })
         .collect()

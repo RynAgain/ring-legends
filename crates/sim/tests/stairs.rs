@@ -620,12 +620,12 @@ fn two_citizens_cross_on_a_one_tile_stairwell_without_blocking() {
     for at in [Pos::new(1, 0, FLOOR), Pos::new(5, 0, FLOOR + 1)] {
         w.submit(Command::SpawnCitizen { at });
         w.submit(Command::AddItem {
-            at: at,
+            at,
             kind: sim::ItemKind::Pick,
             material: sim::material::STONE,
         });
         w.submit(Command::AddItem {
-            at: at,
+            at,
             kind: sim::ItemKind::Axe,
             material: sim::material::STONE,
         });

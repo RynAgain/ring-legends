@@ -196,7 +196,7 @@ impl World {
     /// is brought to the library, or failing that the tavern.
     pub(super) fn search_ruins(&mut self) {
         let mut rng = Rng::mixed(self.tick ^ RUIN_SALT);
-        if rng.next_u64() % RUIN_ONE_IN != 0 {
+        if !rng.next_u64().is_multiple_of(RUIN_ONE_IN) {
             return;
         }
         let site = self.world_map.site;
@@ -345,7 +345,7 @@ impl World {
             })
             .collect();
         for (citizen, person, level) in moved {
-            if rng.next_u64() % INSPIRE_ONE_IN != 0 {
+            if !rng.next_u64().is_multiple_of(INSPIRE_ONE_IN) {
                 continue;
             }
             let material = Self::inspired_material(level, &mut rng);

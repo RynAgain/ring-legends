@@ -1159,10 +1159,10 @@ impl Entry {
                 .link("colony", Subject::Colony)
                 .text("."),
             Happened::ColonyCursed { person, curse } => line.person(names, person, None).text(
-                &format!("joined the colony under the {} curse.", curse.name()),
+                format!("joined the colony under the {} curse.", curse.name()),
             ),
             Happened::ColonyCurseLifted { person, curse } => line.person(names, person, None).text(
-                &format!("was freed of the {} curse by Wardings.", curse.name()),
+                format!("was freed of the {} curse by Wardings.", curse.name()),
             ),
             Happened::ColonyThrall { person } => line
                 .person(names, person, None)

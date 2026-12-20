@@ -152,7 +152,7 @@ impl Pressure {
 pub fn curse_of(world_seed: u64, person: PersonId) -> Option<CurseKind> {
     let mut rng = Rng::mixed(world_seed ^ u64::from(person).rotate_left(29) ^ CURSE_SALT);
     let roll = rng.next_u64();
-    if roll % CURSED_ONE_IN != 0 {
+    if !roll.is_multiple_of(CURSED_ONE_IN) {
         return None;
     }
     Some(match (roll >> 16) % 8 {
@@ -327,7 +327,7 @@ impl World {
     /// The daily pass: curses age, corruption grows and wastes, thralls
     /// rot away, and each week neighbours weigh the colony's magic.
     pub(super) fn run_curses(&mut self) {
-        let weekday = self.tick / DAY_TICKS % WEEK_DAYS == 0;
+        let weekday = (self.tick / DAY_TICKS).is_multiple_of(WEEK_DAYS);
         let mut wasting = Vec::new();
         let mut crumbled = Vec::new();
         for index in 0..self.citizens.slot_count() {

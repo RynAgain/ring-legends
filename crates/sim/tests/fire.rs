@@ -180,12 +180,12 @@ fn a_citizen_walled_in_with_a_fire_burns_to_death() {
     });
     w.submit(Command::SpawnCitizen { at });
     w.submit(Command::AddItem {
-        at: at,
+        at,
         kind: sim::ItemKind::Pick,
         material: sim::material::STONE,
     });
     w.submit(Command::AddItem {
-        at: at,
+        at,
         kind: sim::ItemKind::Axe,
         material: sim::material::STONE,
     });
@@ -214,12 +214,12 @@ fn a_citizen_out_of_the_flames_heals() {
     let at = Pos::new(8, 8, Z);
     w.submit(Command::SpawnCitizen { at });
     w.submit(Command::AddItem {
-        at: at,
+        at,
         kind: sim::ItemKind::Pick,
         material: sim::material::STONE,
     });
     w.submit(Command::AddItem {
-        at: at,
+        at,
         kind: sim::ItemKind::Axe,
         material: sim::material::STONE,
     });
@@ -275,12 +275,12 @@ fn burns_are_in_the_hash() {
     let at = Pos::new(8, 8, Z);
     a.submit(Command::SpawnCitizen { at });
     a.submit(Command::AddItem {
-        at: at,
+        at,
         kind: sim::ItemKind::Pick,
         material: sim::material::STONE,
     });
     a.submit(Command::AddItem {
-        at: at,
+        at,
         kind: sim::ItemKind::Axe,
         material: sim::material::STONE,
     });
@@ -334,12 +334,12 @@ fn walled_in_with_a_bed(at: Pos) -> World {
     });
     w.submit(Command::SpawnCitizen { at });
     w.submit(Command::AddItem {
-        at: at,
+        at,
         kind: sim::ItemKind::Pick,
         material: sim::material::STONE,
     });
     w.submit(Command::AddItem {
-        at: at,
+        at,
         kind: sim::ItemKind::Axe,
         material: sim::material::STONE,
     });

@@ -95,7 +95,7 @@ impl Register {
             return;
         }
         for master in alive {
-            if rng.next_u64() % one_in != 0 {
+            if !rng.next_u64().is_multiple_of(one_in) {
                 continue;
             }
             let top: Vec<PersonId> = self

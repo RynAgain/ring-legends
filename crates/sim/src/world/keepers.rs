@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 pub(super) const ORDER_PERIOD: u64 = DAY_TICKS;
 pub(super) const ORDER_BEAT: u64 = 61;
 /// A master names a new master one day in this many.
-const NAMING_ONE_IN: u64 = 8 * DAYS_PER_YEAR as u64;
+const NAMING_ONE_IN: u64 = 8 * DAYS_PER_YEAR;
 /// Ticks between a Keeper's books.
 pub(super) const KEEPER_PERIOD: u64 = 4 * DAY_TICKS;
 pub(super) const KEEPER_BEAT: u64 = 43;
@@ -74,9 +74,8 @@ impl World {
         let levels: BTreeMap<PersonId, u8> = self
             .citizens
             .iter()
-            .filter_map(|(id, c)| {
-                Some((c.person?, c.skills.arcane())).filter(|_| self.has_aptitude(id))
-            })
+            .filter(|&(id, _)| self.has_aptitude(id))
+            .filter_map(|(_, c)| Some((c.person?, c.skills.arcane())))
             .collect();
         let mut rng = Rng::mixed(self.tick ^ ORDER_SALT);
         self.people.keep_order(&mut rng, NAMING_ONE_IN, &|reg, id| {

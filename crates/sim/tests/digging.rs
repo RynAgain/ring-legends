@@ -259,12 +259,12 @@ fn spawning_inside_rock_is_rejected() {
     let at = Pos::new(1, 1, SURFACE - 1);
     w.submit(Command::SpawnCitizen { at });
     w.submit(Command::AddItem {
-        at: at,
+        at,
         kind: sim::ItemKind::Pick,
         material: sim::material::STONE,
     });
     w.submit(Command::AddItem {
-        at: at,
+        at,
         kind: sim::ItemKind::Axe,
         material: sim::material::STONE,
     });
@@ -941,12 +941,12 @@ fn a_hauler_standing_on_goods_takes_them_without_moving() {
     let at = Pos::new(3, 3, SURFACE);
     w.submit(Command::SpawnCitizen { at });
     w.submit(Command::AddItem {
-        at: at,
+        at,
         kind: sim::ItemKind::Pick,
         material: sim::material::STONE,
     });
     w.submit(Command::AddItem {
-        at: at,
+        at,
         kind: sim::ItemKind::Axe,
         material: sim::material::STONE,
     });

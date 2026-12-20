@@ -79,7 +79,7 @@ pub enum CastBlock {
 /// seed alone, so the same for colonists, migrants and history figures.
 pub fn has_aptitude(world_seed: u64, person: PersonId) -> bool {
     let mut rng = Rng::mixed(world_seed ^ u64::from(person).rotate_left(33) ^ APTITUDE_SALT);
-    rng.next_u64() % APTITUDE_ONE_IN == 0
+    rng.next_u64().is_multiple_of(APTITUDE_ONE_IN)
 }
 
 /// Every reason `skills` cannot cast `school`; empty means it can.
