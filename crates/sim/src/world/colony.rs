@@ -376,3 +376,18 @@ impl World {
         self.events.push(Event::SettlersArrived { at, count });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_speed_leans_on_strength_or_focus() {
+        assert_eq!(leans_on(Labors::MINING), Some(Attribute::Strength));
+        assert_eq!(leans_on(Labors::HAULING), Some(Attribute::Strength));
+        assert_eq!(leans_on(Labors::CRAFTING), Some(Attribute::Focus));
+        assert_eq!(leans_on(Labors::FARMING), None);
+        assert_eq!(leans_on(Labors::BUILDING), None);
+        assert_eq!(leans_on(Labors::NONE), None);
+    }
+}

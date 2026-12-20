@@ -512,3 +512,21 @@ impl World {
 fn chebyshev(a: Pos, b: Pos) -> i32 {
     (a.x - b.x).abs().max((a.y - b.y).abs())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn species_have_their_names() {
+        let names = Species::EVERY.map(Species::name);
+        assert_eq!(names.len(), 6);
+        assert!(names.iter().all(|n| !n.is_empty() && n.is_ascii()));
+        assert_eq!(Species::Fernstag.name(), "fernstag");
+        assert_eq!(Species::Gloomback.name(), "gloomback");
+        let mut sorted = names.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 6);
+    }
+}
