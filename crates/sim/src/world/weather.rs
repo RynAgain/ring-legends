@@ -529,4 +529,29 @@ mod tests {
         w.turn_ice();
         assert!(w.is_ice(spots[0]));
     }
+
+    fn step_cooldown(w: &mut World, to: Pos) -> u32 {
+        let c = super::super::testkit::citizen(w, 3, 8);
+        let citizen = w.citizens.get_mut(c).unwrap();
+        citizen.path = vec![to];
+        w.move_citizens();
+        let citizen = w.citizens.get(c).unwrap();
+        assert_eq!(citizen.pos, to);
+        let cooldown = citizen.move_cooldown;
+        w.citizens.remove(c);
+        cooldown
+    }
+
+    #[test]
+    fn snow_slows_a_step_into_the_open_by_a_tick() {
+        let (open, roofed) = (Pos::new(4, 8, Z), Pos::new(2, 8, Z));
+        let mut w = hall();
+        open_above(&mut w, open);
+        on_day(&mut w, Weather::Clear);
+        let base = step_cooldown(&mut w, open);
+        assert_eq!(step_cooldown(&mut w, roofed), base);
+        on_day(&mut w, Weather::Snow);
+        assert_eq!(step_cooldown(&mut w, open), base + 1);
+        assert_eq!(step_cooldown(&mut w, roofed), base);
+    }
 }
