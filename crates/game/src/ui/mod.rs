@@ -5,7 +5,6 @@
 
 pub(crate) mod nav;
 // The kit is ahead of its users: later streams move more panels onto it.
-#[allow(dead_code)]
 pub(crate) mod page;
 pub(crate) mod render;
 pub(crate) mod shell;

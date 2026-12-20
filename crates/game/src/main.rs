@@ -1276,12 +1276,16 @@ mod tests {
         assert_eq!(rows[0][0].1, "Settings (F11)");
         assert_eq!(rows[1][0].1, "Zoom step: 5%");
         assert_eq!(rows[2][0].1, "Trackpad: 40 px a notch");
-        let click = rows[1][0].0.expect("zoom step is a button");
+        let click = rows[1][2].0.expect("zoom step has a plus");
         dispatch(&mut view, &mut sim, click);
         assert_eq!(view.feel.zoom_step, 10);
-        let click = rows[2][0].0.expect("trackpad is a button");
+        let click = rows[2][2].0.expect("trackpad has a plus");
         dispatch(&mut view, &mut sim, click);
         assert_eq!(view.feel.trackpad_pixels, 80);
+        let back = rows[2][1].0.expect("trackpad has a minus");
+        dispatch(&mut view, &mut sim, back);
+        assert_eq!(view.feel.trackpad_pixels, 40);
+        dispatch(&mut view, &mut sim, click);
         let rows = side_rows(&sim, &view);
         assert_eq!(rows[1][0].1, "Zoom step: 10%");
         assert_eq!(rows[2][0].1, "Trackpad: 80 px a notch");
@@ -2025,15 +2029,22 @@ mod tests {
 
     #[test]
     fn the_help_lists_every_binding() {
-        let help = help_text(&KEYS);
+        let help: Vec<String> = help_page(&KEYS, "", None)
+            .flatten()
+            .into_iter()
+            .map(|row| {
+                row.iter()
+                    .map(|c| c.1.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        let has = |key: &str, what: &str| help.iter().any(|r| r.contains(key) && r.contains(what));
         for &(_, key, _, what) in &KEYS {
-            assert!(
-                help.contains(&format!("{:<6} {what}", key_name(key))),
-                "{what}"
-            );
+            assert!(has(&key_name(key), what), "{what}");
         }
         for (key, what) in OTHER_KEYS {
-            assert!(help.contains(key) && help.contains(what), "{what}");
+            assert!(has(key, what), "{what}");
         }
     }
 
@@ -2331,6 +2342,12 @@ mod tests {
         let rows = side_rows(&sim, &view);
         assert_eq!(rows[0][0].1, "News (F10)");
         assert_eq!(rows.last().unwrap()[0].1, "No news");
+        assert_eq!(
+            rows[1][0],
+            (Some(Action::ToggleNewsFilters), "Filters".to_string())
+        );
+        assert!(!rows.iter().any(|r| r[0].1.starts_with("Fire started")));
+        dispatch(&mut view, &mut sim, Action::ToggleNewsFilters);
         let dir = std::env::temp_dir().join(format!("rl-news-{}", std::process::id()));
         sim.dir = Some(dir.clone());
         for kind in alerts::Kind::ALL {
@@ -2523,6 +2540,8 @@ mod tests {
             needs: None,
             attention_sort: false,
             citizen_filter: String::new(),
+            news_filters: false,
+            help_filter: String::new(),
             world_page: None,
             offer: TreatyKind::Trade,
             envoy: None,

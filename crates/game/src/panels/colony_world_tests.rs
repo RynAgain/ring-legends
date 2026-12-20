@@ -1,0 +1,217 @@
+//! The Colony and World hub pages read back the words and actions the
+//! panels always had, with the new widgets' cells added.
+
+use crate::tests::test_view;
+use crate::*;
+
+fn cells(rows: &[PanelRow]) -> Vec<&PanelLine> {
+    rows.iter().flatten().collect()
+}
+
+fn has(rows: &[PanelRow], action: Action, label: &str) -> bool {
+    cells(rows)
+        .iter()
+        .any(|(a, l)| *a == Some(action) && l == label)
+}
+
+#[test]
+fn the_storyteller_form_keeps_its_rows_and_picks_a_difficulty_from_a_radio() {
+    let mut sim = new_sim(1, AREA);
+    let mut view = test_view();
+    let rows = storyteller_rows(&sim.world);
+    assert_eq!(rows[0][0].1, "Storyteller");
+    assert!(has(&rows, Action::CycleDifficulty, "Difficulty: Standard"));
+    assert!(has(&rows, Action::TogglePauseThreats, "Pause threats: off"));
+    for d in [
+        sim::Difficulty::Gentle,
+        sim::Difficulty::Standard,
+        sim::Difficulty::Harsh,
+    ] {
+        assert!(has(&rows, Action::SetDifficulty(d), d.name()), "{d:?}");
+    }
+    dispatch(
+        &mut view,
+        &mut sim,
+        Action::SetDifficulty(sim::Difficulty::Harsh),
+    );
+    sim.world.apply_pending();
+    assert_eq!(sim.world.difficulty(), sim::Difficulty::Harsh);
+    let rows = storyteller_rows(&sim.world);
+    assert!(has(&rows, Action::CycleDifficulty, "Difficulty: Harsh"));
+}
+
+#[test]
+fn the_auto_fort_table_keeps_the_area_buttons_under_one_heading() {
+    let sim = new_sim(1, AREA);
+    let rows = auto_fort_rows(&sim.world);
+    assert_eq!(rows[0][0].1, "Auto fort (')");
+    assert_eq!(rows[1].len(), sim::Preset::ALL.len());
+    for part in sim::AutoPart::ALL {
+        let row = rows
+            .iter()
+            .find(|r| r[0].1.starts_with(&format!("{} (max", part.name())))
+            .unwrap_or_else(|| panic!("no row for {part:?}"));
+        for l in 0..=part.max_level() {
+            assert_eq!(row[1 + usize::from(l)].0, Some(Action::AutoLevel(part, l)));
+        }
+        assert_eq!(row[5], (Some(Action::AutoSetArea(part)), "Set area".into()));
+    }
+}
+
+#[test]
+fn the_posts_table_marks_the_picked_post_and_keeps_every_button() {
+    let sim = new_sim(1, AREA);
+    let rows = post_rows(&sim.world, Some(Post::Sheriff));
+    assert_eq!(rows[0][0].1, "Posts (4)");
+    let picked = cells(&rows)
+        .into_iter()
+        .find(|(a, _)| *a == Some(Action::PickPost(Post::Sheriff)))
+        .unwrap();
+    assert!(picked.1.starts_with("> Sheriff"), "{}", picked.1);
+    assert!(rows.iter().any(|r| r[0].1 == "Appoint Sheriff"));
+}
+
+#[test]
+fn the_justice_and_trade_pages_have_their_titles_and_empty_states() {
+    let sim = new_sim(1, AREA);
+    let justice = justice_rows(&sim.world, None);
+    assert_eq!(justice[0][0].1, "Justice (6)");
+    let trade = trade_rows(&sim.world);
+    assert_eq!(trade[0][0].1, "Trade (5)");
+    assert_eq!(trade[1][0].1, "No caravan at the depot");
+}
+
+#[test]
+fn the_news_filters_live_in_a_drawer_under_the_log() {
+    let sim = new_sim(1, AREA);
+    let closed = news_page(&sim.watch, false).flatten();
+    assert_eq!(closed[0][0].1, "News (F10)");
+    assert_eq!(
+        closed[1][0],
+        (Some(Action::ToggleNewsFilters), "Filters".to_string())
+    );
+    assert_eq!(closed[2][0].1, "No news");
+    assert_eq!(closed.len(), 3);
+    let open = news_page(&sim.watch, true).flatten();
+    for kind in alerts::Kind::ALL {
+        let row = open
+            .iter()
+            .find(|r| r[0].1.starts_with(kind.label()))
+            .unwrap_or_else(|| panic!("no row for {kind:?}"));
+        assert_eq!(row[0].0, Some(Action::AlertShown(kind)));
+        assert_eq!(row.len(), if kind.can_pause() { 2 } else { 1 });
+    }
+}
+
+#[test]
+fn the_settings_steppers_step_both_ways_and_the_debug_toggle_flips() {
+    let mut sim = new_sim(1, AREA);
+    let mut view = test_view();
+    let rows = settings_rows(&view.feel, view.debug);
+    assert_eq!(rows[0][0].1, "Settings (F11)");
+    for (row, down, up) in [
+        (1, Action::PrevZoomStep, Action::NextZoomStep),
+        (2, Action::PrevTrackpad, Action::NextTrackpad),
+        (3, Action::PrevUiScale, Action::NextUiScale),
+    ] {
+        assert_eq!(rows[row][1], (Some(down), "-".to_string()));
+        assert_eq!(rows[row][2], (Some(up), "+".to_string()));
+    }
+    let start = view.feel;
+    for (down, up) in [
+        (Action::PrevZoomStep, Action::NextZoomStep),
+        (Action::PrevTrackpad, Action::NextTrackpad),
+        (Action::PrevUiScale, Action::NextUiScale),
+    ] {
+        dispatch(&mut view, &mut sim, up);
+        assert_ne!(view.feel, start);
+        dispatch(&mut view, &mut sim, down);
+        assert_eq!(view.feel, start);
+        dispatch(&mut view, &mut sim, down);
+        dispatch(&mut view, &mut sim, up);
+        assert_eq!(view.feel, start, "minus wraps to the last and plus back");
+    }
+    let rows = settings_rows(&view.feel, false);
+    assert!(has(&rows, Action::ToggleDebug, "Debug: off"));
+    dispatch(&mut view, &mut sim, Action::ToggleDebug);
+    assert!(view.debug);
+    assert!(has(
+        &settings_rows(&view.feel, true),
+        Action::ToggleDebug,
+        "Debug: on"
+    ));
+    assert!(has(&rows, Action::KeysPage, "Keys"));
+}
+
+#[test]
+fn the_key_table_reads_as_the_old_rows() {
+    let binds = KEYS.to_vec();
+    let rows = keys::page(&binds, Some(1)).flatten();
+    assert_eq!(rows[0][0].1, "Keys");
+    assert_eq!(rows[1][0].0, Some(Action::KeysReset));
+    assert_eq!(rows[1][1].0, Some(Action::KeysDfish));
+    let rebinds: Vec<usize> = cells(&rows)
+        .iter()
+        .filter_map(|(a, _)| match a {
+            Some(Action::Rebind(i)) => Some(*i),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rebinds, (0..binds.len()).collect::<Vec<_>>());
+    let waiting = cells(&rows)
+        .into_iter()
+        .find(|(a, _)| *a == Some(Action::Rebind(1)))
+        .unwrap();
+    assert!(waiting.1.ends_with(": press a key"), "{}", waiting.1);
+}
+
+#[test]
+fn the_help_table_narrows_by_the_find_text_and_closes_with_a_button() {
+    let all = help_page(&KEYS, "", None).flatten();
+    assert_eq!(all[0][0].1, "Keys (F1)");
+    assert_eq!(all[1][0].0, Some(Action::Edit(Field::HelpFilter)));
+    assert!(has(&all, Action::ToggleHelp, "Close"));
+    assert!(!has(&all, Action::ClearHelpFilter, "Clear"));
+    let narrow = help_page(&KEYS, "zoom", None).flatten();
+    assert!(narrow.len() < all.len());
+    assert!(
+        narrow
+            .iter()
+            .flatten()
+            .any(|c| c.1.to_lowercase().contains("zoom"))
+    );
+    assert!(has(&narrow, Action::ClearHelpFilter, "Clear"));
+    let typing = help_page(&KEYS, "", Some("pa")).flatten();
+    assert_eq!(typing[1][0].1, "Find: pa_");
+    let none = help_page(&KEYS, "qqqq", None).flatten();
+    assert_eq!(none.last().unwrap()[0].1, "No key matches");
+}
+
+#[test]
+fn the_help_find_is_typed_kept_and_cleared() {
+    let mut sim = new_sim(1, AREA);
+    let mut view = test_view();
+    dispatch(&mut view, &mut sim, Action::Edit(Field::HelpFilter));
+    assert_eq!(view.editing, Some(Field::HelpFilter));
+    view.help_filter = "zoom".into();
+    dispatch(&mut view, &mut sim, Action::ClearHelpFilter);
+    assert!(view.help_filter.is_empty());
+}
+
+#[test]
+fn the_needs_page_reads_as_the_planner_rows() {
+    assert_eq!(needs_page(None, None).flatten(), planner::rows(None, None));
+}
+
+#[test]
+fn picking_an_offer_or_an_envoy_sets_it_and_pick_envoy_beats_the_selection() {
+    let mut sim = new_sim(1, AREA);
+    let mut view = test_view();
+    let kind = sim::TreatyKind::ALL[1];
+    dispatch(&mut view, &mut sim, Action::PickOffer(kind));
+    assert_eq!(view.offer, kind);
+    if let Some(&last) = View::adults(&sim.world).last() {
+        dispatch(&mut view, &mut sim, Action::PickEnvoy(last));
+        assert_eq!(view.picked_envoy(&sim.world), Some(last));
+    }
+}

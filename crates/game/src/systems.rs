@@ -288,6 +288,7 @@ pub(crate) fn text_entry(
                         }
                     }
                     Field::CitizenFilter => view.citizen_filter = typed.trim().to_string(),
+                    Field::HelpFilter => view.help_filter = typed.trim().to_string(),
                     Field::SquadName => {
                         if let Some(squad) = squads::current(&sim.world, view.squad)
                             && !typed.trim().is_empty()
@@ -318,6 +319,7 @@ pub(crate) fn text_entry(
                                 | Field::RoleName
                                 | Field::BurrowName
                                 | Field::CitizenFilter
+                                | Field::HelpFilter
                         );
                         let fits = if name {
                             (c.is_ascii_alphanumeric() || c == ' ') && view.typed.len() < 20
@@ -1453,6 +1455,7 @@ pub(crate) fn hud(
             | Action::Edit(Field::RoleName)
             | Action::Edit(Field::BurrowName)
             | Action::Edit(Field::CitizenFilter)
+            | Action::Edit(Field::HelpFilter)
             | Action::LevelDown => continue,
             Action::ToggleLabor(labor) => {
                 let Some(label) = view
@@ -1613,6 +1616,14 @@ pub(crate) fn hud(
             | Action::NextTrackpad
             | Action::NextUiScale
             | Action::ClearFilter
+            | Action::SetDifficulty(_)
+            | Action::PickOffer(_)
+            | Action::PickEnvoy(_)
+            | Action::ToggleNewsFilters
+            | Action::PrevZoomStep
+            | Action::PrevTrackpad
+            | Action::PrevUiScale
+            | Action::ClearHelpFilter
             | Action::Link(_) => continue,
         };
         if text.0 != s {

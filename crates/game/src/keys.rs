@@ -2,7 +2,8 @@
 //! The changes are kept in one small file for the player, `keys.txt`, a line
 //! a changed key: the action's name, then `=`, then the key's name.
 
-use crate::{Action, Bind, KEYS, PanelRow, When, key_name};
+use crate::ui::{Block, Cell, Page, Row, Tone, widgets};
+use crate::{Action, Bind, KEYS, When, key_name};
 use bevy::prelude::KeyCode;
 use std::path::Path;
 
@@ -232,39 +233,57 @@ fn short(what: &str) -> &str {
     what.split([':', ',', '(']).next().unwrap_or(what).trim()
 }
 
-/// The key list: Reset and the preset, the clashes, then a row a key. A click
-/// on a row waits for the next key.
-pub fn rows(binds: &[Bind], waiting: Option<usize>) -> Vec<PanelRow> {
-    let mut rows: Vec<PanelRow> = vec![
-        vec![(None, "Keys".to_string())],
-        vec![
-            (Some(Action::KeysReset), "Reset".to_string()),
-            (Some(Action::KeysDfish), "DF-ish".to_string()),
-        ],
-    ];
+/// The key list: Reset and the preset, the clashes, then a table a key.
+/// A click on a row waits for the next key; it reads as the one old line.
+pub fn page(binds: &[Bind], waiting: Option<usize>) -> Page {
     let clashing = clashes(binds);
+    let mut blocks = widgets::frame(
+        "Keys",
+        vec![Block::Buttons(vec![
+            widgets::button("Reset", Action::KeysReset),
+            widgets::button("DF-ish", Action::KeysDfish),
+        ])],
+    );
     for &(i, j) in &clashing {
-        let text = format!(
-            "Clash: {} and {} on {}",
-            short(binds[i].3),
-            short(binds[j].3),
-            key_label(&binds[i])
-        );
-        rows.push(vec![(None, text)]);
+        blocks.push(Block::Note(
+            format!(
+                "Clash: {} and {} on {}",
+                short(binds[i].3),
+                short(binds[j].3),
+                key_label(&binds[i])
+            ),
+            Tone::Bad,
+        ));
     }
-    for (i, bind) in binds.iter().enumerate() {
-        let key = if waiting == Some(i) {
-            "press a key".to_string()
-        } else {
-            key_label(bind)
-        };
-        let clash = if clashing.iter().any(|&(a, b)| a == i || b == i) {
-            " (clash)"
-        } else {
-            ""
-        };
-        let text = format!("{}: {key}{clash}", short(bind.3));
-        rows.push(vec![(Some(Action::Rebind(i)), text)]);
-    }
-    rows
+    let rows = binds
+        .iter()
+        .enumerate()
+        .map(|(i, bind)| {
+            let key = if waiting == Some(i) {
+                "press a key".to_string()
+            } else {
+                key_label(bind)
+            };
+            let clash = clashing.iter().any(|&(a, b)| a == i || b == i);
+            let tone = match (waiting == Some(i), clash) {
+                (true, _) => Tone::Warn,
+                (_, true) => Tone::Bad,
+                _ => Tone::Normal,
+            };
+            let mark = if clash { " (clash)" } else { "" };
+            Row {
+                action: Some(Action::Rebind(i)),
+                cells: vec![
+                    Cell::text(short(bind.3)).tone(tone),
+                    Cell::text(format!("{key}{mark}")).tone(tone),
+                ],
+                flat: Some((
+                    Some(Action::Rebind(i)),
+                    format!("{}: {key}{mark}", short(bind.3)),
+                )),
+            }
+        })
+        .collect();
+    blocks.push(widgets::table(&[("Action", 360.0), ("Key", 200.0)], rows));
+    Page { blocks }
 }
