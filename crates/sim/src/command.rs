@@ -334,8 +334,14 @@ pub enum Command {
     PutOnRing {
         citizen: CitizenId,
     },
-    /// The wearer takes The One off and sets it down.
+    /// The wearer takes The One off and sets it down. After weeks they
+    /// refuse; see [`Command::ForceOffRing`].
     TakeOffRing {
+        citizen: CitizenId,
+    },
+    /// The One is wrenched from a wearer who will not give it up. It
+    /// shakes them, the more the longer it was worn.
+    ForceOffRing {
         citizen: CitizenId,
     },
     /// Names a citizen to a post, taking them from any other post and

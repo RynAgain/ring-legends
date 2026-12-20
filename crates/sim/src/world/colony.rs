@@ -157,6 +157,7 @@ impl World {
             bonds: Bonds::default(),
             jail: None,
             strain: Default::default(),
+            ring_mark: Default::default(),
         });
         self.spawned += 1;
         self.reach_version += 1;
@@ -202,7 +203,7 @@ impl World {
             let odds = {
                 let p = self.people.get(person);
                 p.folk.age_death_odds(p.age(year))
-            };
+            } / if c.ring_mark.keeps_alive() { 1.5 } else { 1.0 };
             if odds > 0.0 && rng.chance(odds / DAYS_PER_YEAR as f32) {
                 dying.push(id);
             }

@@ -200,7 +200,7 @@ pub use power::{
 pub use pump::{
     CISTERN_CAPACITY, CRANK_PERCENT, PUMP_LIFT, PUMP_UNITS, PumpInfo, SCREW_LIFT, SCREW_PUMP_UNITS,
 };
-pub use ring::TheOne;
+pub use ring::{RingMark, RingWish, TheOne, WornStage};
 pub use roles::{MAX_ROLES, Role, RoleId};
 pub use rooms::{BED_REST_PER_TICK, Furniture, WAREHOUSE_TILES, Zone, ZoneId, ZoneKind};
 pub use smooth::{SMOOTH_TICKS, Smooth};
@@ -334,6 +334,8 @@ pub struct Citizen {
     pub jail: Option<Jail>,
     /// Built by casting, eased by rest; see [`leycharge`].
     pub strain: leycharge::Strain,
+    /// What The One has done to them; see [`ring`].
+    pub ring_mark: ring::RingMark,
 }
 
 /// A child on the way.
@@ -1093,6 +1095,9 @@ impl World {
         self.update_justice();
         self.clear_lost_posts();
         self.tick += 1;
+        if self.tick % ring::RING_PERIOD == 17 {
+            self.ring_wants();
+        }
         if self.tick.is_multiple_of(DAY_TICKS) {
             self.pass_day();
             self.monsters_day();
@@ -1235,7 +1240,8 @@ impl World {
                 }
             }
             Command::PutOnRing { citizen } => self.put_on_ring(citizen),
-            Command::TakeOffRing { citizen } => self.take_off_ring(citizen),
+            Command::TakeOffRing { citizen } => self.give_up_ring(citizen),
+            Command::ForceOffRing { citizen } => self.force_off_ring(citizen),
             Command::SetLabors { citizen, labors } => {
                 let labors = self.with_ring_labor(citizen, labors);
                 self.mark_labor_override(citizen, labors);
@@ -2660,6 +2666,11 @@ impl World {
             h.write(pack(&[
                 (u64::from(c.feelings.stress), 16),
                 (u64::from(c.feelings.sulk), 0),
+            ]));
+            h.write(pack(&[
+                (u64::from(c.ring_mark.days), 32),
+                (u64::from(c.ring_mark.toll), 16),
+                (u64::from(c.ring_mark.peak), 0),
             ]));
             for t in &c.feelings.thoughts {
                 h.write(thought_code(t.kind));

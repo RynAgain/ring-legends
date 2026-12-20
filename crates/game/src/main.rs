@@ -2528,7 +2528,9 @@ impl View {
             }
             Action::WearRing => {
                 let citizen = self.selected?;
-                if world.the_one().wearer == Some(citizen) {
+                if world.ring_grips(citizen) {
+                    Some(Command::ForceOffRing { citizen })
+                } else if world.the_one().wearer == Some(citizen) {
                     Some(Command::TakeOffRing { citizen })
                 } else {
                     Some(Command::PutOnRing { citizen })
@@ -3245,6 +3247,7 @@ enum CardPart {
     Bonds,
     Mood,
     Thoughts,
+    Ring,
     Faith,
     Show,
     Bedroom,
@@ -4230,6 +4233,7 @@ fn spawn_card(commands: &mut Commands) {
         .with_child(card_text(CardPart::Bonds, 14.0))
         .with_child(card_text(CardPart::Mood, 14.0))
         .with_child(card_text(CardPart::Thoughts, 14.0))
+        .with_child(card_text(CardPart::Ring, 14.0))
         .with_child(card_text(CardPart::Faith, 14.0))
         .with_child(card_text(CardPart::Show, 14.0))
         .with_child(heading("Needs"))
@@ -6415,7 +6419,9 @@ fn hud(
             }
             Action::WearRing => {
                 let Some(id) = view.selected else { continue };
-                if sim.world.the_one().wearer == Some(id) {
+                if sim.world.ring_grips(id) {
+                    "Wrench off The One".to_string()
+                } else if sim.world.the_one().wearer == Some(id) {
                     "Take off The One".to_string()
                 } else if sim.world.ring_free() {
                     "Put on The One".to_string()
@@ -6617,6 +6623,7 @@ fn citizen_card(
             CardPart::Bonds => card.bonds.clone(),
             CardPart::Mood => card.mood.clone(),
             CardPart::Thoughts => card.thoughts.clone(),
+            CardPart::Ring => card.ring.clone(),
             CardPart::Faith => card.faith.clone(),
             CardPart::Show => card.show.clone(),
             CardPart::Bedroom => card.bedroom.clone(),
@@ -8697,7 +8704,7 @@ mod tests {
         assert_eq!(step(&mut w), (true, 1));
         let rows = work_rows(&w, false);
         assert_eq!(rows.len(), 3, "heads, the sort row, then one citizen");
-        assert_eq!(rows[2].len(), 10);
+        assert_eq!(rows[2].len(), 1 + LABORS.len());
     }
 
     #[test]

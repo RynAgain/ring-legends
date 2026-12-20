@@ -2,7 +2,7 @@
 //! pointer and who is selected, and the side panels.
 
 use super::*;
-use sim::{Citizen, MaterialId, Tile};
+use sim::{Citizen, MaterialId, RingWish, Tile};
 
 /// The big date at the top left, for example "Spring 4, Year 251".
 pub(crate) fn date_label(world: &World) -> String {
@@ -183,6 +183,8 @@ pub(crate) struct Card {
     /// "Mood: content", and the heaviest thoughts in words.
     pub mood: String,
     pub thoughts: String,
+    /// What The One has done to them, and why they want it, or empty.
+    pub ring: String,
     /// "Worships: Aldric, keeper of the sun", or empty.
     pub faith: String,
     /// "Performed: the Silver Reel (dance) for 3, today", or empty.
@@ -276,6 +278,7 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
         bonds: bonds_line(world, c),
         mood: format!("Mood: {}", c.mood().words()),
         thoughts: thoughts_line(c),
+        ring: ring_line(world, id, c),
         faith: faith_line(world, c),
         show: show_line(world, c),
         needs,
@@ -341,6 +344,35 @@ fn thoughts_line(c: &Citizen) -> String {
         return String::new();
     }
     format!("Thinks: {}", words.join(", "))
+}
+
+/// "The One: worn 40 days (months): refuses to take it off, toll 12%", or
+/// why they long for it. Empty for one the ring has not touched.
+fn ring_line(world: &World, id: CitizenId, c: &Citizen) -> String {
+    let mark = c.ring_mark;
+    if world.the_one().wearer == Some(id) {
+        return format!(
+            "The One: worn {} days ({}), {}. Toll {}%",
+            mark.days,
+            mark.stage().words(),
+            mark.stage().effect(),
+            mark.toll / 10
+        );
+    }
+    match world.ring_wish(id) {
+        Some(RingWish::Longs) => format!(
+            "Longs for The One: wore it {} days. Toll {}%, easing slowly",
+            mark.days,
+            mark.toll / 10
+        ),
+        Some(RingWish::Covets) => "Covets The One: greedy, and the ring would lift a skill".into(),
+        None if mark.days > 0 => format!(
+            "Wore The One for {} days. Toll {}%",
+            mark.days,
+            mark.toll / 10
+        ),
+        None => String::new(),
+    }
 }
 
 /// "Worships: Aldric, keeper of the sun". Empty for one with no god.

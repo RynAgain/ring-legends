@@ -93,6 +93,14 @@ pub enum ThoughtKind {
     NoOffice,
     /// How the mix of folk in the colony sits with them, -3 to 3.
     FolkRegard(i8),
+    /// Proud of wearing The One.
+    RingPride,
+    /// Wary of anyone who comes near while wearing The One.
+    RingDistrust,
+    /// Sure that everyone wants The One, after years of wearing it.
+    RingParanoia,
+    /// Misses The One; the number is how much, 1 to 5.
+    RingLonging(i8),
 }
 
 impl ThoughtKind {
@@ -135,6 +143,10 @@ impl ThoughtKind {
             ThoughtKind::GuildhallBuilt => super::guilds::HALL_MET_MOOD,
             ThoughtKind::GuildSlighted => super::guilds::HALL_FAILED_MOOD,
             ThoughtKind::FolkRegard(n) => i32::from(n),
+            ThoughtKind::RingPride => 2,
+            ThoughtKind::RingDistrust => -3,
+            ThoughtKind::RingParanoia => -4,
+            ThoughtKind::RingLonging(n) => -i32::from(n),
         }
     }
 
@@ -211,6 +223,10 @@ impl ThoughtKind {
             ThoughtKind::GuildSlighted => "sore that the guild got no hall",
             ThoughtKind::FolkRegard(n) if n > 0 => "glad of the folk around them",
             ThoughtKind::FolkRegard(_) => "uneasy among other folk",
+            ThoughtKind::RingPride => "proud to wear The One",
+            ThoughtKind::RingDistrust => "distrusts anyone near The One",
+            ThoughtKind::RingParanoia => "sure everyone wants The One",
+            ThoughtKind::RingLonging(_) => "longing for The One",
         }
     }
 }
@@ -364,6 +380,7 @@ impl World {
                 continue;
             }
             self.feel_state(cid, now);
+            self.ring_feelings(cid, now);
             self.strain(cid, now);
         }
     }
@@ -478,6 +495,7 @@ impl World {
         let c = self.citizens.get_mut(cid).expect("live");
         let score = c.feelings.mood_score(c.mind.facet(Facet::Temper));
         let will = c.mind.attribute(Attribute::Will);
+        let ring_stress = c.ring_mark.stress();
         let f = &mut c.feelings;
         f.sulk = f.sulk.saturating_sub(MOOD_PERIOD as u16);
         if score <= -4 {
@@ -489,6 +507,7 @@ impl World {
         } else {
             f.stress = f.stress.saturating_sub(2);
         }
+        f.stress = (f.stress + ring_stress).min(STRESS_MAX);
         let mut rng = Rng::mixed(now ^ MOOD_SALT ^ u64::from(cid.index()).rotate_left(23));
         if f.stress >= STRESS_MAX {
             f.stress = AFTER_TANTRUM;

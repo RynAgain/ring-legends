@@ -16,7 +16,7 @@ pub const MAX_ROLES: usize = 3;
 pub struct Role {
     pub name: String,
     pub labors: Labors,
-    pub priorities: [Priority; 9],
+    pub priorities: [Priority; 11],
     /// Holders treat the hurt when idle.
     pub doctor: bool,
 }
@@ -26,7 +26,7 @@ impl Role {
         let mut role = Role {
             name: name.to_string(),
             labors: Labors::NONE,
-            priorities: [Priority::DEFAULT; 9],
+            priorities: [Priority::DEFAULT; 11],
             doctor,
         };
         for &(labor, level) in work {
@@ -86,7 +86,7 @@ impl World {
             None => Role {
                 name: format!("Role {}", self.next_role + 1),
                 labors: Labors::NONE,
-                priorities: [Priority::DEFAULT; 9],
+                priorities: [Priority::DEFAULT; 11],
                 doctor: false,
             },
         };
