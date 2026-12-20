@@ -34,7 +34,7 @@ const CAMP_REACH: u32 = 12;
 /// Households in a band.
 const CAMP_BAND: usize = 2;
 /// Camps may grow to this many times the number of warrens at year 0.
-pub const CAMP_GROWTH: (usize, usize) = (2, 1);
+pub const CAMP_GROWTH: (usize, usize) = (1, 1);
 /// The years a pair of realms wait before their seats may be joined: at
 /// least this many, and up to `JOIN_SPREAD` more by the pair.
 const JOIN_AFTER: i32 = 10;

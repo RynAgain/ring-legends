@@ -31,7 +31,7 @@ pub const DAYS_PER_YEAR: u64 = YEAR_TICKS / DAY_TICKS;
 /// Living people a town holds before its births slow to nothing.
 pub const TOWN_ROOM: usize = 100;
 /// Goblins breed this many times faster than their years alone give.
-const WARREN_BREEDING: f32 = 1.5;
+const WARREN_BREEDING: f32 = 1.2;
 /// Share of pairings looked for outside one's own town; the one who
 /// pairs away moves to their partner's.
 const AWAY_SHARE: f32 = 0.2;
