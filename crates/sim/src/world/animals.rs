@@ -301,15 +301,7 @@ impl World {
         let mut rng = Rng::mixed(self.tick ^ MIGRATE_SALT);
         let (sx, sy, _) = self.map.size();
         let edge = rng.range_i32(0, 2 * (sx + sy));
-        let (x, y) = if edge < sx {
-            (edge, 0)
-        } else if edge < 2 * sx {
-            (edge - sx, sy - 1)
-        } else if edge < 2 * sx + sy {
-            (0, edge - 2 * sx)
-        } else {
-            (sx - 1, edge - 2 * sx - sy)
-        };
+        let (x, y) = edge_tile(edge, sx, sy);
         let Some(at) = self.ground(x, y) else {
             return;
         };
@@ -506,6 +498,20 @@ impl World {
                 r.path.clear();
             }
         }
+    }
+}
+
+/// The `edge`th tile walking the map's rim: top row, bottom row, left
+/// column, right column.
+fn edge_tile(edge: i32, sx: i32, sy: i32) -> (i32, i32) {
+    if edge < sx {
+        (edge, 0)
+    } else if edge < 2 * sx {
+        (edge - sx, sy - 1)
+    } else if edge < 2 * sx + sy {
+        (0, edge - 2 * sx)
+    } else {
+        (sx - 1, edge - 2 * sx - sy)
     }
 }
 
@@ -781,6 +787,33 @@ mod tests {
             }
             assert_eq!(grew, usize::from(wild < WILD_CAP) * 32, "{wild} {tame}");
         }
+    }
+
+    #[test]
+    fn the_rim_is_walked_row_row_column_column() {
+        let (sx, sy) = (5, 3);
+        let rim: Vec<(i32, i32)> = (0..2 * (sx + sy)).map(|e| edge_tile(e, sx, sy)).collect();
+        assert_eq!(
+            rim,
+            [
+                (0, 0),
+                (1, 0),
+                (2, 0),
+                (3, 0),
+                (4, 0),
+                (0, 2),
+                (1, 2),
+                (2, 2),
+                (3, 2),
+                (4, 2),
+                (0, 0),
+                (0, 1),
+                (0, 2),
+                (4, 0),
+                (4, 1),
+                (4, 2),
+            ]
+        );
     }
 
     #[test]
