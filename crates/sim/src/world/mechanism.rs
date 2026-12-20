@@ -21,9 +21,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::ItemKind;
 use super::plumb::Gate;
 use super::{BodyPart, CitizenId, STOCKPILE_CAPACITY, World, Wound};
-use crate::{Area, Death, Event, Piece, Pos, Shape, Tile, material};
+use crate::{
+    Area, Death, Event, MaterialId, PersonId, Piece, Pos, Quality, Shape, Species, Tile, material,
+};
 
 /// Damage a fired trap does, out of the [`super::HEALTH`] of whoever is on
 /// it. A raider hit this hard is hurt enough to run.
@@ -65,9 +68,30 @@ pub enum MechKind {
     StockpileSensor,
     EnemySensor,
     WaterSensor,
+    CageTrap,
+    StoneFallTrap,
+    WeaponTrap,
 }
 
 impl MechKind {
+    /// What a trap is called, lower case.
+    pub fn trap_name(self) -> &'static str {
+        match self {
+            MechKind::CageTrap => "cage trap",
+            MechKind::StoneFallTrap => "stone-fall trap",
+            MechKind::WeaponTrap => "weapon trap",
+            _ => "spike trap",
+        }
+    }
+
+    /// Whether it is one of the four traps.
+    pub fn is_trap(self) -> bool {
+        matches!(
+            self,
+            MechKind::Trap | MechKind::CageTrap | MechKind::StoneFallTrap | MechKind::WeaponTrap
+        )
+    }
+
     /// Whether it is one of the three sensors.
     pub fn is_sensor(self) -> bool {
         matches!(
@@ -99,6 +123,8 @@ pub struct Bridge {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Trap {
+    /// Which of the four traps it is.
+    pub kind: MechKind,
     /// The tick it is ready to fire again; [`TRAP_SPENT`] while it waits
     /// for a citizen to rearm it.
     pub ready_at: u64,
@@ -106,6 +132,63 @@ pub struct Trap {
     pub by_hand: bool,
     /// The citizen on their way to rearm it.
     pub puller: Option<CitizenId>,
+    /// A stone-fall trap has its stone loaded.
+    pub stone: bool,
+    /// The weapon a weapon trap swings.
+    pub arm: Option<Arm>,
+    /// Who a cage trap holds.
+    pub held: Option<Held>,
+}
+
+/// A weapon loaded into a weapon trap, wearing out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Arm {
+    pub kind: ItemKind,
+    pub material: MaterialId,
+    pub quality: Quality,
+    /// Triggers left before it breaks.
+    pub uses: u8,
+}
+
+/// What a cage trap has caught.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Held {
+    Raider(PersonId),
+    Beast(Species),
+}
+
+impl Trap {
+    pub fn new(kind: MechKind) -> Trap {
+        Trap {
+            kind,
+            ready_at: 0,
+            by_hand: false,
+            puller: None,
+            stone: false,
+            arm: None,
+            held: None,
+        }
+    }
+
+    /// Whether it would fire now if triggered.
+    pub fn ready(&self, tick: u64) -> bool {
+        tick >= self.ready_at
+            && match self.kind {
+                MechKind::CageTrap => self.held.is_none(),
+                MechKind::StoneFallTrap => self.stone,
+                MechKind::WeaponTrap => self.arm.is_some(),
+                _ => true,
+            }
+    }
+
+    /// Whether it waits for a citizen to bring its stone or weapon.
+    pub fn wants_load(&self) -> bool {
+        match self.kind {
+            MechKind::StoneFallTrap => !self.stone,
+            MechKind::WeaponTrap => self.arm.is_none(),
+            _ => false,
+        }
+    }
 }
 
 /// Steps on this fires its links, but only for a raider or beast.
@@ -179,7 +262,7 @@ impl Mech {
         match self {
             Mech::Lever(_) => MechKind::Lever,
             Mech::Bridge(_) => MechKind::Bridge,
-            Mech::Trap(_) => MechKind::Trap,
+            Mech::Trap(t) => t.kind,
             Mech::Piston(_) => MechKind::Piston,
             Mech::PlumbPipe => MechKind::PlumbPipe,
             Mech::Floodgate(_) => MechKind::Floodgate,
@@ -214,9 +297,15 @@ impl Mech {
     fn needs_hand(&self) -> bool {
         match self {
             Mech::Lever(l) => l.queued,
-            Mech::Trap(t) => t.by_hand && t.ready_at == TRAP_SPENT,
+            Mech::Trap(t) => {
+                (t.by_hand && t.ready_at == TRAP_SPENT) || matches!(t.held, Some(Held::Raider(_)))
+            }
             _ => false,
         }
+    }
+
+    fn caged_raider(&self) -> bool {
+        matches!(self, Mech::Trap(t) if matches!(t.held, Some(Held::Raider(_))))
     }
 
     fn wants_hand(&self) -> bool {
@@ -408,11 +497,10 @@ impl World {
             MechKind::Grate => Mech::Grate(Gate::default()),
             MechKind::Door => Mech::Door(Gate::default()),
             MechKind::Hatch => Mech::Hatch(Gate::default()),
-            MechKind::Trap => Mech::Trap(Trap {
-                ready_at: 0,
-                by_hand: false,
-                puller: None,
-            }),
+            MechKind::Trap
+            | MechKind::CageTrap
+            | MechKind::StoneFallTrap
+            | MechKind::WeaponTrap => Mech::Trap(Trap::new(kind)),
             MechKind::PressurePlate => Mech::Plate(Plate::default()),
             MechKind::StockpileSensor | MechKind::EnemySensor | MechKind::WaterSensor => {
                 Mech::Sensor(Sensor {
@@ -452,6 +540,13 @@ impl World {
         let Some(gone) = self.mechs.remove(&p) else {
             return;
         };
+        if let Mech::Trap(Trap {
+            held: Some(Held::Beast(species)),
+            ..
+        }) = gone
+        {
+            self.spawn_animal(p, species, false);
+        }
         self.fluid.plumb_stale = true;
         if gone.gate().is_some_and(|g| g.shut)
             && let Some(tile) = self.map.get(p)
@@ -526,7 +621,9 @@ impl World {
         let open: Vec<Pos> = self
             .mechs
             .iter()
-            .filter(|(_, m)| m.wants_hand())
+            .filter(|(p, m)| {
+                m.wants_hand() && (!m.caged_raider() || !self.free_cells(**p).is_empty())
+            })
             .map(|(&p, _)| p)
             .collect();
         if open.is_empty() {
@@ -554,7 +651,9 @@ impl World {
         if at != lever {
             return;
         }
-        if let Some(Mech::Trap(t)) = self.mechs.get_mut(&lever) {
+        if self.mechs.get(&lever).is_some_and(Mech::caged_raider) {
+            self.jail_prisoner(lever);
+        } else if let Some(Mech::Trap(t)) = self.mechs.get_mut(&lever) {
             t.ready_at = 0;
         } else {
             self.pull_lever(lever);
@@ -949,21 +1048,34 @@ impl World {
         true
     }
 
-    /// Fires the trap at `p` if it has reset, hurting everyone on it.
+    /// Fires the trap at `p` if it has reset and is loaded, hurting or
+    /// catching everyone on it.
     pub(super) fn fire_trap(&mut self, p: Pos) {
         let tick = self.tick;
         let Some(Mech::Trap(t)) = self.mechs.get_mut(&p) else {
             return;
         };
-        if tick < t.ready_at {
+        if !t.ready(tick) {
             return;
         }
-        t.ready_at = if t.by_hand {
+        let kind = t.kind;
+        t.ready_at = if kind == MechKind::CageTrap {
+            0
+        } else if t.by_hand {
             TRAP_SPENT
         } else {
             tick + TRAP_RESET
         };
         self.events.push(Event::TrapSprung { at: p });
+        match kind {
+            MechKind::CageTrap => self.cage_catch(p),
+            MechKind::StoneFallTrap => self.stone_fall(p),
+            MechKind::WeaponTrap => self.weapon_swing(p),
+            _ => self.spike_hit(p),
+        }
+    }
+
+    fn spike_hit(&mut self, p: Pos) {
         let folk: Vec<CitizenId> = self
             .citizens
             .iter()
@@ -1010,6 +1122,7 @@ impl World {
                 self.fire_trap(p);
             }
         }
+        self.cages_catch_beasts();
         let plates: Vec<Pos> = self
             .mechs
             .iter()
@@ -1041,6 +1154,20 @@ impl World {
                     h.write(t.ready_at);
                     h.write(u64::from(t.by_hand));
                     h.write(t.puller.map_or(u64::MAX, |c| u64::from(c.index())));
+                    h.write(u64::from(t.stone));
+                    if let Some(a) = t.arm {
+                        h.write(a.kind as u64 + 1);
+                        h.write(
+                            u64::from(a.material) << 16
+                                | (a.quality as u64) << 8
+                                | u64::from(a.uses),
+                        );
+                    }
+                    match t.held {
+                        Some(Held::Raider(who)) => h.write(1 + u64::from(who)),
+                        Some(Held::Beast(sp)) => h.write(u64::MAX - sp as u64),
+                        None => {}
+                    }
                 }
                 Mech::Plate(pl) => {
                     h.write(u64::from(pl.down));

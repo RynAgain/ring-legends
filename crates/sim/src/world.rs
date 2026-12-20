@@ -57,6 +57,7 @@ mod tavern;
 mod threats;
 mod tombs;
 mod trade;
+mod traps;
 mod travel;
 mod treaties;
 mod trees;
@@ -84,6 +85,7 @@ pub use trade::{
     CARAVAN_STAY_DAYS, MOST_EDGE, TRADE_GOODWILL, TRADE_LOT, TradeSide, Visit, biome_goods,
     goods_value,
 };
+pub use traps::{PRISON_DAYS, Prisoner, STONE_DAMAGE, WEAPON_HITS, WEAPON_USES};
 pub use travel::{MIGRANT_CHANCE, MIGRANT_GOODWILL, MIGRANT_MAX, MIGRANT_STANDING};
 pub use treaties::{CARAVAN_GOODWILL, CARAVAN_LOAD, ENVOY_GOODWILL, EnvoyOrder};
 pub use visitors::{BookOffer, JOIN_ONE_IN, Stay, VISIT_DAYS};
@@ -145,8 +147,8 @@ pub use items::{CARRY_TRIPS_PER_PASS, Carry, ITEMS_PER_TILE, Item, ItemId, ItemK
 pub use justice::{Crime, CrimeKind, Fate, JAIL_CHOICES, Jail, Verdict};
 pub use library::{LIBRARY_CAP, READ_EVERY, READ_TICKS, Reading};
 pub use mechanism::{
-    BRIDGE_RETRY, Bridge, Lever, Mech, MechKind, PISTON_REACH, Piston, Plate, SENSOR_FULL,
-    SENSOR_LEVEL, SENSOR_RANGE, Sensor, TRAP_DAMAGE, TRAP_RESET, TRAP_SPENT, Trap,
+    Arm, BRIDGE_RETRY, Bridge, Held, Lever, Mech, MechKind, PISTON_REACH, Piston, Plate,
+    SENSOR_FULL, SENSOR_LEVEL, SENSOR_RANGE, Sensor, TRAP_DAMAGE, TRAP_RESET, TRAP_SPENT, Trap,
 };
 pub use mood::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
@@ -684,6 +686,8 @@ pub struct World {
     /// Tiles each faction's raiders know hurt them, and the tick they
     /// last learned each.
     trap_lore: BTreeMap<(crate::FactionId, Pos), u64>,
+    /// Raiders a cage trap caught, held in Jail cells.
+    prisoners: Vec<traps::Prisoner>,
     /// Colony wealth at the last few season turns, oldest first.
     wealth_log: Vec<u64>,
     /// The storyteller: when threats may come.
@@ -801,6 +805,7 @@ impl World {
             raid_rest: BTreeMap::new(),
             background: background::Background::default(),
             trap_lore: BTreeMap::new(),
+            prisoners: Vec::new(),
             wealth_log: Vec::new(),
             director: director::Director::default(),
             tombs: BTreeMap::new(),
@@ -1152,6 +1157,7 @@ impl World {
             Command::LinkSignal { source, target, on } => self.link_signal(source, target, on),
             Command::SetSensor { at, watch, level } => self.set_sensor(at, watch, level),
             Command::SetTrapReset { at, by_hand } => self.set_trap_reset(at, by_hand),
+            Command::OpenCage { at, tame } => self.open_cage(at, tame),
             Command::PullLever { lever } => self.queue_pull(lever),
             Command::SetGate { at, shut } => self.set_gate(at, shut),
             Command::SetPiston {
@@ -1384,6 +1390,7 @@ impl World {
     fn assign_work(&mut self) {
         self.advance_stairwells();
         self.assign_pulls();
+        self.assign_loaders();
         for level in self.priority_rounds() {
             self.labor_round = level;
             self.assign_jobs();
@@ -2557,6 +2564,7 @@ impl World {
             h.write(holder.map_or(u64::MAX, |c| u64::from(c.index())));
         }
         self.hash_justice(&mut h);
+        self.hash_prisoners(&mut h);
         self.hash_threats(&mut h);
         self.hash_missions(&mut h);
         self.hash_writes(&mut h);

@@ -338,6 +338,12 @@ impl World {
         let r = self.raiders.remove(id).expect("live");
         self.people.end(r.person, Gone::Died);
         self.raider_kin_remember(r.person);
+        self.drop_belongings(&r);
+        self.events.push(Event::RaiderSlain { at: r.pos });
+    }
+
+    /// A raider's loot and gear fall where they stood.
+    pub(super) fn drop_belongings(&mut self, r: &super::Raider) {
         match r.loot {
             Some(Loot::Goods { material, amount }) => self.drop_goods(r.pos, material, amount),
             Some(Loot::Piece {
@@ -372,7 +378,6 @@ impl World {
             });
             self.place_item(item, r.pos);
         }
-        self.events.push(Event::RaiderSlain { at: r.pos });
     }
 
     /// An adult of a slain raider's kin holds the colony to blame, and the

@@ -334,8 +334,16 @@ impl Piece {
             // Every mechanism brings a made mechanism with it. The spikes
             // of a trap are metal, a bridge takes a block or a plank a tile.
             Piece::Mechanism(MechKind::Lever) => &[],
-            Piece::Mechanism(MechKind::Trap) => &[Part {
-                materials: &[material::METAL],
+            Piece::Mechanism(MechKind::Trap | MechKind::CageTrap | MechKind::WeaponTrap) => {
+                &[Part {
+                    materials: &[material::METAL],
+                    amount: 1,
+                }]
+            }
+            // The stone-fall trap's roof is a block or stone; its dropped
+            // stone is loaded later.
+            Piece::Mechanism(MechKind::StoneFallTrap) => &[Part {
+                materials: &BUILD_MATERIALS,
                 amount: 1,
             }],
             // The piston's wall is one unit of any building material,
@@ -391,7 +399,13 @@ impl Piece {
             Piece::Furniture(Furniture::Chair) => Some(ItemKind::Chair),
             Piece::Furniture(Furniture::Table) => Some(ItemKind::Table),
             Piece::Mechanism(
-                MechKind::Lever | MechKind::Bridge | MechKind::Trap | MechKind::Piston,
+                MechKind::Lever
+                | MechKind::Bridge
+                | MechKind::Piston
+                | MechKind::Trap
+                | MechKind::CageTrap
+                | MechKind::StoneFallTrap
+                | MechKind::WeaponTrap,
             ) => Some(ItemKind::Mechanism),
             _ => None,
         }

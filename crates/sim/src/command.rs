@@ -567,6 +567,12 @@ pub enum Command {
         at: Pos,
         by_hand: bool,
     },
+    /// Lets out what the cage trap at `at` holds: a beast goes free, tame
+    /// or wild; a raider walks off.
+    OpenCage {
+        at: Pos,
+        tame: bool,
+    },
     /// Queues a pull of the lever at `lever`: the nearest free adult
     /// walks to it and throws it.
     PullLever {
