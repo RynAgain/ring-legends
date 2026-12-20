@@ -7,6 +7,7 @@ mod missions;
 mod motion;
 mod newworld;
 mod pages;
+mod planner;
 mod render;
 mod roles;
 mod saves;
@@ -683,6 +684,8 @@ enum Panel {
     Settings,
     /// The storyteller: difficulty, pausing threats and the pacing log.
     Storyteller,
+    /// What the colony has against what it needs.
+    Needs,
 }
 
 const PIECES: [Piece; 65] = [
@@ -1074,7 +1077,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 56] = [
+const KEYS: [(When, KeyCode, Action, &str); 57] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -1242,6 +1245,12 @@ const KEYS: [(When, KeyCode, Action, &str); 56] = [
         KeyCode::F11,
         Action::Panel(Panel::Settings),
         "Show or hide the settings: zoom step and trackpad speed",
+    ),
+    (
+        When::Always,
+        KeyCode::Digit0,
+        Action::Panel(Panel::Needs),
+        "Show or hide the needs: beds, food, workshops, stores and machines against what is wanted",
     ),
     (
         When::Always,
@@ -1945,6 +1954,8 @@ struct View {
     panel: Option<Panel>,
     /// Where the reader of the history panel is.
     legends: legends::State,
+    /// The Needs panel's last read of the world.
+    needs: Option<planner::Snapshot>,
     /// The page open in the world panel; none shows the list.
     world_page: Option<hud::WorldPage>,
     /// The treaty an envoy is sent to ask for.
@@ -3112,7 +3123,7 @@ fn main() {
                 toolbar,
                 keep_burrow,
                 open_trade,
-                history_scroll,
+                (history_scroll, refresh_needs),
                 side_panel,
                 (
                     help_panel,
@@ -3434,6 +3445,7 @@ fn panel_buttons() -> Vec<(Action, &'static str)> {
         (Action::Panel(Panel::Trade), "Trade"),
         (Action::Panel(Panel::History), "History"),
         (Action::Panel(Panel::News), "News"),
+        (Action::Panel(Panel::Needs), "Needs"),
     ]
 }
 
@@ -3593,6 +3605,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         deep: false,
         panel: None,
         legends: legends::State::default(),
+        needs: None,
         world_page: None,
         offer: TreatyKind::Trade,
         envoy: None,
@@ -6488,6 +6501,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         Panel::News => news_lines(&sim.watch),
         Panel::Settings => settings_lines(&feel::Feel::default()),
         Panel::Storyteller => rows_as_lines(storyteller_rows(&sim.world)),
+        Panel::Needs => rows_as_lines(planner::rows(None)),
         Panel::World => std::iter::once((None, "World (F4)".to_string()))
             .chain(
                 hud::world_lines(&sim.world)
@@ -6782,6 +6796,7 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             Some(Panel::News) => return news_rows(&sim.watch),
             Some(Panel::Settings) => return settings_rows(&view.feel),
             Some(Panel::Storyteller) => return storyteller_rows(&sim.world),
+            Some(Panel::Needs) => return planner::rows(view.needs.as_ref()),
             _ => {}
         }
     }
@@ -7451,6 +7466,17 @@ fn history_scroll(
     legends::sync(&mut list, &mut view.legends, &names, true, &mut last);
 }
 
+/// Reads the world for the Needs panel while it is open, not every frame.
+fn refresh_needs(sim: Res<Sim>, mut view: ResMut<View>) {
+    if view.panel != Some(Panel::Needs) {
+        return;
+    }
+    let tick = sim.world.tick();
+    if view.needs.as_ref().is_none_or(|s| s.stale(tick)) {
+        view.needs = Some(planner::Snapshot::take(&sim.world));
+    }
+}
+
 /// Rebuilds the side panel when what it says changes. The list keeps its
 /// place through that, and starts at the top when the title line changes.
 #[allow(clippy::type_complexity)]
@@ -7495,6 +7521,8 @@ fn side_panel(
     }
     let tints = if reading {
         history_tints(&sim.world, &view)
+    } else if view.panel == Some(Panel::Needs) && view.site_page.is_none() {
+        planner::tints(view.needs.as_ref())
     } else {
         Vec::new()
     };
@@ -9465,6 +9493,7 @@ mod tests {
             deep: false,
             panel: None,
             legends: legends::State::default(),
+            needs: None,
             world_page: None,
             offer: TreatyKind::Trade,
             envoy: None,
