@@ -153,6 +153,26 @@ impl World {
         )
     }
 
+    /// The cistern a drink at `p` empties a unit from: none when open
+    /// water or a well serves the drinker.
+    pub(super) fn drink_cistern(&self, p: Pos) -> Option<Pos> {
+        if beside_water(&self.map, p) {
+            return None;
+        }
+        let near: Vec<Pos> = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
+            .iter()
+            .map(|&(dx, dy)| p.offset(dx, dy, 0))
+            .collect();
+        if near
+            .iter()
+            .any(|q| self.furniture.get(q) == Some(&Furniture::Well))
+        {
+            return None;
+        }
+        near.into_iter()
+            .find(|&q| is_well(&self.furniture, &self.fluid.cisterns, q))
+    }
+
     /// Whether any citizen can walk to open water or a well.
     pub fn water_in_reach(&self) -> bool {
         self.citizens.iter().any(|(_, c)| {

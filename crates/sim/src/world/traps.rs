@@ -19,7 +19,8 @@ use std::collections::BTreeSet;
 use super::arms::{Effect, stat};
 use super::mechanism::{Arm, Held, Mech, MechKind, Trap};
 use super::{BodyPart, CitizenId, Crew, RaiderId, World, Wound};
-use crate::{Death, LifeStage, Pos, material};
+use crate::Happened;
+use crate::{Allegiance, Death, LifeStage, Pos, material};
 
 /// Injury points of a falling stone, on the torso.
 pub const STONE_DAMAGE: u8 = 8;
@@ -29,6 +30,8 @@ pub const WEAPON_HITS: u8 = 3;
 pub const WEAPON_USES: u8 = 12;
 /// Days a caged raider is held in a cell.
 pub const PRISON_DAYS: u64 = 5;
+/// Standing a realm gains when its caged raider walks free.
+const RELEASE_STANDING: i8 = 2;
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 const SWING_PARTS: [BodyPart; 3] = [BodyPart::Torso, BodyPart::Leg, BodyPart::Arm];
@@ -153,9 +156,21 @@ impl World {
     /// jail.
     pub(super) fn release_caged(&mut self) {
         let now = self.tick;
-        let mut kept = std::mem::take(&mut self.prisoners);
-        kept.retain(|c| now < c.until && self.cell_is_jail(c.cell));
+        let (kept, freed): (Vec<Prisoner>, Vec<Prisoner>) = std::mem::take(&mut self.prisoners)
+            .into_iter()
+            .partition(|c| now < c.until && self.cell_is_jail(c.cell));
         self.prisoners = kept;
+        for c in freed {
+            self.chronicle(Happened::ColonyRelease { person: c.person });
+            self.warm_faction_of(c.person);
+        }
+    }
+
+    /// Freeing a realm's raider eases that realm a little.
+    fn warm_faction_of(&mut self, person: crate::PersonId) {
+        if let Allegiance::Faction(faction) = self.people.get(person).allegiance {
+            self.add_standing(faction, RELEASE_STANDING);
+        }
     }
 
     pub(super) fn stone_fall(&mut self, p: Pos) {

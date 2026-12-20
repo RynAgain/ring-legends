@@ -78,6 +78,19 @@ impl World {
         }
     }
 
+    /// Takes one unit out of the cistern at `at`. An empty one stops being
+    /// a well and a pipe source.
+    pub(super) fn draw_cistern(&mut self, at: Pos) {
+        let Some(held) = self.fluid.cisterns.get_mut(&at).filter(|n| **n > 0) else {
+            return;
+        };
+        *held -= 1;
+        if *held == 0 {
+            self.fluid.plumb_stale = true;
+            self.rooms_version += 1;
+        }
+    }
+
     /// A piece is taken off `at`: a pump stops, a cistern spills.
     pub(super) fn pump_removed(&mut self, at: Pos) {
         match self.furniture.get(&at) {

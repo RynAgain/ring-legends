@@ -1606,10 +1606,7 @@ impl World {
                 continue;
             }
             if self.map.walkable(next) {
-                let on_lift = next.z != citizen.pos.z
-                    && next.x == citizen.pos.x
-                    && next.y == citizen.pos.y
-                    && self.map.get(next).is_some_and(|t| t.lift());
+                let on_lift = carts::is_lift_step(&self.map, citizen.pos, next);
                 citizen.pos = next;
                 citizen.path.pop();
                 let shift = citizen.mind.step_shift(tick);

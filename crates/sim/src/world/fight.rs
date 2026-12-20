@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 use super::blows::{BOW_RANGE, DOWN_AT, Stats, Strike, Who, resolve};
 use super::raid::{LORE_DREAD, Loot, RAID_GRACE, RAID_LOAD};
-use super::{AlertLevel, CitizenId, MOVE_TICKS, RaiderId, World};
+use super::{AlertLevel, CitizenId, LIFT_TICKS, MOVE_TICKS, RaiderId, World};
 use crate::ArmyPlan;
 use crate::atlas::hash;
 use crate::lore::Cause;
@@ -644,9 +644,14 @@ impl World {
             if r.move_cooldown > 0 {
                 r.move_cooldown -= 1;
             } else if self.map.walkable(next) {
+                let on_lift = super::carts::is_lift_step(&self.map, r.pos, next);
                 r.pos = next;
                 r.path.pop();
-                r.move_cooldown = MOVE_TICKS - 1 + r.body.slowness();
+                r.move_cooldown = if on_lift {
+                    LIFT_TICKS
+                } else {
+                    MOVE_TICKS - 1 + r.body.slowness()
+                };
             } else {
                 r.path.clear();
             }
