@@ -740,7 +740,7 @@ mod tests {
         let o = at(20, 8);
         let roam =
             |at_x: i32, next_x: i32| w.may_roam(&a, &[], Some(o), at(at_x, 8), at(next_x, 8));
-        assert!(roam(16, 16 - 0));
+        assert!(roam(16, 16));
         assert!(roam(16, 24), "edge of the range");
         assert!(!roam(24, 25), "out of range and not closer");
         assert!(roam(26, 25), "out of range but closer");
