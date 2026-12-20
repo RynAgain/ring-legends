@@ -529,4 +529,42 @@ mod tests {
         sorted.dedup();
         assert_eq!(sorted.len(), 6);
     }
+
+    #[test]
+    fn young_are_born_to_a_tame_herd_at_a_rolled_member() {
+        let mut born = Vec::new();
+        for t in 0..24u64 {
+            let mut w = crate::world::testkit::hall();
+            for x in 0..4 {
+                let p = Pos::new(2 + 3 * x, 2, crate::world::testkit::Z);
+                w.spawn_animal(p, Species::Fernstag, true);
+            }
+            w.tick = t * 977;
+            w.breed();
+            let (_, last) = w.animals.iter().last().expect("some");
+            assert_eq!(w.animals.iter().count(), 5);
+            born.push(last.pos.x);
+        }
+        assert_eq!(
+            born,
+            [
+                11, 5, 8, 2, 8, 5, 8, 11, 8, 8, 11, 2, 5, 2, 5, 8, 8, 5, 2, 2, 2, 2, 11, 2
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tame_animal_roams_when_it_thinks() {
+        let mut w = crate::world::testkit::hall();
+        let p = Pos::new(10, 8, crate::world::testkit::Z);
+        w.spawn_animal(p, Species::Fernstag, true);
+        let mut walked = 0;
+        for t in 0..20 {
+            w.tick = THINK_PHASE + t * THINK_PERIOD;
+            w.think_animals();
+            let (_, a) = w.animals.iter().next().expect("one");
+            walked += usize::from(!a.path.is_empty());
+        }
+        assert_eq!(walked, 20);
+    }
 }
