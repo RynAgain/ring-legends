@@ -16,6 +16,8 @@
 use crate::{Folk, Labors, PersonId, Rng};
 
 pub const MAX_LEVEL: u8 = 20;
+/// Levels The One lifts the wearer's best skill, up to [`MAX_LEVEL`].
+pub const RING_BOOST: u8 = 5;
 const EXPERIENCE_STEP: u16 = 40;
 /// Skills from the years: a person gets one level per two years past 10.
 pub(crate) const LEARNING_AGE: i32 = 10;
@@ -49,6 +51,9 @@ pub struct Skills {
     /// Fighting is no labor, so it keeps its own level and experience.
     fighting: u8,
     fighting_xp: u16,
+    /// The labor The One lifts and holds, as its slot plus one; 0 when
+    /// the ring is not worn.
+    ring: u8,
 }
 
 impl Skills {
@@ -89,8 +94,35 @@ impl Skills {
         labor_index(labor)
     }
 
+    /// The level at work, with the ring's lift when it is this labor.
     pub fn level(&self, labor: Labors) -> u8 {
-        self.level[Self::index(labor)]
+        let i = Self::index(labor);
+        if usize::from(self.ring) == i + 1 {
+            (self.level[i] + RING_BOOST).min(MAX_LEVEL)
+        } else {
+            self.level[i]
+        }
+    }
+
+    /// The labor The One lifts and holds, while it is worn.
+    pub fn ring_labor(&self) -> Option<Labors> {
+        usize::from(self.ring).checked_sub(1).map(|i| LABORS[i])
+    }
+
+    pub fn set_ring_labor(&mut self, labor: Option<Labors>) {
+        self.ring = labor.map_or(0, |l| Self::index(l) as u8 + 1);
+    }
+
+    /// Their best labor still short of the top, earned level only; the
+    /// first of equals in labor order.
+    pub fn best_unmaxed(&self) -> Option<Labors> {
+        let mut best: Option<(usize, u8)> = None;
+        for (i, &level) in self.level.iter().enumerate() {
+            if level > 0 && level < MAX_LEVEL && best.is_none_or(|(_, b)| level > b) {
+                best = Some((i, level));
+            }
+        }
+        best.map(|(i, _)| LABORS[i])
     }
 
     /// One tick of work at `labor` earns a point.
@@ -141,7 +173,10 @@ impl Skills {
         for i in 0..LABORS.len() {
             h = h.rotate_left(8) ^ u64::from(self.level[i]) ^ u64::from(self.xp[i]) << 40;
         }
-        h.rotate_left(8) ^ u64::from(self.fighting) ^ u64::from(self.fighting_xp) << 40
+        h.rotate_left(8)
+            ^ u64::from(self.fighting)
+            ^ u64::from(self.fighting_xp) << 40
+            ^ u64::from(self.ring) << 56
     }
 }
 

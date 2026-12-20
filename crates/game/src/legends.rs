@@ -103,6 +103,8 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::MissionFallen { .. } => Group::War,
         Happened::RingHeld { .. }
         | Happened::RingLost { .. }
+        | Happened::RingWorn { .. }
+        | Happened::RingRemoved { .. }
         | Happened::RingPassed { .. }
         | Happened::Crowned { .. }
         | Happened::Succeeded { .. }

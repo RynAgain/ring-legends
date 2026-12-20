@@ -59,6 +59,7 @@ mod posts;
 mod power;
 mod pump;
 mod raid;
+mod ring;
 mod roles;
 mod rooms;
 mod rulers;
@@ -192,6 +193,7 @@ pub use power::{
 pub use pump::{
     CISTERN_CAPACITY, CRANK_PERCENT, PUMP_LIFT, PUMP_UNITS, PumpInfo, SCREW_LIFT, SCREW_PUMP_UNITS,
 };
+pub use ring::TheOne;
 pub use roles::{MAX_ROLES, Role, RoleId};
 pub use rooms::{BED_REST_PER_TICK, Furniture, WAREHOUSE_TILES, Zone, ZoneId, ZoneKind};
 pub use smooth::{SMOOTH_TICKS, Smooth};
@@ -628,6 +630,8 @@ pub struct World {
     /// Floors ordered to be spread with soil, and who is on the way.
     soil_orders: BTreeMap<Pos, Option<CitizenId>>,
     items: Store<Item>,
+    /// The ring called The One, once it is in the colony.
+    the_one: ring::TheOne,
     animals: Store<Animal>,
     /// Scratch list of citizen positions animals look out for.
     #[serde(skip)]
@@ -816,6 +820,7 @@ impl World {
             scraps: BTreeMap::new(),
             soil_orders: BTreeMap::new(),
             items: Store::new(),
+            the_one: ring::TheOne::default(),
             animals: Store::new(),
             watchers: Vec::new(),
             item_at: BTreeMap::new(),
@@ -1181,6 +1186,9 @@ impl World {
                 priority,
             } => {
                 let allowed = self.allowed_labors(citizen);
+                if self.ring_holds(citizen, labor) {
+                    return;
+                }
                 self.mark_priority_override(citizen, labor);
                 if let Some(c) = self.citizens.get_mut(citizen) {
                     c.priorities[crate::skills::labor_index(labor)] = priority;
@@ -1210,7 +1218,10 @@ impl World {
                     self.drop_care(citizen);
                 }
             }
+            Command::PutOnRing { citizen } => self.put_on_ring(citizen),
+            Command::TakeOffRing { citizen } => self.take_off_ring(citizen),
             Command::SetLabors { citizen, labors } => {
+                let labors = self.with_ring_labor(citizen, labors);
                 self.mark_labor_override(citizen, labors);
                 self.set_labors(citizen, labors);
             }
@@ -2979,6 +2990,7 @@ impl World {
         h.write(self.people.pantheon.len() as u64);
         h.write(self.people.arts.len() as u64);
         self.hash_mechs(&mut h);
+        self.hash_the_one(&mut h);
         for (&p, &i) in &self.placed {
             h.pos(p);
             h.write(u64::from(i.index()));

@@ -202,6 +202,7 @@ impl World {
         self.leave_squad(cid);
         self.disown(cid);
         self.forget_crafter(cid);
+        self.drop_ring(cid);
         self.citizens.remove(cid);
     }
 

@@ -1018,6 +1018,7 @@ fn item_name(kind: ItemKind) -> &'static str {
         ItemKind::Mail => "mail",
         ItemKind::Greaves => "greaves",
         ItemKind::Clothes => "clothes",
+        ItemKind::Ring => "ring",
         ItemKind::Arrow => "arrow",
         ItemKind::Bolt => "bolt",
         ItemKind::BallistaBolt => "ballista bolt",
@@ -1599,6 +1600,8 @@ enum Action {
     ToggleLabor(Labors),
     /// Makes the selected citizen a doctor, or not.
     ToggleDoctor,
+    /// The selected citizen puts on The One, or takes it off.
+    WearRing,
     /// Next priority of one labor for one citizen: off, then 1 to 7.
     WorkCell(CitizenId, Labors),
     /// Makes a new burrow and picks it.
@@ -2395,6 +2398,7 @@ impl View {
             Action::TogglePause | Action::Speed(_) => {}
             Action::ToggleLabor(_)
             | Action::ToggleDoctor
+            | Action::WearRing
             | Action::WorkCell(..)
             | Action::NewBurrow
             | Action::Squad(_)
@@ -2517,6 +2521,14 @@ impl View {
                 let citizen = self.selected?;
                 let on = !world.citizens().get(citizen)?.doctor;
                 Some(Command::SetDoctor { citizen, on })
+            }
+            Action::WearRing => {
+                let citizen = self.selected?;
+                if world.the_one().wearer == Some(citizen) {
+                    Some(Command::TakeOffRing { citizen })
+                } else {
+                    Some(Command::PutOnRing { citizen })
+                }
             }
             Action::WorkCell(citizen, labor) => work_cell_command(world, citizen, labor),
             Action::Appoint(post, citizen) => Some(Command::Appoint { post, citizen }),
@@ -2870,6 +2882,10 @@ impl View {
             Action::ToggleLabor(_) | Action::ToggleDoctor => self
                 .selected
                 .is_some_and(|id| world.citizens().contains(id)),
+            Action::WearRing => self.selected.is_some_and(|id| {
+                world.citizens().contains(id)
+                    && (world.the_one().wearer == Some(id) || world.ring_free())
+            }),
             _ => true,
         }
     }
@@ -2922,6 +2938,7 @@ impl View {
             | Action::WellDown
             | Action::ToggleLabor(_)
             | Action::ToggleDoctor
+            | Action::WearRing
             | Action::WorkCell(..)
             | Action::NewBurrow
             | Action::Squad(_)
@@ -4269,6 +4286,7 @@ fn spawn_card(commands: &mut Commands) {
     let labors = LABORS.map(|(labor, _)| (Action::ToggleLabor(labor), ""));
     let labor_rows = button_row(commands, &wrapping_row(), &labors);
     let doctor_row = button_row(commands, &wrapping_row(), &[(Action::ToggleDoctor, "")]);
+    let ring_row = button_row(commands, &wrapping_row(), &[(Action::WearRing, "")]);
     commands
         .entity(card)
         .with_child((
@@ -4287,6 +4305,7 @@ fn spawn_card(commands: &mut Commands) {
         .with_child(heading("Labors"))
         .add_child(labor_rows)
         .add_child(doctor_row)
+        .add_child(ring_row)
         .with_child(card_text(CardPart::Debug, 12.0));
 }
 
@@ -4667,7 +4686,7 @@ fn button_width(action: Action, label: &str) -> f32 {
         Action::TogglePause => 140.0,
         Action::WealthMeter => 330.0,
         Action::MoreShops => 90.0,
-        Action::ToggleLabor(_) | Action::ToggleDoctor => 176.0,
+        Action::ToggleLabor(_) | Action::ToggleDoctor | Action::WearRing => 176.0,
         Action::QuickSave
         | Action::QuickLoad
         | Action::Panel(Panel::Settings)
@@ -6389,6 +6408,16 @@ fn hud(
                     continue;
                 };
                 format!("[{}] Doctor", if c.doctor { "x" } else { " " })
+            }
+            Action::WearRing => {
+                let Some(id) = view.selected else { continue };
+                if sim.world.the_one().wearer == Some(id) {
+                    "Take off The One".to_string()
+                } else if sim.world.ring_free() {
+                    "Put on The One".to_string()
+                } else {
+                    continue;
+                }
             }
             Action::MoreShops => {
                 if view.more_shops {
