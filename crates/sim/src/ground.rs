@@ -1202,4 +1202,102 @@ mod tests {
                 .all(|&(_, k)| k == PlantKind::Shrub)
         );
     }
+
+    #[test]
+    fn cavern_layers_follow_the_rock_of_each_biome() {
+        let atlas = Atlas::generate(3, 65);
+        let mut hist = std::collections::BTreeMap::new();
+        for y in 0..atlas.size {
+            for x in 0..atlas.size {
+                let class = match atlas.get(x, y).biome {
+                    Biome::Hills | Biome::Mountains => "high",
+                    Biome::Wetland | Biome::Ocean | Biome::Lake => "wet",
+                    _ => "plain",
+                };
+                *hist.entry((class, atlas.cavern_layers(x, y))).or_insert(0) += 1;
+            }
+        }
+        let want = [
+            (("high", 0), 32),
+            (("high", 1), 45),
+            (("high", 2), 93),
+            (("high", 3), 144),
+            (("plain", 0), 307),
+            (("plain", 1), 379),
+            (("plain", 2), 367),
+            (("plain", 3), 174),
+            (("wet", 0), 1341),
+            (("wet", 1), 820),
+            (("wet", 2), 396),
+            (("wet", 3), 127),
+        ];
+        assert_eq!(hist, want.into_iter().collect());
+    }
+
+    fn rock() -> Map {
+        Map::new(3, 3, 3, Tile::new(material::STONE, Shape::Wall))
+    }
+
+    #[test]
+    fn each_cavern_layer_is_cut_at_its_depth() {
+        let mut map = rock();
+        let low = map.size().2 - 8;
+        let floors = carve_caverns(&mut map, 99, 3, low, |_, _| 1000);
+        let got: Vec<_> = floors
+            .iter()
+            .map(|f| {
+                let sum: i64 = f
+                    .iter()
+                    .map(|p| i64::from(p.x) * 31 + i64::from(p.y) * 7)
+                    .sum();
+                (f.len(), f[0].z, sum)
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [(1435, 28, 1338654), (464, 18, 377492), (406, 8, 287141)]
+        );
+        for (k, f) in floors.iter().enumerate() {
+            for &p in f {
+                let tile = map.get(p).unwrap();
+                assert_eq!(
+                    (tile.material(), tile.shape()),
+                    (CAVERN_FLOORS[k], Shape::Floor)
+                );
+            }
+        }
+        let mut map = rock();
+        let one = carve_caverns(&mut map, 99, 1, low, |_, _| 1000);
+        assert_eq!(one.iter().map(Vec::len).collect::<Vec<_>>(), [1435, 0, 0]);
+        let mut map = rock();
+        let none = carve_caverns(&mut map, 99, 0, low, |_, _| 1000);
+        assert_eq!(none, vec![Vec::<Pos>::new(); 3]);
+    }
+
+    #[test]
+    fn a_cavern_is_cut_only_under_two_tiles_of_stone() {
+        let low = rock().size().2 - 8;
+        let mut map = rock();
+        let floors = carve_caverns(&mut map, 99, 1, low, |_, _| 30);
+        assert_eq!(floors[0].len(), 1435);
+        let mut map = rock();
+        let floors = carve_caverns(&mut map, 99, 1, low, |_, _| 29);
+        assert!(floors[0].is_empty());
+        let mut map = rock();
+        let floors = carve_caverns(&mut map, 99, 1, low, |x, _| if x < 10 { 30 } else { 29 });
+        assert!(!floors[0].is_empty() && floors[0].iter().all(|p| p.x < 10));
+    }
+
+    #[test]
+    fn a_site_gets_cave_animals_for_each_layer_by_its_area() {
+        let (atlas, x, y) = site_where(|a, x, y| a.cavern_layers(x, y) == 3);
+        for (chunks, want) in [(3, [3, 2, 1]), (4, [6, 4, 2])] {
+            let g = atlas.ground(x, y, chunks, 3);
+            let got: Vec<usize> = Species::CAVE
+                .iter()
+                .map(|s| g.animals.iter().filter(|(_, t)| t == s).count())
+                .collect();
+            assert_eq!(got, want);
+        }
+    }
 }
