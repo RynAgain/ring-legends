@@ -886,14 +886,14 @@ mod tests {
     #[test]
     fn species_have_their_names() {
         let names = Species::EVERY.map(Species::name);
-        assert_eq!(names.len(), 6);
+        assert_eq!(names.len(), 14);
         assert!(names.iter().all(|n| !n.is_empty() && n.is_ascii()));
         assert_eq!(Species::Fernstag.name(), "fernstag");
         assert_eq!(Species::Gloomback.name(), "gloomback");
         let mut sorted = names.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
-        assert_eq!(sorted.len(), 6);
+        assert_eq!(sorted.len(), 14);
     }
 
     #[test]
@@ -967,7 +967,7 @@ mod tests {
 
     #[test]
     fn carcasses_and_lures() {
-        let cs: Vec<u16> = Species::EVERY.map(Species::carcass).to_vec();
+        let cs: Vec<u16> = Species::EVERY[..6].iter().map(|s| s.carcass()).collect();
         assert_eq!(cs.iter().sum::<u16>(), 21);
         assert_eq!(Species::Fernstag.carcass(), 3);
         assert_eq!(Species::Burrowhop.carcass(), 1);

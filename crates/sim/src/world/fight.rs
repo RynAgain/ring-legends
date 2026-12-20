@@ -1144,7 +1144,8 @@ pub(super) mod tests {
 
     #[test]
     fn raiders_strike_grown_citizens_only() {
-        for (year, struck) in [(0, true), (-1000, false)] {
+        let grown = scene(1, 1).people.year;
+        for (year, struck) in [(grown, true), (-1000, false)] {
             let mut w = scene(1, 1);
             w.people.year = year;
             let (cid, _) = w.citizens.iter().next().expect("one");

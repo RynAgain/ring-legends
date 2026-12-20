@@ -633,13 +633,13 @@ mod tests {
     #[test]
     fn a_hungry_animal_walks_to_hay_it_may_eat() {
         let mut w = testkit::hall();
-        hay_at(&mut w, at(20, 8), 2);
+        hay_at(&mut w, at(18, 8), 2);
         let id = tame(&mut w, at(10, 8), Species::Tuskhog);
         w.animals.get_mut(id).unwrap().hunger = HUNGRY_AT;
         assert!(w.steer_tame(id, &[]));
         let path = &w.animals.get(id).unwrap().path;
-        assert_eq!(path.first(), Some(&at(20, 8)));
-        assert_eq!(path.len(), 10);
+        assert_eq!(path.first(), Some(&at(18, 8)));
+        assert_eq!(path.len(), 8);
     }
 
     #[test]
@@ -647,17 +647,17 @@ mod tests {
         let mut w = testkit::hall();
         let id = tame(&mut w, at(10, 8), Species::Tuskhog);
         assert!(!w.walk_animal(id, Goal::Hay), "no hay anywhere");
-        w.add_goods(at(20, 8), material::HAY, 2);
+        w.add_goods(at(14, 8), material::HAY, 2);
         assert!(!w.walk_animal(id, Goal::Hay), "hay outside a stockpile");
-        w.stockpile.insert(at(21, 8));
+        w.stockpile.insert(at(15, 8));
         assert!(!w.walk_animal(id, Goal::Hay), "a bare stockpile tile");
-        w.stockpile.insert(at(22, 8));
-        w.add_goods(at(22, 8), material::STONE, 4);
+        w.stockpile.insert(at(16, 8));
+        w.add_goods(at(16, 8), material::STONE, 4);
         assert!(!w.walk_animal(id, Goal::Hay), "stone is no fodder");
-        hay_at(&mut w, at(23, 8), 1);
-        w.piles.get_mut(&at(23, 8)).unwrap().reserved = 1;
+        hay_at(&mut w, at(17, 8), 1);
+        w.piles.get_mut(&at(17, 8)).unwrap().reserved = 1;
         assert!(!w.walk_animal(id, Goal::Hay), "claimed hay");
-        w.piles.get_mut(&at(23, 8)).unwrap().reserved = 0;
+        w.piles.get_mut(&at(17, 8)).unwrap().reserved = 0;
         assert!(w.walk_animal(id, Goal::Hay));
     }
 

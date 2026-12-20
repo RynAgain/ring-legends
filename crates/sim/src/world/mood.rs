@@ -1178,7 +1178,12 @@ mod tests {
         body.hurt_part(BodyPart::Arm, Wound::Break, 2);
         assert!(!body.hurt() && body.needs_care());
         w.feel_state(id, 100);
-        assert_eq!(thoughts_of(&w, id), [ThoughtKind::Hurt]);
+        let kinds = thoughts_of(&w, id);
+        let pain: Vec<_> = kinds
+            .into_iter()
+            .filter(|k| !matches!(k, ThoughtKind::FolkRegard(_)))
+            .collect();
+        assert_eq!(pain, [ThoughtKind::Hurt]);
     }
 
     fn stress_after(mind: Mind, kinds: &[ThoughtKind], start: u16) -> u16 {

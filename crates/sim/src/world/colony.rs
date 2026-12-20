@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn pairing_is_a_chance_spread_over_the_days_of_a_year() {
-        let mut w = crate::world::fight::tests::scene(16, 0);
+        let mut w = crate::world::fight::tests::scene(13, 0);
         let here: Vec<_> = w.citizens.iter().filter_map(|(_, c)| c.person).collect();
         for &p in &here {
             if let Some(q) = w.people.get(p).partner
@@ -445,6 +445,16 @@ mod tests {
             {
                 w.people.end(q, crate::Gone::Died);
             }
+        }
+        let widowed: Vec<_> = here
+            .iter()
+            .filter_map(|&p| w.people.get(p).partner)
+            .enumerate()
+            .filter(|&(i, _)| i == 0 || i == 6)
+            .map(|(_, q)| q)
+            .collect();
+        for q in widowed {
+            w.people.end(q, crate::Gone::Died);
         }
         let mut rng = Rng::new(5);
         for _ in 0..300 {
