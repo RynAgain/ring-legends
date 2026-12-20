@@ -147,6 +147,7 @@ impl World {
             roles: Vec::new(),
             override_labors: Labors::NONE,
             burrow: None,
+            no_housing: false,
             burn: 0,
             climb: None,
             perch: None,

@@ -1,6 +1,7 @@
 mod alerts;
 mod feel;
 mod founding;
+mod homes;
 mod hud;
 mod legends;
 mod missions;
@@ -708,6 +709,8 @@ enum Panel {
     AutoFort,
     /// What the colony has against what it needs.
     Needs,
+    /// Housing rules, the moves they would make, and who is held out.
+    Housing,
 }
 
 const PIECES: [Piece; 65] = [
@@ -1111,7 +1114,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 57] = [
+const KEYS: [(When, KeyCode, Action, &str); 58] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -1285,6 +1288,12 @@ const KEYS: [(When, KeyCode, Action, &str); 57] = [
         KeyCode::Digit0,
         Action::Panel(Panel::Needs),
         "Show or hide the needs: beds, food, workshops, stores and machines against what is wanted",
+    ),
+    (
+        When::Always,
+        KeyCode::Semicolon,
+        Action::Panel(Panel::Housing),
+        "Show or hide the housing: rules in order, moves they would make, who is held out",
     ),
     (
         When::Always,
@@ -1630,6 +1639,8 @@ enum Action {
     AutoReject(u32),
     AutoAcceptAll,
     AutoUndo(u32),
+    /// One click in the Housing panel.
+    Housing(homes::Click),
     /// Next storyteller difficulty.
     CycleDifficulty,
     /// Holds raids, sneaks and arrivals back, or lets them come.
@@ -1870,11 +1881,17 @@ fn housing(labor: Option<Labors>) -> Housing {
     }
 }
 
+/// The preset the rules are, or one past the last for rules of the
+/// player's own.
 fn housing_index(h: &Housing) -> usize {
     HOUSING
         .iter()
         .position(|&(labor, _)| housing(labor) == *h)
-        .unwrap_or(0)
+        .unwrap_or(HOUSING.len())
+}
+
+fn housing_name(h: &Housing) -> &'static str {
+    HOUSING.get(housing_index(h)).map_or("Custom", |p| p.1)
 }
 
 const LABORS: [(Labors, &str); 9] = [
@@ -2342,6 +2359,7 @@ impl View {
             | Action::NewBurrow
             | Action::Squad(_)
             | Action::Roles(_)
+            | Action::Housing(_)
             | Action::ToggleAlert
             | Action::CycleAlertLevel
             | Action::ToggleAlertAuto
@@ -2491,6 +2509,7 @@ impl View {
             Action::NewBurrow => Some(Command::AddBurrow),
             Action::Squad(edit) => squads::command(world, self.squad, self.burrow, edit),
             Action::Roles(edit) => roles::command(world, &self.roles, edit),
+            Action::Housing(click) => homes::command(world, click),
             Action::Mission(pick) => missions::command(world, &self.mission, pick),
             Action::ToggleAlert => alert_command(world, self.burrow),
             Action::CycleAlertLevel => Some(Command::SetAlertLevel {
@@ -2515,7 +2534,10 @@ impl View {
             }
             Action::District(edit) => district_command(world, edit),
             Action::CycleHousing => {
-                let next = (housing_index(world.housing()) + 1) % HOUSING.len();
+                let next = match housing_index(world.housing()) + 1 {
+                    n if n < HOUSING.len() => n,
+                    _ => 0,
+                };
                 Some(Command::SetHousing {
                     housing: housing(HOUSING[next].0),
                 })
@@ -2861,6 +2883,7 @@ impl View {
             | Action::NewBurrow
             | Action::Squad(_)
             | Action::Roles(_)
+            | Action::Housing(_)
             | Action::ToggleAlert
             | Action::CycleAlertLevel
             | Action::ToggleAlertAuto
@@ -3562,6 +3585,7 @@ fn panel_buttons() -> Vec<(Action, &'static str)> {
         (Action::Panel(Panel::History), "History"),
         (Action::Panel(Panel::News), "News"),
         (Action::Panel(Panel::Needs), "Needs"),
+        (Action::Panel(Panel::Housing), "Housing"),
     ]
 }
 
@@ -6239,6 +6263,7 @@ fn hud(
             | Action::LevelUp
             | Action::Squad(_)
             | Action::Roles(_)
+            | Action::Housing(_)
             | Action::Mission(_)
             | Action::Edit(Field::SquadName)
             | Action::Edit(Field::RoleName)
@@ -6281,7 +6306,7 @@ fn hud(
                 view.fill.total()
             ),
             Action::CycleHousing => {
-                format!("Housing: {}", HOUSING[housing_index(sim.world.housing())].1)
+                format!("Housing: {}", housing_name(sim.world.housing()))
             }
             Action::Tool(_)
             | Action::Pick(_)
@@ -6704,6 +6729,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         Panel::Storyteller => rows_as_lines(storyteller_rows(&sim.world)),
         Panel::AutoFort => rows_as_lines(auto_fort_rows(&sim.world)),
         Panel::Needs => rows_as_lines(planner::rows(None)),
+        Panel::Housing => rows_as_lines(homes::rows(&sim.world)),
         Panel::World => std::iter::once((None, "World (F4)".to_string()))
             .chain(
                 hud::world_lines(&sim.world)
@@ -7004,6 +7030,7 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             Some(Panel::Storyteller) => return storyteller_rows(&sim.world),
             Some(Panel::AutoFort) => return auto_fort_rows(&sim.world),
             Some(Panel::Needs) => return planner::rows(view.needs.as_ref()),
+            Some(Panel::Housing) => return homes::rows(&sim.world),
             _ => {}
         }
     }
@@ -7308,10 +7335,7 @@ fn district_rows(world: &World, id: u32, typed: Option<&str>) -> Vec<PanelRow> {
         return Vec::new();
     };
     let name = typed.map_or_else(|| world.district_name(id), |t| format!("{t}_"));
-    let housing = b
-        .housing
-        .as_ref()
-        .map_or("colony's", |h| HOUSING[housing_index(h)].1);
+    let housing = b.housing.as_ref().map_or("colony's", housing_name);
     let members = world
         .citizens()
         .iter()

@@ -184,12 +184,22 @@ pub struct Zone {
     pub area: Area,
     /// The citizen a bedroom belongs to. Dormitories have none.
     pub owner: Option<CitizenId>,
+    /// Others who sleep in the bedroom: the owner's spouse, and their
+    /// children until grown.
+    pub shared: Vec<CitizenId>,
     /// Assigned by hand, so the housing policy leaves it alone.
     pub locked: bool,
     /// The one material a warehouse takes. None takes any.
     pub filter: Option<crate::MaterialId>,
     /// Warehouses with a higher number are filled first.
     pub priority: u8,
+}
+
+impl Zone {
+    /// Whether `cid` sleeps here: the owner, or one who shares the room.
+    pub fn houses(&self, cid: CitizenId) -> bool {
+        self.owner == Some(cid) || self.shared.contains(&cid)
+    }
 }
 
 pub type ZoneId = Id<Zone>;
@@ -231,6 +241,14 @@ impl World {
         self.zones
             .iter()
             .find(|(_, z)| z.kind == ZoneKind::Bedroom && z.owner == Some(cid))
+            .map(|(id, _)| id)
+    }
+
+    /// The bedroom a citizen sleeps in, as owner or sharer.
+    pub fn sleeps_in(&self, cid: CitizenId) -> Option<ZoneId> {
+        self.zones
+            .iter()
+            .find(|(_, z)| z.kind == ZoneKind::Bedroom && z.houses(cid))
             .map(|(id, _)| id)
     }
 
@@ -330,6 +348,7 @@ impl World {
                 kind,
                 area,
                 owner: None,
+                shared: Vec::new(),
                 locked: false,
                 filter: None,
                 priority: 1,
@@ -349,6 +368,33 @@ impl World {
             let z = self.zones.get_mut(id).expect("live");
             z.owner = None;
             z.locked = false;
+            self.rooms_version += 1;
+        }
+        self.leave_shares(cid);
+        for shop in self.workshops.values_mut() {
+            if shop.owner == Some(cid) {
+                shop.owner = None;
+                self.rooms_version += 1;
+            }
+        }
+    }
+
+    /// Takes `cid` out of every room they share.
+    pub(super) fn leave_shares(&mut self, cid: CitizenId) {
+        let rooms: Vec<ZoneId> = self
+            .zones
+            .iter()
+            .filter(|(_, z)| z.shared.contains(&cid))
+            .map(|(id, _)| id)
+            .collect();
+        for id in &rooms {
+            self.zones
+                .get_mut(*id)
+                .expect("live")
+                .shared
+                .retain(|&s| s != cid);
+        }
+        if !rooms.is_empty() {
             self.rooms_version += 1;
         }
     }
@@ -381,7 +427,7 @@ impl World {
             let rank = match zone.kind {
                 ZoneKind::Hospital if hurt => 0,
                 ZoneKind::Hospital => continue,
-                ZoneKind::Bedroom if zone.owner == Some(cid) => 0,
+                ZoneKind::Bedroom if zone.houses(cid) => 0,
                 ZoneKind::Dormitory => 1,
                 ZoneKind::Bedroom
                 | ZoneKind::Pasture
@@ -424,6 +470,7 @@ impl World {
         let zones: Vec<&Zone> = self.zones.iter().map(|(_, z)| z).collect();
         for (i, z) in zones.iter().enumerate() {
             let bad_owner = (z.locked && z.owner.is_none())
+                || z.shared.iter().any(|&s| !self.citizens.contains(s))
                 || z.owner.is_some_and(|o| {
                     !matches!(z.kind, ZoneKind::Bedroom | ZoneKind::Office)
                         || !self.citizens.contains(o)
