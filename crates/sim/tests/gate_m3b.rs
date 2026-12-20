@@ -1,9 +1,8 @@
 //! Milestone-gate checks for M3b: the needs planner, roles, housing rules,
 //! districts, smoothing, clothes and the auto fort governor.
 use sim::{
-    Shape, Tile,
-    Area, AutoPart, CHUNK, CitizenId, Command, DAY_TICKS, FixGoal, Housing,
-    HousingRule, Labors, Map, Pos, Preset, Priority, Rng, World, ZoneKind, material,
+    Area, AutoPart, CHUNK, CitizenId, Command, DAY_TICKS, FixGoal, Housing, HousingRule, Labors,
+    Map, Pos, Preset, Priority, Rng, Shape, Tile, World, ZoneKind, material,
 };
 
 const SURFACE: i32 = 10;
@@ -304,7 +303,13 @@ mod roles_and_districts {
             priority: None,
         });
         w.step();
-        assert!(!w.citizens().get(all[0]).unwrap().labors.contains(Labors::FARMING));
+        assert!(
+            !w.citizens()
+                .get(all[0])
+                .unwrap()
+                .labors
+                .contains(Labors::FARMING)
+        );
     }
 
     #[test]
@@ -380,7 +385,11 @@ mod housing_rules {
     fn set_housing_replaces_the_rules_in_order() {
         let mut w = cave(2);
         let rules = Housing {
-            rules: vec![HousingRule::Family, HousingRule::NearWork, HousingRule::Seniority],
+            rules: vec![
+                HousingRule::Family,
+                HousingRule::NearWork,
+                HousingRule::Seniority,
+            ],
         };
         w.submit(Command::SetHousing {
             housing: rules.clone(),
@@ -534,7 +543,6 @@ mod smoothing_and_clothes {
     }
 }
 
-
 mod auto_parts {
     use super::*;
     use std::collections::BTreeMap;
@@ -580,11 +588,7 @@ mod auto_parts {
         ] {
             assert!(parts.contains(&part), "no advice from {part:?}");
         }
-        assert!(
-            w.auto_advice()
-                .iter()
-                .any(|a| a.label.contains("tattered"))
-        );
+        assert!(w.auto_advice().iter().any(|a| a.label.contains("tattered")));
     }
 
     #[test]
@@ -661,7 +665,9 @@ mod auto_parts {
             said += w
                 .events()
                 .iter()
-                .filter(|e| matches!(e, sim::Event::AutoDid { text, .. } if text.starts_with("auto: ")))
+                .filter(
+                    |e| matches!(e, sim::Event::AutoDid { text, .. } if text.starts_with("auto: ")),
+                )
                 .count();
         }
         assert!(said > 0);
@@ -743,7 +749,10 @@ mod auto_parts {
     fn a_hand_marked_area_is_left_alone_by_auto() {
         let mut w = colony(12);
         w.submit(Command::MarkTrees {
-            area: Area::new(Pos::new(0, 0, SURFACE), Pos::new(2 * CHUNK - 1, 2 * CHUNK - 1, SURFACE)),
+            area: Area::new(
+                Pos::new(0, 0, SURFACE),
+                Pos::new(2 * CHUNK - 1, 2 * CHUNK - 1, SURFACE),
+            ),
             on: false,
         });
         w.submit(Command::SetAutoLevel {
@@ -759,7 +768,11 @@ mod auto_parts {
         let mut w = only(AutoPart::Housing, 3, 10);
         assert_eq!(
             w.housing().rules,
-            vec![HousingRule::Family, HousingRule::NearWork, HousingRule::Seniority]
+            vec![
+                HousingRule::Family,
+                HousingRule::NearWork,
+                HousingRule::Seniority
+            ]
         );
         let done = w.auto_log().next().expect("housing acted");
         assert!(done.can_undo());
@@ -786,7 +799,11 @@ mod auto_parts {
         w.step();
         assert_eq!(
             w.housing().rules,
-            vec![HousingRule::Family, HousingRule::NearWork, HousingRule::Seniority]
+            vec![
+                HousingRule::Family,
+                HousingRule::NearWork,
+                HousingRule::Seniority
+            ]
         );
         run(&mut w, DAY_TICKS * 5);
         assert!(w.auto_pending().is_empty(), "no re-proposal");
@@ -895,7 +912,11 @@ mod auto_parts {
         let w = colony(12);
         for (goal, word) in [(FixGoal::Bay, "orkshop"), (FixGoal::Store, "tore")] {
             if let Some(p) = w.preview_fix(goal) {
-                assert!(p.label.contains(word) || p.commands.is_empty(), "{}", p.label);
+                assert!(
+                    p.label.contains(word) || p.commands.is_empty(),
+                    "{}",
+                    p.label
+                );
             }
         }
     }
