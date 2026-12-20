@@ -147,7 +147,7 @@ pub(crate) fn hover_text(sim: &Sim, view: &View) -> String {
 
 /// Why the stamp being placed cannot build on the hovered tile, if the
 /// preview shows it red there.
-fn stamp_reason(world: &World, view: &View, p: Pos) -> Option<String> {
+pub(crate) fn stamp_reason(world: &World, view: &View, p: Pos) -> Option<String> {
     if view.tool != Tool::Stamp {
         return None;
     }
@@ -527,10 +527,8 @@ pub(crate) fn injury_words(world: &World, c: &Citizen) -> String {
     s
 }
 
-/// Everything known about one tile.
-fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
-    let lost = world.unreachable_jobs();
-    let mut s = String::new();
+/// What a tile is made of and shaped like, in a few words.
+pub(crate) fn tile_what(tile: Tile) -> String {
     let shape = match tile.shape() {
         Shape::Open => "open space",
         Shape::Wall => "wall",
@@ -539,14 +537,20 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         Shape::Ramp => "ramp",
         Shape::Liquid => "water",
     };
-    let what = if !tile.revealed() {
+    if !tile.revealed() {
         "unexplored rock".to_string()
     } else if matches!(tile.shape(), Shape::Open | Shape::Liquid) {
         shape.to_string()
     } else {
         format!("{} {shape}", render::material_name(tile.material()))
-    };
-    s += &what;
+    }
+}
+
+/// Everything known about one tile.
+fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
+    let lost = world.unreachable_jobs();
+    let mut s = String::new();
+    s += &tile_what(tile);
     if let Some(e) = world.engraving(p) {
         s += &format!(", engraved ({}: {})", quality_name(e.quality), e.subject);
     } else if world.engrave_marks().contains(&p) {

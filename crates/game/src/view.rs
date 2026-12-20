@@ -425,6 +425,12 @@ impl View {
                 self.feel.next_ui_scale();
                 self.keep_feel();
             }
+            Action::NextNameTags => {
+                self.feel.next_name_tags();
+                self.keep_feel();
+            }
+            Action::SetOverlay(overlay) => self.overlay = overlay,
+            Action::GoLevel(_) => {}
             Action::TogglePause | Action::Speed(_) => {}
             Action::Pan(_)
             | Action::PanAlt(_)
@@ -1008,6 +1014,8 @@ impl View {
             Action::ToggleHelp => self.help,
             Action::Toggle25d => self.deep,
             Action::CycleOverlay => self.overlay != overlay::Overlay::Off,
+            Action::SetOverlay(overlay) => self.overlay == overlay,
+            Action::GoLevel(z) => self.z == z,
             Action::Menu => self.menu,
             Action::MoreShops => self.more_shops,
             Action::ToggleDebug => self.debug,
@@ -1037,6 +1045,7 @@ impl View {
             | Action::NextZoomStep
             | Action::NextTrackpad
             | Action::NextUiScale
+            | Action::NextNameTags
             | Action::ClearFilter
             | Action::CloseCard
             | Action::ToTitle => false,

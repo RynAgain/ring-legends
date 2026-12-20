@@ -18,6 +18,10 @@ pub(crate) fn settings_rows(feel: &feel::Feel) -> Vec<PanelRow> {
             Some(Action::NextUiScale),
             format!("UI size: {}%", feel.ui_scale),
         )],
+        vec![(
+            Some(Action::NextNameTags),
+            format!("Name tags: {}", crate::ui::map::NameTags::of(feel).name()),
+        )],
         vec![(Some(Action::KeysPage), "Keys".to_string())],
     ]
 }

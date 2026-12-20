@@ -5,6 +5,7 @@
 
 pub(crate) mod inspector;
 pub(crate) mod links;
+pub(crate) mod map;
 pub(crate) mod nav;
 pub(crate) mod page;
 pub(crate) mod render;

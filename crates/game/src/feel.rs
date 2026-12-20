@@ -15,11 +15,16 @@ pub const TRACKPAD_PIXELS: [u32; 7] = [10, 20, 40, 80, 120, 200, 400];
 /// UI sizes offered, in percent.
 pub const UI_SCALES: [u32; 3] = [100, 125, 150];
 
+/// Name tag modes offered: selected only, all, off.
+pub const NAME_TAGS: [u32; 3] = [0, 1, 2];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Feel {
     pub zoom_step: u32,
     pub trackpad_pixels: u32,
     pub ui_scale: u32,
+    /// Which name tags show on the map: 0 selected, 1 all, 2 off.
+    pub name_tags: u32,
 }
 
 impl Default for Feel {
@@ -28,6 +33,7 @@ impl Default for Feel {
             zoom_step: 5,
             trackpad_pixels: 40,
             ui_scale: 100,
+            name_tags: 0,
         }
     }
 }
@@ -58,6 +64,10 @@ impl Feel {
         self.ui_scale = next_in(&UI_SCALES, self.ui_scale);
     }
 
+    pub fn next_name_tags(&mut self) {
+        self.name_tags = next_in(&NAME_TAGS, self.name_tags);
+    }
+
     /// What every UI size is multiplied by.
     pub fn ui_factor(&self) -> f32 {
         self.ui_scale as f32 / 100.0
@@ -65,8 +75,8 @@ impl Feel {
 
     pub fn to_text(self) -> String {
         format!(
-            "zoom_step {}\ntrackpad_pixels {}\nui_scale {}\n",
-            self.zoom_step, self.trackpad_pixels, self.ui_scale
+            "zoom_step {}\ntrackpad_pixels {}\nui_scale {}\nname_tags {}\n",
+            self.zoom_step, self.trackpad_pixels, self.ui_scale, self.name_tags
         )
     }
 
@@ -87,6 +97,7 @@ impl Feel {
                     out.trackpad_pixels = value;
                 }
                 "ui_scale" if UI_SCALES.contains(&value) => out.ui_scale = value,
+                "name_tags" if NAME_TAGS.contains(&value) => out.name_tags = value,
                 _ => {}
             }
         }
@@ -148,6 +159,7 @@ mod tests {
             zoom_step: 15,
             trackpad_pixels: 120,
             ui_scale: 150,
+            name_tags: 2,
         };
         f.save(&dir).unwrap();
         assert_eq!(Feel::load(&dir), f);

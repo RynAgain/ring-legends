@@ -297,6 +297,12 @@ pub(crate) enum Action {
     NextTrackpad,
     /// Next UI size in the settings panel.
     NextUiScale,
+    /// Shows one map overlay; the key cycles through them instead.
+    SetOverlay(overlay::Overlay),
+    /// Jumps to a level from the strip at the map edge.
+    GoLevel(i32),
+    /// Moves the name tags to the next of selected, all, off.
+    NextNameTags,
     /// Clears the citizen list's find text.
     ClearFilter,
     /// Turns a labor on or off for the selected citizen.
@@ -690,6 +696,10 @@ pub(crate) fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
     }
     if action != Action::Menu {
         view.menu = false;
+    }
+    if let Action::GoLevel(z) = action {
+        view.z = z.clamp(0, sim.world.map().size().2 - 1);
+        return;
     }
     if let Action::LevelUp | Action::LevelDown = action {
         let step = if action == Action::LevelUp { 1 } else { -1 };
