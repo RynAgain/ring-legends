@@ -2,6 +2,7 @@ mod alert;
 mod animals;
 mod arms;
 mod background;
+mod belts;
 mod blows;
 mod body;
 mod bonds;
@@ -99,6 +100,7 @@ pub use animals::{
     PASTURE_RANGE, Species, THINK_PERIOD, WILD_CAP,
 };
 pub use arms::{ArmsCategory, Effect, Gear, Slot, loadout_for_wealth};
+pub use belts::{BELT_SIDES, BeltInfo, BeltLoad, WAREHOUSE_FILTERS, WAREHOUSE_TOP};
 pub use body::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use bonds::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
 pub use build::{
@@ -163,7 +165,7 @@ pub use power::{
 pub use pump::{
     CISTERN_CAPACITY, CRANK_PERCENT, PUMP_LIFT, PUMP_UNITS, PumpInfo, SCREW_LIFT, SCREW_PUMP_UNITS,
 };
-pub use rooms::{BED_REST_PER_TICK, Furniture, Zone, ZoneId, ZoneKind};
+pub use rooms::{BED_REST_PER_TICK, Furniture, WAREHOUSE_TILES, Zone, ZoneId, ZoneKind};
 pub use squads::{
     Arms, Duty, MAX_MEMBERS, MAX_SQUADS, Order, SLOTS, SQUAD_FLEE_AT, Schedule, Squad, Want, Worn,
     kinds_for, slot_name,
@@ -538,6 +540,8 @@ pub struct World {
     open: [usize; Priority::LEVELS],
     orders_version: u64,
     piles: BTreeMap<Pos, Pile>,
+    /// Goods on belt and chute tiles. Only tiles with goods are here.
+    belt_loads: BTreeMap<Pos, belts::BeltLoad>,
     stockpile: BTreeSet<Pos>,
     /// Stockpile cells of placed stamps, waiting for their dig.
     planned_stockpile: BTreeSet<Pos>,
@@ -719,6 +723,7 @@ impl World {
             open: [0; Priority::LEVELS],
             orders_version: 0,
             piles: BTreeMap::new(),
+            belt_loads: BTreeMap::new(),
             stockpile: BTreeSet::new(),
             planned_stockpile: BTreeSet::new(),
             goods_version: 0,
@@ -937,6 +942,7 @@ impl World {
         }
         self.fire_engines();
         self.run_machines();
+        self.run_belts();
         if self.tick % power::POWER_PERIOD == 4 {
             self.run_power();
         }
@@ -1216,6 +1222,11 @@ impl World {
                 self.link_stockpile(self.bench_of(at), tile, link, on)
             }
             Command::SetZone { area, zone } => self.set_zone(area, zone),
+            Command::SetWarehouse {
+                at,
+                filter,
+                priority,
+            } => self.set_warehouse(at, filter, priority),
             Command::AssignBedroom { zone, citizen } => self.assign_bedroom(zone, citizen),
             Command::SetHousing { housing } => self.set_housing(housing),
             Command::PlaceStamp {
@@ -2088,7 +2099,8 @@ impl World {
         }
         self.perches_consistent()
             .map_err(|citizen| Violation::StuckInTree { citizen })?;
-        self.rooms_consistent()
+        self.belts_consistent()
+            .and_then(|()| self.rooms_consistent())
             .and_then(|()| self.engines_consistent())
             .and_then(|()| self.sites_consistent())
             .and_then(|()| self.workshops_consistent())
@@ -2506,6 +2518,9 @@ impl World {
         for (&p, &f) in &self.furniture {
             h.pos(p);
             h.write(f.code());
+            if let Furniture::Belt(d) = f {
+                h.write(u64::from(d));
+            }
         }
         for (id, z) in self.zones.iter() {
             h.write(u64::from(id.index()));
@@ -2514,6 +2529,13 @@ impl World {
             h.pos(z.area.max());
             h.write(z.owner.map_or(u64::MAX, |o| u64::from(o.index())));
             h.write(u64::from(z.locked));
+            h.write(z.filter.map_or(u64::MAX, u64::from));
+            h.write(u64::from(z.priority));
+        }
+        for (&p, l) in &self.belt_loads {
+            h.pos(p);
+            h.write(u64::from(l.material));
+            h.write(u64::from(l.amount) << 16 | u64::from(l.progress));
         }
         for rule in &self.housing.rules {
             h.write(match *rule {

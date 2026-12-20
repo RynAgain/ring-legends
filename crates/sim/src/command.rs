@@ -736,6 +736,13 @@ pub enum Command {
         area: Area,
         zone: Option<ZoneKind>,
     },
+    /// Sets what the warehouse zone holding `at` takes (`None` is any
+    /// goods) and its priority, 0 to 2.
+    SetWarehouse {
+        at: Pos,
+        filter: Option<MaterialId>,
+        priority: u8,
+    },
     /// Locks a bedroom to a citizen, who leaves any other bedroom. `None`
     /// frees it and hands it back to the housing policy.
     AssignBedroom {

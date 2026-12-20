@@ -192,6 +192,11 @@ impl Tool {
                 "Build: trip-hammer"
             }
             Tool::Build(Piece::Furniture(Furniture::Bellows)) => "Build: bellows",
+            Tool::Build(Piece::Furniture(Furniture::Belt(0))) => "Build: belt (east)",
+            Tool::Build(Piece::Furniture(Furniture::Belt(1))) => "Build: belt (west)",
+            Tool::Build(Piece::Furniture(Furniture::Belt(2))) => "Build: belt (south)",
+            Tool::Build(Piece::Furniture(Furniture::Belt(_))) => "Build: belt (north)",
+            Tool::Build(Piece::Furniture(Furniture::Chute)) => "Build: chute",
             Tool::Build(Piece::Furniture(Furniture::Bookcase)) => "Build: bookcase",
             Tool::Build(Piece::Furniture(Furniture::WeaponRack)) => "Build: weapon rack",
             Tool::Build(Piece::Furniture(Furniture::ArmorStand)) => "Build: armor stand",
@@ -248,6 +253,7 @@ impl Tool {
             Tool::Zone(Some(ZoneKind::Armory)) => "Zone: armory",
             Tool::Zone(Some(ZoneKind::Barracks)) => "Zone: barracks",
             Tool::Zone(Some(ZoneKind::ArcheryRange)) => "Zone: archery range",
+            Tool::Zone(Some(ZoneKind::Warehouse)) => "Zone: warehouse",
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
             Tool::Fell(false) => "Unmark trees",
@@ -302,9 +308,15 @@ impl Tool {
             Some(ZoneKind::Library) => Some(ZoneKind::Armory),
             Some(ZoneKind::Armory) => Some(ZoneKind::Barracks),
             Some(ZoneKind::Barracks) => Some(ZoneKind::ArcheryRange),
-            Some(ZoneKind::ArcheryRange) => None,
+            Some(ZoneKind::ArcheryRange) => Some(ZoneKind::Warehouse),
+            Some(ZoneKind::Warehouse) => None,
             None => Some(ZoneKind::Bedroom),
         }
+    }
+
+    /// Whether the tool lays belts, which turn on a rotate.
+    fn is_belt(self) -> bool {
+        matches!(self, Tool::Build(Piece::Furniture(Furniture::Belt(_))))
     }
 
     fn drags(self) -> bool {
@@ -321,6 +333,7 @@ impl Tool {
     }
 }
 
+const BELT_TOOL: Tool = Tool::Build(Piece::Furniture(Furniture::Belt(0)));
 const BED: Piece = Piece::Furniture(Furniture::Bed);
 
 /// A toolbar button that opens a row of related tools.
@@ -373,6 +386,7 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(Some(ZoneKind::Armory)), "Armory"),
             (Tool::Zone(Some(ZoneKind::Barracks)), "Barracks"),
             (Tool::Zone(Some(ZoneKind::ArcheryRange)), "Archery range"),
+            (Tool::Zone(Some(ZoneKind::Warehouse)), "Warehouse"),
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot"),
             (Tool::Farm(false), "Clear farm plot"),
@@ -478,6 +492,8 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             ),
             (Tool::Build(Piece::Furniture(Furniture::Cistern)), "Cistern"),
             (Tool::Build(Piece::Furniture(Furniture::Bellows)), "Bellows"),
+            (Tool::Build(Piece::Furniture(Furniture::Belt(0))), "Belt"),
+            (Tool::Build(Piece::Furniture(Furniture::Chute)), "Chute"),
             (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
             (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
             (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
@@ -630,7 +646,7 @@ enum Panel {
     Storyteller,
 }
 
-const PIECES: [Piece; 56] = [
+const PIECES: [Piece; 58] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -664,6 +680,8 @@ const PIECES: [Piece; 56] = [
     Piece::Furniture(Furniture::ScrewPump),
     Piece::Furniture(Furniture::Cistern),
     Piece::Furniture(Furniture::Bellows),
+    Piece::Furniture(Furniture::Belt(0)),
+    Piece::Furniture(Furniture::Chute),
     Piece::Furniture(Furniture::Chair),
     Piece::Furniture(Furniture::Table),
     Piece::Furniture(Furniture::Well),
@@ -736,6 +754,8 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Saw)) => "saw",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::TripHammer)) => "trip-hammer",
         Piece::Furniture(Furniture::Bellows) => "bellows",
+        Piece::Furniture(Furniture::Belt(_)) => "belt",
+        Piece::Furniture(Furniture::Chute) => "chute",
         Piece::Furniture(Furniture::Bookcase) => "bookcase",
         Piece::Furniture(Furniture::WeaponRack) => "weapon rack",
         Piece::Furniture(Furniture::ArmorStand) => "armor stand",
@@ -835,6 +855,34 @@ fn engine_command(world: &World, at: Pos, edit: EngineEdit) -> Option<Command> {
         at,
         turn: edit == EngineEdit::Turn,
         hold_fire: (edit == EngineEdit::Hold) != e.hold_fire,
+    })
+}
+
+/// A warehouse page row: the next filter (any goods after the last) or
+/// the next priority (the lowest after the top).
+fn warehouse_command(world: &World, id: sim::ZoneId, edit: WarehouseEdit) -> Option<Command> {
+    let zone = world
+        .zones()
+        .get(id)
+        .filter(|z| z.kind == ZoneKind::Warehouse)?;
+    let at = zone.area.min();
+    let (mut filter, mut priority) = (zone.filter, zone.priority);
+    match edit {
+        WarehouseEdit::Filter => {
+            let next = filter.map_or(0, |f| {
+                sim::WAREHOUSE_FILTERS
+                    .iter()
+                    .position(|&m| m == f)
+                    .map_or(0, |i| i + 1)
+            });
+            filter = sim::WAREHOUSE_FILTERS.get(next).copied();
+        }
+        WarehouseEdit::Priority => priority = (priority + 1) % (sim::WAREHOUSE_TOP + 1),
+    }
+    Some(Command::SetWarehouse {
+        at,
+        filter,
+        priority,
     })
 }
 
@@ -1498,6 +1546,8 @@ enum Action {
     TrapReset(Pos),
     /// A button on a siege engine's page: turns a ballista or holds fire.
     Engine(Pos, EngineEdit),
+    /// A row on a warehouse's page: the next filter or the next priority.
+    Warehouse(sim::ZoneId, WarehouseEdit),
     /// A row on a bedroom's page: gives that room to the citizen, or
     /// frees it.
     GiveRoom(sim::ZoneId, Option<CitizenId>),
@@ -1526,6 +1576,12 @@ enum PistonEdit {
     MoreReach,
     Facing,
     Safety,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum WarehouseEdit {
+    Filter,
+    Priority,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1983,6 +2039,11 @@ impl View {
             Action::Tool(tool) => {
                 self.tool = match (self.tool, tool) {
                     (Tool::Zone(kind), Tool::Zone(_)) => Tool::Zone(Tool::next_zone(kind)),
+                    (Tool::Build(Piece::Furniture(Furniture::Belt(d))), Tool::Build(_))
+                        if tool == BELT_TOOL =>
+                    {
+                        Tool::Build(Piece::Furniture(Furniture::Belt((d + 1) % 4)))
+                    }
                     (Tool::Build(piece), Tool::Build(_)) => Tool::Build(Tool::next_piece(piece)),
                     (Tool::Fell(on), Tool::Fell(_)) => Tool::Fell(!on),
                     (Tool::Gather(on), Tool::Gather(_)) => Tool::Gather(!on),
@@ -2046,6 +2107,13 @@ impl View {
             Action::NextStamp => {
                 self.stamp = (self.stamp + 1) % self.stamps.len().max(1);
                 self.tool = Tool::Stamp;
+            }
+            Action::RotateStamp
+                if matches!(self.tool, Tool::Build(Piece::Furniture(Furniture::Belt(_)))) =>
+            {
+                if let Tool::Build(Piece::Furniture(Furniture::Belt(d))) = self.tool {
+                    self.tool = Tool::Build(Piece::Furniture(Furniture::Belt((d + 1) % 4)));
+                }
             }
             Action::RotateStamp | Action::MirrorStamp => {
                 if let Some(stamp) = self.stamps.get_mut(self.stamp) {
@@ -2158,6 +2226,7 @@ impl View {
             Action::Gate(at) => self.site_page = Some(hud::SitePage::Gate(at)),
             Action::TrapReset(at) => self.site_page = Some(hud::SitePage::Sink(at)),
             Action::Engine(at, _) => self.site_page = Some(hud::SitePage::Engine(at)),
+            Action::Warehouse(zone, _) => self.site_page = Some(hud::SitePage::Warehouse(zone)),
             Action::OpenBook(id) => self.site_page = Some(hud::SitePage::Book(id)),
             Action::Back => {
                 self.back();
@@ -2296,6 +2365,7 @@ impl View {
                 _ => None,
             },
             Action::Engine(at, edit) => engine_command(world, at, edit),
+            Action::Warehouse(zone, edit) => warehouse_command(world, zone, edit),
             Action::GiveRoom(zone, citizen) => world
                 .zones()
                 .get(zone)
@@ -2352,7 +2422,10 @@ impl View {
             Some(hud::SitePage::Gate(at))
         } else if world.engines().contains_key(&at) {
             Some(hud::SitePage::Engine(at))
-        } else if world.power_info(at).is_some() || world.cistern_stored(at).is_some() {
+        } else if world.power_info(at).is_some()
+            || world.cistern_stored(at).is_some()
+            || world.belt_info(at).is_some()
+        {
             Some(hud::SitePage::Power(at))
         } else if let Some(book) = world
             .items_at(at)
@@ -2366,11 +2439,15 @@ impl View {
                 .filter(|(_, z)| {
                     matches!(
                         z.kind,
-                        ZoneKind::Bedroom | ZoneKind::Office | ZoneKind::Library
+                        ZoneKind::Bedroom
+                            | ZoneKind::Office
+                            | ZoneKind::Library
+                            | ZoneKind::Warehouse
                     )
                 })
                 .map(|(id, z)| match z.kind {
                     ZoneKind::Library => hud::SitePage::Library(id),
+                    ZoneKind::Warehouse => hud::SitePage::Warehouse(id),
                     _ => hud::SitePage::Bedroom(id),
                 })
         };
@@ -2438,8 +2515,14 @@ impl View {
             ),
             Some(hud::SitePage::Engine(at)) => world.engines().contains_key(&at),
             Some(hud::SitePage::Power(at)) => {
-                world.power_info(at).is_some() || world.cistern_stored(at).is_some()
+                world.power_info(at).is_some()
+                    || world.cistern_stored(at).is_some()
+                    || world.belt_info(at).is_some()
             }
+            Some(hud::SitePage::Warehouse(zone)) => world
+                .zones()
+                .get(zone)
+                .is_some_and(|z| z.kind == ZoneKind::Warehouse),
             Some(hud::SitePage::Bedroom(zone)) => world
                 .zones()
                 .get(zone)
@@ -2511,7 +2594,8 @@ impl View {
             Action::ToggleBlueprint => matches!(tool, Tool::Dig(_) | Tool::Stamp),
             Action::WellUp | Action::WellDown => tool == Tool::Build(Piece::Stair),
             Action::ToggleBrush => tool.paints(),
-            Action::NextStamp | Action::RotateStamp | Action::MirrorStamp => tool == Tool::Stamp,
+            Action::RotateStamp => tool == Tool::Stamp || tool.is_belt(),
+            Action::NextStamp | Action::MirrorStamp => tool == Tool::Stamp,
             Action::CycleHousing => {
                 matches!(tool, Tool::Zone(_)) || self.category == Some(Category::Zones)
             }
@@ -2618,6 +2702,7 @@ impl View {
             | Action::Gate(_)
             | Action::TrapReset(_)
             | Action::Engine(..)
+            | Action::Warehouse(..)
             | Action::RefuseDemand
             | Action::ToggleBans
             | Action::CycleDifficulty
@@ -4539,7 +4624,7 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
     let action = KEYS
         .iter()
         .filter(|&&(when, ..)| match when {
-            When::Stamping => view.tool == Tool::Stamp,
+            When::Stamping => view.tool == Tool::Stamp || view.tool.is_belt(),
             When::Shift => shift,
             When::Always => true,
         })
@@ -5165,7 +5250,13 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
     let piles = world
         .piles()
         .iter()
-        .filter_map(|(&p, pile)| Some((p, Goods::new(pile.material, pile.amount)?)));
+        .filter_map(|(&p, pile)| Some((p, Goods::new(pile.material, pile.amount)?)))
+        .chain(
+            world
+                .belt_loads()
+                .iter()
+                .filter_map(|(&p, l)| Some((p, Goods::new(l.material, l.amount)?))),
+        );
     render::lay_ground(
         map,
         &mut marks,
@@ -5922,6 +6013,7 @@ fn hud(
             | Action::Gate(_)
             | Action::TrapReset(_)
             | Action::Engine(..)
+            | Action::Warehouse(..)
             | Action::GiveRoom(..)
             | Action::OpenBook(_)
             | Action::History(_)

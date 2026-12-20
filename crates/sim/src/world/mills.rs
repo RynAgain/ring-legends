@@ -112,6 +112,11 @@ impl World {
     pub(super) fn load_why(&self, piece: Furniture, at: Pos, base: &'static str) -> &'static str {
         match piece {
             Furniture::Bellows if !self.bellows_has_bench(at) => "No forge or smelter beside",
+            Furniture::Belt(_) => match self.belt_info(at) {
+                Some(info) if info.load.is_none() => "Empty",
+                Some(info) if !info.stalled.is_empty() => info.stalled,
+                _ => base,
+            },
             Furniture::Workshop(kind) if kind.powered() => match self.workshops.get(&at) {
                 Some(w) if w.orders == 0 => "No orders",
                 Some(w) if !w.supplied() => "Waiting for input",

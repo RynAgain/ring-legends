@@ -116,6 +116,9 @@ pub use world::{
     Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, DIRECTOR_LOG_CAP, Demand,
     Difficulty, Rank,
 };
+pub use world::{
+    BELT_SIDES, BeltInfo, BeltLoad, WAREHOUSE_FILTERS, WAREHOUSE_TILES, WAREHOUSE_TOP,
+};
 pub use world::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use world::{BOW_RANGE, DOWN_AT, LOG_CAP, QUIVER};
 pub use world::{

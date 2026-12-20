@@ -731,6 +731,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (ZoneKind::Armory, _) => ", armory",
             (ZoneKind::Barracks, _) => ", barracks",
             (ZoneKind::ArcheryRange, _) => ", archery range",
+            (ZoneKind::Warehouse, _) => ", warehouse",
         };
         if zone.kind == ZoneKind::Library {
             s += &format!(" (value {})", world.library_value(zone_id));
@@ -944,6 +945,7 @@ pub(crate) enum SitePage {
     Power(Pos),
     Bedroom(sim::ZoneId),
     Library(sim::ZoneId),
+    Warehouse(sim::ZoneId),
     Book(sim::BookId),
 }
 
@@ -1181,6 +1183,7 @@ fn room_word(kind: sim::ZoneKind) -> &'static str {
         sim::ZoneKind::Armory => "armory",
         sim::ZoneKind::Barracks => "barracks",
         sim::ZoneKind::ArcheryRange => "archery range",
+        sim::ZoneKind::Warehouse => "warehouse",
     }
 }
 

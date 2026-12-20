@@ -340,8 +340,36 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         | Furniture::Pump
         | Furniture::ScrewPump
         | Furniture::Bellows => power_pixel(piece, px, py),
+        Furniture::Belt(facing) => belt_pixel(facing, px, py),
+        Furniture::Chute => chute_pixel(px, py),
         Furniture::Cistern => cistern_pixel(px, py),
     }
+}
+
+/// A belt: a dark band along its way with a lighter arrow head, drawn for
+/// the way it faces (0 east, 1 west, 2 south, 3 north).
+fn belt_pixel(facing: u8, px: i32, py: i32) -> Option<Rgb> {
+    let (along, across) = match facing % 4 {
+        0 => (px, py),
+        1 => (31 - px, py),
+        2 => (py, px),
+        _ => (31 - py, px),
+    };
+    let band = (8..24).contains(&across);
+    let arrow = along >= 20 && (across - 16).abs() <= (30 - along).clamp(0, 7);
+    if arrow && (7..25).contains(&across) {
+        return Some(POWER_BRASS);
+    }
+    band.then_some(if along % 8 < 2 { MECH_IRON } else { MECH_WOOD })
+}
+
+/// A chute: a square mouth with a dark hole.
+fn chute_pixel(px: i32, py: i32) -> Option<Rgb> {
+    let (dx, dy) = ((px - 16).abs(), (py - 16).abs());
+    if dx < 5 && dy < 5 {
+        return Some([20, 20, 24]);
+    }
+    (dx < 9 && dy < 9).then_some(MECH_IRON)
 }
 
 const POWER_BRASS: Rgb = [176, 148, 70];
@@ -632,6 +660,8 @@ pub(super) fn piece_frame(piece: Furniture) -> Rgb {
         | Furniture::ScrewPump
         | Furniture::Cistern
         | Furniture::Bellows
+        | Furniture::Belt(_)
+        | Furniture::Chute
         | Furniture::OfferingPlace => BENCH_FRAME,
     }
 }
@@ -664,6 +694,8 @@ pub fn piece_color(piece: Piece) -> Rgb {
             | Furniture::ScrewPump
             | Furniture::Cistern
             | Furniture::Bellows
+            | Furniture::Belt(_)
+            | Furniture::Chute
             | Furniture::OfferingPlace,
         ) => BENCH_TOP,
         Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp => goods_color(material::BLOCK),
@@ -688,6 +720,7 @@ pub fn zone_color(kind: ZoneKind) -> Rgb {
         ZoneKind::Armory => [170, 80, 70],
         ZoneKind::Barracks => [150, 100, 60],
         ZoneKind::ArcheryRange => [90, 150, 80],
+        ZoneKind::Warehouse => [190, 160, 110],
     }
 }
 

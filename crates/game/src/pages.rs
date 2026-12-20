@@ -49,6 +49,7 @@ pub(crate) fn site_page_lines(world: &World, view: &View, page: hud::SitePage) -
         hud::SitePage::Power(at) => power_page(world, at),
         hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
         hud::SitePage::Library(zone) => library_page(world, zone),
+        hud::SitePage::Warehouse(zone) => warehouse_page(world, zone),
         hud::SitePage::Book(book) => book_page(world, book),
     };
     if !lines.is_empty() {
@@ -254,6 +255,60 @@ fn engine_page(world: &World, at: Pos) -> Vec<PanelLine> {
     lines
 }
 
+fn warehouse_page(world: &World, id: sim::ZoneId) -> Vec<PanelLine> {
+    let Some(zone) = world.zones().get(id) else {
+        return Vec::new();
+    };
+    let edit = |edit: WarehouseEdit, label: String| (Some(Action::Warehouse(id, edit)), label);
+    let filter = zone.filter.map_or("any goods".to_string(), |m| {
+        render::material_name(m).to_string()
+    });
+    let held: u32 = world
+        .stockpile_patch(zone.area.min())
+        .iter()
+        .filter_map(|p| world.piles().get(p))
+        .map(|pile| u32::from(pile.amount))
+        .sum();
+    let tiles = world.stockpile_patch(zone.area.min()).len();
+    vec![
+        (None, "Warehouse".to_string()),
+        (
+            None,
+            format!(
+                "Holds {held} of {}",
+                tiles as u32 * u32::from(sim::STOCKPILE_CAPACITY)
+            ),
+        ),
+        edit(WarehouseEdit::Filter, format!("Takes: {filter}")),
+        edit(
+            WarehouseEdit::Priority,
+            format!("Priority: {}", zone.priority),
+        ),
+    ]
+}
+
+fn belt_page(world: &World, at: Pos) -> Vec<PanelLine> {
+    let Some(belt) = world.belt_info(at) else {
+        return Vec::new();
+    };
+    let name = match world.furniture().get(&at) {
+        Some(Furniture::Belt(d)) => format!("Belt, east",).replace(
+            "east",
+            ["east", "west", "south", "north"][usize::from(d % 4)],
+        ),
+        _ => "Chute".to_string(),
+    };
+    let mut lines = vec![(None, name)];
+    match belt.load {
+        Some((m, n)) => lines.push((None, format!("Carries: {n} {}", render::material_name(m)))),
+        None => lines.push((None, "Carries nothing".to_string())),
+    }
+    if !belt.stalled.is_empty() {
+        lines.push((None, format!("Stalled: {}", belt.stalled)));
+    }
+    lines
+}
+
 fn power_page(world: &World, at: Pos) -> Vec<PanelLine> {
     if let Some(stored) = world.cistern_stored(at) {
         return vec![
@@ -265,7 +320,7 @@ fn power_page(world: &World, at: Pos) -> Vec<PanelLine> {
         ];
     }
     let Some(info) = world.power_info(at) else {
-        return Vec::new();
+        return belt_page(world, at);
     };
     let name = match world.furniture().get(&at) {
         Some(Furniture::Axle) => "Axle",
@@ -276,9 +331,14 @@ fn power_page(world: &World, at: Pos) -> Vec<PanelLine> {
         Some(Furniture::Pump) => "Pump",
         Some(Furniture::ScrewPump) => "Screw pump",
         Some(Furniture::Bellows) => "Bellows",
+        Some(Furniture::Belt(_)) => "",
         _ => "Motor",
     };
-    let mut lines = vec![(None, name.to_string())];
+    let mut lines = if name.is_empty() {
+        belt_page(world, at)
+    } else {
+        vec![(None, name.to_string())]
+    };
     if let Some(pump) = world.pump_info(at) {
         lines.push((None, pump.why.to_string()));
         lines.push((None, format!("Lifts: {} units a pass", pump.rate)));
