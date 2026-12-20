@@ -842,6 +842,19 @@ impl Register {
             .count()
     }
 
+    /// The living in each town, by one pass over everyone.
+    pub fn living_by_town(&self, towns: usize) -> Vec<usize> {
+        let mut counts = vec![0; towns];
+        for p in self.people.iter().filter(|p| p.alive()) {
+            if let Home::Town(t) = p.home
+                && let Some(n) = counts.get_mut(usize::from(t))
+            {
+                *n += 1;
+            }
+        }
+        counts
+    }
+
     pub fn get(&self, id: PersonId) -> &Person {
         &self.people[id as usize]
     }
