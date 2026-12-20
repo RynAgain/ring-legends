@@ -18,6 +18,16 @@ fn yard_with(edit: impl FnOnce(&mut Map)) -> World {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(0, 0, Z),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, Z),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, Z),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     for m in [material::FOOD, material::DRINK] {
         w.submit(Command::AddGoods {
             at: Pos::new(0, 1, Z),

@@ -147,6 +147,16 @@ fn breach_world(extra_upper: bool) -> World {
     world.submit(Command::SpawnCitizen {
         at: Pos::new(3, 3, 10),
     });
+    world.submit(Command::AddItem {
+        at: Pos::new(3, 3, 10),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    world.submit(Command::AddItem {
+        at: Pos::new(3, 3, 10),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     world.submit(Command::Designate {
         area: Area::new(Pos::new(9, 8, below), Pos::new(9, 8, 10)),
         order: DigOrder::new(DigKind::Stair),
@@ -190,6 +200,16 @@ fn a_far_dig_tells_nothing_of_a_cavern() {
     world.set_migration(false);
     world.submit(Command::SpawnCitizen {
         at: Pos::new(3, 3, 10),
+    });
+    world.submit(Command::AddItem {
+        at: Pos::new(3, 3, 10),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    world.submit(Command::AddItem {
+        at: Pos::new(3, 3, 10),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
     });
     world.submit(Command::Designate {
         area: Area::new(Pos::new(9, 8, 7), Pos::new(9, 8, 10)),

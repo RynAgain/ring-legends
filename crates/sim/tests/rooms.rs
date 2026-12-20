@@ -18,6 +18,16 @@ fn room(citizens: i32) -> World {
         w.submit(Command::SpawnCitizen {
             at: Pos::new(x, 0, 5),
         });
+        w.submit(Command::AddItem {
+            at: Pos::new(x, 0, 5),
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        });
+        w.submit(Command::AddItem {
+            at: Pos::new(x, 0, 5),
+            kind: sim::ItemKind::Axe,
+            material: sim::material::STONE,
+        });
     }
     for (at, material) in [
         (Pos::new(7, 0, 5), material::FOOD),
@@ -161,6 +171,16 @@ fn death_frees_the_bedroom() {
     let mut w = World::new(map);
     w.submit(Command::SpawnCitizen {
         at: Pos::new(0, 0, 5),
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, 5),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, 5),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
     });
     bed(&mut w, Pos::new(3, 0, 5));
     zone(

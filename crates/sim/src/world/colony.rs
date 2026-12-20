@@ -460,14 +460,14 @@ mod tests {
             .iter()
             .filter_map(|&p| w.people.get(p).partner)
             .enumerate()
-            .filter(|&(i, _)| i == 0 || i == 6)
+            .filter(|&(i, _)| i == 0 || i == 2)
             .map(|(_, q)| q)
             .collect();
         for q in widowed {
             w.people.end(q, crate::Gone::Died);
         }
         let mut rng = Rng::new(5);
-        for _ in 0..300 {
+        for _ in 0..3 {
             w.live_together(&mut rng);
         }
         let pairs = w

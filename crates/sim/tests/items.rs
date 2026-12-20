@@ -329,13 +329,20 @@ fn a_builder_sets_up_a_chair_from_a_chair_item_which_stays_with_it() {
     assert_eq!(w.item_count(ItemKind::Chair, material::WOOD), 0);
 
     // Digging the floor out gives the chair back.
+    let at = w.citizens().iter().next().unwrap().1.pos;
+    w.submit(Command::AddItem {
+        at,
+        kind: ItemKind::Pick,
+        material: material::STONE,
+    });
     w.submit(Command::Designate {
         area: Area::single(seat),
         order: sim::DigOrder::new(sim::DigKind::Channel),
     });
     run(&mut w, 5_000, |w| !w.furniture().contains_key(&seat));
     assert!(w.placed_items().is_empty());
-    assert_eq!(w.items().len(), 1);
+    let others = w.items().iter().filter(|(_, i)| i.kind != ItemKind::Pick);
+    assert_eq!(others.count(), 1);
     assert_eq!(w.item_count(ItemKind::Chair, material::WOOD), 1);
 }
 

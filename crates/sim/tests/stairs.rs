@@ -49,6 +49,16 @@ fn hall_flight(foot: Tile, top: Tile) -> World {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(0, 0, FLOOR),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, FLOOR),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, FLOOR),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w
 }
 
@@ -328,6 +338,16 @@ fn rock() -> World {
     w.submit(Command::SpawnCitizen {
         at: Pos::new(0, 0, FLOOR),
     });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, FLOOR),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, FLOOR),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     w
 }
 
@@ -599,6 +619,16 @@ fn two_citizens_cross_on_a_one_tile_stairwell_without_blocking() {
     goods(&mut w, Pos::new(6, 0, FLOOR + 1), material::WOOD, 3);
     for at in [Pos::new(1, 0, FLOOR), Pos::new(5, 0, FLOOR + 1)] {
         w.submit(Command::SpawnCitizen { at });
+        w.submit(Command::AddItem {
+            at: at,
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        });
+        w.submit(Command::AddItem {
+            at: at,
+            kind: sim::ItemKind::Axe,
+            material: sim::material::STONE,
+        });
     }
     let smelter = Pos::new(5, 1, FLOOR + 1);
     let brewery = Pos::new(1, 1, FLOOR);

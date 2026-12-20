@@ -629,6 +629,18 @@ impl World {
                     return Err(b.site);
                 }
             }
+            if let Some(t) = c.tool
+                && c.item_claim() != Some((t.item, t.held))
+            {
+                let fits = self
+                    .items
+                    .get(t.item)
+                    .is_some_and(|i| i.carrier == Some(cid))
+                    && listed.contains_key(&t.item) != t.held;
+                if !fits {
+                    return Err(c.pos);
+                }
+            }
             if let Some((item, carrying)) = c.item_claim() {
                 let fits = self.items.get(item).is_some_and(|i| i.carrier == Some(cid))
                     && listed.contains_key(&item) != carrying;
@@ -683,7 +695,10 @@ impl World {
             let claim = item
                 .carrier
                 .and_then(|cid| self.citizens.get(cid))
-                .and_then(|c| c.item_claim())
+                .and_then(|c| {
+                    let tool = c.tool.map(|t| (t.item, t.held));
+                    c.item_claim().filter(|&(i, _)| i == id).or(tool)
+                })
                 .filter(|&(i, _)| i == id);
             if item.carrier.is_some() && claim.is_none() {
                 return Err(item.at);

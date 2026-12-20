@@ -21,6 +21,16 @@ fn room(citizens: i32, stone: i32) -> World {
         w.submit(Command::SpawnCitizen {
             at: Pos::new(x, 0, 5),
         });
+        w.submit(Command::AddItem {
+            at: Pos::new(x, 0, 5),
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        });
+        w.submit(Command::AddItem {
+            at: Pos::new(x, 0, 5),
+            kind: sim::ItemKind::Axe,
+            material: sim::material::STONE,
+        });
     }
     for (at, material) in [
         (Pos::new(7, 0, 5), material::FOOD),
@@ -349,6 +359,16 @@ fn a_wall_that_would_shut_its_builder_in_is_not_raised() {
     map.reveal_from([at]);
     let mut w = World::new(map);
     w.submit(Command::SpawnCitizen { at });
+    w.submit(Command::AddItem {
+        at: at,
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.submit(Command::AddItem {
+        at: at,
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
     goods(&mut w, at, material::BLOCK, 1);
     plan_wall(&mut w, at);
     let events = run(&mut w, 1_000, |w| w.sites().is_empty());

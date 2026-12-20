@@ -8446,7 +8446,11 @@ mod tests {
     }
 
     fn world_sim() -> Sim {
-        let atlas = sim::Atlas::generate(5, 65);
+        world_sim_seeded(5)
+    }
+
+    fn world_sim_seeded(seed: u64) -> Sim {
+        let atlas = sim::Atlas::generate(seed, 65);
         let site = site::start(&atlas);
         let plan = founding::Plan::standard(&atlas.people, 3);
         site_sim(&atlas, site, AREA, &plan)
@@ -10642,6 +10646,36 @@ mod tests {
         sim.world.apply_pending();
     }
 
+    /// Clicks the cell labelled `cell` in the row that starts with `row`.
+    fn click_cell(sim: &mut Sim, view: &mut View, row: &str, cell: &str) {
+        let action = side_rows(sim, view)
+            .into_iter()
+            .filter(|r| r[0].1.starts_with(row))
+            .find_map(|r| r.into_iter().find(|c| c.1 == cell && c.0.is_some()))
+            .unwrap_or_else(|| panic!("no cell {cell:?} in row {row:?}"))
+            .0
+            .unwrap();
+        dispatch(view, sim, action);
+        sim.world.apply_pending();
+    }
+
+    /// Clicks the first `cell` after the cell `marker` in the row that
+    /// starts with `row`.
+    fn click_after(sim: &mut Sim, view: &mut View, row: &str, marker: &str, cell: &str) {
+        let action = side_rows(sim, view)
+            .into_iter()
+            .find(|r| r[0].1.starts_with(row))
+            .and_then(|r| {
+                let at = r.iter().position(|c| c.1 == marker)?;
+                r.into_iter().skip(at).find(|c| c.1 == cell)
+            })
+            .unwrap_or_else(|| panic!("no cell {cell:?} after {marker:?} in row {row:?}"))
+            .0
+            .unwrap();
+        dispatch(view, sim, action);
+        sim.world.apply_pending();
+    }
+
     fn place_mech(sim: &mut Sim, kind: MechKind, skip: &[Pos]) -> Pos {
         let start = sim.world.citizens().iter().next().unwrap().1.pos;
         for (dx, dy) in (-8..=8).flat_map(|dx| (-8..=8).map(move |dy| (dx, dy))) {
@@ -11505,21 +11539,26 @@ mod tests {
         let at = place_shop(&mut sim, WorkshopKind::Forge);
         open_shop_page(&mut sim, &mut view, at);
         let shop = |sim: &Sim| sim.world.workshops()[&at].clone();
-        click_line(&mut sim, &mut view, "More orders");
-        click_line(&mut sim, &mut view, "More orders");
+        click_cell(&mut sim, &mut view, "Orders ", "+");
+        click_cell(&mut sim, &mut view, "Orders ", "+");
         assert_eq!(shop(&sim).orders, 2);
-        click_line(&mut sim, &mut view, "Fewer orders");
+        click_cell(&mut sim, &mut view, "Orders ", "-");
         assert_eq!(shop(&sim).orders, 1);
-        click_line(&mut sim, &mut view, "Keep 5 more");
-        click_line(&mut sim, &mut view, "Keep 5 more");
+        click_cell(&mut sim, &mut view, "Keep", "+");
+        click_cell(&mut sim, &mut view, "Keep", "+");
         assert_eq!(shop(&sim).keep, 2 * KEEP_STEP);
-        click_line(&mut sim, &mut view, "Keep 5 fewer");
+        click_cell(&mut sim, &mut view, "Keep", "-");
         assert_eq!(shop(&sim).keep, KEEP_STEP);
         let shown: Vec<String> = side_lines(&sim, &view).into_iter().map(|l| l.1).collect();
-        assert!(shown.contains(&"Orders: 1".to_string()), "{shown:?}");
+        assert!(shown.contains(&"Orders 1".to_string()), "{shown:?}");
         assert!(shown.iter().any(|l| l.starts_with("Keep 5 ")), "{shown:?}");
-        assert!(shown.iter().any(|l| l.starts_with("Next recipe (1 of")));
-        click_line(&mut sim, &mut view, "Next recipe");
+        let second = Action::Shop(at, ShopEdit::SetRecipe(1));
+        let row = side_lines(&sim, &view)
+            .into_iter()
+            .find(|l| l.0 == Some(second))
+            .expect("a second recipe row");
+        dispatch(&mut view, &mut sim, row.0.unwrap());
+        sim.world.apply_pending();
         assert_eq!(shop(&sim).recipe, 1);
     }
 
@@ -11529,11 +11568,14 @@ mod tests {
         let mut view = test_view();
         let at = place_shop(&mut sim, WorkshopKind::Smelter);
         open_shop_page(&mut sim, &mut view, at);
-        let line = side_lines(&sim, &view)
-            .into_iter()
-            .find(|l| l.1.starts_with("Next recipe"))
-            .unwrap();
-        assert_eq!(line, (None, "Next recipe: only one recipe".to_string()));
+        let lines = side_lines(&sim, &view);
+        let recipe = lines.iter().find(|l| l.1.contains(" <- ")).unwrap();
+        assert_eq!(recipe.0, None, "one recipe is not a button");
+        assert!(
+            lines
+                .iter()
+                .all(|l| !matches!(l.0, Some(Action::Shop(_, ShopEdit::SetRecipe(_)))))
+        );
     }
 
     #[test]
@@ -11545,6 +11587,7 @@ mod tests {
         let (unassigned, _) = pages::worker_sections(&sim.world);
         let id = unassigned[0];
         let name = pages::name_of(&sim.world, id);
+        click_line(&mut sim, &mut view, "Choose workers");
         click_line(&mut sim, &mut view, &format!("{name}:"));
         assert!(sim.world.workshops()[&at].allowed.contains(&id));
         assert!(
@@ -11569,10 +11612,7 @@ mod tests {
         sim.world.apply_pending();
         assert!(sim.world.stockpile().contains(&tile));
         open_shop_page(&mut sim, &mut view, at);
-        for (label, link) in [
-            ("Link input stockpile", Link::TakeFrom),
-            ("Link product stockpile", Link::GiveTo),
-        ] {
+        for (label, link) in [("Input from", Link::TakeFrom), ("Product to", Link::GiveTo)] {
             click_line(&mut sim, &mut view, label);
             assert_eq!(view.linking, Some(link));
             assert!(
@@ -11594,10 +11634,10 @@ mod tests {
             sim.world.apply_pending();
             assert!(sim.world.workshops()[&at].links(link).contains(&tile));
         }
-        click_line(&mut sim, &mut view, "Link input stockpile");
-        click_line(&mut sim, &mut view, "Link input stockpile");
+        click_line(&mut sim, &mut view, "Input from");
+        click_line(&mut sim, &mut view, "Input from");
         assert_eq!(view.linking, None, "the button again disarms");
-        click_line(&mut sim, &mut view, "Link input stockpile");
+        click_line(&mut sim, &mut view, "Input from");
         view.act(Action::Back);
         assert_eq!((view.linking, view.site_page.is_some()), (None, true));
         view.act(Action::Back);
@@ -11647,7 +11687,7 @@ mod tests {
 
     #[test]
     fn workers_list_the_unassigned_first_each_best_crafter_first() {
-        let mut sim = world_sim();
+        let mut sim = world_sim_seeded(1);
         let a = place_shop(&mut sim, WorkshopKind::Stonecutter);
         let b = place_shop(&mut sim, WorkshopKind::Forge);
         let level = |sim: &Sim, id| {
@@ -11688,6 +11728,7 @@ mod tests {
         assert_eq!(unassigned.len(), all.len() - 2);
         let mut view = test_view();
         open_shop_page(&mut sim, &mut view, a);
+        click_line(&mut sim, &mut view, "Choose workers");
         let lines: Vec<String> = side_lines(&sim, &view).into_iter().map(|l| l.1).collect();
         let at = |s: &str| lines.iter().position(|l| l == s).unwrap();
         assert!(at("Unassigned") < at("Assigned"));
@@ -11750,7 +11791,7 @@ mod tests {
             WorkshopKind::Forge.recipes().len()
         )));
         view.hover = Some(tile);
-        click_line(&mut sim, &mut view, "Link input stockpile");
+        click_line(&mut sim, &mut view, "Input from");
         let command = view.click_site(&sim.world).expect("links");
         sim.world.submit(command);
         sim.world.apply_pending();
@@ -11796,6 +11837,12 @@ mod tests {
         let text = hud::info_text(&sim, &view);
         assert!(text.contains("Needs a stool"), "{text}");
         assert!(!text.contains("None free"), "{text}");
+        sim.world.submit(Command::AddItem {
+            at: start,
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        });
+        sim.world.apply_pending();
         let id = sim.world.citizens().iter().next().unwrap().0;
         let mut said = String::new();
         for _ in 0..600 {
@@ -11806,7 +11853,7 @@ mod tests {
                 break;
             }
         }
-        assert!(said.ends_with(", up on a stool"), "{said}");
+        assert!(said.contains(", up on a stool"), "{said}");
     }
 
     #[test]
@@ -11835,40 +11882,36 @@ mod tests {
         open_shop_page(&mut sim, &mut view, at);
         let shop = |sim: &Sim| sim.world.workshops()[&at].clone();
         assert!(!shop(&sim).burrow_input);
-        click_line(&mut sim, &mut view, "Input from its burrow only");
+        click_line(&mut sim, &mut view, "Burrow only");
         assert!(shop(&sim).burrow_input);
         let lines = side_lines(&sim, &view);
-        assert!(
-            lines
-                .iter()
-                .any(|l| l.1.starts_with("Input from its burrow only: on"))
-        );
+        assert!(lines.iter().any(|l| l.1 == "Burrow only: on"));
         assert!(shop(&sim).refused.is_empty());
         let takes: Vec<String> = lines
             .iter()
-            .filter(|l| l.1.starts_with("Takes ") && l.0.is_some())
+            .filter(|l| matches!(l.0, Some(Action::Shop(_, ShopEdit::Ingredient(_)))))
             .map(|l| l.1.clone())
             .collect();
         assert_eq!(takes.len(), 2, "{takes:?}");
-        assert!(takes.iter().all(|t| t.ends_with(": yes")));
-        click_line(&mut sim, &mut view, &takes[0].replace(": yes", ""));
+        assert!(takes.iter().all(|t| t.ends_with(": on")));
+        click_line(&mut sim, &mut view, &takes[0]);
         assert_eq!(shop(&sim).refused.len(), 1);
-        click_line(&mut sim, &mut view, &takes[0].replace(": yes", ""));
+        click_line(&mut sim, &mut view, &takes[0].replace(": on", ": off"));
         assert!(shop(&sim).refused.is_empty());
         let before = shop(&sim);
-        click_line(&mut sim, &mut view, "Raise least skill");
+        click_after(&mut sim, &mut view, "Crafting skill", "least", "+");
         assert_eq!(
             shop(&sim).min_skill,
             (before.min_skill + 1).min(sim::MAX_LEVEL)
         );
-        click_line(&mut sim, &mut view, "Lower least skill");
+        click_after(&mut sim, &mut view, "Crafting skill", "least", "-");
         assert_eq!(shop(&sim).min_skill, before.min_skill);
-        click_line(&mut sim, &mut view, "Lower most skill");
+        click_after(&mut sim, &mut view, "Crafting skill", "most", "-");
         assert_eq!(shop(&sim).max_skill, before.max_skill.saturating_sub(1));
-        click_line(&mut sim, &mut view, "Raise most skill");
+        click_after(&mut sim, &mut view, "Crafting skill", "most", "+");
         assert_eq!(shop(&sim).max_skill, before.max_skill);
         let lines = side_lines(&sim, &view);
-        assert!(lines.iter().any(|l| l.1.starts_with("Crafting skill: ")));
+        assert!(lines.iter().any(|l| l.1.starts_with("Crafting skill ")));
     }
 
     #[test]

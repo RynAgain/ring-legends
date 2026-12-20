@@ -248,6 +248,12 @@ fn compost_state_survives_a_save_and_changes_the_hash() {
 #[test]
 fn digging_out_the_last_bin_clears_its_scraps_and_errands() {
     let mut w = rotting_cave();
+    let home = w.citizens().iter().next().unwrap().1.pos;
+    w.submit(Command::AddItem {
+        at: home,
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
     until(&mut w, 8000, |w| !w.scraps().is_empty());
     w.submit(Command::Designate {
         area: Area::single(at(4)),
