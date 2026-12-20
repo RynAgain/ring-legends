@@ -1271,3 +1271,485 @@ impl World {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::testkit::{self, Z};
+    use super::*;
+    use crate::Piece;
+
+    fn at(x: i32, y: i32) -> Pos {
+        Pos::new(x, y, Z)
+    }
+
+    fn shop(w: &mut World, p: Pos, kind: WorkshopKind) {
+        let piece = Furniture::Workshop(kind);
+        w.furniture.insert(p, piece);
+        w.add_workshop(p, piece);
+    }
+
+    fn crafter(w: &mut World, x: i32, y: i32, level: u8) -> CitizenId {
+        let id = testkit::citizen(w, x, y);
+        let c = w.citizens.get_mut(id).unwrap();
+        while c.skills.level(Labors::CRAFTING) < level {
+            c.skills.practice(Labors::CRAFTING);
+        }
+        id
+    }
+
+    fn crafters(allowed: &[CitizenId], low: u8, high: u8) -> Crafters {
+        Crafters {
+            allowed: allowed.iter().copied().collect(),
+            low,
+            high,
+        }
+    }
+
+    #[test]
+    fn a_bench_is_open_only_when_nobody_is_kept_out() {
+        let mut w = testkit::hall();
+        let a = testkit::citizen(&mut w, 1, 1);
+        assert!(crafters(&[], 0, MAX_LEVEL).open());
+        assert!(!crafters(&[a], 0, MAX_LEVEL).open());
+        assert!(!crafters(&[], 1, MAX_LEVEL).open());
+        assert!(!crafters(&[], 0, MAX_LEVEL - 1).open());
+        assert!(!crafters(&[a], 1, MAX_LEVEL - 1).open());
+        assert!(!crafters(&[a], 1, MAX_LEVEL).open());
+        assert!(!crafters(&[a], 0, MAX_LEVEL - 1).open());
+        assert!(!crafters(&[], 1, MAX_LEVEL - 1).open());
+    }
+
+    fn region_of(w: &World, p: Pos) -> u32 {
+        w.reach.region(&w.map, p).expect("walkable")
+    }
+
+    #[test]
+    fn an_open_bench_admits_without_looking_for_anyone() {
+        let w = testkit::hall();
+        let region = region_of(&w, at(5, 5));
+        let waiting = w.waiting_where(|_, _| true);
+        assert!(w.admits_waiting(&crafters(&[], 0, MAX_LEVEL), region, &waiting));
+        assert!(!w.admits_waiting(&crafters(&[], 1, MAX_LEVEL), region, &waiting));
+    }
+
+    #[test]
+    fn a_closed_bench_admits_a_waiting_citizen_the_range_lets_in() {
+        let mut w = testkit::hall();
+        let low = crafter(&mut w, 5, 5, 0);
+        let region = region_of(&w, at(5, 5));
+        let waiting = w.waiting_where(|_, _| true);
+        let skilled = crafters(&[], 1, MAX_LEVEL);
+        assert!(!w.admits_waiting(&skilled, region, &waiting));
+        let high = crafter(&mut w, 6, 5, 1);
+        let waiting = w.waiting_where(|_, _| true);
+        assert!(w.admits_waiting(&skilled, region, &waiting));
+        let only_low = w.waiting_where(|cid, _| cid == low);
+        assert!(!w.admits_waiting(&skilled, region, &only_low));
+        let only_high = w.waiting_where(|cid, _| cid == high);
+        assert!(w.admits_waiting(&skilled, region, &only_high));
+    }
+
+    #[test]
+    fn admission_needs_the_citizen_waiting_in_that_region() {
+        let mut w = testkit::hall();
+        let a = crafter(&mut w, 5, 5, 1);
+        let region = region_of(&w, at(5, 5));
+        let waiting = w.waiting_where(|_, _| true);
+        let skilled = crafters(&[], 1, MAX_LEVEL);
+        assert!(w.admits_waiting(&skilled, region, &waiting));
+        assert!(!w.admits_waiting(&skilled, region + 1, &waiting));
+        let nobody = w.waiting_where(|_, _| false);
+        assert!(!w.admits_waiting(&skilled, region, &nobody));
+        let named = crafters(&[a], 0, MAX_LEVEL - 1);
+        assert!(w.admits_waiting(&named, region, &waiting));
+        assert!(!w.admits_waiting(&named, region + 1, &waiting));
+        assert!(!w.admits_waiting(&named, region, &nobody));
+    }
+
+    #[test]
+    fn a_named_crafter_must_be_the_one_waiting() {
+        let mut w = testkit::hall();
+        let a = crafter(&mut w, 5, 5, 0);
+        let b = crafter(&mut w, 6, 5, 0);
+        let region = region_of(&w, at(5, 5));
+        let only_b = w.waiting_where(|cid, _| cid == b);
+        assert!(!w.admits_waiting(&crafters(&[a], 0, MAX_LEVEL), region, &only_b));
+        assert!(w.admits_waiting(&crafters(&[b], 0, MAX_LEVEL), region, &only_b));
+        assert!(w.admits_waiting(&crafters(&[a, b], 0, MAX_LEVEL), region, &only_b));
+        let unskilled = crafters(&[a], 1, MAX_LEVEL);
+        let all = w.waiting_where(|_, _| true);
+        assert!(!w.admits_waiting(&unskilled, region, &all));
+    }
+
+    #[test]
+    fn a_workshop_counts_the_crafters_it_lets_in() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        assert_eq!(w.qualified_crafters(p), 0);
+        shop(&mut w, p, WorkshopKind::Carpenter);
+        assert_eq!(w.qualified_crafters(p), 0);
+        let _ = crafter(&mut w, 1, 1, 0);
+        let b = crafter(&mut w, 2, 1, 1);
+        let c = crafter(&mut w, 3, 1, 1);
+        assert_eq!(w.qualified_crafters(p), 3);
+        w.set_skill_range(p, 1, MAX_LEVEL);
+        assert_eq!(w.qualified_crafters(p), 2);
+        w.set_allowed(p, b, true);
+        assert_eq!(w.qualified_crafters(p), 1);
+        w.set_allowed(p, c, true);
+        assert_eq!(w.qualified_crafters(p), 2);
+    }
+
+    #[test]
+    fn editing_a_workshop_bumps_the_room_version_once() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Carpenter);
+        let c = crafter(&mut w, 1, 1, 0);
+        let v = w.rooms_version;
+        w.set_skill_range(p, 1, 3);
+        assert_eq!(w.rooms_version, v + 1);
+        w.set_burrow_input(p, true);
+        assert_eq!(w.rooms_version, v + 2);
+        w.set_allowed(p, c, true);
+        assert_eq!(w.rooms_version, v + 3);
+        w.drop_workshop(p);
+        assert_eq!(w.rooms_version, v + 4);
+        assert!(w.workshops.is_empty());
+    }
+
+    #[test]
+    fn dropping_a_bench_clears_its_annex_and_gives_back_what_it_held() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Carpenter);
+        assert_eq!(w.furniture.len(), 9);
+        w.workshops.get_mut(&p).unwrap().held = 1;
+        w.drop_workshop(p);
+        assert!(!w.furniture.contains_key(&at(11, 5)));
+        assert_eq!(w.piles[&p].amount, 1);
+    }
+
+    #[test]
+    fn skill_range_is_clamped_and_sends_off_a_crafter_outside_it() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Carpenter);
+        w.set_skill_range(p, 9, 2);
+        let s = &w.workshops[&p];
+        assert_eq!((s.min_skill, s.max_skill), (2, 2));
+        w.set_skill_range(p, 0, 200);
+        let s = &w.workshops[&p];
+        assert_eq!((s.min_skill, s.max_skill), (0, MAX_LEVEL));
+    }
+
+    #[test]
+    fn a_planned_bench_is_dropped_from_any_of_its_tiles() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        w.add_site(
+            p,
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Carpenter)),
+        );
+        assert!(w.sites.contains_key(&p));
+        w.drop_planned_bench_over(at(11, 6));
+        assert!(w.sites.is_empty());
+    }
+
+    #[test]
+    fn a_burrow_limit_with_no_burrow_around_limits_nothing() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Carpenter);
+        assert!(w.input_ok(p, at(1, 1)));
+        w.workshops.get_mut(&p).unwrap().burrow_input = true;
+        assert_eq!(w.input_limit(p), None);
+        assert!(w.input_ok(p, at(1, 1)));
+        w.workshops.get_mut(&p).unwrap().take_from.insert(at(2, 2));
+        assert_eq!(w.input_limit(p), Some([at(2, 2)].into()));
+    }
+
+    fn fetch(from: Pos, material: MaterialId, amount: u16, carrying: bool) -> Fetch {
+        Fetch {
+            from,
+            material,
+            amount,
+            carrying,
+        }
+    }
+
+    fn working(w: &mut World, p: Pos, c: CitizenId, fetch: Option<Fetch>) {
+        w.workshops.get_mut(&p).unwrap().worker = Some(c);
+        w.workshops.get_mut(&p).unwrap().orders = 1;
+        w.citizens.get_mut(c).unwrap().craft = Some(Craft {
+            shop: p,
+            fetch,
+            barrel: None,
+        });
+    }
+
+    #[test]
+    fn a_crafter_on_the_way_to_unlinked_input_turns_back() {
+        for (carrying, from, drops) in [
+            (false, at(8, 8), true),
+            (true, at(8, 8), false),
+            (false, at(2, 2), false),
+        ] {
+            let mut w = testkit::hall();
+            let p = at(10, 5);
+            shop(&mut w, p, WorkshopKind::Carpenter);
+            w.workshops.get_mut(&p).unwrap().take_from.insert(at(2, 2));
+            let c = crafter(&mut w, 1, 1, 0);
+            working(&mut w, p, c, Some(fetch(from, material::WOOD, 1, carrying)));
+            w.release_unlinked_fetches();
+            assert_eq!(w.citizens.get(c).unwrap().craft.is_none(), drops);
+        }
+    }
+
+    #[test]
+    fn removing_a_burrow_turns_back_fetches_it_alone_allowed() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Carpenter);
+        w.workshops.get_mut(&p).unwrap().burrow_input = true;
+        for (id, from) in [(0, at(2, 2)), (1, at(8, 8))] {
+            let mut b = crate::world::Burrow::default();
+            b.tiles.extend([p, from]);
+            w.burrows.insert(id, b);
+        }
+        let c = crafter(&mut w, 1, 1, 0);
+        working(
+            &mut w,
+            p,
+            c,
+            Some(fetch(at(2, 2), material::WOOD, 1, false)),
+        );
+        w.release_unlinked_fetches();
+        assert!(w.citizens.get(c).unwrap().craft.is_some());
+        w.remove_burrow(0);
+        assert!(w.citizens.get(c).unwrap().craft.is_none());
+    }
+
+    fn consistent_world() -> (World, Pos, CitizenId) {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Carpenter);
+        w.stockpile.insert(at(2, 2));
+        let c = crafter(&mut w, 1, 1, 0);
+        working(
+            &mut w,
+            p,
+            c,
+            Some(fetch(at(2, 2), material::WOOD, 1, false)),
+        );
+        assert_eq!(w.workshops_consistent(), Ok(()));
+        (w, p, c)
+    }
+
+    fn set_fetch(w: &mut World, c: CitizenId, f: impl FnOnce(&mut Fetch)) {
+        let craft = w.citizens.get_mut(c).unwrap().craft.as_mut().unwrap();
+        f(craft.fetch.as_mut().unwrap());
+    }
+
+    #[test]
+    fn a_stray_annex_or_missing_record_is_found() {
+        let (mut w, p, _) = consistent_world();
+        w.furniture.insert(at(20, 5), Furniture::Annex);
+        assert_eq!(w.workshops_consistent(), Err(at(20, 5)));
+        w.furniture.remove(&at(20, 5));
+        w.furniture
+            .insert(at(20, 5), Furniture::Workshop(WorkshopKind::Forge));
+        assert_eq!(w.workshops_consistent(), Err(at(20, 5)));
+        w.furniture.remove(&at(20, 5));
+        w.workshops.get_mut(&p).unwrap().kind = WorkshopKind::Forge;
+        assert!(w.workshops_consistent().is_err());
+    }
+
+    #[test]
+    fn each_workshop_slip_is_found() {
+        let (mut w, p, c) = consistent_world();
+        w.workshops.get_mut(&p).unwrap().held = 5;
+        assert_eq!(w.workshops_consistent(), Err(p));
+        w.workshops.get_mut(&p).unwrap().held = 0;
+        w.workshops.get_mut(&p).unwrap().recipe = 99;
+        assert_eq!(w.workshops_consistent(), Err(p));
+        w.workshops.get_mut(&p).unwrap().recipe = 0;
+        w.workshops.get_mut(&p).unwrap().worker = None;
+        assert!(w.workshops_consistent().is_err());
+        w.workshops.get_mut(&p).unwrap().worker = Some(c);
+        assert_eq!(w.workshops_consistent(), Ok(()));
+        let other = crafter(&mut w, 3, 3, 0);
+        w.workshops.get_mut(&p).unwrap().allowed.insert(other);
+        assert_eq!(w.workshops_consistent(), Err(p));
+        w.workshops.get_mut(&p).unwrap().allowed.insert(c);
+        assert_eq!(w.workshops_consistent(), Ok(()));
+        w.workshops.get_mut(&p).unwrap().allowed.clear();
+        w.workshops.get_mut(&p).unwrap().allowed.insert(c);
+        w.citizens.remove(other);
+        w.workshops.get_mut(&p).unwrap().allowed.insert(other);
+        assert_eq!(w.workshops_consistent(), Err(p));
+    }
+
+    #[test]
+    fn a_profile_that_leaves_the_crafter_out_is_found() {
+        let (mut w, p, _) = consistent_world();
+        let other = crafter(&mut w, 3, 3, 0);
+        w.workshops.get_mut(&p).unwrap().allowed.insert(other);
+        assert_eq!(w.workshops_consistent(), Err(p));
+    }
+
+    #[test]
+    fn links_must_name_stockpile_tiles() {
+        let (mut w, p, _) = consistent_world();
+        w.workshops.get_mut(&p).unwrap().give_to.insert(at(7, 7));
+        assert_eq!(w.workshops_consistent(), Err(p));
+        w.workshops.get_mut(&p).unwrap().give_to.clear();
+        w.workshops.get_mut(&p).unwrap().take_from.insert(at(2, 2));
+        assert_eq!(w.workshops_consistent(), Ok(()));
+        w.workshops.get_mut(&p).unwrap().take_from.insert(at(7, 7));
+        assert_eq!(w.workshops_consistent(), Err(p));
+        w.stockpile.insert(at(7, 7));
+        w.workshops.get_mut(&p).unwrap().give_to.insert(at(2, 2));
+        assert_eq!(w.workshops_consistent(), Ok(()));
+        w.workshops.get_mut(&p).unwrap().give_to.insert(at(9, 9));
+        assert_eq!(w.workshops_consistent(), Err(p));
+    }
+
+    #[test]
+    fn a_crafter_must_match_the_workshop_and_the_load() {
+        let (mut w, p, c) = consistent_world();
+        set_fetch(&mut w, c, |f| f.amount = 0);
+        assert_eq!(w.workshops_consistent(), Err(p));
+        set_fetch(&mut w, c, |f| f.amount = 3);
+        assert_eq!(w.workshops_consistent(), Err(p));
+        set_fetch(&mut w, c, |f| f.amount = 1);
+        w.workshops.get_mut(&p).unwrap().held = 1;
+        assert_eq!(w.workshops_consistent(), Err(p));
+        w.workshops.get_mut(&p).unwrap().recipe = 1;
+        assert_eq!(w.workshops_consistent(), Ok(()));
+        set_fetch(&mut w, c, |f| f.amount = 2);
+        assert_eq!(w.workshops_consistent(), Err(p));
+        w.workshops.get_mut(&p).unwrap().held = 0;
+        assert_eq!(w.workshops_consistent(), Ok(()));
+        set_fetch(&mut w, c, |f| f.amount = 1);
+        set_fetch(&mut w, c, |f| f.material = material::STONE);
+        assert_eq!(w.workshops_consistent(), Err(p));
+        set_fetch(&mut w, c, |f| f.material = material::WOOD);
+        set_fetch(&mut w, c, |f| f.from = at(5, 5));
+        w.workshops.get_mut(&p).unwrap().take_from.insert(at(2, 2));
+        assert_eq!(w.workshops_consistent(), Err(p));
+        set_fetch(&mut w, c, |f| f.carrying = true);
+        assert_eq!(w.workshops_consistent(), Ok(()));
+        w.workshops.get_mut(&p).unwrap().orders = 0;
+        assert_eq!(w.workshops_consistent(), Err(p));
+        w.workshops.get_mut(&p).unwrap().orders = 1;
+        let d = crafter(&mut w, 4, 4, 0);
+        w.workshops.get_mut(&p).unwrap().worker = Some(d);
+        assert!(w.workshops_consistent().is_err());
+        w.citizens.get_mut(d).unwrap().craft = Some(Craft {
+            shop: p,
+            fetch: None,
+            barrel: None,
+        });
+        assert!(w.workshops_consistent().is_err());
+    }
+
+    fn brewery() -> (World, Pos, CitizenId, ItemId) {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Brewery);
+        let c = crafter(&mut w, 1, 1, 0);
+        let barrel = w.make_item(at(3, 3), ItemKind::Barrel, material::WOOD, 0, None);
+        w.workshops.get_mut(&p).unwrap().worker = Some(c);
+        w.workshops.get_mut(&p).unwrap().orders = 1;
+        w.citizens.get_mut(c).unwrap().craft = Some(Craft {
+            shop: p,
+            fetch: None,
+            barrel: Some(ItemFetch {
+                item: barrel,
+                carrying: false,
+            }),
+        });
+        (w, p, c, barrel)
+    }
+
+    #[test]
+    fn a_barrel_fetch_is_held_to_the_brewery_rules() {
+        let (mut w, p, c, barrel) = brewery();
+        assert_eq!(w.workshops_consistent(), Ok(()));
+        w.workshops.get_mut(&p).unwrap().barrel = Some(barrel);
+        assert_eq!(w.workshops_consistent(), Err(p));
+        w.workshops.get_mut(&p).unwrap().barrel = None;
+        w.items.get_mut(barrel).unwrap().brew = 1;
+        assert_eq!(w.workshops_consistent(), Err(p));
+        w.items.get_mut(barrel).unwrap().brew = 0;
+        w.items.get_mut(barrel).unwrap().kind = ItemKind::Chair;
+        assert_eq!(w.workshops_consistent(), Err(p));
+        w.items.get_mut(barrel).unwrap().kind = ItemKind::Barrel;
+        let craft = w.citizens.get(c).unwrap().craft.unwrap();
+        w.citizens.get_mut(c).unwrap().craft = Some(Craft {
+            fetch: Some(fetch(at(2, 2), material::SUNROOT, 1, true)),
+            ..craft
+        });
+        assert_eq!(w.workshops_consistent(), Err(p));
+        w.citizens.get_mut(c).unwrap().craft = Some(craft);
+        w.workshops.get_mut(&p).unwrap().kind = WorkshopKind::Brewery;
+        assert_eq!(w.workshops_consistent(), Ok(()));
+    }
+
+    #[test]
+    fn a_barrel_wanted_only_by_a_brewery() {
+        let (mut w, p, _, _) = brewery();
+        w.furniture
+            .insert(p, Furniture::Workshop(WorkshopKind::Carpenter));
+        w.workshops.get_mut(&p).unwrap().kind = WorkshopKind::Carpenter;
+        assert_eq!(w.workshops_consistent(), Err(p));
+    }
+
+    #[test]
+    fn setting_the_barrel_in_the_brewery_moves_both_versions() {
+        let (mut w, p, c, barrel) = brewery();
+        w.citizens.get_mut(c).unwrap().pos = p;
+        let craft = Craft {
+            shop: p,
+            fetch: None,
+            barrel: Some(ItemFetch {
+                item: barrel,
+                carrying: true,
+            }),
+        };
+        w.citizens.get_mut(c).unwrap().craft = Some(craft);
+        let (rooms, goods) = (w.rooms_version, w.goods_version);
+        w.work_craft_barrel(
+            c,
+            craft,
+            ItemFetch {
+                item: barrel,
+                carrying: true,
+            },
+        );
+        assert_eq!(w.workshops[&p].barrel, Some(barrel));
+        assert_eq!(w.rooms_version, rooms + 1);
+        assert_eq!(w.goods_version, goods + 1);
+        assert_eq!(w.items.get(barrel).unwrap().at, p);
+        assert!(w.citizens.get(c).unwrap().craft.unwrap().barrel.is_none());
+    }
+
+    #[test]
+    fn a_closed_bench_does_not_use_up_supplies_it_cannot_staff() {
+        let mut w = testkit::hall();
+        let (p, q) = (at(20, 5), at(30, 5));
+        shop(&mut w, p, WorkshopKind::Carpenter);
+        shop(&mut w, q, WorkshopKind::Carpenter);
+        for p in [p, q] {
+            w.workshops.get_mut(&p).unwrap().orders = 1;
+        }
+        w.workshops.get_mut(&p).unwrap().min_skill = 1;
+        let c = crafter(&mut w, 1, 1, 0);
+        w.citizens.get_mut(c).unwrap().labors = Labors::CRAFTING;
+        w.drop_goods(at(2, 2), material::WOOD, 1);
+        w.assign_crafts();
+        assert_eq!(w.workshops[&p].worker, None);
+        assert_eq!(w.workshops[&q].worker, Some(c));
+    }
+}

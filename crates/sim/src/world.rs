@@ -35,6 +35,8 @@ mod rooms;
 mod rulers;
 mod stamps;
 mod tavern;
+#[cfg(test)]
+mod testkit;
 mod trade;
 mod travel;
 mod treaties;
@@ -808,7 +810,7 @@ impl World {
         if self.tick.is_multiple_of(BLEED_PERIOD) {
             self.bleed();
         }
-        if self.tick % husbandry::PRODUCE_PERIOD == 11 {
+        if on_beat(self.tick, husbandry::PRODUCE_PERIOD, 11) {
             self.produce();
         }
         if self.tick % BREED_PERIOD == 7 {
@@ -2138,7 +2140,10 @@ impl World {
             }
             h.write(c.burrow.map_or(u64::MAX, u64::from));
             h.write(u64::from(c.burn));
-            h.write(u64::from(c.feelings.stress) << 16 | u64::from(c.feelings.sulk));
+            h.write(pack(&[
+                (u64::from(c.feelings.stress), 16),
+                (u64::from(c.feelings.sulk), 0),
+            ]));
             for t in &c.feelings.thoughts {
                 h.write(t.kind as u64);
                 h.write(t.until);
@@ -2245,11 +2250,11 @@ impl World {
             for &m in &w.refused {
                 h.write(u64::from(m));
             }
-            h.write(
-                u64::from(w.min_skill) << 16
-                    | u64::from(w.max_skill) << 8
-                    | u64::from(w.burrow_input),
-            );
+            h.write(pack(&[
+                (u64::from(w.min_skill), 16),
+                (u64::from(w.max_skill), 8),
+                (u64::from(w.burrow_input), 0),
+            ]));
             h.write(w.allowed.len() as u64);
             for c in &w.allowed {
                 h.write(u64::from(c.index()) << 32 | u64::from(c.generation()));
@@ -2300,7 +2305,7 @@ impl World {
                 h.pos(q);
             }
             if let Some(p) = c.perch {
-                h.write(u64::from(p.height) << 1 | u64::from(p.down));
+                h.write(pack(&[(u64::from(p.height), 1), (u64::from(p.down), 0)]));
             }
         }
         for (id, a) in self.animals.iter() {
@@ -2328,18 +2333,27 @@ impl World {
             );
             h.write(plot.farmer.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(plot.fertilized_until);
-            h.write(u64::from(plot.fertilize) | u64::from(plot.fed) << 1);
+            h.write(pack(&[
+                (u64::from(plot.fertilize), 0),
+                (u64::from(plot.fed), 1),
+            ]));
             h.write(plot.spreader.map_or(u64::MAX, |c| u64::from(c.index())));
         }
         for (&p, b) in &self.bins {
             h.pos(p);
-            h.write(u64::from(b.rotted) << 32 | u64::from(b.fertilizer));
+            h.write(pack(&[
+                (u64::from(b.rotted), 32),
+                (u64::from(b.fertilizer), 0),
+            ]));
             h.write(u64::from(b.soil));
             h.write(b.started);
         }
         for (&p, s) in &self.scraps {
             h.pos(p);
-            h.write(u64::from(s.amount) << 16 | u64::from(s.claimed));
+            h.write(pack(&[
+                (u64::from(s.amount), 16),
+                (u64::from(s.claimed), 0),
+            ]));
         }
         for (&p, who) in &self.soil_orders {
             h.pos(p);
@@ -2349,7 +2363,11 @@ impl World {
             if let Some(k) = c.compost {
                 h.pos(k.from);
                 h.pos(k.to);
-                h.write(k.kind as u64 | u64::from(k.carrying) << 8 | u64::from(k.amount) << 16);
+                h.write(pack(&[
+                    (k.kind as u64, 0),
+                    (u64::from(k.carrying), 8),
+                    (u64::from(k.amount), 16),
+                ]));
                 h.write(u64::from(k.progress));
             }
         }
@@ -2612,5 +2630,129 @@ impl Fnv {
 
     fn finish(&self) -> u64 {
         self.0
+    }
+}
+
+/// Packs `(value, shift)` parts into one word for the state hash.
+fn pack(parts: &[(u64, u32)]) -> u64 {
+    parts.iter().fold(0, |word, &(v, shift)| word | v << shift)
+}
+
+/// Whether `tick` is the `at`th of every `period` ticks.
+fn on_beat(tick: u64, period: u64, at: u64) -> bool {
+    tick % period == at
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testkit::{self, Z};
+    use super::*;
+    use crate::{Climate, Hunt};
+
+    #[test]
+    fn packed_parts_are_shifted_and_or_ed() {
+        assert_eq!(pack(&[]), 0);
+        assert_eq!(pack(&[(3, 4), (1, 0)]), 49);
+        assert_eq!(pack(&[(1, 0), (1, 0)]), 1);
+        assert_eq!(pack(&[(5, 8), (2, 1), (1, 0)]), 0x505);
+    }
+
+    #[test]
+    fn beats_fall_on_one_tick_in_a_period() {
+        assert!(on_beat(11, 25, 11));
+        assert!(on_beat(36, 25, 11));
+        assert!(!on_beat(12, 25, 11));
+        assert!(!on_beat(25, 25, 11));
+        assert!(!on_beat(62, 25, 11));
+    }
+
+    fn hunter(w: &mut World, tame: bool, tend: bool) -> CitizenId {
+        let id = testkit::citizen(w, 0, 0);
+        let animal = w
+            .animals
+            .iter()
+            .next()
+            .map(|(a, _)| a)
+            .expect("an animal in the hall");
+        w.citizens.get_mut(id).unwrap().hunt = Some(Hunt {
+            animal,
+            aim: 0,
+            tame,
+            tend,
+        });
+        id
+    }
+
+    #[test]
+    fn taming_and_tending_hunts_need_the_taming_labor() {
+        for (tame, tend, keep, drop) in [
+            (true, false, Labors::TAMING, Labors::HUNTING),
+            (false, true, Labors::TAMING, Labors::HUNTING),
+            (false, false, Labors::HUNTING, Labors::TAMING),
+        ] {
+            let mut w = testkit::hall();
+            w.spawn_animal(Pos::new(5, 5, Z), animals::Species::Fernstag, false);
+            let id = hunter(&mut w, tame, tend);
+            w.apply(Command::SetLabors {
+                citizen: id,
+                labors: keep,
+            });
+            assert!(w.citizens.get(id).unwrap().hunt.is_some(), "{tame} {tend}");
+            w.apply(Command::SetLabors {
+                citizen: id,
+                labors: drop,
+            });
+            assert!(w.citizens.get(id).unwrap().hunt.is_none(), "{tame} {tend}");
+        }
+    }
+
+    fn snowy_world() -> (World, u64) {
+        let mut w = testkit::hall();
+        w.world_map.climate = Some(Climate {
+            temperature: -100,
+            rain: 100,
+        });
+        let (_, _, depth) = w.map.size();
+        for z in Z + 1..depth {
+            w.map.set(
+                Pos::new(1, 0, z),
+                crate::Tile::new(crate::material::STONE, crate::Shape::Open),
+            );
+        }
+        let snow = (0..100_000u64)
+            .step_by(crate::DAY_TICKS as usize)
+            .find(|&t| {
+                w.tick = t;
+                w.weather() == weather::Weather::Snow
+            })
+            .expect("a snowy day");
+        (w, snow)
+    }
+
+    #[test]
+    fn walking_under_open_sky_in_snow_is_slower() {
+        let (mut w, snow) = snowy_world();
+        let clear = (0..100_000u64)
+            .step_by(crate::DAY_TICKS as usize)
+            .find(|&t| {
+                w.tick = t;
+                w.weather() == weather::Weather::Clear
+            })
+            .expect("a clear day");
+        for (tick, extra) in [(snow, 1), (clear, 0)] {
+            let id = testkit::citizen(&mut w, 0, 0);
+            w.tick = tick;
+            let c = w.citizens.get_mut(id).unwrap();
+            c.path = vec![Pos::new(1, 0, Z)];
+            let shift = c.mind.step_shift(tick);
+            w.move_citizens();
+            let c = w.citizens.get(id).unwrap();
+            assert_eq!(c.pos, Pos::new(1, 0, Z));
+            assert_eq!(
+                c.move_cooldown,
+                (MOVE_TICKS - 1 + extra).saturating_add_signed(shift)
+            );
+            w.citizens.remove(id);
+        }
     }
 }

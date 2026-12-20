@@ -325,4 +325,16 @@ mod tests {
         assert!(!Tile::new(material::STONE, Shape::Wall).walkable());
         assert!(!Tile::new(material::AIR, Shape::Open).walkable());
     }
+
+    #[test]
+    fn cavern_floors_know_their_layer_and_kind() {
+        assert_eq!(material::cavern_layer(material::CAVERN_UPPER), Some(0));
+        assert_eq!(material::cavern_layer(material::CAVERN_MIDDLE), Some(1));
+        assert_eq!(material::cavern_layer(material::CAVERN_LOWER), Some(2));
+        assert_eq!(material::cavern_layer(material::SOIL), None);
+        assert_eq!(material::cavern_layer(material::STONE), None);
+        assert_eq!(material::kind(material::AIR), material::Kind::Air);
+        assert_eq!(material::kind(material::CAVERN_LOWER), material::Kind::Soil);
+        assert_eq!(material::kind(material::MEAT), material::Kind::Goods);
+    }
 }

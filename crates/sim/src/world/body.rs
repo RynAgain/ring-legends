@@ -1014,4 +1014,92 @@ mod tests {
             "burnt arm"
         );
     }
+
+    #[test]
+    fn a_body_is_whole_until_hurt() {
+        let mut b = Body::default();
+        assert!(b.is_whole());
+        b.hurt_part(BodyPart::Arm, Wound::Cut, 1);
+        assert!(!b.is_whole());
+    }
+
+    #[test]
+    fn the_body_hash_is_fixed_by_each_injury_field() {
+        let inj = |part, wound, severity, bleeding, treated, days| Injury {
+            part,
+            wound,
+            severity,
+            bleeding,
+            treated,
+            days,
+        };
+        let bodies = [
+            vec![],
+            vec![inj(BodyPart::Leg, Wound::Burn, 3, false, false, 0)],
+            vec![inj(BodyPart::Arm, Wound::Break, 2, false, true, 0)],
+            vec![inj(BodyPart::Head, Wound::Cut, 1, true, false, 1)],
+            vec![inj(BodyPart::Torso, Wound::Cut, 4, false, false, 2)],
+            vec![
+                inj(BodyPart::Torso, Wound::Break, 5, true, true, 3),
+                inj(BodyPart::Head, Wound::Burn, 2, false, false, 1),
+            ],
+        ];
+        let got: Vec<u64> = bodies
+            .into_iter()
+            .map(|injuries| Body { injuries }.hash_word())
+            .collect();
+        assert_eq!(got, [0, 187, 678, 1424, 2241, 470696]);
+    }
+
+    #[test]
+    fn blows_land_on_every_part_by_the_roll() {
+        let mut rng = Rng::new(5);
+        let hits: Vec<_> = (0..12).map(|_| random_hit(&mut rng)).collect();
+        use BodyPart::*;
+        use Wound::*;
+        assert_eq!(
+            hits,
+            [
+                (Leg, Cut),
+                (Arm, Cut),
+                (Arm, Cut),
+                (Arm, Break),
+                (Torso, Cut),
+                (Torso, Cut),
+                (Leg, Break),
+                (Leg, Cut),
+                (Arm, Break),
+                (Arm, Cut),
+                (Arm, Break),
+                (Arm, Break)
+            ]
+        );
+        let mut counts = std::collections::BTreeMap::new();
+        let mut rng = Rng::new(9);
+        for _ in 0..1000 {
+            *counts.entry(random_hit(&mut rng)).or_insert(0) += 1;
+        }
+        let want = [
+            ((Head, Cut), 57),
+            ((Head, Break), 49),
+            ((Torso, Cut), 169),
+            ((Torso, Break), 132),
+            ((Arm, Cut), 165),
+            ((Arm, Break), 103),
+            ((Leg, Cut), 188),
+            ((Leg, Break), 137),
+        ];
+        assert_eq!(counts, want.into_iter().collect());
+    }
+
+    #[test]
+    fn a_blow_reports_whether_it_killed() {
+        let mut w = ward(&[5, 6]);
+        let [a, b] = ids(&w)[..] else { panic!() };
+        assert!(!w.wound_citizen(a, 1, Death::OldAge));
+        assert!(w.citizens.get(a).is_some());
+        assert!(!w.citizens.get(a).unwrap().body.is_whole());
+        assert!(w.wound_citizen(b, 200, Death::OldAge));
+        assert!(w.citizens.get(b).is_none());
+    }
 }

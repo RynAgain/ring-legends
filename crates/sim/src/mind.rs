@@ -325,3 +325,144 @@ impl Mind {
         h
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_attribute_and_facet_has_its_words() {
+        let attributes = [
+            ("weak", "strong"),
+            ("clumsy", "quick"),
+            ("frail", "tough"),
+            ("easily tired", "tireless"),
+            ("scatterbrained", "focused"),
+            ("slow-witted", "sharp"),
+            ("weak-willed", "strong-willed"),
+            ("easy to overlook", "commanding"),
+        ];
+        for (a, w) in Attribute::ALL.into_iter().zip(attributes) {
+            assert_eq!(a.words(), w);
+        }
+        let facets = [
+            ("slow to anger", "quick to anger"),
+            ("easily scared", "bold"),
+            ("keeps to themselves", "outgoing"),
+            ("idle", "hard-working"),
+            ("generous", "greedy"),
+            ("set in their ways", "curious"),
+        ];
+        for (f, w) in Facet::ALL.into_iter().zip(facets) {
+            assert_eq!(f.words(), w);
+        }
+    }
+
+    #[test]
+    fn folks_lean_their_own_way() {
+        assert_eq!(folk_steps(Folk::Dwarf), [1, -2, 2, 1, 0, 0, 0, -2]);
+        assert_eq!(folk_steps(Folk::Elf), [-2, 2, -2, 0, 2, 0, 0, 0]);
+        assert_eq!(folk_steps(Folk::Orc), [2, 0, 1, 2, -2, -2, 0, -1]);
+        assert_eq!(folk_steps(Folk::Goblin), [-2, 2, -1, 0, 0, 2, -1, 0]);
+        assert_eq!(folk_steps(Folk::Men), [0; 8]);
+        assert_eq!(folk_leanings(Folk::Dwarf), [2, 0, -1, 3, 1, -2]);
+        assert_eq!(folk_leanings(Folk::Elf), [-2, 0, -3, 0, -1, 2]);
+        assert_eq!(folk_leanings(Folk::Orc), [4, 3, 0, 0, 0, -1]);
+        assert_eq!(folk_leanings(Folk::Goblin), [0, -3, 0, 0, 3, 3]);
+        assert_eq!(folk_leanings(Folk::Men), [0; 6]);
+    }
+
+    #[test]
+    fn every_taste_has_its_words() {
+        let words = [
+            "cooked meals",
+            "cured meat",
+            "fresh meat",
+            "sunroot",
+            "dimcap",
+            "berries",
+            "apples",
+            "pears",
+            "brew",
+            "cool water",
+        ];
+        for (m, w) in TASTES.into_iter().zip(words) {
+            assert_eq!(taste_word(m), w);
+        }
+    }
+
+    type LuckRow = (Vec<i32>, Vec<i32>, [Option<usize>; 2]);
+
+    fn golden_luck() -> Vec<LuckRow> {
+        vec![
+            (
+                vec![4, 0, -4, -3, 2, 4, -1, 2],
+                vec![-6, -2, 4, 0, 2, -2],
+                [Some(1), None],
+            ),
+            (
+                vec![4, 0, 3, -2, -1, 3, 1, 4],
+                vec![-5, 5, -2, 3, 6, 2],
+                [Some(9), Some(6)],
+            ),
+            (
+                vec![2, -1, 3, 3, -2, 3, 0, -4],
+                vec![-2, -1, -5, -3, -1, -6],
+                [Some(6), Some(4)],
+            ),
+            (
+                vec![-4, 2, 3, 4, -3, -2, -1, -1],
+                vec![-4, 6, 2, -1, 3, -3],
+                [Some(1), None],
+            ),
+            (
+                vec![-4, -4, -3, 3, 4, -1, 0, 0],
+                vec![5, -1, 5, -6, 2, 3],
+                [Some(4), Some(1)],
+            ),
+            (
+                vec![3, 4, 0, 4, -4, 2, 2, -3],
+                vec![-4, -5, -5, -1, -1, 2],
+                [Some(2), Some(5)],
+            ),
+        ]
+    }
+
+    const GOLDEN_MINDS: u64 = 14538934416527464389;
+
+    fn luck_digest(l: &Luck) -> (Vec<i32>, Vec<i32>, [Option<usize>; 2]) {
+        (l.attributes.to_vec(), l.facets.to_vec(), l.likes)
+    }
+
+    #[test]
+    fn luck_is_fixed_by_seed_and_person() {
+        let got: Vec<_> = [(7, 0), (7, 1), (7, 2), (99, 0), (99, 31), (1 << 40, 5)]
+            .into_iter()
+            .map(|(s, p)| luck_digest(&Luck::of(s, p)))
+            .collect();
+        assert_eq!(got, golden_luck());
+    }
+
+    #[test]
+    fn luck_stays_in_range() {
+        for p in 0..200 {
+            let l = Luck::of(3, p);
+            assert!(l.attributes.iter().all(|a| (-4..=4).contains(a)));
+            assert!(l.facets.iter().all(|f| (-6..=6).contains(f)));
+            let [first, second] = l.likes;
+            assert_ne!(first, second);
+        }
+    }
+
+    #[test]
+    fn minds_are_fixed_by_the_register() {
+        let reg = Register::lineage(7, 1);
+        let mut sum = 0u64;
+        for p in 0..reg.len().min(300) as PersonId {
+            let m = Mind::of(&reg, p);
+            assert!((1..=20).contains(&m.attribute(Attribute::Strength)));
+            sum = sum.rotate_left(7) ^ m.hash_word();
+        }
+        assert_eq!(sum, GOLDEN_MINDS);
+    }
+}

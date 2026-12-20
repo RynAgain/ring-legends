@@ -331,3 +331,118 @@ impl World {
 fn chebyshev(a: Pos, b: Pos) -> i32 {
     (a.x - b.x).abs().max((a.y - b.y).abs())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::testkit::{Z, citizen, hall};
+    use crate::{Species, material};
+
+    #[test]
+    fn a_tender_is_sent_to_an_animal_with_goods_ready() {
+        let mut w = hall();
+        let c = citizen(&mut w, 2, 2);
+        w.citizens.get_mut(c).expect("live").labors = Labors::TAMING;
+        w.spawn_animal(Pos::new(8, 2, Z), Species::Fernstag, true);
+        let (id, _) = w.animals.iter().next().expect("one");
+        w.animals.get_mut(id).expect("live").ready = Some(material::STONE);
+        w.assign_hunts();
+        let h = w.citizens.get(c).expect("live").hunt.expect("sent");
+        assert!(h.tend && !h.tame && h.animal == id);
+        assert_eq!(w.animals.get(id).expect("live").hunter, Some(c));
+        assert_eq!(w.hunts_consistent(), Ok(()));
+    }
+
+    #[test]
+    fn a_tender_skips_animals_with_nothing_ready_or_ordered() {
+        let mut w = hall();
+        let c = citizen(&mut w, 2, 2);
+        w.citizens.get_mut(c).expect("live").labors = Labors::TAMING;
+        w.spawn_animal(Pos::new(8, 2, Z), Species::Fernstag, true);
+        w.assign_hunts();
+        assert!(w.citizens.get(c).expect("live").hunt.is_none());
+        let (id, _) = w.animals.iter().next().expect("one");
+        let a = w.animals.get_mut(id).expect("live");
+        a.ready = Some(material::STONE);
+        a.order = Some(AnimalOrder::Slaughter);
+        w.assign_hunts();
+        assert!(w.citizens.get(c).expect("live").hunt.is_none());
+    }
+
+    fn hunted() -> (World, CitizenId, AnimalId) {
+        let mut w = hall();
+        let c = citizen(&mut w, 2, 2);
+        w.citizens.get_mut(c).expect("live").labors = Labors::HUNTING;
+        w.spawn_animal(Pos::new(8, 2, Z), Species::Fernstag, false);
+        let (id, _) = w.animals.iter().next().expect("one");
+        w.assign_hunts();
+        assert_eq!(w.hunts_consistent(), Ok(()));
+        (w, c, id)
+    }
+
+    #[test]
+    fn a_hunt_pairs_the_hunter_and_the_animal() {
+        let (mut w, c, id) = hunted();
+        assert_eq!(w.animals.get(id).expect("live").hunter, Some(c));
+        w.animals.get_mut(id).expect("live").hunter = None;
+        assert_eq!(w.hunts_consistent(), Err(Pos::new(2, 2, Z)));
+        w.animals.get_mut(id).expect("live").hunter = Some(c);
+        w.citizens.get_mut(c).expect("live").hunt = None;
+        assert_eq!(w.hunts_consistent(), Err(Pos::new(8, 2, Z)));
+    }
+
+    #[test]
+    fn a_hunt_must_suit_the_animal() {
+        let (mut w, c, id) = hunted();
+        let at = Pos::new(8, 2, Z);
+        w.citizens
+            .get_mut(c)
+            .expect("live")
+            .hunt
+            .as_mut()
+            .expect("on")
+            .tame = true;
+        assert_eq!(w.hunts_consistent(), Err(at));
+        w.citizens
+            .get_mut(c)
+            .expect("live")
+            .hunt
+            .as_mut()
+            .expect("on")
+            .tame = false;
+        w.animals.get_mut(id).expect("live").home = Some(at);
+        w.animals.get_mut(id).expect("live").order = Some(AnimalOrder::Slaughter);
+        assert_eq!(w.hunts_consistent(), Ok(()));
+        w.animals.get_mut(id).expect("live").home = None;
+        w.animals.get_mut(id).expect("live").order = Some(AnimalOrder::Tame);
+        assert_eq!(w.hunts_consistent(), Err(at));
+    }
+
+    #[test]
+    fn a_hunter_may_not_kill_a_tame_animal_unordered() {
+        let (mut w, c, id) = hunted();
+        let at = Pos::new(8, 2, Z);
+        w.animals.get_mut(id).expect("live").home = Some(at);
+        assert_eq!(w.hunts_consistent(), Err(at));
+        w.citizens
+            .get_mut(c)
+            .expect("live")
+            .hunt
+            .as_mut()
+            .expect("on")
+            .tend = true;
+        assert_eq!(w.hunts_consistent(), Ok(()));
+    }
+
+    #[test]
+    fn orders_must_fit_the_animal() {
+        let (mut w, c, id) = hunted();
+        let at = Pos::new(8, 2, Z);
+        w.animals.get_mut(id).expect("live").hunter = None;
+        w.citizens.get_mut(c).expect("live").hunt = None;
+        w.animals.get_mut(id).expect("live").order = Some(AnimalOrder::Slaughter);
+        assert_eq!(w.hunts_consistent(), Err(at));
+        w.animals.get_mut(id).expect("live").order = Some(AnimalOrder::Tame);
+        assert_eq!(w.hunts_consistent(), Ok(()));
+    }
+}

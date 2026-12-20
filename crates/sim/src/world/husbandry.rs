@@ -326,3 +326,170 @@ impl World {
 fn chebyshev(a: Pos, b: Pos) -> i32 {
     (a.x - b.x).abs().max((a.y - b.y).abs())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::rooms::Zone;
+    use super::super::testkit::{self, Z};
+    use super::*;
+    use crate::{Tile, ZoneKind};
+
+    fn at(x: i32, y: i32) -> Pos {
+        Pos::new(x, y, Z)
+    }
+
+    fn zone(w: &mut World, kind: ZoneKind, a: Pos, b: Pos) {
+        w.zones.insert(Zone {
+            kind,
+            area: Area::new(a, b),
+            owner: None,
+            locked: false,
+        });
+    }
+
+    fn herd(w: &mut World, p: Pos, species: Species, tame: bool) -> AnimalId {
+        w.spawn_animal(p, species, tame);
+        w.animals.iter().map(|(id, _)| id).last().unwrap()
+    }
+
+    fn soil(w: &mut World, p: Pos) {
+        w.map.set(p, Tile::new(material::SOIL, Shape::Floor));
+    }
+
+    #[test]
+    fn only_some_species_graze() {
+        assert!(Species::Fernstag.grazes());
+        assert!(Species::Burrowhop.grazes());
+        assert!(!Species::Tuskhog.grazes());
+        assert!(!Species::Pallidhop.grazes());
+        assert!(!Species::Delvehog.grazes());
+        assert!(!Species::Gloomback.grazes());
+    }
+
+    #[test]
+    fn each_species_gives_its_own_product() {
+        assert_eq!(Species::Fernstag.product(0), Some((material::MILK, true)));
+        assert_eq!(Species::Fernstag.product(1), Some((material::WOOL, true)));
+        assert_eq!(Species::Fernstag.product(2), Some((material::MILK, true)));
+        assert_eq!(Species::Burrowhop.product(0), Some((material::EGGS, false)));
+        assert_eq!(Species::Burrowhop.product(1), Some((material::EGGS, false)));
+        for s in [
+            Species::Tuskhog,
+            Species::Pallidhop,
+            Species::Delvehog,
+            Species::Gloomback,
+        ] {
+            assert_eq!(s.product(0), None);
+            assert_eq!(s.product(1), None);
+        }
+    }
+
+    #[test]
+    fn pastures_are_the_pasture_zones_only() {
+        let mut w = testkit::hall();
+        assert!(w.pasture_areas().is_empty());
+        zone(&mut w, ZoneKind::Dormitory, at(1, 1), at(2, 2));
+        assert!(w.pasture_areas().is_empty());
+        zone(&mut w, ZoneKind::Pasture, at(5, 5), at(8, 8));
+        zone(&mut w, ZoneKind::Hospital, at(20, 5), at(21, 5));
+        assert_eq!(w.pasture_areas(), vec![Area::new(at(5, 5), at(8, 8))]);
+    }
+
+    #[test]
+    fn grass_is_soil_or_mud_floor() {
+        let mut w = testkit::hall();
+        assert!(!w.grass_at(at(3, 3)));
+        soil(&mut w, at(3, 3));
+        assert!(w.grass_at(at(3, 3)));
+        w.map.set(at(4, 3), Tile::new(material::MUD, Shape::Floor));
+        assert!(w.grass_at(at(4, 3)));
+        w.map.set(at(5, 3), Tile::new(material::SOIL, Shape::Wall));
+        assert!(!w.grass_at(at(5, 3)));
+        w.map
+            .set(at(6, 3), Tile::new(material::STONE, Shape::Floor));
+        assert!(!w.grass_at(at(6, 3)));
+        assert!(!w.grass_at(Pos::new(-1, 0, Z)));
+    }
+
+    #[test]
+    fn a_tame_grazer_grazes_on_grass_inside_a_pasture() {
+        let pastures = vec![Area::new(at(5, 5), at(8, 8))];
+        let cases = [
+            (at(6, 6), Species::Fernstag, true, true, true),
+            (at(6, 6), Species::Fernstag, false, true, false),
+            (at(6, 6), Species::Tuskhog, true, true, false),
+            (at(6, 6), Species::Fernstag, true, false, false),
+            (at(12, 6), Species::Fernstag, true, true, false),
+        ];
+        for (p, species, tame, grass, want) in cases {
+            let mut w2 = testkit::hall();
+            zone(&mut w2, ZoneKind::Pasture, at(5, 5), at(8, 8));
+            if grass {
+                soil(&mut w2, p);
+            }
+            let id = herd(&mut w2, p, species, tame);
+            assert_eq!(w2.grazing(w2.animals.get(id).unwrap(), &pastures), want);
+        }
+    }
+
+    fn words(w: &World, id: AnimalId) -> String {
+        w.animal_words(w.animals.get(id).unwrap())
+    }
+
+    #[test]
+    fn a_wild_animal_has_no_words() {
+        let mut w = testkit::hall();
+        let id = herd(&mut w, at(5, 5), Species::Fernstag, false);
+        assert_eq!(words(&w, id), "");
+    }
+
+    #[test]
+    fn hunger_pasture_and_fodder_are_told_in_order() {
+        let mut w = testkit::hall();
+        let id = herd(&mut w, at(5, 5), Species::Fernstag, true);
+        assert_eq!(words(&w, id), "");
+        w.animals.get_mut(id).unwrap().hunger = HUNGRY_AT;
+        assert_eq!(words(&w, id), ", hungry, no pasture or fodder");
+        w.animals.get_mut(id).unwrap().hunger = STARVE_AT / 2;
+        assert_eq!(words(&w, id), ", starving, no pasture or fodder");
+        zone(&mut w, ZoneKind::Pasture, at(5, 5), at(8, 8));
+        assert_eq!(words(&w, id), ", starving, in pasture, no grass or fodder");
+        soil(&mut w, at(5, 5));
+        assert_eq!(words(&w, id), ", starving, in pasture");
+        w.animals.get_mut(id).unwrap().pos = at(15, 5);
+        assert_eq!(words(&w, id), ", starving, outside pasture");
+        w.animals.get_mut(id).unwrap().hunger = 0;
+        assert_eq!(words(&w, id), ", outside pasture");
+    }
+
+    #[test]
+    fn fodder_in_store_and_other_species_change_the_words() {
+        let mut w = testkit::hall();
+        zone(&mut w, ZoneKind::Pasture, at(5, 5), at(8, 8));
+        let id = herd(&mut w, at(6, 6), Species::Fernstag, true);
+        w.animals.get_mut(id).unwrap().hunger = HUNGRY_AT;
+        assert_eq!(words(&w, id), ", hungry, in pasture, no grass or fodder");
+        w.stockpile.insert(at(2, 2));
+        w.drop_goods(at(2, 2), material::HAY, 1);
+        assert_eq!(w.stock(material::HAY), 1);
+        assert_eq!(words(&w, id), ", hungry, in pasture");
+        let hog = herd(&mut w, at(6, 7), Species::Tuskhog, true);
+        w.animals.get_mut(hog).unwrap().hunger = HUNGRY_AT;
+        assert_eq!(words(&w, hog), ", hungry");
+        w.piles.clear();
+        assert_eq!(words(&w, hog), ", hungry, no fodder");
+        let hop = herd(&mut w, at(6, 8), Species::Burrowhop, true);
+        w.animals.get_mut(hop).unwrap().ready = Some(material::WOOL);
+        assert_eq!(words(&w, hop), ", in pasture, ready to shear");
+        w.animals.get_mut(hop).unwrap().ready = Some(material::MILK);
+        assert_eq!(words(&w, hop), ", in pasture, ready to milk");
+    }
+
+    #[test]
+    fn distance_is_the_longer_side() {
+        assert_eq!(chebyshev(at(0, 0), at(3, 1)), 3);
+        assert_eq!(chebyshev(at(0, 0), at(1, 3)), 3);
+        assert_eq!(chebyshev(at(5, 5), at(1, 2)), 4);
+        assert_eq!(chebyshev(at(1, 2), at(5, 5)), 4);
+    }
+}

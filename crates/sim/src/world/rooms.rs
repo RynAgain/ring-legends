@@ -285,3 +285,22 @@ fn overlaps(a: Area, b: Area) -> bool {
     let (a0, a1, b0, b1) = (a.min(), a.max(), b.min(), b.max());
     a0.x <= b1.x && b0.x <= a1.x && a0.y <= b1.y && b0.y <= a1.y && a0.z <= b1.z && b0.z <= a1.z
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_piece_has_its_own_hash_code() {
+        assert_eq!(Furniture::Bed.code(), 0);
+        assert_eq!(Furniture::Chair.code(), 100);
+        assert_eq!(Furniture::Table.code(), 101);
+        assert_eq!(Furniture::Well.code(), 102);
+        assert_eq!(Furniture::CompostBin.code(), 103);
+        assert_eq!(Furniture::Annex.code(), 104);
+        let kinds = WorkshopKind::ALL;
+        for (i, kind) in kinds.into_iter().enumerate() {
+            assert_eq!(Furniture::Workshop(kind).code(), 1 + i as u64);
+        }
+    }
+}
