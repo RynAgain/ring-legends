@@ -9,6 +9,10 @@
 use super::{CitizenId, Item, ItemId, ItemKind, Quality, World};
 use crate::{Happened, material};
 
+/// Chance in a hundred that raiders who slay the wearer take the ring.
+const RING_TAKEN_PERCENT: u64 = 50;
+const RING_TAKEN_SALT: u64 = 0x5bd1_e995_2f6b_a3c7;
+
 /// The ring's state in one colony.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TheOne {
@@ -98,6 +102,24 @@ impl World {
     /// A citizen about to leave the map or die drops the ring first.
     pub(super) fn drop_ring(&mut self, cid: CitizenId) {
         self.take_off_ring(cid);
+    }
+
+    /// The raiders who slew the wearer may take the ring off the body:
+    /// it was dropped where they fell, and leaves the colony with them.
+    pub(super) fn raiders_take_ring(&mut self, person: Option<crate::PersonId>) {
+        let Some(item) = self.the_one.item else {
+            return;
+        };
+        let mut rng = crate::Rng::mixed(self.tick ^ RING_TAKEN_SALT);
+        if rng.next_u64() % 100 >= RING_TAKEN_PERCENT {
+            return;
+        }
+        self.lift_item(item);
+        self.items.remove(item);
+        self.the_one.item = None;
+        if let Some(person) = person {
+            self.chronicle(Happened::RingTaken { person });
+        }
     }
 
     /// Whether the ring holds `labor` for `cid`.

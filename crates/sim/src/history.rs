@@ -70,6 +70,10 @@ pub enum Happened {
     RingRemoved {
         person: PersonId,
     },
+    /// Raiders or thieves slew the colonist wearing The One and took it.
+    RingTaken {
+        person: PersonId,
+    },
     /// A realm's first ruler took the seat.
     Crowned {
         realm: FactionId,
@@ -434,9 +438,9 @@ impl Happened {
             Happened::RingPassed { realm: f, old, new } => {
                 who == Subject::Ring || realm(f) || person(old) || person(new)
             }
-            Happened::RingWorn { person: p } | Happened::RingRemoved { person: p } => {
-                who == Subject::Ring || person(p)
-            }
+            Happened::RingWorn { person: p }
+            | Happened::RingRemoved { person: p }
+            | Happened::RingTaken { person: p } => who == Subject::Ring || person(p),
             Happened::Crowned {
                 realm: f,
                 person: p,
@@ -564,7 +568,9 @@ impl Happened {
                 vec![Subject::Ring, Realm(realm), Person(holder)]
             }
             Happened::RingLost { realm, old } => vec![Subject::Ring, Realm(realm), Person(old)],
-            Happened::RingWorn { person } | Happened::RingRemoved { person } => {
+            Happened::RingWorn { person }
+            | Happened::RingRemoved { person }
+            | Happened::RingTaken { person } => {
                 vec![Subject::Ring, Person(person)]
             }
             Happened::RingPassed { realm, old, new } => {
@@ -834,6 +840,12 @@ impl Entry {
             Happened::RingWorn { person } => line
                 .person(names, person, None)
                 .text("put on")
+                .link("The One", Subject::Ring)
+                .text("."),
+            Happened::RingTaken { person } => line
+                .text("Raiders slew")
+                .person(names, person, None)
+                .text("and took")
                 .link("The One", Subject::Ring)
                 .text("."),
             Happened::RingRemoved { person } => line

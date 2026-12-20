@@ -105,6 +105,7 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::RingLost { .. }
         | Happened::RingWorn { .. }
         | Happened::RingRemoved { .. }
+        | Happened::RingTaken { .. }
         | Happened::RingPassed { .. }
         | Happened::Crowned { .. }
         | Happened::Succeeded { .. }

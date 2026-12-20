@@ -300,7 +300,12 @@ impl World {
             };
             match strike.at {
                 Who::Citizen(id) => {
-                    self.injure(id, part, wound, points, Death::Slain);
+                    let wearer = self.the_one().wearer == Some(id);
+                    let person = self.citizens.get(id).and_then(|c| c.person);
+                    let died = self.injure(id, part, wound, points, Death::Slain);
+                    if died && wearer && matches!(strike.by, Who::Raider(_)) {
+                        self.raiders_take_ring(person);
+                    }
                 }
                 Who::Raider(id) => self.wound_raider(id, part, wound, points),
             }
