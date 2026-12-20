@@ -1666,6 +1666,9 @@ enum Action {
     /// Places the filled copies, or drops them.
     FillAccept,
     FillCancel,
+    /// Sends the fix being previewed, or drops it.
+    FixAccept,
+    FixCancel,
     /// Next of [`HOUSING`].
     CycleHousing,
     /// Locks the bedroom under the pointer to the selected citizen, or
@@ -2018,6 +2021,10 @@ struct View {
     stamp: usize,
     /// The box and copies of the fill-area tool.
     fill: stamps::Fill,
+    /// The fix the player is looking at, until Accept or Cancel.
+    fix: Option<planner::FixPreview>,
+    /// The Needs row to mark, from the Fix a click came from.
+    fix_row: Option<alerts::FixKind>,
     /// Result of the last capture, shown until the tool changes.
     status: Option<String>,
     /// The workshop or bedroom whose page the side panel shows.
@@ -2173,6 +2180,8 @@ impl View {
             self.roles.box_start = None;
         } else if self.fill.area.is_some() {
             self.fill.clear();
+        } else if self.fix.is_some() {
+            self.fix = None;
         } else if self.menu {
             self.menu = false;
         } else if self.help {
@@ -2281,7 +2290,8 @@ impl View {
                 self.auto_part = Some(part);
                 self.tool = Tool::AutoArea;
             }
-            Action::Fix(_) => {
+            Action::Fix(kind) => {
+                self.fix_row = Some(kind);
                 self.panel = Some(Panel::Needs);
                 self.world_page = None;
                 self.site_page = None;
@@ -2334,6 +2344,7 @@ impl View {
             Action::FillFewer => self.fill.fewer(),
             Action::FillMost => self.fill.most(),
             Action::FillCancel | Action::FillAccept => self.fill.clear(),
+            Action::FixCancel | Action::FixAccept => self.fix = None,
             Action::PriorityDown => {
                 self.priority = Priority::new(self.priority.level().saturating_sub(1));
             }
@@ -2845,6 +2856,7 @@ impl View {
             | Action::FillMost
             | Action::FillAccept
             | Action::FillCancel => tool == Tool::FillArea && self.fill.has_plan(),
+            Action::FixAccept | Action::FixCancel => self.fix.is_some(),
             Action::CycleHousing => {
                 matches!(tool, Tool::Zone(_)) || self.category == Some(Category::Zones)
             }
@@ -2863,7 +2875,7 @@ impl View {
             Action::Category(c) => self.category == Some(c),
             Action::Panel(p) => self.panel == Some(p),
             Action::ToggleSort => self.attention_sort,
-            Action::Fix(_) => false,
+            Action::Fix(_) | Action::FixAccept | Action::FixCancel => false,
             Action::SelectCitizen(id) => self.selected == Some(id),
             Action::PickBurrow(id) => self.burrow == Some(id),
             Action::Squad(squads::Edit::Pick(i)) => self.squad == Some(i),
@@ -3760,6 +3772,8 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         },
         stamp: 0,
         fill: stamps::Fill::default(),
+        fix: None,
+        fix_row: None,
         status: None,
         site_page: None,
         linking: None,
@@ -4071,6 +4085,8 @@ fn spawn_tray(commands: &mut Commands) -> Entity {
         (Action::FillMost, "Max"),
         (Action::FillAccept, "Accept"),
         (Action::FillCancel, "Cancel"),
+        (Action::FixAccept, "Accept"),
+        (Action::FixCancel, "Cancel"),
         (Action::CycleHousing, ""),
     ];
     every.extend(options.iter().map(|o| o.0));
@@ -4628,7 +4644,8 @@ fn button_width(action: Action, label: &str) -> f32 {
         Action::NextStamp => 220.0,
         Action::FillMore => 150.0,
         Action::FillFewer | Action::FillMost => 90.0,
-        Action::FillAccept | Action::FillCancel => 100.0,
+        Action::FillAccept | Action::FillCancel | Action::FixCancel => 100.0,
+        Action::FixAccept => 360.0,
         Action::CycleHousing => 200.0,
         Action::Edit(Field::Level) => 130.0,
         Action::Edit(Field::Zoom) => 150.0,
@@ -4733,6 +4750,19 @@ fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
                 sim.world.submit(command);
             }
             view.fill.clear();
+            return;
+        }
+        Action::FixAccept => {
+            if let Some(fix) = view.fix.take() {
+                for command in fix.commands {
+                    sim.world.submit(command);
+                }
+            }
+            return;
+        }
+        Action::Fix(kind) => {
+            view.act(action);
+            planner::start_fix(&sim.world, view, kind);
             return;
         }
         Action::Speed(i) => {
@@ -6359,6 +6389,10 @@ fn hud(
                 "Stamp: {} (])",
                 view.current_stamp().map_or("none", |s| s.name())
             ),
+            Action::FixAccept => view
+                .fix
+                .as_ref()
+                .map_or("Accept".to_string(), |f| format!("Accept: {}", f.label)),
             Action::FillMore => format!(
                 "More ({} of {})",
                 view.fill.shown().len(),
@@ -6412,6 +6446,7 @@ fn hud(
             | Action::FillMost
             | Action::FillAccept
             | Action::FillCancel
+            | Action::FixCancel
             | Action::AssignRoom
             | Action::MoreOrders
             | Action::FewerOrders
@@ -6678,6 +6713,9 @@ fn stamp_ghosts(
                 .map(|c| (&c.stamp, c.at, &c.corridor[..])),
         );
     }
+    if let Some(fix) = &view.fix {
+        copies.extend(fix.rooms.iter().map(|(stamp, at)| (stamp, *at, &[][..])));
+    }
     'copies: for (stamp, at, corridor) in copies {
         for (p, cell) in stamp.place(at).filter(|(p, _)| p.z == view.z) {
             if cells.len() == MAX_GHOSTS {
@@ -6696,6 +6734,14 @@ fn stamp_ghosts(
         }
         let [r, g, b] = render::dig_color(DigKind::Floor);
         for &p in corridor.iter().filter(|p| p.z == view.z) {
+            cells.push((p, Color::srgba_u8(r, g, b, 110)));
+        }
+    }
+    if let Some(fix) = &view.fix {
+        let [r, g, b] = render::dig_color(DigKind::Floor);
+        let digs = fix.digs.iter().map(|&p| (p, [r, g, b]));
+        let farms = fix.farms.iter().map(|&p| (p, [90, 160, 70]));
+        for (p, [r, g, b]) in digs.chain(farms).filter(|(p, _)| p.z == view.z) {
             cells.push((p, Color::srgba_u8(r, g, b, 110)));
         }
     }
@@ -6787,7 +6833,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         Panel::Settings => settings_lines(&feel::Feel::default()),
         Panel::Storyteller => rows_as_lines(storyteller_rows(&sim.world)),
         Panel::AutoFort => rows_as_lines(auto_fort_rows(&sim.world)),
-        Panel::Needs => rows_as_lines(planner::rows(None)),
+        Panel::Needs => rows_as_lines(planner::rows(None, None)),
         Panel::Housing => rows_as_lines(homes::rows(&sim.world)),
         Panel::World => std::iter::once((None, "World (F4)".to_string()))
             .chain(
@@ -7108,7 +7154,7 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             Some(Panel::Settings) => return settings_rows(&view.feel),
             Some(Panel::Storyteller) => return storyteller_rows(&sim.world),
             Some(Panel::AutoFort) => return auto_fort_rows(&sim.world),
-            Some(Panel::Needs) => return planner::rows(view.needs.as_ref()),
+            Some(Panel::Needs) => return planner::rows(view.needs.as_ref(), view.fix_row),
             Some(Panel::Housing) => return homes::rows(&sim.world),
             _ => {}
         }
@@ -9927,6 +9973,8 @@ mod tests {
             stamps: stamps::starter(),
             stamp: 0,
             fill: stamps::Fill::default(),
+            fix: None,
+            fix_row: None,
             status: None,
             site_page: None,
             linking: None,

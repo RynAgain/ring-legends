@@ -245,31 +245,61 @@ impl World {
 /// A room for what the colony is short of: beds, seats, a workshop bay or
 /// a store. One room a pass; the other shortfalls are advice.
 pub(super) fn plan_layout(world: &World, cfg: &PartCfg) -> Vec<Proposal> {
+    plan_rooms(world, cfg, None)
+}
+
+/// What a room is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RoomFor {
+    Beds,
+    Seats,
+    Bay,
+    Store,
+}
+
+/// [`plan_layout`], or for one shortfall only, as the player's fix asks:
+/// that one ignores the wait after a room of the same kind.
+pub(super) fn plan_rooms(world: &World, cfg: &PartCfg, only: Option<RoomFor>) -> Vec<Proposal> {
     let Some(core) = world.colony_core() else {
         return Vec::new();
     };
     let report = world.needs_report();
-    let mut wants: Vec<(Stamp, String)> = Vec::new();
+    let mut wants: Vec<(RoomFor, Stamp, String)> = Vec::new();
     let short = (report.beds.need() + SPARE_BEDS).saturating_sub(report.beds.have());
     if short > 0 {
         let text = if short >= 2 { FAMILY_SUITE } else { BEDROOM };
-        wants.push((stamp(text), format!("{short} beds short")));
+        wants.push((RoomFor::Beds, stamp(text), format!("{short} beds short")));
     }
     let seats = report.seats.have.unwrap_or(0);
     if seats < report.seats.peak_eaters {
         let short = report.seats.peak_eaters - seats;
-        wants.push((stamp(DINING_HALL), format!("{short} seats short")));
+        wants.push((
+            RoomFor::Seats,
+            stamp(DINING_HALL),
+            format!("{short} seats short"),
+        ));
     }
     if report.workshops.iter().any(|w| w.needs_bay) {
-        wants.push((stamp(WORKSHOP_BAY), "A workshop needs a bay".to_string()));
+        wants.push((
+            RoomFor::Bay,
+            stamp(WORKSHOP_BAY),
+            "A workshop needs a bay".to_string(),
+        ));
     }
     if report.stores.iter().any(|s| s.fill_percent >= 90) {
-        wants.push((stamp(STORE_ROOM), "A store is nearly full".to_string()));
+        wants.push((
+            RoomFor::Store,
+            stamp(STORE_ROOM),
+            "A store is nearly full".to_string(),
+        ));
     }
     let mut out = Vec::new();
     let mut placed = false;
-    for (stamp, why) in wants {
-        if world.layout_waiting(stamp.name()) {
+    for (room, stamp, why) in wants {
+        if only.is_some_and(|o| o != room) {
+            continue;
+        }
+        if only.is_none() && world.layout_waiting(stamp.name()) {
             continue;
         }
         let site = if placed {
