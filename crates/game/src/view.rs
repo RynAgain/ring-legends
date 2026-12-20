@@ -444,6 +444,10 @@ impl View {
                 self.feel.next_trackpad();
                 self.keep_feel();
             }
+            Action::NextUiScale => {
+                self.feel.next_ui_scale();
+                self.keep_feel();
+            }
             Action::TogglePause | Action::Speed(_) => {}
             Action::Pan(_)
             | Action::PanAlt(_)
@@ -1029,6 +1033,7 @@ impl View {
             | Action::KeysDfish
             | Action::NextZoomStep
             | Action::NextTrackpad
+            | Action::NextUiScale
             | Action::CloseCard
             | Action::ToTitle => false,
             Action::PriorityDown

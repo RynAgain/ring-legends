@@ -268,6 +268,8 @@ pub(crate) enum Action {
     NextZoomStep,
     /// Next trackpad speed in the settings panel.
     NextTrackpad,
+    /// Next UI size in the settings panel.
+    NextUiScale,
     /// Turns a labor on or off for the selected citizen.
     ToggleLabor(Labors),
     /// Makes the selected citizen a doctor, or not.

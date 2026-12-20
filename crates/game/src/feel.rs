@@ -12,10 +12,14 @@ pub const ZOOM_STEPS: [u32; 7] = [2, 5, 10, 15, 20, 30, 50];
 /// slower.
 pub const TRACKPAD_PIXELS: [u32; 7] = [10, 20, 40, 80, 120, 200, 400];
 
+/// UI sizes offered, in percent.
+pub const UI_SCALES: [u32; 3] = [100, 125, 150];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Feel {
     pub zoom_step: u32,
     pub trackpad_pixels: u32,
+    pub ui_scale: u32,
 }
 
 impl Default for Feel {
@@ -23,6 +27,7 @@ impl Default for Feel {
         Feel {
             zoom_step: 5,
             trackpad_pixels: 40,
+            ui_scale: 100,
         }
     }
 }
@@ -49,10 +54,19 @@ impl Feel {
         self.trackpad_pixels = next_in(&TRACKPAD_PIXELS, self.trackpad_pixels);
     }
 
+    pub fn next_ui_scale(&mut self) {
+        self.ui_scale = next_in(&UI_SCALES, self.ui_scale);
+    }
+
+    /// What every UI size is multiplied by.
+    pub fn ui_factor(&self) -> f32 {
+        self.ui_scale as f32 / 100.0
+    }
+
     pub fn to_text(self) -> String {
         format!(
-            "zoom_step {}\ntrackpad_pixels {}\n",
-            self.zoom_step, self.trackpad_pixels
+            "zoom_step {}\ntrackpad_pixels {}\nui_scale {}\n",
+            self.zoom_step, self.trackpad_pixels, self.ui_scale
         )
     }
 
@@ -72,6 +86,7 @@ impl Feel {
                 "trackpad_pixels" if (1..=2000).contains(&value) => {
                     out.trackpad_pixels = value;
                 }
+                "ui_scale" if UI_SCALES.contains(&value) => out.ui_scale = value,
                 _ => {}
             }
         }
@@ -132,6 +147,7 @@ mod tests {
         let f = Feel {
             zoom_step: 15,
             trackpad_pixels: 120,
+            ui_scale: 150,
         };
         f.save(&dir).unwrap();
         assert_eq!(Feel::load(&dir), f);

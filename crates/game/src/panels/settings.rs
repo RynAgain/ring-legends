@@ -14,6 +14,10 @@ pub(crate) fn settings_rows(feel: &feel::Feel) -> Vec<PanelRow> {
             Some(Action::NextTrackpad),
             format!("Trackpad: {} px a notch", feel.trackpad_pixels),
         )],
+        vec![(
+            Some(Action::NextUiScale),
+            format!("UI size: {}%", feel.ui_scale),
+        )],
         vec![(Some(Action::KeysPage), "Keys".to_string())],
     ]
 }

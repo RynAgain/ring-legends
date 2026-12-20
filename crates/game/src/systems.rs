@@ -1595,6 +1595,7 @@ pub(crate) fn hud(
             | Action::KeysDfish
             | Action::NextZoomStep
             | Action::NextTrackpad
+            | Action::NextUiScale
             | Action::Link(_) => continue,
         };
         if text.0 != s {
@@ -2072,4 +2073,15 @@ pub(crate) fn side_panel(
         commands.entity(entity).add_child(line);
     }
     *shown = (Some(entity), now, tints);
+}
+
+/// Keeps Bevy's UI scale at the player's UI size setting.
+pub(crate) fn apply_ui_scale(view: Option<Res<View>>, mut scale: ResMut<UiScale>) {
+    let Some(view) = view else {
+        return;
+    };
+    let want = view.feel.ui_factor();
+    if scale.0 != want {
+        scale.0 = want;
+    }
 }

@@ -151,6 +151,7 @@ fn main() {
             legends::plugin,
             scroll::plugin,
         ))
+        .add_systems(Update, apply_ui_scale)
         .add_systems(OnEnter(Screen::Playing), setup)
         .add_systems(OnExit(Screen::Playing), leave_play)
         .add_systems(
