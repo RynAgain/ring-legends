@@ -284,4 +284,32 @@ mod tests {
             assert_eq!(Furniture::Workshop(kind).code(), 1 + i as u64);
         }
     }
+    #[test]
+    fn furniture_goes_only_on_free_floor() {
+        use crate::world::testkit::{Z, hall};
+        use crate::{Area, Piece, Plot, Tree};
+        let mut w = hall();
+        let at = |x| Pos::new(x, 5, Z);
+        w.furniture.insert(at(1), Furniture::Table);
+        w.trees.insert(
+            at(2),
+            Tree {
+                growth: 0,
+                marked: false,
+                feller: None,
+            },
+        );
+        w.farms.insert(at(3), Plot::default());
+        w.add_site(at(4), Piece::Furniture(Furniture::Bed));
+        w.add_site(
+            at(6),
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::ALL[0])),
+        );
+        w.place_furniture(Area::new(at(0), at(5)), Furniture::Chair);
+        for x in 1..=4 {
+            assert_ne!(w.furniture.get(&at(x)), Some(&Furniture::Chair), "tile {x}");
+        }
+        assert_eq!(w.furniture.get(&at(0)), Some(&Furniture::Chair));
+        assert_eq!(w.furniture.get(&at(5)), None, "under the planned bench");
+    }
 }

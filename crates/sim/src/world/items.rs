@@ -549,7 +549,7 @@ impl World {
             let fits = self.items.get(i).is_some_and(|item| {
                 item.at == p && item.carrier.is_none() && piece.item() == Some(item.kind)
             });
-            if !fits || used.insert(i, p).is_some() || held.contains_key(&i) {
+            if !fits || used.insert(i, p).is_some() {
                 return Err(p);
             }
         }
@@ -679,6 +679,42 @@ mod tests {
         assert!(w.citizens.get(d).expect("live").carry.is_none());
         assert!(w.citizens.get(e).expect("live").carry.is_some());
         assert_eq!(w.items.get(on_p).expect("live").at, at(11, 5));
+    }
+
+    #[test]
+    fn displacing_items_ends_only_barrel_fetches_that_head_for_the_tile() {
+        use crate::world::{Craft, ItemFetch};
+        let mut w = hall();
+        let p = at(10, 5);
+        let shop = at(30, 5);
+        let crafter = |w: &mut World, x: i32, item_at: Pos, carrying: bool| {
+            let c = citizen(w, x, 1);
+            let barrel = w.make_item(item_at, ItemKind::Barrel, material::WOOD, 0);
+            w.claim_item(barrel, c);
+            if carrying {
+                w.lift_item(barrel);
+                w.items.get_mut(barrel).expect("live").at = item_at;
+            }
+            w.citizens.get_mut(c).expect("live").craft = Some(Craft {
+                shop,
+                fetch: None,
+                barrel: Some(ItemFetch {
+                    item: barrel,
+                    carrying,
+                }),
+            });
+            c
+        };
+        let heading = crafter(&mut w, 1, p, false);
+        let elsewhere = crafter(&mut w, 2, at(12, 5), false);
+        let carrying_here = crafter(&mut w, 3, p, true);
+        let carrying_away = crafter(&mut w, 4, at(12, 5), true);
+        w.displace_items(p, at(11, 5));
+        let has = |w: &World, c| w.citizens.get(c).expect("live").craft.is_some();
+        assert!(!has(&w, heading));
+        assert!(has(&w, elsewhere));
+        assert!(has(&w, carrying_here));
+        assert!(has(&w, carrying_away));
     }
 
     #[test]

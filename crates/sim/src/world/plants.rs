@@ -451,7 +451,7 @@ impl World {
             let mut climb = None;
             if self.plants[&p].kind.windfall().is_some() {
                 let stock = stock.get_or_insert_with(|| self.free_steps());
-                if lift_of(stock[region as usize]) > 0 {
+                if lift_of(stock[region as usize]) != 0 {
                     let start = self.citizens.get(cid).expect("live").pos;
                     let mut to_step = path.clone();
                     if let Some(item) = self.claim_step(cid, start, 1, &mut to_step) {
@@ -713,6 +713,13 @@ mod tests {
     }
 
     #[test]
+    fn seeding_follows_the_daily_odds() {
+        let days = 10;
+        assert_eq!(seeded(PlantKind::Pear, true, Season::Summer, days), 1);
+        assert!(seeded(PlantKind::Grass, true, Season::Summer, days) <= 5);
+    }
+
+    #[test]
     fn a_cave_plant_seeds_in_winter() {
         let mut w = meadow();
         for x in 0..40 {
@@ -747,7 +754,10 @@ mod tests {
             assert_eq!(w.citizens.get(c).unwrap().forage.unwrap().progress, i);
         }
         assert!(w.plants[&at(5, 5)].ripe);
+        let (goods, plants) = (w.goods_version, w.plants_version);
         w.work_forage(c);
+        assert_eq!(w.goods_version, goods + 2, "picked and dropped");
+        assert_eq!(w.plants_version, plants + 1);
         assert!(w.citizens.get(c).unwrap().forage.is_none());
         assert!(!w.plants[&at(5, 5)].ripe);
         assert_eq!(w.plants[&at(5, 5)].rest, REGROW_DAYS);

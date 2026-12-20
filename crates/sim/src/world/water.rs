@@ -150,3 +150,31 @@ impl World {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Tile;
+
+    #[test]
+    fn only_liquid_water_and_ice_floor_count_as_water() {
+        let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+        let cases = [
+            (material::WATER, Shape::Liquid, true),
+            (material::WATER, Shape::Floor, false),
+            (material::ICE, Shape::Floor, true),
+            (material::ICE, Shape::Liquid, false),
+            (material::STONE, Shape::Liquid, false),
+            (material::STONE, Shape::Floor, false),
+        ];
+        for (i, &(m, s, _)) in cases.iter().enumerate() {
+            map.set(Pos::new(i as i32, 0, 0), Tile::new(m, s));
+        }
+        for (i, &(_, _, want)) in cases.iter().enumerate() {
+            assert_eq!(is_water(&map, Pos::new(i as i32, 0, 0)), want, "case {i}");
+        }
+        let mut water = Water::default();
+        let found = water.tiles(&map).to_vec();
+        assert_eq!(found, vec![Pos::new(0, 0, 0), Pos::new(2, 0, 0)]);
+    }
+}

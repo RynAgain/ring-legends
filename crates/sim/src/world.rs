@@ -2436,6 +2436,31 @@ mod tests {
     }
 
     #[test]
+    fn each_cavern_layer_is_announced_once() {
+        let mut w = testkit::hall();
+        let at = Pos::new(5, 5, Z);
+        let mut map = w.map.clone();
+        map.set(
+            Pos::new(6, 5, Z),
+            Tile::new(material::CAVERN_FLOORS[1], Shape::Floor).with_revealed(true),
+        );
+        w.map = map;
+        let before = w.events().len();
+        w.note_caverns(at);
+        w.note_caverns(at);
+        let broke: Vec<_> = w.events()[before..]
+            .iter()
+            .filter(|e| matches!(e, Event::CavernBroken { .. }))
+            .collect();
+        assert_eq!(broke.len(), 1);
+        assert!(matches!(
+            broke[0],
+            Event::CavernBroken { layer: 1, at: p } if *p == Pos::new(6, 5, Z)
+        ));
+        assert_eq!(w.caverns_found, [false, true, false]);
+    }
+
+    #[test]
     fn beats_fall_on_one_tick_in_a_period() {
         assert!(on_beat(11, 25, 11));
         assert!(on_beat(36, 25, 11));
