@@ -20,6 +20,7 @@ mod spells;
 mod squads;
 mod stamps;
 mod title;
+mod undo;
 mod watch;
 mod worlds;
 
@@ -1135,12 +1136,14 @@ type Bind = (When, KeyCode, Action, &'static str);
 enum When {
     Stamping,
     Shift,
+    /// Control, or Command on a Mac.
+    Ctrl,
     Always,
 }
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [Bind; 78] = [
+const KEYS: [Bind; 79] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -1218,6 +1221,12 @@ const KEYS: [Bind; 78] = [
         KeyCode::KeyT,
         Action::Tool(Tool::Animals(Some(AnimalOrder::Tame))),
         "Animals: tame, slaughter tame ones, clear orders",
+    ),
+    (
+        When::Ctrl,
+        KeyCode::KeyZ,
+        Action::Undo,
+        "Undo the last marks or plans, until work starts",
     ),
     (
         When::Always,
@@ -1612,6 +1621,7 @@ fn help_text(binds: &[Bind]) -> String {
     for (when, title) in [
         (When::Always, "\nTools and options"),
         (When::Shift, "\nWith Shift held"),
+        (When::Ctrl, "\nWith Ctrl held"),
         (When::Stamping, "\nWith the stamp tool"),
     ] {
         out.push_str(title);
@@ -1710,6 +1720,8 @@ enum Action {
     ZoomKeyOut,
     /// Spawns a citizen under the pointer (debug).
     SpawnCitizen,
+    /// Takes back the last marks or plans no work has started on.
+    Undo,
     /// Opens the key list in the settings panel, or closes it.
     KeysPage,
     /// Waits for a key to put on the nth row of [`KEYS`].
@@ -2183,6 +2195,8 @@ struct View {
     fix_row: Option<alerts::FixKind>,
     /// Result of the last capture, shown until the tool changes.
     status: Option<String>,
+    /// The marks and plans Undo takes back.
+    undo: undo::Undo,
     /// The workshop or bedroom whose page the side panel shows.
     site_page: Option<hud::SitePage>,
     /// Stockpiles clicked on the map are linked to the open workshop.
@@ -2560,6 +2574,7 @@ impl View {
             | Action::LevelKeyAlt(_)
             | Action::ZoomKeyIn
             | Action::ZoomKeyOut
+            | Action::Undo
             | Action::SpawnCitizen => {}
             Action::KeysPage => {
                 self.keys_page = !self.keys_page;
@@ -3062,6 +3077,7 @@ impl View {
             Action::ToggleBlueprint => matches!(tool, Tool::Dig(_) | Tool::Stamp | Tool::FillArea),
             Action::WellUp | Action::WellDown => tool == Tool::Build(Piece::Stair),
             Action::ToggleBrush => tool.paints(),
+            Action::Undo => !self.undo.is_empty(),
             Action::RotateStamp => matches!(tool, Tool::Stamp | Tool::FillArea) || tool.is_belt(),
             Action::NextStamp | Action::MirrorStamp => matches!(tool, Tool::Stamp | Tool::FillArea),
             Action::FillMore
@@ -3127,6 +3143,7 @@ impl View {
             | Action::ZoomKeyIn
             | Action::ZoomKeyOut
             | Action::SpawnCitizen
+            | Action::Undo
             | Action::KeysPage
             | Action::Rebind(_)
             | Action::KeysReset
@@ -4023,6 +4040,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         fix: None,
         fix_row: None,
         status: None,
+        undo: undo::Undo::default(),
         site_page: None,
         linking: None,
         write_medium: sim::Medium::Scroll,
@@ -4320,6 +4338,7 @@ fn spawn_tray(commands: &mut Commands) -> Entity {
         }
     }
     let options = [
+        (Action::Undo, ""),
         (Action::PriorityCycle, ""),
         (Action::CycleSelect, ""),
         (Action::ToggleBlueprint, ""),
@@ -4924,6 +4943,7 @@ fn button_width(action: Action, label: &str) -> f32 {
     match action {
         Action::PriorityCycle | Action::ToggleBlueprint | Action::ToggleBrush => 170.0,
         Action::CycleSelect => 130.0,
+        Action::Undo => 150.0,
         Action::WellUp | Action::WellDown => 140.0,
         Action::NextStamp => 220.0,
         Action::FillMore => 150.0,
@@ -5052,6 +5072,10 @@ fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
         Action::Speed(i) => {
             sim.speed = i.min(SPEEDS.len() - 1);
             sim.paused = false;
+            return;
+        }
+        Action::Undo => {
+            view.status = view.undo.undo(&mut sim.world, sim.era);
             return;
         }
         _ => {}
@@ -5296,6 +5320,12 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
         return;
     }
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let ctrl = keys.any_pressed([
+        KeyCode::ControlLeft,
+        KeyCode::ControlRight,
+        KeyCode::SuperLeft,
+        KeyCode::SuperRight,
+    ]);
     let action = view
         .binds
         .iter()
@@ -5304,6 +5334,7 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
                 matches!(view.tool, Tool::Stamp | Tool::FillArea) || view.tool.is_belt()
             }
             When::Shift => shift,
+            When::Ctrl => ctrl,
             When::Always => true,
         })
         .find(|&&(_, key, ..)| keys.just_pressed(key))
@@ -5493,7 +5524,7 @@ fn pointer(
             }
             tool if tool.paints() && view.brush => {
                 if let Some(at) = view.hover {
-                    paint(&view, &mut sim.world, at, at);
+                    paint(&mut view, &mut sim, at, at, false);
                     view.painted = Some(at);
                 }
             }
@@ -5504,7 +5535,7 @@ fn pointer(
     if let (Some(last), Some(at)) = (view.painted, view.hover)
         && last != at
     {
-        paint(&view, &mut sim.world, last, at);
+        paint(&mut view, &mut sim, last, at, true);
         view.painted = Some(at);
     }
     if mouse.just_released(MouseButton::Left)
@@ -5529,7 +5560,8 @@ fn pointer(
             }
             _ => {
                 if let Some(command) = view.command_in(Some(&sim.world), area) {
-                    sim.world.submit(command);
+                    let era = sim.era;
+                    view.undo.submit(&mut sim.world, era, command, false);
                 }
             }
         }
@@ -5548,10 +5580,10 @@ fn nearest<I: Copy>(at: Vec2, drawn: impl Iterator<Item = (I, Vec2)>) -> Option<
         .map(|(id, _)| id)
 }
 
-fn paint(view: &View, world: &mut World, from: Pos, to: Pos) {
+fn paint(view: &mut View, sim: &mut Sim, from: Pos, to: Pos, more: bool) {
     for p in line(from, to) {
-        if let Some(command) = view.command_in(Some(world), Area::single(p)) {
-            world.submit(command);
+        if let Some(command) = view.command_in(Some(&sim.world), Area::single(p)) {
+            view.undo.submit(&mut sim.world, sim.era, command, more);
         }
     }
 }
@@ -6625,6 +6657,7 @@ fn hud(
         };
         let s = match label.0 {
             Action::PriorityCycle => format!("Priority {} (- / =)", view.priority.level()),
+            Action::Undo => "Undo (Ctrl Z)".to_string(),
             Action::CycleSelect => format!("{} (O)", select_name(view.select)),
             Action::ToggleBlueprint => {
                 format!(
@@ -10404,6 +10437,7 @@ mod tests {
             fix: None,
             fix_row: None,
             status: None,
+            undo: undo::Undo::default(),
             site_page: None,
             linking: None,
             write_medium: sim::Medium::Scroll,
@@ -12304,7 +12338,7 @@ mod tests {
 
     #[test]
     fn f12_toggles_debug_and_the_key_table_has_seventy_eight_bindings() {
-        assert_eq!(KEYS.len(), 78);
+        assert_eq!(KEYS.len(), 79);
         assert!(
             KEYS.iter()
                 .any(|k| (k.1, k.2) == (KeyCode::F12, Action::ToggleDebug))

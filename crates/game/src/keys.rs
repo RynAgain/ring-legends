@@ -222,6 +222,7 @@ fn key_label(bind: &Bind) -> String {
     match bind.0 {
         When::Always => key_name(bind.1),
         When::Shift => format!("Shift {}", key_name(bind.1)),
+        When::Ctrl => format!("Ctrl {}", key_name(bind.1)),
         When::Stamping => format!("{} with stamps", key_name(bind.1)),
     }
 }
