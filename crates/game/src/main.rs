@@ -5322,3 +5322,185 @@ mod gate_m3b_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod people_page_tests {
+    use super::*;
+    use crate::ui::Block;
+
+    fn colony(citizens: i32) -> Sim {
+        let mut sim = Sim::running(World::new(Map::layered(2, 2, 1, 10, &mut sim::Rng::new(3))));
+        sim.world.set_migration(false);
+        for i in 0..citizens {
+            sim.world.submit(Command::SpawnCitizen {
+                at: Pos::new(8 + i, 8, 10),
+            });
+        }
+        sim.world.apply_pending();
+        sim
+    }
+
+    fn open(sim: &Sim, panel: Panel) -> (View, Vec<PanelRow>) {
+        let mut v = crate::tests::test_view();
+        v.panel = Some(panel);
+        let rows = side_rows(sim, &v);
+        (v, rows)
+    }
+
+    fn actions(rows: &[PanelRow]) -> Vec<Action> {
+        rows.iter().flatten().filter_map(|c| c.0).collect()
+    }
+
+    #[test]
+    fn the_work_grid_is_a_table_with_a_column_a_labor() {
+        let sim = colony(3);
+        let (v, rows) = open(&sim, Panel::Work);
+        assert_eq!(rows[0], vec![(None, "Work (F6)".to_string())]);
+        assert_eq!(rows[1][0].0, Some(Action::ToggleSort));
+        assert_eq!(rows.len(), 2 + 3);
+        let page = side_page(&sim, &v);
+        let Some(Block::Table(cols, _)) = page.blocks.last() else {
+            panic!("the grid is a table");
+        };
+        assert_eq!(cols.len(), 1 + LABORS.len());
+        for row in &rows[2..] {
+            assert_eq!(row.len(), 1 + LABORS.len());
+            assert!(matches!(row[0].0, Some(Action::SelectCitizen(_))));
+        }
+    }
+
+    #[test]
+    fn a_long_work_grid_repeats_its_heading() {
+        let sim = colony(30);
+        let v = crate::tests::test_view();
+        let mut v = v;
+        v.panel = Some(Panel::Work);
+        let page = side_page(&sim, &v);
+        let tables = page
+            .blocks
+            .iter()
+            .filter(|b| matches!(b, Block::Table(..)))
+            .count();
+        let n = sim.world.citizens().len();
+        assert!(n > 12 && tables == n.div_ceil(12), "{tables} tables, {n}");
+        assert!(panels::sorts_by_attention(30, v.attention_sort));
+    }
+
+    #[test]
+    fn a_right_click_lowers_a_work_priority_and_a_click_raises_it() {
+        let mut sim = colony(1);
+        let (v, _) = open(&sim, Panel::Work);
+        let page = side_page(&sim, &v);
+        let Some(Block::Table(_, table)) = page.blocks.last() else {
+            panic!("table");
+        };
+        let mining =
+            &table[0].cells[1 + LABORS.iter().position(|l| l.0 == Labors::MINING).unwrap()];
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        assert_eq!(mining.action, Some(Action::WorkCell(id, Labors::MINING)));
+        assert_eq!(mining.alt, Some(Action::WorkCellLower(id, Labors::MINING)));
+        let level = |sim: &Sim| {
+            let c = sim.world.citizens().get(id).unwrap();
+            (
+                c.labors.contains(Labors::MINING),
+                c.priority(Labors::MINING).level(),
+            )
+        };
+        let mut v = v;
+        sim.world.submit(Command::SetLaborPriority {
+            citizen: id,
+            labor: Labors::MINING,
+            priority: sim::Priority::new(3),
+        });
+        sim.world.apply_pending();
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            dispatch(&mut v, &mut sim, Action::WorkCellLower(id, Labors::MINING));
+            sim.world.apply_pending();
+            seen.push(level(&sim));
+        }
+        assert_eq!(seen[0], (true, 2));
+        assert_eq!(seen[1], (true, 1));
+        assert!(!seen[2].0, "1 lowers to off");
+        assert_eq!(seen[3], (true, 7), "off lowers to the last number");
+        dispatch(&mut v, &mut sim, Action::WorkCell(id, Labors::MINING));
+        sim.world.apply_pending();
+        assert!(!level(&sim).0, "7 raises to off");
+    }
+
+    #[test]
+    fn the_burrows_page_keeps_its_rows_and_actions() {
+        let mut sim = colony(2);
+        sim.world.submit(Command::AddBurrow);
+        sim.world.apply_pending();
+        let (_, rows) = open(&sim, Panel::Burrows);
+        assert_eq!(rows[0][0].1, "Burrows (F7)");
+        let acts = actions(&rows);
+        assert!(acts.contains(&Action::NewBurrow));
+        assert!(acts.iter().any(|a| matches!(a, Action::PickShelter(_))));
+        assert!(acts.iter().any(|a| matches!(a, Action::RemoveBurrow(_))));
+        assert!(acts.iter().any(|a| matches!(a, Action::CycleBurrow(_))));
+        assert!(rows.iter().any(|r| {
+            r[0].1.starts_with("Spare beds")
+                && r[1]
+                    == (
+                        acts.iter()
+                            .copied()
+                            .find(|a| matches!(a, Action::District(District::SpareDown(_)))),
+                        "-".to_string(),
+                    )
+        }));
+        assert!(rows.iter().any(|r| r[0].1.starts_with("Members ")));
+    }
+
+    #[test]
+    fn the_roles_page_keeps_its_rows_and_actions() {
+        let sim = colony(2);
+        let (_, rows) = open(&sim, Panel::Roles);
+        assert_eq!(rows[0][0].1, "Roles (9)");
+        let labels: Vec<&str> = rows[1].iter().map(|c| c.1.as_str()).collect();
+        assert_eq!(labels, ["New role", "Copy role", "Remove role"]);
+        assert!(rows.iter().any(|r| r[0].1 == "Selected: 0"));
+        let people: Vec<_> = rows.iter().filter(|r| r[0].1.starts_with("[ ] ")).collect();
+        assert_eq!(people.len(), 2);
+        assert!(matches!(
+            people[0][0].0,
+            Some(Action::Roles(roles::Edit::Toggle(_)))
+        ));
+    }
+
+    #[test]
+    fn the_squads_page_keeps_its_rows_and_actions() {
+        let mut sim = colony(2);
+        sim.world.submit(Command::AddSquad);
+        sim.world.apply_pending();
+        let (_, rows) = open(&sim, Panel::Squads);
+        assert_eq!(rows[0][0].1, "Squads (7)");
+        assert_eq!(rows[1][0].1, "New squad");
+        let flat: Vec<&str> = rows.iter().flatten().map(|c| c.1.as_str()).collect();
+        for want in ["Remove squad", "Equip all", "Station", "Clear order"] {
+            assert!(flat.contains(&want), "{want}");
+        }
+        assert!(rows.iter().any(|r| r.len() == 2 && r[1].1 == "Join"));
+    }
+
+    #[test]
+    fn the_housing_page_keeps_its_rows_and_actions() {
+        let sim = colony(2);
+        let (_, rows) = open(&sim, Panel::Housing);
+        assert_eq!(rows[0][0].1, "Housing (;)");
+        let acts = actions(&rows);
+        assert!(
+            acts.iter()
+                .any(|a| matches!(a, Action::Housing(homes::Click::Add(_))))
+        );
+        assert!(rows.iter().any(|r| r[0].1.starts_with("Add ")));
+    }
+
+    #[test]
+    fn the_spells_page_names_the_charge_first() {
+        let sim = colony(2);
+        let (_, rows) = open(&sim, Panel::Spells);
+        assert!(rows[0][0].1.starts_with("Spells, charge "));
+    }
+}

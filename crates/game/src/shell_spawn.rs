@@ -98,6 +98,9 @@ pub(crate) struct HoverBox;
 pub(crate) struct HoverText;
 #[derive(Component)]
 pub(crate) struct UiButton(pub(crate) Action);
+/// What a right click on the button does.
+#[derive(Component)]
+pub(crate) struct UiAlt(pub(crate) Action);
 #[derive(Component)]
 pub(crate) struct ButtonLabel(pub(crate) Action);
 

@@ -111,8 +111,8 @@ pub(crate) fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
     side_page(sim, view).flatten()
 }
 
-/// The page of the side panel: the pilots are built as pages, every other
-/// panel is its old rows drawn as they were.
+/// The page of the side panel: the panels built as pages, and for every
+/// other panel its old rows drawn as they were.
 pub(crate) fn side_page(sim: &Sim, view: &View) -> Page {
     if view.site_page.is_none() {
         match view.panel {
@@ -127,6 +127,22 @@ pub(crate) fn side_page(sim: &Sim, view: &View) -> Page {
                 );
             }
             Some(Panel::Stock) => return stock_page(sim),
+            Some(Panel::Work) => return work_page(&sim.world, view.attention_sort),
+            Some(Panel::Burrows) => {
+                let typed =
+                    (view.editing == Some(Field::BurrowName)).then_some(view.typed.as_str());
+                return burrow_page(&sim.world, view.burrow, typed);
+            }
+            Some(Panel::Squads) => {
+                let typed = (view.editing == Some(Field::SquadName)).then_some(view.typed.as_str());
+                return squads::page(&sim.world, view.squad, typed);
+            }
+            Some(Panel::Roles) => {
+                let typed = (view.editing == Some(Field::RoleName)).then_some(view.typed.as_str());
+                return roles::page(&sim.world, &view.roles, typed);
+            }
+            Some(Panel::Housing) => return homes::page(&sim.world),
+            Some(Panel::Spells) => return spells::page(&sim.world),
             _ => {}
         }
     }
@@ -136,20 +152,6 @@ pub(crate) fn side_page(sim: &Sim, view: &View) -> Page {
 fn legacy_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
     if view.site_page.is_none() {
         match view.panel {
-            Some(Panel::Work) => return work_rows(&sim.world, view.attention_sort),
-            Some(Panel::Burrows) => {
-                let typed =
-                    (view.editing == Some(Field::BurrowName)).then_some(view.typed.as_str());
-                return burrow_rows(&sim.world, view.burrow, typed);
-            }
-            Some(Panel::Squads) => {
-                let typed = (view.editing == Some(Field::SquadName)).then_some(view.typed.as_str());
-                return squads::rows(&sim.world, view.squad, typed);
-            }
-            Some(Panel::Roles) => {
-                let typed = (view.editing == Some(Field::RoleName)).then_some(view.typed.as_str());
-                return roles::rows(&sim.world, &view.roles, typed);
-            }
             Some(Panel::Missions) => return missions::rows(&sim.world, &view.mission),
             Some(Panel::Posts) => return post_rows(&sim.world, view.post),
             Some(Panel::Justice) => return justice_rows(&sim.world, view.crime),
@@ -163,8 +165,6 @@ fn legacy_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             Some(Panel::Storyteller) => return storyteller_rows(&sim.world),
             Some(Panel::AutoFort) => return auto_fort_rows(&sim.world),
             Some(Panel::Needs) => return planner::rows(view.needs.as_ref(), view.fix_row),
-            Some(Panel::Housing) => return homes::rows(&sim.world),
-            Some(Panel::Spells) => return spells::rows(&sim.world),
             _ => {}
         }
     }

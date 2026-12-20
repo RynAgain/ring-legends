@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use sim::{Area, CitizenId, Command, Labors, Priority, RoleId, World};
 
+use crate::ui::{Block, Cell, Page, Row, Tone, widgets};
 use crate::{Action, LABORS, PanelRow};
 
 /// What the roles panel remembers between frames.
@@ -165,116 +166,144 @@ fn role_names(world: &World, roles: &[RoleId]) -> String {
 
 /// Roles and the picked role's name, work and holders, then the bulk bar
 /// and a row for every citizen.
-pub fn rows(world: &World, state: &State, typed: Option<&str>) -> Vec<PanelRow> {
-    let mut rows: Vec<PanelRow> = vec![vec![(None, "Roles (9)".to_string())]];
-    rows.push(vec![
-        (Some(Action::Roles(Edit::New)), "New role".to_string()),
-        (Some(Action::Roles(Edit::Copy)), "Copy role".to_string()),
-        (Some(Action::Roles(Edit::Remove)), "Remove role".to_string()),
-    ]);
+pub fn page(world: &World, state: &State, typed: Option<&str>) -> Page {
+    let mut blocks = vec![
+        Block::Header(Cell::text("Roles (9)")),
+        Block::Buttons(vec![
+            widgets::button("New role", Action::Roles(Edit::New)),
+            widgets::button("Copy role", Action::Roles(Edit::Copy)),
+            widgets::button("Remove role", Action::Roles(Edit::Remove)),
+        ]),
+    ];
     let cur = current(world, state.role);
-    for (&id, r) in world.roles() {
-        let mark = if cur == Some(id) { "> " } else { "" };
-        let held = world
-            .citizens()
-            .iter()
-            .filter(|(_, c)| c.roles.contains(&id))
-            .count();
-        rows.push(vec![(
-            Some(Action::Roles(Edit::Pick(id))),
-            format!("{mark}{}: {held} hold it", r.name),
-        )]);
-    }
+    blocks.push(widgets::table(&[("", 460.0)], role_list(world, cur)));
     if let Some(r) = cur.and_then(|id| world.roles().get(&id)) {
-        let name = typed.map_or_else(|| r.name.clone(), |t| format!("{t}_"));
-        rows.push(vec![(
-            Some(Action::Edit(crate::Field::RoleName)),
-            format!("Name: {name}"),
-        )]);
-        for group in LABORS.chunks(3) {
-            rows.push(
-                group
-                    .iter()
-                    .map(|&(labor, name)| {
-                        let on = r.labors.contains(labor);
-                        let level = r.priorities[sim::labor_index(labor)].level();
-                        (
-                            Some(Action::Roles(Edit::Labor(labor))),
-                            format!("{name} {}", crate::work_cell_text(on, level)),
-                        )
-                    })
-                    .collect(),
-            );
-        }
-        rows.push(vec![(
-            Some(Action::Roles(Edit::Doctor)),
-            format!("Doctor: {}", if r.doctor { "yes" } else { "no" }),
-        )]);
+        blocks.extend(role_detail(r, typed));
     }
-    rows.push(vec![(None, format!("Selected: {}", state.bulk.len()))]);
-    rows.push(vec![
-        (Some(Action::Roles(Edit::AllIdle)), "All idle".to_string()),
-        (
-            Some(Action::Roles(Edit::NoBed)),
-            "All without a bed".to_string(),
-        ),
-        (Some(Action::Roles(Edit::Clear)), "Clear".to_string()),
-    ]);
+    blocks.push(Block::Note(
+        format!("Selected: {}", state.bulk.len()),
+        Tone::Dim,
+    ));
+    blocks.push(Block::Buttons(vec![
+        widgets::button("All idle", Action::Roles(Edit::AllIdle)),
+        widgets::button("All without a bed", Action::Roles(Edit::NoBed)),
+        widgets::button("Clear", Action::Roles(Edit::Clear)),
+    ]));
     if !state.bulk.is_empty() {
-        for (&id, r) in world.roles() {
-            rows.push(vec![
-                (
-                    Some(Action::Roles(Edit::Set(id))),
-                    format!("Set {}", r.name),
-                ),
-                (
-                    Some(Action::Roles(Edit::Add(id))),
-                    format!("Add {}", r.name),
-                ),
-            ]);
-        }
-        let mut burrows: PanelRow = vec![(
-            Some(Action::Roles(Edit::Burrow(None))),
-            "No burrow".to_string(),
-        )];
-        burrows.extend(world.burrows().keys().map(|&b| {
-            (
-                Some(Action::Roles(Edit::Burrow(Some(b)))),
-                format!("Burrow {}", b + 1),
-            )
-        }));
-        rows.push(burrows);
-        rows.push(vec![(
-            Some(Action::Roles(Edit::FreeBeds)),
-            "Free bedrooms".to_string(),
-        )]);
-        rows.push(vec![
-            (
-                Some(Action::Roles(Edit::NoHousing(true))),
-                "Hold out of housing".to_string(),
-            ),
-            (
-                Some(Action::Roles(Edit::NoHousing(false))),
-                "Let into housing".to_string(),
-            ),
-        ]);
+        blocks.extend(bulk_blocks(world));
     }
+    blocks.push(widgets::table(&[("", 460.0)], citizen_rows(world, state)));
+    Page { blocks }
+}
+
+fn role_list(world: &World, cur: Option<RoleId>) -> Vec<Row> {
+    world
+        .roles()
+        .iter()
+        .map(|(&id, r)| {
+            let held = world
+                .citizens()
+                .iter()
+                .filter(|(_, c)| c.roles.contains(&id))
+                .count();
+            let mark = if cur == Some(id) { "> " } else { "" };
+            let mut row = widgets::pick_row(
+                Action::Roles(Edit::Pick(id)),
+                format!("{mark}{}: {held} hold it", r.name),
+            );
+            if cur == Some(id) {
+                row.cells[0].tone = Tone::Good;
+            }
+            row
+        })
+        .collect()
+}
+
+fn role_detail(r: &sim::Role, typed: Option<&str>) -> Vec<Block> {
+    let name = typed.map_or_else(|| r.name.clone(), |t| format!("{t}_"));
+    let mut blocks = vec![Block::Line(vec![widgets::button(
+        &format!("Name: {name}"),
+        Action::Edit(crate::Field::RoleName),
+    )])];
+    for group in LABORS.chunks(3) {
+        let cells = group
+            .iter()
+            .map(|&(labor, name)| {
+                let on = r.labors.contains(labor);
+                let level = r.priorities[sim::labor_index(labor)].level();
+                let mut cell = widgets::button(
+                    &format!("{name} {}", crate::work_cell_text(on, level)),
+                    Action::Roles(Edit::Labor(labor)),
+                );
+                cell.tone = if on { Tone::Normal } else { Tone::Dim };
+                cell.width = Some(110.0);
+                cell
+            })
+            .collect();
+        blocks.push(Block::Line(cells));
+    }
+    blocks.push(Block::Line(vec![widgets::toggle(
+        &format!("Doctor: {}", if r.doctor { "yes" } else { "no" }),
+        r.doctor,
+        Action::Roles(Edit::Doctor),
+    )]));
+    blocks
+}
+
+/// What can be done to the citizens picked.
+fn bulk_blocks(world: &World) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    for (&id, r) in world.roles() {
+        blocks.push(Block::Line(vec![
+            widgets::button(&format!("Set {}", r.name), Action::Roles(Edit::Set(id))),
+            widgets::button(&format!("Add {}", r.name), Action::Roles(Edit::Add(id))),
+        ]));
+    }
+    let mut burrows = vec![widgets::button(
+        "No burrow",
+        Action::Roles(Edit::Burrow(None)),
+    )];
+    burrows.extend(world.burrows().keys().map(|&b| {
+        widgets::button(
+            &format!("Burrow {}", b + 1),
+            Action::Roles(Edit::Burrow(Some(b))),
+        )
+    }));
+    blocks.push(Block::Buttons(burrows));
+    blocks.push(Block::Line(vec![widgets::button(
+        "Free bedrooms",
+        Action::Roles(Edit::FreeBeds),
+    )]));
+    blocks.push(Block::Buttons(vec![
+        widgets::button("Hold out of housing", Action::Roles(Edit::NoHousing(true))),
+        widgets::button("Let into housing", Action::Roles(Edit::NoHousing(false))),
+    ]));
+    blocks
+}
+
+fn citizen_rows(world: &World, state: &State) -> Vec<Row> {
     let mut all: Vec<_> = world.citizens().iter().collect();
     all.sort_by_key(|(_, c)| c.arrived);
-    for (id, c) in all {
-        let mark = if state.bulk.contains(&id) {
-            "[x]"
-        } else {
-            "[ ]"
-        };
-        rows.push(vec![(
-            Some(Action::Roles(Edit::Toggle(id))),
-            format!(
-                "{mark} {}: {}",
-                crate::hud::citizen_name(world, c),
-                role_names(world, &c.roles)
-            ),
-        )]);
-    }
-    rows
+    all.into_iter()
+        .map(|(id, c)| {
+            let picked = state.bulk.contains(&id);
+            let mark = if picked { "[x]" } else { "[ ]" };
+            let mut row = widgets::pick_row(
+                Action::Roles(Edit::Toggle(id)),
+                format!(
+                    "{mark} {}: {}",
+                    crate::hud::citizen_name(world, c),
+                    role_names(world, &c.roles)
+                ),
+            );
+            if picked {
+                row.cells[0].tone = Tone::Good;
+            }
+            row
+        })
+        .collect()
+}
+
+pub fn rows(world: &World, state: &State, typed: Option<&str>) -> Vec<PanelRow> {
+    page(world, state, typed).flatten()
 }

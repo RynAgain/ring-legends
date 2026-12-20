@@ -1,56 +1,78 @@
 //! The burrow and district rows.
 
 use super::*;
+use crate::ui::{Block, Cell, Page, Tone, widgets};
 
 /// The alert, new burrow, then each burrow with its size, a shelter
 /// button and a remove button, then each citizen with the burrow they
 /// are held to.
+pub(crate) fn burrow_page(world: &World, picked: Option<u32>, typed: Option<&str>) -> Page {
+    let mut blocks = vec![Block::Header(Cell::text("Burrows (F7)"))];
+    blocks.extend(
+        alert_rows(world)
+            .into_iter()
+            .map(|row| Block::Line(widgets::cells(row))),
+    );
+    blocks.push(Block::Line(vec![widgets::button(
+        "New burrow",
+        Action::NewBurrow,
+    )]));
+    let current = current_burrow(world, picked);
+    for (&id, b) in world.burrows() {
+        let mark = if current == Some(id) { "> " } else { "" };
+        let shelter = if world.alert().shelter == Some(id) {
+            "Shelter *"
+        } else {
+            "Shelter"
+        };
+        blocks.push(widgets::table(
+            &[("", 210.0), ("", 90.0), ("", 70.0)],
+            vec![widgets::row(vec![
+                Cell::new(
+                    Some(Action::PickBurrow(id)),
+                    format!("{mark}{}: {} tiles", world.district_name(id), b.tiles.len()),
+                )
+                .tone(if current == Some(id) {
+                    Tone::Good
+                } else {
+                    Tone::Normal
+                }),
+                Cell::new(Some(Action::PickShelter(id)), shelter),
+                Cell::new(Some(Action::RemoveBurrow(id)), "Remove"),
+            ])],
+        ));
+        if current == Some(id) {
+            blocks.extend(district_blocks(world, id, typed));
+        }
+    }
+    let mut all: Vec<_> = world.citizens().iter().collect();
+    all.sort_by_key(|(_, c)| c.arrived);
+    let held = all
+        .into_iter()
+        .map(|(id, c)| {
+            let burrow = c
+                .burrow
+                .map_or("no burrow".to_string(), |b| world.district_name(b));
+            widgets::row(vec![
+                Cell::new(Some(Action::SelectCitizen(id)), hud::citizen_name(world, c)),
+                Cell::new(Some(Action::CycleBurrow(id)), burrow),
+            ])
+        })
+        .collect();
+    blocks.push(widgets::table(&[("", 190.0), ("", 150.0)], held));
+    Page { blocks }
+}
+
 pub(crate) fn burrow_rows(
     world: &World,
     picked: Option<u32>,
     typed: Option<&str>,
 ) -> Vec<PanelRow> {
-    let mut rows: Vec<PanelRow> = vec![vec![(None, "Burrows (F7)".to_string())]];
-    rows.extend(alert_rows(world));
-    rows.push(vec![(Some(Action::NewBurrow), "New burrow".to_string())]);
-    let current = current_burrow(world, picked);
-    for (&id, b) in world.burrows() {
-        let mark = if current == Some(id) { "> " } else { "" };
-        rows.push(vec![
-            (
-                Some(Action::PickBurrow(id)),
-                format!("{mark}{}: {} tiles", world.district_name(id), b.tiles.len()),
-            ),
-            (
-                Some(Action::PickShelter(id)),
-                if world.alert().shelter == Some(id) {
-                    "Shelter *".to_string()
-                } else {
-                    "Shelter".to_string()
-                },
-            ),
-            (Some(Action::RemoveBurrow(id)), "Remove".to_string()),
-        ]);
-        if current == Some(id) {
-            rows.extend(district_rows(world, id, typed));
-        }
-    }
-    let mut all: Vec<_> = world.citizens().iter().collect();
-    all.sort_by_key(|(_, c)| c.arrived);
-    for (id, c) in all {
-        let held = c
-            .burrow
-            .map_or("no burrow".to_string(), |b| world.district_name(b));
-        rows.push(vec![
-            (Some(Action::SelectCitizen(id)), hud::citizen_name(world, c)),
-            (Some(Action::CycleBurrow(id)), held),
-        ]);
-    }
-    rows
+    burrow_page(world, picked, typed).flatten()
 }
 
 /// The name field, housing, spare beds and member count of one district.
-pub(crate) fn district_rows(world: &World, id: u32, typed: Option<&str>) -> Vec<PanelRow> {
+fn district_blocks(world: &World, id: u32, typed: Option<&str>) -> Vec<Block> {
     let Some(b) = world.burrows().get(&id) else {
         return Vec::new();
     };
@@ -62,26 +84,20 @@ pub(crate) fn district_rows(world: &World, id: u32, typed: Option<&str>) -> Vec<
         .filter(|(_, c)| c.burrow == Some(id))
         .count();
     vec![
-        vec![(
-            Some(Action::Edit(Field::BurrowName)),
-            format!("Name: {name}"),
-        )],
-        vec![(
-            Some(Action::District(District::Housing(id))),
-            format!("Housing: {housing}"),
-        )],
-        vec![
-            (None, format!("Spare beds {}", b.spare_beds)),
-            (
-                Some(Action::District(District::SpareDown(id))),
-                "-".to_string(),
-            ),
-            (
-                Some(Action::District(District::SpareUp(id))),
-                "+".to_string(),
-            ),
-        ],
-        vec![(None, format!("Members {members}"))],
+        Block::Line(vec![widgets::button(
+            &format!("Name: {name}"),
+            Action::Edit(Field::BurrowName),
+        )]),
+        Block::Line(vec![widgets::button(
+            &format!("Housing: {housing}"),
+            Action::District(District::Housing(id)),
+        )]),
+        widgets::stepper(
+            &format!("Spare beds {}", b.spare_beds),
+            Action::District(District::SpareDown(id)),
+            Action::District(District::SpareUp(id)),
+        ),
+        Block::Note(format!("Members {members}"), Tone::Dim),
     ]
 }
 

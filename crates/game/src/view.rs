@@ -454,6 +454,7 @@ impl View {
             | Action::ToggleDoctor
             | Action::WearRing
             | Action::WorkCell(..)
+            | Action::WorkCellLower(..)
             | Action::NewBurrow
             | Action::Squad(_)
             | Action::Roles(_)
@@ -593,6 +594,7 @@ impl View {
                 }
             }
             Action::WorkCell(citizen, labor) => work_cell_command(world, citizen, labor),
+            Action::WorkCellLower(citizen, labor) => work_cell_lower_command(world, citizen, labor),
             Action::Appoint(post, citizen) => Some(Command::Appoint { post, citizen }),
             Action::Dismiss(post) => Some(Command::Dismiss { post }),
             Action::Sentence(crime, verdict) => Some(Command::Sentence { crime, verdict }),
@@ -1041,6 +1043,7 @@ impl View {
             | Action::ToggleDoctor
             | Action::WearRing
             | Action::WorkCell(..)
+            | Action::WorkCellLower(..)
             | Action::NewBurrow
             | Action::Squad(_)
             | Action::Roles(_)

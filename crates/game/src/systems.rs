@@ -184,6 +184,7 @@ pub(crate) fn ui_buttons(
     mut sim: ResMut<Sim>,
     mut next: ResMut<NextState<Screen>>,
     mut buttons: Query<(&Hovered, &UiButton, &mut BackgroundColor)>,
+    alts: Query<(&Hovered, &UiAlt)>,
     on_scroll: Res<scroll::OnScroll>,
 ) {
     view.pointer_on_ui = on_scroll.0;
@@ -195,6 +196,9 @@ pub(crate) fn ui_buttons(
                 clicked = Some(button.0);
             }
         }
+    }
+    if mouse.just_pressed(MouseButton::Right) {
+        clicked = alts.iter().find(|(h, _)| h.get()).map(|(_, a)| a.0);
     }
     if mouse.just_pressed(MouseButton::Left) || mouse.just_pressed(MouseButton::Right) {
         view.editing = None;
@@ -1520,6 +1524,7 @@ pub(crate) fn hud(
             | Action::CloseCard
             | Action::SelectCitizen(_)
             | Action::WorkCell(..)
+            | Action::WorkCellLower(..)
             | Action::NewBurrow
             | Action::ToggleAlert
             | Action::CycleAlertLevel

@@ -4,6 +4,7 @@
 
 use sim::{AnimalId, Command, Order, Schedule, Slot, Squad, World, slot_name};
 
+use crate::ui::{Block, Cell, Page, Row, Tone, widgets};
 use crate::{Action, PanelRow};
 
 /// Where the squad tool sends a click on the map.
@@ -121,111 +122,146 @@ fn order_text(s: &Squad) -> String {
 
 /// Squads with a new button, then the picked squad's name, loadout,
 /// schedule, order, animals and every adult citizen to add or remove.
-pub fn rows(world: &World, picked: Option<usize>, typed: Option<&str>) -> Vec<PanelRow> {
-    let mut rows: Vec<PanelRow> = vec![vec![(None, "Squads (7)".to_string())]];
-    rows.push(vec![(
-        Some(Action::Squad(Edit::New)),
-        "New squad".to_string(),
-    )]);
+pub fn page(world: &World, picked: Option<usize>, typed: Option<&str>) -> Page {
+    let mut blocks = vec![
+        Block::Header(Cell::text("Squads (7)")),
+        Block::Line(vec![widgets::button("New squad", Action::Squad(Edit::New))]),
+    ];
     let cur = current(world, picked);
-    for (i, s) in world.squads().iter().enumerate() {
-        let mark = if cur == Some(i) { "> " } else { "" };
-        rows.push(vec![(
-            Some(Action::Squad(Edit::Pick(i))),
-            format!("{mark}{}: {} members", s.name, s.members.len()),
-        )]);
+    let list = world
+        .squads()
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let mark = if cur == Some(i) { "> " } else { "" };
+            let mut row = widgets::pick_row(
+                Action::Squad(Edit::Pick(i)),
+                format!("{mark}{}: {} members", s.name, s.members.len()),
+            );
+            if cur == Some(i) {
+                row.cells[0].tone = Tone::Good;
+            }
+            row
+        })
+        .collect();
+    blocks.push(widgets::table(&[("", 460.0)], list));
+    if let Some(squad) = cur {
+        blocks.extend(detail(world, squad, typed));
     }
-    let Some(squad) = cur else {
-        return rows;
-    };
+    Page { blocks }
+}
+
+fn detail(world: &World, squad: usize, typed: Option<&str>) -> Vec<Block> {
     let s = &world.squads()[squad];
     let name = typed.map_or_else(|| s.name.clone(), |t| format!("{t}_"));
-    rows.push(vec![
-        (
-            Some(Action::Edit(crate::Field::SquadName)),
-            format!("Name: {name}"),
+    let mut blocks = vec![Block::Buttons(vec![
+        widgets::button(
+            &format!("Name: {name}"),
+            Action::Edit(crate::Field::SquadName),
         ),
-        (
-            Some(Action::Squad(Edit::Remove)),
-            "Remove squad".to_string(),
-        ),
-    ]);
-    for &slot in &sim::SLOTS {
-        rows.push(vec![(
-            Some(Action::Squad(Edit::Loadout(slot))),
-            format!(
-                "{}: {}",
-                slot_name(slot),
-                s.loadout[slot_index(slot)].name()
-            ),
-        )]);
-    }
-    rows.push(vec![(
-        Some(Action::Squad(Edit::EquipAll)),
-        "Equip all".to_string(),
-    )]);
+        widgets::button("Remove squad", Action::Squad(Edit::Remove)),
+    ])];
+    let loadout = sim::SLOTS
+        .iter()
+        .map(|&slot| {
+            widgets::pick_row(
+                Action::Squad(Edit::Loadout(slot)),
+                format!(
+                    "{}: {}",
+                    slot_name(slot),
+                    s.loadout[slot_index(slot)].name()
+                ),
+            )
+        })
+        .collect();
+    blocks.push(widgets::table(&[("", 300.0)], loadout));
+    blocks.push(Block::Line(vec![widgets::button(
+        "Equip all",
+        Action::Squad(Edit::EquipAll),
+    )]));
     let on = |pick: Pick| match (pick, s.schedule) {
         (Pick::Off, Schedule::Off) | (Pick::Train, Schedule::Train) => "*",
         (Pick::Patrol, Schedule::Patrol(_)) => "*",
         _ => "",
     };
-    rows.push(vec![
-        (
-            Some(Action::Squad(Edit::Schedule(Pick::Off))),
-            format!("Off{}", on(Pick::Off)),
+    blocks.push(Block::Buttons(vec![
+        widgets::button(
+            &format!("Off{}", on(Pick::Off)),
+            Action::Squad(Edit::Schedule(Pick::Off)),
         ),
-        (
-            Some(Action::Squad(Edit::Schedule(Pick::Train))),
-            format!("Train{}", on(Pick::Train)),
+        widgets::button(
+            &format!("Train{}", on(Pick::Train)),
+            Action::Squad(Edit::Schedule(Pick::Train)),
         ),
-        (
-            Some(Action::Squad(Edit::Schedule(Pick::Patrol))),
-            format!("Patrol{}", on(Pick::Patrol)),
+        widgets::button(
+            &format!("Patrol{}", on(Pick::Patrol)),
+            Action::Squad(Edit::Schedule(Pick::Patrol)),
         ),
-        (
-            Some(Action::Tool(crate::Tool::Squad(Aim::Station))),
-            "Station".to_string(),
-        ),
-    ]);
-    rows.push(vec![(
-        None,
+        widgets::button("Station", Action::Tool(crate::Tool::Squad(Aim::Station))),
+    ]));
+    blocks.push(Block::Note(
         format!("Schedule: {}", schedule_text(world, s)),
-    )]);
-    rows.push(vec![
-        (
-            Some(Action::Tool(crate::Tool::Squad(Aim::Order))),
-            format!("Order: {}", order_text(s)),
+        Tone::Dim,
+    ));
+    blocks.push(Block::Buttons(vec![
+        widgets::button(
+            &format!("Order: {}", order_text(s)),
+            Action::Tool(crate::Tool::Squad(Aim::Order)),
         ),
-        (
-            Some(Action::Squad(Edit::ClearOrder)),
-            "Clear order".to_string(),
-        ),
-    ]);
-    for (id, a) in world.animals().iter().filter(|(_, a)| a.tame()).take(12) {
-        let mark = if s.animals.contains(&id) { "* " } else { "" };
-        rows.push(vec![(
-            Some(Action::Squad(Edit::Animal(id))),
-            format!("{mark}{} ({},{})", a.species.name(), a.pos.x, a.pos.y),
-        )]);
-    }
+        widgets::button("Clear order", Action::Squad(Edit::ClearOrder)),
+    ]));
+    let animals = world
+        .animals()
+        .iter()
+        .filter(|(_, a)| a.tame())
+        .take(12)
+        .map(|(id, a)| {
+            let mark = if s.animals.contains(&id) { "* " } else { "" };
+            widgets::pick_row(
+                Action::Squad(Edit::Animal(id)),
+                format!("{mark}{} ({},{})", a.species.name(), a.pos.x, a.pos.y),
+            )
+        })
+        .collect();
+    blocks.push(widgets::table(&[("", 300.0)], animals));
+    blocks.push(widgets::table(
+        &[("", 190.0), ("", 150.0)],
+        adult_rows(world, squad),
+    ));
+    blocks
+}
+
+/// Every adult, with the click that adds them to the squad or lets them go.
+fn adult_rows(world: &World, squad: usize) -> Vec<Row> {
     let mut adults: Vec<_> = world
         .citizens()
         .iter()
         .filter(|&(id, _)| world.stage_of(id) == sim::LifeStage::Adult)
         .collect();
     adults.sort_by_key(|(_, c)| c.arrived);
-    for (id, c) in adults {
-        let name = crate::hud::citizen_name(world, c);
-        let cell = match world.squad_of(id) {
-            _ if world.is_keeper(id) => (None, "Keeper: no fighting".to_string()),
-            Some(i) if i == squad => (Some(Action::Squad(Edit::Leave(id))), "Leave".to_string()),
-            Some(i) => (
-                Some(Action::Squad(Edit::Join(id))),
-                format!("From {}", world.squads()[i].name),
-            ),
-            None => (Some(Action::Squad(Edit::Join(id))), "Join".to_string()),
-        };
-        rows.push(vec![(Some(Action::SelectCitizen(id)), name), cell]);
-    }
-    rows
+    adults
+        .into_iter()
+        .map(|(id, c)| {
+            let name = crate::hud::citizen_name(world, c);
+            let (action, label) = match world.squad_of(id) {
+                _ if world.is_keeper(id) => (None, "Keeper: no fighting".to_string()),
+                Some(i) if i == squad => {
+                    (Some(Action::Squad(Edit::Leave(id))), "Leave".to_string())
+                }
+                Some(i) => (
+                    Some(Action::Squad(Edit::Join(id))),
+                    format!("From {}", world.squads()[i].name),
+                ),
+                None => (Some(Action::Squad(Edit::Join(id))), "Join".to_string()),
+            };
+            widgets::row(vec![
+                Cell::new(Some(Action::SelectCitizen(id)), name),
+                Cell::new(action, label),
+            ])
+        })
+        .collect()
+}
+
+pub fn rows(world: &World, picked: Option<usize>, typed: Option<&str>) -> Vec<PanelRow> {
+    page(world, picked, typed).flatten()
 }

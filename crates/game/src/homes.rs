@@ -4,6 +4,7 @@
 
 use sim::{CitizenId, Command, Housing, HousingRule, MoveWhy, World};
 
+use crate::ui::{Block, Cell, Page, widgets};
 use crate::{Action, LABORS, PanelRow};
 
 /// One click in the Housing panel.
@@ -91,17 +92,25 @@ pub fn command(world: &World, click: Click) -> Option<Command> {
 }
 
 /// Rules, then what can be added, the listed moves, and who is held out.
-pub fn rows(world: &World) -> Vec<PanelRow> {
-    let mut rows: Vec<PanelRow> = vec![vec![(None, "Housing (;)".to_string())]];
+pub fn page(world: &World) -> Page {
+    let mut blocks = vec![Block::Header(Cell::text("Housing (;)"))];
     let rules = &world.housing().rules;
-    for (i, &rule) in rules.iter().enumerate() {
-        let mut row: PanelRow = vec![(None, format!("{}. {}", i + 1, rule_name(world, rule)))];
-        if i > 0 {
-            row.push((Some(Action::Housing(Click::Up(i))), "Up".to_string()));
-        }
-        row.push((Some(Action::Housing(Click::Drop(i))), "Drop".to_string()));
-        rows.push(row);
-    }
+    let ordered = rules
+        .iter()
+        .enumerate()
+        .map(|(i, &rule)| {
+            let mut cells = vec![Cell::text(format!("{}. {}", i + 1, rule_name(world, rule)))];
+            if i > 0 {
+                cells.push(widgets::button("Up", Action::Housing(Click::Up(i))));
+            }
+            cells.push(widgets::button("Drop", Action::Housing(Click::Drop(i))));
+            widgets::row(cells)
+        })
+        .collect();
+    blocks.push(widgets::table(
+        &[("", 260.0), ("", 50.0), ("", 60.0)],
+        ordered,
+    ));
     let mut addable: Vec<HousingRule> = vec![
         HousingRule::Seniority,
         HousingRule::Family,
@@ -112,75 +121,76 @@ pub fn rows(world: &World) -> Vec<PanelRow> {
     addable.extend(world.roles().keys().map(|&r| HousingRule::Role(r)));
     addable.retain(|r| !rules.contains(r));
     for group in addable.chunks(3) {
-        rows.push(
+        blocks.push(Block::Buttons(
             group
                 .iter()
                 .map(|&r| {
-                    (
-                        Some(Action::Housing(Click::Add(r))),
-                        format!("Add {}", rule_name(world, r)),
+                    widgets::button(
+                        &format!("Add {}", rule_name(world, r)),
+                        Action::Housing(Click::Add(r)),
                     )
                 })
                 .collect(),
-        );
+        ));
     }
+    blocks.extend(move_blocks(world));
+    let held = world
+        .citizens()
+        .iter()
+        .filter(|(_, c)| c.no_housing)
+        .map(|(id, c)| {
+            widgets::row(vec![
+                Cell::text(format!("{}: held out", crate::hud::citizen_name(world, c))),
+                widgets::button("Let in", Action::Housing(Click::LetIn(id))),
+            ])
+        })
+        .collect();
+    blocks.push(widgets::table(&[("", 300.0), ("", 70.0)], held));
+    Page { blocks }
+}
+
+fn move_blocks(world: &World) -> Vec<Block> {
     let moves = world.housing_moves();
-    if !moves.is_empty() {
-        rows.push(vec![
-            (None, format!("Moves ({})", moves.len())),
-            (
-                Some(Action::Housing(Click::AcceptAll)),
-                "Accept all".to_string(),
-            ),
-            (
-                Some(Action::Housing(Click::DismissAll)),
-                "Dismiss all".to_string(),
-            ),
-        ]);
+    if moves.is_empty() {
+        return Vec::new();
     }
-    for mv in moves {
-        let (Some(c), Some(from), Some(to)) = (
-            world.citizens().get(mv.citizen),
-            world.zones().get(mv.from),
-            world.zones().get(mv.to),
-        ) else {
-            continue;
-        };
-        let (a, b) = (from.area.min(), to.area.min());
-        rows.push(vec![
-            (
-                Some(Action::Goto(b)),
-                format!(
-                    "{}: room {},{} to room {},{} ({})",
-                    crate::hud::citizen_name(world, c),
-                    a.x,
-                    a.y,
-                    b.x,
-                    b.y,
-                    why_name(mv.why)
+    let mut blocks = vec![Block::Line(vec![
+        Cell::text(format!("Moves ({})", moves.len())),
+        widgets::button("Accept all", Action::Housing(Click::AcceptAll)),
+        widgets::button("Dismiss all", Action::Housing(Click::DismissAll)),
+    ])];
+    let listed = moves
+        .iter()
+        .filter_map(|mv| {
+            let c = world.citizens().get(mv.citizen)?;
+            let from = world.zones().get(mv.from)?;
+            let to = world.zones().get(mv.to)?;
+            let (a, b) = (from.area.min(), to.area.min());
+            Some(widgets::row(vec![
+                Cell::new(
+                    Some(Action::Goto(b)),
+                    format!(
+                        "{}: room {},{} to room {},{} ({})",
+                        crate::hud::citizen_name(world, c),
+                        a.x,
+                        a.y,
+                        b.x,
+                        b.y,
+                        why_name(mv.why)
+                    ),
                 ),
-            ),
-            (
-                Some(Action::Housing(Click::Accept(mv.citizen))),
-                "Accept".to_string(),
-            ),
-            (
-                Some(Action::Housing(Click::Dismiss(mv.citizen))),
-                "Dismiss".to_string(),
-            ),
-        ]);
-    }
-    for (id, c) in world.citizens().iter().filter(|(_, c)| c.no_housing) {
-        rows.push(vec![
-            (
-                None,
-                format!("{}: held out", crate::hud::citizen_name(world, c)),
-            ),
-            (
-                Some(Action::Housing(Click::LetIn(id))),
-                "Let in".to_string(),
-            ),
-        ]);
-    }
-    rows
+                widgets::button("Accept", Action::Housing(Click::Accept(mv.citizen))),
+                widgets::button("Dismiss", Action::Housing(Click::Dismiss(mv.citizen))),
+            ]))
+        })
+        .collect();
+    blocks.push(widgets::table(
+        &[("", 300.0), ("", 70.0), ("", 70.0)],
+        listed,
+    ));
+    blocks
+}
+
+pub fn rows(world: &World) -> Vec<PanelRow> {
+    page(world).flatten()
 }

@@ -23,6 +23,7 @@ pub(crate) enum Size {
     Small,
     Body,
     Heading,
+    #[allow(dead_code)] // other streams use it
     Title,
 }
 
@@ -37,6 +38,7 @@ impl Size {
     }
 }
 
+#[allow(dead_code)] // other streams use it
 /// A size in pixels at the player's UI size (a whole percent).
 pub(crate) fn scale(px: f32, percent: u32) -> f32 {
     (px * percent as f32 / 100.0).round()
