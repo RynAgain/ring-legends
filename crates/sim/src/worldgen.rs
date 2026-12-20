@@ -218,8 +218,35 @@ impl Worldgen {
                         at: seat,
                     },
                 );
+                if atlas.people.ring == Some(person) {
+                    let what = Happened::RingHeld {
+                        realm: f as FactionId,
+                        holder: person,
+                    };
+                    atlas.people.history.push(year, what);
+                }
             }
         }
+        Self::hand_ring_to_first_realm(atlas);
+    }
+
+    /// A world with no elf to be king still has The One: the first
+    /// realm's ruler holds it from the first year.
+    fn hand_ring_to_first_realm(atlas: &mut Atlas) {
+        if atlas.people.ring.is_some() {
+            return;
+        }
+        let year = atlas.people.year;
+        let first = atlas.factions.iter().enumerate().find_map(|(f, faction)| {
+            let ruler = faction.ruler.filter(|&r| !atlas.people.get(r).demon)?;
+            Some((f as FactionId, ruler))
+        });
+        let Some((realm, holder)) = first else { return };
+        atlas.people.ring = Some(holder);
+        atlas
+            .people
+            .history
+            .push(year, Happened::RingHeld { realm, holder });
     }
 
     /// A crowded town may send a household to settle new ground, joining

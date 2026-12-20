@@ -413,7 +413,7 @@ fn every_new_kind_of_record_reads_as_ascii_with_valid_links() {
                         assert!(usize::from(a) < atlas.people.lore.artifacts.len())
                     }
                     Subject::Beast(b) => assert!(usize::from(b) < atlas.people.lore.beasts.len()),
-                    Subject::Colony | Subject::Book(_) => {}
+                    Subject::Colony | Subject::Book(_) | Subject::Ring => {}
                 }
                 assert!(
                     atlas

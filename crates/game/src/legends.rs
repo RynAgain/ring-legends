@@ -101,13 +101,17 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::ChildTaken { .. }
         | Happened::MissionDone { .. }
         | Happened::MissionFallen { .. } => Group::War,
-        Happened::RingPassed { .. }
+        Happened::RingHeld { .. }
+        | Happened::RingLost { .. }
+        | Happened::RingPassed { .. }
         | Happened::Crowned { .. }
         | Happened::Succeeded { .. }
         | Happened::Betrayal { .. } => Group::Rulers,
         Happened::ArtifactMade { .. }
         | Happened::ArtifactStolen { .. }
         | Happened::ArtifactLost { .. }
+        | Happened::ArtifactPassed { .. }
+        | Happened::ArtifactKept { .. }
         | Happened::MasterworkMade { .. }
         | Happened::BookWritten { .. }
         | Happened::BookCopied { .. }
@@ -623,7 +627,7 @@ fn head(page: Page, names: &Names, known: &Known) -> Vec<Row> {
     match page {
         Page::Years if known.all => {
             let n = names.people.history.len();
-            vec![
+            let mut rows = vec![
                 heading(format!(
                     "History of the world: {n} records up to year {}",
                     names.people.year
@@ -632,15 +636,21 @@ fn head(page: Page, names: &Names, known: &Known) -> Vec<Row> {
                     "Made from {} years of history, history seed {}",
                     names.length, names.history_seed
                 ))],
-            ]
+            ];
+            rows.extend(ring_holder_row(names));
+            rows
         }
         Page::Years => {
             let entries = names.people.history.entries();
             let n = entries.iter().filter(|e| known.sees(e)).count();
-            vec![heading(format!(
+            let mut rows = vec![heading(format!(
                 "What the colony knows: {n} records up to year {}",
                 names.people.year
-            ))]
+            ))];
+            if known.ring() {
+                rows.extend(ring_holder_row(names));
+            }
+            rows
         }
         Page::Realms => vec![heading("Realms")],
         Page::Places => vec![heading("Places")],
@@ -657,6 +667,8 @@ fn head(page: Page, names: &Names, known: &Known) -> Vec<Row> {
         Page::Of(Subject::Artifact(a)) => {
             unknown(names.people.lore.artifacts[usize::from(a)].name.clone())
         }
+        Page::Of(Subject::Ring) if known.ring() => ring_head(names),
+        Page::Of(Subject::Ring) => unknown("The One".to_string()),
         Page::Of(Subject::Book(b)) => book_head(names, known, b),
         Page::Of(Subject::Colony) => vec![heading("The colony")],
     }
@@ -741,6 +753,37 @@ fn book_head(names: &Names, known: &Known, id: u32) -> Vec<Row> {
             rows.push(sentence_row(names, entry));
         }
     }
+    rows
+}
+
+/// "The One is held by X of Y", for the world page.
+fn ring_holder_row(names: &Names) -> Option<Row> {
+    let holder = names.people.ring?;
+    let mut row = vec![link("The One", Subject::Ring)];
+    row.push(plain(if names.people.ring_lost {
+        "lay last with"
+    } else {
+        "is held by"
+    }));
+    row.push(person_link(names, holder));
+    if let Some(f) = names.factions.iter().position(|f| f.ruler == Some(holder)) {
+        row.push(plain("of the"));
+        row.push(realm_link(names, f as sim::FactionId));
+    }
+    row.push(plain("."));
+    Some(row)
+}
+
+/// The ring's page: who has it now. Every record about it follows.
+pub(crate) fn ring_head(names: &Names) -> Vec<Row> {
+    let mut rows = vec![heading("The One")];
+    rows.push(match names.people.ring {
+        Some(p) if names.people.ring_lost => {
+            vec![plain("Lost with"), person_link(names, p), plain(".")]
+        }
+        Some(p) => vec![plain("Held by"), person_link(names, p), plain(".")],
+        None => vec![plain("Held by no one.")],
+    });
     rows
 }
 

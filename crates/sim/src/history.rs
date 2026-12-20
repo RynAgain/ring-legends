@@ -24,6 +24,8 @@ pub enum Subject {
     Artifact(u16),
     /// A megabeast, by its index in `Lore.beasts`.
     Beast(u16),
+    /// The ring called The One.
+    Ring,
     /// A book, by its id in `Lore.books`.
     Book(u32),
     /// The player's colony.
@@ -42,6 +44,17 @@ pub enum Happened {
         from: SettlementId,
         by: PersonId,
         people: u16,
+    },
+    /// The ring called The One was in `holder`'s hand when history began.
+    RingHeld {
+        realm: FactionId,
+        holder: PersonId,
+    },
+    /// The holder of The One died with no heir to take the seat, so the
+    /// ring has no hand until the realm seats a ruler.
+    RingLost {
+        realm: FactionId,
+        old: PersonId,
     },
     /// The ring called The One went to the next ruler when its holder died.
     RingPassed {
@@ -239,6 +252,18 @@ pub enum Happened {
         artifact: u16,
         at: Option<SettlementId>,
     },
+    /// A dead holder's work went to their child.
+    ArtifactPassed {
+        artifact: u16,
+        old: PersonId,
+        new: PersonId,
+    },
+    /// A dead holder's work went to their town.
+    ArtifactKept {
+        artifact: u16,
+        old: PersonId,
+        at: SettlementId,
+    },
     /// A megabeast took a lair.
     BeastWoke {
         beast: u16,
@@ -394,7 +419,13 @@ impl Happened {
             Happened::Founded {
                 place: p, from, by, ..
             } => place(p) || place(from) || person(by),
-            Happened::RingPassed { realm: f, old, new } => realm(f) || person(old) || person(new),
+            Happened::RingHeld { realm: f, holder } => {
+                who == Subject::Ring || realm(f) || person(holder)
+            }
+            Happened::RingLost { realm: f, old } => who == Subject::Ring || realm(f) || person(old),
+            Happened::RingPassed { realm: f, old, new } => {
+                who == Subject::Ring || realm(f) || person(old) || person(new)
+            }
             Happened::Crowned {
                 realm: f,
                 person: p,
@@ -470,6 +501,16 @@ impl Happened {
                 by,
             } => artifact(a) || place(from) || person(by),
             Happened::ArtifactLost { artifact: a, at } => artifact(a) || at.is_some_and(place),
+            Happened::ArtifactPassed {
+                artifact: a,
+                old,
+                new,
+            } => artifact(a) || person(old) || person(new),
+            Happened::ArtifactKept {
+                artifact: a,
+                old,
+                at,
+            } => artifact(a) || person(old) || place(at),
             Happened::BeastWoke { beast } => who == Subject::Beast(beast),
             Happened::BeastSlain { beast } => {
                 who == Subject::Colony || who == Subject::Beast(beast)
@@ -508,8 +549,12 @@ impl Happened {
             Happened::Founded {
                 place, from, by, ..
             } => vec![Place(place), Place(from), Person(by)],
+            Happened::RingHeld { realm, holder } => {
+                vec![Subject::Ring, Realm(realm), Person(holder)]
+            }
+            Happened::RingLost { realm, old } => vec![Subject::Ring, Realm(realm), Person(old)],
             Happened::RingPassed { realm, old, new } => {
-                vec![Realm(realm), Person(old), Person(new)]
+                vec![Subject::Ring, Realm(realm), Person(old), Person(new)]
             }
             Happened::Crowned { realm, person, at } => {
                 vec![Realm(realm), Person(person), Place(at)]
@@ -585,6 +630,12 @@ impl Happened {
                 .into_iter()
                 .chain(at.map(Place))
                 .collect(),
+            Happened::ArtifactPassed { artifact, old, new } => {
+                vec![Artifact(artifact), Person(old), Person(new)]
+            }
+            Happened::ArtifactKept { artifact, old, at } => {
+                vec![Artifact(artifact), Person(old), Place(at)]
+            }
             Happened::BeastWoke { beast } => vec![Subject::Beast(beast)],
             Happened::BeastSlain { beast } => vec![Colony, Subject::Beast(beast)],
             Happened::BeastRavaged {
@@ -747,8 +798,28 @@ impl Entry {
                 ))
                 .realm(names, names.faction_of(place))
                 .text("."),
+            Happened::RingHeld { realm, holder } => {
+                let king = names.first_king == Some(holder);
+                let line = line.link("The One", Subject::Ring).text(if king {
+                    ", the ring of the First Elven King, was held by"
+                } else {
+                    ", the ring of power, was held by"
+                });
+                line.person(names, holder, None)
+                    .text("who rules the")
+                    .realm(names, realm)
+                    .text(".")
+            }
+            Happened::RingLost { realm, old } => line
+                .link("The One", Subject::Ring)
+                .text("lay with the dead")
+                .person(names, old, None)
+                .text("when the")
+                .realm(names, realm)
+                .text("had no heir to take the seat."),
             Happened::RingPassed { realm, old, new } => line
-                .text("The One, the ring of the First Elven King, passed from")
+                .link("The One", Subject::Ring)
+                .text(", the ring of the First Elven King, passed from")
                 .person(names, old, None)
                 .text("to")
                 .person(names, new, None)
@@ -1126,6 +1197,24 @@ impl Entry {
                     Some(p) => line.text("with the fall of").place(names, p).text("."),
                     None => line.text("."),
                 }
+            }
+            Happened::ArtifactPassed { artifact, old, new } => {
+                let a = &names.people.lore.artifacts[usize::from(artifact)];
+                line.link(a.name.clone(), Subject::Artifact(artifact))
+                    .text("passed from")
+                    .person(names, old, None)
+                    .text("to their child")
+                    .person(names, new, None)
+                    .text(".")
+            }
+            Happened::ArtifactKept { artifact, old, at } => {
+                let a = &names.people.lore.artifacts[usize::from(artifact)];
+                line.link(a.name.clone(), Subject::Artifact(artifact))
+                    .text("was left by")
+                    .person(names, old, None)
+                    .text("to")
+                    .place(names, at)
+                    .text(".")
             }
             Happened::BeastWoke { beast } => {
                 let b = &names.people.lore.beasts[usize::from(beast)];

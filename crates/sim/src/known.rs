@@ -23,6 +23,7 @@ pub struct Known {
     places: Vec<bool>,
     realms: Vec<bool>,
     artifacts: Vec<bool>,
+    ring: bool,
     beasts: Vec<bool>,
     /// What each book taught, so a reader can tell where a thing was
     /// learned. Kept in the order it was learned.
@@ -48,6 +49,7 @@ impl Known {
             places: vec![false; names.settlements.len()],
             realms: vec![false; names.factions.len()],
             artifacts: vec![false; names.people.lore.artifacts.len()],
+            ring: false,
             beasts: vec![false; names.people.lore.beasts.len()],
             learned_from_books: Vec::new(),
         };
@@ -126,6 +128,7 @@ impl Known {
                 Subject::Place(p) => self.learn_town(names, p),
                 Subject::Realm(f) => self.realms[usize::from(f)] = true,
                 Subject::Artifact(a) => self.artifacts[usize::from(a)] = true,
+                Subject::Ring => self.ring = true,
                 Subject::Beast(b) => self.beasts[usize::from(b)] = true,
                 Subject::Book(_) | Subject::Colony => {}
             }
@@ -225,6 +228,7 @@ impl Known {
             for subject in entry.what.subjects() {
                 match subject {
                     Subject::Artifact(a) => self.artifacts[usize::from(a)] = true,
+                    Subject::Ring => self.ring = true,
                     Subject::Beast(b) => self.beasts[usize::from(b)] = true,
                     _ => {}
                 }
@@ -246,6 +250,10 @@ impl Known {
 
     pub fn artifact(&self, id: u16) -> bool {
         self.all || self.artifacts[usize::from(id)]
+    }
+
+    pub fn ring(&self) -> bool {
+        self.all || self.ring
     }
 
     pub fn beast(&self, id: u16) -> bool {

@@ -816,15 +816,26 @@ fn move_works(atlas: &mut Realms, rng: &mut Rng) {
                     Home::Town(t) if !atlas.people.lore.is_ruin(t) => Some(t),
                     _ => None,
                 };
-                let holder = match (child, home) {
-                    (Some(c), _) => Holder::Person(c),
-                    (None, Some(t)) => Holder::Place(t),
-                    (None, None) => {
-                        let what = Happened::ArtifactLost { artifact, at: None };
-                        atlas.people.history.push(year, what);
-                        Holder::Lost
-                    }
+                let (holder, what) = match (child, home) {
+                    (Some(new), _) => (
+                        Holder::Person(new),
+                        Happened::ArtifactPassed {
+                            artifact,
+                            old: p,
+                            new,
+                        },
+                    ),
+                    (None, Some(at)) => (
+                        Holder::Place(at),
+                        Happened::ArtifactKept {
+                            artifact,
+                            old: p,
+                            at,
+                        },
+                    ),
+                    (None, None) => (Holder::Lost, Happened::ArtifactLost { artifact, at: None }),
                 };
+                atlas.people.history.push(year, what);
                 atlas.people.lore.artifacts[i].holder = holder;
             }
             Holder::Place(place) => {
