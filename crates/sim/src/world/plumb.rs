@@ -69,7 +69,7 @@ impl World {
             let well = self.furniture.get(&q) == Some(&Furniture::Well)
                 || (self.furniture.get(&q) == Some(&Furniture::Cistern)
                     && self.fluid.cisterns.get(&q).is_some_and(|&n| n > 0));
-            (lake || well).then_some(i32::from(q.z))
+            (lake || well).then_some(q.z)
         })
     }
 
@@ -102,7 +102,7 @@ impl World {
             .filter_map(|p| self.fluid.pumped.get(p).map(|&r| (p, r)));
         outlets.fold(None, |acc, (p, rate)| {
             let (level, sum) = acc.unwrap_or((i32::MIN, 0u8));
-            Some((level.max(i32::from(p.z)), sum.saturating_add(rate)))
+            Some((level.max(p.z), sum.saturating_add(rate)))
         })
     }
 
@@ -139,7 +139,7 @@ impl World {
             } else {
                 pumped.map_or(0, |(_, rate)| rate).min(MAX_DEPTH)
             };
-            for &p in run.iter().filter(|p| i32::from(p.z) <= level) {
+            for &p in run.iter().filter(|p| p.z <= level) {
                 wet.insert(p);
                 let joined = neighbours(p)
                     .into_iter()

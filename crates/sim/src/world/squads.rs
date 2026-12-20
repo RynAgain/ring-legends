@@ -754,9 +754,7 @@ impl World {
                 }
             }
             Duty::Go { at, left } => {
-                if c.pos != at {
-                    c.arms.duty = None;
-                } else if left <= 1 {
+                if c.pos != at || left <= 1 {
                     c.arms.duty = None;
                 } else {
                     c.arms.duty = Some(Duty::Go { at, left: left - 1 });

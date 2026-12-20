@@ -226,7 +226,7 @@ impl World {
     /// vault.
     fn steal_book(&mut self, cid: CitizenId, at: Pos) -> bool {
         let roll = hash(self.tick ^ BOOK_THEFT_SALT, 53, i64::from(cid.index()), 0);
-        if roll % 4 != 0 {
+        if !roll.is_multiple_of(4) {
             return false;
         }
         let used = self.items_in_use();

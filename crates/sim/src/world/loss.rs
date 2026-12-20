@@ -51,7 +51,7 @@ impl World {
         }
         for (book, at) in self.paper_books() {
             let roll = hash(self.tick ^ LOSS_SALT, 43, i64::from(book), 0);
-            if flood && self.water_depth(at) > 0 && roll % FLOOD_ODDS == 0 {
+            if flood && self.water_depth(at) > 0 && roll.is_multiple_of(FLOOD_ODDS) {
                 self.lose_book(book, LossReason::Flood);
             } else if rot && !self.shelters_books(at) && self.open_sky(at) && roll % ROT_ODDS == 1 {
                 self.lose_book(book, LossReason::Rot);

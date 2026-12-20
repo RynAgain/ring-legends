@@ -217,7 +217,7 @@ impl World {
             "Day {}: {}{} held back ({why})",
             self.tick / DAY_TICKS,
             what.name(),
-            self.from_words(from)
+            self.words_from(from)
         );
         self.director.note(line);
         false
@@ -232,12 +232,12 @@ impl World {
             "Day {}: {}{} allowed (budget {before} -> {after})",
             self.tick / DAY_TICKS,
             what.name(),
-            self.from_words(from)
+            self.words_from(from)
         );
         self.director.note(line);
     }
 
-    fn from_words(&self, from: Option<SettlementId>) -> String {
+    fn words_from(&self, from: Option<SettlementId>) -> String {
         from.map_or(String::new(), |s| {
             format!(" from {}", self.world_map.settlements[usize::from(s)].name)
         })

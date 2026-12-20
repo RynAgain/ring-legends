@@ -1171,7 +1171,7 @@ impl Entry {
             }
             Happened::TongueLearned { who, folk } => line
                 .person(names, who, None)
-                .text(&format!("learned the tongue of {}.", folk.name())),
+                .text(format!("learned the tongue of {}.", folk.name())),
             Happened::BookLost { book, reason } => line
                 .link(book_title(names, book), Subject::Book(book))
                 .text(reason.words()),

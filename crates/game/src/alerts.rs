@@ -748,6 +748,17 @@ fn piece_word(piece: sim::Furniture) -> &'static str {
     }
 }
 
+fn guild_name(labor: u8) -> String {
+    format!(
+        "{} guild",
+        sim::trade(sim::LABORS[usize::from(labor)]).to_lowercase()
+    )
+}
+
+fn realm_name(world: &World, faction: sim::FactionId) -> &str {
+    &world.world_map().factions[usize::from(faction)].name
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1200,15 +1211,4 @@ mod tests {
             assert!(!kind.urgent() && !kind.can_pause(), "{kind:?}");
         }
     }
-}
-
-fn guild_name(labor: u8) -> String {
-    format!(
-        "{} guild",
-        sim::trade(sim::LABORS[usize::from(labor)]).to_lowercase()
-    )
-}
-
-fn realm_name(world: &World, faction: sim::FactionId) -> &str {
-    &world.world_map().factions[usize::from(faction)].name
 }
