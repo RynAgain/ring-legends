@@ -26,6 +26,7 @@ mod sitemap;
 mod spells;
 mod squads;
 mod stamps;
+mod suggest;
 mod systems;
 mod title;
 mod tools;
@@ -2521,6 +2522,7 @@ mod tests {
             stamps: stamps::starter(),
             stamp: 0,
             fill: stamps::Fill::default(),
+            suggest: suggest::Suggest::default(),
             fix: None,
             fix_row: None,
             status: None,

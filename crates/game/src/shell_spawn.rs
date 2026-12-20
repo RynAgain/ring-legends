@@ -296,6 +296,13 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
         },
         stamp: 0,
         fill: stamps::Fill::default(),
+        suggest: {
+            let mut hints = suggest::Suggest::default();
+            if let Some(dir) = feel::user_dir() {
+                hints.load(&dir);
+            }
+            hints
+        },
         fix: None,
         fix_row: None,
         status: None,
@@ -756,6 +763,8 @@ pub(crate) fn alert_list(
     let guests = hud::stay_text(&sim.world);
     asked.extend(guests.clone());
     asked.extend(hud::offer_labels(&sim.world));
+    let offer = suggest::offer_text(&view);
+    asked.extend(offer.clone());
     let fights = hud::combat_log_lines(&sim.world, view.combat_log_open);
     asked.extend(fights.clone());
     // A new game brings a new, empty list, which needs filling.
@@ -815,6 +824,10 @@ pub(crate) fn alert_list(
                 .id();
             commands.entity(card).add_child(button);
         }
+        commands.entity(list).add_child(card);
+    }
+    if let Some(text) = offer {
+        let card = suggest::offer_card(&mut commands, &view, &text);
         commands.entity(list).add_child(card);
     }
     for alert in &now {

@@ -293,6 +293,8 @@ pub(crate) fn text_entry(
                     }
                     Field::CitizenFilter => view.citizen_filter = typed.trim().to_string(),
                     Field::HelpFilter => view.help_filter = typed.trim().to_string(),
+                    Field::StampName => view.finish_naming(&sim.world, &typed),
+                    Field::StampRename => view.rename_stamp(&typed),
                     Field::SquadName => {
                         if let Some(squad) = squads::current(&sim.world, view.squad)
                             && !typed.trim().is_empty()
@@ -324,6 +326,8 @@ pub(crate) fn text_entry(
                                 | Field::BurrowName
                                 | Field::CitizenFilter
                                 | Field::HelpFilter
+                                | Field::StampName
+                                | Field::StampRename
                         );
                         let fits = if name {
                             (c.is_ascii_alphanumeric() || c == ' ') && view.typed.len() < 20
@@ -599,6 +603,7 @@ pub(crate) fn pointer(
             _ => {
                 if let Some(command) = view.command_in(Some(&sim.world), area) {
                     let era = sim.era;
+                    view.suggest.note(era, &command, false);
                     view.undo.submit(&mut sim.world, era, command, false);
                 }
             }
@@ -621,6 +626,7 @@ pub(crate) fn nearest<I: Copy>(at: Vec2, drawn: impl Iterator<Item = (I, Vec2)>)
 pub(crate) fn paint(view: &mut View, sim: &mut Sim, from: Pos, to: Pos, more: bool) {
     for p in line(from, to) {
         if let Some(command) = view.command_in(Some(&sim.world), Area::single(p)) {
+            view.suggest.note(sim.era, &command, more);
             view.undo.submit(&mut sim.world, sim.era, command, more);
         }
     }
@@ -1460,6 +1466,9 @@ pub(crate) fn hud(
             | Action::Edit(Field::BurrowName)
             | Action::Edit(Field::CitizenFilter)
             | Action::Edit(Field::HelpFilter)
+            | Action::Stamp(_)
+            | Action::Edit(Field::StampName)
+            | Action::Edit(Field::StampRename)
             | Action::LevelDown => continue,
             Action::ToggleLabor(labor) => {
                 let Some(label) = view
