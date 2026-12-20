@@ -337,11 +337,17 @@ impl World {
     }
 
     fn hospital_beds(&self) -> impl Iterator<Item = Pos> + '_ {
+        let wards: Vec<_> = self
+            .zones
+            .iter()
+            .filter(|(_, z)| z.kind == ZoneKind::Hospital)
+            .map(|(_, z)| &z.area)
+            .collect();
         self.furniture
             .iter()
             .filter(|(_, f)| **f == Furniture::Bed)
             .map(|(&p, _)| p)
-            .filter(|&p| self.in_hospital(p))
+            .filter(move |&p| wards.iter().any(|a| a.contains(p)))
     }
 
     pub(super) fn in_hospital(&self, p: Pos) -> bool {
@@ -418,6 +424,14 @@ impl World {
     }
 
     fn send_patients(&mut self) {
+        // Finding the hospital beds is the costly part; skip it when no one is hurt.
+        if !self
+            .citizens
+            .iter()
+            .any(|(_, c)| c.care.is_none() && c.errand.is_none() && c.body.needs_care())
+        {
+            return;
+        }
         let mut free: std::collections::BTreeSet<Pos> = self.hospital_beds().collect();
         if free.is_empty() {
             return;

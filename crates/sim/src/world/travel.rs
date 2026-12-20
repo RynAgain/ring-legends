@@ -399,9 +399,10 @@ impl World {
             .map(|(id, town)| (id as SettlementId, (town.x, town.y)))
             .collect();
         towns.sort_by_key(|&(_, (x, y))| x.abs_diff(at.0).max(y.abs_diff(at.1)));
+        let living = self.people.living_by_town(map.settlements.len());
         let town = || {
             towns.iter().find_map(|&(id, site)| {
-                if self.town_has_room(id, party.members.len()) {
+                if living[usize::from(id)] + party.members.len() <= TOWN_ROOM {
                     map.route(at, site).map(|route| (Shelter::Town(id), route))
                 } else {
                     None
