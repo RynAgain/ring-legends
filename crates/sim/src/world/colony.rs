@@ -168,6 +168,7 @@ impl World {
         self.reach_version += 1;
         self.lost = false;
         self.bear_curse(citizen);
+        self.holder_brings_ring(person, at);
         self.teach_gifted(citizen);
         citizen
     }

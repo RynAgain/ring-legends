@@ -151,6 +151,8 @@ impl Worldgen {
         self.build_roads();
         deeds::year_of_deeds(&mut self.atlas, seated);
         self.keep_order();
+        let atlas = &mut self.atlas;
+        crate::rule::scramble_ring(&mut atlas.people, &atlas.factions, &atlas.settlements);
     }
 
     /// The order of master wizards: founded when there is none, and its

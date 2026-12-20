@@ -28,6 +28,8 @@ impl World {
     pub(super) fn succeed_rulers(&mut self) {
         let done = crate::rule::succeed(&mut self.people, &mut self.world_map.factions);
         self.note_seated(&done);
+        let map = &self.world_map;
+        crate::rule::scramble_ring(&mut self.people, &map.factions, &map.settlements);
         for s in done {
             self.events.push(Event::RulerSucceeded {
                 faction: s.faction,

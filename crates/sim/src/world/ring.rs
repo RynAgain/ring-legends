@@ -3,8 +3,8 @@
 //! counts as in use) and nothing in the game removes it. A citizen can put
 //! it on; while worn it lifts their best skill that is not yet at the top
 //! and holds that labor on. Every day it is worn is counted, for the ring's
-//! slow toll on the wearer. It reaches a colony only through play; nothing
-//! here spawns it but [`World::place_the_one`], a hook for the dev tools.
+//! slow toll on the wearer. It reaches a colony only through play (see
+//! `ring_world.rs`); [`World::place_the_one`] is the one way it is laid down.
 //!
 //! Wearing it takes a toll that grows with the days worn: pride, then a
 //! refusal to let go, then paranoia, then a life bound to the ring. Off
@@ -290,17 +290,18 @@ impl World {
 
     /// The raiders who slew the wearer may take the ring off the body:
     /// it was dropped where they fell, and leaves the colony with them.
-    pub(super) fn raiders_take_ring(&mut self, person: Option<crate::PersonId>) {
-        let Some(item) = self.the_one.item else {
-            return;
-        };
+    pub(super) fn raiders_take_ring(
+        &mut self,
+        person: Option<crate::PersonId>,
+        by: super::RaiderId,
+    ) {
         let mut rng = crate::Rng::mixed(self.tick ^ RING_TAKEN_SALT);
-        if rng.next_u64() % 100 >= RING_TAKEN_PERCENT {
+        if rng.next_u64() % 100 >= RING_TAKEN_PERCENT
+            || self.raiders.get(by).is_none_or(|r| r.loot.is_some())
+        {
             return;
         }
-        self.lift_item(item);
-        self.items.remove(item);
-        self.the_one.item = None;
+        self.ring_into_loot(by);
         if let Some(person) = person {
             self.chronicle(Happened::RingTaken { person });
         }
@@ -457,20 +458,25 @@ impl World {
     /// to break, and a wearer who is robbed of it is shaken.
     fn snatch_ring(&mut self, thief: CitizenId, wearer: CitizenId, rng: &mut Rng) {
         self.commit_crime(CrimeKind::Theft, thief, Some(wearer));
-        let stage = self
-            .citizens
-            .get(wearer)
-            .map_or(WornStage::Days, |c| c.ring_mark.stage());
-        let percent = match stage {
-            WornStage::Days | WornStage::Weeks => SNATCH_FREE_PERCENT,
-            WornStage::Months | WornStage::Years => SNATCH_GRIPPED_PERCENT,
-            WornStage::Decades => SNATCH_BOUND_PERCENT,
-        };
-        if rng.next_u64() % 100 >= percent {
+        if rng.next_u64() % 100 >= self.snatch_percent(wearer) {
             return;
         }
         self.force_off_ring(wearer);
         self.put_on_ring(thief);
+    }
+
+    /// Chance in a hundred that a snatch at the wearer's hand succeeds, by
+    /// how tight the grip is.
+    pub(super) fn snatch_percent(&self, wearer: CitizenId) -> u64 {
+        let stage = self
+            .citizens
+            .get(wearer)
+            .map_or(WornStage::Days, |c| c.ring_mark.stage());
+        match stage {
+            WornStage::Days | WornStage::Weeks => SNATCH_FREE_PERCENT,
+            WornStage::Months | WornStage::Years => SNATCH_GRIPPED_PERCENT,
+            WornStage::Decades => SNATCH_BOUND_PERCENT,
+        }
     }
 
     pub(super) fn hash_the_one(&self, h: &mut super::Fnv) {

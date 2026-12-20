@@ -137,7 +137,11 @@ impl World {
                 Some("Holds no captive")
             }
             MissionKind::Rescue => None,
-            MissionKind::Recover if self.artifact_at(town).is_none() => Some("Holds no artifact"),
+            MissionKind::Recover
+                if self.artifact_at(town).is_none() && !self.ring_lies_at(town) =>
+            {
+                Some("Holds no artifact")
+            }
             MissionKind::Recover => None,
         }
     }
@@ -399,6 +403,9 @@ impl World {
             self.restore_member(&m, p);
         }
         self.receive_goods(m.loot);
+        if m.kind == MissionKind::Recover && m.won {
+            self.bring_ring_home(m.town, at);
+        }
         self.events.push(Event::MissionReturned {
             town: m.town,
             kind: m.kind,

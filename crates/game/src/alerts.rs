@@ -681,6 +681,11 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             ),
             None,
         ),
+        Event::RingDemanded { realm, .. } => (
+            Kind::Noble,
+            format!("An envoy of {} asks for The One", realm_name(world, realm)),
+            None,
+        ),
         Event::WarBegun { faction } => (
             Kind::Noble,
             format!(

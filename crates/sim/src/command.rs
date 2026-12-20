@@ -289,6 +289,10 @@ pub enum Command {
         party: PartyId,
         accept: bool,
     },
+    /// The answer to an envoy who asks the colony for The One.
+    AnswerRingDemand {
+        give: bool,
+    },
     /// Takes the book a visiting scholar offers at `index`, paying what
     /// is asked.
     TakeBook {
@@ -1330,6 +1334,11 @@ pub enum Event {
     /// A post's holder died or left, so the post is empty.
     PostEmpty {
         post: crate::Post,
+    },
+    /// An envoy came to ask for The One.
+    RingDemanded {
+        realm: crate::FactionId,
+        from: crate::SettlementId,
     },
     /// Word reached the colony of a deed in a town it knows, the entry
     /// being its place in the history.

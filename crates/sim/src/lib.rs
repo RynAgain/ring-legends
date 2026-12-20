@@ -174,6 +174,10 @@ pub use world::{
 pub use world::{DISTRICT_NAME_MAX, DISTRICT_SPARE_MAX, DistrictBeds};
 pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
 pub use world::{
+    GIVE_STANDING, REFUSE_STANDING, RING_DEMAND_DAYS, RingDemand, RingMark, RingWish, RingWord,
+    TheOne, WornStage,
+};
+pub use world::{
     HOSTILE_STANDING, PEACE_STANDING, REQUEST_DAYS, REQUEST_MET_STANDING, REQUEST_MISSED_STANDING,
 };
 pub use world::{
@@ -183,6 +187,5 @@ pub use world::{
 pub use world::{MAX_ROLES, Role, RoleId};
 pub use world::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use world::{Monster, MonsterAttack, MonsterBreed};
-pub use world::{RingMark, RingWish, TheOne, WornStage};
 pub use world::{WRITE_QUEUE, WRITE_TICKS, WriteKind, WriteOrder, labor_name, write_needs};
 pub use worldgen::Worldgen;

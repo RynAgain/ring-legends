@@ -358,6 +358,13 @@ pub struct Register {
     /// cleared when the ring passes on.
     #[serde(default)]
     pub ring_lost: bool,
+    /// Where the ring lies while no one holds it, until a realm takes it
+    /// up or the colony brings it home.
+    #[serde(default)]
+    pub ring_at: Option<SettlementId>,
+    /// The colony has the ring; `ring` is then the last holder before it.
+    #[serde(default)]
+    pub ring_colony: bool,
     /// The order of master wizards (see 05).
     #[serde(default)]
     pub order: crate::WizardOrder,
