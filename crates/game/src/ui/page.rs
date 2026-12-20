@@ -12,6 +12,7 @@ pub(crate) enum Tone {
     Good,
     Warn,
     Bad,
+    #[allow(dead_code)] // other streams use it
     Link,
 }
 
@@ -19,6 +20,8 @@ pub(crate) enum Tone {
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Cell {
     pub(crate) action: Option<Action>,
+    /// What a right click does, when it does something else.
+    pub(crate) alt: Option<Action>,
     pub(crate) label: String,
     pub(crate) tone: Tone,
     /// Overrides the tone's colour.
@@ -33,6 +36,7 @@ impl Cell {
     pub(crate) fn new(action: Option<Action>, label: impl Into<String>) -> Cell {
         Cell {
             action,
+            alt: None,
             label: label.into(),
             tone: Tone::Normal,
             tint: None,

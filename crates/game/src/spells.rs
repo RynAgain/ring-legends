@@ -4,6 +4,7 @@
 
 use sim::{CitizenId, Command, SpellId, World};
 
+use crate::ui::{Block, Cell, Page, Row, Tone, widgets};
 use crate::{Action, PanelRow, hud};
 
 /// One click in the Spells panel.
@@ -80,47 +81,57 @@ pub fn cost_words(world: &World, cid: CitizenId, spell: SpellId) -> String {
     text
 }
 
-pub fn rows(world: &World) -> Vec<PanelRow> {
+pub fn page(world: &World) -> Page {
     let charge = world.charge();
-    let mut rows: Vec<PanelRow> = vec![vec![(
-        None,
-        format!("Spells, charge {}/{}", charge.now, charge.size),
-    )]];
+    let mut blocks = vec![Block::Header(Cell::text(format!(
+        "Spells, charge {}/{}",
+        charge.now, charge.size
+    )))];
     for (cid, c) in world.citizens().iter() {
         if !world.has_aptitude(cid) {
             continue;
         }
-        rows.push(vec![(
-            None,
-            format!(
-                "{}: arcane {}, strain {}/{}",
-                hud::citizen_name(world, c),
-                c.skills.arcane(),
-                c.strain.level,
-                sim::MAX_STRAIN
-            ),
-        )]);
-        for spell in c.spells.list() {
-            let name = spell_name(spell);
-            let school = hud::SCHOOL_NAMES[usize::from(spell.school().0)];
-            let blocks = world.spell_blocks(cid, spell);
-            let row = if blocks.is_empty() {
-                vec![
-                    (
-                        Some(Action::Spells(Click::Cast(cid, spell))),
-                        format!("Cast {name}"),
-                    ),
-                    (None, format!("{school}: {}", cost_words(world, cid, spell))),
-                ]
-            } else {
-                let why: Vec<String> = blocks.iter().map(|&b| hud::block_words(b)).collect();
-                vec![(None, format!("{name} ({school}): {}", why.join(", ")))]
-            };
-            rows.push(row);
-        }
-        if c.spells.list().is_empty() {
-            rows.push(vec![(None, "Knows no spells".to_string())]);
+        blocks.push(Block::Section(format!(
+            "{}: arcane {}, strain {}/{}",
+            hud::citizen_name(world, c),
+            c.skills.arcane(),
+            c.strain.level,
+            sim::MAX_STRAIN
+        )));
+        let known: Vec<Row> = c
+            .spells
+            .list()
+            .into_iter()
+            .map(|spell| spell_row(world, cid, spell))
+            .collect();
+        if known.is_empty() {
+            blocks.push(Block::Empty("Knows no spells".to_string()));
+        } else {
+            blocks.push(widgets::table(&[("", 140.0), ("", 330.0)], known));
         }
     }
-    rows
+    Page { blocks }
+}
+
+fn spell_row(world: &World, cid: CitizenId, spell: SpellId) -> Row {
+    let name = spell_name(spell);
+    let school = hud::SCHOOL_NAMES[usize::from(spell.school().0)];
+    let blocks = world.spell_blocks(cid, spell);
+    if blocks.is_empty() {
+        return widgets::row(vec![
+            widgets::button(
+                &format!("Cast {name}"),
+                Action::Spells(Click::Cast(cid, spell)),
+            ),
+            Cell::text(format!("{school}: {}", cost_words(world, cid, spell))).tone(Tone::Dim),
+        ]);
+    }
+    let why: Vec<String> = blocks.iter().map(|&b| hud::block_words(b)).collect();
+    widgets::row(vec![
+        Cell::text(format!("{name} ({school}): {}", why.join(", "))).tone(Tone::Dim),
+    ])
+}
+
+pub fn rows(world: &World) -> Vec<PanelRow> {
+    page(world).flatten()
 }

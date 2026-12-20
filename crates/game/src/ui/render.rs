@@ -139,8 +139,8 @@ fn spawn_cell(
         None => Val::Auto,
     };
     match cell.action {
-        Some(action) => commands
-            .spawn((
+        Some(action) => {
+            let mut button = commands.spawn((
                 Hovered::default(),
                 Node {
                     padding: UiRect::axes(
@@ -152,9 +152,12 @@ fn spawn_cell(
                 },
                 BackgroundColor(button_color(false, false)),
                 UiButton(action),
-            ))
-            .with_child(text)
-            .id(),
+            ));
+            if let Some(alt) = cell.alt {
+                button.insert(UiAlt(alt));
+            }
+            button.with_child(text).id()
+        }
         None => commands
             .spawn(Node {
                 width,

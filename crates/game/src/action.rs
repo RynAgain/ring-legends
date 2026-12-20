@@ -307,6 +307,8 @@ pub(crate) enum Action {
     WearRing,
     /// Next priority of one labor for one citizen: off, then 1 to 7.
     WorkCell(CitizenId, Labors),
+    /// The same cell on a right click: the priority before.
+    WorkCellLower(CitizenId, Labors),
     /// Makes a new burrow and picks it.
     NewBurrow,
     /// One click in the squads panel.
