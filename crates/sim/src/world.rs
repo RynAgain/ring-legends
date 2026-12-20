@@ -1,6 +1,7 @@
 mod alert;
 mod animals;
 mod arms;
+mod artifacts;
 mod autofort;
 mod autoplan;
 mod autoplan_housing;
@@ -90,6 +91,7 @@ mod wells;
 mod word;
 mod writing;
 
+pub use artifacts::{Relics, Strange};
 pub use blows::{BOW_RANGE, DOWN_AT, LOG_CAP, QUIVER};
 pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
 pub use missions::{CONQUER_DAYS, Kit, Mission};
@@ -655,6 +657,8 @@ pub struct World {
     items: Store<Item>,
     /// The ring called The One, once it is in the colony.
     the_one: ring::TheOne,
+    /// What the colony has done with the artifacts it keeps.
+    relics: artifacts::Relics,
     animals: Store<Animal>,
     /// Scratch list of citizen positions animals look out for.
     #[serde(skip)]
@@ -846,6 +850,7 @@ impl World {
             soil_orders: BTreeMap::new(),
             items: Store::new(),
             the_one: ring::TheOne::default(),
+            relics: artifacts::Relics::default(),
             animals: Store::new(),
             watchers: Vec::new(),
             item_at: BTreeMap::new(),
@@ -1090,6 +1095,15 @@ impl World {
         }
         if on_beat(self.tick, spells::TEACH_PERIOD, spells::TEACH_BEAT) {
             self.run_teaching();
+        }
+        if on_beat(self.tick, artifacts::STUDY_PERIOD, artifacts::STUDY_BEAT) {
+            self.run_study();
+        }
+        if on_beat(self.tick, artifacts::MOOD_PERIOD, artifacts::MOOD_BEAT) {
+            self.run_strange_moods();
+        }
+        if on_beat(self.tick, SEASON_TICKS, artifacts::RUIN_BEAT) {
+            self.search_ruins();
         }
         if self.tick % fire::FIRE_PERIOD == 5 {
             self.burn();
@@ -2853,6 +2867,7 @@ impl World {
             h.write(item.maker.map_or(u64::MAX, u64::from));
             h.write(item.book.map_or(u64::MAX, u64::from));
             h.write(item.magic.map_or(u64::MAX, |m| m.hash_word()));
+            h.write(item.artifact.map_or(u64::MAX, u64::from));
             h.pos(item.at);
             h.write(item.carrier.map_or(u64::MAX, |c| u64::from(c.index())));
         }
@@ -3073,6 +3088,7 @@ impl World {
         h.write(self.people.arts.len() as u64);
         self.hash_mechs(&mut h);
         self.hash_the_one(&mut h);
+        self.hash_relics(&mut h);
         for (&p, &i) in &self.placed {
             h.pos(p);
             h.write(u64::from(i.index()));

@@ -622,12 +622,18 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             Some(book) => book_text(world, book),
             None if i.kind == ItemKind::Ring => "The One".to_string(),
             None => format!(
-                "{} {} {}{}",
+                "{} {} {}{}{}",
                 quality_name(i.quality),
                 render::material_name(i.material),
                 item_name(i.kind),
                 i.magic
-                    .map_or(String::new(), |m| format!(" ({})", m.describe()))
+                    .map_or(String::new(), |m| format!(" ({})", m.describe())),
+                world
+                    .items()
+                    .iter()
+                    .find(|(_, j)| std::ptr::eq(*j, i))
+                    .and_then(|(id, _)| world.artifact_text(id))
+                    .map_or(String::new(), |t| format!(" [{t}]"))
             ),
         })
         .collect();
@@ -801,6 +807,15 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         };
         if zone.kind == ZoneKind::Library {
             s += &format!(" (value {})", world.library_value(zone_id));
+        }
+        if zone.kind == ZoneKind::Vault {
+            let held = world.vault_artifacts().len();
+            if held > 0 {
+                s += &format!(
+                    " (holds {held} artifact{})",
+                    if held == 1 { "" } else { "s" }
+                );
+            }
         }
     } else if world.furniture().get(&p) == Some(&Furniture::Bed) {
         s += " (not in a bedroom or dormitory, so unused)";
@@ -1833,10 +1848,15 @@ pub(crate) fn offer_labels(world: &World) -> Vec<String> {
     stay.offers
         .iter()
         .map(|o| {
-            if o.price == 0 {
-                format!("Accept book: {}", o.title)
+            let what = if o.artifact.is_some() {
+                "artifact"
             } else {
-                format!("Buy book for {}: {}", o.price, o.title)
+                "book"
+            };
+            if o.price == 0 {
+                format!("Accept {what}: {}", o.title)
+            } else {
+                format!("Buy {what} for {}: {}", o.price, o.title)
             }
         })
         .collect()

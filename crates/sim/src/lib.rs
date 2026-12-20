@@ -56,10 +56,12 @@ pub use book::{
 pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
 pub use faith::{Deity, SPHERES};
 pub use ground::{Aquifer, DEEP_LEVELS, Flora, Ground, SKY, Terrain};
-pub use history::{Entry, Happened, History, Names, Seg, Subject, plain};
+pub use history::{ArtifactAct, Entry, Happened, History, Names, Seg, Subject, plain};
 pub use known::Known;
 pub use ley::{Alignment, LeyNode, alignment, corruption_word, ley_word};
-pub use lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Library, Lore, Ruin, War, Work};
+pub use lore::{
+    Arrival, Artifact, Cause, Feat, Goal, GoalKind, Grudge, Holder, Library, Lore, Ruin, War, Work,
+};
 pub use magic::{
     Limiter, MAX_POWER, Magic, TRAITS, TraitDef, TraitEffect, TraitId, material_tier, skill_tier,
 };
@@ -149,7 +151,7 @@ pub use world::{
     StoreRow, StoreTier, Trend, WaterRow, WorkshopRow,
 };
 pub use world::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
-pub use world::{BookOffer, JOIN_ONE_IN, Stay, VISIT_DAYS};
+pub use world::{BookOffer, JOIN_ONE_IN, Relics, Stay, Strange, VISIT_DAYS};
 pub use world::{CART_CAPACITY, Cart, CartInfo, LIFT_TICKS};
 pub use world::{
     CAST_CHARGE, Charge, FOCUS_CHARGE, LEY_PERIOD, MAX_STRAIN, SAFE_STRAIN, Strain, TAINT_STRAIN,

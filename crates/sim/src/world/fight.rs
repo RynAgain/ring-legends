@@ -339,6 +339,7 @@ impl World {
         self.people.end(r.person, Gone::Died);
         self.raider_kin_remember(r.person);
         self.drop_belongings(&r);
+        self.loot_artifacts(r.person, r.pos);
         self.events.push(Event::RaiderSlain { at: r.pos });
     }
 
@@ -359,6 +360,7 @@ impl World {
                     maker: None,
                     book: None,
                     magic: None,
+                    artifact: None,
                     at: r.pos,
                     carrier: None,
                 });
@@ -375,6 +377,7 @@ impl World {
                 maker: None,
                 book: None,
                 magic: None,
+                artifact: None,
                 at: r.pos,
                 carrier: None,
             });

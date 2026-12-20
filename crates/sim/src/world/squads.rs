@@ -388,6 +388,7 @@ impl World {
                 maker: None,
                 book: None,
                 magic: None,
+                artifact: None,
                 at,
                 carrier: None,
             });

@@ -3,7 +3,7 @@
 //! this.
 
 use crate::book::{Book, BookId, Knowledge};
-use crate::history::{Entry, Names, Subject};
+use crate::history::{ArtifactAct, Entry, Happened, Names, Subject};
 use crate::people::Home;
 use crate::people::PersonId;
 use crate::settlement::{FactionId, SettlementId};
@@ -127,7 +127,7 @@ impl Known {
                 Subject::Person(p) => self.people[p as usize] = true,
                 Subject::Place(p) => self.learn_town(names, p),
                 Subject::Realm(f) => self.realms[usize::from(f)] = true,
-                Subject::Artifact(a) => self.artifacts[usize::from(a)] = true,
+                Subject::Artifact(a) => self.learn_artifact(a),
                 Subject::Ring => self.ring = true,
                 Subject::Beast(b) => self.beasts[usize::from(b)] = true,
                 Subject::Book(_) | Subject::Colony => {}
@@ -227,11 +227,49 @@ impl Known {
             }
             for subject in entry.what.subjects() {
                 match subject {
-                    Subject::Artifact(a) => self.artifacts[usize::from(a)] = true,
+                    Subject::Artifact(a) => self.learn_artifact(a),
                     Subject::Ring => self.ring = true,
                     Subject::Beast(b) => self.beasts[usize::from(b)] = true,
                     _ => {}
                 }
+            }
+        }
+        self.learn_identified(names);
+    }
+
+    /// A work grows past the list `Known` was built with when a colonist
+    /// makes one.
+    fn learn_artifact(&mut self, a: u16) {
+        let at = usize::from(a);
+        if self.artifacts.len() <= at {
+            self.artifacts.resize(at + 1, false);
+        }
+        self.artifacts[at] = true;
+    }
+
+    /// Once a scholar has studied an artifact, everything its history
+    /// says is told.
+    fn learn_identified(&mut self, names: &Names) {
+        let studied: Vec<u16> = names
+            .people
+            .history
+            .entries()
+            .iter()
+            .filter_map(|e| match e.what {
+                Happened::ArtifactColony {
+                    artifact,
+                    act: ArtifactAct::Studied(_),
+                } => Some(artifact),
+                _ => None,
+            })
+            .collect();
+        for (i, entry) in names.people.history.entries().iter().enumerate() {
+            let about = entry.what.subjects();
+            if studied
+                .iter()
+                .any(|&a| about.contains(&Subject::Artifact(a)))
+            {
+                self.learn_entry(names, i, &[]);
             }
         }
     }
@@ -249,7 +287,12 @@ impl Known {
     }
 
     pub fn artifact(&self, id: u16) -> bool {
-        self.all || self.artifacts[usize::from(id)]
+        self.all
+            || self
+                .artifacts
+                .get(usize::from(id))
+                .copied()
+                .unwrap_or(false)
     }
 
     pub fn ring(&self) -> bool {

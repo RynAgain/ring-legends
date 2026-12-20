@@ -1148,6 +1148,22 @@ pub enum Event {
         from: SettlementId,
         count: u16,
     },
+    /// An artifact of the lore reached the colony as an item.
+    ArtifactArrived {
+        artifact: u16,
+        at: Pos,
+        how: crate::Arrival,
+    },
+    /// A craftsman fell into a strange mood and asks for a material.
+    InspirationStruck {
+        citizen: CitizenId,
+        material: MaterialId,
+    },
+    /// A strange mood ended, with a masterwork made or without.
+    InspirationPassed {
+        citizen: CitizenId,
+        artifact: Option<u16>,
+    },
     /// Guests were let in and lodge at the tavern.
     VisitStarted {
         from: SettlementId,

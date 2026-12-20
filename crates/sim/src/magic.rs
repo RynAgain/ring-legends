@@ -153,6 +153,11 @@ impl Magic {
             skill_tier(craft),
             skill_tier(arcane),
         ];
+        Magic::from_tiers(tiers, seed)
+    }
+
+    /// The magic of three tiers, the traits drawn from `seed`.
+    pub fn from_tiers(tiers: [u8; 3], seed: u64) -> Magic {
         let mut magic = Magic {
             tiers,
             traits: [None; 2],

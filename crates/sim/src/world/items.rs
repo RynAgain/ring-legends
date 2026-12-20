@@ -198,6 +198,8 @@ pub struct Item {
     pub book: Option<crate::BookId>,
     /// What a forged ring or amulet holds; see [`crate::Magic`].
     pub magic: Option<crate::Magic>,
+    /// The lore artifact it is, by index in the lore's artifacts.
+    pub artifact: Option<u16>,
     /// Where it lies, or where it was picked up while carried.
     pub at: Pos,
     /// The hauler who claimed it.
@@ -343,6 +345,7 @@ impl World {
             maker,
             book: None,
             magic: None,
+            artifact: None,
             at,
             carrier: None,
         });
@@ -882,6 +885,7 @@ impl World {
             maker: self.people.lore.books[book as usize].author,
             book: Some(book),
             magic: None,
+            artifact: None,
             at,
             carrier: None,
         });

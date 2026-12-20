@@ -106,6 +106,28 @@ pub enum Holder {
     Person(PersonId),
     Place(SettlementId),
     Lost,
+    /// In the colony, as an item; see `world::artifacts`.
+    Colony,
+}
+
+/// How an artifact came to the colony.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Arrival {
+    /// A visiting scholar gave it.
+    Gift,
+    /// A visiting scholar sold it.
+    Trade,
+    /// A fallen raider carried it.
+    Loot,
+    /// Found where a town fell.
+    Ruin,
+}
+
+/// What the colony did while it kept an artifact, that adds to its legend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Feat {
+    Raid,
+    Beast,
 }
 
 /// A great work made by a real figure. The seam for doc 05: items and
