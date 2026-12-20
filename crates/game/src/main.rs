@@ -15,6 +15,7 @@ mod newworld;
 mod overlay;
 mod pages;
 mod panels;
+mod perf;
 mod planner;
 mod render;
 mod roles;
@@ -160,6 +161,7 @@ fn main() {
             legends::plugin,
             scroll::plugin,
             render::icons::plugin,
+            perf::plugin,
         ))
         .init_resource::<Layout>()
         .init_resource::<ui::map::Ping>()
