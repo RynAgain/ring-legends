@@ -6,6 +6,7 @@ use sim::{
     DistrictBeds, Furniture, NeedsReport, Pos, StoreTier, Trend, WorkshopKind, World, ZoneKind,
 };
 
+use crate::alerts::FixKind;
 use crate::{Action, PanelRow};
 
 /// Ticks between two reads of the world while the panel is open.
@@ -13,12 +14,12 @@ pub const REFRESH_TICKS: u64 = 50;
 /// Spare beds are this share of the people, at least [`SPARE_MIN`].
 const SPARE_PERCENT: usize = 10;
 const SPARE_MIN: usize = 2;
-const FOOD_BAD_DAYS: u32 = 2;
-const FOOD_WARN_DAYS: u32 = 5;
-const FILL_BAD: u8 = 90;
+pub const FOOD_BAD_DAYS: u32 = 2;
+pub const FOOD_WARN_DAYS: u32 = 5;
+pub const FILL_BAD: u8 = 90;
 const FILL_WARN: u8 = 75;
-const POWER_BAD: u8 = 50;
-const POWER_WARN: u8 = 90;
+pub const POWER_BAD: u8 = 50;
+pub const POWER_WARN: u8 = 90;
 
 const GOOD: Color = Color::srgb(0.55, 0.9, 0.55);
 const WARN: Color = Color::srgb(1.0, 0.75, 0.35);
@@ -52,6 +53,8 @@ pub struct Spots {
     pub vault: Option<Pos>,
     pub benches: Vec<(WorkshopKind, Pos)>,
     pub pump: Option<Pos>,
+    /// Benches with orders waiting and none of their input in the colony.
+    pub starved: Vec<(WorkshopKind, Pos)>,
 }
 
 /// One read of the world, and the tick it was taken at.
@@ -116,6 +119,12 @@ fn spots(world: &World) -> Spots {
             .keys()
             .copied()
             .find(|&p| world.pump_info(p).is_some()),
+        starved: world
+            .workshops()
+            .iter()
+            .filter(|(_, w)| w.orders > 0 && w.held == 0 && world.stock(w.recipe().input) == 0)
+            .map(|(&at, w)| (w.kind, at))
+            .collect(),
     }
 }
 
@@ -341,4 +350,151 @@ pub fn tints(snap: Option<&Snapshot>) -> Vec<Vec<Option<Color>>> {
         }));
     }
     out
+}
+
+/// A need the colony is failing, for the alert stack.
+pub struct Gap {
+    pub what: FixKind,
+    pub text: String,
+    /// Red rather than amber.
+    pub bad: bool,
+    pub at: Option<Pos>,
+}
+
+fn gap(what: FixKind, text: String, bad: bool, at: Option<Pos>) -> Gap {
+    Gap {
+        what,
+        text,
+        bad,
+        at,
+    }
+}
+
+fn bed_gap(snap: &Snapshot) -> Option<Gap> {
+    let b = &snap.report.beds;
+    let (have, need) = (b.have(), b.need());
+    let at = snap.spots.free_bed;
+    if have < need {
+        return Some(gap(
+            FixKind::Beds,
+            format!("Beds short: {have} for {need}"),
+            true,
+            at,
+        ));
+    }
+    let wanted = need + spare(b.people);
+    if have < wanted {
+        return Some(gap(
+            FixKind::Beds,
+            format!("Beds {have}/{wanted}, no spare"),
+            false,
+            at,
+        ));
+    }
+    let d = snap.districts.iter().find(|d| d.have < d.need)?;
+    Some(gap(
+        FixKind::Beds,
+        format!("{} beds {}/{}", d.name, d.have, d.need),
+        false,
+        at,
+    ))
+}
+
+fn days_gap(what: FixKind, name: &str, row_: &sim::StockRow, at: Option<Pos>) -> Option<Gap> {
+    let d = row_.days_left?;
+    (d < FOOD_WARN_DAYS).then(|| {
+        gap(
+            what,
+            format!("{name} lasts {d} days"),
+            d < FOOD_BAD_DAYS,
+            at,
+        )
+    })
+}
+
+fn seat_gap(report: &NeedsReport) -> Option<Gap> {
+    let s = &report.seats;
+    let have = s.have?;
+    (have < s.peak_eaters).then(|| {
+        gap(
+            FixKind::Seats,
+            format!("Seats {have}/{}", s.peak_eaters),
+            false,
+            None,
+        )
+    })
+}
+
+fn starved_gap(snap: &Snapshot) -> Option<Gap> {
+    let &(kind, at) = snap.spots.starved.first()?;
+    Some(gap(
+        FixKind::Workshop,
+        format!("{kind:?} has orders but no input"),
+        false,
+        Some(at),
+    ))
+}
+
+fn store_gap(snap: &Snapshot) -> Option<Gap> {
+    let s = snap
+        .report
+        .stores
+        .iter()
+        .find(|s| s.tiles > 0 && s.fill_percent >= FILL_BAD)?;
+    let (name, at) = match s.tier {
+        StoreTier::Stockpile => ("Stockpile", snap.spots.stockpile),
+        StoreTier::Warehouse => ("Warehouse", snap.spots.warehouse),
+        StoreTier::Vault => ("Vault", snap.spots.vault),
+    };
+    Some(gap(
+        FixKind::Store,
+        format!("{name} {}% full", s.fill_percent),
+        true,
+        at,
+    ))
+}
+
+fn power_gap(report: &NeedsReport) -> Option<Gap> {
+    let p = report.machines.worst_power_percent?;
+    (p < POWER_WARN).then(|| gap(FixKind::Power, format!("Power {p}%"), p < POWER_BAD, None))
+}
+
+fn water_gap(snap: &Snapshot) -> Option<Gap> {
+    let w = &snap.report.machines.water;
+    let at = snap.spots.pump;
+    if !w.in_reach {
+        return Some(gap(
+            FixKind::Water,
+            "No water in reach".to_string(),
+            true,
+            at,
+        ));
+    }
+    (w.pumps_running < w.pumps).then(|| {
+        gap(
+            FixKind::Water,
+            format!("Water {}/{} pumps", w.pumps_running, w.pumps),
+            false,
+            at,
+        )
+    })
+}
+
+/// Every need not met, one gap a kind, from the snapshot. Clothes come
+/// from the world, which counts them without a report.
+pub fn gaps(snap: &Snapshot) -> Vec<Gap> {
+    let r = &snap.report;
+    [
+        bed_gap(snap),
+        days_gap(FixKind::Food, "Food", &r.food, snap.spots.stockpile),
+        days_gap(FixKind::Drink, "Drink", &r.drink, snap.spots.stockpile),
+        seat_gap(r),
+        starved_gap(snap),
+        store_gap(snap),
+        power_gap(r),
+        water_gap(snap),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }

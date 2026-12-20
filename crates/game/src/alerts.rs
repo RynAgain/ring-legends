@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use sim::{CitizenId, Death, Event, LifeStage, Need, Pos, Stage, World};
+use sim::{AutoPart, CitizenId, Death, Event, LifeStage, Need, Pos, Stage, World};
+
+use crate::planner;
 
 /// Ticks a death stays on the list.
 pub const DEATH_SHOWN: u64 = 1_500;
@@ -76,10 +78,69 @@ pub enum Kind {
     /// Food or drink running low.
     Supplies,
     Idle,
+    /// Not enough beds.
+    NoBeds,
+    /// Food stock lasts too few days.
+    FoodDays,
+    /// Drink stock lasts too few days.
+    DrinkDays,
+    /// Fewer seats than eaters.
+    SeatsShort,
+    /// A workshop with orders and no input.
+    Starved,
+    /// A store nearly full.
+    StoreFull,
+    /// Machines short of power.
+    PowerShort,
+    /// No water in reach, or pumps stopped.
+    WaterShort,
+    /// Citizens in tattered clothes.
+    Ragged,
+}
+
+/// Which fix a policy alert asks for, for the fix buttons to fill in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixKind {
+    Beds,
+    Food,
+    Drink,
+    Seats,
+    Workshop,
+    Store,
+    Power,
+    Water,
+    Clothes,
+}
+
+impl FixKind {
+    pub fn alert_kind(self) -> Kind {
+        match self {
+            FixKind::Beds => Kind::NoBeds,
+            FixKind::Food => Kind::FoodDays,
+            FixKind::Drink => Kind::DrinkDays,
+            FixKind::Seats => Kind::SeatsShort,
+            FixKind::Workshop => Kind::Starved,
+            FixKind::Store => Kind::StoreFull,
+            FixKind::Power => Kind::PowerShort,
+            FixKind::Water => Kind::WaterShort,
+            FixKind::Clothes => Kind::Ragged,
+        }
+    }
+
+    /// The auto fort part that works on this.
+    fn part(self) -> AutoPart {
+        match self {
+            FixKind::Beds | FixKind::Seats | FixKind::Store => AutoPart::Layout,
+            FixKind::Food | FixKind::Drink => AutoPart::Food,
+            FixKind::Workshop => AutoPart::Production,
+            FixKind::Power | FixKind::Water => AutoPart::Machines,
+            FixKind::Clothes => AutoPart::Clothing,
+        }
+    }
 }
 
 impl Kind {
-    pub const ALL: [Kind; 25] = [
+    pub const ALL: [Kind; 34] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::Siege,
@@ -105,6 +166,15 @@ impl Kind {
         Kind::Needs,
         Kind::Supplies,
         Kind::Idle,
+        Kind::NoBeds,
+        Kind::FoodDays,
+        Kind::DrinkDays,
+        Kind::SeatsShort,
+        Kind::Starved,
+        Kind::StoreFull,
+        Kind::PowerShort,
+        Kind::WaterShort,
+        Kind::Ragged,
     ];
 
     /// Urgent kinds: the loud look, and a pause setting. A death is never
@@ -145,6 +215,15 @@ impl Kind {
             Kind::Needs => "Needs",
             Kind::Supplies => "Supplies",
             Kind::Idle => "Idle citizens",
+            Kind::NoBeds => "Beds short",
+            Kind::FoodDays => "Food days low",
+            Kind::DrinkDays => "Drink days low",
+            Kind::SeatsShort => "Seats short",
+            Kind::Starved => "Workshop starved",
+            Kind::StoreFull => "Store full",
+            Kind::PowerShort => "Power short",
+            Kind::WaterShort => "Water short",
+            Kind::Ragged => "Tattered clothes",
         }
     }
 
@@ -245,6 +324,10 @@ pub struct Alert {
     pub at: Option<Pos>,
     pub urgent: bool,
     pub kind: Kind,
+    /// What the Fix button asks for, on a policy alert.
+    pub fix: Option<FixKind>,
+    /// The auto fort is working on it, so the alert only says so.
+    pub auto: bool,
     /// Tells apart alerts of one kind (which need, food or drink).
     sub: u8,
 }
@@ -284,6 +367,10 @@ pub struct Watch {
     active: BTreeSet<(Kind, u8, bool)>,
     settings: Settings,
     pause_for: Option<Kind>,
+    /// The tick of the last read of the planner's report.
+    policy_seen: Option<u64>,
+    /// Alerts for unmet policy, rebuilt with that read.
+    policy: Vec<Alert>,
 }
 
 impl Watch {
@@ -327,9 +414,33 @@ impl Watch {
                 self.idle_since.entry(id).or_insert(now);
             }
         }
+        if self
+            .policy_seen
+            .is_none_or(|t| now < t || now - t >= planner::REFRESH_TICKS)
+        {
+            self.look_at_policy(world);
+        }
         if now.is_multiple_of(LOG_EVERY) {
             self.log_new_states(world);
         }
+    }
+
+    /// Reads the planner's report and builds the alerts for what the
+    /// colony fails to meet. Once a planner refresh, not every frame.
+    fn look_at_policy(&mut self, world: &World) {
+        let snap = planner::Snapshot::take(world);
+        let mut out: Vec<Alert> = planner::gaps(&snap)
+            .into_iter()
+            .map(|g| policy_alert(world, g.what, g.text, g.bad, g.at))
+            .collect();
+        let ragged = world.tattered_count();
+        if ragged > 0 {
+            let bad = ragged * 4 >= world.citizens().len();
+            let text = format!("{} in tattered clothes", citizens(ragged));
+            out.push(policy_alert(world, FixKind::Clothes, text, bad, None));
+        }
+        self.policy = out;
+        self.policy_seen = Some(snap.tick);
     }
 
     /// Puts each event that makes news on the banner and in the log, and
@@ -393,6 +504,8 @@ impl Watch {
             at: r.at,
             urgent: true,
             kind: r.kind,
+            fix: None,
+            auto: false,
             sub: 0,
         };
         for r in self.recent.iter().rev() {
@@ -413,6 +526,8 @@ impl Watch {
                 at: None,
                 urgent: true,
                 kind: Kind::Death,
+                fix: None,
+                auto: false,
                 sub: 0,
             });
         }
@@ -430,6 +545,8 @@ impl Watch {
                         at: Some(at),
                         urgent,
                         kind: Kind::Needs,
+                        fix: None,
+                        auto: false,
                         sub: i as u8,
                     });
                 }
@@ -442,12 +559,18 @@ impl Watch {
         {
             let left: u32 = need.relief().iter().map(|&m| world.stock(m)).sum();
             let watered = need == Need::Thirst && world.water_in_reach();
-            if people > 0 && !watered && left < people * LOW_PER_CITIZEN {
+            let days_say = self
+                .policy
+                .iter()
+                .any(|a| a.kind == [Kind::FoodDays, Kind::DrinkDays][i]);
+            if people > 0 && !watered && !days_say && left < people * LOW_PER_CITIZEN {
                 out.push(Alert {
                     text: format!("{what} is running low: {left} left"),
                     at: None,
                     urgent: left == 0,
                     kind: Kind::Supplies,
+                    fix: None,
+                    auto: false,
                     sub: i as u8,
                 });
             }
@@ -467,10 +590,40 @@ impl Watch {
                 at: Some(at),
                 urgent: false,
                 kind: Kind::Idle,
+                fix: None,
+                auto: false,
                 sub: 0,
             });
         }
+        out.extend(
+            self.policy
+                .iter()
+                .filter(|a| self.settings.shows(a.kind))
+                .cloned(),
+        );
         out
+    }
+}
+
+/// Level of an auto fort part from which it takes over a need.
+const AUTO_TAKES_OVER: u8 = 2;
+
+/// An alert for a need not met. With the matching auto fort part at
+/// [`AUTO_TAKES_OVER`] or more it only says the auto fort is on it.
+fn policy_alert(world: &World, fix: FixKind, text: String, bad: bool, at: Option<Pos>) -> Alert {
+    let auto = world.auto_level(fix.part()) >= AUTO_TAKES_OVER;
+    Alert {
+        text: if auto {
+            format!("{text}: auto fort is on it")
+        } else {
+            text
+        },
+        at,
+        urgent: bad && !auto,
+        kind: fix.alert_kind(),
+        fix: (!auto).then_some(fix),
+        auto,
+        sub: 0,
     }
 }
 
