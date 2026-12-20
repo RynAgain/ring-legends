@@ -121,6 +121,7 @@ fn legends(atlas: &Atlas) -> String {
             Holder::Person(p) => format!("held by {}", atlas.people.get(p).name()),
             Holder::Place(p) => format!("kept in {}", atlas.settlements[usize::from(p)].name),
             Holder::Lost => "lost".to_string(),
+            Holder::Colony => "kept by the colony".to_string(),
         };
         let _ = writeln!(
             out,

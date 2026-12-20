@@ -439,6 +439,9 @@ impl World {
         let survivors = band.gone.len() as u16;
         band.army.set_plan(ArmyPlan::Home);
         self.war_battle(band.from, band.size, survivors, band.loot);
+        if usize::from(survivors) < usize::from(band.size) {
+            self.add_to_legend(crate::Feat::Raid);
+        }
         if band.sneak.is_none() {
             self.chronicle(Happened::RaidLeft {
                 from: band.from,

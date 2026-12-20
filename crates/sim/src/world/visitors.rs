@@ -12,8 +12,8 @@ use super::tavern::REVEL_TICKS;
 use super::travel::MIGRANT_STANDING;
 use crate::atlas::hash;
 use crate::{
-    Event, Folk, HISTORY_BOOK_ENTRIES, Home, Knowledge, Medium, Party, PersonId, Pos, Purpose, Rng,
-    SettlementId, Subject, VisitorKind, unit_value,
+    Arrival, Event, Folk, HISTORY_BOOK_ENTRIES, Home, Knowledge, Medium, Party, PersonId, Pos,
+    Purpose, Rng, SettlementId, Subject, VisitorKind, unit_value,
 };
 
 /// Days guests stay once let in.
@@ -32,6 +32,8 @@ const SHOW_SALT: u64 = 0x510e_527f_ade6_82d2;
 const BOOK_SALT: u64 = 0x78dd_e6e4_6cb2_9bd3;
 /// What a scholar asks for a book, per thing it tells, in goods value.
 const BOOK_PRICE: u64 = 8;
+/// What a scholar asks for an artifact, in goods value.
+const ARTIFACT_PRICE: u64 = 60;
 
 /// Guests lodging at the tavern.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -57,6 +59,8 @@ pub struct BookOffer {
     pub price: u64,
     /// The book of the home town's library this is a copy of.
     pub copy_of: Option<crate::BookId>,
+    /// The artifact of the lore this offer is, instead of a book.
+    pub artifact: Option<u16>,
 }
 
 impl World {
@@ -207,6 +211,7 @@ impl World {
                 contents: vec![Knowledge::Map(town)],
                 price: 0,
                 copy_of: None,
+                artifact: None,
             });
         }
         let of_realm: Vec<u32> = self
@@ -237,6 +242,7 @@ impl World {
                     .collect(),
                 price: 0,
                 copy_of: None,
+                artifact: None,
             });
         }
         offers.extend(library);
@@ -244,6 +250,25 @@ impl World {
             if rng.chance(0.5) {
                 offer.price = BOOK_PRICE * offer.contents.len() as u64;
             }
+        }
+        if let Some(artifact) = self.scholar_artifact(party.from, &mut rng)
+            && rng.chance(0.5)
+        {
+            let name = &self.people.lore.artifacts[usize::from(artifact)].name;
+            let price = if rng.chance(0.5) { ARTIFACT_PRICE } else { 0 };
+            offers.insert(
+                0,
+                BookOffer {
+                    title: name.clone(),
+                    author: None,
+                    medium: Medium::Scroll,
+                    language,
+                    contents: Vec::new(),
+                    price,
+                    copy_of: None,
+                    artifact: Some(artifact),
+                },
+            );
         }
         offers.truncate(2);
         offers
@@ -272,6 +297,7 @@ impl World {
             contents: book.contents.clone(),
             price: 0,
             copy_of: Some(id),
+            artifact: None,
         })
     }
 
@@ -318,6 +344,15 @@ impl World {
             left = left.saturating_sub(u64::from(units) * value);
         }
         self.goods_version += 1;
+        if let Some(artifact) = offer.artifact {
+            let how = if price > 0 {
+                Arrival::Trade
+            } else {
+                Arrival::Gift
+            };
+            self.bring_artifact(spot, artifact, how);
+            return;
+        }
         if let Some(from) = offer.copy_of
             && self.copy_book(spot, from, None, u8::MAX).is_some()
         {

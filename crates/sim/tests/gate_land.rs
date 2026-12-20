@@ -571,7 +571,7 @@ fn artifact_holders_are_real_and_goals_and_grudges_are_capped() {
                     assert!(usize::from(s) < atlas.settlements.len());
                     assert!(!lore.is_ruin(s), "a ruin holds a great work");
                 }
-                Holder::Lost => {}
+                Holder::Lost | Holder::Colony => {}
             }
         }
         assert!(lore.grudges.len() <= 64);

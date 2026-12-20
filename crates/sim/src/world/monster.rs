@@ -711,6 +711,7 @@ impl World {
             if let MonsterBreed::Megabeast(b) = m.breed {
                 self.people.lore.beasts[usize::from(b)].slain = Some(self.people.year);
                 self.chronicle(Happened::BeastSlain { beast: b });
+                self.add_to_legend(crate::Feat::Beast);
             }
         }
     }

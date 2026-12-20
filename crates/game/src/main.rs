@@ -5437,6 +5437,26 @@ fn life_news(world: &World, e: &Event) -> Option<String> {
                 }
             )
         }
+        Event::ArtifactArrived { at, how, .. } => {
+            let how = match how {
+                sim::Arrival::Gift => "was given to the colony",
+                sim::Arrival::Trade => "was bought for the colony",
+                sim::Arrival::Loot => "was taken from a fallen raider",
+                sim::Arrival::Ruin => "was found in a ruin",
+            };
+            format!("An unidentified artifact {how} {}", place(at))
+        }
+        Event::InspirationStruck { material, .. } => format!(
+            "A craftsman is struck by inspiration and asks for {}",
+            render::material_name(material)
+        ),
+        Event::InspirationPassed { artifact, .. } => match artifact {
+            Some(a) => format!(
+                "A strange mood ended in a masterwork, {}",
+                world.people().lore.artifacts[usize::from(a)].name
+            ),
+            None => "A strange mood passed with no masterwork made".to_string(),
+        },
         Event::VisitTurnedAway { from, kind, count } => format!(
             "{count} {} from {} went home without a stay",
             if count == 1 {

@@ -67,6 +67,10 @@ pub enum ThoughtKind {
     Forsaken,
     DemandMet,
     DemandFailed,
+    /// Made a named masterwork in a strange mood.
+    Inspired,
+    /// An inspiration passed for want of the material it asked.
+    InspirationLost,
     Revelled,
     /// Read in a library; the number is how good the library is.
     Read(i8),
@@ -137,6 +141,8 @@ impl ThoughtKind {
             ThoughtKind::Forsaken => -2,
             ThoughtKind::DemandMet => 5,
             ThoughtKind::DemandFailed => -8,
+            ThoughtKind::Inspired => 10,
+            ThoughtKind::InspirationLost => -6,
             ThoughtKind::Revelled => 2,
             ThoughtKind::Read(n) => i32::from(n),
             ThoughtKind::NothingToRead => -1,
@@ -178,6 +184,8 @@ impl ThoughtKind {
             ThoughtKind::KinDied | ThoughtKind::KinBuried => 10 * DAY_TICKS,
             ThoughtKind::DemandMet => 4 * DAY_TICKS,
             ThoughtKind::DemandFailed => 6 * DAY_TICKS,
+            ThoughtKind::Inspired => 8 * DAY_TICKS,
+            ThoughtKind::InspirationLost => 4 * DAY_TICKS,
             ThoughtKind::GuildhallBuilt => 4 * DAY_TICKS,
             ThoughtKind::GuildSlighted => 6 * DAY_TICKS,
             ThoughtKind::RivalNearby => 2 * BOND_PERIOD,
@@ -218,6 +226,8 @@ impl ThoughtKind {
             ThoughtKind::Forsaken => "forsaken by their god",
             ThoughtKind::DemandMet => "pleased the colony met a demand",
             ThoughtKind::DemandFailed => "insulted that a demand went unmet",
+            ThoughtKind::Inspired => "proud of a masterwork made in a fever of inspiration",
+            ThoughtKind::InspirationLost => "bitter that an inspiration found no material",
             ThoughtKind::Revelled => "had a night at the tavern",
             ThoughtKind::Read(_) => "enjoyed reading in the library",
             ThoughtKind::NothingToRead => "has nothing to read",

@@ -115,6 +115,7 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::ArtifactLost { .. }
         | Happened::ArtifactPassed { .. }
         | Happened::ArtifactKept { .. }
+        | Happened::ArtifactColony { .. }
         | Happened::MasterworkMade { .. }
         | Happened::BookWritten { .. }
         | Happened::BookCopied { .. }
@@ -820,6 +821,7 @@ fn artifact_head(names: &Names, id: u16) -> Vec<Row> {
         Holder::Person(p) => vec![plain("Held by"), person_link(names, p), plain(".")],
         Holder::Place(p) => vec![plain("Kept in"), place_link(names, p), plain(".")],
         Holder::Lost => vec![plain("Lost.")],
+        Holder::Colony => vec![plain("Kept by the colony.")],
     });
     rows
 }

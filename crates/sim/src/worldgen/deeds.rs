@@ -27,7 +27,7 @@ const HUNT_YEARS: i32 = 4;
 /// Years a ruin lies empty before anyone comes back.
 const RUIN_WAIT: i32 = 8;
 const MOST_GRUDGES: usize = 64;
-const EPITHETS: [&str; 12] = [
+pub(crate) const EPITHETS: [&str; 12] = [
     "Silver", "Winter", "Ember", "Oath", "Dawn", "Hollow", "Thorn", "Iron", "Star", "Ash", "Grief",
     "Moon",
 ];

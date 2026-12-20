@@ -10,6 +10,7 @@
 use std::hash::{Hash, Hasher};
 
 use crate::ItemKind;
+use crate::lore::{Arrival, Feat};
 use crate::people::{Person, PersonId, Register, Sex};
 use crate::settlement::{Faction, FactionId, Settlement, SettlementId, SettlementKind};
 use crate::treaty::TreatyKind;
@@ -276,6 +277,11 @@ pub enum Happened {
         old: PersonId,
         at: SettlementId,
     },
+    /// Something that came of an artifact in the colony.
+    ArtifactColony {
+        artifact: u16,
+        act: ArtifactAct,
+    },
     /// A megabeast took a lair.
     BeastWoke {
         beast: u16,
@@ -321,6 +327,18 @@ pub enum Happened {
         place: SettlementId,
         book: u32,
     },
+}
+
+/// What happened to an artifact in the colony.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum ArtifactAct {
+    Arrived(crate::Arrival),
+    /// The colony did a feat while it was kept.
+    Feat(crate::Feat),
+    /// A scholar studied it and learned what it is.
+    Studied(PersonId),
+    /// A colonist in a strange mood made it.
+    Forged(PersonId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -526,6 +544,11 @@ impl Happened {
                 old,
                 at,
             } => artifact(a) || person(old) || place(at),
+            Happened::ArtifactColony { artifact: a, act } => {
+                artifact(a)
+                    || who == Subject::Colony
+                    || matches!(act, ArtifactAct::Studied(p) | ArtifactAct::Forged(p) if person(p))
+            }
             Happened::BeastWoke { beast } => who == Subject::Beast(beast),
             Happened::BeastSlain { beast } => {
                 who == Subject::Colony || who == Subject::Beast(beast)
@@ -655,6 +678,16 @@ impl Happened {
             }
             Happened::ArtifactKept { artifact, old, at } => {
                 vec![Artifact(artifact), Person(old), Place(at)]
+            }
+            Happened::ArtifactColony { artifact, act } => {
+                let who = match act {
+                    ArtifactAct::Studied(p) | ArtifactAct::Forged(p) => Some(Person(p)),
+                    _ => None,
+                };
+                [Artifact(artifact), Colony]
+                    .into_iter()
+                    .chain(who)
+                    .collect()
             }
             Happened::BeastWoke { beast } => vec![Subject::Beast(beast)],
             Happened::BeastSlain { beast } => vec![Colony, Subject::Beast(beast)],
@@ -1251,6 +1284,37 @@ impl Entry {
                     .text("to")
                     .place(names, at)
                     .text(".")
+            }
+            Happened::ArtifactColony { artifact, act } => {
+                let a = &names.people.lore.artifacts[usize::from(artifact)];
+                let line = line.link(a.name.clone(), Subject::Artifact(artifact));
+                let colony = |line: Line, words: &str| {
+                    line.text(words)
+                        .link("the colony", Subject::Colony)
+                        .text(".")
+                };
+                match act {
+                    ArtifactAct::Arrived(Arrival::Gift) => colony(line, "was given to"),
+                    ArtifactAct::Arrived(Arrival::Trade) => colony(line, "was sold to"),
+                    ArtifactAct::Arrived(Arrival::Loot) => {
+                        colony(line, "was taken from a fallen raider by")
+                    }
+                    ArtifactAct::Arrived(Arrival::Ruin) => colony(line, "was found in a ruin by"),
+                    ArtifactAct::Feat(Feat::Raid) => {
+                        colony(line, "grew in fame when a raid was beaten by")
+                    }
+                    ArtifactAct::Feat(Feat::Beast) => {
+                        colony(line, "grew in fame when a megabeast was slain by")
+                    }
+                    ArtifactAct::Studied(p) => line
+                        .text("was studied and named by")
+                        .person(names, p, None)
+                        .text("."),
+                    ArtifactAct::Forged(p) => line
+                        .text("was made by")
+                        .person(names, p, None)
+                        .text("in a strange mood."),
+                }
             }
             Happened::BeastWoke { beast } => {
                 let b = &names.people.lore.beasts[usize::from(beast)];
