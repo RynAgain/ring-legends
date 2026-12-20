@@ -363,7 +363,7 @@ impl World {
 
     pub(super) fn hash_justice(&self, h: &mut super::Fnv) {
         for c in &self.crimes {
-            h.write(u64::from(c.id) << 8 | c.kind as u64);
+            h.write(super::pack(&[(u64::from(c.id), 8), (c.kind as u64, 0)]));
             h.write(c.tick);
             h.pos(c.at);
             h.write(u64::from(c.culprit.index()));
@@ -681,5 +681,290 @@ mod tests {
         let loaded = World::load_bytes(&w.save_bytes()).unwrap();
         assert_eq!(loaded.crimes, w.crimes);
         assert_eq!(loaded.state_hash(), w.state_hash());
+    }
+
+    mod pinned {
+        use super::*;
+        use crate::world::testkit::{self, Z as HZ, hall};
+
+        fn at(w: &mut World, x: i32, y: i32) -> CitizenId {
+            testkit::citizen(w, x, y)
+        }
+
+        fn stock(w: &mut World, x: i32, y: i32) -> Pos {
+            let p = Pos::new(x, y, HZ);
+            w.submit(Command::AddGoods {
+                at: p,
+                material: crate::material::WOOD,
+                amount: 5,
+            });
+            w.submit(Command::SetStockpile {
+                area: Area::new(p, p),
+                on: true,
+            });
+            w.step();
+            p
+        }
+
+        #[test]
+        fn names_and_fate_codes_are_pinned() {
+            assert_eq!(CrimeKind::Theft.name(), "Theft");
+            assert_eq!(CrimeKind::Assault.name(), "Assault");
+            assert_eq!(Fate::Jailed(5).code(), 15);
+            assert_eq!(Fate::Exiled.code(), 1);
+            assert_eq!(Fate::Pardoned.code(), 2);
+            assert_eq!(Fate::Gone.code(), 3);
+        }
+
+        #[test]
+        fn crimes_lists_what_was_written_down() {
+            let mut w = hall();
+            let a = at(&mut w, 10, 10);
+            assert!(w.crimes().is_empty());
+            w.commit_crime(CrimeKind::Theft, a, None);
+            assert_eq!(w.crimes().len(), 1);
+            assert_eq!(w.crimes()[0].culprit, a);
+        }
+
+        #[test]
+        fn witnesses_stand_within_range_on_the_same_level() {
+            let mut w = hall();
+            let a = at(&mut w, 14, 5);
+            for (x, y) in [(14 + 12, 5), (14, 5 + 10), (14 - 12, 5), (14 + 12, 5 + 10)] {
+                at(&mut w, x, y);
+            }
+            for (x, y) in [(14 + 13, 5), (14 - 13, 5), (14 + 13, 5 + 11)] {
+                at(&mut w, x, y);
+            }
+            w.add_citizen(Pos::new(14, 5, HZ + 1), None);
+            w.commit_crime(CrimeKind::Theft, a, None);
+            assert_eq!(w.crimes[0].witnesses.len(), 4);
+            assert_eq!(WITNESS_RANGE, 12);
+        }
+
+        #[test]
+        fn crime_ids_count_up_and_old_settled_ones_go_first() {
+            let mut w = hall();
+            let a = at(&mut w, 10, 10);
+            for _ in 0..MAX_CRIMES {
+                w.commit_crime(CrimeKind::Theft, a, None);
+            }
+            assert_eq!(w.crimes.len(), MAX_CRIMES);
+            assert!(w.crimes.iter().enumerate().all(|(i, c)| c.id == i as u32));
+            w.crimes[1].fate = Some(Fate::Pardoned);
+            w.commit_crime(CrimeKind::Theft, a, None);
+            assert_eq!(w.crimes.len(), MAX_CRIMES);
+            assert_eq!(w.crimes[0].id, 0);
+            assert_eq!(w.crimes[1].id, 2);
+            assert_eq!(w.crimes[MAX_CRIMES - 1].id, MAX_CRIMES as u32);
+        }
+
+        fn thief_takes_from(piles: &[(i32, i32)]) -> Option<(i32, i32)> {
+            let mut w = hall();
+            let t = at(&mut w, 10, 11);
+            let ps: Vec<Pos> = piles
+                .iter()
+                .map(|&(dx, dy)| stock(&mut w, 10 + dx, 11 + dy))
+                .collect();
+            let version = w.goods_version;
+            w.steal(t);
+            let taken = ps
+                .iter()
+                .position(|p| w.piles.get(p).is_none_or(|q| q.amount == 4));
+            if taken.is_some() {
+                assert_eq!(w.goods_version, version + 1);
+                assert_eq!(w.crimes.len(), 1);
+            } else {
+                assert!(w.crimes.is_empty());
+            }
+            taken.map(|i| piles[i])
+        }
+
+        #[test]
+        fn thieves_take_from_the_nearest_pile_in_reach() {
+            assert_eq!(thief_takes_from(&[(3, 0), (0, -7)]), Some((3, 0)));
+            assert_eq!(thief_takes_from(&[(5, 0), (-7, 0)]), Some((5, 0)));
+            assert_eq!(thief_takes_from(&[(0, 4), (0, -9)]), Some((0, 4)));
+            assert_eq!(thief_takes_from(&[(10, 0)]), Some((10, 0)));
+            assert_eq!(thief_takes_from(&[(0, -10)]), Some((0, -10)));
+            assert_eq!(thief_takes_from(&[(11, 0)]), None);
+            assert_eq!(thief_takes_from(&[(0, -11)]), None);
+        }
+
+        #[test]
+        fn thieves_skip_piles_outside_the_stockpile_or_reserved_or_upstairs() {
+            let mut w = hall();
+            let t = at(&mut w, 10, 10);
+            let loose = Pos::new(11, 10, HZ);
+            w.submit(Command::AddGoods {
+                at: loose,
+                material: crate::material::WOOD,
+                amount: 5,
+            });
+            w.step();
+            w.steal(t);
+            assert!(w.crimes.is_empty());
+            let held = stock(&mut w, 12, 10);
+            let reserved = w.piles[&held].amount;
+            w.piles.get_mut(&held).expect("pile").reserved = reserved;
+            w.steal(t);
+            assert!(w.crimes.is_empty());
+            let up = Pos::new(10, 11, HZ + 1);
+            w.map.set(
+                up,
+                crate::Tile::new(crate::material::STONE, crate::Shape::Floor),
+            );
+            w.submit(Command::AddGoods {
+                at: up,
+                material: crate::material::WOOD,
+                amount: 5,
+            });
+            w.submit(Command::SetStockpile {
+                area: Area::new(up, up),
+                on: true,
+            });
+            w.step();
+            w.steal(t);
+            assert!(w.crimes.is_empty());
+        }
+
+        fn victim_of(others: &[(i32, i32)]) -> Option<usize> {
+            let mut w = hall();
+            let t = at(&mut w, 10, 10);
+            let ids: Vec<CitizenId> = others.iter().map(|&(x, y)| at(&mut w, x, y)).collect();
+            if !w.strike_nearest(t) {
+                assert!(w.crimes.is_empty());
+                return None;
+            }
+            let name = w.crimes[0].victim.clone();
+            ids.iter().position(|&id| name == Some(w.name_of(id)))
+        }
+
+        #[test]
+        fn blows_land_on_the_nearest_within_three() {
+            assert_eq!(victim_of(&[(12, 10), (7, 10)]), Some(0));
+            assert_eq!(victim_of(&[(10, 12), (10, 7)]), Some(0));
+            assert_eq!(victim_of(&[(13, 10), (11, 11)]), Some(1));
+            assert_eq!(victim_of(&[(13, 10)]), Some(0));
+            assert_eq!(victim_of(&[(10, 13)]), Some(0));
+            assert_eq!(victim_of(&[(14, 10)]), None);
+            assert_eq!(victim_of(&[(10, 14)]), None);
+            let mut w = hall();
+            let t = at(&mut w, 10, 10);
+            w.add_citizen(Pos::new(10, 10, HZ + 1), None);
+            assert!(!w.strike_nearest(t));
+        }
+
+        #[test]
+        fn investigation_adds_a_pass_for_each_witness() {
+            let mut w = hall();
+            let (a, b) = (at(&mut w, 10, 10), at(&mut w, 11, 10));
+            w.commit_crime(CrimeKind::Theft, a, None);
+            w.crimes[0].witnesses = vec!["A".into(), "B".into()];
+            w.commit_crime(CrimeKind::Theft, a, None);
+            w.crimes[1].witnesses.clear();
+            w.posts[Post::Sheriff.code()] = Some(b);
+            w.tick = 17;
+            w.update_justice();
+            assert_eq!(w.crimes[0].progress, JUSTICE_PERIOD * 3);
+            assert_eq!(w.crimes[1].progress, JUSTICE_PERIOD);
+        }
+
+        #[test]
+        fn a_solved_assault_is_chronicled_but_theft_is_not() {
+            let mut w = hall();
+            let folk = testkit::folk(&mut w, 2);
+            let (a, b) = (folk[0].0, folk[1].0);
+            w.posts[Post::Sheriff.code()] = Some(b);
+            w.commit_crime(CrimeKind::Theft, a, None);
+            w.crimes[0].progress = INVESTIGATE_TICKS;
+            let before = w.people.history.len();
+            w.tick = 17;
+            w.update_justice();
+            assert!(w.crimes[0].solved);
+            assert_eq!(w.people.history.len(), before);
+            w.commit_crime(CrimeKind::Assault, a, Some(b));
+            w.crimes[1].progress = INVESTIGATE_TICKS;
+            w.update_justice();
+            assert_eq!(w.people.history.len(), before + 1);
+        }
+
+        #[test]
+        fn jail_and_exile_do_their_bookkeeping() {
+            let mut w = hall();
+            let folk = testkit::folk(&mut w, 2);
+            let (a, b) = (folk[0].0, folk[1].0);
+            let cell = Pos::new(30, 10, HZ);
+            w.submit(Command::SetZone {
+                area: Area::new(cell, cell),
+                zone: Some(ZoneKind::Jail),
+            });
+            w.step();
+            w.posts[Post::Sheriff.code()] = Some(b);
+            w.commit_crime(CrimeKind::Theft, a, None);
+            w.crimes[0].solved = true;
+            w.sentence(0, Verdict::Jail(2));
+            let j = w.citizens.get(a).expect("live").jail.expect("jailed");
+            assert_eq!(j.until, w.tick + 2 * DAY_TICKS);
+            let reach = w.reach_version;
+            let history = w.people.history.len();
+            w.commit_crime(CrimeKind::Theft, b, None);
+            w.crimes[1].solved = true;
+            w.sentence(1, Verdict::Exile);
+            assert_eq!(w.reach_version, reach + 1);
+            assert_eq!(w.people.history.len(), history + 1);
+            assert_eq!(w.exiled.len(), 1);
+        }
+
+        #[test]
+        fn prisoners_walk_back_to_the_cell_or_are_let_go() {
+            let mut w = hall();
+            let a = at(&mut w, 10, 10);
+            let cell = Pos::new(20, 10, HZ);
+            let jail = Jail {
+                cell,
+                until: 99999,
+                crime: 0,
+            };
+            w.citizens.get_mut(a).expect("live").jail = Some(jail);
+            w.work_jail(a);
+            let path = &w.citizens.get(a).expect("live").path;
+            assert!(path.contains(&cell));
+            assert!(w.citizens.get(a).expect("live").jail.is_some());
+            w.citizens.get_mut(a).expect("live").pos = cell;
+            w.citizens.get_mut(a).expect("live").path.clear();
+            w.work_jail(a);
+            assert!(w.citizens.get(a).expect("live").path.is_empty());
+            assert!(w.citizens.get(a).expect("live").jail.is_some());
+            let walled = Pos::new(45, 10, HZ);
+            let c = w.citizens.get_mut(a).expect("live");
+            c.pos = Pos::new(10, 10, HZ);
+            c.jail = Some(Jail {
+                cell: walled,
+                ..jail
+            });
+            w.work_jail(a);
+            assert!(w.citizens.get(a).expect("live").jail.is_none());
+            assert!(w.events.iter().any(|e| matches!(e, Event::Released { .. })));
+        }
+
+        #[test]
+        fn the_crime_hash_tells_ids_and_kinds_apart() {
+            let hash = |id: u32, kind: CrimeKind| {
+                let mut w = hall();
+                let a = at(&mut w, 10, 10);
+                w.commit_crime(kind, a, None);
+                w.crimes[0].id = id;
+                let mut h = crate::world::Fnv::new();
+                w.hash_justice(&mut h);
+                h.finish()
+            };
+            assert_ne!(hash(1, CrimeKind::Theft), hash(0, CrimeKind::Assault));
+            assert_ne!(hash(0, CrimeKind::Theft), hash(0, CrimeKind::Assault));
+            assert_ne!(hash(0, CrimeKind::Theft), hash(1, CrimeKind::Theft));
+            let mut h = crate::world::Fnv::new();
+            hall().hash_justice(&mut h);
+            assert_ne!(h.finish(), crate::world::Fnv::new().finish());
+        }
     }
 }
