@@ -261,3 +261,92 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DAYS_PER_YEAR;
+    use crate::world::testkit::{Z, hall};
+
+    fn sky(temperature: i8, rain: u8) -> (String, String) {
+        let mut w = hall();
+        w.world_map.climate = Some(Climate { temperature, rain });
+        let mut degrees = String::new();
+        let mut skies = String::new();
+        for day in 0..DAYS_PER_YEAR {
+            w.tick = u64::from(day) * DAY_TICKS;
+            degrees.push_str(&format!("{},", w.temperature().expect("climate")));
+            skies.push(match w.weather() {
+                Weather::Clear => 'c',
+                Weather::Rain => 'r',
+                Weather::Snow => 's',
+                Weather::Storm => 't',
+            });
+        }
+        (degrees, skies)
+    }
+
+    const WARM_DEGREES: &str = "14,14,12,9,6,7,11,14,6,9,13,9,10,6,14,7,10,7,8,6,18,23,20,19,23,17,24,19,23,18,17,20,24,16,24,24,20,18,16,21,9,9,13,7,6,9,14,14,7,7,10,12,6,8,10,11,9,9,13,13,-3,1,-4,-3,-5,1,-3,-4,-5,-6,-2,-6,-4,0,-6,-4,-6,1,-4,-6,";
+    const WARM_SKIES: &str =
+        "crcrcctcctrcccccccrccrccrcrcrcrctrccrrtrtrrrrcccrcrrrctccccrsrsssrcccssssccsccss";
+    const COLD_DEGREES: &str = "-6,-6,-8,-11,-14,-13,-9,-6,-14,-11,-7,-11,-10,-14,-6,-13,-10,-13,-12,-14,-2,3,0,-1,3,-3,4,-1,3,-2,-3,0,4,-4,4,4,0,-2,-4,1,-11,-11,-7,-13,-14,-11,-6,-6,-13,-13,-10,-8,-14,-12,-10,-9,-11,-11,-7,-7,-23,-19,-24,-23,-25,-19,-23,-24,-25,-26,-22,-26,-24,-20,-26,-24,-26,-19,-24,-26,";
+    const COLD_SKIES: &str =
+        "cccsccsccccccccccccccrccrccccccccsccccsrccssccccccscccccccccsscscscccssccccccccs";
+
+    #[test]
+    fn days_follow_the_climate_and_season() {
+        assert_eq!(sky(10, 100), (WARM_DEGREES.into(), WARM_SKIES.into()));
+        assert_eq!(sky(-10, 50), (COLD_DEGREES.into(), COLD_SKIES.into()));
+    }
+
+    #[test]
+    fn no_climate_means_fair_weather_and_no_degrees() {
+        let w = hall();
+        assert_eq!(w.temperature(), None);
+        assert_eq!(w.weather(), Weather::Clear);
+        assert!(!w.exposed(Pos::new(3, 3, Z)));
+    }
+
+    #[test]
+    fn the_weather_has_words_and_effects() {
+        let all = [Weather::Clear, Weather::Rain, Weather::Snow, Weather::Storm];
+        assert_eq!(all.map(Weather::words), ["Clear", "Rain", "Snow", "Storm"]);
+        assert_eq!(all.map(Weather::falls), [false, true, true, true]);
+        assert_eq!(all.map(Weather::douse), [0.0, 0.5, 0.25, 1.0]);
+        assert_eq!(all.map(Weather::spread_left), [1.0, 0.5, 0.5, 0.25]);
+    }
+
+    #[test]
+    fn open_sky_needs_open_air_all_the_way_up() {
+        let mut w = hall();
+        let top = w.map.size().2;
+        let p = Pos::new(3, 3, Z);
+        assert!(!open_sky(&w.map, p));
+        for z in Z + 1..top {
+            w.map
+                .set(Pos::new(3, 3, z), Tile::new(material::STONE, Shape::Open));
+        }
+        assert!(open_sky(&w.map, p));
+        assert!(w.open_sky(p));
+        assert!(open_sky(&w.map, Pos::new(3, 3, top - 1)));
+        w.map.set(
+            Pos::new(3, 3, top - 1),
+            Tile::new(material::STONE, Shape::Floor),
+        );
+        assert!(!open_sky(&w.map, p));
+        assert!(!open_sky(&w.map, Pos::new(50, 3, Z)));
+    }
+
+    #[test]
+    fn ice_flags_and_tiles_are_reported() {
+        let mut w = hall();
+        let p = Pos::new(3, 3, Z);
+        assert!(!w.frozen());
+        assert!(!w.is_ice(p));
+        w.ice.frozen = true;
+        w.ice.tiles.insert(p);
+        assert!(w.frozen());
+        assert!(w.is_ice(p));
+        assert!(!w.is_ice(Pos::new(4, 3, Z)));
+    }
+}
