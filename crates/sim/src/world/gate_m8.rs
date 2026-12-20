@@ -714,7 +714,7 @@ mod conveyors {
     /// fed from (2, 4), axles (3..=8, 5), `motors` motors under them, and
     /// belts east along y = 6 from x = 3 to x = 5. `dug` is a hole one
     /// level down at (9, 9).
-    fn yard(motors: i32) -> World {
+    pub(super) fn yard(motors: i32) -> World {
         let mut map = Map::layered(1, 1, 1, SURFACE, &mut Rng::new(1));
         let below = Pos::new(9, 9, SURFACE - 1);
         map.set(below, Tile::new(0, Shape::Floor).with_revealed(true));
@@ -743,7 +743,7 @@ mod conveyors {
         w
     }
 
-    fn step(w: &mut World) {
+    pub(super) fn step(w: &mut World) {
         w.submit(Command::PourWater {
             area: Area::single(at(2, 4)),
             on: true,
@@ -1099,5 +1099,394 @@ mod conveyors {
                 .iter()
                 .any(|(_, k)| *k == ZoneKind::Warehouse)
         );
+    }
+}
+
+mod carts {
+    use super::conveyors::{step, yard};
+    use super::*;
+    use crate::MaterialId;
+    use crate::world::{CART_CAPACITY, Cart};
+
+    fn cart_of(material: MaterialId, amount: u16) -> Cart {
+        Cart {
+            material,
+            amount,
+            heading: 4,
+            progress: 0,
+            returning: false,
+            entry_z: Z,
+        }
+    }
+
+    /// Three motor tracks (or plain tracks) along y = 6 from x = 3, a stop
+    /// at (6, 6) and a stone-only warehouse at (7, 6).
+    fn rail(motor: bool) -> World {
+        let mut w = yard(0);
+        for x in 3..=5 {
+            w.drop_furniture(at(x, 6));
+            put(
+                &mut w,
+                at(x, 6),
+                if motor {
+                    Furniture::MotorTrack
+                } else {
+                    Furniture::Track
+                },
+            );
+        }
+        put(&mut w, at(6, 6), Furniture::TrackStop);
+        w.submit(Command::SetZone {
+            area: Area::new(at(7, 6), at(8, 7)),
+            zone: Some(ZoneKind::Warehouse),
+        });
+        w.submit(Command::SetWarehouse {
+            at: at(7, 6),
+            filter: Some(material::STONE),
+            priority: 0,
+        });
+        w.apply_pending();
+        w
+    }
+
+    fn stone_at_stop(w: &World) -> u32 {
+        w.piles
+            .iter()
+            .filter(|(p, pile)| p.x >= 7 && pile.material == material::STONE)
+            .map(|(_, pile)| u32::from(pile.amount))
+            .sum()
+    }
+
+    fn deliver(w: &mut World, max: u32) -> Option<u32> {
+        (1..=max).find(|_| {
+            step(w);
+            stone_at_stop(w) == 10
+        })
+    }
+
+    #[test]
+    fn a_cart_on_motor_track_rolls_to_the_stop_unloads_and_rolls_back() {
+        let mut w = rail(true);
+        w.carts.insert(at(3, 6), cart_of(material::STONE, 10));
+        let t = deliver(&mut w, 200).expect("delivered");
+        assert!((25..=80).contains(&t), "three tiles at 10 ticks: {t}");
+        for _ in 0..300 {
+            step(&mut w);
+        }
+        let (&p, c) = w.carts.iter().next().expect("one cart");
+        assert_eq!(c.amount, 0, "empty after the stop");
+        assert!(w.furniture.contains_key(&p));
+        w.check_invariants().unwrap();
+    }
+
+    #[test]
+    fn motor_track_without_power_holds_its_cart_and_says_so() {
+        let mut w = rail(true);
+        w.carts.insert(at(3, 6), cart_of(material::STONE, 10));
+        for _ in 0..200 {
+            w.step();
+        }
+        assert!(w.carts.contains_key(&at(3, 6)), "it has not moved");
+        assert_eq!(stone_at_stop(&w), 0);
+        assert_eq!(w.cart_info(at(3, 6)).unwrap().why, "No power");
+    }
+
+    #[test]
+    fn plain_track_waits_for_a_pusher_then_a_citizen_pushes_it_slowly() {
+        let mut w = rail(false);
+        w.carts.insert(at(3, 6), cart_of(material::STONE, 10));
+        assert_eq!(w.cart_info(at(3, 6)).unwrap().why, "Waiting for a pusher");
+        let t = deliver(&mut w, 1500).expect("pushed all the way");
+        assert!(t > 60, "a pusher moves it at half speed or less: {t}");
+        w.check_invariants().unwrap();
+    }
+
+    #[test]
+    fn a_stop_with_a_full_stockpile_keeps_its_cart_and_says_so() {
+        let mut w = rail(true);
+        for x in 7..=8 {
+            for y in 6..=7 {
+                w.add_goods(at(x, y), material::STONE, 40);
+            }
+        }
+        w.carts.insert(at(6, 6), cart_of(material::STONE, 10));
+        for _ in 0..50 {
+            w.step();
+        }
+        assert_eq!(w.carts[&at(6, 6)].amount, 10);
+        assert_eq!(w.cart_info(at(6, 6)).unwrap().why, "Stockpile is full");
+    }
+
+    #[test]
+    fn a_stop_beside_a_warehouse_of_other_goods_does_not_unload() {
+        let mut w = rail(true);
+        w.carts.insert(at(6, 6), cart_of(material::WOOD, 10));
+        for _ in 0..50 {
+            w.step();
+        }
+        assert_eq!(w.carts[&at(6, 6)].amount, 10, "the filter turns it away");
+    }
+
+    #[test]
+    fn a_cart_costs_two_wood_and_a_metal_and_gives_them_back_with_its_load() {
+        let mut w = rail(true);
+        w.submit(Command::PlaceCart {
+            at: at(3, 6),
+            on: true,
+        });
+        w.apply_pending();
+        assert!(w.carts.is_empty(), "no wood or metal in the piles");
+        w.add_goods(at(1, 3), material::WOOD, 5);
+        w.add_goods(at(2, 3), material::METAL, 1);
+        w.submit(Command::PlaceCart {
+            at: at(0, 6),
+            on: true,
+        });
+        w.apply_pending();
+        assert!(w.carts.is_empty(), "not on track");
+        w.submit(Command::PlaceCart {
+            at: at(3, 6),
+            on: true,
+        });
+        w.apply_pending();
+        assert_eq!(w.carts.len(), 1);
+        assert_eq!(w.piles[&at(1, 3)].amount, 3);
+        assert!(w.piles.get(&at(2, 3)).is_none_or(|p| p.amount == 0));
+        w.submit(Command::PlaceCart {
+            at: at(3, 6),
+            on: true,
+        });
+        w.apply_pending();
+        assert_eq!(w.carts.len(), 1, "one cart to a tile");
+        w.carts.get_mut(&at(3, 6)).unwrap().amount = 4;
+        w.carts.get_mut(&at(3, 6)).unwrap().material = material::STONE;
+        w.submit(Command::PlaceCart {
+            at: at(3, 6),
+            on: false,
+        });
+        w.apply_pending();
+        assert!(w.carts.is_empty());
+        let total = |m: MaterialId| -> u32 {
+            w.piles
+                .values()
+                .filter(|p| p.material == m)
+                .map(|p| u32::from(p.amount))
+                .sum()
+        };
+        assert_eq!(total(material::WOOD), 5);
+        assert_eq!(total(material::METAL), 1);
+        assert_eq!(total(material::STONE), 4);
+    }
+
+    #[test]
+    fn removing_the_track_takes_the_cart_with_it_and_the_goods_fall() {
+        let mut w = rail(true);
+        w.carts.insert(at(4, 6), cart_of(material::STONE, 7));
+        w.drop_furniture(at(4, 6));
+        assert!(w.carts.is_empty());
+        let stone: u32 = w
+            .piles
+            .values()
+            .filter(|p| p.material == material::STONE)
+            .map(|p| u32::from(p.amount))
+            .sum();
+        assert_eq!(stone, 7);
+        w.check_invariants().unwrap();
+    }
+
+    #[test]
+    fn a_cart_holds_ten_and_a_hauler_loads_a_stack_into_an_empty_cart() {
+        assert_eq!(CART_CAPACITY, 10);
+        let mut w = rail(true);
+        w.carts.insert(at(3, 6), cart_of(0, 0));
+        w.submit(Command::AddGoods {
+            at: at(2, 6),
+            material: material::STONE,
+            amount: 10,
+        });
+        let mut loaded = false;
+        for _ in 0..500 {
+            step(&mut w);
+            loaded |= w.carts.values().any(|c| c.amount > 0);
+        }
+        assert!(loaded, "the hauler put stone in the cart");
+        assert!(stone_at_stop(&w) > 0, "and it reached the stockpile");
+    }
+
+    fn raider_hurt_after_cart(standing_on_track: bool) -> bool {
+        let mut w = scene(0, 1);
+        let r = raider_at(&w);
+        let id = w.raiders.iter().next().map(|(i, _)| i).unwrap();
+        put(&mut w, Pos::new(r.x - 3, r.y + 1, Z), Furniture::WaterWheel);
+        for dx in -2..=0 {
+            put(&mut w, Pos::new(r.x + dx, r.y + 1, Z), Furniture::Axle);
+            put(&mut w, Pos::new(r.x + dx, r.y, Z), Furniture::MotorTrack);
+        }
+        w.carts
+            .insert(Pos::new(r.x - 2, r.y, Z), cart_of(material::STONE, 3));
+        let spot = if standing_on_track {
+            r
+        } else {
+            Pos::new(r.x, r.y + 4, Z)
+        };
+        for _ in 0..80 {
+            w.submit(Command::PourWater {
+                area: Area::single(Pos::new(r.x - 3, r.y + 2, Z)),
+                on: true,
+            });
+            let raider = w.raiders.get_mut(id).expect("alive");
+            raider.pos = spot;
+            raider.move_cooldown = 1000;
+            w.step();
+            if w.raiders.get(id).is_none() {
+                return true;
+            }
+        }
+        !w.raiders.get(id).unwrap().body.is_whole()
+    }
+
+    #[test]
+    fn a_rolling_cart_cuts_a_raider_in_its_way_and_leaves_one_off_the_track_alone() {
+        assert!(raider_hurt_after_cart(true), "the cart rolled onto the raider");
+        assert!(!raider_hurt_after_cart(false), "nobody else was there");
+    }
+}
+
+mod lifts {
+    use super::conveyors::yard;
+    use super::*;
+    use crate::{Shape, Tile};
+
+    const LOW: i32 = Z - 1;
+
+    fn low(x: i32, y: i32) -> Pos {
+        Pos::new(x, y, LOW)
+    }
+
+    /// The conveyor yard with a floored cavity one level down under
+    /// x 0..9, y 3..9, and a lift column at (3, 6). `power_low` gives the
+    /// cavity its own wheel, axles and water.
+    fn shaft(power_low: bool) -> World {
+        let mut w = yard(0);
+        for x in 0..9 {
+            for y in 3..9 {
+                w.map
+                    .set(low(x, y), Tile::new(0, Shape::Floor).with_revealed(true));
+            }
+        }
+        w.drop_furniture(at(3, 6));
+        put(&mut w, at(3, 6), Furniture::Lift);
+        put(&mut w, low(3, 6), Furniture::Lift);
+        if power_low {
+            put(&mut w, low(2, 5), Furniture::WaterWheel);
+            put(&mut w, low(3, 5), Furniture::Axle);
+        }
+        w
+    }
+
+    fn pour_low(w: &mut World) {
+        w.submit(Command::PourWater {
+            area: Area::single(low(2, 4)),
+            on: true,
+        });
+        w.step();
+    }
+
+    fn flag(w: &World, p: Pos) -> bool {
+        w.map.get(p).is_some_and(|t| t.lift())
+    }
+
+    #[test]
+    fn a_lift_tile_runs_when_it_has_power_and_stops_when_it_loses_it() {
+        let mut w = shaft(false);
+        for _ in 0..30 {
+            w.submit(Command::PourWater {
+                area: Area::single(at(2, 4)),
+                on: true,
+            });
+            pour_low(&mut w);
+        }
+        assert!(flag(&w, at(3, 6)), "the surface tile has an axle beside it");
+        assert!(!flag(&w, low(3, 6)), "the lower tile has no network");
+        assert_eq!(w.cart_info(low(3, 6)).map(|i| i.why), Some(""));
+        w.submit(Command::PourWater {
+            area: Area::single(at(2, 4)),
+            on: false,
+        });
+        for _ in 0..40 {
+            w.step();
+        }
+        assert!(!flag(&w, at(3, 6)), "no water, no wheel, no lift");
+        w.check_invariants().unwrap();
+    }
+
+    fn descends(power_low: bool) -> Option<u64> {
+        let mut w = shaft(power_low);
+        w.submit(Command::Designate {
+            area: Area::single(low(9, 5)),
+            order: crate::DigOrder::new(crate::DigKind::Floor),
+        });
+        let mut last = None;
+        for _ in 0..600 {
+            w.submit(Command::PourWater {
+                area: Area::single(at(2, 4)),
+                on: true,
+            });
+            pour_low(&mut w);
+            let c = w.citizens.iter().next().unwrap().1;
+            if c.pos.z == LOW {
+                last = Some(w.tick);
+                assert_eq!(
+                    c.move_cooldown,
+                    crate::LIFT_TICKS,
+                    "a lift step costs {} ticks",
+                    crate::LIFT_TICKS
+                );
+                break;
+            }
+        }
+        last
+    }
+
+    #[test]
+    fn a_citizen_rides_a_running_lift_down_and_pays_twenty_ticks_for_the_level() {
+        assert!(descends(true).is_some(), "walked down by the lift");
+    }
+
+    #[test]
+    fn with_the_lower_tile_unpowered_nobody_can_use_the_lift() {
+        assert!(descends(false).is_none(), "the shaft is closed");
+    }
+
+    #[test]
+    fn a_cart_rides_a_running_lift_to_track_on_the_level_below() {
+        let mut w = shaft(true);
+        put(&mut w, at(4, 6), Furniture::Track);
+        put(&mut w, low(4, 6), Furniture::Track);
+        w.carts.insert(
+            at(3, 6),
+            super::super::Cart {
+                material: material::STONE,
+                amount: 5,
+                heading: 4,
+                progress: 0,
+                returning: false,
+                entry_z: Z,
+            },
+        );
+        let mut at_low = None;
+        for _ in 0..400 {
+            w.submit(Command::PourWater {
+                area: Area::single(at(2, 4)),
+                on: true,
+            });
+            pour_low(&mut w);
+            if w.carts.keys().any(|p| p.z == LOW) {
+                at_low = Some(w.tick);
+                break;
+            }
+        }
+        assert!(at_low.is_some(), "the cart came down");
+        w.check_invariants().unwrap();
     }
 }

@@ -49,6 +49,13 @@ pub fn for_each_step(map: &Map, p: Pos, mut f: impl FnMut(Pos)) {
                 }
             }
         }
+        if here.lift() {
+            for n in [p.up(), p.down()] {
+                if map.get(n).is_some_and(|t| t.lift() && t.walkable()) {
+                    f(n);
+                }
+            }
+        }
         for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             if ramp_here {
                 let up = p.offset(dx, dy, 1);
