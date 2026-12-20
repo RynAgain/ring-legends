@@ -52,17 +52,32 @@ pub fn cost_words(world: &World, cid: CitizenId, spell: SpellId) -> String {
         .strain_of(cid)
         .saturating_add(def.strain)
         .min(sim::MAX_STRAIN);
-    format!(
-        "charge {}, strain +{}, injury risk {}%{}",
+    let taint = match def.effect {
+        sim::SpellEffect::Raise { taint, .. } => taint,
+        _ => 0,
+    };
+    let own = world.cast_corruption(def.school, taint, after);
+    let mut text = format!(
+        "charge {}, strain +{}, injury risk {}%",
         def.charge,
         def.strain,
-        sim::injury_percent(after),
-        if def.school == sim::ROT || after > sim::TAINT_STRAIN {
-            ", taints the land"
-        } else {
-            ""
-        }
-    )
+        sim::injury_percent(after)
+    );
+    if own > 0 {
+        text.push_str(&format!(", corruption +{own} to you and the land"));
+    }
+    if def.school == sim::WARDINGS {
+        text.push_str(&format!(
+            ", eases corruption {} within {} tiles, lifts curses in {} casts",
+            sim::WARD_EASE,
+            sim::WARD_REACH,
+            sim::LIFT_CASTS
+        ));
+    }
+    if let sim::SpellEffect::Raise { radius, .. } = def.effect {
+        text.push_str(&format!(", raises the nearest grave within {radius} tiles"));
+    }
+    text
 }
 
 pub fn rows(world: &World) -> Vec<PanelRow> {

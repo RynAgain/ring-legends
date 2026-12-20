@@ -20,6 +20,7 @@ mod clothes;
 mod colony;
 mod compost;
 mod craft;
+mod curses;
 mod diplomacy;
 mod director;
 mod engines;
@@ -147,6 +148,10 @@ pub use compost::{
 };
 pub use craft::{
     CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Workshop, WorkshopKind,
+};
+pub use curses::{
+    CORRUPTED_AT, CURSE_PERIOD, CURSED_ONE_IN, Curse, CurseKind, LIFT_CASTS, MANY_CASTERS,
+    MAX_CORRUPTION, Pressure, WARD_EASE, WARD_REACH, WASTING_AT, curse_of,
 };
 pub use diplomacy::{
     HOSTILE_STANDING, PEACE_STANDING, REQUEST_DAYS, REQUEST_MET_STANDING, REQUEST_MISSED_STANDING,
@@ -349,6 +354,10 @@ pub struct Citizen {
     pub spells: crate::Spells,
     /// What The One has done to them; see [`ring`].
     pub ring_mark: ring::RingMark,
+    /// The curse they bear, if any; see [`curses`].
+    pub curse: Option<curses::Curse>,
+    /// Corruption, 0 to 100; see [`curses`].
+    pub corruption: u8,
 }
 
 /// A child on the way.
@@ -1093,6 +1102,9 @@ impl World {
         }
         if on_beat(self.tick, leycharge::LEY_PERIOD, leycharge::LEY_BEAT) {
             self.run_ley();
+        }
+        if on_beat(self.tick, curses::CURSE_PERIOD, curses::CURSE_BEAT) {
+            self.run_curses();
         }
         if on_beat(self.tick, spells::TEACH_PERIOD, spells::TEACH_BEAT) {
             self.run_teaching();
@@ -2640,6 +2652,7 @@ impl World {
         self.director.hash_into(&mut h);
         self.needs_log.hash_into(&mut h);
         self.charge.hash_into(&mut h);
+        self.hash_curses(&mut h);
         for (_, c) in self.citizens.iter() {
             h.write(u64::from(c.strain.level) | u64::from(c.strain.cast_today) << 8);
         }

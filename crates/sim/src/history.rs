@@ -139,6 +139,20 @@ pub enum Happened {
     ColonyBurial {
         person: PersonId,
     },
+    /// A person joined the colony bearing a curse.
+    ColonyCursed {
+        person: PersonId,
+        curse: crate::CurseKind,
+    },
+    /// Wardings lifted a curse from a colonist.
+    ColonyCurseLifted {
+        person: PersonId,
+        curse: crate::CurseKind,
+    },
+    /// A colonist's caster raised this dead person's grave as a thrall.
+    ColonyThrall {
+        person: PersonId,
+    },
     /// The colony raised its alert while raiders were on the map.
     AlertRaised,
     /// The colony lifted its alert while raiders were on the map.
@@ -495,7 +509,10 @@ impl Happened {
             Happened::ColonyAssault { person: p }
             | Happened::ColonyExile { person: p }
             | Happened::ColonyRelease { person: p }
-            | Happened::ColonyBurial { person: p } => who == Subject::Colony || person(p),
+            | Happened::ColonyBurial { person: p }
+            | Happened::ColonyCursed { person: p, .. }
+            | Happened::ColonyCurseLifted { person: p, .. }
+            | Happened::ColonyThrall { person: p } => who == Subject::Colony || person(p),
             Happened::RaidSeen { from, .. }
             | Happened::RaidArrived { from, .. }
             | Happened::RaidLeft { from, .. }
@@ -638,7 +655,10 @@ impl Happened {
             Happened::ColonyAssault { person }
             | Happened::ColonyExile { person }
             | Happened::ColonyRelease { person }
-            | Happened::ColonyBurial { person } => {
+            | Happened::ColonyBurial { person }
+            | Happened::ColonyCursed { person, .. }
+            | Happened::ColonyCurseLifted { person, .. }
+            | Happened::ColonyThrall { person } => {
                 vec![Colony, Person(person)]
             }
             Happened::RaidSeen { from, .. }
@@ -1018,6 +1038,15 @@ impl Entry {
                 .text("was laid in a tomb of the")
                 .link("colony", Subject::Colony)
                 .text("."),
+            Happened::ColonyCursed { person, curse } => line.person(names, person, None).text(
+                &format!("joined the colony under the {} curse.", curse.name()),
+            ),
+            Happened::ColonyCurseLifted { person, curse } => line.person(names, person, None).text(
+                &format!("was freed of the {} curse by Wardings.", curse.name()),
+            ),
+            Happened::ColonyThrall { person } => line
+                .person(names, person, None)
+                .text("was raised from a grave as a thrall of the Rot."),
             Happened::AlertRaised => line
                 .text("The")
                 .link("colony", Subject::Colony)

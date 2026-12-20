@@ -161,10 +161,13 @@ impl World {
             strain: Default::default(),
             spells: Default::default(),
             ring_mark: Default::default(),
+            curse: None,
+            corruption: 0,
         });
         self.spawned += 1;
         self.reach_version += 1;
         self.lost = false;
+        self.bear_curse(citizen);
         self.teach_gifted(citizen);
         citizen
     }

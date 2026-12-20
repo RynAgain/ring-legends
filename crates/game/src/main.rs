@@ -3271,6 +3271,7 @@ enum CardPart {
     Mood,
     Thoughts,
     Ring,
+    Curse,
     Faith,
     Show,
     Bedroom,
@@ -4259,6 +4260,7 @@ fn spawn_card(commands: &mut Commands) {
         .with_child(card_text(CardPart::Mood, 14.0))
         .with_child(card_text(CardPart::Thoughts, 14.0))
         .with_child(card_text(CardPart::Ring, 14.0))
+        .with_child(card_text(CardPart::Curse, 14.0))
         .with_child(card_text(CardPart::Faith, 14.0))
         .with_child(card_text(CardPart::Show, 14.0))
         .with_child(heading("Needs"))
@@ -6670,6 +6672,7 @@ fn citizen_card(
             CardPart::Mood => card.mood.clone(),
             CardPart::Thoughts => card.thoughts.clone(),
             CardPart::Ring => card.ring.clone(),
+            CardPart::Curse => card.curse.clone(),
             CardPart::Faith => card.faith.clone(),
             CardPart::Show => card.show.clone(),
             CardPart::Bedroom => card.bedroom.clone(),
@@ -6991,6 +6994,10 @@ fn faction_page(world: &World, f: sim::FactionId) -> Vec<PanelLine> {
         ),
         (None, format!("Traps known: {}", world.traps_known_to(f))),
     ];
+    let opinion = hud::opinion_line(world, f);
+    if !opinion.is_empty() {
+        lines.push((None, opinion));
+    }
     let mut towns = faction.towns.clone();
     towns.sort_by_key(|&t| map.days_away[usize::from(t)].unwrap_or(u32::MAX));
     for t in towns {
@@ -7151,6 +7158,10 @@ fn diplomacy_page(world: &World) -> Vec<PanelLine> {
                 }
             ),
         ));
+        let opinion = hud::opinion_line(world, f);
+        if !opinion.is_empty() {
+            lines.push((None, format!("  {opinion}")));
+        }
         for &t in &faction.towns {
             if let Some(ask) = request_line(world, t) {
                 lines.push((

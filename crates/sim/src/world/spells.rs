@@ -5,7 +5,7 @@
 
 use super::leycharge::MAX_STRAIN;
 use super::{CitizenId, ThoughtKind, World};
-use crate::arcane::{CastBlock, Effect, SPELL_COUNT, SpellId, cast_blocks, has_aptitude};
+use crate::arcane::{CastBlock, Effect, SPELL_COUNT, SpellId, WARDINGS, cast_blocks, has_aptitude};
 use crate::book::{BookId, Knowledge};
 use crate::{Area, BodyPart, DAY_TICKS, DigKind, DigOrder, Pos, Rng, Wound};
 
@@ -50,6 +50,11 @@ impl World {
         if self.charge.now < spell.def().charge {
             blocks.push(CastBlock::NoCharge);
         }
+        if let Effect::Raise { radius, .. } = spell.def().effect
+            && self.grave_near(c.pos, radius).is_none()
+        {
+            blocks.push(CastBlock::NoGrave);
+        }
         if c.strain.level >= MAX_STRAIN {
             blocks.push(CastBlock::TooStrained);
         }
@@ -70,6 +75,9 @@ impl World {
         }
         self.study_arcane(cid, CAST_STUDY);
         self.work_effect(cid, def.effect);
+        if def.school == WARDINGS {
+            self.ward_cure(cid);
+        }
     }
 
     /// Gives `points` of arcane study to a caster with the gift.
@@ -130,6 +138,7 @@ impl World {
                 self.wither(at, radius);
                 self.charge.corruption = (self.charge.corruption + taint).min(100);
             }
+            Effect::Raise { radius, taint } => self.raise_thrall(cid, radius, taint),
             Effect::Cleanse(n) => {
                 self.charge.corruption = self.charge.corruption.saturating_sub(n);
             }

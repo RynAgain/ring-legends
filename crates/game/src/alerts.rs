@@ -894,6 +894,7 @@ pub fn died_of(cause: Death) -> &'static str {
         Death::Bled => "blood loss",
         Death::Crushed => "being crushed",
         Death::Mauled => "a mauling",
+        Death::Rotted => "rot",
     }
 }
 

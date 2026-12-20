@@ -71,6 +71,8 @@ pub enum CastBlock {
     TooStrained,
     /// The caster has not learned the spell.
     NotLearned,
+    /// No grave in reach to raise.
+    NoGrave,
 }
 
 /// Whether a person has aptitude: drawn from the person and the world
@@ -140,6 +142,9 @@ pub enum Effect {
     },
     /// Plants within `radius` die, and the region takes `taint`.
     Wither { radius: i32, taint: u8 },
+    /// The nearest grave within `radius` is raised as a thrall; the caster
+    /// and the land take `taint`.
+    Raise { radius: i32, taint: u8 },
     /// The region's corruption falls by this much.
     Cleanse(u8),
     /// Other citizens within `radius` shed this much strain.
@@ -222,7 +227,15 @@ pub const SPELLS: [SpellDef; SPELL_COUNT] = [
         },
     ),
     spell(ROT, 1, 8, smite(2, crate::Wound::Cut, 2)),
-    spell(ROT, 1, 6, Effect::Practice(Labors::HUNTING)),
+    spell(
+        ROT,
+        2,
+        12,
+        Effect::Raise {
+            radius: 3,
+            taint: 3,
+        },
+    ),
     spell(
         ROT,
         2,

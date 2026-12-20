@@ -145,6 +145,7 @@ impl World {
         }
         if school == ROT || strain > TAINT_STRAIN {
             self.charge.corruption = (self.charge.corruption + 1).min(100);
+            self.taint_citizen(cid, 1);
         }
         self.maybe_injure_caster(cid, strain);
         Ok(())

@@ -185,6 +185,8 @@ pub(crate) struct Card {
     pub thoughts: String,
     /// What The One has done to them, and why they want it, or empty.
     pub ring: String,
+    /// The curse they bear and their corruption, or empty.
+    pub curse: String,
     /// "Worships: Aldric, keeper of the sun", or empty.
     pub faith: String,
     /// "Performed: the Silver Reel (dance) for 3, today", or empty.
@@ -293,6 +295,7 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
         mood: format!("Mood: {}", c.mood().words()),
         thoughts: thoughts_line(c),
         ring: ring_line(world, id, c),
+        curse: curse_line(c),
         faith: faith_line(world, c),
         show: show_line(world, c),
         needs,
@@ -387,6 +390,66 @@ fn ring_line(world: &World, id: CitizenId, c: &Citizen) -> String {
         ),
         None => String::new(),
     }
+}
+
+/// "Cursed: vampire for 12 days, works 20% slower. Wardings 2/5" and
+/// "Corruption 35%, sours mood and slows work". Empty for a clean body.
+fn curse_line(c: &Citizen) -> String {
+    let mut parts = Vec::new();
+    if let Some(k) = c.curse {
+        let cure = if k.kind.lifts() {
+            format!(". Wardings lift it: {}/{}", k.cure, sim::LIFT_CASTS)
+        } else {
+            ". Wardings only ease the rot".to_owned()
+        };
+        let what = if k.raised_from.is_some() {
+            "Thrall"
+        } else {
+            "Cursed"
+        };
+        parts.push(format!(
+            "{what}: {} for {} days, {}{cure}",
+            k.kind.name(),
+            k.days,
+            k.kind.effect()
+        ));
+    }
+    if c.corruption > 0 {
+        let stage = if c.corruption >= sim::WASTING_AT {
+            ", wasting: a point of harm a week"
+        } else if c.corruption >= sim::CORRUPTED_AT {
+            ", sours mood and slows work 10%"
+        } else {
+            ""
+        };
+        parts.push(format!(
+            "Corruption {}/{}{stage}",
+            c.corruption,
+            sim::MAX_CORRUPTION
+        ));
+    }
+    parts.join("\n")
+}
+
+/// Why neighbours of `f` think less of the colony each week, or empty.
+pub(crate) fn opinion_line(world: &World, f: sim::FactionId) -> String {
+    let shift = world.pressure_on(f);
+    if shift == 0 {
+        return String::new();
+    }
+    let p = world.pressure();
+    let mut why = Vec::new();
+    if p.casters > sim::MANY_CASTERS {
+        why.push(format!(
+            "{} casters (over {})",
+            p.casters,
+            sim::MANY_CASTERS
+        ));
+    }
+    if p.dark > 0 {
+        why.push(format!("{} dark: Rot, necromancers, undead", p.dark));
+    }
+    format!("Opinion falls {} a week: {}", -shift, why.join(", "))
 }
 
 /// "Worships: Aldric, keeper of the sun". Empty for one with no god.
@@ -1358,6 +1421,9 @@ pub(crate) fn demand_cost(world: &World, d: &sim::Demand) -> String {
 
 /// The register name, or the arrival number for a colony without people.
 pub(crate) fn citizen_name(world: &World, c: &Citizen) -> String {
+    if let Some(dead) = c.curse.and_then(|k| k.raised_from) {
+        return format!("Thrall of {}", world.people().get(dead).name());
+    }
     c.person.map_or_else(
         || format!("Citizen {}", c.arrived + 1),
         |p| world.people().get(p).name(),
@@ -1427,6 +1493,7 @@ pub(crate) fn block_words(block: sim::CastBlock) -> String {
         sim::CastBlock::NoCharge => "no charge".to_owned(),
         sim::CastBlock::TooStrained => "too strained".to_owned(),
         sim::CastBlock::NotLearned => "not learned".to_owned(),
+        sim::CastBlock::NoGrave => "no grave within 3 tiles".to_owned(),
         sim::CastBlock::NoArcaneSkill => "needs Arcane 1".to_owned(),
         sim::CastBlock::Foundation { best, have, need } => {
             format!("needs {} {need} (has {have})", sim::trade(best))
