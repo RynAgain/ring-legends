@@ -75,6 +75,8 @@ pub enum Threat {
     Snatcher,
     /// Lies in wait at the edge and strikes whoever passes.
     Ambush,
+    /// Slips in for The One, from the wearer's hand or where it lies.
+    RingThief,
 }
 
 impl Threat {
@@ -83,6 +85,7 @@ impl Threat {
             Threat::Thief => "Thief",
             Threat::Snatcher => "Snatcher",
             Threat::Ambush => "Ambusher",
+            Threat::RingThief => "Ring thief",
         }
     }
 }

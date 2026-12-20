@@ -303,8 +303,11 @@ impl World {
                     let wearer = self.the_one().wearer == Some(id);
                     let person = self.citizens.get(id).and_then(|c| c.person);
                     let died = self.injure(id, part, wound, points, Death::Slain);
-                    if died && wearer && matches!(strike.by, Who::Raider(_)) {
-                        self.raiders_take_ring(person);
+                    if died
+                        && wearer
+                        && let Who::Raider(by) = strike.by
+                    {
+                        self.raiders_take_ring(person, by);
                     }
                 }
                 Who::Raider(id) => self.wound_raider(id, part, wound, points),

@@ -246,6 +246,21 @@ impl World {
             });
         }
         offers.extend(library);
+        if let Some(what) = self.ring_rumour_offer(&mut rng) {
+            offers.insert(
+                0,
+                BookOffer {
+                    title: "Where The One Lies".to_owned(),
+                    author: Some(scholar),
+                    medium: Medium::Scroll,
+                    language,
+                    contents: vec![what],
+                    price: 0,
+                    copy_of: None,
+                    artifact: None,
+                },
+            );
+        }
         for offer in &mut offers {
             if rng.chance(0.5) {
                 offer.price = BOOK_PRICE * offer.contents.len() as u64;

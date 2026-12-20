@@ -71,6 +71,8 @@ pub enum Loot {
         material: MaterialId,
         quality: Quality,
     },
+    /// The One itself, which no other piece may stand in for.
+    TheOne,
 }
 
 /// Colony wealth from which some raiders carry bows.
@@ -110,6 +112,7 @@ impl Loot {
             Loot::Piece {
                 material, quality, ..
             } => item_value(material, quality),
+            Loot::TheOne => item_value(crate::material::METAL, Quality::Masterwork),
         }
     }
 }
@@ -216,7 +219,8 @@ impl World {
         (0..map.settlements.len() as SettlementId)
             .filter(|&t| {
                 let faction = map.settlements[usize::from(t)].faction;
-                map.standing[usize::from(faction)] <= RAID_STANDING
+                (map.standing[usize::from(faction)] <= RAID_STANDING
+                    || self.ring_wanted_by(faction))
                     && map.days_away[usize::from(t)].is_some()
                     && map.knows_of_colony(t)
             })

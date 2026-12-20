@@ -1979,6 +1979,36 @@ pub(crate) fn turn_away_label(world: &World, petition: &sim::Petition) -> String
     )
 }
 
+/// What the envoy asking for The One says, while one waits.
+pub(crate) fn ring_demand_text(world: &World) -> Option<String> {
+    let demand = world.ring_word().demand?;
+    let map = world.world_map();
+    let realm = &map.factions[usize::from(demand.realm)].name;
+    let town = &map.settlements[usize::from(demand.from)].name;
+    let days = demand.days_left;
+    let s = if days == 1 { "" } else { "s" };
+    Some(format!(
+        "An envoy of {realm} from {town} asks for The One. {days} day{s} left."
+    ))
+}
+
+pub(crate) fn ring_give_label() -> String {
+    format!("Give the ring (+{})", sim::GIVE_STANDING)
+}
+
+/// Refusing costs standing and, in time, thieves or raiders.
+pub(crate) fn ring_refuse_label(world: &World) -> String {
+    let realm = world.ring_word().demand.map_or("them", |d| {
+        world.world_map().factions[usize::from(d.realm)]
+            .name
+            .as_str()
+    });
+    format!(
+        "Refuse (-{} with {realm}, thieves or raiders follow)",
+        sim::REFUSE_STANDING
+    )
+}
+
 /// How many of the latest combat log lines the alert stack shows.
 const COMBAT_LINES: usize = 12;
 

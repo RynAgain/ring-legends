@@ -64,6 +64,7 @@ mod power;
 mod pump;
 mod raid;
 mod ring;
+mod ring_world;
 mod roles;
 mod rooms;
 mod rulers;
@@ -211,6 +212,7 @@ pub use pump::{
     CISTERN_CAPACITY, CRANK_PERCENT, PUMP_LIFT, PUMP_UNITS, PumpInfo, SCREW_LIFT, SCREW_PUMP_UNITS,
 };
 pub use ring::{RingMark, RingWish, TheOne, WornStage};
+pub use ring_world::{GIVE_STANDING, REFUSE_STANDING, RING_DEMAND_DAYS, RingDemand, RingWord};
 pub use roles::{MAX_ROLES, Role, RoleId};
 pub use rooms::{BED_REST_PER_TICK, Furniture, WAREHOUSE_TILES, Zone, ZoneId, ZoneKind};
 pub use smooth::{SMOOTH_TICKS, Smooth};
@@ -667,6 +669,8 @@ pub struct World {
     items: Store<Item>,
     /// The ring called The One, once it is in the colony.
     the_one: ring::TheOne,
+    /// What realms know of the ring, and any envoy waiting at the edge.
+    ring_word: ring_world::RingWord,
     /// What the colony has done with the artifacts it keeps.
     relics: artifacts::Relics,
     animals: Store<Animal>,
@@ -860,6 +864,7 @@ impl World {
             soil_orders: BTreeMap::new(),
             items: Store::new(),
             the_one: ring::TheOne::default(),
+            ring_word: ring_world::RingWord::default(),
             relics: artifacts::Relics::default(),
             animals: Store::new(),
             watchers: Vec::new(),
@@ -1112,6 +1117,9 @@ impl World {
         if on_beat(self.tick, keepers::ORDER_PERIOD, keepers::ORDER_BEAT) {
             self.run_order();
         }
+        if on_beat(self.tick, ring_world::WORLD_PERIOD, ring_world::WORLD_BEAT) {
+            self.run_ring_world();
+        }
         if on_beat(self.tick, keepers::KEEPER_PERIOD, keepers::KEEPER_BEAT) {
             self.run_keepers();
         }
@@ -1358,6 +1366,7 @@ impl World {
             Command::SpreadSoil { area, on } => self.set_soil(area, on),
             Command::SpawnPerson { at, person } => self.spawn_person(at, person),
             Command::AnswerPetition { party, accept } => self.answer_petition(party, accept),
+            Command::AnswerRingDemand { give } => self.answer_ring_demand(give),
             Command::TakeBook { index } => self.take_visitor_book(usize::from(index)),
             Command::SendEnvoy {
                 citizen,
@@ -2434,6 +2443,8 @@ impl World {
         h.write(self.world_map.first_elven_king.map_or(u64::MAX, u64::from));
         h.write(self.people.ring.map_or(u64::MAX, u64::from));
         h.write(u64::from(self.people.ring_lost));
+        h.write(self.people.ring_at.map_or(u64::MAX, |s| u64::from(s)));
+        h.write(u64::from(self.people.ring_colony));
         for faction in &self.world_map.factions {
             h.write(faction.ruler.map_or(u64::MAX, u64::from));
             h.write(faction.law as u64);
@@ -3108,6 +3119,7 @@ impl World {
         h.write(self.people.arts.len() as u64);
         self.hash_mechs(&mut h);
         self.hash_the_one(&mut h);
+        self.hash_ring_world(&mut h);
         self.hash_relics(&mut h);
         for (&p, &i) in &self.placed {
             h.pos(p);

@@ -43,7 +43,7 @@ const BLOW_SALT: u64 = 0x5be0_cd19_137e_2179;
 
 /// A raider's search: the plain one, unless their faction remembers
 /// tiles that hurt, which cost them [`LORE_DREAD`] steps each.
-fn route_search(
+pub(super) fn route_search(
     search: &mut crate::path::Search,
     map: &crate::Map,
     from: Pos,
@@ -366,6 +366,9 @@ impl World {
                 });
                 self.place_item(item, r.pos);
             }
+            Some(Loot::TheOne) => {
+                self.place_the_one(r.pos);
+            }
             None => {}
         }
         for g in &r.gear {
@@ -534,6 +537,10 @@ impl World {
             .expect("raiders belong to a band");
         band.gone.push(r.person);
         band.loot += r.loot.map_or(0, Loot::value);
+        let from = band.from;
+        if r.loot == Some(Loot::TheOne) {
+            self.ring_stolen(from, r.person);
+        }
     }
 
     /// Picks up what lies where the raider stands, goods before items.
@@ -542,6 +549,9 @@ impl World {
         let pos = r.pos;
         if r.loot.is_some() {
             return false;
+        }
+        if self.raider_takes_ring(id) {
+            return true;
         }
         let loot = if let Some(pile) = self.piles.get_mut(&pos)
             && pile.amount > pile.reserved
@@ -613,6 +623,16 @@ impl World {
             .map(|(_, it)| it.at)
             .collect();
         let dread = self.dreaded_by(self.raiders.get(id).expect("live").band);
+        if let Some((goal, worn)) = self.raider_ring_goal(id) {
+            let found = route_search(&mut self.search, &self.map, pos, &mut path, &dread, |p| {
+                p == goal
+            });
+            if found && worn && !path.is_empty() {
+                path.remove(0);
+            }
+            self.raiders.get_mut(id).expect("live").path = path;
+            return;
+        }
         let (piles, map) = (&self.piles, &self.map);
         let found = route_search(&mut self.search, map, pos, &mut path, &dread, |p| {
             let goods = piles.get(&p).is_some_and(|pile| {

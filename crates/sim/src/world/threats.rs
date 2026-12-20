@@ -55,11 +55,11 @@ pub struct Captive {
     pub since: u64,
 }
 
-fn within(a: Pos, b: Pos, reach: i32) -> bool {
+pub(super) fn within(a: Pos, b: Pos, reach: i32) -> bool {
     (a.x - b.x).abs() <= reach && (a.y - b.y).abs() <= reach && (a.z - b.z).abs() <= 2
 }
 
-fn beside(a: Pos, b: Pos) -> bool {
+pub(super) fn beside(a: Pos, b: Pos) -> bool {
     a.z == b.z && (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1
 }
 
@@ -104,7 +104,9 @@ impl World {
                 let faction = map.settlements[usize::from(t)].faction;
                 map.days_away[usize::from(t)].is_some()
                     && map.knows_of_colony(t)
-                    && (map.standing[usize::from(faction)] < RAID_STANDING || self.grudge_at(t))
+                    && (map.standing[usize::from(faction)] < RAID_STANDING
+                        || self.grudge_at(t)
+                        || self.ring_wanted_by(faction))
             })
             .collect()
     }
@@ -132,10 +134,15 @@ impl World {
             {
                 continue;
             }
-            let (threat, least, most) = match rng.range_i32(0, 3) {
-                0 => (Threat::Thief, 1, 3),
-                1 => (Threat::Snatcher, 1, 2),
-                _ => (Threat::Ambush, 3, 8),
+            let faction = self.world_map.settlements[usize::from(from)].faction;
+            let (threat, least, most) = if self.ring_wanted_by(faction) && rng.chance(0.7) {
+                (Threat::RingThief, 1, 3)
+            } else {
+                match rng.range_i32(0, 3) {
+                    0 => (Threat::Thief, 1, 3),
+                    1 => (Threat::Snatcher, 1, 2),
+                    _ => (Threat::Ambush, 3, 8),
+                }
             };
             let mut adults = self.people.adults_at(Home::Town(from));
             let size = (rng.range_i32(least, most + 1) as usize).min(adults.len() / 2);
@@ -265,7 +272,7 @@ impl World {
 
     /// The colony sees the band: it is a plain hostile band from now on.
     /// An ambush that strikes first lands a blow for each of its people.
-    fn reveal(&mut self, i: usize, at: Pos, opening: u16) {
+    pub(super) fn reveal(&mut self, i: usize, at: Pos, opening: u16) {
         let band = &mut self.bands[i];
         let Some(sneak) = band.sneak.as_mut() else {
             return;
@@ -292,7 +299,7 @@ impl World {
 
     /// The band has what it came for (or has waited in vain): everyone
     /// heads for the edge.
-    fn sneak_retreat(&mut self, i: usize) {
+    pub(super) fn sneak_retreat(&mut self, i: usize) {
         self.bands[i].routed = true;
         self.bands[i].army.set_plan(ArmyPlan::Retreat);
     }
@@ -325,6 +332,7 @@ impl World {
     pub(super) fn sneak_hunt(&mut self, id: RaiderId, threat: Threat) {
         match threat {
             Threat::Thief => self.thief_hunt(id),
+            Threat::RingThief => self.ring_thief_hunt(id),
             Threat::Snatcher => self.snatcher_hunt(id),
             Threat::Ambush => {
                 if self.raiders.get(id).expect("live").path.is_empty() {
@@ -334,7 +342,7 @@ impl World {
         }
     }
 
-    fn band_index(&self, id: RaiderId) -> usize {
+    pub(super) fn band_index(&self, id: RaiderId) -> usize {
         let band = self.raiders.get(id).expect("live").band;
         self.bands
             .iter()

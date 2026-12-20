@@ -4,7 +4,7 @@
 
 use crate::history::Happened;
 use crate::people::{Allegiance, Home, PersonId, Register};
-use crate::settlement::{Faction, FactionId, SuccessionLaw};
+use crate::settlement::{Faction, FactionId, SettlementId, SuccessionLaw};
 
 /// A ruler who took over today.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -24,7 +24,7 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
             continue;
         };
         let Some(&seat) = faction.towns.first() else {
-            note_ring_lost(people, f as FactionId, old);
+            note_ring_lost(people, f as FactionId, old, None);
             continue;
         };
         if !people.get(old).alive() {
@@ -37,7 +37,7 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
                 faction.named_heir,
                 &ruling,
             ) else {
-                note_ring_lost(people, faction_id, old);
+                note_ring_lost(people, faction_id, old, Some(seat));
                 continue;
             };
             take_seat(people, faction, faction_id, old, new);
@@ -56,13 +56,84 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
 /// A dead ruler who held The One left no heir: write it once. The ring
 /// stays on `people.ring` as the last holder and goes on with the next
 /// ruler the realm seats.
-fn note_ring_lost(people: &mut Register, realm: FactionId, old: PersonId) {
+fn note_ring_lost(
+    people: &mut Register,
+    realm: FactionId,
+    old: PersonId,
+    seat: Option<SettlementId>,
+) {
     if people.ring != Some(old) || people.ring_lost || people.get(old).alive() {
         return;
     }
     people.ring_lost = true;
     let year = people.year;
     people.history.push(year, Happened::RingLost { realm, old });
+    let fell = match people.get(old).home {
+        Home::Town(town) => Some(town),
+        _ => seat,
+    };
+    people.ring_at = fell;
+    if let Some(at) = fell {
+        people.history.push(year, Happened::RingFell { old, at });
+    }
+}
+
+/// Chance in a hundred, each year, that the realm nearest a fallen ring
+/// gets to it before it is lost to sight again.
+const SCRAMBLE_PERCENT: u64 = 60;
+const SCRAMBLE_SALT: u64 = 0x7f4a_7c15_9e37_79b9;
+/// A realm reaches for a fallen ring within this share of the map.
+const SCRAMBLE_REACH_DIV: u32 = 5;
+
+/// The ring lies where its holder fell. Some years the nearest realm with
+/// a living ruler, near enough to hear of it, takes it up for the ruler;
+/// otherwise it goes on lying there for the colony or a thief to find.
+pub(crate) fn scramble_ring(
+    people: &mut Register,
+    factions: &[Faction],
+    settlements: &[crate::settlement::Settlement],
+) {
+    let Some(at) = people.ring_at.filter(|_| people.ring_lost) else {
+        return;
+    };
+    let mut rng = crate::Rng::mixed(people.seed ^ SCRAMBLE_SALT ^ people.year as u64);
+    if rng.next_u64() % 100 >= SCRAMBLE_PERCENT {
+        return;
+    }
+    let Some(spot) = settlements.get(usize::from(at)) else {
+        return;
+    };
+    let extent = settlements.iter().map(|s| s.x.max(s.y)).max().unwrap_or(0);
+    let reach = i64::from(extent / SCRAMBLE_REACH_DIV);
+    let away = |t: SettlementId| -> i64 {
+        let s = &settlements[usize::from(t)];
+        let (dx, dy) = (
+            i64::from(s.x) - i64::from(spot.x),
+            i64::from(s.y) - i64::from(spot.y),
+        );
+        dx * dx + dy * dy
+    };
+    let winner = factions
+        .iter()
+        .enumerate()
+        .filter_map(|(f, faction)| {
+            let ruler = faction
+                .ruler
+                .filter(|&r| people.get(r).alive() && !people.get(r).demon)?;
+            let near = faction.towns.iter().map(|&t| away(t)).min()?;
+            (near <= reach * reach).then_some((near, f as FactionId, ruler))
+        })
+        .min();
+    let Some((_, realm, by)) = winner else {
+        return;
+    };
+    people.ring = Some(by);
+    people.ring_lost = false;
+    people.ring_at = None;
+    let year = people.year;
+    people
+        .history
+        .push(year, Happened::RingSeized { realm, by, at });
 }
 
 /// `new` takes the seat of `faction` from `old`: an heir living in another
@@ -95,6 +166,7 @@ pub(crate) fn take_seat(
     if people.ring == Some(old) {
         people.ring = Some(new);
         people.ring_lost = false;
+        people.ring_at = None;
         people.history.push(
             year,
             Happened::RingPassed {

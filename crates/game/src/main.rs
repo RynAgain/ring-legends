@@ -1549,6 +1549,8 @@ enum Action {
     Goto(Pos),
     /// Accepts (true) or turns away (false) the migrants of a petition.
     Answer(sim::PartyId, bool),
+    /// Give The One to the envoy, or refuse.
+    RingAnswer(bool),
     /// The wealth meter in the top bar; a click opens the stock panel.
     WealthMeter,
     /// Turns pausing the game on one kind of news on or off.
@@ -2339,7 +2341,8 @@ impl View {
             | Action::Declare(_)
             | Action::MakePeace(_)
             | Action::Terms(..)
-            | Action::Answer(..) => {}
+            | Action::Answer(..)
+            | Action::RingAnswer(_) => {}
             Action::ToggleCombatLog => self.combat_log_open = !self.combat_log_open,
             Action::WealthMeter => {
                 self.panel = Some(Panel::Stock);
@@ -2519,6 +2522,7 @@ impl View {
         match action {
             Action::Reclaim => world.lost().then(reclaim),
             Action::Answer(party, accept) => Some(Command::AnswerPetition { party, accept }),
+            Action::RingAnswer(give) => Some(Command::AnswerRingDemand { give }),
             Action::TakeBook(index) => Some(Command::TakeBook { index }),
             Action::Declare(faction) => Some(Command::DeclareHostile { faction }),
             Action::MakePeace(faction) => Some(Command::MakePeace { faction }),
@@ -3019,6 +3023,7 @@ impl View {
             | Action::AlertPause(_)
             | Action::AlertShown(_)
             | Action::Answer(..)
+            | Action::RingAnswer(_)
             | Action::WealthMeter
             | Action::Link(_) => false,
             Action::PickLink(_, link) => self.linking == Some(link),
@@ -4394,6 +4399,8 @@ fn alert_list(
         .map(|p| (p.party.id, hud::petition_text(&sim.world, p)))
         .collect();
     let mut asked: Vec<String> = asking.iter().map(|(_, t)| t.clone()).collect();
+    let ring_ask = hud::ring_demand_text(&sim.world);
+    asked.extend(ring_ask.clone());
     let guests = hud::stay_text(&sim.world);
     asked.extend(guests.clone());
     asked.extend(hud::offer_labels(&sim.world));
@@ -4406,6 +4413,10 @@ fn alert_list(
     commands.entity(list).despawn_related::<Children>();
     for (petition, (id, text)) in sim.world.petitions().iter().zip(&asking) {
         let card = petition_card(&mut commands, &sim.world, petition, *id, text);
+        commands.entity(list).add_child(card);
+    }
+    if let Some(text) = ring_ask {
+        let card = ring_card(&mut commands, &sim.world, &text);
         commands.entity(list).add_child(card);
     }
     if let Some(text) = guests {
@@ -4580,6 +4591,19 @@ fn petition_card(
             hud::turn_away_label(world, petition),
         ),
     ];
+    answer_card(commands, text, buttons)
+}
+
+/// The envoy asking for The One: give it, or refuse and bear the cost.
+fn ring_card(commands: &mut Commands, world: &World, text: &str) -> Entity {
+    let buttons = [
+        (Action::RingAnswer(true), hud::ring_give_label()),
+        (Action::RingAnswer(false), hud::ring_refuse_label(world)),
+    ];
+    answer_card(commands, text, buttons)
+}
+
+fn answer_card(commands: &mut Commands, text: &str, buttons: [(Action, String); 2]) -> Entity {
     let card = commands
         .spawn((
             Node {
@@ -6590,6 +6614,7 @@ fn hud(
             | Action::AlertPause(_)
             | Action::AlertShown(_)
             | Action::Answer(..)
+            | Action::RingAnswer(_)
             | Action::NextZoomStep
             | Action::NextTrackpad
             | Action::Link(_) => continue,

@@ -63,6 +63,35 @@ pub enum Happened {
         old: PersonId,
         new: PersonId,
     },
+    /// The holder of The One died at `at`, and the ring lay where they fell.
+    RingFell {
+        old: PersonId,
+        at: SettlementId,
+    },
+    /// The nearest realm to a fallen ring took it up for its ruler.
+    RingSeized {
+        realm: FactionId,
+        by: PersonId,
+        at: SettlementId,
+    },
+    /// Thieves or raiders carried The One out of the colony to a realm.
+    RingStolen {
+        realm: FactionId,
+        by: PersonId,
+    },
+    /// A squad of the colony brought The One home from a place.
+    RingRecovered {
+        place: SettlementId,
+    },
+    /// A realm heard that the colony holds The One.
+    RingRumour {
+        realm: FactionId,
+    },
+    /// The colony answered an envoy who asked for The One.
+    RingAnswered {
+        realm: FactionId,
+        gave: bool,
+    },
     /// A colonist put on The One.
     RingWorn {
         person: PersonId,
@@ -462,6 +491,18 @@ impl Hasher for Fnv {
 }
 
 impl Happened {
+    /// Whether this record says who has The One or where it lies.
+    pub fn tells_ring_place(&self) -> bool {
+        matches!(
+            self,
+            Happened::RingHeld { .. }
+                | Happened::RingFell { .. }
+                | Happened::RingSeized { .. }
+                | Happened::RingPassed { .. }
+                | Happened::RingStolen { .. }
+        )
+    }
+
     fn touches(&self, who: Subject, faction_of: &impl Fn(SettlementId) -> FactionId) -> bool {
         let place = |p: SettlementId| match who {
             Subject::Place(w) => w == p,
@@ -482,6 +523,19 @@ impl Happened {
             Happened::RingLost { realm: f, old } => who == Subject::Ring || realm(f) || person(old),
             Happened::RingPassed { realm: f, old, new } => {
                 who == Subject::Ring || realm(f) || person(old) || person(new)
+            }
+            Happened::RingFell { old, at } => who == Subject::Ring || person(old) || place(at),
+            Happened::RingSeized { realm: f, by, at } => {
+                who == Subject::Ring || realm(f) || person(by) || place(at)
+            }
+            Happened::RingStolen { realm: f, by } => {
+                who == Subject::Ring || who == Subject::Colony || realm(f) || person(by)
+            }
+            Happened::RingRecovered { place: p } => {
+                who == Subject::Ring || who == Subject::Colony || place(p)
+            }
+            Happened::RingRumour { realm: f } | Happened::RingAnswered { realm: f, .. } => {
+                who == Subject::Ring || who == Subject::Colony || realm(f)
             }
             Happened::RingWorn { person: p }
             | Happened::RingRemoved { person: p }
@@ -624,6 +678,19 @@ impl Happened {
                 vec![Subject::Ring, Realm(realm), Person(holder)]
             }
             Happened::RingLost { realm, old } => vec![Subject::Ring, Realm(realm), Person(old)],
+            Happened::RingFell { old, at } => vec![Subject::Ring, Person(old), Place(at)],
+            Happened::RingSeized { realm, by, at } => {
+                vec![Subject::Ring, Realm(realm), Person(by), Place(at)]
+            }
+            Happened::RingStolen { realm, by } => {
+                vec![Subject::Ring, Subject::Colony, Realm(realm), Person(by)]
+            }
+            Happened::RingRecovered { place } => {
+                vec![Subject::Ring, Subject::Colony, Place(place)]
+            }
+            Happened::RingRumour { realm } | Happened::RingAnswered { realm, .. } => {
+                vec![Subject::Ring, Subject::Colony, Realm(realm)]
+            }
             Happened::RingWorn { person }
             | Happened::RingRemoved { person }
             | Happened::RingTaken { person } => {
@@ -909,6 +976,59 @@ impl Entry {
                 .text("when the")
                 .realm(names, realm)
                 .text("had no heir to take the seat."),
+            Happened::RingFell { old, at } => line
+                .link("The One", Subject::Ring)
+                .text("lay where")
+                .person(names, old, None)
+                .text("fell, at")
+                .place(names, at)
+                .text("."),
+            Happened::RingSeized { realm, by, at } => line
+                .person(names, by, None)
+                .text("of the")
+                .realm(names, realm)
+                .text("took up")
+                .link("The One", Subject::Ring)
+                .text("from")
+                .place(names, at)
+                .text("."),
+            Happened::RingStolen { realm, by } => line
+                .person(names, by, None)
+                .text("of the")
+                .realm(names, realm)
+                .text("carried")
+                .link("The One", Subject::Ring)
+                .text("out of the")
+                .link("colony", Subject::Colony)
+                .text("."),
+            Happened::RingRecovered { place } => line
+                .text("A squad of the")
+                .link("colony", Subject::Colony)
+                .text("brought")
+                .link("The One", Subject::Ring)
+                .text("home from")
+                .place(names, place)
+                .text("."),
+            Happened::RingRumour { realm } => line
+                .text("The")
+                .realm(names, realm)
+                .text("heard that the")
+                .link("colony", Subject::Colony)
+                .text("holds")
+                .link("The One", Subject::Ring)
+                .text("."),
+            Happened::RingAnswered { realm, gave } => line
+                .text("An envoy of the")
+                .realm(names, realm)
+                .text("asked the")
+                .link("colony", Subject::Colony)
+                .text("for")
+                .link("The One", Subject::Ring)
+                .text(if gave {
+                    "and it was given."
+                } else {
+                    "and was refused."
+                }),
             Happened::RingWorn { person } => line
                 .person(names, person, None)
                 .text("put on")
@@ -1076,6 +1196,7 @@ impl Entry {
                     crate::Threat::Thief => format!("{count} thieves from"),
                     crate::Threat::Snatcher => format!("{count} snatchers from"),
                     crate::Threat::Ambush => format!("An ambush of {count} from"),
+                    crate::Threat::RingThief => format!("{count} after The One from"),
                 })
                 .place(names, from)
                 .text("was seen near the")
