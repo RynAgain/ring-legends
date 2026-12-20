@@ -352,11 +352,11 @@ impl World {
         if self.tick % BOND_PERIOD == 29 {
             self.update_bonds();
         }
-        if self.tick % MOOD_PERIOD != 11 {
-            return;
-        }
         let now = self.tick;
-        for index in 0..self.citizens.slot_count() {
+        // Each citizen is looked at once a period, on a tick of their own,
+        // so the work does not land on one tick.
+        let first = (11 + MOOD_PERIOD - now % MOOD_PERIOD) % MOOD_PERIOD;
+        for index in (first as usize..self.citizens.slot_count()).step_by(MOOD_PERIOD as usize) {
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
             };

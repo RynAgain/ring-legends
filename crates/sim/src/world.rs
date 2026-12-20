@@ -1537,13 +1537,7 @@ impl World {
         }
         let mut stock = self.free_steps();
         let lift_any = stock.iter().map(|&s| lift_of(s)).max().unwrap_or(0);
-        let has_work = self.regions_with(|w, mark| {
-            for (_, job) in w.jobs.iter().filter(|(_, j)| j.is_open()) {
-                for p in work_spots(&w.map, job, lift_any) {
-                    mark(p);
-                }
-            }
-        });
+        let has_work = self.regions_with_miner_work(lift_any);
         for index in 0..self.citizens.slot_count() {
             let Some(top) = self.open.iter().position(|&n| n > 0) else {
                 return;
@@ -2077,6 +2071,40 @@ impl World {
                 set[r as usize] = true;
             }
         });
+        set
+    }
+
+    /// The regions holding a spot to work an open job from, as far as the
+    /// idle miners need to know: the scan stops once every region an idle
+    /// miner stands in has been marked.
+    fn regions_with_miner_work(&self, lift: u8) -> Vec<bool> {
+        let mut set = vec![false; self.reach.labels()];
+        let mut need = vec![false; set.len()];
+        let mut missing = 0;
+        for (_, c) in self.citizens.iter() {
+            if !c.idle() {
+                continue;
+            }
+            if let Some(r) = self.reach.region(&self.map, c.pos)
+                && !need[r as usize]
+            {
+                need[r as usize] = true;
+                missing += 1;
+            }
+        }
+        for (_, job) in self.jobs.iter().filter(|(_, j)| j.is_open()) {
+            if missing == 0 {
+                break;
+            }
+            for p in work_spots(&self.map, job, lift) {
+                if let Some(r) = self.reach.region(&self.map, p)
+                    && !set[r as usize]
+                {
+                    set[r as usize] = true;
+                    missing -= usize::from(need[r as usize]);
+                }
+            }
+        }
         set
     }
 
