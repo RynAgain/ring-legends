@@ -556,6 +556,8 @@ pub struct World {
     stockpile: BTreeSet<Pos>,
     /// Stockpile cells of placed stamps, waiting for their dig.
     planned_stockpile: BTreeSet<Pos>,
+    /// Engrave marks of placed stamps, waiting for their dig.
+    planned_engrave: BTreeSet<Pos>,
     goods_version: u64,
     furniture: BTreeMap<Pos, Furniture>,
     zones: Store<Zone>,
@@ -632,8 +634,9 @@ pub struct World {
     /// Pumps and what each is doing, worked out from the furniture.
     #[serde(skip)]
     pumps: pump::Pumps,
-    /// Sites of placed stamps, waiting for their dig.
-    planned_sites: BTreeMap<Pos, Furniture>,
+    /// Sites of placed stamps, waiting for their dig: the pieces to try
+    /// at the tile, in order.
+    planned_sites: BTreeMap<Pos, Vec<Piece>>,
     /// Stairwells being made: bottom tile to the highest level.
     wells: BTreeMap<Pos, i32>,
     /// Wall and floor sites over an existing wall or floor, which the
@@ -742,6 +745,7 @@ impl World {
             carts: BTreeMap::new(),
             stockpile: BTreeSet::new(),
             planned_stockpile: BTreeSet::new(),
+            planned_engrave: BTreeSet::new(),
             goods_version: 0,
             furniture: BTreeMap::new(),
             zones: Store::new(),
@@ -1397,6 +1401,7 @@ impl World {
             if self.planned_stockpile.remove(&p) {
                 self.goods_version += 1;
             }
+            self.planned_engrave.remove(&p);
             self.events.push(Event::JobCancelled { job: job_id });
         }
     }
@@ -2172,6 +2177,13 @@ impl World {
         {
             return Err(Violation::DesignationMismatch { at });
         }
+        if let Some(&at) = self
+            .planned_engrave
+            .iter()
+            .find(|p| !self.job_at.contains_key(p))
+        {
+            return Err(Violation::DesignationMismatch { at });
+        }
         let designated = self.map.tiles().iter().filter(|t| t.designated()).count();
         if designated != self.jobs.len()
             || self.job_at.len() != self.jobs.len()
@@ -2868,9 +2880,14 @@ impl World {
                 h.write(u64::from(f.progress));
             }
         }
-        for (&p, &f) in &self.planned_sites {
+        for (&p, pieces) in &self.planned_sites {
             h.pos(p);
-            h.write(f.code());
+            for piece in pieces {
+                h.write(piece.code());
+            }
+        }
+        for &p in &self.planned_engrave {
+            h.pos(p);
         }
         for (&bottom, &top) in &self.wells {
             h.pos(bottom);

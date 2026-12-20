@@ -6353,6 +6353,8 @@ fn stamp_ghosts(
                 let [r, g, b] = match cell.dig {
                     _ if !stamps::fits(map, p, &cell) => [230, 60, 60],
                     _ if cell.furniture.is_some() => render::BED_GHOST,
+                    None if cell.door => [190, 140, 70],
+                    None if cell.wall => [150, 150, 150],
                     Some(kind) => render::dig_color(kind),
                     None if cell.stockpile => [70, 120, 190],
                     None => cell.zone.map_or([70, 120, 190], render::zone_color),

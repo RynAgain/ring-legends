@@ -2,15 +2,18 @@
 
 use std::path::{Path, PathBuf};
 
-use sim::{Area, Cell, DigKind, Map, Pos, Shape, Stamp};
+use sim::{Area, Cell, DigKind, Map, Pos, Shape, Stamp, material};
 
-const STARTER: [&str; 6] = [
+const STARTER: [&str; 9] = [
     include_str!("../../../assets/stamps/bedroom.txt"),
     include_str!("../../../assets/stamps/bedroom-row.txt"),
     include_str!("../../../assets/stamps/dormitory.txt"),
     include_str!("../../../assets/stamps/store-room.txt"),
     include_str!("../../../assets/stamps/stairwell.txt"),
     include_str!("../../../assets/stamps/corridor.txt"),
+    include_str!("../../../assets/stamps/family-suite.txt"),
+    include_str!("../../../assets/stamps/dining-hall.txt"),
+    include_str!("../../../assets/stamps/workshop-bay.txt"),
 ];
 
 pub fn starter() -> Vec<Stamp> {
@@ -72,26 +75,47 @@ pub fn copies(stamp: &Stamp, area: Area) -> Vec<Pos> {
         .collect()
 }
 
-/// Whether the cell can do its work at `p`: on the map, and its dig
-/// either applies or is already done.
+/// Whether the cell can do its work at `p`.
 pub fn fits(map: &Map, p: Pos, cell: &Cell) -> bool {
+    misfit(map, p, cell).is_none()
+}
+
+/// Why the cell cannot do its work at `p`: it is off the map, unexplored,
+/// its dig does not apply, or a later layer has no ground. `None` when it
+/// fits. A cell with a dig only needs the dig, as the layers after it wait.
+pub fn misfit(map: &Map, p: Pos, cell: &Cell) -> Option<&'static str> {
     let Some(tile) = map.get(p) else {
-        return false;
+        return Some("Off the map");
     };
-    let Some(kind) = cell.dig else {
-        return if cell.furniture.is_some() {
-            tile.shape() == Shape::Floor
-        } else {
-            !cell.stockpile || tile.walkable()
+    if let Some(kind) = cell.dig {
+        let done = match kind {
+            DigKind::Floor | DigKind::Remove => Shape::Floor,
+            DigKind::Stair => Shape::Stair,
+            DigKind::Channel => Shape::Open,
+            DigKind::Ramp => Shape::Ramp,
         };
-    };
-    let done = match kind {
-        DigKind::Floor | DigKind::Remove => Shape::Floor,
-        DigKind::Stair => Shape::Stair,
-        DigKind::Channel => Shape::Open,
-        DigKind::Ramp => Shape::Ramp,
-    };
-    kind.can_dig(tile.shape()) || tile.shape() == done
+        let ok = kind.can_dig(tile.shape()) || tile.shape() == done;
+        return (!ok).then_some("Cannot dig here");
+    }
+    let builds = cell.furniture.is_some() || cell.wall || cell.door;
+    if builds && tile.shape() != Shape::Floor {
+        return Some("Needs a floor");
+    }
+    if cell.stockpile && !tile.walkable() {
+        return Some("Needs a floor to store on");
+    }
+    if cell.floor && !matches!(tile.shape(), Shape::Open | Shape::Liquid) {
+        return Some("Needs open space");
+    }
+    if cell.replace && !matches!(tile.shape(), Shape::Wall | Shape::Floor) {
+        return Some("Nothing to replace");
+    }
+    let stone =
+        matches!(tile.shape(), Shape::Wall | Shape::Floor) && material::is_rock(tile.material());
+    if (cell.engrave || cell.smooth) && !stone {
+        return Some("Needs bare stone");
+    }
+    None
 }
 
 /// A short name for a new captured stamp, unique in `library`.
@@ -146,14 +170,14 @@ mod tests {
         let store = Cell {
             dig: None,
             stockpile: true,
-            ..mine
+            ..mine.clone()
         };
         assert!(fits(&map, Pos::new(2, 2, 8), &store));
         assert!(!fits(&map, Pos::new(2, 2, 7), &store));
         let zone = Cell {
             dig: None,
             zone: Some(ZoneKind::Bedroom),
-            ..mine
+            ..mine.clone()
         };
         assert!(fits(&map, Pos::new(2, 2, 7), &zone), "zones go anywhere");
         let bed = Cell {
