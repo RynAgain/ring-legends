@@ -223,3 +223,35 @@ impl World {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::testkit::{Z, hall};
+
+    #[test]
+    fn standing_water_silts_bare_rock_floors_once() {
+        let mut w = hall();
+        let (a, b) = (Pos::new(3, 3, Z), Pos::new(4, 3, Z));
+        w.fluid.depth.insert(a, 2);
+        let before = w.farms_version;
+        w.silt_floors();
+        assert_eq!(w.map.get(a).map(|t| t.material()), Some(material::MUD));
+        assert_eq!(w.map.get(b).map(|t| t.material()), Some(material::STONE));
+        assert_eq!(w.farms_version, before + 1);
+        w.silt_floors();
+        assert_eq!(w.farms_version, before + 1);
+        w.farms_version = 5;
+        w.fluid.depth.insert(b, 1);
+        w.silt_floors();
+        assert_eq!(w.farms_version, 6);
+    }
+
+    #[test]
+    fn dry_floors_leave_the_farms_alone() {
+        let mut w = hall();
+        w.farms_version = 7;
+        w.silt_floors();
+        assert_eq!(w.farms_version, 7);
+    }
+}

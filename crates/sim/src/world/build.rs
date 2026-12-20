@@ -997,3 +997,19 @@ impl World {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::WorkshopKind;
+    use crate::world::testkit::{Z, hall};
+
+    #[test]
+    fn a_bench_needs_room_for_all_of_its_tiles() {
+        let w = hall();
+        let bench = Piece::Furniture(Furniture::Workshop(WorkshopKind::Carpenter));
+        assert!(w.fits_site(Pos::new(10, 8, Z), bench));
+        assert!(!w.fits_site(Pos::new(39, 8, Z), bench));
+        assert!(w.fits_site(Pos::new(39, 8, Z), Piece::Furniture(Furniture::Bed)));
+    }
+}

@@ -1503,6 +1503,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn removing_a_burrow_turns_back_fetches_it_alone_allowed() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Carpenter);
+        w.workshops.get_mut(&p).unwrap().burrow_input = true;
+        for (id, from) in [(0, at(2, 2)), (1, at(8, 8))] {
+            let mut b = crate::world::Burrow::default();
+            b.tiles.extend([p, from]);
+            w.burrows.insert(id, b);
+        }
+        let c = crafter(&mut w, 1, 1, 0);
+        working(
+            &mut w,
+            p,
+            c,
+            Some(fetch(at(2, 2), material::WOOD, 1, false)),
+        );
+        w.release_unlinked_fetches();
+        assert!(w.citizens.get(c).unwrap().craft.is_some());
+        w.remove_burrow(0);
+        assert!(w.citizens.get(c).unwrap().craft.is_none());
+    }
+
     fn consistent_world() -> (World, Pos, CitizenId) {
         let mut w = testkit::hall();
         let p = at(10, 5);
