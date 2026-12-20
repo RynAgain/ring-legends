@@ -974,6 +974,7 @@ fn write_words(world: &World, shop: &sim::Workshop) -> String {
         WriteKind::Lore => "a book of lore",
         WriteKind::Belief => "hymns",
         WriteKind::Map => "a map",
+        WriteKind::Spells => "a book of spells",
     };
     format!("Writing {what}")
 }
@@ -1369,16 +1370,26 @@ pub(crate) fn arcane_lines(world: &World, c: &Citizen) -> String {
         };
         text.push_str(&format!("\n{name}: {state}"));
     }
+    let known: Vec<&str> = c
+        .spells
+        .list()
+        .into_iter()
+        .map(crate::spells::spell_name)
+        .collect();
+    if !known.is_empty() {
+        text.push_str(&format!("\nSpells: {} (Spells panel)", known.join(", ")));
+    }
     text
 }
 
-const SCHOOL_NAMES: [&str; 4] = ["Embers", "Deepstone", "Wardings", "Rot"];
+pub(crate) const SCHOOL_NAMES: [&str; 4] = ["Embers", "Deepstone", "Wardings", "Rot"];
 
-fn block_words(block: sim::CastBlock) -> String {
+pub(crate) fn block_words(block: sim::CastBlock) -> String {
     match block {
         sim::CastBlock::NoAptitude => "no aptitude".to_owned(),
         sim::CastBlock::NoCharge => "no charge".to_owned(),
         sim::CastBlock::TooStrained => "too strained".to_owned(),
+        sim::CastBlock::NotLearned => "not learned".to_owned(),
         sim::CastBlock::NoArcaneSkill => "needs Arcane 1".to_owned(),
         sim::CastBlock::Foundation { best, have, need } => {
             format!("needs {} {need} (has {have})", sim::trade(best))

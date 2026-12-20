@@ -27,6 +27,8 @@ pub enum WriteKind {
     Lore,
     Belief,
     Map,
+    /// The spells the scribe knows.
+    Spells,
     /// A copy of the book with this place in the registry.
     Copy(BookId),
     /// A copy of the book with this place, written in this folk's tongue.
@@ -142,6 +144,23 @@ impl World {
             && self.workshops.get(&at).is_some_and(|w| w.admits(cid))
     }
 
+    /// Only those with the gift can write or copy arcane books.
+    fn can_write_arcane(&self, cid: CitizenId, kind: WriteKind) -> bool {
+        let arcane = |book: BookId| {
+            self.people
+                .lore
+                .books
+                .get(book as usize)
+                .is_some_and(|b| b.contents.iter().any(|k| matches!(k, Knowledge::Arcane(_))))
+        };
+        let needs = match kind {
+            WriteKind::Spells => true,
+            WriteKind::Copy(b) | WriteKind::Translate(b, _) => arcane(b),
+            _ => false,
+        };
+        !needs || self.has_aptitude(cid)
+    }
+
     pub(super) fn colony_known(&self) -> Known {
         let map = &self.world_map;
         Known::of(
@@ -240,6 +259,15 @@ impl World {
                 let name = &sites[usize::from(site)].name;
                 Some((format!("Map of {name}"), vec![Knowledge::Map(site)]))
             }
+            WriteKind::Spells => {
+                let words: Vec<Knowledge> = c
+                    .spells
+                    .list()
+                    .into_iter()
+                    .map(|s| Knowledge::Arcane(u16::from(s.0)))
+                    .collect();
+                (!words.is_empty()).then(|| ("Arcane Writing".to_string(), words))
+            }
             WriteKind::Copy(original) => {
                 let from = self.people.lore.books.get(original as usize)?;
                 (!from.destroyed).then(|| (from.title.clone(), from.contents.clone()))
@@ -311,10 +339,9 @@ impl World {
             return Some("No scribe");
         }
         let known = self.colony_known();
-        if !scribes
-            .iter()
-            .any(|&id| self.book_for(&known, id, order.kind).is_some())
-        {
+        if !scribes.iter().any(|&id| {
+            self.can_write_arcane(id, order.kind) && self.book_for(&known, id, order.kind).is_some()
+        }) {
             return Some("Nothing known to write");
         }
         if self.plan_inputs(at, order.medium).is_none() {
@@ -353,7 +380,9 @@ impl World {
                 .iter()
                 .map(|(id, _)| id)
                 .filter(|&id| {
-                    self.can_write(id, p) && self.book_for(&known, id, order.kind).is_some()
+                    self.can_write(id, p)
+                        && self.can_write_arcane(id, order.kind)
+                        && self.book_for(&known, id, order.kind).is_some()
                 })
                 .collect();
             let found = self.nearest_fit(p, p, &mut waiting, |cid, _| fits.contains(&cid));
@@ -466,6 +495,7 @@ impl World {
                     WriteKind::Lore => (1, 0),
                     WriteKind::Belief => (2, 0),
                     WriteKind::Map => (3, 0),
+                    WriteKind::Spells => (6, 0),
                     WriteKind::Copy(b) => (4, u64::from(b)),
                     WriteKind::Translate(b, to) => (5, u64::from(b) << 4 | to as u64),
                 };

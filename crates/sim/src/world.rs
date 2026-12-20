@@ -67,6 +67,7 @@ mod rulers;
 mod seats;
 mod siege;
 mod smooth;
+mod spells;
 mod squads;
 mod stamps;
 mod tavern;
@@ -204,6 +205,7 @@ pub use ring::{RingMark, RingWish, TheOne, WornStage};
 pub use roles::{MAX_ROLES, Role, RoleId};
 pub use rooms::{BED_REST_PER_TICK, Furniture, WAREHOUSE_TILES, Zone, ZoneId, ZoneKind};
 pub use smooth::{SMOOTH_TICKS, Smooth};
+pub use spells::TEACH_PERIOD;
 pub use squads::{
     Arms, Duty, MAX_MEMBERS, MAX_SQUADS, Order, SLOTS, SQUAD_FLEE_AT, Schedule, Squad, Want, Worn,
     kinds_for, slot_name,
@@ -334,6 +336,8 @@ pub struct Citizen {
     pub jail: Option<Jail>,
     /// Built by casting, eased by rest; see [`leycharge`].
     pub strain: leycharge::Strain,
+    /// Spells learned; see [`spells`].
+    pub spells: crate::Spells,
     /// What The One has done to them; see [`ring`].
     pub ring_mark: ring::RingMark,
 }
@@ -1076,6 +1080,9 @@ impl World {
         if on_beat(self.tick, leycharge::LEY_PERIOD, leycharge::LEY_BEAT) {
             self.run_ley();
         }
+        if on_beat(self.tick, spells::TEACH_PERIOD, spells::TEACH_BEAT) {
+            self.run_teaching();
+        }
         if self.tick % fire::FIRE_PERIOD == 5 {
             self.burn();
         }
@@ -1288,6 +1295,7 @@ impl World {
                 hold_fire,
             } => self.config_engine(at, turn, hold_fire),
             Command::SetOrders { at, orders } => self.set_orders(self.bench_of(at), orders),
+            Command::Cast { citizen, spell } => self.cast_spell(citizen, spell),
             Command::WriteBook { at, kind, medium } => {
                 self.queue_write(self.bench_of(at), kind, medium)
             }
@@ -2782,6 +2790,7 @@ impl World {
         self.hash_threats(&mut h);
         self.hash_missions(&mut h);
         self.hash_writes(&mut h);
+        self.hash_spells(&mut h);
         for (&p, w) in &self.workshops {
             h.pos(p);
             h.write(

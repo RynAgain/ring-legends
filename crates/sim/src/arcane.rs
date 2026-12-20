@@ -1,5 +1,5 @@
 //! Arcane aptitude, the four schools and the check for whether a person
-//! can cast. There are no spells yet: this is who may learn magic (see 05).
+//! can cast, and the five spells of each school (see 05).
 
 use crate::{Labors, PersonId, Rng, Skills};
 
@@ -69,6 +69,8 @@ pub enum CastBlock {
     NoCharge,
     /// Strain is at its top.
     TooStrained,
+    /// The caster has not learned the spell.
+    NotLearned,
 }
 
 /// Whether a person has aptitude: drawn from the person and the world
@@ -102,4 +104,177 @@ pub fn cast_blocks(skills: &Skills, aptitude: bool, school: SchoolId) -> Vec<Cas
         });
     }
     blocks
+}
+
+/// A spell's def id, an index into [`SPELLS`]: its school's five in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct SpellId(pub u8);
+
+pub const SPELLS_PER_SCHOOL: u8 = 5;
+pub const SPELL_COUNT: usize = 20;
+
+/// What a spell does. Every effect is on the tiles around the caster and
+/// is carried out by an existing system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    /// Citizens within `radius` feel warmed.
+    Warm(i32),
+    /// Citizens within `radius` feel safe under a warding.
+    Ward(i32),
+    /// Injuries within `radius` stop bleeding and are treated.
+    Bind(i32),
+    /// Injuries within `radius` mend a point; only broken bones when
+    /// `breaks`.
+    Mend { radius: i32, breaks: bool },
+    /// The caster studies a trade.
+    Practice(Labors),
+    /// Wall within `radius` is ordered dug.
+    Delve(i32),
+    /// Fire within `radius` goes out.
+    Quench(i32),
+    /// Raiders within `radius` take `points` of `wound`.
+    Smite {
+        radius: i32,
+        wound: crate::Wound,
+        points: u8,
+    },
+    /// Plants within `radius` die, and the region takes `taint`.
+    Wither { radius: i32, taint: u8 },
+    /// The region's corruption falls by this much.
+    Cleanse(u8),
+    /// Other citizens within `radius` shed this much strain.
+    Ease { radius: i32, strain: u8 },
+}
+
+pub struct SpellDef {
+    pub school: SchoolId,
+    /// Charge it takes from the region's pool.
+    pub charge: u16,
+    /// Strain it builds in the caster.
+    pub strain: u8,
+    pub effect: Effect,
+}
+
+const fn spell(school: SchoolId, charge: u16, strain: u8, effect: Effect) -> SpellDef {
+    SpellDef {
+        school,
+        charge,
+        strain,
+        effect,
+    }
+}
+
+const fn smite(radius: i32, wound: crate::Wound, points: u8) -> Effect {
+    Effect::Smite {
+        radius,
+        wound,
+        points,
+    }
+}
+
+pub const SPELLS: [SpellDef; SPELL_COUNT] = [
+    spell(EMBERS, 1, 4, Effect::Warm(4)),
+    spell(EMBERS, 1, 5, Effect::Bind(2)),
+    spell(EMBERS, 1, 6, Effect::Practice(Labors::SMITHING)),
+    spell(EMBERS, 2, 6, Effect::Quench(5)),
+    spell(EMBERS, 2, 10, smite(3, crate::Wound::Burn, 2)),
+    spell(DEEPSTONE, 1, 5, Effect::Delve(2)),
+    spell(
+        DEEPSTONE,
+        1,
+        6,
+        Effect::Mend {
+            radius: 3,
+            breaks: true,
+        },
+    ),
+    spell(DEEPSTONE, 1, 6, Effect::Practice(Labors::MINING)),
+    spell(DEEPSTONE, 1, 6, Effect::Practice(Labors::BUILDING)),
+    spell(DEEPSTONE, 2, 10, smite(3, crate::Wound::Break, 2)),
+    spell(WARDINGS, 1, 4, Effect::Bind(3)),
+    spell(
+        WARDINGS,
+        2,
+        8,
+        Effect::Mend {
+            radius: 3,
+            breaks: false,
+        },
+    ),
+    spell(WARDINGS, 1, 5, Effect::Ward(6)),
+    spell(WARDINGS, 2, 8, Effect::Cleanse(5)),
+    spell(
+        WARDINGS,
+        2,
+        6,
+        Effect::Ease {
+            radius: 3,
+            strain: 5,
+        },
+    ),
+    spell(
+        ROT,
+        1,
+        5,
+        Effect::Wither {
+            radius: 3,
+            taint: 0,
+        },
+    ),
+    spell(ROT, 1, 8, smite(2, crate::Wound::Cut, 2)),
+    spell(ROT, 1, 6, Effect::Practice(Labors::HUNTING)),
+    spell(
+        ROT,
+        2,
+        12,
+        Effect::Wither {
+            radius: 6,
+            taint: 3,
+        },
+    ),
+    spell(ROT, 2, 10, smite(5, crate::Wound::Cut, 1)),
+];
+
+impl SpellId {
+    pub fn all() -> impl Iterator<Item = SpellId> {
+        (0..SPELL_COUNT as u8).map(SpellId)
+    }
+
+    /// The `n`th spell of `school`, 0 to 4.
+    pub fn of(school: SchoolId, n: u8) -> SpellId {
+        SpellId(school.0 * SPELLS_PER_SCHOOL + n)
+    }
+
+    pub fn def(self) -> &'static SpellDef {
+        &SPELLS[usize::from(self.0)]
+    }
+
+    pub fn school(self) -> SchoolId {
+        self.def().school
+    }
+}
+
+/// The spells a citizen has learned, one bit each.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct Spells(u32);
+
+impl Spells {
+    pub fn knows(self, spell: SpellId) -> bool {
+        self.0 >> spell.0 & 1 == 1
+    }
+
+    pub(crate) fn learn(&mut self, spell: SpellId) {
+        self.0 |= 1 << spell.0;
+    }
+
+    /// The learned spells in def order.
+    pub fn list(self) -> Vec<SpellId> {
+        SpellId::all().filter(|&s| self.knows(s)).collect()
+    }
+
+    pub fn bits(self) -> u32 {
+        self.0
+    }
 }

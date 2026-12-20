@@ -628,6 +628,7 @@ fn writing_lines(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
         (WriteKind::Lore, "Write lore"),
         (WriteKind::Belief, "Write belief"),
         (WriteKind::Map, "Write map"),
+        (WriteKind::Spells, "Write spells"),
     ] {
         lines.push(edit(ShopEdit::Write(kind, medium), label.to_string()));
     }
@@ -665,6 +666,7 @@ fn writing_lines(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
             WriteKind::Lore => "lore".to_string(),
             WriteKind::Belief => "belief".to_string(),
             WriteKind::Map => "map".to_string(),
+            WriteKind::Spells => "spells".to_string(),
             WriteKind::Copy(id) => format!("copy of {}", ascii(&books[id as usize].title)),
             WriteKind::Translate(id, to) => {
                 format!("{} in {}", ascii(&books[id as usize].title), to.name())
@@ -874,6 +876,12 @@ fn entry_words(
                 .get(usize::from(town))
                 .map_or("a town", |s| s.name.as_str())
         ),
-        sim::Knowledge::Arcane(_) => "Arcane writing".to_string(),
+        sim::Knowledge::Arcane(s) => format!(
+            "Spell: {}",
+            crate::spells::SPELL_NAMES
+                .get(usize::from(s))
+                .copied()
+                .unwrap_or("unknown")
+        ),
     }
 }

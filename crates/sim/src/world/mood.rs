@@ -101,6 +101,10 @@ pub enum ThoughtKind {
     RingParanoia,
     /// Misses The One; the number is how much, 1 to 5.
     RingLonging(i8),
+    /// Warmed by a spell.
+    Warmed,
+    /// Felt safe under a warding.
+    Warded,
 }
 
 impl ThoughtKind {
@@ -128,6 +132,8 @@ impl ThoughtKind {
             ThoughtKind::NoOffice => -2,
             ThoughtKind::SoakedInRain | ThoughtKind::Cold => -1,
             ThoughtKind::Prayed => 3,
+            ThoughtKind::Warmed => 2,
+            ThoughtKind::Warded => 3,
             ThoughtKind::Forsaken => -2,
             ThoughtKind::DemandMet => 5,
             ThoughtKind::DemandFailed => -8,
@@ -160,7 +166,7 @@ impl ThoughtKind {
             ThoughtKind::SleptOnGround => 2 * DAY_TICKS,
             ThoughtKind::SawDeath => 4 * DAY_TICKS,
             ThoughtKind::LostControl | ThoughtKind::TalkedWithFriend => DAY_TICKS,
-            ThoughtKind::Prayed => 2 * DAY_TICKS,
+            ThoughtKind::Prayed | ThoughtKind::Warmed | ThoughtKind::Warded => 2 * DAY_TICKS,
             ThoughtKind::Revelled
             | ThoughtKind::LostBook
             | ThoughtKind::Read(_)
@@ -207,6 +213,8 @@ impl ThoughtKind {
             ThoughtKind::SoakedInRain => "soaked by the rain",
             ThoughtKind::Cold => "cold in the snow",
             ThoughtKind::Prayed => "felt close to their god",
+            ThoughtKind::Warmed => "warmed by a spell",
+            ThoughtKind::Warded => "felt safe under a warding",
             ThoughtKind::Forsaken => "forsaken by their god",
             ThoughtKind::DemandMet => "pleased the colony met a demand",
             ThoughtKind::DemandFailed => "insulted that a demand went unmet",
