@@ -1144,7 +1144,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [Bind; 79] = [
+const KEYS: [Bind; 80] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -12421,7 +12421,7 @@ mod tests {
 
     #[test]
     fn f12_toggles_debug_and_the_key_table_has_seventy_eight_bindings() {
-        assert_eq!(KEYS.len(), 79);
+        assert_eq!(KEYS.len(), 80);
         assert!(
             KEYS.iter()
                 .any(|k| (k.1, k.2) == (KeyCode::F12, Action::ToggleDebug))
