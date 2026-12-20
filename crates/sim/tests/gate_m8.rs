@@ -854,3 +854,206 @@ mod mills {
         assert_eq!(back.state_hash(), w.state_hash());
     }
 }
+
+mod temperature {
+    use super::*;
+    use sim::{Event, SEASON_TICKS};
+
+    /// Walls the four sides of `p`, so fluid set there stays put.
+    fn basin(m: &mut Map, p: Pos) {
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            m.set(
+                p.offset(dx, dy, 0),
+                Tile::new(material::STONE, Shape::Wall).with_revealed(true),
+            );
+        }
+    }
+
+    fn forge_world(orders: u16) -> World {
+        let mut w = yard();
+        put(&mut w, at(8, 8), Furniture::Workshop(WorkshopKind::Forge));
+        w.submit(Command::SetOrders {
+            at: at(8, 8),
+            orders,
+        });
+        w.apply_pending();
+        w
+    }
+
+    #[test]
+    fn the_grid_is_worked_out_on_the_first_pass_and_underground_stays_steady() {
+        let mut w = yard();
+        let (sky, cellar) = (at(4, 4), Pos::new(4, 4, Z - 1));
+        assert!(w.open_sky(sky) && !w.open_sky(cellar));
+        run(&mut w, 101);
+        let steady = w.temperature_at(cellar);
+        let mut sky_seen = std::collections::BTreeSet::new();
+        for _ in 0..8 {
+            run(&mut w, SEASON_TICKS / 2);
+            assert_eq!(w.temperature_at(cellar), steady, "the cellar never moves");
+            sky_seen.insert(w.temperature_at(sky));
+        }
+        assert_eq!(sky_seen.len(), 1, "no climate here, so one mild day: {sky_seen:?}");
+        assert!(steady < *sky_seen.iter().next().unwrap(), "a cellar is cooler than the day");
+    }
+
+    #[test]
+    fn a_working_forge_warms_its_chunk_by_six_and_one_with_no_orders_adds_nothing() {
+        let mut busy = forge_world(1);
+        let mut idle = forge_world(0);
+        let mut bare = yard();
+        for w in [&mut busy, &mut idle, &mut bare] {
+            run(w, 101);
+        }
+        let p = at(8, 8);
+        assert_eq!(busy.temperature_at(p), bare.temperature_at(p) + 6);
+        assert_eq!(idle.temperature_at(p), bare.temperature_at(p));
+        assert_eq!(busy.temperature_at(Pos::new(8, 8, Z - 1)), bare.temperature_at(Pos::new(8, 8, Z - 1)));
+    }
+
+    #[test]
+    fn sources_in_one_chunk_never_add_more_than_forty_degrees() {
+        let tiles: Vec<Pos> = (0..5).flat_map(|x| (0..5).map(move |y| at(x + 5, y + 5))).collect();
+        let build = |forges: i32, magma: bool| {
+            let mut w = yard();
+            for i in 0..forges {
+                let p = at(2 + (i % 2) * 8, 2 + (i / 2) * 8);
+                put(&mut w, p, Furniture::Workshop(WorkshopKind::Forge));
+                w.submit(Command::SetOrders { at: p, orders: 1 });
+                w.apply_pending();
+            }
+            if magma {
+                w.fill_magma(&tiles[..3]);
+            }
+            run(&mut w, 101);
+            w.temperature_at(at(8, 8))
+        };
+        let bare = build(0, false);
+        let forges = build(4, false) - bare;
+        let magma = build(0, true) - bare;
+        assert_eq!(forges, 24, "four forges, six each");
+        assert!(magma > 0 && magma < 40);
+        assert!(forges + magma > 40, "more than the cap would give");
+        assert_eq!(build(4, true) - bare, 40, "capped");
+    }
+
+    #[test]
+    fn temperature_survives_a_save() {
+        let mut w = forge_world(1);
+        run(&mut w, 150);
+        let back = World::load_bytes(&w.save_bytes()).unwrap();
+        for z in [Z - 1, Z] {
+            assert_eq!(back.temperature_at(at(3, 3).offset(0, 0, z - Z)), w.temperature_at(at(3, 3).offset(0, 0, z - Z)));
+        }
+        assert_eq!(back.state_hash(), w.state_hash());
+    }
+
+    fn forged(magma: bool, bellows: bool) -> u64 {
+        let mut w = powered_line(magma);
+        if bellows {
+            put(&mut w, at(8, 6), Furniture::Bellows);
+        }
+        put(&mut w, at(10, 6), Furniture::Workshop(WorkshopKind::Forge));
+        if magma {
+            w.fill_magma(&[at(12, 8)]);
+        }
+        w.submit(Command::AddGoods {
+            at: at(1, 2),
+            material: material::METAL,
+            amount: 2,
+        });
+        w.submit(Command::SetOrders {
+            at: at(10, 6),
+            orders: 1,
+        });
+        w.apply_pending();
+        for t in 1..=2000 {
+            w.submit(Command::PourWater {
+                area: Area::single(at(2, 4)),
+                on: true,
+            });
+            w.step();
+            if w.events().iter().any(|e| matches!(e, Event::ItemMade { .. })) {
+                return t;
+            }
+        }
+        panic!("never forged");
+    }
+
+    fn powered_line(magma: bool) -> World {
+        let mut w = yard_with(|m| {
+            if magma {
+                basin(m, at(12, 8));
+            }
+        });
+        put(&mut w, at(2, 5), Furniture::WaterWheel);
+        for x in 3..=8 {
+            put(&mut w, at(x, 5), Furniture::Axle);
+        }
+        w
+    }
+
+    #[test]
+    fn a_forge_beside_magma_works_in_half_the_time_and_stacks_with_a_bellows() {
+        let plain = forged(false, false);
+        let hot = forged(true, false);
+        let both = forged(true, true);
+        assert!(plain - hot >= 30, "about half the work: {plain} -> {hot}");
+        assert!(both < hot, "a bellows adds to it: {hot} -> {both}");
+    }
+
+    fn cast_world(magma: bool, water: bool) -> World {
+        let mut w = yard_with(|m| {
+            basin(m, at(10, 10));
+            basin(m, at(6, 6));
+        });
+        put(&mut w, at(8, 8), Furniture::Workshop(WorkshopKind::Forge));
+        if magma {
+            w.fill_magma(&[at(10, 10)]);
+        }
+        if water {
+            w.submit(Command::PourWater {
+                area: Area::single(at(6, 6)),
+                on: true,
+            });
+        }
+        w.submit(Command::SetRecipe {
+            at: at(8, 8),
+            recipe: 9,
+        });
+        w.submit(Command::SetOrders {
+            at: at(8, 8),
+            orders: 1,
+        });
+        w.apply_pending();
+        w
+    }
+
+    fn cast_in(w: &mut World, ticks: u64) -> bool {
+        for _ in 0..ticks {
+            w.step();
+            if w.events().iter().any(|e| {
+                matches!(e, Event::Crafted { material, amount: 2, .. } if *material == material::OBSIDIAN)
+            }) {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn a_forge_with_magma_and_water_close_casts_obsidian_and_spends_one_of_each() {
+        let mut w = cast_world(true, true);
+        let magma0: u32 = w.magma().values().map(|&d| u32::from(d)).sum();
+        let water0: u32 = w.flowing_water().values().map(|&d| u32::from(d)).sum();
+        assert!(cast_in(&mut w, 1500), "obsidian is cast");
+        let magma1: u32 = w.magma().values().map(|&d| u32::from(d)).sum();
+        let water1: u32 = w.flowing_water().values().map(|&d| u32::from(d)).sum();
+        assert_eq!(magma1 + 1, magma0);
+        assert!(water1 < water0);
+        for (m, wt) in [(true, false), (false, true), (false, false)] {
+            let mut w = cast_world(m, wt);
+            assert!(!cast_in(&mut w, 1500), "magma {m} water {wt} casts nothing");
+        }
+    }
+}

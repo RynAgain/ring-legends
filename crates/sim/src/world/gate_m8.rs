@@ -596,3 +596,105 @@ mod cisterns {
         assert!(w.fluid.plumb_stale);
     }
 }
+
+mod heat {
+    use super::*;
+    use crate::Season;
+    use crate::world::farm::SEASON_TICKS;
+    use crate::world::heat::EVAPORATE_PERIOD;
+    use crate::world::hunt::ROT_PERIOD;
+
+    #[test]
+    fn open_sky_follows_the_season_and_a_cellar_does_not() {
+        let mut w = scene(1, 0);
+        let (sky, cellar) = (at(M, M), Pos::new(M, M, Z - 1));
+        let mut skies = std::collections::BTreeSet::new();
+        let mut cellars = std::collections::BTreeSet::new();
+        for _ in 0..8 {
+            run(&mut w, SEASON_TICKS / 2);
+            skies.insert(w.temperature_at(sky));
+            cellars.insert(w.temperature_at(cellar));
+        }
+        assert!(skies.len() > 1, "the day's weather moves the sky: {skies:?}");
+        assert_eq!(cellars.len(), 1, "the cellar never moves: {cellars:?}");
+    }
+
+    fn rotted(chill: i16) -> u16 {
+        let mut w = scene(1, 0);
+        let p = at(M + 2, M + 2);
+        w.add_goods(p, material::MEAT, 100);
+        run(&mut w, 1);
+        for pass in 1..=20 {
+            w.tick = pass * ROT_PERIOD;
+            w.heat.chunks.iter_mut().for_each(|c| *c = chill);
+            w.rot();
+        }
+        w.piles.get(&p).map_or(0, |pile| pile.amount)
+    }
+
+    #[test]
+    fn a_cold_pile_rots_on_every_other_pass_only() {
+        let (warm, cold) = (rotted(30), rotted(0));
+        assert!(cold > warm + 10, "a cellar keeps food: {cold} against {warm}");
+    }
+
+    #[test]
+    fn reserved_units_never_rot() {
+        let mut w = scene(1, 0);
+        let p = at(M + 2, M + 2);
+        w.add_goods(p, material::MEAT, 40);
+        w.piles.get_mut(&p).unwrap().reserved = 40;
+        for pass in 1..=20 {
+            w.tick = pass * ROT_PERIOD;
+            w.rot();
+        }
+        assert_eq!(w.piles.get(&p).unwrap().amount, 40);
+    }
+
+    fn summer_tick() -> u64 {
+        (1..4 * SEASON_TICKS)
+            .step_by(EVAPORATE_PERIOD as usize)
+            .find(|&t| Season::at(t) == Season::Summer)
+            .expect("a summer")
+    }
+
+    #[test]
+    fn shallow_open_water_dries_in_summer_and_nothing_else_does() {
+        let (open, deep, roofed, piped) = (
+            at(M + 1, M + 1),
+            at(M + 3, M + 1),
+            at(M + 5, M + 1),
+            at(M + 7, M + 1),
+        );
+        let roof = Pos::new(roofed.x, roofed.y, Z + 1);
+        let build = || {
+            let mut w = scene(1, 0);
+            w.fluid.depth.insert(open, 2);
+            w.fluid.depth.insert(deep, 3);
+            w.fluid.depth.insert(roofed, 2);
+            w.fluid.depth.insert(piped, 2);
+            w.fluid.feeds.insert(piped, 7);
+            w.map.set(
+                roof,
+                crate::Tile::new(material::STONE, crate::Shape::Wall).with_revealed(true),
+            );
+            w
+        };
+        let mut w = build();
+        w.tick = summer_tick();
+        w.evaporate();
+        assert_eq!(w.water_depth(open), 1, "a unit dried");
+        assert_eq!(w.water_depth(deep), 3, "too deep");
+        assert_eq!(w.water_depth(roofed), 2, "under a roof");
+        assert_eq!(w.water_depth(piped), 2, "fed by a pipe");
+        for season in [Season::Spring, Season::Autumn, Season::Winter] {
+            let mut w = build();
+            w.tick = (0..4 * SEASON_TICKS)
+                .step_by(EVAPORATE_PERIOD as usize)
+                .find(|&t| Season::at(t) == season)
+                .unwrap();
+            w.evaporate();
+            assert_eq!(w.water_depth(open), 2, "{season:?}");
+        }
+    }
+}
