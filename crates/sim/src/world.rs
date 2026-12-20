@@ -54,6 +54,7 @@ mod raid;
 mod roles;
 mod rooms;
 mod rulers;
+mod seats;
 mod siege;
 mod squads;
 mod stamps;
@@ -717,6 +718,8 @@ pub struct World {
     wealth_log: Vec<u64>,
     /// Food, drink and bench counters of the last few days.
     needs_log: needs_report::NeedsLog,
+    /// Citizens carrying a meal to a dining seat.
+    diners: seats::Diners,
     /// Levels, pending list, log and hand-edit locks of the auto fort.
     autofort: autofort::AutoFort,
     /// The storyteller: when threats may come.
@@ -841,6 +844,7 @@ impl World {
             prisoners: Vec::new(),
             wealth_log: Vec::new(),
             needs_log: needs_report::NeedsLog::default(),
+            diners: seats::Diners::new(),
             autofort: autofort::AutoFort::default(),
             director: director::Director::default(),
             tombs: BTreeMap::new(),
@@ -1941,6 +1945,7 @@ impl World {
         self.drop_revel(cid);
         self.drop_reading(cid);
         self.drop_crew(cid);
+        self.drop_diner(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
         citizen.path.clear();
         citizen.errand = None;
@@ -2463,6 +2468,11 @@ impl World {
         }
         self.director.hash_into(&mut h);
         self.needs_log.hash_into(&mut h);
+        for (&cid, d) in &self.diners {
+            h.write(u64::from(cid.index()));
+            h.pos(d.seat);
+            h.write(u64::from(d.food));
+        }
         self.autofort.hash_into(&mut h);
         for (&p, &who) in &self.tombs {
             h.pos(p);

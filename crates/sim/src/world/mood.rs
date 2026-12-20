@@ -37,6 +37,8 @@ const AFTER_TANTRUM: u16 = 350;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ThoughtKind {
     AteFavorite,
+    /// Ate with seats in the colony but none free.
+    AteStanding,
     SleptInOwnRoom,
     SleptInDormitory,
     SleptOnGround,
@@ -92,6 +94,7 @@ impl ThoughtKind {
     pub fn weight(self) -> i32 {
         match self {
             ThoughtKind::AteFavorite => 3,
+            ThoughtKind::AteStanding => -1,
             ThoughtKind::SleptInOwnRoom => 3,
             ThoughtKind::SleptInDormitory => 1,
             ThoughtKind::SleptOnGround => -3,
@@ -157,6 +160,7 @@ impl ThoughtKind {
     pub fn words(self) -> &'static str {
         match self {
             ThoughtKind::AteFavorite => "enjoyed a favorite meal",
+            ThoughtKind::AteStanding => "ate without a table",
             ThoughtKind::SleptInOwnRoom => "slept well in their own room",
             ThoughtKind::SleptInDormitory => "slept in a bed",
             ThoughtKind::SleptOnGround => "slept on the bare ground",
