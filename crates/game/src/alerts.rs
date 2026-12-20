@@ -1651,13 +1651,13 @@ mod tests {
     }
 
     #[test]
-    fn there_are_thirty_five_kinds_each_with_its_own_ascii_label_and_the_new_ones_never_pause() {
-        assert_eq!(Kind::ALL.len(), 35);
+    fn there_are_forty_three_kinds_each_with_its_own_ascii_label_and_the_quiet_ones_never_pause() {
+        assert_eq!(Kind::ALL.len(), 43);
         let mut labels: Vec<_> = Kind::ALL.iter().map(|k| k.label()).collect();
         assert!(labels.iter().all(|l| l.is_ascii() && !l.is_empty()));
         labels.sort_unstable();
         labels.dedup();
-        assert_eq!(labels.len(), 35, "labels are distinct");
+        assert_eq!(labels.len(), 43, "labels are distinct");
         for (i, kind) in Kind::ALL.into_iter().enumerate() {
             assert_eq!(kind as usize, i, "ALL is in declaration order");
         }
@@ -1669,6 +1669,18 @@ mod tests {
             Kind::Afar,
         ] {
             assert!(!kind.urgent() && !kind.can_pause(), "{kind:?}");
+        }
+        for kind in [
+            Kind::Inspired,
+            Kind::ArtifactCame,
+            Kind::StrainHigh,
+            Kind::Cursed,
+            Kind::RingWorn,
+            Kind::RingTaken,
+            Kind::RingWanted,
+            Kind::Keeper,
+        ] {
+            assert!(!kind.urgent() && kind.can_pause(), "{kind:?}");
         }
     }
 }
