@@ -261,3 +261,335 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::build::Site;
+    use super::super::testkit::{self, Z};
+    use super::super::{Furniture, Piece, animals::Species};
+    use super::*;
+    use crate::ThoughtKind;
+
+    fn climate_world(temperature: i8, rain: u8) -> World {
+        let mut w = testkit::hall();
+        w.world_map.climate = Some(Climate { temperature, rain });
+        w
+    }
+
+    fn letters(w: &mut World, days: u64) -> String {
+        (0..days)
+            .map(|d| {
+                w.tick = d * DAY_TICKS;
+                match w.weather() {
+                    Weather::Clear => 'c',
+                    Weather::Rain => 'r',
+                    Weather::Snow => 's',
+                    Weather::Storm => 't',
+                }
+            })
+            .collect()
+    }
+
+    /// Opens the sky over `p`.
+    fn open_above(w: &mut World, p: Pos) {
+        for z in p.z + 1..w.map.size().2 {
+            w.map.set(
+                Pos::new(p.x, p.y, z),
+                Tile::new(material::STONE, Shape::Open),
+            );
+        }
+    }
+
+    /// A hall with three lake tiles under open sky and one under a roof.
+    fn lake() -> World {
+        let mut w = climate_world(0, 0);
+        for x in 10..14 {
+            let p = Pos::new(x, 3, Z);
+            w.map.set(p, Tile::new(material::WATER, Shape::Liquid));
+            if x < 13 {
+                open_above(&mut w, p);
+            }
+        }
+        w
+    }
+
+    const LAKE: [i32; 3] = [10, 11, 12];
+
+    fn lake_pos(x: i32) -> Pos {
+        Pos::new(x, 3, Z)
+    }
+
+    /// Picks the site's climate so the day of the current tick is exactly
+    /// `degrees`.
+    fn set_degrees(w: &mut World, degrees: i32) {
+        w.world_map.climate = Some(Climate {
+            temperature: 0,
+            rain: 0,
+        });
+        let base = w.temperature().unwrap();
+        w.world_map.climate = Some(Climate {
+            temperature: (degrees - base) as i8,
+            rain: 0,
+        });
+        assert_eq!(w.temperature(), Some(degrees));
+    }
+
+    fn kind_at(w: &World, x: i32) -> (crate::MaterialId, Shape) {
+        let t = w.map.get(lake_pos(x)).unwrap();
+        (t.material(), t.shape())
+    }
+
+    fn frozen_lake() -> World {
+        let mut w = lake();
+        set_degrees(&mut w, -10);
+        w.turn_ice();
+        assert!(w.frozen());
+        w
+    }
+
+    #[test]
+    fn a_site_without_climate_has_fair_weather_and_no_degrees() {
+        let mut w = testkit::hall();
+        w.world_map.climate = None;
+        assert_eq!(w.temperature(), None);
+        assert_eq!(w.weather(), Weather::Clear);
+        w.turn_ice();
+        assert!(!w.frozen());
+    }
+
+    #[test]
+    fn degrees_follow_the_season_and_the_day() {
+        let mut w = climate_world(10, 100);
+        let temps: Vec<i32> = (0..80)
+            .map(|d| {
+                w.tick = d * DAY_TICKS;
+                w.temperature().unwrap()
+            })
+            .collect();
+        assert_eq!(
+            temps,
+            [
+                14, 14, 12, 9, 6, 7, 11, 14, 6, 9, 13, 9, 10, 6, 14, 7, 10, 7, 8, 6, 18, 23, 20,
+                19, 23, 17, 24, 19, 23, 18, 17, 20, 24, 16, 24, 24, 20, 18, 16, 21, 9, 9, 13, 7, 6,
+                9, 14, 14, 7, 7, 10, 12, 6, 8, 10, 11, 9, 9, 13, 13, -3, 1, -4, -3, -5, 1, -3, -4,
+                -5, -6, -2, -6, -4, 0, -6, -4, -6, 1, -4, -6
+            ]
+        );
+    }
+
+    #[test]
+    fn the_weather_of_a_day_is_drawn_from_the_climate() {
+        let mut w = climate_world(10, 100);
+        assert_eq!(
+            letters(&mut w, 80),
+            "crcrcctcctrcccccccrccrccrcrcrcrctrccrrtrtrrrrcccrcrrrctccccrsrsssrcccssssccsccss"
+        );
+        let mut w = climate_world(-5, 50);
+        assert_eq!(
+            letters(&mut w, 80),
+            "cccsccsccccccccccccccrccrccccccccrcccctrccssccccccscccccccccsscscscccssccccccccs"
+        );
+        let mut w = climate_world(10, 0);
+        assert!(letters(&mut w, 80).chars().all(|c| c == 'c'));
+    }
+
+    #[test]
+    fn weather_has_words_and_falls_unless_clear() {
+        let words =
+            [Weather::Clear, Weather::Rain, Weather::Snow, Weather::Storm].map(Weather::words);
+        assert_eq!(words, ["Clear", "Rain", "Snow", "Storm"]);
+        assert!(!Weather::Clear.falls());
+        assert!(Weather::Rain.falls() && Weather::Snow.falls() && Weather::Storm.falls());
+    }
+
+    #[test]
+    fn open_sky_needs_only_open_tiles_above() {
+        let mut w = climate_world(0, 0);
+        let p = Pos::new(3, 3, Z);
+        assert!(!w.open_sky(p), "the hall has a floor above");
+        open_above(&mut w, p);
+        assert!(w.open_sky(p));
+        assert!(open_sky(&w.map, p));
+        let (_, _, depth) = w.map.size();
+        w.map.set(
+            Pos::new(3, 3, depth - 1),
+            Tile::new(material::STONE, Shape::Wall),
+        );
+        assert!(!w.open_sky(p), "a roof at the very top counts");
+    }
+
+    #[test]
+    fn exposed_needs_weather_falling_on_open_sky() {
+        let mut w = climate_world(-100, 100);
+        let open = Pos::new(3, 3, Z);
+        let covered = Pos::new(4, 4, Z);
+        open_above(&mut w, open);
+        w.tick = (0..200)
+            .map(|d| d * DAY_TICKS)
+            .find(|&t| {
+                w.tick = t;
+                w.weather().falls()
+            })
+            .unwrap();
+        assert!(w.exposed(open));
+        assert!(!w.exposed(covered));
+        w.tick = (0..200)
+            .map(|d| d * DAY_TICKS)
+            .find(|&t| {
+                w.tick = t;
+                !w.weather().falls()
+            })
+            .unwrap();
+        assert!(!w.exposed(open));
+    }
+
+    #[test]
+    fn the_weather_feels_cold_or_soaking_only_under_the_open_sky() {
+        let open = Pos::new(3, 3, Z);
+        let covered = Pos::new(4, 4, Z);
+        for (temperature, wanted) in [
+            (-100, Weather::Snow),
+            (100, Weather::Rain),
+            (100, Weather::Storm),
+        ] {
+            let mut w = climate_world(temperature, 100);
+            open_above(&mut w, open);
+            w.tick = (0..400)
+                .map(|d| d * DAY_TICKS)
+                .find(|&t| {
+                    w.tick = t;
+                    w.weather() == wanted
+                })
+                .unwrap();
+            let feeling = if wanted == Weather::Snow {
+                ThoughtKind::Cold
+            } else {
+                ThoughtKind::SoakedInRain
+            };
+            assert_eq!(w.weather_thought(open), Some(feeling));
+            assert_eq!(w.weather_thought(covered), None);
+        }
+        let mut w = climate_world(100, 0);
+        open_above(&mut w, open);
+        assert_eq!(w.weather_thought(open), None);
+    }
+
+    #[test]
+    fn a_cold_day_freezes_open_lake_water_to_ice() {
+        let mut w = lake();
+        set_degrees(&mut w, FREEZE_AT);
+        let version = w.reach_version;
+        w.turn_ice();
+        assert!(w.frozen());
+        for x in LAKE {
+            assert_eq!(kind_at(&w, x), (material::ICE, Shape::Floor));
+            assert!(w.is_ice(lake_pos(x)));
+            assert!(w.map.get(lake_pos(x)).unwrap().revealed());
+        }
+        assert_eq!(kind_at(&w, 13), (material::WATER, Shape::Liquid));
+        assert!(!w.is_ice(lake_pos(13)), "the roofed water stays open");
+        assert!(!w.is_ice(Pos::new(0, 0, Z)));
+        assert_eq!(w.reach_version, version + 1);
+        w.turn_ice();
+        assert_eq!(w.reach_version, version + 1, "nothing more to freeze");
+    }
+
+    #[test]
+    fn a_day_just_above_freezing_leaves_the_lake_open() {
+        let mut w = lake();
+        set_degrees(&mut w, FREEZE_AT + 1);
+        w.turn_ice();
+        assert!(!w.frozen());
+        assert_eq!(kind_at(&w, 10), (material::WATER, Shape::Liquid));
+    }
+
+    #[test]
+    fn a_mild_day_keeps_the_ice_and_a_warm_day_thaws_it() {
+        let mut w = frozen_lake();
+        set_degrees(&mut w, THAW_AT - 1);
+        w.turn_ice();
+        assert!(w.frozen());
+        assert_eq!(kind_at(&w, 10), (material::ICE, Shape::Floor));
+        let version = w.reach_version;
+        set_degrees(&mut w, THAW_AT);
+        w.turn_ice();
+        assert!(!w.frozen());
+        for x in LAKE {
+            assert_eq!(kind_at(&w, x), (material::WATER, Shape::Liquid));
+            assert!(!w.is_ice(lake_pos(x)));
+            assert!(w.map.get(lake_pos(x)).unwrap().revealed());
+        }
+        assert_eq!(w.reach_version, version + 1);
+        w.turn_ice();
+        assert_eq!(w.reach_version, version + 1, "nothing more to thaw");
+    }
+
+    #[test]
+    fn ice_bears_what_stands_on_it_and_what_was_built_on_it() {
+        let mut w = frozen_lake();
+        testkit::citizen(&mut w, 10, 3);
+        w.map
+            .set(Pos::new(10, 3, Z), Tile::new(material::ICE, Shape::Floor));
+        w.spawn_animal(lake_pos(11), Species::Fernstag, false);
+        w.furniture.insert(lake_pos(12), Furniture::Well);
+        let set = Pos::new(13, 3, Z);
+        w.map.set(set, Tile::new(material::ICE, Shape::Floor));
+        w.ice.tiles.insert(set);
+        w.sites.insert(
+            set,
+            Site {
+                piece: Piece::Floor,
+                delivered: Default::default(),
+                builder: None,
+                progress: 0,
+                item: None,
+            },
+        );
+        let heap = Pos::new(14, 3, Z);
+        w.map.set(heap, Tile::new(material::ICE, Shape::Floor));
+        w.ice.tiles.insert(heap);
+        w.add_goods(heap, material::STONE, 3);
+        set_degrees(&mut w, 20);
+        w.turn_ice();
+        for p in [lake_pos(10), lake_pos(11), lake_pos(12), set, heap] {
+            assert_eq!(w.map.get(p).unwrap().material(), material::ICE, "{p:?}");
+            assert!(w.is_ice(p), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn ice_that_is_no_longer_ice_is_forgotten_not_melted() {
+        let mut w = frozen_lake();
+        let p = lake_pos(10);
+        w.map.set(p, Tile::new(material::STONE, Shape::Floor));
+        let version = w.reach_version;
+        set_degrees(&mut w, 20);
+        w.turn_ice();
+        assert!(!w.is_ice(p));
+        assert_eq!(kind_at(&w, 10), (material::STONE, Shape::Floor));
+        assert_eq!(kind_at(&w, 11), (material::WATER, Shape::Liquid));
+        assert_eq!(w.reach_version, version + 1);
+    }
+
+    #[test]
+    fn only_a_tile_that_is_open_water_freezes() {
+        let mut w = lake();
+        let p = lake_pos(10);
+        w.map.set(p, Tile::new(material::WATER, Shape::Floor));
+        w.water.forget(lake_pos(11));
+        w.water.forget(lake_pos(12));
+        set_degrees(&mut w, -10);
+        w.turn_ice();
+        assert!(!w.is_ice(p));
+        assert_eq!(kind_at(&w, 10), (material::WATER, Shape::Floor));
+    }
+
+    #[test]
+    fn frozen_ground_is_only_frozen_under_open_sky() {
+        let mut w = frozen_lake();
+        assert!(w.ground_frozen(lake_pos(10)));
+        assert!(!w.ground_frozen(lake_pos(13)));
+        w.ice.frozen = false;
+        assert!(!w.ground_frozen(lake_pos(10)));
+    }
+}
