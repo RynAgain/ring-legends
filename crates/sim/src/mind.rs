@@ -465,4 +465,100 @@ mod tests {
         }
         assert_eq!(sum, GOLDEN_MINDS);
     }
+
+    fn mind(attributes: [u8; 8], facets: [u8; 6]) -> Mind {
+        Mind {
+            attributes,
+            facets,
+            likes: [0; 2],
+        }
+    }
+
+    #[test]
+    fn folk_shape_their_minds() {
+        let reg = crate::Atlas::generate(3, 65).people;
+        let mut by: std::collections::BTreeMap<String, u64> = Default::default();
+        for p in 0..reg.len() as PersonId {
+            let e = by.entry(format!("{:?}", reg.get(p).folk)).or_default();
+            *e = e.rotate_left(7) ^ Mind::of(&reg, p).hash_word();
+        }
+        let want = [
+            ("Elf", 4588425369985825752),
+            ("Goblin", 10103548860456208903),
+            ("Men", 667143337840280199),
+        ];
+        assert_eq!(by.into_iter().collect::<Vec<_>>().len(), want.len());
+        let mut again: std::collections::BTreeMap<String, u64> = Default::default();
+        for p in 0..reg.len() as PersonId {
+            let e = again.entry(format!("{:?}", reg.get(p).folk)).or_default();
+            *e = e.rotate_left(7) ^ Mind::of(&reg, p).hash_word();
+        }
+        for (k, v) in want {
+            assert_eq!(again[k], v, "{k}");
+        }
+    }
+
+    #[test]
+    fn speed_is_two_percent_a_point() {
+        let mut a = [10; 8];
+        a[Attribute::Agility as usize] = 14;
+        a[Attribute::Wits as usize] = 3;
+        let m = mind(a, [10; 6]);
+        assert_eq!(m.speed(Attribute::Agility), 108);
+        assert_eq!(m.speed(Attribute::Wits), 86);
+        assert_eq!(m.speed(Attribute::Focus), 100);
+        assert_eq!(m.attribute(Attribute::Agility), 14);
+        assert_eq!(m.attribute(Attribute::Wits), 3);
+        assert_eq!(m.attribute(Attribute::Presence), 10);
+    }
+
+    #[test]
+    fn facets_read_back_by_index() {
+        let m = mind([10; 8], [1, 2, 3, 4, 5, 6]);
+        let got: Vec<i32> = Facet::ALL.iter().map(|&f| m.facet(f)).collect();
+        assert_eq!(got, vec![1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn toughness_softens_blows_four_percent_a_point() {
+        let mut a = [10; 8];
+        assert_eq!(mind(a, [10; 6]).soften(50), 50);
+        a[Attribute::Toughness as usize] = 15;
+        assert_eq!(mind(a, [10; 6]).soften(50), 40);
+        assert_eq!(mind(a, [10; 6]).soften(1), 1);
+        a[Attribute::Toughness as usize] = 5;
+        assert_eq!(mind(a, [10; 6]).soften(50), 60);
+        a[Attribute::Toughness as usize] = 1;
+        assert_eq!(mind(a, [10; 6]).soften(100), 136);
+        a[Attribute::Toughness as usize] = 20;
+        assert_eq!(mind(a, [10; 6]).soften(200), 120);
+    }
+
+    #[test]
+    fn plain_minds_sit_in_the_middle() {
+        let m = Mind::plain();
+        assert!(Attribute::ALL.iter().all(|&a| m.attribute(a) == 10));
+        assert!(Facet::ALL.iter().all(|&f| m.facet(f) == 10));
+        assert_eq!(m.likes().count(), 0);
+        assert_eq!(m.words(), "");
+    }
+
+    #[test]
+    fn agility_shifts_the_first_ticks_of_twenty() {
+        let shifts = |agility: u8| -> Vec<i32> {
+            let mut a = [10; 8];
+            a[Attribute::Agility as usize] = agility;
+            let m = mind(a, [10; 6]);
+            (0..40).map(|t| m.step_shift(t)).collect()
+        };
+        assert!(shifts(10).iter().all(|&s| s == 0));
+        let quick = shifts(13);
+        assert_eq!(quick[..5], [-1, -1, -1, 0, 0]);
+        assert_eq!(quick[20..25], [-1, -1, -1, 0, 0]);
+        assert_eq!(quick.iter().filter(|&&s| s == -1).count(), 6);
+        let slow = shifts(8);
+        assert_eq!(slow[..4], [1, 1, 0, 0]);
+        assert_eq!(slow[20..24], [1, 1, 0, 0]);
+        assert_eq!(slow.iter().filter(|&&s| s == 1).count(), 4);
+    }
 }
