@@ -2,6 +2,7 @@
 //! of history and a world map size, see the land, then make the world (at
 //! once, or watching its history unfold) and go on to pick a site in it.
 
+use crate::ui::{screen, theme};
 use crate::watch;
 use crate::{Screen, button_color, title};
 use bevy::asset::RenderAssetUsages;
@@ -227,84 +228,33 @@ pub fn map_image(images: &mut Assets<Image>, atlas: &Atlas) -> Handle<Image> {
     images.add(image)
 }
 
-pub fn text(s: impl Into<String>, size: f32) -> impl Bundle {
-    (
-        Text::new(s),
-        TextFont {
-            font_size: FontSize::Px(size),
-            ..default()
-        },
-    )
-}
-
-pub fn button(commands: &mut Commands, label: &str, tag: impl Component) -> Entity {
-    commands
-        .spawn((
-            Hovered::default(),
-            Node {
-                padding: UiRect::axes(Val::Px(12.0), Val::Px(7.0)),
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            BackgroundColor(button_color(false, false)),
-            tag,
-        ))
-        .with_child(text(label, 16.0))
-        .id()
-}
-
-pub fn row(commands: &mut Commands, label: &str, buttons: Vec<Entity>) -> Entity {
-    let row = commands
-        .spawn(Node {
-            column_gap: Val::Px(6.0),
-            ..default()
-        })
-        .add_children(&buttons)
-        .id();
-    commands
-        .spawn(Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(6.0),
-            ..default()
-        })
-        .with_child(text(label, 15.0))
-        .add_child(row)
-        .id()
-}
-
 fn field(commands: &mut Commands, label: &str, which: Focus, shown: u64) -> Entity {
+    let field = screen::button(commands, "", PickButton(Pick::Field(which)));
     commands
-        .spawn((
-            Hovered::default(),
-            Node {
-                padding: UiRect::axes(Val::Px(12.0), Val::Px(7.0)),
-                min_width: Val::Px(300.0),
-                ..default()
-            },
-            BackgroundColor(button_color(false, false)),
-            PickButton(Pick::Field(which)),
-        ))
-        .with_child((text(format!("{label} {shown}"), 16.0), SeedText(which)))
-        .id()
+        .entity(field)
+        .despawn_children()
+        .insert(Node {
+            padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+            min_width: Val::Px(300.0),
+            ..default()
+        })
+        .with_child((
+            screen::label(format!("{label} {shown}"), theme::Size::Heading.px()),
+            SeedText(which),
+        ));
+    field
 }
 
 fn seed_row(commands: &mut Commands, label: &str, which: Focus, shown: u64) -> Entity {
     let field = field(commands, label, which, shown);
-    let random = button(commands, "Random", PickButton(Pick::NewSeed(which)));
-    commands
-        .spawn(Node {
-            column_gap: Val::Px(8.0),
-            align_items: AlignItems::Center,
-            ..default()
-        })
-        .add_children(&[field, random])
-        .id()
+    let random = screen::button(commands, "Random", PickButton(Pick::NewSeed(which)));
+    screen::line(commands, 8.0, &[field, random])
 }
 
 fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let setup = Setup::new(title::seed_from_clock());
     let land = Atlas::generate_land(setup.seed, setup.world_size());
-    commands.spawn((Camera2d, DespawnOnExit(Screen::NewWorld)));
+    let slots = screen::spawn(&mut commands, Screen::NewWorld, "New world", 28.0, true);
     let map = commands
         .spawn((
             Node {
@@ -317,15 +267,10 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             MapImage,
         ))
         .id();
-    let hover = commands.spawn((text("", 15.0), HoverText)).id();
-    let left = commands
-        .spawn(Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(8.0),
-            ..default()
-        })
-        .add_children(&[map, hover])
-        .id();
+    let hover = commands.spawn((screen::text(""), HoverText)).id();
+    if let Some(preview) = slots.preview {
+        screen::fill(&mut commands, preview, &[map, hover]);
+    }
 
     let land_row = seed_row(&mut commands, "Land seed", Focus::Land, setup.seed);
     let history_row = seed_row(
@@ -339,63 +284,40 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         .enumerate()
         .map(|(i, name)| {
             let s = ATLAS_SIZES[i];
-            button(
+            screen::button(
                 &mut commands,
                 &format!("{name} {s}x{s}"),
                 PickButton(Pick::World(i)),
             )
         })
         .collect();
-    let worlds = row(&mut commands, "World map", worlds);
+    let worlds = screen::row(&mut commands, "World map", worlds);
     let lengths = HISTORY_LENGTHS
         .iter()
         .enumerate()
         .map(|(i, years)| {
-            button(
+            screen::button(
                 &mut commands,
                 &format!("{years}"),
                 PickButton(Pick::Length(i)),
             )
         })
         .collect();
-    let lengths = row(&mut commands, "Years of history", lengths);
+    let lengths = screen::row(&mut commands, "Years of history", lengths);
     let modes = [(false, "Instant"), (true, "Watch")]
-        .map(|(watch, name)| button(&mut commands, name, PickButton(Pick::Watch(watch))))
+        .map(|(watch, name)| screen::button(&mut commands, name, PickButton(Pick::Watch(watch))))
         .to_vec();
-    let modes = row(&mut commands, "Making the history", modes);
-    let create = button(&mut commands, "Create world", PickButton(Pick::Create));
-    let back = button(&mut commands, "Back", PickButton(Pick::Back));
-    let actions = commands
-        .spawn(Node {
-            column_gap: Val::Px(8.0),
-            margin: UiRect::top(Val::Px(12.0)),
-            ..default()
-        })
-        .add_children(&[create, back])
-        .id();
-    let right = commands
-        .spawn(Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(18.0),
-            ..default()
-        })
-        .with_child(text("New world", 32.0))
-        .add_children(&[land_row, history_row, worlds, lengths, modes, actions])
-        .with_child((text("", 15.0), Status))
-        .id();
-    commands
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                column_gap: Val::Px(32.0),
-                ..default()
-            },
-            DespawnOnExit(Screen::NewWorld),
-        ))
-        .add_children(&[left, right]);
+    let modes = screen::row(&mut commands, "Making the history", modes);
+    let status = commands.spawn((screen::text(""), Status)).id();
+    screen::fill(
+        &mut commands,
+        slots.form,
+        &[land_row, history_row, worlds, lengths, modes, status],
+    );
+    let create = screen::primary(&mut commands, "Create world", PickButton(Pick::Create));
+    let back = screen::button(&mut commands, "Back", PickButton(Pick::Back));
+    screen::fill(&mut commands, slots.primary, &[create]);
+    screen::fill(&mut commands, slots.back, &[back]);
     commands.insert_resource(Shown { setup, land });
 }
 

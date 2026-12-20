@@ -8,6 +8,7 @@ pub(crate) mod links;
 pub(crate) mod nav;
 pub(crate) mod page;
 pub(crate) mod render;
+pub(crate) mod screen;
 pub(crate) mod shell;
 pub(crate) mod theme;
 pub(crate) mod widgets;

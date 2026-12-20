@@ -4,10 +4,12 @@
 use std::path::PathBuf;
 
 use crate::founding::Founding;
-use crate::newworld::{MAP_PX, button, describe, row, text};
+use crate::newworld::{MAP_PX, describe};
 use crate::sitemap::{
     Filter, Landmark, Layer, Lens, Overlay, Window, faction_color, pixels_per_region,
 };
+use crate::ui::screen::{self, button, caption, label, row, text};
+use crate::ui::theme::Size;
 use crate::{Screen, button_color};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -365,7 +367,13 @@ fn open(
 ) {
     let atlas = &chosen.atlas;
     let overlay = Overlay::build(atlas);
-    commands.spawn((Camera2d, DespawnOnExit(Screen::Site)));
+    let slots = screen::spawn(
+        &mut commands,
+        Screen::Site,
+        "Pick a site",
+        Size::Title.px(),
+        true,
+    );
     let cell = (MAP_PX / atlas.size as f32).max(6.0);
     let marker = commands
         .spawn((
@@ -422,51 +430,30 @@ fn open(
         PickButton(Pick::NextMatch),
     ));
     let filters = wrapped(&mut commands, "Find", filters);
-    let settle = button(&mut commands, "Settle here", PickButton(Pick::Settle));
-    let back = button(&mut commands, "Back", PickButton(Pick::Back));
-    let actions = commands
-        .spawn(Node {
-            column_gap: Val::Px(8.0),
-            margin: UiRect::top(Val::Px(12.0)),
-            ..default()
-        })
-        .add_children(&[settle, back])
-        .id();
     let legend = legend(&mut commands, atlas);
-    let right = commands
-        .spawn(Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(8.0),
-            width: Val::Px(620.0),
-            ..default()
-        })
-        .with_child((text("", 28.0), Heading))
-        .with_child((text("", 15.0), Hover))
-        .with_child((text("", 15.0), Info))
-        .add_child(layers)
-        .with_child((text("", 13.0), LayerKey))
-        .add_child(filters)
-        .with_child((text("", 13.0), Matches))
-        .add_child(areas)
-        .with_child((text("", 15.0), AreaSize))
-        .with_child((text("", 14.0), AreaNote))
-        .add_child(actions)
-        .with_child((text("", 15.0), Status))
-        .add_child(legend)
-        .id();
-    commands
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                column_gap: Val::Px(32.0),
-                ..default()
-            },
-            DespawnOnExit(Screen::Site),
-        ))
-        .add_children(&[map, right]);
+    let heading = commands.spawn((label("", Size::Title.px()), Heading)).id();
+    let hover = commands.spawn((text(""), Hover)).id();
+    let info = commands.spawn((text(""), Info)).id();
+    let layer_key = commands.spawn((caption(""), LayerKey)).id();
+    let matches = commands.spawn((caption(""), Matches)).id();
+    let area_size = commands.spawn((text(""), AreaSize)).id();
+    let area_note = commands.spawn((caption(""), AreaNote)).id();
+    let status = commands.spawn((text(""), Status)).id();
+    screen::fill(
+        &mut commands,
+        slots.form,
+        &[
+            heading, hover, info, layers, layer_key, filters, matches, areas, area_size, area_note,
+            status, legend,
+        ],
+    );
+    let settle = screen::primary(&mut commands, "Settle here", PickButton(Pick::Settle));
+    let back = button(&mut commands, "Back", PickButton(Pick::Back));
+    screen::fill(&mut commands, slots.primary, &[settle]);
+    screen::fill(&mut commands, slots.back, &[back]);
+    if let Some(preview) = slots.preview {
+        screen::fill(&mut commands, preview, &[map]);
+    }
     commands.insert_resource(overlay);
     if picking.is_none() {
         commands.insert_resource(Picking {
@@ -480,25 +467,8 @@ fn open(
 }
 
 /// A labelled row of buttons that runs onto more lines when it must.
-fn wrapped(commands: &mut Commands, label: &str, buttons: Vec<Entity>) -> Entity {
-    let line = commands
-        .spawn(Node {
-            flex_wrap: FlexWrap::Wrap,
-            column_gap: Val::Px(6.0),
-            row_gap: Val::Px(6.0),
-            ..default()
-        })
-        .add_children(&buttons)
-        .id();
-    commands
-        .spawn(Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(4.0),
-            ..default()
-        })
-        .with_child(text(label, 14.0))
-        .add_child(line)
-        .id()
+fn wrapped(commands: &mut Commands, name: &str, buttons: Vec<Entity>) -> Entity {
+    row(commands, name, buttons)
 }
 
 /// The realms and their colours, one swatch and name each.
@@ -527,7 +497,7 @@ fn legend(commands: &mut Commands, atlas: &Atlas) -> Entity {
                     ..default()
                 })
                 .add_child(swatch)
-                .with_child(text(f.name.clone(), 13.0))
+                .with_child(caption(f.name.clone()))
                 .id()
         })
         .collect();
@@ -777,7 +747,7 @@ fn spawn_mark(commands: &mut Commands, landmark: &Landmark, window: Window, name
                 width: Val::Px(120.0),
                 ..default()
             },
-            text(landmark.name.clone(), 13.0),
+            label(landmark.name.clone(), 13.0),
         ));
     }
     mark.id()

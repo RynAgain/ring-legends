@@ -23,7 +23,6 @@ pub(crate) enum Size {
     Small,
     Body,
     Heading,
-    #[allow(dead_code)] // for the title screen and later headers
     Title,
 }
 
