@@ -12440,6 +12440,173 @@ mod tests {
             "no squad, nothing to send"
         );
     }
+
+    /// A colony with a gifted citizen who knows at least one spell.
+    fn caster_sim() -> (Sim, sim::CitizenId) {
+        for seed in 1..40 {
+            let sim = world_sim_seeded(seed);
+            let found = sim
+                .world
+                .citizens()
+                .iter()
+                .find(|(id, c)| sim.world.has_aptitude(*id) && !c.spells.list().is_empty())
+                .map(|(id, _)| id);
+            if let Some(id) = found {
+                return (sim, id);
+            }
+        }
+        panic!("no gifted citizen in forty seeds");
+    }
+
+    #[test]
+    fn the_spells_panel_is_a_bar_button_and_its_cast_buttons_cast() {
+        assert!(
+            bar_buttons()
+                .iter()
+                .any(|b| b.0 == Action::Panel(Panel::Spells))
+        );
+        let (mut sim, id) = caster_sim();
+        let mut view = test_view();
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::Spells));
+        assert_eq!(view.panel, Some(Panel::Spells));
+        let rows = spells::rows(&sim.world);
+        let spell = sim.world.citizens().get(id).unwrap().spells.list()[0];
+        let casts: Vec<Action> = rows.iter().flatten().filter_map(|c| c.0).collect();
+        let castable = sim.world.spell_blocks(id, spell).is_empty();
+        assert_eq!(
+            casts.contains(&Action::Spells(spells::Click::Cast(id, spell))),
+            castable,
+            "only a castable spell is a button"
+        );
+        assert_eq!(
+            view.world_command(Action::Spells(spells::Click::Cast(id, spell)), &sim.world),
+            Some(Command::Cast { citizen: id, spell })
+        );
+        let name = spells::spell_name(spell);
+        let line = shown_lines(&sim, &view, Panel::Spells);
+        assert!(
+            line.iter().any(|l| l.1.contains(name)),
+            "the spell is listed by name"
+        );
+    }
+
+    #[test]
+    fn a_blocked_spell_has_no_cast_button_and_says_why() {
+        let (mut sim, id) = caster_sim();
+        let spell = sim.world.citizens().get(id).unwrap().spells.list()[0];
+        sim.world.submit(Command::Cast { citizen: id, spell });
+        sim.world.apply_pending();
+        let rows = spells::rows(&sim.world);
+        let blocks = sim.world.spell_blocks(id, spell);
+        let mine: Vec<_> = rows
+            .iter()
+            .filter(|r| r.iter().any(|c| c.1.contains(spells::spell_name(spell))))
+            .collect();
+        assert!(!mine.is_empty());
+        for r in mine {
+            let has_button = r.iter().any(|c| c.0.is_some());
+            assert_eq!(has_button, blocks.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_ring_buttons_map_to_put_on_take_off_and_the_ring_cards_answer() {
+        let mut sim = world_sim();
+        let view = {
+            let mut v = test_view();
+            v.selected = sim.world.citizens().iter().next().map(|(id, _)| id);
+            v
+        };
+        let id = view.selected.unwrap();
+        let cmd = view.world_command(Action::WearRing, &sim.world);
+        assert_eq!(cmd, Some(Command::PutOnRing { citizen: id }));
+        sim.world.submit(Command::PutOnRing { citizen: id });
+        sim.world.apply_pending();
+        if sim.world.the_one().wearer == Some(id) {
+            let cmd = view.world_command(Action::WearRing, &sim.world);
+            let want = if sim.world.ring_grips(id) {
+                Command::ForceOffRing { citizen: id }
+            } else {
+                Command::TakeOffRing { citizen: id }
+            };
+            assert_eq!(cmd, Some(want));
+        }
+        for give in [true, false] {
+            assert_eq!(
+                view.world_command(Action::RingAnswer(give), &sim.world),
+                Some(Command::AnswerRingDemand { give })
+            );
+        }
+    }
+
+    #[test]
+    fn the_ring_card_offers_give_and_refuse_buttons() {
+        let sim = world_sim();
+        assert!(!hud::ring_give_label().is_empty());
+        assert!(!hud::ring_refuse_label(&sim.world).is_empty());
+        assert_ne!(
+            hud::ring_give_label(),
+            hud::ring_refuse_label(&sim.world),
+            "two different choices"
+        );
+    }
+
+    #[test]
+    fn recover_is_a_mission_kind_button_in_the_missions_panel() {
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1))));
+        let mut view = test_view();
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::Missions));
+        let cells: Vec<(Option<Action>, String)> = missions::rows(&sim.world, &view.mission)
+            .into_iter()
+            .flatten()
+            .collect();
+        let pick = Action::Mission(missions::Pick::Kind(sim::MissionKind::Recover));
+        assert!(
+            cells.iter().any(|c| c.0 == Some(pick)),
+            "Recover can be picked"
+        );
+        dispatch(&mut view, &mut sim, pick);
+        assert!(
+            view.mission
+                .is_picked(missions::Pick::Kind(sim::MissionKind::Recover))
+        );
+    }
+
+    #[test]
+    fn a_workshop_recipe_click_past_the_list_does_nothing() {
+        let mut sim = world_sim();
+        let view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        let n = WorkshopKind::Forge.recipes().len();
+        let past = Action::Shop(at, ShopEdit::SetRecipe(u8::try_from(n).unwrap()));
+        assert_eq!(view.world_command(past, &sim.world), None);
+        let ok = Action::Shop(at, ShopEdit::SetRecipe(0));
+        assert!(matches!(
+            view.world_command(ok, &sim.world),
+            Some(Command::SetRecipe { recipe: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn the_workshop_status_line_follows_orders_and_keep() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        open_shop_page(&mut sim, &mut view, at);
+        let has = |sim: &Sim, view: &View, start: &str| {
+            side_lines(sim, view).iter().any(|l| l.1.contains(start))
+        };
+        assert!(has(&sim, &view, "Idle: no orders"));
+        click_cell(&mut sim, &mut view, "Keep", "+");
+        assert!(has(&sim, &view, "Idle: stock is enough"));
+        click_cell(&mut sim, &mut view, "Keep", "-");
+        click_cell(&mut sim, &mut view, "Orders ", "+");
+        let waiting = side_lines(&sim, &view)
+            .iter()
+            .any(|l| l.1.starts_with("Waiting") || l.1.starts_with("Working"));
+        assert!(waiting, "with an order the shop waits or works");
+        assert!(!has(&sim, &view, "Idle: no orders"));
+    }
 }
 
 #[cfg(test)]

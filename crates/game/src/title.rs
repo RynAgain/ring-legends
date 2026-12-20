@@ -563,4 +563,48 @@ mod tests {
         crate::scroll::assert_has_bar(&mut world, menu);
         assert_eq!(world.get::<Node>(menu).unwrap().max_height, Val::Vh(60.0));
     }
+
+    #[test]
+    fn manage_lists_each_save_then_the_whole_world_and_confirm_asks_again() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(100_000);
+        let known = [
+            known_world(
+                "Draen",
+                &[("Kelmor auto", 120), (saves::QUICK, 7_200)],
+                true,
+                now,
+            ),
+            known_world(worlds::OLDER, &[(saves::QUICK, 600)], false, now),
+        ];
+        let w = || PathBuf::from("Draen");
+        let manage = entries(&Page::Manage(w()), &known, now);
+        let choices: Vec<Choice> = manage.iter().map(|e| e.0.clone()).collect();
+        assert_eq!(
+            choices,
+            [
+                Choice::Open(Page::Confirm(w(), Some("Kelmor auto".into()))),
+                Choice::Open(Page::Confirm(w(), Some(saves::QUICK.into()))),
+                Choice::Open(Page::Confirm(w(), None)),
+                Choice::Open(Page::World(w())),
+            ],
+            "one delete per save, then the whole world, then Back"
+        );
+        assert_eq!(manage[2].1, "Delete world Draen");
+        let older = entries(&Page::Manage(worlds::OLDER.into()), &known, now);
+        assert_eq!(older[1].1, "Delete all older saves");
+        let ask = entries(&Page::Confirm(w(), None), &known, now);
+        assert_eq!(ask[0].0, Choice::Delete(w(), None));
+        assert!(ask[0].1.contains("the map and 2 saves"), "{}", ask[0].1);
+        assert_eq!(ask[1].1, "Cancel");
+        let one = entries(&Page::Confirm(w(), Some(saves::QUICK.into())), &known, now);
+        assert_eq!(one[0].0, Choice::Delete(w(), Some(saves::QUICK.into())));
+        let gone = entries(&Page::Manage("Nowhere".into()), &known, now);
+        assert_eq!(gone, [(Choice::Open(Page::Worlds), "Back".to_owned())]);
+        let world_page = entries(&Page::World(w()), &known, now);
+        assert!(
+            world_page
+                .iter()
+                .any(|e| e.0 == Choice::Open(Page::Manage(w())) && e.1 == "Delete")
+        );
+    }
 }

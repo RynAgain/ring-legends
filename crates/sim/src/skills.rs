@@ -156,6 +156,14 @@ impl Skills {
         self.fighting
     }
 
+    /// Every level at the top, for tests that need a Keeper.
+    #[cfg(test)]
+    pub(crate) fn max_everything(&mut self) {
+        self.level = [MAX_LEVEL; 11];
+        self.fighting = MAX_LEVEL;
+        self.arcane = MAX_LEVEL;
+    }
+
     /// One blow struck earns a point of fighting.
     pub fn practice_fighting(&mut self) {
         if self.fighting >= MAX_LEVEL {
