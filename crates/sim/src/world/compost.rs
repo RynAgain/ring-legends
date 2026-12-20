@@ -320,7 +320,7 @@ impl World {
             .filter(|(_, who)| who.is_none())
             .map(|(&p, _)| p)
             .collect();
-        if work.is_empty() || self.compost_stock().1 == 0 {
+        if work.is_empty() {
             return;
         }
         let mut waiting = self.waiting_where(|_, c| {
@@ -614,5 +614,472 @@ impl World {
             return Err(p);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::farm::Plot;
+    use super::super::testkit::{self, Z};
+    use super::*;
+
+    fn at(x: i32, y: i32) -> Pos {
+        Pos::new(x, y, Z)
+    }
+
+    fn bin(w: &mut World, p: Pos, fertilizer: u32, soil: u32) {
+        w.furniture.insert(p, Furniture::CompostBin);
+        w.bins.insert(
+            p,
+            Bin {
+                fertilizer,
+                soil,
+                ..Bin::default()
+            },
+        );
+    }
+
+    fn worker(w: &mut World, x: i32, y: i32, labors: Labors) -> CitizenId {
+        let id = testkit::citizen(w, x, y);
+        w.citizens.get_mut(id).unwrap().labors = labors;
+        id
+    }
+
+    fn job(kind: CompostKind, from: Pos, to: Pos) -> Compost {
+        Compost {
+            kind,
+            from,
+            to,
+            amount: 1,
+            carrying: false,
+            progress: 0,
+        }
+    }
+
+    fn give(w: &mut World, id: CitizenId, job: Compost) {
+        w.citizens.get_mut(id).unwrap().compost = Some(job);
+    }
+
+    fn has_job(w: &World, id: CitizenId) -> bool {
+        w.citizens.get(id).unwrap().compost.is_some()
+    }
+
+    #[test]
+    fn a_batch_takes_three_days() {
+        assert_eq!(COMPOST_TICKS, 3 * DAY_TICKS);
+    }
+
+    #[test]
+    fn a_lost_bin_releases_only_the_trips_that_touch_it() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(10, 2), 0, 0);
+        bin(&mut w, at(20, 2), 0, 0);
+        let from_it = worker(&mut w, 0, 0, Labors::ALL);
+        let to_it = worker(&mut w, 1, 0, Labors::ALL);
+        let apart = worker(&mut w, 2, 0, Labors::ALL);
+        give(
+            &mut w,
+            from_it,
+            job(CompostKind::Fertilizer, at(10, 2), at(5, 5)),
+        );
+        give(&mut w, to_it, job(CompostKind::Scraps, at(5, 6), at(10, 2)));
+        give(&mut w, apart, job(CompostKind::Soil, at(20, 2), at(5, 7)));
+        w.drop_bin(at(10, 2));
+        assert!(!has_job(&w, from_it));
+        assert!(!has_job(&w, to_it));
+        assert!(has_job(&w, apart));
+        assert!(!w.bins.contains_key(&at(10, 2)));
+    }
+
+    #[test]
+    fn the_last_bin_takes_the_scraps_and_their_trips_with_it() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(10, 2), 0, 0);
+        w.scraps.insert(
+            at(5, 5),
+            Scraps {
+                amount: 3,
+                claimed: 2,
+            },
+        );
+        let hauler = worker(&mut w, 0, 0, Labors::ALL);
+        let spreader = worker(&mut w, 1, 0, Labors::ALL);
+        give(
+            &mut w,
+            hauler,
+            job(CompostKind::Scraps, at(5, 5), at(15, 2)),
+        );
+        give(
+            &mut w,
+            spreader,
+            job(CompostKind::Soil, at(30, 2), at(5, 7)),
+        );
+        w.drop_bin(at(10, 2));
+        assert!(!has_job(&w, hauler));
+        assert!(has_job(&w, spreader));
+        assert!(w.scraps.is_empty());
+        w.drop_bin(at(10, 2));
+    }
+
+    #[test]
+    fn one_pass_sends_at_most_four_scrap_trips() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(30, 2), 0, 0);
+        for i in 0..6 {
+            w.scraps.insert(
+                at(5, i),
+                Scraps {
+                    amount: 2,
+                    claimed: 0,
+                },
+            );
+            worker(&mut w, 10, i, Labors::HAULING);
+        }
+        w.assign_compost();
+        let sent: Vec<_> = w.scraps.values().filter(|s| s.claimed > 0).collect();
+        assert_eq!(sent.len(), COMPOST_TRIPS_PER_PASS);
+        assert!(sent.iter().all(|s| s.claimed == 2));
+        let busy = w
+            .citizens
+            .iter()
+            .filter(|(_, c)| c.compost.is_some())
+            .count();
+        assert_eq!(busy, COMPOST_TRIPS_PER_PASS);
+        assert!(w.compost_consistent().is_ok());
+    }
+
+    #[test]
+    fn one_pass_sends_at_most_four_fertilizer_trips() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(30, 2), 10, 0);
+        for i in 0..6 {
+            w.farms.insert(
+                at(5, i),
+                Plot {
+                    fertilize: true,
+                    ..Plot::default()
+                },
+            );
+            worker(&mut w, 10, i, Labors::FARMING);
+        }
+        w.assign_compost();
+        let sent = w.farms.values().filter(|p| p.spreader.is_some()).count();
+        assert_eq!(sent, COMPOST_TRIPS_PER_PASS);
+        assert_eq!(
+            w.bins[&at(30, 2)].fertilizer,
+            10 - COMPOST_TRIPS_PER_PASS as u32
+        );
+        assert!(w.compost_consistent().is_ok());
+    }
+
+    #[test]
+    fn one_pass_sends_at_most_four_soil_trips() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(30, 2), 0, 10);
+        for i in 0..6 {
+            w.soil_orders.insert(at(5, i), None);
+            worker(&mut w, 10, i, Labors::BUILDING);
+        }
+        w.assign_compost();
+        let sent = w.soil_orders.values().filter(|c| c.is_some()).count();
+        assert_eq!(sent, COMPOST_TRIPS_PER_PASS);
+        assert_eq!(w.bins[&at(30, 2)].soil, 10 - COMPOST_TRIPS_PER_PASS as u32);
+    }
+
+    #[test]
+    fn soil_is_spread_by_farmers_or_builders_but_not_haulers() {
+        for (labors, takes) in [
+            (Labors::FARMING, true),
+            (Labors::BUILDING, true),
+            (Labors::HAULING, false),
+        ] {
+            let mut w = testkit::hall();
+            bin(&mut w, at(30, 2), 0, 1);
+            w.soil_orders.insert(at(5, 5), None);
+            let id = worker(&mut w, 10, 5, labors);
+            w.assign_compost();
+            assert_eq!(has_job(&w, id), takes);
+            assert_eq!(w.soil_orders[&at(5, 5)].is_some(), takes);
+        }
+    }
+
+    #[test]
+    fn soil_comes_from_a_bin_that_has_some() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(6, 5), 0, 0);
+        bin(&mut w, at(30, 2), 0, 1);
+        w.soil_orders.insert(at(5, 5), None);
+        let id = worker(&mut w, 10, 5, Labors::BUILDING);
+        w.assign_compost();
+        let k = w.citizens.get(id).unwrap().compost.unwrap();
+        assert_eq!(k.from, at(30, 2));
+        assert_eq!(w.bins[&at(30, 2)].soil, 0);
+    }
+
+    #[test]
+    fn a_soil_order_that_no_longer_fits_goes_and_the_plots_are_redrawn() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(30, 2), 0, 1);
+        w.soil_orders.insert(at(30, 2), None);
+        let before = w.farms_version;
+        w.assign_compost();
+        assert!(w.soil_orders.is_empty());
+        assert_eq!(w.farms_version, before + 1);
+    }
+
+    fn carrying(kind: CompostKind, from: Pos, to: Pos) -> Compost {
+        Compost {
+            carrying: true,
+            ..job(kind, from, to)
+        }
+    }
+
+    #[test]
+    fn soil_is_spread_only_where_the_order_names_the_worker() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(30, 2), 0, 0);
+        let me = worker(&mut w, 5, 5, Labors::FARMING);
+        let other = worker(&mut w, 6, 5, Labors::FARMING);
+        w.soil_orders.insert(at(5, 5), Some(other));
+        give(&mut w, me, carrying(CompostKind::Soil, at(30, 2), at(5, 5)));
+        w.work_compost(me);
+        assert!(!has_job(&w, me));
+        assert_eq!(w.soil_orders[&at(5, 5)], None);
+        assert_eq!(w.bins[&at(30, 2)].soil, 1);
+    }
+
+    fn practiced(w: &World, id: CitizenId, labor: Labors, base: &crate::Citizen) -> bool {
+        let mut want = base.skills.clone();
+        want.practice(labor);
+        w.citizens.get(id).unwrap().skills.hash_word() == want.hash_word()
+    }
+
+    #[test]
+    fn spreading_trains_the_labor_it_used() {
+        for (kind, labors, trained) in [
+            (CompostKind::Fertilizer, Labors::BUILDING, Labors::FARMING),
+            (CompostKind::Fertilizer, Labors::FARMING, Labors::FARMING),
+            (CompostKind::Soil, Labors::FARMING, Labors::FARMING),
+            (CompostKind::Soil, Labors::BUILDING, Labors::BUILDING),
+            (CompostKind::Soil, Labors::ALL, Labors::FARMING),
+        ] {
+            let mut w = testkit::hall();
+            bin(&mut w, at(30, 2), 0, 0);
+            let id = worker(&mut w, 5, 5, labors);
+            match kind {
+                CompostKind::Fertilizer => {
+                    w.farms.insert(
+                        at(5, 5),
+                        Plot {
+                            spreader: Some(id),
+                            ..Plot::default()
+                        },
+                    );
+                }
+                _ => {
+                    w.soil_orders.insert(at(5, 5), Some(id));
+                }
+            }
+            give(&mut w, id, carrying(kind, at(30, 2), at(5, 5)));
+            let base = w.citizens.get(id).unwrap().clone();
+            w.work_compost(id);
+            assert!(practiced(&w, id, trained, &base), "{kind:?} {labors:?}");
+        }
+    }
+
+    #[test]
+    fn spreading_takes_its_ticks_then_finishes() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(30, 2), 0, 0);
+        let id = worker(&mut w, 5, 5, Labors::FARMING);
+        w.farms.insert(
+            at(5, 5),
+            Plot {
+                spreader: Some(id),
+                ..Plot::default()
+            },
+        );
+        give(
+            &mut w,
+            id,
+            carrying(CompostKind::Fertilizer, at(30, 2), at(5, 5)),
+        );
+        let ticks = w.work_ticks(id, Labors::FARMING, SPREAD_TICKS);
+        assert!(ticks > 1);
+        let before = w.farms_version;
+        w.tick = 1000;
+        let mut calls = 0;
+        while has_job(&w, id) {
+            w.work_compost(id);
+            calls += 1;
+            assert!(calls <= ticks, "never finishes");
+        }
+        assert_eq!(calls, ticks);
+        assert_eq!(w.farms[&at(5, 5)].fertilized_until, 1000 + FERTILIZED_TICKS);
+        assert_eq!(w.farms[&at(5, 5)].spreader, None);
+        assert_eq!(w.farms_version, before + 1);
+    }
+
+    #[test]
+    fn soil_spread_turns_the_floor_to_soil() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(30, 2), 0, 0);
+        let id = worker(&mut w, 5, 5, Labors::BUILDING);
+        w.soil_orders.insert(at(5, 5), Some(id));
+        give(&mut w, id, carrying(CompostKind::Soil, at(30, 2), at(5, 5)));
+        let before = w.farms_version;
+        for _ in 0..w.work_ticks(id, Labors::BUILDING, SPREAD_TICKS) {
+            w.work_compost(id);
+        }
+        assert!(!has_job(&w, id));
+        assert!(w.soil_orders.is_empty());
+        assert_eq!(w.map.get(at(5, 5)).unwrap().material(), material::SOIL);
+        assert_eq!(w.farms_version, before + 1);
+    }
+
+    #[test]
+    fn dropping_a_trip_puts_back_what_it_took() {
+        let mut w = testkit::hall();
+        bin(&mut w, at(30, 2), 3, 5);
+        w.scraps.insert(
+            at(5, 5),
+            Scraps {
+                amount: 6,
+                claimed: 5,
+            },
+        );
+        let a = worker(&mut w, 0, 0, Labors::ALL);
+        let b = worker(&mut w, 1, 0, Labors::ALL);
+        let c = worker(&mut w, 2, 0, Labors::ALL);
+        let d = worker(&mut w, 3, 0, Labors::ALL);
+        let scraps = Compost {
+            amount: 4,
+            ..job(CompostKind::Scraps, at(5, 5), at(30, 2))
+        };
+        give(&mut w, a, scraps);
+        w.drop_compost(a);
+        assert_eq!(w.scraps[&at(5, 5)].claimed, 1);
+        give(
+            &mut w,
+            b,
+            Compost {
+                carrying: true,
+                ..scraps
+            },
+        );
+        w.drop_compost(b);
+        assert_eq!(w.scraps[&at(5, 5)].claimed, 1);
+
+        w.farms.insert(
+            at(6, 6),
+            Plot {
+                spreader: Some(c),
+                ..Plot::default()
+            },
+        );
+        w.soil_orders.insert(at(6, 6), Some(d));
+        give(&mut w, c, job(CompostKind::Fertilizer, at(30, 2), at(6, 6)));
+        w.drop_compost(c);
+        assert_eq!(w.farms[&at(6, 6)].spreader, None);
+        assert_eq!(w.soil_orders[&at(6, 6)], Some(d));
+        assert_eq!(
+            (w.bins[&at(30, 2)].fertilizer, w.bins[&at(30, 2)].soil),
+            (4, 5)
+        );
+
+        w.farms.get_mut(&at(6, 6)).unwrap().spreader = Some(c);
+        give(&mut w, d, job(CompostKind::Soil, at(30, 2), at(6, 6)));
+        w.drop_compost(d);
+        assert_eq!(w.farms[&at(6, 6)].spreader, Some(c));
+        assert_eq!(w.soil_orders[&at(6, 6)], None);
+        assert_eq!(
+            (w.bins[&at(30, 2)].fertilizer, w.bins[&at(30, 2)].soil),
+            (4, 6)
+        );
+    }
+
+    #[test]
+    fn a_trip_goes_when_its_labor_is_taken_away() {
+        for (kind, labors, keeps) in [
+            (CompostKind::Scraps, Labors::HAULING, true),
+            (CompostKind::Scraps, Labors::FARMING, false),
+            (CompostKind::Fertilizer, Labors::FARMING, true),
+            (CompostKind::Fertilizer, Labors::BUILDING, false),
+            (CompostKind::Soil, Labors::FARMING, true),
+            (CompostKind::Soil, Labors::BUILDING, true),
+            (CompostKind::Soil, Labors::HAULING, false),
+        ] {
+            let mut w = testkit::hall();
+            bin(&mut w, at(30, 2), 1, 1);
+            let id = worker(&mut w, 0, 0, Labors::ALL);
+            give(&mut w, id, job(kind, at(30, 2), at(6, 6)));
+            w.drop_compost_unless(id, labors);
+            assert_eq!(has_job(&w, id), keeps, "{kind:?} {labors:?}");
+        }
+    }
+
+    #[test]
+    fn a_consistent_world_passes_and_each_slip_is_found() {
+        let mut w = testkit::hall();
+        assert!(w.compost_consistent().is_ok());
+        bin(&mut w, at(30, 2), 0, 0);
+        assert!(w.compost_consistent().is_ok());
+        let id = worker(&mut w, 0, 0, Labors::ALL);
+        w.scraps.insert(
+            at(5, 5),
+            Scraps {
+                amount: 2,
+                claimed: 2,
+            },
+        );
+        let scraps = Compost {
+            amount: 2,
+            ..job(CompostKind::Scraps, at(5, 5), at(30, 2))
+        };
+        give(&mut w, id, scraps);
+        assert!(w.compost_consistent().is_ok());
+        w.scraps.get_mut(&at(5, 5)).unwrap().claimed = 1;
+        assert!(w.compost_consistent().is_err());
+        w.scraps.get_mut(&at(5, 5)).unwrap().claimed = 2;
+        give(
+            &mut w,
+            id,
+            Compost {
+                to: at(31, 2),
+                ..scraps
+            },
+        );
+        assert!(w.compost_consistent().is_err());
+        w.scraps.remove(&at(5, 5));
+        give(&mut w, id, scraps);
+        assert!(w.compost_consistent().is_err());
+        give(
+            &mut w,
+            id,
+            Compost {
+                carrying: true,
+                ..scraps
+            },
+        );
+        assert!(w.compost_consistent().is_ok());
+        w.scraps.insert(
+            at(7, 7),
+            Scraps {
+                amount: 0,
+                claimed: 0,
+            },
+        );
+        assert!(w.compost_consistent().is_err());
+        w.scraps.insert(
+            at(7, 7),
+            Scraps {
+                amount: 1,
+                claimed: 2,
+            },
+        );
+        assert!(w.compost_consistent().is_err());
+        w.scraps.remove(&at(7, 7));
+        w.bins.insert(at(9, 9), Bin::default());
+        assert!(w.compost_consistent().is_err());
     }
 }
