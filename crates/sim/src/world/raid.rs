@@ -190,6 +190,20 @@ impl World {
             })
     }
 
+    /// Sends a raid band from `from` at once, for the soak. False when the
+    /// town cannot field one or a raid is already out.
+    pub fn send_raid_for_tests(&mut self, from: SettlementId) -> bool {
+        if self.raid_out() {
+            return false;
+        }
+        let adults = self.people.adults_at(Home::Town(from));
+        if adults.len() < RAID_MIN_ADULTS {
+            return false;
+        }
+        let size = (adults.len() / RAID_SHARE).clamp(2, RAID_MAX);
+        self.send_band(from, adults, size)
+    }
+
     /// Stands in for a raid in tests.
     pub fn set_raid_for_tests(&mut self, on: bool) {
         self.raid = on;

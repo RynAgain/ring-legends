@@ -812,16 +812,36 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     }
     let people = if args.births || args.raids {
         let atlas = Atlas::generate(seed, args.world_size);
-        let site = (0..atlas.size * atlas.size)
-            .map(|i| (i % atlas.size, i / atlas.size))
-            .find(|&(x, y)| {
-                atlas.can_settle(x, y)
-                    && WorldMap::new(&atlas, (x, y))
+        let sites = (0..atlas.size * atlas.size).map(|i| (i % atlas.size, i / atlas.size));
+        // Raids: the site with the nearest town, so the band arrives before
+        // the colony has had time to wear itself out.
+        let site = if args.raids {
+            sites
+                .filter(|&(x, y)| atlas.can_settle(x, y))
+                .filter_map(|(x, y)| {
+                    let near = WorldMap::new(&atlas, (x, y))
                         .days_away
                         .iter()
-                        .any(Option::is_some)
-            })
-            .expect("a site a town can reach");
+                        .flatten()
+                        .min()
+                        .copied()?;
+                    Some((near, (x, y)))
+                })
+                .take(12)
+                .min()
+                .map(|(_, site)| site)
+        } else {
+            sites
+                .filter(|&(x, y)| {
+                    atlas.can_settle(x, y)
+                        && WorldMap::new(&atlas, (x, y))
+                            .days_away
+                            .iter()
+                            .any(Option::is_some)
+                })
+                .next()
+        }
+        .expect("a site a town can reach");
         let party = atlas
             .people
             .party(args.citizens as usize, &mut Rng::new(seed), &[]);
@@ -832,6 +852,12 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             map.standing.iter_mut().for_each(|s| *s = -100);
             // Word of the colony has already reached every town.
             map.heard.iter_mut().for_each(|h| *h = Some(0));
+        }
+        if args.raids {
+            println!(
+                "{seed:>4} raids: nearest town {:?} days away",
+                map.days_away.iter().flatten().min()
+            );
         }
         world.set_world_map(map);
         world.set_people(atlas.people);
@@ -1202,6 +1228,23 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         }
         if args.mechanisms {
             drive_mechanisms(&mut world, &mut mech_rng, tick, (sx, sy));
+        }
+        if args.raids && tick == 2 {
+            let map = world.world_map();
+            let mut towns: Vec<sim::SettlementId> = (0..map.settlements.len() as sim::SettlementId)
+                .filter(|&t| map.days_away[usize::from(t)].is_some())
+                .collect();
+            towns.sort_by_key(|&t| map.days_away[usize::from(t)]);
+            let _ = towns.into_iter().any(|t| world.send_raid_for_tests(t));
+        }
+        if args.raids && tick == 1 {
+            for material in [material::FOOD, material::DRINK] {
+                world.submit(Command::AddGoods {
+                    at: Pos::new(sx / 2, sy / 2, SURFACE),
+                    material,
+                    amount: 4000,
+                });
+            }
         }
         if args.raids && tick % 250 == 0 {
             // The storyteller's purse, kept full so the raids come inside the window.
