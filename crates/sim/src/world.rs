@@ -27,6 +27,8 @@ mod raid;
 mod rooms;
 mod rulers;
 mod stamps;
+#[cfg(test)]
+mod testkit;
 mod travel;
 mod treaties;
 mod trees;

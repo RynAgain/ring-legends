@@ -48,7 +48,7 @@ impl Bonds {
 
     /// Moves a bond, adding it if there is room or it can push out the
     /// weakest, and dropping it back at zero.
-    fn shift(&mut self, other: PersonId, by: i16) {
+    pub(super) fn shift(&mut self, other: PersonId, by: i16) {
         if let Some(i) = self.list.iter().position(|b| b.other == other) {
             let score = (self.list[i].score + by).clamp(-SCORE_MAX, SCORE_MAX);
             if score == 0 {

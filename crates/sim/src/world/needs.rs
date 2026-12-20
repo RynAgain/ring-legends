@@ -122,7 +122,7 @@ impl Needs {
         self.0[need as usize]
     }
 
-    fn set(&mut self, need: Need, value: u16) {
+    pub(super) fn set(&mut self, need: Need, value: u16) {
         self.0[need as usize] = value.min(need.def().limit);
     }
 
