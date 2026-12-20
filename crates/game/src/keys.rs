@@ -1,0 +1,269 @@
+//! Rebinding: every key in the table can be changed in the settings panel.
+//! The changes are kept in one small file for the player, `keys.txt`, a line
+//! a changed key: the action's name, then `=`, then the key's name.
+
+use crate::{Action, Bind, KEYS, PanelRow, When, key_name};
+use bevy::prelude::KeyCode;
+use std::path::Path;
+
+const FILE: &str = "keys.txt";
+
+/// Keys that can be bound. Modifiers, Enter and Escape are left out: they
+/// have jobs of their own.
+const BINDABLE: &[KeyCode] = {
+    use KeyCode::*;
+    &[
+        KeyA,
+        KeyB,
+        KeyC,
+        KeyD,
+        KeyE,
+        KeyF,
+        KeyG,
+        KeyH,
+        KeyI,
+        KeyJ,
+        KeyK,
+        KeyL,
+        KeyM,
+        KeyN,
+        KeyO,
+        KeyP,
+        KeyQ,
+        KeyR,
+        KeyS,
+        KeyT,
+        KeyU,
+        KeyV,
+        KeyW,
+        KeyX,
+        KeyY,
+        KeyZ,
+        Digit0,
+        Digit1,
+        Digit2,
+        Digit3,
+        Digit4,
+        Digit5,
+        Digit6,
+        Digit7,
+        Digit8,
+        Digit9,
+        F1,
+        F2,
+        F3,
+        F4,
+        F5,
+        F6,
+        F7,
+        F8,
+        F9,
+        F10,
+        F11,
+        F12,
+        ArrowUp,
+        ArrowDown,
+        ArrowLeft,
+        ArrowRight,
+        Space,
+        Tab,
+        Backspace,
+        Backquote,
+        Minus,
+        Equal,
+        BracketLeft,
+        BracketRight,
+        Semicolon,
+        Quote,
+        Comma,
+        Period,
+        Slash,
+        Backslash,
+        PageUp,
+        PageDown,
+        Home,
+        End,
+        Insert,
+        Delete,
+        NumpadAdd,
+        NumpadSubtract,
+        NumpadMultiply,
+        NumpadDivide,
+        Numpad0,
+        Numpad1,
+        Numpad2,
+        Numpad3,
+        Numpad4,
+        Numpad5,
+        Numpad6,
+        Numpad7,
+        Numpad8,
+        Numpad9,
+    ]
+};
+
+fn code_from_name(name: &str) -> Option<KeyCode> {
+    BINDABLE.iter().copied().find(|k| format!("{k:?}") == name)
+}
+
+fn action_name(action: Action) -> String {
+    format!("{action:?}")
+}
+
+/// The live key of an action; the default's if the table lacks it.
+pub fn key_of(binds: &[Bind], action: Action) -> KeyCode {
+    let found = binds.iter().find(|b| b.2 == action);
+    found
+        .or_else(|| KEYS.iter().find(|b| b.2 == action))
+        .map_or(KeyCode::Escape, |b| b.1)
+}
+
+/// The changed keys as file text.
+fn to_text(binds: &[Bind]) -> String {
+    let mut out = String::new();
+    for (now, default) in binds.iter().zip(KEYS.iter()) {
+        if now.1 != default.1 {
+            out.push_str(&format!("{} = {:?}\n", action_name(now.2), now.1));
+        }
+    }
+    out
+}
+
+/// Puts the keys a file names on `binds`; lines it does not know are ignored.
+fn apply_text(binds: &mut [Bind], text: &str) {
+    for line in text.lines() {
+        let Some((name, key)) = line.split_once('=') else {
+            continue;
+        };
+        let Some(key) = code_from_name(key.trim()) else {
+            continue;
+        };
+        if let Some(bind) = binds.iter_mut().find(|b| action_name(b.2) == name.trim()) {
+            bind.1 = key;
+        }
+    }
+}
+
+/// The table as the player left it: the defaults under the saved keys.
+pub fn load(dir: &Path) -> Vec<Bind> {
+    let mut binds = KEYS.to_vec();
+    if let Ok(text) = std::fs::read_to_string(dir.join(FILE)) {
+        apply_text(&mut binds, &text);
+    }
+    binds
+}
+
+pub fn save(dir: &Path, binds: &[Bind]) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join(FILE), to_text(binds))
+}
+
+/// Gives row `row` the pressed key. False when the key cannot be bound, so
+/// the row keeps waiting. Escape is never bound: it stops the waiting.
+pub fn rebind(binds: &mut [Bind], row: usize, key: KeyCode) -> bool {
+    if key == KeyCode::Escape {
+        return true;
+    }
+    if !BINDABLE.contains(&key) {
+        return false;
+    }
+    if let Some(bind) = binds.get_mut(row) {
+        bind.1 = key;
+    }
+    true
+}
+
+/// Pairs of rows that share a key while both are live together.
+fn clashes(binds: &[Bind]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for (i, a) in binds.iter().enumerate() {
+        for (j, b) in binds.iter().enumerate().skip(i + 1) {
+            if a.0 == b.0 && a.1 == b.1 {
+                out.push((i, j));
+            }
+        }
+    }
+    out
+}
+
+/// A Dwarf Fortress style set: stockpiles on P, build on B, zones on Z, with
+/// the keys they took going to the tools that had them.
+pub fn dfish(binds: &mut [Bind]) {
+    use crate::{Field, Tool, ZoneKind};
+    let swaps = [
+        (
+            Action::Tool(Tool::Stockpile(true)),
+            Action::Tool(Tool::Prioritize),
+        ),
+        (
+            Action::Tool(Tool::Build(crate::BED)),
+            Action::ToggleBlueprint,
+        ),
+        (
+            Action::Tool(Tool::Zone(Some(ZoneKind::Bedroom))),
+            Action::Edit(Field::Zoom),
+        ),
+    ];
+    for (a, b) in swaps {
+        let (Some(i), Some(j)) = (
+            binds.iter().position(|x| x.2 == a),
+            binds.iter().position(|x| x.2 == b),
+        ) else {
+            continue;
+        };
+        let key = binds[i].1;
+        binds[i].1 = binds[j].1;
+        binds[j].1 = key;
+    }
+}
+
+/// What a row says of its key.
+fn key_label(bind: &Bind) -> String {
+    match bind.0 {
+        When::Always => key_name(bind.1),
+        When::Shift => format!("Shift {}", key_name(bind.1)),
+        When::Stamping => format!("{} with stamps", key_name(bind.1)),
+    }
+}
+
+/// The start of a help line, short enough for a row.
+fn short(what: &str) -> &str {
+    what.split([':', ',', '(']).next().unwrap_or(what).trim()
+}
+
+/// The key list: Reset and the preset, the clashes, then a row a key. A click
+/// on a row waits for the next key.
+pub fn rows(binds: &[Bind], waiting: Option<usize>) -> Vec<PanelRow> {
+    let mut rows: Vec<PanelRow> = vec![
+        vec![(None, "Keys".to_string())],
+        vec![
+            (Some(Action::KeysReset), "Reset".to_string()),
+            (Some(Action::KeysDfish), "DF-ish".to_string()),
+        ],
+    ];
+    let clashing = clashes(binds);
+    for &(i, j) in &clashing {
+        let text = format!(
+            "Clash: {} and {} on {}",
+            short(binds[i].3),
+            short(binds[j].3),
+            key_label(&binds[i])
+        );
+        rows.push(vec![(None, text)]);
+    }
+    for (i, bind) in binds.iter().enumerate() {
+        let key = if waiting == Some(i) {
+            "press a key".to_string()
+        } else {
+            key_label(bind)
+        };
+        let clash = if clashing.iter().any(|&(a, b)| a == i || b == i) {
+            " (clash)"
+        } else {
+            ""
+        };
+        let text = format!("{}: {key}{clash}", short(bind.3));
+        rows.push(vec![(Some(Action::Rebind(i)), text)]);
+    }
+    rows
+}
