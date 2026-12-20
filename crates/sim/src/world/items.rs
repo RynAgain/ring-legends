@@ -65,10 +65,13 @@ pub enum ItemKind {
     BallistaBolt,
     /// A set of clothes. See [`super::clothes`].
     Clothes,
+    /// The One. There is only one, it never breaks and no one takes it
+    /// from a pile; see [`super::ring`].
+    Ring,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 23] = [
+    pub const ALL: [ItemKind; 24] = [
         ItemKind::Chair,
         ItemKind::Table,
         ItemKind::Bed,
@@ -92,6 +95,7 @@ impl ItemKind {
         ItemKind::Bolt,
         ItemKind::BallistaBolt,
         ItemKind::Clothes,
+        ItemKind::Ring,
     ];
 
     pub fn name(self) -> &'static str {
@@ -119,6 +123,7 @@ impl ItemKind {
             ItemKind::Bolt => "bolt",
             ItemKind::BallistaBolt => "ballista bolt",
             ItemKind::Clothes => "clothes",
+            ItemKind::Ring => "ring",
         }
     }
 
@@ -231,6 +236,7 @@ impl World {
             .copied()
             .chain(self.sites.values().filter_map(|s| s.item))
             .chain(self.workshops.values().filter_map(|w| w.barrel))
+            .chain(self.the_one.item)
             .collect()
     }
 
@@ -647,6 +653,14 @@ impl World {
             }
         }
         used.extend(held);
+        if let (Some(item), Some(cid)) = (self.the_one.item, self.the_one.wearer) {
+            let Some(c) = self.citizens.get(cid) else {
+                return Err(Pos::default());
+            };
+            if used.insert(item, c.pos).is_some() {
+                return Err(c.pos);
+            }
+        }
         for (id, item) in self.items.iter() {
             let claim = item
                 .carrier

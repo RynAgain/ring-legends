@@ -62,6 +62,14 @@ pub enum Happened {
         old: PersonId,
         new: PersonId,
     },
+    /// A colonist put on The One.
+    RingWorn {
+        person: PersonId,
+    },
+    /// A colonist took off The One, or let it go on leaving the colony.
+    RingRemoved {
+        person: PersonId,
+    },
     /// A realm's first ruler took the seat.
     Crowned {
         realm: FactionId,
@@ -426,6 +434,9 @@ impl Happened {
             Happened::RingPassed { realm: f, old, new } => {
                 who == Subject::Ring || realm(f) || person(old) || person(new)
             }
+            Happened::RingWorn { person: p } | Happened::RingRemoved { person: p } => {
+                who == Subject::Ring || person(p)
+            }
             Happened::Crowned {
                 realm: f,
                 person: p,
@@ -553,6 +564,9 @@ impl Happened {
                 vec![Subject::Ring, Realm(realm), Person(holder)]
             }
             Happened::RingLost { realm, old } => vec![Subject::Ring, Realm(realm), Person(old)],
+            Happened::RingWorn { person } | Happened::RingRemoved { person } => {
+                vec![Subject::Ring, Person(person)]
+            }
             Happened::RingPassed { realm, old, new } => {
                 vec![Subject::Ring, Realm(realm), Person(old), Person(new)]
             }
@@ -817,6 +831,16 @@ impl Entry {
                 .text("when the")
                 .realm(names, realm)
                 .text("had no heir to take the seat."),
+            Happened::RingWorn { person } => line
+                .person(names, person, None)
+                .text("put on")
+                .link("The One", Subject::Ring)
+                .text("."),
+            Happened::RingRemoved { person } => line
+                .person(names, person, None)
+                .text("took off")
+                .link("The One", Subject::Ring)
+                .text("."),
             Happened::RingPassed { realm, old, new } => line
                 .link("The One", Subject::Ring)
                 .text(", the ring of the First Elven King, passed from")

@@ -245,6 +245,7 @@ impl World {
         self.leave_squad(cid);
         self.disown(cid);
         self.forget_crafter(cid);
+        self.drop_ring(cid);
         let citizen = self.citizens.remove(cid).expect("live");
         if let Some(person) = citizen.person {
             self.mourned.push((cid, person));

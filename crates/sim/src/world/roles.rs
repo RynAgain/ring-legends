@@ -270,7 +270,9 @@ impl World {
     /// Takes the labors of `labors` that are off, then drops work the
     /// citizen can no longer do.
     pub(super) fn set_labors(&mut self, citizen: CitizenId, labors: Labors) {
-        let labors = labors.and(self.allowed_labors(citizen));
+        let labors = self
+            .with_ring_labor(citizen, labors)
+            .and(self.allowed_labors(citizen));
         let Some(c) = self.citizens.get_mut(citizen) else {
             return;
         };

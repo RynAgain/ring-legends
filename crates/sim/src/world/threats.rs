@@ -468,6 +468,7 @@ impl World {
         self.leave_squad(cid);
         self.disown(cid);
         self.forget_crafter(cid);
+        self.drop_ring(cid);
         let at = self.citizens.remove(cid).expect("live").pos;
         let i = self.band_index(id);
         let from = self.bands[i].from;

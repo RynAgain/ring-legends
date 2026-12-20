@@ -82,6 +82,7 @@ pub use stamp::{Cell, Stamp, misfit};
 pub use store::{Id, Store};
 pub use tile::{MaterialId, Shape, Tile, material};
 pub use treaty::{ColonyWar, ExportRequest, TermsReply, Treaty, TreatyKind, Tributary};
+pub use world::TheOne;
 pub use world::layout;
 pub use world::{
     AGGRO_RANGE, AIM_TICKS, ASSIGN_PERIOD, Animal, AnimalId, AnimalOrder, Arm, ArmsCategory,

@@ -326,6 +326,14 @@ pub enum Command {
         citizen: CitizenId,
         labors: Labors,
     },
+    /// The citizen picks up The One, wherever it lies free, and puts it on.
+    PutOnRing {
+        citizen: CitizenId,
+    },
+    /// The wearer takes The One off and sets it down.
+    TakeOffRing {
+        citizen: CitizenId,
+    },
     /// Names a citizen to a post, taking them from any other post and
     /// the post from its holder.
     Appoint {

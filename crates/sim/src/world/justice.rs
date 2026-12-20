@@ -370,6 +370,7 @@ impl World {
         self.abandon(cid);
         self.disown(cid);
         self.forget_crafter(cid);
+        self.drop_ring(cid);
         let citizen = self.citizens.remove(cid).expect("live");
         if let Some(person) = citizen.person {
             self.exiled.push(person);

@@ -190,6 +190,7 @@ impl World {
         self.chronicle_founding();
         self.roll_needs_log();
         self.wear_clothes();
+        self.count_ring_day();
         self.grow_plants();
         self.turn_ice();
         let year = self.people.year;

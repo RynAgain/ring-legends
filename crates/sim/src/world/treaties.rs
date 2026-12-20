@@ -146,6 +146,7 @@ impl World {
         self.abandon(cid);
         self.disown(cid);
         self.forget_crafter(cid);
+        self.drop_ring(cid);
         self.citizens.remove(cid);
         self.reach_version += 1;
     }
