@@ -835,6 +835,8 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
                 } else {
                     format!(", needs a {name}, none free, waits")
                 }
+            } else if job.worker.is_none() && !job.blueprint && world.lacks_tool(ItemKind::Pick) {
+                ", no pick available, waits".to_string()
             } else if job.blueprint {
                 ", planned only".to_string()
             } else if job.worker.is_some() {
@@ -946,6 +948,12 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
                 },
             },
         },
+    }
+    if let Some(kind) = world.tool_kind(id) {
+        s += &format!(", has a {}", kind.name());
+    }
+    if let Some(why) = c.skipped {
+        s += &format!(", {}", why.words());
     }
     s
 }

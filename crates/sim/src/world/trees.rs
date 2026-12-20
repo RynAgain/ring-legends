@@ -16,7 +16,7 @@
 //! grown tree is felled from above: the woodcutter climbs it first (see
 //! `perch`), and chopping from the top takes half the time.
 
-use super::{CitizenId, World};
+use super::{CitizenId, ItemKind, World};
 use crate::{Area, Event, Labors, Pos, Rng, Shape, material};
 
 /// Ticks between growth passes.
@@ -238,7 +238,11 @@ impl World {
         if marked.is_empty() {
             return;
         }
-        let mut waiting = self.waiting(Labors::WOODCUTTING);
+        let mut waiting = self.waiting_where(|cid, c| {
+            self.takes(c, Labors::WOODCUTTING)
+                && !self.sheltered(cid)
+                && self.holds(cid, ItemKind::Axe)
+        });
         let mut trips = 0;
         for p in marked {
             if waiting.is_empty() || trips == FELL_TRIPS_PER_PASS {
