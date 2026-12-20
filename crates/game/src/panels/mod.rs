@@ -1,0 +1,151 @@
+//! The side panels, each a list of rows the player can click.
+
+use super::*;
+
+mod auto_fort;
+mod burrows;
+mod citizens;
+mod history;
+mod justice;
+mod news;
+mod posts;
+mod settings;
+mod storyteller;
+mod trade;
+mod work;
+mod world;
+
+pub(crate) use auto_fort::*;
+pub(crate) use burrows::*;
+pub(crate) use citizens::*;
+pub(crate) use history::*;
+pub(crate) use justice::*;
+pub(crate) use news::*;
+pub(crate) use posts::*;
+pub(crate) use settings::*;
+pub(crate) use storyteller::*;
+pub(crate) use trade::*;
+pub(crate) use work::*;
+pub(crate) use world::*;
+
+/// Lines of the open side panel, each a button when it has an action.
+pub(crate) fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
+    match panel {
+        Panel::Citizens => {
+            let mut lines = vec![(None, "Citizens (F2)".to_string())];
+            lines.extend(
+                hud::citizen_lines(&sim.world, false)
+                    .into_iter()
+                    .map(|(id, line)| (Some(Action::SelectCitizen(id)), line)),
+            );
+            lines
+        }
+        Panel::Stock => vec![
+            (None, "Stock (F3)".to_string()),
+            (None, hud::stock_text(sim)),
+        ],
+        Panel::Work => work_lines(&sim.world),
+        Panel::Burrows => burrow_lines(&sim.world),
+        Panel::Squads => rows_as_lines(squads::rows(&sim.world, None, None)),
+        Panel::Roles => rows_as_lines(roles::rows(&sim.world, &roles::State::default(), None)),
+        Panel::Missions => rows_as_lines(missions::rows(&sim.world, &missions::Draft::default())),
+        Panel::Posts => post_lines(&sim.world),
+        Panel::Justice => rows_as_lines(justice_rows(&sim.world, None)),
+        Panel::Trade => rows_as_lines(trade_rows(&sim.world)),
+        Panel::History => Vec::new(),
+        Panel::News => news_lines(&sim.watch),
+        Panel::Settings => settings_lines(&feel::Feel::default()),
+        Panel::Storyteller => rows_as_lines(storyteller_rows(&sim.world)),
+        Panel::AutoFort => rows_as_lines(auto_fort_rows(&sim.world)),
+        Panel::Needs => rows_as_lines(planner::rows(None, None)),
+        Panel::Housing => rows_as_lines(homes::rows(&sim.world)),
+        Panel::Spells => rows_as_lines(spells::rows(&sim.world)),
+        Panel::World => std::iter::once((None, "World (F4)".to_string()))
+            .chain(
+                hud::world_lines(&sim.world)
+                    .into_iter()
+                    .map(|(page, line)| (page.map(Action::Page), line)),
+            )
+            .collect(),
+    }
+}
+
+/// Lines of the side panel: a workshop's or bedroom's page when one is
+/// open, else the open panel.
+pub(crate) fn side_lines(sim: &Sim, view: &View) -> Vec<PanelLine> {
+    match view.site_page {
+        Some(page) => pages::site_page_lines(&sim.world, view, page),
+        None => view
+            .panel
+            .map_or_else(Vec::new, |p| shown_lines(sim, view, p)),
+    }
+}
+
+/// Lines of the open panel, with a world page when one is open.
+pub(crate) fn shown_lines(sim: &Sim, view: &View, panel: Panel) -> Vec<PanelLine> {
+    match (panel, view.world_page) {
+        (Panel::World, Some(page)) => world_page_lines(sim, view, page),
+        _ => panel_lines(sim, panel),
+    }
+}
+
+/// A side panel line, and what clicking it does.
+pub(crate) type PanelLine = (Option<Action>, String);
+
+/// A side panel row: one or more cells, each with what clicking it does.
+pub(crate) type PanelRow = Vec<PanelLine>;
+
+/// The rows of the side panel. The work grid and burrows have several
+/// cells a row; other panels and pages have one.
+pub(crate) fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
+    if view.site_page.is_none() {
+        match view.panel {
+            Some(Panel::Citizens) => return citizen_rows(&sim.world, view.attention_sort),
+            Some(Panel::Work) => return work_rows(&sim.world, view.attention_sort),
+            Some(Panel::Burrows) => {
+                let typed =
+                    (view.editing == Some(Field::BurrowName)).then_some(view.typed.as_str());
+                return burrow_rows(&sim.world, view.burrow, typed);
+            }
+            Some(Panel::Squads) => {
+                let typed = (view.editing == Some(Field::SquadName)).then_some(view.typed.as_str());
+                return squads::rows(&sim.world, view.squad, typed);
+            }
+            Some(Panel::Roles) => {
+                let typed = (view.editing == Some(Field::RoleName)).then_some(view.typed.as_str());
+                return roles::rows(&sim.world, &view.roles, typed);
+            }
+            Some(Panel::Missions) => return missions::rows(&sim.world, &view.mission),
+            Some(Panel::Posts) => return post_rows(&sim.world, view.post),
+            Some(Panel::Justice) => return justice_rows(&sim.world, view.crime),
+            Some(Panel::Trade) => return trade_rows(&sim.world),
+            Some(Panel::History) => return history_rows(&sim.world, view),
+            Some(Panel::News) => return news_rows(&sim.watch),
+            Some(Panel::Settings) if view.keys_page => {
+                return keys::rows(&view.binds, view.rebinding);
+            }
+            Some(Panel::Settings) => return settings_rows(&view.feel),
+            Some(Panel::Storyteller) => return storyteller_rows(&sim.world),
+            Some(Panel::AutoFort) => return auto_fort_rows(&sim.world),
+            Some(Panel::Needs) => return planner::rows(view.needs.as_ref(), view.fix_row),
+            Some(Panel::Housing) => return homes::rows(&sim.world),
+            Some(Panel::Spells) => return spells::rows(&sim.world),
+            _ => {}
+        }
+    }
+    match view.site_page {
+        Some(page) => pages::site_page_rows(&sim.world, view, page),
+        None => side_lines(sim, view).into_iter().map(|l| vec![l]).collect(),
+    }
+}
+
+pub(crate) fn rows_as_lines(rows: Vec<PanelRow>) -> Vec<PanelLine> {
+    rows.into_iter()
+        .map(|row| {
+            (
+                None,
+                row.into_iter().map(|c| c.1).collect::<Vec<_>>().join(" "),
+            )
+        })
+        .collect()
+}

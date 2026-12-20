@@ -1,0 +1,2075 @@
+//! The in-play systems: input, the sim clock, drawing, the HUD and the side panel.
+
+use super::*;
+
+/// Wheel notches in one frame's scroll. A mouse wheel reports lines (one
+/// per notch); a macOS trackpad reports pixels, many per frame.
+pub(crate) fn scroll_notches(delta: f32, unit: MouseScrollUnit, pixels_per_notch: f32) -> f32 {
+    let notches = match unit {
+        MouseScrollUnit::Line => delta,
+        MouseScrollUnit::Pixel => delta / pixels_per_notch,
+    };
+    notches.clamp(-MAX_NOTCHES_PER_FRAME, MAX_NOTCHES_PER_FRAME)
+}
+
+/// Notches of zoom the plus and minus keys ask for this frame. The pointer
+/// is on the map, so these zoom toward it like the wheel; the buttons zoom
+/// toward the middle because the pointer is on them.
+pub(crate) fn zoom_key_notches(plus: bool, minus: bool) -> f32 {
+    f32::from(u8::from(plus)) - f32::from(u8::from(minus))
+}
+
+/// Camera scale and position after zooming in by `notches` (out when
+/// negative). `offset` is the pointer's distance from the screen centre in
+/// pixels, y up; the world point under it stays under it.
+pub(crate) fn zoom_step(
+    scale: f32,
+    centre: Vec2,
+    offset: Vec2,
+    notches: f32,
+    step: f32,
+) -> (f32, Vec2) {
+    let new = (scale * step.powf(-notches)).clamp(MIN_ZOOM, MAX_ZOOM);
+    (new, centre + offset * (scale - new))
+}
+
+/// Percent shown for a camera scale: 100% is one pixel per pixel.
+pub(crate) fn zoom_percent(scale: f32) -> f32 {
+    100.0 / scale
+}
+
+/// Tiles on the straight line from `a` to `b` on `b`'s level, both ends
+/// included, so a fast brush stroke leaves no gaps.
+pub(crate) fn line(a: Pos, b: Pos) -> Vec<Pos> {
+    let steps = (b.x - a.x).abs().max((b.y - a.y).abs());
+    (0..=steps)
+        .map(|i| {
+            let t = if steps == 0 {
+                0.0
+            } else {
+                i as f32 / steps as f32
+            };
+            let lerp = |from: i32, to: i32| from + ((to - from) as f32 * t).round() as i32;
+            Pos::new(lerp(a.x, b.x), lerp(a.y, b.y), b.z)
+        })
+        .collect()
+}
+
+/// A typed level, clamped onto the map.
+pub(crate) fn parse_level(typed: &str, levels: i32) -> Option<i32> {
+    typed
+        .trim()
+        .parse::<i32>()
+        .ok()
+        .map(|z| z.clamp(0, levels - 1))
+}
+
+/// A typed zoom percent as a camera scale, clamped to the zoom limits.
+pub(crate) fn parse_zoom(typed: &str) -> Option<f32> {
+    let pct = typed.trim().trim_end_matches('%').parse::<f32>().ok()?;
+    (pct > 0.0).then(|| (100.0 / pct).clamp(MIN_ZOOM, MAX_ZOOM))
+}
+
+/// One image per chunk column, so a change redraws and uploads only the
+/// chunks it touches.
+#[derive(Resource)]
+pub(crate) struct MapArt {
+    pub(crate) art: Box<dyn render::Art>,
+    /// Indexed by `cy * chunks_wide + cx`.
+    pub(crate) chunks: Vec<Handle<Image>>,
+    pub(crate) chunks_wide: i32,
+    pub(crate) cache: render::LevelCache,
+    /// Era, then map, orders, goods, reach, rooms, trees and farms versions,
+    /// and level last checked.
+    pub(crate) drawn: Option<([u64; 10], i32, bool)>,
+}
+
+/// Sprite images for creatures, made once at start.
+#[derive(Resource)]
+pub(crate) struct Looks {
+    pub(crate) citizens: HashMap<CitizenLook, Handle<Image>>,
+    /// Raiders wear mail, one look per folk and sex.
+    pub(crate) raiders: HashMap<CitizenLook, Handle<Image>>,
+    /// Indexed by species, then tame.
+    pub(crate) animals: Vec<[Handle<Image>; 2]>,
+}
+
+impl Looks {
+    pub(crate) fn animal(&self, species: Species, tame: bool) -> Handle<Image> {
+        let i = Species::EVERY
+            .iter()
+            .position(|&s| s == species)
+            .unwrap_or(0);
+        self.animals[i][usize::from(tame)].clone()
+    }
+}
+
+pub(crate) fn raider_look(folk: sim::Folk, sex: sim::Sex) -> CitizenLook {
+    CitizenLook {
+        folk,
+        ..CitizenLook::colony(LifeStage::Adult, sex, Outfit::Mail)
+    }
+}
+
+pub(crate) fn citizen_look(world: &World, id: CitizenId, citizen: &sim::Citizen) -> CitizenLook {
+    let person = citizen.person.map(|id| world.people().get(id));
+    let sex = person.map_or(sim::Sex::Male, |p| p.sex);
+    let folk = person.map_or(sim::Folk::Men, |p| p.folk);
+    let outfit = Outfit::CIVILIAN
+        [citizen.person.unwrap_or(citizen.arrived) as usize % Outfit::CIVILIAN.len()];
+    CitizenLook {
+        folk,
+        ..CitizenLook::colony(world.stage_of(id), sex, outfit)
+    }
+}
+
+pub(crate) fn export_citizen_sprites(
+    path: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (width, height, rgba) = render::citizen_sheet(&render::Baked::new());
+    let sheet = Image::new(
+        Extent3d {
+            width: width as u32,
+            height: height as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        rgba,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD,
+    );
+    sheet.try_into_dynamic()?.save(path)?;
+    Ok(())
+}
+
+pub(crate) fn sprite_image(
+    images: &mut Assets<Image>,
+    side: usize,
+    rgba: Vec<u8>,
+) -> Handle<Image> {
+    let side = side as u32;
+    let mut image = Image::new(
+        Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        rgba,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::nearest();
+    images.add(image)
+}
+
+/// Giants are drawn larger by their size.
+pub(crate) fn animal_scale(species: Species) -> f32 {
+    species
+        .giant()
+        .map_or(1.0, |g| 1.0 + 0.15 * f32::from(g.size - 1))
+}
+
+pub(crate) fn creature(image: Handle<Image>, scale: f32) -> Sprite {
+    Sprite {
+        image,
+        custom_size: Some(Vec2::splat(TILE as f32 * scale)),
+        ..default()
+    }
+}
+
+pub(crate) fn ui_buttons(
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut view: ResMut<View>,
+    mut sim: ResMut<Sim>,
+    mut next: ResMut<NextState<Screen>>,
+    mut buttons: Query<(&Hovered, &UiButton, &mut BackgroundColor)>,
+    on_scroll: Res<scroll::OnScroll>,
+) {
+    view.pointer_on_ui = on_scroll.0;
+    let mut clicked = None;
+    for (hovered, button, _) in &buttons {
+        if hovered.get() {
+            view.pointer_on_ui = true;
+            if mouse.just_pressed(MouseButton::Left) {
+                clicked = Some(button.0);
+            }
+        }
+    }
+    if mouse.just_pressed(MouseButton::Left) || mouse.just_pressed(MouseButton::Right) {
+        view.editing = None;
+        view.legends.blur();
+    }
+    match clicked {
+        Some(Action::ToTitle) => match sim.autosave() {
+            Ok(_) => next.set(Screen::Title),
+            Err(e) => view.status = Some(format!("Could not save, so staying: {e}")),
+        },
+        Some(action) => dispatch(&mut view, &mut sim, action),
+        None => {}
+    }
+    // Alerts keep their own warning colours.
+    for (hovered, button, mut color) in &mut buttons {
+        if matches!(button.0, Action::Goto(_)) {
+            continue;
+        }
+        let active = match button.0 {
+            Action::TogglePause => sim.paused,
+            Action::Speed(i) => sim.speed == i,
+            action => view.active(action),
+        };
+        *color = BackgroundColor(button_color(active, hovered.get()));
+    }
+}
+
+/// Typing into a focused HUD field. Enter applies, Escape cancels.
+pub(crate) fn text_entry(
+    mut input: MessageReader<KeyboardInput>,
+    mut view: ResMut<View>,
+    mut sim: ResMut<Sim>,
+) {
+    view.keys_taken = false;
+    if let Some(row) = view.rebinding {
+        view.keys_taken = true;
+        for key in input.read() {
+            if key.state == ButtonState::Pressed && keys::rebind(&mut view.binds, row, key.key_code)
+            {
+                view.rebinding = None;
+                view.keep_keys();
+            }
+        }
+        return;
+    }
+    if view.panel == Some(Panel::History) && view.site_page.is_none() && view.legends.typing() {
+        view.keys_taken = true;
+        for key in input.read() {
+            view.legends.type_key(key);
+        }
+        return;
+    }
+    let Some(field) = view.editing else {
+        input.clear();
+        return;
+    };
+    view.keys_taken = true;
+    for key in input.read() {
+        if key.state != ButtonState::Pressed {
+            continue;
+        }
+        match &key.logical_key {
+            Key::Enter => {
+                let typed = std::mem::take(&mut view.typed);
+                view.editing = None;
+                match field {
+                    Field::Level => {
+                        if let Some(z) = parse_level(&typed, sim.world.map().size().2) {
+                            view.z = z;
+                        }
+                    }
+                    Field::Zoom => view.zoom_request = parse_zoom(&typed).or(view.zoom_request),
+                    Field::RoleName => {
+                        if let Some(role) = roles::current(&sim.world, view.roles.role)
+                            && !typed.trim().is_empty()
+                        {
+                            sim.world.submit(Command::RenameRole {
+                                role,
+                                name: typed.trim().to_string(),
+                            });
+                        }
+                    }
+                    Field::BurrowName => {
+                        if let Some(burrow) = current_burrow(&sim.world, view.burrow)
+                            && !typed.trim().is_empty()
+                        {
+                            sim.world.submit(Command::RenameBurrow {
+                                burrow,
+                                name: typed.trim().to_string(),
+                            });
+                        }
+                    }
+                    Field::SquadName => {
+                        if let Some(squad) = squads::current(&sim.world, view.squad)
+                            && !typed.trim().is_empty()
+                        {
+                            sim.world.submit(Command::RenameSquad {
+                                squad: squad as u32,
+                                name: typed.trim().to_string(),
+                            });
+                        }
+                    }
+                }
+                return;
+            }
+            Key::Escape => {
+                view.editing = None;
+                view.typed.clear();
+                return;
+            }
+            Key::Backspace => {
+                view.typed.pop();
+            }
+            _ => {
+                if let Some(text) = &key.text {
+                    for c in text.chars() {
+                        let name = matches!(
+                            field,
+                            Field::SquadName | Field::RoleName | Field::BurrowName
+                        );
+                        let fits = if name {
+                            (c.is_ascii_alphanumeric() || c == ' ') && view.typed.len() < 20
+                        } else {
+                            (c.is_ascii_digit() || c == '.' || c == '-') && view.typed.len() < 6
+                        };
+                        if fits {
+                            view.typed.push(c);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn keyboard(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut view: ResMut<View>,
+    mut sim: ResMut<Sim>,
+) {
+    if view.keys_taken {
+        return;
+    }
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let ctrl = keys.any_pressed([
+        KeyCode::ControlLeft,
+        KeyCode::ControlRight,
+        KeyCode::SuperLeft,
+        KeyCode::SuperRight,
+    ]);
+    let action = view
+        .binds
+        .iter()
+        .filter(|&&(when, ..)| match when {
+            When::Stamping => {
+                matches!(view.tool, Tool::Stamp | Tool::FillArea) || view.tool.is_belt()
+            }
+            When::Shift => shift,
+            When::Ctrl => ctrl,
+            When::Always => true,
+        })
+        .find(|&&(_, key, ..)| keys.just_pressed(key))
+        .map(|&(_, _, action, _)| action);
+    let levels = sim.world.map().size().2;
+    match action {
+        Some(Action::LevelKey(way) | Action::LevelKeyAlt(way)) => {
+            view.step_level(if way == Way::Up { 1 } else { -1 }, levels);
+        }
+        Some(Action::SpawnCitizen) => {
+            if let Some(at) = view.hover {
+                sim.world.submit(Command::SpawnCitizen { at });
+            }
+        }
+        Some(action) => dispatch(&mut view, &mut sim, action),
+        None => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn camera_controls(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<AccumulatedMouseScroll>,
+    windows: Query<&Window>,
+    sim: Res<Sim>,
+    mut view: ResMut<View>,
+    mut camera: Query<(&mut Transform, &mut Projection), With<MainCamera>>,
+) {
+    let Ok((mut transform, mut projection)) = camera.single_mut() else {
+        return;
+    };
+    let Projection::Orthographic(ortho) = &mut *projection else {
+        return;
+    };
+    if let Some(scale) = view.zoom_request.take() {
+        ortho.scale = scale;
+    }
+    if let Some(p) = view.look_at.take() {
+        let (x, y) = render::tile_center(sim.world.map().size(), p.x, p.y);
+        transform.translation.x = x;
+        transform.translation.y = y;
+    }
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    if scroll.delta.y != 0.0 && !view.pointer_on_ui {
+        if shift {
+            let levels = sim.world.map().size().2;
+            let step = scroll.delta.y.signum() as i32;
+            view.step_level(step, levels);
+        } else {
+            let offset = windows
+                .single()
+                .ok()
+                .and_then(|w| Some(pointer_offset(w.cursor_position()?, w.size())))
+                .unwrap_or(Vec2::ZERO);
+            let notches = scroll_notches(
+                scroll.delta.y,
+                scroll.unit,
+                view.feel.trackpad_pixels as f32,
+            );
+            let (scale, centre) = zoom_step(
+                ortho.scale,
+                transform.translation.truncate(),
+                offset,
+                notches,
+                view.feel.step_factor(),
+            );
+            ortho.scale = scale;
+            transform.translation.x = centre.x;
+            transform.translation.y = centre.y;
+        }
+    }
+    let key_notches = zoom_key_notches(
+        keys.just_pressed(keys::key_of(&view.binds, Action::ZoomKeyIn)),
+        keys.just_pressed(keys::key_of(&view.binds, Action::ZoomKeyOut)),
+    );
+    if key_notches != 0.0 && !view.keys_taken {
+        let offset = windows
+            .single()
+            .ok()
+            .and_then(|w| Some(pointer_offset(w.cursor_position()?, w.size())))
+            .unwrap_or(Vec2::ZERO);
+        let (scale, centre) = zoom_step(
+            ortho.scale,
+            transform.translation.truncate(),
+            offset,
+            key_notches,
+            view.feel.step_factor(),
+        );
+        ortho.scale = scale;
+        transform.translation.x = centre.x;
+        transform.translation.y = centre.y;
+    }
+    if view.zoom_notches != 0.0 {
+        let notches = std::mem::take(&mut view.zoom_notches);
+        let (scale, centre) = zoom_step(
+            ortho.scale,
+            transform.translation.truncate(),
+            Vec2::ZERO,
+            notches,
+            view.feel.step_factor(),
+        );
+        ortho.scale = scale;
+        transform.translation.x = centre.x;
+        transform.translation.y = centre.y;
+    }
+
+    view.zoom = ortho.scale;
+
+    let mut pan = Vec2::ZERO;
+    for (way, dir) in [
+        (Way::Up, Vec2::Y),
+        (Way::Down, -Vec2::Y),
+        (Way::Left, -Vec2::X),
+        (Way::Right, Vec2::X),
+    ] {
+        let held = [Action::Pan(way), Action::PanAlt(way)]
+            .into_iter()
+            .any(|a| keys.pressed(keys::key_of(&view.binds, a)));
+        if !view.keys_taken && held {
+            pan += dir;
+        }
+    }
+    let scale = ortho.scale;
+    transform.translation += (pan * PAN_SPEED * scale * time.delta_secs()).extend(0.0);
+    if mouse.pressed(MouseButton::Middle) {
+        transform.translation.x -= motion.delta.x * scale;
+        transform.translation.y += motion.delta.y * scale;
+    }
+}
+
+/// Pointer distance from the screen centre in pixels, y up.
+pub(crate) fn pointer_offset(cursor: Vec2, window: Vec2) -> Vec2 {
+    let from_centre = cursor - window / 2.0;
+    Vec2::new(from_centre.x, -from_centre.y)
+}
+
+pub(crate) fn pointer(
+    windows: Query<&Window>,
+    camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut view: ResMut<View>,
+    mut sim: ResMut<Sim>,
+    citizens: Query<(&CitizenSprite, &Transform, &Visibility)>,
+) {
+    let size = sim.world.map().size();
+    let cursor = (|| {
+        let cursor = windows.single().ok()?.cursor_position()?;
+        let (camera, transform) = camera.single().ok()?;
+        camera.viewport_to_world_2d(transform, cursor).ok()
+    })();
+    view.hover = cursor.and_then(|at| {
+        let (x, y) = render::tile_at(size, at.x, at.y)?;
+        Some(Pos::new(x, y, view.z))
+    });
+
+    view.drop_stale_page(&sim.world);
+    if !mouse.pressed(MouseButton::Left) {
+        view.painted = None;
+    }
+    if mouse.just_pressed(MouseButton::Right) {
+        view.act(Action::Back);
+    }
+    if view.pointer_on_ui {
+        return;
+    }
+    if mouse.just_pressed(MouseButton::Left) {
+        match view.tool {
+            Tool::Select if view.linking.is_some() || view.lever_link => {
+                if let Some(command) = view.click_site(&sim.world) {
+                    sim.world.submit(command);
+                }
+            }
+            Tool::Select => {
+                view.roles.box_start = None;
+                let drawn = citizens
+                    .iter()
+                    .filter(|(.., v)| **v != Visibility::Hidden)
+                    .map(|(id, t, _)| (id.0, t.translation.truncate()));
+                view.selected = cursor.and_then(|at| nearest(at, drawn));
+                if view.selected.is_none() {
+                    view.click_site(&sim.world);
+                    view.roles.box_start = view.hover;
+                }
+            }
+            tool if tool.paints() && view.brush => {
+                if let Some(at) = view.hover {
+                    paint(&mut view, &mut sim, at, at, false);
+                    view.painted = Some(at);
+                }
+            }
+            tool if tool.drags() => view.drag_start = view.hover,
+            _ => {}
+        }
+    }
+    if let (Some(last), Some(at)) = (view.painted, view.hover)
+        && last != at
+    {
+        paint(&mut view, &mut sim, last, at, true);
+        view.painted = Some(at);
+    }
+    if mouse.just_released(MouseButton::Left)
+        && let Some(start) = view.roles.box_start.take()
+        && let Some(end) = view.hover
+        && start != end
+    {
+        view.roles.select_box(&sim.world, Area::new(start, end));
+        view.panel = Some(Panel::Roles);
+    }
+    if mouse.just_released(MouseButton::Left)
+        && let (Some(start), Some(end)) = (view.drag_start.take(), view.hover)
+    {
+        let area = Area::new(start, end);
+        match view.tool {
+            Tool::Capture => view.capture(&sim.world, area),
+            Tool::FillArea => view.fill.pick(area),
+            Tool::Stamp => {
+                for command in view.stamp_commands(area) {
+                    sim.world.submit(command);
+                }
+            }
+            _ => {
+                if let Some(command) = view.command_in(Some(&sim.world), area) {
+                    let era = sim.era;
+                    view.undo.submit(&mut sim.world, era, command, false);
+                }
+            }
+        }
+    }
+}
+
+/// Applies the current tool to each tile on the brush stroke from `from`
+/// to `to`.
+/// The creature drawn nearest `at`, if one is within reach of a click.
+pub(crate) fn nearest<I: Copy>(at: Vec2, drawn: impl Iterator<Item = (I, Vec2)>) -> Option<I> {
+    let reach = TILE as f32 * 0.75;
+    drawn
+        .map(|(id, p)| (id, p.distance(at)))
+        .filter(|&(_, d)| d <= reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(id, _)| id)
+}
+
+pub(crate) fn paint(view: &mut View, sim: &mut Sim, from: Pos, to: Pos, more: bool) {
+    for p in line(from, to) {
+        if let Some(command) = view.command_in(Some(&sim.world), Area::single(p)) {
+            view.undo.submit(&mut sim.world, sim.era, command, more);
+        }
+    }
+}
+
+/// One tick: the world steps, the news is noted and, if the player set
+/// that kind of news to pause, the game pauses.
+pub(crate) fn advance(sim: &mut Sim, view: &mut View) {
+    sim.world.step();
+    sim.watch.observe(&sim.world);
+    if sim.dir.is_some()
+        && sim.world.tick().is_multiple_of(AUTOSAVE_TICKS)
+        && let Err(e) = sim.autosave()
+    {
+        view.status = Some(format!("Autosave failed: {e}"));
+    }
+    for e in sim.world.events() {
+        if let Some(line) = life_news(&sim.world, e) {
+            view.status = Some(line);
+        }
+        if let Event::CitizenDied { .. } = e {
+            sim.deaths += 1;
+        }
+    }
+    if let Some(kind) = sim.watch.take_pause() {
+        sim.paused = true;
+        view.status = Some(format!("Paused: {}", kind.label()));
+    }
+}
+
+pub(crate) fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>, mut view: ResMut<View>) {
+    let sim = &mut *sim;
+    sim.world.apply_pending();
+    if !sim.paused {
+        sim.accumulator += time.delta_secs().min(MAX_CATCH_UP) * SPEEDS[sim.speed];
+        while sim.accumulator >= 1.0 {
+            sim.accumulator -= 1.0;
+            advance(sim, &mut view);
+            if sim.paused {
+                sim.accumulator = 0.0;
+            }
+        }
+    }
+    if view
+        .selected
+        .is_some_and(|id| !sim.world.citizens().contains(id))
+    {
+        view.selected = None;
+    }
+}
+
+/// Everything drawn over the tiles of level `z`.
+pub(crate) fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
+    let map = world.map();
+    let lost = world.unreachable_jobs();
+    let jobs = world.jobs().iter().map(|(id, j)| {
+        let mark = Mark {
+            kind: j.kind,
+            priority: j.priority,
+            blueprint: j.blueprint,
+            unreachable: lost.contains(&id),
+        };
+        (j.target, mark)
+    });
+    let mut marks = render::designations(map, jobs, z);
+    let plans: Vec<Pos> = world
+        .jobs()
+        .iter()
+        .map(|(_, j)| j.target)
+        .chain(world.sites().keys().copied())
+        .collect();
+    render::lay_above(map, &mut marks, plans.iter().copied(), z);
+    render::lay_elsewhere(map, &mut marks, plans.iter().copied(), z);
+    let piles = world
+        .piles()
+        .iter()
+        .filter_map(|(&p, pile)| Some((p, Goods::new(pile.material, pile.amount)?)))
+        .chain(
+            world
+                .belt_loads()
+                .iter()
+                .filter_map(|(&p, l)| Some((p, Goods::new(l.material, l.amount)?))),
+        )
+        .chain(
+            world
+                .carts()
+                .iter()
+                .filter_map(|(&p, c)| Some((p, Goods::new(c.material, c.amount)?))),
+        );
+    render::lay_ground(
+        map,
+        &mut marks,
+        world
+            .stockpile()
+            .iter()
+            .chain(world.planned_stockpile())
+            .copied(),
+        piles,
+        z,
+    );
+    let sx = map.size().0;
+    for tile in world.burrows().values().flat_map(|b| b.tiles.iter()) {
+        if tile.z == z {
+            marks[(tile.y * sx + tile.x) as usize].burrow = true;
+        }
+    }
+    for p in world.gather_zone() {
+        if p.z == z {
+            marks[(p.y * sx + p.x) as usize].gather = true;
+        }
+    }
+    for p in world.fires().keys() {
+        if p.z == z {
+            marks[(p.y * sx + p.x) as usize].fire = true;
+        }
+    }
+    for p in world.carts().keys() {
+        if p.z == z {
+            marks[(p.y * sx + p.x) as usize].cart = true;
+        }
+    }
+    if world.weather().falls() {
+        let weather = world.weather();
+        for y in 0..map.size().1 {
+            for x in 0..sx {
+                let p = Pos::new(x, y, z);
+                let covered = map.get(p).is_some_and(|t| t.shape() != Shape::Open);
+                if covered && world.open_sky(p) {
+                    marks[(y * sx + x) as usize].weather = Some(weather);
+                }
+            }
+        }
+    }
+    for (p, &depth) in world.flowing_water() {
+        if p.z == z {
+            marks[(p.y * sx + p.x) as usize].water = depth;
+        }
+    }
+    for (p, &depth) in world.magma() {
+        if p.z == z {
+            marks[(p.y * sx + p.x) as usize].magma = depth;
+        }
+    }
+    render::lay_rooms(
+        map,
+        &mut marks,
+        world.furniture().iter().map(|(&p, &f)| (p, f)),
+        world.sites().iter().flat_map(|(&p, s)| {
+            let mut tiles = vec![(p, s.piece)];
+            if let Piece::Furniture(Furniture::Workshop(kind)) = s.piece {
+                let annex = Piece::Furniture(Furniture::Annex);
+                tiles.extend(
+                    kind.footprint(p)
+                        .into_iter()
+                        .filter(|&q| q != p)
+                        .map(|q| (q, annex)),
+                );
+            }
+            tiles
+        }),
+        world.zones().iter().map(|(_, z)| (z.area, z.kind)),
+        z,
+    );
+    render::lay_gore(map, &mut marks, world.gore().keys().copied(), z);
+    render::lay_mechs(
+        map,
+        &mut marks,
+        world
+            .mechanisms()
+            .iter()
+            .map(|(&p, m)| (p, mech_look(m, world.tick(), world.pipe_wet(p)))),
+        z,
+    );
+    let items = world.item_tiles().iter().filter_map(|(&p, ids)| {
+        let item = world.items().get(*ids.first()?)?;
+        let mut below = ids[1..].iter().filter_map(|&id| world.items().get(id));
+        let look = ItemLook {
+            kind: item.kind,
+            material: item.material,
+            quality: item.quality,
+            below: [0; 2].map(|_| below.next().map(|i| (i.kind, i.material))),
+            more: ids.len() > 3,
+        };
+        Some((p, look))
+    });
+    render::lay_items(map, &mut marks, items, z);
+    render::lay_plots(
+        map,
+        &mut marks,
+        world.farms().iter().map(|(&p, plot)| {
+            let look = PlotLook {
+                crop: plot.crop.map(|c| c.kind),
+                ripe: plot.crop.is_some_and(|c| c.ripe()),
+                fed: world.fertilized_left(p) > 0,
+                soil: false,
+            };
+            (p, look)
+        }),
+        z,
+    );
+    render::lay_plots(
+        map,
+        &mut marks,
+        world.soil_orders().keys().map(|&p| {
+            let look = PlotLook {
+                crop: None,
+                ripe: false,
+                fed: false,
+                soil: true,
+            };
+            (p, look)
+        }),
+        z,
+    );
+    render::lay_plants(
+        map,
+        &mut marks,
+        world.plants().iter().map(|(&p, plant)| {
+            let look = PlantLook {
+                kind: plant.kind,
+                grown: plant.grown(),
+                ripe: plant.ripe,
+                season: world.season(),
+            };
+            (p, look)
+        }),
+        z,
+    );
+    render::lay_trees(
+        map,
+        &mut marks,
+        world.trees().iter().map(|(&p, t)| {
+            (
+                p,
+                TreeLook {
+                    grown: t.grown(),
+                    marked: t.marked,
+                },
+            )
+        }),
+        z,
+    );
+    marks
+}
+
+pub(crate) fn draw_map(
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut art: ResMut<MapArt>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let map = sim.world.map();
+    let world = &sim.world;
+    let key = (
+        [
+            sim.era,
+            map.version(),
+            world.orders_version(),
+            world.goods_version(),
+            world.reach_version(),
+            world.rooms_version(),
+            world.trees_version(),
+            world.farms_version(),
+            world.plants_version(),
+            world.weather() as u64,
+        ],
+        view.z,
+        view.deep,
+    );
+    if art.drawn == Some(key) {
+        return;
+    }
+    let marks = level_decor(world, view.z);
+    let art = &mut *art;
+    for (cx, cy) in art.cache.dirty_chunks(map, &marks, view.z, view.deep) {
+        let handle = &art.chunks[(cy * art.chunks_wide + cx) as usize];
+        if let Some(mut image) = images.get_mut(handle)
+            && let Some(data) = &mut image.data
+        {
+            render::draw_chunk(&*art.art, map, &marks, view.z, view.deep, (cx, cy), data);
+        }
+    }
+    art.drawn = Some(key);
+}
+
+/// Sim time in ticks, with the fraction of the tick under way.
+pub(crate) fn sim_time(sim: &Sim) -> f32 {
+    sim.world.tick() as f32 + sim.accumulator
+}
+
+/// Shown on the viewed level, and only where the player has seen the
+/// ground, so cave animals stay hidden until a breach.
+pub(crate) fn seen_on(p: Pos, view: &View, map: &sim::Map) -> Visibility {
+    if map.get(p).is_some_and(|t| t.revealed()) {
+        visible_on(p.z, view)
+    } else {
+        Visibility::Hidden
+    }
+}
+
+pub(crate) fn visible_on(z: i32, view: &View) -> Visibility {
+    if z == view.z {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    }
+}
+
+#[allow(clippy::type_complexity)]
+pub(crate) fn sync_citizens(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    looks: Res<Looks>,
+    view: Res<View>,
+    mut sprites: Query<
+        (
+            Entity,
+            &CitizenSprite,
+            &mut Glide,
+            &mut Sprite,
+            &mut Transform,
+            &mut Visibility,
+        ),
+        Without<SelectMarker>,
+    >,
+    mut select: Query<(&mut Transform, &mut Visibility), With<SelectMarker>>,
+) {
+    let world = &sim.world;
+    let size = world.map().size();
+    let now = sim_time(&sim);
+    let mut glides = BTreeMap::new();
+    let crowd = Crowd::of(world);
+    let depth = Depth::new(size);
+    let spot = |p: Pos, id: CitizenId| {
+        crowd.spot(render::tile_center(size, p.x, p.y), p, Who::citizen(id))
+    };
+    for (entity, id, mut glide, ..) in &mut sprites {
+        let Some(citizen) = world.citizens().get(id.0) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        glide.follow(citizen.pos, spot(citizen.pos, id.0), now, MOVE_TICKS as f32);
+        glides.insert(id.0, *glide);
+    }
+
+    // Resolve all glides before drawing babies, so a bundle uses the
+    // carrier's current animation even if its entity is visited first.
+    let pose = |id, p, stage, glide: Glide| {
+        if stage == LifeStage::Baby {
+            if let Some(carrying) = world.baby_carrier(id) {
+                let at = world.citizens().get(carrying).expect("carrier is live").pos;
+                let carrier = glides
+                    .get(&carrying)
+                    .copied()
+                    .unwrap_or_else(|| Glide::standing(at, spot(at, carrying)));
+                let offset = Vec2::new(if carrier.facing_left { -7.0 } else { 7.0 }, 0.0);
+                let held = carrier.drawn(now);
+                let z = depth.above(depth.of(held.y, Who::citizen(carrying)));
+                return ((held + offset).extend(z), carrier.facing_left, at.z);
+            }
+            let drawn = glide.drawn(now) - Vec2::Y * 7.0;
+            return (
+                drawn.extend(depth.of(drawn.y, Who::citizen(id))),
+                glide.facing_left,
+                p,
+            );
+        }
+        let drawn = glide.drawn(now);
+        (
+            drawn.extend(depth.of(drawn.y, Who::citizen(id))),
+            glide.facing_left,
+            p,
+        )
+    };
+    let mut selected = None;
+    for (_, id, glide, mut sprite, mut transform, mut visibility) in &mut sprites {
+        let Some(c) = world.citizens().get(id.0) else {
+            continue;
+        };
+        let look = citizen_look(world, id.0, c);
+        let (at, facing_left, z) = pose(id.0, c.pos.z, look.stage, *glide);
+        let image = &looks.citizens[&look];
+        if sprite.image != *image {
+            sprite.image = image.clone();
+        }
+        transform.translation = at;
+        sprite.flip_x = facing_left;
+        *visibility = visible_on(z, &view);
+        if view.selected == Some(id.0) && z == view.z {
+            selected = Some(if look.stage == LifeStage::Baby {
+                at.truncate()
+            } else {
+                glide.at(now)
+            });
+        }
+    }
+    for (id, c) in world.citizens().iter() {
+        if !glides.contains_key(&id) {
+            let look = citizen_look(world, id, c);
+            let glide = Glide::standing(c.pos, spot(c.pos, id));
+            let (at, facing_left, z) = pose(id, c.pos.z, look.stage, glide);
+            let mut sprite = creature(looks.citizens[&look].clone(), 1.0);
+            sprite.flip_x = facing_left;
+            commands.spawn((
+                sprite,
+                Transform::from_translation(at),
+                visible_on(z, &view),
+                glide,
+                CitizenSprite(id),
+            ));
+        }
+    }
+    if let Ok((mut transform, mut visibility)) = select.single_mut() {
+        match selected {
+            Some(at) => {
+                transform.translation = at.extend(9.0);
+                *visibility = Visibility::Inherited;
+            }
+            None => *visibility = Visibility::Hidden,
+        }
+    }
+}
+
+pub(crate) fn sync_animals(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    looks: Res<Looks>,
+    view: Res<View>,
+    mut sprites: Query<(
+        Entity,
+        &AnimalSprite,
+        &mut Glide,
+        &mut Sprite,
+        &mut Transform,
+        &mut Visibility,
+    )>,
+) {
+    let size = sim.world.map().size();
+    let now = sim_time(&sim);
+    let crowd = Crowd::of(&sim.world);
+    let depth = Depth::new(size);
+    let at_depth = |at: Vec2, who| at.extend(depth.of(at.y, who));
+    let mut seen = Vec::with_capacity(sim.world.animals().len());
+    for (entity, id, mut glide, mut sprite, mut transform, mut visibility) in &mut sprites {
+        let Some(animal) = sim.world.animals().get(id.0) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        seen.push(id.0);
+        let look = looks.animal(animal.species, animal.tame());
+        if sprite.image != look {
+            sprite.image = look;
+        }
+        let habits = animal.species.habits();
+        let ticks = if animal.fleeing {
+            habits.run_ticks
+        } else {
+            habits.walk_ticks
+        };
+        let p = animal.pos;
+        let to = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::animal(id.0));
+        glide.follow(p, to, now, ticks as f32);
+        transform.translation = at_depth(glide.drawn(now), Who::animal(id.0));
+        sprite.flip_x = glide.facing_left;
+        *visibility = seen_on(p, &view, sim.world.map());
+    }
+    for (id, animal) in sim.world.animals().iter() {
+        if !seen.contains(&id) {
+            let p = animal.pos;
+            let at = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::animal(id));
+            commands.spawn((
+                creature(
+                    looks.animal(animal.species, animal.tame()),
+                    0.9 * animal_scale(animal.species),
+                ),
+                Transform::from_translation(at_depth(at, Who::animal(id))),
+                seen_on(p, &view, sim.world.map()),
+                Glide::standing(p, at),
+                AnimalSprite(id),
+            ));
+        }
+    }
+}
+
+pub(crate) fn sync_raiders(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    looks: Res<Looks>,
+    view: Res<View>,
+    mut sprites: Query<(
+        Entity,
+        &RaiderSprite,
+        &mut Glide,
+        &mut Sprite,
+        &mut Transform,
+        &mut Visibility,
+    )>,
+) {
+    let world = &sim.world;
+    let size = world.map().size();
+    let now = sim_time(&sim);
+    let crowd = Crowd::of(world);
+    let depth = Depth::new(size);
+    let at_depth = |at: Vec2, who| at.extend(depth.of(at.y, who));
+    let look_of = |person| {
+        let p = world.people().get(person);
+        looks.raiders[&raider_look(p.folk, p.sex)].clone()
+    };
+    let mut seen = Vec::new();
+    for (entity, id, mut glide, mut sprite, mut transform, mut visibility) in &mut sprites {
+        let Some(raider) = world.raiders().get(id.0) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        seen.push(id.0);
+        let p = raider.pos;
+        let to = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::raider(id.0));
+        glide.follow(p, to, now, MOVE_TICKS as f32);
+        transform.translation = at_depth(glide.drawn(now), Who::raider(id.0));
+        sprite.flip_x = glide.facing_left;
+        sprite.color = if raider.body.hurt() {
+            Color::srgb(1.0, 0.6, 0.6)
+        } else if world.raider_hidden(raider.band) {
+            Color::srgba(1.0, 1.0, 1.0, 0.4)
+        } else {
+            Color::WHITE
+        };
+        *visibility = visible_on(p.z, &view);
+    }
+    for (id, raider) in world.raiders().iter() {
+        if !seen.contains(&id) {
+            let p = raider.pos;
+            let at = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::raider(id));
+            commands.spawn((
+                creature(look_of(raider.person), 0.9),
+                Transform::from_translation(at_depth(at, Who::raider(id))),
+                visible_on(p.z, &view),
+                Glide::standing(p, at),
+                RaiderSprite(id),
+            ));
+        }
+    }
+}
+
+/// A monster is a plain square, bigger the tougher it is.
+pub(crate) fn monster_look(m: &sim::Monster) -> (Color, f32) {
+    use sim::MonsterBreed::*;
+    match m.breed {
+        CaveSpider => (Color::srgb(0.3, 0.2, 0.35), 0.5),
+        CaveCrawler => (Color::srgb(0.5, 0.4, 0.25), 0.6),
+        Megabeast(_) => (Color::srgb(0.75, 0.25, 0.15), 1.8),
+        Forgotten => (Color::srgb(0.55, 0.3, 0.7), 1.5),
+        Demon => (Color::srgb(0.9, 0.1, 0.1), 2.0),
+    }
+}
+
+pub(crate) fn sync_monsters(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut sprites: Query<(Entity, &MonsterSprite, &mut Transform, &mut Visibility)>,
+) {
+    let world = &sim.world;
+    let size = world.map().size();
+    let crowd = Crowd::of(world);
+    let depth = Depth::new(size);
+    let place = |m: &sim::Monster| {
+        let (x, y) = render::tile_center(size, m.pos.x, m.pos.y);
+        let who = Who::monster(m.id);
+        let at = Vec2::new(x, y) + crowd.slot(m.pos, who).unwrap_or(Vec2::ZERO);
+        at.extend(depth.of(at.y, who))
+    };
+    let mut seen = Vec::new();
+    for (entity, id, mut transform, mut visibility) in &mut sprites {
+        let Some(m) = world.monsters().iter().find(|m| m.id == id.0) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        seen.push(id.0);
+        transform.translation = place(m);
+        *visibility = visible_on(m.pos.z, &view);
+    }
+    for m in world.monsters().iter().filter(|m| !seen.contains(&m.id)) {
+        let (color, scale) = monster_look(m);
+        commands.spawn((
+            Sprite::from_color(color, Vec2::splat(TILE as f32 * scale)),
+            Transform::from_translation(place(m)),
+            visible_on(m.pos.z, &view),
+            MonsterSprite(m.id),
+        ));
+    }
+}
+
+#[allow(clippy::type_complexity)]
+pub(crate) fn markers(
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut hover: Query<
+        (&mut Transform, &mut Visibility),
+        (
+            With<HoverMarker>,
+            Without<DragMarker>,
+            Without<SelectMarker>,
+        ),
+    >,
+    mut drag: Query<
+        (&mut Transform, &mut Visibility, &mut Sprite),
+        (
+            With<DragMarker>,
+            Without<HoverMarker>,
+            Without<SelectMarker>,
+        ),
+    >,
+) {
+    let size = sim.world.map().size();
+    let t = TILE as f32;
+    if let Ok((mut transform, mut visibility)) = hover.single_mut() {
+        match view.hover {
+            Some(p) if !view.pointer_on_ui => {
+                let (x, y) = render::tile_center(size, p.x, p.y);
+                transform.translation = Vec3::new(x, y, 5.0);
+                *visibility = Visibility::Inherited;
+            }
+            _ => *visibility = Visibility::Hidden,
+        }
+    }
+    if let Ok((mut transform, mut visibility, mut sprite)) = drag.single_mut() {
+        let corners = match (view.drag_start, view.hover) {
+            (Some(a), Some(b)) => Some((a, b)),
+            (None, Some(p)) if !view.pointer_on_ui => match view.tool {
+                Tool::Build(Piece::Furniture(Furniture::Workshop(kind))) => {
+                    let (hx, hy) = kind.half_size();
+                    Some((p.offset(-hx, -hy, 0), p.offset(hx, hy, 0)))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        match corners {
+            Some((a, b)) => {
+                let (x0, y0) = render::tile_center(size, a.x.min(b.x), a.y.min(b.y));
+                let (x1, y1) = render::tile_center(size, a.x.max(b.x), a.y.max(b.y));
+                transform.translation = Vec3::new((x0 + x1) / 2.0, (y0 + y1) / 2.0, 6.0);
+                sprite.custom_size = Some(Vec2::new((x1 - x0).abs() + t, (y0 - y1).abs() + t));
+                let [r, g, b] = match view.tool {
+                    Tool::Dig(kind) => render::dig_color(kind),
+                    Tool::Prioritize | Tool::Activate => [230, 230, 240],
+                    Tool::Stockpile(true) => [70, 120, 190],
+                    Tool::Farm(true) => [96, 168, 72],
+                    Tool::Fertilize(true) => [150, 110, 60],
+                    Tool::Soil(true) => [120, 84, 48],
+                    Tool::Gather(true) => [232, 112, 168],
+                    Tool::Animals(Some(AnimalOrder::Tame)) => [210, 180, 96],
+                    Tool::Capture | Tool::Stamp | Tool::FillArea => [200, 200, 120],
+                    Tool::Build(piece) => render::piece_color(piece),
+                    Tool::Zone(Some(kind)) => render::zone_color(kind),
+                    _ => [220, 70, 70],
+                };
+                sprite.color = Color::srgba_u8(r, g, b, 70);
+                *visibility = Visibility::Inherited;
+            }
+            _ => *visibility = Visibility::Hidden,
+        }
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct PowerMarker;
+
+#[derive(Component)]
+pub(crate) struct OverlaySprite;
+
+/// The image the overlay is painted into, a pixel a tile.
+#[derive(Resource)]
+pub(crate) struct OverlayArt {
+    pub(crate) tint: Handle<Image>,
+    /// What was last painted: overlay, level and the tick it was worked out.
+    pub(crate) drawn: Option<(overlay::Overlay, i32, u64)>,
+}
+
+/// Ticks between repaints of a live overlay.
+pub(crate) const OVERLAY_REFRESH: u64 = 10;
+
+pub(crate) fn draw_overlay(
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut art: ResMut<OverlayArt>,
+    mut images: ResMut<Assets<Image>>,
+    mut sprite: Query<&mut Visibility, With<OverlaySprite>>,
+) {
+    let shown = view.overlay != overlay::Overlay::Off;
+    for mut visibility in &mut sprite {
+        *visibility = if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+    let key = (view.overlay, view.z, sim.world.tick() / OVERLAY_REFRESH);
+    if !shown || art.drawn == Some(key) {
+        return;
+    }
+    if let Some(mut image) = images.get_mut(&art.tint)
+        && let Some(data) = &mut image.data
+    {
+        *data = overlay::paint(&sim.world, view.overlay, view.z);
+    }
+    art.drawn = Some(key);
+}
+
+/// Tiles to tint for power, with the share of full speed each gets: every
+/// piece while a power piece is being placed, or the network of the
+/// machine whose page is open.
+pub(crate) fn power_tiles(world: &World, view: &View) -> Vec<(Pos, u8)> {
+    let tiles: Vec<Pos> = match (view.tool, view.site_page) {
+        (Tool::Build(Piece::Furniture(f)), _) if f.power_role().is_some() => world
+            .furniture()
+            .iter()
+            .filter(|(_, f)| f.power_role().is_some())
+            .map(|(&p, _)| p)
+            .collect(),
+        (_, Some(hud::SitePage::Power(at))) => world.power_net_tiles(at).to_vec(),
+        _ => Vec::new(),
+    };
+    tiles
+        .into_iter()
+        .filter(|p| p.z == view.z)
+        .map(|p| (p, world.power_ratio(p)))
+        .collect()
+}
+
+pub(crate) fn power_overlay(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut marks: Query<(&mut Transform, &mut Sprite, &mut Visibility), With<PowerMarker>>,
+) {
+    let world = &sim.world;
+    let size = world.map().size();
+    let tiles = power_tiles(world, &view);
+    let mut slots = marks.iter_mut();
+    for &(p, percent) in &tiles {
+        let color = match percent {
+            100 => Color::srgba(0.3, 0.8, 0.35, 0.4),
+            0 => Color::srgba(0.85, 0.2, 0.2, 0.4),
+            _ => Color::srgba(0.9, 0.7, 0.2, 0.4),
+        };
+        let (x, y) = render::tile_center(size, p.x, p.y);
+        if let Some((mut transform, mut sprite, mut visibility)) = slots.next() {
+            transform.translation = Vec3::new(x, y, 4.5);
+            sprite.color = color;
+            *visibility = Visibility::Inherited;
+        } else {
+            commands.spawn((
+                Sprite::from_color(color, Vec2::splat(TILE as f32)),
+                Transform::from_xyz(x, y, 4.5),
+                PowerMarker,
+            ));
+        }
+    }
+    for (_, _, mut visibility) in slots {
+        *visibility = Visibility::Hidden;
+    }
+}
+
+#[allow(clippy::type_complexity)]
+pub(crate) fn hud(
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut top: Query<&mut Text, (With<Hud>, Without<ButtonLabel>, Without<Info>)>,
+    mut date: Query<
+        &mut Text,
+        (
+            With<DateLabel>,
+            Without<Hud>,
+            Without<ButtonLabel>,
+            Without<Info>,
+        ),
+    >,
+    mut info: Query<(&mut Text, &ChildOf), (With<Info>, Without<ButtonLabel>, Without<Hud>)>,
+    mut boxes: Query<&mut Node>,
+    mut labels: Query<(&ButtonLabel, &mut Text), (Without<Hud>, Without<Info>)>,
+) {
+    for (label, mut text) in &mut labels {
+        let editing = |field, shown: String| {
+            if view.editing == Some(field) {
+                format!("{}_", view.typed)
+            } else {
+                shown
+            }
+        };
+        let s = match label.0 {
+            Action::PriorityCycle => format!("Priority {} (- / =)", view.priority.level()),
+            Action::Undo => "Undo (Ctrl Z)".to_string(),
+            Action::CycleSelect => format!("{} (O)", select_name(view.select)),
+            Action::ToggleBlueprint => {
+                format!(
+                    "Plan only: {} (B)",
+                    if view.blueprint { "on" } else { "off" }
+                )
+            }
+            Action::Fix(_) => "Fix".to_string(),
+            Action::ToggleSort => format!(
+                "Sort: {}",
+                if view.attention_sort {
+                    "attention"
+                } else {
+                    "arrived"
+                }
+            ),
+            Action::WellUp => format!("Levels up: {}", view.well_up),
+            Action::WellDown => format!("Levels down: {}", view.well_down),
+            Action::ToggleBrush => {
+                format!("Shape: {} (T)", if view.brush { "paint" } else { "box" })
+            }
+            Action::Edit(Field::Level) => {
+                format!("Level {} (G)", editing(Field::Level, view.z.to_string()))
+            }
+            Action::Edit(Field::Zoom) => format!(
+                "Zoom {} (Z)",
+                editing(Field::Zoom, format!("{:.0}%", zoom_percent(view.zoom)))
+            ),
+            Action::TogglePause => {
+                format!("{} (Space)", if sim.paused { "Resume" } else { "Pause" })
+            }
+            Action::Speed(_)
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::LevelUp
+            | Action::Squad(_)
+            | Action::Roles(_)
+            | Action::Housing(_)
+            | Action::Spells(_)
+            | Action::Mission(_)
+            | Action::Edit(Field::SquadName)
+            | Action::Edit(Field::RoleName)
+            | Action::Edit(Field::BurrowName)
+            | Action::LevelDown => continue,
+            Action::ToggleLabor(labor) => {
+                let Some(label) = view
+                    .selected
+                    .and_then(|id| labor_label(&sim.world, id, labor))
+                else {
+                    continue;
+                };
+                label
+            }
+            Action::ToggleDoctor => {
+                let Some(c) = view.selected.and_then(|id| sim.world.citizens().get(id)) else {
+                    continue;
+                };
+                format!("[{}] Doctor", if c.doctor { "x" } else { " " })
+            }
+            Action::WearRing => {
+                let Some(id) = view.selected else { continue };
+                if sim.world.ring_grips(id) {
+                    "Wrench off The One".to_string()
+                } else if sim.world.the_one().wearer == Some(id) {
+                    "Take off The One".to_string()
+                } else if sim.world.ring_free() {
+                    "Put on The One".to_string()
+                } else {
+                    continue;
+                }
+            }
+            Action::MoreShops => {
+                if view.more_shops {
+                    "Fewer".to_string()
+                } else {
+                    format!("+{} more", extra_shops())
+                }
+            }
+            Action::WealthMeter => hud::wealth_meter(&sim.world),
+            Action::Toggle25d => format!("2.5D view: {} (`)", if view.deep { "on" } else { "off" }),
+            Action::CycleOverlay => format!("Overlay: {} (\\)", view.overlay.name()),
+            Action::ToggleDebug => {
+                format!("Debug: {} (F12)", if view.debug { "on" } else { "off" })
+            }
+            Action::NextStamp => format!(
+                "Stamp: {} (])",
+                view.current_stamp().map_or("none", |s| s.name())
+            ),
+            Action::FixAccept => view
+                .fix
+                .as_ref()
+                .map_or("Accept".to_string(), |f| format!("Accept: {}", f.label)),
+            Action::FillMore => format!(
+                "More ({} of {})",
+                view.fill.shown().len(),
+                view.fill.total()
+            ),
+            Action::CycleHousing => {
+                format!("Housing: {}", housing_name(sim.world.housing()))
+            }
+            Action::Tool(_)
+            | Action::Pick(_)
+            | Action::Category(_)
+            | Action::Panel(_)
+            | Action::Menu
+            | Action::CloseCard
+            | Action::SelectCitizen(_)
+            | Action::WorkCell(..)
+            | Action::NewBurrow
+            | Action::ToggleAlert
+            | Action::CycleAlertLevel
+            | Action::ToggleAlertAuto
+            | Action::PickShelter(_)
+            | Action::PickBurrow(_)
+            | Action::PickPost(_)
+            | Action::PickCrime(_)
+            | Action::Appoint(..)
+            | Action::Dismiss(_)
+            | Action::Sentence(..)
+            | Action::TradeLot(..)
+            | Action::TradeClear
+            | Action::TradeAccept
+            | Action::RefuseDemand
+            | Action::ToggleBans
+            | Action::AutoLevel(..)
+            | Action::AutoPreset(_)
+            | Action::AutoSetArea(_)
+            | Action::AutoClearArea(_)
+            | Action::AutoAccept(_)
+            | Action::AutoReject(_)
+            | Action::AutoAcceptAll
+            | Action::AutoUndo(_)
+            | Action::CycleDifficulty
+            | Action::TogglePauseThreats
+            | Action::RemoveBurrow(_)
+            | Action::CycleBurrow(_)
+            | Action::District(_)
+            | Action::PriorityDown
+            | Action::PriorityUp
+            | Action::RotateStamp
+            | Action::MirrorStamp
+            | Action::FillFewer
+            | Action::FillMost
+            | Action::FillAccept
+            | Action::FillCancel
+            | Action::FixCancel
+            | Action::AssignRoom
+            | Action::MoreOrders
+            | Action::FewerOrders
+            | Action::ToggleAllowed
+            | Action::MoreKept
+            | Action::FewerKept
+            | Action::NextRecipe
+            | Action::Back
+            | Action::ToggleHelp
+            | Action::Reclaim
+            | Action::Goto(_)
+            | Action::QuickSave
+            | Action::QuickLoad
+            | Action::ToTitle
+            | Action::Page(_)
+            | Action::CycleOffer
+            | Action::CycleEnvoy
+            | Action::SendEnvoy
+            | Action::Declare(_)
+            | Action::MakePeace(_)
+            | Action::Terms(..)
+            | Action::Shop(..)
+            | Action::PickLink(..)
+            | Action::Lever(..)
+            | Action::Piston(..)
+            | Action::Gate(_)
+            | Action::TrapReset(_)
+            | Action::OpenCage(..)
+            | Action::Engine(..)
+            | Action::Warehouse(..)
+            | Action::GiveRoom(..)
+            | Action::OpenBook(_)
+            | Action::History(_)
+            | Action::OpenSubject(_)
+            | Action::TakeBook(_)
+            | Action::ToggleCombatLog
+            | Action::AlertPause(_)
+            | Action::AlertShown(_)
+            | Action::Answer(..)
+            | Action::RingAnswer(_)
+            | Action::Pan(_)
+            | Action::PanAlt(_)
+            | Action::LevelKey(_)
+            | Action::LevelKeyAlt(_)
+            | Action::ZoomKeyIn
+            | Action::ZoomKeyOut
+            | Action::SpawnCitizen
+            | Action::KeysPage
+            | Action::Rebind(_)
+            | Action::KeysReset
+            | Action::KeysDfish
+            | Action::NextZoomStep
+            | Action::NextTrackpad
+            | Action::Link(_) => continue,
+        };
+        if text.0 != s {
+            text.0 = s;
+        }
+    }
+
+    let set = |text: &mut Text, s: String| {
+        if text.0 != s {
+            text.0 = s;
+        }
+    };
+    if let Ok(mut text) = top.single_mut() {
+        set(&mut text, hud::top_line(&sim, &view));
+    }
+    if let Ok(mut text) = date.single_mut() {
+        set(&mut text, hud::date_label(&sim.world));
+    }
+    if let Ok((mut text, parent)) = info.single_mut() {
+        let s = hud::status_text(&view);
+        let display = if s.is_empty() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        set(&mut text, s);
+        if let Ok(mut node) = boxes.get_mut(parent.parent())
+            && node.display != display
+        {
+            node.display = display;
+        }
+    }
+}
+
+/// Fills the citizen card from the selected citizen, or hides it.
+#[allow(clippy::type_complexity)]
+pub(crate) fn citizen_card(
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut panel: Query<&mut Node, (With<CardPanel>, Without<AlertList>, Without<CardBar>)>,
+    mut alerts: Query<&mut Node, (With<AlertList>, Without<CardPanel>, Without<CardBar>)>,
+    mut texts: Query<(&CardText, &mut Text), Without<CardWord>>,
+    mut words: Query<(&CardWord, &mut Text, &mut TextColor), Without<CardText>>,
+    mut bars: Query<(&CardBar, &mut Node, &mut BackgroundColor), Without<CardPanel>>,
+) {
+    let card = hud::card(&sim, &view);
+    let display = if card.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    if let Ok(mut node) = panel.single_mut()
+        && node.display != display
+    {
+        node.display = display;
+    }
+    let right = Val::Px(if card.is_some() {
+        CARD_WIDTH + 24.0
+    } else {
+        10.0
+    });
+    if let Ok(mut node) = alerts.single_mut()
+        && node.right != right
+    {
+        node.right = right;
+    }
+    let Some(card) = card else {
+        return;
+    };
+    for (part, mut text) in &mut texts {
+        let s = match part.0 {
+            CardPart::Name => card.name.clone(),
+            CardPart::Who => card.who.clone(),
+            CardPart::State => card.state.clone(),
+            CardPart::Injuries => card.injuries.clone(),
+            CardPart::Kin => card.kin.clone(),
+            CardPart::Bonds => card.bonds.clone(),
+            CardPart::Mood => card.mood.clone(),
+            CardPart::Thoughts => card.thoughts.clone(),
+            CardPart::Ring => card.ring.clone(),
+            CardPart::Curse => card.curse.clone(),
+            CardPart::Faith => card.faith.clone(),
+            CardPart::Show => card.show.clone(),
+            CardPart::Bedroom => card.bedroom.clone(),
+            CardPart::Skills => card.skills.clone(),
+            CardPart::Fame => card.fame.clone(),
+            CardPart::Nature => card.nature.clone(),
+            CardPart::Debug => card.debug.clone(),
+        };
+        if text.0 != s {
+            text.0 = s;
+        }
+    }
+    for &(need, left, word) in &card.needs {
+        let color = match c_stage(left) {
+            0 => Color::srgb_u8(90, 200, 90),
+            1 => Color::srgb_u8(215, 190, 60),
+            2 => Color::srgb_u8(225, 130, 40),
+            _ => Color::srgb_u8(210, 55, 55),
+        };
+        for (bar, mut node, mut back) in &mut bars {
+            if bar.0 == need {
+                node.width = Val::Percent(left * 100.0);
+                back.0 = color;
+            }
+        }
+        for (w, mut text, mut tint) in &mut words {
+            if w.0 == need {
+                if text.0 != word {
+                    text.0 = word.to_string();
+                }
+                tint.0 = color;
+            }
+        }
+    }
+}
+
+/// The bar colour band for how much of a need is left: green, amber,
+/// orange, red. The bands follow the need stages' thresholds loosely.
+pub(crate) fn c_stage(left: f32) -> u8 {
+    match left {
+        l if l > 0.7 => 0,
+        l if l > 0.45 => 1,
+        l if l > 0.2 => 2,
+        _ => 3,
+    }
+}
+
+/// Puts the hover box beside the pointer, on whichever side has room.
+pub(crate) fn hover_box(
+    windows: Query<&Window>,
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut boxes: Query<&mut Node, With<HoverBox>>,
+    mut texts: Query<&mut Text, With<HoverText>>,
+    buttons: Query<(&Hovered, &UiButton)>,
+) {
+    let (Ok(window), Ok(mut node), Ok(mut text)) =
+        (windows.single(), boxes.single_mut(), texts.single_mut())
+    else {
+        return;
+    };
+    let on_meter = buttons
+        .iter()
+        .any(|(h, b)| h.get() && b.0 == Action::WealthMeter);
+    let words = if on_meter {
+        hud::wealth_hover(&sim.world)
+    } else {
+        hud::hover_text(&sim, &view)
+    };
+    let cursor = window.cursor_position();
+    let show = cursor.is_some() && (on_meter || !view.pointer_on_ui) && !words.is_empty();
+    let display = if show { Display::Flex } else { Display::None };
+    if node.display != display {
+        node.display = display;
+    }
+    if !show {
+        return;
+    }
+    if text.0 != words {
+        text.0 = words;
+    }
+    let Some(at) = cursor else {
+        return;
+    };
+    let gap = 18.0;
+    let (left, right) = if at.x > window.width() * 0.6 {
+        (Val::Auto, Val::Px(window.width() - at.x + gap))
+    } else {
+        (Val::Px(at.x + gap), Val::Auto)
+    };
+    let (top, bottom) = if at.y > window.height() * 0.6 {
+        (Val::Auto, Val::Px(window.height() - at.y + gap))
+    } else {
+        (Val::Px(at.y + gap), Val::Auto)
+    };
+    node.left = left;
+    node.right = right;
+    node.top = top;
+    node.bottom = bottom;
+}
+
+/// Shows the menu while it is open.
+pub(crate) fn menu_panel(view: Res<View>, mut panel: Query<&mut Node, With<MenuPanel>>) {
+    let display = if view.menu {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for mut node in &mut panel {
+        if node.display != display {
+            node.display = display;
+        }
+    }
+}
+
+/// Most preview cells drawn at once, so a huge drag stays cheap.
+pub(crate) const MAX_GHOSTS: usize = 4_000;
+
+pub(crate) fn stamp_ghosts(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut ghosts: Query<(&mut Transform, &mut Visibility, &mut Sprite), With<StampGhost>>,
+) {
+    let map = sim.world.map();
+    let mut cells = Vec::new();
+    let mut copies: Vec<(&Stamp, Pos, &[Pos])> = Vec::new();
+    if view.tool == Tool::Stamp
+        && !view.pointer_on_ui
+        && let (Some(stamp), Some(hover)) = (view.current_stamp(), view.hover)
+    {
+        let area = Area::new(view.drag_start.unwrap_or(hover), hover);
+        copies.extend(
+            stamps::copies(stamp, area)
+                .into_iter()
+                .map(|at| (stamp, at, &[][..])),
+        );
+    }
+    if view.tool == Tool::FillArea {
+        copies.extend(
+            view.fill
+                .shown()
+                .iter()
+                .map(|c| (&c.stamp, c.at, &c.corridor[..])),
+        );
+    }
+    if let Some(fix) = &view.fix {
+        copies.extend(fix.rooms.iter().map(|(stamp, at)| (stamp, *at, &[][..])));
+    }
+    'copies: for (stamp, at, corridor) in copies {
+        for (p, cell) in stamp.place(at).filter(|(p, _)| p.z == view.z) {
+            if cells.len() == MAX_GHOSTS {
+                break 'copies;
+            }
+            let [r, g, b] = match cell.dig {
+                _ if !stamps::fits(map, p, &cell) => [230, 60, 60],
+                _ if cell.furniture.is_some() => render::BED_GHOST,
+                None if cell.door => [190, 140, 70],
+                None if cell.wall => [150, 150, 150],
+                Some(kind) => render::dig_color(kind),
+                None if cell.stockpile => [70, 120, 190],
+                None => cell.zone.map_or([70, 120, 190], render::zone_color),
+            };
+            cells.push((p, Color::srgba_u8(r, g, b, 110)));
+        }
+        let [r, g, b] = render::dig_color(DigKind::Floor);
+        for &p in corridor.iter().filter(|p| p.z == view.z) {
+            cells.push((p, Color::srgba_u8(r, g, b, 110)));
+        }
+    }
+    if let Some(fix) = &view.fix {
+        let [r, g, b] = render::dig_color(DigKind::Floor);
+        let digs = fix.digs.iter().map(|&p| (p, [r, g, b]));
+        let farms = fix.farms.iter().map(|&p| (p, [90, 160, 70]));
+        for (p, [r, g, b]) in digs.chain(farms).filter(|(p, _)| p.z == view.z) {
+            cells.push((p, Color::srgba_u8(r, g, b, 110)));
+        }
+    }
+    let size = map.size();
+    let mut shown = 0;
+    for (mut transform, mut visibility, mut sprite) in &mut ghosts {
+        match cells.get(shown) {
+            Some(&(p, color)) => {
+                let (x, y) = render::tile_center(size, p.x, p.y);
+                transform.translation = Vec3::new(x, y, 7.0);
+                sprite.color = color;
+                *visibility = Visibility::Inherited;
+                shown += 1;
+            }
+            None => *visibility = Visibility::Hidden,
+        }
+    }
+    for &(p, color) in &cells[shown..] {
+        let (x, y) = render::tile_center(size, p.x, p.y);
+        commands.spawn((
+            Sprite::from_color(color, Vec2::splat(TILE as f32)),
+            Transform::from_xyz(x, y, 7.0),
+            StampGhost,
+        ));
+    }
+}
+
+/// Packs the fill-area box again when the box or the stamp changed.
+pub(crate) fn refresh_fill(sim: Res<Sim>, mut view: ResMut<View>) {
+    let view = &mut *view;
+    if view.tool != Tool::FillArea || view.fill.area.is_none() {
+        return;
+    }
+    let stamp = view.stamps.get(view.stamp);
+    let no_room = !view.fill.refresh(&sim.world, stamp);
+    if no_room && view.status.is_none() {
+        view.status = Some("No room for that stamp in the box".into());
+    }
+}
+
+/// Shows only the buttons that apply now, and hides rows left empty.
+pub(crate) fn toolbar(
+    view: Res<View>,
+    sim: Res<Sim>,
+    mut buttons: Query<(&UiButton, &mut Node), Without<ButtonRow>>,
+    mut rows: Query<(&ButtonRow, &mut Node), Without<UiButton>>,
+) {
+    let display = |on: bool| if on { Display::Flex } else { Display::None };
+    for (button, mut node) in &mut buttons {
+        let d = display(view.shown(&sim.world, button.0));
+        if node.display != d {
+            node.display = d;
+        }
+    }
+    for (row, mut node) in &mut rows {
+        let d = display(row.0.iter().any(|&a| view.shown(&sim.world, a)));
+        if node.display != d {
+            node.display = d;
+        }
+    }
+}
+
+/// Keeps the burrow the tools paint real: the one picked while it exists,
+/// else the newest, else none.
+pub(crate) fn keep_burrow(sim: Res<Sim>, mut view: ResMut<View>) {
+    view.roles.keep_bulk(&sim.world);
+    let now = current_burrow(&sim.world, view.burrow);
+    if view.burrow != now {
+        view.burrow = now;
+    }
+}
+
+/// Opens the trade panel the moment a caravan can be traded with.
+pub(crate) fn open_trade(sim: Res<Sim>, mut view: ResMut<View>, mut was: Local<bool>) {
+    let now = sim.world.trade_open();
+    if now && !*was {
+        view.panel = Some(Panel::Trade);
+    }
+    *was = now;
+}
+
+/// The history's own place and the panel's scrollbar, kept the same.
+pub(crate) fn history_scroll(
+    sim: Res<Sim>,
+    mut view: ResMut<View>,
+    mut list: Query<&mut scroll::Scroll, With<SideList>>,
+    mut last: Local<usize>,
+) {
+    let Ok(mut list) = list.single_mut() else {
+        return;
+    };
+    if view.panel != Some(Panel::History) || view.site_page.is_some() || list.measured {
+        return;
+    }
+    let names = legends::names_of_world(&sim.world);
+    legends::sync(&mut list, &mut view.legends, &names, true, &mut last);
+}
+
+/// Reads the world for the Needs panel while it is open, not every frame.
+pub(crate) fn refresh_needs(sim: Res<Sim>, mut view: ResMut<View>) {
+    if view.panel != Some(Panel::Needs) {
+        return;
+    }
+    let tick = sim.world.tick();
+    if view.needs.as_ref().is_none_or(|s| s.stale(tick)) {
+        view.needs = Some(planner::Snapshot::take(&sim.world));
+    }
+}
+
+/// Rebuilds the side panel when what it says changes. The list keeps its
+/// place through that, and starts at the top when the title line changes.
+#[allow(clippy::type_complexity)]
+pub(crate) fn side_panel(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut shown: Local<(Option<Entity>, Vec<PanelRow>, Vec<Vec<Option<Color>>>)>,
+    mut panel: Query<&mut Node, With<SidePanel>>,
+    mut list: Query<(Entity, &mut scroll::Scroll, &mut ScrollPosition), With<SideList>>,
+) {
+    let (Ok(mut node), Ok((entity, mut bar, mut position))) =
+        (panel.single_mut(), list.single_mut())
+    else {
+        return;
+    };
+    let now = side_rows(&sim, &view);
+    let reading = view.panel == Some(Panel::History) && view.site_page.is_none();
+    if reading == bar.measured {
+        *bar = if reading {
+            legends::row_scroll()
+        } else {
+            scroll::Scroll::pixels()
+        };
+        position.0 = Vec2::ZERO;
+    }
+    let title = |rows: &[PanelRow]| rows.first().and_then(|r| r.first()).map(|c| c.1.clone());
+    if title(&now) != title(&shown.1) {
+        bar.bar.move_to(0.0);
+    }
+    let width = Val::Px(PANEL_WIDTH);
+    if node.width != width {
+        node.width = width;
+    }
+    let display = if now.is_empty() {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    if node.display != display {
+        node.display = display;
+    }
+    let tints = if reading {
+        history_tints(&sim.world, &view)
+    } else if view.panel == Some(Panel::Needs) && view.site_page.is_none() {
+        planner::tints(view.needs.as_ref())
+    } else {
+        Vec::new()
+    };
+    if shown.0 == Some(entity) && shown.1 == now && shown.2 == tints {
+        return;
+    }
+    commands.entity(entity).despawn_related::<Children>();
+    for (i, row) in now.iter().enumerate() {
+        let cells: Vec<Entity> = row
+            .iter()
+            .enumerate()
+            .map(|(j, (action, line))| {
+                let tint = tints.get(i).and_then(|r| r.get(j)).copied().flatten();
+                let text = (
+                    Text::new(line.clone()),
+                    TextFont {
+                        font_size: FontSize::Px(if i == 0 { 15.0 } else { 14.0 }),
+                        ..default()
+                    },
+                    TextColor(tint.unwrap_or(Color::WHITE)),
+                );
+                let width = if row.len() > 1 && !reading {
+                    Val::Px(if j == 0 {
+                        190.0f32.max(line.len() as f32 * 9.0 + 16.0)
+                    } else {
+                        38.0f32.max(line.len() as f32 * 9.0 + 16.0)
+                    })
+                } else {
+                    Val::Auto
+                };
+                match action {
+                    Some(action) => commands
+                        .spawn((
+                            Hovered::default(),
+                            Node {
+                                padding: UiRect::axes(
+                                    Val::Px(if reading { 3.0 } else { 8.0 }),
+                                    Val::Px(3.0),
+                                ),
+                                width,
+                                ..default()
+                            },
+                            BackgroundColor(button_color(false, false)),
+                            UiButton(*action),
+                        ))
+                        .with_child(text)
+                        .id(),
+                    None => commands.spawn((Node { width, ..default() }, text)).id(),
+                }
+            })
+            .collect();
+        let line = commands
+            .spawn(Node {
+                flex_direction: FlexDirection::Row,
+                flex_wrap: if reading {
+                    FlexWrap::Wrap
+                } else {
+                    FlexWrap::NoWrap
+                },
+                ..default()
+            })
+            .add_children(&cells)
+            .id();
+        commands.entity(entity).add_child(line);
+    }
+    *shown = (Some(entity), now, tints);
+}

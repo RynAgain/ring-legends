@@ -1,0 +1,1341 @@
+//! The in-play chrome: its marker components, bar buttons and the spawn functions.
+
+use super::*;
+
+#[derive(Component)]
+pub(crate) struct MainCamera;
+#[derive(Component)]
+pub(crate) struct CitizenSprite(pub(crate) CitizenId);
+#[derive(Component)]
+pub(crate) struct AnimalSprite(pub(crate) AnimalId);
+#[derive(Component)]
+pub(crate) struct RaiderSprite(pub(crate) sim::RaiderId);
+#[derive(Component)]
+pub(crate) struct MonsterSprite(pub(crate) u32);
+#[derive(Component)]
+pub(crate) struct HoverMarker;
+#[derive(Component)]
+pub(crate) struct DragMarker;
+#[derive(Component)]
+pub(crate) struct SelectMarker;
+/// One cell of the stamp preview. Spawned as needed and reused.
+#[derive(Component)]
+pub(crate) struct StampGhost;
+#[derive(Component)]
+pub(crate) struct Hud;
+/// The big date at the top left.
+#[derive(Component)]
+pub(crate) struct DateLabel;
+#[derive(Component)]
+pub(crate) struct HelpPanel;
+
+/// The help overlay's text, rewritten from the live keys when it opens.
+#[derive(Component)]
+pub(crate) struct HelpText;
+#[derive(Component)]
+pub(crate) struct LossPanel;
+#[derive(Component)]
+pub(crate) struct AlertList;
+/// The text of the box about the pointer and the selected citizen.
+#[derive(Component)]
+pub(crate) struct Info;
+/// The open citizen list or stock panel.
+#[derive(Component)]
+pub(crate) struct SidePanel;
+/// The scrolling list inside the side panel; its rows are rebuilt here.
+#[derive(Component)]
+pub(crate) struct SideList;
+/// The actions of a row's buttons, so a row with none showing hides.
+#[derive(Component)]
+pub(crate) struct ButtonRow(pub(crate) Vec<Action>);
+
+/// The menu under the Menu button.
+#[derive(Component)]
+pub(crate) struct MenuPanel;
+
+/// The citizen card.
+#[derive(Component)]
+pub(crate) struct CardPanel;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CardPart {
+    Name,
+    Who,
+    State,
+    Injuries,
+    Kin,
+    Bonds,
+    Mood,
+    Thoughts,
+    Ring,
+    Curse,
+    Faith,
+    Show,
+    Bedroom,
+    Skills,
+    Fame,
+    Nature,
+    Debug,
+}
+
+#[derive(Component)]
+pub(crate) struct CardText(pub(crate) CardPart);
+
+/// The filled part of a need's bar on the card.
+#[derive(Component)]
+pub(crate) struct CardBar(pub(crate) Need);
+
+/// The word beside a need's bar, such as "Hungry".
+#[derive(Component)]
+pub(crate) struct CardWord(pub(crate) Need);
+
+/// The box of words that follows the pointer, and its text.
+#[derive(Component)]
+pub(crate) struct HoverBox;
+
+#[derive(Component)]
+pub(crate) struct HoverText;
+#[derive(Component)]
+pub(crate) struct UiButton(pub(crate) Action);
+#[derive(Component)]
+pub(crate) struct ButtonLabel(pub(crate) Action);
+
+/// Pause and the three speeds, in the top bar.
+pub(crate) const CLOCK_BUTTONS: [(Action, &str); 4] = [
+    (Action::TogglePause, "Pause (Space)"),
+    (Action::Speed(0), "1"),
+    (Action::Speed(1), "2"),
+    (Action::Speed(2), "3"),
+];
+
+/// Level with down and up, zoom with out and in, and Menu, at the right of the top bar.
+pub(crate) const FIELD_BUTTONS: [(Action, &str); 8] = [
+    (Action::LevelDown, "z - 1"),
+    (Action::Edit(Field::Level), ""),
+    (Action::LevelUp, "z + 1"),
+    (Action::ZoomOut, "-"),
+    (Action::Edit(Field::Zoom), ""),
+    (Action::ZoomIn, "+"),
+    (Action::Toggle25d, ""),
+    (Action::Menu, "Menu"),
+];
+
+/// Select and the tool categories, at the left of the bottom bar.
+pub(crate) fn tool_buttons() -> Vec<(Action, &'static str)> {
+    let mut bar = vec![(Action::Tool(Tool::Select), "Select")];
+    bar.extend(
+        CATEGORIES
+            .iter()
+            .map(|&(c, label, _)| (Action::Category(c), label)),
+    );
+    bar.push((Action::CycleOverlay, ""));
+    bar
+}
+
+/// The panels, at the right of the bottom bar.
+pub(crate) fn panel_buttons() -> Vec<(Action, &'static str)> {
+    vec![
+        (Action::Panel(Panel::Citizens), "Citizens"),
+        (Action::Panel(Panel::Stock), "Stock"),
+        (Action::Panel(Panel::World), "World"),
+        (Action::Panel(Panel::Work), "Work"),
+        (Action::Panel(Panel::Burrows), "Burrows"),
+        (Action::Panel(Panel::Squads), "Squads"),
+        (Action::Panel(Panel::Roles), "Roles"),
+        (Action::Panel(Panel::Missions), "Missions"),
+        (Action::Panel(Panel::Posts), "Posts"),
+        (Action::Panel(Panel::Justice), "Justice"),
+        (Action::Panel(Panel::Trade), "Trade"),
+        (Action::Panel(Panel::History), "History"),
+        (Action::Panel(Panel::News), "News"),
+        (Action::Panel(Panel::Needs), "Needs"),
+        (Action::Panel(Panel::Housing), "Housing"),
+        (Action::Panel(Panel::Spells), "Spells"),
+    ]
+}
+
+/// The buttons of the bottom bar, in order.
+#[cfg(test)]
+pub(crate) fn bar_buttons() -> Vec<(Action, &'static str)> {
+    let mut bar = tool_buttons();
+    bar.extend(panel_buttons());
+    bar
+}
+
+/// What the Menu button opens.
+pub(crate) fn menu_buttons() -> Vec<(Action, &'static str)> {
+    vec![
+        (Action::QuickSave, "Save (F5)"),
+        (Action::QuickLoad, "Load (F9)"),
+        (Action::Panel(Panel::Settings), "Settings (F11)"),
+        (Action::Panel(Panel::Storyteller), "Storyteller"),
+        (Action::Panel(Panel::AutoFort), "Auto fort (')"),
+        (Action::ToggleHelp, "Help (F1)"),
+        (Action::ToggleDebug, ""),
+        (Action::ToTitle, "Title screen"),
+    ]
+}
+
+pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim>) {
+    let (sx, sy, _) = sim.world.map().size();
+    commands.spawn((Camera2d, MainCamera));
+
+    let size = sim.world.map().size();
+    let art: Box<dyn render::Art> = Box::new(render::Baked::new());
+    let side = (CHUNK * art.px()) as u32;
+    let mut chunks = Vec::new();
+    for cy in 0..sy / CHUNK {
+        for cx in 0..sx / CHUNK {
+            let mut image = Image::new_fill(
+                Extent3d {
+                    width: side,
+                    height: side,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                &[0, 0, 0, 255],
+                TextureFormat::Rgba8UnormSrgb,
+                RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+            );
+            image.sampler = ImageSampler::nearest();
+            let image = images.add(image);
+            let (x, y) = render::chunk_center(size, cx, cy);
+            commands.spawn((
+                Sprite {
+                    image: image.clone(),
+                    custom_size: Some(Vec2::splat((CHUNK * TILE) as f32)),
+                    ..default()
+                },
+                Transform::from_xyz(x, y, 0.0),
+            ));
+            chunks.push(image);
+        }
+    }
+    let mut tint = Image::new_fill(
+        Extent3d {
+            width: sx as u32,
+            height: sy as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[0, 0, 0, 0],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    tint.sampler = ImageSampler::nearest();
+    let tint = images.add(tint);
+    commands.spawn((
+        Sprite {
+            image: tint.clone(),
+            custom_size: Some(Vec2::new((sx * TILE) as f32, (sy * TILE) as f32)),
+            ..default()
+        },
+        Transform::from_xyz(0.0, 0.0, 0.5),
+        Visibility::Hidden,
+        OverlaySprite,
+    ));
+    commands.insert_resource(OverlayArt { tint, drawn: None });
+    let citizens = CitizenLook::colony_variants()
+        .map(|look| {
+            (
+                look,
+                sprite_image(&mut images, art.sprite_px(), art.citizen(look)),
+            )
+        })
+        .collect();
+    let raiders = sim::Folk::ALL
+        .into_iter()
+        .flat_map(|folk| {
+            CitizenLook::SEXES
+                .into_iter()
+                .map(move |sex| raider_look(folk, sex))
+        })
+        .map(|look| {
+            (
+                look,
+                sprite_image(&mut images, art.sprite_px(), art.citizen(look)),
+            )
+        })
+        .collect();
+    let animals = Species::EVERY
+        .iter()
+        .map(|&s| {
+            [false, true]
+                .map(|tame| sprite_image(&mut images, art.sprite_px(), art.animal(s, tame)))
+        })
+        .collect();
+    commands.insert_resource(Looks {
+        citizens,
+        raiders,
+        animals,
+    });
+    commands.insert_resource(MapArt {
+        art,
+        chunks,
+        chunks_wide: sx / CHUNK,
+        cache: render::LevelCache::default(),
+        drawn: None,
+    });
+    let start = sim
+        .world
+        .citizens()
+        .iter()
+        .next()
+        .map(|(_, c)| c.pos)
+        .unwrap_or(Pos::new(sx / 2, sy / 2, sim.surface));
+    commands.insert_resource(View {
+        help: false,
+        look_at: Some(start),
+        z: start.z,
+        tool: Tool::Select,
+        hover: None,
+        drag_start: None,
+        well_up: 0,
+        well_down: 0,
+        selected: None,
+        pointer_on_ui: false,
+        priority: Priority::DEFAULT,
+        select: Select::All,
+        blueprint: false,
+        brush: false,
+        painted: None,
+        burrow: None,
+        auto_part: None,
+        squad: None,
+        roles: roles::State::default(),
+        mission: missions::Draft::default(),
+        post: None,
+        crime: None,
+        editing: None,
+        typed: String::new(),
+        keys_taken: false,
+        zoom: 1.0,
+        zoom_request: None,
+        zoom_notches: 0.0,
+        feel: feel::user_dir()
+            .map(|d| feel::Feel::load(&d))
+            .unwrap_or_default(),
+        binds: feel::user_dir().map_or_else(|| KEYS.to_vec(), |d| keys::load(&d)),
+        rebinding: None,
+        keys_page: false,
+        feel_dir: feel::user_dir(),
+        stamps: {
+            let mut library = stamps::starter();
+            if let Some(dir) = stamps::user_dir() {
+                library.extend(stamps::load_dir(&dir));
+            }
+            library
+        },
+        stamp: 0,
+        fill: stamps::Fill::default(),
+        fix: None,
+        fix_row: None,
+        status: None,
+        undo: undo::Undo::default(),
+        site_page: None,
+        linking: None,
+        write_medium: sim::Medium::Scroll,
+        choose_workers: false,
+        lever_link: false,
+        category: None,
+        menu: false,
+        more_shops: false,
+        debug: false,
+        deep: false,
+        overlay: overlay::Overlay::Off,
+        panel: None,
+        legends: legends::State::default(),
+        needs: None,
+        attention_sort: false,
+        world_page: None,
+        offer: TreatyKind::Trade,
+        envoy: None,
+        combat_log_open: false,
+    });
+
+    let t = TILE as f32;
+    commands.spawn((
+        Sprite::from_color(Color::srgba(1.0, 1.0, 1.0, 0.18), Vec2::splat(t)),
+        Transform::from_xyz(0.0, 0.0, 5.0),
+        Visibility::Hidden,
+        HoverMarker,
+    ));
+    commands.spawn((
+        Sprite::from_color(Color::srgba(1.0, 0.85, 0.3, 0.25), Vec2::splat(t)),
+        Transform::from_xyz(0.0, 0.0, 6.0),
+        Visibility::Hidden,
+        DragMarker,
+    ));
+    commands.spawn((
+        Sprite::from_color(Color::srgb(1.0, 1.0, 1.0), Vec2::splat(t * 0.85)),
+        Transform::from_xyz(0.0, 0.0, 9.0),
+        Visibility::Hidden,
+        SelectMarker,
+    ));
+
+    let clock = button_row(
+        &mut commands,
+        &Node {
+            column_gap: Val::Px(4.0),
+            ..default()
+        },
+        &CLOCK_BUTTONS,
+    );
+    let fields = button_row(
+        &mut commands,
+        &Node {
+            column_gap: Val::Px(6.0),
+            ..default()
+        },
+        &FIELD_BUTTONS,
+    );
+    let meter = button_row(
+        &mut commands,
+        &Node {
+            margin: UiRect::right(Val::Px(12.0)),
+            ..default()
+        },
+        &[(Action::WealthMeter, "")],
+    );
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(0.0),
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                padding: UiRect::axes(Val::Px(12.0), Val::Px(5.0)),
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(PANEL),
+        ))
+        .with_children(|bar| {
+            bar.spawn((
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(22.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(1.0, 0.9, 0.55)),
+                Node {
+                    margin: UiRect::right(Val::Px(18.0)),
+                    ..default()
+                },
+                DateLabel,
+            ));
+            bar.spawn((
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(15.0),
+                    ..default()
+                },
+                TextLayout::no_wrap(),
+                Node {
+                    flex_grow: 1.0,
+                    ..default()
+                },
+                Hud,
+            ));
+        })
+        .add_child(meter)
+        .add_child(clock)
+        .add_child(fields);
+
+    spawn_panels(&mut commands);
+
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(BELOW_TOP),
+            right: Val::Px(10.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::FlexEnd,
+            row_gap: Val::Px(4.0),
+            ..default()
+        },
+        AlertList,
+    ));
+
+    let loss = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Percent(30.0),
+                left: Val::Percent(30.0),
+                right: Val::Percent(30.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(12.0),
+                padding: UiRect::all(Val::Px(18.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.10, 0.03, 0.03, 0.94)),
+            GlobalZIndex(11),
+            Visibility::Hidden,
+            LossPanel,
+        ))
+        .with_child((
+            Text::new(
+                "The colony has fallen\n\nNo one is left alive. What was built and stored is still here.",
+            ),
+            TextFont {
+                font_size: FontSize::Px(16.0),
+                ..default()
+            },
+            TextLayout::justify(Justify::Center),
+        ))
+        .id();
+    let row = button_row(
+        &mut commands,
+        &Node::default(),
+        &[(Action::Reclaim, "Send settlers to reclaim it")],
+    );
+    commands.entity(loss).add_child(row);
+
+    spawn_dock(&mut commands);
+    spawn_menu(&mut commands);
+    spawn_card(&mut commands);
+    spawn_hover_box(&mut commands);
+}
+
+pub(crate) const AMBER: Color = Color::srgb(1.0, 0.75, 0.35);
+
+/// A small heading in the trays and the citizen card.
+pub(crate) fn heading(text: &str) -> impl Bundle {
+    (
+        Text::new(text.to_uppercase()),
+        TextFont {
+            font_size: FontSize::Px(12.0),
+            ..default()
+        },
+        TextColor(AMBER),
+        TextLayout::no_wrap(),
+    )
+}
+
+/// The bottom of the window: one bar of tool categories and panels, the
+/// tool tray of the open category above it, and the status box above that.
+pub(crate) fn spawn_dock(commands: &mut Commands) {
+    let dock = commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(0.0),
+            left: Val::Px(0.0),
+            right: Val::Px(0.0),
+            flex_direction: FlexDirection::ColumnReverse,
+            row_gap: Val::Px(6.0),
+            ..default()
+        })
+        .id();
+
+    let tools = button_row(
+        commands,
+        &Node {
+            column_gap: Val::Px(6.0),
+            ..default()
+        },
+        &tool_buttons(),
+    );
+    let panels = button_row(
+        commands,
+        &Node {
+            column_gap: Val::Px(6.0),
+            ..default()
+        },
+        &panel_buttons(),
+    );
+    let bar = commands
+        .spawn((
+            Node {
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
+                ..default()
+            },
+            BackgroundColor(PANEL),
+        ))
+        .add_child(tools)
+        .add_child(panels)
+        .id();
+    commands.entity(dock).add_child(bar);
+
+    let tray = spawn_tray(commands);
+    commands.entity(dock).add_child(tray);
+
+    let info = commands
+        .spawn((
+            Node {
+                align_self: AlignSelf::FlexStart,
+                margin: UiRect::left(Val::Px(8.0)),
+                max_width: Val::Px(560.0),
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(PANEL),
+        ))
+        .with_child((
+            Text::new(""),
+            TextFont {
+                font_size: FontSize::Px(14.0),
+                ..default()
+            },
+            Info,
+        ))
+        .id();
+    commands.entity(dock).add_child(info);
+}
+
+/// Every category's tools under their headings, then the one thin line
+/// of options. Each group shows only while its category is open.
+pub(crate) fn spawn_tray(commands: &mut Commands) -> Entity {
+    let groups = commands
+        .spawn(Node {
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(18.0),
+            row_gap: Val::Px(8.0),
+            align_items: AlignItems::FlexStart,
+            ..default()
+        })
+        .id();
+    let mut every: Vec<Action> = Vec::new();
+    for (_, _, tools) in &CATEGORIES {
+        let sets = tool_groups(tools);
+        let lone = sets.len() == 1;
+        for (name, list) in sets {
+            let mut buttons: Vec<(Action, &str)> =
+                list.iter().map(|&(t, l)| (Action::Pick(t), l)).collect();
+            if name == "Workshops" {
+                buttons.push((Action::MoreShops, ""));
+            }
+            every.extend(buttons.iter().map(|b| b.0));
+            let row = button_row(commands, &wrapping_row(), &buttons);
+            let group = commands
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(3.0),
+                        ..default()
+                    },
+                    ButtonRow(buttons.iter().map(|b| b.0).collect()),
+                ))
+                .id();
+            if !lone {
+                commands.entity(group).with_child(heading(name));
+            }
+            commands.entity(group).add_child(row);
+            commands.entity(groups).add_child(group);
+        }
+    }
+    let options = [
+        (Action::Undo, ""),
+        (Action::PriorityCycle, ""),
+        (Action::CycleSelect, ""),
+        (Action::ToggleBlueprint, ""),
+        (Action::WellUp, ""),
+        (Action::WellDown, ""),
+        (Action::ToggleBrush, ""),
+        (Action::NextStamp, ""),
+        (Action::RotateStamp, "Rotate (R)"),
+        (Action::MirrorStamp, "Mirror (F)"),
+        (Action::FillMore, ""),
+        (Action::FillFewer, "Fewer"),
+        (Action::FillMost, "Max"),
+        (Action::FillAccept, "Accept"),
+        (Action::FillCancel, "Cancel"),
+        (Action::FixAccept, "Accept"),
+        (Action::FixCancel, "Cancel"),
+        (Action::CycleHousing, ""),
+    ];
+    every.extend(options.iter().map(|o| o.0));
+    let line = button_row(commands, &wrapping_row(), &options);
+    commands
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                align_self: AlignSelf::FlexStart,
+                margin: UiRect::left(Val::Px(8.0)),
+                padding: UiRect::all(Val::Px(8.0)),
+                row_gap: Val::Px(6.0),
+                max_width: Val::Percent(98.0),
+                ..default()
+            },
+            BackgroundColor(PANEL),
+            ButtonRow(every),
+        ))
+        .add_child(groups)
+        .add_child(line)
+        .id()
+}
+
+/// Save, Load, Settings and Help, under the Menu button.
+pub(crate) fn spawn_menu(commands: &mut Commands) {
+    let rows = button_row(
+        commands,
+        &Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(6.0),
+            ..default()
+        },
+        &menu_buttons(),
+    );
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(BELOW_TOP),
+                right: Val::Px(8.0),
+                padding: UiRect::all(Val::Px(8.0)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(PANEL),
+            GlobalZIndex(5),
+            MenuPanel,
+        ))
+        .add_child(rows);
+}
+
+/// Width of the citizen card, and of the alerts' shift to its left.
+pub(crate) const CARD_WIDTH: f32 = 380.0;
+
+pub(crate) fn card_text(part: CardPart, size: f32) -> impl Bundle {
+    (
+        Text::new(""),
+        TextFont {
+            font_size: FontSize::Px(size),
+            ..default()
+        },
+        TextLayout::no_wrap(),
+        CardText(part),
+    )
+}
+
+/// The citizen card: name, state, family, needs, bedroom, skills and labors.
+pub(crate) fn spawn_card(commands: &mut Commands) {
+    let close = button_row(commands, &Node::default(), &[(Action::CloseCard, "x")]);
+    let top = commands
+        .spawn(Node {
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_child((
+            card_text(CardPart::Name, 20.0),
+            TextColor(Color::srgb(1.0, 0.9, 0.55)),
+        ))
+        .add_child(close)
+        .id();
+    let card = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(BELOW_TOP + 8.0),
+                right: Val::Px(8.0),
+                width: Val::Px(CARD_WIDTH),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(4.0),
+                padding: UiRect::all(Val::Px(12.0)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(PANEL),
+            CardPanel,
+        ))
+        .add_child(top)
+        .with_child(card_text(CardPart::Who, 15.0))
+        .with_child(card_text(CardPart::State, 14.0))
+        .with_child((
+            card_text(CardPart::Injuries, 14.0),
+            TextColor(Color::srgb(0.95, 0.55, 0.5)),
+        ))
+        .with_child(card_text(CardPart::Kin, 14.0))
+        .with_child(card_text(CardPart::Bonds, 14.0))
+        .with_child(card_text(CardPart::Mood, 14.0))
+        .with_child(card_text(CardPart::Thoughts, 14.0))
+        .with_child(card_text(CardPart::Ring, 14.0))
+        .with_child(card_text(CardPart::Curse, 14.0))
+        .with_child(card_text(CardPart::Faith, 14.0))
+        .with_child(card_text(CardPart::Show, 14.0))
+        .with_child(heading("Needs"))
+        .id();
+    for need in Need::ALL {
+        let bar = commands
+            .spawn((
+                Node {
+                    width: Val::Px(150.0),
+                    height: Val::Px(12.0),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb_u8(50, 50, 62)),
+            ))
+            .with_child((
+                Node {
+                    height: Val::Percent(100.0),
+                    ..default()
+                },
+                BackgroundColor(Color::WHITE),
+                CardBar(need),
+            ))
+            .id();
+        let row = commands
+            .spawn(Node {
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(10.0),
+                ..default()
+            })
+            .with_child((
+                Node {
+                    width: Val::Px(60.0),
+                    ..default()
+                },
+                Text::new(hud::need_title(need)),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+            ))
+            .add_child(bar)
+            .with_child((
+                Node {
+                    width: Val::Px(130.0),
+                    ..default()
+                },
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+                TextLayout::no_wrap(),
+                CardWord(need),
+            ))
+            .id();
+        commands.entity(card).add_child(row);
+    }
+    let labors = LABORS.map(|(labor, _)| (Action::ToggleLabor(labor), ""));
+    let labor_rows = button_row(commands, &wrapping_row(), &labors);
+    let doctor_row = button_row(commands, &wrapping_row(), &[(Action::ToggleDoctor, "")]);
+    let ring_row = button_row(commands, &wrapping_row(), &[(Action::WearRing, "")]);
+    commands
+        .entity(card)
+        .with_child((
+            card_text(CardPart::Bedroom, 14.0),
+            TextColor(AMBER),
+            Node {
+                margin: UiRect::top(Val::Px(6.0)),
+                ..default()
+            },
+        ))
+        .with_child(heading("Skills"))
+        .with_child(card_text(CardPart::Skills, 14.0))
+        .with_child(card_text(CardPart::Fame, 14.0))
+        .with_child(heading("Nature"))
+        .with_child(card_text(CardPart::Nature, 14.0))
+        .with_child(heading("Labors"))
+        .add_child(labor_rows)
+        .add_child(doctor_row)
+        .add_child(ring_row)
+        .with_child(card_text(CardPart::Debug, 12.0));
+}
+
+/// The words about the tile under the pointer, which follows it.
+pub(crate) fn spawn_hover_box(commands: &mut Commands) {
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                max_width: Val::Px(460.0),
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.05, 0.05, 0.07, 0.95)),
+            GlobalZIndex(6),
+            HoverBox,
+        ))
+        .with_child((
+            Text::new(""),
+            TextFont {
+                font_size: FontSize::Px(14.0),
+                ..default()
+            },
+            HoverText,
+        ));
+}
+
+/// The banner of an urgent alert: bright red with a pale edge, so it
+/// stands out from the dark red and amber of ordinary ones.
+pub(crate) const LOUD_ALERT: Color = Color::srgb(0.8, 0.08, 0.08);
+pub(crate) const LOUD_EDGE: Color = Color::srgb(1.0, 0.85, 0.8);
+
+/// Rebuilds the alert stack when what it says changes. An alert with a
+/// place is a button that looks there.
+pub(crate) fn alert_list(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut shown: Local<(Option<Entity>, Vec<alerts::Alert>, Vec<String>)>,
+    list: Query<Entity, With<AlertList>>,
+) {
+    let Ok(list) = list.single() else {
+        return;
+    };
+    let now = sim.watch.alerts(&sim.world);
+    let asking: Vec<(sim::PartyId, String)> = sim
+        .world
+        .petitions()
+        .iter()
+        .map(|p| (p.party.id, hud::petition_text(&sim.world, p)))
+        .collect();
+    let mut asked: Vec<String> = asking.iter().map(|(_, t)| t.clone()).collect();
+    let ring_ask = hud::ring_demand_text(&sim.world);
+    asked.extend(ring_ask.clone());
+    let guests = hud::stay_text(&sim.world);
+    asked.extend(guests.clone());
+    asked.extend(hud::offer_labels(&sim.world));
+    let fights = hud::combat_log_lines(&sim.world, view.combat_log_open);
+    asked.extend(fights.clone());
+    // A new game brings a new, empty list, which needs filling.
+    if shown.0 == Some(list) && shown.1 == now && shown.2 == asked {
+        return;
+    }
+    commands.entity(list).despawn_related::<Children>();
+    for (petition, (id, text)) in sim.world.petitions().iter().zip(&asking) {
+        let card = petition_card(&mut commands, &sim.world, petition, *id, text);
+        commands.entity(list).add_child(card);
+    }
+    if let Some(text) = ring_ask {
+        let card = ring_card(&mut commands, &sim.world, &text);
+        commands.entity(list).add_child(card);
+    }
+    if let Some(text) = guests {
+        let mut card = commands.spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(4.0),
+                padding: UiRect::all(Val::Px(8.0)),
+                max_width: Val::Px(460.0),
+                ..default()
+            },
+            BackgroundColor(PANEL),
+        ));
+        if let Some(at) = sim.world.stay_spot() {
+            card.insert((Hovered::default(), UiButton(Action::Goto(at))));
+        }
+        let card = card
+            .with_child((
+                Text::new(text),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+            ))
+            .id();
+        for (i, label) in hud::offer_labels(&sim.world).into_iter().enumerate() {
+            let button = commands
+                .spawn((
+                    Hovered::default(),
+                    Node {
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(6.0)),
+                        ..default()
+                    },
+                    BackgroundColor(button_color(false, false)),
+                    UiButton(Action::TakeBook(i as u8)),
+                ))
+                .with_child((
+                    Text::new(label),
+                    TextFont {
+                        font_size: FontSize::Px(14.0),
+                        ..default()
+                    },
+                ))
+                .id();
+            commands.entity(card).add_child(button);
+        }
+        commands.entity(list).add_child(card);
+    }
+    for alert in &now {
+        let color = if alert.auto {
+            Color::srgb_u8(60, 60, 64)
+        } else if alert.loud() {
+            LOUD_ALERT
+        } else if alert.urgent {
+            Color::srgb_u8(120, 30, 30)
+        } else {
+            Color::srgb_u8(110, 80, 20)
+        };
+        let border = if alert.loud() { 3.0 } else { 0.0 };
+        let mut entry = commands.spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                border: UiRect::all(Val::Px(border)),
+                column_gap: Val::Px(10.0),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(color),
+            BorderColor::from(LOUD_EDGE),
+        ));
+        if let Some(at) = alert.at {
+            entry.insert((Hovered::default(), UiButton(Action::Goto(at))));
+        }
+        let entry = entry
+            .with_child((
+                Text::new(alert.text.clone()),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+            ))
+            .id();
+        if let Some(fix) = alert.fix {
+            let button = commands
+                .spawn((
+                    Hovered::default(),
+                    Node {
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                        ..default()
+                    },
+                    BackgroundColor(button_color(false, false)),
+                    UiButton(Action::Fix(fix)),
+                ))
+                .with_child((
+                    Text::new("Fix"),
+                    TextFont {
+                        font_size: FontSize::Px(14.0),
+                        ..default()
+                    },
+                ))
+                .id();
+            commands.entity(entry).add_child(button);
+        }
+        commands.entity(list).add_child(entry);
+    }
+    if !fights.is_empty() {
+        let card = combat_log_card(&mut commands, &view, fights);
+        commands.entity(list).add_child(card);
+    }
+    *shown = (Some(list), now, asked);
+}
+
+/// The combat log: a button that opens it, and the latest blows below.
+pub(crate) fn combat_log_card(commands: &mut Commands, view: &View, lines: Vec<String>) -> Entity {
+    let text = |label: String| {
+        (
+            Text::new(label),
+            TextFont {
+                font_size: FontSize::Px(14.0),
+                ..default()
+            },
+        )
+    };
+    let card = commands
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(4.0),
+                padding: UiRect::all(Val::Px(8.0)),
+                max_width: Val::Px(460.0),
+                ..default()
+            },
+            BackgroundColor(PANEL),
+        ))
+        .id();
+    let verb = if view.combat_log_open { "Hide" } else { "Show" };
+    let button = commands
+        .spawn((
+            Hovered::default(),
+            Node {
+                padding: UiRect::axes(Val::Px(6.0), Val::Px(6.0)),
+                ..default()
+            },
+            BackgroundColor(button_color(false, false)),
+            UiButton(Action::ToggleCombatLog),
+        ))
+        .with_child(text(format!("{verb} combat log")))
+        .id();
+    commands.entity(card).add_child(button);
+    if view.combat_log_open {
+        for line in lines {
+            let row = commands.spawn(text(line)).id();
+            commands.entity(card).add_child(row);
+        }
+    }
+    card
+}
+
+/// A petition: who waits, why, and Accept and Turn away with what each
+/// costs.
+pub(crate) fn petition_card(
+    commands: &mut Commands,
+    world: &World,
+    petition: &sim::Petition,
+    id: sim::PartyId,
+    text: &str,
+) -> Entity {
+    let buttons = [
+        (Action::Answer(id, true), "Accept".to_string()),
+        (
+            Action::Answer(id, false),
+            hud::turn_away_label(world, petition),
+        ),
+    ];
+    answer_card(commands, text, buttons)
+}
+
+/// The envoy asking for The One: give it, or refuse and bear the cost.
+pub(crate) fn ring_card(commands: &mut Commands, world: &World, text: &str) -> Entity {
+    let buttons = [
+        (Action::RingAnswer(true), hud::ring_give_label()),
+        (Action::RingAnswer(false), hud::ring_refuse_label(world)),
+    ];
+    answer_card(commands, text, buttons)
+}
+
+pub(crate) fn answer_card(
+    commands: &mut Commands,
+    text: &str,
+    buttons: [(Action, String); 2],
+) -> Entity {
+    let card = commands
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(4.0),
+                padding: UiRect::all(Val::Px(8.0)),
+                max_width: Val::Px(460.0),
+                ..default()
+            },
+            BackgroundColor(PANEL),
+        ))
+        .with_child((
+            Text::new(text),
+            TextFont {
+                font_size: FontSize::Px(14.0),
+                ..default()
+            },
+        ))
+        .id();
+    let row = commands
+        .spawn(Node {
+            column_gap: Val::Px(6.0),
+            ..default()
+        })
+        .id();
+    for (action, label) in buttons {
+        let button = commands
+            .spawn((
+                Hovered::default(),
+                Node {
+                    padding: UiRect::axes(Val::Px(6.0), Val::Px(6.0)),
+                    ..default()
+                },
+                BackgroundColor(button_color(false, false)),
+                UiButton(action),
+            ))
+            .with_child((
+                Text::new(label),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+            ))
+            .id();
+        commands.entity(row).add_child(button);
+    }
+    commands.entity(card).add_child(row);
+    card
+}
+
+pub(crate) fn loss_panel(sim: Res<Sim>, mut panel: Query<&mut Visibility, With<LossPanel>>) {
+    let shown = if sim.world.lost() {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
+    for mut v in &mut panel {
+        if *v != shown {
+            *v = shown;
+        }
+    }
+}
+
+pub(crate) fn help_panel(
+    view: Res<View>,
+    mut panel: Query<&mut Visibility, With<HelpPanel>>,
+    mut text: Query<&mut Text, With<HelpText>>,
+) {
+    if !view.is_changed() {
+        return;
+    }
+    if view.help {
+        let now = help_text(&view.binds);
+        for mut t in &mut text {
+            if t.0 != now {
+                t.0 = now.clone();
+            }
+        }
+    }
+    for mut v in &mut panel {
+        *v = if view.help {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+pub(crate) fn wrapping_row() -> Node {
+    Node {
+        flex_wrap: FlexWrap::Wrap,
+        column_gap: Val::Px(6.0),
+        row_gap: Val::Px(6.0),
+        align_items: AlignItems::Center,
+        ..default()
+    }
+}
+
+/// A row of buttons laid out by `node`.
+pub(crate) fn button_row(
+    commands: &mut Commands,
+    node: &Node,
+    buttons: &[(Action, &str)],
+) -> Entity {
+    commands
+        .spawn((
+            node.clone(),
+            ButtonRow(buttons.iter().map(|&(a, _)| a).collect()),
+        ))
+        .with_children(|row| {
+            for &(action, label) in buttons {
+                row.spawn((
+                    Hovered::default(),
+                    Node {
+                        width: Val::Px(button_width(action, label)),
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(6.0)),
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    },
+                    BackgroundColor(button_color(false, false)),
+                    UiButton(action),
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new(label),
+                        TextFont {
+                            font_size: FontSize::Px(14.0),
+                            ..default()
+                        },
+                        TextLayout::no_wrap(),
+                        ButtonLabel(action),
+                    ));
+                });
+            }
+        })
+        .id()
+}
+
+/// Buttons keep one width, so a changing label never moves its
+/// neighbours or wraps. Labels set later are given room by action.
+pub(crate) fn button_width(action: Action, label: &str) -> f32 {
+    match action {
+        Action::PriorityCycle | Action::ToggleBlueprint | Action::ToggleBrush => 170.0,
+        Action::CycleSelect => 130.0,
+        Action::Undo => 150.0,
+        Action::WellUp | Action::WellDown => 140.0,
+        Action::NextStamp => 220.0,
+        Action::FillMore => 150.0,
+        Action::FillFewer | Action::FillMost => 90.0,
+        Action::FillAccept | Action::FillCancel | Action::FixCancel => 100.0,
+        Action::FixAccept => 360.0,
+        Action::CycleHousing => 200.0,
+        Action::Edit(Field::Level) => 130.0,
+        Action::Edit(Field::Zoom) => 150.0,
+        Action::Toggle25d => 170.0,
+        Action::CycleOverlay => 190.0,
+        Action::TogglePause => 140.0,
+        Action::WealthMeter => 330.0,
+        Action::MoreShops => 90.0,
+        Action::ToggleLabor(_) | Action::ToggleDoctor | Action::WearRing => 176.0,
+        Action::QuickSave
+        | Action::QuickLoad
+        | Action::Panel(Panel::Settings)
+        | Action::Panel(Panel::Storyteller)
+        | Action::Panel(Panel::AutoFort)
+        | Action::ToggleHelp
+        | Action::ToggleDebug
+        | Action::ToTitle => 200.0,
+        _ => label.len() as f32 * 8.5 + 20.0,
+    }
+}
+
+/// Backing of the top bar, the info box and the side panels.
+pub(crate) const PANEL: Color = Color::srgba(0.05, 0.05, 0.07, 0.88);
+/// Width of the side panels, so they never resize with their lines.
+pub(crate) const PANEL_WIDTH: f32 = 520.0;
+/// Top edge of things that sit under the top bar.
+pub(crate) const BELOW_TOP: f32 = 44.0;
+
+pub(crate) fn button_color(active: bool, hovered: bool) -> Color {
+    match (active, hovered) {
+        (true, _) => Color::srgb_u8(150, 110, 40),
+        (false, true) => Color::srgb_u8(70, 70, 82),
+        (false, false) => Color::srgb_u8(40, 40, 50),
+    }
+}
+
+/// The side panel and the help, both scrolling lists.
+pub(crate) fn spawn_panels(commands: &mut Commands) {
+    let side = scroll::spawn(
+        commands,
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(BELOW_TOP),
+            left: Val::Px(8.0),
+            max_width: Val::Percent(60.0),
+            padding: UiRect::all(Val::Px(10.0)),
+            display: Display::None,
+            ..default()
+        },
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(3.0),
+            ..default()
+        },
+        Val::Vh(70.0),
+        SideList,
+    );
+    commands
+        .entity(side.wrapper)
+        .insert((BackgroundColor(PANEL), SidePanel));
+
+    let help = scroll::spawn(
+        commands,
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(40.0),
+            left: Val::Px(40.0),
+            padding: UiRect::all(Val::Px(14.0)),
+            ..default()
+        },
+        Node::default(),
+        Val::Vh(85.0),
+        (),
+    );
+    commands.entity(help.wrapper).insert((
+        BackgroundColor(Color::srgba(0.04, 0.04, 0.06, 0.94)),
+        GlobalZIndex(10),
+        Visibility::Hidden,
+        HelpPanel,
+    ));
+    commands.entity(help.viewport).with_child((
+        Text::new(help_text(&KEYS)),
+        HelpText,
+        TextFont {
+            font_size: FontSize::Px(14.0),
+            ..default()
+        },
+    ));
+}
