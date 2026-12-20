@@ -377,6 +377,11 @@ pub enum Command {
         area: Area,
         on: bool,
     },
+    /// Sets a cart on the track at `at`, or takes the one there away.
+    PlaceCart {
+        at: Pos,
+        on: bool,
+    },
     /// Lights the open tiles of the area, or puts the fires out.
     LightFire {
         area: Area,

@@ -207,6 +207,7 @@ const REVEALED: u32 = 1 << 17;
 const AQUIFER: u32 = 1 << 18;
 const AQUIFER_HEAVY: u32 = 1 << 19;
 const BLOCKED: u32 = 1 << 20;
+const LIFT: u32 = 1 << 21;
 
 /// One map cell packed into a `u32`: material (12 bits), shape (4 bits), flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -289,6 +290,20 @@ impl Tile {
             Tile(self.0 | BLOCKED)
         } else {
             Tile(self.0 & !BLOCKED)
+        }
+    }
+
+    /// Whether a running lift stands here, joining the level above and
+    /// below when they have one too. See `world::carts`.
+    pub fn lift(self) -> bool {
+        self.0 & LIFT != 0
+    }
+
+    pub fn with_lift(self, on: bool) -> Tile {
+        if on {
+            Tile(self.0 | LIFT)
+        } else {
+            Tile(self.0 & !LIFT)
         }
     }
 

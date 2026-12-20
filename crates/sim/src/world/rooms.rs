@@ -70,6 +70,18 @@ pub enum Furniture {
     Belt(u8),
     /// Drops goods one level down. See [`super::belts`].
     Chute,
+    /// A shaft tile that carries citizens and carts between levels when
+    /// powered. See [`super::carts`].
+    Lift,
+    /// A tile of track a cart rolls along, pushed by a citizen. See
+    /// [`super::carts`].
+    Track,
+    /// A tile of track that moves a cart itself on power. See
+    /// [`super::carts`].
+    MotorTrack,
+    /// Where a cart stops and unloads into the stockpile beside it. See
+    /// [`super::carts`].
+    TrackStop,
 }
 
 /// Tiles the smallest warehouse covers.
@@ -118,6 +130,10 @@ impl Furniture {
             // The way a belt faces is hashed with its load.
             Furniture::Belt(_) => 126,
             Furniture::Chute => 127,
+            Furniture::Lift => 140,
+            Furniture::Track => 141,
+            Furniture::MotorTrack => 142,
+            Furniture::TrackStop => 143,
         }
     }
 }
@@ -278,6 +294,7 @@ impl World {
         self.drop_engine(at);
         self.drop_power(at);
         self.drop_belt(at);
+        self.drop_lift_or_cart(at);
         if self.furniture.remove(&at).is_some() {
             self.rooms_version += 1;
         }

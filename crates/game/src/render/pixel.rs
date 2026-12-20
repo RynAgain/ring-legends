@@ -342,6 +342,10 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         | Furniture::Bellows => power_pixel(piece, px, py),
         Furniture::Belt(facing) => belt_pixel(facing, px, py),
         Furniture::Chute => chute_pixel(px, py),
+        Furniture::Lift => lift_pixel(px, py),
+        Furniture::Track | Furniture::MotorTrack | Furniture::TrackStop => {
+            track_pixel(piece, px, py)
+        }
         Furniture::Cistern => cistern_pixel(px, py),
     }
 }
@@ -361,6 +365,31 @@ fn belt_pixel(facing: u8, px: i32, py: i32) -> Option<Rgb> {
         return Some(POWER_BRASS);
     }
     band.then_some(if along % 8 < 2 { MECH_IRON } else { MECH_WOOD })
+}
+
+/// A lift: an iron frame round a brass arrow pointing up.
+fn lift_pixel(px: i32, py: i32) -> Option<Rgb> {
+    let (dx, dy) = ((px - 16).abs(), (py - 16).abs());
+    let arrow = dy < 8 && dx <= (py - 8).clamp(0, 6) && dx < 7 || dx < 2 && dy < 8;
+    if arrow && dx < 7 {
+        return Some(POWER_BRASS);
+    }
+    (dx < 13 && dy < 13 && (dx >= 11 || dy >= 11)).then_some(MECH_IRON)
+}
+
+/// Track: two rails over wooden sleepers. A motor track has a brass
+/// strip between the rails and a stop a bar across them.
+fn track_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
+    if piece == Furniture::TrackStop && (13..19).contains(&py) && (5..27).contains(&px) {
+        return Some(POWER_BRASS);
+    }
+    if piece == Furniture::MotorTrack && (15..17).contains(&px) && (2..30).contains(&py) {
+        return Some(POWER_BRASS);
+    }
+    if (px == 9 || px == 10 || px == 21 || px == 22) && (1..31).contains(&py) {
+        return Some(MECH_IRON);
+    }
+    (py % 6 < 2 && (7..25).contains(&px)).then_some(MECH_WOOD)
 }
 
 /// A chute: a square mouth with a dark hole.
@@ -704,6 +733,10 @@ pub(super) fn piece_frame(piece: Furniture) -> Rgb {
         | Furniture::Bellows
         | Furniture::Belt(_)
         | Furniture::Chute
+        | Furniture::Lift
+        | Furniture::Track
+        | Furniture::MotorTrack
+        | Furniture::TrackStop
         | Furniture::OfferingPlace => BENCH_FRAME,
     }
 }
@@ -738,6 +771,10 @@ pub fn piece_color(piece: Piece) -> Rgb {
             | Furniture::Bellows
             | Furniture::Belt(_)
             | Furniture::Chute
+            | Furniture::Lift
+            | Furniture::Track
+            | Furniture::MotorTrack
+            | Furniture::TrackStop
             | Furniture::OfferingPlace,
         ) => BENCH_TOP,
         Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp => goods_color(material::BLOCK),

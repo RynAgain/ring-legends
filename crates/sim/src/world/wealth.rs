@@ -149,6 +149,10 @@ impl World {
                 | Furniture::ScrewPump
                 | Furniture::Cistern => 0,
                 Furniture::Bellows | Furniture::Belt(_) | Furniture::Chute => 0,
+                Furniture::Lift
+                | Furniture::Track
+                | Furniture::MotorTrack
+                | Furniture::TrackStop => 0,
             })
             .sum();
         goods + items + built

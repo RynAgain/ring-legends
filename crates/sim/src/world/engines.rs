@@ -333,6 +333,10 @@ impl World {
             self.work_crank(cid, job);
             return;
         }
+        if self.pushes_cart(job.engine) {
+            self.work_push(cid, job);
+            return;
+        }
         let Some(e) = self.engines.get(&job.engine).copied() else {
             self.drop_crew(cid);
             return;

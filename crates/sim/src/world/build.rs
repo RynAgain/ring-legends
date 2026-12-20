@@ -262,6 +262,20 @@ impl Piece {
                 materials: &[material::WOOD],
                 amount: 1,
             }],
+            Piece::Furniture(Furniture::Track | Furniture::TrackStop) => &[Part {
+                materials: &[material::WOOD],
+                amount: 1,
+            }],
+            Piece::Furniture(Furniture::MotorTrack | Furniture::Lift) => &[
+                Part {
+                    materials: &[material::WOOD],
+                    amount: 2,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 1,
+                },
+            ],
             Piece::Furniture(Furniture::Bellows) => &[
                 Part {
                     materials: &[material::WOOD],

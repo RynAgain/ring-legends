@@ -171,6 +171,8 @@ pub struct Decor {
     /// Magma on the tile, 1 to 7, 0 for none.
     pub magma: u8,
     pub fire: bool,
+    /// A minecart stands here.
+    pub cart: bool,
     /// Rain or snow falling on this tile, which is open to the sky.
     pub weather: Option<Weather>,
     pub goods: Option<Goods>,

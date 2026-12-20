@@ -118,6 +118,8 @@ enum Tool {
     Water(bool),
     /// Lights fires, or puts them out when false.
     Fire(bool),
+    /// Sets a minecart on a track tile, or takes it off when false.
+    Cart(bool),
     /// A click on the map gives the picked squad an order or a station.
     Squad(squads::Aim),
 }
@@ -197,6 +199,10 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Belt(2))) => "Build: belt (south)",
             Tool::Build(Piece::Furniture(Furniture::Belt(_))) => "Build: belt (north)",
             Tool::Build(Piece::Furniture(Furniture::Chute)) => "Build: chute",
+            Tool::Build(Piece::Furniture(Furniture::Lift)) => "Build: lift",
+            Tool::Build(Piece::Furniture(Furniture::Track)) => "Build: track",
+            Tool::Build(Piece::Furniture(Furniture::MotorTrack)) => "Build: motor track",
+            Tool::Build(Piece::Furniture(Furniture::TrackStop)) => "Build: track stop",
             Tool::Build(Piece::Furniture(Furniture::Bookcase)) => "Build: bookcase",
             Tool::Build(Piece::Furniture(Furniture::WeaponRack)) => "Build: weapon rack",
             Tool::Build(Piece::Furniture(Furniture::ArmorStand)) => "Build: armor stand",
@@ -285,6 +291,8 @@ impl Tool {
             Tool::Water(false) => "Drain water",
             Tool::Fire(true) => "Light fire",
             Tool::Fire(false) => "Put out fire",
+            Tool::Cart(true) => "Set cart",
+            Tool::Cart(false) => "Remove cart",
         }
     }
 
@@ -497,6 +505,18 @@ const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Build(Piece::Furniture(Furniture::Bellows)), "Bellows"),
             (Tool::Build(Piece::Furniture(Furniture::Belt(0))), "Belt"),
             (Tool::Build(Piece::Furniture(Furniture::Chute)), "Chute"),
+            (Tool::Build(Piece::Furniture(Furniture::Lift)), "Lift"),
+            (Tool::Build(Piece::Furniture(Furniture::Track)), "Track"),
+            (
+                Tool::Build(Piece::Furniture(Furniture::MotorTrack)),
+                "Motor track",
+            ),
+            (
+                Tool::Build(Piece::Furniture(Furniture::TrackStop)),
+                "Track stop",
+            ),
+            (Tool::Cart(true), "Set cart"),
+            (Tool::Cart(false), "Remove cart"),
             (Tool::Build(Piece::Mechanism(MechKind::Lever)), "Lever"),
             (Tool::Build(Piece::Mechanism(MechKind::Bridge)), "Bridge"),
             (Tool::Build(Piece::Mechanism(MechKind::Trap)), "Spike trap"),
@@ -590,6 +610,7 @@ fn tool_group(tool: Tool) -> &'static str {
         Tool::Burrow(_) => "Burrows",
         Tool::Squad(_) => "Squads",
         Tool::Water(_) | Tool::Fire(_) => "Elements",
+        Tool::Cart(_) => "Furniture",
         Tool::Build(Piece::Furniture(Furniture::Workshop(_))) => "Workshops",
         Tool::Build(Piece::Furniture(_)) => "Furniture",
         Tool::Build(Piece::Mechanism(_)) => "Mechanisms",
@@ -661,7 +682,7 @@ enum Panel {
     Storyteller,
 }
 
-const PIECES: [Piece; 61] = [
+const PIECES: [Piece; 65] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -697,6 +718,10 @@ const PIECES: [Piece; 61] = [
     Piece::Furniture(Furniture::Bellows),
     Piece::Furniture(Furniture::Belt(0)),
     Piece::Furniture(Furniture::Chute),
+    Piece::Furniture(Furniture::Lift),
+    Piece::Furniture(Furniture::Track),
+    Piece::Furniture(Furniture::MotorTrack),
+    Piece::Furniture(Furniture::TrackStop),
     Piece::Furniture(Furniture::Chair),
     Piece::Furniture(Furniture::Table),
     Piece::Furniture(Furniture::Well),
@@ -774,6 +799,10 @@ fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Bellows) => "bellows",
         Piece::Furniture(Furniture::Belt(_)) => "belt",
         Piece::Furniture(Furniture::Chute) => "chute",
+        Piece::Furniture(Furniture::Lift) => "lift",
+        Piece::Furniture(Furniture::Track) => "track",
+        Piece::Furniture(Furniture::MotorTrack) => "motor track",
+        Piece::Furniture(Furniture::TrackStop) => "track stop",
         Piece::Furniture(Furniture::Bookcase) => "bookcase",
         Piece::Furniture(Furniture::WeaponRack) => "weapon rack",
         Piece::Furniture(Furniture::ArmorStand) => "armor stand",
@@ -1979,6 +2008,7 @@ impl View {
             },
             Tool::Water(on) => Command::PourWater { area, on },
             Tool::Fire(on) => Command::LightFire { area, on },
+            Tool::Cart(on) => Command::PlaceCart { at: area.min(), on },
             Tool::Select | Tool::Capture | Tool::Stamp => return None,
         })
     }
@@ -2070,6 +2100,7 @@ impl View {
                         Tool::Build(Piece::Furniture(Furniture::Belt((d + 1) % 4)))
                     }
                     (Tool::Build(piece), Tool::Build(_)) => Tool::Build(Tool::next_piece(piece)),
+                    (Tool::Cart(on), Tool::Cart(_)) => Tool::Cart(!on),
                     (Tool::Fell(on), Tool::Fell(_)) => Tool::Fell(!on),
                     (Tool::Gather(on), Tool::Gather(_)) => Tool::Gather(!on),
                     (Tool::Clean(on), Tool::Clean(_)) => Tool::Clean(!on),
@@ -2453,6 +2484,7 @@ impl View {
         } else if world.power_info(at).is_some()
             || world.cistern_stored(at).is_some()
             || world.belt_info(at).is_some()
+            || world.cart_info(at).is_some()
         {
             Some(hud::SitePage::Power(at))
         } else if let Some(book) = world
@@ -2546,6 +2578,7 @@ impl View {
                 world.power_info(at).is_some()
                     || world.cistern_stored(at).is_some()
                     || world.belt_info(at).is_some()
+                    || world.cart_info(at).is_some()
             }
             Some(hud::SitePage::Warehouse(zone)) => world
                 .zones()
@@ -5285,6 +5318,12 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
                 .belt_loads()
                 .iter()
                 .filter_map(|(&p, l)| Some((p, Goods::new(l.material, l.amount)?))),
+        )
+        .chain(
+            world
+                .carts()
+                .iter()
+                .filter_map(|(&p, c)| Some((p, Goods::new(c.material, c.amount)?))),
         );
     render::lay_ground(
         map,
@@ -5311,6 +5350,11 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
     for p in world.fires().keys() {
         if p.z == z {
             marks[(p.y * sx + p.x) as usize].fire = true;
+        }
+    }
+    for p in world.carts().keys() {
+        if p.z == z {
+            marks[(p.y * sx + p.x) as usize].cart = true;
         }
     }
     if world.weather().falls() {

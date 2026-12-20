@@ -164,7 +164,7 @@ impl World {
 
     /// Units of `material` that the tile `to` takes from a stack on
     /// `from`, or why it takes none.
-    fn belt_room(
+    pub(super) fn belt_room(
         &self,
         from: Pos,
         to: Pos,
@@ -274,7 +274,7 @@ impl World {
     }
 
     /// Puts `amount` units on the tile `to`, which has said it takes them.
-    fn receive_load(&mut self, to: Pos, material: MaterialId, amount: u16) {
+    pub(super) fn receive_load(&mut self, to: Pos, material: MaterialId, amount: u16) {
         if matches!(
             self.furniture.get(&to),
             Some(Furniture::Belt(_) | Furniture::Chute)
