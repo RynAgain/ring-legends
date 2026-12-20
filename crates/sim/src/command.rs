@@ -344,6 +344,32 @@ pub enum Command {
         difficulty: crate::Difficulty,
     },
     /// Holds raids, sneaks and arrivals back, or lets them come.
+    /// Sets how far the auto fort runs one part (0 off, 1 advise, 2 plan,
+    /// 3 auto).
+    SetAutoLevel {
+        part: crate::AutoPart,
+        level: u8,
+    },
+    /// Limits where a part may act; `None` lifts the limit.
+    SetAutoArea {
+        part: crate::AutoPart,
+        area: Option<Area>,
+    },
+    SetAutoPreset {
+        preset: crate::Preset,
+    },
+    /// Issues the commands of a pending item and drops it.
+    AcceptPending {
+        id: u32,
+    },
+    RejectPending {
+        id: u32,
+    },
+    AcceptAllPending,
+    /// Takes back an auto action, where it has an inverse.
+    UndoAuto {
+        id: u32,
+    },
     PauseThreats {
         on: bool,
     },
@@ -829,6 +855,11 @@ pub enum Death {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Event {
+    /// The auto fort did something on its own.
+    AutoDid {
+        at: Option<Pos>,
+        text: String,
+    },
     CitizenSpawned {
         citizen: CitizenId,
         at: Pos,

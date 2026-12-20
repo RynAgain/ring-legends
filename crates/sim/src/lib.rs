@@ -107,6 +107,9 @@ pub use world::{
     WELL_REACH, WHEEL_DEPTH, WILD_CAP, WealthSource, Weather, Wind, Workshop, WorkshopKind, World,
     Zone, ZoneId, ZoneKind, biome_goods, goods_value, loadout_for_wealth, unit_value,
 };
+pub use world::{
+    AUTO_LOG_CAP, AUTO_PENDING_MAX, Advice, AutoFort, AutoPart, Caps, Done, Pending, Preset,
+};
 pub use world::{Alert, AlertLevel};
 pub use world::{
     Arms, Duty, MAX_MEMBERS, MAX_SQUADS, Order, SLOTS, SQUAD_FLEE_AT, Schedule, Squad, Want, Worn,

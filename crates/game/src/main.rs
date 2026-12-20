@@ -84,6 +84,8 @@ enum Tool {
     Activate,
     /// Marks tiles as stockpile, or clears them when false.
     Stockpile(bool),
+    /// Drag a box to limit where the picked auto fort part may act.
+    AutoArea,
     /// Saves the plan in a box as a new stamp.
     Capture,
     /// Places the current stamp, repeated across a drag.
@@ -145,6 +147,7 @@ impl Tool {
             Tool::Cancel => "Cancel designation",
             Tool::Prioritize => "Set priority",
             Tool::Activate => "Activate plans",
+            Tool::AutoArea => "Set auto area",
             Tool::Stockpile(true) => "Stockpile",
             Tool::Stockpile(false) => "Clear stockpile",
             Tool::Capture => "Capture stamp",
@@ -340,7 +343,7 @@ impl Tool {
     fn paints(self) -> bool {
         !matches!(
             self,
-            Tool::Select | Tool::Capture | Tool::Stamp | Tool::Zone(_)
+            Tool::Select | Tool::Capture | Tool::Stamp | Tool::Zone(_) | Tool::AutoArea
         )
     }
 }
@@ -604,7 +607,8 @@ fn tool_group(tool: Tool) -> &'static str {
         | Tool::Animals(_)
         | Tool::Adopt(_)
         | Tool::Stamp
-        | Tool::Capture => "",
+        | Tool::Capture
+        | Tool::AutoArea => "",
         Tool::Stockpile(_) => "Storage",
         Tool::Zone(_) => "Rooms",
         Tool::Farm(_) | Tool::Gather(_) | Tool::Fertilize(_) | Tool::Soil(_) => "Land",
@@ -683,6 +687,8 @@ enum Panel {
     Settings,
     /// The storyteller: difficulty, pausing threats and the pacing log.
     Storyteller,
+    /// The auto fort: a level a part, the pending list and what it did.
+    AutoFort,
 }
 
 const PIECES: [Piece; 65] = [
@@ -1575,6 +1581,16 @@ enum Action {
     RefuseDemand,
     /// Lets nobles ban exports, or stops them.
     ToggleBans,
+    /// Sets an auto fort part to a level.
+    AutoLevel(sim::AutoPart, u8),
+    AutoPreset(sim::Preset),
+    /// Lets the next box dragged on the map limit where a part may act.
+    AutoSetArea(sim::AutoPart),
+    AutoClearArea(sim::AutoPart),
+    AutoAccept(u32),
+    AutoReject(u32),
+    AutoAcceptAll,
+    AutoUndo(u32),
     /// Next storyteller difficulty.
     CycleDifficulty,
     /// Holds raids, sneaks and arrivals back, or lets them come.
@@ -1898,6 +1914,8 @@ struct View {
     painted: Option<Pos>,
     /// The burrow the burrow tools paint and the panel shows.
     burrow: Option<u32>,
+    /// The auto fort part whose area the next drag sets.
+    auto_part: Option<sim::AutoPart>,
     /// The squad the squads panel shows.
     squad: Option<usize>,
     /// The roles panel: the role shown, and the bulk set.
@@ -2036,6 +2054,10 @@ impl View {
             Tool::Water(on) => Command::PourWater { area, on },
             Tool::Fire(on) => Command::LightFire { area, on },
             Tool::Cart(on) => Command::PlaceCart { at: area.min(), on },
+            Tool::AutoArea => Command::SetAutoArea {
+                part: self.auto_part?,
+                area: Some(area),
+            },
             Tool::Select | Tool::Capture | Tool::Stamp => return None,
         })
     }
@@ -2171,6 +2193,10 @@ impl View {
                 self.site_page = None;
                 self.linking = None;
             }
+            Action::AutoSetArea(part) => {
+                self.auto_part = Some(part);
+                self.tool = Tool::AutoArea;
+            }
             Action::Page(page) => self.world_page = Some(page),
             Action::CycleOffer => {
                 let i = TreatyKind::ALL.iter().position(|&k| k == self.offer);
@@ -2272,6 +2298,13 @@ impl View {
             | Action::TradeAccept
             | Action::RefuseDemand
             | Action::ToggleBans
+            | Action::AutoLevel(..)
+            | Action::AutoPreset(_)
+            | Action::AutoClearArea(_)
+            | Action::AutoAccept(_)
+            | Action::AutoReject(_)
+            | Action::AutoAcceptAll
+            | Action::AutoUndo(_)
             | Action::CycleDifficulty
             | Action::TogglePauseThreats
             | Action::CycleHousing
@@ -2383,6 +2416,13 @@ impl View {
             Action::ToggleBans => Some(Command::AllowBans {
                 on: !world.allows_bans(),
             }),
+            Action::AutoLevel(part, level) => Some(Command::SetAutoLevel { part, level }),
+            Action::AutoPreset(preset) => Some(Command::SetAutoPreset { preset }),
+            Action::AutoClearArea(part) => Some(Command::SetAutoArea { part, area: None }),
+            Action::AutoAccept(id) => Some(Command::AcceptPending { id }),
+            Action::AutoReject(id) => Some(Command::RejectPending { id }),
+            Action::AutoAcceptAll => Some(Command::AcceptAllPending),
+            Action::AutoUndo(id) => Some(Command::UndoAuto { id }),
             Action::CycleDifficulty => Some(Command::SetDifficulty {
                 difficulty: world.difficulty().next(),
             }),
@@ -2801,6 +2841,14 @@ impl View {
             | Action::Warehouse(..)
             | Action::RefuseDemand
             | Action::ToggleBans
+            | Action::AutoLevel(..)
+            | Action::AutoPreset(_)
+            | Action::AutoSetArea(_)
+            | Action::AutoClearArea(_)
+            | Action::AutoAccept(_)
+            | Action::AutoReject(_)
+            | Action::AutoAcceptAll
+            | Action::AutoUndo(_)
             | Action::CycleDifficulty
             | Action::TogglePauseThreats => false,
         }
@@ -3452,6 +3500,7 @@ fn menu_buttons() -> Vec<(Action, &'static str)> {
         (Action::QuickLoad, "Load (F9)"),
         (Action::Panel(Panel::Settings), "Settings (F11)"),
         (Action::Panel(Panel::Storyteller), "Storyteller"),
+        (Action::Panel(Panel::AutoFort), "Auto fort"),
         (Action::ToggleHelp, "Help (F1)"),
         (Action::ToggleDebug, ""),
         (Action::ToTitle, "Title screen"),
@@ -3558,6 +3607,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         brush: false,
         painted: None,
         burrow: None,
+        auto_part: None,
         squad: None,
         roles: roles::State::default(),
         mission: missions::Draft::default(),
@@ -4427,6 +4477,7 @@ fn button_width(action: Action, label: &str) -> f32 {
         | Action::QuickLoad
         | Action::Panel(Panel::Settings)
         | Action::Panel(Panel::Storyteller)
+        | Action::Panel(Panel::AutoFort)
         | Action::ToggleHelp
         | Action::ToggleDebug
         | Action::ToTitle => 200.0,
@@ -6137,6 +6188,14 @@ fn hud(
             | Action::TradeAccept
             | Action::RefuseDemand
             | Action::ToggleBans
+            | Action::AutoLevel(..)
+            | Action::AutoPreset(_)
+            | Action::AutoSetArea(_)
+            | Action::AutoClearArea(_)
+            | Action::AutoAccept(_)
+            | Action::AutoReject(_)
+            | Action::AutoAcceptAll
+            | Action::AutoUndo(_)
             | Action::CycleDifficulty
             | Action::TogglePauseThreats
             | Action::RemoveBurrow(_)
@@ -6488,6 +6547,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         Panel::News => news_lines(&sim.watch),
         Panel::Settings => settings_lines(&feel::Feel::default()),
         Panel::Storyteller => rows_as_lines(storyteller_rows(&sim.world)),
+        Panel::AutoFort => rows_as_lines(auto_fort_rows(&sim.world)),
         Panel::World => std::iter::once((None, "World (F4)".to_string()))
             .chain(
                 hud::world_lines(&sim.world)
@@ -6782,6 +6842,7 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             Some(Panel::News) => return news_rows(&sim.watch),
             Some(Panel::Settings) => return settings_rows(&view.feel),
             Some(Panel::Storyteller) => return storyteller_rows(&sim.world),
+            Some(Panel::AutoFort) => return auto_fort_rows(&sim.world),
             _ => {}
         }
     }
@@ -6833,6 +6894,74 @@ fn settings_rows(feel: &feel::Feel) -> Vec<PanelRow> {
             format!("Trackpad: {} px a notch", feel.trackpad_pixels),
         )],
     ]
+}
+
+/// The auto fort panel: the presets, a row a part with its level buttons
+/// and area, the advice, the pending list and what auto did, newest first.
+fn auto_fort_rows(world: &World) -> Vec<PanelRow> {
+    let mut rows: Vec<PanelRow> = vec![vec![(None, "Auto fort".to_string())]];
+    rows.push(
+        sim::Preset::ALL
+            .iter()
+            .map(|&p| (Some(Action::AutoPreset(p)), p.name().to_string()))
+            .collect(),
+    );
+    for part in sim::AutoPart::ALL {
+        let level = world.auto_level(part);
+        let mut row: PanelRow = vec![(
+            None,
+            format!(
+                "{} (max {}/day)",
+                part.name(),
+                world.auto_caps(part).per_day
+            ),
+        )];
+        for l in 0..=part.max_level() {
+            let text = if l == level {
+                format!("[{l}]")
+            } else {
+                l.to_string()
+            };
+            row.push((Some(Action::AutoLevel(part, l)), text));
+        }
+        row.push((Some(Action::AutoSetArea(part)), "Set area".to_string()));
+        if world.auto_area(part).is_some() {
+            row.push((Some(Action::AutoClearArea(part)), "Clear area".to_string()));
+        }
+        rows.push(row);
+    }
+    for a in world.auto_advice() {
+        let text = format!("{}: {}", a.part.name(), a.label);
+        rows.push(vec![(a.at.map(Action::Goto), text)]);
+    }
+    let pending = world.auto_pending();
+    if !pending.is_empty() {
+        rows.push(vec![
+            (None, format!("Pending ({})", pending.len())),
+            (Some(Action::AutoAcceptAll), "Accept all".to_string()),
+        ]);
+    }
+    for p in pending {
+        rows.push(vec![
+            (
+                p.at.map(Action::Goto),
+                format!("{}: {}", p.part.name(), p.label),
+            ),
+            (Some(Action::AutoAccept(p.id)), "Accept".to_string()),
+            (Some(Action::AutoReject(p.id)), "Reject".to_string()),
+        ]);
+    }
+    for d in world.auto_log().take(10) {
+        let mut row = vec![(
+            d.at.map(Action::Goto),
+            format!("auto: {}: {}", d.part.name().to_lowercase(), d.label),
+        )];
+        if d.can_undo() {
+            row.push((Some(Action::AutoUndo(d.id)), "Undo".to_string()));
+        }
+        rows.push(row);
+    }
+    rows
 }
 
 /// The storyteller panel: difficulty and pause rows, the budget and the
@@ -9438,6 +9567,7 @@ mod tests {
             brush: false,
             painted: None,
             burrow: None,
+            auto_part: None,
             squad: None,
             roles: roles::State::default(),
             mission: missions::Draft::default(),

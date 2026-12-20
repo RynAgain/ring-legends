@@ -1,6 +1,7 @@
 mod alert;
 mod animals;
 mod arms;
+mod autofort;
 mod background;
 mod belts;
 mod blows;
@@ -105,6 +106,10 @@ pub use animals::{
     PASTURE_RANGE, Species, THINK_PERIOD, WILD_CAP,
 };
 pub use arms::{ArmsCategory, Effect, Gear, Slot, loadout_for_wealth};
+pub use autofort::{
+    Advice, AutoFort, AutoPart, Caps, Done, LOG_CAP as AUTO_LOG_CAP,
+    PENDING_MAX as AUTO_PENDING_MAX, Pending, Preset,
+};
 pub use belts::{BELT_SIDES, BeltInfo, BeltLoad, WAREHOUSE_FILTERS, WAREHOUSE_TOP};
 pub use body::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use bonds::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
@@ -712,6 +717,8 @@ pub struct World {
     wealth_log: Vec<u64>,
     /// Food, drink and bench counters of the last few days.
     needs_log: needs_report::NeedsLog,
+    /// Levels, pending list, log and hand-edit locks of the auto fort.
+    autofort: autofort::AutoFort,
     /// The storyteller: when threats may come.
     director: director::Director,
     /// Who lies in each tomb tile. See [`rooms::ZoneKind::Tomb`].
@@ -834,6 +841,7 @@ impl World {
             prisoners: Vec::new(),
             wealth_log: Vec::new(),
             needs_log: needs_report::NeedsLog::default(),
+            autofort: autofort::AutoFort::default(),
             director: director::Director::default(),
             tombs: BTreeMap::new(),
             rank: nobles::Rank::Outpost,
@@ -930,6 +938,7 @@ impl World {
         std::mem::swap(&mut self.pending, &mut self.applying);
         let mut applying = std::mem::take(&mut self.applying);
         for command in applying.drain(..) {
+            self.note_manual(&command);
             self.apply(command);
         }
         self.applying = applying;
@@ -1000,6 +1009,7 @@ impl World {
         if self.tick % fire::FIRE_PERIOD == 5 {
             self.burn();
         }
+        self.run_auto_fort();
         self.age_books();
         self.think_animals();
         self.track_hunts();
@@ -1070,6 +1080,13 @@ impl World {
             Command::AllowBans { on } => self.set_allow_bans(on),
             Command::SetDifficulty { difficulty } => self.set_difficulty(difficulty),
             Command::PauseThreats { on } => self.set_threats_paused(on),
+            Command::SetAutoLevel { part, level } => self.set_auto_level(part, level),
+            Command::SetAutoArea { part, area } => self.set_auto_area(part, area),
+            Command::SetAutoPreset { preset } => self.set_auto_preset(preset),
+            Command::AcceptPending { id } => self.accept_pending(id),
+            Command::RejectPending { id } => self.reject_pending(id),
+            Command::AcceptAllPending => self.accept_all_pending(),
+            Command::UndoAuto { id } => self.undo_auto(id),
             Command::RaiseAlert { shelter } => self.raise_alert(shelter, false),
             Command::ReleaseAlert => self.release_alert(),
             Command::SetShelter { shelter } => self.set_shelter(shelter),
@@ -2446,6 +2463,7 @@ impl World {
         }
         self.director.hash_into(&mut h);
         self.needs_log.hash_into(&mut h);
+        self.autofort.hash_into(&mut h);
         for (&p, &who) in &self.tombs {
             h.pos(p);
             h.write(u64::from(who));
