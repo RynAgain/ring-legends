@@ -122,6 +122,19 @@ fn a_brewery_without_a_barrel_brews_nothing_and_dimcap_fills_a_barrel_with_two()
     assert_eq!(brew, 2);
 }
 
+#[test]
+fn a_standing_order_counts_the_brew_in_barrels_as_stock() {
+    let mut w = world();
+    goods(&mut w, Pos::new(2, 2, Z), material::SUNROOT, 2);
+    barrel(&mut w, Pos::new(3, 2, Z));
+    let shop = Pos::new(5, 5, Z);
+    workshop(&mut w, shop, WorkshopKind::Brewery, 0);
+    w.submit(Command::SetKeep { at: shop, keep: 3 });
+    assert!(run(&mut w, 1_000, crafted));
+    run(&mut w, 200, |_| false);
+    assert_eq!(w.workshops()[&shop].orders, 0, "three brew is kept");
+}
+
 /// Hunger right after the citizen's first meal of `food`.
 fn hunger_after(food: MaterialId) -> u16 {
     let mut w = world();

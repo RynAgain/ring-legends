@@ -451,7 +451,7 @@ impl World {
             let mut climb = None;
             if self.plants[&p].kind.windfall().is_some() {
                 let stock = stock.get_or_insert_with(|| self.free_steps());
-                if lift_of(stock[region as usize]) > 0 {
+                if lift_of(stock[region as usize]) != 0 {
                     let start = self.citizens.get(cid).expect("live").pos;
                     let mut to_step = path.clone();
                     if let Some(item) = self.claim_step(cid, start, 1, &mut to_step) {
@@ -579,5 +579,188 @@ impl World {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testkit::{self, Z};
+    use super::*;
+    use crate::Tile as T;
+
+    fn at(x: i32, y: i32) -> Pos {
+        Pos::new(x, y, Z)
+    }
+
+    fn meadow() -> World {
+        let mut w = testkit::hall();
+        for y in 0..16 {
+            for x in 0..40 {
+                w.map.set(at(x, y), T::new(material::SOIL, Shape::Floor));
+                for z in Z + 1..w.map.size().2 {
+                    w.map
+                        .set(Pos::new(x, y, z), T::new(material::AIR, Shape::Open));
+                }
+            }
+        }
+        w.map.reveal_from([at(0, 0), Pos::new(0, 0, Z + 1)]);
+        w
+    }
+
+    #[test]
+    fn each_plant_has_its_name_age_and_fruit() {
+        let names = PlantKind::ALL.map(PlantKind::name);
+        assert_eq!(
+            names,
+            [
+                "grass",
+                "shrub",
+                "berry bush",
+                "apple tree",
+                "pear tree",
+                "dimcap"
+            ]
+        );
+        let ages = PlantKind::ALL.map(PlantKind::grown_at);
+        assert_eq!(ages, [4, 20, 30, 120, 120, 10]);
+        let ripe = PlantKind::ALL.map(PlantKind::first_ripe);
+        assert_eq!(ripe, [8, 8, 4, 8, 8, 3]);
+        assert_eq!(PlantKind::Dimcap.picked(), material::DIMCAP);
+        assert_eq!(PlantKind::Berrybush.picked(), material::BERRIES);
+        assert!(PlantKind::Dimcap.cave());
+        assert!(!PlantKind::Apple.cave());
+        let seeding = PlantKind::ALL.map(PlantKind::seeding);
+        assert_eq!(
+            seeding,
+            [
+                (0.1, 2),
+                (0.012, 3),
+                (0.006, 3),
+                (0.003, 4),
+                (0.003, 4),
+                (0.004, 2)
+            ]
+        );
+    }
+
+    #[test]
+    fn plants_stand_on_soil_under_the_sky_and_cave_plants_on_cavern_floor_under_a_roof() {
+        let mut w = meadow();
+        assert!(w.plantable(at(3, 3), PlantKind::Grass));
+        assert!(!w.plantable(at(3, 3), PlantKind::Dimcap));
+        w.map.set(at(4, 3), T::new(material::STONE, Shape::Floor));
+        assert!(!w.plantable(at(4, 3), PlantKind::Grass));
+        w.map
+            .set(Pos::new(3, 3, Z + 1), T::new(material::STONE, Shape::Wall));
+        assert!(!w.plantable(at(3, 3), PlantKind::Grass));
+        w.map
+            .set(at(5, 3), T::new(material::CAVERN_UPPER, Shape::Floor));
+        assert!(!w.plantable(at(5, 3), PlantKind::Dimcap));
+        w.map
+            .set(Pos::new(5, 3, Z + 1), T::new(material::STONE, Shape::Wall));
+        assert!(w.plantable(at(5, 3), PlantKind::Dimcap));
+        assert!(!w.plantable(at(5, 3), PlantKind::Grass));
+        w.map.set(at(6, 3), T::new(material::SOIL, Shape::Wall));
+        assert!(!w.plantable(at(6, 3), PlantKind::Grass));
+    }
+
+    #[test]
+    fn a_wild_plant_needs_room_and_a_revealed_tile_unless_it_is_a_cave_plant() {
+        let mut w = meadow();
+        w.plant_wild(at(3, 3), PlantKind::Grass, false);
+        assert!(w.plants.contains_key(&at(3, 3)));
+        let v = w.plants_version;
+        w.plant_wild(at(3, 3), PlantKind::Grass, true);
+        assert!(!w.plants[&at(3, 3)].grown());
+        assert_eq!(w.plants_version, v);
+        w.stockpile.insert(at(4, 3));
+        w.plant_wild(at(4, 3), PlantKind::Grass, false);
+        assert!(!w.plants.contains_key(&at(4, 3)));
+        let hidden = at(5, 3);
+        w.map.set(
+            hidden,
+            T::new(material::SOIL, Shape::Floor).with_revealed(false),
+        );
+        w.plant_wild(hidden, PlantKind::Grass, false);
+        assert!(!w.plants.contains_key(&hidden));
+        let cave = at(6, 3);
+        w.map.set(
+            cave,
+            T::new(material::CAVERN_UPPER, Shape::Floor).with_revealed(false),
+        );
+        w.map
+            .set(Pos::new(6, 3, Z + 1), T::new(material::STONE, Shape::Wall));
+        w.plant_wild(cave, PlantKind::Dimcap, false);
+        assert!(w.plants.contains_key(&cave));
+    }
+
+    fn seeded(kind: PlantKind, grown: bool, season: Season, days: u64) -> usize {
+        let mut w = meadow();
+        w.plant_wild(at(20, 8), kind, grown);
+        for d in 0..days {
+            w.tick = d * 7919;
+            w.seed_plants(season);
+        }
+        w.plants.len()
+    }
+
+    #[test]
+    fn grown_plants_seed_outside_winter_and_seedlings_never() {
+        assert!(seeded(PlantKind::Grass, true, Season::Summer, 100) > 1);
+        assert_eq!(seeded(PlantKind::Grass, true, Season::Winter, 100), 1);
+        assert_eq!(seeded(PlantKind::Grass, false, Season::Summer, 100), 1);
+        assert_eq!(seeded(PlantKind::Grass, false, Season::Winter, 100), 1);
+    }
+
+    #[test]
+    fn seeding_follows_the_daily_odds() {
+        let days = 10;
+        assert_eq!(seeded(PlantKind::Pear, true, Season::Summer, days), 1);
+        assert!(seeded(PlantKind::Grass, true, Season::Summer, days) <= 5);
+    }
+
+    #[test]
+    fn a_cave_plant_seeds_in_winter() {
+        let mut w = meadow();
+        for x in 0..40 {
+            for y in 0..16 {
+                w.map
+                    .set(at(x, y), T::new(material::CAVERN_UPPER, Shape::Floor));
+                w.map
+                    .set(Pos::new(x, y, Z + 1), T::new(material::STONE, Shape::Wall));
+            }
+        }
+        w.plant_wild(at(20, 8), PlantKind::Dimcap, true);
+        for d in 0..3000 {
+            w.tick = d * 7919;
+            w.seed_plants(Season::Winter);
+        }
+        assert!(w.plants.len() > 1);
+    }
+
+    #[test]
+    fn picking_takes_the_ticks_it_needs_then_leaves_the_fruit() {
+        let mut w = meadow();
+        w.plant_wild(at(5, 5), PlantKind::Berrybush, true);
+        w.plants.get_mut(&at(5, 5)).unwrap().ripe = true;
+        w.gather_zone.insert(at(5, 5));
+        let c = testkit::citizen(&mut w, 5, 5);
+        w.citizens.get_mut(c).unwrap().labors = Labors::FARMING;
+        w.assign_forage();
+        let need = w.work_ticks(c, Labors::FARMING, PICK_TICKS);
+        assert!(need > 1);
+        for i in 1..need {
+            w.work_forage(c);
+            assert_eq!(w.citizens.get(c).unwrap().forage.unwrap().progress, i);
+        }
+        assert!(w.plants[&at(5, 5)].ripe);
+        let (goods, plants) = (w.goods_version, w.plants_version);
+        w.work_forage(c);
+        assert_eq!(w.goods_version, goods + 2, "picked and dropped");
+        assert_eq!(w.plants_version, plants + 1);
+        assert!(w.citizens.get(c).unwrap().forage.is_none());
+        assert!(!w.plants[&at(5, 5)].ripe);
+        assert_eq!(w.plants[&at(5, 5)].rest, REGROW_DAYS);
+        assert_eq!(w.piles[&at(5, 5)].amount, BERRIES_PER_PICK);
     }
 }

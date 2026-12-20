@@ -167,6 +167,10 @@ fn an_envoy_walks_there_and_back_and_the_answer_is_known_on_return() {
     let mut turned = false;
     while !turned {
         world.step();
+        assert!(
+            world.tick() < sent + (u64::from(out) + 2) * DAY_TICKS,
+            "the envoy never turned home"
+        );
         let standing = world.world_map().standing[faction];
         turned = world.parties().iter().any(|p| p.id == id && p.homeward);
         if turned {

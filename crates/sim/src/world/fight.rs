@@ -1098,4 +1098,105 @@ pub(super) mod tests {
         }
         assert!(hurt, "the trap hurt the raider");
     }
+
+    fn foes_of(w: &World) -> Vec<(RaiderId, Pos)> {
+        w.raiders.iter().map(|(id, r)| (id, r.pos)).collect()
+    }
+
+    #[test]
+    fn only_healthy_adults_fight() {
+        let mut w = scene(1, 0);
+        let (cid, _) = w.citizens.iter().next().expect("one");
+        assert!(w.can_fight(cid));
+        w.people.year = 1000;
+        assert_eq!(w.stage_of(cid), LifeStage::Elder);
+        assert!(!w.can_fight(cid));
+        w.people.year = -1000;
+        assert_eq!(w.stage_of(cid), LifeStage::Baby);
+        assert!(!w.can_fight(cid));
+        w.people.year = 0;
+        w.citizens.get_mut(cid).expect("live").body.hurt_part(
+            crate::BodyPart::Leg,
+            crate::Wound::Burn,
+            9,
+        );
+        assert!(!w.can_fight(cid));
+    }
+
+    #[test]
+    fn a_hurt_citizen_up_a_tree_stays_up_while_raiders_are_near() {
+        let mut w = scene(1, 1);
+        let (cid, _) = w.citizens.iter().next().expect("one");
+        let c = w.citizens.get_mut(cid).expect("live");
+        c.body
+            .hurt_part(crate::BodyPart::Leg, crate::Wound::Burn, 9);
+        c.perch = Some(crate::Perch {
+            height: 3,
+            down: true,
+        });
+        c.path = vec![Pos::new(M, M + 5, Z)];
+        let foes = foes_of(&w);
+        assert!(w.citizens_react(&foes).is_empty());
+        let c = w.citizens.get(cid).expect("live");
+        assert!(c.path.is_empty());
+        assert!(c.perch.is_some_and(|p| !p.down));
+    }
+
+    #[test]
+    fn raiders_strike_grown_citizens_only() {
+        for (year, struck) in [(0, true), (-1000, false)] {
+            let mut w = scene(1, 1);
+            w.people.year = year;
+            let (cid, _) = w.citizens.iter().next().expect("one");
+            let (_, raider) = w.raiders.iter().next().expect("one");
+            w.citizens.get_mut(cid).expect("live").pos = raider.pos.offset(1, 0, 0);
+            let foes = foes_of(&w);
+            for t in 0..64 {
+                w.tick = t;
+                w.trade_blows(&foes, &[]);
+            }
+            let hurt = w.citizens.iter().any(|(_, c)| !c.body.is_whole());
+            assert_eq!(
+                hurt || w.citizens.iter().count() == 0,
+                struck,
+                "year {year}"
+            );
+        }
+    }
+
+    #[test]
+    fn raiders_go_for_citizens_who_can_be_reached() {
+        let mut w = scene(2, 1);
+        let ids: Vec<_> = w.citizens.iter().map(|(id, _)| id).collect();
+        let (rid, _) = w.raiders.iter().next().expect("one");
+        w.citizens.get_mut(ids[1]).expect("live").perch = Some(crate::Perch {
+            height: crate::world::perch::CLIMB_TICKS,
+            down: false,
+        });
+        w.pick_target(rid);
+        let far = w.raiders.get(rid).expect("live").path.len();
+        w.citizens.get_mut(ids[1]).expect("live").perch = None;
+        w.pick_target(rid);
+        let near = w.raiders.get(rid).expect("live").path.len();
+        assert_eq!((far, near), (3, 2));
+    }
+
+    #[test]
+    fn an_outnumbered_citizen_with_no_tree_runs_a_step_away() {
+        let mut w = scene(1, 2);
+        let cid = w.citizens.iter().next().map(|(id, _)| id).unwrap();
+        let at = w.citizens.get(cid).unwrap().pos;
+        let ids: Vec<_> = w.raiders.iter().map(|(id, _)| id).collect();
+        for (i, id) in ids.iter().enumerate() {
+            w.raiders.get_mut(*id).unwrap().pos = Pos::new(at.x + 2, at.y + i as i32, at.z);
+        }
+        let foes: Vec<_> = w.raiders.iter().map(|(id, r)| (id, r.pos)).collect();
+        w.trees.clear();
+        w.plants.clear();
+        w.citizens.get_mut(cid).unwrap().path.clear();
+        let fighting = w.citizens_react(&foes);
+        assert!(fighting.is_empty());
+        let path = &w.citizens.get(cid).unwrap().path;
+        assert_eq!(path.len(), 1);
+    }
 }

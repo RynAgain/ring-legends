@@ -420,3 +420,47 @@ impl World {
         self.events.push(Event::SettlersArrived { at, count });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_speed_leans_on_strength_or_focus() {
+        assert_eq!(leans_on(Labors::MINING), Some(Attribute::Strength));
+        assert_eq!(leans_on(Labors::HAULING), Some(Attribute::Strength));
+        assert_eq!(leans_on(Labors::CRAFTING), Some(Attribute::Focus));
+        assert_eq!(leans_on(Labors::FARMING), None);
+        assert_eq!(leans_on(Labors::BUILDING), None);
+        assert_eq!(leans_on(Labors::NONE), None);
+    }
+
+    #[test]
+    fn pairing_is_a_chance_spread_over_the_days_of_a_year() {
+        let mut w = crate::world::fight::tests::scene(16, 0);
+        let here: Vec<_> = w.citizens.iter().filter_map(|(_, c)| c.person).collect();
+        for &p in &here {
+            if let Some(q) = w.people.get(p).partner
+                && !here.contains(&q)
+            {
+                w.people.end(q, crate::Gone::Died);
+            }
+        }
+        let mut rng = Rng::new(5);
+        for _ in 0..300 {
+            w.live_together(&mut rng);
+        }
+        let pairs = w
+            .events
+            .iter()
+            .filter(|e| matches!(e, Event::Paired { .. }))
+            .count();
+        let singles = w
+            .citizens
+            .iter()
+            .filter(|(_, c)| c.person.is_some_and(|p| w.people.single(p)))
+            .count();
+        assert_eq!(singles, 2);
+        assert_eq!(pairs, 0);
+    }
+}

@@ -548,15 +548,7 @@ impl World {
     fn edge_ground(&self, rng: &mut Rng) -> Option<Pos> {
         let (sx, sy, _) = self.map.size();
         let edge = rng.range_i32(0, 2 * (sx + sy));
-        let (x, y) = if edge < sx {
-            (edge, 0)
-        } else if edge < 2 * sx {
-            (edge - sx, sy - 1)
-        } else if edge < 2 * sx + sy {
-            (0, edge - 2 * sx)
-        } else {
-            (sx - 1, edge - 2 * sx - sy)
-        };
+        let (x, y) = edge_tile(edge, sx, sy);
         self.ground(x, y)
     }
 
@@ -869,6 +861,361 @@ impl World {
     }
 }
 
+/// The `edge`th tile walking the map's rim: top row, bottom row, left
+/// column, right column.
+fn edge_tile(edge: i32, sx: i32, sy: i32) -> (i32, i32) {
+    if edge < sx {
+        (edge, 0)
+    } else if edge < 2 * sx {
+        (edge - sx, sy - 1)
+    } else if edge < 2 * sx + sy {
+        (0, edge - 2 * sx)
+    } else {
+        (sx - 1, edge - 2 * sx - sy)
+    }
+}
+
 fn chebyshev(a: Pos, b: Pos) -> i32 {
     (a.x - b.x).abs().max((a.y - b.y).abs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn species_have_their_names() {
+        let names = Species::EVERY.map(Species::name);
+        assert_eq!(names.len(), 6);
+        assert!(names.iter().all(|n| !n.is_empty() && n.is_ascii()));
+        assert_eq!(Species::Fernstag.name(), "fernstag");
+        assert_eq!(Species::Gloomback.name(), "gloomback");
+        let mut sorted = names.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 6);
+    }
+
+    #[test]
+    fn young_are_born_to_a_tame_herd_at_a_rolled_member() {
+        let mut born = Vec::new();
+        for t in 0..24u64 {
+            let mut w = crate::world::testkit::hall();
+            for x in 0..4 {
+                let p = Pos::new(2 + 3 * x, 2, crate::world::testkit::Z);
+                w.spawn_animal(p, Species::Fernstag, true);
+            }
+            w.tick = t * 977;
+            w.breed();
+            let (_, last) = w.animals.iter().last().expect("some");
+            assert_eq!(w.animals.iter().count(), 5);
+            born.push(last.pos.x);
+        }
+        assert_eq!(
+            born,
+            [
+                11, 5, 8, 2, 8, 5, 8, 11, 8, 8, 11, 2, 5, 2, 5, 8, 8, 5, 2, 2, 2, 2, 11, 2
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tame_animal_roams_when_it_thinks() {
+        let mut w = crate::world::testkit::hall();
+        let p = Pos::new(10, 8, crate::world::testkit::Z);
+        w.spawn_animal(p, Species::Fernstag, true);
+        let mut walked = 0;
+        for t in 0..20 {
+            w.tick = THINK_PHASE + t * THINK_PERIOD;
+            w.think_animals();
+            let (_, a) = w.animals.iter().next().expect("one");
+            walked += usize::from(!a.path.is_empty());
+        }
+        assert_eq!(walked, 20);
+    }
+
+    const GOLD_MIGRATE: [usize; 32] = [
+        4, 4, 2, 2, 3, 2, 4, 3, 4, 3, 2, 4, 4, 2, 2, 3, 3, 3, 4, 4, 3, 2, 3, 3, 4, 2, 2, 4, 3, 4,
+        2, 2,
+    ];
+
+    fn meadow() -> World {
+        let (z, air) = (
+            crate::world::testkit::Z,
+            crate::Tile::new(0, crate::Shape::Open),
+        );
+        let mut map = crate::Map::new(4, 4, 1, air);
+        let (sx, sy, _) = map.size();
+        for y in 0..sy {
+            for x in 0..sx {
+                map.set(
+                    Pos::new(x, y, z),
+                    crate::Tile::new(crate::material::STONE, crate::Shape::Floor),
+                );
+            }
+        }
+        World::new(map)
+    }
+
+    fn herd(w: &mut World) -> (AnimalId, AnimalId) {
+        let z = crate::world::testkit::Z;
+        w.spawn_animal(Pos::new(10, 8, z), Species::Fernstag, false);
+        w.spawn_animal(Pos::new(12, 8, z), Species::Fernstag, true);
+        let mut ids = w.animals.iter().map(|(id, _)| id);
+        (ids.next().expect("wild"), ids.next().expect("tame"))
+    }
+
+    #[test]
+    fn carcasses_and_lures() {
+        let cs: Vec<u16> = Species::EVERY.map(Species::carcass).to_vec();
+        assert_eq!(cs.iter().sum::<u16>(), 21);
+        assert_eq!(Species::Fernstag.carcass(), 3);
+        assert_eq!(Species::Burrowhop.carcass(), 1);
+        assert_eq!(Species::Gloomback.carcass(), 8);
+        let mut w = crate::world::testkit::hall();
+        let (wild, _) = herd(&mut w);
+        let c = crate::world::testkit::citizen(&mut w, 1, 1);
+        let a = w.animals.get_mut(wild).expect("a");
+        assert!(!a.lured());
+        a.order = Some(AnimalOrder::Tame);
+        assert!(!a.lured());
+        a.hunter = Some(c);
+        assert!(a.lured());
+        a.order = Some(AnimalOrder::Slaughter);
+        assert!(!a.lured());
+        a.order = None;
+        assert!(!a.lured());
+    }
+
+    #[test]
+    fn steps_go_level_or_down_a_ramp() {
+        assert_eq!(
+            DIRECTIONS,
+            [
+                (1, 0),
+                (1, 1),
+                (0, 1),
+                (-1, 1),
+                (-1, 0),
+                (-1, -1),
+                (0, -1),
+                (1, -1)
+            ]
+        );
+        let z = crate::world::testkit::Z;
+        let mut w = crate::world::testkit::hall();
+        let at = Pos::new(10, 8, z);
+        for (dx, dy) in DIRECTIONS {
+            assert_eq!(
+                step_toward(&w.map, at, (dx, dy)),
+                Some(at.offset(dx, dy, 0))
+            );
+        }
+        let top = Pos::new(10, 8, z + 1);
+        let low = Pos::new(11, 8, z);
+        w.map.set(
+            low,
+            crate::Tile::new(crate::material::STONE, crate::Shape::Ramp),
+        );
+        w.map.set(
+            low.up(),
+            crate::Tile::new(crate::material::STONE, crate::Shape::Open),
+        );
+        assert_eq!(step_toward(&w.map, top, (1, 0)), Some(low));
+        assert_eq!(
+            step_toward(&w.map, top, (-1, 0)),
+            Some(Pos::new(9, 8, z + 1))
+        );
+        assert!(can_step(&w.map, top, low));
+        assert!(!can_step(&w.map, top, Pos::new(12, 8, z + 1)));
+    }
+
+    #[test]
+    fn marking_picks_the_animals_the_order_fits() {
+        let z = crate::world::testkit::Z;
+        let all = Area::new(Pos::new(0, 0, z), Pos::new(39, 15, z));
+        let mut w = crate::world::testkit::hall();
+        let (wild, tame) = herd(&mut w);
+        let order = |w: &World, id| w.animals.get(id).expect("a").order;
+        w.mark_animals(Area::single(Pos::new(30, 1, z)), Some(AnimalOrder::Tame));
+        assert_eq!((order(&w, wild), order(&w, tame)), (None, None));
+        w.mark_animals(all, Some(AnimalOrder::Tame));
+        assert_eq!(
+            (order(&w, wild), order(&w, tame)),
+            (Some(AnimalOrder::Tame), None)
+        );
+        w.mark_animals(all, Some(AnimalOrder::Slaughter));
+        assert_eq!(
+            (order(&w, wild), order(&w, tame)),
+            (Some(AnimalOrder::Tame), Some(AnimalOrder::Slaughter))
+        );
+        w.mark_animals(Area::single(Pos::new(10, 8, z)), None);
+        assert_eq!(
+            (order(&w, wild), order(&w, tame)),
+            (None, Some(AnimalOrder::Slaughter))
+        );
+        w.mark_animals(all, None);
+        assert_eq!((order(&w, wild), order(&w, tame)), (None, None));
+    }
+
+    #[test]
+    fn a_new_order_calls_off_the_hunter_but_the_same_one_does_not() {
+        let z = crate::world::testkit::Z;
+        let all = Area::new(Pos::new(0, 0, z), Pos::new(39, 15, z));
+        let mut w = crate::world::testkit::hall();
+        let (wild, _) = herd(&mut w);
+        let c = crate::world::testkit::citizen(&mut w, 1, 1);
+        w.mark_animals(all, Some(AnimalOrder::Tame));
+        w.animals.get_mut(wild).expect("a").hunter = Some(c);
+        w.citizens.get_mut(c).expect("c").hunt = Some(crate::Hunt {
+            animal: wild,
+            aim: 0,
+            tame: true,
+            tend: false,
+            join: false,
+        });
+        w.mark_animals(all, Some(AnimalOrder::Tame));
+        assert_eq!(w.animals.get(wild).expect("a").hunter, Some(c));
+        assert!(w.citizens.get(c).expect("c").hunt.is_some());
+        w.mark_animals(all, None);
+        assert_eq!(w.animals.get(wild).expect("a").hunter, None);
+        assert!(w.citizens.get(c).expect("c").hunt.is_none());
+    }
+
+    #[test]
+    fn herds_come_in_at_the_edge_until_the_wild_are_many() {
+        let mut log = Vec::new();
+        let mut spots = Vec::new();
+        for t in 0..32u64 {
+            let mut w = meadow();
+            w.tick = t * 977;
+            w.migrate();
+            log.push(w.animals.iter().count());
+            let (_, a) = w.animals.iter().next().expect("arrived");
+            spots.push((a.pos.x, a.pos.y));
+        }
+        let gold = [
+            (33, 63),
+            (44, 0),
+            (61, 0),
+            (62, 63),
+            (9, 63),
+            (63, 23),
+            (0, 35),
+            (29, 0),
+            (14, 63),
+            (0, 37),
+            (0, 43),
+            (0, 29),
+            (0, 23),
+            (63, 29),
+            (63, 52),
+            (63, 29),
+            (26, 63),
+            (0, 38),
+            (0, 39),
+            (63, 24),
+            (4, 0),
+            (63, 22),
+            (13, 63),
+            (57, 63),
+            (0, 54),
+            (0, 53),
+            (57, 0),
+            (49, 0),
+            (0, 55),
+            (63, 60),
+            (42, 0),
+            (34, 0),
+        ];
+        assert_eq!(spots, gold);
+        assert_eq!(log, GOLD_MIGRATE);
+        let z = crate::world::testkit::Z;
+        for (wild, tame) in [(WILD_CAP - 1, 0), (WILD_CAP, 0), (WILD_CAP - 1, 9)] {
+            let mut grew = 0;
+            for t in 0..32u64 {
+                let mut w = meadow();
+                for i in 0..wild {
+                    w.spawn_animal(Pos::new(i as i32, 3, z), Species::Fernstag, false);
+                }
+                for i in 0..tame {
+                    w.spawn_animal(Pos::new(i, 5, z), Species::Fernstag, true);
+                }
+                w.tick = t * 977;
+                let before = w.animals.iter().count();
+                w.migrate();
+                grew += usize::from(w.animals.iter().count() > before);
+            }
+            assert_eq!(grew, usize::from(wild < WILD_CAP) * 32, "{wild} {tame}");
+        }
+    }
+
+    #[test]
+    fn the_rim_is_walked_row_row_column_column() {
+        let (sx, sy) = (5, 3);
+        let rim: Vec<(i32, i32)> = (0..2 * (sx + sy)).map(|e| edge_tile(e, sx, sy)).collect();
+        assert_eq!(
+            rim,
+            [
+                (0, 0),
+                (1, 0),
+                (2, 0),
+                (3, 0),
+                (4, 0),
+                (0, 2),
+                (1, 2),
+                (2, 2),
+                (3, 2),
+                (4, 2),
+                (0, 0),
+                (0, 1),
+                (0, 2),
+                (4, 0),
+                (4, 1),
+                (4, 2),
+            ]
+        );
+    }
+
+    #[test]
+    fn breeding_needs_a_pair_and_room() {
+        let z = crate::world::testkit::Z;
+        for (tame, born) in [(1, 0), (2, 1), (HERD_CAP - 1, 1), (HERD_CAP, 0)] {
+            let mut w = crate::world::testkit::hall();
+            for i in 0..tame {
+                w.spawn_animal(Pos::new(i as i32, 2, z), Species::Fernstag, true);
+            }
+            w.breed();
+            assert_eq!(w.animals.iter().count(), tame + born, "{tame}");
+        }
+    }
+
+    #[test]
+    fn animals_think_only_in_their_phase_and_roam_by_the_tick() {
+        let z = crate::world::testkit::Z;
+        let mut w = crate::world::testkit::hall();
+        w.spawn_animal(Pos::new(10, 8, z), Species::Fernstag, true);
+        for t in [
+            THINK_PHASE + 1,
+            THINK_PHASE + THINK_PERIOD - 1,
+            THINK_PHASE + 2,
+        ] {
+            w.tick = t;
+            w.think_animals();
+            let (_, a) = w.animals.iter().next().expect("one");
+            assert!(a.path.is_empty(), "{t}");
+        }
+        let mut ends = Vec::new();
+        for t in 0..12 {
+            let mut w = crate::world::testkit::hall();
+            w.spawn_animal(Pos::new(10, 8, z), Species::Fernstag, true);
+            w.tick = THINK_PHASE + t * THINK_PERIOD;
+            w.think_animals();
+            let (_, a) = w.animals.iter().next().expect("one");
+            let end = a.path.last().copied().expect("walks");
+            ends.push((end.x, end.y));
+        }
+        let gold = [(11, 9), (9, 9), (9, 7), (11, 7)];
+        assert_eq!(ends, gold.repeat(3));
+    }
 }

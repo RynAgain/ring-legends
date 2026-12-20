@@ -1422,4 +1422,30 @@ mod tests {
         assert_eq!(Priority::new(3).index(), 2);
         assert_eq!(Priority::LOWEST.index(), Priority::LEVELS - 1);
     }
+
+    #[test]
+    fn labors_open_with_age_by_the_folk() {
+        for folk in [
+            crate::Folk::Men,
+            crate::Folk::Dwarf,
+            crate::Folk::Elf,
+            crate::Folk::Orc,
+        ] {
+            let (h, f, a) = (folk.hauling_age(), folk.farming_age(), folk.adult_age());
+            assert_eq!(Labors::for_age(folk, h - 1), Labors::NONE);
+            assert_eq!(Labors::for_age(folk, h), Labors::HAULING);
+            assert_eq!(Labors::for_age(folk, f - 1), Labors::HAULING);
+            assert_eq!(
+                Labors::for_age(folk, f),
+                Labors::HAULING.with(Labors::FARMING)
+            );
+            assert_eq!(
+                Labors::for_age(folk, a - 1),
+                Labors::HAULING.with(Labors::FARMING)
+            );
+            assert_eq!(Labors::for_age(folk, a), Labors::ALL);
+            assert_eq!(Labors::starting(folk, a - 1), Labors::NONE);
+            assert_eq!(Labors::starting(folk, a), Labors::default());
+        }
+    }
 }

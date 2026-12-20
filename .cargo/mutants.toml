@@ -1,0 +1,8 @@
+# Mutants no test can tell apart, each with the reason.
+exclude_re = [
+    # carve_caverns: > vs >= and < vs <= on a continuous noise value; equality never happens.
+    "ground.rs:511:81",
+    "ground.rs:512:69",
+    # strain: the mood seed mixes now, salt and index; | for ^ is another fair stream, nothing depends on which.
+    "mood.rs:357:50",
+]
