@@ -1006,6 +1006,9 @@ impl World {
             self.monsters_day();
             self.director_day();
         }
+        if self.tick % travel::ROUTE_WARM_PERIOD == 5 {
+            self.warm_routes();
+        }
         self.run_background();
 
         #[cfg(debug_assertions)]

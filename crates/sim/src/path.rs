@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
+use crate::map::CHUNK;
 use crate::{Map, Pos, Shape};
 
 /// Calls `f` for every tile a walker on `p` can step to: the eight
@@ -9,6 +10,59 @@ use crate::{Map, Pos, Shape};
 /// A running lift joins the lift tiles above and below it. A ramp climbs to the walkable tile one level up and one tile over in a
 /// cardinal direction, and only when the space above the ramp is open.
 pub fn for_each_step(map: &Map, p: Pos, mut f: impl FnMut(Pos)) {
+    let Some(i) = map.index(p) else {
+        return;
+    };
+    // Away from a chunk's side edges every horizontal neighbour sits at a
+    // fixed offset in the tile slice, so the eight lookups skip the index
+    // arithmetic.
+    let (lx, ly) = (p.x % CHUNK, p.y % CHUNK);
+    if (1..CHUNK - 1).contains(&lx) && (1..CHUNK - 1).contains(&ly) {
+        let tiles = map.tiles();
+        let at = |dx: i32, dy: i32| tiles[(i as i32 + dx + dy * CHUNK) as usize];
+        let open = [
+            at(1, 0).walkable(),
+            at(-1, 0).walkable(),
+            at(0, 1).walkable(),
+            at(0, -1).walkable(),
+        ];
+        for (k, (dx, dy)) in [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().enumerate() {
+            if open[k] {
+                f(p.offset(dx, dy, 0));
+            }
+        }
+        for (dx, dy) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let (side_x, side_y) = (
+                open[if dx > 0 { 0 } else { 1 }],
+                open[if dy > 0 { 2 } else { 3 }],
+            );
+            if side_x && side_y && at(dx, dy).walkable() {
+                f(p.offset(dx, dy, 0));
+            }
+        }
+        let here = tiles[i];
+        let ramp_here = here.shape() == Shape::Ramp && is_open_ramp(map, p);
+        if here.shape() == Shape::Stair && !here.blocked() {
+            for n in [p.up(), p.down()] {
+                if is_stair(map, n) {
+                    f(n);
+                }
+            }
+        }
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            if ramp_here {
+                let up = p.offset(dx, dy, 1);
+                if map.walkable(up) {
+                    f(up);
+                }
+            }
+            let down = p.offset(dx, dy, -1);
+            if is_open_ramp(map, down) {
+                f(down);
+            }
+        }
+        return;
+    }
     for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
         let n = p.offset(dx, dy, 0);
         if map.walkable(n) {

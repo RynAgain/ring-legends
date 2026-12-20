@@ -4,7 +4,8 @@
 //! never two close together, and each belongs to a faction (see 15).
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BinaryHeap};
+use std::sync::Mutex;
 
 use crate::atlas::{Atlas, Biome, hash};
 use crate::names::{self, Tongue};
@@ -449,6 +450,31 @@ pub fn road_days(biome: Biome) -> u8 {
         .max(u8::from(!biome.is_water()))
 }
 
+type Region = (u32, u32);
+
+/// Remembered routes between regions. Not part of the map's identity: it
+/// compares equal, hashes to nothing and clones empty.
+#[derive(Debug, Default)]
+struct RouteCache(Mutex<BTreeMap<(Region, Region), Option<Vec<Region>>>>);
+
+impl Clone for RouteCache {
+    fn clone(&self) -> Self {
+        RouteCache::default()
+    }
+}
+
+impl PartialEq for RouteCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for RouteCache {}
+
+impl std::hash::Hash for RouteCache {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
 /// What a colony knows of the world beyond its edge: the days to cross
 /// each region, the settlements and where the colony stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -456,6 +482,9 @@ pub struct WorldMap {
     pub size: u32,
     /// [`crossing_days`] per region, row by row; 0 cannot be crossed.
     days: Vec<u8>,
+    /// Routes already worked out; `days` never changes, so they stay true.
+    #[serde(skip)]
+    routes: RouteCache,
     pub settlements: Vec<Settlement>,
     /// Biome of each region, row by row, for what a town trades.
     biomes: Vec<Biome>,
@@ -513,6 +542,7 @@ impl WorldMap {
                     }
                 })
                 .collect(),
+            routes: RouteCache::default(),
             biomes: atlas.regions().iter().map(|r| r.biome).collect(),
             settlements: atlas.settlements.clone(),
             site,
@@ -704,6 +734,14 @@ impl WorldMap {
 
     /// The regions on the quickest way from `from` to `to`, both included.
     pub fn route(&self, from: (u32, u32), to: (u32, u32)) -> Option<Vec<(u32, u32)>> {
+        let mut known = self.routes.0.lock().expect("route cache");
+        known
+            .entry((from, to))
+            .or_insert_with(|| self.find_route(from, to))
+            .clone()
+    }
+
+    fn find_route(&self, from: (u32, u32), to: (u32, u32)) -> Option<Vec<(u32, u32)>> {
         if self.days.is_empty() {
             return None;
         }
