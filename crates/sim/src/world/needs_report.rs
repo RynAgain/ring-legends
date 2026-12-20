@@ -235,7 +235,7 @@ impl World {
             drink: self.stock_row(Need::Thirst),
             seats: SeatsRow {
                 peak_eaters: self.needs_log.peak_eaters(),
-                have: None,
+                have: Some(self.seat_count()),
             },
             workshops: self.workshop_rows(),
             stores: self.store_rows(),

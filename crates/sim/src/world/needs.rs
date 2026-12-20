@@ -356,6 +356,9 @@ impl World {
     pub(super) fn work_errand(&mut self, cid: CitizenId) {
         let c = self.citizens.get(cid).expect("live");
         let (at, errand) = (c.pos, c.errand.expect("called for errands"));
+        if errand.need == Need::Hunger && self.eat_at_seat(cid) {
+            return;
+        }
         let m = errand.need.relief();
         if m.is_empty() {
             if at != errand.at {
@@ -406,11 +409,20 @@ impl World {
         };
         pile.amount -= 1;
         let eaten = pile.material;
+        self.prune(at);
+        self.goods_version += 1;
+        if errand.need == Need::Hunger && self.sit_to_eat(cid, eaten) {
+            return;
+        }
+        if errand.need == Need::Hunger && self.seat_count() > 0 {
+            let now = self.tick;
+            let c = self.citizens.get_mut(cid).expect("live");
+            c.feelings.think(super::mood::ThoughtKind::AteStanding, now);
+        }
+        let c = self.citizens.get_mut(cid).expect("live");
         c.needs.set(errand.need, errand.need.left_after(eaten));
         self.relish(cid, eaten);
         self.log_use(errand.need);
-        self.prune(at);
-        self.goods_version += 1;
         self.events.push(Event::NeedMet {
             citizen: cid,
             need: errand.need,

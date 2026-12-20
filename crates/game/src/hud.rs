@@ -608,6 +608,11 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
                     )
                 });
             s += &format!(", {}{made}", piece_name(Piece::Furniture(piece)));
+            match world.seat_free(p) {
+                Some(true) => s += ", Seat (free)",
+                Some(false) => s += ", Seat (taken)",
+                None => {}
+            }
         }
         (Some(&piece), Some(shop)) => {
             let recipe = shop.recipe();
