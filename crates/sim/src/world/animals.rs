@@ -651,16 +651,21 @@ impl World {
     }
 
     pub(super) fn think_animals(&mut self) {
-        if self.tick % THINK_PERIOD != THINK_PHASE || self.animals.is_empty() {
+        let slots = self.animals.slot_count();
+        let phase = (THINK_PHASE + THINK_PERIOD - self.tick % THINK_PERIOD) % THINK_PERIOD;
+        if self.animals.is_empty() || phase as usize >= slots {
             return;
         }
         let pastures = self.pasture_areas();
-        self.feed_herd(&pastures);
+        if self.tick % THINK_PERIOD == THINK_PHASE {
+            self.feed_herd(&pastures);
+        }
         let mut rng = Rng::new(self.tick ^ THINK_SALT);
         let mut watchers = std::mem::take(&mut self.watchers);
         watchers.clear();
         watchers.extend(self.citizens.iter().map(|(_, c)| c.pos));
-        for index in 0..self.animals.slot_count() {
+        // Each animal thinks once a period, on a tick of its own.
+        for index in (phase as usize..slots).step_by(THINK_PERIOD as usize) {
             let Some(id) = self.animals.id_at(index) else {
                 continue;
             };
