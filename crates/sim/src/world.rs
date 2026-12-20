@@ -50,6 +50,7 @@ mod posts;
 mod power;
 mod pump;
 mod raid;
+mod roles;
 mod rooms;
 mod rulers;
 mod siege;
@@ -174,6 +175,7 @@ pub use power::{
 pub use pump::{
     CISTERN_CAPACITY, CRANK_PERCENT, PUMP_LIFT, PUMP_UNITS, PumpInfo, SCREW_LIFT, SCREW_PUMP_UNITS,
 };
+pub use roles::{MAX_ROLES, Role, RoleId};
 pub use rooms::{BED_REST_PER_TICK, Furniture, WAREHOUSE_TILES, Zone, ZoneId, ZoneKind};
 pub use squads::{
     Arms, Duty, MAX_MEMBERS, MAX_SQUADS, Order, SLOTS, SQUAD_FLEE_AT, Schedule, Squad, Want, Worn,
@@ -277,6 +279,10 @@ pub struct Citizen {
     /// How soon each labor is taken, one per labor bit (see [`crate::LABORS`]).
     /// Only labors the citizen holds count.
     pub priorities: [Priority; 9],
+    /// The roles they hold, first first; see [`roles`].
+    pub roles: Vec<RoleId>,
+    /// Labors set by hand, which their roles leave be.
+    pub override_labors: Labors,
     /// The burrow they are held to, if any.
     pub burrow: Option<BurrowId>,
     /// Fire steps spent standing in flames, healing when out of them.
@@ -601,6 +607,8 @@ pub struct World {
     /// The item each piece of furniture set up from one holds.
     placed: BTreeMap<Pos, ItemId>,
     housing: Housing,
+    roles: BTreeMap<RoleId, Role>,
+    next_role: RoleId,
     burrows: BTreeMap<BurrowId, Burrow>,
     next_burrow: BurrowId,
     alert: Alert,
@@ -766,6 +774,8 @@ impl World {
             items_bound: BTreeMap::new(),
             placed: BTreeMap::new(),
             housing: Housing::default(),
+            roles: roles::starter_roles(),
+            next_role: roles::starter_roles().len() as RoleId,
             burrows: BTreeMap::new(),
             next_burrow: 0,
             alert: Alert::default(),
@@ -1098,11 +1108,27 @@ impl World {
                 priority,
             } => {
                 let allowed = self.allowed_labors(citizen);
+                self.mark_priority_override(citizen, labor);
                 if let Some(c) = self.citizens.get_mut(citizen) {
                     c.priorities[crate::skills::labor_index(labor)] = priority;
                     c.labors = c.labors.with(labor.and(allowed));
                 }
             }
+            Command::AddRole { copy } => self.add_role(copy),
+            Command::RemoveRole { role } => self.remove_role(role),
+            Command::RenameRole { role, name } => self.rename_role(role, name),
+            Command::SetRoleLabor {
+                role,
+                labor,
+                priority,
+            } => self.set_role_labor(role, labor, priority),
+            Command::SetRoleDoctor { role, on } => self.set_role_doctor(role, on),
+            Command::SetCitizenRoles { citizens, roles } => {
+                self.set_citizen_roles(&citizens, &roles)
+            }
+            Command::AddCitizenRole { citizens, role } => self.add_citizen_role(&citizens, role),
+            Command::AssignBurrows { citizens, burrow } => self.assign_burrows(&citizens, burrow),
+            Command::FreeBedrooms { citizens } => self.free_bedrooms(&citizens),
             Command::SetDoctor { citizen, on } => {
                 if let Some(c) = self.citizens.get_mut(citizen) {
                     c.doctor = on;
@@ -1112,43 +1138,8 @@ impl World {
                 }
             }
             Command::SetLabors { citizen, labors } => {
-                let labors = labors.and(self.allowed_labors(citizen));
-                let Some(c) = self.citizens.get_mut(citizen) else {
-                    return;
-                };
-                c.labors = labors;
-                if c.job.is_some() && !labors.contains(Labors::MINING) {
-                    self.abandon(citizen);
-                }
-                if !labors.contains(Labors::HAULING) {
-                    self.drop_haul(citizen);
-                    self.drop_carry(citizen);
-                }
-                if !labors.contains(Labors::BUILDING) {
-                    self.drop_build(citizen);
-                }
-                if !labors.contains(Labors::CRAFTING) && !self.is_scribe(citizen) {
-                    self.drop_craft(citizen);
-                }
-                if !labors.contains(Labors::WRITING) && self.is_scribe(citizen) {
-                    self.drop_craft(citizen);
-                }
-                let chase = self.citizens.get(citizen).and_then(|c| c.hunt);
-                if let Some(h) = chase {
-                    let labor = if h.tame || h.tend {
-                        Labors::TAMING
-                    } else {
-                        Labors::HUNTING
-                    };
-                    if !labors.contains(labor) {
-                        self.drop_hunt(citizen);
-                    }
-                }
-                self.drop_compost_unless(citizen, labors);
-                if !labors.contains(Labors::FARMING) {
-                    self.drop_forage(citizen);
-                    self.drop_farm(citizen);
-                }
+                self.mark_labor_override(citizen, labors);
+                self.set_labors(citizen, labors);
             }
             Command::AddGoods {
                 at,
@@ -2423,6 +2414,15 @@ impl World {
             h.write(c.temperature as u64);
             h.write(u64::from(c.rain));
         }
+        for (id, r) in &self.roles {
+            h.write(u64::from(*id));
+            h.write(u64::from(r.labors.bits()));
+            for p in r.priorities {
+                h.write(u64::from(p.level()));
+            }
+            h.write(u64::from(r.doctor));
+            h.write(r.name.len() as u64);
+        }
         for (id, b) in &self.burrows {
             h.write(u64::from(*id));
             for &p in &b.tiles {
@@ -2486,6 +2486,10 @@ impl World {
                 h.write(u64::from(p.level()));
             }
             h.write(c.burrow.map_or(u64::MAX, u64::from));
+            for &r in &c.roles {
+                h.write(u64::from(r));
+            }
+            h.write(u64::from(c.override_labors.bits()));
             h.write(u64::from(self.alert.held.contains(&id)));
             h.write(u64::from(c.burn));
             h.write(u64::from(c.feelings.stress) << 16 | u64::from(c.feelings.sulk));

@@ -8,6 +8,7 @@ mod motion;
 mod newworld;
 mod pages;
 mod render;
+mod roles;
 mod saves;
 mod scroll;
 mod site;
@@ -664,6 +665,8 @@ enum Panel {
     Burrows,
     /// Squads: members, loadout, schedule and orders.
     Squads,
+    /// Roles: named work priorities, and bulk actions on a set of citizens.
+    Roles,
     /// Missions: send a squad to a town, and the squads away.
     Missions,
     /// The colony's posts, their holders, and who to appoint.
@@ -1057,6 +1060,8 @@ enum Field {
     Zoom,
     /// The picked squad's name, typed.
     SquadName,
+    /// The picked role's name, typed.
+    RoleName,
 }
 
 /// When a key in [`KEYS`] is live.
@@ -1069,7 +1074,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 55] = [
+const KEYS: [(When, KeyCode, Action, &str); 56] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -1189,6 +1194,12 @@ const KEYS: [(When, KeyCode, Action, &str); 55] = [
         KeyCode::Digit7,
         Action::Panel(Panel::Squads),
         "Show or hide the squads: members, loadout, schedule and orders",
+    ),
+    (
+        When::Always,
+        KeyCode::Digit9,
+        Action::Panel(Panel::Roles),
+        "Show or hide the roles: work priorities, and actions on a set of citizens",
     ),
     (
         When::Always,
@@ -1528,6 +1539,7 @@ enum Action {
     NewBurrow,
     /// One click in the squads panel.
     Squad(squads::Edit),
+    Roles(roles::Edit),
     /// One click in the missions panel.
     Mission(missions::Pick),
     /// Raises the alert, or lifts it.
@@ -1888,6 +1900,8 @@ struct View {
     burrow: Option<u32>,
     /// The squad the squads panel shows.
     squad: Option<usize>,
+    /// The roles panel: the role shown, and the bulk set.
+    roles: roles::State,
     /// What is picked in the missions panel.
     mission: missions::Draft,
     /// The post the posts panel appoints to.
@@ -2050,9 +2064,10 @@ impl View {
     /// Steps back one level. False when there was nothing left to step
     /// back from, so the key can open the menu instead.
     fn back(&mut self) -> bool {
-        if self.drag_start.is_some() || self.painted.is_some() {
+        if self.drag_start.is_some() || self.painted.is_some() || self.roles.box_start.is_some() {
             self.drag_start = None;
             self.painted = None;
+            self.roles.box_start = None;
         } else if self.menu {
             self.menu = false;
         } else if self.help {
@@ -2070,6 +2085,8 @@ impl View {
             self.legends.step_back();
         } else if self.panel.is_some() {
             self.panel = None;
+        } else if !self.roles.bulk.is_empty() {
+            self.roles.bulk.clear();
         } else if self.category.is_some() {
             self.category = None;
         } else if self.tool != Tool::Select {
@@ -2240,6 +2257,7 @@ impl View {
             | Action::WorkCell(..)
             | Action::NewBurrow
             | Action::Squad(_)
+            | Action::Roles(_)
             | Action::ToggleAlert
             | Action::CycleAlertLevel
             | Action::ToggleAlertAuto
@@ -2373,6 +2391,7 @@ impl View {
             }),
             Action::NewBurrow => Some(Command::AddBurrow),
             Action::Squad(edit) => squads::command(world, self.squad, self.burrow, edit),
+            Action::Roles(edit) => roles::command(world, &self.roles, edit),
             Action::Mission(pick) => missions::command(world, &self.mission, pick),
             Action::ToggleAlert => alert_command(world, self.burrow),
             Action::CycleAlertLevel => Some(Command::SetAlertLevel {
@@ -2690,6 +2709,7 @@ impl View {
             Action::SelectCitizen(id) => self.selected == Some(id),
             Action::PickBurrow(id) => self.burrow == Some(id),
             Action::Squad(squads::Edit::Pick(i)) => self.squad == Some(i),
+            Action::Roles(roles::Edit::Pick(id)) => self.roles.role == Some(id),
             Action::Mission(pick) => self.mission.is_picked(pick),
             Action::PickPost(post) => self.post == Some(post),
             Action::PickCrime(id) => self.crime == Some(id),
@@ -2728,6 +2748,7 @@ impl View {
             | Action::WorkCell(..)
             | Action::NewBurrow
             | Action::Squad(_)
+            | Action::Roles(_)
             | Action::ToggleAlert
             | Action::CycleAlertLevel
             | Action::ToggleAlertAuto
@@ -3406,6 +3427,7 @@ fn panel_buttons() -> Vec<(Action, &'static str)> {
         (Action::Panel(Panel::Work), "Work"),
         (Action::Panel(Panel::Burrows), "Burrows"),
         (Action::Panel(Panel::Squads), "Squads"),
+        (Action::Panel(Panel::Roles), "Roles"),
         (Action::Panel(Panel::Missions), "Missions"),
         (Action::Panel(Panel::Posts), "Posts"),
         (Action::Panel(Panel::Justice), "Justice"),
@@ -3537,6 +3559,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         painted: None,
         burrow: None,
         squad: None,
+        roles: roles::State::default(),
         mission: missions::Draft::default(),
         post: None,
         crime: None,
@@ -4471,6 +4494,12 @@ fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
         });
         return;
     }
+    if let Action::Roles(edit) = action
+        && edit.is_view()
+    {
+        view.roles.apply(&sim.world, edit);
+        return;
+    }
     if action == Action::CycleEnvoy {
         let adults = View::adults(&sim.world);
         let at = view
@@ -4651,6 +4680,16 @@ fn text_entry(
                         }
                     }
                     Field::Zoom => view.zoom_request = parse_zoom(&typed).or(view.zoom_request),
+                    Field::RoleName => {
+                        if let Some(role) = roles::current(&sim.world, view.roles.role)
+                            && !typed.trim().is_empty()
+                        {
+                            sim.world.submit(Command::RenameRole {
+                                role,
+                                name: typed.trim().to_string(),
+                            });
+                        }
+                    }
                     Field::SquadName => {
                         if let Some(squad) = squads::current(&sim.world, view.squad)
                             && !typed.trim().is_empty()
@@ -4675,7 +4714,7 @@ fn text_entry(
             _ => {
                 if let Some(text) = &key.text {
                     for c in text.chars() {
-                        let name = field == Field::SquadName;
+                        let name = matches!(field, Field::SquadName | Field::RoleName);
                         let fits = if name {
                             (c.is_ascii_alphanumeric() || c == ' ') && view.typed.len() < 20
                         } else {
@@ -4887,6 +4926,7 @@ fn pointer(
                 }
             }
             Tool::Select => {
+                view.roles.box_start = None;
                 let drawn = citizens
                     .iter()
                     .filter(|(.., v)| **v != Visibility::Hidden)
@@ -4894,6 +4934,7 @@ fn pointer(
                 view.selected = cursor.and_then(|at| nearest(at, drawn));
                 if view.selected.is_none() {
                     view.click_site(&sim.world);
+                    view.roles.box_start = view.hover;
                 }
             }
             tool if tool.paints() && view.brush => {
@@ -4911,6 +4952,14 @@ fn pointer(
     {
         paint(&view, &mut sim.world, last, at);
         view.painted = Some(at);
+    }
+    if mouse.just_released(MouseButton::Left)
+        && let Some(start) = view.roles.box_start.take()
+        && let Some(end) = view.hover
+        && start != end
+    {
+        view.roles.select_box(&sim.world, Area::new(start, end));
+        view.panel = Some(Panel::Roles);
     }
     if mouse.just_released(MouseButton::Left)
         && let (Some(start), Some(end)) = (view.drag_start.take(), view.hover)
@@ -6025,8 +6074,10 @@ fn hud(
             | Action::ZoomOut
             | Action::LevelUp
             | Action::Squad(_)
+            | Action::Roles(_)
             | Action::Mission(_)
             | Action::Edit(Field::SquadName)
+            | Action::Edit(Field::RoleName)
             | Action::LevelDown => continue,
             Action::ToggleLabor(labor) => {
                 let Some(label) = view
@@ -6426,6 +6477,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         Panel::Work => work_lines(&sim.world),
         Panel::Burrows => burrow_lines(&sim.world),
         Panel::Squads => rows_as_lines(squads::rows(&sim.world, None, None)),
+        Panel::Roles => rows_as_lines(roles::rows(&sim.world, &roles::State::default(), None)),
         Panel::Missions => rows_as_lines(missions::rows(&sim.world, &missions::Draft::default())),
         Panel::Posts => post_lines(&sim.world),
         Panel::Justice => rows_as_lines(justice_rows(&sim.world, None)),
@@ -6715,6 +6767,10 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             Some(Panel::Squads) => {
                 let typed = (view.editing == Some(Field::SquadName)).then_some(view.typed.as_str());
                 return squads::rows(&sim.world, view.squad, typed);
+            }
+            Some(Panel::Roles) => {
+                let typed = (view.editing == Some(Field::RoleName)).then_some(view.typed.as_str());
+                return roles::rows(&sim.world, &view.roles, typed);
             }
             Some(Panel::Missions) => return missions::rows(&sim.world, &view.mission),
             Some(Panel::Posts) => return post_rows(&sim.world, view.post),
@@ -7360,6 +7416,7 @@ fn work_cell_command(world: &World, citizen: CitizenId, labor: Labors) -> Option
 /// Keeps the burrow the tools paint real: the one picked while it exists,
 /// else the newest, else none.
 fn keep_burrow(sim: Res<Sim>, mut view: ResMut<View>) {
+    view.roles.keep_bulk(&sim.world);
     let now = current_burrow(&sim.world, view.burrow);
     if view.burrow != now {
         view.burrow = now;
@@ -9380,6 +9437,7 @@ mod tests {
             painted: None,
             burrow: None,
             squad: None,
+            roles: roles::State::default(),
             mission: missions::Draft::default(),
             post: None,
             crime: None,

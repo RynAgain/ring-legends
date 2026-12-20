@@ -470,6 +470,49 @@ pub enum Command {
         citizen: CitizenId,
         burrow: Option<u32>,
     },
+    /// Makes a role: a copy of `copy`, or an empty one.
+    AddRole {
+        copy: Option<crate::RoleId>,
+    },
+    /// Removes a role from the colony and from everyone who holds it.
+    RemoveRole {
+        role: crate::RoleId,
+    },
+    RenameRole {
+        role: crate::RoleId,
+        name: String,
+    },
+    /// How soon a role takes one labor, or `None` to leave it out. Every
+    /// holder follows.
+    SetRoleLabor {
+        role: crate::RoleId,
+        labor: Labors,
+        priority: Option<Priority>,
+    },
+    SetRoleDoctor {
+        role: crate::RoleId,
+        on: bool,
+    },
+    /// Gives each citizen exactly these roles, first role first, and
+    /// lifts the labors they set by hand.
+    SetCitizenRoles {
+        citizens: Vec<CitizenId>,
+        roles: Vec<crate::RoleId>,
+    },
+    /// Adds a role to the end of each citizen's roles.
+    AddCitizenRole {
+        citizens: Vec<CitizenId>,
+        role: crate::RoleId,
+    },
+    /// Holds each citizen to a burrow, or frees them for `None`.
+    AssignBurrows {
+        citizens: Vec<CitizenId>,
+        burrow: Option<u32>,
+    },
+    /// Frees and unlocks the bedroom of each citizen.
+    FreeBedrooms {
+        citizens: Vec<CitizenId>,
+    },
     /// How soon the citizen takes one labor (1 first, 7 last). Also turns
     /// the labor on, if they are old enough for it.
     SetLaborPriority {
