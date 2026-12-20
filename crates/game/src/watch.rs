@@ -3,8 +3,10 @@
 //! a site. The history is the same one an instant world gets (see 14).
 
 use crate::legends::names_of_atlas;
-use crate::newworld::{MAP_PX, button, preview_settled, text};
+use crate::newworld::{MAP_PX, preview_settled};
 use crate::site::Chosen;
+use crate::ui::screen::{self, button, text};
+use crate::ui::theme::Size;
 use crate::{Screen, button_color, worlds};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -179,7 +181,13 @@ pub fn plugin(app: &mut App) {
 }
 
 fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>, run: Res<Watching>) {
-    commands.spawn((Camera2d, DespawnOnExit(Screen::Watch)));
+    let slots = screen::spawn(
+        &mut commands,
+        Screen::Watch,
+        "Making the history",
+        Size::Title.px(),
+        true,
+    );
     let atlas = run.atlas();
     let mut image = crate::newworld::map_image_of(atlas.size, preview_settled(atlas));
     image.sampler = bevy::image::ImageSampler::nearest();
@@ -214,15 +222,10 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>, run: Res<Watc
             Fill,
         ))
         .id();
-    let left = commands
-        .spawn(Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(8.0),
-            ..default()
-        })
-        .add_children(&[map, bar])
-        .id();
-    let use_now = button(
+    if let Some(preview) = slots.preview {
+        screen::fill(&mut commands, preview, &[map, bar]);
+    }
+    let use_now = screen::primary(
         &mut commands,
         "Use this world now",
         PickButton(Pick::UseNow),
@@ -234,43 +237,21 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>, run: Res<Watc
     commands
         .entity(pause)
         .despawn_children()
-        .with_child((text("Pause", 16.0), Label::Pause));
-    let buttons = commands
-        .spawn(Node {
-            column_gap: Val::Px(8.0),
-            flex_wrap: FlexWrap::Wrap,
-            row_gap: Val::Px(8.0),
-            ..default()
-        })
-        .add_children(&[use_now, pause, slower, faster, back])
+        .with_child((screen::label("Pause", Size::Heading.px()), Label::Pause));
+    let buttons = screen::line(&mut commands, 8.0, &[pause, slower, faster]);
+    let year = commands
+        .spawn((screen::label("", Size::Title.px()), Label::Year))
         .id();
-    let right = commands
-        .spawn(Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(14.0),
-            width: Val::Px(640.0),
-            ..default()
-        })
-        .with_child(text("Making the history", 32.0))
-        .with_child((text("", 20.0), Label::Year))
-        .with_child((text("", 15.0), Label::Speed))
-        .add_child(buttons)
-        .with_child((text("", 15.0), Status))
-        .with_child((text("", 15.0), Label::Events))
-        .id();
-    commands
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                column_gap: Val::Px(32.0),
-                ..default()
-            },
-            DespawnOnExit(Screen::Watch),
-        ))
-        .add_children(&[left, right]);
+    let speed = commands.spawn((text(""), Label::Speed)).id();
+    let status = commands.spawn((text(""), Status)).id();
+    let events = commands.spawn((text(""), Label::Events)).id();
+    screen::fill(
+        &mut commands,
+        slots.form,
+        &[year, speed, buttons, status, events],
+    );
+    screen::fill(&mut commands, slots.primary, &[use_now]);
+    screen::fill(&mut commands, slots.back, &[back]);
 }
 
 fn close(mut commands: Commands) {

@@ -2,9 +2,10 @@
 //! from and how many, and spend a budget of points on what they bring.
 //! The founders themselves are drawn at random, never chosen one by one.
 
-use crate::newworld::{button, text};
 use crate::scroll;
 use crate::site::{Chosen, Picking};
+use crate::ui::screen::{self, button, column, line, text};
+use crate::ui::theme::{self, Size};
 use crate::{
     LABORS, START_CITIZENS, START_SEEDS, START_SUPPLIES, Screen, button_color, saves, site_sim,
 };
@@ -188,16 +189,28 @@ pub fn draw(
     people.party_from(&faction.towns, faction.ruler.as_slice(), count, &mut rng)
 }
 
-/// One line of the drawn list: name, age and best skill.
-pub fn person_line(people: &Register, id: PersonId) -> String {
+/// What the founders table says of one person: name, age, best skill.
+pub fn founder_cells(people: &Register, id: PersonId) -> [String; 3] {
     let p = people.get(id);
-    let mut line = format!("{}, {}", p.name(), p.age(people.year));
-    if let Some((labor, level)) = people.top_skill(id)
-        && let Some(&(_, name)) = LABORS.iter().find(|&&(l, _)| l == labor)
-    {
-        line += &format!(", {name} {level}");
+    let skill = people
+        .top_skill(id)
+        .and_then(|(labor, level)| {
+            let &(_, name) = LABORS.iter().find(|&&(l, _)| l == labor)?;
+            Some(format!("{name} {level}"))
+        })
+        .unwrap_or_default();
+    [p.name().to_string(), p.age(people.year).to_string(), skill]
+}
+
+/// One line of the drawn list: name, age and best skill.
+#[cfg(test)]
+pub fn person_line(people: &Register, id: PersonId) -> String {
+    let [name, age, skill] = founder_cells(people, id);
+    if skill.is_empty() {
+        format!("{name}, {age}")
+    } else {
+        format!("{name}, {age}, {skill}")
     }
-    line
 }
 
 /// Which realm and how many founders, and which draw of them.
@@ -359,7 +372,7 @@ struct RealmText(usize);
 struct RealmList;
 
 #[derive(Component)]
-struct DrawnText(usize);
+struct DrawnText(usize, usize);
 
 #[derive(Component)]
 struct SupplyText(usize);
@@ -383,58 +396,38 @@ pub fn plugin(app: &mut App) {
         );
 }
 
-fn labelled(commands: &mut Commands, tag: Pick, label: impl Bundle, width: f32) -> Entity {
-    let label = commands.spawn(label).id();
+/// A button whose words are rewritten by `show`; `marker` tags the words.
+fn shown_button(commands: &mut Commands, tag: Pick, marker: impl Component, width: f32) -> Entity {
+    let b = button(commands, "", PickButton(tag));
     commands
-        .spawn((
-            Hovered::default(),
-            Node {
-                width: Val::Px(width),
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
-                ..default()
-            },
-            BackgroundColor(button_color(false, false)),
-            PickButton(tag),
-        ))
-        .add_child(label)
-        .id()
-}
-
-fn column(commands: &mut Commands, gap: f32, children: &[Entity]) -> Entity {
-    commands
-        .spawn(Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(gap),
+        .entity(b)
+        .despawn_children()
+        .insert(Node {
+            width: Val::Px(width),
+            padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
             ..default()
         })
-        .add_children(children)
-        .id()
+        .with_child((screen::label("", Size::Body.px()), marker));
+    b
 }
 
-fn line(commands: &mut Commands, gap: f32, children: &[Entity]) -> Entity {
-    commands
-        .spawn(Node {
-            column_gap: Val::Px(gap),
-            align_items: AlignItems::Center,
-            ..default()
-        })
-        .add_children(children)
-        .id()
-}
+const FOUNDER_COLUMNS: [f32; 3] = [200.0, 50.0, 120.0];
 
 fn open(mut commands: Commands, chosen: Res<Chosen>) {
-    commands.spawn((Camera2d, DespawnOnExit(Screen::Founding)));
+    let title = format!("Found a colony in {}", chosen.atlas.name);
+    let slots = screen::spawn(
+        &mut commands,
+        Screen::Founding,
+        &title,
+        Size::Title.px(),
+        false,
+    );
     let realm_rows: Vec<Entity> = (0..realms(&chosen.atlas).len())
-        .map(|i| {
-            labelled(
-                &mut commands,
-                Pick::Realm(i),
-                (text("", 15.0), RealmText(i)),
-                420.0,
-            )
-        })
+        .map(|i| shown_button(&mut commands, Pick::Realm(i), RealmText(i), 420.0))
         .collect();
-    let heading = commands.spawn(text("Realm", 18.0)).id();
+    let heading = commands
+        .spawn(screen::label("Realm", Size::Heading.px()))
+        .id();
     let realms = scroll::spawn(
         &mut commands,
         Node::default(),
@@ -443,7 +436,7 @@ fn open(mut commands: Commands, chosen: Res<Chosen>) {
             row_gap: Val::Px(4.0),
             ..default()
         },
-        Val::Vh(30.0),
+        Val::Vh(25.0),
         RealmList,
     );
     commands.entity(realms.viewport).add_children(&realm_rows);
@@ -451,67 +444,100 @@ fn open(mut commands: Commands, chosen: Res<Chosen>) {
 
     let fewer = button(&mut commands, "-", PickButton(Pick::FewerFounders));
     let more = button(&mut commands, "+", PickButton(Pick::MoreFounders));
-    let count = commands.spawn((text("", 15.0), Line::Count)).id();
+    let count = commands.spawn((text(""), Line::Count)).id();
     let again = button(&mut commands, "Draw again", PickButton(Pick::DrawAgain));
     let counter = line(&mut commands, 8.0, &[fewer, more, count, again]);
-    let heading = commands.spawn(text("Founders drawn", 18.0)).id();
+    let heading = commands
+        .spawn(screen::label("Founders drawn", Size::Heading.px()))
+        .id();
     let mut drawn = vec![heading];
+    drawn.push(founder_head(&mut commands));
     for i in 0..MAX_FOUNDERS {
-        drawn.push(commands.spawn((text("", 15.0), DrawnText(i))).id());
+        drawn.push(founder_row(&mut commands, i));
     }
-    let drawn = column(&mut commands, 4.0, &drawn);
+    let drawn = column(&mut commands, 2.0, &drawn);
     let left = column(&mut commands, 12.0, &[realm_column, counter, drawn]);
 
     let supplies: Vec<Entity> = (0..Supply::ALL.len())
         .map(|i| {
             let fewer = button(&mut commands, "-", PickButton(Pick::Fewer(i)));
             let more = button(&mut commands, "+", PickButton(Pick::More(i)));
-            let label = commands.spawn((text("", 15.0), SupplyText(i))).id();
+            let label = commands.spawn((text(""), SupplyText(i))).id();
             line(&mut commands, 6.0, &[fewer, more, label])
         })
         .collect();
-    let heading = commands.spawn(text("Supplies", 18.0)).id();
+    let heading = commands
+        .spawn(screen::label("Supplies", Size::Heading.px()))
+        .id();
     let mut right = vec![heading];
     right.extend(supplies);
     let right = column(&mut commands, 4.0, &right);
     let body = line(&mut commands, 40.0, &[left, right]);
+    commands.entity(body).insert(Node {
+        column_gap: Val::Px(40.0),
+        align_items: AlignItems::FlexStart,
+        ..default()
+    });
 
-    let found = button(&mut commands, "Found the colony", PickButton(Pick::Found));
     let standard = button(&mut commands, "Default", PickButton(Pick::Standard));
-    let back = button(&mut commands, "Back", PickButton(Pick::Back));
-    let actions = line(&mut commands, 8.0, &[found, standard, back]);
-    let difficulty = labelled(
+    let difficulty = shown_button(
         &mut commands,
         Pick::CycleDifficulty,
-        (text("", 15.0), Line::Difficulty),
+        Line::Difficulty,
         260.0,
     );
-    let title = commands
-        .spawn(text(
-            format!("Found a colony in {}", chosen.atlas.name),
-            28.0,
-        ))
-        .id();
-    let name = commands.spawn((text("", 18.0), Line::Name)).id();
-    let points = commands.spawn((text("", 16.0), Line::Points)).id();
-    let status = commands.spawn((text("", 15.0), Line::Status)).id();
-    let all = column(
+    let settings = line(&mut commands, 8.0, &[difficulty, standard]);
+    let name = commands.spawn((text(""), Line::Name)).id();
+    let points = commands.spawn((text(""), Line::Points)).id();
+    let status = commands.spawn((text(""), Line::Status)).id();
+    screen::fill(
         &mut commands,
-        12.0,
-        &[title, name, points, body, difficulty, actions, status],
+        slots.form,
+        &[name, points, body, settings, status],
     );
+    let found = screen::primary(&mut commands, "Found the colony", PickButton(Pick::Found));
+    let back = button(&mut commands, "Back", PickButton(Pick::Back));
+    screen::fill(&mut commands, slots.primary, &[found]);
+    screen::fill(&mut commands, slots.back, &[back]);
+}
+
+fn founder_head(commands: &mut Commands) -> Entity {
+    let cells: Vec<Entity> = ["Name", "Age", "Best skill"]
+        .iter()
+        .zip(FOUNDER_COLUMNS)
+        .map(|(title, width)| screen::grid_cell(commands, title, width, theme::DIM))
+        .collect();
     commands
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            DespawnOnExit(Screen::Founding),
-        ))
-        .add_child(all);
+        .spawn(Node {
+            padding: UiRect::axes(Val::Px(theme::PAD_X), Val::Px(1.0)),
+            ..default()
+        })
+        .add_children(&cells)
+        .id()
+}
+
+fn founder_row(commands: &mut Commands, i: usize) -> Entity {
+    let cells: Vec<Entity> = FOUNDER_COLUMNS
+        .iter()
+        .enumerate()
+        .map(|(col, &width)| {
+            commands
+                .spawn(Node {
+                    width: Val::Px(width),
+                    overflow: Overflow::clip(),
+                    ..default()
+                })
+                .with_child((text(""), DrawnText(i, col)))
+                .id()
+        })
+        .collect();
+    commands
+        .spawn(Node {
+            padding: UiRect::axes(Val::Px(theme::PAD_X), Val::Px(1.0)),
+            ..default()
+        })
+        .add_children(&cells)
+        .id()
 }
 
 /// Typing names the colony.
@@ -611,11 +637,10 @@ fn show(
             .map_or(String::new(), |&i| realm_line(&atlas.factions[i]));
     }
     for (row, mut text) in &mut drawn_text {
-        text.0 = f
-            .plan
-            .founders
-            .get(row.0)
-            .map_or(String::new(), |&id| person_line(people, id));
+        text.0 = f.plan.founders.get(row.0).map_or(String::new(), |&id| {
+            let [name, age, skill] = founder_cells(people, id);
+            [name, age, skill][row.1].clone()
+        });
     }
     for (row, mut text) in &mut supply_text {
         let supply = Supply::ALL[row.0];

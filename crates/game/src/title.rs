@@ -5,6 +5,7 @@ use crate::arena;
 use crate::legends;
 use crate::scroll::{self, Scroll};
 use crate::site::Chosen;
+use crate::ui::{screen, theme};
 use crate::worlds::{self, Known};
 use crate::{Screen, Sim, button_color, saves};
 use bevy::picking::hover::Hovered;
@@ -25,6 +26,8 @@ pub enum Choice {
     /// Deletes one save of the world, or all of it. Asked for twice: this
     /// choice is only on the confirm page.
     Delete(PathBuf, Option<String>),
+    /// Orders the Worlds table.
+    Sort(Sort),
     Quit,
 }
 
@@ -95,19 +98,10 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
         Page::Worlds => known
             .iter()
             .map(|k| {
-                let saved = match k.saves.len() {
-                    0 => "no saves".to_owned(),
-                    1 => "1 save".to_owned(),
-                    n => format!("{n} saves"),
-                };
+                let [name, _, saved, size, when] = world_cells(k, now);
                 (
                     Choice::Open(Page::World(k.dir.clone())),
-                    format!(
-                        "{}, {saved}, {}, {}",
-                        k.name,
-                        worlds::size_text(k.bytes),
-                        ago(k.written)
-                    ),
+                    format!("{name}, {saved}, {size}, {when}"),
                 )
             })
             .chain([(Choice::Open(Page::Main), "Back".to_owned())])
@@ -234,8 +228,30 @@ struct TitleButton(Choice);
 #[derive(Component)]
 struct Menu(Page);
 
+/// How the Worlds table is ordered.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    Newest,
+    Oldest,
+    Name,
+}
+
+/// Bottom left and bottom right of the screen.
+#[derive(Component)]
+struct FooterBack;
+
+#[derive(Component)]
+struct FooterAction;
+
 #[derive(Component)]
 struct Status;
+
+#[derive(Clone, Copy)]
+struct Targets {
+    menu: Entity,
+    back: Entity,
+    action: Entity,
+}
 
 pub fn plugin(app: &mut App) {
     app.add_systems(OnEnter(Screen::Title), open)
@@ -245,16 +261,9 @@ pub fn plugin(app: &mut App) {
 fn open(mut commands: Commands, back: Option<Res<Return>>) {
     let page = back.map_or(Page::Main, |r| r.0.clone());
     commands.remove_resource::<Return>();
-    commands.spawn((Camera2d, DespawnOnExit(Screen::Title)));
-    let text = |s: &str, size: f32| {
-        (
-            Text::new(s),
-            TextFont {
-                font_size: FontSize::Px(size),
-                ..default()
-            },
-        )
-    };
+    let slots = screen::spawn(&mut commands, Screen::Title, "Ring Legends", 44.0, false);
+    commands.entity(slots.back).insert(FooterBack);
+    commands.entity(slots.primary).insert(FooterAction);
     let list = scroll::spawn(
         &mut commands,
         Node::default(),
@@ -268,70 +277,218 @@ fn open(mut commands: Commands, back: Option<Res<Return>>) {
         Val::Vh(60.0),
         Menu(page.clone()),
     );
-    let menu = list.viewport;
-    commands
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                row_gap: Val::Px(24.0),
-                ..default()
-            },
-            DespawnOnExit(Screen::Title),
-        ))
-        .with_child(text("Ring Legends", 44.0))
+    let centred = commands
+        .spawn(Node {
+            justify_content: JustifyContent::Center,
+            ..default()
+        })
         .add_child(list.wrapper)
-        .with_child((text("", 14.0), Status));
-    fill(&mut commands, menu, &page);
+        .id();
+    let status = commands.spawn((screen::text(""), Status)).id();
+    screen::fill(&mut commands, slots.form, &[centred, status]);
+    let targets = Targets {
+        menu: list.viewport,
+        back: slots.back,
+        action: slots.primary,
+    };
+    refill(&mut commands, targets, &page, Sort::Newest);
 }
 
-fn fill(commands: &mut Commands, menu: Entity, page: &Page) {
+const WORLD_COLUMNS: [f32; 5] = [220.0, 90.0, 100.0, 80.0, 160.0];
+
+/// What one world says in each column of the Worlds table.
+fn world_cells(k: &Known, now: SystemTime) -> [String; 5] {
+    let mut colonies: Vec<&str> = k.saves.iter().map(|s| saves::split(&s.name).0).collect();
+    colonies.sort_unstable();
+    colonies.dedup();
+    let saved = match k.saves.len() {
+        0 => "no saves".to_owned(),
+        1 => "1 save".to_owned(),
+        n => format!("{n} saves"),
+    };
+    [
+        k.name.clone(),
+        colonies.len().to_string(),
+        saved,
+        worlds::size_text(k.bytes),
+        saves::age(now, k.written),
+    ]
+}
+
+/// The worlds in the order the table shows them.
+fn sorted(known: &[Known], sort: Sort) -> Vec<&Known> {
+    let mut out: Vec<&Known> = known.iter().collect();
+    match sort {
+        Sort::Newest => out.sort_by(|a, b| b.written.cmp(&a.written).then(a.name.cmp(&b.name))),
+        Sort::Oldest => out.sort_by(|a, b| a.written.cmp(&b.written).then(a.name.cmp(&b.name))),
+        Sort::Name => out.sort_by(|a, b| a.name.cmp(&b.name)),
+    }
+    out
+}
+
+fn clear(commands: &mut Commands, slot: Entity) {
+    commands.entity(slot).despawn_related::<Children>();
+}
+
+/// Draws `page` of what is on disk now.
+fn refill(commands: &mut Commands, at: Targets, page: &Page, sort: Sort) {
+    fill(commands, at, page, sort, &known(), SystemTime::now());
+}
+
+fn fill(
+    commands: &mut Commands,
+    at: Targets,
+    page: &Page,
+    sort: Sort,
+    known: &[Known],
+    now: SystemTime,
+) {
+    let Targets { menu, back, action } = at;
     commands.entity(menu).insert((
         Menu(page.clone()),
+        sort,
         Scroll::pixels(),
         ScrollPosition::default(),
     ));
-    commands.entity(menu).despawn_related::<Children>();
+    for slot in [menu, back, action] {
+        clear(commands, slot);
+    }
     if *page == Page::Credits {
         for line in CREDITS {
             let text = commands
-                .spawn((
-                    Text::new(*line),
-                    TextFont {
-                        font_size: FontSize::Px(15.0),
-                        ..default()
-                    },
-                    TextLayout::justify(Justify::Center),
-                ))
+                .spawn((screen::text(*line), TextLayout::justify(Justify::Center)))
                 .id();
             commands.entity(menu).add_child(text);
         }
     }
-    for (choice, label) in entries(page, &known(), SystemTime::now()) {
-        let button = commands
-            .spawn((
-                Hovered::default(),
-                Node {
-                    padding: UiRect::axes(Val::Px(16.0), Val::Px(9.0)),
+    if *page == Page::Worlds {
+        let table = worlds_table(commands, known, sort, now);
+        commands.entity(menu).add_children(&table);
+    }
+    let entries = entries(page, known, now);
+    let leave = back_of(page);
+    for (choice, label) in entries {
+        if *page == Page::Worlds && !matches!(choice, Choice::Open(Page::Main)) {
+            continue;
+        }
+        let tag = TitleButton(choice.clone());
+        if leave.as_ref() == Some(&choice) {
+            let b = screen::button(commands, &label, tag);
+            commands.entity(back).add_child(b);
+            continue;
+        }
+        match (&choice, page) {
+            (Choice::Delete(..), _) => {
+                let ask = commands.spawn(screen::text(label)).id();
+                commands.entity(menu).add_child(ask);
+                let b = screen::primary(commands, "Delete", tag);
+                commands.entity(action).add_child(b);
+            }
+            (Choice::Settle(_), _) => {
+                let b = screen::primary(commands, &label, tag);
+                commands.entity(action).add_child(b);
+            }
+            (Choice::Load(..), Page::Main) => {
+                let (name, caption) = continue_words(&label);
+                let b = screen::primary(commands, name, tag);
+                let said = commands.spawn(screen::caption(caption)).id();
+                let both = screen::column(commands, 2.0, &[b, said]);
+                commands.entity(menu).add_child(both);
+            }
+            (Choice::Load(..), Page::World(_)) => {
+                let (what, when) = label.rsplit_once(", ").unwrap_or((&label, ""));
+                let cells = [what.to_owned(), when.to_owned()];
+                let row = screen::grid_row(commands, &SAVE_COLUMNS, &cells, theme::TEXT);
+                screen::clickable(commands, row, tag);
+                commands.entity(menu).add_child(row);
+            }
+            (Choice::Open(Page::Manage(_)), _) => {
+                let b = screen::button(commands, &label, tag);
+                commands.entity(b).insert(Node {
+                    margin: UiRect::top(Val::Px(24.0)),
+                    padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
                     justify_content: JustifyContent::Center,
                     ..default()
-                },
-                BackgroundColor(button_color(false, false)),
-                TitleButton(choice),
-            ))
-            .with_child((
-                Text::new(label),
-                TextFont {
-                    font_size: FontSize::Px(17.0),
-                    ..default()
-                },
-            ))
-            .id();
-        commands.entity(menu).add_child(button);
+                });
+                commands.entity(menu).add_child(b);
+            }
+            _ => {
+                let b = screen::button(commands, &label, tag);
+                commands.entity(menu).add_child(b);
+            }
+        }
     }
+}
+
+const SAVE_COLUMNS: [f32; 2] = [320.0, 200.0];
+
+/// The "Continue" and what is said under it, from the entry's one line.
+fn continue_words(label: &str) -> (&str, &str) {
+    match label.split_once(" (") {
+        Some((name, rest)) => (name, rest.trim_end_matches(')')),
+        None => (label, ""),
+    }
+}
+
+/// The Worlds table: a heading row (Name and Last played sort it), then a
+/// clickable row a world.
+fn worlds_table(
+    commands: &mut Commands,
+    known: &[Known],
+    sort: Sort,
+    now: SystemTime,
+) -> Vec<Entity> {
+    let titles = ["Name", "Colonies", "Saves", "Size", "Last played"];
+    let mut head = Vec::new();
+    for (i, title) in titles.iter().enumerate() {
+        let target = match i {
+            0 => Some(Sort::Name),
+            4 if sort == Sort::Newest => Some(Sort::Oldest),
+            4 => Some(Sort::Newest),
+            _ => None,
+        };
+        let mark = match (i, sort) {
+            (0, Sort::Name) => " ^",
+            (4, Sort::Newest) => " v",
+            (4, Sort::Oldest) => " ^",
+            _ => "",
+        };
+        head.push(screen::grid_cell(
+            commands,
+            &format!("{title}{mark}"),
+            WORLD_COLUMNS[i],
+            if target.is_some() {
+                theme::LINK
+            } else {
+                theme::DIM
+            },
+        ));
+        if let Some(target) = target {
+            screen::clickable(commands, head[i], TitleButton(Choice::Sort(target)));
+        }
+    }
+    let heading = commands
+        .spawn(Node {
+            padding: UiRect::axes(Val::Px(theme::PAD_X), Val::Px(theme::PAD_Y)),
+            ..default()
+        })
+        .add_children(&head)
+        .id();
+    let mut out = vec![heading];
+    for k in sorted(known, sort) {
+        let row = screen::grid_row(commands, &WORLD_COLUMNS, &world_cells(k, now), theme::TEXT);
+        screen::clickable(
+            commands,
+            row,
+            TitleButton(Choice::Open(Page::World(k.dir.clone()))),
+        );
+        out.push(row);
+    }
+    out
+}
+
+fn back_of(page: &Page) -> Option<Choice> {
+    back(page).map(Choice::Open)
 }
 
 pub fn seed_from_clock() -> u64 {
@@ -346,7 +503,9 @@ fn click(
     mouse: Res<ButtonInput<MouseButton>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut buttons: Query<(&Hovered, &TitleButton, &mut BackgroundColor)>,
-    menu: Query<(Entity, &Menu)>,
+    menu: Query<(Entity, &Menu, &Sort)>,
+    back_slot: Query<Entity, With<FooterBack>>,
+    action_slot: Query<Entity, With<FooterAction>>,
     mut status: Query<&mut Text, With<Status>>,
     mut next: ResMut<NextState<Screen>>,
     mut exit: MessageWriter<AppExit>,
@@ -358,8 +517,15 @@ fn click(
             chosen = Some(button.0.clone());
         }
     }
-    let Ok((menu, Menu(page))) = menu.single() else {
+    let (Ok((menu, Menu(page), &sort)), Ok(back_slot), Ok(action_slot)) =
+        (menu.single(), back_slot.single(), action_slot.single())
+    else {
         return;
+    };
+    let at = Targets {
+        menu,
+        back: back_slot,
+        action: action_slot,
     };
     if keyboard.just_pressed(KeyCode::Escape) {
         chosen = back(page).map(Choice::Open);
@@ -409,13 +575,14 @@ fn click(
                 (None, true) => Page::World(dir),
                 _ => Page::Worlds,
             };
-            fill(&mut commands, menu, &page);
+            refill(&mut commands, at, &page, sort);
             say(match done {
                 Ok(()) => "Deleted".to_owned(),
                 Err(e) => e,
             });
         }
-        Choice::Open(page) => fill(&mut commands, menu, &page),
+        Choice::Open(page) => refill(&mut commands, at, &page, sort),
+        Choice::Sort(by) => refill(&mut commands, at, page, by),
         Choice::Quit => {
             exit.write(AppExit::Success);
         }
@@ -623,5 +790,162 @@ mod tests {
                 .iter()
                 .any(|e| e.0 == Choice::Open(Page::Manage(w())) && e.1 == "Delete")
         );
+    }
+
+    fn draw(page: &Page, sort: Sort, known: &[Known], now: SystemTime) -> World {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let at = Targets {
+            menu: world.spawn(Menu(Page::Main)).id(),
+            back: world.spawn_empty().id(),
+            action: world.spawn_empty().id(),
+        };
+        let page = page.clone();
+        let known = known.to_vec();
+        world
+            .run_system_once(move |mut commands: Commands| {
+                fill(&mut commands, at, &page, sort, &known, now);
+            })
+            .unwrap();
+        world
+    }
+
+    fn words(world: &mut World) -> Vec<String> {
+        let mut texts = world.query::<&Text>();
+        texts.iter(world).map(|t| t.0.clone()).collect()
+    }
+
+    fn choices(world: &mut World) -> Vec<Choice> {
+        let mut buttons = world.query::<&TitleButton>();
+        buttons.iter(world).map(|b| b.0.clone()).collect()
+    }
+
+    #[test]
+    fn the_worlds_table_has_its_columns_and_sorts_by_last_played_or_name() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(100_000);
+        let known = [
+            known_world("Draen", &[("Kelmor auto", 120)], true, now),
+            known_world(
+                "Aleth",
+                &[("Orrin auto", 9_000), ("Tam auto", 9_500)],
+                true,
+                now,
+            ),
+            known_world("Vaeth", &[(saves::QUICK, 600)], true, now),
+        ];
+        let dirs = |sort| -> Vec<String> {
+            sorted(&known, sort)
+                .iter()
+                .map(|k| k.name.clone())
+                .collect()
+        };
+        assert_eq!(dirs(Sort::Newest), ["Draen", "Vaeth", "Aleth"]);
+        assert_eq!(dirs(Sort::Oldest), ["Aleth", "Vaeth", "Draen"]);
+        assert_eq!(dirs(Sort::Name), ["Aleth", "Draen", "Vaeth"]);
+        let cells = world_cells(&known[1], now);
+        assert_eq!(cells[1], "2", "two colonies");
+        assert_eq!(cells[2], "2 saves");
+        let mut table = draw(&Page::Worlds, Sort::Newest, &known, now);
+        let said = words(&mut table);
+        for heading in ["Name", "Colonies", "Saves", "Size", "Last played v"] {
+            assert!(said.contains(&heading.to_owned()), "{heading} missing");
+        }
+        let open = |name: &str| Choice::Open(Page::World(name.into()));
+        let listed: Vec<Choice> = choices(&mut table)
+            .into_iter()
+            .filter(|c| matches!(c, Choice::Open(Page::World(_))))
+            .collect();
+        assert_eq!(listed, [open("Draen"), open("Vaeth"), open("Aleth")]);
+        assert!(choices(&mut table).contains(&Choice::Sort(Sort::Oldest)));
+        assert!(choices(&mut table).contains(&Choice::Sort(Sort::Name)));
+        let mut oldest = draw(&Page::Worlds, Sort::Oldest, &known, now);
+        assert!(words(&mut oldest).contains(&"Last played ^".to_owned()));
+        assert!(choices(&mut oldest).contains(&Choice::Sort(Sort::Newest)));
+    }
+
+    #[test]
+    fn deleting_still_takes_two_clicks_after_the_one_that_opens_the_list() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(100_000);
+        let known = [known_world("Draen", &[(saves::QUICK, 600)], true, now)];
+        let w = || PathBuf::from("Draen");
+        for page in [Page::World(w()), Page::Manage(w())] {
+            let mut drawn = draw(&page, Sort::Newest, &known, now);
+            assert!(
+                !choices(&mut drawn)
+                    .iter()
+                    .any(|c| matches!(c, Choice::Delete(..))),
+                "{page:?} offers a delete that needs no asking"
+            );
+        }
+        let mut ask = draw(&Page::Confirm(w(), None), Sort::Newest, &known, now);
+        assert!(choices(&mut ask).contains(&Choice::Delete(w(), None)));
+        let mut world_page = draw(&Page::World(w()), Sort::Newest, &known, now);
+        let found = choices(&mut world_page);
+        assert!(found.contains(&Choice::Open(Page::Manage(w()))));
+        assert!(found.contains(&Choice::Load(w(), saves::QUICK.into())));
+    }
+
+    #[test]
+    fn every_title_entry_is_a_button_and_the_ones_that_leave_go_where_they_did() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(100_000);
+        let known = [known_world("Draen", &[("Kelmor auto", 120)], true, now)];
+        let mut main = draw(&Page::Main, Sort::Newest, &known, now);
+        let drawn = choices(&mut main);
+        for (choice, _) in entries(&Page::Main, &known, now) {
+            assert!(drawn.contains(&choice), "{choice:?} has no button");
+        }
+        let said = words(&mut main);
+        assert!(said.contains(&"Continue".to_owned()));
+        assert!(
+            said.contains(&"Kelmor autosave in Draen, 2 minutes ago".to_owned()),
+            "the world and its age sit under Continue"
+        );
+    }
+
+    #[test]
+    fn clicking_new_world_arena_credits_and_quit_goes_where_it_went() {
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .init_state::<Screen>()
+            .add_message::<AppExit>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Startup, open)
+            .add_systems(Update, click);
+        app.update();
+        let press = |app: &mut App, choice: Choice| {
+            let found: Vec<(Entity, Choice)> = app
+                .world_mut()
+                .query::<(Entity, &TitleButton)>()
+                .iter(app.world())
+                .map(|(e, b)| (e, b.0.clone()))
+                .collect();
+            assert!(found.iter().any(|f| f.1 == choice), "{choice:?} not drawn");
+            for (entity, button) in found {
+                app.world_mut()
+                    .entity_mut(entity)
+                    .insert(Hovered(button == choice));
+            }
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.release(MouseButton::Left);
+            mouse.clear();
+            mouse.press(MouseButton::Left);
+            app.update();
+        };
+        press(&mut app, Choice::Open(Page::Credits));
+        let page = app
+            .world_mut()
+            .query::<&Menu>()
+            .single(app.world())
+            .unwrap()
+            .0
+            .clone();
+        assert_eq!(page, Page::Credits);
+        press(&mut app, Choice::Open(Page::Main));
+        press(&mut app, Choice::Quit);
+        assert!(!app.world().resource::<Messages<AppExit>>().is_empty());
+        press(&mut app, Choice::Arena);
+        app.update();
+        assert_eq!(*app.world().resource::<State<Screen>>(), Screen::Playing);
     }
 }

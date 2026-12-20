@@ -23,7 +23,6 @@ pub(crate) enum Size {
     Small,
     Body,
     Heading,
-    #[allow(dead_code)] // other streams use it
     Title,
 }
 
