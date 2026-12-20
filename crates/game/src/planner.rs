@@ -35,6 +35,15 @@ enum Status {
 }
 
 impl Status {
+    /// Lower sorts first: what is wrong, then the rest.
+    fn urgency(self) -> u8 {
+        match self {
+            Status::Bad => 0,
+            Status::Warn => 1,
+            Status::Plain | Status::Good => 2,
+        }
+    }
+
     fn color(self) -> Option<Color> {
         match self {
             Status::Plain => None,
@@ -373,7 +382,44 @@ fn lines(snap: &Snapshot) -> Vec<Line> {
     out.extend(store_lines(snap));
     out.push(jobs_line(r));
     out.extend(machine_lines(snap));
+    // Stable, so lines of one urgency keep their old order.
+    out.sort_by_key(|(_, status)| status.urgency());
     out
+}
+
+/// The top need that is not met, with its Fix, for the "next thing" row.
+pub fn next_need(snap: &Snapshot) -> Option<(String, FixKind)> {
+    lines(snap).into_iter().find_map(|(cells, status)| {
+        if !matches!(status, Status::Warn | Status::Bad) {
+            return None;
+        }
+        let fix = cells.iter().find_map(|c| match c.0 {
+            Some(Action::Fix(what)) => Some(what),
+            _ => None,
+        })?;
+        Some((cells[0].1.clone(), fix))
+    })
+}
+
+/// The needs table: a row a line, worst first, its text toned by status.
+pub(crate) fn table(snap: &Snapshot, marked: Option<FixKind>) -> Vec<crate::ui::Row> {
+    use crate::ui::{Cell, Tone};
+    lines(snap)
+        .into_iter()
+        .map(|(cells, status)| {
+            let mut cells: Vec<Cell> = cells.into_iter().map(|(a, l)| Cell::new(a, l)).collect();
+            if marked.is_some_and(|m| cells.iter().any(|c| c.action == Some(Action::Fix(m)))) {
+                cells[0].label.insert_str(0, "> ");
+            }
+            cells[0].tone = match status {
+                Status::Plain => Tone::Normal,
+                Status::Good => Tone::Good,
+                Status::Warn => Tone::Warn,
+                Status::Bad => Tone::Bad,
+            };
+            crate::ui::widgets::row(cells)
+        })
+        .collect()
 }
 
 /// The panel's rows: the title, then a line a need, with a Fix after its

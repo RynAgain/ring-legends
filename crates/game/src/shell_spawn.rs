@@ -155,7 +155,15 @@ pub(crate) fn menu_buttons() -> Vec<(Action, &'static str)> {
     ]
 }
 
-pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim>) {
+pub(crate) fn setup(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    sim: Res<Sim>,
+    first: Option<Res<crate::founding::FirstRun>>,
+) {
+    if first.is_some() {
+        commands.remove_resource::<crate::founding::FirstRun>();
+    }
     let (sx, sy, _) = sim.world.map().size();
     commands.spawn((Camera2d, MainCamera));
 
@@ -333,7 +341,7 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
         debug: false,
         deep: false,
         overlay: overlay::Overlay::Off,
-        panel: None,
+        panel: first.is_some().then_some(Panel::Needs),
         legends: legends::State::default(),
         needs: None,
         attention_sort: false,
@@ -344,7 +352,7 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
         offer: TreatyKind::Trade,
         envoy: None,
         combat_log_open: false,
-        last_tab: Hub::first_tabs(),
+        last_tab: opening_tabs(first.is_some()),
     });
 
     let t = TILE as f32;
@@ -453,6 +461,7 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
             AlertList,
         ))
         .id();
+    let next_thing = ui::next::spawn(&mut commands);
     let inspector = spawn_card(&mut commands);
     commands
         .spawn((
@@ -467,7 +476,7 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
             },
             RightColumn,
         ))
-        .add_children(&[alerts, inspector]);
+        .add_children(&[alerts, next_thing, inspector]);
 
     let loss = commands
         .spawn((
@@ -1274,4 +1283,13 @@ pub(crate) fn spawn_panels(commands: &mut Commands) {
         Visibility::Hidden,
         HelpPanel,
     ));
+}
+
+/// The tab each hub opens on; the Colony hub opens on Needs on a new colony.
+pub(crate) fn opening_tabs(first_run: bool) -> [Panel; 3] {
+    let mut tabs = Hub::first_tabs();
+    if first_run {
+        tabs[Hub::Colony.index()] = Panel::Needs;
+    }
+    tabs
 }
