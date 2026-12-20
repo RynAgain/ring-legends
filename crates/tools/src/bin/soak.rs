@@ -39,6 +39,10 @@
 //! warehouses, with orders for the mills. The usual invariants hold, and the
 //! run reports how many pieces stand, how many are powered, and how many
 //! carts, belt loads and goods the machines moved.
+//! `--perf true` runs the plain and the `--magic` soak per seed in CPU time
+//! with saves, then worldgen at 513x513 for 250 years, and prints each result
+//! against its 07 target as PASS or FAIL. `--ticks`, `--seeds` and
+//! `--first-seed` shape it.
 //! `--tall-fort true` runs a different world instead: ten levels of halls
 //! joined by stairwells dug through rock, with work on every level. It
 //! reports tiles visited per path search (mean, p99, max) and the slowest
@@ -56,6 +60,7 @@ use sim::{
     Shape, Species, Stamp, Tile, WorkshopKind, World, WorldMap, YEAR_TICKS, ZoneKind, material,
 };
 
+#[derive(Clone)]
 struct Args {
     seeds: u64,
     /// The first seed; a run covers `first_seed..first_seed + seeds`.
@@ -88,6 +93,8 @@ struct Args {
     auto_fort: bool,
     /// Times each tick in thread CPU time, so a busy machine does not show.
     cpu_time: bool,
+    /// Runs the 07 checks and prints each against its target.
+    perf: bool,
 }
 
 /// A tick's start, in wall time or in this thread's CPU time.
@@ -159,6 +166,7 @@ fn base_args() -> Args {
         fires: 0,
         auto_fort: false,
         cpu_time: false,
+        perf: false,
     }
 }
 
@@ -197,6 +205,7 @@ fn parse_args() -> Result<Args, String> {
             "--machines" => args.machines = value.parse().map_err(|_| bad())?,
             "--magic" => args.magic = value.parse().map_err(|_| bad())?,
             "--auto-fort" => args.auto_fort = value.parse().map_err(|_| bad())?,
+            "--perf" => args.perf = value.parse().map_err(|_| bad())?,
             "--cpu-time" => args.cpu_time = value.parse().map_err(|_| bad())?,
             "--tall-fort" => args.tall_fort = value.parse().map_err(|_| bad())?,
             _ => return Err(format!("unknown flag {flag}")),
@@ -1049,6 +1058,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             .expect("valid stamp");
     let mut deeds_us = Vec::new();
     let mut times = Vec::with_capacity(args.ticks as usize);
+    let mut worst = (0.0f64, 0u64);
     let mut windows = String::new();
     let mut saves = Vec::new();
     let mut dug = 0;
@@ -1432,10 +1442,13 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             }
         }
 
-        let start = Instant::now();
+        let start = Clock::now(args.cpu_time);
         world.step();
-        let us = start.elapsed().as_secs_f64() * 1e6;
+        let us = start.elapsed_us();
         times.push(us);
+        if us > worst.0 {
+            worst = (us, tick);
+        }
         if world.tick() >= YEAR_TICKS && (1..=8).contains(&(world.tick() % YEAR_TICKS)) {
             deeds_us.push(us);
         }
@@ -1591,6 +1604,10 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             }
         }
     }
+    println!(
+        "seed {seed}: slowest tick {:.0} us at tick {}",
+        worst.0, worst.1
+    );
     world.check_invariants().map_err(|v| format!("end: {v}"))?;
     if args.auto_fort {
         println!(
@@ -1664,18 +1681,147 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     })
 }
 
+/// Ticks per second the game runs at 1x speed, and the speed-up asked of
+/// max speed (07).
+const BASE_TICKS_PER_SECOND: f64 = 10.0;
+const MAX_SPEED_TARGET: f64 = 30.0;
+/// Atlas size of the worldgen check: 512x512 regions plus the closing edge.
+const WORLDGEN_SIZE: u32 = 513;
+
+/// One line of the `--perf` table.
+struct Check {
+    name: String,
+    value: String,
+    target: &'static str,
+    pass: bool,
+}
+
+impl Check {
+    fn new(name: String, value: String, target: &'static str, pass: bool) -> Check {
+        Check {
+            name,
+            value,
+            target,
+            pass,
+        }
+    }
+}
+
+/// Runs the 07 checks: the plain and the `--magic` soak per seed in CPU
+/// time with saves, then worldgen at 512x512 for 250 years. Prints each
+/// result against its target and fails if any misses.
+fn perf(args: &Args) -> ExitCode {
+    let mut checks = Vec::new();
+    let mut failed = false;
+    for seed in args.first_seed..args.first_seed + args.seeds {
+        for magic in [false, true] {
+            let mut run = args.clone();
+            run.magic = magic;
+            run.births |= magic;
+            run.cpu_time = true;
+            run.save_every.get_or_insert((args.ticks / 4).max(1));
+            let set = if magic { "magic" } else { "plain" };
+            match soak(seed, &run) {
+                Ok(r) => checks.extend(tick_checks(seed, set, &r)),
+                Err(e) => {
+                    println!("seed {seed} {set}: FAILED: {e}");
+                    failed = true;
+                }
+            }
+        }
+    }
+    checks.push(worldgen_check(args.first_seed));
+    println!(
+        "{:<28} {:>14}  {:<16} result",
+        "check", "measured", "07 target"
+    );
+    for c in &checks {
+        println!(
+            "{:<28} {:>14}  {:<16} {}",
+            c.name,
+            c.value,
+            c.target,
+            if c.pass { "PASS" } else { "FAIL" }
+        );
+    }
+    failed |= checks.iter().any(|c| !c.pass);
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// The tick, save, load and speed checks of one soak.
+fn tick_checks(seed: u64, set: &str, r: &Report) -> Vec<Check> {
+    let slowest = |f: fn(&Save) -> f64| r.saves.iter().map(f).fold(0.0, f64::max) / 1e6;
+    let (save_s, load_s) = (slowest(|s| s.save_us), slowest(|s| s.load_us));
+    let ticks_per_second = 1e6 / r.mean_us;
+    let speed = ticks_per_second / BASE_TICKS_PER_SECOND;
+    let name = |what: &str| format!("{set} {seed} {what}");
+    vec![
+        Check::new(
+            name("tick p99"),
+            format!("{:.2} ms", r.p99_us / 1000.0),
+            "< 4 ms",
+            r.p99_us < 4000.0,
+        ),
+        Check::new(
+            name("tick max"),
+            format!("{:.2} ms", r.max_us / 1000.0),
+            "< 16 ms",
+            r.max_us < 16_000.0,
+        ),
+        Check::new(
+            name("max speed"),
+            format!("{ticks_per_second:.0} ticks/s {speed:.0}x"),
+            ">= 30x",
+            speed >= MAX_SPEED_TARGET,
+        ),
+        Check::new(
+            name("save"),
+            format!("{save_s:.3} s"),
+            "< 2 s",
+            save_s < 2.0,
+        ),
+        Check::new(
+            name("load"),
+            format!("{load_s:.3} s"),
+            "< 2 s",
+            load_s < 2.0,
+        ),
+    ]
+}
+
+/// Generates a 512x512 world with 250 years of history, on the wall clock.
+fn worldgen_check(seed: u64) -> Check {
+    let start = Instant::now();
+    let atlas = Atlas::generate(seed, WORLDGEN_SIZE);
+    let secs = start.elapsed().as_secs_f64();
+    std::hint::black_box(&atlas);
+    Check::new(
+        format!("worldgen {WORLDGEN_SIZE} 250y"),
+        format!("{secs:.1} s"),
+        "< 60 s",
+        secs < 60.0,
+    )
+}
+
 fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--auto-fort true] [--cpu-time true] [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--auto-fort true] [--cpu-time true] [--perf true] [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }
     };
     if cfg!(debug_assertions) {
         eprintln!("note: debug build, timings are not meaningful. Use --release.");
+    }
+    if args.perf {
+        return perf(&args);
     }
     println!(
         "seed      dug   hauled      met   died  rooms  built  crafts  felled  killed  tamed  born  arrived  sunroot  dimcap  meals  brew  cured  items  stored  trees  below  open_jobs   p50_us   p99_us   max_us  hash"

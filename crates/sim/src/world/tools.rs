@@ -88,6 +88,7 @@ impl World {
     pub(super) fn assign_tools(&mut self) {
         let free = TOOLS.map(|(kind, ..)| self.free_tool(kind));
         let work = TOOLS.map(|(kind, ..)| self.tool_work(kind));
+        let mut dead: [Vec<u32>; 2] = Default::default();
         for index in 0..self.citizens.slot_count() {
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
@@ -121,15 +122,30 @@ impl World {
             if held.is_some() {
                 self.drop_tool(cid);
             }
-            self.fetch_tool(cid, kind);
+            self.fetch_tool(cid, kind, &mut dead[n]);
         }
     }
 
     /// Claims the nearest free tool of `kind` and sets off for it.
-    fn fetch_tool(&mut self, cid: CitizenId, kind: ItemKind) {
+    ///
+    /// A search that finds none and covers everything its start reaches
+    /// leaves its stamp in `dead`. A later citizen standing on a tile that
+    /// search visited would find none too, since tools are only claimed
+    /// during the pass, so it skips the search.
+    fn fetch_tool(&mut self, cid: CitizenId, kind: ItemKind, dead: &mut Vec<u32>) {
         let start = self.citizens.get(cid).expect("live").pos;
         let mut path = std::mem::take(&mut self.scratch_path);
-        let found = self.item_for(start, kind, &mut path);
+        let hopeless = dead
+            .iter()
+            .any(|&stamp| self.search.visited_by(&self.map, start, stamp));
+        let found = if hopeless {
+            None
+        } else {
+            self.item_for(start, kind, &mut path)
+        };
+        if found.is_none() && !hopeless && self.search.exhausted() {
+            dead.push(self.search.last_stamp());
+        }
         let c = self.citizens.get_mut(cid).expect("live");
         let Some((_, item)) = found else {
             self.scratch_path = path;
