@@ -1,9 +1,9 @@
 //! The hand-made code art: palette, tile shapes and creature sprites, all
 //! 32 pixels a tile. [`super::baked`] bakes these into the tiles drawn.
 
-use super::{CitizenLook, Folk, Goods, ItemLook, MechLook, Outfit, PlotLook, Rgb, TreeLook};
+use super::{CitizenLook, Folk, Goods, MechLook, Outfit, PlotLook, Rgb, TreeLook};
 use sim::{
-    CropKind, DigKind, Furniture, ItemKind, LifeStage, MaterialId, MechKind, Piece, Sex, Species,
+    CropKind, DigKind, Furniture, LifeStage, MaterialId, MechKind, Piece, Sex, Species,
     WorkshopKind, ZoneKind, material,
 };
 
@@ -32,64 +32,7 @@ const LEAVES: Rgb = [52, 118, 58];
 const LEAVES_DARK: Rgb = [34, 84, 40];
 const TRUNK: Rgb = [96, 66, 40];
 const FELL_MARK: Rgb = [236, 176, 48];
-/// 5x5 item shapes, one row per entry, high bit on the left.
-fn item_glyph(kind: ItemKind) -> [u8; 5] {
-    match kind {
-        ItemKind::Chair => [0b10000, 0b10000, 0b11111, 0b10001, 0b10001],
-        ItemKind::Table => [0b11111, 0b11111, 0b01010, 0b01010, 0b01010],
-        ItemKind::Bed => [0b00000, 0b10011, 0b11111, 0b11111, 0b10001],
-        ItemKind::Barrel => [0b01110, 0b10001, 0b11111, 0b10001, 0b01110],
-        ItemKind::Pick => [0b11111, 0b10101, 0b00100, 0b00100, 0b00100],
-        ItemKind::Mechanism => [0b01110, 0b11011, 0b10101, 0b11011, 0b01110],
-        ItemKind::Axe => [0b11010, 0b11110, 0b11010, 0b00010, 0b00010],
-        ItemKind::Stool => [0b00000, 0b11111, 0b10001, 0b10001, 0b10001],
-        ItemKind::Ladder => [0b10001, 0b11111, 0b10001, 0b11111, 0b10001],
-        ItemKind::Drum => [0b01110, 0b11111, 0b10001, 0b10001, 0b01110],
-        ItemKind::Pipe => [0b00001, 0b00010, 0b00100, 0b01000, 0b10000],
-        ItemKind::Book => [0b01110, 0b11011, 0b11011, 0b11011, 0b01110],
-        ItemKind::Sword => [0b00100, 0b00100, 0b00100, 0b11111, 0b00100],
-        ItemKind::Spear => [0b00100, 0b01110, 0b00100, 0b00100, 0b00100],
-        ItemKind::Bow => [0b01100, 0b10010, 0b10001, 0b10010, 0b01100],
-        ItemKind::Shield => [0b11111, 0b11111, 0b11111, 0b01110, 0b00100],
-        ItemKind::Helm => [0b01110, 0b11111, 0b10001, 0b10001, 0b00000],
-        ItemKind::Mail => [0b11011, 0b11111, 0b01110, 0b01110, 0b01110],
-        ItemKind::Greaves => [0b11011, 0b11011, 0b11011, 0b11011, 0b11011],
-        ItemKind::Arrow => [0b00001, 0b00010, 0b00100, 0b01000, 0b11100],
-        ItemKind::Bolt => [0b00000, 0b00100, 0b11111, 0b00100, 0b00000],
-        ItemKind::BallistaBolt => [0b00000, 0b01110, 0b11111, 0b01110, 0b00000],
-    }
-}
-
-/// An item is its shape, drawn two pixels to a dot, in its material's
-/// colour on a dark plate in the middle of the tile, with a block in the
-/// corner when more lie under it.
-pub(super) fn item_pixel(look: ItemLook, px: i32, py: i32) -> Option<Rgb> {
-    let color = goods_color(look.material);
-    if look.more && (23..=27).contains(&px) && (23..=27).contains(&py) {
-        let edge = px == 23 || py == 23 || px == 27 || py == 27;
-        return Some(if edge { GOODS_EDGE } else { color });
-    }
-    if !(9..=22).contains(&px) || !(9..=22).contains(&py) {
-        return None;
-    }
-    let dot = |x: i32, y: i32| {
-        let (dx, dy) = ((x - 11).div_euclid(2), (y - 11).div_euclid(2));
-        (0..5).contains(&dx)
-            && (0..5).contains(&dy)
-            && item_glyph(look.kind)[dy as usize] >> (4 - dx) & 1 == 1
-    };
-    Some(if dot(px, py) {
-        if !dot(px, py - 1) || !dot(px - 1, py) {
-            scale(color, 1.18)
-        } else {
-            color
-        }
-    } else if dot(px - 1, py - 1) {
-        scale(GOODS_EDGE, 2.2)
-    } else {
-        GOODS_EDGE
-    })
-}
+pub(super) use super::item_art::item_pixel;
 
 /// Top-left corners of the goods blocks, filled in this order.
 const GOODS_SLOTS: [(i32, i32); 4] = [(18, 18), (6, 18), (18, 6), (6, 6)];
@@ -1619,28 +1562,6 @@ mod tests {
             brightness(near) < brightness(far) * 8 / 10,
             "{near:?} against {far:?}"
         );
-    }
-
-    #[test]
-    fn items_draw_their_shape_in_their_material_and_a_dot_for_more() {
-        let chair = ItemLook {
-            kind: ItemKind::Chair,
-            material: material::WOOD,
-            more: false,
-        };
-        let wood = goods_color(material::WOOD);
-        assert_eq!(item_pixel(chair, 12, 12), Some(wood));
-        assert_eq!(item_pixel(chair, 14, 11), Some(GOODS_EDGE));
-        assert_eq!(item_pixel(chair, 9, 9), Some(GOODS_EDGE));
-        assert_eq!(item_pixel(chair, 25, 25), None);
-        let pile = ItemLook {
-            more: true,
-            ..chair
-        };
-        assert_eq!(item_pixel(pile, 25, 25), Some(wood));
-        let shapes: std::collections::BTreeSet<_> =
-            ItemKind::ALL.into_iter().map(item_glyph).collect();
-        assert_eq!(shapes.len(), ItemKind::ALL.len());
     }
 
     fn mark(kind: DigKind) -> Mark {

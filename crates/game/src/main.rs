@@ -26,7 +26,7 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseSc
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use motion::Glide;
+use motion::{Crowd, Depth, Glide, Who};
 use render::{CitizenLook, Goods, ItemLook, Mark, Outfit, PlantLook, PlotLook, TILE, TreeLook};
 use sim::{
     AnimalId, AnimalOrder, Area, BUILD_TICKS, CHUNK, CitizenId, Command, CropKind, DigKind,
@@ -5424,10 +5424,13 @@ fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
     );
     let items = world.item_tiles().iter().filter_map(|(&p, ids)| {
         let item = world.items().get(*ids.first()?)?;
+        let mut below = ids[1..].iter().filter_map(|&id| world.items().get(id));
         let look = ItemLook {
             kind: item.kind,
             material: item.material,
-            more: ids.len() > 1,
+            quality: item.quality,
+            below: [0; 2].map(|_| below.next().map(|i| (i.kind, i.material))),
+            more: ids.len() > 3,
         };
         Some((p, look))
     });
@@ -5577,7 +5580,11 @@ fn sync_citizens(
     let size = world.map().size();
     let now = sim_time(&sim);
     let mut glides = BTreeMap::new();
-    let spot = |p: Pos, id: CitizenId| motion::spot(render::tile_center(size, p.x, p.y), id);
+    let crowd = Crowd::of(world);
+    let depth = Depth::new(size);
+    let spot = |p: Pos, id: CitizenId| {
+        crowd.spot(render::tile_center(size, p.x, p.y), p, Who::citizen(id))
+    };
     for (entity, id, mut glide, ..) in &mut sprites {
         let Some(citizen) = world.citizens().get(id.0) else {
             commands.entity(entity).despawn();
@@ -5591,26 +5598,30 @@ fn sync_citizens(
     // carrier's current animation even if its entity is visited first.
     let pose = |id, p, stage, glide: Glide| {
         if stage == LifeStage::Baby {
-            if let Some(carrier) = world.baby_carrier(id) {
-                let at = world.citizens().get(carrier).expect("carrier is live").pos;
+            if let Some(carrying) = world.baby_carrier(id) {
+                let at = world.citizens().get(carrying).expect("carrier is live").pos;
                 let carrier = glides
-                    .get(&carrier)
+                    .get(&carrying)
                     .copied()
-                    .unwrap_or_else(|| Glide::standing(at, spot(at, carrier)));
+                    .unwrap_or_else(|| Glide::standing(at, spot(at, carrying)));
                 let offset = Vec2::new(if carrier.facing_left { -7.0 } else { 7.0 }, 0.0);
-                return (
-                    carrier.drawn(now).extend(11.0) + offset.extend(0.0),
-                    carrier.facing_left,
-                    at.z,
-                );
+                let held = carrier.drawn(now);
+                let z = depth.above(depth.of(held.y, Who::citizen(carrying)));
+                return ((held + offset).extend(z), carrier.facing_left, at.z);
             }
+            let drawn = glide.drawn(now) - Vec2::Y * 7.0;
             return (
-                (glide.drawn(now) - Vec2::Y * 7.0).extend(10.0),
+                drawn.extend(depth.of(drawn.y, Who::citizen(id))),
                 glide.facing_left,
                 p,
             );
         }
-        (glide.drawn(now).extend(10.0), glide.facing_left, p)
+        let drawn = glide.drawn(now);
+        (
+            drawn.extend(depth.of(drawn.y, Who::citizen(id))),
+            glide.facing_left,
+            p,
+        )
     };
     let mut selected = None;
     for (_, id, glide, mut sprite, mut transform, mut visibility) in &mut sprites {
@@ -5677,6 +5688,9 @@ fn sync_animals(
 ) {
     let size = sim.world.map().size();
     let now = sim_time(&sim);
+    let crowd = Crowd::of(&sim.world);
+    let depth = Depth::new(size);
+    let at_depth = |at: Vec2, who| at.extend(depth.of(at.y, who));
     let mut seen = Vec::with_capacity(sim.world.animals().len());
     for (entity, id, mut glide, mut sprite, mut transform, mut visibility) in &mut sprites {
         let Some(animal) = sim.world.animals().get(id.0) else {
@@ -5695,19 +5709,19 @@ fn sync_animals(
             habits.walk_ticks
         };
         let p = animal.pos;
-        let to = motion::spot(render::tile_center(size, p.x, p.y), id.0);
+        let to = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::animal(id.0));
         glide.follow(p, to, now, ticks as f32);
-        transform.translation = glide.drawn(now).extend(9.0);
+        transform.translation = at_depth(glide.drawn(now), Who::animal(id.0));
         sprite.flip_x = glide.facing_left;
         *visibility = seen_on(p, &view, sim.world.map());
     }
     for (id, animal) in sim.world.animals().iter() {
         if !seen.contains(&id) {
             let p = animal.pos;
-            let at = motion::spot(render::tile_center(size, p.x, p.y), id);
+            let at = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::animal(id));
             commands.spawn((
                 creature(looks.animal(animal.species, animal.tame()), 0.9),
-                Transform::from_translation(at.extend(9.0)),
+                Transform::from_translation(at_depth(at, Who::animal(id))),
                 seen_on(p, &view, sim.world.map()),
                 Glide::standing(p, at),
                 AnimalSprite(id),
@@ -5733,6 +5747,9 @@ fn sync_raiders(
     let world = &sim.world;
     let size = world.map().size();
     let now = sim_time(&sim);
+    let crowd = Crowd::of(world);
+    let depth = Depth::new(size);
+    let at_depth = |at: Vec2, who| at.extend(depth.of(at.y, who));
     let look_of = |person| {
         let p = world.people().get(person);
         looks.raiders[&raider_look(p.folk, p.sex)].clone()
@@ -5745,9 +5762,9 @@ fn sync_raiders(
         };
         seen.push(id.0);
         let p = raider.pos;
-        let to = motion::spot(render::tile_center(size, p.x, p.y), id.0);
+        let to = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::raider(id.0));
         glide.follow(p, to, now, MOVE_TICKS as f32);
-        transform.translation = glide.drawn(now).extend(9.0);
+        transform.translation = at_depth(glide.drawn(now), Who::raider(id.0));
         sprite.flip_x = glide.facing_left;
         sprite.color = if raider.body.hurt() {
             Color::srgb(1.0, 0.6, 0.6)
@@ -5761,10 +5778,10 @@ fn sync_raiders(
     for (id, raider) in world.raiders().iter() {
         if !seen.contains(&id) {
             let p = raider.pos;
-            let at = motion::spot(render::tile_center(size, p.x, p.y), id);
+            let at = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::raider(id));
             commands.spawn((
                 creature(look_of(raider.person), 0.9),
-                Transform::from_translation(at.extend(9.0)),
+                Transform::from_translation(at_depth(at, Who::raider(id))),
                 visible_on(p.z, &view),
                 Glide::standing(p, at),
                 RaiderSprite(id),
@@ -5793,6 +5810,14 @@ fn sync_monsters(
 ) {
     let world = &sim.world;
     let size = world.map().size();
+    let crowd = Crowd::of(world);
+    let depth = Depth::new(size);
+    let place = |m: &sim::Monster| {
+        let (x, y) = render::tile_center(size, m.pos.x, m.pos.y);
+        let who = Who::monster(m.id);
+        let at = Vec2::new(x, y) + crowd.slot(m.pos, who).unwrap_or(Vec2::ZERO);
+        at.extend(depth.of(at.y, who))
+    };
     let mut seen = Vec::new();
     for (entity, id, mut transform, mut visibility) in &mut sprites {
         let Some(m) = world.monsters().iter().find(|m| m.id == id.0) else {
@@ -5800,16 +5825,14 @@ fn sync_monsters(
             continue;
         };
         seen.push(id.0);
-        let (x, y) = render::tile_center(size, m.pos.x, m.pos.y);
-        transform.translation = Vec3::new(x, y, 9.0);
+        transform.translation = place(m);
         *visibility = visible_on(m.pos.z, &view);
     }
     for m in world.monsters().iter().filter(|m| !seen.contains(&m.id)) {
         let (color, scale) = monster_look(m);
-        let (x, y) = render::tile_center(size, m.pos.x, m.pos.y);
         commands.spawn((
             Sprite::from_color(color, Vec2::splat(TILE as f32 * scale)),
-            Transform::from_translation(Vec3::new(x, y, 9.0)),
+            Transform::from_translation(place(m)),
             visible_on(m.pos.z, &view),
             MonsterSprite(m.id),
         ));
@@ -8693,7 +8716,7 @@ mod tests {
         assert_eq!(world.get::<Sprite>(baby_entity).unwrap().image, baby_image);
 
         let from = p.offset(1, 0, 0);
-        let spot = |p: Pos| motion::spot(render::tile_center(size, p.x, p.y), mother);
+        let spot = |p: Pos| motion::spot(render::tile_center(size, p.x, p.y), Who::citizen(mother));
         let mut walking = Glide::standing(from, spot(from));
         walking.follow(p, spot(p), 0.0, MOVE_TICKS as f32);
         *world.get_mut::<Glide>(mother_entity).unwrap() = walking;
@@ -8703,7 +8726,11 @@ mod tests {
         let world = app.world_mut();
         let mother_at = world.get::<Transform>(mother_entity).unwrap().translation;
         let baby_at = world.get::<Transform>(baby_entity).unwrap().translation;
-        assert_eq!(baby_at, mother_at + Vec3::new(-7.0, 0.0, 1.0));
+        assert_eq!(
+            baby_at.truncate(),
+            mother_at.truncate() + Vec2::new(-7.0, 0.0)
+        );
+        assert!(baby_at.z > mother_at.z);
         assert!(world.get::<Sprite>(baby_entity).unwrap().flip_x);
 
         let sim = &mut *world.resource_mut::<Sim>();

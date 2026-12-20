@@ -4,6 +4,7 @@
 
 mod baked;
 mod flora;
+mod item_art;
 mod pixel;
 
 pub use baked::Baked;
@@ -212,11 +213,14 @@ pub struct MechLook {
     pub facing: u8,
 }
 
-/// The first item lying on a tile, and whether more lie under it.
+/// The top item lying on a tile, up to two more below it (drawn as a small
+/// stack), and whether still more lie under those.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ItemLook {
     pub kind: ItemKind,
     pub material: MaterialId,
+    pub quality: sim::Quality,
+    pub below: [Option<(ItemKind, MaterialId)>; 2],
     pub more: bool,
 }
 

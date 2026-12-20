@@ -4,7 +4,8 @@
 
 use crate::render::TILE;
 use bevy::prelude::*;
-use sim::Pos;
+use sim::{Pos, World};
+use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
 /// Steps longer than this many tiles (a load, being pushed aside by a
@@ -41,7 +42,7 @@ impl Glide {
     /// Starts gliding to `tile`, drawn at `to`, if the creature moved
     /// there. A step taken mid-glide starts from where it is drawn now.
     pub fn follow(&mut self, tile: Pos, to: Vec2, now: f32, ticks: f32) {
-        if tile == self.tile {
+        if tile == self.tile && to == self.to {
             return;
         }
         let far = tile.z != self.tile.z
@@ -78,6 +79,142 @@ impl Glide {
             (t * std::f32::consts::PI).sin() * BOB
         };
         self.at(now) + Vec2::new(0.0, bob)
+    }
+}
+
+/// Which creature, across every kind that stands on the map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Who(u8, u32);
+
+impl Who {
+    pub fn citizen(id: sim::CitizenId) -> Who {
+        Who(0, id.index())
+    }
+    pub fn animal(id: sim::AnimalId) -> Who {
+        Who(1, id.index())
+    }
+    pub fn raider(id: sim::RaiderId) -> Who {
+        Who(2, id.index())
+    }
+    pub fn monster(id: u32) -> Who {
+        Who(3, id)
+    }
+}
+
+/// Who stands on each tile, so a crowd can be fanned out instead of piled
+/// on one spot.
+pub struct Crowd(BTreeMap<Pos, Vec<Who>>);
+
+impl Crowd {
+    pub fn of(world: &World) -> Crowd {
+        let mut tiles: BTreeMap<Pos, Vec<Who>> = BTreeMap::new();
+        let mut add = |p: Pos, who: Who| tiles.entry(p).or_default().push(who);
+        for (id, c) in world.citizens().iter() {
+            if world.baby_carrier(id).is_none() {
+                add(c.pos, Who::citizen(id));
+            }
+        }
+        for (id, a) in world.animals().iter() {
+            add(a.pos, Who::animal(id));
+        }
+        for (id, r) in world.raiders().iter() {
+            add(r.pos, Who::raider(id));
+        }
+        for m in world.monsters() {
+            add(m.pos, Who::monster(m.id));
+        }
+        for list in tiles.values_mut() {
+            list.sort();
+        }
+        Crowd(tiles)
+    }
+
+    /// Where `who` stands on tile `p`: the pattern slot when others share
+    /// the tile, nothing otherwise.
+    pub fn slot(&self, p: Pos, who: Who) -> Option<Vec2> {
+        let list = self.0.get(&p).filter(|l| l.len() > 1)?;
+        let index = list.iter().position(|&w| w == who)?;
+        Some(fan(list.len(), index))
+    }
+
+    /// Where to draw `who` on tile `p`: its slot in a crowd, else a fixed
+    /// spot near the centre.
+    pub fn spot(&self, center: (f32, f32), p: Pos, who: Who) -> Vec2 {
+        match self.slot(p, who) {
+            Some(offset) => Vec2::new(center.0, center.1) + offset,
+            None => spot(center, who),
+        }
+    }
+}
+
+/// Most slots in the pattern; a bigger crowd shares the last ones.
+const MAX_SLOTS: usize = 9;
+
+/// Offset of slot `index` of `count` on a tile: two side by side, three
+/// as a triangle, more as a grid up to three wide.
+pub fn fan(count: usize, index: usize) -> Vec2 {
+    let t = TILE as f32;
+    let (dx, dy) = (t * 0.25, t * 0.2);
+    let index = index.min(MAX_SLOTS - 1);
+    match count.min(MAX_SLOTS) {
+        0 | 1 => Vec2::ZERO,
+        2 => Vec2::new(if index == 0 { -dx } else { dx }, 0.0),
+        3 => match index {
+            0 => Vec2::new(-dx, -dy / 2.0),
+            1 => Vec2::new(dx, -dy / 2.0),
+            _ => Vec2::new(0.0, dy),
+        },
+        n => {
+            let cols = if n == 4 { 2 } else { 3 };
+            let rows = n.div_ceil(cols);
+            let (col, row) = (index % cols, index / cols);
+            Vec2::new(
+                (col as f32 - (cols - 1) as f32 / 2.0) * dx,
+                ((rows - 1) as f32 / 2.0 - row as f32) * dy,
+            )
+        }
+    }
+}
+
+/// Draw depth of creatures. Lower on screen is in front; two at the same
+/// height are told apart by who they are, so they never trade places from
+/// one frame to the next. The band sits above items and furniture (7) and
+/// the selection marker (9), below nothing else in the world.
+pub struct Depth {
+    bottom: f32,
+    span: f32,
+}
+
+const DEPTH_BASE: f32 = 9.1;
+const DEPTH_BAND: f32 = 0.8;
+/// Tie-break slots inside one height step.
+const TIE_SLOTS: u32 = 16;
+
+impl Depth {
+    pub fn new(map_size: (i32, i32, i32)) -> Depth {
+        let height = (map_size.1 * TILE) as f32 + 4.0 * TILE as f32;
+        Depth {
+            bottom: -height / 2.0,
+            span: height,
+        }
+    }
+
+    fn step(&self) -> f32 {
+        DEPTH_BAND / self.span
+    }
+
+    /// Depth of `who` drawn at height `y`.
+    pub fn of(&self, y: f32, who: Who) -> f32 {
+        let up = ((y - self.bottom) / self.span).clamp(0.0, 1.0);
+        let tie = (who.1.wrapping_mul(7).wrapping_add(u32::from(who.0) * 3)) % TIE_SLOTS;
+        DEPTH_BASE
+            + DEPTH_BAND * (1.0 - up)
+            + self.step() * (tie as f32 + 0.5) / (TIE_SLOTS as f32 * 2.0)
+    }
+
+    /// In front of something drawn at `z`, but behind anyone lower down.
+    pub fn above(&self, z: f32) -> f32 {
+        z + self.step() * 0.5
     }
 }
 
