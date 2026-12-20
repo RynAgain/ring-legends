@@ -929,3 +929,57 @@ mod auto_parts {
         assert_eq!(a, b);
     }
 }
+
+mod governor_caps {
+    use super::*;
+
+    #[test]
+    fn the_log_keeps_only_the_newest_thirty_and_a_part_does_at_most_its_daily_cap() {
+        let mut w = colony(24);
+        full_auto(&mut w);
+        let mut did = 0usize;
+        let mut worst_day = 0usize;
+        for _day in 0..160 {
+            let mut today = 0usize;
+            for _ in 0..DAY_TICKS {
+                w.step();
+                today += w
+                    .events()
+                    .iter()
+                    .filter(|e| matches!(e, sim::Event::AutoDid { .. }))
+                    .count();
+            }
+            did += today;
+            worst_day = worst_day.max(today);
+        }
+        w.check_invariants().unwrap();
+        assert!(
+            did > sim::AUTO_LOG_CAP,
+            "the run did {did}, too few to fill the log"
+        );
+        assert_eq!(w.auto_log().count(), sim::AUTO_LOG_CAP);
+        let parts = AutoPart::ALL.len();
+        assert!(worst_day <= 3 * parts, "a day did {worst_day}");
+    }
+
+    #[test]
+    fn one_part_at_level_three_never_beats_its_daily_cap() {
+        for part in [AutoPart::Jobs, AutoPart::Zones, AutoPart::Layout] {
+            let mut w = colony(24);
+            w.submit(Command::SetAutoLevel { part, level: 3 });
+            let cap = usize::from(w.auto_caps(part).per_day);
+            for day in 0..60 {
+                let mut today = 0;
+                for _ in 0..DAY_TICKS {
+                    w.step();
+                    today += w
+                        .events()
+                        .iter()
+                        .filter(|e| matches!(e, sim::Event::AutoDid { .. }))
+                        .count();
+                }
+                assert!(today <= cap, "{part:?} day {day}: {today} over {cap}");
+            }
+        }
+    }
+}
