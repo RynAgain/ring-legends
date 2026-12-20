@@ -44,7 +44,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{Area, DigKind, Furniture, Pos, WorkshopKind, ZoneKind};
+use crate::{Area, DigKind, Furniture, Map, Pos, Shape, WorkshopKind, ZoneKind, material};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Cell {
@@ -128,6 +128,44 @@ impl Cell {
     fn has_piece(&self) -> bool {
         self.furniture.is_some() && self.grid_bed().is_none()
     }
+}
+
+/// Why the cell cannot do its work at `p`: it is off the map, unexplored,
+/// its dig does not apply, or a later layer has no ground. `None` when it
+/// fits. A cell with a dig only needs the dig, as the layers after it wait.
+pub fn misfit(map: &Map, p: Pos, cell: &Cell) -> Option<&'static str> {
+    let Some(tile) = map.get(p) else {
+        return Some("Off the map");
+    };
+    if let Some(kind) = cell.dig {
+        let done = match kind {
+            DigKind::Floor | DigKind::Remove => Shape::Floor,
+            DigKind::Stair => Shape::Stair,
+            DigKind::Channel => Shape::Open,
+            DigKind::Ramp => Shape::Ramp,
+        };
+        let ok = kind.can_dig(tile.shape()) || tile.shape() == done;
+        return (!ok).then_some("Cannot dig here");
+    }
+    let builds = cell.furniture.is_some() || cell.wall || cell.door;
+    if builds && tile.shape() != Shape::Floor {
+        return Some("Needs a floor");
+    }
+    if cell.stockpile && !tile.walkable() {
+        return Some("Needs a floor to store on");
+    }
+    if cell.floor && !matches!(tile.shape(), Shape::Open | Shape::Liquid) {
+        return Some("Needs open space");
+    }
+    if cell.replace && !matches!(tile.shape(), Shape::Wall | Shape::Floor) {
+        return Some("Nothing to replace");
+    }
+    let stone =
+        matches!(tile.shape(), Shape::Wall | Shape::Floor) && material::is_rock(tile.material());
+    if (cell.engrave || cell.smooth) && !stone {
+        return Some("Needs bare stone");
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

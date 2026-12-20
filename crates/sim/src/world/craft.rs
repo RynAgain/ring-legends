@@ -489,7 +489,7 @@ impl World {
         })
     }
 
-    fn tiles_near(&self, p: Pos) -> Vec<Pos> {
+    pub(super) fn tiles_near(&self, p: Pos) -> Vec<Pos> {
         let mut near = Vec::new();
         for dy in -BENCH_REACH..=BENCH_REACH {
             for dx in -BENCH_REACH..=BENCH_REACH {
