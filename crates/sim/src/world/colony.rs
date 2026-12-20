@@ -156,6 +156,7 @@ impl World {
             feelings: Feelings::default(),
             bonds: Bonds::default(),
             jail: None,
+            strain: Default::default(),
         });
         self.spawned += 1;
         self.reach_version += 1;

@@ -490,6 +490,9 @@ pub struct WorldMap {
     /// Biome of each region, row by row, for what a town trades.
     biomes: Vec<Biome>,
     pub site: (u32, u32),
+    /// Ley strength and corruption of the colony's region, 0 to 100.
+    pub ley: u8,
+    pub corruption: u8,
     /// Days from the colony to each settlement, reckoned at founding.
     pub days_away: Vec<Option<u32>>,
     pub factions: Vec<Faction>,
@@ -547,6 +550,8 @@ impl WorldMap {
             biomes: atlas.regions().iter().map(|r| r.biome).collect(),
             settlements: atlas.settlements.clone(),
             site,
+            ley: atlas.get(site.0, site.1).ley,
+            corruption: atlas.get(site.0, site.1).corruption,
             days_away: Vec::new(),
             factions: atlas.factions.clone(),
             relations: atlas.relations.clone(),

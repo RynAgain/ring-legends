@@ -1317,8 +1317,18 @@ pub(crate) fn arcane_lines(world: &World, c: &Citizen) -> String {
         return String::new();
     }
     let mut text = format!("\nArcane aptitude, skill {}", c.skills.arcane());
+    let charge = world.charge();
+    let strain = c.strain.level;
+    text.push_str(&format!(
+        "\nStrain {strain}/{}, injury risk {}%. Charge {}/{}",
+        sim::MAX_STRAIN,
+        sim::injury_percent(strain),
+        charge.now,
+        charge.size
+    ));
     for (school, name) in sim::SchoolId::ALL.iter().zip(SCHOOL_NAMES) {
-        let blocks = sim::cast_blocks(&c.skills, true, *school);
+        let mut blocks = sim::cast_blocks(&c.skills, true, *school);
+        blocks.extend(sim::limit_blocks(charge.now, strain));
         let words: Vec<String> = blocks.iter().map(|&b| block_words(b)).collect();
         let state = if words.is_empty() {
             "can cast".to_owned()
@@ -1335,6 +1345,8 @@ const SCHOOL_NAMES: [&str; 4] = ["Embers", "Deepstone", "Wardings", "Rot"];
 fn block_words(block: sim::CastBlock) -> String {
     match block {
         sim::CastBlock::NoAptitude => "no aptitude".to_owned(),
+        sim::CastBlock::NoCharge => "no charge".to_owned(),
+        sim::CastBlock::TooStrained => "too strained".to_owned(),
         sim::CastBlock::NoArcaneSkill => "needs Arcane 1".to_owned(),
         sim::CastBlock::Foundation { best, have, need } => {
             format!("needs {} {need} (has {have})", sim::trade(best))
