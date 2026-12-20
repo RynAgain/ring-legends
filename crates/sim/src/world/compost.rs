@@ -849,7 +849,7 @@ mod tests {
     }
 
     fn practiced(w: &World, id: CitizenId, labor: Labors, base: &crate::Citizen) -> bool {
-        let mut want = base.skills.clone();
+        let mut want = base.skills;
         want.practice(labor);
         w.citizens.get(id).unwrap().skills.hash_word() == want.hash_word()
     }

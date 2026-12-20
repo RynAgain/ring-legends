@@ -391,7 +391,9 @@ mod tests {
         }
     }
 
-    fn golden_luck() -> Vec<(Vec<i32>, Vec<i32>, [Option<usize>; 2])> {
+    type LuckRow = (Vec<i32>, Vec<i32>, [Option<usize>; 2]);
+
+    fn golden_luck() -> Vec<LuckRow> {
         vec![
             (
                 vec![4, 0, -4, -3, 2, 4, -1, 2],

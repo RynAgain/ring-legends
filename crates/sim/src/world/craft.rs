@@ -1423,7 +1423,7 @@ mod tests {
         assert_eq!(w.furniture.len(), 9);
         w.workshops.get_mut(&p).unwrap().held = 1;
         w.drop_workshop(p);
-        assert!(w.furniture.get(&at(11, 5)).is_none());
+        assert!(!w.furniture.contains_key(&at(11, 5)));
         assert_eq!(w.piles[&p].amount, 1);
     }
 
