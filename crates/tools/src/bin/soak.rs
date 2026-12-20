@@ -831,15 +831,13 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 .min()
                 .map(|(_, site)| site)
         } else {
-            sites
-                .filter(|&(x, y)| {
-                    atlas.can_settle(x, y)
-                        && WorldMap::new(&atlas, (x, y))
-                            .days_away
-                            .iter()
-                            .any(Option::is_some)
-                })
-                .next()
+            sites.into_iter().find(|&(x, y)| {
+                atlas.can_settle(x, y)
+                    && WorldMap::new(&atlas, (x, y))
+                        .days_away
+                        .iter()
+                        .any(Option::is_some)
+            })
         }
         .expect("a site a town can reach");
         let party = atlas

@@ -140,7 +140,7 @@ mod mission {
                 w.mission_blocked(0, town, MissionKind::Rescue),
                 Some("Holds no captive")
             );
-            let year = a.years as i32;
+            let year = a.years;
             let Some(captive) = (0..a.people.len() as sim::PersonId).find(|&p| {
                 let person = a.people.get(p);
                 person.alive() && person.stage(year) == sim::LifeStage::Child

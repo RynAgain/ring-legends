@@ -1576,6 +1576,36 @@ mod mutation_gaps {
     }
 
     #[test]
+    fn a_world_loaded_between_power_reads_keeps_the_supply_it_had() {
+        let mut w = scene(0, 0);
+        put(&mut w, at(M + 2, M + 2), Furniture::Treadmill);
+        put(&mut w, at(M + 3, M + 2), Furniture::Axle);
+        w.submit(Command::SpawnTame {
+            at: at(M + 2, M + 3),
+            species: crate::Species::Tuskhog,
+        });
+        w.apply_pending();
+        let id = w.animals.iter().map(|(id, _)| id).next().unwrap();
+        for _ in 0..12 {
+            w.animals.get_mut(id).unwrap().pos = at(M + 2, M + 3);
+            w.step();
+        }
+        while w.tick % 10 != 6 {
+            w.step();
+        }
+        let before = w.power_info(at(M + 2, M + 2)).unwrap().supply;
+        assert!(before > 0);
+        w.animals.get_mut(id).unwrap().pos = at(M + 2, M + 6);
+        let mut back = World::load_bytes(&w.save_bytes()).unwrap();
+        assert_eq!(back.power_info(at(M + 2, M + 2)).unwrap().supply, before);
+        for _ in 0..30 {
+            w.step();
+            back.step();
+            assert_eq!(w.state_hash(), back.state_hash());
+        }
+    }
+
+    #[test]
     fn a_stack_the_stockpile_only_half_takes_keeps_the_rest_on_the_belt() {
         let mut w = yard(0);
         let area = Area::new(at(6, 6), at(7, 7));
@@ -1620,7 +1650,7 @@ mod mutation_gaps {
         let mut landed = None;
         for t in 1..=40 {
             w.step();
-            if landed.is_none() && w.piles.get(&below).is_some() {
+            if landed.is_none() && w.piles.contains_key(&below) {
                 landed = Some(t);
             }
         }

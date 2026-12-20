@@ -209,6 +209,12 @@ impl World {
 
     /// Re-reads supply and demand of every network.
     pub(super) fn run_power(&mut self) {
+        self.read_power(false);
+    }
+
+    /// Reads the networks. `loaded` takes the sources' output from the
+    /// saved read rather than from the world as it is now.
+    pub(super) fn read_power(&mut self, loaded: bool) {
         if self.furniture.is_empty() {
             return;
         }
@@ -235,7 +241,10 @@ impl World {
                         net.demand += f.load_units();
                     }
                     Some(f) if f.power_role() == Some(PowerRole::Source) => {
-                        let (units, why) = self.source_output(f, p, &fed);
+                        let (mut units, why) = self.source_output(f, p, &fed);
+                        if loaded && let Some(&saved) = self.power_units.get(&p) {
+                            units = saved;
+                        }
                         net.supply += units;
                         gives.insert(p, (units, why));
                     }
@@ -246,6 +255,7 @@ impl World {
             net.supply -= net.lost;
         }
         self.power.nets = nets;
+        self.power_units = gives.iter().map(|(&p, &(u, _))| (p, u)).collect();
         self.power.gives = gives;
     }
 
