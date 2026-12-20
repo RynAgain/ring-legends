@@ -67,11 +67,15 @@ jobs:
 
   mutants:
     runs-on: ubuntu-latest
+    # 8 shards ran out of the 6 h job limit (~1.5-2.4 min per mutant).
+    # 32 shards is ~64 mutants each (~3 min each: build + tests); the cap turns a slow shard into a
+    # visible failure instead of a silent cancel.
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
-    name: mutants (${{ matrix.shard }}/8)
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
+    name: mutants (${{ matrix.shard }}/32)
     steps:
       - uses: actions/checkout@v4
         with:
@@ -88,7 +92,7 @@ jobs:
           base=$(git describe --tags --abbrev=0 2>/dev/null || git rev-list --max-parents=0 HEAD)
           git diff "$base"..HEAD -- crates/sim > changes.diff
           if [ ! -s changes.diff ]; then echo "No sim changes since $base"; exit 0; fi
-          cargo mutants --package sim --in-diff changes.diff --shard ${{ matrix.shard }}/8 --no-shuffle --timeout-multiplier 3 -vV
+          cargo mutants --package sim --in-diff changes.diff --shard ${{ matrix.shard }}/32 --no-shuffle --timeout-multiplier 3 -vV
       - uses: actions/upload-artifact@v4
         if: always()
         with:
