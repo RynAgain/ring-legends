@@ -152,6 +152,8 @@ impl World {
             no_housing: false,
             burn: 0,
             climb: None,
+            tool: None,
+            skipped: None,
             perch: None,
             feelings: Feelings::default(),
             bonds: Bonds::default(),

@@ -75,6 +75,7 @@ mod tavern;
 mod testkit;
 mod threats;
 mod tombs;
+mod tools;
 mod trade;
 mod traps;
 mod travel;
@@ -211,6 +212,7 @@ pub use squads::{
     kinds_for, slot_name,
 };
 pub use tavern::{NOTABLE_SCORE, REVEL_EVERY, REVEL_TICKS, Revel, Revelry, Show};
+pub use tools::{Skipped, Tool};
 pub use trees::{
     CROWDED, FELL_TICKS, FELL_TRIPS_PER_PASS, Fell, GROW_PERIOD, GROWN_AT, SAPLING_WOOD,
     SEED_RANGE, SPROUT_TRIES, TREE_WOOD, Tree,
@@ -325,6 +327,10 @@ pub struct Citizen {
     /// The stool or ladder they fetch, carry or stand on to reach work
     /// above. It goes with a dig job or a build.
     pub climb: Option<Climb>,
+    /// The pick or axe they fetch or hold for their labor; see [`tools`].
+    pub tool: Option<Tool>,
+    /// Work they passed over, and why; see [`tools`].
+    pub skipped: Option<Skipped>,
     /// Up a tree, to pick fruit, to fell it from above or to hide from
     /// raiders.
     pub perch: Option<Perch>,
@@ -379,6 +385,7 @@ impl Citizen {
             && self.pull.is_none()
             && self.envoy.is_none()
             && self.climb.is_none()
+            && self.tool.is_none_or(|t| t.held)
             && self.perch.is_none()
             && self.care.is_none()
             && self.jail.is_none()
@@ -398,6 +405,7 @@ impl Citizen {
                 .and_then(|c| c.barrel)
                 .map(|f| (f.item, f.carrying)))
             .or(self.climb.map(|c| (c.item, c.carrying)))
+            .or(self.tool.map(|t| (t.item, t.held)))
             .or(self.crew.and_then(|k| k.item).map(|i| (i, false)))
     }
 }
@@ -1521,6 +1529,7 @@ impl World {
         self.advance_stairwells();
         self.assign_pulls();
         self.assign_loaders();
+        self.assign_tools();
         for level in self.priority_rounds() {
             self.labor_round = level;
             self.assign_jobs();
@@ -1596,7 +1605,10 @@ impl World {
                 continue;
             };
             let citizen = self.citizens.get(cid).expect("id_at returns live ids");
-            if !citizen.idle() || !self.takes(citizen, Labors::MINING) {
+            if !citizen.idle()
+                || !self.takes(citizen, Labors::MINING)
+                || !self.holds(cid, ItemKind::Pick)
+            {
                 continue;
             }
             let start = citizen.pos;
@@ -1760,6 +1772,10 @@ impl World {
                 continue;
             }
             let citizen = self.citizens.get(cid).expect("live");
+            if citizen.tool.is_some_and(|t| !t.held) {
+                self.work_tool(cid);
+                continue;
+            }
             if citizen.climb.is_some() && self.work_climb(cid) {
                 continue;
             }
@@ -2862,6 +2878,12 @@ impl World {
                     u64::from(k.item.index()) << 2 | u64::from(k.carrying) << 1 | u64::from(k.up),
                 );
                 h.pos(k.spot);
+            }
+            if let Some(t) = c.tool {
+                h.write(u64::from(t.item.index()) << 1 | u64::from(t.held));
+            }
+            if let Some(s) = c.skipped {
+                h.write(s as u64 + 1);
             }
             if let Some(q) = c.build.and_then(|b| b.up) {
                 h.pos(q);

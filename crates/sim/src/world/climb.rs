@@ -237,7 +237,7 @@ impl World {
             return;
         }
         self.citizens.get_mut(cid).expect("live").climb = None;
-        if !self.carry_to_stockpile(cid, climb.item) {
+        if !self.carry_to_stockpile(cid, climb.item, false) {
             self.release_item(climb.item, self.citizens.get(cid).expect("live").pos, false);
         }
     }
@@ -330,8 +330,14 @@ impl World {
     }
 
     /// Sends the citizen carrying `item` to the nearest stockpile tile
-    /// with room. False when there is none, and nothing changes.
-    fn carry_to_stockpile(&mut self, cid: CitizenId, item: ItemId) -> bool {
+    /// with room. False when there is none, and nothing changes. An item
+    /// already `lifted` is in hand, off the ground.
+    pub(super) fn carry_to_stockpile(
+        &mut self,
+        cid: CitizenId,
+        item: ItemId,
+        lifted: bool,
+    ) -> bool {
         let at = self.citizens.get(cid).expect("live").pos;
         let mut path = std::mem::take(&mut self.scratch_path);
         let (stockpile, item_at, bound) = (&self.stockpile, &self.item_at, &self.items_bound);
@@ -342,7 +348,9 @@ impl World {
             self.scratch_path = path;
             return false;
         };
-        self.lift_item(item);
+        if !lifted {
+            self.lift_item(item);
+        }
         *self.items_bound.entry(to).or_default() += 1;
         let citizen = self.citizens.get_mut(cid).expect("live");
         std::mem::swap(&mut citizen.path, &mut path);

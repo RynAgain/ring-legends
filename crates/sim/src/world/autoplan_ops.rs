@@ -480,6 +480,35 @@ fn plan_ammo(world: &World, out: &mut Vec<Proposal>) {
     }
 }
 
+/// One pick per miner and one axe per woodcutter.
+fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
+    for (kind, labor, name) in [
+        (ItemKind::Pick, Labors::MINING, "picks"),
+        (ItemKind::Axe, Labors::WOODCUTTING, "axes"),
+    ] {
+        let workers = world
+            .citizens
+            .iter()
+            .filter(|(_, c)| c.labors.contains(labor))
+            .count();
+        let have = world.items.iter().filter(|(_, i)| i.kind == kind).count();
+        let Some(short) = workers.checked_sub(have).filter(|&n| n > 0) else {
+            continue;
+        };
+        let makes = |w: &Workshop| w.recipe().product == Product::Item(kind);
+        let shop = world
+            .workshops
+            .iter()
+            .find(|(_, w)| makes(w) && w.keep == 0);
+        if let Some((&at, _)) = shop {
+            let label = format!("{short} {name} short: keep {short}");
+            out.push(keep_proposal(at, short as u16, label));
+        } else if !world.workshops.values().any(makes) {
+            out.push(advice(format!("{short} {name} short, no forge"), None));
+        }
+    }
+}
+
 /// Standing orders for food, drink, inputs and ammo.
 pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
     let report = world.needs_report();
@@ -502,5 +531,6 @@ pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
     }
     plan_inputs(world, &mut out);
     plan_ammo(world, &mut out);
+    plan_tools(world, &mut out);
     out
 }

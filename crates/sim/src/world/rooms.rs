@@ -361,6 +361,7 @@ impl World {
     }
 
     pub(super) fn disown(&mut self, cid: CitizenId) {
+        self.drop_tool(cid);
         for id in [self.bedroom_of(cid), self.office_of(cid)]
             .into_iter()
             .flatten()
