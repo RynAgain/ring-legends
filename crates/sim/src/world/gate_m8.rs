@@ -1543,3 +1543,178 @@ mod lifts {
         w.check_invariants().unwrap();
     }
 }
+
+/// Rules the mutation run found no test for.
+mod mutation_gaps {
+    use super::conveyors::{step, yard};
+    use super::*;
+    use crate::{MaterialId, WorkshopKind};
+
+    #[test]
+    fn a_treadmill_turns_for_a_fed_tame_animal_and_not_a_hungry_one() {
+        let mut w = scene(0, 0);
+        put(&mut w, at(M + 2, M + 2), Furniture::Treadmill);
+        put(&mut w, at(M + 3, M + 2), Furniture::Axle);
+        w.submit(Command::SpawnTame {
+            at: at(M + 2, M + 3),
+            species: crate::Species::Tuskhog,
+        });
+        w.apply_pending();
+        let ids: Vec<_> = w.animals.iter().map(|(id, _)| id).collect();
+        assert_eq!(ids.len(), 1);
+        let supply = |w: &mut World, hunger: u32| {
+            for _ in 0..12 {
+                let a = w.animals.get_mut(ids[0]).unwrap();
+                a.pos = at(M + 2, M + 3);
+                a.hunger = hunger;
+                w.step();
+            }
+            w.power_info(at(M + 2, M + 2)).unwrap().supply
+        };
+        assert!(supply(&mut w, 0) > 0, "a fed animal walks it");
+        assert_eq!(supply(&mut w, 3_001), 0, "a hungry one will not");
+    }
+
+    #[test]
+    fn a_stack_the_stockpile_only_half_takes_keeps_the_rest_on_the_belt() {
+        let mut w = yard(0);
+        let area = Area::new(at(6, 6), at(7, 7));
+        w.submit(Command::SetZone {
+            area,
+            zone: Some(ZoneKind::Warehouse),
+        });
+        w.submit(Command::SetWarehouse {
+            at: at(6, 6),
+            filter: Some(material::STONE),
+            priority: 0,
+        });
+        w.apply_pending();
+        w.belt_loads.insert(
+            at(5, 6),
+            super::super::BeltLoad {
+                material: material::STONE as MaterialId,
+                amount: 45,
+                progress: 0,
+            },
+        );
+        for _ in 0..60 {
+            step(&mut w);
+        }
+        assert_eq!(w.piles.get(&at(6, 6)).map(|p| p.amount), Some(40));
+        assert_eq!(w.belt_loads.get(&at(5, 6)).map(|l| l.amount), Some(5));
+    }
+
+    #[test]
+    fn a_chute_drops_its_stack_in_ten_ticks() {
+        let mut w = yard(0);
+        put(&mut w, at(9, 9), Furniture::Chute);
+        w.belt_loads.insert(
+            at(9, 9),
+            super::super::BeltLoad {
+                material: material::STONE,
+                amount: 4,
+                progress: 0,
+            },
+        );
+        let below = Pos::new(9, 9, 9);
+        let mut landed = None;
+        for t in 1..=40 {
+            w.step();
+            if landed.is_none() && w.piles.get(&below).is_some() {
+                landed = Some(t);
+            }
+        }
+        let t = landed.expect("it lands");
+        assert!((9..=12).contains(&t), "ten ticks, not twenty: {t}");
+    }
+
+    #[test]
+    fn an_unpowered_millstone_makes_nothing() {
+        let mut w = yard(0);
+        put(
+            &mut w,
+            at(3, 8),
+            Furniture::Workshop(WorkshopKind::Millstone),
+        );
+        w.submit(Command::AddGoods {
+            at: at(1, 2),
+            material: material::SUNROOT,
+            amount: 4,
+        });
+        w.submit(Command::SetOrders {
+            at: at(3, 8),
+            orders: 2,
+        });
+        w.apply_pending();
+        w.submit(Command::PourWater {
+            area: Area::single(at(2, 4)),
+            on: false,
+        });
+        for _ in 0..800 {
+            w.step();
+            assert!(
+                w.events().iter().all(|e| !matches!(
+                    e,
+                    crate::Event::Crafted { material: m, .. } if *m == material::FLOUR
+                )),
+                "no power, no flour"
+            );
+        }
+    }
+
+    #[test]
+    fn a_standing_fire_warms_its_chunk_by_four() {
+        let mut lit = scene(0, 0);
+        let mut bare = scene(0, 0);
+        let p = at(M + 2, M + 2);
+        for w in [&mut lit, &mut bare] {
+            run(w, 97);
+        }
+        lit.fires.left.insert(p, 8);
+        for w in [&mut lit, &mut bare] {
+            run(w, 30);
+        }
+        assert_eq!(lit.temperature_at(p), bare.temperature_at(p) + 4);
+    }
+
+    #[test]
+    fn a_trap_fires_when_its_sensor_comes_on_and_not_when_it_goes_off() {
+        let mut w = scene(1, 0);
+        let wet = at(M + 4, M + 4);
+        let s = at(M + 4, M + 6);
+        let trap = at(M + 2, M + 2);
+        mech(&mut w, s, MechKind::WaterSensor);
+        mech(&mut w, trap, MechKind::Trap);
+        link(&mut w, s, trap);
+        w.submit(Command::SetSensor {
+            at: s,
+            watch: Some(wet),
+            level: 1,
+        });
+        w.apply_pending();
+        poll(&mut w);
+        assert_eq!(w.trap_status(trap), "Ready");
+        w.fluid.depth.insert(wet, 2);
+        poll(&mut w);
+        assert_eq!(w.trap_status(trap), "Resetting", "on: it fires");
+        run(&mut w, TRAP_RESET + 5);
+        assert_eq!(w.trap_status(trap), "Ready");
+        w.fluid.depth.remove(&wet);
+        poll(&mut w);
+        assert!(!sensor_on(&w, s));
+        assert_eq!(w.trap_status(trap), "Ready", "off: it does not fire");
+    }
+
+    #[test]
+    fn emptying_a_cistern_by_a_drink_marks_its_pipes_stale_at_once() {
+        let mut w = scene(1, 0);
+        let c = at(M + 2, M + 2);
+        put(&mut w, c, Furniture::Cistern);
+        w.fluid.cisterns.insert(c, 2);
+        w.fluid.plumb_stale = false;
+        w.draw_cistern(c);
+        assert!(!w.fluid.plumb_stale, "still holds one");
+        w.draw_cistern(c);
+        assert!(w.fluid.plumb_stale, "now empty, the runs must be re-read");
+    }
+}

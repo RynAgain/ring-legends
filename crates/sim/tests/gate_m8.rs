@@ -188,8 +188,36 @@ mod power {
         });
         put(&mut roofed, at(2, 2), Furniture::Windmill);
         line(&mut roofed, 3, 2, 1);
-        run(&mut roofed, 12);
-        assert_eq!(roofed.power_info(at(2, 2)).unwrap().supply, 0);
+        let mut open = yard();
+        put(&mut open, at(2, 2), Furniture::Windmill);
+        line(&mut open, 3, 2, 1);
+        for _ in 0..30 {
+            run(&mut roofed, 12);
+            run(&mut open, 12);
+            if open.wind() != Wind::Calm {
+                break;
+            }
+            run(&mut roofed, DAY_TICKS - 12);
+            run(&mut open, DAY_TICKS - 12);
+        }
+        assert_ne!(open.wind(), Wind::Calm, "a windy day comes");
+        assert!(open.power_info(at(2, 2)).unwrap().supply > 0);
+        assert_eq!(
+            roofed.power_info(at(2, 2)).unwrap().supply,
+            0,
+            "on a windy day the roof still stops it"
+        );
+        assert_eq!(roofed.power_info(at(2, 2)).unwrap().why, "Roofed over");
+    }
+
+    #[test]
+    fn the_line_loss_comes_off_what_motors_get() {
+        let mut w = wheeled(10);
+        put(&mut w, at(3, 6), Furniture::Motor);
+        put(&mut w, at(4, 6), Furniture::Motor);
+        wet_run(&mut w, 12);
+        let seen = w.power_ratio(at(3, 6));
+        assert!(seen.abs_diff(90) <= 1, "10 units less 1 lost: {seen}");
     }
 
     #[test]

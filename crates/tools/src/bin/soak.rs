@@ -167,6 +167,8 @@ struct Report {
     mech: [u64; 5],
     /// Machine pieces standing, powered, carts loaded and belts loaded at the end.
     machines: [u64; 4],
+    /// Deaths by cause.
+    causes: BTreeMap<String, u64>,
     /// Citizens alive at the end.
     alive: usize,
     /// Animals that wandered in from the map edge.
@@ -692,22 +694,30 @@ fn siege_fort(seed: u64, args: &Args) -> Result<(), String> {
         );
         world.submit(Command::SpawnPerson { at, person });
     }
+    // Stock to last past the army's march: the walk can be 100 days and more.
     for material in [material::FOOD, material::DRINK] {
-        world.submit(Command::AddGoods {
-            at: Pos::new(RING_LOW + 5, RING_LOW + 5, SURFACE),
-            material,
-            amount: 50,
-        });
+        for i in 0..8 {
+            world.submit(Command::AddGoods {
+                at: Pos::new(RING_LOW + 2 + i, RING_LOW + 2 + (i % 3), SURFACE),
+                material,
+                amount: 4000,
+            });
+        }
     }
     world.step();
     let towns = world.world_map().settlements.len() as sim::SettlementId;
-    let from = (0..towns)
+    let mut near: Vec<sim::SettlementId> = (0..towns)
         .filter(|&t| world.world_map().days_away[usize::from(t)].is_some())
-        .max_by_key(|&t| world.people().adults_at(sim::Home::Town(t)).len());
-    if !from.is_some_and(|t| world.send_siege_for_tests(t)) {
+        .collect();
+    near.sort_by_key(|&t| world.world_map().days_away[usize::from(t)]);
+    let Some(from) = near.into_iter().find(|&t| world.send_siege_for_tests(t)) else {
         println!("{seed:>4} siege: no town can field an army");
         return Ok(());
-    }
+    };
+    println!(
+        "{seed:>4} siege: army from town {from}, {:?} days away",
+        world.world_map().days_away[usize::from(from)]
+    );
     let (mut ways, mut assaulted, mut left) = (Vec::new(), false, false);
     let mut last = (0, 0);
     let mut changed = 0;
@@ -749,7 +759,8 @@ fn siege_fort(seed: u64, args: &Args) -> Result<(), String> {
     }
     world.check_invariants().map_err(|v| format!("end: {v}"))?;
     println!(
-        "{seed:>4} siege: ways {ways:?}, assaulted {assaulted}, raid left {left}, {:016x}",
+        "{seed:>4} siege: ways {ways:?}, assaulted {assaulted}, raid left {left}, {} citizens alive, {:016x}",
+        world.citizens().len(),
         world.state_hash()
     );
     Ok(())
@@ -770,6 +781,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut machine_rng = Rng::new(seed ^ 0x7c15_a3d9_e6b1_4f28);
     let mut mech_wait: BTreeMap<Pos, u64> = BTreeMap::new();
     let mut machine_peak = [0u64; 4];
+    let mut causes: BTreeMap<String, u64> = BTreeMap::new();
     let map = Map::layered(args.chunks, args.chunks, 1, SURFACE, &mut rng);
     let (sx, sy) = (args.chunks * CHUNK, args.chunks * CHUNK);
     let mut world = World::new(map);
@@ -818,6 +830,8 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         if args.raids {
             // After the founders' goodwill, which would otherwise win.
             map.standing.iter_mut().for_each(|s| *s = -100);
+            // Word of the colony has already reached every town.
+            map.heard.iter_mut().for_each(|h| *h = Some(0));
         }
         world.set_world_map(map);
         world.set_people(atlas.people);
@@ -1189,6 +1203,10 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         if args.mechanisms {
             drive_mechanisms(&mut world, &mut mech_rng, tick, (sx, sy));
         }
+        if args.raids && tick % 250 == 0 {
+            // The storyteller's purse, kept full so the raids come inside the window.
+            world.set_threat_budget_for_tests(150);
+        }
         if args.machines {
             drive_machines(&mut world, &mut machine_rng, tick, (sx, sy));
         }
@@ -1264,7 +1282,15 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         for e in world.events() {
             match e {
                 Event::NeedMet { .. } => met += 1,
-                Event::CitizenDied { .. } => died += 1,
+                Event::Tantrum { broke: None, .. } => {
+                    *causes
+                        .entry("tantrum with nothing to smash (strikes the nearest)".to_string())
+                        .or_insert(0u64) += 1;
+                }
+                Event::CitizenDied { cause, .. } => {
+                    died += 1;
+                    *causes.entry(format!("{cause:?}")).or_insert(0u64) += 1;
+                }
                 Event::Paired { .. } => paired += 1,
                 Event::CitizenBorn { .. } => babies += 1,
                 Event::CitizenSpiritedAway { .. } => away += 1,
@@ -1358,6 +1384,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             mech[4],
         ],
         machines: machine_peak,
+        causes,
         alive: world.citizens().len(),
         arrived,
         sunroot,
@@ -1465,6 +1492,9 @@ fn main() -> ExitCode {
                     );
                 }
                 eprintln!("seed {seed}: {} citizens alive at the end", r.alive);
+                if !r.causes.is_empty() {
+                    eprintln!("seed {seed}: deaths by cause {:?}", r.causes);
+                }
                 if args.mechanisms {
                     eprintln!(
                         "seed {seed}: {} levers pulled, {} traps sprung, {} mechanisms standing, {} piston moves crushing {}",
