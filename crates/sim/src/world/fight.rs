@@ -998,4 +998,23 @@ pub(super) mod tests {
         let near = w.raiders.get(rid).expect("live").path.len();
         assert_eq!((far, near), (3, 2));
     }
+
+    #[test]
+    fn an_outnumbered_citizen_with_no_tree_runs_a_step_away() {
+        let mut w = scene(1, 2);
+        let cid = w.citizens.iter().next().map(|(id, _)| id).unwrap();
+        let at = w.citizens.get(cid).unwrap().pos;
+        let ids: Vec<_> = w.raiders.iter().map(|(id, _)| id).collect();
+        for (i, id) in ids.iter().enumerate() {
+            w.raiders.get_mut(*id).unwrap().pos = Pos::new(at.x + 2, at.y + i as i32, at.z);
+        }
+        let foes: Vec<_> = w.raiders.iter().map(|(id, r)| (id, r.pos)).collect();
+        w.trees.clear();
+        w.plants.clear();
+        w.citizens.get_mut(cid).unwrap().path.clear();
+        let fighting = w.citizens_react(&foes);
+        assert!(fighting.is_empty());
+        let path = &w.citizens.get(cid).unwrap().path;
+        assert_eq!(path.len(), 1);
+    }
 }

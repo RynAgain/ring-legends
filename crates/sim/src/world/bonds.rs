@@ -586,4 +586,39 @@ mod tests {
         assert!(w.friends_in(1, &[20, 21]).is_empty());
         assert!(w.friends_in(9, &[20, 21]).is_empty());
     }
+
+    fn full_of(scores: [i16; MAX_BONDS]) -> Bonds {
+        Bonds {
+            list: scores
+                .iter()
+                .enumerate()
+                .map(|(i, &score)| Bond {
+                    other: i as PersonId + 1,
+                    score,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_full_list_only_gives_way_to_a_bond_at_a_scratch() {
+        for (weakest, takes) in [(1, true), (-1, true), (2, false), (-3, false)] {
+            let mut b = full_of([9, 12, weakest, 20, -15, 30]);
+            b.shift(99, 5);
+            assert_eq!(b.score(99), if takes { 5 } else { 0 }, "{weakest}");
+            assert_eq!(b.list.len(), MAX_BONDS);
+            assert_eq!(b.score(3), if takes { 0 } else { weakest });
+        }
+    }
+
+    #[test]
+    fn scores_stop_at_forty_either_way() {
+        let mut b = Bonds::default();
+        b.shift(1, 30);
+        b.shift(1, 30);
+        assert_eq!(b.score(1), 40);
+        b.shift(2, -30);
+        b.shift(2, -30);
+        assert_eq!(b.score(2), -40);
+    }
 }
