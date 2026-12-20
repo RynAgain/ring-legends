@@ -785,3 +785,191 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::fight::tests::{M, Z, scene};
+    use crate::{BodyPart, Command, Death, Map, Wound};
+
+    fn plain(citizens: i32) -> World {
+        let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
+        for x in 0..citizens {
+            w.submit(Command::SpawnCitizen {
+                at: Pos::new(M + x, M, Z),
+            });
+        }
+        w.apply_pending();
+        w
+    }
+
+    fn first(w: &World) -> CitizenId {
+        w.citizens.iter().next().unwrap().0
+    }
+
+    #[test]
+    fn a_squad_member_stops_fighting_at_eight_harm_and_not_before() {
+        let mut w = plain(1);
+        let id = first(&w);
+        assert!(w.squad_can_fight(id));
+        for (part, n) in [(BodyPart::Torso, 5), (BodyPart::Head, 2)] {
+            let c = w.citizens.get_mut(id).unwrap();
+            c.body.hurt_part(part, Wound::Burn, n);
+        }
+        let harm = w.citizens.get(id).unwrap().body.harm();
+        assert_eq!(harm, SQUAD_FLEE_AT - 1);
+        assert!(w.squad_can_fight(id), "harm {harm} still fights");
+        let c = w.citizens.get_mut(id).unwrap();
+        c.body.hurt_part(BodyPart::Leg, Wound::Burn, 1);
+        assert_eq!(c.body.harm(), SQUAD_FLEE_AT);
+        assert!(!w.squad_can_fight(id));
+    }
+
+    #[test]
+    fn a_squad_member_with_a_broken_arm_cannot_fight() {
+        let mut w = plain(1);
+        let id = first(&w);
+        w.citizens
+            .get_mut(id)
+            .unwrap()
+            .body
+            .hurt_part(BodyPart::Arm, Wound::Break, 3);
+        assert!(!w.squad_can_fight(id));
+    }
+
+    #[test]
+    fn a_dead_member_sheds_gear_where_they_fell_and_leaves_the_squad() {
+        let mut w = plain(1);
+        let id = first(&w);
+        w.add_squad();
+        w.join_squad(0, id);
+        let at = w.citizens.get(id).unwrap().pos;
+        w.citizens.get_mut(id).unwrap().arms.worn.push(Worn {
+            kind: ItemKind::Sword,
+            material: crate::material::METAL,
+            quality: Quality::Plain,
+        });
+        w.kill(id, Death::Slain);
+        assert!(w.squads[0].members.is_empty());
+        let dropped: Vec<_> = w
+            .items
+            .iter()
+            .filter(|(_, i)| i.kind == ItemKind::Sword && i.at == at && i.carrier.is_none())
+            .collect();
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn a_move_order_walks_the_squad_to_the_tile_and_a_station_holds_it() {
+        let mut w = plain(2);
+        let ids: Vec<_> = w.citizens.iter().map(|(id, _)| id).collect();
+        w.add_squad();
+        for &id in &ids {
+            w.join_squad(0, id);
+        }
+        let goal = Pos::new(M + 5, M + 3, Z);
+        w.order_at(0, goal);
+        assert_eq!(w.squads[0].order, Some(Order::Move(goal)));
+        for _ in 0..200 {
+            w.step();
+        }
+        let at_goal = |w: &World| {
+            ids.iter()
+                .filter(|&&id| w.citizens.get(id).unwrap().pos == goal)
+                .count()
+        };
+        assert!(at_goal(&w) >= 1, "someone reaches the tile");
+        w.squads[0].order = None;
+        let post = Pos::new(M - 5, M + 3, Z);
+        w.squads[0].schedule = Schedule::Station(post);
+        for _ in 0..300 {
+            w.step();
+        }
+        let posted = ids
+            .iter()
+            .filter(|&&id| w.citizens.get(id).unwrap().pos == post)
+            .count();
+        assert!(posted >= 1, "someone stands at the post");
+    }
+
+    #[test]
+    fn a_kill_order_names_a_visible_raider_and_a_hidden_one_is_ignored() {
+        let mut w = scene(4, 1);
+        let (rid, at) = {
+            let (id, r) = w.raiders.iter().next().unwrap();
+            (id, r.pos)
+        };
+        w.add_squad();
+        w.order_at(0, at);
+        assert_eq!(w.squads[0].order, Some(Order::Kill(rid)));
+        w.squads[0].order = None;
+        let band = w.raiders.get(rid).unwrap().band;
+        w.bands.iter_mut().find(|b| b.party == band).unwrap().sneak =
+            Some(crate::world::threats::Sneak {
+                threat: crate::Threat::Thief,
+                hidden: true,
+                opening: 0,
+            });
+        assert!(w.raider_hidden(band));
+        w.order_at(0, at);
+        assert_eq!(w.squads[0].order, Some(Order::Move(at)));
+    }
+
+    #[test]
+    fn drilling_at_a_barracks_earns_fighting_experience() {
+        let mut w = plain(1);
+        let id = first(&w);
+        w.add_squad();
+        w.join_squad(0, id);
+        w.squads[0].schedule = Schedule::Train;
+        w.submit(Command::SetZone {
+            area: crate::Area::new(Pos::new(M + 3, M, Z), Pos::new(M + 4, M + 1, Z)),
+            zone: Some(ZoneKind::Barracks),
+        });
+        let before = w.citizens.get(id).unwrap().skills.fighting();
+        for _ in 0..3000 {
+            w.step();
+        }
+        let after = w.citizens.get(id).unwrap().skills.fighting();
+        assert!(after > before, "{before} -> {after}");
+    }
+
+    #[test]
+    fn no_barracks_means_no_drill_and_no_experience() {
+        let mut w = plain(1);
+        let id = first(&w);
+        w.add_squad();
+        w.join_squad(0, id);
+        w.squads[0].schedule = Schedule::Train;
+        for _ in 0..3000 {
+            w.step();
+        }
+        assert_eq!(w.citizens.get(id).unwrap().skills.fighting(), 0);
+    }
+
+    #[test]
+    fn a_squads_war_animal_bites_the_raider_beside_it() {
+        let mut w = scene(2, 1);
+        let (rid, at) = {
+            let (id, r) = w.raiders.iter().next().unwrap();
+            (id, r.pos)
+        };
+        w.add_squad();
+        w.submit(Command::SpawnTame {
+            at: Pos::new(at.x, at.y + 1, Z),
+            species: Species::ALL[0],
+        });
+        w.apply_pending();
+        let beast = w.animals.iter().map(|(id, _)| id).next().unwrap();
+        w.squad_animal(0, beast, true);
+        let before = w.raiders.get(rid).unwrap().health();
+        let mut bitten = false;
+        for _ in 0..60 {
+            w.tick += 1;
+            w.war_animals_bite(&[(rid, at)]);
+            bitten |= w.raiders.get(rid).is_none_or(|r| r.health() < before);
+        }
+        assert!(bitten, "the animal bit nobody");
+    }
+}

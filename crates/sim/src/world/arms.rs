@@ -201,3 +201,87 @@ impl super::World {
             .count()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Quality;
+
+    #[test]
+    fn a_stat_is_the_base_times_the_tier_and_a_fifth_more_per_quality_step() {
+        let dmg = |k, m, q| match stat(k, m, q) {
+            Some(Effect::Damage(d)) => d,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(dmg(ItemKind::Sword, m::WOOD, Quality::Plain), 6);
+        assert_eq!(dmg(ItemKind::Sword, m::METAL, Quality::Plain), 18);
+        assert_eq!(dmg(ItemKind::Sword, m::MYTHRIL, Quality::Plain), 30);
+        assert_eq!(dmg(ItemKind::Sword, m::METAL, Quality::Masterwork), 32);
+        assert_eq!(
+            stat(ItemKind::Shield, m::METAL, Quality::Plain),
+            Some(Effect::Cover(9))
+        );
+        assert_eq!(
+            stat(ItemKind::Mail, m::SILVER, Quality::Plain),
+            Some(Effect::Cover(10))
+        );
+        assert_eq!(stat(ItemKind::Table, m::METAL, Quality::Plain), None);
+        let mut last = 0;
+        for q in Quality::ALL {
+            let d = dmg(ItemKind::Spear, m::METAL, q);
+            assert!(d > last, "{q:?}");
+            last = d;
+        }
+    }
+
+    #[test]
+    fn tiers_rank_the_materials() {
+        assert!(tier(m::WOOD) < tier(m::SILVER));
+        assert_eq!(tier(m::SILVER), tier(m::GOLD));
+        assert!(tier(m::GOLD) < tier(m::METAL));
+        assert!(tier(m::METAL) < tier(m::MYTHRIL));
+        assert_eq!(tier(m::STONE), 1);
+    }
+
+    #[test]
+    fn ammunition_is_worth_a_tenth_and_swords_half_as_much_again() {
+        for k in [ItemKind::Arrow, ItemKind::Bolt, ItemKind::BallistaBolt] {
+            assert_eq!(value_percent(k), 10);
+        }
+        assert_eq!(value_percent(ItemKind::Sword), 150);
+        assert_eq!(value_percent(ItemKind::Mail), 150);
+        assert_eq!(value_percent(ItemKind::Table), 100);
+    }
+
+    #[test]
+    fn slots_and_groups_cover_every_piece_of_arms() {
+        for (k, slot, cat) in [
+            (ItemKind::Sword, Slot::Hand, ArmsCategory::Weapons),
+            (ItemKind::Bow, Slot::Hand, ArmsCategory::Weapons),
+            (ItemKind::Arrow, Slot::Hand, ArmsCategory::Ammo),
+            (ItemKind::Shield, Slot::OffHand, ArmsCategory::Armour),
+            (ItemKind::Helm, Slot::Head, ArmsCategory::Armour),
+            (ItemKind::Mail, Slot::Body, ArmsCategory::Armour),
+            (ItemKind::Greaves, Slot::Legs, ArmsCategory::Armour),
+        ] {
+            assert_eq!(k.slot(), Some(slot), "{k:?}");
+            assert_eq!(k.arms_category(), Some(cat), "{k:?}");
+        }
+        assert_eq!(ItemKind::Table.slot(), None);
+        assert_eq!(ItemKind::BallistaBolt.slot(), None);
+    }
+
+    #[test]
+    fn a_richer_colony_meets_better_armed_raiders() {
+        let sizes: Vec<usize> = [0, 1999, 2000, 5999, 6000, 14999, 15000]
+            .into_iter()
+            .map(|w| loadout_for_wealth(w).len())
+            .collect();
+        assert_eq!(sizes, vec![1, 1, 2, 2, 3, 3, 5]);
+        assert_eq!(loadout_for_wealth(0)[0].material, m::WOOD);
+        assert!(loadout_for_wealth(20000).iter().all(|g| g.slot().is_some()));
+        let slots: std::collections::BTreeSet<_> =
+            loadout_for_wealth(20000).iter().map(|g| g.slot()).collect();
+        assert_eq!(slots.len(), 5, "no two pieces compete for a slot");
+    }
+}
