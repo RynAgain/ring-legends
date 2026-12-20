@@ -566,11 +566,9 @@ pub(crate) fn tool_group(tool: Tool) -> &'static str {
         Tool::Burrow(_) => "Burrows",
         Tool::Squad(_) => "Squads",
         Tool::Water(_) | Tool::Fire(_) => "Elements",
-        Tool::Cart(_) => "Furniture",
-        Tool::Build(Piece::Furniture(Furniture::Workshop(_))) => "Workshops",
-        Tool::Build(Piece::Furniture(_)) => "Furniture",
-        Tool::Build(Piece::Mechanism(_)) => "Mechanisms",
-        Tool::Build(_) | Tool::Convert | Tool::Replace => "Structure",
+        Tool::Cart(_) | Tool::Build(_) | Tool::Convert | Tool::Replace => {
+            build_group(tool).map_or("", BuildGroup::name)
+        }
         Tool::Fell(_) | Tool::Clean(_) | Tool::Engrave(_) | Tool::Smooth(_) => "Work",
         Tool::Prioritize | Tool::Activate | Tool::Cancel => "Plans",
     }
@@ -596,13 +594,123 @@ pub(crate) fn extra_shops() -> usize {
         .count()
 }
 
-/// A category's tools in runs under one heading.
+/// What a Build tray piece is for, so the tray can show one purpose at a
+/// time.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum BuildGroup {
+    Furniture,
+    Structure,
+    Workshops,
+    Storage,
+    Defence,
+    Mechanisms,
+    Power,
+    Water,
+    Transport,
+    Magic,
+}
+
+impl BuildGroup {
+    pub(crate) const ALL: [BuildGroup; 10] = [
+        BuildGroup::Furniture,
+        BuildGroup::Structure,
+        BuildGroup::Workshops,
+        BuildGroup::Storage,
+        BuildGroup::Defence,
+        BuildGroup::Mechanisms,
+        BuildGroup::Power,
+        BuildGroup::Water,
+        BuildGroup::Transport,
+        BuildGroup::Magic,
+    ];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            BuildGroup::Furniture => "Furniture",
+            BuildGroup::Structure => "Structure",
+            BuildGroup::Workshops => "Workshops",
+            BuildGroup::Storage => "Storage",
+            BuildGroup::Defence => "Defence",
+            BuildGroup::Mechanisms => "Mechanisms",
+            BuildGroup::Power => "Power",
+            BuildGroup::Water => "Water",
+            BuildGroup::Transport => "Transport",
+            BuildGroup::Magic => "Magic",
+        }
+    }
+}
+
+/// The purpose group of a tool in the Build tray; none for other tools.
+pub(crate) fn build_group(tool: Tool) -> Option<BuildGroup> {
+    Some(match tool {
+        Tool::Convert | Tool::Replace => BuildGroup::Structure,
+        Tool::Cart(_) => BuildGroup::Transport,
+        Tool::Build(piece) => match piece {
+            Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp => BuildGroup::Structure,
+            Piece::Mechanism(kind) => match kind {
+                MechKind::Trap
+                | MechKind::CageTrap
+                | MechKind::StoneFallTrap
+                | MechKind::WeaponTrap => BuildGroup::Defence,
+                MechKind::PlumbPipe | MechKind::Floodgate | MechKind::WaterSensor => {
+                    BuildGroup::Water
+                }
+                _ => BuildGroup::Mechanisms,
+            },
+            Piece::Furniture(furniture) => match furniture {
+                Furniture::Workshop(_) => BuildGroup::Workshops,
+                Furniture::Bookcase
+                | Furniture::WeaponRack
+                | Furniture::ArmorStand
+                | Furniture::Depot => BuildGroup::Storage,
+                Furniture::ArcheryTarget | Furniture::Ballista | Furniture::Catapult => {
+                    BuildGroup::Defence
+                }
+                Furniture::Axle
+                | Furniture::Gear
+                | Furniture::WaterWheel
+                | Furniture::Windmill
+                | Furniture::Treadmill
+                | Furniture::Motor
+                | Furniture::Bellows => BuildGroup::Power,
+                Furniture::Well | Furniture::Pump | Furniture::ScrewPump | Furniture::Cistern => {
+                    BuildGroup::Water
+                }
+                Furniture::Belt(_)
+                | Furniture::Chute
+                | Furniture::Lift
+                | Furniture::Track
+                | Furniture::MotorTrack
+                | Furniture::TrackStop => BuildGroup::Transport,
+                Furniture::OfferingPlace => BuildGroup::Magic,
+                _ => BuildGroup::Furniture,
+            },
+        },
+        _ => return None,
+    })
+}
+
+/// Whether the tool's button words hold `find`, in any case; empty finds all.
+pub(crate) fn build_find_matches(tool: Tool, find: &str) -> bool {
+    let find = find.trim().to_lowercase();
+    find.is_empty()
+        || CATEGORIES
+            .iter()
+            .flat_map(|c| c.2.iter())
+            .any(|&(t, label)| t == tool && label.to_lowercase().contains(&find))
+}
+
+/// A category's tools in runs under one heading. A heading that comes
+/// again later keeps its tools together.
 pub(crate) fn tool_groups(tools: ToolButtons) -> Vec<(&'static str, Vec<(Tool, &'static str)>)> {
     let mut groups: Vec<(&'static str, Vec<(Tool, &'static str)>)> = Vec::new();
     for &(tool, label) in tools {
-        match groups.last_mut() {
-            Some((heading, list)) if *heading == tool_group(tool) => list.push((tool, label)),
-            _ => groups.push((tool_group(tool), vec![(tool, label)])),
+        match groups
+            .iter_mut()
+            .find(|(heading, _)| *heading == tool_group(tool))
+        {
+            Some((_, list)) => list.push((tool, label)),
+            None => groups.push((tool_group(tool), vec![(tool, label)])),
         }
     }
     groups

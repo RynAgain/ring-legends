@@ -4,6 +4,7 @@
 
 use super::page::{Cell, Line, Look};
 use super::theme;
+use crate::render::icons::IconSlot;
 use crate::*;
 
 /// What is drawn in a list now, line by line.
@@ -114,22 +115,30 @@ fn spawn_cell(
         (Look::Section, None, super::Tone::Normal) => theme::WARN,
         _ => cell.color(),
     };
+    let room = cell.icon.map_or(0.0, |i| i.size() as f32 + ICON_GAP);
     let label = match (width, line.widths.is_empty()) {
-        (Some(w), false) => fit(&cell.label, w),
+        (Some(w), false) => fit(&cell.label, w - room),
         _ => cell.label.clone(),
     };
-    let text = (
-        Text::new(label.clone()),
-        TextFont {
-            font_size: FontSize::Px(size.px()),
-            ..default()
-        },
-        TextColor(color),
-    );
+    let text = commands
+        .spawn((
+            Text::new(label.clone()),
+            TextFont {
+                font_size: FontSize::Px(size.px()),
+                ..default()
+            },
+            TextColor(color),
+        ))
+        .id();
+    let mut parts = Vec::new();
+    if let Some(icon) = cell.icon {
+        parts.push(spawn_icon(commands, icon));
+    }
+    parts.push(text);
     let width = match width {
         Some(w) => Val::Px(w),
         None if line.cells.len() > 1 && !reading => {
-            let wide = label.len() as f32 * theme::LETTER + 16.0;
+            let wide = label.len() as f32 * theme::LETTER + 16.0 + room;
             Val::Px(if j == 0 {
                 190.0f32.max(wide)
             } else {
@@ -143,6 +152,8 @@ fn spawn_cell(
             let mut button = commands.spawn((
                 Hovered::default(),
                 Node {
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(ICON_GAP),
                     padding: UiRect::axes(
                         Val::Px(if reading { 3.0 } else { theme::PAD_X }),
                         Val::Px(theme::PAD_Y),
@@ -156,17 +167,38 @@ fn spawn_cell(
             if let Some(alt) = cell.alt {
                 button.insert(UiAlt(alt));
             }
-            button.with_child(text).id()
+            button.add_children(&parts).id()
         }
         None => commands
             .spawn(Node {
                 width,
                 overflow: Overflow::clip(),
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(ICON_GAP),
                 ..default()
             })
-            .with_child(text)
+            .add_children(&parts)
             .id(),
     }
+}
+
+/// Pixels between an icon and the words after it.
+const ICON_GAP: f32 = 3.0;
+
+fn spawn_icon(commands: &mut Commands, icon: crate::render::icons::Icon) -> Entity {
+    let side = Val::Px(icon.size() as f32);
+    commands
+        .spawn((
+            Node {
+                width: side,
+                height: side,
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ImageNode::default(),
+            IconSlot(icon),
+        ))
+        .id()
 }
 
 fn spawn_bar(commands: &mut Commands, full: f32, cell: &Cell, width: f32) -> Entity {

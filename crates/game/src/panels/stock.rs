@@ -1,6 +1,7 @@
 //! The stock panel: a ledger of goods by category, then the colony.
 
 use super::*;
+use crate::render::icons::Icon;
 use crate::ui::{Block, Cell, Page, Row, Tone, widgets};
 use sim::MaterialId;
 
@@ -95,7 +96,11 @@ fn goods_row(world: &World, name: &str, goods: &[MaterialId]) -> Row {
     let n: u32 = goods.iter().map(|&m| world.stock(m)).sum();
     let n = world.counted(n);
     let tone = if n == 0 { Tone::Dim } else { Tone::Normal };
-    ledger_row(vec![Cell::text(name), Cell::text(n.to_string()).tone(tone)])
+    let name = match goods.first() {
+        Some(&m) => Cell::text(name).icon(Icon::Goods(m)),
+        None => Cell::text(name),
+    };
+    ledger_row(vec![name, Cell::text(n.to_string()).tone(tone)])
 }
 
 fn ledger_table(rows: Vec<Row>) -> Block {

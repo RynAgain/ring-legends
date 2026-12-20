@@ -321,6 +321,8 @@ pub(crate) fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, s
         category: None,
         menu: false,
         more_shops: false,
+        build_group: None,
+        build_find: String::new(),
         debug: false,
         deep: false,
         overlay: overlay::Overlay::Off,
@@ -562,6 +564,19 @@ pub(crate) fn spawn_dock(commands: &mut Commands) {
     commands.entity(dock).insert_children(0, &[legend]);
 }
 
+/// The Build tray's group buttons, its find field and Clear.
+fn build_strip() -> Vec<(Action, &'static str)> {
+    let mut strip = vec![(Action::BuildGroup(None), "All")];
+    strip.extend(
+        BuildGroup::ALL
+            .iter()
+            .map(|&g| (Action::BuildGroup(Some(g)), g.name())),
+    );
+    strip.push((Action::Edit(Field::BuildFind), ""));
+    strip.push((Action::ClearBuildFind, "Clear"));
+    strip
+}
+
 /// Every category's tools under their headings, then the one thin line
 /// of options. Each group shows only while its category is open.
 pub(crate) fn spawn_tray(commands: &mut Commands) -> Entity {
@@ -603,6 +618,14 @@ pub(crate) fn spawn_tray(commands: &mut Commands) -> Entity {
             commands.entity(groups).add_child(group);
         }
     }
+    let strip = build_strip();
+    every.extend(strip.iter().map(|b| b.0));
+    let wide = Node {
+        width: Val::Percent(100.0),
+        ..wrapping_row()
+    };
+    let strip = button_row(commands, &wide, &strip);
+    commands.entity(groups).insert_child(0, strip);
     let options = [
         (Action::PriorityCycle, ""),
         (Action::CycleSelect, ""),
@@ -1125,6 +1148,7 @@ pub(crate) fn button_width(action: Action, label: &str) -> f32 {
         Action::TogglePause => 140.0,
         Action::WealthMeter => 330.0,
         Action::MoreShops => 90.0,
+        Action::Edit(Field::BuildFind) => 190.0,
         Action::ToggleLabor(_) | Action::ToggleDoctor | Action::WearRing => 176.0,
         Action::QuickSave
         | Action::QuickLoad

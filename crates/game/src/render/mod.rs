@@ -4,6 +4,7 @@
 
 mod baked;
 mod flora;
+pub(crate) mod icons;
 mod item_art;
 mod pixel;
 

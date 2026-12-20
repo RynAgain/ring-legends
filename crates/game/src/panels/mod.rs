@@ -196,3 +196,6 @@ pub(crate) fn rows_as_lines(rows: Vec<PanelRow>) -> Vec<PanelLine> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod icon_tray_tests;

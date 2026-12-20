@@ -2,6 +2,7 @@
 
 use super::theme;
 use crate::panels::{PanelLine, PanelRow};
+use crate::render::icons::Icon;
 use crate::{Action, Color};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -30,6 +31,8 @@ pub(crate) struct Cell {
     pub(crate) width: Option<f32>,
     /// A bar filled this far (0 to 1) instead of words.
     pub(crate) bar: Option<f32>,
+    /// A picture drawn before the words.
+    pub(crate) icon: Option<Icon>,
 }
 
 impl Cell {
@@ -42,6 +45,7 @@ impl Cell {
             tint: None,
             width: None,
             bar: None,
+            icon: None,
         }
     }
 
@@ -51,6 +55,11 @@ impl Cell {
 
     pub(crate) fn tone(mut self, tone: Tone) -> Cell {
         self.tone = tone;
+        self
+    }
+
+    pub(crate) fn icon(mut self, icon: Icon) -> Cell {
+        self.icon = Some(icon);
         self
     }
 
@@ -73,6 +82,17 @@ impl Cell {
 pub(crate) struct Col {
     pub(crate) title: String,
     pub(crate) width: f32,
+    /// A picture drawn before the title.
+    pub(crate) icon: Option<Icon>,
+}
+
+impl Col {
+    fn head(&self) -> Cell {
+        Cell {
+            icon: self.icon,
+            ..Cell::text(self.title.clone())
+        }
+    }
 }
 
 /// A table row. Clicking anywhere on it does `action`; `flat` is the one
@@ -206,7 +226,7 @@ impl Page {
                         lines.push(Line {
                             look: Look::Head,
                             action: None,
-                            cells: cols.iter().map(|c| Cell::text(c.title.clone())).collect(),
+                            cells: cols.iter().map(Col::head).collect(),
                             widths: widths.clone(),
                         });
                     }

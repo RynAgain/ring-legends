@@ -93,6 +93,10 @@ pub(crate) struct View {
     pub(crate) menu: bool,
     /// The workshops past the first few show in the Build tray.
     pub(crate) more_shops: bool,
+    /// The group the Build tray is narrowed to; none shows every group.
+    pub(crate) build_group: Option<BuildGroup>,
+    /// What the Build tray is narrowed to by name.
+    pub(crate) build_find: String,
     /// Debug details show in the hover box and citizen card.
     pub(crate) debug: bool,
     pub(crate) panel: Option<Panel>,
@@ -571,6 +575,8 @@ impl View {
             Action::Menu => self.menu = !self.menu,
             Action::CloseCard => self.selected = None,
             Action::MoreShops => self.more_shops = !self.more_shops,
+            Action::BuildGroup(group) => self.build_group = group,
+            Action::ClearBuildFind => self.build_find.clear(),
             Action::ToggleDebug => self.debug = !self.debug,
             Action::Reclaim | Action::QuickSave | Action::QuickLoad | Action::ToTitle => {}
             Action::Goto(p) => {
@@ -971,6 +977,30 @@ impl View {
         self.tool = Tool::Stamp;
     }
 
+    /// The Build tray's find text, as typed so far while it is being typed.
+    pub(crate) fn find_text(&self) -> &str {
+        if self.editing == Some(Field::BuildFind) {
+            &self.typed
+        } else {
+            &self.build_find
+        }
+    }
+
+    /// Whether the Build tray is narrowed by a group or by find text.
+    fn narrowed(&self) -> bool {
+        self.build_group.is_some() || !self.find_text().is_empty()
+    }
+
+    /// Whether the Build tray's group and find text let `tool` show.
+    fn in_build_view(&self, tool: Tool) -> bool {
+        if tool.category() != Some(Category::Build) {
+            return true;
+        }
+        self.build_group
+            .is_none_or(|g| build_group(tool) == Some(g))
+            && build_find_matches(tool, self.find_text())
+    }
+
     /// Whether the toolbar shows a button for `action` now. Options show
     /// only while the current tool uses them.
     pub(crate) fn shown(&self, world: &World, action: Action) -> bool {
@@ -979,9 +1009,16 @@ impl View {
             Action::Panel(p) => Hub::of(p).is_none_or(|h| self.panel.and_then(Hub::of) == Some(h)),
             Action::Pick(t) => {
                 t.category().is_some_and(|c| self.category == Some(c))
-                    && (self.more_shops || tool == t || !extra_shop(t))
+                    && (self.more_shops || tool == t || !extra_shop(t) || self.narrowed())
+                    && self.in_build_view(t)
             }
-            Action::MoreShops => self.category == Some(Category::Build),
+            Action::MoreShops => self.category == Some(Category::Build) && !self.narrowed(),
+            Action::BuildGroup(_) | Action::Edit(Field::BuildFind) => {
+                self.category == Some(Category::Build)
+            }
+            Action::ClearBuildFind => {
+                self.category == Some(Category::Build) && !self.find_text().is_empty()
+            }
             Action::PriorityCycle => tool.uses_priority(),
             Action::CycleSelect => matches!(tool, Tool::Dig(_)),
             Action::ToggleBlueprint => matches!(tool, Tool::Dig(_) | Tool::Stamp | Tool::FillArea),
@@ -1040,6 +1077,7 @@ impl View {
             Action::GoLevel(z) => self.z == z,
             Action::Menu => self.menu,
             Action::MoreShops => self.more_shops,
+            Action::BuildGroup(group) => self.build_group == group,
             Action::ToggleDebug => self.debug,
             Action::Back
             | Action::Reclaim
@@ -1077,6 +1115,7 @@ impl View {
             | Action::PrevTrackpad
             | Action::PrevUiScale
             | Action::ClearHelpFilter
+            | Action::ClearBuildFind
             | Action::CloseCard
             | Action::ToTitle => false,
             Action::PriorityDown

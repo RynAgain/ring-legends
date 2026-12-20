@@ -1,6 +1,7 @@
 //! The work grid rows.
 
 use super::*;
+use crate::render::icons::Icon;
 use crate::ui::{Block, Cell, Page, Row, Tone, widgets};
 
 /// A labor toggle on the citizen card: "[x] Mining", "[ ] Mining", or
@@ -25,6 +26,9 @@ pub(crate) fn work_cell_text(on: bool, level: u8) -> String {
 const WORK_HEADS: [&str; 11] = [
     "Min", "Hau", "Bui", "Cra", "Woo", "Hun", "Far", "Tam", "Wri", "Smi", "Med",
 ];
+
+/// Wide enough for a labor's icon and its short name.
+const HEAD_WIDTH: f32 = 58.0;
 
 /// Citizens a table runs before its heading is drawn again, so a long
 /// grid keeps its labor names in view.
@@ -63,7 +67,9 @@ fn work_row(world: &World, id: CitizenId, c: &sim::Citizen) -> Row {
 pub(crate) fn work_page(world: &World, turned: bool) -> Page {
     let attention = sorts_by_attention(world.citizens().len(), turned);
     let mut cols: Vec<(&str, f32)> = vec![("Name", 130.0)];
-    cols.extend(WORK_HEADS.iter().map(|&h| (h, 44.0)));
+    cols.extend(WORK_HEADS.iter().map(|&h| (h, HEAD_WIDTH)));
+    let mut icons = vec![None];
+    icons.extend((0..WORK_HEADS.len() as u8).map(|i| Some(Icon::Labor(i))));
     let (sort, how) = sort_cell(attention);
     let mut blocks = vec![
         Block::Header(Cell::text("Work (F6)")),
@@ -74,7 +80,10 @@ pub(crate) fn work_page(world: &World, turned: bool) -> Page {
         .map(|(id, c)| work_row(world, id, c))
         .collect();
     for chunk in rows.chunks(HEAD_EVERY) {
-        blocks.push(widgets::table(&cols, chunk.to_vec()));
+        blocks.push(widgets::with_icons(
+            widgets::table(&cols, chunk.to_vec()),
+            &icons,
+        ));
     }
     Page { blocks }
 }
