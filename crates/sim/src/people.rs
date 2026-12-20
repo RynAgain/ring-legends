@@ -30,6 +30,8 @@ pub const DAY_TICKS: u64 = 250;
 pub const DAYS_PER_YEAR: u64 = YEAR_TICKS / DAY_TICKS;
 /// Living people a town holds before its births slow to nothing.
 pub const TOWN_ROOM: usize = 100;
+/// Goblins breed this many times faster than their years alone give.
+const WARREN_BREEDING: f32 = 1.5;
 /// Share of pairings looked for outside one's own town; the one who
 /// pairs away moves to their partner's.
 const AWAY_SHARE: f32 = 0.2;
@@ -546,7 +548,13 @@ impl Register {
     pub fn birth_odds(&self, mother: PersonId) -> f32 {
         let most = self.people[mother as usize].folk.children_per_family();
         let had = self.kids[mother as usize].min(most);
-        self.people[mother as usize].folk.birth_chance() * (1.0 - had as f32 / most as f32)
+        let folk = self.people[mother as usize].folk;
+        let breeding = if folk == Folk::Goblin {
+            WARREN_BREEDING
+        } else {
+            1.0
+        };
+        folk.birth_chance() * breeding * (1.0 - had as f32 / most as f32)
     }
 
     /// A child born now to `mother` and `father` at her home, taking

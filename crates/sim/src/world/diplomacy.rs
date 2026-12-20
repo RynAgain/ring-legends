@@ -59,7 +59,7 @@ impl World {
         let map = &self.world_map;
         match map.factions.get(usize::from(faction)) {
             None => Some("No such realm"),
-            Some(f) if f.is_warren() => Some("Goblins will not make peace"),
+            Some(f) if f.is_warren() => Some("Goblins keep no peace"),
             Some(_) if !map.hostile(faction) => Some("Not hostile"),
             Some(_) if !self.can_pay(self.peace_price(faction)) => Some("Cannot pay the price"),
             Some(_) => None,
@@ -113,6 +113,11 @@ impl World {
         let map = &mut self.world_map;
         for (f, &declared) in map.declared.iter().enumerate() {
             if declared {
+                map.standing[f] = map.standing[f].min(HOSTILE_STANDING);
+            }
+        }
+        for (f, faction) in map.factions.iter().enumerate() {
+            if faction.is_warren() {
                 map.standing[f] = map.standing[f].min(HOSTILE_STANDING);
             }
         }
