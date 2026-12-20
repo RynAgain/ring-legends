@@ -886,4 +886,244 @@ mod tests {
         w.update_mood();
         assert!(any(&w));
     }
+
+    const GOLDEN_SULKS: u64 = 7_186_839_777_708_072;
+
+    fn feeler(w: &mut World, x: i32, y: i32, mind: Mind) -> CitizenId {
+        let id = testkit::citizen(w, x, y);
+        w.citizens.get_mut(id).unwrap().mind = mind;
+        id
+    }
+
+    #[test]
+    fn urgent_needs_are_the_milder_thought_and_critical_the_worse() {
+        let mut w = testkit::hall();
+        let id = feeler(&mut w, 0, 0, Mind::plain());
+        for (need, bad, worse) in [
+            (Need::Hunger, ThoughtKind::Hungry, ThoughtKind::Starving),
+            (Need::Thirst, ThoughtKind::Thirsty, ThoughtKind::Parched),
+            (Need::Sleep, ThoughtKind::Tired, ThoughtKind::Exhausted),
+        ] {
+            let c = w.citizens.get_mut(id).unwrap();
+            c.feelings = Feelings::default();
+            c.needs.set(need, need.def().urgent);
+            w.feel_state(id, 100);
+            assert_eq!(thoughts_of(&w, id), [bad], "{need:?}");
+            let c = w.citizens.get_mut(id).unwrap();
+            c.feelings = Feelings::default();
+            c.needs.set(need, need.def().critical);
+            w.feel_state(id, 100);
+            assert_eq!(thoughts_of(&w, id), [worse], "{need:?}");
+            w.citizens.get_mut(id).unwrap().needs.set(need, 0);
+        }
+    }
+
+    #[test]
+    fn a_thought_is_gone_the_tick_it_fades() {
+        let mut w = testkit::hall();
+        let id = feeler(&mut w, 0, 0, Mind::plain());
+        w.citizens
+            .get_mut(id)
+            .unwrap()
+            .feelings
+            .think(ThoughtKind::Hungry, 100);
+        w.feel_state(id, 149);
+        assert_eq!(thoughts_of(&w, id), [ThoughtKind::Hungry]);
+        w.feel_state(id, 150);
+        assert!(thoughts_of(&w, id).is_empty());
+    }
+
+    #[test]
+    fn pain_is_felt_when_hurt_or_in_need_of_care_alone() {
+        use super::super::body::{BodyPart, Wound};
+        let mut w = testkit::hall();
+        let id = feeler(&mut w, 0, 0, Mind::plain());
+        w.feel_state(id, 100);
+        assert!(thoughts_of(&w, id).is_empty());
+        let body = &mut w.citizens.get_mut(id).unwrap().body;
+        for (part, wound) in [
+            (BodyPart::Arm, Wound::Break),
+            (BodyPart::Arm, Wound::Burn),
+            (BodyPart::Leg, Wound::Break),
+            (BodyPart::Leg, Wound::Burn),
+            (BodyPart::Torso, Wound::Break),
+        ] {
+            body.hurt_part(part, wound, 1);
+        }
+        assert!(body.hurt() && !body.needs_care());
+        w.feel_state(id, 100);
+        assert_eq!(thoughts_of(&w, id), [ThoughtKind::Hurt]);
+
+        let id = feeler(&mut w, 1, 0, Mind::plain());
+        let body = &mut w.citizens.get_mut(id).unwrap().body;
+        body.hurt_part(BodyPart::Arm, Wound::Break, 2);
+        assert!(!body.hurt() && body.needs_care());
+        w.feel_state(id, 100);
+        assert_eq!(thoughts_of(&w, id), [ThoughtKind::Hurt]);
+    }
+
+    fn stress_after(mind: Mind, kinds: &[ThoughtKind], start: u16) -> u16 {
+        let mut w = testkit::hall();
+        let id = feeler(&mut w, 0, 0, mind);
+        let c = w.citizens.get_mut(id).unwrap();
+        c.feelings = feelings(kinds);
+        c.feelings.stress = start;
+        w.strain(id, 1000);
+        w.citizens.get(id).unwrap().feelings.stress
+    }
+
+    #[test]
+    fn stress_builds_by_how_bad_and_how_weak_willed() {
+        assert_eq!(stress_after(Mind::plain(), &[ThoughtKind::SawDeath], 0), 12);
+        assert_eq!(stress_after(Mind::plain(), &[ThoughtKind::KinDied], 0), 54);
+        assert_eq!(
+            stress_after(Mind::default(), &[ThoughtKind::KinDied], 0),
+            39
+        );
+        assert_eq!(
+            stress_after(Mind::plain(), &[ThoughtKind::KinDied], 900),
+            954
+        );
+        assert_eq!(
+            stress_after(Mind::plain(), &[ThoughtKind::KinDied], 990),
+            350
+        );
+    }
+
+    #[test]
+    fn stress_eases_by_eight_when_content_and_two_otherwise() {
+        let good = [ThoughtKind::TalkedWithFriend];
+        let fine: [ThoughtKind; 0] = [];
+        let low = [ThoughtKind::Hurt];
+        assert_eq!(stress_after(Mind::plain(), &good, 100), 92);
+        assert_eq!(
+            stress_after(Mind::plain(), &[ThoughtKind::SleptInDormitory], 100),
+            92
+        );
+        assert_eq!(stress_after(Mind::plain(), &fine, 100), 98);
+        assert_eq!(stress_after(Mind::plain(), &low, 100), 98);
+        assert_eq!(stress_after(Mind::plain(), &fine, 1), 0);
+    }
+
+    #[test]
+    fn a_frayed_citizen_sulks_on_a_fixed_pattern_of_ticks() {
+        let mut w = testkit::hall();
+        testkit::citizen(&mut w, 5, 5);
+        let id = feeler(&mut w, 0, 0, Mind::plain());
+        let mut mask = 0u64;
+        for k in 0..64u64 {
+            let c = w.citizens.get_mut(id).unwrap();
+            c.feelings = Feelings::default();
+            c.feelings.stress = 800;
+            w.strain(id, 25 * k + 3);
+            let f = &w.citizens.get(id).unwrap().feelings;
+            assert_eq!(f.stress, 798);
+            if f.sulk > 0 {
+                assert_eq!(f.sulk, 150);
+                mask |= 1 << k;
+            }
+        }
+        assert_eq!(mask, GOLDEN_SULKS);
+    }
+
+    #[test]
+    fn a_sulking_citizen_does_not_start_another_sulk() {
+        let mut w = testkit::hall();
+        testkit::citizen(&mut w, 5, 5);
+        let id = feeler(&mut w, 0, 0, Mind::plain());
+        for k in 0..64u64 {
+            let c = w.citizens.get_mut(id).unwrap();
+            c.feelings.stress = 800;
+            c.feelings.sulk = 100;
+            w.strain(id, 25 * k + 3);
+            assert_eq!(w.citizens.get(id).unwrap().feelings.sulk, 75);
+        }
+    }
+
+    #[test]
+    fn full_stress_breaks_something_and_drops_to_the_mark() {
+        let mut w = testkit::hall();
+        let id = feeler(&mut w, 10, 8, Mind::plain());
+        w.furniture.insert(Pos::new(12, 8, Z), Furniture::Chair);
+        let c = w.citizens.get_mut(id).unwrap();
+        c.feelings = feelings(&[ThoughtKind::KinDied]);
+        c.feelings.stress = 990;
+        c.feelings.sulk = 40;
+        w.strain(id, 1000);
+        let f = &w.citizens.get(id).unwrap().feelings;
+        assert_eq!((f.stress, f.sulk), (350, 0));
+        assert!(
+            f.thoughts
+                .iter()
+                .any(|t| t.kind == ThoughtKind::LostControl)
+        );
+        assert!(w.furniture.is_empty());
+        assert!(matches!(
+            w.events.last(),
+            Some(Event::Tantrum {
+                broke: Some(Furniture::Chair),
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_tantrum_reaches_six_tiles_on_its_own_level() {
+        let at = Pos::new(10, 8, Z);
+        for (p, hit) in [
+            (Pos::new(16, 8, Z), true),
+            (Pos::new(4, 8, Z), true),
+            (Pos::new(10, 14, Z), true),
+            (Pos::new(10, 2, Z), true),
+            (Pos::new(17, 8, Z), false),
+            (Pos::new(3, 8, Z), false),
+            (Pos::new(10, 15, Z), false),
+            (Pos::new(10, 1, Z), false),
+            (Pos::new(10, 8, Z + 1), false),
+        ] {
+            let mut w = testkit::hall();
+            let id = feeler(&mut w, at.x, at.y, Mind::plain());
+            w.furniture.insert(p, Furniture::Chair);
+            w.tantrum(id, 100);
+            assert_eq!(w.furniture.is_empty(), hit, "{p:?}");
+            let broke = match w.events.last() {
+                Some(Event::Tantrum { broke, .. }) => *broke,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(broke.is_some(), hit, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_tantrum_leaves_benches_wells_and_annexes_alone() {
+        let mut w = testkit::hall();
+        let id = feeler(&mut w, 10, 8, Mind::plain());
+        w.furniture.insert(Pos::new(11, 8, Z), Furniture::Well);
+        w.furniture.insert(Pos::new(12, 8, Z), Furniture::Annex);
+        w.furniture.insert(Pos::new(13, 8, Z), Furniture::Table);
+        w.tantrum(id, 100);
+        assert!(w.furniture.contains_key(&Pos::new(11, 8, Z)));
+        assert!(w.furniture.contains_key(&Pos::new(12, 8, Z)));
+        assert!(!w.furniture.contains_key(&Pos::new(13, 8, Z)));
+    }
+
+    #[test]
+    fn a_tantrum_smashes_the_nearest_piece() {
+        let at = (10, 8);
+        let cases = [
+            ([(12, 4), (9, 11), (7, 11)], (9, 11)),
+            ([(12, 5), (7, 13), (11, 6)], (11, 6)),
+            ([(10, 12), (11, 10), (12, 9)], (11, 10)),
+        ];
+        for (pieces, hit) in cases {
+            let mut w = testkit::hall();
+            let id = feeler(&mut w, at.0, at.1, Mind::plain());
+            for (x, y) in pieces {
+                w.furniture.insert(Pos::new(x, y, Z), Furniture::Chair);
+            }
+            w.tantrum(id, 100);
+            assert!(!w.furniture.contains_key(&Pos::new(hit.0, hit.1, Z)));
+            assert_eq!(w.furniture.len(), 2);
+        }
+    }
 }
