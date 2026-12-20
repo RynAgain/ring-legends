@@ -440,9 +440,18 @@ mod tests {
     fn esc_goes_where_the_back_button_does() {
         let now = SystemTime::UNIX_EPOCH;
         assert_eq!(back(&Page::Main), None);
-        for page in [Page::Worlds, Page::World(PathBuf::from("w")), Page::Credits] {
-            let last = entries(&page, &[], now).pop().unwrap();
-            assert_eq!(last.1, "Back");
+        let known = [known_world("w", &[(saves::QUICK, 60)], true, now)];
+        let w = || PathBuf::from("w");
+        for (page, label) in [
+            (Page::Worlds, "Back"),
+            (Page::World(w()), "Back"),
+            (Page::Credits, "Back"),
+            (Page::Manage(w()), "Back"),
+            (Page::Confirm(w(), None), "Cancel"),
+            (Page::Confirm(w(), Some(saves::QUICK.into())), "Cancel"),
+        ] {
+            let last = entries(&page, &known, now).pop().unwrap();
+            assert_eq!(last.1, label);
             assert_eq!(Some(last.0), back(&page).map(Choice::Open));
         }
     }
@@ -470,7 +479,7 @@ mod tests {
             ],
             "a world with no colony yet has nothing to continue"
         );
-        let known = [
+        let mut known = [
             known_world(
                 "Draen",
                 &[("Kelmor auto", 120), (saves::QUICK, 7_200)],
@@ -480,6 +489,7 @@ mod tests {
             fresh,
             known_world(worlds::OLDER, &[(saves::QUICK, 600)], false, now),
         ];
+        known[0].bytes = 2_500_000;
         let main = entries(&Page::Main, &known, now);
         assert_eq!(
             main[1].0,
@@ -490,8 +500,8 @@ mod tests {
             "Continue (Kelmor autosave in Draen, 2 minutes ago)"
         );
         let listed = entries(&Page::Worlds, &known, now);
-        assert_eq!(listed[0].1, "Draen, 2 saves, 2 minutes ago");
-        assert_eq!(listed[1].1, "Vaeth, no saves, 1 hour ago");
+        assert_eq!(listed[0].1, "Draen, 2 saves, 2 MB, 2 minutes ago");
+        assert_eq!(listed[1].1, "Vaeth, no saves, 0 B, 1 hour ago");
         assert_eq!(listed[3].0, Choice::Open(Page::Main));
         assert_eq!(
             choices(&Page::World("Draen".into()), &known),
@@ -500,6 +510,7 @@ mod tests {
                 Choice::History("Draen".into(), Page::World("Draen".into())),
                 Choice::Load("Draen".into(), "Kelmor auto".into()),
                 Choice::Load("Draen".into(), saves::QUICK.into()),
+                Choice::Open(Page::Manage("Draen".into())),
                 Choice::Open(Page::Worlds),
             ]
         );
