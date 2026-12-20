@@ -2,6 +2,7 @@
 //! panels always had, with the new widgets' cells added.
 
 use crate::tests::test_view;
+use crate::ui::{Block, Tone};
 use crate::*;
 
 fn cells(rows: &[PanelRow]) -> Vec<&PanelLine> {
@@ -214,4 +215,103 @@ fn picking_an_offer_or_an_envoy_sets_it_and_pick_envoy_beats_the_selection() {
         dispatch(&mut view, &mut sim, Action::PickEnvoy(last));
         assert_eq!(view.picked_envoy(&sim.world), Some(last));
     }
+}
+
+fn calm_snapshot() -> planner::Snapshot {
+    let mut snap = planner::Snapshot::take(&new_sim(1, AREA).world);
+    snap.report.beds.dorm_beds = 100;
+    snap.report.beds.people = 0;
+    snap.report.beds.expected_migrants = 0;
+    snap.report.food.days_left = None;
+    snap.report.drink.days_left = None;
+    snap.report.seats.have = None;
+    snap.report.workshops.clear();
+    snap.report.stores.clear();
+    snap.report.machines.worst_power_percent = None;
+    snap.report.machines.water.in_reach = true;
+    snap.report.machines.water.pumps_running = snap.report.machines.water.pumps;
+    snap.districts.clear();
+    snap.spots.starved.clear();
+    snap
+}
+
+fn tone_rank(tone: Tone) -> u8 {
+    match tone {
+        Tone::Bad => 0,
+        Tone::Warn => 1,
+        _ => 2,
+    }
+}
+
+#[test]
+fn the_needs_page_lists_the_worst_need_first_and_keeps_every_fix() {
+    let mut snap = calm_snapshot();
+    snap.report.beds.dorm_beds = 0;
+    snap.report.beds.people = 3;
+    snap.report.food.days_left = Some(1);
+    snap.report.drink.days_left = Some(3);
+    let page = needs_page(Some(&snap), None);
+    let Block::Table(_, rows) = &page.blocks[1] else {
+        panic!("the needs are a table");
+    };
+    let ranks: Vec<u8> = rows.iter().map(|r| tone_rank(r.cells[0].tone)).collect();
+    assert!(ranks.windows(2).all(|w| w[0] <= w[1]), "{ranks:?}");
+    assert_eq!(ranks[0], 0);
+    let flat = page.flatten();
+    assert_eq!(flat[0][0].1, "Needs (0)");
+    for kind in [
+        alerts::FixKind::Beds,
+        alerts::FixKind::Food,
+        alerts::FixKind::Drink,
+    ] {
+        assert!(
+            flat.iter()
+                .any(|r| r.contains(&(Some(Action::Fix(kind)), "Fix".to_string()))),
+            "{kind:?}"
+        );
+    }
+    assert!(flat.iter().flatten().any(|c| c.1.starts_with("Beds 0/")));
+}
+
+#[test]
+fn the_next_thing_is_the_top_unmet_need_and_gone_when_none() {
+    let mut snap = calm_snapshot();
+    assert_eq!(planner::next_need(&snap), None);
+    snap.report.drink.days_left = Some(3);
+    snap.report.food.days_left = Some(1);
+    let (text, fix) = planner::next_need(&snap).expect("a need is unmet");
+    assert_eq!(fix, alerts::FixKind::Food);
+    assert!(text.starts_with("Food"), "{text}");
+}
+
+#[test]
+fn a_new_colony_starts_on_advisor_and_paused_and_a_loaded_one_does_not_change() {
+    let mut sim = new_sim(1, AREA);
+    let old = sim.world.save_bytes();
+    let loaded = Sim::running(sim::World::load_bytes(&old).expect("loads"));
+    for part in sim::AutoPart::ALL {
+        assert_eq!(loaded.world.auto_level(part), sim.world.auto_level(part));
+    }
+    assert!(!loaded.paused);
+    founding::begin(&mut sim);
+    assert!(sim.paused);
+    for part in sim::AutoPart::ALL {
+        assert_eq!(
+            sim.world.auto_level(part),
+            sim::Preset::Advisor.level_for(part)
+        );
+    }
+    let again = Sim::running(sim::World::load_bytes(&sim.world.save_bytes()).expect("loads"));
+    for part in sim::AutoPart::ALL {
+        assert_eq!(again.world.auto_level(part), sim.world.auto_level(part));
+    }
+}
+
+#[test]
+fn only_a_new_colony_opens_the_colony_hub_on_needs() {
+    assert_eq!(shell_spawn::opening_tabs(false), Hub::first_tabs());
+    assert_eq!(
+        shell_spawn::opening_tabs(true)[Hub::Colony.index()],
+        Panel::Needs
+    );
 }

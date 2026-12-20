@@ -601,16 +601,32 @@ fn click(
         }
         Next::Found => {
             let colony = saves::free_colony(&chosen.dir, f.plan.name.trim());
-            let sim = site_sim(&chosen.atlas, f.at, f.chunks, &f.plan)
+            let mut sim = site_sim(&chosen.atlas, f.at, f.chunks, &f.plan)
                 .in_dir(chosen.dir.clone(), &colony);
+            begin(&mut sim);
             if let Err(e) = sim.autosave() {
                 f.status = format!("Could not save the new colony: {e}");
                 return;
             }
             commands.insert_resource(sim);
+            commands.insert_resource(FirstRun);
             next.set(Screen::Playing);
         }
     }
+}
+
+/// Marks the arrival of a new colony, so the screen opens on the Needs
+/// panel once. A loaded save never has it.
+#[derive(Resource)]
+pub struct FirstRun;
+
+/// A new colony starts on Advisor and paused, so the player looks first.
+pub fn begin(sim: &mut crate::Sim) {
+    sim.world.submit(sim::Command::SetAutoPreset {
+        preset: sim::Preset::Advisor,
+    });
+    sim.world.apply_pending();
+    sim.paused = true;
 }
 
 type NotSupply = (Without<SupplyText>, Without<Line>);

@@ -196,6 +196,7 @@ fn main() {
                     help_panel,
                     loss_panel,
                     alert_list,
+                    ui::next::next_thing,
                     ui::inspector::panel,
                     ui::links::draw,
                     (
