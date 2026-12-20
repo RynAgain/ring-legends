@@ -1,0 +1,478 @@
+//! Item sprites: a 12x12 picture per kind, drawn two pixels to a dot, so
+//! each fills about 24 of the tile's 32 pixels. Up to three of a kind-mix
+//! on one tile are drawn as a small stack.
+
+use super::pixel::{goods_color, scale};
+use super::{ItemLook, Rgb};
+use sim::{ItemKind, MaterialId, Quality};
+
+/// Dots to a side of a picture.
+const DOTS: i32 = 12;
+/// Where the picture's corner sits in the tile, in pixels.
+const ORIGIN: i32 = 4;
+
+const OUTLINE: Rgb = [20, 18, 16];
+const GOLD: Rgb = [214, 170, 50];
+const SPARKLE: Rgb = [255, 250, 220];
+
+/// One picture, a letter per dot. `m`, `l` and `d` are the material mid,
+/// light and dark; `k` is the outline; `w`/`W` wood; `s` string; `p` paper;
+/// `r` red cloth; `g` gold; `f` feather; `.` is empty.
+type Art = [&'static str; 12];
+
+fn art(kind: ItemKind) -> Art {
+    match kind {
+        ItemKind::Chair => [
+            ".kk.........",
+            ".kmk........",
+            ".kmk........",
+            ".kmk........",
+            ".kmk........",
+            ".kmkkkkkkk..",
+            ".kmmmmmmmmk.",
+            ".kllllllllk.",
+            ".kkkkkkkkkk.",
+            ".kmk....kmk.",
+            ".kmk....kmk.",
+            ".kkk....kkk.",
+        ],
+        ItemKind::Table => [
+            "............",
+            "............",
+            "kkkkkkkkkkkk",
+            "kllllllllllk",
+            "kmmmmmmmmmmk",
+            "kkkkkkkkkkkk",
+            ".kmk....kmk.",
+            ".kmk....kmk.",
+            ".kmk....kmk.",
+            ".kmk....kmk.",
+            ".kkk....kkk.",
+            "............",
+        ],
+        ItemKind::Bed => [
+            "............",
+            ".kk.........",
+            ".kmk........",
+            ".kmkkkkkkk..",
+            ".kmkppprrrk.",
+            ".kmkppprrrk.",
+            ".kmkrrrrrrk.",
+            ".kmmmmmmmmk.",
+            ".kmkkkkkkkk.",
+            ".kmk....kmk.",
+            ".kkk....kkk.",
+            "............",
+        ],
+        ItemKind::Barrel => [
+            "............",
+            "...kkkkkk...",
+            "..kmmmmmmk..",
+            ".kmmllllmmk.",
+            ".kssssssssk.",
+            ".kmllllllmk.",
+            ".kmllllllmk.",
+            ".kmllllllmk.",
+            ".kssssssssk.",
+            ".kmmllllmmk.",
+            "..kmmmmmmk..",
+            "...kkkkkk...",
+        ],
+        ItemKind::Pick => [
+            "............",
+            "..kkkkkkkk..",
+            ".kmllllllmk.",
+            "kmmkkkkkkmmk",
+            "kmk.kwwk.kmk",
+            "kk..kwwk..kk",
+            "....kwWk....",
+            "....kwWk....",
+            "....kwWk....",
+            "....kwWk....",
+            "....kwwk....",
+            "....kkkk....",
+        ],
+        ItemKind::Mechanism => [
+            "....kkkk....",
+            "..k.kmmk.k..",
+            ".kmkkllkkmk.",
+            ".kmmmllmmmk.",
+            "kkmmkkkkmmkk",
+            "kmmmk..kmmmk",
+            "kmmmk..kmmmk",
+            "kkmmkkkkmmkk",
+            ".kmmmmmmmmk.",
+            ".kmkkmmkkmk.",
+            "..k.kmmk.k..",
+            "....kkkk....",
+        ],
+        ItemKind::Axe => [
+            "............",
+            "......kkk...",
+            "....kkmmmk..",
+            "...kmmmllmk.",
+            "...kmmmllmk.",
+            "...kmmmkkk..",
+            "....kwwk....",
+            "....kwWk....",
+            "....kwWk....",
+            "....kwWk....",
+            "....kwwk....",
+            "....kkkk....",
+        ],
+        ItemKind::Stool => [
+            "............",
+            "............",
+            "............",
+            "............",
+            ".kkkkkkkkkk.",
+            "kllllllllllk",
+            "kmmmmmmmmmmk",
+            ".kkkkkkkkkk.",
+            "..kmk..kmk..",
+            "..kmk..kmk..",
+            "..kmk..kmk..",
+            "..kkk..kkk..",
+        ],
+        ItemKind::Ladder => [
+            "..kmk..kmk..",
+            "..kllllllk..",
+            "..kmk..kmk..",
+            "..kmk..kmk..",
+            "..kllllllk..",
+            "..kmk..kmk..",
+            "..kmk..kmk..",
+            "..kllllllk..",
+            "..kmk..kmk..",
+            "..kmk..kmk..",
+            "..kllllllk..",
+            "..kkk..kkk..",
+        ],
+        ItemKind::Drum => [
+            "............",
+            "..kkkkkkkk..",
+            ".kppppppppk.",
+            ".kkkkkkkkkk.",
+            ".kmmmmmmmmk.",
+            ".kmsmmmmsmk.",
+            ".kssmmmmssk.",
+            ".kmmsmmsmmk.",
+            ".kmmmssmmmk.",
+            ".kmmmmmmmmk.",
+            "..kkkkkkkk..",
+            "............",
+        ],
+        ItemKind::Pipe => [
+            ".........kk.",
+            "........kmmk",
+            ".......kmllk",
+            "......kmdlk.",
+            ".....kmmlk..",
+            "....kmdlk...",
+            "...kmmlk....",
+            "..kmdlk.....",
+            ".kmmlk......",
+            "kmllk.......",
+            "kmmk........",
+            ".kk.........",
+        ],
+        ItemKind::Book => [
+            "............",
+            "..kkkkkkkk..",
+            ".kmmmmmmmmk.",
+            ".kmllllllmk.",
+            ".kmlkkkklmk.",
+            ".kmllllllmk.",
+            ".kmlkkkklmk.",
+            ".kmllllllmk.",
+            ".kmmmmmmmmk.",
+            ".kppppppppk.",
+            "..kkkkkkkk..",
+            "............",
+        ],
+        ItemKind::Sword => [
+            ".....kk.....",
+            "....klmk....",
+            "....klmk....",
+            "....klmk....",
+            "....klmk....",
+            "....klmk....",
+            "....klmk....",
+            ".kggggggggk.",
+            ".kkkkwwkkkk.",
+            "....kwwk....",
+            "....kwwk....",
+            "....kggk....",
+        ],
+        ItemKind::Spear => [
+            ".....kk.....",
+            "....kllk....",
+            "...klmmlk...",
+            "...klmmlk...",
+            "....kmmk....",
+            "...kkwwkk...",
+            "....kwwk....",
+            "....kwWk....",
+            "....kwWk....",
+            "....kwWk....",
+            "....kwwk....",
+            "....kkkk....",
+        ],
+        ItemKind::Bow => [
+            "....kkwws...",
+            "...kmlk.s...",
+            "..kmlk..s...",
+            ".kmlk...s...",
+            ".kmlk...s...",
+            ".kmlk...s...",
+            ".kmlk...s...",
+            ".kmlk...s...",
+            "..kmlk..s...",
+            "...kmlk.s...",
+            "....kkmms...",
+            "............",
+        ],
+        ItemKind::Shield => [
+            "............",
+            ".kkkkkkkkkk.",
+            "kllmmmmmmllk",
+            "klmmmmmmmmlk",
+            "klmmmggmmmlk",
+            "klmmmggmmmlk",
+            "klmmmmmmmmlk",
+            ".klmmmmmmlk.",
+            "..klmmmmlk..",
+            "...klmmlk...",
+            "....kmmk....",
+            ".....kk.....",
+        ],
+        ItemKind::Helm => [
+            "............",
+            "....kkkk....",
+            "...kllllk...",
+            "..kllmmmmk..",
+            ".kllmmmmmmk.",
+            ".klmmmmmmmk.",
+            ".kmmmmmmmmk.",
+            ".kmkkkkkkmk.",
+            ".kmk....kmk.",
+            ".kmk....kmk.",
+            ".kkk....kkk.",
+            "............",
+        ],
+        ItemKind::Mail => [
+            "............",
+            ".kkk....kkk.",
+            "kmmmkkkkmmmk",
+            "kmlmmmmmmlmk",
+            "kkmlmlmlmmkk",
+            ".kmmlmlmlmk.",
+            ".kmlmlmlmmk.",
+            ".kmmlmlmlmk.",
+            ".kmlmlmlmmk.",
+            ".kmmlmlmlmk.",
+            ".kkkkkkkkkk.",
+            "............",
+        ],
+        ItemKind::Greaves => [
+            "............",
+            ".kkkkkkkkkk.",
+            ".kllk..kllk.",
+            ".klmk..klmk.",
+            ".kmmk..kmmk.",
+            ".kllk..kllk.",
+            ".klmk..klmk.",
+            ".kmmk..kmmk.",
+            "kkmmk..kmmkk",
+            "kmmmk..kmmmk",
+            "kmmmk..kmmmk",
+            "kkkkk..kkkkk",
+        ],
+        ItemKind::Arrow => [
+            ".....k......",
+            "....klk.....",
+            "...kllmk....",
+            "....kmk.....",
+            ".....w......",
+            ".....w......",
+            ".....w......",
+            ".....w......",
+            ".....w......",
+            "....fwf.....",
+            "...ffwff....",
+            "..fffwfff...",
+        ],
+        ItemKind::Bolt => [
+            "............",
+            "............",
+            "............",
+            "............",
+            ".........k..",
+            "........kmk.",
+            ".ff.wwwwlmmk",
+            ".ff.wwwwlmmk",
+            "........kmk.",
+            ".........k..",
+            "............",
+            "............",
+        ],
+        ItemKind::BallistaBolt => [
+            ".....kk.....",
+            "....kllk....",
+            "...klmmlk...",
+            "..klmmmmlk..",
+            "...kkmmkk...",
+            ".....ww.....",
+            "....kwwk....",
+            "....kwWk....",
+            "....kwWk....",
+            ".WWkkwwkkWW.",
+            ".WWk.ww.kWW.",
+            "....kwwk....",
+        ],
+    }
+}
+
+fn dot_color(c: u8, material: MaterialId, quality: Quality) -> Option<Rgb> {
+    let base = goods_color(material);
+    Some(match c {
+        b'm' => base,
+        b'l' => scale(base, 1.3),
+        b'd' => scale(base, 0.6),
+        b'k' if quality == Quality::Masterwork => GOLD,
+        b'k' => OUTLINE,
+        b'w' => [130, 90, 52],
+        b'W' => [172, 126, 78],
+        b's' => [225, 220, 200],
+        b'p' => [226, 214, 180],
+        b'r' => [170, 52, 58],
+        b'g' => GOLD,
+        b'f' => [240, 240, 235],
+        _ => return None,
+    })
+}
+
+/// A sparkle over the top corner of Fine and better work: one dot, then a
+/// plus.
+fn sparkle(quality: Quality, dx: i32, dy: i32) -> bool {
+    match quality {
+        Quality::Plain | Quality::Good => false,
+        Quality::Fine => (dx, dy) == (10, 1),
+        _ => matches!((dx, dy), (10, 0) | (9, 1) | (10, 1) | (11, 1) | (10, 2)),
+    }
+}
+
+/// The pixel of one item's picture, `px`, `py` from its corner.
+fn sprite_pixel(
+    kind: ItemKind,
+    material: MaterialId,
+    quality: Quality,
+    px: i32,
+    py: i32,
+) -> Option<Rgb> {
+    let (dx, dy) = (px.div_euclid(2), py.div_euclid(2));
+    if !(0..DOTS).contains(&dx) || !(0..DOTS).contains(&dy) {
+        return None;
+    }
+    if sparkle(quality, dx, dy) {
+        return Some(SPARKLE);
+    }
+    let c = art(kind)[dy as usize]
+        .as_bytes()
+        .get(dx as usize)
+        .copied()?;
+    dot_color(c, material, quality)
+}
+
+/// Shifts of the pictures in a stack of 1, 2 or 3, back to front.
+fn stack_shifts(count: usize) -> &'static [(i32, i32)] {
+    match count {
+        1 => &[(0, 0)],
+        2 => &[(-4, -3), (4, 3)],
+        _ => &[(-4, -4), (4, -4), (0, 4)],
+    }
+}
+
+const MORE_BLOCK: std::ops::RangeInclusive<i32> = 26..=30;
+
+/// One pixel of the items on a tile: up to three pictures, the top item in
+/// front, and a block in the corner when more lie under them.
+pub(in crate::render) fn item_pixel(look: ItemLook, px: i32, py: i32) -> Option<Rgb> {
+    if look.more && MORE_BLOCK.contains(&px) && MORE_BLOCK.contains(&py) {
+        let edge = [px, py]
+            .iter()
+            .any(|v| *v == *MORE_BLOCK.start() || *v == *MORE_BLOCK.end());
+        return Some(if edge {
+            OUTLINE
+        } else {
+            goods_color(look.material)
+        });
+    }
+    let below = look.below.iter().flatten();
+    let layers: Vec<_> = std::iter::once((look.kind, look.material))
+        .chain(below.copied())
+        .collect();
+    let shifts = stack_shifts(layers.len());
+    layers
+        .iter()
+        .enumerate()
+        .find_map(|(i, &(kind, material))| {
+            let (sx, sy) = shifts[shifts.len() - 1 - i];
+            let quality = if i == 0 { look.quality } else { Quality::Plain };
+            sprite_pixel(kind, material, quality, px - ORIGIN - sx, py - ORIGIN - sy)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim::material;
+
+    fn look(kind: ItemKind) -> ItemLook {
+        ItemLook {
+            kind,
+            material: material::WOOD,
+            quality: Quality::Plain,
+            below: [None, None],
+            more: false,
+        }
+    }
+
+    fn picture(kind: ItemKind) -> Vec<Option<Rgb>> {
+        (0..32)
+            .flat_map(|y| (0..32).map(move |x| (x, y)))
+            .map(|(x, y)| item_pixel(look(kind), x, y))
+            .collect()
+    }
+
+    #[test]
+    fn every_item_kind_has_a_full_size_picture_of_its_own() {
+        let mut seen = Vec::new();
+        for kind in ItemKind::ALL {
+            let rows = art(kind);
+            assert!(rows.iter().all(|r| r.len() == DOTS as usize), "{kind:?}");
+            let drawn = picture(kind);
+            assert!(drawn.iter().flatten().count() > 20, "{kind:?} is empty");
+            assert!(!seen.contains(&drawn), "{kind:?} repeats a picture");
+            seen.push(drawn);
+        }
+    }
+
+    #[test]
+    fn a_stack_shows_each_item_and_better_work_shows_more() {
+        let mut stack = look(ItemKind::Sword);
+        stack.below = [Some((ItemKind::Bow, material::WOOD)), None];
+        let both = (0..32 * 32)
+            .filter_map(|i| item_pixel(stack, i % 32, i / 32))
+            .count();
+        let one = picture(ItemKind::Sword).iter().flatten().count();
+        assert!(both > one);
+        let mut fine = look(ItemKind::Sword);
+        fine.quality = Quality::Masterwork;
+        assert_ne!(picture(ItemKind::Sword), {
+            (0..32 * 32)
+                .map(|i| item_pixel(fine, i % 32, i / 32))
+                .collect::<Vec<_>>()
+        });
+    }
+}
