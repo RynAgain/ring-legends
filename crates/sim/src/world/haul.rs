@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::belts::{WAREHOUSE_TOP, warehouse_in};
 use super::{Citizen, CitizenId, World};
-use crate::{Area, Event, Labors, MaterialId, Pos};
+use crate::{Area, Event, Labors, MaterialId, Pos, ZoneKind};
 
 /// Units a citizen carries in one trip.
 pub const CARRY: u16 = 10;
@@ -418,8 +418,22 @@ impl World {
         let (piles, stockpile, zones) = (&self.piles, &self.stockpile, &self.zones);
         // Warehouses are filled in order of priority, plain stockpiles
         // counting as 1; without any, one search serves.
+        // A level no warehouse could take the goods at is not searched: its
+        // search would only flood the region to find nothing.
+        let mut open = Vec::new();
         let levels: &[Option<u8>] = if self.has_warehouse() {
-            &[Some(WAREHOUSE_TOP), Some(1), Some(0)]
+            for level in [WAREHOUSE_TOP, 1, 0] {
+                if level == 1
+                    || zones.iter().any(|(_, z)| {
+                        z.kind == ZoneKind::Warehouse
+                            && z.priority == level
+                            && z.filter.is_none_or(|f| f == material)
+                    })
+                {
+                    open.push(Some(level));
+                }
+            }
+            &open
         } else {
             &[None]
         };
