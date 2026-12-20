@@ -15,6 +15,7 @@ mod saves;
 mod scroll;
 mod site;
 mod sitemap;
+mod spells;
 mod squads;
 mod stamps;
 mod title;
@@ -717,6 +718,8 @@ enum Panel {
     Needs,
     /// Housing rules, the moves they would make, and who is held out.
     Housing,
+    /// Casters, their spells, and a Cast button for each.
+    Spells,
 }
 
 const PIECES: [Piece; 65] = [
@@ -1664,6 +1667,8 @@ enum Action {
     AutoUndo(u32),
     /// One click in the Housing panel.
     Housing(homes::Click),
+    /// One click in the Spells panel.
+    Spells(spells::Click),
     /// Next storyteller difficulty.
     CycleDifficulty,
     /// Holds raids, sneaks and arrivals back, or lets them come.
@@ -2408,6 +2413,7 @@ impl View {
             | Action::Squad(_)
             | Action::Roles(_)
             | Action::Housing(_)
+            | Action::Spells(_)
             | Action::ToggleAlert
             | Action::CycleAlertLevel
             | Action::ToggleAlertAuto
@@ -2568,6 +2574,7 @@ impl View {
             Action::Squad(edit) => squads::command(world, self.squad, self.burrow, edit),
             Action::Roles(edit) => roles::command(world, &self.roles, edit),
             Action::Housing(click) => homes::command(world, click),
+            Action::Spells(click) => spells::command(click),
             Action::Mission(pick) => missions::command(world, &self.mission, pick),
             Action::ToggleAlert => alert_command(world, self.burrow),
             Action::CycleAlertLevel => Some(Command::SetAlertLevel {
@@ -2950,6 +2957,7 @@ impl View {
             | Action::Squad(_)
             | Action::Roles(_)
             | Action::Housing(_)
+            | Action::Spells(_)
             | Action::ToggleAlert
             | Action::CycleAlertLevel
             | Action::ToggleAlertAuto
@@ -3660,6 +3668,7 @@ fn panel_buttons() -> Vec<(Action, &'static str)> {
         (Action::Panel(Panel::News), "News"),
         (Action::Panel(Panel::Needs), "Needs"),
         (Action::Panel(Panel::Housing), "Housing"),
+        (Action::Panel(Panel::Spells), "Spells"),
     ]
 }
 
@@ -6397,6 +6406,7 @@ fn hud(
             | Action::Squad(_)
             | Action::Roles(_)
             | Action::Housing(_)
+            | Action::Spells(_)
             | Action::Mission(_)
             | Action::Edit(Field::SquadName)
             | Action::Edit(Field::RoleName)
@@ -6892,6 +6902,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         Panel::AutoFort => rows_as_lines(auto_fort_rows(&sim.world)),
         Panel::Needs => rows_as_lines(planner::rows(None, None)),
         Panel::Housing => rows_as_lines(homes::rows(&sim.world)),
+        Panel::Spells => rows_as_lines(spells::rows(&sim.world)),
         Panel::World => std::iter::once((None, "World (F4)".to_string()))
             .chain(
                 hud::world_lines(&sim.world)
@@ -7213,6 +7224,7 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             Some(Panel::AutoFort) => return auto_fort_rows(&sim.world),
             Some(Panel::Needs) => return planner::rows(view.needs.as_ref(), view.fix_row),
             Some(Panel::Housing) => return homes::rows(&sim.world),
+            Some(Panel::Spells) => return spells::rows(&sim.world),
             _ => {}
         }
     }

@@ -331,6 +331,7 @@ impl World {
             c.had_read.push(reading.book);
         }
         self.mark_read(reading.book);
+        self.learn_from_arcane_book(cid, reading.book);
     }
 
     fn value_at(&self, p: Pos) -> u32 {

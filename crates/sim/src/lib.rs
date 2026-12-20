@@ -39,8 +39,9 @@ mod world;
 mod worldgen;
 
 pub use arcane::{
-    APTITUDE_ONE_IN, CastBlock, DEEPSTONE, EMBERS, FOUNDATION_LEVEL, ROT, SCHOOLS, SchoolDef,
-    SchoolId, WARDINGS, cast_blocks, has_aptitude,
+    APTITUDE_ONE_IN, CastBlock, DEEPSTONE, EMBERS, FOUNDATION_LEVEL, ROT, SCHOOLS, SPELL_COUNT,
+    SPELLS, SPELLS_PER_SCHOOL, SchoolDef, SchoolId, SpellDef, SpellId, Spells, WARDINGS,
+    cast_blocks, has_aptitude,
 };
 pub use army::{ARMY_MAX, ARMY_STAY, Army, ArmyGoal, ArmyPlan, Clash, clash};
 pub use arts::{ArtForm, ArtKind};
@@ -86,6 +87,7 @@ pub use stamp::{Cell, Stamp, misfit};
 pub use store::{Id, Store};
 pub use tile::{MaterialId, Shape, Tile, material};
 pub use treaty::{ColonyWar, ExportRequest, TermsReply, Treaty, TreatyKind, Tributary};
+pub use world::TEACH_PERIOD;
 pub use world::layout;
 pub use world::{
     AGGRO_RANGE, AIM_TICKS, ASSIGN_PERIOD, Animal, AnimalId, AnimalOrder, Arm, ArmsCategory,

@@ -157,11 +157,13 @@ impl World {
             bonds: Bonds::default(),
             jail: None,
             strain: Default::default(),
+            spells: Default::default(),
             ring_mark: Default::default(),
         });
         self.spawned += 1;
         self.reach_version += 1;
         self.lost = false;
+        self.teach_gifted(citizen);
         citizen
     }
 

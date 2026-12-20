@@ -116,10 +116,24 @@ impl World {
         school: SchoolId,
         cost: u8,
     ) -> Result<(), CastBlock> {
+        self.spend_spell(cid, school, CAST_CHARGE, cost)
+    }
+
+    /// [`Self::spend_charge`] for a spell that takes `charge` from the pool.
+    pub(super) fn spend_spell(
+        &mut self,
+        cid: CitizenId,
+        school: SchoolId,
+        charge: u16,
+        cost: u8,
+    ) -> Result<(), CastBlock> {
         if let Some(&block) = self.limit_blocks(cid).first() {
             return Err(block);
         }
-        self.charge.now -= CAST_CHARGE;
+        if self.charge.now < charge {
+            return Err(CastBlock::NoCharge);
+        }
+        self.charge.now -= charge;
         let Some(c) = self.citizens.get_mut(cid) else {
             return Err(CastBlock::NoAptitude);
         };

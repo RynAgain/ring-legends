@@ -797,6 +797,12 @@ pub enum Command {
         at: Pos,
         keep: u16,
     },
+    /// The citizen casts a spell they know: it takes charge and builds
+    /// strain, then works on the tiles around them.
+    Cast {
+        citizen: CitizenId,
+        spell: crate::SpellId,
+    },
     /// Queues a book at the scriptorium at `at`. A copy takes its medium
     /// from the book it copies.
     WriteBook {

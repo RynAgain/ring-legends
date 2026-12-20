@@ -293,7 +293,7 @@ impl World {
         }
     }
 
-    fn drop_plant(&mut self, p: Pos) {
+    pub(super) fn drop_plant(&mut self, p: Pos) {
         let Some(plant) = self.plants.remove(&p) else {
             return;
         };

@@ -218,6 +218,23 @@ impl Body {
         }
     }
 
+    /// A spell binds every injury, as a doctor does.
+    pub(super) fn bind(&mut self) {
+        self.treat();
+    }
+
+    /// A spell mends a point of every injury, of the broken ones only when
+    /// `breaks`.
+    pub(super) fn ease(&mut self, breaks: bool) {
+        for i in &mut self.injuries {
+            if !breaks || i.wound == Wound::Break {
+                i.severity -= 1;
+                i.days = 0;
+            }
+        }
+        self.injuries.retain(|i| i.severity > 0);
+    }
+
     /// A doctor binds every injury: bleeding stops and mending speeds up.
     fn treat(&mut self) {
         for i in &mut self.injuries {
