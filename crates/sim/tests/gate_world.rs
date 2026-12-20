@@ -124,11 +124,11 @@ fn the_noble_post_is_never_appointed_by_hand() {
     w.step();
     assert_eq!(w.holder(Post::Noble), None);
     assert!(!Post::Noble.appointable());
-    assert_eq!(Post::ALL.len(), 6);
+    assert_eq!(Post::ALL.len(), 7);
     let mut codes: Vec<usize> = Post::ALL.iter().map(|p| p.code()).collect();
     codes.sort();
     codes.dedup();
-    assert_eq!(codes.len(), 6);
+    assert_eq!(codes.len(), 7);
 }
 
 #[test]

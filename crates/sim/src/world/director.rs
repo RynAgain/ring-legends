@@ -178,6 +178,12 @@ impl World {
         self.director.paused = on;
     }
 
+    /// Sets the storyteller's budget, so a fixed-seed test can hold
+    /// further threats back (0) or let them through (the cap).
+    pub fn set_threat_budget_for_tests(&mut self, n: u32) {
+        self.director.budget = n;
+    }
+
     /// Daily: the budget fills with wealth (on a log scale) and calm.
     pub(super) fn director_day(&mut self) {
         let fighting = !self.bands.is_empty() || !self.monsters.list.is_empty();

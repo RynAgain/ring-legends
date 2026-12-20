@@ -677,7 +677,19 @@ impl World {
         if patrolling && matches!(current, Some(Duty::Go { .. })) {
             return;
         }
-        let Some(want) = self.wanted_duty(index, cid, taken, claimed) else {
+        // The item this citizen is already walking to is theirs to keep.
+        let own = match current {
+            Some(Duty::Fetch { item, .. }) => Some(item),
+            _ => None,
+        };
+        if let Some(item) = own {
+            claimed.remove(&item);
+        }
+        let wanted = self.wanted_duty(index, cid, taken, claimed);
+        if let Some(item) = own {
+            claimed.insert(item);
+        }
+        let Some(want) = wanted else {
             if current.is_some() {
                 self.drop_duty(cid);
             }

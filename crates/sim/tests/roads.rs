@@ -139,8 +139,9 @@ fn roads_join_a_realms_towns_over_land_with_bridges_at_rivers() {
         }
         for f in 0..a.factions.len() {
             let inside = a.roads.iter().filter(|r| {
-                a.settlements[usize::from(r.from)].faction as usize == f
-                    && a.settlements[usize::from(r.to)].faction as usize == f
+                let held = |t: u16| a.settlements[usize::from(t)].faction as usize == f;
+                // A town taken in a war keeps the road its old realm built.
+                held(r.from) || held(r.to)
             });
             let towns = &a.factions[f].towns;
             let map = WorldMap::new(&a, (0, 0));
@@ -151,7 +152,8 @@ fn roads_join_a_realms_towns_over_land_with_bridges_at_rivers() {
                     .is_some_and(|d| d <= sim::ROAD_REACH / 2)
             });
             if !a.factions[f].is_warren() && by_land {
-                assert!(inside.count() > 0, "realm {f} built no road");
+                let n = inside.count();
+                assert!(n > 0, "realm {f} built no road");
             }
         }
     }

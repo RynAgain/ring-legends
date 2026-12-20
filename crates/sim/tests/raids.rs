@@ -123,6 +123,9 @@ fn run_one_raid(world: &mut World) -> Tally {
         world.step();
         tally(world, &mut t);
         forgive_arrivals(world);
+        if t.set_out >= 1 {
+            world.set_threat_budget_for_tests(0);
+        }
         if world.tick().is_multiple_of(10) {
             assert_eq!(world.check_invariants(), Ok(()), "tick {}", world.tick());
         }

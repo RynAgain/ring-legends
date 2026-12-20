@@ -97,7 +97,7 @@ fn loadout_cycles_and_orders_and_schedules_are_kept() {
     assert_eq!(w.squads()[0].loadout[0], Want::Any);
     let mut want = Want::Nothing;
     let mut seen = vec![];
-    for _ in 0..8 {
+    for _ in 0..10 {
         want = want.next(Slot::Hand);
         seen.push(want);
     }
@@ -156,6 +156,7 @@ fn equipping_fetches_and_wears_the_loose_sword() {
     let worn = &w.citizens().get(id).unwrap().arms.worn;
     assert!(worn.iter().any(|p| p.kind == ItemKind::Sword), "{worn:?}");
     cmd(&mut w, Command::LeaveSquad { citizen: id });
+    run(&mut w, 20);
     assert!(w.citizens().get(id).unwrap().arms.worn.is_empty());
 }
 

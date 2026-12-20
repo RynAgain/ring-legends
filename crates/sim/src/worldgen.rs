@@ -122,6 +122,14 @@ impl Worldgen {
         &self.atlas
     }
 
+    /// The world as it would be if history stopped now: the same as
+    /// `finish`, but the run goes on.
+    pub fn settled(&self) -> Atlas {
+        let mut atlas = self.atlas.clone();
+        libraries::write_libraries(&mut atlas);
+        atlas
+    }
+
     pub fn finish(mut self) -> Atlas {
         libraries::write_libraries(&mut self.atlas);
         self.atlas

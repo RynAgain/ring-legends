@@ -1,6 +1,6 @@
 use sim::{
-    Area, Command, DIG_TICKS, DigKind, DigOrder, Folk, Labors, MAX_LEVEL, Map, PersonId, Pos,
-    Register, Rng, Shape, Skills, World, shift_roll, slowness, trade, work_ticks,
+    Area, Attribute, Command, DIG_TICKS, DigKind, DigOrder, Folk, Labors, MAX_LEVEL, Map, Mind,
+    PersonId, Pos, Register, Rng, Shape, Skills, World, shift_roll, slowness, trade, work_ticks,
 };
 
 const Z: i32 = 10;
@@ -25,6 +25,7 @@ fn miner(w: &World, age: i32, level: u8) -> PersonId {
         .find(|&id| {
             let p = r.get(id);
             (age..p.folk.old_age()).contains(&p.age(r.year))
+                && Mind::of(r, id).speed(Attribute::Strength) == 100
                 && Skills::from_years(r.seed, id, p.skill_years(r.year)).level(Labors::MINING)
                     >= level
         })
