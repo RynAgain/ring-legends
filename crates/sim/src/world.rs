@@ -2,6 +2,7 @@ mod alert;
 mod animals;
 mod arms;
 mod autofort;
+mod autoplan;
 mod background;
 mod belts;
 mod blows;

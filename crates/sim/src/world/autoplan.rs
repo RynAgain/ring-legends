@@ -1,0 +1,519 @@
+//! What the Layout, Dig and Mining parts of the auto fort would do. Each
+//! plan reads the world and its part's settings and changes nothing. They
+//! pick their own sites near the colony core on revealed tiles; the part's
+//! area, if set, only limits them.
+
+use std::collections::BTreeSet;
+
+use super::World;
+use super::autofort::{AutoPart, PartCfg, Proposal};
+use super::layout::{self, Placement, Target};
+use crate::{
+    Aquifer, Area, Command, DAY_TICKS, DigKind, DigOrder, Pos, Priority, Select, Shape, Stamp,
+    Tile, material,
+};
+
+/// Boxes of this half-width around the core are searched, nearest first.
+const RINGS: [i32; 4] = [6, 12, 20, 30];
+/// Levels searched for a site, nearest to the core's first.
+const SITE_LEVELS: usize = 3;
+/// Placements asked of the layout per box; the first clear of hazards wins.
+const SITE_TRIES: usize = 6;
+/// Beds kept free beyond what the colony needs.
+const SPARE_BEDS: usize = 2;
+/// Days before the same room kind is planned again.
+const WAIT_DAYS: u64 = 3;
+/// Half-width of the box around the core that Dig and Mining look at.
+const WINDOW: i32 = 24;
+/// Open dig jobs past which Dig and Mining add no more.
+const OPEN_DIG_MAX: usize = 16;
+/// A level with fewer free wall tiles than this has no room for Layout.
+const FREE_MIN: usize = 120;
+/// A level with fewer walkable tiles than this is not opened up yet.
+const OPEN_MIN: usize = 6;
+/// Length of the corridor that opens a new level.
+const OPEN_LENGTH: i32 = 6;
+/// Length of a tunnel dug for stone.
+const TUNNEL_LENGTH: i32 = 4;
+/// Stone and block kept in stock, plus one per room still to build.
+const STONE_LOW: u32 = 20;
+/// Ore and metal kept in stock.
+const ORE_LOW: u32 = 10;
+/// Tiles a hazard may be from a dig: two tiles of rock stay between.
+const HAZARD_GAP: i32 = 2;
+
+const BEDROOM: &str = include_str!("../../../../assets/stamps/bedroom.txt");
+const FAMILY_SUITE: &str = include_str!("../../../../assets/stamps/family-suite.txt");
+const DINING_HALL: &str = include_str!("../../../../assets/stamps/dining-hall.txt");
+const WORKSHOP_BAY: &str = include_str!("../../../../assets/stamps/workshop-bay.txt");
+const STORE_ROOM: &str = include_str!("../../../../assets/stamps/store-room.txt");
+
+fn stamp(text: &str) -> Stamp {
+    Stamp::from_text(text).expect("starter stamps are valid")
+}
+
+fn advice(label: String, at: Option<Pos>) -> Proposal {
+    Proposal {
+        label,
+        at,
+        commands: Vec::new(),
+        undo: Vec::new(),
+    }
+}
+
+fn dig(area: Area, select: Select) -> Command {
+    Command::Designate {
+        area,
+        order: DigOrder::new(DigKind::Floor).select(select),
+    }
+}
+
+fn cancel(area: Area) -> Command {
+    Command::CancelDesignation { area }
+}
+
+/// The part of `a` inside `b`, if `b` is set.
+fn clip(a: Area, b: Option<Area>) -> Option<Area> {
+    let Some(b) = b else {
+        return Some(a);
+    };
+    let min = Pos::new(
+        a.min().x.max(b.min().x),
+        a.min().y.max(b.min().y),
+        a.min().z.max(b.min().z),
+    );
+    let max = Pos::new(
+        a.max().x.min(b.max().x),
+        a.max().y.min(b.max().y),
+        a.max().z.min(b.max().z),
+    );
+    (min.x <= max.x && min.y <= max.y && min.z <= max.z).then(|| Area::new(min, max))
+}
+
+/// The tiles a stamp placed at `at` takes.
+fn block(stamp: &Stamp, at: Pos) -> Area {
+    let (w, h, d) = stamp.size();
+    Area::new(at.offset(0, 0, 1 - d), at.offset(w - 1, h - 1, 0))
+}
+
+fn distance(a: Pos, b: Pos) -> i64 {
+    let (dx, dy, dz) = (
+        i64::from(a.x - b.x),
+        i64::from(a.y - b.y),
+        i64::from(a.z - b.z) * 8,
+    );
+    dx * dx + dy * dy + dz * dz
+}
+
+/// The tile columns of the window around `core`, clamped to the map.
+fn window(world: &World, core: Pos) -> impl Iterator<Item = (i32, i32)> {
+    let (w, h, _) = world.map.size();
+    let (x0, x1) = ((core.x - WINDOW).max(0), (core.x + WINDOW).min(w - 1));
+    let (y0, y1) = ((core.y - WINDOW).max(0), (core.y + WINDOW).min(h - 1));
+    (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| (x, y)))
+}
+
+impl World {
+    /// The middle of the colony: the average spot of its citizens, on the
+    /// level of the citizen nearest to it.
+    fn colony_core(&self) -> Option<Pos> {
+        let n = self.citizens.iter().count() as i64;
+        if n == 0 {
+            return None;
+        }
+        let (sx, sy) = self.citizens.iter().fold((0i64, 0i64), |(x, y), (_, c)| {
+            (x + i64::from(c.pos.x), y + i64::from(c.pos.y))
+        });
+        let mid = Pos::new((sx / n) as i32, (sy / n) as i32, 0);
+        self.citizens
+            .iter()
+            .map(|(_, c)| c.pos)
+            .min_by_key(|&p| (distance(Pos::new(p.x, p.y, 0), mid), p))
+    }
+
+    /// Whether water, magma, a cavern or the deep floor lies within the
+    /// gap of `p`, or `p` itself seeps.
+    fn near_hazard(&self, p: Pos) -> bool {
+        if self.map.get(p).is_none_or(|t| t.aquifer() != Aquifer::None) {
+            return true;
+        }
+        (-1..=1).any(|dz| {
+            (-HAZARD_GAP..=HAZARD_GAP).any(|dy| {
+                (-HAZARD_GAP..=HAZARD_GAP).any(|dx| {
+                    let q = p.offset(dx, dy, dz);
+                    self.map.get(q).is_some_and(|t| {
+                        t.shape() == Shape::Liquid
+                            || material::cavern_layer(t.material()).is_some()
+                            || t.material() == material::DEEP_ROCK
+                    }) || self.water_depth(q) > 0
+                        || self.magma_depth(q) > 0
+                })
+            })
+        })
+    }
+
+    /// A tile the auto fort may dig: rock wall nobody marked yet.
+    fn diggable(&self, p: Pos, t: Tile) -> bool {
+        t.shape() == Shape::Wall
+            && !t.designated()
+            && material::dug(t.material()).is_some()
+            && !self.is_manual(p)
+            && !self.near_hazard(p)
+    }
+
+    fn walkable_at(&self, p: Pos) -> bool {
+        self.map.get(p).is_some_and(|t| t.walkable())
+    }
+
+    /// Whether a room of this kind waits in the pending list or was made
+    /// in the last few days.
+    fn layout_waiting(&self, kind: &str) -> bool {
+        let recent = self.tick.saturating_sub(WAIT_DAYS * DAY_TICKS);
+        let named = |label: &str| label.starts_with(kind);
+        self.auto_pending()
+            .iter()
+            .any(|p| p.part == AutoPart::Layout && named(&p.label))
+            || self
+                .auto_log()
+                .any(|d| d.part == AutoPart::Layout && d.tick >= recent && named(&d.label))
+    }
+
+    /// Levels with a walkable tile in the window around `core`, with their
+    /// walkable and free wall counts, deepest first.
+    fn levels_near(&self, core: Pos) -> Vec<(i32, usize, usize)> {
+        let depth = self.map.size().2;
+        let mut out = Vec::new();
+        for z in 0..depth {
+            let (mut walk, mut free) = (0, 0);
+            for (x, y) in window(self, core) {
+                let Some(t) = self.map.get(Pos::new(x, y, z)) else {
+                    continue;
+                };
+                if t.walkable() {
+                    walk += 1;
+                } else if t.revealed() && t.shape() == Shape::Wall && !t.designated() {
+                    free += 1;
+                }
+            }
+            if walk > 0 {
+                out.push((z, walk, free));
+            }
+        }
+        out
+    }
+
+    /// Levels the citizens stand on, nearest the core's first.
+    fn site_levels(&self, core: Pos) -> Vec<i32> {
+        let zs: BTreeSet<i32> = self.citizens.iter().map(|(_, c)| c.pos.z).collect();
+        let mut zs: Vec<i32> = zs.into_iter().collect();
+        zs.sort_by_key(|&z| ((z - core.z).abs(), z));
+        zs.truncate(SITE_LEVELS);
+        zs
+    }
+
+    /// The nearest place for `stamp`: boxes around the core grow ring by
+    /// ring on each level, and a spot near a hazard is passed over.
+    fn find_site(&self, cfg: &PartCfg, core: Pos, stamp: &Stamp) -> Option<Placement> {
+        for r in RINGS {
+            for z in self.site_levels(core) {
+                let around = Area::new(
+                    Pos::new(core.x - r, core.y - r, z),
+                    Pos::new(core.x + r, core.y + r, z),
+                );
+                let Some(area) = around
+                    .clamped(self.map.size())
+                    .and_then(|a| clip(a, cfg.area))
+                else {
+                    continue;
+                };
+                let found = layout::fill(self, area, stamp, Target::Count(SITE_TRIES));
+                let clear = |p: &Placement| {
+                    let tiles = block(&p.stamp, p.at).positions();
+                    !tiles
+                        .chain(p.corridor.iter().copied())
+                        .any(|q| self.near_hazard(q))
+                };
+                if let Some(p) = found.into_iter().find(clear) {
+                    return Some(p);
+                }
+            }
+        }
+        None
+    }
+}
+
+/// A room for what the colony is short of: beds, seats, a workshop bay or
+/// a store. One room a pass; the other shortfalls are advice.
+pub(super) fn plan_layout(world: &World, cfg: &PartCfg) -> Vec<Proposal> {
+    let Some(core) = world.colony_core() else {
+        return Vec::new();
+    };
+    let report = world.needs_report();
+    let mut wants: Vec<(Stamp, String)> = Vec::new();
+    let short = (report.beds.need() + SPARE_BEDS).saturating_sub(report.beds.have());
+    if short > 0 {
+        let text = if short >= 2 { FAMILY_SUITE } else { BEDROOM };
+        wants.push((stamp(text), format!("{short} beds short")));
+    }
+    let seats = report.seats.have.unwrap_or(0);
+    if seats < report.seats.peak_eaters {
+        let short = report.seats.peak_eaters - seats;
+        wants.push((stamp(DINING_HALL), format!("{short} seats short")));
+    }
+    if report.workshops.iter().any(|w| w.needs_bay) {
+        wants.push((stamp(WORKSHOP_BAY), "A workshop needs a bay".to_string()));
+    }
+    if report.stores.iter().any(|s| s.fill_percent >= 90) {
+        wants.push((stamp(STORE_ROOM), "A store is nearly full".to_string()));
+    }
+    let mut out = Vec::new();
+    let mut placed = false;
+    for (stamp, why) in wants {
+        if world.layout_waiting(stamp.name()) {
+            continue;
+        }
+        let site = if placed {
+            None
+        } else {
+            world.find_site(cfg, core, &stamp)
+        };
+        let Some(site) = site else {
+            let note = if placed { "" } else { ", no room found" };
+            out.push(advice(format!("{why}{note}"), None));
+            continue;
+        };
+        placed = true;
+        out.push(layout_proposal(&stamp, &why, site));
+    }
+    out
+}
+
+fn layout_proposal(stamp: &Stamp, why: &str, site: Placement) -> Proposal {
+    let mut commands: Vec<Command> = site
+        .corridor
+        .iter()
+        .map(|&p| dig(Area::single(p), Select::All))
+        .collect();
+    commands.push(Command::PlaceStamp {
+        stamp: site.stamp.clone(),
+        at: site.at,
+        priority: Priority::DEFAULT,
+        blueprint: false,
+    });
+    let mut undo: Vec<Command> = site
+        .corridor
+        .iter()
+        .map(|&p| cancel(Area::single(p)))
+        .collect();
+    undo.push(cancel(block(&site.stamp, site.at)));
+    Proposal {
+        label: format!("{}: {why}", stamp.name()),
+        at: Some(site.at),
+        commands,
+        undo,
+    }
+}
+
+/// Stairs to a new level, or a corridor to open one, when no level has
+/// room left for Layout. Stops two tiles off water, magma and caverns.
+pub(super) fn plan_dig(world: &World, _: &PartCfg) -> Vec<Proposal> {
+    let Some(core) = world.colony_core() else {
+        return Vec::new();
+    };
+    if world.open_jobs() >= OPEN_DIG_MAX || !world.stairwells().is_empty() {
+        return Vec::new();
+    }
+    let levels = world.levels_near(core);
+    if levels.iter().any(|&(_, _, free)| free >= FREE_MIN) {
+        return Vec::new();
+    }
+    if let Some(&(z, _, _)) = levels.iter().find(|&&(_, walk, _)| walk < OPEN_MIN) {
+        return open_level(world, core, z);
+    }
+    let Some(&(deepest, _, _)) = levels.first() else {
+        return Vec::new();
+    };
+    stairs_down(world, core, deepest)
+}
+
+fn open_level(world: &World, core: Pos, z: i32) -> Vec<Proposal> {
+    let Some(start) = nearest_walkable(world, core, z) else {
+        return Vec::new();
+    };
+    let tunnel = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+        .into_iter()
+        .find_map(|(dx, dy)| {
+            let line = tunnel_from(world, start, dx, dy, OPEN_LENGTH)?;
+            (line.len() as i32 == OPEN_LENGTH).then_some(line)
+        });
+    match tunnel {
+        Some(line) => {
+            let area = Area::new(line[0], line[line.len() - 1]);
+            vec![Proposal {
+                label: format!("Open level {z} with a corridor"),
+                at: Some(start),
+                commands: vec![dig(area, Select::All)],
+                undo: vec![cancel(area)],
+            }]
+        }
+        None => vec![advice(
+            format!("Level {z} cannot be opened safely"),
+            Some(start),
+        )],
+    }
+}
+
+/// Up to `length` diggable tiles in a line from beside `from`, stepping
+/// by (dx, dy), stopping at the first that is not diggable.
+fn tunnel_from(world: &World, from: Pos, dx: i32, dy: i32, length: i32) -> Option<Vec<Pos>> {
+    let line: Vec<Pos> = (1..=length)
+        .map(|k| from.offset(dx * k, dy * k, 0))
+        .take_while(|&p| world.map.get(p).is_some_and(|t| world.diggable(p, t)))
+        .collect();
+    (!line.is_empty()).then_some(line)
+}
+
+fn nearest_walkable(world: &World, core: Pos, z: i32) -> Option<Pos> {
+    window(world, core)
+        .map(|(x, y)| Pos::new(x, y, z))
+        .filter(|&p| world.walkable_at(p) && !world.is_manual(p))
+        .min_by_key(|&p| (distance(p, core), p))
+}
+
+fn stairs_down(world: &World, core: Pos, deepest: i32) -> Vec<Proposal> {
+    let Some(top) = shaft_top(world, core, deepest) else {
+        return Vec::new();
+    };
+    let below = top.down();
+    if world.map.get(below).is_none() {
+        return Vec::new();
+    }
+    if world.near_hazard(below) {
+        let text = format!("Dig stopped: water or a cavern is near level {}", below.z);
+        return vec![advice(text, Some(top))];
+    }
+    let area = Area::new(below, top);
+    vec![Proposal {
+        label: format!("Stairs down to level {}", below.z),
+        at: Some(top),
+        commands: vec![Command::PlanStairwell { area }],
+        undo: vec![cancel(area)],
+    }]
+}
+
+/// The stair on the deepest level to extend, else the bare floor tile
+/// there nearest the core.
+fn shaft_top(world: &World, core: Pos, z: i32) -> Option<Pos> {
+    window(world, core)
+        .map(|(x, y)| Pos::new(x, y, z))
+        .filter_map(|p| {
+            let shape = world.map.get(p)?.shape();
+            let bare = shape == Shape::Floor
+                && !world.furniture.contains_key(&p)
+                && !world.sites.contains_key(&p)
+                && !world.planned_sites.contains_key(&p)
+                && world.zone_at(p).is_none()
+                && !world.stockpile.contains(&p)
+                && !world.farms.contains_key(&p);
+            let usable = (shape == Shape::Stair || bare) && !world.is_manual(p);
+            usable.then_some(((shape != Shape::Stair, distance(p, core)), p))
+        })
+        .min()
+        .map(|(_, p)| p)
+}
+
+/// Digs along known veins when ore is low, and a tunnel through stone
+/// when stone is, nearest the core first. Only revealed tiles; the hazard
+/// gap holds. Says so when ore is low and no vein is known.
+pub(super) fn plan_mining(world: &World, cfg: &PartCfg) -> Vec<Proposal> {
+    let Some(core) = world.colony_core() else {
+        return Vec::new();
+    };
+    if world.open_jobs() >= OPEN_DIG_MAX {
+        return Vec::new();
+    }
+    let demand = (world.sites.len() + world.planned_sites.len()) as u32;
+    let stone = world.stock(material::STONE) + world.stock(material::BLOCK);
+    let low_stone = stone < STONE_LOW + demand;
+    let low_ore = world.stock(material::ORE) + world.stock(material::METAL) < ORE_LOW;
+    let near = mining_candidates(world, cfg, core);
+    let mut out = Vec::new();
+    if low_ore {
+        let mut chosen: Vec<Pos> = Vec::new();
+        for &p in near
+            .iter()
+            .filter(|&&p| is_kind(world, p, material::Kind::Ore))
+        {
+            if chosen.iter().all(|&c| distance(c, p) > 9) {
+                chosen.push(p);
+                out.push(Proposal {
+                    label: "Dig along an ore vein".to_string(),
+                    at: Some(p),
+                    commands: vec![dig(Area::single(p), Select::Vein)],
+                    undo: vec![cancel(Area::single(p))],
+                });
+            }
+        }
+        if chosen.is_empty() {
+            out.push(advice(
+                "Ore is low and no ore vein is known".to_string(),
+                None,
+            ));
+        }
+    }
+    if low_stone && let Some(tunnel) = stone_tunnel(world, &near) {
+        let area = Area::new(tunnel[0], tunnel[tunnel.len() - 1]);
+        out.push(Proposal {
+            label: "Tunnel for stone".to_string(),
+            at: Some(tunnel[0]),
+            commands: vec![dig(area, Select::All)],
+            undo: vec![cancel(area)],
+        });
+    }
+    out
+}
+
+fn is_kind(world: &World, p: Pos, kind: material::Kind) -> bool {
+    world
+        .map
+        .get(p)
+        .is_some_and(|t| material::kind(t.material()) == kind)
+}
+
+/// Revealed diggable tiles beside open ground within the window, on the
+/// colony's levels, nearest first.
+fn mining_candidates(world: &World, cfg: &PartCfg, core: Pos) -> Vec<Pos> {
+    let mut out: Vec<Pos> = Vec::new();
+    for z in world.site_levels(core) {
+        for (x, y) in window(world, core) {
+            let p = Pos::new(x, y, z);
+            let Some(t) = world.map.get(p) else {
+                continue;
+            };
+            let inside = cfg.area.is_none_or(|a| a.contains(p));
+            if inside && t.revealed() && world.diggable(p, t) && open_side(world, p).is_some() {
+                out.push(p);
+            }
+        }
+    }
+    out.sort_by_key(|&p| (distance(p, core), p));
+    out
+}
+
+/// The step from `p` to a walkable neighbour on its level, if one.
+fn open_side(world: &World, p: Pos) -> Option<(i32, i32)> {
+    [(1, 0), (0, 1), (-1, 0), (0, -1)]
+        .into_iter()
+        .find(|&(dx, dy)| world.walkable_at(p.offset(dx, dy, 0)))
+}
+
+fn stone_tunnel(world: &World, near: &[Pos]) -> Option<Vec<Pos>> {
+    near.iter()
+        .filter(|&&p| is_kind(world, p, material::Kind::Stone))
+        .find_map(|&p| {
+            let (dx, dy) = open_side(world, p)?;
+            let mut line = vec![p];
+            line.extend(tunnel_from(world, p, -dx, -dy, TUNNEL_LENGTH - 1).unwrap_or_default());
+            Some(line)
+        })
+}
