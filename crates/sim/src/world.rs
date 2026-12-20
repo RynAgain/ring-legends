@@ -41,6 +41,7 @@ mod husbandry;
 mod items;
 mod justice;
 pub mod layout;
+mod leycharge;
 mod library;
 mod loss;
 mod mechanism;
@@ -169,6 +170,10 @@ pub use hunt::{
 pub use husbandry::{HUNGRY_AT, PRODUCE_PERIOD, STARVE_AT, TEND_TICKS};
 pub use items::{CARRY_TRIPS_PER_PASS, Carry, ITEMS_PER_TILE, Item, ItemId, ItemKind, Quality};
 pub use justice::{Crime, CrimeKind, Fate, JAIL_CHOICES, Jail, Verdict};
+pub use leycharge::{
+    CAST_CHARGE, Charge, FOCUS_CHARGE, LEY_PERIOD, MAX_STRAIN, SAFE_STRAIN, Strain, TAINT_STRAIN,
+    injury_percent, limit_blocks,
+};
 pub use library::{LIBRARY_CAP, READ_EVERY, READ_TICKS, Reading};
 pub use mechanism::{
     Arm, BRIDGE_RETRY, Bridge, Held, Lever, Mech, MechKind, PISTON_REACH, Piston, Plate,
@@ -327,6 +332,8 @@ pub struct Citizen {
     pub bonds: Bonds,
     /// Held in a cell until the days are served; see [`justice`].
     pub jail: Option<Jail>,
+    /// Built by casting, eased by rest; see [`leycharge`].
+    pub strain: leycharge::Strain,
 }
 
 /// A child on the way.
@@ -755,6 +762,8 @@ pub struct World {
     wealth_log: Vec<u64>,
     /// Food, drink and bench counters of the last few days.
     needs_log: needs_report::NeedsLog,
+    /// The region's shared ley charge and corruption; see [`leycharge`].
+    charge: leycharge::Charge,
     /// Citizens carrying a meal to a dining seat.
     diners: seats::Diners,
     /// Levels, pending list, log and hand-edit locks of the auto fort.
@@ -888,6 +897,7 @@ impl World {
             prisoners: Vec::new(),
             wealth_log: Vec::new(),
             needs_log: needs_report::NeedsLog::default(),
+            charge: leycharge::Charge::default(),
             diners: seats::Diners::new(),
             autofort: autofort::AutoFort::default(),
             director: director::Director::default(),
@@ -936,6 +946,7 @@ impl World {
 
     /// Gives the colony its map of the world and its place on it.
     pub fn set_world_map(&mut self, map: WorldMap) {
+        self.charge = leycharge::Charge::for_region(map.ley, map.corruption);
         self.world_map = map;
     }
 
@@ -1059,6 +1070,9 @@ impl World {
         }
         if self.tick % heat::EVAPORATE_PERIOD == 13 {
             self.evaporate();
+        }
+        if on_beat(self.tick, leycharge::LEY_PERIOD, leycharge::LEY_BEAT) {
+            self.run_ley();
         }
         if self.tick % fire::FIRE_PERIOD == 5 {
             self.burn();
@@ -2574,6 +2588,10 @@ impl World {
         }
         self.director.hash_into(&mut h);
         self.needs_log.hash_into(&mut h);
+        self.charge.hash_into(&mut h);
+        for (_, c) in self.citizens.iter() {
+            h.write(u64::from(c.strain.level) | u64::from(c.strain.cast_today) << 8);
+        }
         for (&cid, d) in &self.diners {
             h.write(u64::from(cid.index()));
             h.pos(d.seat);

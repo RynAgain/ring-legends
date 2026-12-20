@@ -65,6 +65,10 @@ pub enum CastBlock {
         have: u8,
         need: u8,
     },
+    /// The region's charge is spent.
+    NoCharge,
+    /// Strain is at its top.
+    TooStrained,
 }
 
 /// Whether a person has aptitude: drawn from the person and the world

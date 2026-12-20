@@ -158,9 +158,10 @@ pub fn site_lines(atlas: &Atlas, x: u32, y: u32) -> Vec<String> {
             other => format!(". {} region", other.name()),
         };
         format!(
-            "Ley: {}, {}{label}",
+            "Ley: {}, {}{label}. Charge {}",
             sim::ley_word(region.ley),
-            sim::corruption_word(region.corruption)
+            sim::corruption_word(region.corruption),
+            region.ley
         )
     };
     let caverns = match atlas.cavern_layers(x, y) {

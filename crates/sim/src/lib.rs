@@ -150,6 +150,10 @@ pub use world::{
 pub use world::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
 pub use world::{BookOffer, JOIN_ONE_IN, Stay, VISIT_DAYS};
 pub use world::{CART_CAPACITY, Cart, CartInfo, LIFT_TICKS};
+pub use world::{
+    CAST_CHARGE, Charge, FOCUS_CHARGE, LEY_PERIOD, MAX_STRAIN, SAFE_STRAIN, Strain, TAINT_STRAIN,
+    injury_percent, limit_blocks,
+};
 pub use world::{CONQUER_DAYS, Kit, Mission};
 pub use world::{Captive, Sneak};
 pub use world::{Crime, CrimeKind, Fate, JAIL_CHOICES, Jail, Verdict};
