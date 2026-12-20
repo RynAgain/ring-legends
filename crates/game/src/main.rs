@@ -11005,4 +11005,87 @@ mod tests {
             })
         );
     }
+    #[test]
+    fn the_storyteller_is_reached_by_the_menu_and_its_rows_change_the_world() {
+        assert!(
+            menu_buttons()
+                .iter()
+                .any(|b| b.0 == Action::Panel(Panel::Storyteller))
+        );
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1))));
+        let mut view = test_view();
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::Storyteller));
+        assert_eq!(view.panel, Some(Panel::Storyteller));
+        let rows = storyteller_rows(&sim.world);
+        let cells: Vec<Action> = rows.iter().flatten().filter_map(|c| c.0).collect();
+        assert!(cells.contains(&Action::CycleDifficulty));
+        assert!(cells.contains(&Action::TogglePauseThreats));
+        let before = sim.world.difficulty();
+        dispatch(&mut view, &mut sim, Action::CycleDifficulty);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.difficulty(), before.next());
+        assert!(!sim.world.threats_paused());
+        dispatch(&mut view, &mut sim, Action::TogglePauseThreats);
+        sim.world.apply_pending();
+        assert!(sim.world.threats_paused());
+        dispatch(&mut view, &mut sim, Action::TogglePauseThreats);
+        sim.world.apply_pending();
+        assert!(!sim.world.threats_paused());
+    }
+
+    #[test]
+    fn the_alert_rows_raise_set_the_level_and_the_auto_switch() {
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1))));
+        let mut view = test_view();
+        let level = sim.world.alert().level;
+        dispatch(&mut view, &mut sim, Action::CycleAlertLevel);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.alert().level, level.next());
+        let auto = sim.world.alert().auto;
+        dispatch(&mut view, &mut sim, Action::ToggleAlertAuto);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.alert().auto, !auto);
+        let cells: Vec<Action> = alert_rows(&sim.world)
+            .iter()
+            .flatten()
+            .filter_map(|c| c.0)
+            .collect();
+        for want in [
+            Action::ToggleAlert,
+            Action::CycleAlertLevel,
+            Action::ToggleAlertAuto,
+        ] {
+            assert!(cells.contains(&want), "{want:?} is a button");
+        }
+    }
+
+    #[test]
+    fn the_missions_panel_is_reached_by_clicking_and_its_picks_stick() {
+        assert!(
+            bar_buttons()
+                .iter()
+                .any(|b| b.0 == Action::Panel(Panel::Missions))
+        );
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1))));
+        let mut view = test_view();
+        dispatch(&mut view, &mut sim, Action::Panel(Panel::Missions));
+        assert_eq!(view.panel, Some(Panel::Missions));
+        for kind in [sim::MissionKind::Tribute, sim::MissionKind::Raid] {
+            dispatch(
+                &mut view,
+                &mut sim,
+                Action::Mission(missions::Pick::Kind(kind)),
+            );
+            assert!(view.mission.is_picked(missions::Pick::Kind(kind)));
+        }
+        let cells: Vec<Action> = missions::rows(&sim.world, &view.mission)
+            .iter()
+            .flatten()
+            .filter_map(|c| c.0)
+            .collect();
+        assert!(
+            !cells.contains(&Action::Mission(missions::Pick::Send)),
+            "no squad, nothing to send"
+        );
+    }
 }

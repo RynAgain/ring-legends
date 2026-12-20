@@ -382,6 +382,22 @@ fn every_furniture_code_is_unique() {
         Furniture::OfferingPlace,
         Furniture::Annex,
         Furniture::Depot,
+        Furniture::Bookcase,
+        Furniture::WeaponRack,
+        Furniture::ArmorStand,
+        Furniture::ArcheryTarget,
+        Furniture::Ballista,
+        Furniture::Catapult,
+        Furniture::Axle,
+        Furniture::Gear,
+        Furniture::WaterWheel,
+        Furniture::Windmill,
+        Furniture::Treadmill,
+        Furniture::Motor,
+        Furniture::Pump,
+        Furniture::ScrewPump,
+        Furniture::Cistern,
+        Furniture::Bellows,
     ];
     for kind in [
         WorkshopKind::Stonecutter,
@@ -395,6 +411,11 @@ fn every_furniture_code_is_unique() {
         WorkshopKind::Mechanic,
         WorkshopKind::Loom,
         WorkshopKind::Tannery,
+        WorkshopKind::Scriptorium,
+        WorkshopKind::Quern,
+        WorkshopKind::Millstone,
+        WorkshopKind::Saw,
+        WorkshopKind::TripHammer,
     ] {
         all.push(Furniture::Workshop(kind));
     }

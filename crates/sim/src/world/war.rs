@@ -86,9 +86,14 @@ impl World {
         self.goods_version += 1;
     }
 
-    /// Goods worth `value` arrive at the depot; with none, they are lost.
+    /// Goods worth `value` arrive at the depot; with none, at the first
+    /// stockpile tile, and with neither, at the map's entry tile.
     pub(super) fn receive_goods(&mut self, value: u64) {
-        let Some(depot) = self.depot() else {
+        let Some(depot) = self
+            .depot()
+            .or_else(|| self.stockpile.iter().next().copied())
+            .or_else(|| self.entry(self.world_map.site))
+        else {
             return;
         };
         for material in TRIBUTE_GOODS {
@@ -311,5 +316,49 @@ impl World {
     /// Days since the war's last battle, for the war page.
     pub fn quiet_days(&self, w: &ColonyWar) -> u64 {
         self.tick.saturating_sub(w.last_battle) / DAY_TICKS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Map, Pos, Rng};
+
+    fn world() -> World {
+        World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)))
+    }
+
+    fn goods_at(w: &World, p: Pos) -> u32 {
+        w.piles.get(&p).map_or(0, |pile| u32::from(pile.amount))
+    }
+
+    #[test]
+    fn goods_go_to_the_depot_when_there_is_one() {
+        let mut w = world();
+        let (depot, stock) = (Pos::new(3, 3, 10), Pos::new(5, 5, 10));
+        w.furniture.insert(depot, super::super::Furniture::Depot);
+        w.stockpile.insert(stock);
+        w.receive_goods(3000);
+        assert!(goods_at(&w, depot) > 0);
+        assert_eq!(goods_at(&w, stock), 0);
+    }
+
+    #[test]
+    fn with_no_depot_goods_go_to_the_first_stockpile_tile() {
+        let mut w = world();
+        let (a, b) = (Pos::new(5, 5, 10), Pos::new(6, 6, 10));
+        w.stockpile.insert(b);
+        w.stockpile.insert(a);
+        w.receive_goods(3000);
+        assert!(goods_at(&w, a) > 0);
+        assert_eq!(goods_at(&w, b), 0);
+    }
+
+    #[test]
+    fn with_neither_goods_land_loose_by_the_entry_tile() {
+        let mut w = world();
+        assert!(w.loose_goods() == 0);
+        w.receive_goods(3000);
+        assert!(w.loose_goods() > 0, "not lost");
     }
 }
