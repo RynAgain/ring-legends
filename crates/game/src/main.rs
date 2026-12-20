@@ -1,4 +1,5 @@
 mod alerts;
+mod arena;
 mod feel;
 mod founding;
 mod homes;
@@ -3530,6 +3531,7 @@ fn main() {
         .init_state::<Screen>()
         .add_plugins((
             title::plugin,
+            arena::plugin,
             newworld::plugin,
             watch::plugin,
             site::plugin,

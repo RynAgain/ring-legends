@@ -2,6 +2,7 @@
 //! clients send [`Command`]s and read state and [`Event`]s.
 
 mod arcane;
+mod arena;
 mod army;
 mod arts;
 mod atlas;
@@ -45,6 +46,7 @@ pub use arcane::{
     SPELLS, SPELLS_PER_SCHOOL, SchoolDef, SchoolId, SpellDef, SpellId, Spells, WARDINGS,
     cast_blocks, has_aptitude,
 };
+pub use arena::{ARENA_SURFACE, arena_middle, arena_world};
 pub use army::{ARMY_MAX, ARMY_STAY, Army, ArmyGoal, ArmyPlan, Clash, clash};
 pub use arts::{ArtForm, ArtKind};
 pub use atlas::{
