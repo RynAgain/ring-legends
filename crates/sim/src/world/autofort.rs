@@ -340,6 +340,9 @@ type Plan = fn(&World, &PartCfg) -> Vec<Proposal>;
 
 fn plan_for(part: AutoPart) -> Plan {
     match part {
+        AutoPart::Layout => super::autoplan::plan_layout,
+        AutoPart::Dig => super::autoplan::plan_dig,
+        AutoPart::Mining => super::autoplan::plan_mining,
         AutoPart::Machines => plan_machines,
         _ => plan_nothing,
     }
