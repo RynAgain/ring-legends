@@ -1469,4 +1469,153 @@ mod tests {
         let p = r.get(id);
         p.parents().map(|q| generation(r, q) + 1).max().unwrap_or(0)
     }
+
+    fn folks(list: &[(Folk, Sex, i32)]) -> Register {
+        let people: Vec<Person> = list
+            .iter()
+            .map(|&(folk, sex, born)| Person {
+                sex,
+                ..born_at(folk, born)
+            })
+            .collect();
+        Register {
+            kids: vec![0; people.len()],
+            people,
+            year: 100,
+            seed: 3,
+            ..Register::default()
+        }
+    }
+
+    #[test]
+    fn a_child_ended_is_spirited_away_and_an_adult_dies() {
+        let mut r = folks(&[
+            (Folk::Men, Sex::Male, 90),
+            (Folk::Men, Sex::Male, 60),
+            (Folk::Men, Sex::Male, 60),
+        ]);
+        r.people[1].partner = Some(2);
+        r.people[2].partner = Some(1);
+        r.end(0, Gone::Died);
+        assert_eq!(r.get(0).gone, Some((100, Gone::SpiritedAway)));
+        r.end(1, Gone::Died);
+        assert_eq!(r.get(1).gone, Some((100, Gone::Died)));
+        assert_eq!(r.get(2).partner, None);
+        assert_eq!(r.get(1).partner, None);
+        assert!(r.history.is_empty());
+    }
+
+    #[test]
+    fn only_demons_and_record_elders_have_their_deaths_written() {
+        let mut r = folks(&[
+            (Folk::Men, Sex::Male, 20),
+            (Folk::Men, Sex::Male, 20),
+            (Folk::Men, Sex::Male, 40),
+            (Folk::Men, Sex::Male, 60),
+            (Folk::Men, Sex::Male, 80),
+        ]);
+        r.people[2].demon = true;
+        r.end(3, Gone::Died);
+        assert_eq!(r.history.len(), 0);
+        r.end(0, Gone::Died);
+        assert_eq!(r.history.len(), 1);
+        r.end(1, Gone::Died);
+        assert_eq!(r.history.len(), 1);
+        r.end(2, Gone::Died);
+        assert_eq!(r.history.len(), 2);
+        r.end(4, Gone::Died);
+        assert_eq!(r.history.len(), 2);
+    }
+
+    #[test]
+    fn a_death_is_not_written_when_the_person_was_taken_another_way() {
+        let mut r = folks(&[(Folk::Men, Sex::Male, 10)]);
+        r.people[0].demon = true;
+        r.end(0, Gone::SpiritedAway);
+        assert_eq!(r.get(0).gone, Some((100, Gone::SpiritedAway)));
+        assert!(r.history.is_empty());
+    }
+
+    #[test]
+    fn the_first_king_is_an_adult_elf_man_at_the_seat_or_the_eldest_living() {
+        let elf = |born| (Folk::Elf, Sex::Male, born);
+        let mut r = folks(&[
+            (Folk::Men, Sex::Male, 20),
+            (Folk::Elf, Sex::Female, 0),
+            elf(95),
+            elf(30),
+            elf(10),
+            elf(20),
+        ]);
+        r.people[5].demon = true;
+        r.people[3].home = Home::Town(1);
+        r.people[4].home = Home::Town(2);
+        r.people[5].home = Home::Town(2);
+        assert_eq!(r.first_king(0, Allegiance::Independent), Some(4));
+        assert_eq!(r.get(4).home, Home::Town(0));
+        let mut r2 = r.clone();
+        r2.people[4].home = Home::Town(0);
+        r2.people[3].home = Home::Town(0);
+        assert_eq!(r2.first_king(0, Allegiance::Independent), Some(4));
+        let mut r3 = folks(&[elf(95), elf(20)]);
+        r3.people[1].demon = true;
+        r3.people[0].home = Home::Town(1);
+        assert_eq!(r3.first_king(0, Allegiance::Independent), None);
+        let mut r4 = folks(&[(Folk::Elf, Sex::Male, 40), elf(10)]);
+        r4.people[0].home = Home::Town(1);
+        r4.people[1].home = Home::Town(1);
+        assert_eq!(r4.first_king(0, Allegiance::Independent), Some(1));
+        let mut r5 = folks(&[elf(10), elf(40)]);
+        r5.people[0].gone = Some((90, Gone::Died));
+        r5.people[0].home = Home::Town(1);
+        r5.people[1].home = Home::Town(1);
+        assert_eq!(r5.first_king(0, Allegiance::Independent), Some(1));
+        let mut r6 = folks(&[elf(10), elf(30)]);
+        r6.people[0].home = Home::Town(1);
+        r6.people[1].home = Home::Town(1);
+        assert_eq!(r6.first_king(0, Allegiance::Independent), Some(0));
+    }
+
+    #[test]
+    fn a_top_skill_comes_from_the_years() {
+        let r = folks(&[(Folk::Men, Sex::Male, 0), (Folk::Men, Sex::Male, 99)]);
+        let (labor, level) = r.top_skill(0).expect("a grown person has a skill");
+        assert!(level > 0);
+        assert_eq!(
+            Some((labor, level)),
+            Skills::from_years(3, 0, 100).best(1).first().copied()
+        );
+        assert_eq!(r.top_skill(1), None);
+    }
+
+    #[test]
+    fn direct_kin_is_parent_child_sibling_or_partner() {
+        let mut r = folks(&[(Folk::Men, Sex::Male, 0); 8]);
+        r.people[2].mother = Some(0);
+        r.people[2].father = Some(1);
+        r.people[3].mother = Some(0);
+        r.people[4].father = Some(1);
+        r.people[5].mother = Some(6);
+        r.people[5].father = Some(7);
+        r.people[6].partner = Some(7);
+        let yes = [
+            (0, 2),
+            (2, 0),
+            (1, 2),
+            (2, 1),
+            (2, 3),
+            (3, 2),
+            (2, 4),
+            (4, 2),
+            (6, 7),
+        ];
+        for (a, b) in yes {
+            assert!(r.direct_kin(a, b), "{a} {b}");
+        }
+        let no = [(0, 1), (3, 4), (5, 2), (0, 5), (4, 5), (3, 5), (0, 7)];
+        for (a, b) in no {
+            assert!(!r.direct_kin(a, b), "{a} {b}");
+        }
+        assert!(r.direct_kin(6, 5));
+    }
 }
