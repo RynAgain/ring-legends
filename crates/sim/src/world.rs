@@ -908,6 +908,9 @@ impl World {
         self.search = Search::new(self.map.volume());
         self.reach = Reach::new(&self.map);
         self.water = water::Water::default();
+        // A loaded world reads its supply now, as the saved one had read
+        // it a few ticks ago, so machines do not stand still after a load.
+        self.run_power();
     }
 
     /// Turns wild herds arriving from the map edge on or off.

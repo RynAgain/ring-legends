@@ -658,3 +658,199 @@ mod pumps {
         assert_eq!(back.cistern_stored(above(4)), w.cistern_stored(above(4)));
     }
 }
+
+mod mills {
+    use super::*;
+    use sim::{Event, ItemKind, Quality};
+
+    fn wet_step(w: &mut World) {
+        w.submit(Command::PourWater {
+            area: Area::single(at(2, 4)),
+            on: true,
+        });
+        w.step();
+    }
+
+    fn goods(w: &mut World, m: sim::MaterialId, n: u16) {
+        w.submit(Command::AddGoods {
+            at: at(1, 2),
+            material: m,
+            amount: n,
+        });
+        w.apply_pending();
+    }
+
+    fn order(w: &mut World, p: Pos, recipe: u8, orders: u16) {
+        w.submit(Command::SetRecipe { at: p, recipe });
+        w.submit(Command::SetOrders { at: p, orders });
+        w.apply_pending();
+    }
+
+    /// A wheel at (2, 5) with `len` axles from (3, 5) and a motor under
+    /// each axle after the first.
+    fn powered(len: i32) -> World {
+        let mut w = yard();
+        put(&mut w, at(2, 5), Furniture::WaterWheel);
+        for i in 0..len {
+            put(&mut w, at(3 + i, 5), Furniture::Axle);
+            if i > 0 {
+                put(&mut w, at(3 + i, 6), Furniture::Motor);
+            }
+        }
+        w
+    }
+
+    /// Ticks until a workshop event matching `done`, `None` after `max`.
+    fn until(w: &mut World, max: u64, done: impl Fn(&Event) -> bool) -> Option<u64> {
+        for t in 1..=max {
+            wet_step(w);
+            if w.events().iter().any(&done) {
+                return Some(t);
+            }
+        }
+        None
+    }
+
+    fn flour(e: &Event) -> bool {
+        matches!(e, Event::Crafted { material, amount: 2, .. } if *material == material::FLOUR)
+    }
+
+    fn milled(len: i32) -> Option<u64> {
+        let mut w = powered(len);
+        put(&mut w, at(3, 6), Furniture::Workshop(WorkshopKind::Millstone));
+        goods(&mut w, material::SUNROOT, 2);
+        order(&mut w, at(3, 6), 0, 1);
+        until(&mut w, 600, flour)
+    }
+
+    #[test]
+    fn a_millstone_makes_two_flour_alone_and_slows_as_power_falls_short() {
+        let full = milled(1).expect("full power mills");
+        let half = milled(4).expect("half power still mills");
+        assert!(
+            (15..=25).contains(&(half - full)),
+            "20 ticks at full, 40 at half: {full} against {half}"
+        );
+        let quarter = milled(10).expect("a quarter still mills");
+        assert!(quarter > half + 20, "slower again: {half} -> {quarter}");
+    }
+
+    #[test]
+    fn a_millstone_with_no_power_never_works_and_says_why() {
+        let mut w = yard();
+        put(&mut w, at(3, 6), Furniture::Workshop(WorkshopKind::Millstone));
+        run(&mut w, 12);
+        assert_eq!(w.power_info(at(3, 6)).unwrap().why, "No axle");
+        put(&mut w, at(3, 5), Furniture::Axle);
+        goods(&mut w, material::SUNROOT, 2);
+        order(&mut w, at(3, 6), 0, 1);
+        for _ in 0..400 {
+            wet_step(&mut w);
+            assert!(!w.events().iter().any(flour), "no power, no flour");
+        }
+        assert_eq!(w.power_info(at(3, 6)).unwrap().why, "No power");
+        assert_eq!(w.power_ratio(at(3, 6)), 0);
+    }
+
+    #[test]
+    fn a_powered_shop_with_no_orders_or_no_input_says_so() {
+        let mut w = powered(1);
+        put(&mut w, at(3, 6), Furniture::Workshop(WorkshopKind::Millstone));
+        for _ in 0..40 {
+            wet_step(&mut w);
+        }
+        assert_eq!(w.power_info(at(3, 6)).unwrap().why, "No orders");
+        order(&mut w, at(3, 6), 0, 1);
+        for _ in 0..40 {
+            wet_step(&mut w);
+        }
+        assert_eq!(w.power_info(at(3, 6)).unwrap().why, "Waiting for input");
+    }
+
+    #[test]
+    fn a_trip_hammer_never_makes_better_than_fine() {
+        let mut w = powered(1);
+        put(&mut w, at(3, 6), Furniture::Workshop(WorkshopKind::TripHammer));
+        goods(&mut w, material::METAL, 30);
+        order(&mut w, at(3, 6), 0, 10);
+        let mut made = 0;
+        for _ in 0..4000 {
+            wet_step(&mut w);
+            for e in w.events() {
+                if let Event::ItemMade { kind, quality, .. } = e {
+                    assert_eq!(*kind, ItemKind::Pick);
+                    assert!(*quality <= Quality::Fine, "{quality:?}");
+                    made += 1;
+                }
+            }
+        }
+        assert!(made >= 3, "the hammer worked: {made}");
+    }
+
+    #[test]
+    fn a_quern_grinds_by_hand_and_needs_no_power() {
+        let mut w = yard();
+        put(&mut w, at(3, 6), Furniture::Workshop(WorkshopKind::Quern));
+        goods(&mut w, material::SUNROOT, 2);
+        order(&mut w, at(3, 6), 0, 1);
+        let done = |e: &Event| {
+            matches!(e, Event::Crafted { material, amount: 1, .. } if *material == material::FLOUR)
+        };
+        let t = until(&mut w, 1500, done).expect("a hand makes flour");
+        assert!(t > 100, "a hand takes its 120 ticks: {t}");
+        assert!(!WorkshopKind::Quern.powered());
+        assert!(WorkshopKind::Millstone.powered() && WorkshopKind::Saw.powered());
+        assert!(WorkshopKind::TripHammer.powered() && !WorkshopKind::Forge.powered());
+    }
+
+    fn long_line() -> World {
+        let mut w = powered(1);
+        for x in 4..=8 {
+            put(&mut w, at(x, 5), Furniture::Axle);
+        }
+        w
+    }
+
+    fn forged(bellows: bool) -> u64 {
+        let mut w = long_line();
+        if bellows {
+            put(&mut w, at(8, 6), Furniture::Bellows);
+        }
+        put(&mut w, at(10, 6), Furniture::Workshop(WorkshopKind::Forge));
+        goods(&mut w, material::METAL, 2);
+        order(&mut w, at(10, 6), 0, 1);
+        until(&mut w, 1500, |e| matches!(e, Event::ItemMade { .. })).expect("the forge finishes")
+    }
+
+    #[test]
+    fn a_bellows_beside_a_forge_speeds_it_up_and_a_lone_one_says_why() {
+        let plain = forged(false);
+        let blown = forged(true);
+        assert!(blown < plain, "{blown} against {plain}");
+        assert!(plain - blown >= 15, "a third of the work is saved: {blown} vs {plain}");
+        let mut w = long_line();
+        put(&mut w, at(8, 6), Furniture::Bellows);
+        for _ in 0..30 {
+            wet_step(&mut w);
+        }
+        assert_eq!(w.power_info(at(8, 6)).unwrap().why, "No forge or smelter beside");
+    }
+
+    #[test]
+    fn a_millstone_mid_order_survives_a_save_and_finishes_the_same() {
+        let mut w = powered(1);
+        put(&mut w, at(3, 6), Furniture::Workshop(WorkshopKind::Millstone));
+        goods(&mut w, material::SUNROOT, 2);
+        order(&mut w, at(3, 6), 0, 1);
+        for _ in 0..25 {
+            wet_step(&mut w);
+        }
+        assert!(w.workshops()[&at(3, 6)].held > 0, "loaded and working");
+        let mut back = World::load_bytes(&w.save_bytes()).unwrap();
+        assert_eq!(back.state_hash(), w.state_hash());
+        let (a, b) = (until(&mut w, 600, flour), until(&mut back, 600, flour));
+        assert!(a.is_some());
+        assert_eq!(a, b);
+        assert_eq!(back.state_hash(), w.state_hash());
+    }
+}
