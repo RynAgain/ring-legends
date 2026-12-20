@@ -663,13 +663,17 @@ impl World {
         let mut patch = BTreeSet::new();
         let mut open = vec![p];
         // A warehouse is a store of its own, however it touches others.
+        let any_warehouse = self.has_warehouse();
         let warehouse = self.warehouse_area(p);
         while let Some(q) = open.pop() {
+            if !self.stockpile.contains(&q) || patch.contains(&q) {
+                continue;
+            }
             let same = match warehouse {
                 Some(area) => area.contains(q),
-                None => self.warehouse_area(q).is_none(),
+                None => !any_warehouse || self.warehouse_area(q).is_none(),
             };
-            if same && self.stockpile.contains(&q) && patch.insert(q) {
+            if same && patch.insert(q) {
                 for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                     open.push(q.offset(dx, dy, 0));
                 }
