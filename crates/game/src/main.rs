@@ -1920,7 +1920,7 @@ fn housing_name(h: &Housing) -> &'static str {
     HOUSING.get(housing_index(h)).map_or("Custom", |p| p.1)
 }
 
-const LABORS: [(Labors, &str); 9] = [
+const LABORS: [(Labors, &str); 11] = [
     (Labors::MINING, "Mining"),
     (Labors::HAULING, "Hauling"),
     (Labors::BUILDING, "Building"),
@@ -1930,6 +1930,8 @@ const LABORS: [(Labors, &str); 9] = [
     (Labors::FARMING, "Farming"),
     (Labors::TAMING, "Taming"),
     (Labors::WRITING, "Writing"),
+    (Labors::SMITHING, "Smithing"),
+    (Labors::MEDICINE, "Medicine"),
 ];
 
 fn select_name(select: Select) -> &'static str {
@@ -7406,8 +7408,8 @@ fn work_cell_text(on: bool, level: u8) -> String {
     if on { level.to_string() } else { "-".into() }
 }
 
-const WORK_HEADS: [&str; 9] = [
-    "Min", "Hau", "Bui", "Cra", "Woo", "Hun", "Far", "Tam", "Wri",
+const WORK_HEADS: [&str; 11] = [
+    "Min", "Hau", "Bui", "Cra", "Woo", "Hun", "Far", "Tam", "Wri", "Smi", "Med",
 ];
 
 /// Header, then a row for each citizen with name and a priority per labor.

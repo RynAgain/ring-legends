@@ -145,7 +145,7 @@ impl World {
             body: Body::default(),
             doctor: false,
             care: None,
-            priorities: [crate::Priority::DEFAULT; 9],
+            priorities: [crate::Priority::DEFAULT; 11],
             roles: Vec::new(),
             override_labors: Labors::NONE,
             burrow: None,

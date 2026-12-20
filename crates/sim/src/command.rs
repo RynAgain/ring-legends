@@ -89,7 +89,11 @@ impl Labors {
     pub const TAMING: Labors = Labors(1 << 7);
     /// Copying and writing books at a scriptorium.
     pub const WRITING: Labors = Labors(1 << 8);
-    pub const ALL: Labors = Labors(0b1_1111_1111);
+    /// Forge, smelter and anvil work.
+    pub const SMITHING: Labors = Labors(1 << 9);
+    /// Tending the sick and hurt as a doctor.
+    pub const MEDICINE: Labors = Labors(1 << 10);
+    pub const ALL: Labors = Labors(0b111_1111_1111);
 
     pub fn contains(self, other: Labors) -> bool {
         self.0 & other.0 == other.0

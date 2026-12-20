@@ -282,11 +282,19 @@ pub(super) fn plan_jobs(world: &World, _: &PartCfg) -> Vec<Proposal> {
     if n < JOBS_MIN_ADULTS {
         return Vec::new();
     }
-    let queued: usize = world
-        .workshops
-        .values()
-        .map(|w| usize::from(w.orders))
-        .sum();
+    let queued_for = |labor: Labors| -> usize {
+        world
+            .workshops
+            .values()
+            .filter(|w| w.kind.labor() == labor)
+            .map(|w| usize::from(w.orders))
+            .sum()
+    };
+    let hurt = world
+        .citizens
+        .iter()
+        .filter(|(_, c)| c.body.needs_doctor())
+        .count();
     let wants = [
         Want {
             labor: Labors::HAULING,
@@ -311,7 +319,21 @@ pub(super) fn plan_jobs(world: &World, _: &PartCfg) -> Vec<Proposal> {
         Want {
             labor: Labors::CRAFTING,
             name: "crafting",
-            count: queued.div_ceil(CRAFTER_ORDERS).min(n / 4),
+            count: queued_for(Labors::CRAFTING)
+                .div_ceil(CRAFTER_ORDERS)
+                .min(n / 4),
+        },
+        Want {
+            labor: Labors::SMITHING,
+            name: "smithing",
+            count: queued_for(Labors::SMITHING)
+                .div_ceil(CRAFTER_ORDERS)
+                .min(n / 4),
+        },
+        Want {
+            labor: Labors::MEDICINE,
+            name: "medicine",
+            count: hurt.min(n / 4),
         },
     ];
     let mut pool = free_citizens(world, &adults).into_iter();

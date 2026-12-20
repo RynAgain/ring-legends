@@ -303,7 +303,7 @@ pub struct Citizen {
     pub care: Option<Care>,
     /// How soon each labor is taken, one per labor bit (see [`crate::LABORS`]).
     /// Only labors the citizen holds count.
-    pub priorities: [Priority; 9],
+    pub priorities: [Priority; 11],
     /// The roles they hold, first first; see [`roles`].
     pub roles: Vec<RoleId>,
     /// Labors set by hand, which their roles leave be.

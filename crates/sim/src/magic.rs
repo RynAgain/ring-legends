@@ -76,7 +76,7 @@ pub struct TraitDef {
 pub const TRAITS: [TraitDef; 12] = [
     TraitDef {
         name: "Smithing",
-        effect: TraitEffect::Skill(Labors::CRAFTING),
+        effect: TraitEffect::Skill(Labors::SMITHING),
     },
     TraitDef {
         name: "Fighting",

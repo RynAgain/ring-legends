@@ -68,6 +68,8 @@ pub fn labor_name(labor: Labors) -> &'static str {
         Labors::HUNTING => "Hunting",
         Labors::FARMING => "Farming",
         Labors::WRITING => "Writing",
+        Labors::SMITHING => "Smithing",
+        Labors::MEDICINE => "Medicine",
         _ => "Taming",
     }
 }

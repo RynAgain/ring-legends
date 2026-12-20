@@ -11,13 +11,19 @@ pub(crate) type Sections = (Vec<CitizenId>, Vec<CitizenId>);
 
 /// Who could work a bench: the unassigned first (allowed at no workshop),
 /// then the rest, each section with the best crafter first and ties by id.
+#[cfg(test)]
 pub(crate) fn worker_sections(world: &World) -> Sections {
+    sections_for(world, Labors::CRAFTING)
+}
+
+/// [`worker_sections`] ranked by the skill of `labor`.
+fn sections_for(world: &World, labor: Labors) -> Sections {
     let assigned = |id: CitizenId| world.workshops().values().any(|w| w.allowed.contains(&id));
     let mut crafters: Vec<(CitizenId, u8)> = world
         .citizens()
         .iter()
-        .filter(|&(id, _)| world.allowed_labors(id).contains(Labors::CRAFTING))
-        .map(|(id, c)| (id, c.skills.level(Labors::CRAFTING)))
+        .filter(|&(id, _)| world.allowed_labors(id).contains(labor))
+        .map(|(id, c)| (id, c.skills.level(labor)))
         .collect();
     crafters.sort_by_key(|&(id, level)| (Reverse(level), id));
     let (rest, unassigned): (Vec<_>, Vec<_>) =
@@ -551,7 +557,16 @@ fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
     }
     lines.push((
         None,
-        format!("Crafting skill: {} to {}", shop.min_skill, shop.max_skill),
+        format!(
+            "{} skill: {} to {}",
+            if shop.kind.labor() == Labors::SMITHING {
+                "Smithing"
+            } else {
+                "Crafting"
+            },
+            shop.min_skill,
+            shop.max_skill
+        ),
     ));
     lines.push(edit(
         ShopEdit::LeastSkill(true),
@@ -575,12 +590,12 @@ fn workshop_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
             "Nobody qualifies: check skill and workers".to_string(),
         ));
     }
-    let (unassigned, rest) = worker_sections(world);
+    let (unassigned, rest) = sections_for(world, shop.kind.labor());
     let row = |id: CitizenId| {
         let level = world
             .citizens()
             .get(id)
-            .map_or(0, |c| c.skills.level(Labors::CRAFTING));
+            .map_or(0, |c| c.skills.level(shop.kind.labor()));
         let state = if shop.allowed.contains(&id) {
             ", allowed"
         } else {

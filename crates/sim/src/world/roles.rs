@@ -62,7 +62,11 @@ pub(super) fn starter_roles() -> std::collections::BTreeMap<RoleId, Role> {
             &[(Labors::CRAFTING, 1), (Labors::HAULING, 5)],
             false,
         ),
-        Role::starter("Doctor", &[(Labors::HAULING, 5)], true),
+        Role::starter(
+            "Doctor",
+            &[(Labors::MEDICINE, 1), (Labors::HAULING, 5)],
+            true,
+        ),
     ];
     (0..).zip(roles).collect()
 }
@@ -284,10 +288,18 @@ impl World {
             self.drop_haul(citizen);
             self.drop_carry(citizen);
         }
+        if !labors.contains(Labors::MEDICINE)
+            && self
+                .citizens
+                .get(citizen)
+                .is_some_and(|c| matches!(c.care, Some(super::Care::Doctor { .. })))
+        {
+            self.drop_care(citizen);
+        }
         if !labors.contains(Labors::BUILDING) {
             self.drop_build(citizen);
         }
-        if !labors.contains(Labors::CRAFTING) && !self.is_scribe(citizen) {
+        if !self.is_scribe(citizen) && !labors.contains(self.craft_labor(citizen)) {
             self.drop_craft(citizen);
         }
         if !labors.contains(Labors::WRITING) && self.is_scribe(citizen) {

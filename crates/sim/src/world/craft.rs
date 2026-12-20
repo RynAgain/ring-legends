@@ -253,6 +253,17 @@ impl WorkshopKind {
         WorkshopKind::TripHammer,
     ];
 
+    /// The labor working here needs and trains: smithing at the metal
+    /// shops, crafting elsewhere.
+    pub fn labor(self) -> Labors {
+        match self {
+            WorkshopKind::Smelter | WorkshopKind::Forge | WorkshopKind::TripHammer => {
+                Labors::SMITHING
+            }
+            _ => Labors::CRAFTING,
+        }
+    }
+
     /// What the workshop can make. The first is what a new one works.
     pub fn recipes(self) -> &'static [Recipe] {
         match self {
@@ -362,6 +373,8 @@ struct Crafters {
     allowed: BTreeSet<CitizenId>,
     low: u8,
     high: u8,
+    /// The labor the bench's work needs and trains.
+    labor: Labors,
     /// The recipe is magic, so a crafter needs some arcane skill.
     arcane: bool,
 }
@@ -369,7 +382,7 @@ struct Crafters {
 impl Crafters {
     fn admits(&self, cid: CitizenId, skills: &Skills) -> bool {
         (self.allowed.is_empty() || self.allowed.contains(&cid))
-            && (self.low..=self.high).contains(&skills.level(Labors::CRAFTING))
+            && (self.low..=self.high).contains(&skills.level(self.labor))
             && (!self.arcane || skills.arcane() > 0)
     }
 
@@ -449,6 +462,7 @@ impl Workshop {
             allowed: self.allowed.clone(),
             low: self.min_skill,
             high: self.max_skill,
+            labor: self.kind.labor(),
             arcane: matches!(self.recipe().product, Product::Item(k) if k.is_magic()),
         }
     }
@@ -609,11 +623,11 @@ impl World {
         shop.min_skill = min.min(max);
         shop.max_skill = max;
         self.rooms_version += 1;
-        let (low, high) = (shop.min_skill, shop.max_skill);
+        let (low, high, labor) = (shop.min_skill, shop.max_skill, shop.kind.labor());
         let worker = shop.worker.filter(|&cid| {
             self.citizens
                 .get(cid)
-                .is_some_and(|c| !(low..=high).contains(&c.skills.level(Labors::CRAFTING)))
+                .is_some_and(|c| !(low..=high).contains(&c.skills.level(labor)))
         });
         if let Some(cid) = worker {
             self.drop_craft(cid);
@@ -666,7 +680,7 @@ impl World {
         self.citizens
             .iter()
             .filter(|&(id, c)| {
-                self.allowed_labors(id).contains(Labors::CRAFTING) && crafters.admits(id, &c.skills)
+                self.allowed_labors(id).contains(crafters.labor) && crafters.admits(id, &c.skills)
             })
             .count()
     }
@@ -893,6 +907,16 @@ impl World {
         }
     }
 
+    /// The labor the citizen's bench work needs: crafting when they are
+    /// at none.
+    pub(super) fn craft_labor(&self, cid: CitizenId) -> Labors {
+        self.citizens
+            .get(cid)
+            .and_then(|c| c.craft)
+            .and_then(|k| self.workshops.get(&k.shop))
+            .map_or(Labors::CRAFTING, |w| w.kind.labor())
+    }
+
     pub(super) fn release_crafts(&mut self, affected: impl Fn(&Craft) -> bool) {
         let hit: Vec<CitizenId> = self
             .citizens
@@ -927,7 +951,12 @@ impl World {
         if open.is_empty() {
             return;
         }
-        let mut waiting = self.waiting(Labors::CRAFTING);
+        let mut labors: Vec<Labors> = open
+            .iter()
+            .map(|p| self.workshops[p].kind.labor())
+            .collect();
+        labors.dedup();
+        let mut waiting = self.waiting_where(|_, c| labors.iter().any(|&l| self.takes(c, l)));
         if waiting.is_empty() {
             return;
         }
@@ -997,7 +1026,7 @@ impl World {
                 (fetch.from, Some(fetch), None)
             };
             let found = self.nearest_fit(p, meet, &mut waiting, |cid, c| {
-                crafters.admits(cid, &c.skills)
+                c.labors.contains(crafters.labor) && crafters.admits(cid, &c.skills)
             });
             let Some((cid, path)) = found else {
                 continue;
@@ -1174,18 +1203,16 @@ impl World {
                     self.drop_craft(cid);
                     return;
                 }
-                let level = self
-                    .citizens
-                    .get(cid)
-                    .map_or(0, |c| c.skills.level(Labors::CRAFTING));
+                let labor = shop.kind.labor();
+                let level = self.citizens.get(cid).map_or(0, |c| c.skills.level(labor));
                 let arcane = self.citizens.get(cid).map_or(0, |c| c.skills.arcane());
                 let maker = self.citizens.get(cid).and_then(|c| c.person);
-                let needed = self.work_ticks(cid, Labors::CRAFTING, recipe.ticks);
+                let needed = self.work_ticks(cid, labor, recipe.ticks);
                 let mut needed = self.blown_ticks(craft.shop, needed);
                 if self.magma_forge(craft.shop) {
                     needed = needed.div_ceil(2);
                 }
-                self.practice(cid, Labors::CRAFTING);
+                self.practice(cid, labor);
                 let shop = self.workshops.get_mut(&craft.shop).expect("live");
                 shop.progress += 1;
                 if shop.progress < needed {
@@ -1330,7 +1357,8 @@ impl World {
             return true;
         }
         let fits = |cid: CitizenId, c: &Citizen| {
-            crafters.admits(cid, &c.skills)
+            c.labors.contains(crafters.labor)
+                && crafters.admits(cid, &c.skills)
                 && waiting.holds(c.pos, cid)
                 && self.reach.region(&self.map, c.pos) == Some(region)
         };
@@ -1453,6 +1481,7 @@ mod tests {
             allowed: allowed.iter().copied().collect(),
             low,
             high,
+            labor: Labors::CRAFTING,
             arcane: false,
         }
     }

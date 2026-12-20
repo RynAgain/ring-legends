@@ -24,12 +24,11 @@ pub struct SchoolDef {
     pub level: u8,
 }
 
-/// The labor list has no Smithing, Masonry, Scholarship or Medicine, so
-/// each is the labor that does that work: crafting, building, writing and
-/// hunting (butchery).
+/// The labors that are each school's foundation: smithing, mining or
+/// building, medicine or writing, and hunting (butchery) or medicine.
 pub const SCHOOLS: [SchoolDef; 4] = [
     SchoolDef {
-        foundations: &[Labors::CRAFTING],
+        foundations: &[Labors::SMITHING],
         level: FOUNDATION_LEVEL,
     },
     SchoolDef {
@@ -37,11 +36,11 @@ pub const SCHOOLS: [SchoolDef; 4] = [
         level: FOUNDATION_LEVEL,
     },
     SchoolDef {
-        foundations: &[Labors::WRITING, Labors::BUILDING],
+        foundations: &[Labors::MEDICINE, Labors::WRITING],
         level: FOUNDATION_LEVEL,
     },
     SchoolDef {
-        foundations: &[Labors::HUNTING],
+        foundations: &[Labors::HUNTING, Labors::MEDICINE],
         level: FOUNDATION_LEVEL,
     },
 ];
@@ -90,7 +89,7 @@ pub fn cast_blocks(skills: &Skills, aptitude: bool, school: SchoolId) -> Vec<Cas
         .iter()
         .map(|&l| (l, skills.level(l)))
         .max_by_key(|&(_, level)| level)
-        .unwrap_or((Labors::CRAFTING, 0));
+        .unwrap_or((Labors::SMITHING, 0));
     if have < def.level {
         blocks.push(CastBlock::Foundation {
             best,

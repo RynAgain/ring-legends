@@ -24,7 +24,7 @@ pub(crate) const LEARNING_AGE: i32 = 10;
 const SKILLED_LABORS: usize = 3;
 const SKILL_SALT: u64 = 0x1f83_d9ab_fb41_bd6b;
 /// The labors in skill order, one per labor bit.
-pub const LABORS: [Labors; 9] = [
+pub const LABORS: [Labors; 11] = [
     Labors::MINING,
     Labors::HAULING,
     Labors::BUILDING,
@@ -34,6 +34,8 @@ pub const LABORS: [Labors; 9] = [
     Labors::FARMING,
     Labors::TAMING,
     Labors::WRITING,
+    Labors::SMITHING,
+    Labors::MEDICINE,
 ];
 
 /// Which of the labor slots `labor` is (the position in [`LABORS`]).
@@ -45,9 +47,9 @@ pub fn labor_index(labor: Labors) -> usize {
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub struct Skills {
-    level: [u8; 9],
+    level: [u8; 11],
     /// Experience toward the next level.
-    xp: [u16; 9],
+    xp: [u16; 11],
     /// Fighting is no labor, so it keeps its own level and experience.
     fighting: u8,
     fighting_xp: u16,
@@ -238,6 +240,8 @@ pub fn trade(labor: Labors) -> &'static str {
         Labors::HUNTING => "Hunter",
         Labors::FARMING => "Farmer",
         Labors::WRITING => "Scribe",
+        Labors::SMITHING => "Smith",
+        Labors::MEDICINE => "Doctor",
         _ => "Tamer",
     }
 }

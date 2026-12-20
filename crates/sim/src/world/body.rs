@@ -11,7 +11,7 @@
 //! treated and tends them where they lie.
 
 use super::{CitizenId, Furniture, HEALTH, HURT_AT, World, ZoneKind};
-use crate::{Death, Pos, Rng};
+use crate::{Death, Labors, Pos, Rng};
 
 /// The worst an injury gets.
 pub const MAX_SEVERITY: u8 = 5;
@@ -500,6 +500,7 @@ impl World {
             let d = self.citizens.get(doc).expect("live");
             let free = d.care.is_none() && d.errand.is_none();
             if !d.doctor
+                || !d.labors.contains(Labors::MEDICINE)
                 || !free
                 || !d.body.can_fight()
                 || self.stage_of(doc) != crate::LifeStage::Adult
@@ -525,13 +526,14 @@ impl World {
             let found = self.search.best(&self.map, start, &mut path, 0, |p| {
                 waiting.contains_key(&p).then_some((0, ()))
             });
+            let treat = self.work_ticks(doc, Labors::MEDICINE, u32::from(TREAT_TICKS));
             let d = self.citizens.get_mut(doc).expect("live");
             d.path = path;
             if let Some((at, _)) = found {
                 let patient = waiting[&at];
                 d.care = Some(Care::Doctor {
                     patient,
-                    left: TREAT_TICKS,
+                    left: treat.min(u32::from(u8::MAX)) as u8,
                 });
                 claimed.insert(patient);
             } else {
@@ -559,6 +561,7 @@ impl World {
                 if at.z != there.z || (at.x - there.x).abs() > 1 || (at.y - there.y).abs() > 1 {
                     self.follow_patient(cid, there);
                 } else if left > 1 {
+                    self.practice(cid, Labors::MEDICINE);
                     self.citizens.get_mut(cid).expect("live").care = Some(Care::Doctor {
                         patient,
                         left: left - 1,
