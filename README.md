@@ -141,7 +141,7 @@ cargo run --release -p tools --bin soak -- --seeds 8 --ticks 20000 --max-p99-ms 
 | `crates/game` | Bevy client: title, world, site and founding screens, map rendering with z-slicing, HUD, panels and tools |
 | `crates/tools` | `soak` harness: many seeds and ticks with random orders, invariant checks and tick-time percentiles |
 
-Releases are built by GitHub Actions when a version tag is pushed (see [CONTRIBUTING.md](CONTRIBUTING.md#releases)). There is no CI on pull requests; run the checks and soak locally.
+Releases are built by GitHub Actions when a version tag is pushed (see [CONTRIBUTING.md](CONTRIBUTING.md#releases)). Tests, clippy, soak runs and mutation checks run on GitHub Actions for every push to `gate/**` branches and `main`.
 
 ## Design
 
