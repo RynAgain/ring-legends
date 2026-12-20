@@ -8,6 +8,7 @@ mod legends;
 mod missions;
 mod motion;
 mod newworld;
+mod overlay;
 mod pages;
 mod planner;
 mod render;
@@ -1140,7 +1141,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [Bind; 78] = [
+const KEYS: [Bind; 79] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -1490,6 +1491,12 @@ const KEYS: [Bind; 78] = [
         Action::Toggle25d,
         "Show or hide the two levels below",
     ),
+    (
+        When::Always,
+        KeyCode::Backslash,
+        Action::CycleOverlay,
+        "Show the next map overlay",
+    ),
     (When::Always, KeyCode::Space, Action::TogglePause, "Pause"),
     (When::Always, KeyCode::Digit1, Action::Speed(0), "Speed 1"),
     (When::Always, KeyCode::Digit2, Action::Speed(1), "Speed 2"),
@@ -1643,6 +1650,8 @@ enum Action {
     ToggleHelp,
     /// Shows or hides the two levels below through open air.
     Toggle25d,
+    /// Shows the next map overlay, then none.
+    CycleOverlay,
     /// Sends a new group of settlers to a lost colony.
     Reclaim,
     /// Centres the camera on a tile and shows its level.
@@ -2124,6 +2133,8 @@ struct View {
     z: i32,
     /// The two levels below show through open air (2.5D view).
     deep: bool,
+    /// The tint over the viewed level.
+    overlay: overlay::Overlay,
     tool: Tool,
     hover: Option<Pos>,
     drag_start: Option<Pos>,
@@ -2666,6 +2677,7 @@ impl View {
             }
             Action::ToggleHelp => self.help = !self.help,
             Action::Toggle25d => self.deep = !self.deep,
+            Action::CycleOverlay => self.overlay = self.overlay.next(),
             Action::Menu => self.menu = !self.menu,
             Action::CloseCard => self.selected = None,
             Action::MoreShops => self.more_shops = !self.more_shops,
@@ -3106,6 +3118,7 @@ impl View {
             Action::History(legends::Act::Focus) => self.legends.typing(),
             Action::ToggleHelp => self.help,
             Action::Toggle25d => self.deep,
+            Action::CycleOverlay => self.overlay != overlay::Overlay::Off,
             Action::Menu => self.menu,
             Action::MoreShops => self.more_shops,
             Action::ToggleDebug => self.debug,
@@ -3535,7 +3548,7 @@ fn main() {
                 sync_citizens,
                 sync_animals,
                 (sync_raiders, sync_monsters),
-                (markers, power_overlay),
+                (markers, power_overlay, draw_overlay),
                 refresh_fill,
                 stamp_ghosts,
                 hud,
@@ -3845,6 +3858,7 @@ fn tool_buttons() -> Vec<(Action, &'static str)> {
             .iter()
             .map(|&(c, label, _)| (Action::Category(c), label)),
     );
+    bar.push((Action::CycleOverlay, ""));
     bar
 }
 
@@ -3927,6 +3941,30 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
             chunks.push(image);
         }
     }
+    let mut tint = Image::new_fill(
+        Extent3d {
+            width: sx as u32,
+            height: sy as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[0, 0, 0, 0],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    tint.sampler = ImageSampler::nearest();
+    let tint = images.add(tint);
+    commands.spawn((
+        Sprite {
+            image: tint.clone(),
+            custom_size: Some(Vec2::new((sx * TILE) as f32, (sy * TILE) as f32)),
+            ..default()
+        },
+        Transform::from_xyz(0.0, 0.0, 0.5),
+        Visibility::Hidden,
+        OverlaySprite,
+    ));
+    commands.insert_resource(OverlayArt { tint, drawn: None });
     let citizens = CitizenLook::colony_variants()
         .map(|look| {
             (
@@ -4033,6 +4071,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         more_shops: false,
         debug: false,
         deep: false,
+        overlay: overlay::Overlay::Off,
         panel: None,
         legends: legends::State::default(),
         needs: None,
@@ -4934,6 +4973,7 @@ fn button_width(action: Action, label: &str) -> f32 {
         Action::Edit(Field::Level) => 130.0,
         Action::Edit(Field::Zoom) => 150.0,
         Action::Toggle25d => 170.0,
+        Action::CycleOverlay => 190.0,
         Action::TogglePause => 140.0,
         Action::WealthMeter => 330.0,
         Action::MoreShops => 90.0,
@@ -6542,6 +6582,47 @@ fn markers(
 #[derive(Component)]
 struct PowerMarker;
 
+#[derive(Component)]
+struct OverlaySprite;
+
+/// The image the overlay is painted into, a pixel a tile.
+#[derive(Resource)]
+struct OverlayArt {
+    tint: Handle<Image>,
+    /// What was last painted: overlay, level and the tick it was worked out.
+    drawn: Option<(overlay::Overlay, i32, u64)>,
+}
+
+/// Ticks between repaints of a live overlay.
+const OVERLAY_REFRESH: u64 = 10;
+
+fn draw_overlay(
+    sim: Res<Sim>,
+    view: Res<View>,
+    mut art: ResMut<OverlayArt>,
+    mut images: ResMut<Assets<Image>>,
+    mut sprite: Query<&mut Visibility, With<OverlaySprite>>,
+) {
+    let shown = view.overlay != overlay::Overlay::Off;
+    for mut visibility in &mut sprite {
+        *visibility = if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+    let key = (view.overlay, view.z, sim.world.tick() / OVERLAY_REFRESH);
+    if !shown || art.drawn == Some(key) {
+        return;
+    }
+    if let Some(mut image) = images.get_mut(&art.tint)
+        && let Some(data) = &mut image.data
+    {
+        *data = overlay::paint(&sim.world, view.overlay, view.z);
+    }
+    art.drawn = Some(key);
+}
+
 /// Tiles to tint for power, with the share of full speed each gets: every
 /// piece while a power piece is being placed, or the network of the
 /// machine whose page is open.
@@ -6705,6 +6786,7 @@ fn hud(
             }
             Action::WealthMeter => hud::wealth_meter(&sim.world),
             Action::Toggle25d => format!("2.5D view: {} (`)", if view.deep { "on" } else { "off" }),
+            Action::CycleOverlay => format!("Overlay: {} (\\)", view.overlay.name()),
             Action::ToggleDebug => {
                 format!("Debug: {} (F12)", if view.debug { "on" } else { "off" })
             }
@@ -10414,6 +10496,7 @@ mod tests {
             more_shops: false,
             debug: false,
             deep: false,
+            overlay: overlay::Overlay::Off,
             panel: None,
             legends: legends::State::default(),
             needs: None,

@@ -55,6 +55,7 @@ mod mood;
 mod needs;
 mod needs_report;
 mod nobles;
+mod overlay;
 mod perch;
 mod petitions;
 mod plants;
@@ -633,6 +634,8 @@ pub struct World {
     /// Stone tiles ordered smoothed, and those done.
     smooth: BTreeSet<Pos>,
     smoothed: BTreeSet<Pos>,
+    /// Recent footsteps per tile, fading (see `overlay`).
+    traffic: BTreeMap<Pos, u8>,
     goods_version: u64,
     furniture: BTreeMap<Pos, Furniture>,
     zones: Store<Zone>,
@@ -845,6 +848,7 @@ impl World {
             planned_smooth: BTreeSet::new(),
             smooth: BTreeSet::new(),
             smoothed: BTreeSet::new(),
+            traffic: BTreeMap::new(),
             goods_version: 0,
             furniture: BTreeMap::new(),
             zones: Store::new(),
@@ -1052,6 +1056,9 @@ impl World {
         }
         if self.tick.is_multiple_of(ROT_PERIOD) {
             self.rot();
+        }
+        if self.tick.is_multiple_of(overlay::TRAFFIC_PERIOD) {
+            self.fade_traffic();
         }
 
         if self.tick.is_multiple_of(ASSIGN_PERIOD) {
@@ -1781,6 +1788,7 @@ impl World {
                 let on_lift = carts::is_lift_step(&self.map, citizen.pos, next);
                 citizen.pos = next;
                 citizen.path.pop();
+                overlay::note_step(&mut self.traffic, next);
                 let shift = citizen.mind.step_shift(tick);
                 citizen.move_cooldown = if on_lift {
                     LIFT_TICKS
@@ -2800,6 +2808,7 @@ impl World {
         for &p in &self.planned_stockpile {
             h.pos(p);
         }
+        self.hash_traffic(&mut h);
         for (&p, &f) in &self.furniture {
             h.pos(p);
             h.write(f.code());
