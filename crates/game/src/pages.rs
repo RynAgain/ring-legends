@@ -31,7 +31,7 @@ pub(crate) fn worker_sections(world: &World) -> Sections {
 /// Everyone, in the order the citizens panel lists them, with those who
 /// have no bedroom first.
 pub(crate) fn sleeper_sections(world: &World) -> Sections {
-    let (rest, unassigned): (Vec<_>, Vec<_>) = hud::citizen_lines(world)
+    let (rest, unassigned): (Vec<_>, Vec<_>) = hud::citizen_lines(world, false)
         .into_iter()
         .map(|(id, _)| id)
         .partition(|&id| world.bedroom_of(id).is_some());

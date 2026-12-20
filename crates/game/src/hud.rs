@@ -1320,11 +1320,61 @@ pub(crate) fn kin_line(world: &World, c: &Citizen) -> Option<String> {
     Some(line)
 }
 
-/// One line per citizen for the citizen panel, in arrival order.
-pub(crate) fn citizen_lines(world: &World) -> Vec<(CitizenId, String)> {
+/// Days of clothes left at which a citizen counts as ragged.
+const RAGGED_DAYS: u16 = 3;
+
+/// How much a citizen needs the player's eye: starving or parched 100,
+/// no bed 40, about to break 30, injured, ragged or low in mood 20 and
+/// less, idle 10.
+pub(crate) fn attention_score(world: &World, id: CitizenId, c: &sim::Citizen) -> u32 {
+    let mut score = 0;
+    for need in Need::ALL {
+        score += match c.needs.stage(need) {
+            Stage::Critical => 100,
+            Stage::Urgent => 40,
+            _ => 0,
+        };
+    }
+    if world.stage_of(id) >= LifeStage::Adult && world.bedroom_of(id).is_none() {
+        score += 40;
+    }
+    score += match c.mood() {
+        sim::Mood::CloseToBreaking => 30,
+        sim::Mood::Miserable => 20,
+        sim::Mood::Unhappy => 10,
+        _ => 0,
+    };
+    score += match (c.body.hurt(), c.body.is_whole()) {
+        (true, _) => 20,
+        (false, false) => 10,
+        _ => 0,
+    };
+    if world.clothes_left(id) <= RAGGED_DAYS {
+        score += 20;
+    }
+    if c.idle() {
+        score += 10;
+    }
+    score
+}
+
+/// Citizens in arrival order, or with the highest attention score first
+/// (arrival order among equals).
+pub(crate) fn sorted_citizens(world: &World, attention: bool) -> Vec<(CitizenId, &sim::Citizen)> {
     let mut all: Vec<_> = world.citizens().iter().collect();
-    all.sort_by_key(|(_, c)| c.arrived);
-    all.into_iter()
+    if attention {
+        all.sort_by_key(|(id, c)| (std::cmp::Reverse(attention_score(world, *id, c)), c.arrived));
+    } else {
+        all.sort_by_key(|(_, c)| c.arrived);
+    }
+    all
+}
+
+/// One line per citizen for the citizen panel, in arrival order or by
+/// attention.
+pub(crate) fn citizen_lines(world: &World, attention: bool) -> Vec<(CitizenId, String)> {
+    sorted_citizens(world, attention)
+        .into_iter()
         .map(|(id, c)| {
             let mut line = format!("{}: {}", citizen_name(world, c), doing(world, id, c));
             for need in Need::ALL {

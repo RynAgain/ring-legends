@@ -1601,6 +1601,10 @@ enum Action {
     Roles(roles::Edit),
     /// One click in the missions panel.
     Mission(missions::Pick),
+    /// Opens the Needs panel from an alert's Fix button.
+    Fix(alerts::FixKind),
+    /// Sorts citizen lists by arrival, or by who needs attention first.
+    ToggleSort,
     /// Raises the alert, or lifts it.
     ToggleAlert,
     /// Next alert level: Off, Ready, Fight.
@@ -2037,6 +2041,8 @@ struct View {
     legends: legends::State,
     /// The Needs panel's last read of the world.
     needs: Option<planner::Snapshot>,
+    /// Citizen lists put those needing attention first.
+    attention_sort: bool,
     /// The page open in the world panel; none shows the list.
     world_page: Option<hud::WorldPage>,
     /// The treaty an envoy is sent to ask for.
@@ -2275,6 +2281,13 @@ impl View {
                 self.auto_part = Some(part);
                 self.tool = Tool::AutoArea;
             }
+            Action::Fix(_) => {
+                self.panel = Some(Panel::Needs);
+                self.world_page = None;
+                self.site_page = None;
+                self.linking = None;
+            }
+            Action::ToggleSort => self.attention_sort = !self.attention_sort,
             Action::Page(page) => self.world_page = Some(page),
             Action::CycleOffer => {
                 let i = TreatyKind::ALL.iter().position(|&k| k == self.offer);
@@ -2849,6 +2862,8 @@ impl View {
             Action::Tool(tool) | Action::Pick(tool) => tool == self.tool,
             Action::Category(c) => self.category == Some(c),
             Action::Panel(p) => self.panel == Some(p),
+            Action::ToggleSort => self.attention_sort,
+            Action::Fix(_) => false,
             Action::SelectCitizen(id) => self.selected == Some(id),
             Action::PickBurrow(id) => self.burrow == Some(id),
             Action::Squad(squads::Edit::Pick(i)) => self.squad == Some(i),
@@ -3758,6 +3773,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         panel: None,
         legends: legends::State::default(),
         needs: None,
+        attention_sort: false,
         world_page: None,
         offer: TreatyKind::Trade,
         envoy: None,
@@ -4355,7 +4371,9 @@ fn alert_list(
         commands.entity(list).add_child(card);
     }
     for alert in &now {
-        let color = if alert.loud() {
+        let color = if alert.auto {
+            Color::srgb_u8(60, 60, 64)
+        } else if alert.loud() {
             LOUD_ALERT
         } else if alert.urgent {
             Color::srgb_u8(120, 30, 30)
@@ -4367,6 +4385,8 @@ fn alert_list(
             Node {
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
                 border: UiRect::all(Val::Px(border)),
+                column_gap: Val::Px(10.0),
+                align_items: AlignItems::Center,
                 ..default()
             },
             BackgroundColor(color),
@@ -4384,6 +4404,27 @@ fn alert_list(
                 },
             ))
             .id();
+        if let Some(fix) = alert.fix {
+            let button = commands
+                .spawn((
+                    Hovered::default(),
+                    Node {
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                        ..default()
+                    },
+                    BackgroundColor(button_color(false, false)),
+                    UiButton(Action::Fix(fix)),
+                ))
+                .with_child((
+                    Text::new("Fix"),
+                    TextFont {
+                        font_size: FontSize::Px(14.0),
+                        ..default()
+                    },
+                ))
+                .id();
+            commands.entity(entry).add_child(button);
+        }
         commands.entity(list).add_child(entry);
     }
     if !fights.is_empty() {
@@ -6251,6 +6292,15 @@ fn hud(
                     if view.blueprint { "on" } else { "off" }
                 )
             }
+            Action::Fix(_) => "Fix".to_string(),
+            Action::ToggleSort => format!(
+                "Sort: {}",
+                if view.attention_sort {
+                    "attention"
+                } else {
+                    "arrived"
+                }
+            ),
             Action::WellUp => format!("Levels up: {}", view.well_up),
             Action::WellDown => format!("Levels down: {}", view.well_down),
             Action::ToggleBrush => {
@@ -6714,7 +6764,7 @@ fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, String)> {
         Panel::Citizens => {
             let mut lines = vec![(None, "Citizens (F2)".to_string())];
             lines.extend(
-                hud::citizen_lines(&sim.world)
+                hud::citizen_lines(&sim.world, false)
                     .into_iter()
                     .map(|(id, line)| (Some(Action::SelectCitizen(id)), line)),
             );
@@ -7004,6 +7054,25 @@ fn town_page(world: &World, view: &View, t: sim::SettlementId) -> Vec<PanelLine>
     lines
 }
 
+/// The cell that switches citizen lists between arrival order and
+/// those needing attention first.
+fn sort_cell(attention: bool) -> PanelLine {
+    let how = if attention { "attention" } else { "arrived" };
+    (Some(Action::ToggleSort), format!("Sort: {how}"))
+}
+
+/// The citizens panel: a sort cell, then a row a citizen.
+fn citizen_rows(world: &World, attention: bool) -> Vec<PanelRow> {
+    let mut rows = vec![vec![(None, "Citizens (F2)".to_string())]];
+    rows.push(vec![sort_cell(attention)]);
+    rows.extend(
+        hud::citizen_lines(world, attention)
+            .into_iter()
+            .map(|(id, line)| vec![(Some(Action::SelectCitizen(id)), line)]),
+    );
+    rows
+}
+
 /// A side panel line, and what clicking it does.
 type PanelLine = (Option<Action>, String);
 
@@ -7015,7 +7084,8 @@ type PanelRow = Vec<PanelLine>;
 fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
     if view.site_page.is_none() {
         match view.panel {
-            Some(Panel::Work) => return work_rows(&sim.world),
+            Some(Panel::Citizens) => return citizen_rows(&sim.world, view.attention_sort),
+            Some(Panel::Work) => return work_rows(&sim.world, view.attention_sort),
             Some(Panel::Burrows) => {
                 let typed =
                     (view.editing == Some(Field::BurrowName)).then_some(view.typed.as_str());
@@ -7247,13 +7317,11 @@ const WORK_HEADS: [&str; 9] = [
 ];
 
 /// Header, then a row for each citizen with name and a priority per labor.
-fn work_rows(world: &World) -> Vec<PanelRow> {
+fn work_rows(world: &World, attention: bool) -> Vec<PanelRow> {
     let mut head: PanelRow = vec![(None, "Work (F6)".to_string())];
     head.extend(WORK_HEADS.iter().map(|h| (None, h.to_string())));
-    let mut rows = vec![head];
-    let mut all: Vec<_> = world.citizens().iter().collect();
-    all.sort_by_key(|(_, c)| c.arrived);
-    for (id, c) in all {
+    let mut rows = vec![head, vec![sort_cell(attention)]];
+    for (id, c) in hud::sorted_citizens(world, attention) {
         let mut row: PanelRow =
             vec![(Some(Action::SelectCitizen(id)), hud::citizen_name(world, c))];
         for (labor, _) in LABORS {
@@ -7772,7 +7840,7 @@ fn burrow_lines(world: &World) -> Vec<(Option<Action>, String)> {
 }
 
 fn work_lines(world: &World) -> Vec<(Option<Action>, String)> {
-    work_rows(world)
+    work_rows(world, false)
         .into_iter()
         .map(|row| row.into_iter().map(|c| c.1).collect::<Vec<_>>().join(" "))
         .map(|l| (None, l))
@@ -8477,7 +8545,7 @@ mod tests {
         }
         assert!(!step(&mut w).0);
         assert_eq!(step(&mut w), (true, 1));
-        let rows = work_rows(&w);
+        let rows = work_rows(&w, false);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].len(), 9);
     }
@@ -9872,6 +9940,7 @@ mod tests {
             panel: None,
             legends: legends::State::default(),
             needs: None,
+            attention_sort: false,
             world_page: None,
             offer: TreatyKind::Trade,
             envoy: None,
@@ -11011,7 +11080,7 @@ mod tests {
         });
         sim.world.apply_pending();
         let zone = sim.world.zone_at(at).unwrap().0;
-        let order: Vec<CitizenId> = hud::citizen_lines(&sim.world)
+        let order: Vec<CitizenId> = hud::citizen_lines(&sim.world, false)
             .into_iter()
             .map(|l| l.0)
             .collect();
