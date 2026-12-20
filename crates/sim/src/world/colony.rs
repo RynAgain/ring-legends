@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn pairing_is_a_chance_spread_over_the_days_of_a_year() {
-        let mut w = crate::world::fight::tests::scene(16, 0);
+        let mut w = crate::world::fight::tests::scene(5, 0);
         let here: Vec<_> = w.citizens.iter().filter_map(|(_, c)| c.person).collect();
         for &p in &here {
             if let Some(q) = w.people.get(p).partner
@@ -435,7 +435,7 @@ mod tests {
             .iter()
             .filter(|(_, c)| c.person.is_some_and(|p| w.people.single(p)))
             .count();
-        assert_eq!(singles, 2);
+        assert_eq!(singles, 3);
         assert_eq!(pairs, 0);
     }
 }

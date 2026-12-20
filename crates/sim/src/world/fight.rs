@@ -995,9 +995,11 @@ pub(super) mod tests {
 
     #[test]
     fn raiders_strike_grown_citizens_only() {
-        for (year, struck) in [(0, true), (-1000, false)] {
+        for (year, struck) in [(None, true), (Some(-1000), false)] {
             let mut w = scene(1, 1);
-            w.people.year = year;
+            if let Some(year) = year {
+                w.people.year = year;
+            }
             let (cid, _) = w.citizens.iter().next().expect("one");
             let (_, raider) = w.raiders.iter().next().expect("one");
             w.citizens.get_mut(cid).expect("live").pos = raider.pos.offset(1, 0, 0);
@@ -1010,7 +1012,7 @@ pub(super) mod tests {
             assert_eq!(
                 hurt || w.citizens.iter().count() == 0,
                 struck,
-                "year {year}"
+                "year {year:?}"
             );
         }
     }
