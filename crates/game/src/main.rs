@@ -3,6 +3,7 @@ mod feel;
 mod founding;
 mod homes;
 mod hud;
+mod keys;
 mod legends;
 mod missions;
 mod motion;
@@ -1117,6 +1118,18 @@ enum Field {
     BurrowName,
 }
 
+/// A direction a held key moves the camera, or a step a key makes in levels.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Way {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// One row of [`KEYS`]: when it is live, its key, what it does and its help.
+type Bind = (When, KeyCode, Action, &'static str);
+
 /// When a key in [`KEYS`] is live.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum When {
@@ -1127,7 +1140,7 @@ enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-const KEYS: [(When, KeyCode, Action, &str); 59] = [
+const KEYS: [Bind; 78] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -1477,19 +1490,104 @@ const KEYS: [(When, KeyCode, Action, &str); 59] = [
         Action::Toggle25d,
         "Show or hide the two levels below",
     ),
+    (When::Always, KeyCode::Space, Action::TogglePause, "Pause"),
+    (When::Always, KeyCode::Digit1, Action::Speed(0), "Speed 1"),
+    (When::Always, KeyCode::Digit2, Action::Speed(1), "Speed 2"),
+    (When::Always, KeyCode::Digit3, Action::Speed(2), "Speed 3"),
+    (When::Always, KeyCode::KeyW, Action::Pan(Way::Up), "Pan up"),
+    (
+        When::Always,
+        KeyCode::KeyS,
+        Action::Pan(Way::Down),
+        "Pan down",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyA,
+        Action::Pan(Way::Left),
+        "Pan left",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyD,
+        Action::Pan(Way::Right),
+        "Pan right",
+    ),
+    (
+        When::Always,
+        KeyCode::ArrowUp,
+        Action::PanAlt(Way::Up),
+        "Pan up",
+    ),
+    (
+        When::Always,
+        KeyCode::ArrowDown,
+        Action::PanAlt(Way::Down),
+        "Pan down",
+    ),
+    (
+        When::Always,
+        KeyCode::ArrowLeft,
+        Action::PanAlt(Way::Left),
+        "Pan left",
+    ),
+    (
+        When::Always,
+        KeyCode::ArrowRight,
+        Action::PanAlt(Way::Right),
+        "Pan right",
+    ),
+    (
+        When::Always,
+        KeyCode::NumpadAdd,
+        Action::ZoomKeyIn,
+        "Zoom in toward the pointer",
+    ),
+    (
+        When::Always,
+        KeyCode::NumpadSubtract,
+        Action::ZoomKeyOut,
+        "Zoom out from the pointer",
+    ),
+    (
+        When::Always,
+        KeyCode::PageUp,
+        Action::LevelKey(Way::Up),
+        "Level up",
+    ),
+    (
+        When::Always,
+        KeyCode::PageDown,
+        Action::LevelKey(Way::Down),
+        "Level down",
+    ),
+    (
+        When::Always,
+        KeyCode::Period,
+        Action::LevelKeyAlt(Way::Up),
+        "Level up, second key",
+    ),
+    (
+        When::Always,
+        KeyCode::Comma,
+        Action::LevelKeyAlt(Way::Down),
+        "Level down, second key",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyN,
+        Action::SpawnCitizen,
+        "Spawn a citizen under the pointer (debug)",
+    ),
 ];
 
-/// Keys handled outside [`KEYS`].
-const OTHER_KEYS: [(&str, &str); 9] = [
-    ("Space", "Pause"),
-    ("1 2 3", "Speed"),
-    ("WASD, arrows, middle drag", "Pan"),
+/// Mouse controls, which the key list cannot rebind.
+const OTHER_KEYS: [(&str, &str); 5] = [
+    ("Middle drag", "Pan"),
     ("Wheel", "Zoom toward the pointer"),
-    ("Numpad + -", "Zoom toward the pointer"),
-    ("Shift wheel, PgUp PgDn, . ,", "Level up or down"),
+    ("Shift wheel", "Level up or down"),
     ("Left drag", "Use the current tool"),
     ("Right click", "Cancel the drag, or back to Select"),
-    ("N", "Spawn a citizen under the pointer (debug)"),
 ];
 
 fn key_name(key: KeyCode) -> String {
@@ -1502,12 +1600,14 @@ fn key_name(key: KeyCode) -> String {
         "BracketRight" => "]".into(),
         "BracketLeft" => "[".into(),
         "Escape" => "Esc".into(),
-        _ => name.into(),
+        "Period" => ".".into(),
+        "Comma" => ",".into(),
+        _ => name.strip_prefix("Digit").unwrap_or(name).into(),
     }
 }
 
 /// The help overlay's text, built from the bindings themselves.
-fn help_text() -> String {
+fn help_text(binds: &[Bind]) -> String {
     let mut out = String::from("Keys (F1)\n");
     for (when, title) in [
         (When::Always, "\nTools and options"),
@@ -1516,11 +1616,11 @@ fn help_text() -> String {
     ] {
         out.push_str(title);
         out.push('\n');
-        for &(_, key, _, what) in KEYS.iter().filter(|k| k.0 == when) {
+        for &(_, key, _, what) in binds.iter().filter(|k| k.0 == when) {
             out.push_str(&format!("  {:<6} {what}\n", key_name(key)));
         }
     }
-    out.push_str("\nView and time\n");
+    out.push_str("\nMouse\n");
     for (key, what) in OTHER_KEYS {
         out.push_str(&format!("  {key:<28} {what}\n"));
     }
@@ -1599,6 +1699,25 @@ enum Action {
     /// One level up or down, from the buttons beside the level field.
     LevelUp,
     LevelDown,
+    /// Held keys that pan the camera; the second set is a second key for each.
+    Pan(Way),
+    PanAlt(Way),
+    /// A level step from a key; the second is a second key.
+    LevelKey(Way),
+    LevelKeyAlt(Way),
+    /// One notch of zoom toward the pointer, from a key.
+    ZoomKeyIn,
+    ZoomKeyOut,
+    /// Spawns a citizen under the pointer (debug).
+    SpawnCitizen,
+    /// Opens the key list in the settings panel, or closes it.
+    KeysPage,
+    /// Waits for a key to put on the nth row of [`KEYS`].
+    Rebind(usize),
+    /// Puts every key back as it came.
+    KeysReset,
+    /// The Dwarf Fortress style preset.
+    KeysDfish,
     /// Next zoom step in the settings panel.
     NextZoomStep,
     /// Next trackpad speed in the settings panel.
@@ -2045,6 +2164,12 @@ struct View {
     zoom_notches: f32,
     /// How a notch of zoom feels, kept for the player.
     feel: feel::Feel,
+    /// The live key for each row of [`KEYS`].
+    binds: Vec<Bind>,
+    /// The row of `binds` waiting for its new key.
+    rebinding: Option<usize>,
+    /// The settings panel shows the key list.
+    keys_page: bool,
     /// Where `feel` is kept; none in tests.
     feel_dir: Option<std::path::PathBuf>,
     stamps: Vec<Stamp>,
@@ -2222,6 +2347,8 @@ impl View {
         } else if self.linking.is_some() || self.lever_link {
             self.linking = None;
             self.lever_link = false;
+        } else if self.keys_page && self.panel == Some(Panel::Settings) {
+            self.keys_page = false;
         } else if self.site_page.is_some() {
             self.site_page = None;
         } else if self.world_page.is_some() {
@@ -2251,6 +2378,13 @@ impl View {
     fn keep_feel(&self) {
         if let Some(dir) = &self.feel_dir {
             let _ = self.feel.save(dir);
+        }
+    }
+
+    /// Writes the key changes where the player keeps them.
+    fn keep_keys(&self) {
+        if let Some(dir) = &self.feel_dir {
+            let _ = keys::save(dir, &self.binds);
         }
     }
 
@@ -2420,6 +2554,34 @@ impl View {
                 self.keep_feel();
             }
             Action::TogglePause | Action::Speed(_) => {}
+            Action::Pan(_)
+            | Action::PanAlt(_)
+            | Action::LevelKey(_)
+            | Action::LevelKeyAlt(_)
+            | Action::ZoomKeyIn
+            | Action::ZoomKeyOut
+            | Action::SpawnCitizen => {}
+            Action::KeysPage => {
+                self.keys_page = !self.keys_page;
+                self.rebinding = None;
+            }
+            Action::Rebind(i) => {
+                self.rebinding = if self.rebinding == Some(i) {
+                    None
+                } else {
+                    Some(i)
+                };
+            }
+            Action::KeysReset => {
+                self.binds = KEYS.to_vec();
+                self.rebinding = None;
+                self.keep_keys();
+            }
+            Action::KeysDfish => {
+                keys::dfish(&mut self.binds);
+                self.rebinding = None;
+                self.keep_keys();
+            }
             Action::ToggleLabor(_)
             | Action::ToggleDoctor
             | Action::WearRing
@@ -2958,6 +3120,17 @@ impl View {
             | Action::ZoomOut
             | Action::LevelUp
             | Action::LevelDown
+            | Action::Pan(_)
+            | Action::PanAlt(_)
+            | Action::LevelKey(_)
+            | Action::LevelKeyAlt(_)
+            | Action::ZoomKeyIn
+            | Action::ZoomKeyOut
+            | Action::SpawnCitizen
+            | Action::KeysPage
+            | Action::Rebind(_)
+            | Action::KeysReset
+            | Action::KeysDfish
             | Action::NextZoomStep
             | Action::NextTrackpad
             | Action::CloseCard
@@ -3240,6 +3413,10 @@ struct Hud;
 struct DateLabel;
 #[derive(Component)]
 struct HelpPanel;
+
+/// The help overlay's text, rewritten from the live keys when it opens.
+#[derive(Component)]
+struct HelpText;
 #[derive(Component)]
 struct LossPanel;
 #[derive(Component)]
@@ -3830,6 +4007,9 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, sim: Res<Sim
         feel: feel::user_dir()
             .map(|d| feel::Feel::load(&d))
             .unwrap_or_default(),
+        binds: feel::user_dir().map_or_else(|| KEYS.to_vec(), |d| keys::load(&d)),
+        rebinding: None,
+        keys_page: false,
         feel_dir: feel::user_dir(),
         stamps: {
             let mut library = stamps::starter();
@@ -4667,9 +4847,21 @@ fn loss_panel(sim: Res<Sim>, mut panel: Query<&mut Visibility, With<LossPanel>>)
     }
 }
 
-fn help_panel(view: Res<View>, mut panel: Query<&mut Visibility, With<HelpPanel>>) {
+fn help_panel(
+    view: Res<View>,
+    mut panel: Query<&mut Visibility, With<HelpPanel>>,
+    mut text: Query<&mut Text, With<HelpText>>,
+) {
     if !view.is_changed() {
         return;
+    }
+    if view.help {
+        let now = help_text(&view.binds);
+        for mut t in &mut text {
+            if t.0 != now {
+                t.0 = now.clone();
+            }
+        }
     }
     for mut v in &mut panel {
         *v = if view.help {
@@ -4938,7 +5130,8 @@ fn spawn_panels(commands: &mut Commands) {
         HelpPanel,
     ));
     commands.entity(help.viewport).with_child((
-        Text::new(help_text()),
+        Text::new(help_text(&KEYS)),
+        HelpText,
         TextFont {
             font_size: FontSize::Px(14.0),
             ..default()
@@ -4997,6 +5190,17 @@ fn text_entry(
     mut sim: ResMut<Sim>,
 ) {
     view.keys_taken = false;
+    if let Some(row) = view.rebinding {
+        view.keys_taken = true;
+        for key in input.read() {
+            if key.state == ButtonState::Pressed && keys::rebind(&mut view.binds, row, key.key_code)
+            {
+                view.rebinding = None;
+                view.keep_keys();
+            }
+        }
+        return;
+    }
     if view.panel == Some(Panel::History) && view.site_page.is_none() && view.legends.typing() {
         view.keys_taken = true;
         for key in input.read() {
@@ -5092,7 +5296,8 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
         return;
     }
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    let action = KEYS
+    let action = view
+        .binds
         .iter()
         .filter(|&&(when, ..)| match when {
             When::Stamping => {
@@ -5102,32 +5307,19 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>, mut sim: Re
             When::Always => true,
         })
         .find(|&&(_, key, ..)| keys.just_pressed(key))
-        .map(|&(_, key, action, _)| (key, action));
-    if let Some((_, action)) = action {
-        dispatch(&mut view, &mut sim, action);
-    }
-    if keys.just_pressed(KeyCode::Space) {
-        dispatch(&mut view, &mut sim, Action::TogglePause);
-    }
-    for (i, key) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3]
-        .into_iter()
-        .enumerate()
-    {
-        if keys.just_pressed(key) {
-            dispatch(&mut view, &mut sim, Action::Speed(i));
-        }
-    }
+        .map(|&(_, _, action, _)| action);
     let levels = sim.world.map().size().2;
-    if keys.just_pressed(KeyCode::PageUp) || keys.just_pressed(KeyCode::Period) {
-        view.step_level(1, levels);
-    }
-    if keys.just_pressed(KeyCode::PageDown) || keys.just_pressed(KeyCode::Comma) {
-        view.step_level(-1, levels);
-    }
-    if keys.just_pressed(KeyCode::KeyN)
-        && let Some(at) = view.hover
-    {
-        sim.world.submit(Command::SpawnCitizen { at });
+    match action {
+        Some(Action::LevelKey(way) | Action::LevelKeyAlt(way)) => {
+            view.step_level(if way == Way::Up { 1 } else { -1 }, levels);
+        }
+        Some(Action::SpawnCitizen) => {
+            if let Some(at) = view.hover {
+                sim.world.submit(Command::SpawnCitizen { at });
+            }
+        }
+        Some(action) => dispatch(&mut view, &mut sim, action),
+        None => {}
     }
 }
 
@@ -5187,8 +5379,8 @@ fn camera_controls(
         }
     }
     let key_notches = zoom_key_notches(
-        keys.just_pressed(KeyCode::NumpadAdd),
-        keys.just_pressed(KeyCode::NumpadSubtract),
+        keys.just_pressed(keys::key_of(&view.binds, Action::ZoomKeyIn)),
+        keys.just_pressed(keys::key_of(&view.binds, Action::ZoomKeyOut)),
     );
     if key_notches != 0.0 && !view.keys_taken {
         let offset = windows
@@ -5224,13 +5416,16 @@ fn camera_controls(
     view.zoom = ortho.scale;
 
     let mut pan = Vec2::ZERO;
-    for (keys_for, dir) in [
-        ([KeyCode::KeyW, KeyCode::ArrowUp], Vec2::Y),
-        ([KeyCode::KeyS, KeyCode::ArrowDown], -Vec2::Y),
-        ([KeyCode::KeyA, KeyCode::ArrowLeft], -Vec2::X),
-        ([KeyCode::KeyD, KeyCode::ArrowRight], Vec2::X),
+    for (way, dir) in [
+        (Way::Up, Vec2::Y),
+        (Way::Down, -Vec2::Y),
+        (Way::Left, -Vec2::X),
+        (Way::Right, Vec2::X),
     ] {
-        if !view.keys_taken && keys_for.iter().any(|k| keys.pressed(*k)) {
+        let held = [Action::Pan(way), Action::PanAlt(way)]
+            .into_iter()
+            .any(|a| keys.pressed(keys::key_of(&view.binds, a)));
+        if !view.keys_taken && held {
             pan += dir;
         }
     }
@@ -6615,6 +6810,17 @@ fn hud(
             | Action::AlertShown(_)
             | Action::Answer(..)
             | Action::RingAnswer(_)
+            | Action::Pan(_)
+            | Action::PanAlt(_)
+            | Action::LevelKey(_)
+            | Action::LevelKeyAlt(_)
+            | Action::ZoomKeyIn
+            | Action::ZoomKeyOut
+            | Action::SpawnCitizen
+            | Action::KeysPage
+            | Action::Rebind(_)
+            | Action::KeysReset
+            | Action::KeysDfish
             | Action::NextZoomStep
             | Action::NextTrackpad
             | Action::Link(_) => continue,
@@ -7291,6 +7497,9 @@ fn side_rows(sim: &Sim, view: &View) -> Vec<PanelRow> {
             Some(Panel::Trade) => return trade_rows(&sim.world),
             Some(Panel::History) => return history_rows(&sim.world, view),
             Some(Panel::News) => return news_rows(&sim.watch),
+            Some(Panel::Settings) if view.keys_page => {
+                return keys::rows(&view.binds, view.rebinding);
+            }
             Some(Panel::Settings) => return settings_rows(&view.feel),
             Some(Panel::Storyteller) => return storyteller_rows(&sim.world),
             Some(Panel::AutoFort) => return auto_fort_rows(&sim.world),
@@ -7358,6 +7567,7 @@ fn settings_rows(feel: &feel::Feel) -> Vec<PanelRow> {
             Some(Action::NextTrackpad),
             format!("Trackpad: {} px a notch", feel.trackpad_pixels),
         )],
+        vec![(Some(Action::KeysPage), "Keys".to_string())],
     ]
 }
 
@@ -9713,7 +9923,7 @@ mod tests {
 
     #[test]
     fn the_help_lists_every_binding() {
-        let help = help_text();
+        let help = help_text(&KEYS);
         for &(_, key, _, what) in &KEYS {
             assert!(
                 help.contains(&format!("{:<6} {what}", key_name(key))),
@@ -10184,6 +10394,9 @@ mod tests {
             zoom_request: None,
             zoom_notches: 0.0,
             feel: feel::Feel::default(),
+            binds: KEYS.to_vec(),
+            rebinding: None,
+            keys_page: false,
             feel_dir: None,
             stamps: stamps::starter(),
             stamp: 0,
@@ -12090,8 +12303,8 @@ mod tests {
     }
 
     #[test]
-    fn f12_toggles_debug_and_the_key_table_has_fifty_nine_bindings() {
-        assert_eq!(KEYS.len(), 59);
+    fn f12_toggles_debug_and_the_key_table_has_seventy_eight_bindings() {
+        assert_eq!(KEYS.len(), 78);
         assert!(
             KEYS.iter()
                 .any(|k| (k.1, k.2) == (KeyCode::F12, Action::ToggleDebug))
