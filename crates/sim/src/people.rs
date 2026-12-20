@@ -352,6 +352,10 @@ pub struct Register {
     /// Who holds The One (see 05). Only a holder for now: the ring is not
     /// yet an item.
     pub ring: Option<PersonId>,
+    /// The holder of the ring died with no heir and the loss is written;
+    /// cleared when the ring passes on.
+    #[serde(default)]
+    pub ring_lost: bool,
     /// The gods of each people, made with the world (see 10, Religion).
     #[serde(default)]
     pub pantheon: Vec<crate::faith::Deity>,

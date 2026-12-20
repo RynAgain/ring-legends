@@ -24,6 +24,7 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
             continue;
         };
         let Some(&seat) = faction.towns.first() else {
+            note_ring_lost(people, f as FactionId, old);
             continue;
         };
         if !people.get(old).alive() {
@@ -36,6 +37,7 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
                 faction.named_heir,
                 &ruling,
             ) else {
+                note_ring_lost(people, faction_id, old);
                 continue;
             };
             take_seat(people, faction, faction_id, old, new);
@@ -49,6 +51,18 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
         name_heir(people, faction);
     }
     done
+}
+
+/// A dead ruler who held The One left no heir: write it once. The ring
+/// stays on `people.ring` as the last holder and goes on with the next
+/// ruler the realm seats.
+fn note_ring_lost(people: &mut Register, realm: FactionId, old: PersonId) {
+    if people.ring != Some(old) || people.ring_lost || people.get(old).alive() {
+        return;
+    }
+    people.ring_lost = true;
+    let year = people.year;
+    people.history.push(year, Happened::RingLost { realm, old });
 }
 
 /// `new` takes the seat of `faction` from `old`: an heir living in another
@@ -80,6 +94,7 @@ pub(crate) fn take_seat(
     );
     if people.ring == Some(old) {
         people.ring = Some(new);
+        people.ring_lost = false;
         people.history.push(
             year,
             Happened::RingPassed {
