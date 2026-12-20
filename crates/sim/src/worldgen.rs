@@ -28,13 +28,13 @@ pub const TOWN_GROWTH: (usize, usize) = (3, 2);
 /// 50 or 70 living, so this is about when they stop growing.
 const SPILL: usize = TOWN_ROOM / 2;
 /// Yearly odds that a full warren does.
-const CAMP_ODDS: f32 = 0.03;
+const CAMP_ODDS: f32 = 0.06;
 /// How many steps over land a band will walk to look for a camp site.
 const CAMP_REACH: u32 = 12;
 /// Households in a band.
 const CAMP_BAND: usize = 2;
 /// Camps may grow to this many times the number of warrens at year 0.
-pub const CAMP_GROWTH: (usize, usize) = (1, 1);
+pub const CAMP_GROWTH: (usize, usize) = (2, 1);
 /// The years a pair of realms wait before their seats may be joined: at
 /// least this many, and up to `JOIN_SPREAD` more by the pair.
 const JOIN_AFTER: i32 = 10;
@@ -341,6 +341,10 @@ impl Worldgen {
             if atlas.settlements[usize::from(from)].kind != SettlementKind::Warren
                 || room[usize::from(from)] < SPILL
                 || roll >= CAMP_ODDS
+                || atlas
+                    .people
+                    .lore
+                    .at_war(atlas.settlements[usize::from(from)].faction)
                 || camps(atlas) >= self.camp_cap
             {
                 continue;
