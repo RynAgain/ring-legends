@@ -56,16 +56,43 @@ pub(crate) fn tab_strip(tabs: &[(&str, Action, bool)]) -> Block {
     radio(tabs)
 }
 
+/// A column wider than a number needs gives up some of its width in a
+/// narrow list; a narrow one keeps it.
+fn default_least(width: f32) -> f32 {
+    if width <= 80.0 {
+        width
+    } else {
+        (width * 0.4).max(60.0)
+    }
+}
+
 pub(crate) fn table(cols: &[(&str, f32)], rows: Vec<Row>) -> Block {
     let cols = cols
         .iter()
         .map(|&(title, width)| Col {
             title: title.to_string(),
             width,
+            least: default_least(width),
             icon: None,
         })
         .collect();
     Block::Table(cols, rows)
+}
+
+/// Lets the columns numbered `which` shrink to `least` pixels when the
+/// table is wider than the list it is drawn in.
+pub(crate) fn flex(block: Block, which: &[usize], least: f32) -> Block {
+    match block {
+        Block::Table(mut cols, rows) => {
+            for &i in which {
+                if let Some(col) = cols.get_mut(i) {
+                    col.least = least.min(col.width);
+                }
+            }
+            Block::Table(cols, rows)
+        }
+        other => other,
+    }
 }
 
 /// A table with a picture before each column title that has one. The

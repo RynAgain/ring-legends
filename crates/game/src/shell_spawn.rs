@@ -1084,11 +1084,12 @@ pub(crate) fn loss_panel(sim: Res<Sim>, mut panel: Query<&mut Visibility, With<L
 pub(crate) fn help_panel(
     mut commands: Commands,
     view: Res<View>,
+    layout: Res<ui::shell::Layout>,
     mut shown: Local<ui::render::Shown>,
     mut panel: Query<&mut Visibility, With<HelpPanel>>,
     list: Query<Entity, With<HelpList>>,
 ) {
-    if !view.is_changed() {
+    if !view.is_changed() && !layout.is_changed() {
         return;
     }
     if view.help
@@ -1096,7 +1097,8 @@ pub(crate) fn help_panel(
     {
         let typing = (view.editing == Some(Field::HelpFilter)).then_some(view.typed.as_str());
         let page = help_page(&view.binds, &view.help_filter, typing);
-        ui::render::sync(&mut commands, list, &mut shown, page.lines(), false, None);
+        let lines = page.lines_in(layout.help_room());
+        ui::render::sync(&mut commands, list, &mut shown, lines, false, None);
     }
     for mut v in &mut panel {
         *v = if view.help {
@@ -1274,15 +1276,15 @@ pub(crate) fn spawn_panels(commands: &mut Commands) {
         commands,
         Node {
             position_type: PositionType::Absolute,
-            top: Val::Px(40.0),
-            left: Val::Px(40.0),
-            padding: UiRect::all(Val::Px(14.0)),
+            top: Val::Px(ui::shell::HELP_MARGIN),
+            left: Val::Px(ui::shell::HELP_MARGIN),
+            padding: UiRect::all(Val::Px(ui::shell::HELP_PAD)),
             ..default()
         },
         Node {
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(3.0),
-            width: Val::Px(860.0),
+            width: Val::Px(ui::shell::HELP_WIDTH),
             ..default()
         },
         Val::Vh(85.0),

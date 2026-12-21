@@ -27,8 +27,12 @@ const WORK_HEADS: [&str; 11] = [
     "Min", "Hau", "Bui", "Cra", "Woo", "Hun", "Far", "Tam", "Wri", "Smi", "Med",
 ];
 
-/// Wide enough for a labor's icon and its short name.
-const HEAD_WIDTH: f32 = 58.0;
+/// Wide enough for a labor's icon; its short name shows on hover.
+const HEAD_WIDTH: f32 = 30.0;
+/// What a labor column is squeezed to in a narrow hub.
+const HEAD_LEAST: f32 = 21.0;
+/// What the name column is squeezed to in a narrow hub.
+const NAME_LEAST: f32 = 56.0;
 
 /// Citizens a table runs before its heading is drawn again, so a long
 /// grid keeps its labor names in view.
@@ -80,9 +84,12 @@ pub(crate) fn work_page(world: &World, turned: bool) -> Page {
         .map(|(id, c)| work_row(world, id, c))
         .collect();
     for chunk in rows.chunks(HEAD_EVERY) {
-        blocks.push(widgets::with_icons(
-            widgets::table(&cols, chunk.to_vec()),
-            &icons,
+        let table = widgets::with_icons(widgets::table(&cols, chunk.to_vec()), &icons);
+        let table = widgets::flex(table, &[0], NAME_LEAST);
+        blocks.push(widgets::flex(
+            table,
+            &(1..=WORK_HEADS.len()).collect::<Vec<_>>(),
+            HEAD_LEAST,
         ));
     }
     Page { blocks }

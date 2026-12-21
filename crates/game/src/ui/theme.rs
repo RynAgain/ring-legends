@@ -16,6 +16,11 @@ pub(crate) const PAD_X: f32 = 8.0;
 pub(crate) const PAD_Y: f32 = 3.0;
 /// Pixels a monospace letter takes at body size.
 pub(crate) const LETTER: f32 = 9.0;
+/// Pixels a letter of text takes at `size`, a little over what the font
+/// draws so nothing measured here comes out narrower than on screen.
+pub(crate) fn letter(size: Size) -> f32 {
+    LETTER * size.px() / Size::Body.px()
+}
 pub(crate) const BAR_HEIGHT: f32 = 12.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

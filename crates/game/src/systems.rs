@@ -1692,7 +1692,7 @@ pub(crate) fn hud(
 
 /// Fills the box above the dock at the left with the lines about the
 /// pointer; it never follows the pointer.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn hover_box(
     windows: Query<&Window>,
     layout: Res<Layout>,
@@ -1701,16 +1701,24 @@ pub(crate) fn hover_box(
     mut boxes: Query<&mut Node, With<HoverBox>>,
     mut lines: Query<(&HoverLine, &mut Text, &mut TextColor, &mut Node), Without<HoverBox>>,
     buttons: Query<(&Hovered, &UiButton)>,
+    tips: Query<(&Hovered, &ui::render::Tip)>,
 ) {
     let (Ok(window), Ok(mut node)) = (windows.single(), boxes.single_mut()) else {
         return;
     };
+    let tip = tips.iter().find(|(h, _)| h.get()).map(|(_, t)| t.0.clone());
     let on_meter = buttons
         .iter()
         .any(|(h, b)| h.get() && b.0 == Action::WealthMeter);
-    let pointing = window.cursor_position().is_some() && (on_meter || !view.pointer_on_ui);
+    let pointing =
+        window.cursor_position().is_some() && (on_meter || tip.is_some() || !view.pointer_on_ui);
     let words: Vec<ui::map::Line> = if !pointing {
         Vec::new()
+    } else if let Some(tip) = tip {
+        vec![ui::map::Line {
+            text: tip,
+            warn: false,
+        }]
     } else if on_meter {
         vec![ui::map::Line {
             text: hud::wealth_hover(&sim.world),
@@ -2006,7 +2014,7 @@ pub(crate) fn side_panel(
         &mut commands,
         entity,
         &mut shown.0,
-        page.lines(),
+        page.lines_in(layout.hub_room()),
         reading,
         Some(view),
     );

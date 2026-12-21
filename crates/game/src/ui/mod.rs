@@ -3,6 +3,7 @@
 //! read them back with `Page::flatten`, so the words and actions a test
 //! sees do not depend on how a block is drawn.
 
+pub(crate) mod fit;
 pub(crate) mod inspector;
 pub(crate) mod links;
 pub(crate) mod map;
@@ -16,3 +17,6 @@ pub(crate) mod theme;
 pub(crate) mod widgets;
 
 pub(crate) use page::*;
+
+#[cfg(test)]
+mod fit_tests;

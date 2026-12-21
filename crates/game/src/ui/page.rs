@@ -1,6 +1,6 @@
 //! The page model: what a panel says, apart from how it is drawn.
 
-use super::theme;
+use super::{fit, theme};
 use crate::panels::{PanelLine, PanelRow};
 use crate::render::icons::Icon;
 use crate::{Action, Color};
@@ -81,6 +81,9 @@ impl Cell {
 pub(crate) struct Col {
     pub(crate) title: String,
     pub(crate) width: f32,
+    /// The least a column is squeezed to when the table is wider than its
+    /// room; the same as `width` for a column that never shrinks.
+    pub(crate) least: f32,
     /// A picture drawn before the title.
     pub(crate) icon: Option<Icon>,
 }
@@ -134,15 +137,18 @@ pub(crate) struct Line {
     pub(crate) action: Option<Action>,
     pub(crate) cells: Vec<Cell>,
     pub(crate) widths: Vec<f32>,
+    /// The width the list gives the line; nothing is drawn wider.
+    pub(crate) room: f32,
 }
 
 impl Line {
-    fn plain(cells: Vec<Cell>) -> Line {
+    fn plain(cells: Vec<Cell>, room: f32) -> Line {
         Line {
             look: Look::Plain,
             action: None,
             cells,
             widths: Vec::new(),
+            room,
         }
     }
 }
@@ -200,33 +206,44 @@ impl Page {
         rows
     }
 
-    /// The drawn lines, in order.
+    /// The drawn lines, in order, with no limit on their width.
+    #[cfg(test)]
     pub(crate) fn lines(&self) -> Vec<Line> {
+        self.lines_in(f32::INFINITY)
+    }
+
+    /// The drawn lines for a list `room` pixels wide: tables squeeze their
+    /// flexible columns, and no cell is drawn wider than the list.
+    pub(crate) fn lines_in(&self, room: f32) -> Vec<Line> {
         let mut lines = Vec::new();
         for block in &self.blocks {
             match block {
-                Block::Header(c) => lines.push(Line::plain(vec![c.clone()])),
+                Block::Header(c) => lines.push(Line::plain(vec![c.clone()], room)),
                 Block::Section(t) => lines.push(Line {
                     look: Look::Section,
-                    ..Line::plain(vec![Cell::text(t.clone())])
+                    ..Line::plain(vec![Cell::text(t.clone())], room)
                 }),
                 Block::Note(t, tone) => {
-                    lines.push(Line::plain(vec![Cell::text(t.clone()).tone(*tone)]));
+                    lines.push(Line::plain(vec![Cell::text(t.clone()).tone(*tone)], room));
                 }
                 Block::Empty(t) => {
-                    lines.push(Line::plain(vec![Cell::text(t.clone()).tone(Tone::Dim)]));
+                    lines.push(Line::plain(
+                        vec![Cell::text(t.clone()).tone(Tone::Dim)],
+                        room,
+                    ));
                 }
                 Block::Line(cells) | Block::Buttons(cells) => {
-                    lines.push(Line::plain(cells.clone()))
+                    lines.push(Line::plain(cells.clone(), room))
                 }
                 Block::Table(cols, rows) => {
-                    let widths: Vec<f32> = cols.iter().map(|c| c.width).collect();
+                    let widths = fit::squeeze(cols, room);
                     if cols.iter().any(|c| !c.title.is_empty()) {
                         lines.push(Line {
                             look: Look::Head,
                             action: None,
                             cells: cols.iter().map(Col::head).collect(),
                             widths: widths.clone(),
+                            room,
                         });
                     }
                     for row in rows {
@@ -235,6 +252,7 @@ impl Page {
                             action: row.action,
                             cells: row.cells.clone(),
                             widths: widths.clone(),
+                            room,
                         });
                     }
                 }
