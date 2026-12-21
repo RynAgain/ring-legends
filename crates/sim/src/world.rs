@@ -2773,18 +2773,21 @@ impl World {
                 h.pos(e.at);
             }
             if let Some(e) = c.envoy {
-                h.write(u64::from(e.town) << 8 | e.treaty as u64);
+                h.write(pack(&[(u64::from(e.town), 8), (e.treaty as u64, 0)]));
                 h.pos(e.at);
             }
             if let Some(j) = c.jail {
                 h.pos(j.cell);
-                h.write(j.until << 32 | u64::from(j.crime));
+                h.write(pack(&[(j.until, 32), (u64::from(j.crime), 0)]));
             }
             if let Some(haul) = c.haul {
                 h.pos(haul.from);
                 h.pos(haul.to);
                 h.write(u64::from(haul.material));
-                h.write(u64::from(haul.amount) << 1 | u64::from(haul.carrying));
+                h.write(pack(&[
+                    (u64::from(haul.amount), 1),
+                    (u64::from(haul.carrying), 0),
+                ]));
             }
             let fetch = c.build.map(|b| (b.site, b.fetch));
             for (at, fetch) in fetch.into_iter().chain(c.craft.map(|c| (c.shop, c.fetch))) {
@@ -2792,7 +2795,10 @@ impl World {
                 if let Some(f) = fetch {
                     h.pos(f.from);
                     h.write(u64::from(f.material));
-                    h.write(u64::from(f.amount) << 1 | u64::from(f.carrying));
+                    h.write(pack(&[
+                        (u64::from(f.amount), 1),
+                        (u64::from(f.carrying), 0),
+                    ]));
                 }
             }
         }
@@ -2800,7 +2806,10 @@ impl World {
             h.pos(p);
             h.write(u64::from(pile.material));
             h.write(u64::from(pile.amount));
-            h.write(u64::from(pile.reserved) << 16 | u64::from(pile.incoming));
+            h.write(pack(&[
+                (u64::from(pile.reserved), 16),
+                (u64::from(pile.incoming), 0),
+            ]));
             h.write(u64::from(pile.age));
         }
         for &p in &self.stockpile {
@@ -2865,12 +2874,12 @@ impl World {
         self.hash_spells(&mut h);
         for (&p, w) in &self.workshops {
             h.pos(p);
-            h.write(
-                u64::from(w.recipe) << 48
-                    | u64::from(w.keep) << 32
-                    | u64::from(w.orders) << 16
-                    | u64::from(w.held),
-            );
+            h.write(pack(&[
+                (u64::from(w.recipe), 48),
+                (u64::from(w.keep), 32),
+                (u64::from(w.orders), 16),
+                (u64::from(w.held), 0),
+            ]));
             h.write(w.worker.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(w.owner.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(w.progress));
@@ -2886,7 +2895,10 @@ impl World {
             ]));
             h.write(w.allowed.len() as u64);
             for c in &w.allowed {
-                h.write(u64::from(c.index()) << 32 | u64::from(c.generation()));
+                h.write(pack(&[
+                    (u64::from(c.index()), 32),
+                    (u64::from(c.generation()), 0),
+                ]));
             }
             for link in [&w.take_from, &w.give_to] {
                 h.write(link.len() as u64);
@@ -2917,23 +2929,31 @@ impl World {
             h.write(c.skills.hash_word());
             h.write(c.mind.hash_word());
             if let Some(k) = c.carry {
-                h.write(u64::from(k.item.index()) << 1 | u64::from(k.carrying));
+                h.write(pack(&[
+                    (u64::from(k.item.index()), 1),
+                    (u64::from(k.carrying), 0),
+                ]));
                 h.pos(k.to);
             }
             if let Some(hunt) = c.hunt {
-                h.write(
-                    u64::from(hunt.animal.index()) << 32
-                        | u64::from(hunt.tame) << 31
-                        | u64::from(hunt.aim),
-                );
+                h.write(pack(&[
+                    (u64::from(hunt.animal.index()), 32),
+                    (u64::from(hunt.tame), 31),
+                    (u64::from(hunt.aim), 0),
+                ]));
             }
             if let Some(f) = c.build.and_then(|b| b.item) {
-                h.write(u64::from(f.item.index()) << 1 | u64::from(f.carrying));
+                h.write(pack(&[
+                    (u64::from(f.item.index()), 1),
+                    (u64::from(f.carrying), 0),
+                ]));
             }
             if let Some(k) = c.climb {
-                h.write(
-                    u64::from(k.item.index()) << 2 | u64::from(k.carrying) << 1 | u64::from(k.up),
-                );
+                h.write(pack(&[
+                    (u64::from(k.item.index()), 2),
+                    (u64::from(k.carrying), 1),
+                    (u64::from(k.up), 0),
+                ]));
                 h.pos(k.spot);
             }
             if let Some(t) = c.tool {
@@ -2950,13 +2970,19 @@ impl World {
             }
         }
         for (id, a) in self.animals.iter() {
-            h.write(u64::from(id.index()) << 32 | u64::from(id.generation()));
-            h.write(a.species as u64 | u64::from(a.fleeing) << 8);
+            h.write(pack(&[
+                (u64::from(id.index()), 32),
+                (u64::from(id.generation()), 0),
+            ]));
+            h.write(pack(&[(a.species as u64, 0), (u64::from(a.fleeing), 8)]));
             h.pos(a.pos);
             for &p in &a.path {
                 h.pos(p);
             }
-            h.write(u64::from(a.move_cooldown) << 32 | u64::from(a.rest));
+            h.write(pack(&[
+                (u64::from(a.move_cooldown), 32),
+                (u64::from(a.rest), 0),
+            ]));
             h.write(a.hunter.map_or(u64::MAX, |c| u64::from(c.index())));
             if let Some(home) = a.home {
                 h.pos(home);
@@ -2969,10 +2995,9 @@ impl World {
         }
         for (&p, plot) in &self.farms {
             h.pos(p);
-            h.write(
-                plot.crop
-                    .map_or(u64::MAX, |c| (c.kind as u64) << 16 | u64::from(c.growth)),
-            );
+            h.write(plot.crop.map_or(u64::MAX, |c| {
+                pack(&[(c.kind as u64, 16), (u64::from(c.growth), 0)])
+            }));
             h.write(plot.farmer.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(plot.fertilized_until);
             h.write(pack(&[
@@ -3101,7 +3126,11 @@ impl World {
             h.write(c.revelry.last);
             h.write(c.revelry.heard);
             if let Some(s) = c.revelry.show {
-                h.write(u64::from(s.form) << 16 | u64::from(s.audience) << 8 | u64::from(s.score));
+                h.write(pack(&[
+                    (u64::from(s.form), 16),
+                    (u64::from(s.audience), 8),
+                    (u64::from(s.score), 0),
+                ]));
                 h.write(s.tick);
             }
             if let Some(r) = c.revel {
@@ -3138,17 +3167,17 @@ impl World {
         }
         for (&p, t) in &self.trees {
             h.pos(p);
-            h.write(u64::from(t.growth) << 1 | u64::from(t.marked));
+            h.write(pack(&[(u64::from(t.growth), 1), (u64::from(t.marked), 0)]));
             h.write(t.feller.map_or(u64::MAX, |c| u64::from(c.index())));
         }
         for (&p, plant) in &self.plants {
             h.pos(p);
-            h.write(
-                (plant.kind as u64) << 32
-                    | u64::from(plant.age) << 16
-                    | u64::from(plant.rest) << 1
-                    | u64::from(plant.ripe),
-            );
+            h.write(pack(&[
+                (plant.kind as u64, 32),
+                (u64::from(plant.age), 16),
+                (u64::from(plant.rest), 1),
+                (u64::from(plant.ripe), 0),
+            ]));
             h.write(plant.picker.map_or(u64::MAX, |c| u64::from(c.index())));
         }
         for &p in &self.gather_zone {
@@ -3181,7 +3210,10 @@ impl World {
             h.pos(j.target);
             h.write(j.kind as u64);
             h.write(u64::from(j.priority.level()));
-            h.write(u64::from(j.blueprint) | u64::from(j.follow_vein) << 1);
+            h.write(pack(&[
+                (u64::from(j.blueprint), 0),
+                (u64::from(j.follow_vein), 1),
+            ]));
             h.write(j.worker.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(j.progress));
         }

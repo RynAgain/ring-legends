@@ -231,3 +231,310 @@ impl World {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::testkit::{self, Z};
+    use super::*;
+    use crate::{ATLAS_SIZES, Atlas, WorldMap};
+
+    fn at(x: i32, y: i32) -> Pos {
+        Pos::new(x, y, Z)
+    }
+
+    fn order(w: &mut World, p: Pos) {
+        w.mark_engrave(Area::new(p, p), true);
+    }
+
+    fn crafter(w: &mut World, x: i32, y: i32) -> CitizenId {
+        let id = testkit::citizen(w, x, y);
+        w.citizens.get_mut(id).unwrap().labors = Labors::ALL;
+        id
+    }
+
+    fn lived_in() -> World {
+        let mut w = testkit::hall();
+        let a = Atlas::generate(3, ATLAS_SIZES[0]);
+        let site = (0..a.size * a.size)
+            .map(|i| (i % a.size, i / a.size))
+            .find(|&(x, y)| a.can_settle(x, y) && WorldMap::new(&a, (x, y)).days_away[0].is_some())
+            .expect("a site");
+        w.set_world_map(WorldMap::new(&a, site));
+        w.set_people(a.people.clone());
+        let founded = crate::Happened::ColonyFounded {
+            x: 1,
+            y: 2,
+            people: 7,
+        };
+        w.people.history.push(3, founded);
+        let rose = crate::Happened::ColonyRose {
+            rank: crate::Rank::Barony,
+            realm: 0,
+        };
+        w.people.history.push(5, rose);
+        let again = crate::Happened::ColonyFounded {
+            x: 3,
+            y: 4,
+            people: 9,
+        };
+        w.people.history.push(6, again);
+        w
+    }
+
+    fn hash(w: &World) -> u64 {
+        let mut h = super::super::Fnv::new();
+        w.hash_engravings(&mut h);
+        h.finish()
+    }
+
+    fn ready(w: &mut World, cid: CitizenId) -> u32 {
+        w.work_ticks(cid, Labors::CRAFTING, ENGRAVE_TICKS)
+    }
+
+    #[test]
+    fn cuts_are_pinned_by_place_tick_and_skill() {
+        let mut w = lived_in();
+        let mut out = String::new();
+        for (x, y, t, l) in [
+            (3, 16, 7, 0),
+            (4, 16, 7, 0),
+            (3, 17, 99, 3),
+            (40, 2, 1234, 5),
+            (1, 1, 5, 9),
+        ] {
+            w.tick = t;
+            w.cut(at(x, y), l);
+            let e = w.engraving(at(x, y)).unwrap();
+            out += &format!("{:?} {}\n", e.quality, e.subject);
+        }
+        assert_eq!(
+            out,
+            "Fine Year 38: Berntrude Brucksmith of Thornheim became ruler of the Realm of \nPlain Year 43: Gundlinde Rosemere of Thornheim died at the age of 74, the long\nFine Year 6: The Realm of Steinfold finished a road from Thornheim to Eichend\nFine Year 38: Hartfried Brucksmith of Thornheim died at the age of 70, the lo\nGood Year 6: The colony was founded by 9 settlers at region 3, 4.\n"
+        );
+    }
+
+    #[test]
+    fn an_unlettered_world_cuts_the_founding_line() {
+        let mut w = testkit::hall();
+        w.cut(at(3, 16), 0);
+        assert_eq!(
+            w.engraving(at(3, 16)).unwrap().subject,
+            "The colony was founded here"
+        );
+    }
+
+    #[test]
+    fn stone_walls_and_floors_are_ordered_and_not_twice() {
+        let mut w = testkit::hall();
+        w.mark_engrave(Area::new(at(3, 15), at(4, 16)), true);
+        assert_eq!(w.engrave_marks().len(), 4);
+        w.engrave_marks().iter().for_each(|p| assert!(p.y >= 15));
+        w.cut(at(3, 15), 0);
+        w.mark_engrave(Area::new(at(3, 15), at(3, 15)), false);
+        assert_eq!(w.engrave_marks().len(), 3);
+        w.mark_engrave(Area::new(at(3, 15), at(3, 15)), true);
+        assert_eq!(w.engrave_marks().len(), 3, "already engraved");
+        w.mark_engrave(Area::new(at(3, 15), at(4, 16)), false);
+        assert!(w.engrave_marks().is_empty());
+    }
+
+    #[test]
+    fn dirt_and_open_air_are_not_engraved() {
+        let mut w = testkit::hall();
+        w.map
+            .set(at(5, 5), crate::Tile::new(material::SOIL, Shape::Floor));
+        w.mark_engrave(Area::new(at(5, 5), at(5, 5)), true);
+        assert!(w.engrave_marks().is_empty());
+        w.map
+            .set(at(5, 6), crate::Tile::new(material::SOIL, Shape::Wall));
+        w.mark_engrave(Area::new(at(5, 6), at(5, 6)), true);
+        assert!(w.engrave_marks().is_empty());
+    }
+
+    #[test]
+    fn a_citizen_stands_on_a_floor_or_beside_a_wall() {
+        let w = testkit::hall();
+        assert_eq!(w.engrave_stand(at(10, 5)), Some(at(10, 5)));
+        assert_eq!(w.engrave_stand(at(10, 16)), Some(at(10, 15)));
+        assert_eq!(w.engrave_stand(at(10, -1)), Some(at(10, 0)));
+        assert_eq!(w.engrave_stand(at(40, 5)), Some(at(39, 5)));
+        assert_eq!(w.engrave_stand(at(-1, 5)), Some(at(0, 5)));
+        assert_eq!(w.engrave_stand(at(40, 16)), None);
+    }
+
+    #[test]
+    fn only_four_engravers_go_out_in_a_pass() {
+        let mut w = testkit::hall();
+        for x in 0..6 {
+            crafter(&mut w, x, 3);
+            order(&mut w, at(10 + x, 8));
+        }
+        w.assign_engraves();
+        let sent = w
+            .citizens
+            .iter()
+            .filter(|(_, c)| c.engrave.is_some())
+            .count();
+        assert_eq!(sent, ENGRAVE_TRIPS_PER_PASS);
+        w.assign_engraves();
+        let sent = w
+            .citizens
+            .iter()
+            .filter(|(_, c)| c.engrave.is_some())
+            .count();
+        assert_eq!(sent, 6);
+    }
+
+    #[test]
+    fn nobody_cuts_a_tile_someone_is_cutting() {
+        let mut w = testkit::hall();
+        crafter(&mut w, 0, 3);
+        crafter(&mut w, 1, 3);
+        order(&mut w, at(10, 8));
+        w.assign_engraves();
+        w.assign_engraves();
+        assert_eq!(
+            w.citizens
+                .iter()
+                .filter(|(_, c)| c.engrave.is_some())
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn engravers_need_the_crafting_labor_and_a_way_to_the_stand() {
+        let mut w = testkit::hall();
+        let idle = testkit::citizen(&mut w, 0, 3);
+        w.citizens.get_mut(idle).unwrap().labors = Labors::NONE;
+        order(&mut w, at(10, 8));
+        w.assign_engraves();
+        assert!(w.citizens.get(idle).unwrap().engrave.is_none());
+        order(&mut w, at(40, 16));
+        w.engrave.insert(at(40, 16));
+        w.citizens.get_mut(idle).unwrap().labors = Labors::ALL;
+        w.assign_engraves();
+        let job = w.citizens.get(idle).unwrap().engrave.unwrap();
+        assert_eq!(
+            job,
+            Engrave {
+                at: at(10, 8),
+                stand: at(10, 8),
+                progress: 0
+            }
+        );
+        assert!(!w.citizens.get(idle).unwrap().path.is_empty());
+    }
+
+    #[test]
+    fn the_nearest_crafter_takes_the_tile() {
+        let mut w = testkit::hall();
+        let far = crafter(&mut w, 30, 3);
+        let near = crafter(&mut w, 12, 3);
+        order(&mut w, at(10, 8));
+        w.assign_engraves();
+        assert!(w.citizens.get(near).unwrap().engrave.is_some());
+        assert!(w.citizens.get(far).unwrap().engrave.is_none());
+    }
+
+    #[test]
+    fn cutting_takes_the_ticks_then_leaves_the_record() {
+        let mut w = lived_in();
+        let c = crafter(&mut w, 10, 15);
+        order(&mut w, at(10, 16));
+        w.assign_engraves();
+        let job = w.citizens.get(c).unwrap().engrave.unwrap();
+        assert_eq!(job.stand, at(10, 15));
+        let needed = ready(&mut w, c);
+        assert!(needed > 1);
+        for n in 1..needed {
+            w.work_engrave(c);
+            let now = w.citizens.get(c).unwrap().engrave.expect("still cutting");
+            assert_eq!(now.progress, n);
+            assert!(w.engraving(at(10, 16)).is_none());
+        }
+        w.work_engrave(c);
+        assert!(w.citizens.get(c).unwrap().engrave.is_none());
+        assert!(w.engrave_marks().is_empty());
+        assert!(w.engraving(at(10, 16)).is_some());
+        assert!(w.citizens.get(c).unwrap().skills.level(Labors::CRAFTING) < 2);
+    }
+
+    #[test]
+    fn an_engraver_off_the_stand_or_without_an_order_gives_up() {
+        let mut w = testkit::hall();
+        let c = crafter(&mut w, 10, 15);
+        order(&mut w, at(10, 16));
+        w.assign_engraves();
+        w.citizens.get_mut(c).unwrap().pos = at(11, 15);
+        w.work_engrave(c);
+        assert!(w.citizens.get(c).unwrap().engrave.is_none());
+        w.citizens.get_mut(c).unwrap().pos = at(10, 15);
+        w.assign_engraves();
+        assert!(w.citizens.get(c).unwrap().engrave.is_some());
+        w.engrave.clear();
+        w.work_engrave(c);
+        assert!(w.citizens.get(c).unwrap().engrave.is_none());
+        assert!(w.citizens.get(c).unwrap().path.is_empty());
+    }
+
+    #[test]
+    fn taking_back_an_order_stops_only_its_engraver() {
+        let mut w = testkit::hall();
+        let a = crafter(&mut w, 10, 15);
+        let b = crafter(&mut w, 20, 15);
+        order(&mut w, at(10, 16));
+        order(&mut w, at(20, 16));
+        w.assign_engraves();
+        assert!(w.citizens.get(a).unwrap().engrave.is_some());
+        assert!(w.citizens.get(b).unwrap().engrave.is_some());
+        w.mark_engrave(Area::new(at(10, 16), at(10, 16)), false);
+        assert!(w.citizens.get(a).unwrap().engrave.is_none());
+        assert!(w.citizens.get(b).unwrap().engrave.is_some());
+        assert_eq!(w.engrave_marks().len(), 1);
+    }
+
+    #[test]
+    fn engraver_and_order_must_agree() {
+        let mut w = testkit::hall();
+        let c = crafter(&mut w, 10, 15);
+        assert_eq!(w.engrave_consistent(), Ok(()));
+        order(&mut w, at(10, 16));
+        w.assign_engraves();
+        assert_eq!(w.engrave_consistent(), Ok(()));
+        w.engrave.clear();
+        assert_eq!(w.engrave_consistent(), Err(at(10, 16)));
+        w.drop_engrave(c);
+        assert_eq!(w.engrave_consistent(), Ok(()));
+    }
+
+    #[test]
+    fn the_hash_sees_orders_records_and_progress() {
+        let mut w = lived_in();
+        let empty = hash(&w);
+        order(&mut w, at(10, 16));
+        let ordered = hash(&w);
+        assert_ne!(ordered, empty);
+        w.engrave.clear();
+        w.cut(at(10, 16), 0);
+        let cut = hash(&w);
+        assert_ne!(cut, empty);
+        assert_ne!(cut, ordered);
+        w.engravings.get_mut(&at(10, 16)).unwrap().subject.push('x');
+        assert_ne!(hash(&w), cut);
+        let c = crafter(&mut w, 10, 15);
+        w.engrave.insert(at(10, 16));
+        w.citizens.get_mut(c).unwrap().engrave = Some(Engrave {
+            at: at(10, 16),
+            stand: at(10, 15),
+            progress: 3,
+        });
+        let a = hash(&w);
+        w.citizens.get_mut(c).unwrap().engrave = Some(Engrave {
+            at: at(10, 16),
+            stand: at(10, 15),
+            progress: 4,
+        });
+        assert_ne!(hash(&w), a);
+    }
+}

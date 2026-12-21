@@ -1200,7 +1200,7 @@ pub(super) mod tests {
             assert_eq!(
                 hurt || w.citizens.iter().count() == 0,
                 struck,
-                "year {year}"
+                "year {year:?}"
             );
         }
     }

@@ -946,8 +946,8 @@ mod tests {
         w.scraps.insert(
             at(5, 5),
             Scraps {
-                amount: 6,
-                claimed: 5,
+                amount: 8,
+                claimed: 7,
             },
         );
         let a = worker(&mut w, 0, 0, Labors::ALL);
@@ -960,7 +960,7 @@ mod tests {
         };
         give(&mut w, a, scraps);
         w.drop_compost(a);
-        assert_eq!(w.scraps[&at(5, 5)].claimed, 1);
+        assert_eq!(w.scraps[&at(5, 5)].claimed, 3);
         give(
             &mut w,
             b,
@@ -970,7 +970,7 @@ mod tests {
             },
         );
         w.drop_compost(b);
-        assert_eq!(w.scraps[&at(5, 5)].claimed, 1);
+        assert_eq!(w.scraps[&at(5, 5)].claimed, 3);
 
         w.farms.insert(
             at(6, 6),
