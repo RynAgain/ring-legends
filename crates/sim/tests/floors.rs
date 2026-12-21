@@ -31,7 +31,10 @@ fn run(w: &mut World, ticks: u64) {
 }
 
 fn plan_floor(w: &mut World, area: Area) {
-    w.submit(Command::PlanFloor { area });
+    w.submit(Command::PlanFloor {
+        area,
+        material: None,
+    });
     w.apply_pending();
 }
 
@@ -129,14 +132,15 @@ fn no_wall_near_means_no_floor_site() {
 }
 
 #[test]
-fn floors_go_only_on_open_revealed_tiles() {
+fn floors_go_on_open_air_and_bare_soil_but_not_walls_or_rock() {
     let mut map = yard();
     wall(&mut map, at(8, 8, GROUND));
     let mut w = World::new(map);
     plan_floor(&mut w, Area::new(at(6, 6, GROUND), at(10, 10, GROUND)));
-    assert!(w.sites().is_empty(), "soil floor and wall are not open air");
+    assert_eq!(w.sites().len(), 24, "every soil floor but the wall");
+    assert!(!w.sites().contains_key(&at(8, 8, GROUND)));
     plan_floor(&mut w, Area::new(at(6, 6, 0), at(10, 10, 0)));
-    assert!(w.sites().is_empty(), "rock is not open air");
+    assert_eq!(w.sites().len(), 24, "rock is not open air");
 }
 
 #[test]
@@ -321,6 +325,7 @@ fn a_roofed_tile_loses_its_tree_and_farms_dimcap() {
     assert_eq!(w.crop_for(at(3, 5, GROUND)), Some(sim::CropKind::Sunroot));
     w.submit(Command::PlanFloor {
         area: Area::new(at(3, 3, ROOF), at(3, 5, ROOF)),
+        material: None,
     });
     w.apply_pending();
     assert_eq!(w.sites().len(), 3);
@@ -510,6 +515,7 @@ fn a_stamp_carries_its_floor_plan() {
         priority: sim::Priority::DEFAULT,
         blueprint: false,
         owner: None,
+        material: None,
     });
     w.apply_pending();
     assert_eq!(site_xs(&w, 9), vec![8, 9, 10]);
@@ -531,6 +537,7 @@ fn a_stamped_floor_plan_far_from_support_places_nothing() {
         priority: sim::Priority::DEFAULT,
         blueprint: false,
         owner: None,
+        material: None,
     });
     w.apply_pending();
     assert_eq!(w.sites().len(), 3, "only the original plan");

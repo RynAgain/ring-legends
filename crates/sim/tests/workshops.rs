@@ -524,6 +524,7 @@ fn a_standing_order_replaces_what_builders_use() {
     run(&mut w, 5_000, |w| on_ground(w, material::BLOCK) == 2);
     w.submit(Command::PlanWall {
         area: Area::new(Pos::new(5, 2, 5), Pos::new(6, 2, 5)),
+        material: None,
     });
     run(&mut w, 8_000, |w| {
         w.sites().is_empty() && on_ground(w, material::BLOCK) == 0

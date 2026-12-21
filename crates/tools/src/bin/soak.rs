@@ -1312,6 +1312,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 );
                 world.submit(Command::PlanWall {
                     area: Area::new(at, at.offset(shop_rng.range_i32(0, 3), 0, 0)),
+                    material: None,
                 });
             }
             let shops: Vec<Pos> = world.workshops().keys().copied().collect();
@@ -1391,6 +1392,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 priority: Priority::new(rng.range_i32(1, 8) as u8),
                 blueprint: rng.chance(0.2),
                 owner: None,
+                material: None,
             });
         }
         if tick % 500 == 250 {

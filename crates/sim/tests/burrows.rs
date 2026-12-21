@@ -135,6 +135,7 @@ fn a_site_outside_every_burrow_waits_without_a_crash() {
     });
     w.submit(Command::PlanWall {
         area: Area::new(Pos::new(10, 8, Z), Pos::new(12, 8, Z)),
+        material: None,
     });
     run(&mut w, 300);
     assert!(

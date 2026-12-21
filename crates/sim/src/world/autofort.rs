@@ -331,9 +331,9 @@ fn hand_area(command: &Command) -> Option<Area> {
         | Command::MarkTrees { area, .. }
         | Command::PlaceFurniture { area, .. }
         | Command::PlanFurniture { area, .. }
-        | Command::PlanWall { area }
-        | Command::PlanFloor { area }
-        | Command::PlanReplace { area }
+        | Command::PlanWall { area, .. }
+        | Command::PlanFloor { area, .. }
+        | Command::PlanReplace { area, .. }
         | Command::PlanStairwell { area }
         | Command::PlaceMechanism { area, .. }
         | Command::PlanMechanism { area, .. } => Some(*area),

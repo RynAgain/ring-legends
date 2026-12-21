@@ -491,6 +491,7 @@ mod tests {
         });
         w.submit(Command::PlanWall {
             area: Area::single(ledge),
+            material: None,
         });
         w.apply_pending();
         let block = super::super::build::BUILD_MATERIALS

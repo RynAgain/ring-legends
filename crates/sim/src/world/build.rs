@@ -419,6 +419,11 @@ impl Piece {
         }
     }
 
+    /// Whether some part of the piece can be made of `m`.
+    pub fn takes(self, m: MaterialId) -> bool {
+        self.cost().iter().any(|p| p.materials.contains(&m))
+    }
+
     /// Units the piece takes in all.
     pub fn units(self) -> u16 {
         self.cost().iter().map(|p| p.amount).sum()
@@ -445,6 +450,8 @@ pub struct Site {
     pub progress: u32,
     /// The item brought, for pieces set up from one.
     pub item: Option<ItemId>,
+    /// The one building material builders may bring, or any.
+    pub material: Option<MaterialId>,
 }
 
 impl Site {
@@ -474,6 +481,9 @@ impl Site {
 
     /// Units of `m` the site still takes.
     pub fn wanted(&self, m: MaterialId) -> u16 {
+        if self.material.is_some_and(|only| only != m) {
+            return 0;
+        }
         self.piece
             .cost()
             .iter()
@@ -537,6 +547,18 @@ impl World {
         &self.sites
     }
 
+    /// The material a site is limited to and still wants, when no unreserved
+    /// pile of it is left to bring.
+    pub fn site_short_of(&self, p: Pos) -> Option<MaterialId> {
+        let site = self.sites.get(&p)?;
+        let only = site.material.filter(|&m| site.wanted(m) > 0)?;
+        let free = self
+            .piles
+            .values()
+            .any(|pile| pile.material == only && pile.amount > pile.reserved);
+        (!free).then_some(only)
+    }
+
     pub(super) fn fits_site(&self, p: Pos, piece: Piece) -> bool {
         self.site_ground(p, piece)
             && self.slope_fits(p, piece)
@@ -545,11 +567,20 @@ impl World {
             && !self.sites.contains_key(&p)
             && !self.trees.contains_key(&p)
             && !self.farms.contains_key(&p)
+            && !self.dug_floor_ordered(p, piece)
             && self.planned_bench_over(p).is_none()
             && match piece {
                 Piece::Furniture(Furniture::Workshop(kind)) => self.bench_room_around(p, kind),
                 _ => true,
             }
+    }
+
+    /// Whether a floor piece would go over a floor tile with a dig order.
+    fn dug_floor_ordered(&self, p: Pos, piece: Piece) -> bool {
+        piece == Piece::Floor
+            && !self.replacing.contains(&p)
+            && self.job_at.contains_key(&p)
+            && self.map.get(p).is_some_and(|t| t.shape() == Shape::Floor)
     }
 
     /// A ramp needs open space above it to climb into.
@@ -562,6 +593,12 @@ impl World {
     }
 
     pub(super) fn add_site(&mut self, p: Pos, piece: Piece) {
+        self.add_site_of(p, piece, None);
+    }
+
+    /// Like [`add_site`](Self::add_site), with builders bringing only
+    /// `material` when the piece can be made of it, else any.
+    pub(super) fn add_site_of(&mut self, p: Pos, piece: Piece, material: Option<MaterialId>) {
         let wet = piece != Piece::Furniture(Furniture::Well) || self.well_fits(p);
         let held = piece != Piece::Floor || self.floor_held(p) || self.replacing.contains(&p);
         if wet && held && self.fits_site(p, piece) {
@@ -573,6 +610,7 @@ impl World {
                     builder: None,
                     progress: 0,
                     item: None,
+                    material: material.filter(|&m| piece.takes(m)),
                 },
             );
             self.rooms_version += 1;
@@ -587,7 +625,7 @@ impl World {
     /// A wall site on every wall and a floor site on every floor of the
     /// area that has no plan yet. Builders bring the new material to the
     /// tile, and the old wall or floor is swapped out when it is there.
-    pub(super) fn plan_replace(&mut self, area: Area) {
+    pub(super) fn plan_replace(&mut self, area: Area, material: Option<MaterialId>) {
         let Some(area) = area.clamped(self.map.size()) else {
             return;
         };
@@ -607,7 +645,7 @@ impl World {
                 continue;
             }
             self.replacing.insert(p);
-            self.add_site(p, piece);
+            self.add_site_of(p, piece, material);
             if !self.sites.contains_key(&p) {
                 self.replacing.remove(&p);
             }
@@ -616,15 +654,20 @@ impl World {
 
     /// A site on every free plain floor tile of the area.
     pub(super) fn plan(&mut self, area: Area, piece: Piece) {
+        self.plan_of(area, piece, None);
+    }
+
+    /// Like [`plan`](Self::plan), with builders bringing only `material`.
+    pub(super) fn plan_of(&mut self, area: Area, piece: Piece, material: Option<MaterialId>) {
         let Some(area) = area.clamped(self.map.size()) else {
             return;
         };
         if piece == Piece::Floor {
-            self.plan_floors(area.positions());
+            self.plan_floors(area.positions(), material);
             return;
         }
         for p in area.positions() {
-            self.add_site(p, piece);
+            self.add_site_of(p, piece, material);
         }
     }
 
@@ -1290,5 +1333,105 @@ mod tests {
         assert!(w.fits_site(Pos::new(10, 8, Z), bench));
         assert!(!w.fits_site(Pos::new(39, 8, Z), bench));
         assert!(w.fits_site(Pos::new(39, 8, Z), Piece::Furniture(Furniture::Bed)));
+    }
+
+    #[test]
+    fn a_piece_takes_the_materials_its_cost_lists() {
+        let door = Piece::Mechanism(MechKind::Door);
+        assert!(Piece::Wall.takes(material::STONE));
+        assert!(Piece::Wall.takes(material::METAL));
+        assert!(!Piece::Wall.takes(material::FOOD));
+        assert!(door.takes(material::WOOD));
+        assert!(!door.takes(material::STONE));
+    }
+
+    #[test]
+    fn a_site_limited_to_one_material_wants_only_it() {
+        let mut site = Site {
+            piece: Piece::Wall,
+            delivered: [0; BUILD_MATERIALS.len()],
+            builder: None,
+            progress: 0,
+            item: None,
+            material: Some(material::WOOD),
+        };
+        assert_eq!(site.wanted(material::WOOD), 1);
+        assert_eq!(site.wanted(material::STONE), 0);
+        site.material = None;
+        assert_eq!(site.wanted(material::STONE), 1);
+        assert_eq!(site.wanted(material::WOOD), 1);
+    }
+
+    #[test]
+    fn a_site_keeps_a_material_only_if_its_piece_takes_it() {
+        let mut w = hall();
+        let (a, b) = (Pos::new(10, 8, Z), Pos::new(12, 8, Z));
+        w.add_site_of(a, Piece::Wall, Some(material::WOOD));
+        w.add_site_of(b, Piece::Mechanism(MechKind::Door), Some(material::STONE));
+        assert_eq!(w.sites[&a].material, Some(material::WOOD));
+        assert_eq!(w.sites[&b].material, None);
+    }
+
+    #[test]
+    fn a_site_is_short_only_when_no_free_pile_of_its_material_is_left() {
+        let mut w = hall();
+        let p = Pos::new(10, 8, Z);
+        let pile = Pos::new(3, 3, Z);
+        w.add_site_of(p, Piece::Wall, Some(material::BLOCK));
+        assert_eq!(w.site_short_of(p), Some(material::BLOCK));
+        w.drop_goods(pile, material::STONE, 5);
+        assert_eq!(w.site_short_of(p), Some(material::BLOCK), "other goods");
+        w.drop_goods(pile, material::BLOCK, 2);
+        assert_eq!(w.site_short_of(p), None);
+        let block = *w
+            .piles
+            .iter()
+            .find(|(_, pile)| pile.material == material::BLOCK)
+            .map(|(p, _)| p)
+            .unwrap();
+        w.piles.get_mut(&block).unwrap().reserved = 2;
+        assert_eq!(w.site_short_of(p), Some(material::BLOCK), "all spoken for");
+        w.piles.get_mut(&block).unwrap().reserved = 1;
+        assert_eq!(w.site_short_of(p), None);
+        w.sites.get_mut(&p).unwrap().delivered[slot(material::BLOCK).unwrap()] = 1;
+        assert_eq!(w.site_short_of(p), None, "nothing more is wanted");
+    }
+
+    #[test]
+    fn a_floor_over_soil_goes_on_bare_soil_only() {
+        let mut w = hall();
+        let p = Pos::new(10, 8, Z);
+        assert!(!w.site_ground(p, Piece::Floor), "a rock floor");
+        for kind in [material::SOIL, material::MUD, material::CAVERN_UPPER] {
+            w.map
+                .set(p, Tile::new(kind, Shape::Floor).with_revealed(true));
+            assert!(w.site_ground(p, Piece::Floor), "{kind}");
+        }
+        for kind in BUILD_MATERIALS {
+            w.map
+                .set(p, Tile::new(kind, Shape::Floor).with_revealed(true));
+            assert!(!w.site_ground(p, Piece::Floor), "built of {kind}");
+        }
+        assert!(w.site_ground(p, Piece::Furniture(Furniture::Bed)));
+    }
+
+    #[test]
+    fn a_dig_order_on_soil_keeps_a_floor_off_it() {
+        let mut w = hall();
+        let p = Pos::new(10, 8, Z);
+        w.map.set(
+            p,
+            Tile::new(material::SOIL, Shape::Floor).with_revealed(true),
+        );
+        assert!(w.fits_site(p, Piece::Floor));
+        w.submit(crate::Command::Designate {
+            area: Area::single(p),
+            order: crate::DigOrder::new(crate::DigKind::Channel),
+        });
+        w.apply_pending();
+        assert!(!w.fits_site(p, Piece::Floor));
+        assert!(w.fits_site(p, Piece::Furniture(Furniture::Bed)));
+        w.replacing.insert(p);
+        assert!(w.fits_site(p, Piece::Floor), "a swap is its own plan");
     }
 }
