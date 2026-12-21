@@ -23,11 +23,22 @@ use sim::{Atlas, SEA_LEVEL, SettlementKind, Water};
 pub const AREAS: [(&str, i32); 4] = [("Small", 3), ("Medium", 6), ("Large", 8), ("Huge", 10)];
 pub const MIN_AREA: i32 = 3;
 pub const MAX_AREA: i32 = 16;
-/// Busy tick p99 in ms by play area (chunks a side), from the soak with 250
-/// citizens over 4 seeds of 10,000 ticks on an M4 (6 and 8 chunks: mean p99 of
-/// 3 seeds of 20,000 ticks with saves, on a busy machine).
-const MEASURED: [(i32, f32); 5] = [(4, 0.75), (6, 1.41), (8, 2.59), (10, 4.83), (16, 9.59)];
-pub const TICK_BUDGET_MS: f32 = 4.0;
+/// Busy tick p99 in ms by play area (chunks a side) at [`MEASURED_DEPTH`]
+/// chunks deep, from the soak with 250 citizens on a real embark: 4 and 6
+/// chunks are the mean p99 of 8 seeds of 20,000 ticks, 8 and 10 of 3 seeds,
+/// 16 of 2 (worst seed 11.3 ms), on an M4 with the machine busy.
+const MEASURED: [(i32, f32); 5] = [(4, 1.19), (6, 2.08), (8, 3.29), (10, 5.33), (16, 8.26)];
+/// How deep the soak maps were, in chunks.
+const MEASURED_DEPTH: i32 = 4;
+/// Extra tick cost per measured depth, as a fraction. Doubling the depth
+/// to 8 chunks changed p99 by under 1% at 4 and 6 chunks; this keeps a
+/// margin for the deeper pathing regions, and for saves and memory.
+const DEPTH_COST: f32 = 0.05;
+/// Tick p99 up to which no warning shows: 6 ms is about 54% of one core at
+/// the top speed of 90 ticks a second, leaving the frame room to render.
+pub const TICK_BUDGET_MS: f32 = 6.0;
+/// Tick p99 up to which the warning is only that top speed may lag.
+pub const TICK_HIGH_END_MS: f32 = 12.0;
 const METRES_PER_HEIGHT: i32 = 5;
 
 /// The world a colony is being settled in.
@@ -37,34 +48,48 @@ pub struct Chosen {
     pub atlas: Atlas,
 }
 
-/// Busy tick cost for a play area, read off the soak timings by tile count
-/// and scaled in proportion below the smallest one measured.
-pub fn tick_cost(chunks: i32) -> f32 {
+/// Busy tick cost for a play area `depth` chunks deep, read off the soak
+/// timings by tile count and scaled in proportion below the smallest one
+/// measured. Going a whole measured depth deeper adds [`DEPTH_COST`].
+pub fn tick_cost(chunks: i32, depth: i32) -> f32 {
     let area = |c: i32| (c * c) as f32;
     let (first, last) = (MEASURED[0], MEASURED[MEASURED.len() - 1]);
-    if chunks <= first.0 {
-        return first.1 * area(chunks) / area(first.0);
-    }
-    for pair in MEASURED.windows(2) {
-        let ((a, ma), (b, mb)) = (pair[0], pair[1]);
-        if chunks <= b {
-            let t = (area(chunks) - area(a)) / (area(b) - area(a));
-            return ma + (mb - ma) * t;
+    let flat = if chunks <= first.0 {
+        first.1 * area(chunks) / area(first.0)
+    } else {
+        let mut cost = last.1 * area(chunks) / area(last.0);
+        for pair in MEASURED.windows(2) {
+            let ((a, ma), (b, mb)) = (pair[0], pair[1]);
+            if chunks <= b {
+                let t = (area(chunks) - area(a)) / (area(b) - area(a));
+                cost = ma + (mb - ma) * t;
+                break;
+            }
         }
-    }
-    last.1 * area(chunks) / area(last.0)
+        cost
+    };
+    flat * (1.0 + DEPTH_COST * (depth - MEASURED_DEPTH) as f32 / MEASURED_DEPTH as f32)
 }
 
-pub fn area_lines(chunks: i32) -> (String, String) {
-    let tiles = chunks * sim::CHUNK;
-    let cost = tick_cost(chunks);
-    let size = format!("{chunks}x{chunks} chunks, {tiles}x{tiles} tiles");
-    let note = if cost > TICK_BUDGET_MS {
-        format!(
-            "Busy tick about {cost:.1} ms with 250 citizens: over the {TICK_BUDGET_MS:.0} ms budget, so fast speeds may lag"
-        )
+/// The warning for a busy tick p99 in ms, if any.
+pub fn tick_warning(cost: f32) -> Option<&'static str> {
+    if cost > TICK_HIGH_END_MS {
+        Some("Needs a high-end CPU: fast speeds will lag")
+    } else if cost > TICK_BUDGET_MS {
+        Some("Needs a fast CPU: top speed may lag")
     } else {
-        format!("Busy tick about {cost:.1} ms with 250 citizens (budget {TICK_BUDGET_MS:.0} ms)")
+        None
+    }
+}
+
+pub fn area_lines(chunks: i32, depth: i32) -> (String, String) {
+    let tiles = chunks * sim::CHUNK;
+    let cost = tick_cost(chunks, depth);
+    let size = format!("{chunks}x{chunks} chunks, {tiles}x{tiles} tiles");
+    let busy = format!("Busy tick about {cost:.1} ms with 250 citizens");
+    let note = match tick_warning(cost) {
+        Some(warning) => format!("{busy}. {warning}"),
+        None => format!("{busy} (budget {TICK_BUDGET_MS:.0} ms)"),
     };
     (size, note)
 }
@@ -824,7 +849,7 @@ fn show(
     if !near.is_empty() {
         lines = format!("{near}\n{lines}");
     }
-    let (area, cost) = area_lines(picking.chunks);
+    let (area, cost) = area_lines(picking.chunks, crate::DEPTH);
     for mut text in &mut info {
         text.0.clone_from(&lines);
     }
@@ -881,17 +906,74 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tick_cost_follows_the_soak_and_flags_areas_over_budget() {
+    fn tick_cost_follows_the_soak() {
         for (chunks, ms) in MEASURED {
-            assert_eq!(tick_cost(chunks), ms);
+            assert_eq!(tick_cost(chunks, MEASURED_DEPTH), ms);
         }
-        assert!(tick_cost(3) < tick_cost(4) && tick_cost(3) > 0.0);
-        assert!(tick_cost(8) > tick_cost(6) && tick_cost(8) < tick_cost(10));
-        let (size, note) = area_lines(4);
+        assert!(tick_cost(3, 4) < tick_cost(4, 4) && tick_cost(3, 4) > 0.0);
+        assert!(tick_cost(8, 4) > tick_cost(6, 4) && tick_cost(8, 4) < tick_cost(10, 4));
+        assert!(tick_cost(20, 4) > tick_cost(16, 4));
+        let (size, note) = area_lines(4, MEASURED_DEPTH);
         assert_eq!(size, "4x4 chunks, 64x64 tiles");
-        assert!(note.contains("0.8 ms") && !note.contains("over"), "{note}");
-        assert!(area_lines(10).1.contains("over the 4 ms budget"));
-        assert!(!area_lines(8).1.contains("over"), "{}", area_lines(8).1);
+        assert_eq!(
+            note,
+            "Busy tick about 1.2 ms with 250 citizens (budget 6 ms)"
+        );
+    }
+
+    #[test]
+    fn depth_counts_in_the_cost() {
+        let base = tick_cost(8, MEASURED_DEPTH);
+        let deeper = tick_cost(8, MEASURED_DEPTH * 2);
+        assert!(
+            (deeper / base - (1.0 + DEPTH_COST)).abs() < 1e-5,
+            "{base} {deeper}"
+        );
+        assert!(tick_cost(8, MEASURED_DEPTH / 2) < base);
+        assert_eq!(tick_cost(8, MEASURED_DEPTH), base);
+    }
+
+    #[test]
+    fn up_to_six_ms_shows_no_warning() {
+        assert_eq!(tick_warning(0.5), None);
+        assert_eq!(tick_warning(TICK_BUDGET_MS), None);
+        for chunks in [3, 4, 6, 8] {
+            let note = area_lines(chunks, crate::DEPTH).1;
+            assert!(!note.contains("Needs"), "{chunks}: {note}");
+        }
+    }
+
+    #[test]
+    fn six_to_twelve_ms_needs_a_fast_cpu() {
+        let fast = Some("Needs a fast CPU: top speed may lag");
+        assert_eq!(tick_warning(TICK_BUDGET_MS + 0.01), fast);
+        assert_eq!(tick_warning(TICK_HIGH_END_MS), fast);
+        let note = area_lines(16, crate::DEPTH).1;
+        assert!(
+            note.ends_with("Needs a fast CPU: top speed may lag"),
+            "{note}"
+        );
+        assert!(tick_cost(10, crate::DEPTH) < TICK_BUDGET_MS);
+    }
+
+    #[test]
+    fn over_twelve_ms_needs_a_high_end_cpu() {
+        let high = Some("Needs a high-end CPU: fast speeds will lag");
+        assert_eq!(tick_warning(TICK_HIGH_END_MS + 0.01), high);
+        assert_eq!(tick_warning(40.0), high);
+        let note = area_lines(30, crate::DEPTH).1;
+        assert!(
+            note.ends_with("Needs a high-end CPU: fast speeds will lag"),
+            "{note}"
+        );
+    }
+
+    #[test]
+    fn depth_can_push_an_area_over_a_tier() {
+        let edge = (MIN_AREA..=MAX_AREA).find(|&c| {
+            tick_cost(c, MEASURED_DEPTH) <= TICK_BUDGET_MS && tick_cost(c, 80) > TICK_BUDGET_MS
+        });
+        assert!(edge.is_some());
     }
 
     #[test]
