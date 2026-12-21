@@ -1,5 +1,6 @@
 //! Headless soak test: many seeds, many ticks, random player orders.
-//! Fails on any invariant violation or when tick p99 exceeds the budget.
+//! Fails on any invariant violation or `--max-p99-ms`; warns when tick p99 is
+//! over 4 ms and, in `--perf`, fails from 6 ms.
 //!
 //! cargo run --release -p tools --bin soak -- --seeds 8 --ticks 20000
 //!
@@ -1019,6 +1020,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut fire_rng = Rng::new(seed ^ 0x6d1b_2f90_a4c3_7e15);
     let mut water_rng = Rng::new(seed ^ 0x3a7f_19c4_55d2_0b61);
     let mut animal_rng = Rng::new(seed ^ 0x8ebc_6af0_9c88_c6e3);
+    let mut deep_rng = Rng::new(seed ^ 0x4cf5_ad43_2745_937f);
     let mut mech_rng = Rng::new(seed ^ 0x51f1_5eb4_2c7d_93a7);
     let mut machine_rng = Rng::new(seed ^ 0x7c15_a3d9_e6b1_4f28);
     let mut mech_wait: BTreeMap<Pos, u64> = BTreeMap::new();
@@ -1189,6 +1191,16 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             let area = Area::new(top.offset(0, 0, -4), top);
             world.submit(Command::Designate {
                 area,
+                order: DigOrder::new(DigKind::Stair),
+            });
+        }
+        if args.depth > 0 && tick % 2_500 == 100 {
+            // A shaft toward the caverns, as the surface digs never leave the top.
+            let (x, y) = (deep_rng.range_i32(0, sx), deep_rng.range_i32(0, sy));
+            let top = land.pos(x, y);
+            let down = deep_rng.range_i32(8, (top.z - 2).max(9));
+            world.submit(Command::Designate {
+                area: Area::new(top.offset(0, 0, -down), top),
                 order: DigOrder::new(DigKind::Stair),
             });
         }
@@ -1733,6 +1745,32 @@ struct Check {
     value: String,
     target: &'static str,
     pass: bool,
+    /// A miss is a warning, not a failure.
+    warn_only: bool,
+}
+
+/// Tick p99 the soak fails over, in ms: at the top speed of 90 ticks a
+/// second it is about half of one core, leaving the frame room to render.
+const P99_FAIL_MS: f64 = 6.0;
+/// Tick p99 above which the soak warns, in ms.
+const P99_WARN_MS: f64 = 4.0;
+
+/// How a tick p99 stands against the budget.
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    Pass,
+    Warn,
+    Fail,
+}
+
+fn p99_verdict(p99_ms: f64) -> Verdict {
+    if p99_ms >= P99_FAIL_MS {
+        Verdict::Fail
+    } else if p99_ms >= P99_WARN_MS {
+        Verdict::Warn
+    } else {
+        Verdict::Pass
+    }
 }
 
 impl Check {
@@ -1742,7 +1780,13 @@ impl Check {
             value,
             target,
             pass,
+            warn_only: false,
         }
+    }
+
+    fn warning(mut self) -> Check {
+        self.warn_only = true;
+        self
     }
 }
 
@@ -1780,10 +1824,14 @@ fn perf(args: &Args) -> ExitCode {
             c.name,
             c.value,
             c.target,
-            if c.pass { "PASS" } else { "FAIL" }
+            match (c.pass, c.warn_only) {
+                (true, _) => "PASS",
+                (false, true) => "WARN",
+                (false, false) => "FAIL",
+            }
         );
     }
-    failed |= checks.iter().any(|c| !c.pass);
+    failed |= checks.iter().any(|c| !c.pass && !c.warn_only);
     if failed {
         ExitCode::FAILURE
     } else {
@@ -1802,9 +1850,16 @@ fn tick_checks(seed: u64, set: &str, r: &Report) -> Vec<Check> {
         Check::new(
             name("tick p99"),
             format!("{:.2} ms", r.p99_us / 1000.0),
-            "< 4 ms",
-            r.p99_us < 4000.0,
+            "< 6 ms",
+            p99_verdict(r.p99_us / 1000.0) != Verdict::Fail,
         ),
+        Check::new(
+            name("tick p99 comfort"),
+            format!("{:.2} ms", r.p99_us / 1000.0),
+            "< 4 ms",
+            p99_verdict(r.p99_us / 1000.0) == Verdict::Pass,
+        )
+        .warning(),
         Check::new(
             name("tick max"),
             format!("{:.2} ms", r.max_us / 1000.0),
@@ -1965,6 +2020,12 @@ fn main() -> ExitCode {
                     .max_p99_ms
                     .is_some_and(|limit| r.p99_us / 1000.0 > limit);
                 failed |= over;
+                if p99_verdict(r.p99_us / 1000.0) != Verdict::Pass {
+                    eprintln!(
+                        "seed {seed}: WARNING tick p99 {:.2} ms is over the {P99_WARN_MS} ms comfort line",
+                        r.p99_us / 1000.0
+                    );
+                }
                 println!(
                     "{seed:>4} {:>8} {:>8} {:>8} {:>6} {:>6} {:>6} {:>7} {:>7} {:>7} {:>6} {:>5} {:>8} {:>8} {:>7} {:>6} {:>5} {:>6} {:>6} {:>7} {:>6} {:>6} {:>10} {:>8.1} {:>8.1} {:>8.1}  {:016x}{}",
                     r.dug,
@@ -2025,6 +2086,21 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tick_p99_passes_under_four_warns_to_six_and_fails_from_six() {
+        assert_eq!(p99_verdict(3.99), Verdict::Pass);
+        assert_eq!(p99_verdict(4.0), Verdict::Warn);
+        assert_eq!(p99_verdict(5.99), Verdict::Warn);
+        assert_eq!(p99_verdict(6.0), Verdict::Fail);
+    }
+
+    #[test]
+    fn a_warning_check_does_not_fail_the_perf_table() {
+        let check = Check::new("x".into(), "5 ms".into(), "< 4 ms", false).warning();
+        assert!(check.warn_only && !check.pass);
+        assert!(!Check::new("x".into(), "5 ms".into(), "< 4 ms", false).warn_only);
+    }
 
     /// The gate for `--magic`: gifted casters cast, The One is in the colony,
     /// forge tiers are queued and made, and the colony lives.
