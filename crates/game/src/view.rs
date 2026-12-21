@@ -957,6 +957,7 @@ impl View {
                 at,
                 priority: self.priority,
                 blueprint: self.blueprint,
+                owner: None,
             })
             .collect()
     }

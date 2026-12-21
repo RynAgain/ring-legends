@@ -591,6 +591,7 @@ mod tests {
                     at: Pos::new(0, 0, 0),
                     priority: sim::Priority::new(3),
                     blueprint: false,
+                    owner: None,
                 },
                 false,
             );

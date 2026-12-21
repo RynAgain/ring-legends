@@ -509,6 +509,7 @@ fn a_stamp_carries_its_floor_plan() {
         at: at(8, 9, ROOF),
         priority: sim::Priority::DEFAULT,
         blueprint: false,
+        owner: None,
     });
     w.apply_pending();
     assert_eq!(site_xs(&w, 9), vec![8, 9, 10]);
@@ -529,6 +530,7 @@ fn a_stamped_floor_plan_far_from_support_places_nothing() {
         at: at(0, 0, ROOF),
         priority: sim::Priority::DEFAULT,
         blueprint: false,
+        owner: None,
     });
     w.apply_pending();
     assert_eq!(w.sites().len(), 3, "only the original plan");

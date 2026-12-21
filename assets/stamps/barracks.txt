@@ -1,0 +1,13 @@
+stamp Barracks
+level 0
+mmmmmmm
+mmmmmmm
+mmmmmmm
+mmmmmmm
+mmmmmmm
+rooms 0
+rrrrrrr
+rRrRrRr
+RrrrrrR
+rRrRrRr
+rrrrrrr

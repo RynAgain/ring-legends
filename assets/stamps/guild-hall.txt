@@ -1,0 +1,20 @@
+stamp Guild hall
+level 0
+mmmmmmm
+mmmmmmm
+mmmmmmm
+mmmmmmm
+mmmmmmm
+rooms 0
+ggggggg
+ggggggg
+ggggggg
+ggggggg
+ggggggg
+pieces 0
+1 1 Table
+1 0 Chair
+1 2 Chair
+5 1 Table
+5 0 Chair
+5 2 Chair

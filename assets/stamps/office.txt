@@ -1,0 +1,12 @@
+stamp Office
+level 0
+mmm
+mmm
+mmm
+rooms 0
+ooo
+ooo
+ooo
+pieces 0
+1 0 Table
+1 1 Chair

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use sim::layout::{self, Placement, Target};
 use sim::{Area, Cell, Command, DigKind, DigOrder, Map, Pos, Priority, Stamp, World};
 
-const STARTER: [&str; 9] = [
+const STARTER: [&str; 16] = [
     include_str!("../../../assets/stamps/bedroom.txt"),
     include_str!("../../../assets/stamps/bedroom-row.txt"),
     include_str!("../../../assets/stamps/dormitory.txt"),
@@ -15,6 +15,13 @@ const STARTER: [&str; 9] = [
     include_str!("../../../assets/stamps/family-suite.txt"),
     include_str!("../../../assets/stamps/dining-hall.txt"),
     include_str!("../../../assets/stamps/workshop-bay.txt"),
+    include_str!("../../../assets/stamps/guild-hall.txt"),
+    include_str!("../../../assets/stamps/tavern.txt"),
+    include_str!("../../../assets/stamps/temple.txt"),
+    include_str!("../../../assets/stamps/library.txt"),
+    include_str!("../../../assets/stamps/hospital.txt"),
+    include_str!("../../../assets/stamps/barracks.txt"),
+    include_str!("../../../assets/stamps/office.txt"),
 ];
 
 pub fn starter() -> Vec<Stamp> {
@@ -162,6 +169,7 @@ impl Fill {
                 at: copy.at,
                 priority,
                 blueprint,
+                owner: None,
             });
         }
         out

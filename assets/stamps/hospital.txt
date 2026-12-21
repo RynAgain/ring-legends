@@ -1,0 +1,13 @@
+stamp Hospital
+level 0
+mmmmmmm
+mmmmmmm
+mmmmmmm
+mmmmmmm
+mmmmmmm
+rooms 0
+hhhhhhh
+hHhHhHh
+hhhhhhh
+hHhHhHh
+hhhhhhh

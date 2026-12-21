@@ -1,0 +1,386 @@
+//! What placing a stamp does at each tile, worked out from what is there:
+//! dig the wall inside a room, floor open air, wall the outline with a
+//! door, roof what the sky reaches, and list the tiles that cannot take
+//! their step. Reads the world and changes nothing.
+
+use std::collections::BTreeSet;
+
+use super::World;
+use super::weather::open_sky;
+use crate::{Cell, DigKind, Furniture, MechKind, Piece, Pos, Shape, Stamp, misfit};
+
+const NEAR_WATER: &str = "Too close to water, magma or a cavern";
+
+/// How many tiles each kind of step covers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StepCounts {
+    pub dig: usize,
+    pub walls: usize,
+    pub doors: usize,
+    pub floors: usize,
+    pub roofs: usize,
+    pub beds: usize,
+    /// Furniture other than beds.
+    pub furniture: usize,
+}
+
+impl StepCounts {
+    /// The steps on one line, such as "Dig 18, walls 12, door 1, beds 3".
+    /// Kinds with no tiles are left out.
+    pub fn text(&self) -> String {
+        let door = if self.doors == 1 { "door" } else { "doors" };
+        let bed = if self.beds == 1 { "bed" } else { "beds" };
+        let parts = [
+            ("Dig", self.dig),
+            ("walls", self.walls),
+            (door, self.doors),
+            ("floor", self.floors),
+            ("roof", self.roofs),
+            (bed, self.beds),
+            ("furniture", self.furniture),
+        ];
+        let words: Vec<String> = parts
+            .iter()
+            .filter(|(_, n)| *n > 0)
+            .map(|(name, n)| format!("{name} {n}"))
+            .collect();
+        if words.is_empty() {
+            "Nothing to do".to_string()
+        } else {
+            words.join(", ")
+        }
+    }
+}
+
+/// The steps a placement takes and the tiles that cannot take theirs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StampPlan {
+    steps: Vec<(Pos, Cell)>,
+    roofs: Vec<Pos>,
+    refused: Vec<(Pos, &'static str)>,
+    pub counts: StepCounts,
+}
+
+impl StampPlan {
+    /// Each tile with what is done there, the cell as it will be placed.
+    pub fn steps(&self) -> &[(Pos, Cell)] {
+        &self.steps
+    }
+
+    /// The tiles to roof, one level above the room.
+    pub fn roofs(&self) -> &[Pos] {
+        &self.roofs
+    }
+
+    /// The tiles that cannot take their step, and why.
+    pub fn refused(&self) -> &[(Pos, &'static str)] {
+        &self.refused
+    }
+
+    pub fn refused_at(&self, p: Pos) -> Option<&'static str> {
+        self.refused.iter().find(|(q, _)| *q == p).map(|&(_, w)| w)
+    }
+
+    /// The door the outline got, if the stamp spelled none.
+    pub fn door(&self) -> Option<Pos> {
+        self.steps.iter().find(|(_, c)| c.door).map(|&(p, _)| p)
+    }
+
+    fn refuse(&mut self, p: Pos, why: &'static str) {
+        self.refused.push((p, why));
+    }
+
+    fn count(&mut self) {
+        let mut n = StepCounts {
+            roofs: self.roofs.len(),
+            ..StepCounts::default()
+        };
+        for (_, c) in &self.steps {
+            n.dig += usize::from(c.dig.is_some());
+            n.walls += usize::from(c.wall);
+            n.doors += usize::from(c.door);
+            n.floors += usize::from(c.floor);
+            match c.furniture {
+                Some(Furniture::Bed) => n.beds += 1,
+                Some(_) => n.furniture += 1,
+                None => {}
+            }
+        }
+        self.counts = n;
+    }
+}
+
+impl World {
+    /// What placing `stamp` with its anchor at `at` would do here.
+    pub fn plan_stamp(&self, stamp: &Stamp, at: Pos) -> StampPlan {
+        let mut plan = self.plan_stamp_steps(stamp, at);
+        self.refuse_near_hazards(&mut plan);
+        plan.count();
+        plan
+    }
+
+    /// [`plan_stamp`](Self::plan_stamp) without the hazard gap, which
+    /// costs a scan around every dig.
+    pub(super) fn plan_stamp_steps(&self, stamp: &Stamp, at: Pos) -> StampPlan {
+        let mut plan = StampPlan::default();
+        for (p, cell) in stamp.place(at) {
+            self.plan_cell(p, cell, &mut plan);
+        }
+        self.hold_floors(&mut plan);
+        if stamp.is_room() {
+            let foot: BTreeSet<Pos> = stamp.place(at).map(|(p, _)| p).collect();
+            let mut covered: Vec<Pos> = foot.iter().copied().collect();
+            if stamp.margin() > 0 {
+                covered.extend(self.plan_outline(&foot, &mut plan));
+            }
+            self.plan_roofs(&covered, &mut plan);
+        }
+        plan
+    }
+
+    /// Takes out the digs near water, magma or a cavern, as the auto fort
+    /// keeps two tiles of rock between.
+    pub(super) fn refuse_near_hazards(&self, plan: &mut StampPlan) {
+        let (near, ok): (Vec<_>, Vec<_>) = std::mem::take(&mut plan.steps)
+            .into_iter()
+            .partition(|(p, c)| c.dig.is_some() && self.near_hazard(*p));
+        plan.steps = ok;
+        for (p, _) in near {
+            plan.refuse(p, NEAR_WATER);
+        }
+    }
+
+    fn plan_cell(&self, p: Pos, mut cell: Cell, plan: &mut StampPlan) {
+        let Some(tile) = self.map.get(p) else {
+            plan.refuse(p, "Off the map");
+            return;
+        };
+        let mut floored = false;
+        if !cell.replace {
+            match tile.shape() {
+                Shape::Wall => {
+                    let wants_ground = cell.furniture.is_some()
+                        || cell.stockpile
+                        || cell.door
+                        || cell.zone.is_some()
+                        || cell.floor;
+                    if cell.wall && !cell.door && !wants_ground {
+                        cell.wall = false;
+                    } else if cell.dig.is_none() && (wants_ground || cell.wall) {
+                        cell.dig = Some(DigKind::Floor);
+                    }
+                }
+                Shape::Floor => {
+                    if matches!(cell.dig, Some(DigKind::Floor | DigKind::Remove)) {
+                        cell.dig = None;
+                    }
+                    cell.floor = false;
+                }
+                Shape::Open
+                    if matches!(cell.dig, None | Some(DigKind::Floor))
+                        && !cell.wall
+                        && !cell.door =>
+                {
+                    cell.dig = None;
+                    cell.floor = true;
+                    floored = true;
+                }
+                Shape::Liquid => {
+                    plan.refuse(p, "Water here");
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if floored && (cell.furniture.is_some() || cell.stockpile) {
+            plan.refuse(p, "Build the floor first");
+            cell.furniture = None;
+            cell.variants.clear();
+            cell.stockpile = false;
+        }
+        if let Some(why) = misfit(&self.map, p, &cell) {
+            plan.refuse(p, why);
+            return;
+        }
+        if let Some(why) = self.settle_taken(p, &mut cell) {
+            plan.refuse(p, why);
+            return;
+        }
+        plan.steps.push((p, cell));
+    }
+
+    /// Drops what is already built or sited at `p` from the cell, and says
+    /// when something else is in the way of the rest.
+    fn settle_taken(&self, p: Pos, cell: &mut Cell) -> Option<&'static str> {
+        let mut wants: Vec<(Piece, bool)> = Vec::new();
+        if let Some(f) = cell.furniture {
+            wants.push((Piece::Furniture(f), true));
+        }
+        if cell.door {
+            wants.push((Piece::Mechanism(MechKind::Door), false));
+        } else if cell.wall {
+            wants.push((Piece::Wall, false));
+        }
+        for (piece, is_furniture) in wants {
+            if self.has_piece(p, piece) {
+                if is_furniture {
+                    cell.furniture = None;
+                    cell.variants.clear();
+                } else {
+                    cell.wall = false;
+                    cell.door = false;
+                }
+            } else if self.occupied(p) {
+                return Some("Something is already here");
+            }
+        }
+        None
+    }
+
+    /// Whether `piece` is built, sited or planned at `p`.
+    fn has_piece(&self, p: Pos, piece: Piece) -> bool {
+        self.sites.get(&p).is_some_and(|s| s.piece == piece)
+            || self
+                .planned_sites
+                .get(&p)
+                .is_some_and(|c| c.first() == Some(&piece))
+            || match piece {
+                Piece::Furniture(f) => self.furniture.get(&p) == Some(&f),
+                Piece::Mechanism(kind) => self.mechs.get(&p).is_some_and(|m| m.kind() == kind),
+                _ => false,
+            }
+    }
+
+    fn occupied(&self, p: Pos) -> bool {
+        self.furniture.contains_key(&p)
+            || self.mechs.contains_key(&p)
+            || self.sites.contains_key(&p)
+            || self.planned_sites.contains_key(&p)
+            || self.trees.contains_key(&p)
+            || self.farms.contains_key(&p)
+    }
+
+    /// Floors only where something holds them up, from the shore out; the
+    /// rest are refused.
+    fn hold_floors(&self, plan: &mut StampPlan) {
+        let wanted: BTreeSet<Pos> = plan
+            .steps
+            .iter()
+            .filter(|(_, c)| c.floor)
+            .map(|&(p, _)| p)
+            .collect();
+        let mut held: BTreeSet<Pos> = wanted
+            .iter()
+            .copied()
+            .filter(|&p| self.floor_held(p))
+            .collect();
+        let mut todo: Vec<Pos> = held.iter().copied().collect();
+        while let Some(p) = todo.pop() {
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let q = p.offset(dx, dy, 0);
+                if wanted.contains(&q) && held.insert(q) {
+                    todo.push(q);
+                }
+            }
+        }
+        for p in wanted.difference(&held) {
+            if let Some(i) = plan.steps.iter().position(|(q, _)| q == p) {
+                plan.steps.remove(i);
+            }
+            plan.refuse(*p, "Nothing to hold a floor");
+        }
+    }
+
+    /// Walls round a room that spells none, with one door on the side
+    /// facing the colony. Rock and floor under rock stay as they are.
+    /// Returns the outline tiles that are not open air.
+    fn plan_outline(&self, foot: &BTreeSet<Pos>, plan: &mut StampPlan) -> Vec<Pos> {
+        let ring: BTreeSet<Pos> = foot
+            .iter()
+            .flat_map(|p| (-1..=1).flat_map(move |dy| (-1..=1).map(move |dx| p.offset(dx, dy, 0))))
+            .filter(|q| !foot.contains(q))
+            .collect();
+        let mut standing: Vec<Pos> = Vec::new();
+        let mut walls: Vec<Pos> = Vec::new();
+        for &r in &ring {
+            let Some(tile) = self.map.get(r) else {
+                continue;
+            };
+            match tile.shape() {
+                Shape::Floor if self.open_above(r) => {
+                    standing.push(r);
+                    if self.has_piece(r, Piece::Wall)
+                        || self.has_piece(r, Piece::Mechanism(MechKind::Door))
+                    {
+                        continue;
+                    }
+                    if self.occupied(r) || self.job_at.contains_key(&r) {
+                        plan.refuse(r, "Something is already here");
+                    } else {
+                        walls.push(r);
+                    }
+                }
+                Shape::Open => plan.refuse(r, "No ground to hold a wall"),
+                Shape::Liquid => plan.refuse(r, "Water here"),
+                _ => standing.push(r),
+            }
+        }
+        let door = self.door_among(&walls, foot);
+        for r in walls {
+            let cell = Cell {
+                wall: Some(r) != door,
+                door: Some(r) == door,
+                ..Cell::at(0, 0, 0)
+            };
+            plan.steps.push((r, cell));
+        }
+        standing
+    }
+
+    /// The wall tile beside the room nearest a citizen.
+    fn door_among(&self, walls: &[Pos], foot: &BTreeSet<Pos>) -> Option<Pos> {
+        let beside = |w: &&Pos| {
+            [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .any(|&(dx, dy)| foot.contains(&w.offset(dx, dy, 0)))
+        };
+        let away = |w: &Pos| {
+            self.citizens
+                .iter()
+                .map(|(_, c)| {
+                    i64::from((c.pos.x - w.x).abs() + (c.pos.y - w.y).abs())
+                        + 8 * i64::from((c.pos.z - w.z).abs())
+                })
+                .min()
+                .unwrap_or(0)
+        };
+        walls
+            .iter()
+            .filter(beside)
+            .min_by_key(|w| (away(w), **w))
+            .copied()
+    }
+
+    /// Whether the tile above `p` is open air.
+    fn open_above(&self, p: Pos) -> bool {
+        self.map
+            .get(p.up())
+            .is_some_and(|t| t.shape() == Shape::Open)
+    }
+
+    /// A roof over each covered tile whose sky is open.
+    fn plan_roofs(&self, covered: &[Pos], plan: &mut StampPlan) {
+        let mut roofs: BTreeSet<Pos> = BTreeSet::new();
+        for &p in covered {
+            if plan.refused_at(p).is_some() {
+                continue;
+            }
+            let up = p.up();
+            let open = self.map.get(up).is_some_and(|t| t.shape() == Shape::Open);
+            if open && open_sky(&self.map, up) && !self.sites.contains_key(&up) {
+                roofs.insert(up);
+            }
+        }
+        plan.roofs = roofs.into_iter().collect();
+    }
+}

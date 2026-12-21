@@ -40,7 +40,7 @@ impl World {
     /// Whether `p` holds up by itself: a wall, stair or ramp under it on
     /// dry land, or ground, a wall or a floor built beside it on its level.
     /// Built floors stay up, so they anchor.
-    fn floor_anchored(&self, p: Pos) -> bool {
+    pub(super) fn floor_anchored(&self, p: Pos) -> bool {
         self.holds_floor(p.down(), &[Shape::Wall, Shape::Stair, Shape::Ramp])
             || SIDES.iter().any(|&(dx, dy)| {
                 self.holds_floor(

@@ -901,6 +901,8 @@ pub enum Command {
         at: Pos,
         priority: Priority,
         blueprint: bool,
+        /// Who gets the room if it is a bedroom or office.
+        owner: Option<CitizenId>,
     },
 }
 

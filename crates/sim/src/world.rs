@@ -76,6 +76,8 @@ mod siege;
 mod smooth;
 mod spells;
 mod squads;
+mod stamp_plan;
+pub use stamp_plan::{StampPlan, StepCounts};
 mod stamps;
 mod tavern;
 #[cfg(test)]
@@ -633,6 +635,8 @@ pub struct World {
     planned_engrave: BTreeSet<Pos>,
     /// Smooth marks of placed stamps, waiting for their dig.
     planned_smooth: BTreeSet<Pos>,
+    /// Roof tiles of placed stamps, waiting for their walls and floor.
+    planned_roofs: BTreeSet<Pos>,
     /// Stone tiles ordered smoothed, and those done.
     smooth: BTreeSet<Pos>,
     smoothed: BTreeSet<Pos>,
@@ -848,6 +852,7 @@ impl World {
             planned_stockpile: BTreeSet::new(),
             planned_engrave: BTreeSet::new(),
             planned_smooth: BTreeSet::new(),
+            planned_roofs: BTreeSet::new(),
             smooth: BTreeSet::new(),
             smoothed: BTreeSet::new(),
             traffic: BTreeMap::new(),
@@ -1427,7 +1432,8 @@ impl World {
                 at,
                 priority,
                 blueprint,
-            } => self.place_stamp(&stamp, at, priority, blueprint),
+                owner,
+            } => self.place_stamp(&stamp, at, priority, blueprint, owner),
         }
     }
 
@@ -1567,6 +1573,7 @@ impl World {
             }
             self.planned_engrave.remove(&p);
             self.planned_smooth.remove(&p);
+            self.planned_roofs.remove(&p);
             self.events.push(Event::JobCancelled { job: job_id });
         }
     }
@@ -3196,6 +3203,9 @@ impl World {
             }
         }
         for &p in &self.planned_engrave {
+            h.pos(p);
+        }
+        for &p in &self.planned_roofs {
             h.pos(p);
         }
         for (&bottom, &top) in &self.wells {

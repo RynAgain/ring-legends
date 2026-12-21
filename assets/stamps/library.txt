@@ -1,0 +1,20 @@
+stamp Library
+level 0
+mmmmmmm
+mmmmmmm
+mmmmmmm
+mmmmmmm
+mmmmmmm
+rooms 0
+lllllll
+lllllll
+lllllll
+lllllll
+lllllll
+pieces 0
+1 0 Bookcase
+3 0 Bookcase
+5 0 Bookcase
+3 3 Table
+2 3 Chair
+4 3 Chair
