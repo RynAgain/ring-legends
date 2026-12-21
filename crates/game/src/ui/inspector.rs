@@ -266,6 +266,7 @@ pub(crate) fn panel(
     mut commands: Commands,
     sim: Res<Sim>,
     view: Res<View>,
+    layout: Res<ui::shell::Layout>,
     mut shown: Local<(render::Shown, Option<String>)>,
     mut frame: Query<&mut Node, With<CardPanel>>,
     mut list: Query<(Entity, &mut scroll::Scroll), With<ui::shell::CardList>>,
@@ -293,7 +294,7 @@ pub(crate) fn panel(
         &mut commands,
         entity,
         &mut shown.0,
-        page.lines(),
+        page.lines_in(layout.card_room()),
         false,
         None,
     );

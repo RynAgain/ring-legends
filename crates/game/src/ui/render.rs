@@ -2,10 +2,16 @@
 //! are rebuilt, so the list keeps its place and a hover on a line that did
 //! not change.
 
+use super::fit;
 use super::page::{Cell, Line, Look};
 use super::theme;
 use crate::render::icons::IconSlot;
 use crate::*;
+
+/// Words shown in the hover box while the pointer is on the node, for a
+/// picture with no words beside it.
+#[derive(Component)]
+pub(crate) struct Tip(pub(crate) String);
 
 /// Lists longer than this draw only the rows in view.
 const LONG_LIST: usize = 80;
@@ -131,14 +137,11 @@ fn spawn_line(
         .cells
         .iter()
         .enumerate()
-        .map(|(j, cell)| {
-            let width = line.widths.get(j).copied().or(cell.width);
-            spawn_cell(commands, line, cell, (j, first, reading), width)
-        })
+        .map(|(j, cell)| spawn_cell(commands, line, cell, (j, first, reading)))
         .collect();
     let row = Node {
         flex_direction: FlexDirection::Row,
-        flex_wrap: if reading {
+        flex_wrap: if reading || !table {
             FlexWrap::Wrap
         } else {
             FlexWrap::NoWrap
@@ -176,53 +179,39 @@ fn spawn_cell(
     line: &Line,
     cell: &Cell,
     (j, first, reading): (usize, bool, bool),
-    width: Option<f32>,
 ) -> Entity {
+    let width = fit::cell_width(line, j, first, reading);
     if let Some(full) = cell.bar {
-        return spawn_bar(commands, full, cell, width.unwrap_or(60.0));
+        return spawn_bar(commands, full, cell, width.unwrap_or(fit::BAR_WIDTH));
     }
-    let size = match line.look {
-        _ if first => theme::Size::Heading,
-        Look::Head => theme::Size::Small,
-        _ => theme::Size::Body,
-    };
+    let size = fit::line_size(line.look, first);
     let color = match (line.look, cell.tint, cell.tone) {
         (Look::Head, None, _) => theme::DIM,
         (Look::Section, None, super::Tone::Normal) => theme::WARN,
         _ => cell.color(),
     };
-    let room = cell.icon.map_or(0.0, |i| i.size() as f32 + ICON_GAP);
-    let label = match (width, line.widths.is_empty()) {
-        (Some(w), false) => fit(&cell.label, w - room),
-        _ => cell.label.clone(),
-    };
-    let text = commands
-        .spawn((
-            Text::new(label.clone()),
-            TextFont {
-                font_size: FontSize::Px(size.px()),
-                ..default()
-            },
-            TextColor(color),
-        ))
-        .id();
+    let label = fit::shown_label(line, j, first, reading);
+    let alone = fit::picture_only(line, j, first, reading);
     let mut parts = Vec::new();
     if let Some(icon) = cell.icon {
         parts.push(spawn_icon(commands, icon));
     }
-    parts.push(text);
-    let width = match width {
-        Some(w) => Val::Px(w),
-        None if line.cells.len() > 1 && !reading => {
-            let wide = label.len() as f32 * theme::LETTER + 16.0 + room;
-            Val::Px(if j == 0 {
-                190.0f32.max(wide)
-            } else {
-                38.0f32.max(wide)
-            })
-        }
-        None => Val::Auto,
-    };
+    if !alone {
+        parts.push(
+            commands
+                .spawn((
+                    Text::new(label),
+                    TextFont {
+                        font_size: FontSize::Px(size.px()),
+                        ..default()
+                    },
+                    TextColor(color),
+                ))
+                .id(),
+        );
+    }
+    let pad = fit::cell_pad(cell, width, reading);
+    let width = width.map_or(Val::Auto, Val::Px);
     match cell.action {
         Some(action) => {
             let mut button = commands.spawn((
@@ -230,10 +219,7 @@ fn spawn_cell(
                 Node {
                     align_items: AlignItems::Center,
                     column_gap: Val::Px(ICON_GAP),
-                    padding: UiRect::axes(
-                        Val::Px(if reading { 3.0 } else { theme::PAD_X }),
-                        Val::Px(theme::PAD_Y),
-                    ),
+                    padding: UiRect::axes(Val::Px(pad), Val::Px(theme::PAD_Y)),
                     width,
                     ..default()
                 },
@@ -245,21 +231,27 @@ fn spawn_cell(
             }
             button.add_children(&parts).id()
         }
-        None => commands
-            .spawn(Node {
+        None => {
+            let mut plain = commands.spawn(Node {
                 width,
                 overflow: Overflow::clip(),
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(ICON_GAP),
                 ..default()
-            })
-            .add_children(&parts)
-            .id(),
+            });
+            if alone {
+                plain.insert((Hovered::default(), Tip(cell.label.clone())));
+            }
+            plain.add_children(&parts).id()
+        }
     }
 }
 
+/// Pixels left of a bar in its column.
+const BAR_GAP: f32 = 4.0;
+
 /// Pixels between an icon and the words after it.
-const ICON_GAP: f32 = 3.0;
+const ICON_GAP: f32 = fit::ICON_GAP;
 
 fn spawn_icon(commands: &mut Commands, icon: crate::render::icons::Icon) -> Entity {
     let side = Val::Px(icon.size() as f32);
@@ -281,9 +273,9 @@ fn spawn_bar(commands: &mut Commands, full: f32, cell: &Cell, width: f32) -> Ent
     commands
         .spawn((
             Node {
-                width: Val::Px(width),
+                width: Val::Px(width - BAR_GAP),
                 height: Val::Px(theme::BAR_HEIGHT),
-                margin: UiRect::right(Val::Px(4.0)),
+                margin: UiRect::right(Val::Px(BAR_GAP)),
                 ..default()
             },
             BackgroundColor(theme::BAR_BACK),
@@ -297,14 +289,4 @@ fn spawn_bar(commands: &mut Commands, full: f32, cell: &Cell, width: f32) -> Ent
             BackgroundColor(cell.color()),
         ))
         .id()
-}
-
-/// `words` cut with ".." to fit `width` pixels.
-fn fit(words: &str, width: f32) -> String {
-    let room = (width / theme::LETTER).floor() as usize;
-    if words.chars().count() <= room {
-        return words.to_string();
-    }
-    let keep = room.saturating_sub(2);
-    format!("{}..", words.chars().take(keep).collect::<String>())
 }

@@ -9,12 +9,17 @@ use sim::Mood;
 /// Above this many citizens the list starts with those needing attention.
 pub(crate) const ATTENTION_ABOVE: usize = 20;
 
+/// Wide enough for a need's picture and a short bar; its name shows on hover.
+const NEED_WIDTH: f32 = 38.0;
+/// What the words columns are squeezed to in a narrow hub.
+const WORDS_LEAST: f32 = 56.0;
+
 const COLUMNS: [(&str, f32); 6] = [
     ("Name", 130.0),
     ("Doing", 130.0),
-    ("Food", 60.0),
-    ("Drink", 66.0),
-    ("Sleep", 66.0),
+    ("Food", NEED_WIDTH),
+    ("Drink", NEED_WIDTH),
+    ("Sleep", NEED_WIDTH),
     ("Mood", 80.0),
 ];
 
@@ -61,7 +66,11 @@ fn citizen_row(world: &World, id: CitizenId, c: &sim::Citizen) -> Row {
     ];
     for need in Need::ALL {
         let left = 1.0 - f32::from(c.needs.get(need)) / f32::from(need.def().limit);
-        cells.push(widgets::bar(left, stage_tone(c.needs.stage(need)), 40.0));
+        cells.push(widgets::bar(
+            left,
+            stage_tone(c.needs.stage(need)),
+            NEED_WIDTH,
+        ));
     }
     let mood = c.mood();
     cells.push(Cell::text(capital(mood.words())).tone(mood_tone(mood)));
@@ -123,7 +132,8 @@ pub(crate) fn citizens_page(
             Some(Icon::Need(Need::Sleep)),
             None,
         ];
-        blocks.push(widgets::with_icons(widgets::table(&COLUMNS, rows), &icons));
+        let table = widgets::with_icons(widgets::table(&COLUMNS, rows), &icons);
+        blocks.push(widgets::flex(table, &[0, 1, 5], WORDS_LEAST));
     }
     Page { blocks }
 }

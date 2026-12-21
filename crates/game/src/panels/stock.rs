@@ -83,6 +83,8 @@ pub(crate) const LEDGER: &[(&str, Goods)] = &[
 
 const NAME_WIDTH: f32 = 170.0;
 const COUNT_WIDTH: f32 = 60.0;
+/// The words after a count, such as where loose goods lie.
+const NOTE_WIDTH: f32 = 230.0;
 
 fn ledger_row(cells: Vec<Cell>) -> Row {
     Row {
@@ -104,7 +106,11 @@ fn goods_row(world: &World, name: &str, goods: &[MaterialId]) -> Row {
 }
 
 fn ledger_table(rows: Vec<Row>) -> Block {
-    widgets::table(&[("", NAME_WIDTH), ("", COUNT_WIDTH)], rows)
+    let table = widgets::table(
+        &[("", NAME_WIDTH), ("", COUNT_WIDTH), ("", NOTE_WIDTH)],
+        rows,
+    );
+    widgets::flex(table, &[0, 2], 60.0)
 }
 
 fn count_row(name: &str, n: impl ToString) -> Row {

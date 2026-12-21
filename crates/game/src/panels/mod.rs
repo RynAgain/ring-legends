@@ -15,7 +15,7 @@ mod needs;
 mod news;
 mod posts;
 mod settings;
-mod stock;
+pub(crate) mod stock;
 mod storyteller;
 mod trade;
 mod work;

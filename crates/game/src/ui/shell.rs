@@ -22,6 +22,15 @@ pub(crate) const STRIP_WIDTH: f32 = 28.0;
 /// The box about the pointer: widest, and tall enough for four lines.
 pub(crate) const HOVER_WIDTH: f32 = 460.0;
 pub(crate) const HOVER_HEIGHT: f32 = 84.0;
+/// Padding of the hub frame and the inspector frame, and what a list's
+/// scroll track takes beside it.
+pub(crate) const HUB_PAD: f32 = 10.0;
+pub(crate) const CARD_PAD: f32 = 12.0;
+pub(crate) const LIST_TRACK: f32 = crate::scroll::TRACK_WIDTH + 4.0;
+/// The help list: widest, gap to the window edges, padding.
+pub(crate) const HELP_WIDTH: f32 = 860.0;
+pub(crate) const HELP_MARGIN: f32 = 40.0;
+pub(crate) const HELP_PAD: f32 = 14.0;
 /// Smallest a list is cut to, however little room is left.
 const LEAST_LIST: f32 = 60.0;
 
@@ -167,6 +176,23 @@ impl Layout {
             self.inspector,
             self.arena,
         ]
+    }
+
+    /// Pixels a page in the hub's list has across: the frame less its
+    /// padding and the scroll track.
+    pub(crate) fn hub_room(&self) -> f32 {
+        (self.hub.w - 2.0 * HUB_PAD - LIST_TRACK).max(0.0)
+    }
+
+    /// The same for the inspector's list.
+    pub(crate) fn card_room(&self) -> f32 {
+        (self.inspector.w - 2.0 * CARD_PAD - LIST_TRACK).max(0.0)
+    }
+
+    /// The help's list: it sits 40 px from the left and keeps the same
+    /// from the right.
+    pub(crate) fn help_room(&self) -> f32 {
+        (self.window.x - 2.0 * HELP_MARGIN - 2.0 * HELP_PAD - LIST_TRACK).clamp(0.0, HELP_WIDTH)
     }
 
     /// The column the alerts and the inspector share.
@@ -326,6 +352,17 @@ pub(crate) fn place_regions(
             Without<MenuPanel>,
         ),
     >,
+    mut help: Query<
+        &mut Node,
+        (
+            With<HelpList>,
+            Without<SidePanel>,
+            Without<RightColumn>,
+            Without<AlertList>,
+            Without<MenuPanel>,
+            Without<crate::arena::ArenaPanel>,
+        ),
+    >,
 ) {
     let px = Val::Px;
     for mut node in &mut hub {
@@ -346,6 +383,9 @@ pub(crate) fn place_regions(
     }
     for mut node in &mut menu {
         set(&mut node.top, px(layout.top.bottom()));
+    }
+    for mut node in &mut help {
+        set(&mut node.width, px(layout.help_room()));
     }
     for mut node in &mut arena {
         set(&mut node.left, px(layout.arena.x));

@@ -15,6 +15,13 @@ const COLUMNS: [(&str, f32); 7] = [
     ("", 90.0),
 ];
 
+/// Lets the table give up width in a narrow hub.
+fn squeezable(table: Block) -> Block {
+    let table = widgets::flex(table, &[0], 60.0);
+    let table = widgets::flex(table, &[1, 2, 3, 4], 32.0);
+    widgets::flex(table, &[5, 6], 50.0)
+}
+
 /// One part: its name, the level cells with the current one lit, then
 /// the area buttons. Parts with fewer levels keep the area under its heading.
 fn part_row(world: &World, part: sim::AutoPart) -> Row {
@@ -64,7 +71,10 @@ pub(crate) fn auto_fort_page(world: &World) -> Page {
         .collect();
     let mut blocks = widgets::frame(
         "Auto fort (')",
-        vec![Block::Buttons(presets), widgets::table(&COLUMNS, parts)],
+        vec![
+            Block::Buttons(presets),
+            squeezable(widgets::table(&COLUMNS, parts)),
+        ],
     );
     for a in world.auto_advice() {
         let text = format!("{}: {}", a.part.name(), a.label);
