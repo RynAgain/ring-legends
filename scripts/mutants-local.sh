@@ -16,9 +16,11 @@
 #          N runs can split the work; the archive name carries the shard.
 # --list   only count the mutants, run nothing
 #
-# Caution: with --in-diff, "-- --re NAME" also picks up mutants that merely
-# mention NAME (e.g. "delete field ... from struct"). The script therefore
-# lists what the filter matches before a run and stops with --list; check it.
+# Caution: cargo-mutants 27.1 ignores --re and --exclude-re for the "delete
+# field ... from struct" mutants: they are always selected (17 against v0.2.0,
+# 60 in the whole crate; --re zzzz still lists them). So a filtered run is
+# never smaller than that, and the script prints what a filter selects before
+# a run so you can see it. Use --file (-f) to limit by file instead.
 set -euo pipefail
 # Empty arrays are written ${a[@]+"${a[@]}"} for the bash 3.2 macOS ships.
 
@@ -77,7 +79,7 @@ done
 
 # Shows what a --re filter really selects, so a loose match is seen before hours are spent.
 if [[ " ${extra[*]+"${extra[*]}"} " == *" --re "* ]]; then
-    echo "Mutants the filter selects:" >&2
+    echo "Mutants the filter selects (the 'delete field' ones always come along, see the usage note):" >&2
     cargo mutants "${args[@]}" --list ${extra[@]+"${extra[@]}"} | sed 's/^/  /' >&2
 fi
 if (( list )); then
