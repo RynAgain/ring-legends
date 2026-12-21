@@ -1553,7 +1553,7 @@ mod tests {
         let below = p.down();
         w.map.set(below, Tile::new(material::STONE, Shape::Floor));
         assert!(!w.map.get(below).unwrap().revealed());
-        w.raise_slope(p, Shape::Stair, [0; BUILD_MATERIALS.len()]);
+        w.raise_slope(p, Shape::Stair, material::STONE);
         assert!(w.map.get(below).unwrap().revealed());
         assert!(w.map.get(p).unwrap().revealed());
     }
