@@ -292,3 +292,177 @@ fn place(arena: &Arena, view: &View, sim: &mut Sim, pressed: bool) {
         sim.world.submit(command);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{test_view, world_sim};
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .init_state::<Screen>()
+            .insert_resource(Arena::default())
+            .insert_resource(test_view())
+            .insert_resource(Sim::running(sim::arena_world(3)))
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_systems(Startup, open)
+            .add_systems(Update, click);
+        app.update();
+        app
+    }
+
+    fn press(app: &mut App, what: Press) {
+        let found: Vec<(Entity, Press)> = app
+            .world_mut()
+            .query::<(Entity, &ArenaButton)>()
+            .iter(app.world())
+            .map(|(e, b)| (e, b.0))
+            .collect();
+        assert!(found.iter().any(|f| f.1 == what), "{what:?} not drawn");
+        for (entity, button) in found {
+            app.world_mut()
+                .entity_mut(entity)
+                .insert(Hovered(button == what));
+        }
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.release(MouseButton::Left);
+        mouse.clear();
+        mouse.press(MouseButton::Left);
+        app.update();
+    }
+
+    fn shown(app: &mut App) -> Vec<Page> {
+        app.world_mut()
+            .query::<(&Shelf, &Node)>()
+            .iter(app.world())
+            .filter(|(_, n)| n.display != Display::None)
+            .map(|(s, _)| s.0)
+            .collect()
+    }
+
+    #[test]
+    fn every_tool_is_one_command_but_goods_is_four() {
+        let at = Pos::new(3, 4, 5);
+        assert_eq!(commands(Tool::Citizen, at).len(), 1);
+        assert_eq!(commands(Tool::Animal(Species::Fernstag), at).len(), 1);
+        assert_eq!(commands(Tool::Item(ItemKind::Pick), at).len(), 1);
+        let goods = commands(Tool::Goods, at);
+        assert_eq!(goods.len(), 4);
+        assert!(
+            goods
+                .iter()
+                .all(|c| matches!(c, Command::AddGoods { amount: 200, .. }))
+        );
+    }
+
+    #[test]
+    fn every_arena_button_is_drawn_and_the_pages_toggle_their_shelf() {
+        let mut app = app();
+        let n = app
+            .world_mut()
+            .query::<&ArenaButton>()
+            .iter(app.world())
+            .count();
+        assert!(n > 20, "{n} buttons");
+        assert!(shown(&mut app).is_empty());
+        for page in [Page::Animals, Page::Items, Page::Magic] {
+            press(&mut app, Press::Page(page));
+            assert_eq!(shown(&mut app), vec![page]);
+            press(&mut app, Press::Page(page));
+            assert!(shown(&mut app).is_empty(), "a second click closes {page:?}");
+        }
+    }
+
+    #[test]
+    fn tools_toggle_and_a_map_click_places_only_with_a_tool_off_the_ui() {
+        let mut app = app();
+        let at = Pos::new(6, 6, sim::ARENA_SURFACE);
+        app.world_mut().resource_mut::<View>().hover = Some(at);
+        let count = |app: &mut App| {
+            let mut sim = app.world_mut().resource_mut::<Sim>();
+            sim.world.apply_pending();
+            sim.world.citizens().iter().count()
+        };
+        let start = count(&mut app);
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.release(MouseButton::Left);
+        mouse.clear();
+        mouse.press(MouseButton::Left);
+        app.update();
+        assert_eq!(count(&mut app), start, "no tool, nothing placed");
+        press(&mut app, Press::Tool(Tool::Citizen));
+        assert_eq!(app.world().resource::<Arena>().tool, Some(Tool::Citizen));
+        assert_eq!(count(&mut app), start, "the button press places nothing");
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.release(MouseButton::Left);
+        mouse.clear();
+        mouse.press(MouseButton::Left);
+        let ids: Vec<Entity> = app
+            .world_mut()
+            .query_filtered::<Entity, With<ArenaButton>>()
+            .iter(app.world())
+            .collect();
+        for id in ids {
+            app.world_mut().entity_mut(id).insert(Hovered(false));
+        }
+        app.world_mut().resource_mut::<View>().pointer_on_ui = false;
+        app.update();
+        assert_eq!(count(&mut app), start + 1);
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.release(MouseButton::Left);
+        mouse.clear();
+        app.world_mut().resource_mut::<View>().pointer_on_ui = false;
+        app.update();
+        assert_eq!(
+            count(&mut app),
+            start + 1,
+            "holding the pointer still places nothing"
+        );
+        app.world_mut().resource_mut::<View>().pointer_on_ui = true;
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.release(MouseButton::Left);
+        mouse.clear();
+        mouse.press(MouseButton::Left);
+        app.update();
+        assert_eq!(
+            count(&mut app),
+            start + 1,
+            "a click on the UI places nothing"
+        );
+        press(&mut app, Press::Tool(Tool::Citizen));
+        assert_eq!(
+            app.world().resource::<Arena>().tool,
+            None,
+            "again turns it off"
+        );
+    }
+
+    #[test]
+    fn step_pause_and_speed_buttons_drive_the_clock() {
+        let mut app = app();
+        let tick = |app: &App| app.world().resource::<Sim>().world.tick();
+        let t0 = tick(&app);
+        press(&mut app, Press::Step(10));
+        assert_eq!(tick(&app), t0 + 10);
+        assert!(app.world().resource::<Sim>().paused, "Step pauses");
+        press(&mut app, Press::Speed(2));
+        let sim = app.world().resource::<Sim>();
+        assert!(!sim.paused && sim.speed == 2);
+        press(&mut app, Press::Pause);
+        assert!(app.world().resource::<Sim>().paused);
+        press(&mut app, Press::Pause);
+        assert!(!app.world().resource::<Sim>().paused);
+        press(&mut app, Press::Step(1));
+        assert_eq!(tick(&app), t0 + 11);
+        assert!(
+            app.world()
+                .resource::<View>()
+                .status
+                .as_deref()
+                .is_none_or(|s| !s.contains("Autosave")),
+            "the arena has no save folder, so it never autosaves"
+        );
+        let _ = world_sim;
+    }
+}

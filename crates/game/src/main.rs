@@ -5919,3 +5919,102 @@ mod people_page_tests {
         assert_eq!(ui::map::ping_of([(true, Action::Undo)]), None);
     }
 }
+
+#[cfg(test)]
+mod m10_click_tests {
+    use super::*;
+    use crate::tests::{test_view, world_sim};
+    use crate::ui::next::{NextThing, next_thing};
+    use sim::{DigKind, DigOrder};
+
+    fn dig(area: sim::Area) -> Command {
+        Command::Designate {
+            area,
+            order: DigOrder::new(DigKind::Floor),
+        }
+    }
+
+    #[test]
+    fn the_undo_button_takes_back_what_ctrl_z_does_and_is_hidden_when_there_is_nothing() {
+        let mut sim = Sim::running(World::new(Map::layered(2, 2, 1, 10, &mut sim::Rng::new(3))));
+        let mut view = test_view();
+        assert!(!view.shown(&sim.world, Action::Undo), "nothing to undo yet");
+        let area = sim::Area::new(Pos::new(2, 2, 2), Pos::new(4, 4, 2));
+        let era = sim.era;
+        view.undo.submit(&mut sim.world, era, dig(area), false);
+        assert!(view.shown(&sim.world, Action::Undo));
+        let jobs = sim.world.jobs().iter().count();
+        assert!(jobs >= 9);
+        dispatch(&mut view, &mut sim, Action::Undo);
+        sim.world.apply_pending();
+        assert!(sim.world.jobs().iter().count() <= jobs - 9);
+        assert!(!view.shown(&sim.world, Action::Undo));
+        dispatch(&mut view, &mut sim, Action::Undo);
+        assert!(view.status.is_none(), "an empty undo says nothing");
+    }
+
+    #[test]
+    fn the_keys_for_undo_and_overlays_are_where_the_help_says() {
+        let has = |when: When, key: KeyCode, action: Action| {
+            KEYS.iter()
+                .any(|b| b.0 == when && b.1 == key && b.2 == action)
+        };
+        assert!(has(When::Ctrl, KeyCode::KeyZ, Action::Undo));
+        assert!(has(When::Always, KeyCode::Backslash, Action::CycleOverlay));
+    }
+
+    #[test]
+    fn escape_closes_the_menu_then_the_hub_then_the_tool_then_the_inspector() {
+        let sim = world_sim();
+        let mut view = test_view();
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        view.selected = Some(id);
+        view.tool = Tool::Dig(DigKind::Floor);
+        view.panel = Some(Panel::Work);
+        view.menu = true;
+        let mut order = Vec::new();
+        while let Some(first) = view.modes().first().copied() {
+            order.push(first);
+            assert!(view.back());
+        }
+        assert_eq!(
+            order,
+            [
+                ui::nav::Mode::Menu,
+                ui::nav::Mode::Hub,
+                ui::nav::Mode::Tool,
+                ui::nav::Mode::Inspector
+            ]
+        );
+        assert!(!view.back(), "nothing left, so Esc may open the menu");
+    }
+
+    #[test]
+    fn the_next_thing_row_shows_the_top_unmet_need_with_a_fix_button() {
+        let mut app = App::new();
+        app.insert_resource(world_sim())
+            .add_systems(Startup, |mut c: Commands| {
+                c.spawn((NextThing, Node::default()));
+            })
+            .add_systems(Update, next_thing);
+        app.update();
+        app.update();
+        let buttons: Vec<Action> = app
+            .world_mut()
+            .query::<&UiButton>()
+            .iter(app.world())
+            .map(|b| b.0)
+            .collect();
+        assert!(
+            buttons.iter().any(|a| matches!(a, Action::Fix(_))),
+            "a fresh colony has an unmet need: {buttons:?}"
+        );
+        let shown = app
+            .world_mut()
+            .query_filtered::<&Node, With<NextThing>>()
+            .single(app.world())
+            .unwrap()
+            .display;
+        assert_eq!(shown, Display::Flex);
+    }
+}

@@ -4,7 +4,7 @@ A colony simulation game in a living, simulated world, written in Rust. Run a se
 
 Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
 
-> **Status: early development.** The colony loop, the living world, society, books and knowledge, war, machines and fluids are in (M2 to M8), and artifacts and magic (M9) are in (M2 to M9). The game runs, but it is not yet a finished game, and save formats change often (save version 38). The latest release is 0.2.0; 0.3.0 is being checked. See [In development](#in-development) for what is still to come and [Roadmap](#roadmap).
+> **Status: early development.** The colony loop, the living world, society, books and knowledge, war, machines and fluids are in (M2 to M8), artifacts and magic (M9) and the polish pass (M10) are in (M2 to M10). The game runs, but it is not yet a finished game, and save formats change often (save version 39). The latest release is 0.2.0; 0.3.0 is being checked. See [In development](#in-development) for what is still to come and [Roadmap](#roadmap).
 
 ## Why another colony game?
 
@@ -41,6 +41,7 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 - **Machines and fluids (M8):** power from water wheels, windmills and treadmills along axles and gears to motors, pumps and screw pumps (which lift water to cisterns), bellows, millstones, querns, saws and trip hammers; belts and chutes that carry goods (turned with `R` while the belt tool is held), warehouses (a zone with a goods filter and a priority), lifts between levels, tracks, motor tracks and carts; pressure with plumbing, floodgates, grates, doors and hatches; logic with levers, pressure plates and stockpile, enemy and water sensors; cage, stone-fall and weapon traps; and heat that rots food, evaporates water and casts metal. Click a machine for its page: what it carries, why it stalls, and its buttons.
 - **Auto fort and needs planner (M3b):** a Needs panel (`0`) that counts beds, food, drink, seats, stores, workshops, power and water against the colony and says what is short, each with a Fix button that previews what the auto fort would do and lets you Accept or Cancel; the Auto fort panel (`'`, or Menu) with presets (Manual, Advisor, Architect, Overseer, Full auto) and a level 0 to 3 for each of its parts (layout, dig, mining, zones, jobs, production, food, clothing, bedroom quality, housing, machines): level 1 only advises, level 2 queues changes to Accept or Reject, level 3 does them and logs them with an Undo, and each part can be limited to a dragged area. Hand-made plans are left alone. Also roles with bulk edits (`9`), a Housing panel (`;`) with ranked rules and the moves they would make, districts (burrows) with housing and spare beds, a Smooth tool for rough stone, clothes that wear out and are replaced, seats for diners, Fill area to pack copies of a stamp into a box, a sort by attention in the citizen and work lists, megafauna that arrive, hunts and can be tamed, and the One Ring in the history from year 0.
 - **Artifacts and magic (M9):** one in thirty is born with the gift; four schools (Embers, Deepstone, Wardings, Rot) of five spells each, cast from a Spells panel that shows charge, strain and risk before the click; ley charge per region, strain and corruption; spells learned from a teacher or an arcane book; magic items forged in four material tiers; history's artifacts reach the colony through scholars, raiders and ruins, gain legend and are identified in a library; strange moods that make named masterworks; The One as a real ring that lifts a skill and slowly breaks its wearer, Keepers and the order of master wizards; curses (werebeast, vampire, necromancer, undead), Rot thralls and the Wardings cure; and realms that hear where the ring is send envoys, thieves or armies for it. A citizen's card puts The One on or takes it off, the envoy's demand is answered Give or Refuse, and a Recover mission goes to win it back. Workshop pages choose the recipe, the ingredients and the workers by click.
+- **Polish (M10):** the side panel is three hubs (People, Colony, World) with a tab strip each, and a card has its own tabs. Right-click inspects what is under the pointer, and right-click on a Work cell lowers that priority. Eight map overlays (Temperature, Rooms, Beauty, Danger, Paths, Ley, Power, Fluids) from a button row or `\`, with a legend. A level strip beside the map, name tags on citizens, and `Ctrl`/`Cmd` + `Z` to undo dig marks and build plans. Settings has a Keys page: every key can be rebound, with a DF-style preset. The Build tray has groups and a Find box. Repeat a bed or room layout and the alert list offers to save it as a stamp (Stamps tab to use, rename or delete). A new colony starts paused with the camera on its founders and a next-thing row that points at the top unmet need. 43 kinds of alert. An Arena on the title screen to try things out.
 - **Tools and labors:** miners need a pick and woodcutters an axe (the card says when none is free); Smithing and Medicine are labors of their own.
 - **Goblins:** warrens breed fast and spread camps, and the other folk hunt them to keep them in check.
 - **Minds:** attributes, moods, thoughts and stress, and relationships between citizens.
@@ -48,9 +49,7 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 
 ## In development
 
-Not built yet:
-
-- **Polish** (M10).
+Not built yet: adventure mode, retiring and reclaiming settlements, several settlements per world, scripting, more schools and mythic artifacts, a grid editor for stamps, a framed Help and History, and undo for more than dig marks and build plans.
 
 ## Roadmap
 
@@ -68,7 +67,7 @@ The full plan, with exit criteria for each milestone, is in [docs/design/08-road
 | M7 | Threats and war: squads, raids and sieges that never stall | Done: squads, arms, alerts, sieges, engines, missions, wars and the storyteller |
 | M8 | Machines and fluids: power, conveyors, mills, lifts, logic | Done: power networks, pumps and cisterns, pressure, mills and workshops, belts and warehouses, lifts, tracks and carts, signals and traps, heat |
 | M9 | Artifacts and magic: learned magic, forging tiers, The One | Done: four schools and twenty spells, ley charge and strain, magic items in four material tiers, artifacts and inspiration, The One with its wearers, Keepers and the order, curses and Rot, tools claimed by miners and woodcutters, workshop pages, and the ring in the world |
-| M10 | Polish | |
+| M10 | Polish | Done: hubs and tabs, overlays, undo, rebindable keys, stamp suggestions, a first-ten-minutes start, an Arena, and the performance gate |
 
 **Next: a playable first loop** ([14-living-world.md](docs/design/14-living-world.md)): migrants who walk in from real towns, drinking from rivers, skills, then goblin warrens and the raids they send, and the M2 leftovers.
 
@@ -117,7 +116,16 @@ The title screen starts a **New world**: pick a seed and a world size, then a si
 | `F8`, `F10` | History (legends) and the news log |
 | `` ` `` (Backquote) | 2.5D view: show the level two below through open air |
 | `F2`, `F3`, `F4` | Citizen list (click a citizen to select and centre on them), stock, world (towns, how many days away and which way) |
-| Right click | Cancel the drag, or back to Select |
+| Right click | Cancel the drag, or back to Select; on the map with nothing to cancel it inspects the tile or person; on a Work cell it lowers the priority |
+| Hubs (bar), tabs | People, Colony and World hubs, each with tabs; the old panel keys open the same pages |
+| `\`, overlay buttons | Cycle the map overlay (Temperature, Rooms, Beauty, Danger, Paths, Ley, Power, Fluids, off); the legend shows what the colours mean |
+| Level strip | Click a level beside the map to go there |
+| `Ctrl`/`Cmd` + `Z`, Undo button | Take back the last dig marks or build plans that no one has started |
+| Settings, Keys | Click a row then press a key to rebind it; Reset and DF-ish presets; clashes are marked |
+| Settings, Name tags | Names over citizens: off, selected, all |
+| Build, Find | Type to narrow the Build tray; groups split it by kind |
+| Alert list, stamp card | Save as stamp or Dismiss when a repeated layout is offered; the box is outlined on the map |
+| Title, Arena | A sandbox colony with a tool panel to place citizens, animals, items and goods, and to step time |
 | Wheel, `G` / `Z` | Zoom; type a level or zoom percent |
 | Shift + wheel, PgUp / PgDn, `.` / `,` | Change level |
 | WASD, arrows, middle drag | Pan |

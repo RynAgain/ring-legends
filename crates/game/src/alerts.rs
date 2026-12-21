@@ -1683,4 +1683,74 @@ mod tests {
             assert!(!kind.urgent() && kind.can_pause(), "{kind:?}");
         }
     }
+
+    fn kinds(watch: &Watch) -> Vec<Kind> {
+        watch.log().map(|e| e.kind).collect()
+    }
+
+    #[test]
+    fn the_first_look_at_the_ring_only_records_and_a_later_wearer_is_news() {
+        let mut sim = crate::tests::world_sim();
+        let w = &mut sim.world;
+        let at = w.citizens().iter().next().map(|(_, c)| c.pos).unwrap();
+        let mut watch = Watch::default();
+        run(w, &mut watch, LOG_EVERY);
+        assert!(!kinds(&watch).contains(&Kind::RingWorn));
+        assert!(
+            w.place_the_one(at).is_some(),
+            "the colony can hold the ring"
+        );
+        run(w, &mut watch, LOG_EVERY);
+        assert!(
+            !kinds(&watch).iter().any(|k| k.magic()),
+            "a ring appearing is not news by itself: {:?}",
+            kinds(&watch)
+        );
+    }
+
+    #[test]
+    fn a_magic_kind_is_not_urgent_and_a_wearer_is_said_once() {
+        for k in Kind::ALL.into_iter().filter(|k| k.magic()) {
+            assert!(!k.urgent(), "{k:?}");
+        }
+        let mut sim = crate::tests::world_sim();
+        let w = &mut sim.world;
+        let (cid, at) = w.citizens().iter().next().map(|(i, c)| (i, c.pos)).unwrap();
+        let mut watch = Watch::default();
+        run(w, &mut watch, LOG_EVERY);
+        w.place_the_one(at).unwrap();
+        run(w, &mut watch, LOG_EVERY);
+        w.submit(Command::PutOnRing { citizen: cid });
+        run(w, &mut watch, LOG_EVERY);
+        let worn = kinds(&watch)
+            .iter()
+            .filter(|k| **k == Kind::RingWorn)
+            .count();
+        assert_eq!(w.the_one().wearer, Some(cid), "the citizen put it on");
+        assert_eq!(worn, 1, "one message for one wearer");
+        run(w, &mut watch, 3 * LOG_EVERY);
+        let again = kinds(&watch)
+            .iter()
+            .filter(|k| **k == Kind::RingWorn)
+            .count();
+        assert_eq!(again, 1, "no repeat while the wearer stays");
+    }
+
+    #[test]
+    fn a_ring_already_worn_at_the_first_look_is_not_news() {
+        let mut sim = crate::tests::world_sim();
+        let w = &mut sim.world;
+        let (cid, at) = w.citizens().iter().next().map(|(i, c)| (i, c.pos)).unwrap();
+        w.place_the_one(at).unwrap();
+        w.submit(Command::PutOnRing { citizen: cid });
+        w.step();
+        w.step();
+        assert_eq!(w.the_one().wearer, Some(cid));
+        let mut watch = Watch::default();
+        run(w, &mut watch, LOG_EVERY);
+        assert!(
+            !kinds(&watch).contains(&Kind::RingWorn),
+            "a loaded colony does not announce what it already had"
+        );
+    }
 }

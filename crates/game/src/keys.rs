@@ -287,3 +287,144 @@ pub fn page(binds: &[Bind], waiting: Option<usize>) -> Page {
     blocks.push(widgets::table(&[("Action", 360.0), ("Key", 200.0)], rows));
     Page { blocks }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::test_view;
+    use crate::{Action, KEYS, Tool};
+
+    fn row_of(binds: &[Bind], action: Action) -> usize {
+        binds.iter().position(|b| b.2 == action).unwrap()
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("rl-keys-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn the_defaults_have_no_clash_and_unique_action_names() {
+        assert!(clashes(&KEYS).is_empty());
+        let mut names: Vec<String> = KEYS.iter().map(|b| action_name(b.2)).collect();
+        names.sort();
+        let n = names.len();
+        names.dedup();
+        assert_eq!(names.len(), n, "two rows share an action name");
+    }
+
+    #[test]
+    fn only_changed_keys_are_written_and_they_load_back() {
+        let dir = scratch("roundtrip");
+        let mut binds = KEYS.to_vec();
+        assert_eq!(to_text(&binds), "");
+        let i = row_of(&binds, Action::Undo);
+        assert!(rebind(&mut binds, i, KeyCode::KeyU));
+        let text = to_text(&binds);
+        assert_eq!(text.lines().count(), 1, "{text}");
+        save(&dir, &binds).unwrap();
+        let back = load(&dir);
+        assert_eq!(key_of(&back, Action::Undo), KeyCode::KeyU);
+        assert!(back.iter().zip(&binds).all(|(a, b)| a.1 == b.1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_with_junk_lines_changes_only_what_it_names() {
+        let mut binds = KEYS.to_vec();
+        let text =
+            "no equals here\nNotAnAction = KeyU\nUndo = NotAKey\nUndo = Enter\n= =\nUndo = KeyU\n";
+        apply_text(&mut binds, text);
+        assert_eq!(key_of(&binds, Action::Undo), KeyCode::KeyU);
+        let changed = binds
+            .iter()
+            .zip(KEYS.iter())
+            .filter(|(a, b)| a.1 != b.1)
+            .count();
+        assert_eq!(changed, 1);
+        let dir = scratch("missing");
+        assert!(load(&dir).iter().zip(KEYS.iter()).all(|(a, b)| a.1 == b.1));
+    }
+
+    #[test]
+    fn escape_stops_the_wait_and_modifiers_and_enter_keep_it() {
+        let mut binds = KEYS.to_vec();
+        let i = row_of(&binds, Action::Undo);
+        let old = binds[i].1;
+        assert!(rebind(&mut binds, i, KeyCode::Escape), "Esc ends the wait");
+        assert_eq!(binds[i].1, old, "and binds nothing");
+        for k in [KeyCode::ShiftLeft, KeyCode::ControlLeft, KeyCode::Enter] {
+            assert!(!rebind(&mut binds, i, k), "{k:?} keeps waiting");
+            assert_eq!(binds[i].1, old);
+        }
+        assert!(rebind(&mut binds, i, KeyCode::F9));
+        assert_eq!(binds[i].1, KeyCode::F9);
+    }
+
+    #[test]
+    fn a_shared_key_clashes_only_when_both_rows_are_live_together() {
+        let mut binds = KEYS.to_vec();
+        let a = row_of(&binds, Action::Undo);
+        assert_eq!(binds[a].0, When::Ctrl);
+        let other = binds.iter().position(|b| b.0 == When::Always).unwrap();
+        binds[a].1 = binds[other].1;
+        assert!(clashes(&binds).is_empty(), "different When do not clash");
+        let (i, j) = (
+            binds.iter().position(|b| b.0 == When::Always).unwrap(),
+            binds.iter().rposition(|b| b.0 == When::Always).unwrap(),
+        );
+        binds[j].1 = binds[i].1;
+        assert!(clashes(&binds).contains(&(i, j)));
+        let page = page(&binds, None).flatten();
+        let all: Vec<&str> = page.iter().flatten().map(|c| c.1.as_str()).collect();
+        assert!(all.iter().any(|t| t.starts_with("Clash:")), "{all:?}");
+        assert!(all.iter().any(|t| t.contains("(clash)")));
+    }
+
+    #[test]
+    fn the_df_preset_swaps_three_pairs_without_a_clash_and_reset_undoes_it() {
+        let mut binds = KEYS.to_vec();
+        let p = row_of(&binds, Action::Tool(Tool::Stockpile(true)));
+        let was_p = binds[p].1;
+        dfish(&mut binds);
+        assert!(clashes(&binds).is_empty());
+        assert_ne!(binds[p].1, was_p);
+        let swapped = binds
+            .iter()
+            .zip(KEYS.iter())
+            .filter(|(a, b)| a.1 != b.1)
+            .count();
+        assert_eq!(swapped, 6);
+        let mut view = test_view();
+        view.act(Action::KeysDfish);
+        assert_eq!(view.binds[p].1, binds[p].1);
+        view.act(Action::Rebind(3));
+        assert_eq!(view.rebinding, Some(3));
+        view.act(Action::Rebind(3));
+        assert_eq!(view.rebinding, None, "a second click stops waiting");
+        view.act(Action::Rebind(4));
+        view.act(Action::KeysReset);
+        assert_eq!(view.rebinding, None);
+        assert!(view.binds.iter().zip(KEYS.iter()).all(|(a, b)| a.1 == b.1));
+    }
+
+    #[test]
+    fn a_rebound_key_moves_the_label_and_the_old_key_is_free() {
+        let mut binds = KEYS.to_vec();
+        let i = row_of(&binds, Action::Undo);
+        let old = binds[i].1;
+        rebind(&mut binds, i, KeyCode::F10);
+        assert_eq!(key_of(&binds, Action::Undo), KeyCode::F10);
+        assert!(
+            binds
+                .iter()
+                .all(|b| b.2 == Action::Undo || b.1 != KeyCode::F10 || b.0 != binds[i].0)
+        );
+        assert_eq!(
+            key_label(&binds[i]),
+            format!("Ctrl {}", key_name(KeyCode::F10))
+        );
+        assert_ne!(old, KeyCode::F10);
+    }
+}

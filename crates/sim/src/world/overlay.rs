@@ -148,3 +148,165 @@ const AROUND: [(i32, i32); 9] = [
     (0, 1),
     (1, 1),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Area, Command, Map, Rng};
+
+    const Z: i32 = 10;
+
+    fn walkers(seed: u64) -> World {
+        let mut w = World::new(Map::layered(2, 2, 1, Z, &mut Rng::new(seed)));
+        for i in 0..4 {
+            let at = Pos::new(10 + i, 10, Z);
+            w.submit(Command::SpawnCitizen { at });
+            w.submit(Command::AddItem {
+                at,
+                kind: crate::ItemKind::Pick,
+                material: crate::material::STONE,
+            });
+        }
+        w.submit(Command::Designate {
+            area: Area::new(Pos::new(20, 20, Z - 3), Pos::new(20, 20, Z)),
+            order: crate::DigOrder::new(crate::DigKind::Stair),
+        });
+        w
+    }
+
+    #[test]
+    fn steps_raise_a_tile_by_sixteen_and_stop_at_255() {
+        let mut t = BTreeMap::new();
+        let p = Pos::new(1, 1, Z);
+        note_step(&mut t, p);
+        assert_eq!(t[&p], TRAFFIC_STEP);
+        for _ in 0..40 {
+            note_step(&mut t, p);
+        }
+        assert_eq!(t[&p], 255);
+    }
+
+    #[test]
+    fn traffic_fades_to_nothing_and_is_forgotten() {
+        let mut w = walkers(1);
+        w.traffic.insert(Pos::new(2, 2, Z), 255);
+        w.traffic.insert(Pos::new(3, 3, Z), 1);
+        w.fade_traffic();
+        assert_eq!(
+            w.traffic.get(&Pos::new(2, 2, Z)),
+            Some(&(255 - 255 / 8 - 1))
+        );
+        assert!(
+            !w.traffic.contains_key(&Pos::new(3, 3, Z)),
+            "1 is gone at once"
+        );
+        for _ in 0..200 {
+            w.fade_traffic();
+        }
+        assert!(w.traffic.is_empty());
+    }
+
+    #[test]
+    fn walking_leaves_traffic_on_the_level_and_the_same_seed_the_same_hash() {
+        let run = || {
+            let mut w = walkers(2);
+            for _ in 0..150 {
+                w.step();
+            }
+            w
+        };
+        let (a, b) = (run(), run());
+        assert!(a.traffic_grid(Z).iter().any(|&v| v > 0));
+        assert!(a.traffic_grid(0).iter().all(|&v| v == 0));
+        assert_eq!(a.state_hash(), b.state_hash());
+    }
+
+    #[test]
+    fn traffic_is_in_the_hash_and_survives_a_save() {
+        let mut w = walkers(3);
+        for _ in 0..150 {
+            w.step();
+        }
+        assert!(!w.traffic.is_empty());
+        let before = w.state_hash();
+        let loaded = World::load_bytes(&w.save_bytes()).unwrap();
+        assert_eq!(loaded.traffic, w.traffic);
+        assert_eq!(loaded.state_hash(), before);
+        let mut altered = World::load_bytes(&w.save_bytes()).unwrap();
+        altered.traffic.insert(Pos::new(0, 0, Z), 9);
+        assert_ne!(altered.state_hash(), before);
+        let mut louder = World::load_bytes(&w.save_bytes()).unwrap();
+        let first = *louder.traffic.keys().next().unwrap();
+        *louder.traffic.get_mut(&first).unwrap() += 1;
+        assert_ne!(louder.state_hash(), before, "the count itself is hashed");
+        assert_eq!(TRAFFIC_STEP, 16);
+        let mut a = World::load_bytes(&w.save_bytes()).unwrap();
+        for _ in 0..250 {
+            a.step();
+            w.step();
+        }
+        assert_eq!(
+            a.state_hash(),
+            w.state_hash(),
+            "traffic fades alike after a load"
+        );
+    }
+
+    #[test]
+    fn beauty_rises_around_a_chair_only_on_its_level_and_edges_do_not_panic() {
+        let mut w = walkers(4);
+        let at = Pos::new(0, 0, Z);
+        w.furniture.insert(at, Furniture::Chair);
+        w.furniture.insert(Pos::new(5, 5, Z - 1), Furniture::Table);
+        let grid = w.beauty_grid(Z);
+        let side = w.map.size().0;
+        assert!(grid[0] > 0 && grid[1] > 0 && grid[side as usize] > 0);
+        assert_eq!(grid[(5 * side + 5) as usize], 0, "a table on another level");
+        assert!(grid[(2 * side + 2) as usize] == 0, "only the neighbours");
+        for _ in 0..200 {
+            w.furniture.insert(at, Furniture::Bookcase);
+        }
+        assert_eq!(
+            w.beauty_grid(Z).len(),
+            (w.map.size().0 * w.map.size().1) as usize
+        );
+    }
+
+    #[test]
+    fn danger_is_full_on_a_fire_and_gone_beyond_its_reach() {
+        let mut w = walkers(5);
+        let side = w.map.size().0;
+        let at = Pos::new(20, 20, Z);
+        w.fires.left.insert(at, 5);
+        let grid = w.danger_grid(Z);
+        assert_eq!(grid[(20 * side + 20) as usize], 255);
+        assert!(grid[(20 * side + 23) as usize] > 0);
+        let far = grid[(20 * side + 20 + DANGER_REACH + 1) as usize];
+        assert_eq!(far, 0);
+        assert!(
+            grid[(20 * side + 26) as usize] > 0,
+            "six tiles out still counts"
+        );
+        assert_eq!(DANGER_REACH, 6);
+        assert!(w.danger_grid(Z - 1).iter().all(|&v| v == 0));
+    }
+
+    #[test]
+    fn room_value_paints_only_zone_tiles() {
+        let mut w = walkers(6);
+        let area = Area::new(Pos::new(4, 4, Z), Pos::new(6, 6, Z));
+        w.submit(Command::SetZone {
+            area,
+            zone: Some(crate::ZoneKind::Bedroom),
+        });
+        w.apply_pending();
+        w.furniture.insert(Pos::new(5, 5, Z), Furniture::Chair);
+        w.furniture.insert(Pos::new(6, 5, Z), Furniture::Table);
+        let grid = w.room_value_grid(Z);
+        let side = w.map.size().0;
+        assert_eq!(grid[0], 0, "outside any zone");
+        assert_eq!(grid.len(), w.level_len());
+        assert!(grid[(5 * side + 5) as usize] > 0, "inside the zone");
+        assert!(w.room_value_grid(Z - 1).iter().all(|&v| v == 0));
+    }
+}

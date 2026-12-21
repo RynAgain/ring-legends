@@ -45,3 +45,30 @@ pub fn arena_world(chunks: i32) -> World {
     }
     world
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_arena_is_the_same_world_every_time_with_four_citizens_and_stock() {
+        let (a, b) = (arena_world(3), arena_world(3));
+        assert_eq!(a.state_hash(), b.state_hash());
+        let mut w = arena_world(3);
+        w.apply_pending();
+        assert_eq!(w.citizens().iter().count(), 4);
+        assert!(w.stock(material::FOOD) >= u32::from(STOCK));
+        assert!(w.stock(material::DRINK) >= u32::from(STOCK));
+        assert_eq!(arena_middle(3).z, ARENA_SURFACE);
+    }
+
+    #[test]
+    fn the_arena_steps_without_breaking_an_invariant() {
+        let mut w = arena_world(3);
+        for _ in 0..300 {
+            w.step();
+            w.check_invariants().unwrap();
+        }
+        assert_eq!(w.tick(), 300);
+    }
+}
