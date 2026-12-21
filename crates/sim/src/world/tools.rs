@@ -138,6 +138,12 @@ impl World {
         let hopeless = dead
             .iter()
             .any(|&stamp| self.search.visited_by(&self.map, start, stamp));
+        #[cfg(test)]
+        let hopeless = hopeless && !probe::SHORTCUT_OFF.get();
+        #[cfg(test)]
+        if !hopeless {
+            probe::SEARCHES.set(probe::SEARCHES.get() + 1);
+        }
         let found = if hopeless {
             None
         } else {
@@ -207,5 +213,167 @@ impl World {
         self.claim_item(item, cid);
         self.lift_item(item);
         self.citizens.get_mut(cid).expect("live").tool = Some(Tool { item, held: true });
+    }
+}
+
+/// Test switches for the dead-search shortcut in `fetch_tool`.
+#[cfg(test)]
+mod probe {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Searches `fetch_tool` ran (not skipped).
+        pub static SEARCHES: Cell<u32> = const { Cell::new(0) };
+        /// Run every search in full, as if there were no shortcut.
+        pub static SHORTCUT_OFF: Cell<bool> = const { Cell::new(false) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::probe::{SEARCHES, SHORTCUT_OFF};
+    use super::{CitizenId, Skipped};
+    use crate::world::testkit::{Z, citizen, hall};
+    use crate::{
+        Area, Command, DigKind, DigOrder, ItemKind, Labors, Map, Pos, Rng, World, material,
+    };
+
+    const S: i32 = 10;
+
+    fn miner(w: &mut World, x: i32, y: i32) -> CitizenId {
+        let cid = citizen(w, x, y);
+        w.citizens.get_mut(cid).expect("live").labors = Labors::MINING;
+        cid
+    }
+
+    fn open_job(w: &mut World) {
+        w.submit(Command::Designate {
+            area: Area::new(Pos::new(45, 5, Z), Pos::new(45, 5, Z)),
+            order: DigOrder::new(DigKind::Floor),
+        });
+        w.apply_pending();
+    }
+
+    /// Miners on the surface of a layered map, and a pick sealed in rock.
+    fn yard_with_buried_pick(folk: i32) -> World {
+        let mut map = Map::layered(2, 2, 1, S, &mut Rng::new(5));
+        for (dx, dy) in [
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+            (-1, 0),
+            (1, 0),
+            (-1, 1),
+            (0, 1),
+            (1, 1),
+        ] {
+            map.set(
+                Pos::new(20 + dx, 20 + dy, S),
+                crate::Tile::new(material::STONE, crate::Shape::Wall),
+            );
+        }
+        let mut w = World::new(map);
+        w.set_migration(false);
+        w.submit(Command::PauseThreats { on: true });
+        for i in 0..folk {
+            w.submit(Command::SpawnCitizen {
+                at: Pos::new(2 + i, 2, S),
+            });
+        }
+        for m in [material::FOOD, material::DRINK] {
+            w.submit(Command::AddGoods {
+                at: Pos::new(0, 1, S),
+                material: m,
+                amount: 2000,
+            });
+        }
+        w.apply_pending();
+        w.make_item(
+            Pos::new(20, 20, S),
+            ItemKind::Pick,
+            material::STONE,
+            0,
+            None,
+        );
+        let ids: Vec<_> = w.citizens.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            w.citizens.get_mut(id).expect("live").labors = Labors::MINING;
+        }
+        for x in [9, 12, 15] {
+            w.submit(Command::Designate {
+                area: Area::new(Pos::new(x, 9, S - 2), Pos::new(x, 9, S)),
+                order: DigOrder::new(DigKind::Stair),
+            });
+        }
+        w.apply_pending();
+        w
+    }
+
+    #[test]
+    fn an_unreachable_pick_leaves_every_idle_miner_without_one_after_one_search() {
+        SHORTCUT_OFF.set(false);
+        let mut w = yard_with_buried_pick(5);
+        assert!(w.free_tool(ItemKind::Pick), "the pick is free");
+        SEARCHES.set(0);
+        w.assign_tools();
+        assert_eq!(SEARCHES.get(), 1, "the first search failed for the rest");
+        let ids: Vec<_> = w.citizens.iter().map(|(id, _)| id).collect();
+        assert_eq!(ids.len(), 5);
+        for id in ids {
+            let c = w.citizens.get(id).unwrap();
+            assert!(c.tool.is_none());
+            assert_eq!(c.skipped, Some(Skipped::NoPick));
+        }
+    }
+
+    #[test]
+    fn without_the_shortcut_every_miner_searches() {
+        SHORTCUT_OFF.set(true);
+        let mut w = yard_with_buried_pick(5);
+        SEARCHES.set(0);
+        w.assign_tools();
+        SHORTCUT_OFF.set(false);
+        assert_eq!(SEARCHES.get(), 5);
+    }
+
+    #[test]
+    fn a_pick_reachable_only_from_another_region_is_still_found_there() {
+        SHORTCUT_OFF.set(false);
+        let mut w = hall();
+        for y in 0..16 {
+            for z in [Z, Z + 1] {
+                w.map.set(
+                    Pos::new(20, y, z),
+                    crate::Tile::new(material::STONE, crate::Shape::Wall),
+                );
+            }
+        }
+        let west = miner(&mut w, 2, 2);
+        let east = miner(&mut w, 30, 2);
+        let pick = w.make_item(Pos::new(31, 2, Z), ItemKind::Pick, material::STONE, 0, None);
+        open_job(&mut w);
+        SEARCHES.set(0);
+        w.assign_tools();
+        assert_eq!(SEARCHES.get(), 2, "the west dead end did not stop the east");
+        assert!(w.citizens.get(west).unwrap().tool.is_none());
+        assert_eq!(w.citizens.get(west).unwrap().skipped, Some(Skipped::NoPick));
+        assert_eq!(
+            w.citizens.get(east).unwrap().tool.map(|t| t.item),
+            Some(pick)
+        );
+    }
+
+    #[test]
+    fn the_shortcut_changes_no_state() {
+        let run = |off: bool| {
+            SHORTCUT_OFF.set(off);
+            let mut w = yard_with_buried_pick(8);
+            for _ in 0..300 {
+                w.step();
+            }
+            SHORTCUT_OFF.set(false);
+            w.state_hash()
+        };
+        assert_eq!(run(false), run(true));
     }
 }

@@ -267,4 +267,50 @@ mod tests {
         let said = u.undo(&mut w, 1);
         assert_eq!(said.as_deref(), Some("1 already started, left"));
     }
+
+    #[test]
+    fn a_stroke_does_not_join_the_order_before_a_repeat_that_marked_nothing() {
+        let mut w = world();
+        let mut u = Undo::default();
+        u.submit(&mut w, 1, dig(Area::single(Pos::new(3, 3, 2))), false);
+        u.submit(&mut w, 1, dig(Area::single(Pos::new(3, 3, 2))), false);
+        u.submit(&mut w, 1, dig(Area::single(Pos::new(9, 9, 2))), true);
+        u.undo(&mut w, 1);
+        w.apply_pending();
+        assert_eq!(job_count(&w), 1);
+        assert!(w.jobs().iter().all(|(_, j)| j.target.x == 3));
+    }
+
+    #[test]
+    fn a_site_with_materials_brought_but_no_work_has_started() {
+        let mut w = world();
+        let mut u = Undo::default();
+        let wall = Command::PlanWall {
+            area: Area::single(Pos::new(6, 6, 10)),
+        };
+        u.submit(&mut w, 1, wall, false);
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(4, 4, 10),
+        });
+        w.submit(Command::AddGoods {
+            at: Pos::new(5, 4, 10),
+            material: sim::material::STONE,
+            amount: 20,
+        });
+        let mut carried = false;
+        for _ in 0..3000 {
+            w.step();
+            let site = w.sites().get(&Pos::new(6, 6, 10));
+            if site.is_some_and(|s| s.progress == 0 && s.brought() > 0) {
+                carried = true;
+                break;
+            }
+        }
+        assert!(
+            carried,
+            "materials never reached the site before work began"
+        );
+        let said = u.undo(&mut w, 1);
+        assert_eq!(said.as_deref(), Some("1 already started, left"));
+    }
 }

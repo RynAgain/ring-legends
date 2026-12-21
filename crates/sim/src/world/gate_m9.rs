@@ -1914,6 +1914,21 @@ mod curses_and_rot {
         assert_eq!(w.cast_corruption(WARDINGS, 0, 0), 0);
         assert_eq!(w.cast_corruption(WARDINGS, 3, 0), 3);
         assert_eq!(w.cast_corruption(WARDINGS, 0, 90), 1);
+        assert_eq!(w.cast_corruption(WARDINGS, 0, 80), 0);
+        assert_eq!(w.cast_corruption(WARDINGS, 0, 81), 1);
+    }
+
+    #[test]
+    fn a_cast_taints_the_caster_only_above_eighty_strain() {
+        for (cost, taint) in [(10, 0), (11, 1)] {
+            let mut w = hall_for(true);
+            let cid = caster(&mut w, WARDINGS);
+            w.citizens.get_mut(cid).unwrap().strain.level = 70;
+            w.spend_charge(cid, WARDINGS, cost).unwrap();
+            assert_eq!(w.strain_of(cid), 70 + cost);
+            assert_eq!(w.citizens.get(cid).unwrap().corruption, taint);
+            assert_eq!(w.charge.corruption, taint);
+        }
     }
 }
 

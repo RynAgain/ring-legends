@@ -342,6 +342,8 @@ struct Report {
     magic: [u64; 5],
     /// Deaths by cause.
     causes: BTreeMap<String, u64>,
+    /// Tantrums with nothing to smash (not deaths).
+    tantrums: u64,
     /// Citizens alive at the end.
     alive: usize,
     /// Animals that wandered in from the map edge.
@@ -958,6 +960,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut casts = 0u64;
     let mut magic_peak = (0u64, 0u64, 0u64);
     let mut causes: BTreeMap<String, u64> = BTreeMap::new();
+    let mut tantrums = 0u64;
     let map = Map::layered(args.chunks, args.chunks, 1, SURFACE, &mut rng);
     let (sx, sy) = (args.chunks * CHUNK, args.chunks * CHUNK);
     let mut world = World::new(map);
@@ -1502,11 +1505,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         for e in world.events() {
             match e {
                 Event::NeedMet { .. } => met += 1,
-                Event::Tantrum { broke: None, .. } => {
-                    *causes
-                        .entry("tantrum with nothing to smash (strikes the nearest)".to_string())
-                        .or_insert(0u64) += 1;
-                }
+                Event::Tantrum { broke: None, .. } => tantrums += 1,
                 Event::CitizenDied { cause, .. } => {
                     died += 1;
                     *causes.entry(format!("{cause:?}")).or_insert(0u64) += 1;
@@ -1654,6 +1653,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         ],
         forge_orders,
         causes,
+        tantrums,
         alive: world.citizens().len(),
         arrived,
         sunroot,
@@ -1899,6 +1899,7 @@ fn main() -> ExitCode {
                 if !r.causes.is_empty() {
                     eprintln!("seed {seed}: deaths by cause {:?}", r.causes);
                 }
+                eprintln!("seed {seed}: tantrums with nothing to smash {}", r.tantrums);
                 if args.mechanisms {
                     eprintln!(
                         "seed {seed}: {} levers pulled, {} traps sprung, {} mechanisms standing, {} piston moves crushing {}",
