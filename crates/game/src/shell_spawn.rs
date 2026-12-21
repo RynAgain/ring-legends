@@ -448,7 +448,10 @@ pub(crate) fn setup(
                     font_size: FontSize::Px(15.0),
                     ..default()
                 },
-                TextLayout::no_wrap(),
+                Node {
+                    max_width: Val::Percent(100.0),
+                    ..default()
+                },
                 Hud,
             ));
         })
@@ -592,7 +595,7 @@ pub(crate) fn spawn_dock(commands: &mut Commands) {
 }
 
 /// The Build tray's group buttons, its find field and Clear.
-fn build_strip() -> Vec<(Action, &'static str)> {
+pub(crate) fn build_strip() -> Vec<(Action, &'static str)> {
     let mut strip = vec![(Action::BuildGroup(None), "All")];
     strip.extend(
         BuildGroup::ALL
@@ -604,19 +607,21 @@ fn build_strip() -> Vec<(Action, &'static str)> {
     strip
 }
 
-/// Every category's tools under their headings, then the one thin line
-/// of options. Each group shows only while its category is open.
-pub(crate) fn spawn_tray(commands: &mut Commands) -> Entity {
-    let groups = commands
-        .spawn(Node {
-            flex_wrap: FlexWrap::Wrap,
-            column_gap: Val::Px(18.0),
-            row_gap: Val::Px(8.0),
-            align_items: AlignItems::FlexStart,
-            ..default()
-        })
-        .id();
-    let mut every: Vec<Action> = Vec::new();
+/// The most of the window height the tray's tool groups take before they
+/// scroll, in percent.
+pub(crate) const TRAY_HEIGHT: f32 = 22.0;
+
+/// One heading's buttons in the tool tray.
+pub(crate) struct TrayGroup {
+    pub(crate) name: &'static str,
+    /// The only group of its category, so it needs no heading.
+    pub(crate) lone: bool,
+    pub(crate) buttons: Vec<(Action, &'static str)>,
+}
+
+/// Every category's tools under their headings, as the tray draws them.
+pub(crate) fn tray_groups() -> Vec<TrayGroup> {
+    let mut all = Vec::new();
     for (_, _, tools) in &CATEGORIES {
         let sets = tool_groups(tools);
         let lone = sets.len() == 1;
@@ -626,24 +631,73 @@ pub(crate) fn spawn_tray(commands: &mut Commands) -> Entity {
             if name == "Workshops" {
                 buttons.push((Action::MoreShops, ""));
             }
-            every.extend(buttons.iter().map(|b| b.0));
-            let row = button_row(commands, &wrapping_row(), &buttons);
-            let group = commands
-                .spawn((
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(3.0),
-                        ..default()
-                    },
-                    ButtonRow(buttons.iter().map(|b| b.0).collect()),
-                ))
-                .id();
-            if !lone {
-                commands.entity(group).with_child(heading(name));
-            }
-            commands.entity(group).add_child(row);
-            commands.entity(groups).add_child(group);
+            all.push(TrayGroup {
+                name,
+                lone,
+                buttons,
+            });
         }
+    }
+    all
+}
+
+/// The thin line of options under the tray; each shows only with its tool.
+pub(crate) const TRAY_OPTIONS: [(Action, &str); 17] = [
+    (Action::PriorityCycle, ""),
+    (Action::CycleSelect, ""),
+    (Action::ToggleBlueprint, ""),
+    (Action::WellUp, ""),
+    (Action::WellDown, ""),
+    (Action::ToggleBrush, ""),
+    (Action::NextStamp, ""),
+    (Action::RotateStamp, "Rotate (R)"),
+    (Action::MirrorStamp, "Mirror (F)"),
+    (Action::FillMore, ""),
+    (Action::FillFewer, "Fewer"),
+    (Action::FillMost, "Max"),
+    (Action::FillAccept, "Accept"),
+    (Action::FillCancel, "Cancel"),
+    (Action::FixAccept, "Accept"),
+    (Action::FixCancel, "Cancel"),
+    (Action::CycleHousing, ""),
+];
+
+/// Every category's tools under their headings, then the one thin line
+/// of options. Each group shows only while its category is open.
+pub(crate) fn spawn_tray(commands: &mut Commands) -> Entity {
+    let lists = scroll::spawn(
+        commands,
+        Node::default(),
+        Node {
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(18.0),
+            row_gap: Val::Px(8.0),
+            align_items: AlignItems::FlexStart,
+            ..default()
+        },
+        Val::Vh(TRAY_HEIGHT),
+        (),
+    );
+    let groups = lists.viewport;
+    let mut every: Vec<Action> = Vec::new();
+    for set in tray_groups() {
+        every.extend(set.buttons.iter().map(|b| b.0));
+        let row = button_row(commands, &wrapping_row(), &set.buttons);
+        let group = commands
+            .spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(3.0),
+                    ..default()
+                },
+                ButtonRow(set.buttons.iter().map(|b| b.0).collect()),
+            ))
+            .id();
+        if !set.lone {
+            commands.entity(group).with_child(heading(set.name));
+        }
+        commands.entity(group).add_child(row);
+        commands.entity(groups).add_child(group);
     }
     let strip = build_strip();
     every.extend(strip.iter().map(|b| b.0));
@@ -653,27 +707,8 @@ pub(crate) fn spawn_tray(commands: &mut Commands) -> Entity {
     };
     let strip = button_row(commands, &wide, &strip);
     commands.entity(groups).insert_child(0, strip);
-    let options = [
-        (Action::PriorityCycle, ""),
-        (Action::CycleSelect, ""),
-        (Action::ToggleBlueprint, ""),
-        (Action::WellUp, ""),
-        (Action::WellDown, ""),
-        (Action::ToggleBrush, ""),
-        (Action::NextStamp, ""),
-        (Action::RotateStamp, "Rotate (R)"),
-        (Action::MirrorStamp, "Mirror (F)"),
-        (Action::FillMore, ""),
-        (Action::FillFewer, "Fewer"),
-        (Action::FillMost, "Max"),
-        (Action::FillAccept, "Accept"),
-        (Action::FillCancel, "Cancel"),
-        (Action::FixAccept, "Accept"),
-        (Action::FixCancel, "Cancel"),
-        (Action::CycleHousing, ""),
-    ];
-    every.extend(options.iter().map(|o| o.0));
-    let line = button_row(commands, &wrapping_row(), &options);
+    every.extend(TRAY_OPTIONS.iter().map(|o| o.0));
+    let line = button_row(commands, &wrapping_row(), &TRAY_OPTIONS);
     commands
         .spawn((
             Node {
@@ -688,7 +723,7 @@ pub(crate) fn spawn_tray(commands: &mut Commands) -> Entity {
             BackgroundColor(PANEL),
             ButtonRow(every),
         ))
-        .add_child(groups)
+        .add_child(lists.wrapper)
         .add_child(line)
         .id()
 }
@@ -1163,13 +1198,13 @@ pub(crate) fn button_row(
 /// neighbours or wraps. Labels set later are given room by action.
 pub(crate) fn button_width(action: Action, label: &str) -> f32 {
     match action {
-        Action::PriorityCycle | Action::ToggleBlueprint | Action::ToggleBrush => 170.0,
+        Action::PriorityCycle | Action::ToggleBlueprint | Action::ToggleBrush => 180.0,
         Action::CycleSelect => 130.0,
         Action::Undo => 150.0,
         Action::Chip(Chip::Drink) => 190.0,
         Action::Chip(Chip::Citizens) => 130.0,
         Action::Chip(_) => 120.0,
-        Action::WellUp | Action::WellDown => 140.0,
+        Action::WellUp | Action::WellDown => 150.0,
         Action::NextStamp => 220.0,
         Action::FillMore => 150.0,
         Action::FillFewer | Action::FillMost => 90.0,
@@ -1178,7 +1213,7 @@ pub(crate) fn button_width(action: Action, label: &str) -> f32 {
         Action::CycleHousing => 200.0,
         Action::Edit(Field::Level) => 130.0,
         Action::Edit(Field::Zoom) => 150.0,
-        Action::Toggle25d => 170.0,
+        Action::Toggle25d => 180.0,
         Action::CycleOverlay => 190.0,
         Action::TogglePause => 140.0,
         Action::WealthMeter => 330.0,
@@ -1193,7 +1228,7 @@ pub(crate) fn button_width(action: Action, label: &str) -> f32 {
         | Action::ToggleHelp
         | Action::ToggleDebug
         | Action::ToTitle => 200.0,
-        _ => label.len() as f32 * 8.5 + 20.0,
+        _ => label.chars().count() as f32 * 9.0 + 14.0,
     }
 }
 

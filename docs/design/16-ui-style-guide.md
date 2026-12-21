@@ -92,3 +92,5 @@ Title, load, new world, site and founding screens put their choices in a column 
 - The citizen card is its own right-side panel (needs as bars and words, bedroom, skills, labor toggles, close x).
 - The hover box follows the pointer and uses words only. Tiles, ticks and ids show only with the debug toggle (F12).
 - Panels and buttons have fixed widths, and button text never wraps.
+- Pages are width-checked by ui/fit_tests; wide columns squeeze, and a picture-only column head shows its name on hover.
+- Menus, the top bar, the dock and the Build tray are also checked (ui/fit_chrome_tests) at every window size and UI scale. The play UI scale is cut so the window is never under 1000x600 UI pixels (screen::play_scale), the tray's groups scroll past 22% of the window height, and the hover box is capped to the window.

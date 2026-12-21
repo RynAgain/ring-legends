@@ -13,11 +13,12 @@ const SCALES: [f32; 3] = [100.0, 125.0, 150.0];
 /// What the dock is assumed to take up when the regions are laid out.
 const DOCK: f32 = 140.0;
 
-fn layouts() -> Vec<(String, Layout)> {
+pub(super) fn layouts() -> Vec<(String, Layout)> {
     let mut all = Vec::new();
     for (w, h) in WINDOWS {
         for percent in SCALES {
-            let size = Vec2::new(w, h) / (percent / 100.0);
+            let window = Vec2::new(w, h);
+            let size = window / super::screen::play_scale(window, percent / 100.0);
             all.push((
                 format!("{w}x{h} at {percent}%"),
                 Layout::compute(size, 44.0, DOCK),
@@ -29,7 +30,7 @@ fn layouts() -> Vec<(String, Layout)> {
 
 /// The same colony the real map would hold: `n` citizens and a pile of
 /// every counted good.
-fn colony(n: i32) -> Sim {
+pub(super) fn colony(n: i32) -> Sim {
     let map = Map::layered(4, 4, 1, 10, &mut sim::Rng::new(3));
     let mut sim = Sim::running(World::new(map));
     sim.world.set_migration(false);
@@ -141,7 +142,94 @@ fn every_hub_page_fits_the_hub_at_every_size() {
     );
 }
 
-fn card_pages(sim: &Sim, fails: &mut Vec<String>, tag: &str) {
+/// Every site page a colony can hold, built the way a player gets them:
+/// a workshop, each mechanism, the power pieces and one of each zone.
+fn site_pages(sim: &mut Sim) -> Vec<(String, hud::SitePage)> {
+    use hud::SitePage;
+    let mut pages = Vec::new();
+    let start = sim.world.citizens().iter().next().unwrap().1.pos;
+    for (i, furniture) in [
+        Furniture::Axle,
+        Furniture::Gear,
+        Furniture::WaterWheel,
+        Furniture::Windmill,
+        Furniture::Motor,
+        Furniture::Pump,
+        Furniture::Cistern,
+        Furniture::Belt(2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = start.offset(-3 + i as i32 % 7, 3 + i as i32 / 7, 0);
+        sim.world.submit(Command::PlaceFurniture {
+            area: Area::single(at),
+            furniture,
+        });
+        sim.world.apply_pending();
+        if sim.world.furniture().get(&at) == Some(&furniture) {
+            pages.push((format!("{furniture:?}"), SitePage::Power(at)));
+        }
+    }
+    for _ in 0..12 {
+        sim.world.step();
+    }
+    let shop = crate::tests::place_shop(sim, WorkshopKind::Forge);
+    pages.push(("Workshop".to_string(), SitePage::Workshop(shop)));
+    let mut taken = vec![shop];
+    for kind in [
+        MechKind::Lever,
+        MechKind::Piston,
+        MechKind::Floodgate,
+        MechKind::Grate,
+        MechKind::Door,
+        MechKind::Trap,
+        MechKind::CageTrap,
+        MechKind::StockpileSensor,
+        MechKind::PressurePlate,
+    ] {
+        let at = crate::tests::place_mech_wide(sim, kind, &taken);
+        taken.push(at);
+        let page = match kind {
+            MechKind::Piston => SitePage::Piston(at),
+            MechKind::Floodgate | MechKind::Grate | MechKind::Door => SitePage::Gate(at),
+            k if k.is_trap() => SitePage::Sink(at),
+            _ => SitePage::Lever(at),
+        };
+        pages.push((format!("{kind:?}"), page));
+    }
+    let (sx, sy, _) = sim.world.map().size();
+    for (i, kind) in [ZoneKind::Bedroom, ZoneKind::Library, ZoneKind::Warehouse]
+        .into_iter()
+        .enumerate()
+    {
+        let min = Pos::new(sx / 2 + 6 + 4 * i as i32, sy / 2 + 6, 10);
+        let mut view = test_view();
+        view.act(Action::Pick(Tool::Zone(Some(kind))));
+        if let Some(command) = view.command(Area::new(min, min.offset(1, 1, 0))) {
+            sim.world.submit(command);
+            sim.world.apply_pending();
+        }
+        if let Some((id, _)) = sim.world.zone_at(min) {
+            pages.push((
+                format!("{kind:?}"),
+                match kind {
+                    ZoneKind::Bedroom => SitePage::Bedroom(id),
+                    ZoneKind::Library => SitePage::Library(id),
+                    _ => SitePage::Warehouse(id),
+                },
+            ));
+        }
+    }
+    pages.push(("Book".to_string(), SitePage::Book(0)));
+    pages
+}
+
+/// Every drawn view of the inspector: each citizen tab, each tab of a
+/// placed workshop and every other site page that has anything to show.
+/// Returns how many it drew, so a fixture that stopped placing things
+/// cannot let the test pass on nothing.
+fn card_pages(sim: &mut Sim, fails: &mut Vec<String>, tag: &str) -> Vec<String> {
     let mut views = Vec::new();
     let id = sim.world.citizens().iter().next().map(|(id, _)| id);
     for tab in CardTab::ALL {
@@ -150,19 +238,29 @@ fn card_pages(sim: &Sim, fails: &mut Vec<String>, tag: &str) {
         view.card_tab = tab;
         views.push((format!("card {tab:?}"), view));
     }
-    let Some((&at, _)) = sim.world.workshops().iter().next() else {
-        return;
-    };
-    for tab in ShopTab::ALL {
-        let mut view = test_view();
-        view.site_page = Some(hud::SitePage::Workshop(at));
-        view.shop_tab = tab;
-        views.push((format!("shop {tab:?}"), view));
+    let pages = site_pages(sim);
+    assert!(
+        !sim.world.workshops().is_empty(),
+        "the fixture holds no workshop"
+    );
+    for (name, page) in pages {
+        let tabs: &[ShopTab] = match page {
+            hud::SitePage::Workshop(_) => &ShopTab::ALL,
+            _ => &[ShopTab::Setup],
+        };
+        for &tab in tabs {
+            let mut view = test_view();
+            view.site_page = Some(page);
+            view.shop_tab = tab;
+            views.push((format!("{name} {tab:?}"), view));
+        }
     }
+    let mut drawn = Vec::new();
     for (name, view) in &views {
         let Some(page) = inspector::page(sim, view) else {
             continue;
         };
+        drawn.push(name.clone());
         for (at, layout) in layouts() {
             let lines = page.lines_in(layout.card_room());
             check(
@@ -175,6 +273,7 @@ fn card_pages(sim: &Sim, fails: &mut Vec<String>, tag: &str) {
             );
         }
     }
+    drawn
 }
 
 #[test]
@@ -182,8 +281,29 @@ fn every_inspector_tab_fits_the_column_at_every_size() {
     let mut fails = Vec::new();
     for n in [30, 250] {
         let mut sim = colony(n);
-        let _ = crate::tests::place_shop(&mut sim, WorkshopKind::Forge);
-        card_pages(&sim, &mut fails, &format!("{n} citizens"));
+        let drawn = card_pages(&mut sim, &mut fails, &format!("{n} citizens"));
+        for tab in CardTab::ALL {
+            let name = format!("card {tab:?}");
+            assert!(drawn.contains(&name), "{name} was not drawn: {drawn:?}");
+        }
+        for tab in ShopTab::ALL {
+            let name = format!("Workshop {tab:?}");
+            assert!(drawn.contains(&name), "{name} was not drawn: {drawn:?}");
+        }
+        for want in [
+            "Lever",
+            "Piston",
+            "Floodgate",
+            "Trap",
+            "Gear",
+            "Pump",
+            "Warehouse",
+        ] {
+            assert!(
+                drawn.iter().any(|d| d.starts_with(want)),
+                "no {want} page was drawn: {drawn:?}"
+            );
+        }
     }
     fails.sort();
     fails.dedup();

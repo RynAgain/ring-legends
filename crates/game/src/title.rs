@@ -294,7 +294,7 @@ fn open(mut commands: Commands, back: Option<Res<Return>>) {
     refill(&mut commands, targets, &page, Sort::Newest);
 }
 
-const WORLD_COLUMNS: [f32; 5] = [220.0, 90.0, 100.0, 80.0, 160.0];
+pub(crate) const WORLD_COLUMNS: [f32; 5] = [220.0, 90.0, 100.0, 80.0, 160.0];
 
 /// What one world says in each column of the Worlds table.
 fn world_cells(k: &Known, now: SystemTime) -> [String; 5] {
@@ -420,7 +420,7 @@ fn fill(
     }
 }
 
-const SAVE_COLUMNS: [f32; 2] = [320.0, 200.0];
+pub(crate) const SAVE_COLUMNS: [f32; 2] = [320.0, 200.0];
 
 /// The "Continue" and what is said under it, from the entry's one line.
 fn continue_words(label: &str) -> (&str, &str) {

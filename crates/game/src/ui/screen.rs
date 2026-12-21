@@ -32,6 +32,21 @@ pub(crate) fn fit_scale(window: Vec2, wanted: f32) -> f32 {
         .max(0.25)
 }
 
+/// The least logical window the playing screen's bars, tray and hub are
+/// laid out for: at a larger UI size than this the bars would take the map.
+pub(crate) const PLAY_WIDTH: f32 = 1000.0;
+pub(crate) const PLAY_HEIGHT: f32 = 600.0;
+
+/// The UI size the playing screen can use in `window` physical pixels: the
+/// one asked for, cut so the window is still `PLAY_WIDTH` by `PLAY_HEIGHT`
+/// UI pixels. Never below 100%, so a small window is left as it is.
+pub(crate) fn play_scale(window: Vec2, wanted: f32) -> f32 {
+    wanted
+        .min((window.y / PLAY_HEIGHT).max(1.0))
+        .min((window.x / PLAY_WIDTH).max(1.0))
+        .max(0.25)
+}
+
 /// Where each region of a menu screen sits, for the layout test.
 #[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Debug)]

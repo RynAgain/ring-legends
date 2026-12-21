@@ -19,4 +19,6 @@ pub(crate) mod widgets;
 pub(crate) use page::*;
 
 #[cfg(test)]
+mod fit_chrome_tests;
+#[cfg(test)]
 mod fit_tests;

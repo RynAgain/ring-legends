@@ -3125,7 +3125,7 @@ mod tests {
     }
 
     /// Like `place_mech`, over a wider square, for pages that need many.
-    fn place_mech_wide(sim: &mut Sim, kind: MechKind, skip: &[Pos]) -> Pos {
+    pub(crate) fn place_mech_wide(sim: &mut Sim, kind: MechKind, skip: &[Pos]) -> Pos {
         let start = sim.world.citizens().iter().next().unwrap().1.pos;
         for (dx, dy) in (-30..=30).flat_map(|dx| (-30..=30).map(move |dy| (dx, dy))) {
             let at = start.offset(dx, dy, 0);

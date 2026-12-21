@@ -1735,17 +1735,27 @@ pub(crate) fn wealth_meter(world: &World) -> String {
     )
 }
 
+/// How many levels still ahead the meter's hover lists.
+const WEALTH_AHEAD: usize = 3;
+
 /// What the meter's hover says: the levels and what counts toward wealth.
 pub(crate) fn wealth_hover(world: &World) -> String {
     let wealth = world.wealth();
     let mut lines = vec![format!("Wealth {wealth}")];
-    for (at, what) in wealth_marks() {
-        let mark = if wealth >= at { "reached" } else { "next" };
-        lines.push(format!("{at}: {what} ({mark})"));
+    let marks = wealth_marks();
+    let (reached, ahead): (Vec<_>, Vec<_>) = marks.into_iter().partition(|(at, _)| wealth >= *at);
+    if let Some((at, what)) = reached.last() {
+        lines.push(format!("{at}: {what} (reached)"));
+    }
+    for (at, what) in ahead.iter().take(WEALTH_AHEAD) {
+        lines.push(format!("{at}: {what} (next)"));
+    }
+    if ahead.len() > WEALTH_AHEAD {
+        lines.push(format!("  and {} more levels", ahead.len() - WEALTH_AHEAD));
     }
     lines.push("Counts toward wealth:".to_string());
     let sources = world.wealth_sources();
-    for (source, value) in sources.iter().take(6) {
+    for (source, value) in sources.iter().take(5) {
         let name = match source {
             sim::WealthSource::Goods(m) => render::material_name(*m).to_string(),
             sim::WealthSource::Items => "items".to_string(),

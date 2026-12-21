@@ -1394,6 +1394,265 @@ pub(crate) fn power_overlay(
     }
 }
 
+/// The words a bar button shows, when they change with the game. Static
+/// labels are None: they are set when the button is spawned.
+pub(crate) fn bar_label(sim: &Sim, view: &View, action: Action) -> Option<String> {
+    let words = bar_words(sim, view, action)?;
+    Some(match action {
+        Action::Edit(Field::BuildFind)
+        | Action::NextStamp
+        | Action::FixAccept
+        | Action::CycleHousing
+        | Action::WealthMeter
+        | Action::Chip(_) => ui::fit::elide(
+            &words,
+            shell_spawn::button_width(action, "") - ui::fit::BUTTON_SIDES,
+            ui::theme::Size::Body,
+        ),
+        _ => words,
+    })
+}
+
+fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
+    let editing = |field, shown: String| {
+        if view.editing == Some(field) {
+            format!("{}_", view.typed)
+        } else {
+            shown
+        }
+    };
+    Some(match action {
+        Action::PriorityCycle => format!("Priority {} (- / =)", view.priority.level()),
+        Action::Undo => "Undo (Ctrl Z)".to_string(),
+        Action::CycleSelect => format!("{} (O)", select_name(view.select)),
+        Action::ToggleBlueprint => {
+            format!(
+                "Plan only: {} (B)",
+                if view.blueprint { "on" } else { "off" }
+            )
+        }
+        Action::Fix(_) => "Fix".to_string(),
+        Action::ToggleSort => format!(
+            "Sort: {}",
+            if view.attention_sort {
+                "attention"
+            } else {
+                "arrived"
+            }
+        ),
+        Action::WellUp => format!("Levels up: {}", view.well_up),
+        Action::WellDown => format!("Levels down: {}", view.well_down),
+        Action::ToggleBrush => {
+            format!("Shape: {} (T)", if view.brush { "paint" } else { "box" })
+        }
+        Action::Edit(Field::Level) => {
+            format!("Level {} (G)", editing(Field::Level, view.z.to_string()))
+        }
+        Action::Edit(Field::Zoom) => format!(
+            "Zoom {} (Z)",
+            editing(Field::Zoom, format!("{:.0}%", zoom_percent(view.zoom)))
+        ),
+        Action::TogglePause => {
+            format!("{} (Space)", if sim.paused { "Resume" } else { "Pause" })
+        }
+        Action::Speed(_)
+        | Action::ZoomIn
+        | Action::ZoomOut
+        | Action::LevelUp
+        | Action::Squad(_)
+        | Action::Roles(_)
+        | Action::Housing(_)
+        | Action::Spells(_)
+        | Action::Mission(_)
+        | Action::Edit(Field::SquadName)
+        | Action::Edit(Field::RoleName)
+        | Action::Edit(Field::BurrowName)
+        | Action::Edit(Field::CitizenFilter)
+        | Action::Edit(Field::HelpFilter)
+        | Action::BuildGroup(_)
+        | Action::Stamp(_)
+        | Action::Edit(Field::StampName)
+        | Action::Edit(Field::StampRename)
+        | Action::LevelDown => return None,
+        Action::ToggleLabor(labor) => view
+            .selected
+            .and_then(|id| labor_label(&sim.world, id, labor))?,
+        Action::ToggleDoctor => {
+            let c = view.selected.and_then(|id| sim.world.citizens().get(id))?;
+            format!("[{}] Doctor", if c.doctor { "x" } else { " " })
+        }
+        Action::WearRing => {
+            let id = view.selected?;
+            if sim.world.ring_grips(id) {
+                "Wrench off The One".to_string()
+            } else if sim.world.the_one().wearer == Some(id) {
+                "Take off The One".to_string()
+            } else if sim.world.ring_free() {
+                "Put on The One".to_string()
+            } else {
+                return None;
+            }
+        }
+        Action::Edit(Field::BuildFind) => format!(
+            "Find: {}{}",
+            view.find_text(),
+            if view.editing == Some(Field::BuildFind) {
+                "_"
+            } else {
+                ""
+            }
+        ),
+        Action::MoreShops => {
+            if view.more_shops {
+                "Fewer".to_string()
+            } else {
+                format!("+{} more", extra_shops())
+            }
+        }
+        Action::WealthMeter => hud::wealth_meter(&sim.world),
+        Action::Chip(chip) => hud::chip_text(sim, chip),
+        Action::Toggle25d => format!("2.5D view: {} (`)", if view.deep { "on" } else { "off" }),
+        Action::CycleOverlay => format!("Overlay: {} (\\)", view.overlay.name()),
+        Action::ToggleDebug => {
+            format!("Debug: {} (F12)", if view.debug { "on" } else { "off" })
+        }
+        Action::NextStamp => format!(
+            "Stamp: {} (])",
+            view.current_stamp().map_or("none", |s| s.name())
+        ),
+        Action::FixAccept => view
+            .fix
+            .as_ref()
+            .map_or("Accept".to_string(), |f| format!("Accept: {}", f.label)),
+        Action::FillMore => format!(
+            "More ({} of {})",
+            view.fill.shown().len(),
+            view.fill.total()
+        ),
+        Action::CycleHousing => {
+            format!("Housing: {}", housing_name(sim.world.housing()))
+        }
+        Action::Tool(_)
+        | Action::Pick(_)
+        | Action::Category(_)
+        | Action::Panel(_)
+        | Action::Hub(_)
+        | Action::Menu
+        | Action::CloseCard
+        | Action::SelectCitizen(_)
+        | Action::WorkCell(..)
+        | Action::WorkCellLower(..)
+        | Action::NewBurrow
+        | Action::ToggleAlert
+        | Action::CycleAlertLevel
+        | Action::ToggleAlertAuto
+        | Action::PickShelter(_)
+        | Action::PickBurrow(_)
+        | Action::PickPost(_)
+        | Action::PickCrime(_)
+        | Action::Appoint(..)
+        | Action::Dismiss(_)
+        | Action::Sentence(..)
+        | Action::TradeLot(..)
+        | Action::TradeClear
+        | Action::TradeAccept
+        | Action::RefuseDemand
+        | Action::ToggleBans
+        | Action::AutoLevel(..)
+        | Action::AutoPreset(_)
+        | Action::AutoSetArea(_)
+        | Action::AutoClearArea(_)
+        | Action::AutoAccept(_)
+        | Action::AutoReject(_)
+        | Action::AutoAcceptAll
+        | Action::AutoUndo(_)
+        | Action::CycleDifficulty
+        | Action::TogglePauseThreats
+        | Action::RemoveBurrow(_)
+        | Action::CycleBurrow(_)
+        | Action::District(_)
+        | Action::PriorityDown
+        | Action::PriorityUp
+        | Action::RotateStamp
+        | Action::MirrorStamp
+        | Action::FillFewer
+        | Action::FillMost
+        | Action::FillAccept
+        | Action::FillCancel
+        | Action::FixCancel
+        | Action::AssignRoom
+        | Action::MoreOrders
+        | Action::FewerOrders
+        | Action::ToggleAllowed
+        | Action::MoreKept
+        | Action::FewerKept
+        | Action::NextRecipe
+        | Action::Back
+        | Action::ToggleHelp
+        | Action::Reclaim
+        | Action::Goto(_)
+        | Action::QuickSave
+        | Action::QuickLoad
+        | Action::ToTitle
+        | Action::Page(_)
+        | Action::CycleOffer
+        | Action::CycleEnvoy
+        | Action::SendEnvoy
+        | Action::Declare(_)
+        | Action::MakePeace(_)
+        | Action::Terms(..)
+        | Action::CardTab(_)
+        | Action::ShopTab(_)
+        | Action::Shop(..)
+        | Action::PickLink(..)
+        | Action::Lever(..)
+        | Action::Piston(..)
+        | Action::Gate(_)
+        | Action::TrapReset(_)
+        | Action::OpenCage(..)
+        | Action::Engine(..)
+        | Action::Warehouse(..)
+        | Action::GiveRoom(..)
+        | Action::OpenBook(_)
+        | Action::History(_)
+        | Action::OpenSubject(_)
+        | Action::TakeBook(_)
+        | Action::ToggleCombatLog
+        | Action::AlertPause(_)
+        | Action::AlertShown(_)
+        | Action::Answer(..)
+        | Action::RingAnswer(_)
+        | Action::Pan(_)
+        | Action::PanAlt(_)
+        | Action::LevelKey(_)
+        | Action::LevelKeyAlt(_)
+        | Action::ZoomKeyIn
+        | Action::ZoomKeyOut
+        | Action::SpawnCitizen
+        | Action::KeysPage
+        | Action::Rebind(_)
+        | Action::KeysReset
+        | Action::KeysDfish
+        | Action::NextZoomStep
+        | Action::NextTrackpad
+        | Action::NextUiScale
+        | Action::NextNameTags
+        | Action::SetOverlay(_)
+        | Action::GoLevel(_)
+        | Action::ClearFilter
+        | Action::SetDifficulty(_)
+        | Action::PickOffer(_)
+        | Action::PickEnvoy(_)
+        | Action::ToggleNewsFilters
+        | Action::PrevZoomStep
+        | Action::PrevTrackpad
+        | Action::PrevUiScale
+        | Action::ClearHelpFilter
+        | Action::ClearBuildFind
+        | Action::Link(_) => return None,
+    })
+}
+
 #[allow(clippy::type_complexity)]
 pub(crate) fn hud(
     sim: Res<Sim>,
@@ -1413,250 +1672,8 @@ pub(crate) fn hud(
     mut labels: Query<(&ButtonLabel, &mut Text), (Without<Hud>, Without<Info>)>,
 ) {
     for (label, mut text) in &mut labels {
-        let editing = |field, shown: String| {
-            if view.editing == Some(field) {
-                format!("{}_", view.typed)
-            } else {
-                shown
-            }
-        };
-        let s = match label.0 {
-            Action::PriorityCycle => format!("Priority {} (- / =)", view.priority.level()),
-            Action::Undo => "Undo (Ctrl Z)".to_string(),
-            Action::CycleSelect => format!("{} (O)", select_name(view.select)),
-            Action::ToggleBlueprint => {
-                format!(
-                    "Plan only: {} (B)",
-                    if view.blueprint { "on" } else { "off" }
-                )
-            }
-            Action::Fix(_) => "Fix".to_string(),
-            Action::ToggleSort => format!(
-                "Sort: {}",
-                if view.attention_sort {
-                    "attention"
-                } else {
-                    "arrived"
-                }
-            ),
-            Action::WellUp => format!("Levels up: {}", view.well_up),
-            Action::WellDown => format!("Levels down: {}", view.well_down),
-            Action::ToggleBrush => {
-                format!("Shape: {} (T)", if view.brush { "paint" } else { "box" })
-            }
-            Action::Edit(Field::Level) => {
-                format!("Level {} (G)", editing(Field::Level, view.z.to_string()))
-            }
-            Action::Edit(Field::Zoom) => format!(
-                "Zoom {} (Z)",
-                editing(Field::Zoom, format!("{:.0}%", zoom_percent(view.zoom)))
-            ),
-            Action::TogglePause => {
-                format!("{} (Space)", if sim.paused { "Resume" } else { "Pause" })
-            }
-            Action::Speed(_)
-            | Action::ZoomIn
-            | Action::ZoomOut
-            | Action::LevelUp
-            | Action::Squad(_)
-            | Action::Roles(_)
-            | Action::Housing(_)
-            | Action::Spells(_)
-            | Action::Mission(_)
-            | Action::Edit(Field::SquadName)
-            | Action::Edit(Field::RoleName)
-            | Action::Edit(Field::BurrowName)
-            | Action::Edit(Field::CitizenFilter)
-            | Action::Edit(Field::HelpFilter)
-            | Action::BuildGroup(_)
-            | Action::Stamp(_)
-            | Action::Edit(Field::StampName)
-            | Action::Edit(Field::StampRename)
-            | Action::LevelDown => continue,
-            Action::ToggleLabor(labor) => {
-                let Some(label) = view
-                    .selected
-                    .and_then(|id| labor_label(&sim.world, id, labor))
-                else {
-                    continue;
-                };
-                label
-            }
-            Action::ToggleDoctor => {
-                let Some(c) = view.selected.and_then(|id| sim.world.citizens().get(id)) else {
-                    continue;
-                };
-                format!("[{}] Doctor", if c.doctor { "x" } else { " " })
-            }
-            Action::WearRing => {
-                let Some(id) = view.selected else { continue };
-                if sim.world.ring_grips(id) {
-                    "Wrench off The One".to_string()
-                } else if sim.world.the_one().wearer == Some(id) {
-                    "Take off The One".to_string()
-                } else if sim.world.ring_free() {
-                    "Put on The One".to_string()
-                } else {
-                    continue;
-                }
-            }
-            Action::Edit(Field::BuildFind) => format!(
-                "Find: {}{}",
-                view.find_text(),
-                if view.editing == Some(Field::BuildFind) {
-                    "_"
-                } else {
-                    ""
-                }
-            ),
-            Action::MoreShops => {
-                if view.more_shops {
-                    "Fewer".to_string()
-                } else {
-                    format!("+{} more", extra_shops())
-                }
-            }
-            Action::WealthMeter => hud::wealth_meter(&sim.world),
-            Action::Chip(chip) => hud::chip_text(&sim, chip),
-            Action::Toggle25d => format!("2.5D view: {} (`)", if view.deep { "on" } else { "off" }),
-            Action::CycleOverlay => format!("Overlay: {} (\\)", view.overlay.name()),
-            Action::ToggleDebug => {
-                format!("Debug: {} (F12)", if view.debug { "on" } else { "off" })
-            }
-            Action::NextStamp => format!(
-                "Stamp: {} (])",
-                view.current_stamp().map_or("none", |s| s.name())
-            ),
-            Action::FixAccept => view
-                .fix
-                .as_ref()
-                .map_or("Accept".to_string(), |f| format!("Accept: {}", f.label)),
-            Action::FillMore => format!(
-                "More ({} of {})",
-                view.fill.shown().len(),
-                view.fill.total()
-            ),
-            Action::CycleHousing => {
-                format!("Housing: {}", housing_name(sim.world.housing()))
-            }
-            Action::Tool(_)
-            | Action::Pick(_)
-            | Action::Category(_)
-            | Action::Panel(_)
-            | Action::Hub(_)
-            | Action::Menu
-            | Action::CloseCard
-            | Action::SelectCitizen(_)
-            | Action::WorkCell(..)
-            | Action::WorkCellLower(..)
-            | Action::NewBurrow
-            | Action::ToggleAlert
-            | Action::CycleAlertLevel
-            | Action::ToggleAlertAuto
-            | Action::PickShelter(_)
-            | Action::PickBurrow(_)
-            | Action::PickPost(_)
-            | Action::PickCrime(_)
-            | Action::Appoint(..)
-            | Action::Dismiss(_)
-            | Action::Sentence(..)
-            | Action::TradeLot(..)
-            | Action::TradeClear
-            | Action::TradeAccept
-            | Action::RefuseDemand
-            | Action::ToggleBans
-            | Action::AutoLevel(..)
-            | Action::AutoPreset(_)
-            | Action::AutoSetArea(_)
-            | Action::AutoClearArea(_)
-            | Action::AutoAccept(_)
-            | Action::AutoReject(_)
-            | Action::AutoAcceptAll
-            | Action::AutoUndo(_)
-            | Action::CycleDifficulty
-            | Action::TogglePauseThreats
-            | Action::RemoveBurrow(_)
-            | Action::CycleBurrow(_)
-            | Action::District(_)
-            | Action::PriorityDown
-            | Action::PriorityUp
-            | Action::RotateStamp
-            | Action::MirrorStamp
-            | Action::FillFewer
-            | Action::FillMost
-            | Action::FillAccept
-            | Action::FillCancel
-            | Action::FixCancel
-            | Action::AssignRoom
-            | Action::MoreOrders
-            | Action::FewerOrders
-            | Action::ToggleAllowed
-            | Action::MoreKept
-            | Action::FewerKept
-            | Action::NextRecipe
-            | Action::Back
-            | Action::ToggleHelp
-            | Action::Reclaim
-            | Action::Goto(_)
-            | Action::QuickSave
-            | Action::QuickLoad
-            | Action::ToTitle
-            | Action::Page(_)
-            | Action::CycleOffer
-            | Action::CycleEnvoy
-            | Action::SendEnvoy
-            | Action::Declare(_)
-            | Action::MakePeace(_)
-            | Action::Terms(..)
-            | Action::CardTab(_)
-            | Action::ShopTab(_)
-            | Action::Shop(..)
-            | Action::PickLink(..)
-            | Action::Lever(..)
-            | Action::Piston(..)
-            | Action::Gate(_)
-            | Action::TrapReset(_)
-            | Action::OpenCage(..)
-            | Action::Engine(..)
-            | Action::Warehouse(..)
-            | Action::GiveRoom(..)
-            | Action::OpenBook(_)
-            | Action::History(_)
-            | Action::OpenSubject(_)
-            | Action::TakeBook(_)
-            | Action::ToggleCombatLog
-            | Action::AlertPause(_)
-            | Action::AlertShown(_)
-            | Action::Answer(..)
-            | Action::RingAnswer(_)
-            | Action::Pan(_)
-            | Action::PanAlt(_)
-            | Action::LevelKey(_)
-            | Action::LevelKeyAlt(_)
-            | Action::ZoomKeyIn
-            | Action::ZoomKeyOut
-            | Action::SpawnCitizen
-            | Action::KeysPage
-            | Action::Rebind(_)
-            | Action::KeysReset
-            | Action::KeysDfish
-            | Action::NextZoomStep
-            | Action::NextTrackpad
-            | Action::NextUiScale
-            | Action::NextNameTags
-            | Action::SetOverlay(_)
-            | Action::GoLevel(_)
-            | Action::ClearFilter
-            | Action::SetDifficulty(_)
-            | Action::PickOffer(_)
-            | Action::PickEnvoy(_)
-            | Action::ToggleNewsFilters
-            | Action::PrevZoomStep
-            | Action::PrevTrackpad
-            | Action::PrevUiScale
-            | Action::ClearHelpFilter
-            | Action::ClearBuildFind
-            | Action::Link(_) => continue,
+        let Some(s) = bar_label(&sim, &view, label.0) else {
+            continue;
         };
         if text.0 != s {
             text.0 = s;
@@ -1747,6 +1764,11 @@ pub(crate) fn hover_box(
     }
     if node.max_width != Val::Px(at.w) {
         node.max_width = Val::Px(at.w);
+    }
+    let tall = Val::Px(at.h + layout.hub.h + ui::shell::MARGIN);
+    if node.max_height != tall {
+        node.max_height = tall;
+        node.overflow = Overflow::clip_y();
     }
     for (slot, mut text, mut color, mut line_node) in &mut lines {
         let line = words.get(slot.0);
@@ -2032,10 +2054,13 @@ pub(crate) fn apply_ui_scale(
         return;
     };
     let mut want = view.feel.ui_factor();
-    if *screen.get() != Screen::Playing
-        && let Ok(window) = windows.single()
-    {
-        want = ui::screen::fit_scale(Vec2::new(window.width(), window.height()), want);
+    if let Ok(window) = windows.single() {
+        let size = Vec2::new(window.width(), window.height());
+        want = if *screen.get() == Screen::Playing {
+            ui::screen::play_scale(size, want)
+        } else {
+            ui::screen::fit_scale(size, want)
+        };
     }
     if scale.0 != want {
         scale.0 = want;

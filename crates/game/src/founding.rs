@@ -411,7 +411,7 @@ fn shown_button(commands: &mut Commands, tag: Pick, marker: impl Component, widt
     b
 }
 
-const FOUNDER_COLUMNS: [f32; 3] = [200.0, 50.0, 120.0];
+pub(crate) const FOUNDER_COLUMNS: [f32; 3] = [200.0, 50.0, 120.0];
 
 fn open(mut commands: Commands, chosen: Res<Chosen>) {
     let title = format!("Found a colony in {}", chosen.atlas.name);
