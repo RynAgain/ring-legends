@@ -138,16 +138,20 @@ pub(crate) fn hover_text(sim: &Sim, view: &View) -> String {
         return String::new();
     };
     let mut lines = phrases(&tile_text(world, view, p, tile));
-    lines.extend(stamp_reason(world, view, p));
+    lines.extend(place_reason(world, view, p));
     if view.debug {
         lines.push(format!("Debug: tile {}, {}, {}", p.x, p.y, p.z));
     }
     lines.join("\n")
 }
 
-/// Why the stamp being placed cannot build on the hovered tile, if the
-/// preview shows it red there.
-pub(crate) fn stamp_reason(world: &World, view: &View, p: Pos) -> Option<String> {
+/// Why the stamp or workshop being placed cannot build on the hovered
+/// tile, if the preview shows it red there.
+pub(crate) fn place_reason(world: &World, view: &View, p: Pos) -> Option<String> {
+    if let Tool::Build(Piece::Furniture(Furniture::Workshop(kind))) = view.tool {
+        let why = world.bench_misfit(p, kind)?;
+        return Some(format!("Workshop cannot go here: {why}"));
+    }
     if view.tool != Tool::Stamp {
         return None;
     }

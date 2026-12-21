@@ -3234,6 +3234,44 @@ mod tests {
     }
 
     #[test]
+    fn a_workshop_that_will_not_fit_says_why_and_one_that_fits_is_planned() {
+        let mut sim = world_sim();
+        let kind = WorkshopKind::Carpenter;
+        let tree = *sim
+            .world
+            .trees()
+            .keys()
+            .next()
+            .expect("the start has trees");
+        let mut view = test_view();
+        view.z = tree.z;
+        view.act(Action::Pick(Tool::Build(Piece::Furniture(
+            Furniture::Workshop(kind),
+        ))));
+        view.hover = Some(tree.offset(1, 0, 0));
+        let why = ui::map::hover_lines(&sim, &view).pop().expect("a line");
+        assert!(why.warn, "{why:?}");
+        assert!(why.text.starts_with("Workshop cannot go here: "), "{why:?}");
+        let area = Area::single(tree.offset(1, 0, 0));
+        sim.world.submit(view.command(area).unwrap());
+        sim.world.apply_pending();
+        assert!(sim.world.sites().get(&tree.offset(1, 0, 0)).is_none());
+        let open = sim
+            .world
+            .citizens()
+            .iter()
+            .map(|(_, c)| c.pos)
+            .flat_map(|c| (-6..=6).flat_map(move |d| (-6..=6).map(move |e| c.offset(d, e, 0))))
+            .find(|&p| sim.world.bench_misfit(p, kind).is_none())
+            .expect("an open spot near the founders");
+        view.hover = Some(open);
+        assert!(hud::place_reason(&sim.world, &view, open).is_none());
+        sim.world.submit(view.command(Area::single(open)).unwrap());
+        sim.world.apply_pending();
+        assert!(sim.world.sites().contains_key(&open), "the site is planned");
+    }
+
+    #[test]
     fn the_cart_and_warehouse_tools_are_picked_by_clicking() {
         let sim = world_sim();
         let at = sim.world.citizens().iter().next().unwrap().1.pos;

@@ -1273,7 +1273,12 @@ pub(crate) fn markers(
                 let (x1, y1) = render::tile_center(size, a.x.max(b.x), a.y.max(b.y));
                 transform.translation = Vec3::new((x0 + x1) / 2.0, (y0 + y1) / 2.0, 6.0);
                 sprite.custom_size = Some(Vec2::new((x1 - x0).abs() + t, (y0 - y1).abs() + t));
+                let misfit = view.drag_start.is_none()
+                    && view
+                        .hover
+                        .is_some_and(|p| hud::place_reason(&sim.world, &view, p).is_some());
                 let [r, g, b] = match view.tool {
+                    _ if misfit => [230, 60, 60],
                     Tool::Dig(kind) => render::dig_color(kind),
                     Tool::Prioritize | Tool::Activate => [230, 230, 240],
                     Tool::Stockpile(true) => [70, 120, 190],

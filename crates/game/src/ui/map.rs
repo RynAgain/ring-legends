@@ -71,7 +71,7 @@ pub(crate) fn hover_lines(sim: &Sim, view: &View) -> Vec<Line> {
             .unwrap_or_else(|| tile_lines(world, p, tile))
     };
     lines.truncate(3);
-    if let Some(why) = hud::stamp_reason(world, view, p) {
+    if let Some(why) = hud::place_reason(world, view, p) {
         lines.truncate(2);
         lines.push(line(why, true));
     }

@@ -540,15 +540,33 @@ impl World {
         kind.footprint(at)
             .into_iter()
             .filter(|&q| q != at)
-            .all(|q| {
-                self.site_ground(q, crate::Piece::Furniture(Furniture::Bed))
-                    && !self.furniture.contains_key(&q)
-                    && !self.mechs.contains_key(&q)
-                    && !self.sites.contains_key(&q)
-                    && !self.trees.contains_key(&q)
-                    && !self.farms.contains_key(&q)
-                    && self.planned_bench_over(q).is_none_or(|a| a == at)
-            })
+            .all(|q| self.bench_tile_misfit(at, q).is_none())
+    }
+
+    /// Why a `kind` bench cannot be planned with its work tile at `at`:
+    /// the first tile of its footprint that is not bare floor. `None`
+    /// when it fits.
+    pub fn bench_misfit(&self, at: Pos, kind: WorkshopKind) -> Option<&'static str> {
+        kind.footprint(at)
+            .into_iter()
+            .find_map(|q| self.bench_tile_misfit(at, q))
+    }
+
+    fn bench_tile_misfit(&self, at: Pos, q: Pos) -> Option<&'static str> {
+        if !self.site_ground(q, crate::Piece::Furniture(Furniture::Bed)) {
+            Some("Needs bare floor")
+        } else if self.trees.contains_key(&q) {
+            Some("A tree is in the way")
+        } else if self.farms.contains_key(&q) {
+            Some("A farm plot is in the way")
+        } else if self.furniture.contains_key(&q) || self.mechs.contains_key(&q) {
+            Some("Something is built in the way")
+        } else if self.sites.contains_key(&q) || self.planned_bench_over(q).is_some_and(|a| a != at)
+        {
+            Some("A plan is in the way")
+        } else {
+            None
+        }
     }
 
     /// Cancels the planned bench that would cover `p`.
@@ -1635,6 +1653,44 @@ mod tests {
         assert!(w.sites.contains_key(&p));
         w.drop_planned_bench_over(at(11, 6));
         assert!(w.sites.is_empty());
+    }
+
+    #[test]
+    fn a_bench_says_what_keeps_it_off_its_footprint() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        let kind = WorkshopKind::Carpenter;
+        let bench = Piece::Furniture(Furniture::Workshop(kind));
+        assert_eq!(w.bench_misfit(p, kind), None);
+        w.trees.insert(
+            at(11, 6),
+            super::super::trees::Tree {
+                growth: 0,
+                marked: false,
+                feller: None,
+            },
+        );
+        assert_eq!(w.bench_misfit(p, kind), Some("A tree is in the way"));
+        w.plan(crate::Area::single(p), bench);
+        assert!(w.sites.is_empty(), "the refused plan matches the reason");
+        w.trees.clear();
+        w.farms.insert(at(9, 4), Default::default());
+        assert_eq!(w.bench_misfit(p, kind), Some("A farm plot is in the way"));
+        w.farms.clear();
+        w.furniture.insert(at(9, 5), Furniture::Bed);
+        assert_eq!(
+            w.bench_misfit(p, kind),
+            Some("Something is built in the way")
+        );
+        w.furniture.clear();
+        assert_eq!(w.bench_misfit(at(0, 0), kind), Some("Needs bare floor"));
+        w.plan(crate::Area::single(p), bench);
+        assert!(w.sites.contains_key(&p));
+        assert_eq!(w.bench_misfit(p, kind), Some("A plan is in the way"));
+        assert_eq!(
+            w.bench_misfit(at(12, 5), kind),
+            Some("A plan is in the way")
+        );
     }
 
     #[test]
