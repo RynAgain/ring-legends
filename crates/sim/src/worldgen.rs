@@ -112,6 +112,7 @@ impl Worldgen {
         run.choose_laws();
         run.record_settling();
         run.crown_rulers();
+        run.atlas.claim_territory();
         run
     }
 
@@ -153,6 +154,7 @@ impl Worldgen {
         self.keep_order();
         let atlas = &mut self.atlas;
         crate::rule::scramble_ring(&mut atlas.people, &atlas.factions, &atlas.settlements);
+        atlas.claim_territory();
     }
 
     /// The order of master wizards: founded when there is none, and its
@@ -606,7 +608,10 @@ fn household_to_send(
         .into_iter()
         .filter(|&id| {
             let p = people.get(id);
-            p.stage(people.year) >= crate::LifeStage::Adult && !p.demon && p.partner.is_some()
+            p.stage(people.year) >= crate::LifeStage::Adult
+                && !p.demon
+                && p.partner.is_some()
+                && p.allegiance != Allegiance::Colony
         })
         .filter(|id| {
             people
@@ -620,7 +625,11 @@ fn household_to_send(
     }
     let head = couples[rng.range_i32(0, couples.len() as i32) as usize];
     let mut family = people.family(head);
-    family.retain(|&p| p != head && people.get(p).home != Home::Colony);
+    family.retain(|&p| {
+        p != head
+            && people.get(p).home != Home::Colony
+            && people.get(p).allegiance != Allegiance::Colony
+    });
     family.insert(0, head);
     Some(family)
 }

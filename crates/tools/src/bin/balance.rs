@@ -74,7 +74,12 @@ fn main() {
             let atlas = run.finish();
             let beasts = &atlas.people.lore.beasts;
             let slain = beasts.iter().filter(|b| b.slain.is_some()).count();
-            println!("  beasts {} (slain {slain})", beasts.len());
+            let above = beasts.iter().filter(|b| b.loose()).count();
+            println!(
+                "  beasts {} (above ground {above}, bound {}, slain {slain})",
+                beasts.len(),
+                beasts.len() - above
+            );
         }
     }
 }

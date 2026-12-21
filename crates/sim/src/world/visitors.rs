@@ -91,6 +91,7 @@ impl World {
             .lore
             .beasts
             .iter()
+            .filter(|b| b.loose())
             .any(|b| b.lair.0.abs_diff(sx).max(b.lair.1.abs_diff(sy)) <= BEAST_NEAR)
     }
 

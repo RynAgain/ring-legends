@@ -312,7 +312,7 @@ mod tests {
         }
         assert_eq!(
             out,
-            "Fine Year 0: The town of Thornheim was settled by Human folk of the Realm of \nPlain Year 122: Rodgunde Ashton of Thornheim became ruler of the Realm of Stei\nFine Year 5: The colony rose to a barony of the Realm of Steinfold.\nFine Year 1: Aeluysen Shaelimirae named Ysaraolei Oreyaossel a master wizard.\nGood Year 102: The town of Fuchsford was founded by Rodlinde Goldwald of Thor\n"
+            "Fine Year 120: The Realm of Steinfold finished a road from Thornheim to Linde\nPlain Year 234: Dawn Sword passed from Heinmara Rabebrook to their child Wolff\nFine Year 234: Hollow Sword passed from Heinmara Rabebrook to their child Wol\nFine Year 0: Hartfried Brucksmith of Thornheim was crowned ruler of the Realm\nGood Year 127: Wilmar Rabebrook of Thornheim became ruler of the Realm of Ste\n"
         );
     }
 

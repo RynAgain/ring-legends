@@ -2366,7 +2366,7 @@ mod artifacts_in_the_colony {
 
     #[test]
     fn a_strange_mood_comes_once_a_year_to_a_master_craftsman_and_no_one_else() {
-        let mut w = scene(2, 0);
+        let mut w = scene(1, 0);
         w.run_strange_moods();
         assert!(w.strange_mood().is_none(), "no craftsman of level 10");
         let cid = w.citizens.iter().next().map(|(id, _)| id).unwrap();

@@ -125,6 +125,7 @@ pub fn preview(atlas: &Atlas) -> Vec<u8> {
 /// and camp (light red) that stands.
 pub fn preview_settled(atlas: &Atlas) -> Vec<u8> {
     let mut out = preview(atlas);
+    tint_borders(atlas, &mut out);
     for road in &atlas.roads {
         let bridges = road.bridges(atlas);
         for &(x, y) in &road.cells {
@@ -153,6 +154,42 @@ pub fn preview_settled(atlas: &Atlas) -> Vec<u8> {
     }
     out
 }
+
+/// Realm land in each realm's colour, its edge stronger, so borders move
+/// as towns grow, fall and are taken.
+fn tint_borders(atlas: &Atlas, out: &mut [u8]) {
+    let size = atlas.size;
+    for y in 0..size {
+        for x in 0..size {
+            let Some(f) = atlas.owner_at(x, y) else {
+                continue;
+            };
+            if atlas.get(x, y).biome.is_water() {
+                continue;
+            }
+            let edge = [(0i32, -1i32), (0, 1), (-1, 0), (1, 0)]
+                .iter()
+                .any(|&(dx, dy)| {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    nx < 0
+                        || ny < 0
+                        || nx >= size as i32
+                        || ny >= size as i32
+                        || atlas.owner_at(nx as u32, ny as u32) != Some(f)
+                });
+            let share = if edge { BORDER_SHARE } else { LAND_SHARE };
+            let tint = crate::sitemap::faction_color(f);
+            let at = (y * size + x) as usize * 4;
+            for (c, t) in out[at..at + 3].iter_mut().zip(tint) {
+                *c = (f32::from(*c) * (1.0 - share) + f32::from(t) * share) as u8;
+            }
+        }
+    }
+}
+
+/// How much of a realm's colour its land and its border take.
+const LAND_SHARE: f32 = 0.25;
+const BORDER_SHARE: f32 = 0.8;
 
 pub fn describe(region: &Region) -> String {
     let mut name = region.biome.name().to_owned();

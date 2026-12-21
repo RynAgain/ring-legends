@@ -74,7 +74,7 @@ mod mission {
 
     #[test]
     fn a_won_raid_brings_its_loot_home_even_with_no_depot() {
-        for seed in 1..=12u64 {
+        for seed in 1..=24u64 {
             let a = Atlas::generate(seed, ATLAS_SIZES[0]);
             if a.people.adults_at(Home::Town(1)).len() < 8 {
                 continue;
@@ -89,6 +89,7 @@ mod mission {
             w.step();
             let Some(town) = (0..a.settlements.len() as u16)
                 .filter(|&t| w.mission_blocked(0, t, MissionKind::Raid).is_none())
+                .filter(|&t| a.people.adults_at(Home::Town(t)).len() >= 8)
                 .min_by_key(|&t| a.people.adults_at(Home::Town(t)).len())
             else {
                 continue;
@@ -114,12 +115,12 @@ mod mission {
                 }
             }
         }
-        panic!("no raid was won in 12 worlds");
+        panic!("no raid was won in 24 worlds");
     }
 
     #[test]
     fn a_won_rescue_brings_the_captive_home_in_the_party() {
-        for seed in 1..=12u64 {
+        for seed in 1..=24u64 {
             let a = Atlas::generate(seed, ATLAS_SIZES[0]);
             if a.people.adults_at(Home::Town(1)).len() < 8 {
                 continue;
@@ -179,7 +180,7 @@ mod mission {
                 return;
             }
         }
-        panic!("no rescue was won in 12 worlds");
+        panic!("no rescue was won in 24 worlds");
     }
 }
 

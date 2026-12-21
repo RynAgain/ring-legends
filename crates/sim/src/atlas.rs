@@ -127,6 +127,10 @@ pub struct Atlas {
     /// by index). Land seed only.
     pub ley_nodes: Vec<crate::ley::LeyNode>,
     pub ley_lines: Vec<[u32; 2]>,
+    /// Who holds each region, row by row; empty until history has run a
+    /// year (see `territory.rs`).
+    #[serde(default)]
+    pub territory: Vec<Option<crate::FactionId>>,
 }
 
 /// What a site to settle offers, from its region and the ones around it.
@@ -164,6 +168,7 @@ impl Atlas {
         for f in &self.factions {
             f.towns.hash(&mut h);
         }
+        self.territory.hash(&mut h);
         for r in &self.roads {
             (r.from, r.to, r.year).hash(&mut h);
             r.cells.hash(&mut h);
@@ -241,6 +246,7 @@ impl Atlas {
             roads: Vec::new(),
             ley_nodes,
             ley_lines,
+            territory: Vec::new(),
         };
         let mut towns = place_towns(&atlas);
         let (mut factions, relations) = form_factions(seed, &mut towns);

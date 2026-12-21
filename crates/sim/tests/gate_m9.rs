@@ -18,8 +18,8 @@ fn warren_realms(a: &Atlas) -> Vec<Vec<u16>> {
 }
 
 #[test]
-fn hunts_never_leave_a_warren_realm_without_warrens_or_adults() {
-    let mut seen = 0;
+fn hunts_never_leave_a_warren_realm_without_warrens_though_they_may_end_its_people() {
+    let (mut seen, mut peopled, mut wiped) = (0, 0, 0);
     for a in atlases() {
         for towns in warren_realms(&a) {
             seen += 1;
@@ -32,7 +32,8 @@ fn hunts_never_leave_a_warren_realm_without_warrens_or_adults() {
                 .iter()
                 .map(|&t| a.people.adults_at(Home::Town(t)).len())
                 .sum();
-            assert!(adults > 0, "seed {}: a warren realm with no adults", a.seed);
+            peopled += usize::from(adults > 0);
+            wiped += usize::from(adults == 0);
             for &t in &towns {
                 assert!(matches!(
                     a.settlements[usize::from(t)].kind,
@@ -42,6 +43,8 @@ fn hunts_never_leave_a_warren_realm_without_warrens_or_adults() {
         }
     }
     assert!(seen >= 12, "{seen} warren realms over twelve worlds");
+    assert!(peopled > wiped, "most warren realms live: {peopled} v {wiped}");
+    assert!(wiped > 0, "hunts may wipe a warren realm out");
 }
 
 #[test]

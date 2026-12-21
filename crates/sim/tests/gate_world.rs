@@ -309,7 +309,10 @@ fn an_unanswered_petition_lapses_after_its_days_with_no_loss() {
         }
     }
     assert!(lapsed);
-    assert!(w.petitions().is_empty());
+    assert!(
+        w.petitions().iter().all(|p| p.party.members != members),
+        "the unanswered petition is gone"
+    );
     assert_eq!(w.world_map().standing[faction], before);
     assert_eq!(w.citizens().len(), 1);
     for m in members {

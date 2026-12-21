@@ -288,7 +288,45 @@ impl World {
     /// and then a forgotten beast.
     pub(super) fn cavern_opened(&mut self, layer: usize, at: Pos) {
         self.wake_fauna(layer, at);
+        self.free_bound_beasts(layer);
         self.wake_forgotten_beast();
+    }
+
+    /// Digging down to cavern `layer` lets out the bound megabeasts whose
+    /// lairs lie in reach of the site; the first comes at once.
+    fn free_bound_beasts(&mut self, layer: usize) {
+        let site = self.world_map.site;
+        let year = self.people.year;
+        let freed: Vec<u16> = (0..self.people.lore.beasts.len() as u16)
+            .filter(|&i| {
+                let b = &self.people.lore.beasts[usize::from(i)];
+                b.freed_by(layer, cells_apart(b.lair, site))
+            })
+            .collect();
+        for &beast in &freed {
+            self.people.lore.beasts[usize::from(beast)].freed = Some(year);
+            self.chronicle(Happened::BeastFreed { beast });
+        }
+        if let Some(&beast) = freed.first() {
+            self.beast_comes(beast);
+        }
+    }
+
+    /// The megabeast `beast` comes to the colony from its lair, if the
+    /// director allows.
+    fn beast_comes(&mut self, beast: u16) {
+        let b = &self.people.lore.beasts[usize::from(beast)];
+        let (title, kind, lair) = (b.title(), b.kind, b.lair);
+        let Some(at) = self.entry(lair) else {
+            return;
+        };
+        let spend = Spend::Beast(kind.def().menace);
+        if !self.director_allows(spend, None) {
+            return;
+        }
+        self.director_spend(spend, None);
+        self.add_monster(Monster::megabeast(beast, title, kind, at, self.tick));
+        self.events.push(Event::BeastComes { at });
     }
 
     /// One to three small creatures on the cavern floor around `at`.
@@ -402,22 +440,14 @@ impl World {
             .beasts
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.slain.is_none() && cells_apart(b.lair, site) <= BEAST_REACH)
+            .filter(|(_, b)| {
+                b.slain.is_none() && b.loose() && cells_apart(b.lair, site) <= BEAST_REACH
+            })
             .find(|(_, b)| rng.chance(ARRIVE_ODDS * lure * f32::from(b.kind.def().menace) / 10.0))
-            .map(|(i, b)| (i as u16, b.title(), b.kind, b.lair));
-        let Some((beast, title, kind, lair)) = coming else {
-            return;
-        };
-        let Some(at) = self.entry(lair) else {
-            return;
-        };
-        let spend = Spend::Beast(kind.def().menace);
-        if !self.director_allows(spend, None) {
-            return;
+            .map(|(i, _)| i as u16);
+        if let Some(beast) = coming {
+            self.beast_comes(beast);
         }
-        self.director_spend(spend, None);
-        self.add_monster(Monster::megabeast(beast, title, kind, at, self.tick));
-        self.events.push(Event::BeastComes { at });
     }
 
     fn colony_holds_artifact(&self) -> bool {
