@@ -10,7 +10,7 @@ use crate::ui::theme::Size;
 use crate::{Screen, button_color, worlds};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use sim::{Atlas, Worldgen, plain};
+use sim::{Atlas, Folk, GRAPHED_FOLK, Worldgen, plain};
 
 /// Years the history runs for each second of watching at the slowest
 /// speed: 250 years in ten minutes.
@@ -37,12 +37,18 @@ pub struct Watching {
     dirty: bool,
     /// `Atlas::map_stamp` of the map as last drawn.
     drawn: Option<u64>,
+    /// Living people of each of `GRAPHED_FOLK` at the start of each year
+    /// run so far, year 0 first.
+    pub counts: Vec<[u32; 5]>,
 }
 
 impl Watching {
     pub fn new(land: Atlas, history_seed: u64, length: i32) -> Watching {
+        let run = Worldgen::start(land, history_seed);
+        let counts = vec![run.atlas().people.living_by_folk()];
         Watching {
-            run: Worldgen::start(land, history_seed),
+            run,
+            counts,
             length,
             paused: false,
             speed: 0,
@@ -93,6 +99,7 @@ impl Watching {
         let mut ran = 0;
         while self.owed >= 1.0 && !self.done() && ran < MOST_PER_FRAME {
             self.run.step();
+            self.counts.push(self.run.atlas().people.living_by_folk());
             self.owed -= 1.0;
             ran += 1;
         }
@@ -162,12 +169,55 @@ struct Fill;
 enum Label {
     Year,
     Events,
+    Folk(usize),
     Pause,
     Speed,
 }
 
 #[derive(Component)]
 struct Status;
+
+#[derive(Component)]
+struct GraphShown(Handle<Image>);
+
+/// Width and height of the population graph in pixels.
+const GRAPH_W: u32 = 320;
+const GRAPH_H: u32 = 100;
+/// The line of each of `GRAPHED_FOLK` on the graph.
+const FOLK_COLORS: [[u8; 3]; 5] = [
+    [235, 235, 235],
+    [230, 150, 50],
+    [90, 210, 120],
+    [170, 110, 220],
+    [230, 60, 60],
+];
+
+/// A line graph of each folk's living people by year, one pixel column
+/// per step of `GRAPH_W` across the years so far; the tallest line
+/// reaches the top.
+pub fn population_graph(counts: &[[u32; 5]]) -> Vec<u8> {
+    let (w, h) = (GRAPH_W as usize, GRAPH_H as usize);
+    let mut out = [20u8, 20, 24, 255].repeat(w * h);
+    let most = counts.iter().flatten().copied().max().unwrap_or(0).max(1) as usize;
+    let last = counts.len().saturating_sub(1);
+    for x in 0..w {
+        let at = if last == 0 { 0 } else { x * last / (w - 1) };
+        let Some(row) = counts.get(at) else {
+            break;
+        };
+        for (i, &n) in row.iter().enumerate() {
+            let y = h - 1 - n as usize * (h - 1) / most;
+            let p = (y * w + x) * 4;
+            out[p..p + 3].copy_from_slice(&FOLK_COLORS[i]);
+        }
+    }
+    out
+}
+
+/// "Men 120" for a legend entry.
+fn folk_legend(folk: Folk, n: u32) -> String {
+    format!("{} {n}", folk.name())
+}
 
 pub fn plugin(app: &mut App) {
     app.add_systems(OnEnter(Screen::Watch), open)
@@ -239,6 +289,42 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>, run: Res<Watc
         .despawn_children()
         .with_child((screen::label("Pause", Size::Heading.px()), Label::Pause));
     let buttons = screen::line(&mut commands, 8.0, &[pause, slower, faster]);
+    let mut graph_image = bevy::image::Image::new(
+        bevy::render::render_resource::Extent3d {
+            width: GRAPH_W,
+            height: GRAPH_H,
+            depth_or_array_layers: 1,
+        },
+        bevy::render::render_resource::TextureDimension::D2,
+        population_graph(&run.counts),
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD | bevy::asset::RenderAssetUsages::MAIN_WORLD,
+    );
+    graph_image.sampler = bevy::image::ImageSampler::nearest();
+    let graph_handle = images.add(graph_image);
+    let graph = commands
+        .spawn((
+            Node {
+                width: Val::Px(GRAPH_W as f32),
+                height: Val::Px(GRAPH_H as f32),
+                ..default()
+            },
+            ImageNode::new(graph_handle.clone()),
+            GraphShown(graph_handle),
+        ))
+        .id();
+    let legend: Vec<Entity> = GRAPHED_FOLK
+        .iter()
+        .enumerate()
+        .map(|(i, _)| {
+            let c = FOLK_COLORS[i];
+            commands
+                .spawn((text(""), Label::Folk(i)))
+                .insert(TextColor(Color::srgb_u8(c[0], c[1], c[2])))
+                .id()
+        })
+        .collect();
+    let legend = screen::line(&mut commands, 10.0, &legend);
     let year = commands
         .spawn((screen::label("", Size::Title.px()), Label::Year))
         .id();
@@ -248,7 +334,7 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>, run: Res<Watc
     screen::fill(
         &mut commands,
         slots.form,
-        &[year, speed, buttons, status, events],
+        &[year, speed, buttons, graph, legend, status, events],
     );
     screen::fill(&mut commands, slots.primary, &[use_now]);
     screen::fill(&mut commands, slots.back, &[back]);
@@ -309,6 +395,7 @@ fn redraw(
     mut run: ResMut<Watching>,
     mut images: ResMut<Assets<Image>>,
     map: Query<&MapShown>,
+    graph: Query<&GraphShown>,
     mut fill: Query<&mut Node, With<Fill>>,
     mut labels: Query<(&mut Text, &Label)>,
 ) {
@@ -326,6 +413,16 @@ fn redraw(
                 if let Some(mut image) = images.get_mut(&shown.0) {
                     image.data = Some(preview_settled(run.atlas()));
                 }
+            }
+        }
+        for shown in &graph {
+            if let Some(mut image) = images.get_mut(&shown.0) {
+                image.data = Some(population_graph(&run.counts));
+            }
+        }
+        if let Some(now) = run.counts.last() {
+            for (i, &folk) in GRAPHED_FOLK.iter().enumerate() {
+                say(Label::Folk(i), folk_legend(folk, now[i]));
             }
         }
         for mut node in &mut fill {
@@ -370,6 +467,91 @@ mod tests {
 
     fn watching() -> Watching {
         Watching::new(Atlas::generate_land(3, 65), 9, 125)
+    }
+
+    #[test]
+    fn the_population_graph_follows_each_folk_and_the_run_keeps_counts_by_year() {
+        let mut w = watching();
+        assert_eq!(w.counts.len(), 1, "year 0 is the first sample");
+        let step = 1.01 / (YEARS_PER_SECOND * SPEEDS[w.speed] as f32);
+        for _ in 0..30 {
+            w.advance(step);
+        }
+        assert_eq!(w.counts.len(), w.year() as usize + 1);
+        assert_eq!(
+            w.counts.last().copied(),
+            Some(w.atlas().people.living_by_folk())
+        );
+        let pixel = |g: &[u8], x: usize, y: usize| {
+            let i = (y * GRAPH_W as usize + x) * 4;
+            [g[i], g[i + 1], g[i + 2]]
+        };
+        let g = population_graph(&[[10, 0, 0, 0, 5], [20, 0, 0, 0, 0]]);
+        assert_eq!(g.len(), (GRAPH_W * GRAPH_H * 4) as usize);
+        let (right, top, floor) = (GRAPH_W as usize - 1, 0, GRAPH_H as usize - 1);
+        assert_eq!(
+            pixel(&g, right, top),
+            FOLK_COLORS[0],
+            "the tallest reaches the top"
+        );
+        assert_eq!(
+            pixel(&g, 0, floor - floor / 2),
+            FOLK_COLORS[0],
+            "men start at half"
+        );
+        assert_eq!(pixel(&g, 0, floor - floor / 4), FOLK_COLORS[4]);
+        assert_eq!(
+            pixel(&g, right, floor),
+            FOLK_COLORS[4],
+            "goblins fall to the floor"
+        );
+        assert_eq!(pixel(&g, 3, 3), [20, 20, 24], "empty ground is dark");
+        assert_eq!(population_graph(&[]).len(), g.len());
+        assert_eq!(
+            folk_legend(Folk::Men, 12),
+            format!("{} 12", Folk::Men.name())
+        );
+    }
+
+    #[test]
+    fn the_watched_map_tints_each_realms_land_and_its_border() {
+        let mut w = watching();
+        for _ in 0..20 {
+            w.advance(10.0);
+        }
+        let atlas = w.atlas();
+        let plain = crate::newworld::preview(atlas);
+        let shown = preview_settled(atlas);
+        let size = atlas.size;
+        let (mut tinted, mut edges) = (0, 0);
+        for y in 1..size - 1 {
+            for x in 1..size - 1 {
+                let i = ((y * size + x) * 4) as usize;
+                let on_road = atlas.roads.iter().any(|r| r.cells.contains(&(x, y)));
+                let town = atlas.settlements.iter().any(|s| (s.x, s.y) == (x, y));
+                if on_road || town {
+                    continue;
+                }
+                let owner = atlas.owner_at(x, y);
+                let land = !atlas.get(x, y).biome.is_water();
+                if owner.is_none() || !land {
+                    assert_eq!(plain[i..i + 3], shown[i..i + 3], "unclaimed or sea is bare");
+                    continue;
+                }
+                tinted += 1;
+                assert_ne!(plain[i..i + 3], shown[i..i + 3]);
+                if atlas.owner_at(x + 1, y) != owner {
+                    edges += 1;
+                    let f = crate::sitemap::faction_color(owner.unwrap());
+                    let d = |a: u8, b: u8| a.abs_diff(b);
+                    assert!(
+                        (0..3).all(|c| d(shown[i + c], f[c]) <= d(plain[i + c], f[c])),
+                        "a border sits nearer the realm colour"
+                    );
+                }
+            }
+        }
+        assert!(tinted > 0 && edges > 0);
     }
 
     #[test]

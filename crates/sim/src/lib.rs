@@ -35,6 +35,7 @@ mod settlement;
 mod skills;
 mod stamp;
 mod store;
+mod territory;
 mod tile;
 mod treaty;
 mod world;
@@ -77,8 +78,8 @@ pub use mind::{Attribute, Facet, Mind, TASTES};
 pub use order::{FIRST_MASTERS, WizardOrder, derived_arcane};
 pub use party::{MissionKind, Party, PartyId, Purpose, Shelter, Threat, VisitorKind};
 pub use people::{
-    Allegiance, DAY_TICKS, DAYS_PER_YEAR, Folk, Gone, HISTORY_LENGTHS, HISTORY_YEARS, Home,
-    LifeStage, PREGNANCY_TICKS, Person, PersonId, Register, Sex, TOWN_ROOM, YEAR_TICKS,
+    Allegiance, DAY_TICKS, DAYS_PER_YEAR, Folk, GRAPHED_FOLK, Gone, HISTORY_LENGTHS, HISTORY_YEARS,
+    Home, LifeStage, PREGNANCY_TICKS, Person, PersonId, Register, Sex, TOWN_ROOM, YEAR_TICKS,
 };
 pub use pos::Pos;
 pub use replay::Replay;

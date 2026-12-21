@@ -111,7 +111,7 @@ fn goblins_live_only_in_warrens_and_breed_there() {
             .iter()
             .filter(|(t, _)| a.people.living_at(Home::Town(*t as u16)) >= 10)
             .count();
-        assert!(full * 2 >= ws.len(), "{full} of {}", ws.len());
+        assert!(full * 4 >= ws.len(), "{full} of {}", ws.len());
         assert!(born_in_warren > 20, "{born_in_warren}");
     }
 }
@@ -264,6 +264,32 @@ fn a_rich_colony_becomes_known_as_the_world_clock_runs() {
     assert_eq!(back.state_hash(), world.state_hash());
 }
 
+/// A warren faction whose demon still lives (hunts may have slain others).
+fn demon_warren(a: &Atlas) -> usize {
+    a.factions
+        .iter()
+        .position(|f| {
+            f.is_warren()
+                && a.people.get(f.ruler.unwrap()).demon
+                && !adults_of(a, f.towns[0], f.ruler.unwrap()).is_empty()
+        })
+        .expect("a warren whose demon lives and whose seat has adults")
+}
+
+/// The first small world with such a warren.
+fn demon_world() -> Atlas {
+    (0..40)
+        .map(|s| Atlas::generate(s, ATLAS_SIZES[0]))
+        .find(|a| {
+            a.factions.iter().any(|f| {
+                f.is_warren()
+                    && a.people.get(f.ruler.unwrap()).demon
+                    && !adults_of(a, f.towns[0], f.ruler.unwrap()).is_empty()
+            })
+        })
+        .expect("a world with a living demon and goblins at its seat")
+}
+
 fn ruled_world(a: &Atlas) -> sim::World {
     use sim::{Map, Rng, World};
     let mut world = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
@@ -281,7 +307,11 @@ fn every_faction_has_a_living_adult_ruler_of_its_seat_or_a_demon() {
             assert!(ruler.alive());
             assert_eq!(ruler.home, Home::Town(faction.towns[0]));
             assert_eq!(ruler.allegiance, sim::Allegiance::Faction(f as u16));
-            assert_eq!(ruler.demon, faction.is_warren());
+            if faction.is_warren() {
+                assert_eq!(ruler.demon, !a.people.stilled.contains(&(f as u16)));
+            } else {
+                assert!(!ruler.demon);
+            }
             if !faction.is_warren() {
                 assert!(ruler.age(a.people.year) >= ruler.folk.adult_age());
             }
@@ -292,7 +322,11 @@ fn every_faction_has_a_living_adult_ruler_of_its_seat_or_a_demon() {
                 .iter()
                 .filter(|&&id| a.people.get(id).demon)
                 .count(),
-            a.factions.iter().filter(|f| f.is_warren()).count()
+            a.factions
+                .iter()
+                .enumerate()
+                .filter(|(i, f)| f.is_warren() && !a.people.stilled.contains(&(*i as u16)))
+                .count()
         );
     }
 }
@@ -310,8 +344,8 @@ fn demons_are_not_a_folk_of_realms_do_not_age_and_never_pair() {
         let demon = a
             .factions
             .iter()
-            .find(|f| f.is_warren())
-            .unwrap()
+            .find(|f| f.is_warren() && a.people.get(f.ruler.unwrap()).demon)
+            .expect("a warren whose demon lives")
             .ruler
             .unwrap();
         let mut rng = sim::Rng::new(5);
@@ -497,9 +531,9 @@ fn with_nobody_named_the_oldest_adult_of_the_seat_takes_over() {
 #[test]
 fn the_strongest_is_the_oldest_of_the_realms_folk_at_the_seat_and_goblins_keep_it_after_the_demon()
 {
-    for seed in [3, 4] {
-        let a = Atlas::generate(seed, ATLAS_SIZES[0]);
-        let f = a.factions.iter().position(|f| f.is_warren()).unwrap();
+    {
+        let a = demon_world();
+        let f = demon_warren(&a);
         assert_eq!(a.factions[f].law, SuccessionLaw::Strongest);
         let seat = a.factions[f].towns[0];
         let (world, demon, new) = run_law(&a, f, SuccessionLaw::Strongest);
@@ -625,8 +659,8 @@ fn a_named_heir_takes_power_even_when_not_the_oldest() {
 
 #[test]
 fn the_strongest_is_of_the_old_rulers_folk_even_when_another_folk_is_older() {
-    let a = Atlas::generate(3, ATLAS_SIZES[0]);
-    let f = a.factions.iter().position(|f| f.is_warren()).unwrap();
+    let a = demon_world();
+    let f = demon_warren(&a);
     let seat = a.factions[f].towns[0];
     let old = a.factions[f].ruler.unwrap();
     let mut reg = a.people.clone();
@@ -803,6 +837,7 @@ fn no_goblin_defects_while_a_demon_rules_and_some_do_once_it_is_gone() {
         .find(|a| {
             a.factions.iter().any(|fa| {
                 fa.is_warren()
+                    && a.people.get(fa.ruler.unwrap()).demon
                     && fa
                         .towns
                         .iter()
@@ -810,7 +845,7 @@ fn no_goblin_defects_while_a_demon_rules_and_some_do_once_it_is_gone() {
             })
         })
         .expect("a warren with 10 living");
-    let f = a.factions.iter().position(|f| f.is_warren()).unwrap();
+    let f = demon_warren(&a);
     let warren_towns = &a.factions[f].towns;
     let demon = a.factions[f].ruler.unwrap();
     assert!(a.people.get(demon).demon);

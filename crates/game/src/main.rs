@@ -4397,7 +4397,22 @@ mod tests {
 
     #[test]
     fn workers_list_the_unassigned_first_each_best_crafter_first() {
-        let mut sim = world_sim_seeded(1);
+        // Founders' skills come from history, so take the first world whose
+        // founders differ in crafting rather than pin one seed.
+        let crafting = |sim: &Sim| -> Vec<u8> {
+            sim.world
+                .citizens()
+                .iter()
+                .map(|(_, c)| c.skills.level(Labors::CRAFTING))
+                .collect()
+        };
+        let mut sim = (1..20)
+            .map(world_sim_seeded)
+            .find(|sim| {
+                let l = crafting(sim);
+                l.len() >= 4 && l.iter().min() != l.iter().max()
+            })
+            .expect("a world whose founders differ in crafting");
         let a = place_shop(&mut sim, WorkshopKind::Stonecutter);
         let b = place_shop(&mut sim, WorkshopKind::Forge);
         let level = |sim: &Sim, id| {

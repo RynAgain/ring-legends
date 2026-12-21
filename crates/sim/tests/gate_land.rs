@@ -717,7 +717,7 @@ fn megabeasts_are_few_far_from_towns_and_each_other_and_at_home_in_their_lairs()
         let beasts = &atlas.people.lore.beasts;
         assert_eq!(*beasts, again.people.lore.beasts);
         // A slot whose year finds no room for a lair wakes nothing.
-        assert!(beasts.len() <= 6, "{} beasts", beasts.len());
+        assert!(beasts.len() <= 4, "{} beasts", beasts.len());
         total += beasts.len();
         let old: Vec<u16> = atlas
             .people
@@ -731,18 +731,23 @@ fn megabeasts_are_few_far_from_towns_and_each_other_and_at_home_in_their_lairs()
             .collect();
         let dist = |a: (u32, u32), b: (u32, u32)| a.0.abs_diff(b.0).max(a.1.abs_diff(b.1));
         for (i, b) in beasts.iter().enumerate() {
-            assert!(
-                b.kind
-                    .def()
-                    .lairs
-                    .contains(&atlas.get(b.lair.0, b.lair.1).biome)
-            );
-            for &p in &old {
-                let s = &atlas.settlements[usize::from(p)];
-                assert!(dist(b.lair, (s.x, s.y)) >= 10, "{} near a town", b.name);
+            // Bound beasts lie under any ground; only the roaming one keeps
+            // to its biome and away from towns.
+            if b.loose() {
+                assert!(
+                    b.kind
+                        .def()
+                        .lairs
+                        .contains(&atlas.get(b.lair.0, b.lair.1).biome)
+                );
+                for &p in &old {
+                    let s = &atlas.settlements[usize::from(p)];
+                    assert!(dist(b.lair, (s.x, s.y)) >= 10, "{} near a town", b.name);
+                }
             }
             for other in &beasts[i + 1..] {
-                assert!(dist(b.lair, other.lair) >= 10);
+                let apart = if b.loose() && other.loose() { 10 } else { 6 };
+                assert!(dist(b.lair, other.lair) >= apart);
                 assert_ne!(b.name, other.name);
             }
         }

@@ -133,6 +133,7 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::PlaceLearned { .. } => Group::Works,
         Happened::BeastWoke { .. }
         | Happened::BeastRavaged { .. }
+        | Happened::BeastFreed { .. }
         | Happened::BeastSlain { .. } => Group::Beasts,
         Happened::Settled { .. }
         | Happened::Founded { .. }
@@ -707,9 +708,15 @@ fn beast_head(names: &Names, id: u16) -> Vec<Row> {
     vec![
         heading(b.title()),
         vec![plain(format!(
-            "A {}, woke in year {} in the wilds near {}, {}. It has killed {}.",
+            "A {}, {} in year {} {} {}, {}. It has killed {}.",
             b.kind.def().name.to_lowercase(),
+            if b.layer == 0 { "woke" } else { "was bound" },
             b.woke,
+            if b.layer == 0 {
+                "in the wilds near"
+            } else {
+                "in a cavern under"
+            },
             b.lair.0,
             b.lair.1,
             b.kills

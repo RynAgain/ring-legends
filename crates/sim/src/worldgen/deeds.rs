@@ -27,7 +27,11 @@ const HUNT_YEARS: i32 = 4;
 /// Realms rally this many times their numbers against a warren.
 const HUNTERS_RALLY: (usize, usize) = (5, 2);
 /// A warren realm with fewer adults than this is left alone.
-const HUNT_SPARES: usize = 36;
+/// Adults below which a hunt leaves a warren be, so a last handful is not
+/// chased down by the hunt itself (a battle may still wipe one out).
+const HUNT_SPARES: usize = 24;
+/// Odds a decisive hunt that takes a warren's seat kills its demon king.
+const DEMON_SLAIN_ODDS: f32 = 0.08;
 /// Years a ruin lies empty before anyone comes back.
 const RUIN_WAIT: i32 = 8;
 const MOST_GRUDGES: usize = 64;
@@ -408,8 +412,8 @@ fn is_warren_realm(atlas: &Realms, realm: FactionId) -> bool {
     atlas.factions[usize::from(realm)].is_warren()
 }
 
-/// Whether a warren realm is so few that a hunt would only finish it: the
-/// others keep goblins in check, they do not wipe them out.
+/// Whether a warren realm is down to its last few: no new hunt is raised
+/// against it.
 fn warren_is_spent(atlas: &Realms, realm: FactionId) -> bool {
     let adults: usize = atlas.factions[usize::from(realm)]
         .towns
@@ -437,7 +441,13 @@ const KEEP_ADULTS: usize = 4;
 
 /// `n` adults of `pool` who are neither rulers nor demons, picked at random,
 /// never leaving fewer than `KEEP_ADULTS` of the pool alive.
-fn pick_dead(atlas: &Realms, rng: &mut Rng, pool: &[PersonId], n: usize) -> Vec<PersonId> {
+fn pick_dead(
+    atlas: &Realms,
+    rng: &mut Rng,
+    pool: &[PersonId],
+    n: usize,
+    keep: usize,
+) -> Vec<PersonId> {
     let mut left: Vec<PersonId> = pool
         .iter()
         .copied()
@@ -445,7 +455,7 @@ fn pick_dead(atlas: &Realms, rng: &mut Rng, pool: &[PersonId], n: usize) -> Vec<
             !atlas.people.get(p).demon && !is_ruler(atlas, p) && !in_colony(atlas.people, p)
         })
         .collect();
-    let n = n.min(left.len().saturating_sub(KEEP_ADULTS));
+    let n = n.min(left.len().saturating_sub(keep));
     let mut out = Vec::new();
     while out.len() < n {
         out.push(left.swap_remove(rng.range_i32(0, left.len() as i32) as usize));
@@ -546,10 +556,19 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
     } else {
         lost_n
     };
-    let mut dead = pick_dead(atlas, rng, losers, lost_n.clamp(1, lost_most));
-    dead.extend(pick_dead(atlas, rng, winners, won_n.min(6)));
-    let ruler = ruler_of(atlas, lost_realm).filter(|&r| !atlas.people.get(r).demon);
-    let slain = ruler.filter(|_| lost_seat && rng.chance(0.08));
+    let keep = if hunted { 1 } else { KEEP_ADULTS };
+    let mut dead = pick_dead(atlas, rng, losers, lost_n.clamp(1, lost_most), keep);
+    dead.extend(pick_dead(atlas, rng, winners, won_n.min(6), KEEP_ADULTS));
+    let ruler = ruler_of(atlas, lost_realm).filter(|&r| !in_colony(atlas.people, r));
+    let demon_ruler = ruler.is_some_and(|r| atlas.people.get(r).demon);
+    let odds = if !demon_ruler {
+        0.08
+    } else if hunted && won && result.decisive {
+        DEMON_SLAIN_ODDS
+    } else {
+        0.0
+    };
+    let slain = ruler.filter(|_| lost_seat && odds > 0.0 && rng.chance(odds));
     mourn(atlas, &dead, lost_realm, won_realm);
     for &p in dead.iter().chain(slain.iter()) {
         atlas.people.end(p, Gone::Died);
@@ -962,9 +981,27 @@ pub(crate) const BEAST_REACH: u32 = 20;
 /// Yearly odds that a beast of menace 10 falls on a place.
 const RAVAGE_ODDS: f32 = 0.03;
 
-fn beast_slots(atlas: &Atlas) -> u32 {
-    (atlas.size * atlas.size / 1500).clamp(2, 6)
+/// Beasts a world holds: most lie bound in caverns.
+pub(crate) fn beast_slots(atlas: &Atlas) -> u32 {
+    match atlas.size {
+        0..=99 => 4,
+        100..=199 => 8,
+        _ => 12,
+    }
 }
+
+/// The first slots roam the surface; the rest lie bound in caverns. A
+/// handful above ground, however big the world.
+pub(crate) fn surface_slots(atlas: &Atlas) -> u32 {
+    match atlas.size {
+        0..=99 => 1,
+        100..=199 => 2,
+        _ => 3,
+    }
+}
+
+/// Regions a bound beast's lair keeps from another's.
+const CAGE_SPACE: u32 = 6;
 
 pub(crate) fn cells_apart(a: (u32, u32), b: (u32, u32)) -> u32 {
     a.0.abs_diff(b.0).max(a.1.abs_diff(b.1))
@@ -981,7 +1018,12 @@ fn wake_beasts(atlas: &mut Atlas) {
         }
         let mut rng = Rng::mixed(slot_hash);
         let kind = BeastKind::ALL[rng.range_i32(0, BeastKind::ALL.len() as i32) as usize];
-        let Some(lair) = find_lair(atlas, &mut rng, kind) else {
+        let layer = if slot < surface_slots(atlas) {
+            0
+        } else {
+            rng.range_i32(2, 4) as u8
+        };
+        let Some(lair) = find_lair(atlas, &mut rng, kind, layer) else {
             continue;
         };
         let start = rng.range_i32(0, BEAST_NAMES.len() as i32) as usize;
@@ -999,6 +1041,8 @@ fn wake_beasts(atlas: &mut Atlas) {
             woke: year,
             kills: 0,
             slain: None,
+            layer,
+            freed: None,
         });
         let beast = (atlas.people.lore.beasts.len() - 1) as u16;
         atlas
@@ -1008,24 +1052,27 @@ fn wake_beasts(atlas: &mut Atlas) {
     }
 }
 
-fn find_lair(atlas: &Atlas, rng: &mut Rng, kind: BeastKind) -> Option<(u32, u32)> {
+fn find_lair(atlas: &Atlas, rng: &mut Rng, kind: BeastKind, layer: u8) -> Option<(u32, u32)> {
     let biomes = kind.def().lairs;
+    let bound = layer > 0;
     (0..400).find_map(|_| {
         let at = (
             rng.range_i32(0, atlas.size as i32) as u32,
             rng.range_i32(0, atlas.size as i32) as u32,
         );
-        let fits = biomes.contains(&atlas.get(at.0, at.1).biome)
-            && atlas
-                .settlements
-                .iter()
-                .all(|s| cells_apart(at, (s.x, s.y)) >= LAIR_SPACE)
+        let space = if bound { CAGE_SPACE } else { LAIR_SPACE };
+        let fits = (bound || biomes.contains(&atlas.get(at.0, at.1).biome))
+            && (bound
+                || atlas
+                    .settlements
+                    .iter()
+                    .all(|s| cells_apart(at, (s.x, s.y)) >= LAIR_SPACE))
             && atlas
                 .people
                 .lore
                 .beasts
                 .iter()
-                .all(|b| cells_apart(at, b.lair) >= LAIR_SPACE);
+                .all(|b| cells_apart(at, b.lair) >= space);
         fits.then_some(at)
     })
 }
@@ -1036,7 +1083,7 @@ fn ravage(atlas: &mut Realms, rng: &mut Rng) {
     let year = atlas.people.year;
     for i in 0..atlas.people.lore.beasts.len() {
         let beast = &atlas.people.lore.beasts[i];
-        if beast.slain.is_some() {
+        if beast.slain.is_some() || !beast.loose() {
             continue;
         }
         let (lair, menace) = (beast.lair, f32::from(beast.kind.def().menace));
@@ -1057,7 +1104,7 @@ fn ravage(atlas: &mut Realms, rng: &mut Rng) {
         };
         let pool = atlas.people.adults_at(Home::Town(place));
         let n = rng.range_i32(1, 4) as usize;
-        let dead = pick_dead(atlas, rng, &pool, n);
+        let dead = pick_dead(atlas, rng, &pool, n, KEEP_ADULTS);
         if dead.is_empty() {
             continue;
         }
@@ -1083,6 +1130,7 @@ mod tests {
     /// Colony people are never a traitor or a victim, and no deed kills them.
     #[test]
     fn the_realms_deeds_never_touch_colony_people() {
+        let mut ran = 0;
         for seed in [3, 4, 5] {
             let mut atlas = Atlas::generate(seed, ATLAS_SIZES[0]);
             let rulers: Vec<PersonId> = atlas.factions.iter().filter_map(|f| f.ruler).collect();
@@ -1122,8 +1170,9 @@ mod tests {
             for &p in &mine {
                 assert!(atlas.people.get(p).alive(), "deeds killed {p}, seed {seed}");
             }
-            assert!(atlas.people.history.len() > from, "no deeds ran");
+            ran += atlas.people.history.len() - from;
         }
+        assert!(ran > 0, "no deeds ran");
     }
 
     fn empty(atlas: &mut Atlas, town: SettlementId) {

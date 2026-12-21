@@ -31,7 +31,10 @@ pub const DAYS_PER_YEAR: u64 = YEAR_TICKS / DAY_TICKS;
 /// Living people a town holds before its births slow to nothing.
 pub const TOWN_ROOM: usize = 100;
 /// Goblins breed this many times faster than their years alone give.
-const WARREN_BREEDING: f32 = 1.2;
+/// The peoples whose numbers the history graph follows.
+pub const GRAPHED_FOLK: [Folk; 5] = [Folk::Men, Folk::Dwarf, Folk::Elf, Folk::Orc, Folk::Goblin];
+
+const WARREN_BREEDING: f32 = 0.8;
 /// Share of pairings looked for outside one's own town; the one who
 /// pairs away moves to their partner's.
 const AWAY_SHARE: f32 = 0.2;
@@ -257,6 +260,10 @@ pub struct Person {
     pub home: Home,
     /// A demon does not age and dies only by violence (see 15, Rulers).
     pub demon: bool,
+    /// The warren a goblin's line comes from, wherever they live now; when
+    /// that warren's demon dies the line has no more children.
+    #[serde(default)]
+    pub warren: Option<FactionId>,
 }
 
 impl Person {
@@ -346,6 +353,9 @@ pub struct Register {
     /// be picked as a founder (see 14).
     #[serde(default)]
     pub warrens: Vec<SettlementId>,
+    /// Warrens whose demon has been killed: their line has no more children.
+    #[serde(default)]
+    pub stilled: Vec<FactionId>,
     /// What happened in the world, worldgen and play alike (see 02).
     pub history: History,
     /// Goals, grudges, wars, ruins and great works of the history.
@@ -425,6 +435,10 @@ impl Register {
                 partner: None,
                 home: Home::Town(town),
                 demon: false,
+                warren: match (folk, allegiance) {
+                    (Folk::Goblin, Allegiance::Faction(f)) => Some(f),
+                    _ => None,
+                },
             });
             reg.kids.push(0);
         }
@@ -559,12 +573,22 @@ impl Register {
         let most = self.people[mother as usize].folk.children_per_family();
         let had = self.kids[mother as usize].min(most);
         let folk = self.people[mother as usize].folk;
+        if self.is_stilled(mother) {
+            return 0.0;
+        }
         let breeding = if folk == Folk::Goblin {
             WARREN_BREEDING
         } else {
             1.0
         };
         folk.birth_chance() * breeding * (1.0 - had as f32 / most as f32)
+    }
+
+    /// Whether `id` is of a warren whose demon is dead.
+    pub fn is_stilled(&self, id: PersonId) -> bool {
+        self.people[id as usize]
+            .warren
+            .is_some_and(|line| self.stilled.contains(&line))
     }
 
     /// A child born now to `mother` and `father` at her home, taking
@@ -596,6 +620,7 @@ impl Register {
             partner: None,
             home: self.people[mother as usize].home,
             demon: false,
+            warren: self.people[mother as usize].warren,
         };
         self.people.push(person);
         self.kids.push(0);
@@ -614,6 +639,13 @@ impl Register {
             how
         };
         p.gone = Some((year, how));
+        if p.demon
+            && let Some(line) = p.warren
+            && !self.stilled.contains(&line)
+        {
+            self.stilled.push(line);
+        }
+        let p = &mut self.people[id as usize];
         let (age, demon, home, elder) = (
             p.age(year),
             p.demon,
@@ -689,6 +721,10 @@ impl Register {
             partner: None,
             home,
             demon: true,
+            warren: match allegiance {
+                Allegiance::Faction(f) => Some(f),
+                _ => None,
+            },
         });
         self.kids.push(0);
         (self.people.len() - 1) as PersonId
@@ -862,6 +898,17 @@ impl Register {
             .iter()
             .filter(|p| p.alive() && p.home == home)
             .count()
+    }
+
+    /// The living of each of `GRAPHED_FOLK`, by one pass over everyone.
+    pub fn living_by_folk(&self) -> [u32; 5] {
+        let mut counts = [0; 5];
+        for p in self.people.iter().filter(|p| p.alive()) {
+            if let Some(i) = GRAPHED_FOLK.iter().position(|&f| f == p.folk) {
+                counts[i] += 1;
+            }
+        }
+        counts
     }
 
     /// The living in each town, by one pass over everyone.
@@ -1170,6 +1217,7 @@ mod tests {
                 partner: None,
                 home: Home::Town(0),
                 demon: false,
+                warren: None,
             });
             (r.people.len() - 1) as PersonId
         };
@@ -1228,6 +1276,78 @@ mod tests {
                 _ => true,
             }
         }));
+    }
+
+    #[test]
+    fn a_slain_demon_stills_its_warrens_line_wherever_they_live() {
+        let (mut reg, mut rng) = Register::genesis(
+            4,
+            &[
+                (Folk::Goblin, Allegiance::Faction(1)),
+                (Folk::Goblin, Allegiance::Faction(2)),
+                (Folk::Men, Allegiance::Faction(0)),
+            ],
+        );
+        let mother_of = |reg: &Register, town: u32| {
+            (town * GENESIS_PER_TOWN..(town + 1) * GENESIS_PER_TOWN)
+                .find(|&id| reg.get(id).sex == Sex::Female)
+                .unwrap()
+        };
+        let (a, b, men) = (mother_of(&reg, 0), mother_of(&reg, 1), mother_of(&reg, 2));
+        assert_eq!(reg.get(a).warren, Some(1));
+        assert_eq!(reg.get(b).warren, Some(2));
+        assert_eq!(reg.get(men).warren, None);
+        let before = reg.birth_odds(a);
+        assert!(before > 0.0 && reg.birth_odds(b) > 0.0);
+        let demon = reg.add_demon(&mut rng, Home::Town(0), Allegiance::Faction(1));
+        assert_eq!(reg.get(demon).warren, Some(1));
+        assert!(reg.stilled.is_empty());
+        reg.end(men, Gone::Died);
+        assert!(reg.stilled.is_empty(), "an ordinary death stills no one");
+        let kid = reg.birth(a, reg.father_for(a).unwrap_or(a + 1), &mut rng);
+        assert_eq!(reg.get(kid).warren, Some(1), "a child keeps the line");
+        reg.end(demon, Gone::Died);
+        assert_eq!(reg.stilled, vec![1]);
+        reg.end(demon, Gone::Died);
+        assert_eq!(reg.stilled, vec![1], "written once");
+        reg.set_home(a, Home::Town(2));
+        assert!(reg.is_stilled(a) && reg.is_stilled(kid));
+        assert_eq!(reg.birth_odds(a), 0.0, "even in another town");
+        assert_eq!(reg.birth_odds(kid), 0.0);
+        assert!(!reg.is_stilled(b) && reg.birth_odds(b) > 0.0);
+        assert!(!reg.is_stilled(men));
+    }
+
+    #[test]
+    fn living_by_folk_counts_only_the_living_of_each_graphed_folk() {
+        let (mut reg, _) = Register::genesis(
+            4,
+            &[
+                (Folk::Goblin, Allegiance::Faction(1)),
+                (Folk::Men, Allegiance::Faction(0)),
+            ],
+        );
+        let g = GENESIS_PER_TOWN;
+        assert_eq!(reg.living_by_folk(), [g, 0, 0, 0, g]);
+        reg.end(0, Gone::Died);
+        assert_eq!(reg.living_by_folk()[4], g - 1);
+        assert_eq!(reg.living_by_folk()[0], g);
+    }
+
+    #[test]
+    fn goblins_breed_a_little_less_than_men() {
+        let (reg, _) = Register::genesis(
+            4,
+            &[
+                (Folk::Goblin, Allegiance::Faction(1)),
+                (Folk::Men, Allegiance::Faction(0)),
+            ],
+        );
+        let goblin = (0..GENESIS_PER_TOWN)
+            .find(|&i| reg.get(i).sex == Sex::Female)
+            .unwrap();
+        let odds = reg.birth_odds(goblin);
+        assert!((odds - Folk::Goblin.birth_chance() * WARREN_BREEDING).abs() < 1e-6);
     }
 
     #[test]
@@ -1332,6 +1452,7 @@ mod tests {
             partner: None,
             home: Home::Town(0),
             demon: false,
+            warren: None,
         };
         let mut r = Register {
             people: vec![person(Sex::Female, 0), person(Sex::Male, -30)],
@@ -1360,6 +1481,7 @@ mod tests {
             partner: None,
             home: Home::Town(0),
             demon: false,
+            warren: None,
         }
     }
 

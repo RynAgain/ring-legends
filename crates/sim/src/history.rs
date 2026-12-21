@@ -383,6 +383,10 @@ pub enum Happened {
         place: SettlementId,
         book: u32,
     },
+    /// Digging let a bound megabeast out of its cavern.
+    BeastFreed {
+        beast: u16,
+    },
 }
 
 /// What happened to an artifact in the colony.
@@ -637,6 +641,9 @@ impl Happened {
                     || matches!(act, ArtifactAct::Studied(p) | ArtifactAct::Forged(p) if person(p))
             }
             Happened::BeastWoke { beast } => who == Subject::Beast(beast),
+            Happened::BeastFreed { beast } => {
+                who == Subject::Colony || who == Subject::Beast(beast)
+            }
             Happened::BeastSlain { beast } => {
                 who == Subject::Colony || who == Subject::Beast(beast)
             }
@@ -796,6 +803,7 @@ impl Happened {
                     .collect()
             }
             Happened::BeastWoke { beast } => vec![Subject::Beast(beast)],
+            Happened::BeastFreed { beast } => vec![Colony, Subject::Beast(beast)],
             Happened::BeastSlain { beast } => vec![Colony, Subject::Beast(beast)],
             Happened::BeastRavaged {
                 beast,
@@ -1500,8 +1508,19 @@ impl Entry {
             }
             Happened::BeastWoke { beast } => {
                 let b = &names.people.lore.beasts[usize::from(beast)];
-                line.link(b.title(), Subject::Beast(beast))
-                    .text("took a lair far from any town.")
+                let what = if b.layer == 0 {
+                    "took a lair far from any town."
+                } else {
+                    "was bound in a deep cavern far from any town."
+                };
+                line.link(b.title(), Subject::Beast(beast)).text(what)
+            }
+            Happened::BeastFreed { beast } => {
+                let b = &names.people.lore.beasts[usize::from(beast)];
+                line.link("The colony", Subject::Colony)
+                    .text("dug into the cavern of")
+                    .link(b.title(), Subject::Beast(beast))
+                    .text("and let it out.")
             }
             Happened::BeastSlain { beast } => {
                 let b = &names.people.lore.beasts[usize::from(beast)];

@@ -370,6 +370,7 @@ impl Overlay {
                 .lore
                 .beasts
                 .iter()
+                .filter(|b| b.loose())
                 .map(|b| (b.lair, b.title()))
                 .collect(),
             ground,
