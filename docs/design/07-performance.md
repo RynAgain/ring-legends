@@ -25,6 +25,8 @@ Soak scenarios grow with the sim: `--citizens 250` and `--animals 100` now (750 
 
 Gate M3b status: perf2 to perf5 are in (stockpile search cut short per region, mood and animal strides, miner-work regions, shelter and care lookups). `soak --cpu-time true` times each tick on the thread's CPU clock so a loaded machine does not read as a slow tick, and `soak --auto-fort true` runs the Full auto preset. On a quiet machine the default 8x20000 soak keeps p99 under 1 ms and max under 3 ms of thread CPU time with no deaths; with the Full auto preset a 20000 tick run did 5 to 8 plan passes of layout and 172 to 180 of jobs with the same p99. The century run on the Full auto preset is gated at p99 under 4 ms and max under 16 ms; read the numbers on an idle machine, since a loaded one inflates even CPU time.
 
+Gate M10 status: `soak --perf true --seeds 8 --ticks 20000` runs plain and magic scenarios per seed and prints a pass/fail table against the targets above; all 81 lines pass (p99 under 4 ms, max under 16 ms, save and load under 2 s, max speed over 30x, worldgen 513 by 513 for 250 years in 0.4 s, a weak check of the worldgen budget). The tool-search shortcut that skips searches already known to be hopeless cut the worst tick from 26.4 to 2.7 ms on seed 1 and from 24.1 to 2.9 ms on seed 2 (worst of eight seeds then 5.0 ms). The F12 frame-time log (`~/.ring-legends/perf.txt`) is built but has not been read from a real play session.
+
 ### Play area cost
 
 `--chunks N` sets the soak's play area. Four seeds of 10,000 ticks with 250 citizens on an M4:

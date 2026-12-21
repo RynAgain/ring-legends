@@ -223,7 +223,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Abandon, retire, reclaim and unretire settlements | Match | Post-1.0 | Data model ready from M4 (sites persist in history) |
 | Several settlements in one world | Match | Post-1.0 | |
 | Adventure mode | Match | Post-1.0 | See 00 non-goals |
-| Arena mode (sandbox testing) | Match | M10 | Debug sandbox in `tools`, later exposed |
+| Arena mode (sandbox testing) | Match | M10 | Built: title button opens a sandbox colony (magic items for rings, amulets and a book; no save folder, so it never autosaves), plus the `arena` bin in `tools` |
 | Raw-file modding | Improve | M2 onward | RON defs and mod folders (see 01) |
 | Scripting (DFHack-style) | Match | Post-1.0 | Through `Command`s (see 01) |
 | Save and load | Improve | M2 | Background autosave (see 01) |
