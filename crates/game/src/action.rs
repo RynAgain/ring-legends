@@ -380,6 +380,7 @@ pub(crate) enum Action {
     /// Sets an auto fort part to a level.
     AutoLevel(sim::AutoPart, u8),
     AutoPreset(sim::Preset),
+    AutoFavour(sim::RoomFor, sim::Favour),
     /// Lets the next box dragged on the map limit where a part may act.
     AutoSetArea(sim::AutoPart),
     AutoClearArea(sim::AutoPart),

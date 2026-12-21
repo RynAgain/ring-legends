@@ -129,8 +129,8 @@ pub use world::{
     biome_goods, goods_value, loadout_for_wealth, unit_value,
 };
 pub use world::{
-    AUTO_LOG_CAP, AUTO_PENDING_MAX, Advice, AutoFort, AutoPart, Caps, Done, FixGoal, Pending,
-    Preset,
+    AUTO_LOG_CAP, AUTO_PENDING_MAX, Advice, AutoFort, AutoPart, Caps, Done, Favour, FixGoal,
+    Pending, Phase, Preset, RoomFor,
 };
 pub use world::{Alert, AlertLevel};
 pub use world::{

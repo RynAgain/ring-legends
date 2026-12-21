@@ -380,6 +380,11 @@ pub enum Command {
     SetAutoPreset {
         preset: crate::Preset,
     },
+    /// Where the auto fort builds a kind of room.
+    SetAutoFavour {
+        room: crate::RoomFor,
+        favour: crate::Favour,
+    },
     /// Issues the commands of a pending item and drops it.
     AcceptPending {
         id: u32,

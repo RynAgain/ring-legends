@@ -3,7 +3,8 @@
 //! accepts or rejects, 3 issues the same commands straight away and logs
 //! them. A governor runs one part a day, each at its own tick of the day,
 //! so one tick never runs them all. Whatever the player did by hand stays
-//! theirs: every part and the governor itself skip it.
+//! theirs: every part and the governor itself skip it. The director
+//! (autodirector.rs) reads the colony once a day and steers the parts.
 
 use std::collections::{BTreeSet, VecDeque};
 
@@ -40,10 +41,11 @@ pub enum AutoPart {
     BedroomQuality,
     Housing,
     Machines,
+    Defence,
 }
 
 impl AutoPart {
-    pub const ALL: [AutoPart; 11] = [
+    pub const ALL: [AutoPart; 12] = [
         AutoPart::Layout,
         AutoPart::Dig,
         AutoPart::Mining,
@@ -55,6 +57,7 @@ impl AutoPart {
         AutoPart::BedroomQuality,
         AutoPart::Housing,
         AutoPart::Machines,
+        AutoPart::Defence,
     ];
 
     pub fn index(self) -> usize {
@@ -74,6 +77,7 @@ impl AutoPart {
             AutoPart::BedroomQuality => "Bedroom quality",
             AutoPart::Housing => "Housing",
             AutoPart::Machines => "Machines",
+            AutoPart::Defence => "Defence",
         }
     }
 
@@ -233,6 +237,7 @@ pub struct AutoFort {
     advice: Vec<Advice>,
     manual: Manual,
     next_id: u32,
+    pub(super) director: super::autodirector::Director,
 }
 
 impl Default for AutoFort {
@@ -244,6 +249,7 @@ impl Default for AutoFort {
             advice: Vec::new(),
             manual: Manual::default(),
             next_id: 1,
+            director: Default::default(),
         }
     }
 }
@@ -286,6 +292,7 @@ impl AutoFort {
             h.write(u64::from(z.index()));
         }
         h.write(u64::from(self.next_id));
+        self.director.hash_into(h);
     }
 
     fn note_manual(&mut self, command: &Command) {
@@ -368,6 +375,7 @@ fn plan_for(part: AutoPart) -> Plan {
         AutoPart::Clothing => super::autoplan_life::plan_clothing,
         AutoPart::BedroomQuality => super::autoplan_life::plan_bedroom,
         AutoPart::Machines => plan_machines,
+        AutoPart::Defence => super::autodefence::plan_defence,
     }
 }
 
@@ -519,10 +527,12 @@ impl World {
 
     /// One part's daily pass.
     pub(super) fn run_auto_fort(&mut self) {
+        self.run_director();
         let Some(part) = self.due_part() else {
             return;
         };
-        let cfg = self.autofort.parts[part.index()].clone();
+        let mut cfg = self.autofort.parts[part.index()].clone();
+        cfg.caps.per_day = self.director_cap(part, cfg.caps.per_day);
         self.autofort.advice.retain(|a| a.part != part);
         if cfg.level == 0 {
             return;

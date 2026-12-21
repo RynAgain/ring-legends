@@ -58,6 +58,37 @@ fn part_row(world: &World, part: sim::AutoPart) -> Row {
     }
 }
 
+/// The phase the director has the colony in, and why.
+fn phase_line(world: &World) -> Block {
+    let days = world.tick().saturating_sub(world.auto_phase_since()) / sim::DAY_TICKS;
+    let text = format!(
+        "Phase: {} ({days} days), {}. {}",
+        world.auto_phase().name(),
+        world.auto_phase().goal(),
+        world.auto_phase_why()
+    );
+    Block::Line(vec![Cell::text(text)])
+}
+
+/// One room kind: where it goes, with the current Favour lit.
+fn favour_line(world: &World, room: sim::RoomFor) -> Block {
+    let now = world.auto_favour(room);
+    let mut cells = vec![Cell::text(format!("{} favour", room.name()))];
+    for favour in sim::Favour::ALL {
+        let text = if favour == now {
+            format!("[{}]", favour.name())
+        } else {
+            favour.name().to_string()
+        };
+        cells.push(widgets::toggle(
+            &text,
+            favour == now,
+            Action::AutoFavour(room, favour),
+        ));
+    }
+    Block::Line(cells)
+}
+
 /// The auto fort panel: the presets, a row a part with its level buttons
 /// and area, the advice, the pending list and what auto did, newest first.
 pub(crate) fn auto_fort_page(world: &World) -> Page {
@@ -69,13 +100,13 @@ pub(crate) fn auto_fort_page(world: &World) -> Page {
         .iter()
         .map(|&part| part_row(world, part))
         .collect();
-    let mut blocks = widgets::frame(
-        "Auto fort (')",
-        vec![
-            Block::Buttons(presets),
-            squeezable(widgets::table(&COLUMNS, parts)),
-        ],
-    );
+    let mut body = vec![
+        Block::Buttons(presets),
+        phase_line(world),
+        squeezable(widgets::table(&COLUMNS, parts)),
+    ];
+    body.extend(sim::RoomFor::ALL.map(|room| favour_line(world, room)));
+    let mut blocks = widgets::frame("Auto fort (')", body);
     for a in world.auto_advice() {
         let text = format!("{}: {}", a.part.name(), a.label);
         blocks.push(Block::Line(vec![Cell::new(a.at.map(Action::Goto), text)]));

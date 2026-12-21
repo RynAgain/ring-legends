@@ -60,6 +60,22 @@ fn the_auto_fort_table_keeps_the_area_buttons_under_one_heading() {
 }
 
 #[test]
+fn the_auto_fort_page_shows_the_phase_and_a_favour_button_for_each_room() {
+    let sim = new_sim(1, AREA);
+    let rows = auto_fort_rows(&sim.world);
+    assert!(rows.iter().any(|r| r[0].1.starts_with("Phase: Found")));
+    for room in sim::RoomFor::ALL {
+        let row = rows
+            .iter()
+            .find(|r| r[0].1 == format!("{} favour", room.name()))
+            .unwrap_or_else(|| panic!("no favour row for {room:?}"));
+        for (cell, favour) in row[1..].iter().zip(sim::Favour::ALL) {
+            assert_eq!(cell.0, Some(Action::AutoFavour(room, favour)));
+        }
+    }
+}
+
+#[test]
 fn the_posts_table_marks_the_picked_post_and_keeps_every_button() {
     let sim = new_sim(1, AREA);
     let rows = post_rows(&sim.world, Some(Post::Sheriff));
