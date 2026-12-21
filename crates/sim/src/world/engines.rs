@@ -164,7 +164,7 @@ impl World {
                 .iter()
                 .filter(|(p, pile)| {
                     self.stockpile.contains(p)
-                        && pile.material == material::STONE
+                        && material::matches(material::STONE, pile.material)
                         && pile.amount > pile.reserved
                 })
                 .map(|(&p, _)| p)

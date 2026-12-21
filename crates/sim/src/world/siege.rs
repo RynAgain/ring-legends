@@ -321,7 +321,7 @@ impl World {
     /// wall, no metal, nothing sited, ordered or fitted there.
     fn siege_can_dig(&self, p: Pos) -> bool {
         self.map.get(p).is_some_and(|t| {
-            t.shape() == Shape::Wall && t.material() != material::METAL && !self.held_by_work(p)
+            t.shape() == Shape::Wall && !material::is_bar(t.material()) && !self.held_by_work(p)
         })
     }
 
@@ -357,7 +357,7 @@ impl World {
         [from, to].into_iter().all(|p| {
             self.map.get(p).is_some_and(|t| match t.shape() {
                 Shape::Stair => true,
-                Shape::Floor => t.material() != material::METAL && !self.held_by_work(p),
+                Shape::Floor => !material::is_bar(t.material()) && !self.held_by_work(p),
                 _ => self.siege_can_dig(p),
             })
         })
@@ -675,6 +675,7 @@ mod dig_tests {
                             progress: 0,
                             item: None,
                             material: None,
+                            lead: [0; crate::BUILD_MATERIALS.len()],
                         },
                     );
                 }

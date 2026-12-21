@@ -12,7 +12,8 @@ pub const MAX_POWER: u8 = 4;
 /// How much magic a material can hold, 0 for one that holds none.
 pub fn material_tier(material: MaterialId) -> u8 {
     match material {
-        m::WOOD | m::COPPER_ORE => 1,
+        m::WOOD | m::COPPER_ORE | m::COPPER_BAR | m::TIN_BAR => 1,
+        m::IRON_BAR => 3,
         m::SILVER | m::AMETHYST | m::GARNET => 2,
         m::GOLD | m::METAL | m::SAPPHIRE | m::RUBY | m::DIAMOND => 3,
         m::MYTHRIL => 4,

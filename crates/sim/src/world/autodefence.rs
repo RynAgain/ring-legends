@@ -453,7 +453,7 @@ impl World {
     fn metal_in_stock(&self) -> u32 {
         self.piles
             .values()
-            .filter(|p| p.material == material::METAL)
+            .filter(|p| material::is_bar(p.material))
             .map(|p| u32::from(p.amount - p.reserved))
             .sum()
     }
@@ -469,7 +469,7 @@ impl World {
             return false;
         };
         self.piles.iter().any(|(&p, pile)| {
-            pile.material == material::METAL
+            material::is_bar(pile.material)
                 && pile.amount > pile.reserved
                 && self.reach.region(&self.map, p) == Some(region)
         })

@@ -466,7 +466,7 @@ impl World {
             + self
                 .piles
                 .values()
-                .filter(|p| p.material == m)
+                .filter(|p| material::matches(m, p.material))
                 .map(|p| u32::from(p.amount))
                 .sum::<u32>()
     }

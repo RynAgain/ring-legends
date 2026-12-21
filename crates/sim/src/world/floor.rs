@@ -20,8 +20,12 @@ pub(super) fn floor_material(site: &Site) -> MaterialId {
     BUILD_MATERIALS
         .into_iter()
         .zip(site.delivered)
-        .find(|&(_, n)| n > 0)
-        .map_or(material::BLOCK, |(m, _)| m)
+        .zip(site.lead)
+        .find(|&((_, n), _)| n > 0)
+        .map_or(
+            material::BLOCK,
+            |((m, _), lead)| if lead != 0 { lead } else { m },
+        )
 }
 
 impl World {

@@ -151,7 +151,7 @@ impl World {
             let free: u32 = self
                 .piles
                 .values()
-                .filter(|p| p.material == material)
+                .filter(|p| material::matches(material, p.material))
                 .map(|p| u32::from(p.amount.saturating_sub(p.reserved)))
                 .sum();
             free >= u32::from(n)

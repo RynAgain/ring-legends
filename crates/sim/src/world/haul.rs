@@ -428,7 +428,8 @@ impl World {
                     || zones.iter().any(|(_, z)| {
                         z.kind == ZoneKind::Warehouse
                             && z.priority == level
-                            && z.filter.is_none_or(|f| f == material)
+                            && z.filter
+                                .is_none_or(|f| crate::material::matches(f, material))
                     })
                 {
                     open.push(Some(level));
@@ -472,7 +473,9 @@ impl World {
                 None
             };
             if level.is_some_and(|l| l != store.map_or(1, |z| z.priority))
-                || store.and_then(|z| z.filter).is_some_and(|f| f != material)
+                || store
+                    .and_then(|z| z.filter)
+                    .is_some_and(|f| !crate::material::matches(f, material))
             {
                 return 0;
             }

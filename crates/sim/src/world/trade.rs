@@ -269,7 +269,7 @@ impl World {
         let mut tiles: Vec<Pos> = self
             .piles
             .iter()
-            .filter(|(_, p)| p.material == material)
+            .filter(|(_, p)| m::matches(material, p.material))
             .map(|(&at, _)| at)
             .collect();
         tiles.sort_by_key(|at| (std::cmp::Reverse(self.piles[at].amount), *at));

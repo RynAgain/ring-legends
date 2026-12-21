@@ -184,7 +184,10 @@ impl World {
             };
         }
         if self.stockpile.contains(&to) {
-            if self.tile_filter(to).is_some_and(|f| f != material) {
+            if self
+                .tile_filter(to)
+                .is_some_and(|f| !material::matches(f, material))
+            {
                 return Err("Warehouse takes other goods");
             }
             let room = match self.piles.get(&to) {

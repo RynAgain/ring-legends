@@ -66,8 +66,8 @@ pub fn value_percent(kind: ItemKind) -> u64 {
 pub fn tier(material: MaterialId) -> u16 {
     match material {
         m::WOOD | m::LEATHER | m::CLOTH => 1,
-        m::SILVER | m::GOLD => 2,
-        m::METAL => 3,
+        m::SILVER | m::GOLD | m::COPPER_BAR | m::TIN_BAR => 2,
+        m::METAL | m::IRON_BAR => 3,
         m::MYTHRIL => 5,
         _ => 1,
     }
@@ -153,6 +153,9 @@ pub fn gear_word(material: MaterialId) -> &'static str {
         m::SILVER => "silver",
         m::GOLD => "gold",
         m::METAL => "metal",
+        m::COPPER_BAR => "copper",
+        m::TIN_BAR => "tin",
+        m::IRON_BAR => "iron",
         m::MYTHRIL => "mythril",
         _ => "plain",
     }

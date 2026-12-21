@@ -421,7 +421,8 @@ impl Piece {
 
     /// Whether some part of the piece can be made of `m`.
     pub fn takes(self, m: MaterialId) -> bool {
-        self.cost().iter().any(|p| p.materials.contains(&m))
+        let class = material::class(m);
+        self.cost().iter().any(|p| p.materials.contains(&class))
     }
 
     /// Units the piece takes in all.
@@ -452,6 +453,10 @@ pub struct Site {
     pub item: Option<ItemId>,
     /// The one building material builders may bring, or any.
     pub material: Option<MaterialId>,
+    /// The exact material brought into each of [`BUILD_MATERIALS`]' slots,
+    /// 0 for none yet. A slot takes one exact material, so a wall is of
+    /// granite blocks, not a mix.
+    pub lead: [MaterialId; BUILD_MATERIALS.len()],
 }
 
 impl Site {
@@ -481,14 +486,31 @@ impl Site {
 
     /// Units of `m` the site still takes.
     pub fn wanted(&self, m: MaterialId) -> u16 {
-        if self.material.is_some_and(|only| only != m) {
+        if self
+            .material
+            .is_some_and(|only| !material::matches(only, m) && !material::matches(m, only))
+        {
+            return 0;
+        }
+        let class = material::class(m);
+        if slot(class).is_some_and(|i| self.lead[i] != 0 && !material::matches(m, self.lead[i])) {
             return 0;
         }
         self.piece
             .cost()
             .iter()
-            .find(|p| p.materials.contains(&m))
+            .find(|p| p.materials.contains(&class))
             .map_or(0, |p| p.amount.saturating_sub(self.has(p)))
+    }
+
+    /// What the piece is made of: the exact material of the class brought
+    /// most.
+    pub fn made(&self) -> MaterialId {
+        let class = most_of(self.delivered);
+        slot(class)
+            .map(|i| self.lead[i])
+            .filter(|&m| m != 0)
+            .unwrap_or(class)
     }
 
     /// No part over its amount and nothing outside the cost.
@@ -539,7 +561,8 @@ fn most_of(delivered: [u16; BUILD_MATERIALS.len()]) -> MaterialId {
 }
 
 fn slot(m: MaterialId) -> Option<usize> {
-    BUILD_MATERIALS.iter().position(|&b| b == m)
+    let class = material::class(m);
+    BUILD_MATERIALS.iter().position(|&b| b == class)
 }
 
 impl World {
@@ -611,6 +634,7 @@ impl World {
                     progress: 0,
                     item: None,
                     material: material.filter(|&m| piece.takes(m)),
+                    lead: [0; BUILD_MATERIALS.len()],
                 },
             );
             self.rooms_version += 1;
@@ -705,8 +729,9 @@ impl World {
         self.sites.remove(&p);
         self.replacing.remove(&p);
         self.rooms_version += 1;
-        for (m, amount) in BUILD_MATERIALS.into_iter().zip(site.delivered) {
-            self.drop_goods(p, m, amount);
+        for (i, (m, amount)) in BUILD_MATERIALS.into_iter().zip(site.delivered).enumerate() {
+            let exact = if site.lead[i] != 0 { site.lead[i] } else { m };
+            self.drop_goods(p, exact, amount);
         }
         if let Some(item) = site.item {
             self.place_item(item, p);
@@ -895,19 +920,19 @@ impl World {
             } else {
                 let metal_first = self.prefers_metal(p)
                     && supplies
-                        .get(&(region, material::METAL))
-                        .is_some_and(|&n| n > 0);
+                        .range((region, 0)..=(region, MaterialId::MAX))
+                        .any(|(&(_, m), &n)| n > 0 && material::is_bar(m));
                 let want = |m: MaterialId| {
-                    if metal_first && m != material::METAL {
+                    if metal_first && !material::is_bar(m) {
                         0
                     } else {
                         site.wanted(m)
                     }
                 };
-                let left: u32 = BUILD_MATERIALS
-                    .iter()
-                    .filter(|&&m| want(m) > 0)
-                    .filter_map(|&m| supplies.get(&(region, m)))
+                let left: u32 = supplies
+                    .range((region, 0)..=(region, MaterialId::MAX))
+                    .filter(|&(&(_, m), _)| want(m) > 0)
+                    .map(|(_, &n)| n)
                     .sum();
                 if left == 0 {
                     continue;
@@ -993,8 +1018,9 @@ impl World {
                     .sites
                     .get_mut(&build.site)
                     .expect("builds keep their site");
-                site.delivered[slot(fetch.material).expect("fetches carry building material")] +=
-                    fetch.amount;
+                let i = slot(fetch.material).expect("fetches carry building material");
+                site.delivered[i] += fetch.amount;
+                site.lead[i] = fetch.material;
                 self.rooms_version += 1;
                 self.citizens.get_mut(cid).expect("live").build = Some(Build {
                     fetch: None,
@@ -1072,7 +1098,7 @@ impl World {
                 if site.progress < needed {
                     return;
                 }
-                let (piece, item, delivered) = (site.piece, site.item, site.delivered);
+                let (piece, item, made) = (site.piece, site.item, site.made());
                 let floor = super::floor::floor_material(site);
                 if piece == Piece::Floor
                     && !self.floor_held(build.site)
@@ -1122,13 +1148,9 @@ impl World {
                         }
                     }
                     Piece::Wall if replaced => {
-                        self.swap_wall(build.site, at, most_of(delivered));
+                        self.swap_wall(build.site, at, made);
                     }
-                    Piece::Wall => self.raise_wall(
-                        build.site,
-                        landing.expect("found above"),
-                        most_of(delivered),
-                    ),
+                    Piece::Wall => self.raise_wall(build.site, landing.expect("found above"), made),
                     Piece::Floor => {
                         if replaced {
                             self.drop_old_floor(build.site);
@@ -1141,7 +1163,7 @@ impl World {
                         } else {
                             Shape::Ramp
                         };
-                        self.raise_slope(build.site, shape, delivered);
+                        self.raise_slope(build.site, shape, made);
                     }
                     Piece::Mechanism(kind) => {
                         if let Some(item) = item {
@@ -1240,8 +1262,7 @@ impl World {
 
     /// Turns the tile at `p` into a stair or ramp of whatever the builders
     /// brought most of.
-    fn raise_slope(&mut self, p: Pos, shape: Shape, delivered: [u16; BUILD_MATERIALS.len()]) {
-        let made = most_of(delivered);
+    fn raise_slope(&mut self, p: Pos, shape: Shape, made: MaterialId) {
         if self.job_at.contains_key(&p) {
             self.cancel(Area::single(p));
         }
@@ -1373,6 +1394,7 @@ mod tests {
             progress: 0,
             item: None,
             material: Some(material::WOOD),
+            lead: [0; BUILD_MATERIALS.len()],
         };
         assert_eq!(site.wanted(material::WOOD), 1);
         assert_eq!(site.wanted(material::STONE), 0);
