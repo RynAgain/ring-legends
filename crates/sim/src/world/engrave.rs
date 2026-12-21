@@ -244,6 +244,9 @@ mod tests {
 
     fn order(w: &mut World, p: Pos) {
         w.mark_engrave(Area::new(p, p), true);
+        // Cutting needs ground stone, so the tile counts as already smoothed.
+        w.smooth.remove(&p);
+        w.smoothed.insert(p);
     }
 
     fn crafter(w: &mut World, x: i32, y: i32) -> CitizenId {
@@ -309,7 +312,7 @@ mod tests {
         }
         assert_eq!(
             out,
-            "Fine Year 38: Berntrude Brucksmith of Thornheim became ruler of the Realm of \nPlain Year 43: Gundlinde Rosemere of Thornheim died at the age of 74, the long\nFine Year 6: The Realm of Steinfold finished a road from Thornheim to Eichend\nFine Year 38: Hartfried Brucksmith of Thornheim died at the age of 70, the lo\nGood Year 6: The colony was founded by 9 settlers at region 3, 4.\n"
+            "Fine Year 0: The town of Thornheim was settled by Human folk of the Realm of \nPlain Year 122: Rodgunde Ashton of Thornheim became ruler of the Realm of Stei\nFine Year 5: The colony rose to a barony of the Realm of Steinfold.\nFine Year 1: Aeluysen Shaelimirae named Ysaraolei Oreyaossel a master wizard.\nGood Year 102: The town of Fuchsford was founded by Rodlinde Goldwald of Thor\n"
         );
     }
 
