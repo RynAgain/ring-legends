@@ -246,6 +246,13 @@ pub mod material {
 
     pub const HIT_POINTS_PER_STURDINESS: u32 = 20;
 
+    /// Digging turns a siege takes to dig through `m`: a turn for every
+    /// three of sturdiness, rounded up, so soil, wood and common stone
+    /// take one and deep rock four.
+    pub fn dig_turns(m: MaterialId) -> u32 {
+        sturdiness(m).div_ceil(3).max(1)
+    }
+
     /// What a built floor or piece of furniture of `m` adds to a room's
     /// value: low for soil, wood and plain stone, more for blocks, fine
     /// stone and metal, most for gems and the rare metals.

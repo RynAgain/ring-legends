@@ -51,6 +51,8 @@ pub struct Part {
 }
 
 const ROUGH: &[MaterialId] = &[material::STONE, material::ORE, material::BLOCK];
+/// What a door or hatch can be made of: planks or blocks.
+const DOOR_STUFF: &[MaterialId] = &[material::WOOD, material::BLOCK];
 const BED_STUFF: &[MaterialId] = &[
     material::STONE,
     material::ORE,
@@ -394,7 +396,7 @@ impl Piece {
                 amount: 1,
             }],
             Piece::Mechanism(MechKind::Door | MechKind::Hatch) => &[Part {
-                materials: &[material::WOOD],
+                materials: DOOR_STUFF,
                 amount: 2,
             }],
         }
@@ -1180,6 +1182,9 @@ impl World {
                             self.goods_version += 1;
                         }
                         self.install_mechanism(build.site, kind);
+                        if matches!(kind, MechKind::Door | MechKind::Hatch) {
+                            self.door_made.insert(build.site, made);
+                        }
                     }
                 }
                 if !self.planned_roofs.is_empty() {

@@ -30,6 +30,17 @@ const STARVE_LIMIT: u64 = 20 * DAY_TICKS;
 /// Reserve comes on the map when fewer than this many fighters are left.
 const REINFORCE_BELOW: usize = ARMY_MAX as usize * 3 / 4;
 
+/// What taking a tile into the tunnel came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tunnel {
+    /// The diggers are through and the front moves on.
+    Open,
+    /// A sturdy wall still holds; the diggers keep at it.
+    Chewing,
+    /// They cannot dig it.
+    Blocked,
+}
+
 /// How a siege means to get in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Way {
@@ -81,6 +92,9 @@ pub struct Siege {
     pub aim: Pos,
     /// How far the tunnel has got.
     pub front: Pos,
+    /// Digging turns spent on the wall in front of the tunnel.
+    #[serde(default)]
+    pub chew: u8,
 }
 
 impl Siege {
@@ -165,6 +179,7 @@ impl World {
             camp: at,
             aim,
             front: at,
+            chew: 0,
         }
     }
 
@@ -271,6 +286,11 @@ impl World {
         if !self.siege_dig().digs() {
             return true;
         }
+        let siege = self.bands[i].siege.as_ref().expect("siege");
+        if !self.siege_dig().digs_levels() && siege.aim.z != siege.front.z {
+            // Level digging never changes level, so the way cannot lead there.
+            return true;
+        }
         let diggers = (self.present(i) / 8).clamp(1, 5) as u64;
         let every = (DIG_TICKS / diggers).max(1);
         if !self.tick.is_multiple_of(every) {
@@ -286,9 +306,13 @@ impl World {
         let toward = toward.into_iter().filter(|&s| s != (0, 0));
         for (sx, sy) in toward.clone() {
             let next = front.offset(sx, sy, 0);
-            if self.tunnel_into(next) {
-                self.bands[i].siege.as_mut().expect("siege").front = next;
-                return false;
+            match self.tunnel_into(i, next) {
+                Tunnel::Open => {
+                    self.advance_front(i, next);
+                    return false;
+                }
+                Tunnel::Chewing => return false,
+                Tunnel::Blocked => {}
             }
         }
         let dz = (aim.z - front.z).signum();
@@ -296,7 +320,7 @@ impl World {
             if self.tick.is_multiple_of(every * LEVEL_COST) {
                 let next = front.offset(0, 0, dz);
                 self.cut_stairs(front, next);
-                self.bands[i].siege.as_mut().expect("siege").front = next;
+                self.advance_front(i, next);
             }
             return false;
         }
@@ -312,9 +336,17 @@ impl World {
         let Some(&(_, next)) = around.first() else {
             return true;
         };
-        self.tunnel_into(next);
-        self.bands[i].siege.as_mut().expect("siege").front = next;
+        if self.tunnel_into(i, next) == Tunnel::Open {
+            self.advance_front(i, next);
+        }
         false
+    }
+
+    /// The tunnel reaches `to`, and the next wall starts fresh.
+    fn advance_front(&mut self, i: usize, to: Pos) {
+        let siege = self.bands[i].siege.as_mut().expect("siege");
+        siege.front = to;
+        siege.chew = 0;
     }
 
     /// Whether the diggers can dig out the wall at `p`: built or natural
@@ -331,22 +363,27 @@ impl World {
     }
 
     /// Takes the tile `p` into the tunnel: walks onto open ground, digs
-    /// out a wall. False when the diggers cannot.
-    fn tunnel_into(&mut self, p: Pos) -> bool {
+    /// out a wall a turn at a time, as many turns as it is sturdy.
+    fn tunnel_into(&mut self, i: usize, p: Pos) -> Tunnel {
         let Some(tile) = self.map.get(p) else {
-            return false;
+            return Tunnel::Blocked;
         };
         if self.map.walkable(p) {
-            return true;
+            return Tunnel::Open;
         }
         if !self.siege_can_dig(p) {
-            return false;
+            return Tunnel::Blocked;
+        }
+        let siege = self.bands[i].siege.as_mut().expect("siege");
+        siege.chew = siege.chew.saturating_add(1);
+        if u32::from(siege.chew) < material::dig_turns(tile.material()) {
+            return Tunnel::Chewing;
         }
         let floor = Tile::new(material::left(tile.material()), Shape::Floor);
         self.map.set(p, floor.with_revealed(true));
         self.reach.link(&self.map, p);
         self.reach_version += 1;
-        true
+        Tunnel::Open
     }
 
     /// Whether stairs can join `from` to the tile a level up or down
@@ -516,6 +553,7 @@ mod dig_tests {
                 camp,
                 aim,
                 front: camp,
+                chew: 0,
             }),
             reserve: Vec::new(),
             sneak: None,
@@ -718,19 +756,32 @@ mod dig_tests {
     }
 
     #[test]
-    fn built_stone_and_wood_walls_dig_as_fast_as_rock() {
-        let rock_time = {
-            let mut w = sideways(4);
-            ticks_to_aim(&mut w, 10_000).unwrap()
-        };
-        for m in [material::STONE, material::BLOCK, material::WOOD] {
+    fn a_sturdier_wall_takes_more_digging_turns() {
+        let time_through = |m: crate::MaterialId| {
             let mut w = sideways(4);
             for x in 3..=5 {
                 wall_at(&mut w, Pos::new(x, 5, Z), m);
             }
-            let t = ticks_to_aim(&mut w, 10_000).expect("built walls dig");
-            assert_eq!(t, rock_time, "material {m}");
+            ticks_to_aim(&mut w, 100_000).expect("built walls dig")
+        };
+        let rock_time = {
+            let mut w = sideways(4);
+            ticks_to_aim(&mut w, 10_000).unwrap()
+        };
+        assert_eq!(time_through(material::STONE), rock_time);
+        assert_eq!(time_through(material::WOOD), rock_time);
+        assert_eq!(time_through(material::SOIL), rock_time);
+        let mut last = rock_time;
+        for m in [material::BLOCK, material::GRANITE, material::OBSIDIAN] {
+            let turns = u64::from(material::dig_turns(m));
+            assert!(turns > 1, "material {m}");
+            let t = time_through(m);
+            assert_eq!(t, 3 * turns * DIG_TICKS, "material {m}");
+            assert!(t >= last);
+            last = t;
         }
+        let slowest = time_through(material::DEEP_ROCK);
+        assert!(slowest > last);
     }
 
     #[test]
@@ -739,13 +790,13 @@ mod dig_tests {
         let at = Pos::new(4, 4, Z);
         wall_at(&mut w, at, material::METAL);
         assert!(!w.siege_can_dig(at));
-        assert!(!w.tunnel_into(at));
+        assert_eq!(w.tunnel_into(0, at), Tunnel::Blocked);
         assert_eq!(w.map.get(at).unwrap().shape(), Shape::Wall);
         wall_at(&mut w, at, material::STONE);
         assert!(w.siege_can_dig(at));
         floor_at(&mut w, at, material::METAL);
         assert!(!w.siege_can_dig(at), "floors are not dug, they are walked");
-        assert!(w.tunnel_into(at));
+        assert_eq!(w.tunnel_into(0, at), Tunnel::Open);
     }
 
     #[test]
@@ -754,8 +805,8 @@ mod dig_tests {
         let open = Pos::new(4, 4, Z);
         w.map.set(open, Tile::new(material::AIR, Shape::Open));
         assert!(!w.siege_can_dig(open));
-        assert!(!w.tunnel_into(open));
-        assert!(!w.tunnel_into(Pos::new(-1, 0, Z)));
+        assert_eq!(w.tunnel_into(0, open), Tunnel::Blocked);
+        assert_eq!(w.tunnel_into(0, Pos::new(-1, 0, Z)), Tunnel::Blocked);
         assert!(!w.siege_can_dig(Pos::new(-1, 0, Z)));
     }
 
@@ -961,6 +1012,21 @@ mod dig_tests {
         }
         assert!(!joined(&w, Pos::new(5, 5, Z + 1), Pos::new(5, 5, Z)));
         assert_eq!(front(&w).z, Z + 1);
+    }
+
+    #[test]
+    fn with_level_digging_an_aim_on_another_level_is_given_up_at_once() {
+        let mut w = rock();
+        w.set_siege_dig(Some(SiegeDig::Level));
+        besieged(&mut w, Pos::new(5, 5, Z + 1), Pos::new(9, 5, Z));
+        w.tick = 0;
+        assert!(w.dig_step(0), "gives up the dig on the first turn");
+        assert_eq!(front(&w), Pos::new(5, 5, Z + 1), "nothing was dug");
+        let mut w = rock();
+        w.set_siege_dig(Some(SiegeDig::Full));
+        besieged(&mut w, Pos::new(5, 5, Z + 1), Pos::new(9, 5, Z));
+        w.tick = 0;
+        assert!(!w.dig_step(0), "full digging goes on");
     }
 
     #[test]

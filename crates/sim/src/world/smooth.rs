@@ -5,8 +5,8 @@
 
 use std::collections::BTreeSet;
 
-use super::{CitizenId, Furniture, World, Zone};
-use crate::{Area, Labors, Pos};
+use super::{CitizenId, Furniture, Mech, World, Zone};
+use crate::{Area, Labors, MaterialId, Pos, Shape, material};
 
 /// Ticks of work to smooth one tile.
 pub const SMOOTH_TICKS: u32 = 20;
@@ -71,25 +71,52 @@ impl World {
 
     /// What a room is worth: a point for each smoothed tile, three and the
     /// cut for each engraved one, a point for each chair, table or
-    /// bookcase.
+    /// bookcase, and more for fine things: each built floor, door, chair
+    /// and table counts by what it is made of.
     pub fn room_value(&self, zone: &Zone) -> u32 {
         let tiles: u32 = self
             .room_box(zone)
             .positions()
             .map(|p| {
                 let cut = self.engravings.get(&p).map_or(0, |e| 3 + e.quality as u32);
-                u32::from(self.smoothed.contains(&p)) + cut
+                let door = self
+                    .door_material(p)
+                    .map_or(0, |m| material::finish(m).saturating_sub(1));
+                u32::from(self.smoothed.contains(&p)) + cut + door
             })
             .sum();
-        let pieces = self
+        let floors: u32 = zone
+            .area
+            .positions()
+            .filter_map(|p| self.map.get(p).filter(|t| t.shape() == Shape::Floor))
+            .map(|t| material::finish(t.material()).saturating_sub(1))
+            .sum();
+        let pieces: u32 = self
             .furniture
             .iter()
             .filter(|&(&p, &f)| {
                 zone.area.contains(p)
                     && matches!(f, Furniture::Chair | Furniture::Table | Furniture::Bookcase)
             })
-            .count() as u32;
-        tiles + pieces
+            .map(|(&p, _)| material::finish(self.furniture_material(p)).div_ceil(2))
+            .sum();
+        tiles + floors + pieces
+    }
+
+    /// What the door or hatch at `p` is made of, when one stands there.
+    pub fn door_material(&self, p: Pos) -> Option<MaterialId> {
+        let mech = self.mechs.get(&p)?;
+        matches!(mech, Mech::Door(_) | Mech::Hatch(_))
+            .then(|| self.door_made.get(&p).copied().unwrap_or(material::WOOD))
+    }
+
+    /// What the furniture at `p` is made of: its item's material when it
+    /// was set up from one, else wood.
+    pub fn furniture_material(&self, p: Pos) -> MaterialId {
+        self.placed
+            .get(&p)
+            .and_then(|&id| self.items.get(id))
+            .map_or(material::WOOD, |item| item.material)
     }
 
     fn drop_smoothers_at(&mut self, p: Pos) {

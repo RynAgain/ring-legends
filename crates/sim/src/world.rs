@@ -699,6 +699,8 @@ pub struct World {
     items_bound: BTreeMap<Pos, usize>,
     /// The item each piece of furniture set up from one holds.
     placed: BTreeMap<Pos, ItemId>,
+    /// What each door or hatch was built of.
+    door_made: BTreeMap<Pos, crate::MaterialId>,
     housing: Housing,
     roles: BTreeMap<RoleId, Role>,
     next_role: RoleId,
@@ -890,6 +892,7 @@ impl World {
             item_at: BTreeMap::new(),
             items_bound: BTreeMap::new(),
             placed: BTreeMap::new(),
+            door_made: BTreeMap::new(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -3190,6 +3193,10 @@ impl World {
         for (&p, &i) in &self.placed {
             h.pos(p);
             h.write(u64::from(i.index()));
+        }
+        for (&p, &m) in &self.door_made {
+            h.pos(p);
+            h.write(u64::from(m));
         }
         for (&p, t) in &self.trees {
             h.pos(p);

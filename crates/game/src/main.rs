@@ -1788,6 +1788,28 @@ mod tests {
     }
 
     #[test]
+    fn the_tile_text_gives_the_material_and_its_sturdiness() {
+        let sim = new_sim(1, AREA);
+        let mut view = test_view();
+        let (sx, sy, sz) = sim.world.map().size();
+        let found = Area::new(Pos::new(0, 0, 0), Pos::new(sx - 1, sy - 1, sz - 1))
+            .positions()
+            .find(|&p| {
+                sim.world
+                    .map()
+                    .get(p)
+                    .is_some_and(|t| t.revealed() && t.shape() == sim::Shape::Floor)
+            })
+            .expect("a revealed floor");
+        view.hover = Some(found);
+        let text = hud::hover_text(&sim, &view).to_lowercase();
+        let m = sim.world.map().get(found).unwrap().material();
+        let want = format!("sturdiness {}", sim::material::sturdiness(m));
+        assert!(text.contains(&want), "{text}");
+        assert!(text.contains(render::material_name(m)), "{text}");
+    }
+
+    #[test]
     fn options_show_only_while_the_tool_uses_them() {
         let world = new_sim(1, AREA).world;
         let mut view = test_view();
