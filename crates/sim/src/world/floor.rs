@@ -66,14 +66,18 @@ impl World {
 
     /// Plans floors on the spots that can take one. A span grows out from
     /// what holds it up: a spot beside a new site is tried again.
-    pub(super) fn plan_floors(&mut self, spots: impl IntoIterator<Item = Pos>) {
+    pub(super) fn plan_floors(
+        &mut self,
+        spots: impl IntoIterator<Item = Pos>,
+        material: Option<MaterialId>,
+    ) {
         let wanted: BTreeSet<Pos> = spots.into_iter().collect();
         let mut todo: Vec<Pos> = wanted.iter().copied().collect();
         while let Some(p) = todo.pop() {
             if self.sites.contains_key(&p) {
                 continue;
             }
-            self.add_site(p, Piece::Floor);
+            self.add_site_of(p, Piece::Floor, material);
             if self.sites.contains_key(&p) {
                 todo.extend(
                     SIDES
@@ -119,6 +123,10 @@ impl World {
     /// stood under it in the open air is roofed now.
     pub(super) fn lay_floor(&mut self, p: Pos, m: MaterialId) {
         self.water.forget(p);
+        if self.plants.contains_key(&p) {
+            self.drop_plant(p);
+            self.plants_version += 1;
+        }
         self.map
             .set(p, Tile::new(m, Shape::Floor).with_revealed(true));
         self.drain_tile(p);
@@ -283,6 +291,7 @@ mod tests {
         let mut w = walled(wall);
         w.submit(Command::PlanFloor {
             area: Area::single(site),
+            material: None,
         });
         w.apply_pending();
         assert_eq!(w.sites.len(), 1);
@@ -322,6 +331,7 @@ mod tests {
         });
         w.submit(Command::PlanFloor {
             area: Area::single(site),
+            material: None,
         });
         w.apply_pending();
         let mut cut = false;
@@ -361,10 +371,12 @@ mod tests {
             if floor {
                 w.submit(Command::PlanFloor {
                     area: Area::single(site),
+                    material: None,
                 });
             } else {
                 w.submit(Command::PlanWall {
                     area: Area::single(Pos::new(9, 8, GROUND)),
+                    material: None,
                 });
                 w.apply_pending();
                 let s = w.sites.remove(&Pos::new(9, 8, GROUND)).expect("planned");
@@ -422,6 +434,7 @@ mod tests {
         }
         w.submit(Command::PlanFloor {
             area: Area::single(gap),
+            material: None,
         });
         w.apply_pending();
         let block = BUILD_MATERIALS
@@ -462,6 +475,7 @@ mod tests {
         let mut w = walled(wall);
         w.submit(Command::PlanFloor {
             area: Area::new(Pos::new(8, 8, GROUND + 1), Pos::new(13, 8, GROUND + 1)),
+            material: None,
         });
         w.apply_pending();
         assert_eq!(w.sites.len(), 6);
@@ -483,6 +497,7 @@ mod tests {
         );
         w.submit(Command::PlanFloor {
             area: Area::new(Pos::new(8, 8, GROUND + 1), Pos::new(13, 8, GROUND + 1)),
+            material: None,
         });
         w.apply_pending();
         assert_eq!(w.sites.len(), 6);
@@ -519,6 +534,7 @@ mod tests {
         }
         w.submit(Command::PlanFloor {
             area: Area::new(pond[0], pond[1]),
+            material: None,
         });
         w.apply_pending();
         assert_eq!(w.sites.len(), 2);
@@ -573,6 +589,7 @@ mod tests {
     fn plan_one(w: &mut World, p: Pos) -> bool {
         w.submit(Command::PlanFloor {
             area: Area::single(p),
+            material: None,
         });
         w.apply_pending();
         w.sites.contains_key(&p)

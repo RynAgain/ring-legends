@@ -653,6 +653,7 @@ mod tests {
                     priority: sim::Priority::new(3),
                     blueprint: false,
                     owner: None,
+                    material: None,
                 },
                 false,
             );

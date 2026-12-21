@@ -898,11 +898,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             },
             piece_name(site.piece),
             cost_text(site.piece),
-            if site.builder.is_some() {
-                ", being worked"
-            } else {
-                ""
-            }
+            site_note(world, p)
         );
     }
     if let Some((zone_id, zone)) = world.zone_at(p) {
@@ -991,6 +987,25 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         );
     }
     s
+}
+
+/// The end of a site's tile text: the one material it is limited to, and
+/// that none is left to bring, else whether it is being worked.
+pub(crate) fn site_note(world: &World, p: Pos) -> String {
+    let Some(site) = world.sites().get(&p) else {
+        return String::new();
+    };
+    let only = site
+        .material
+        .map(|m| format!(", only {}", render::material_name(m)))
+        .unwrap_or_default();
+    if let Some(m) = world.site_short_of(p) {
+        return format!("{only}, no {} available, waits", render::material_name(m));
+    }
+    if site.builder.is_some() {
+        return format!("{only}, being worked");
+    }
+    only
 }
 
 /// What a citizen is busy with, in a few words.

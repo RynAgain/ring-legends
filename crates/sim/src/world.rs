@@ -641,6 +641,9 @@ pub struct World {
     planned_smooth: BTreeSet<Pos>,
     /// Roof tiles of placed stamps, waiting for their walls and floor.
     planned_roofs: BTreeSet<Pos>,
+    /// The one material asked for the pieces and roofs of placed stamps
+    /// still waiting at a tile.
+    wished: BTreeMap<Pos, crate::MaterialId>,
     /// Stone tiles ordered smoothed, and those done.
     smooth: BTreeSet<Pos>,
     smoothed: BTreeSet<Pos>,
@@ -857,6 +860,7 @@ impl World {
             planned_engrave: BTreeSet::new(),
             planned_smooth: BTreeSet::new(),
             planned_roofs: BTreeSet::new(),
+            wished: BTreeMap::new(),
             smooth: BTreeSet::new(),
             smoothed: BTreeSet::new(),
             traffic: BTreeMap::new(),
@@ -1336,9 +1340,9 @@ impl World {
             Command::PlanFurniture { area, furniture } => {
                 self.plan(area, Piece::Furniture(furniture))
             }
-            Command::PlanWall { area } => self.plan(area, Piece::Wall),
-            Command::PlanReplace { area } => self.plan_replace(area),
-            Command::PlanFloor { area } => self.plan(area, Piece::Floor),
+            Command::PlanWall { area, material } => self.plan_of(area, Piece::Wall, material),
+            Command::PlanReplace { area, material } => self.plan_replace(area, material),
+            Command::PlanFloor { area, material } => self.plan_of(area, Piece::Floor, material),
             Command::PlanStairwell { area } => self.plan_stairwell(area),
             Command::SwapSlopes { area } => self.swap_slopes(area),
             Command::PlanRamp { area } => self.plan(area, Piece::Ramp),
@@ -1438,7 +1442,8 @@ impl World {
                 priority,
                 blueprint,
                 owner,
-            } => self.place_stamp(&stamp, at, priority, blueprint, owner),
+                material,
+            } => self.place_stamp(&stamp, at, priority, blueprint, owner, material),
         }
     }
 
@@ -1557,6 +1562,7 @@ impl World {
             if self.planned_sites.remove(&p).is_some() {
                 self.rooms_version += 1;
             }
+            self.wished.remove(&p);
             let Some(job_id) = self.job_at.remove(&p) else {
                 continue;
             };
@@ -1581,6 +1587,7 @@ impl World {
             self.planned_roofs.remove(&p);
             self.events.push(Event::JobCancelled { job: job_id });
         }
+        self.prune_wished();
     }
 
     /// Hands out every kind of work. With one priority level among the
@@ -2874,6 +2881,7 @@ impl World {
             h.write(s.builder.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(s.progress));
             h.write(s.item.map_or(u64::MAX, |i| u64::from(i.index())));
+            h.write(s.material.map_or(u64::MAX, u64::from));
         }
         for holder in self.posts {
             h.write(holder.map_or(u64::MAX, |c| u64::from(c.index())));
@@ -3212,6 +3220,10 @@ impl World {
         }
         for &p in &self.planned_roofs {
             h.pos(p);
+        }
+        for (&p, &m) in &self.wished {
+            h.pos(p);
+            h.write(u64::from(m));
         }
         for (&bottom, &top) in &self.wells {
             h.pos(bottom);

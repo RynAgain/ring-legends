@@ -46,6 +46,7 @@ fn place(w: &mut World, stamp: &Stamp, at: Pos, blueprint: bool) {
         priority: Priority::DEFAULT,
         blueprint,
         owner: None,
+        material: None,
     });
     w.apply_pending();
 }
@@ -109,6 +110,7 @@ fn placed_stamps_respect_priority_and_blueprint() {
         priority: Priority::HIGHEST,
         blueprint: true,
         owner: None,
+        material: None,
     });
     w.apply_pending();
     assert!(

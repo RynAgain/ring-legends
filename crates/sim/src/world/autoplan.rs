@@ -348,6 +348,7 @@ fn layout_proposal(stamp: &Stamp, why: &str, site: Placement) -> Proposal {
         priority: Priority::DEFAULT,
         blueprint: false,
         owner: None,
+        material: None,
     });
     let mut undo: Vec<Command> = site
         .corridor

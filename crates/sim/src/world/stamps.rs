@@ -2,8 +2,8 @@
 
 use super::World;
 use crate::{
-    Area, Cell, CitizenId, DigKind, DigOrder, Furniture, MechKind, Piece, Pos, Priority, Shape,
-    Stamp, ZoneKind,
+    Area, Cell, CitizenId, DigKind, DigOrder, Furniture, MaterialId, MechKind, Piece, Pos,
+    Priority, Shape, Stamp, ZoneKind,
 };
 
 /// What a cell builds, in the order to try: a door or wall, else the
@@ -24,6 +24,15 @@ fn bench_kind(choices: &[Piece]) -> Option<crate::WorkshopKind> {
         Some(&Piece::Furniture(Furniture::Workshop(kind))) => Some(kind),
         _ => None,
     }
+}
+
+/// Whether a stamp's material choice applies to the piece: walls, floors
+/// and doors, not furniture or machines.
+fn structural(piece: Piece) -> bool {
+    matches!(
+        piece,
+        Piece::Wall | Piece::Floor | Piece::Mechanism(MechKind::Door)
+    )
 }
 
 impl World {
@@ -47,6 +56,7 @@ impl World {
         priority: Priority,
         blueprint: bool,
         owner: Option<CitizenId>,
+        material: Option<MaterialId>,
     ) {
         let plan = self.plan_stamp(stamp, at);
         let steps = plan.steps();
@@ -75,15 +85,18 @@ impl World {
         for (p, cell) in steps {
             let choices = cell_pieces(cell);
             if !choices.is_empty() {
-                self.plan_pieces(*p, choices);
+                self.plan_pieces(*p, choices, material);
             }
         }
         for (p, cell) in steps {
             if cell.replace {
-                self.plan_replace(Area::single(*p));
+                self.plan_replace(Area::single(*p), material);
             }
         }
-        self.plan_floors(steps.iter().filter(|(_, c)| c.floor).map(|(p, _)| *p));
+        self.plan_floors(
+            steps.iter().filter(|(_, c)| c.floor).map(|(p, _)| *p),
+            material,
+        );
         for (p, cell) in steps {
             if cell.smooth {
                 if self.job_at.contains_key(p) {
@@ -103,7 +116,11 @@ impl World {
             }
         }
         self.planned_roofs.extend(plan.roofs().iter().copied());
+        if let Some(m) = material {
+            self.wished.extend(plan.roofs().iter().map(|&p| (p, m)));
+        }
         self.settle_roofs();
+        self.prune_wished();
         for (area, kind) in stamp.zones(at) {
             self.set_zone(area, Some(kind));
         }
@@ -137,15 +154,25 @@ impl World {
                 .filter(|&p| self.map.get(p).is_some_and(|t| t.shape() == Shape::Open))
                 .collect();
             self.planned_roofs.retain(|p| open.contains(p));
+            self.prune_wished();
             let ready: Vec<Pos> = open.into_iter().filter(|&p| self.floor_held(p)).collect();
             if ready.is_empty() {
                 return;
             }
             for p in ready {
                 self.planned_roofs.remove(&p);
-                self.add_site(p, Piece::Floor);
+                let material = self.wished.remove(&p);
+                self.add_site_of(p, Piece::Floor, material);
             }
         }
+    }
+
+    /// Forgets the material asked for tiles that no longer wait for a
+    /// dig or a wall to hold a roof.
+    pub(super) fn prune_wished(&mut self) {
+        let (sites, roofs) = (&self.planned_sites, &self.planned_roofs);
+        self.wished
+            .retain(|p, _| sites.contains_key(p) || roofs.contains(p));
     }
 
     /// Pieces of placed stamps waiting for their dig, the ones to try at
@@ -156,14 +183,17 @@ impl World {
 
     /// A site for the first of `choices` that fits at `p`, or all of them
     /// kept for when the dig there is done.
-    fn plan_pieces(&mut self, p: Pos, choices: Vec<Piece>) {
+    fn plan_pieces(&mut self, p: Pos, choices: Vec<Piece>, material: Option<MaterialId>) {
         if self.job_at.contains_key(&p) || self.bench_waits_for_dig(p, &choices) {
+            if let Some(m) = material {
+                self.wished.insert(p, m);
+            }
             if self.planned_sites.insert(p, choices).is_none() {
                 self.rooms_version += 1;
             }
             return;
         }
-        self.site_first_fit(p, &choices);
+        self.site_first_fit(p, &choices, material);
     }
 
     /// Whether the first choice is a bench with a tile still to be dug.
@@ -175,9 +205,9 @@ impl World {
         })
     }
 
-    fn site_first_fit(&mut self, p: Pos, choices: &[Piece]) {
+    fn site_first_fit(&mut self, p: Pos, choices: &[Piece], material: Option<MaterialId>) {
         for &piece in choices {
-            self.add_site(p, piece);
+            self.add_site_of(p, piece, material.filter(|_| structural(piece)));
             if self.sites.contains_key(&p) {
                 break;
             }
@@ -203,7 +233,8 @@ impl World {
         for q in ready {
             if let Some(choices) = self.planned_sites.remove(&q) {
                 self.rooms_version += 1;
-                self.site_first_fit(q, &choices);
+                let material = self.wished.remove(&q);
+                self.site_first_fit(q, &choices, material);
             }
         }
         self.forget_smooth(p);
@@ -290,5 +321,116 @@ impl World {
             }
         });
         Stamp::new(name, cells.collect::<Vec<_>>())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::testkit::{Z, hall};
+    use crate::{Command, DigKind, DigOrder, Tile, material};
+
+    /// A tile of rock a dig order is on, under the hall.
+    fn digging() -> (World, Pos) {
+        let mut w = hall();
+        let p = Pos::new(10, 8, Z - 1);
+        w.map.set(
+            p,
+            Tile::new(material::STONE, Shape::Wall).with_revealed(true),
+        );
+        w.submit(Command::Designate {
+            area: Area::single(p),
+            order: DigOrder::new(DigKind::Floor),
+        });
+        w.apply_pending();
+        assert!(w.job_at.contains_key(&p));
+        (w, p)
+    }
+
+    #[test]
+    fn walls_floors_and_doors_take_the_choice_and_furniture_does_not() {
+        assert!(structural(Piece::Wall));
+        assert!(structural(Piece::Floor));
+        assert!(structural(Piece::Mechanism(MechKind::Door)));
+        assert!(!structural(Piece::Furniture(Furniture::Bed)));
+        assert!(!structural(Piece::Mechanism(MechKind::Lever)));
+        assert!(!structural(Piece::Stair));
+    }
+
+    #[test]
+    fn the_choice_waits_with_the_piece_for_its_dig() {
+        let (mut w, p) = digging();
+        w.plan_pieces(p, vec![Piece::Wall], Some(material::WOOD));
+        assert!(w.planned_sites.contains_key(&p));
+        assert_eq!(w.wished.get(&p), Some(&material::WOOD));
+        w.map.set(
+            p,
+            Tile::new(material::STONE, Shape::Floor).with_revealed(true),
+        );
+        w.job_at.remove(&p);
+        w.settle_planned(p);
+        assert_eq!(w.sites[&p].material, Some(material::WOOD));
+        assert!(w.wished.is_empty());
+    }
+
+    #[test]
+    fn no_choice_leaves_nothing_wished() {
+        let (mut w, p) = digging();
+        w.plan_pieces(p, vec![Piece::Wall], None);
+        assert!(w.planned_sites.contains_key(&p));
+        assert!(w.wished.is_empty());
+    }
+
+    #[test]
+    fn cancelling_the_dig_forgets_the_choice() {
+        let (mut w, p) = digging();
+        w.plan_pieces(p, vec![Piece::Wall], Some(material::WOOD));
+        w.submit(Command::CancelDesignation {
+            area: Area::single(p),
+        });
+        w.apply_pending();
+        assert!(w.planned_sites.is_empty());
+        assert!(w.wished.is_empty());
+    }
+
+    #[test]
+    fn a_roof_keeps_its_choice_until_it_is_sited() {
+        let mut w = hall();
+        let roof = Pos::new(10, 8, Z + 2);
+        for (dx, dy) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+            w.map.set(
+                roof.offset(dx, dy, 0),
+                Tile::new(material::AIR, Shape::Open).with_revealed(true),
+            );
+        }
+        w.planned_roofs.insert(roof);
+        w.wished.insert(roof, material::WOOD);
+        w.settle_roofs();
+        assert!(w.planned_roofs.contains(&roof), "nothing holds it up yet");
+        assert_eq!(w.wished.get(&roof), Some(&material::WOOD));
+        w.map.set(
+            roof.offset(1, 0, 0),
+            Tile::new(material::STONE, Shape::Floor).with_revealed(true),
+        );
+        w.settle_roofs();
+        assert_eq!(w.sites[&roof].material, Some(material::WOOD));
+        assert!(w.wished.is_empty());
+    }
+
+    #[test]
+    fn a_choice_for_a_tile_nothing_waits_at_is_pruned() {
+        let mut w = hall();
+        let p = Pos::new(10, 8, Z);
+        w.wished.insert(p, material::WOOD);
+        w.prune_wished();
+        assert!(w.wished.is_empty());
+        w.wished.insert(p, material::WOOD);
+        w.planned_roofs.insert(p);
+        w.prune_wished();
+        assert_eq!(w.wished.len(), 1, "a waiting roof keeps its choice");
+        w.planned_roofs.clear();
+        w.planned_sites.insert(p, vec![Piece::Wall]);
+        w.prune_wished();
+        assert_eq!(w.wished.len(), 1, "a waiting piece keeps its choice");
     }
 }

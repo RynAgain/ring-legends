@@ -96,6 +96,7 @@ fn every_starter_stamp_makes_its_zone_on_rock_and_on_open_ground() {
                 priority: Priority::DEFAULT,
                 blueprint: false,
                 owner: None,
+                material: None,
             });
             sim.world.apply_pending();
             for kind in &kinds {
@@ -152,6 +153,7 @@ fn place_with_bedroom_for(sim: &mut Sim, id: sim::CitizenId) {
         priority: Priority::DEFAULT,
         blueprint: false,
         owner: Some(id),
+        material: None,
     });
     sim.world.apply_pending();
 }

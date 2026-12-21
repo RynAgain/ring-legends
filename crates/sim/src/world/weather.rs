@@ -599,6 +599,7 @@ mod tests {
                 builder: None,
                 progress: 0,
                 item: None,
+                material: None,
             },
         );
         let heap = Pos::new(14, 3, Z);

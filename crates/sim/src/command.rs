@@ -613,6 +613,8 @@ pub enum Command {
     /// Builders bring the blocks and raise it.
     PlanWall {
         area: Area,
+        /// The one material builders bring, or any.
+        material: Option<MaterialId>,
     },
     /// Plans a new wall over each wall and a new floor over each floor of
     /// the area, made of what the builders bring. The old one is swapped
@@ -620,12 +622,14 @@ pub enum Command {
     /// sealed. The old material drops as goods.
     PlanReplace {
         area: Area,
+        material: Option<MaterialId>,
     },
     /// Plans a floor of a block or wood on every open tile of the area that
     /// a wall holds up: over open air, or as a roof over a room. Builders
     /// bring the material, from a step when no floor is beside.
     PlanFloor {
         area: Area,
+        material: Option<MaterialId>,
     },
     /// Joins every level of the area by stairs in each of its columns.
     /// The colony digs a stair where a tile is rock and builds one where
@@ -908,6 +912,9 @@ pub enum Command {
         blueprint: bool,
         /// Who gets the room if it is a bedroom or office.
         owner: Option<CitizenId>,
+        /// The one material builders bring for its walls, floors and doors
+        /// that can be made of it, or any.
+        material: Option<MaterialId>,
     },
 }
 

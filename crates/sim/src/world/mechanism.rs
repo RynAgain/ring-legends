@@ -408,7 +408,8 @@ impl World {
     }
 
     /// Whether the tile can take the piece: floor, or for a bridge also
-    /// water or a gap with something under it.
+    /// water or a gap with something under it. A floor piece also goes over
+    /// bare soil, which is ground and not a built floor.
     pub(super) fn site_ground(&self, p: Pos, piece: Piece) -> bool {
         let Some(tile) = self.map.get(p).filter(|t| t.revealed()) else {
             return false;
@@ -422,7 +423,10 @@ impl World {
         }
         match tile.shape() {
             Shape::Floor if self.replacing.contains(&p) => piece == Piece::Floor,
-            Shape::Floor => piece != Piece::Floor && piece != Piece::Mechanism(MechKind::Hatch),
+            Shape::Floor if piece == Piece::Floor => {
+                material::kind(tile.material()) == material::Kind::Soil
+            }
+            Shape::Floor => piece != Piece::Mechanism(MechKind::Hatch),
             Shape::Stair => piece == Piece::Mechanism(MechKind::Hatch),
             Shape::Wall => piece == Piece::Wall && self.replacing.contains(&p),
             Shape::Liquid => bridge || piece == Piece::Floor && tile.material() == material::WATER,
