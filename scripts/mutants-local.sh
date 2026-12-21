@@ -17,10 +17,11 @@
 # --list   only count the mutants, run nothing
 #
 # Caution: cargo-mutants 27.1 ignores --re and --exclude-re for the "delete
-# field ... from struct" mutants: they are always selected (17 against v0.2.0,
-# 60 in the whole crate; --re zzzz still lists them). So a filtered run is
-# never smaller than that, and the script prints what a filter selects before
-# a run so you can see it. Use --file (-f) to limit by file instead.
+# field ... from struct" mutants: they are always selected (60 in the whole
+# crate, 17 in the v0.2.0 diff; --re zzzz still lists them). -f FILE does
+# limit them, so scope a filtered run with -f. The script prints what a
+# filter selects before a run, and the --fast re-test is scoped by file for
+# the same reason, so unrelated delete-field mutants are not re-run.
 set -euo pipefail
 # Empty arrays are written ${a[@]+"${a[@]}"} for the bash 3.2 macOS ships.
 
@@ -99,7 +100,7 @@ if (( fast )); then
         full="$out/full"; rm -rf "$full"; mkdir -p "$full"
         refs=()
         while IFS= read -r line; do
-            refs+=(--re "^$(printf '%s' "$line" | sed 's/[][\.*^$+?(){}|\/]/\\&/g')\$")
+            refs+=(-f "${line%%:*}" --re "^$(printf '%s' "$line" | sed 's/[][\.*^$+?(){}|\/]/\\&/g')\$")
         done < "$out/mutants.out/missed.txt"
         echo "Re-testing ${#refs[@]} fast-set survivors with the full suite" | tee -a "$out/console.log"
         ${keep[@]+"${keep[@]}"} cargo mutants --package sim --in-diff "$out/changes.diff" --no-shuffle --timeout-multiplier 3 --output "$full" --jobs "$jobs" "${refs[@]}" 2>&1 | tee -a "$out/console.log"
