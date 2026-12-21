@@ -1450,8 +1450,8 @@ mod tests {
             assert!(high < sz - TALL_SKY + 1, "sky over {high}");
             assert!(!g.magma.is_empty());
             let mut zs = Vec::new();
-            for k in 0..3 {
-                let floors: Vec<Pos> = all(&g.map, CAVERN_FLOORS[k]);
+            for (k, &floor) in CAVERN_FLOORS.iter().enumerate() {
+                let floors: Vec<Pos> = all(&g.map, floor);
                 assert!(
                     floors.len() > 50,
                     "layer {k} has {} floor tiles",
