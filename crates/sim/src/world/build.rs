@@ -1246,6 +1246,9 @@ impl World {
             self.cancel(Area::single(p));
         }
         self.map.set(p, Tile::new(made, shape));
+        // The one who made it sees what is next to it, as a digger does.
+        self.map
+            .reveal_from(std::iter::once(p).chain(super::neighbours_3d(p)));
         self.reach.link(&self.map, p);
         self.reach_version += 1;
     }
@@ -1452,5 +1455,54 @@ mod tests {
         assert!(w.fits_site(p, Piece::Furniture(Furniture::Bed)));
         w.replacing.insert(p);
         assert!(w.fits_site(p, Piece::Floor), "a swap is its own plan");
+    }
+
+    fn put(w: &mut World, p: Pos, shape: Shape) {
+        w.map
+            .set(p, Tile::new(material::STONE, shape).with_revealed(true));
+    }
+
+    #[test]
+    fn open_air_takes_a_stair_from_the_stair_under_it_or_over_it() {
+        let mut w = hall();
+        let p = Pos::new(3, 3, Z + 3);
+        put(&mut w, p, Shape::Open);
+        assert!(!w.site_ground(p, Piece::Stair), "nothing to hang from");
+        put(&mut w, p.down(), Shape::Stair);
+        assert!(w.site_ground(p, Piece::Stair));
+        put(&mut w, p.down(), Shape::Wall);
+        put(&mut w, p.up(), Shape::Stair);
+        assert!(w.site_ground(p, Piece::Stair), "hung from above");
+        assert!(!w.site_ground(p, Piece::Wall));
+        put(&mut w, p.up(), Shape::Floor);
+        assert!(!w.site_ground(p, Piece::Stair));
+    }
+
+    #[test]
+    fn a_stair_site_is_also_worked_from_the_stair_over_it() {
+        let mut w = hall();
+        let p = Pos::new(3, 3, Z);
+        w.add_site(p, Piece::Stair);
+        assert!(w.sites.contains_key(&p));
+        put(&mut w, p.up(), Shape::Floor);
+        assert_eq!(w.site_stands(p), vec![p]);
+        put(&mut w, p.up(), Shape::Stair);
+        assert_eq!(w.site_stands(p), vec![p, p.up()]);
+        let q = Pos::new(8, 3, Z);
+        w.add_site(q, Piece::Floor);
+        put(&mut w, q.up(), Shape::Stair);
+        assert_eq!(w.site_stands(q), vec![q], "only stairs hang from stairs");
+    }
+
+    #[test]
+    fn a_new_stair_shows_the_tiles_next_to_it() {
+        let mut w = hall();
+        let p = Pos::new(20, 8, Z);
+        let below = p.down();
+        w.map.set(below, Tile::new(material::STONE, Shape::Floor));
+        assert!(!w.map.get(below).unwrap().revealed());
+        w.raise_slope(p, Shape::Stair, [0; BUILD_MATERIALS.len()]);
+        assert!(w.map.get(below).unwrap().revealed());
+        assert!(w.map.get(p).unwrap().revealed());
     }
 }

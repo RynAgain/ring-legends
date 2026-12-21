@@ -65,8 +65,12 @@ pub(crate) use tools::*;
 pub(crate) use ui::shell::{Hub, Layout};
 pub(crate) use view::*;
 
-/// Levels of chunks under a new colony.
-const DEPTH: i32 = 2;
+/// Levels of chunks under a new colony: 64 levels, room for the sky, the
+/// hills, three cavern layers and the magma sea.
+const DEPTH: i32 = 4;
+/// Levels of chunks under the flat test map.
+#[cfg(test)]
+const FLAT_DEPTH: i32 = 2;
 /// Play area chunks a side the tests build on.
 #[cfg(test)]
 const AREA: i32 = 4;
@@ -256,7 +260,7 @@ fn leave_play(mut commands: Commands, drawn: Query<Entity, (Drawn, Without<Child
 fn new_sim(seed: u64, chunks: i32) -> Sim {
     use sim::Rng;
     let mut rng = Rng::new(seed);
-    let map = Map::layered(chunks, chunks, DEPTH, SURFACE, &mut rng);
+    let map = Map::layered(chunks, chunks, FLAT_DEPTH, SURFACE, &mut rng);
     let (sx, sy, _) = map.size();
     // Trees draw from their own stream, so the map stays the same.
     let mut trees = Rng::new(seed ^ 0x94d0_49bb_1331_11eb);

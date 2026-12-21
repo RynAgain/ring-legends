@@ -14,6 +14,19 @@ use std::collections::VecDeque;
 
 /// Open levels kept over the highest ground.
 pub const SKY: i32 = 4;
+/// Open levels kept over the highest ground of a tall map: room for towers
+/// and flying things, as the deep levels are room for caverns.
+pub const TALL_SKY: i32 = 12;
+/// Levels from which a map counts as tall: four chunks deep.
+pub const TALL_LEVELS: i32 = 4 * CHUNK;
+
+/// Open levels over the highest ground of a map `levels` levels deep.
+pub fn sky_for(levels: i32) -> i32 {
+    if levels >= TALL_LEVELS { TALL_SKY } else { SKY }
+}
+/// Open levels over each cavern floor, under a roof of stone: a cavern is
+/// a room to stand up in, not a crawl.
+pub const CAVERN_HEADROOM: i32 = 2;
 /// Size of the hills, in tiles between noise lattice points.
 const HILL_CELL: f32 = 40.0;
 /// Most of a sapling-free surface a forest covers at the start.
@@ -267,6 +280,13 @@ pub struct Ground {
     pub magma: Vec<Pos>,
 }
 
+impl Ground {
+    /// The cavern layer (0 the shallowest) a tile is in, if any.
+    pub fn cavern_layer(&self, p: Pos) -> Option<usize> {
+        self.map.cavern_of(p)
+    }
+}
+
 impl Atlas {
     /// The ground of a `chunks` by `chunks` area at a site, `depth` chunks
     /// deep. The same site always gives the same ground.
@@ -275,7 +295,7 @@ impl Atlas {
         let terrain = self.get(x, y).biome.terrain();
         let mut map = Map::new(chunks, chunks, depth, Tile::new(material::AIR, Shape::Open));
         let (sx, sy, sz) = map.size();
-        let low = sz - SKY - terrain.relief;
+        let low = sz - sky_for(sz) - terrain.relief;
         assert!(
             low > terrain.soil,
             "{depth} chunks is too shallow for the relief"
@@ -546,9 +566,10 @@ impl Atlas {
 }
 
 /// Cuts the cavern layers into the stone: wherever seeded noise is high a
-/// floor of cavern soil, with the stone above it left as the roof, and
-/// pillars where fine noise is high. A column is left alone unless two
-/// tiles of stone stay over the floor, so the surface is never touched.
+/// floor of cavern soil with [`CAVERN_HEADROOM`] open levels over it and
+/// the stone above that left as the roof, and pillars where fine noise is
+/// high. A column is left alone unless the roof and one more tile of stone
+/// stay over the open space, so the surface is never touched.
 /// Returns each layer's floor tiles.
 /// Lays the deep realm's marker layer on the bottom level and the magma
 /// sea over it, and returns the sea's tiles. The stone above stays solid,
@@ -610,9 +631,12 @@ fn carve_caverns(
                 let (fx, fy) = (x as f32, y as f32);
                 let open = layered(seed, 40 + k as u64, fx, fy, CAVERN_CELL, 3) > CAVERN_OPEN[k]
                     && layered(seed, 50 + k as u64, fx, fy, 3.0, 1) < PILLAR;
-                if open && z + 2 <= rock_top(x, y) {
+                if open && z + CAVERN_HEADROOM + 2 <= rock_top(x, y) {
                     let at = Pos::new(x, y, z);
                     map.set(at, Tile::new(CAVERN_FLOORS[k], Shape::Floor));
+                    for up in 1..=CAVERN_HEADROOM {
+                        map.set(at.offset(0, 0, up), Tile::new(material::AIR, Shape::Open));
+                    }
                     floors[k].push(at);
                 }
             }
@@ -945,7 +969,11 @@ mod tests {
         assert!(spread(&mountains) >= 6, "{}", spread(&mountains));
         assert!(spread(&wetland) <= 1);
         let (_, _, sz) = mountains.map.size();
-        assert!(tops(&mountains.map).iter().all(|p| p.z < sz - SKY + 1));
+        assert!(
+            tops(&mountains.map)
+                .iter()
+                .all(|p| p.z < sz - sky_for(sz) + 1)
+        );
     }
 
     #[test]
@@ -1378,17 +1406,101 @@ mod tests {
     }
 
     #[test]
-    fn a_cavern_is_cut_only_under_two_tiles_of_stone() {
+    fn a_cavern_is_cut_only_under_open_headroom_and_a_roof() {
         let low = rock().size().2 - 8;
         let mut map = rock();
-        let floors = carve_caverns(&mut map, 99, 1, low, |_, _| 30);
+        let floors = carve_caverns(&mut map, 99, 1, low, |_, _| 32);
         assert_eq!(floors[0].len(), 1435);
         let mut map = rock();
-        let floors = carve_caverns(&mut map, 99, 1, low, |_, _| 29);
+        let floors = carve_caverns(&mut map, 99, 1, low, |_, _| 31);
         assert!(floors[0].is_empty());
         let mut map = rock();
-        let floors = carve_caverns(&mut map, 99, 1, low, |x, _| if x < 10 { 30 } else { 29 });
+        let floors = carve_caverns(&mut map, 99, 1, low, |x, _| if x < 10 { 32 } else { 31 });
         assert!(!floors[0].is_empty() && floors[0].iter().all(|p| p.x < 10));
+    }
+
+    #[test]
+    fn a_tall_map_has_twelve_levels_of_sky_and_a_short_one_four() {
+        assert_eq!(sky_for(TALL_LEVELS - 1), SKY);
+        assert_eq!(sky_for(TALL_LEVELS), TALL_SKY);
+        assert_eq!(sky_for(2 * CHUNK), 4);
+        assert_eq!(sky_for(4 * CHUNK), 12);
+    }
+
+    /// Three-cavern sites of different worlds, four chunks deep.
+    fn tall_grounds() -> Vec<Ground> {
+        (3..6)
+            .map(|seed| {
+                let atlas = Atlas::generate(seed, 65);
+                let (x, y) = (0..atlas.size * atlas.size)
+                    .map(|i| (i % atlas.size, i / atlas.size))
+                    .find(|&(x, y)| atlas.can_settle(x, y) && atlas.cavern_layers(x, y) == 3)
+                    .expect("a site with three caverns");
+                atlas.ground(x, y, 3, 4)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_four_chunk_site_has_sky_three_caverns_and_the_sea() {
+        for g in tall_grounds() {
+            let (sx, sy, sz) = g.map.size();
+            assert_eq!(sz, 64);
+            let high = tops(&g.map).iter().map(|p| p.z).max().unwrap();
+            assert!(high < sz - TALL_SKY + 1, "sky over {high}");
+            assert!(!g.magma.is_empty());
+            let mut zs = Vec::new();
+            for (k, &floor) in CAVERN_FLOORS.iter().enumerate() {
+                let floors: Vec<Pos> = all(&g.map, floor);
+                assert!(
+                    floors.len() > 50,
+                    "layer {k} has {} floor tiles",
+                    floors.len()
+                );
+                let z = floors[0].z;
+                assert!(floors.iter().all(|p| p.z == z));
+                zs.push(z);
+                for &f in &floors {
+                    assert_eq!(g.cavern_layer(f), Some(k));
+                    for up in 1..=CAVERN_HEADROOM {
+                        let air = f.offset(0, 0, up);
+                        assert_eq!(g.map.get(air).unwrap().shape(), Shape::Open);
+                        assert_eq!(g.cavern_layer(air), Some(k));
+                    }
+                    let roof = g.map.get(f.offset(0, 0, CAVERN_HEADROOM + 1)).unwrap();
+                    assert_eq!(roof.shape(), Shape::Wall);
+                    assert_eq!(g.cavern_layer(f.offset(0, 0, CAVERN_HEADROOM + 1)), None);
+                }
+            }
+            assert!(zs[0] > zs[1] + 8 && zs[1] > zs[2] + 8, "{zs:?}");
+            assert!(zs[2] > 4 && zs[0] < high - 8, "{zs:?} under {high}");
+            for p in tops(&g.map) {
+                assert_eq!(g.cavern_layer(p), None);
+            }
+            assert_eq!(g.cavern_layer(Pos::new(sx / 2, sy / 2, 2)), None);
+        }
+    }
+
+    #[test]
+    fn every_cavern_layer_has_its_own_life() {
+        for g in tall_grounds() {
+            for (k, species) in Species::CAVE.iter().enumerate() {
+                let here = g
+                    .animals
+                    .iter()
+                    .filter(|&&(p, s)| s == *species && g.cavern_layer(p) == Some(k))
+                    .count();
+                assert!(here > 0, "layer {k} has no {species:?}");
+            }
+            for k in 0..3 {
+                let dimcaps = g
+                    .plants
+                    .iter()
+                    .filter(|&&(p, kind)| kind == PlantKind::Dimcap && g.cavern_layer(p) == Some(k))
+                    .count();
+                assert!(dimcaps > 0, "layer {k} grows no dimcap");
+            }
+        }
     }
 
     #[test]
@@ -1511,9 +1623,9 @@ mod pinned {
         let capped = carve_caverns(&mut many, 5, 9, 40, |_, _| 100);
         assert_eq!(capped[2].len(), 125);
         let mut snug = rock(3);
-        assert_eq!(carve_caverns(&mut snug, 5, 1, 40, |_, _| 30)[0].len(), 9);
+        assert_eq!(carve_caverns(&mut snug, 5, 1, 40, |_, _| 32)[0].len(), 9);
         let mut lid = rock(3);
-        assert!(carve_caverns(&mut lid, 5, 1, 40, |_, _| 29)[0].is_empty());
+        assert!(carve_caverns(&mut lid, 5, 1, 40, |_, _| 31)[0].is_empty());
     }
 
     #[test]

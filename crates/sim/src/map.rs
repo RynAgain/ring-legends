@@ -149,6 +149,23 @@ impl Map {
         self.walkable(top).then_some(top)
     }
 
+    /// The cavern layer (0 the shallowest) of the open space at `p`: the
+    /// first tile at or under it, through open air, that is a cavern floor
+    /// within [`CAVERN_HEADROOM`](crate::CAVERN_HEADROOM) levels. Solid
+    /// rock and the rest of the map are in none.
+    pub fn cavern_of(&self, p: Pos) -> Option<usize> {
+        for down in 0..=crate::CAVERN_HEADROOM {
+            let t = self.get(p.offset(0, 0, -down))?;
+            if let Some(layer) = material::cavern_layer(t.material()) {
+                return Some(layer);
+            }
+            if t.shape() != Shape::Open {
+                return None;
+            }
+        }
+        None
+    }
+
     /// Reveals each start tile, then floods through the open space that can
     /// be seen from it: horizontally through anything that is not a wall,
     /// and vertically through open space and stairs. Walls bordering that
@@ -260,6 +277,39 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cavern_of_names_the_layer_of_the_open_space_over_a_cavern_floor() {
+        let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+        let open = Tile::new(material::AIR, Shape::Open);
+        map.set(
+            Pos::new(1, 1, 5),
+            Tile::new(material::CAVERN_MIDDLE, Shape::Floor),
+        );
+        for z in 6..=7 {
+            map.set(Pos::new(1, 1, z), open);
+        }
+        map.set(Pos::new(1, 1, 8), open);
+        assert_eq!(map.cavern_of(Pos::new(1, 1, 5)), Some(1));
+        assert_eq!(map.cavern_of(Pos::new(1, 1, 6)), Some(1));
+        assert_eq!(map.cavern_of(Pos::new(1, 1, 7)), Some(1));
+        assert_eq!(map.cavern_of(Pos::new(1, 1, 8)), None);
+        assert_eq!(map.cavern_of(Pos::new(1, 1, 4)), None);
+        assert_eq!(map.cavern_of(Pos::new(2, 2, 6)), None);
+        assert_eq!(map.cavern_of(Pos::new(1, 1, 99)), None);
+        map.set(Pos::new(1, 1, 6), Tile::new(material::STONE, Shape::Wall));
+        assert_eq!(map.cavern_of(Pos::new(1, 1, 7)), None);
+        map.set(
+            Pos::new(3, 3, 0),
+            Tile::new(material::CAVERN_UPPER, Shape::Floor),
+        );
+        map.set(
+            Pos::new(4, 3, 0),
+            Tile::new(material::CAVERN_LOWER, Shape::Floor),
+        );
+        assert_eq!(map.cavern_of(Pos::new(3, 3, 0)), Some(0));
+        assert_eq!(map.cavern_of(Pos::new(4, 3, 0)), Some(2));
+    }
 
     #[test]
     fn index_and_pos_round_trip_across_chunks() {
