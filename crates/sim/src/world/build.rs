@@ -850,16 +850,27 @@ impl World {
                     }),
                 )
             } else {
+                let metal_first = self.prefers_metal(p)
+                    && supplies
+                        .get(&(region, material::METAL))
+                        .is_some_and(|&n| n > 0);
+                let want = |m: MaterialId| {
+                    if metal_first && m != material::METAL {
+                        0
+                    } else {
+                        site.wanted(m)
+                    }
+                };
                 let left: u32 = BUILD_MATERIALS
                     .iter()
-                    .filter(|&&m| site.wanted(m) > 0)
+                    .filter(|&&m| want(m) > 0)
                     .filter_map(|&m| supplies.get(&(region, m)))
                     .sum();
                 if left == 0 {
                     continue;
                 }
                 let mut path = std::mem::take(&mut self.scratch_path);
-                let found = self.supply_for(stand, |m| site.wanted(m), |_| true, &mut path);
+                let found = self.supply_for(stand, want, |_| true, &mut path);
                 self.scratch_path = path;
                 let fetch = found.expect("the region has unreserved material");
                 *supplies
@@ -974,7 +985,15 @@ impl World {
                 if !site.supplied() {
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-                    let found = self.supply_for(at, |m| site.wanted(m), |_| true, &mut path);
+                    let metal_first = self.prefers_metal(build.site) && self.metal_in_reach(at);
+                    let want = |m: MaterialId| {
+                        if metal_first && m != material::METAL {
+                            0
+                        } else {
+                            site.wanted(m)
+                        }
+                    };
+                    let found = self.supply_for(at, want, |_| true, &mut path);
                     let citizen = self.citizens.get_mut(cid).expect("live");
                     citizen.path = path;
                     match found {

@@ -166,7 +166,7 @@ pub use curses::{
 pub use diplomacy::{
     HOSTILE_STANDING, PEACE_STANDING, REQUEST_DAYS, REQUEST_MET_STANDING, REQUEST_MISSED_STANDING,
 };
-pub use director::{Difficulty, LOG_CAP as DIRECTOR_LOG_CAP};
+pub use director::{Difficulty, LOG_CAP as DIRECTOR_LOG_CAP, SiegeDig};
 pub use engines::{
     BALLISTA_RANGE, CATAPULT_MAX, CATAPULT_MIN, Crew, Engine, EngineKind, RELOAD_TICKS, SCATTER,
 };
@@ -1226,6 +1226,7 @@ impl World {
             Command::RefuseDemand => self.refuse_demand(),
             Command::AllowBans { on } => self.set_allow_bans(on),
             Command::SetDifficulty { difficulty } => self.set_difficulty(difficulty),
+            Command::SetSiegeDig { mode } => self.set_siege_dig(mode),
             Command::PauseThreats { on } => self.set_threats_paused(on),
             Command::SetAutoLevel { part, level } => self.set_auto_level(part, level),
             Command::SetAutoArea { part, area } => self.set_auto_area(part, area),
@@ -1439,6 +1440,7 @@ impl World {
                 blueprint,
                 owner,
             } => self.place_stamp(&stamp, at, priority, blueprint, owner),
+            Command::MarkDefence { closed, metal, on } => self.mark_defence(&closed, &metal, on),
         }
     }
 

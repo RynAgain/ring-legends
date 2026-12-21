@@ -39,9 +39,25 @@ Where a kind of room goes: Surface (the surface level first), Dug-in (levels und
 | Level | What it does |
 |---|---|
 | 1 Advise | "N ways in besides the main stair" (stairs and ramps down from the surface level, grouped where they touch); "No shelter"; "The alert does not raise itself" |
-| 2 Plan | Queues a shelter burrow (a box of 17 x 17 on the dug-out level under the surface, else the surface) named Shelter, picks it, and turns the auto alert on |
-| 3 Auto | Does the same at once, logged and undoable |
-| (later) | Walls across the extra ways in, the main gate on a lever, a trap corridor behind it, then squads. Not built in M10. |
+| 2 Plan | Sets the shelter burrow (a box of 17 x 17 on the dug-out level under the surface, else the surface) named Shelter and the auto alert at once, logged with Undo like L3. In Fortify or Deep it also queues the builds below for accepting |
+| 3 Auto | Does the same, and builds in Fortify or Deep, each logged and undoable |
+
+What L3 builds (only in Fortify or Deep, one thing at a time, nothing twice):
+- Walls across every extra way in, by a stamp (`stamp_plan.rs`, `place_stamp`) of wall tiles on the floor beside each stair. A way is closed only when the rest of its level stays joined to the main stair without it. A way with no walkable tile beside it, or one the Defence part closed and a wall now seals, no longer counts as a way in, so Fortify can move on to Deep. The way nearest the core is the main stair.
+- A hatch on the main stair with a lever on a free floor tile within 4 steps (a corridor tile before a room tile), then a link from the lever to the hatch once both are built.
+- Up to 3 spike traps on free floor within 4 steps of the main stair.
+- Metal first: when unreserved metal is in stock for the wall tiles, builders fetch only metal for them (the tiles are marked in `AutoFort.defence`). Otherwise stone or wood as for any wall. Metal walls cannot be dug by a siege.
+- Bedrooms stay Dug-in by default.
+
+Saved data: `AutoFort.defence` (the ways closed and the wall tiles that want metal) is saved and in `state_hash`; `Command::MarkDefence` sets it.
+
+## Sieges and digging
+Set by the player: Siege digging Off, Level or Full, picked when founding or on the Storyteller page. The default follows the difficulty (Gentle Off, Standard Level, Harsh Full); a pick overrides it, and "follow storyteller" goes back. Saved and in `state_hash`.
+- Off: a siege never digs; it tries ladders, then starves the colony.
+- Level: diggers tunnel on their own level only.
+- Full: diggers also dig down and up, slowly: a level step costs 4 times a sideways step (`LEVEL_COST`) and cuts a stair that a walker can use. The tunnel goes sideways toward the target first.
+- In every mode metal walls and metal floors are never dug. Stone, block and wood walls dig as fast as rock. A colony cased in metal is not breached by digging (ladders and doors still apply).
+- A tile with a mechanism, a site or a job on it is gone round (or dug past), never a dead end; the tunnel gives up only when no diggable tile is left.
 
 ## How the director reads threats
 - Sieges seen and raids seen are counted when a band first shows (a siege band, or a raid band that is not a sneak). The count is saved.
@@ -53,17 +69,14 @@ Measured by `crates/sim/tests/director.rs` (Full auto, 7 founders on a surface m
 1. 0 deaths from hunger or thirst, and still 7 or more people. Met.
 2. The phase leaves Found for Settle and reaches Grow. Met (Found, Settle, Grow; no raid or siege in the run, so no Fortify).
 3. A shelter burrow with tiles exists and the auto alert is on. Met.
-4. Defence L1 says "1 ways in besides the main stair" for a colony with two stairs down and "No shelter"; L2 queues the shelter for accepting; L3 sets it and logs it with an undo.
+4. Defence L1 says "1 ways in besides the main stair" for a colony with two stairs down and "No shelter"; L2 and L3 set it at once and log it with an undo.
 Not met or not measured yet:
 - "N citizens in Y years": migration is off in the test, so growth is not measured.
 - Beds: the test colony has no workshop or wood, so no bed gets furnished in a year (bedroom zones are made, beds are not). Found moves on once half the people have a bedroom zone.
-- Only one way in after Fortify, and no auto dig inside the hazard gap: the rules exist (Defence advice, `near_hazard` in Dig and Mining) but the run has no raid to force Fortify, so they are not asserted.
+- Only one way in after Fortify: now measured in the dug two-stair colony (`a_raid_in_a_colony_with_two_stairs_goes_to_fortify_then_walls_in_and_goes_deep`). The year-long run still has no raid, and no auto dig inside the hazard gap is asserted there.
 
-## Open points for Ryan (siege.rs not changed)
-Facts as they are today, in world/siege.rs:
-1. A siege digs only on its own level (dig_step offsets z by 0). Should sieges dig down, slowly?
-2. It digs built walls as fast as rock. Should a built wall take longer?
-3. It gives up a tunnel when a mechanism, site or job tile blocks both straight steps. Is a mechanism stopping a tunnel intended, or a bug?
-4. Then it tries ladders: they need a 2-level wall beside camp ground and a ledge joined to the colony.
-5. Then it camps and starves the colony (20 days), then the siege ends.
-Defence L3 walls and gates depend on the answers to 1 to 3.
+## Open points for Ryan (answered 2026-12-21)
+1. Sieges dig down and up, slowly: yes, as the Full siege digging setting (a player choice, by difficulty).
+2. Built walls: stone and wood dig as fast as rock; metal never. Metal floors too.
+3. A mechanism, site or job tile ending a tunnel was a bug: the diggers go round or dig past.
+Still open: should Level also give up at once when the aim is on another level, rather than wander until its time limit?

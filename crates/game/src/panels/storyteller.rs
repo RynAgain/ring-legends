@@ -19,6 +19,11 @@ pub(crate) fn storyteller_page(world: &World) -> Page {
         .iter()
         .map(|&d| (d.name(), Action::SetDifficulty(d), d == now))
         .collect();
+    let dig_now = world.siege_dig();
+    let dig_choices: Vec<(&str, Action, bool)> = sim::SiegeDig::ALL
+        .iter()
+        .map(|&m| (m.name(), Action::SetSiegeDig(Some(m)), m == dig_now))
+        .collect();
     let mut blocks = widgets::frame(
         "Storyteller",
         vec![
@@ -27,6 +32,23 @@ pub(crate) fn storyteller_page(world: &World) -> Page {
                 format!("Difficulty: {}", now.name()),
             )]),
             widgets::radio(&choices),
+            Block::Line(vec![Cell::new(
+                None,
+                format!(
+                    "Siege digging: {}{}",
+                    world.siege_dig().name(),
+                    if world.siege_dig_picked() {
+                        ""
+                    } else {
+                        " (storyteller)"
+                    }
+                ),
+            )]),
+            widgets::radio(&dig_choices),
+            Block::Line(vec![Cell::new(
+                Some(Action::SetSiegeDig(None)),
+                "Siege digging: follow storyteller".to_string(),
+            )]),
             Block::Line(vec![widgets::toggle(
                 &format!("Pause threats: {paused}"),
                 world.threats_paused(),
