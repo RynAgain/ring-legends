@@ -2,7 +2,7 @@
 //! zone or an offering place is somewhere to pray, whichever god it is
 //! for. Now and then an idle believer walks to the nearest one, prays a
 //! while and feels the better for it. One who has not prayed for long
-//! feels forsaken.
+//! feels forsaken, if there is a place they could have gone to.
 
 use std::collections::BTreeSet;
 
@@ -125,10 +125,14 @@ impl World {
     }
 
     /// The thought of a believer who has gone too long without praying.
+    /// With no place of prayer anywhere it never comes: it would be a
+    /// permanent mood loss nothing the colony does but a build could end.
     pub(super) fn forsaken_thought(&self, cid: CitizenId, now: u64) -> Option<ThoughtKind> {
         let c = self.citizens.get(cid)?;
-        (c.faith.deity.is_some() && now.saturating_sub(c.faith.prayed) >= FORSAKEN_AFTER)
-            .then_some(ThoughtKind::Forsaken)
+        (c.faith.deity.is_some()
+            && now.saturating_sub(c.faith.prayed) >= FORSAKEN_AFTER
+            && self.has_place_of_prayer())
+        .then_some(ThoughtKind::Forsaken)
     }
 }
 
@@ -206,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn without_a_place_nobody_is_sent_and_the_forsaken_feel_it_after_five_days() {
+    fn without_a_place_nobody_is_sent_and_nobody_is_forsaken() {
         let mut w = believers(1, false);
         assert!(!w.has_place_of_prayer());
         let cid = w.citizens.iter().next().unwrap().0;
@@ -214,6 +218,15 @@ mod tests {
             w.step();
             assert!(w.citizens.get(cid).unwrap().pray.is_none());
         }
+        let start = w.citizens.get(cid).unwrap().faith.prayed;
+        assert_eq!(w.forsaken_thought(cid, start + FORSAKEN_AFTER * 4), None);
+    }
+
+    #[test]
+    fn with_a_place_the_forsaken_feel_it_after_five_days() {
+        let w = believers(1, true);
+        assert!(w.has_place_of_prayer());
+        let cid = w.citizens.iter().next().unwrap().0;
         let start = w.citizens.get(cid).unwrap().faith.prayed;
         assert_eq!(w.forsaken_thought(cid, start + FORSAKEN_AFTER - 1), None);
         assert_eq!(
