@@ -514,6 +514,7 @@ impl View {
             | Action::ToggleBans
             | Action::AutoLevel(..)
             | Action::AutoPreset(_)
+            | Action::AutoFavour(..)
             | Action::AutoClearArea(_)
             | Action::AutoAccept(_)
             | Action::AutoReject(_)
@@ -652,6 +653,7 @@ impl View {
             }),
             Action::AutoLevel(part, level) => Some(Command::SetAutoLevel { part, level }),
             Action::AutoPreset(preset) => Some(Command::SetAutoPreset { preset }),
+            Action::AutoFavour(room, favour) => Some(Command::SetAutoFavour { room, favour }),
             Action::AutoClearArea(part) => Some(Command::SetAutoArea { part, area: None }),
             Action::AutoAccept(id) => Some(Command::AcceptPending { id }),
             Action::AutoReject(id) => Some(Command::RejectPending { id }),
@@ -1206,6 +1208,7 @@ impl View {
             | Action::ToggleBans
             | Action::AutoLevel(..)
             | Action::AutoPreset(_)
+            | Action::AutoFavour(..)
             | Action::AutoSetArea(_)
             | Action::AutoClearArea(_)
             | Action::AutoAccept(_)

@@ -2,6 +2,8 @@ mod alert;
 mod animals;
 mod arms;
 mod artifacts;
+mod autodefence;
+mod autodirector;
 mod autofort;
 mod autoplan;
 mod autoplan_housing;
@@ -130,10 +132,12 @@ pub use animals::{
     MIGRATE_PERIOD, PASTURE_RANGE, Species, THINK_PERIOD, Temper, WILD_CAP,
 };
 pub use arms::{ArmsCategory, Effect, Gear, Slot, loadout_for_wealth};
+pub use autodirector::{Favour, Phase};
 pub use autofort::{
     Advice, AutoFort, AutoPart, Caps, Done, FixGoal, LOG_CAP as AUTO_LOG_CAP,
     PENDING_MAX as AUTO_PENDING_MAX, Pending, Preset,
 };
+pub use autoplan::RoomFor;
 pub use belts::{BELT_SIDES, BeltInfo, BeltLoad, WAREHOUSE_FILTERS, WAREHOUSE_TOP};
 pub use body::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use bonds::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
@@ -1221,6 +1225,7 @@ impl World {
             Command::SetAutoLevel { part, level } => self.set_auto_level(part, level),
             Command::SetAutoArea { part, area } => self.set_auto_area(part, area),
             Command::SetAutoPreset { preset } => self.set_auto_preset(preset),
+            Command::SetAutoFavour { room, favour } => self.set_auto_favour(room, favour),
             Command::AcceptPending { id } => self.accept_pending(id),
             Command::RejectPending { id } => self.reject_pending(id),
             Command::AcceptAllPending => self.accept_all_pending(),

@@ -49,14 +49,15 @@ Where a kind of room goes: Surface (the surface level first), Dug-in (levels und
 - The raid warning days (`under_raid`) already raise the alert through the auto alert; Defence only makes sure that is on and has a shelter.
 
 ## Success tests
-Measured in the sim test `director_run` (Full auto, 7 founders, fixed seed):
-1. The colony of 7 is still 7 or more after a year with 0 deaths from hunger or thirst.
-2. The phase leaves Found, and reaches Grow, within the run.
-3. Every bed asked for is placed: no bed short at the end.
-4. A shelter burrow exists and the auto alert is on at the end.
-5. No auto dig inside the hazard gap: no tile Dig or Mining designated is near water, magma or a cavern (checked by the existing `near_hazard`).
-6. After Fortify: at most one way down from the surface.
-Not yet measurable: "N citizens in Y years" (needs migrants, which the test turns off), only one walkable way in for a surface-only colony.
+Measured by `crates/sim/tests/director.rs` (Full auto, 7 founders on a surface map, seed 3, migration off, one year of 20000 ticks):
+1. 0 deaths from hunger or thirst, and still 7 or more people. Met.
+2. The phase leaves Found for Settle and reaches Grow. Met (Found, Settle, Grow; no raid or siege in the run, so no Fortify).
+3. A shelter burrow with tiles exists and the auto alert is on. Met.
+4. Defence L1 says "1 ways in besides the main stair" for a colony with two stairs down and "No shelter"; L2 queues the shelter for accepting; L3 sets it and logs it with an undo.
+Not met or not measured yet:
+- "N citizens in Y years": migration is off in the test, so growth is not measured.
+- Beds: the test colony has no workshop or wood, so no bed gets furnished in a year (bedroom zones are made, beds are not). Found moves on once half the people have a bedroom zone.
+- Only one way in after Fortify, and no auto dig inside the hazard gap: the rules exist (Defence advice, `near_hazard` in Dig and Mining) but the run has no raid to force Fortify, so they are not asserted.
 
 ## Open points for Ryan (siege.rs not changed)
 Facts as they are today, in world/siege.rs:

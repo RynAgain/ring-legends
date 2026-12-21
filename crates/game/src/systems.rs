@@ -1560,6 +1560,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::ToggleBans
         | Action::AutoLevel(..)
         | Action::AutoPreset(_)
+        | Action::AutoFavour(..)
         | Action::AutoSetArea(_)
         | Action::AutoClearArea(_)
         | Action::AutoAccept(_)

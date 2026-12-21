@@ -19,8 +19,6 @@ const RINGS: [i32; 4] = [6, 12, 20, 30];
 const SITE_LEVELS: usize = 3;
 /// Placements asked of the layout per box; the first clear of hazards wins.
 const SITE_TRIES: usize = 6;
-/// Beds kept free beyond what the colony needs.
-const SPARE_BEDS: usize = 2;
 /// Days before the same room kind is planned again.
 const WAIT_DAYS: u64 = 3;
 /// Half-width of the box around the core that Dig and Mining look at.
@@ -180,7 +178,7 @@ impl World {
 
     /// Levels with a walkable tile in the window around `core`, with their
     /// walkable and free wall counts, deepest first.
-    fn levels_near(&self, core: Pos) -> Vec<(i32, usize, usize)> {
+    pub(super) fn levels_near(&self, core: Pos) -> Vec<(i32, usize, usize)> {
         let depth = self.map.size().2;
         let mut out = Vec::new();
         for z in 0..depth {
@@ -213,9 +211,16 @@ impl World {
 
     /// The nearest place for `stamp`: boxes around the core grow ring by
     /// ring on each level, and a spot near a hazard is passed over.
-    fn find_site(&self, cfg: &PartCfg, core: Pos, stamp: &Stamp) -> Option<Placement> {
+    fn find_site(
+        &self,
+        cfg: &PartCfg,
+        core: Pos,
+        room: RoomFor,
+        stamp: &Stamp,
+    ) -> Option<Placement> {
+        let levels = self.levels_for(core, room);
         for r in RINGS {
-            for z in self.site_levels(core) {
+            for &z in &levels {
                 let around = Area::new(
                     Pos::new(core.x - r, core.y - r, z),
                     Pos::new(core.x + r, core.y + r, z),
@@ -249,12 +254,25 @@ pub(super) fn plan_layout(world: &World, cfg: &PartCfg) -> Vec<Proposal> {
 }
 
 /// What a room is for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum RoomFor {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum RoomFor {
     Beds,
     Seats,
     Bay,
     Store,
+}
+
+impl RoomFor {
+    pub const ALL: [RoomFor; 4] = [RoomFor::Beds, RoomFor::Seats, RoomFor::Bay, RoomFor::Store];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RoomFor::Beds => "Bedrooms",
+            RoomFor::Seats => "Dining halls",
+            RoomFor::Bay => "Workshops",
+            RoomFor::Store => "Stores",
+        }
+    }
 }
 
 /// [`plan_layout`], or for one shortfall only, as the player's fix asks:
@@ -265,7 +283,7 @@ pub(super) fn plan_rooms(world: &World, cfg: &PartCfg, only: Option<RoomFor>) ->
     };
     let report = world.needs_report();
     let mut wants: Vec<(RoomFor, Stamp, String)> = Vec::new();
-    let short = (report.beds.need() + SPARE_BEDS).saturating_sub(report.beds.have());
+    let short = (report.beds.need() + world.spare_beds()).saturating_sub(report.beds.have());
     if short > 0 {
         let text = if short >= 2 { FAMILY_SUITE } else { BEDROOM };
         wants.push((RoomFor::Beds, stamp(text), format!("{short} beds short")));
@@ -305,7 +323,7 @@ pub(super) fn plan_rooms(world: &World, cfg: &PartCfg, only: Option<RoomFor>) ->
         let site = if placed {
             None
         } else {
-            world.find_site(cfg, core, &stamp)
+            world.find_site(cfg, core, room, &stamp)
         };
         let Some(site) = site else {
             let note = if placed { "" } else { ", no room found" };
@@ -354,7 +372,10 @@ pub(super) fn plan_dig(world: &World, _: &PartCfg) -> Vec<Proposal> {
         return Vec::new();
     }
     let levels = world.levels_near(core);
-    if levels.iter().any(|&(_, _, free)| free >= FREE_MIN) {
+    let deep_wanted = levels
+        .first()
+        .is_some_and(|&(z, _, _)| world.wants_depth(z));
+    if !deep_wanted && levels.iter().any(|&(_, _, free)| free >= FREE_MIN) {
         return Vec::new();
     }
     if let Some(&(z, _, _)) = levels.iter().find(|&&(_, walk, _)| walk < OPEN_MIN) {
