@@ -381,3 +381,15 @@ fn stock_counts_every_kind_of_a_class() {
     assert_eq!(w.stock(material::GRANITE), 3);
     assert_eq!(w.stock(material::BLOCK), 2);
 }
+
+#[test]
+fn a_wall_of_granite_takes_granite_and_not_the_nearer_marble() {
+    let mut w = room();
+    goods(&mut w, at(1, 0, GROUND), material::MARBLE, 4);
+    goods(&mut w, at(10, 0, GROUND), material::GRANITE, 4);
+    let p = at(5, 3, GROUND);
+    plan_wall(&mut w, p, Some(material::GRANITE));
+    run(&mut w, 2_500);
+    assert_eq!(tile(&w, p), (Shape::Wall, material::GRANITE));
+    assert_eq!(w.stock(material::MARBLE), 4);
+}

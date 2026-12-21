@@ -481,19 +481,28 @@ impl Site {
     }
 
     fn wants_bulk(&self) -> bool {
-        BUILD_MATERIALS.iter().any(|&m| self.wanted(m) > 0)
+        BUILD_MATERIALS.iter().any(|&m| self.wanted_in(m, true) > 0)
     }
 
     /// Units of `m` the site still takes.
     pub fn wanted(&self, m: MaterialId) -> u16 {
-        if self
-            .material
-            .is_some_and(|only| !material::matches(only, m) && !material::matches(m, only))
-        {
+        self.wanted_in(m, false)
+    }
+
+    /// Units still wanted of `m`, a pile's exact material, or with `class`
+    /// set of anything of the class `m` names.
+    fn wanted_in(&self, m: MaterialId, class_wide: bool) -> u16 {
+        let fits = |a: MaterialId, b: MaterialId| {
+            material::matches(a, b) || (class_wide && material::matches(b, a))
+        };
+        if self.material.is_some_and(|only| !fits(only, m)) {
             return 0;
         }
         let class = material::class(m);
-        if slot(class).is_some_and(|i| self.lead[i] != 0 && !material::matches(m, self.lead[i])) {
+        if slot(class).is_some_and(|i| {
+            let lead = self.lead[i];
+            lead != 0 && lead != m && !(class_wide && material::matches(m, lead))
+        }) {
             return 0;
         }
         self.piece
@@ -1287,8 +1296,10 @@ impl World {
     /// material, before a new one is laid.
     fn drop_old_floor(&mut self, p: Pos) {
         let old = self.map.get(p).expect("sites are inside the map");
-        if BUILD_MATERIALS.contains(&old.material()) {
-            self.drop_goods(p, old.material(), 1);
+        let m = old.material();
+        if BUILD_MATERIALS.contains(&m) || material::block_stone(m).is_some() || material::is_bar(m)
+        {
+            self.drop_goods(p, m, 1);
         }
     }
 

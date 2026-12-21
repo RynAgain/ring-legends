@@ -424,9 +424,19 @@ impl View {
             }
             Action::CycleSelect => self.select = next_select(self.select),
             Action::ToggleBlueprint => self.blueprint = !self.blueprint,
-            Action::CycleMaterial => {
+            Action::OpenMaterials => {
+                if material_slot(self.tool).is_some() {
+                    self.panel = Some(Panel::Materials);
+                    self.world_page = None;
+                    self.site_page = None;
+                }
+            }
+            Action::SetMaterial(m) => {
                 if let Some(slot) = material_slot(self.tool) {
-                    self.materials[slot] = next_material(self.materials[slot]);
+                    self.materials[slot] = m;
+                }
+                if self.panel == Some(Panel::Materials) {
+                    self.panel = None;
                 }
             }
             Action::WellUp => self.well_up = (self.well_up + 1) % (MAX_WELL + 1),
@@ -1101,7 +1111,7 @@ impl View {
             Action::PriorityCycle => tool.uses_priority(),
             Action::CycleSelect => matches!(tool, Tool::Dig(_)),
             Action::ToggleBlueprint => matches!(tool, Tool::Dig(_) | Tool::Stamp | Tool::FillArea),
-            Action::CycleMaterial => material_slot(tool).is_some(),
+            Action::OpenMaterials => material_slot(tool).is_some(),
             Action::WellUp | Action::WellDown => tool == Tool::Build(Piece::Stair),
             Action::ToggleBrush => tool.paints(),
             Action::Undo => !self.undo.is_empty(),
@@ -1193,6 +1203,7 @@ impl View {
             | Action::ClearFilter
             | Action::SetDifficulty(_)
             | Action::SetSiegeDig(_)
+            | Action::SetMaterial(_)
             | Action::PickOffer(_)
             | Action::PickEnvoy(_)
             | Action::ToggleNewsFilters
@@ -1207,7 +1218,7 @@ impl View {
             | Action::PriorityUp
             | Action::PriorityCycle
             | Action::CycleSelect
-            | Action::CycleMaterial
+            | Action::OpenMaterials
             | Action::WellUp
             | Action::WellDown
             | Action::ToggleLabor(_)
@@ -1309,14 +1320,4 @@ pub(crate) fn material_slot(tool: Tool) -> Option<usize> {
         Tool::Stamp | Tool::FillArea => Some(3),
         _ => None,
     }
-}
-
-/// The material after `current` in the order any, then each building
-/// material, and back to any.
-pub(crate) fn next_material(current: Option<sim::MaterialId>) -> Option<sim::MaterialId> {
-    let next = match current {
-        None => 0,
-        Some(m) => sim::BUILD_MATERIALS.iter().position(|&b| b == m)? + 1,
-    };
-    sim::BUILD_MATERIALS.get(next).copied()
 }
