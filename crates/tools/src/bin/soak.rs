@@ -9,6 +9,9 @@
 //! with the loaded copy; the final hash must match a run without it.
 //! `--csv DIR` writes per-window tick timings and save timings there.
 //! `--chunks N` sets the map to N by N chunks a level (default 4).
+//! `--depth N` plays on the ground of a world map site, N chunks deep, with
+//! its hills, caverns and magma sea, instead of the flat map, and reports
+//! the time to make the world and the ground, and the peak memory.
 //! `--births true` makes the citizens people of a world's towns, so they
 //! age, pair and have children, and friendly towns send migrants, and
 //! reports how many.
@@ -72,6 +75,8 @@ struct Args {
     save_every: Option<u64>,
     csv: Option<PathBuf>,
     chunks: i32,
+    /// Chunks deep of a real site ground (caverns, sea); 0 is the flat map.
+    depth: i32,
     births: bool,
     raids: bool,
     /// Sends one siege army at a walled-in colony.
@@ -128,6 +133,7 @@ struct TimeSpec {
 
 unsafe extern "C" {
     fn clock_gettime(clock: i32, out: *mut TimeSpec) -> i32;
+    fn getrusage(who: i32, out: *mut i64) -> i32;
 }
 
 #[cfg(target_os = "macos")]
@@ -142,6 +148,64 @@ fn thread_cpu_us() -> f64 {
     t.sec as f64 * 1e6 + t.nsec as f64 / 1e3
 }
 
+/// Peak resident memory of this process so far, in bytes.
+fn peak_rss_bytes() -> u64 {
+    let mut usage = [0i64; 18];
+    // SAFETY: `usage` is larger than `struct rusage` on macOS and Linux.
+    unsafe { getrusage(0, usage.as_mut_ptr()) };
+    let max = usage[4].max(0) as u64;
+    if cfg!(target_os = "macos") {
+        max
+    } else {
+        max * 1024
+    }
+}
+
+/// Where the colony stands: the top of every column, so work follows the
+/// ground when it is hilly. The flat map has one top, `SURFACE`.
+struct Land {
+    tops: Vec<i32>,
+    sx: i32,
+    sy: i32,
+}
+
+impl Land {
+    fn flat(sx: i32, sy: i32) -> Land {
+        Land {
+            tops: vec![SURFACE; (sx * sy) as usize],
+            sx,
+            sy,
+        }
+    }
+
+    fn of(map: &Map) -> Land {
+        let (sx, sy, _) = map.size();
+        let tops = (0..sy)
+            .flat_map(|y| (0..sx).map(move |x| (x, y)))
+            .map(|(x, y)| map.top(x, y).map_or(SURFACE, |p| p.z))
+            .collect();
+        Land { tops, sx, sy }
+    }
+
+    /// The top level of the column nearest (x, y).
+    fn at(&self, x: i32, y: i32) -> i32 {
+        let (x, y) = (x.clamp(0, self.sx - 1), y.clamp(0, self.sy - 1));
+        self.tops[(y * self.sx + x) as usize]
+    }
+
+    fn pos(&self, x: i32, y: i32) -> Pos {
+        Pos::new(x, y, self.at(x, y))
+    }
+
+    /// A random tile in the column ranges, `dz` levels off the top.
+    fn near(&self, rng: &mut Rng, xs: (i32, i32), ys: (i32, i32), dz: (i32, i32)) -> Pos {
+        let x = rng.range_i32(xs.0, xs.1);
+        let y = rng.range_i32(ys.0, ys.1);
+        let top = self.at(x, y);
+        Pos::new(x, y, rng.range_i32(top + dz.0, top + dz.1))
+    }
+}
+
 fn base_args() -> Args {
     Args {
         seeds: 8,
@@ -153,6 +217,7 @@ fn base_args() -> Args {
         save_every: None,
         csv: None,
         chunks: 4,
+        depth: 0,
         births: false,
         raids: false,
         siege: false,
@@ -188,6 +253,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--csv" => args.csv = Some(PathBuf::from(value)),
             "--chunks" => args.chunks = value.parse().ok().filter(|&n| n > 0).ok_or_else(bad)?,
+            "--depth" => args.depth = value.parse().ok().filter(|&n| n > 0).ok_or_else(bad)?,
             "--fires" => args.fires = value.parse().map_err(|_| bad())?,
             "--water" => args.water = value.parse().map_err(|_| bad())?,
             "--births" => args.births = value.parse().map_err(|_| bad())?,
@@ -654,12 +720,13 @@ fn inside_extended(world: &World, at: Pos, pi: &sim::Piston) -> Result<(), Strin
 }
 
 /// Grown trees on about one surface tile in twenty.
-fn plant_forest(world: &mut World, rng: &mut Rng, sx: i32, sy: i32) {
+fn plant_forest(world: &mut World, rng: &mut Rng, land: &Land) {
+    let (sx, sy) = (land.sx, land.sy);
     for y in 0..sy {
         for x in 0..sx {
             if rng.chance(0.05) {
                 world.submit(Command::PlantTree {
-                    at: Pos::new(x, y, SURFACE),
+                    at: land.pos(x, y),
                     grown: true,
                 });
             }
@@ -961,27 +1028,41 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut magic_peak = (0u64, 0u64, 0u64);
     let mut causes: BTreeMap<String, u64> = BTreeMap::new();
     let mut tantrums = 0u64;
-    let map = Map::layered(args.chunks, args.chunks, 1, SURFACE, &mut rng);
     let (sx, sy) = (args.chunks * CHUNK, args.chunks * CHUNK);
+    let (map, land, worldgen_s, ground_s) = if args.depth > 0 {
+        let start = Instant::now();
+        let atlas = Atlas::generate(seed, args.world_size);
+        let worldgen_s = start.elapsed().as_secs_f64();
+        let (x, y) = (0..atlas.size * atlas.size)
+            .map(|i| (i % atlas.size, i / atlas.size))
+            .find(|&(x, y)| atlas.can_settle(x, y))
+            .expect("a site to settle");
+        let start = Instant::now();
+        let ground = atlas.ground(x, y, args.chunks, args.depth);
+        let ground_s = start.elapsed().as_secs_f64();
+        let land = Land::of(&ground.map);
+        (ground.map, land, worldgen_s, ground_s)
+    } else {
+        let map = Map::layered(args.chunks, args.chunks, 1, SURFACE, &mut rng);
+        (map, Land::flat(sx, sy), 0.0, 0.0)
+    };
+    if args.depth > 0 {
+        eprintln!(
+            "seed {seed}: {} levels deep, world {worldgen_s:.2} s, ground {ground_s:.3} s",
+            map.size().2
+        );
+    }
     let mut world = World::new(map);
     let mut tree_rng = Rng::new(seed ^ 0x94d0_49bb_1331_11eb);
-    plant_forest(&mut world, &mut tree_rng, sx, sy);
+    plant_forest(&mut world, &mut tree_rng, &land);
     let mut herd_rng = Rng::new(seed ^ 0xd6e8_feb8_6659_fd93);
     for species in Species::ALL.into_iter().cycle().take(args.animals as usize) {
-        let at = Pos::new(
-            herd_rng.range_i32(0, sx),
-            herd_rng.range_i32(0, sy),
-            SURFACE,
-        );
+        let at = land.pos(herd_rng.range_i32(0, sx), herd_rng.range_i32(0, sy));
         world.submit(Command::SpawnAnimal { at, species });
     }
     for material in [material::SUNROOT_SEED, material::DIMCAP_SEED] {
         for _ in 0..4 {
-            let at = Pos::new(
-                farm_rng.range_i32(0, sx),
-                farm_rng.range_i32(0, sy),
-                SURFACE,
-            );
+            let at = land.pos(farm_rng.range_i32(0, sx), farm_rng.range_i32(0, sy));
             world.submit(Command::AddGoods {
                 at,
                 material,
@@ -1043,7 +1124,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         Vec::new()
     };
     for i in 0..args.citizens as usize {
-        let at = Pos::new(rng.range_i32(0, sx), rng.range_i32(0, sy), SURFACE);
+        let at = land.pos(rng.range_i32(0, sx), rng.range_i32(0, sy));
         world.submit(match people.get(i) {
             Some(&person) => Command::SpawnPerson { at, person },
             None => Command::SpawnCitizen { at },
@@ -1093,7 +1174,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         if tick % 1_000 == 0 {
             for material in [material::FOOD, material::DRINK] {
                 for _ in 0..10 {
-                    let at = Pos::new(rng.range_i32(0, sx), rng.range_i32(0, sy), SURFACE);
+                    let at = land.pos(rng.range_i32(0, sx), rng.range_i32(0, sy));
                     world.submit(Command::AddGoods {
                         at,
                         material,
@@ -1104,18 +1185,15 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         }
         if tick % 600 == 0 {
             let (x, y) = (rng.range_i32(0, sx), rng.range_i32(0, sy));
-            let area = Area::new(Pos::new(x, y, SURFACE - 4), Pos::new(x, y, SURFACE));
+            let top = land.pos(x, y);
+            let area = Area::new(top.offset(0, 0, -4), top);
             world.submit(Command::Designate {
                 area,
                 order: DigOrder::new(DigKind::Stair),
             });
         }
         if tick % 200 == 0 {
-            let a = Pos::new(
-                rng.range_i32(0, sx),
-                rng.range_i32(0, sy),
-                rng.range_i32(SURFACE - 4, SURFACE),
-            );
+            let a = land.near(&mut rng, (0, sx), (0, sy), (-4, 0));
             let b = a.offset(rng.range_i32(-3, 4), rng.range_i32(-3, 4), 0);
             let kind = DigKind::ALL[rng.range_i32(0, DigKind::ALL.len() as i32) as usize];
             let select =
@@ -1130,24 +1208,20 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             });
         }
         if tick % 1_000 == 999 && rng.chance(0.5) {
-            let a = Pos::new(
-                rng.range_i32(0, sx),
-                rng.range_i32(0, sy),
-                rng.range_i32(SURFACE - 4, SURFACE + 1),
-            );
+            let a = land.near(&mut rng, (0, sx), (0, sy), (-4, 1));
             world.submit(Command::CancelDesignation {
                 area: Area::new(a, a.offset(4, 4, 0)),
             });
         }
         if tick % 700 == 350 {
-            let a = Pos::new(rng.range_i32(0, sx), rng.range_i32(0, sy), SURFACE);
+            let a = land.pos(rng.range_i32(0, sx), rng.range_i32(0, sy));
             world.submit(Command::SetStockpile {
                 area: Area::new(a, a.offset(rng.range_i32(1, 6), rng.range_i32(1, 6), 0)),
                 on: rng.chance(0.75),
             });
         }
         if tick % 700 == 100 {
-            let a = Pos::new(rng.range_i32(0, sx), rng.range_i32(0, sy), SURFACE);
+            let a = land.pos(rng.range_i32(0, sx), rng.range_i32(0, sy));
             let area = Area::new(a, a.offset(rng.range_i32(0, 4), rng.range_i32(0, 4), 0));
             let beds = Area::new(a, a.offset(rng.range_i32(0, 3), 0, 0));
             world.submit(if rng.chance(0.25) {
@@ -1194,11 +1268,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         }
         if tick % 1000 == 250 {
             for _ in 0..args.fires {
-                let a = Pos::new(
-                    fire_rng.range_i32(0, sx),
-                    fire_rng.range_i32(0, sy),
-                    SURFACE,
-                );
+                let a = land.pos(fire_rng.range_i32(0, sx), fire_rng.range_i32(0, sy));
                 world.submit(Command::LightFire {
                     area: Area::new(a, a.offset(2, 2, 0)),
                     on: true,
@@ -1207,11 +1277,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         }
         if tick % 1000 == 500 {
             for _ in 0..args.water {
-                let a = Pos::new(
-                    water_rng.range_i32(0, sx),
-                    water_rng.range_i32(0, sy),
-                    SURFACE,
-                );
+                let a = land.pos(water_rng.range_i32(0, sx), water_rng.range_i32(0, sy));
                 world.submit(Command::PourWater {
                     area: Area::new(a, a.offset(4, 4, 0)),
                     on: true,
@@ -1219,11 +1285,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             }
         }
         if tick % 1500 == 750 {
-            let a = Pos::new(
-                animal_rng.range_i32(0, sx),
-                animal_rng.range_i32(0, sy),
-                SURFACE,
-            );
+            let a = land.pos(animal_rng.range_i32(0, sx), animal_rng.range_i32(0, sy));
             let order = match animal_rng.range_i32(0, 8) {
                 0..5 => Some(AnimalOrder::Tame),
                 5..7 => Some(AnimalOrder::Slaughter),
@@ -1241,13 +1303,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 .citizens()
                 .iter()
                 .map(|(_, c)| c.pos)
-                .filter(|p| p.z < SURFACE)
+                .filter(|p| p.z < land.at(p.x, p.y))
                 .collect();
-            let surface = Pos::new(
-                farm_rng.range_i32(0, sx),
-                farm_rng.range_i32(0, sy),
-                SURFACE,
-            );
+            let surface = land.pos(farm_rng.range_i32(0, sx), farm_rng.range_i32(0, sy));
             let under = (!below.is_empty()).then(|| {
                 below[farm_rng.range_i32(0, below.len() as i32) as usize].offset(-3, -3, 0)
             });
@@ -1283,11 +1341,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         }
         if tick % 1300 == 650 {
             if shop_rng.chance(0.5) {
-                let at = Pos::new(
-                    shop_rng.range_i32(0, sx),
-                    shop_rng.range_i32(0, sy),
-                    SURFACE,
-                );
+                let at = land.pos(shop_rng.range_i32(0, sx), shop_rng.range_i32(0, sy));
                 let kind = WorkshopKind::ALL
                     [shop_rng.range_i32(0, WorkshopKind::ALL.len() as i32) as usize];
                 let furniture = match shop_rng.range_i32(0, 4) {
@@ -1305,11 +1359,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 });
             }
             if shop_rng.chance(0.5) {
-                let at = Pos::new(
-                    shop_rng.range_i32(0, sx),
-                    shop_rng.range_i32(0, sy),
-                    SURFACE,
-                );
+                let at = land.pos(shop_rng.range_i32(0, sx), shop_rng.range_i32(0, sy));
                 world.submit(Command::PlanWall {
                     area: Area::new(at, at.offset(shop_rng.range_i32(0, 3), 0, 0)),
                 });
@@ -1362,11 +1412,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             }
         }
         if tick % 700 == 350 {
-            let a = Pos::new(
-                tree_rng.range_i32(0, sx),
-                tree_rng.range_i32(0, sy),
-                SURFACE,
-            );
+            let a = land.pos(tree_rng.range_i32(0, sx), tree_rng.range_i32(0, sy));
             world.submit(Command::MarkTrees {
                 area: Area::new(a, a.offset(5, 5, 0)),
                 on: tree_rng.chance(0.85),
@@ -1380,11 +1426,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             if rng.chance(0.5) {
                 stamp = stamp.mirrored();
             }
-            let at = Pos::new(
-                rng.range_i32(-2, sx),
-                rng.range_i32(-2, sy),
-                rng.range_i32(SURFACE - 4, SURFACE + 1),
-            );
+            let at = land.near(&mut rng, (-2, sx), (-2, sy), (-4, 1));
             world.submit(Command::PlaceStamp {
                 stamp,
                 at,
@@ -1394,11 +1436,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             });
         }
         if tick % 500 == 250 {
-            let a = Pos::new(
-                rng.range_i32(0, sx),
-                rng.range_i32(0, sy),
-                rng.range_i32(SURFACE - 4, SURFACE + 1),
-            );
+            let a = land.near(&mut rng, (0, sx), (0, sy), (-4, 1));
             let area = Area::new(a, a.offset(6, 6, 0));
             if rng.chance(0.5) {
                 world.submit(Command::SetBlueprint {
@@ -1426,7 +1464,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         if args.raids && tick == 1 {
             for material in [material::FOOD, material::DRINK] {
                 world.submit(Command::AddGoods {
-                    at: Pos::new(sx / 2, sy / 2, SURFACE),
+                    at: land.pos(sx / 2, sy / 2),
                     material,
                     amount: 4000,
                 });
@@ -1668,7 +1706,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         below: world
             .animals()
             .iter()
-            .filter(|(_, a)| a.pos.z != SURFACE)
+            .filter(|(_, a)| a.pos.z != land.at(a.pos.x, a.pos.y))
             .count(),
         open_jobs: world.jobs().len(),
         deeds_us,
@@ -1964,6 +2002,10 @@ fn main() -> ExitCode {
             }
         }
     }
+    eprintln!(
+        "peak memory {:.0} MB",
+        peak_rss_bytes() as f64 / (1024.0 * 1024.0)
+    );
     if let Some(dir) = &args.csv {
         let written = std::fs::create_dir_all(dir)
             .and_then(|()| std::fs::write(dir.join("ticks.csv"), &windows))
