@@ -195,7 +195,14 @@ impl View {
                 material: self.material_for(self.tool),
             },
             Tool::Build(Piece::Ramp) => Command::PlanRamp { area },
-            Tool::Build(Piece::Mechanism(kind)) => Command::PlanMechanism { area, kind },
+            Tool::Build(Piece::Mechanism(kind)) => match self.material_for(self.tool) {
+                Some(material) => Command::PlanMechanismOf {
+                    area,
+                    kind,
+                    material: Some(material),
+                },
+                None => Command::PlanMechanism { area, kind },
+            },
             Tool::Zone(zone) => Command::SetZone { area, zone },
             Tool::Fell(on) => Command::MarkTrees { area, on },
             Tool::Gather(on) => Command::SetGather { area, on },
@@ -424,9 +431,19 @@ impl View {
             }
             Action::CycleSelect => self.select = next_select(self.select),
             Action::ToggleBlueprint => self.blueprint = !self.blueprint,
-            Action::CycleMaterial => {
+            Action::OpenMaterials => {
+                if material_slot(self.tool).is_some() {
+                    self.panel = Some(Panel::Materials);
+                    self.world_page = None;
+                    self.site_page = None;
+                }
+            }
+            Action::SetMaterial(m) => {
                 if let Some(slot) = material_slot(self.tool) {
-                    self.materials[slot] = next_material(self.materials[slot]);
+                    self.materials[slot] = m;
+                }
+                if self.panel == Some(Panel::Materials) {
+                    self.panel = None;
                 }
             }
             Action::WellUp => self.well_up = (self.well_up + 1) % (MAX_WELL + 1),
@@ -1101,7 +1118,7 @@ impl View {
             Action::PriorityCycle => tool.uses_priority(),
             Action::CycleSelect => matches!(tool, Tool::Dig(_)),
             Action::ToggleBlueprint => matches!(tool, Tool::Dig(_) | Tool::Stamp | Tool::FillArea),
-            Action::CycleMaterial => material_slot(tool).is_some(),
+            Action::OpenMaterials => material_slot(tool).is_some(),
             Action::WellUp | Action::WellDown => tool == Tool::Build(Piece::Stair),
             Action::ToggleBrush => tool.paints(),
             Action::Undo => !self.undo.is_empty(),
@@ -1193,6 +1210,7 @@ impl View {
             | Action::ClearFilter
             | Action::SetDifficulty(_)
             | Action::SetSiegeDig(_)
+            | Action::SetMaterial(_)
             | Action::PickOffer(_)
             | Action::PickEnvoy(_)
             | Action::ToggleNewsFilters
@@ -1207,7 +1225,7 @@ impl View {
             | Action::PriorityUp
             | Action::PriorityCycle
             | Action::CycleSelect
-            | Action::CycleMaterial
+            | Action::OpenMaterials
             | Action::WellUp
             | Action::WellDown
             | Action::ToggleLabor(_)
@@ -1297,7 +1315,7 @@ impl View {
 }
 
 /// How many tools keep their own material.
-pub(crate) const MATERIAL_SLOTS: usize = 4;
+pub(crate) const MATERIAL_SLOTS: usize = 5;
 
 /// Where a tool keeps its material: walls, floors, replacing, and the
 /// stamps (one slot for a stamp and the fill-area tool).
@@ -1307,16 +1325,7 @@ pub(crate) fn material_slot(tool: Tool) -> Option<usize> {
         Tool::Build(Piece::Floor) => Some(1),
         Tool::Replace => Some(2),
         Tool::Stamp | Tool::FillArea => Some(3),
+        Tool::Build(Piece::Mechanism(MechKind::Door | MechKind::Hatch)) => Some(4),
         _ => None,
     }
-}
-
-/// The material after `current` in the order any, then each building
-/// material, and back to any.
-pub(crate) fn next_material(current: Option<sim::MaterialId>) -> Option<sim::MaterialId> {
-    let next = match current {
-        None => 0,
-        Some(m) => sim::BUILD_MATERIALS.iter().position(|&b| b == m)? + 1,
-    };
-    sim::BUILD_MATERIALS.get(next).copied()
 }

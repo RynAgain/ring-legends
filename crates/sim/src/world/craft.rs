@@ -132,7 +132,7 @@ impl Recipe {
 
     pub fn stock(&self) -> Stock {
         match self.product {
-            Product::Bulk { material, .. } => Stock::Bulk(material),
+            Product::Bulk { material, .. } => Stock::Bulk(material::class(material)),
             Product::Brew { .. } => Stock::Bulk(material::BREW),
             Product::Item(kind) => Stock::Item(kind, self.input),
         }
@@ -338,6 +338,9 @@ pub struct Workshop {
     pub orders: u16,
     /// Input brought for the current order.
     pub held: u16,
+    /// The exact material of the input held, when it is one of a class
+    /// the recipe takes. 0 when nothing is held.
+    pub held_as: MaterialId,
     pub worker: Option<CitizenId>,
     /// The crafter this bench is their workplace, given by housing. It
     /// only anchors where they live near; anyone allowed may still work it.
@@ -366,6 +369,13 @@ pub struct Workshop {
     pub writes: Vec<super::writing::WriteOrder>,
     /// Ticks of work on the first of them.
     pub write_progress: u32,
+}
+
+/// Whether goods of `m` serve a recipe taking `input`: of its class, and
+/// the same material as what the bench already holds (`held_as`, 0 for
+/// nothing).
+fn accepts(input: MaterialId, held_as: MaterialId, m: MaterialId) -> bool {
+    material::matches(input, m) && (held_as == 0 || held_as == m)
 }
 
 /// Who a workshop takes as crafters: its profile and its skill range.
@@ -399,6 +409,7 @@ impl Workshop {
             recipe: 0,
             orders: 0,
             held: 0,
+            held_as: 0,
             worker: None,
             owner: None,
             progress: 0,
@@ -447,6 +458,15 @@ impl Workshop {
 
     pub fn supplied(&self) -> bool {
         self.held >= self.recipe().cost
+    }
+
+    /// The exact material of the input held, or the recipe's own input.
+    pub fn stuff(&self) -> MaterialId {
+        if self.held > 0 && self.held_as != 0 {
+            self.held_as
+        } else {
+            self.recipe().input
+        }
     }
 
     pub fn admits(&self, cid: CitizenId) -> bool {
@@ -592,7 +612,7 @@ impl World {
             }
         }
         self.rooms_version += 1;
-        self.drop_goods(at, shop.recipe().input, shop.held);
+        self.drop_goods(at, shop.stuff(), shop.held);
         if let Some(barrel) = shop.barrel {
             self.place_item(barrel, at);
         }
@@ -810,11 +830,12 @@ impl World {
             self.drop_craft(cid);
         }
         let shop = self.workshops.get_mut(&at).expect("checked");
-        let (input, held) = (shop.recipe().input, shop.held);
+        let (input, held) = (shop.stuff(), shop.held);
         let barrel = shop.barrel.take();
         shop.recipe = recipe;
         shop.orders = 0;
         shop.held = 0;
+        shop.held_as = 0;
         shop.progress = 0;
         self.rooms_version += 1;
         if held > 0 {
@@ -866,19 +887,23 @@ impl World {
         }
         let mut stock: BTreeMap<Stock, u32> = BTreeMap::new();
         for pile in self.piles.values() {
-            *stock.entry(Stock::Bulk(pile.material)).or_default() += u32::from(pile.amount);
+            *stock
+                .entry(Stock::Bulk(material::class(pile.material)))
+                .or_default() += u32::from(pile.amount);
         }
         for (_, c) in self.citizens.iter() {
             if let Some(h) = c.haul {
                 let in_hand = if h.carrying { h.amount } else { h.held };
-                *stock.entry(Stock::Bulk(h.material)).or_default() += u32::from(in_hand);
+                *stock
+                    .entry(Stock::Bulk(material::class(h.material)))
+                    .or_default() += u32::from(in_hand);
             }
         }
         let used = self.items_in_use();
         for (_, item) in self.items.iter().filter(|(id, _)| !used.contains(id)) {
             *stock.entry(Stock::Bulk(material::BREW)).or_default() += u32::from(item.brew);
             *stock
-                .entry(Stock::Item(item.kind, item.material))
+                .entry(Stock::Item(item.kind, material::class(item.material)))
                 .or_default() += 1;
         }
         let cap = self.orders_cap();
@@ -1032,15 +1057,22 @@ impl World {
                 }
                 let mut path = std::mem::take(&mut self.scratch_path);
                 let want = recipe.cost - held;
+                let held_as = if held > 0 {
+                    self.workshops[&p].stuff()
+                } else {
+                    0
+                };
                 let found = self.supply_for(
                     p,
-                    |m| if m == input { want } else { 0 },
+                    |m| if accepts(input, held_as, m) { want } else { 0 },
                     |q| limit.as_ref().is_none_or(|tiles| tiles.contains(&q)),
                     &mut path,
                 );
                 self.scratch_path = path;
                 let fetch = found.expect("the region has unreserved input");
-                *supplies.get_mut(&(region, input)).expect("counted") -= u32::from(fetch.amount);
+                *supplies
+                    .get_mut(&(region, fetch.material))
+                    .expect("counted") -= u32::from(fetch.amount);
                 (fetch.from, Some(fetch), None)
             };
             let found = self.nearest_fit(p, meet, &mut waiting, |cid, c| {
@@ -1078,13 +1110,14 @@ impl World {
         supplies: &BTreeMap<(u32, MaterialId), u32>,
     ) -> bool {
         let Some(tiles) = limit else {
-            return supplies.get(&(region, input)).is_some_and(|&l| l > 0);
+            return supplies
+                .range((region, 0)..=(region, MaterialId::MAX))
+                .any(|(&(_, m), &l)| l > 0 && material::matches(input, m));
         };
         tiles.iter().any(|q| {
-            self.piles
-                .get(q)
-                .is_some_and(|pile| pile.material == input && pile.amount > pile.reserved)
-                && self.reach.region(&self.map, *q) == Some(region)
+            self.piles.get(q).is_some_and(|pile| {
+                material::matches(input, pile.material) && pile.amount > pile.reserved
+            }) && self.reach.region(&self.map, *q) == Some(region)
         })
     }
 
@@ -1158,6 +1191,7 @@ impl World {
                     .get_mut(&craft.shop)
                     .expect("crafts keep their workshop");
                 shop.held += fetch.amount;
+                shop.held_as = fetch.material;
                 self.citizens.get_mut(cid).expect("live").craft = Some(Craft {
                     fetch: None,
                     ..craft
@@ -1171,6 +1205,7 @@ impl World {
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
                     let input = recipe.input;
+                    let held_as = if held > 0 { shop.stuff() } else { 0 };
                     let want = recipe.cost - held;
                     let ok = |q: Pos| limit.as_ref().is_none_or(|tiles| tiles.contains(&q));
                     let home = self
@@ -1183,7 +1218,7 @@ impl World {
                     let mut found = home.as_ref().and_then(|tiles| {
                         self.supply_for(
                             at,
-                            |m| if m == input { want } else { 0 },
+                            |m| if accepts(input, held_as, m) { want } else { 0 },
                             |q| ok(q) && tiles.contains(&q),
                             &mut path,
                         )
@@ -1191,7 +1226,7 @@ impl World {
                     if found.is_none() {
                         found = self.supply_for(
                             at,
-                            |m| if m == input { want } else { 0 },
+                            |m| if accepts(input, held_as, m) { want } else { 0 },
                             ok,
                             &mut path,
                         );
@@ -1237,7 +1272,11 @@ impl World {
                     return;
                 }
                 shop.progress = 0;
+                let stuff = shop.stuff();
                 shop.held -= recipe.cost;
+                if shop.held == 0 {
+                    shop.held_as = 0;
+                }
                 shop.orders -= 1;
                 shop.worker = None;
                 self.rooms_version += 1;
@@ -1245,9 +1284,10 @@ impl World {
                 if recipe.input == material::WATER {
                     self.draw_cast(craft.shop);
                 }
-                self.deliver(
+                self.deliver_of(
                     craft.shop,
                     recipe,
+                    stuff,
                     (level, arcane),
                     maker,
                     Quality::Masterwork,
@@ -1262,12 +1302,32 @@ impl World {
         &mut self,
         shop: Pos,
         recipe: Recipe,
+        levels: (u8, u8),
+        maker: Option<crate::PersonId>,
+        cap: Quality,
+    ) {
+        self.deliver_of(shop, recipe, recipe.input, levels, maker, cap);
+    }
+
+    /// Like [`deliver`](Self::deliver), made of `stuff`, the exact material
+    /// of the input: a granite table from granite, copper bars from
+    /// copper ore.
+    fn deliver_of(
+        &mut self,
+        shop: Pos,
+        recipe: Recipe,
+        stuff: MaterialId,
         (level, arcane): (u8, u8),
         maker: Option<crate::PersonId>,
         cap: Quality,
     ) {
         match recipe.product {
             Product::Bulk { material, makes } => {
+                let material = match (recipe.input, material) {
+                    (material::STONE, material::BLOCK) => material::block_of(stuff),
+                    (material::ORE, material::METAL) => material::bar_of(stuff),
+                    _ => material,
+                };
                 self.goods_version += 1;
                 self.drop_goods(shop, material, makes);
                 if recipe.input == material::CARCASS {
@@ -1280,10 +1340,10 @@ impl World {
                 });
             }
             Product::Item(kind) => {
-                let item = self.make_item_capped(shop, kind, recipe.input, level, maker, cap);
+                let item = self.make_item_capped(shop, kind, stuff, level, maker, cap);
                 if kind.is_magic() {
                     let seed = self.tick ^ u64::from(item.index()) << 20;
-                    let magic = Magic::forge(recipe.input, level, arcane, seed);
+                    let magic = Magic::forge(stuff, level, arcane, seed);
                     self.items.get_mut(item).expect("just made").magic = Some(magic);
                 }
             }
@@ -1457,7 +1517,11 @@ impl World {
                     && craft.fetch.is_none_or(|f| {
                         (f.carrying || self.input_ok(craft.shop, f.from))
                             && f.amount > 0
-                            && f.material == recipe.input
+                            && accepts(
+                                recipe.input,
+                                if w.held > 0 { w.stuff() } else { 0 },
+                                f.material,
+                            )
                             && w.held + f.amount <= recipe.cost
                     })
             });

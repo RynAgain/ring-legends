@@ -97,6 +97,14 @@ pub mod material {
     pub const FLOUR: MaterialId = 70;
     /// Sawn from wood at a saw.
     pub const PLANKS: MaterialId = 71;
+    // Bars the smelter makes from one kind of ore. METAL is the bar of
+    // mixed or unnamed ore.
+    pub const COPPER_BAR: MaterialId = 60;
+    pub const TIN_BAR: MaterialId = 61;
+    pub const IRON_BAR: MaterialId = 62;
+    /// Blocks cut from a stone are `BLOCK_BASE` plus the stone's id; plain
+    /// stone cuts plain `BLOCK`.
+    pub const BLOCK_BASE: MaterialId = 100;
     /// The cavern floors, shallowest first.
     pub const CAVERN_FLOORS: [MaterialId; 3] = [CAVERN_UPPER, CAVERN_MIDDLE, CAVERN_LOWER];
 
@@ -141,18 +149,129 @@ pub mod material {
     /// finds keep their own material.
     pub fn dug(m: MaterialId) -> Option<MaterialId> {
         match kind(m) {
-            Kind::Stone => Some(STONE),
-            Kind::Ore => Some(ORE),
-            Kind::FineStone | Kind::Precious | Kind::Gem => Some(m),
+            Kind::Stone | Kind::FineStone | Kind::Ore | Kind::Precious | Kind::Gem => Some(m),
             _ if m == BLOCK => Some(BLOCK),
             _ => None,
         }
+    }
+
+    /// The stone a block was cut from; plain stone for plain blocks.
+    pub fn block_stone(m: MaterialId) -> Option<MaterialId> {
+        if m == BLOCK {
+            return Some(STONE);
+        }
+        let stone = m.checked_sub(BLOCK_BASE)?;
+        matches!(kind(stone), Kind::Stone | Kind::FineStone).then_some(stone)
+    }
+
+    /// The block cut from stone `m`.
+    pub fn block_of(m: MaterialId) -> MaterialId {
+        if m != STONE && matches!(kind(m), Kind::Stone | Kind::FineStone) {
+            BLOCK_BASE + m
+        } else {
+            BLOCK
+        }
+    }
+
+    /// The bar smelted from ore `m`; plain metal when the ore is unnamed.
+    pub fn bar_of(m: MaterialId) -> MaterialId {
+        match m {
+            COPPER_ORE => COPPER_BAR,
+            TIN_ORE => TIN_BAR,
+            IRON_ORE => IRON_BAR,
+            _ => METAL,
+        }
+    }
+
+    /// Whether `m` is a bar of metal, named or not.
+    pub fn is_bar(m: MaterialId) -> bool {
+        matches!(m, METAL | COPPER_BAR | TIN_BAR | IRON_BAR)
+    }
+
+    /// The building and crafting class a specific material counts as: the
+    /// one the costs and recipes name. Anything else is its own class.
+    pub fn class(m: MaterialId) -> MaterialId {
+        if is_bar(m) {
+            METAL
+        } else if block_stone(m).is_some() {
+            BLOCK
+        } else {
+            match kind(m) {
+                Kind::Stone | Kind::FineStone => STONE,
+                Kind::Ore => ORE,
+                _ => m,
+            }
+        }
+    }
+
+    /// Whether goods of `have` answer to a request or filter for `want`:
+    /// the same material, or `want` is a class `have` belongs to.
+    pub fn matches(want: MaterialId, have: MaterialId) -> bool {
+        want == have || (want == class(have) && matches!(want, STONE | ORE | BLOCK | METAL))
     }
 
     /// What the floor, stair or ramp dug out of a wall of `m` is made of:
     /// a vein dug out leaves plain stone behind.
     pub fn left(m: MaterialId) -> MaterialId {
         if is_vein(m) { STONE } else { m }
+    }
+
+    /// How hard a built or natural thing of `m` is to break, from 1 (soil)
+    /// up: soil, wood, plain stone, blocks, hard stone, metal, mythril.
+    /// Sets hit points and how long siege diggers take over a wall.
+    pub fn sturdiness(m: MaterialId) -> u32 {
+        if let Some(stone) = block_stone(m).filter(|_| m != BLOCK) {
+            return sturdiness(stone).max(sturdiness(BLOCK));
+        }
+        match m {
+            COPPER_BAR | TIN_BAR => 6,
+            IRON_BAR => 7,
+            SOIL | MUD | CAVERN_UPPER | CAVERN_MIDDLE | CAVERN_LOWER => 1,
+            WOOD | PLANKS => 2,
+            STONE | ORE | SANDSTONE | LIMESTONE | SHALE | SLATE | ALABASTER => 3,
+            COPPER_ORE | TIN_ORE | MARBLE | BLOCK => 4,
+            QUARTZITE | GRANITE | BASALT | IRON_ORE | OBSIDIAN => 5,
+            SILVER | GOLD => 6,
+            AMETHYST | GARNET | SAPPHIRE | RUBY | DIAMOND | METAL => 7,
+            MYTHRIL => 9,
+            DEEP_ROCK => 10,
+            _ => 1,
+        }
+    }
+
+    /// Hit points of a wall or door of `m` when attackers bash it.
+    pub fn hit_points(m: MaterialId) -> u32 {
+        sturdiness(m) * HIT_POINTS_PER_STURDINESS
+    }
+
+    pub const HIT_POINTS_PER_STURDINESS: u32 = 20;
+
+    /// Digging turns a siege takes to dig through `m`: a turn for every
+    /// three of sturdiness, rounded up, so soil, wood and common stone
+    /// take one and deep rock four.
+    pub fn dig_turns(m: MaterialId) -> u32 {
+        sturdiness(m).div_ceil(3).max(1)
+    }
+
+    /// What a built floor or piece of furniture of `m` adds to a room's
+    /// value: low for soil, wood and plain stone, more for blocks, fine
+    /// stone and metal, most for gems and the rare metals.
+    pub fn finish(m: MaterialId) -> u32 {
+        if let Some(stone) = block_stone(m).filter(|_| m != BLOCK) {
+            return finish(stone).max(finish(BLOCK));
+        }
+        match m {
+            COPPER_BAR | TIN_BAR | IRON_BAR => 4,
+            SOIL | MUD | STONE | ORE | SANDSTONE | LIMESTONE | SHALE | SLATE => 1,
+            WOOD | PLANKS | COPPER_ORE | TIN_ORE | IRON_ORE | QUARTZITE | GRANITE | BASALT => 2,
+            BLOCK => 3,
+            ALABASTER | MARBLE | OBSIDIAN => 4,
+            METAL => 5,
+            SILVER | GOLD => 6,
+            AMETHYST | GARNET | SAPPHIRE | RUBY | DIAMOND => 7,
+            MYTHRIL => 8,
+            _ => 1,
+        }
     }
 
     /// Natural rock: stone, fine stone, ores, metals and gems.
@@ -337,11 +456,11 @@ mod tests {
     }
 
     #[test]
-    fn digging_gives_plain_stone_and_ore_but_keeps_rare_finds() {
+    fn digging_keeps_the_stone_ore_and_rare_find_it_was() {
         use material::*;
-        assert_eq!(dug(GRANITE), Some(STONE));
+        assert_eq!(dug(GRANITE), Some(GRANITE));
         assert_eq!(dug(STONE), Some(STONE));
-        assert_eq!(dug(IRON_ORE), Some(ORE));
+        assert_eq!(dug(IRON_ORE), Some(IRON_ORE));
         assert_eq!(dug(ORE), Some(ORE));
         for m in [MARBLE, GOLD, MYTHRIL, RUBY, BLOCK] {
             assert_eq!(dug(m), Some(m));
@@ -377,5 +496,56 @@ mod tests {
         assert_eq!(material::kind(material::AIR), material::Kind::Air);
         assert_eq!(material::kind(material::CAVERN_LOWER), material::Kind::Soil);
         assert_eq!(material::kind(material::MEAT), material::Kind::Goods);
+    }
+    #[test]
+    fn blocks_and_bars_keep_what_they_were_made_from() {
+        use material::*;
+        assert_eq!(block_of(STONE), BLOCK);
+        assert_eq!(block_stone(BLOCK), Some(STONE));
+        let granite = block_of(GRANITE);
+        assert_ne!(granite, BLOCK);
+        assert_eq!(block_stone(granite), Some(GRANITE));
+        assert_eq!(block_stone(block_of(MARBLE)), Some(MARBLE));
+        assert_eq!(block_of(WOOD), BLOCK);
+        assert_eq!(block_stone(GRANITE), None);
+        assert_eq!(bar_of(COPPER_ORE), COPPER_BAR);
+        assert_eq!(bar_of(IRON_ORE), IRON_BAR);
+        assert_eq!(bar_of(ORE), METAL);
+        for m in [COPPER_BAR, TIN_BAR, IRON_BAR, METAL] {
+            assert_eq!(class(m), METAL);
+            assert!(is_bar(m));
+        }
+        assert_eq!(class(granite), BLOCK);
+        assert_eq!(class(GRANITE), STONE);
+        assert_eq!(class(MARBLE), STONE);
+        assert_eq!(class(COPPER_ORE), ORE);
+        assert_eq!(class(WOOD), WOOD);
+        assert!(matches(STONE, GRANITE) && matches(BLOCK, granite) && matches(METAL, TIN_BAR));
+        assert!(matches(GRANITE, GRANITE) && !matches(GRANITE, SLATE));
+        assert!(!matches(STONE, granite) && !matches(WOOD, STONE));
+        assert!(sturdiness(granite) >= sturdiness(BLOCK));
+        assert!(granite < 4096, "fits a tile");
+    }
+
+    #[test]
+    fn sturdiness_climbs_from_soil_to_mythril() {
+        use material::*;
+        let order = [SOIL, WOOD, STONE, BLOCK, GRANITE, METAL, MYTHRIL];
+        for pair in order.windows(2) {
+            assert!(sturdiness(pair[0]) < sturdiness(pair[1]), "{pair:?}");
+            assert!(hit_points(pair[0]) < hit_points(pair[1]));
+        }
+        assert_eq!(hit_points(SOIL), HIT_POINTS_PER_STURDINESS);
+        assert!(sturdiness(QUARTZITE) > sturdiness(STONE));
+        assert!(sturdiness(BASALT) > sturdiness(STONE));
+    }
+
+    #[test]
+    fn finish_is_low_for_soil_and_stone_and_high_for_fine_things() {
+        use material::*;
+        assert!(finish(SOIL) <= finish(STONE) && finish(STONE) < finish(BLOCK));
+        assert!(finish(BLOCK) < finish(MARBLE) && finish(MARBLE) < finish(METAL));
+        assert!(finish(METAL) < finish(DIAMOND) && finish(DIAMOND) < finish(MYTHRIL));
+        assert!(finish(STONE) >= 1);
     }
 }

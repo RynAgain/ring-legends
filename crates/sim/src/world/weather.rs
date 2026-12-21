@@ -608,6 +608,7 @@ mod tests {
                 progress: 0,
                 item: None,
                 material: None,
+                lead: [0; crate::BUILD_MATERIALS.len()],
             },
         );
         let heap = Pos::new(14, 3, Z);

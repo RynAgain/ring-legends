@@ -334,3 +334,94 @@ fn a_stamps_door_stays_wood_whatever_is_chosen() {
         .expect("the door is on order");
     assert_eq!(door.material, None);
 }
+
+#[test]
+fn granite_blocks_build_a_granite_block_wall() {
+    let mut w = room();
+    let granite = material::block_of(material::GRANITE);
+    let marble = material::block_of(material::MARBLE);
+    goods(&mut w, at(3, 0, GROUND), marble, 2);
+    goods(&mut w, at(4, 0, GROUND), granite, 2);
+    let p = at(5, 3, GROUND);
+    plan_wall(&mut w, p, Some(granite));
+    run(&mut w, 2_500);
+    assert_eq!(tile(&w, p), (Shape::Wall, granite));
+    let left: u32 = w
+        .piles()
+        .values()
+        .filter(|pile| pile.material == marble)
+        .map(|pile| u32::from(pile.amount))
+        .sum();
+    assert_eq!(left, 2, "no marble was taken");
+}
+
+#[test]
+fn a_generic_block_site_takes_any_kind_and_keeps_its_exact_material() {
+    let mut w = room();
+    let granite = material::block_of(material::GRANITE);
+    goods(&mut w, at(3, 0, GROUND), granite, 2);
+    let p = at(5, 3, GROUND);
+    plan_wall(&mut w, p, Some(material::BLOCK));
+    run(&mut w, 2_500);
+    assert_eq!(tile(&w, p), (Shape::Wall, granite));
+}
+
+#[test]
+fn stock_counts_every_kind_of_a_class() {
+    let mut w = room();
+    goods(&mut w, at(3, 1, GROUND), material::GRANITE, 3);
+    goods(
+        &mut w,
+        at(4, 1, GROUND),
+        material::block_of(material::MARBLE),
+        2,
+    );
+    w.apply_pending();
+    assert_eq!(w.stock(material::STONE), 4 + 3);
+    assert_eq!(w.stock(material::GRANITE), 3);
+    assert_eq!(w.stock(material::BLOCK), 2);
+}
+
+#[test]
+fn a_wall_of_granite_takes_granite_and_not_the_nearer_marble() {
+    let mut w = room();
+    goods(&mut w, at(1, 0, GROUND), material::MARBLE, 4);
+    goods(&mut w, at(10, 0, GROUND), material::GRANITE, 4);
+    let p = at(5, 3, GROUND);
+    plan_wall(&mut w, p, Some(material::GRANITE));
+    run(&mut w, 2_500);
+    assert_eq!(tile(&w, p), (Shape::Wall, material::GRANITE));
+    assert_eq!(w.stock(material::MARBLE), 4);
+}
+
+fn plan_door(w: &mut World, p: Pos, material: Option<MaterialId>) {
+    w.submit(Command::PlanMechanismOf {
+        area: Area::single(p),
+        kind: sim::MechKind::Door,
+        material,
+    });
+    w.apply_pending();
+}
+
+#[test]
+fn a_door_with_metal_picked_is_built_of_metal() {
+    let mut w = room();
+    goods(&mut w, at(3, 0, GROUND), material::IRON_BAR, 2);
+    let p = at(5, 3, GROUND);
+    plan_door(&mut w, p, Some(material::IRON_BAR));
+    run(&mut w, 2_500);
+    assert!(w.sites().is_empty());
+    assert_eq!(w.door_material(p), Some(material::IRON_BAR));
+}
+
+#[test]
+fn an_any_door_uses_wood_though_metal_is_nearer() {
+    let mut w = room();
+    goods(&mut w, at(1, 0, GROUND), material::METAL, 2);
+    let p = at(5, 3, GROUND);
+    plan_door(&mut w, p, None);
+    run(&mut w, 2_500);
+    assert!(w.sites().is_empty());
+    assert_eq!(w.door_material(p), Some(material::WOOD));
+    assert_eq!(w.stock(material::METAL), 2);
+}

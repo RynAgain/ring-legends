@@ -1444,7 +1444,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
                 "arrived"
             }
         ),
-        Action::CycleMaterial => format!(
+        Action::OpenMaterials => format!(
             "Material: {}",
             view.material_for(view.tool)
                 .map_or("any", render::material_name)
@@ -1653,6 +1653,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::ClearFilter
         | Action::SetDifficulty(_)
         | Action::SetSiegeDig(_)
+        | Action::SetMaterial(_)
         | Action::PickOffer(_)
         | Action::PickEnvoy(_)
         | Action::ToggleNewsFilters

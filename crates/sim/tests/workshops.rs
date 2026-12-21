@@ -1045,3 +1045,28 @@ fn a_bench_with_annex_tiles_survives_a_save_and_keeps_the_hash() {
     w.apply_pending();
     assert_ne!(w.state_hash(), hash, "the range is in the hash");
 }
+
+#[test]
+fn granite_cut_at_a_stonecutter_is_granite_blocks() {
+    let mut w = room(1, 0);
+    goods(&mut w, Pos::new(0, 4, 5), material::GRANITE, 3);
+    place_shop(&mut w, WorkshopKind::Stonecutter);
+    orders(&mut w, 1);
+    run(&mut w, 5_000, |w| w.workshops()[&SHOP].orders == 0);
+    let block = material::block_of(material::GRANITE);
+    assert_eq!(on_ground(&w, block), 2);
+    assert_eq!(on_ground(&w, material::BLOCK), 0);
+    assert_eq!(on_ground(&w, material::GRANITE), 1);
+}
+
+#[test]
+fn iron_ore_smelts_to_iron_bars() {
+    let mut w = room(1, 0);
+    goods(&mut w, Pos::new(0, 4, 5), material::IRON_ORE, 2);
+    place_shop(&mut w, WorkshopKind::Smelter);
+    orders(&mut w, 1);
+    run(&mut w, 5_000, |w| w.workshops()[&SHOP].orders == 0);
+    assert_eq!(on_ground(&w, material::IRON_BAR), 1);
+    assert_eq!(on_ground(&w, material::METAL), 0);
+    assert_eq!(w.stock(material::METAL), 1);
+}

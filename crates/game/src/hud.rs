@@ -575,6 +575,19 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     let lost = world.unreachable_jobs();
     let mut s = String::new();
     s += &tile_what(tile);
+    if tile.revealed() && matches!(tile.shape(), Shape::Wall | Shape::Floor) {
+        s += &format!(
+            ", sturdiness {}",
+            sim::material::sturdiness(tile.material())
+        );
+    }
+    if let Some(m) = world.door_material(p) {
+        s += &format!(
+            ", door of {}, sturdiness {}",
+            render::material_name(m),
+            sim::material::sturdiness(m)
+        );
+    }
     if let Some(e) = world.engraving(p) {
         s += &format!(", engraved ({}: {})", quality_name(e.quality), e.subject);
     } else if world.engrave_marks().contains(&p) {

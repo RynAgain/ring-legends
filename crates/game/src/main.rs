@@ -1654,17 +1654,92 @@ mod tests {
     }
 
     #[test]
-    fn the_material_button_cycles_any_then_each_building_material() {
+    fn the_material_button_opens_a_list_of_what_is_in_stock_and_a_click_picks_one() {
+        let mut sim = new_sim(1, AREA);
         let mut view = test_view();
-        view.act(Action::Pick(Tool::Build(Piece::Wall)));
-        assert_eq!(view.material_for(view.tool), None);
-        for m in sim::BUILD_MATERIALS {
-            view.act(Action::CycleMaterial);
-            assert_eq!(view.material_for(view.tool), Some(m));
+        let at = Pos::new(1, 1, SURFACE);
+        let granite_block = sim::material::block_of(sim::material::GRANITE);
+        for (material, amount) in [
+            (sim::material::GRANITE, 7),
+            (granite_block, 3),
+            (sim::material::WOOD, 5),
+            (sim::material::FOOD, 9),
+        ] {
+            sim.world.submit(Command::AddGoods {
+                at,
+                material,
+                amount,
+            });
         }
-        view.act(Action::CycleMaterial);
+        sim.world.apply_pending();
+        view.act(Action::Pick(Tool::Build(Piece::Wall)));
+        view.act(Action::OpenMaterials);
+        assert_eq!(view.panel, Some(Panel::Materials));
+        let rows = side_rows(&sim, &view);
+        let text: Vec<String> = rows.iter().flatten().map(|(_, l)| l.clone()).collect();
+        let joined = text.join("|");
+        assert!(joined.contains("Any"), "{joined}");
+        assert!(joined.contains("granite"), "{joined}");
+        assert!(joined.contains("granite block"), "{joined}");
+        assert!(joined.contains("wood"), "{joined}");
+        assert!(!joined.contains("food"), "{joined}");
+        let list = panels::materials::in_stock(&sim.world, None);
+        assert!(list.contains(&(sim::material::GRANITE, 7)));
+        assert!(list.contains(&(granite_block, 3)));
+        assert_eq!(
+            list.iter()
+                .filter(|(m, _)| *m == sim::material::WOOD)
+                .count(),
+            1
+        );
+        let has_click = |a: Action| rows.iter().flatten().any(|(act, _)| *act == Some(a));
+        assert!(has_click(Action::SetMaterial(None)));
+        assert!(has_click(Action::SetMaterial(Some(granite_block))));
+        dispatch(
+            &mut view,
+            &mut sim,
+            Action::SetMaterial(Some(granite_block)),
+        );
+        assert_eq!(view.panel, None);
+        assert_eq!(view.material_for(view.tool), Some(granite_block));
+        let area = Area::single(at);
+        assert_eq!(
+            view.command(area),
+            Some(Command::PlanWall {
+                area,
+                material: Some(granite_block)
+            })
+        );
+        view.act(Action::OpenMaterials);
+        let again = side_rows(&sim, &view);
+        let chosen = again
+            .iter()
+            .flatten()
+            .any(|(_, l)| l.contains("granite block (chosen)"));
+        assert!(chosen);
+        dispatch(&mut view, &mut sim, Action::SetMaterial(None));
         assert_eq!(view.material_for(view.tool), None);
-        assert_eq!(view::next_material(Some(sim::material::AIR)), None);
+    }
+
+    #[test]
+    fn a_door_takes_the_picked_material() {
+        let mut view = test_view();
+        let area = Area::single(Pos::new(1, 1, SURFACE));
+        let kind = sim::MechKind::Door;
+        view.act(Action::Pick(Tool::Build(Piece::Mechanism(kind))));
+        assert_eq!(
+            view.command(area),
+            Some(Command::PlanMechanism { area, kind })
+        );
+        view.act(Action::SetMaterial(Some(sim::material::METAL)));
+        assert_eq!(
+            view.command(area),
+            Some(Command::PlanMechanismOf {
+                area,
+                kind,
+                material: Some(sim::material::METAL)
+            })
+        );
     }
 
     #[test]
@@ -1672,11 +1747,10 @@ mod tests {
         let mut view = test_view();
         let area = Area::single(Pos::new(1, 1, SURFACE));
         view.act(Action::Pick(Tool::Build(Piece::Wall)));
-        view.act(Action::CycleMaterial);
+        view.act(Action::SetMaterial(Some(sim::BUILD_MATERIALS[0])));
         view.act(Action::Pick(Tool::Build(Piece::Floor)));
         assert_eq!(view.material_for(view.tool), None);
-        view.act(Action::CycleMaterial);
-        view.act(Action::CycleMaterial);
+        view.act(Action::SetMaterial(Some(sim::BUILD_MATERIALS[1])));
         assert_eq!(
             view.command(area),
             Some(Command::PlanFloor {
@@ -1693,7 +1767,7 @@ mod tests {
             })
         );
         view.act(Action::Pick(Tool::Replace));
-        view.act(Action::CycleMaterial);
+        view.act(Action::SetMaterial(Some(sim::BUILD_MATERIALS[0])));
         assert_eq!(
             view.command(area),
             Some(Command::PlanReplace {
@@ -1721,14 +1795,14 @@ mod tests {
     fn the_material_button_shows_only_for_tools_with_a_material() {
         let sim = new_sim(1, AREA);
         let mut view = test_view();
-        assert!(!view.shown(&sim.world, Action::CycleMaterial));
+        assert!(!view.shown(&sim.world, Action::OpenMaterials));
         view.act(Action::Pick(Tool::Build(BED)));
-        assert!(!view.shown(&sim.world, Action::CycleMaterial));
+        assert!(!view.shown(&sim.world, Action::OpenMaterials));
         view.act(Action::Pick(Tool::Build(Piece::Floor)));
-        assert!(view.shown(&sim.world, Action::CycleMaterial));
-        let label = |view: &View| systems::bar_label(&sim, view, Action::CycleMaterial);
+        assert!(view.shown(&sim.world, Action::OpenMaterials));
+        let label = |view: &View| systems::bar_label(&sim, view, Action::OpenMaterials);
         assert_eq!(label(&view).as_deref(), Some("Material: any"));
-        view.act(Action::CycleMaterial);
+        view.act(Action::SetMaterial(Some(sim::BUILD_MATERIALS[0])));
         assert_eq!(
             label(&view),
             Some(format!(
@@ -1736,6 +1810,28 @@ mod tests {
                 render::material_name(sim::BUILD_MATERIALS[0])
             ))
         );
+    }
+
+    #[test]
+    fn the_tile_text_gives_the_material_and_its_sturdiness() {
+        let sim = new_sim(1, AREA);
+        let mut view = test_view();
+        let (sx, sy, sz) = sim.world.map().size();
+        let found = Area::new(Pos::new(0, 0, 0), Pos::new(sx - 1, sy - 1, sz - 1))
+            .positions()
+            .find(|&p| {
+                sim.world
+                    .map()
+                    .get(p)
+                    .is_some_and(|t| t.revealed() && t.shape() == sim::Shape::Floor)
+            })
+            .expect("a revealed floor");
+        view.hover = Some(found);
+        let text = hud::hover_text(&sim, &view).to_lowercase();
+        let m = sim.world.map().get(found).unwrap().material();
+        let want = format!("sturdiness {}", sim::material::sturdiness(m));
+        assert!(text.contains(&want), "{text}");
+        assert!(text.contains(render::material_name(m)), "{text}");
     }
 
     #[test]

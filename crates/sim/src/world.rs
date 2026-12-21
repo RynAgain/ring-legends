@@ -703,6 +703,8 @@ pub struct World {
     items_bound: BTreeMap<Pos, usize>,
     /// The item each piece of furniture set up from one holds.
     placed: BTreeMap<Pos, ItemId>,
+    /// What each door or hatch was built of.
+    door_made: BTreeMap<Pos, crate::MaterialId>,
     housing: Housing,
     roles: BTreeMap<RoleId, Role>,
     next_role: RoleId,
@@ -894,6 +896,7 @@ impl World {
             item_at: BTreeMap::new(),
             items_bound: BTreeMap::new(),
             placed: BTreeMap::new(),
+            door_made: BTreeMap::new(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1358,6 +1361,11 @@ impl World {
             Command::PlanRamp { area } => self.plan(area, Piece::Ramp),
             Command::PlaceMechanism { area, kind } => self.place_mechanism(area, kind),
             Command::PlanMechanism { area, kind } => self.plan(area, Piece::Mechanism(kind)),
+            Command::PlanMechanismOf {
+                area,
+                kind,
+                material,
+            } => self.plan_of(area, Piece::Mechanism(kind), material),
             Command::LinkLever { lever, target, on } => self.link_signal(lever, target, on),
             Command::LinkSignal { source, target, on } => self.link_signal(source, target, on),
             Command::SetSensor { at, watch, level } => self.set_sensor(at, watch, level),
@@ -2889,6 +2897,9 @@ impl World {
             for d in s.delivered {
                 h.write(u64::from(d));
             }
+            for m in s.lead {
+                h.write(u64::from(m));
+            }
             h.write(s.builder.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(s.progress));
             h.write(s.item.map_or(u64::MAX, |i| u64::from(i.index())));
@@ -2914,6 +2925,7 @@ impl World {
             h.write(w.worker.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(w.owner.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(w.progress));
+            h.write(u64::from(w.held_as));
             h.write(w.barrel.map_or(u64::MAX, |i| u64::from(i.index())));
             h.write(w.refused.len() as u64);
             for &m in &w.refused {
@@ -3195,6 +3207,10 @@ impl World {
         for (&p, &i) in &self.placed {
             h.pos(p);
             h.write(u64::from(i.index()));
+        }
+        for (&p, &m) in &self.door_made {
+            h.pos(p);
+            h.write(u64::from(m));
         }
         for (&p, t) in &self.trees {
             h.pos(p);

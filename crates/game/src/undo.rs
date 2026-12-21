@@ -92,7 +92,8 @@ fn area_of(command: &Command) -> Option<Area> {
         | Command::PlanStairwell { area }
         | Command::PlanReplace { area, .. }
         | Command::PlanRamp { area }
-        | Command::PlanMechanism { area, .. } => Some(area),
+        | Command::PlanMechanism { area, .. }
+        | Command::PlanMechanismOf { area, .. } => Some(area),
         _ => None,
     }
 }

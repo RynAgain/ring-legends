@@ -44,6 +44,8 @@ pub(crate) enum Panel {
     Stamps,
     /// Who gets the bedroom or office a stamp just placed makes.
     Assign,
+    /// The building materials in stock, to pick the one a tool builds with.
+    Materials,
 }
 
 /// Units one press changes a standing order by.
@@ -272,7 +274,7 @@ pub(crate) enum Action {
     CycleSelect,
     ToggleBlueprint,
     /// Next material walls, floors and stamps are built of, or any.
-    CycleMaterial,
+    OpenMaterials,
     /// Next count of levels up, or down, the stairwell tool reaches.
     WellUp,
     WellDown,
@@ -488,6 +490,8 @@ pub(crate) enum Action {
     SetDifficulty(sim::Difficulty),
     /// Picks how far sieges dig; none follows the difficulty.
     SetSiegeDig(Option<sim::SiegeDig>),
+    /// Picks the material the current tool builds with; none is any.
+    SetMaterial(Option<sim::MaterialId>),
     /// Picks the treaty to offer on a town's page.
     PickOffer(sim::TreatyKind),
     /// Picks the citizen to send as envoy.

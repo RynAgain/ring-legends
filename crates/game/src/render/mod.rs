@@ -314,6 +314,26 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::SAPPHIRE => "sapphire",
         material::RUBY => "ruby",
         material::DIAMOND => "diamond",
+        material::COPPER_BAR => "copper bar",
+        material::TIN_BAR => "tin bar",
+        material::IRON_BAR => "iron bar",
+        _ => block_name(m),
+    }
+}
+
+/// A block cut from a stone is named for it.
+fn block_name(m: MaterialId) -> &'static str {
+    match material::block_stone(m) {
+        Some(material::SANDSTONE) => "sandstone block",
+        Some(material::LIMESTONE) => "limestone block",
+        Some(material::SHALE) => "shale block",
+        Some(material::SLATE) => "slate block",
+        Some(material::QUARTZITE) => "quartzite block",
+        Some(material::GRANITE) => "granite block",
+        Some(material::BASALT) => "basalt block",
+        Some(material::ALABASTER) => "alabaster block",
+        Some(material::MARBLE) => "marble block",
+        Some(material::OBSIDIAN) => "obsidian block",
         _ => "unknown",
     }
 }

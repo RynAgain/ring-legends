@@ -63,6 +63,11 @@ pub(super) fn digit_pixel(level: u8, px: i32, py: i32, ink: Rgb, back: Rgb) -> O
     Some(if on { ink } else { back })
 }
 
+/// A block's colour: its stone, a little paler.
+fn lighter(c: Rgb) -> Rgb {
+    c.map(|v| v.saturating_add(24))
+}
+
 pub fn material_color(m: MaterialId) -> Rgb {
     match m {
         material::SOIL => [128, 92, 60],
@@ -91,6 +96,9 @@ pub fn material_color(m: MaterialId) -> Rgb {
         material::SILVER | material::GOLD => [106, 100, 96],
         material::MYTHRIL => [70, 80, 96],
         m if material::kind(m) == material::Kind::Gem => [96, 92, 102],
+        m if material::block_stone(m).is_some() => lighter(material_color(
+            material::block_stone(m).unwrap_or(material::STONE),
+        )),
         _ => [200, 0, 200],
     }
 }
@@ -115,6 +123,10 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::DRINK => [80, 150, 230],
         material::BLOCK => [176, 176, 186],
         material::METAL => [196, 206, 220],
+        material::COPPER_BAR => [200, 130, 90],
+        material::TIN_BAR => [200, 204, 206],
+        material::IRON_BAR => [150, 156, 170],
+        m if material::block_stone(m).is_some() => lighter(goods_color(material::STONE)),
         material::WOOD => [168, 118, 70],
         material::CARCASS => [150, 70, 70],
         material::MEAT => [210, 80, 90],

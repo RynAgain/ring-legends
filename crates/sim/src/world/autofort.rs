@@ -354,7 +354,8 @@ fn hand_area(command: &Command) -> Option<Area> {
         | Command::PlanReplace { area, .. }
         | Command::PlanStairwell { area }
         | Command::PlaceMechanism { area, .. }
-        | Command::PlanMechanism { area, .. } => Some(*area),
+        | Command::PlanMechanism { area, .. }
+        | Command::PlanMechanismOf { area, .. } => Some(*area),
         Command::SetKeep { at, .. }
         | Command::SetOrders { at, .. }
         | Command::SetRecipe { at, .. }

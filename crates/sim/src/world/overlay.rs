@@ -152,7 +152,8 @@ const AROUND: [(i32, i32); 9] = [
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Area, Command, Map, Rng};
+    use crate::world::{Gate, Mech};
+    use crate::{Area, Command, Map, Rng, Shape, Tile, material};
 
     const Z: i32 = 10;
 
@@ -308,5 +309,46 @@ mod tests {
         assert_eq!(grid.len(), w.level_len());
         assert!(grid[(5 * side + 5) as usize] > 0, "inside the zone");
         assert!(w.room_value_grid(Z - 1).iter().all(|&v| v == 0));
+    }
+
+    #[test]
+    fn built_floors_and_doors_are_worth_more_the_finer_they_are() {
+        let mut w = walkers(6);
+        let area = Area::new(Pos::new(4, 4, Z), Pos::new(6, 6, Z));
+        w.submit(Command::SetZone {
+            area,
+            zone: Some(crate::ZoneKind::Bedroom),
+        });
+        w.apply_pending();
+        let zone = w.zones().iter().next().expect("a zone").1.clone();
+        let bare = w.room_value(&zone);
+        let floor = |w: &mut World, m| {
+            for p in area.positions() {
+                w.map.set(p, Tile::new(m, Shape::Floor));
+            }
+        };
+        floor(&mut w, material::SOIL);
+        let soil = w.room_value(&zone);
+        floor(&mut w, material::WOOD);
+        let wood = w.room_value(&zone);
+        floor(&mut w, material::MARBLE);
+        let marble = w.room_value(&zone);
+        floor(&mut w, material::GOLD);
+        let gold = w.room_value(&zone);
+        assert!(soil <= bare || soil == bare);
+        assert!(wood > soil && marble > wood && gold > marble);
+        assert_eq!(wood - soil, 9, "a point a tile of nine over bare soil");
+        let door = Pos::new(3, 5, Z);
+        w.mechs.insert(door, Mech::Door(Gate::default()));
+        w.door_made.insert(door, material::WOOD);
+        let wooden = w.room_value(&zone);
+        w.door_made
+            .insert(door, material::block_of(material::MARBLE));
+        let granite = w.room_value(&zone);
+        assert!(granite > wooden);
+        assert_eq!(
+            w.door_material(door),
+            Some(material::block_of(material::MARBLE))
+        );
     }
 }

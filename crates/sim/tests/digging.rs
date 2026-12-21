@@ -696,7 +696,7 @@ fn digging_rock_leaves_goods_and_haulers_stock_them() {
 }
 
 #[test]
-fn layer_stone_digs_to_stone_and_a_vein_leaves_a_stone_floor() {
+fn layer_stone_digs_to_its_own_stone_and_a_vein_leaves_a_stone_floor() {
     let mut map = Map::new(1, 1, 1, Tile::new(material::GRANITE, Shape::Wall));
     for x in 0..5 {
         map.set(
@@ -744,8 +744,8 @@ fn layer_stone_digs_to_stone_and_a_vein_leaves_a_stone_floor() {
     let mut got: Vec<_> = w.piles().values().map(|p| (p.material, p.amount)).collect();
     got.sort();
     let mut want = vec![
-        (material::STONE, 1),
-        (material::ORE, 1),
+        (material::GRANITE, 1),
+        (material::IRON_ORE, 1),
         (material::MARBLE, 1),
         (material::GOLD, 1),
     ];
