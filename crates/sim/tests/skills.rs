@@ -266,9 +266,9 @@ fn crafter(w: &World) -> PersonId {
         .expect("a crafter among the living")
 }
 
-/// The total quality of 100 chairs made by one maker, plain if `person`
-/// is none.
-fn chair_quality(person: Option<PersonId>) -> usize {
+/// The total quality of 100 chairs made by one maker at `shop`, plain if
+/// `person` is none.
+fn chair_quality(person: Option<PersonId>, shop: Pos) -> usize {
     let mut w = with_digger(person);
     w.step();
     let boss = w.citizens().iter().next().expect("a citizen").0;
@@ -276,7 +276,6 @@ fn chair_quality(person: Option<PersonId>) -> usize {
         post: sim::Post::Manager,
         citizen: boss,
     });
-    let shop = Pos::new(8, 8, Z);
     w.submit(Command::AddGoods {
         at: Pos::new(1, 1, Z),
         material: sim::material::WOOD,
@@ -321,9 +320,13 @@ fn chair_quality(person: Option<PersonId>) -> usize {
 #[test]
 fn a_skilled_crafter_makes_better_things() {
     let id = crafter(&surface());
-    let plain = chair_quality(None);
-    let skilled = chair_quality(Some(id));
-    assert!(skilled > plain + 25, "{skilled} vs {plain}");
+    // Quality is rolled from the tick and the bench, so one bench's 100
+    // chairs swing with any change to when work finishes; four benches
+    // average that out.
+    let shops = [(8, 8), (9, 8), (8, 9), (9, 9)].map(|(x, y)| Pos::new(x, y, Z));
+    let plain: usize = shops.iter().map(|&s| chair_quality(None, s)).sum();
+    let skilled: usize = shops.iter().map(|&s| chair_quality(Some(id), s)).sum();
+    assert!(skilled > plain + 60, "{skilled} vs {plain}");
 }
 
 #[test]

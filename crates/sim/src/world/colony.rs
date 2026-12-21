@@ -116,6 +116,8 @@ impl World {
             engrave: None,
             smooth: None,
             clothes: super::clothes::CLOTHES_DAYS,
+            clad: crate::material::CLOTH,
+            pack: Vec::new(),
             carry: None,
             hunt: None,
             farm: None,
@@ -174,7 +176,7 @@ impl World {
     }
 
     /// A living person from the register who is not yet a citizen.
-    pub(super) fn spawn_person(&mut self, at: Pos, person: PersonId) {
+    pub(super) fn spawn_person(&mut self, at: Pos, person: PersonId) -> Option<CitizenId> {
         let free = (person as usize) < self.people.len()
             && self.people.get(person).alive()
             && !self
@@ -186,8 +188,17 @@ impl World {
         if self.map.walkable(at) && free {
             let citizen = self.add_citizen(at, Some(person));
             self.events.push(Event::CitizenSpawned { citizen, at });
+            Some(citizen)
         } else {
             self.events.push(Event::SpawnRejected { at });
+            None
+        }
+    }
+
+    /// A person come to the site from elsewhere, dressed for its climate.
+    pub(super) fn spawn_arrival(&mut self, at: Pos, person: PersonId) {
+        if let Some(citizen) = self.spawn_person(at, person) {
+            self.dress_for_site(citizen);
         }
     }
 
@@ -422,6 +433,7 @@ impl World {
         let party = self.people.party(usize::from(count), &mut rng, &taken);
         for i in 0..usize::from(count) {
             let citizen = self.add_citizen(at, party.get(i).copied());
+            self.dress_for_site(citizen);
             self.events.push(Event::CitizenSpawned { citizen, at });
         }
         for &(material, amount) in provisions {

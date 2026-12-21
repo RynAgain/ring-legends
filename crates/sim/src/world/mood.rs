@@ -365,6 +365,11 @@ impl Feelings {
 }
 
 impl crate::Citizen {
+    /// Warm clothes keep out the snow's cold.
+    fn shrugs_off(&self, thought: ThoughtKind) -> bool {
+        thought == ThoughtKind::Cold && self.clad == crate::material::LEATHER
+    }
+
     pub fn mood(&self) -> Mood {
         let score = self.feelings.mood_score(self.mind.facet(Facet::Temper));
         if self.feelings.frayed() {
@@ -484,7 +489,7 @@ impl World {
         let outside = self
             .citizens
             .get(cid)
-            .and_then(|c| self.weather_thought(c.pos));
+            .and_then(|c| self.weather_thought(c.pos).filter(|&k| !c.shrugs_off(k)));
         let forsaken = self.forsaken_thought(cid, now);
         let officeless = self
             .post_of(cid)
@@ -1407,5 +1412,42 @@ mod tests {
             assert!(!w.furniture.contains_key(&Pos::new(hit.0, hit.1, Z)));
             assert_eq!(w.furniture.len(), 2);
         }
+    }
+
+    #[test]
+    fn warm_clothes_shrug_off_the_cold_of_snow_but_not_other_weather() {
+        let mut w = testkit::hall();
+        w.world_map.climate = Some(super::super::weather::Climate {
+            temperature: -100,
+            rain: 100,
+        });
+        let (_, _, depth) = w.map.size();
+        for z in Z + 1..depth {
+            w.map.set(
+                Pos::new(1, 0, z),
+                crate::Tile::new(crate::material::STONE, crate::Shape::Open),
+            );
+        }
+        w.tick = (0..100_000u64)
+            .step_by(crate::DAY_TICKS as usize)
+            .find(|&t| {
+                w.tick = t;
+                w.weather() == super::super::weather::Weather::Snow
+            })
+            .expect("a snowy day");
+        let id = testkit::citizen(&mut w, 1, 0);
+        for (clad, cold) in [
+            (crate::material::CLOTH, true),
+            (crate::material::LEATHER, false),
+        ] {
+            w.citizens.get_mut(id).unwrap().clad = clad;
+            w.citizens.get_mut(id).unwrap().feelings = Feelings::default();
+            w.feel_state(id, w.tick);
+            let held = w.citizens.get(id).unwrap().feelings.top_thoughts(8);
+            assert_eq!(held.contains(&ThoughtKind::Cold), cold, "{clad}");
+        }
+        let c = w.citizens.get(id).unwrap();
+        assert!(!c.shrugs_off(ThoughtKind::Ragged));
+        assert!(c.shrugs_off(ThoughtKind::Cold));
     }
 }

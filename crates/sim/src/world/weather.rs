@@ -125,6 +125,14 @@ impl World {
         self.world_map.climate
     }
 
+    /// Whether the site's usual winter day is below freezing and wet
+    /// enough to snow.
+    pub(super) fn winter_snows(&self) -> bool {
+        self.climate().is_some_and(|c| {
+            c.rain > 0 && i32::from(c.temperature) + SEASON_WARMTH[Season::Winter as usize] <= 0
+        })
+    }
+
     /// Degrees on the day the tick falls in, if the site has a climate.
     pub fn temperature(&self) -> Option<i32> {
         let climate = self.climate()?;

@@ -89,6 +89,9 @@ struct Args {
     tall_fort: bool,
     /// Places and runs the M8 machines: power, pumps, mills, belts, lifts, carts.
     machines: bool,
+    /// Builds a loom and a tannery and sends them cloth and leather each
+    /// season, as a player who keeps the colony clothed would.
+    tailor: bool,
     /// Trains casters, puts The One in the colony and queues magic at a forge.
     magic: bool,
     /// Boxes of water poured on the surface every 1,000 ticks.
@@ -228,6 +231,7 @@ fn base_args() -> Args {
         tall_fort: false,
         machines: false,
         magic: false,
+        tailor: false,
         water: 0,
         fires: 0,
         auto_fort: false,
@@ -271,6 +275,7 @@ fn parse_args() -> Result<Args, String> {
             "--mechanisms" => args.mechanisms = value.parse().map_err(|_| bad())?,
             "--machines" => args.machines = value.parse().map_err(|_| bad())?,
             "--magic" => args.magic = value.parse().map_err(|_| bad())?,
+            "--tailor" => args.tailor = value.parse().map_err(|_| bad())?,
             "--auto-fort" => args.auto_fort = value.parse().map_err(|_| bad())?,
             "--perf" => args.perf = value.parse().map_err(|_| bad())?,
             "--cpu-time" => args.cpu_time = value.parse().map_err(|_| bad())?,
@@ -334,6 +339,65 @@ fn drive_magic(world: &mut World, tick: u64, size: (i32, i32), orders: &mut u64)
             orders: 2,
         });
         *orders += 2;
+    }
+}
+
+/// A loom and a tannery, set to keep clothes in stock for those due a set
+/// and sent cloth and leather each season, as a player who keeps the
+/// colony clothed would.
+/// Where the tailor's benches stand.
+fn tailor_benches(size: (i32, i32)) -> [(Pos, WorkshopKind, sim::MaterialId); 2] {
+    let (hx, hy) = (size.0 / 2, size.1 / 2);
+    [
+        (
+            Pos::new(hx + 5, hy + 14, SURFACE),
+            WorkshopKind::Loom,
+            material::CLOTH,
+        ),
+        (
+            Pos::new(hx + 9, hy + 14, SURFACE),
+            WorkshopKind::Tannery,
+            material::LEATHER,
+        ),
+    ]
+}
+
+fn drive_tailor(world: &mut World, tick: u64, size: (i32, i32)) {
+    let benches = tailor_benches(size);
+    for (at, kind, goods) in benches {
+        if tick >= 5 && tick % sim::DAY_TICKS == 7 {
+            let recipe = kind
+                .recipes()
+                .iter()
+                .position(|r| r.product == sim::Product::Item(sim::ItemKind::Clothes));
+            let shop = world.workshops().get(&at).map(|w| (w.recipe, w.keep));
+            if let (Some(recipe), Some((now, keep_now))) = (recipe, shop) {
+                let keep = (world.due_clothes_count() + 2).min(30) as u16;
+                if usize::from(now) != recipe {
+                    world.submit(Command::SetRecipe {
+                        at,
+                        recipe: recipe as u8,
+                    });
+                }
+                if keep_now != keep {
+                    world.submit(Command::SetKeep { at, keep });
+                }
+            }
+        }
+        if tick == 3 || (tick % sim::DAY_TICKS == 7 && !world.workshops().contains_key(&at)) {
+            world.submit(Command::PlaceFurniture {
+                area: Area::single(at),
+                furniture: Furniture::Workshop(kind),
+            });
+        }
+        if tick >= 5 && tick % sim::SEASON_TICKS == 5 {
+            let people = world.citizens().len() as u16;
+            world.submit(Command::AddGoods {
+                at,
+                material: goods,
+                amount: (people * 2).clamp(8, 400),
+            });
+        }
     }
 }
 
@@ -411,6 +475,15 @@ struct Report {
     causes: BTreeMap<String, u64>,
     /// Tantrums with nothing to smash (not deaths).
     tantrums: u64,
+    /// Every tantrum by year (20000 ticks each) and the bad thoughts held
+    /// at the time, one count per thought.
+    tantrum_years: BTreeMap<u64, u64>,
+    tantrum_thoughts: BTreeMap<String, u64>,
+    /// The same, by the whole set of bad thoughts held at once.
+    tantrum_sets: BTreeMap<String, u64>,
+    /// At each season's end: citizens with no clothes left, citizens, and
+    /// spare sets in the colony.
+    clothes: Vec<(usize, usize, usize)>,
     /// Citizens alive at the end.
     alive: usize,
     /// Animals that wandered in from the map edge.
@@ -1030,6 +1103,10 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     let mut magic_peak = (0u64, 0u64, 0u64);
     let mut causes: BTreeMap<String, u64> = BTreeMap::new();
     let mut tantrums = 0u64;
+    let mut tantrum_years: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut tantrum_sets: BTreeMap<String, u64> = BTreeMap::new();
+    let mut clothes: Vec<(usize, usize, usize)> = Vec::new();
+    let mut tantrum_thoughts: BTreeMap<String, u64> = BTreeMap::new();
     let (sx, sy) = (args.chunks * CHUNK, args.chunks * CHUNK);
     let (map, land, worldgen_s, ground_s) = if args.depth > 0 {
         let start = Instant::now();
@@ -1377,7 +1454,13 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                     material: None,
                 });
             }
-            let shops: Vec<Pos> = world.workshops().keys().copied().collect();
+            let tailors = tailor_benches((sx, sy));
+            let shops: Vec<Pos> = world
+                .workshops()
+                .keys()
+                .copied()
+                .filter(|at| !(args.tailor && tailors.iter().any(|t| t.0 == *at)))
+                .collect();
             if !shops.is_empty() {
                 let at = shops[shop_rng.range_i32(0, shops.len() as i32) as usize];
                 let orders = shop_rng.range_i32(0, 9) as u16;
@@ -1491,6 +1574,9 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         if args.machines {
             drive_machines(&mut world, &mut machine_rng, tick, (sx, sy));
         }
+        if args.tailor {
+            drive_tailor(&mut world, tick, (sx, sy));
+        }
         if args.magic {
             drive_magic(&mut world, tick, (sx, sy), &mut forge_orders);
             if tick % 50 == 25 {
@@ -1558,7 +1644,25 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         for e in world.events() {
             match e {
                 Event::NeedMet { .. } => met += 1,
-                Event::Tantrum { broke: None, .. } => tantrums += 1,
+                Event::Tantrum { citizen, broke, .. } => {
+                    if broke.is_none() {
+                        tantrums += 1;
+                    }
+                    *tantrum_years.entry(tick / sim::YEAR_TICKS).or_insert(0) += 1;
+                    if let Some(c) = world.citizens().get(*citizen) {
+                        let mut held = Vec::new();
+                        for t in c.feelings.thoughts.iter().filter(|t| {
+                            t.kind.weight() < 0 && t.kind != sim::ThoughtKind::LostControl
+                        }) {
+                            let name = format!("{:?}", t.kind);
+                            let name = name.split('(').next().unwrap_or("").to_string();
+                            *tantrum_thoughts.entry(name.clone()).or_insert(0) += 1;
+                            held.push(name);
+                        }
+                        held.sort();
+                        *tantrum_sets.entry(held.join("+")).or_insert(0) += 1;
+                    }
+                }
                 Event::CitizenDied { cause, .. } => {
                     died += 1;
                     *causes.entry(format!("{cause:?}")).or_insert(0u64) += 1;
@@ -1634,6 +1738,14 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             });
             world = loaded;
         }
+        if tick % sim::SEASON_TICKS == sim::SEASON_TICKS - 1 {
+            let ragged = world
+                .citizens()
+                .iter()
+                .filter(|(_, c)| c.clothes == 0)
+                .count();
+            clothes.push((ragged, world.citizens().len(), world.spare_clothes()));
+        }
         if tick % 100 == 0 {
             if args.magic {
                 let now = magic_census(&world);
@@ -1707,6 +1819,10 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         forge_orders,
         causes,
         tantrums,
+        tantrum_years,
+        tantrum_thoughts,
+        tantrum_sets,
+        clothes,
         alive: world.citizens().len(),
         arrived,
         sunroot,
@@ -1908,7 +2024,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--auto-fort true] [--cpu-time true] [--perf true] [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--tailor true] [--auto-fort true] [--cpu-time true] [--perf true] [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }
@@ -1996,6 +2112,18 @@ fn main() -> ExitCode {
                     eprintln!("seed {seed}: deaths by cause {:?}", r.causes);
                 }
                 eprintln!("seed {seed}: tantrums with nothing to smash {}", r.tantrums);
+                eprintln!(
+                    "seed {seed}: tantrums by year {:?}, bad thoughts held then {:?}",
+                    r.tantrum_years, r.tantrum_thoughts
+                );
+                eprintln!(
+                    "seed {seed}: tantrums by bad thoughts held together {:?}",
+                    r.tantrum_sets
+                );
+                eprintln!(
+                    "seed {seed}: clothes at each season's end (ragged, citizens, spare sets) {:?}",
+                    r.clothes
+                );
                 if args.mechanisms {
                     eprintln!(
                         "seed {seed}: {} levers pulled, {} traps sprung, {} mechanisms standing, {} piston moves crushing {}",

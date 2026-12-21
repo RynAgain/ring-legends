@@ -140,3 +140,19 @@ The colony is a fortress and will be besieged, so it needs ways to hold.
 - Raids, sieges and monsters are driven by history: who hates you, who wants your artifacts, who knows where The One is.
 - A **storyteller** paces events (RimWorld-style) but only picks from what the world state allows. It never spawns threats from nothing.
 - Combat is part-targeted with materials (DF-style), and the log is readable and collapsible.
+
+## Tantrums in the first two years (measured 2026-12-21)
+
+Ryan: tantrums "do seem a bit frequent", and perhaps people "not coming to the site already prepared with proper clothing". Measured with `soak --seeds 8 --ticks 40000 --births true` (two years, 8 seeds), tantrums per year (year 0 / year 1), before to after:
+
+| Run | Before | After |
+|---|---|---|
+| 250 folk, no governor | 3801 / 7372 | 206 / 391 |
+| 250 folk, auto fort + tailor | 1722 / 3489 | 16 / 275 |
+| 250 folk, magic | 3150 / 4769 | 150 / 412 |
+| 40 folk, auto fort | 1026 / 807 | 38 / 87 |
+| 40 folk, auto fort + tailor | 336 / 274 | 72 / 26 |
+
+Bad thoughts held at a tantrum, before: Ragged 11150, GuildSlighted 7028, Cold 6612, RivalNearby 5217, Hurt 3348. After: Ragged 313, grief (KinDied, FriendDied, SawDeath) about 400, GuildSlighted 99, Ring distrust 82. Neglect still breaks people: with no tailor, spare sets run out in year 2 and Ragged returns.
+
+Five Whys. Why a tantrum? Stacked small bad thoughts. Why Ragged for all at once? Every founder started with one 30-day set, so all went ragged on day 30. Why no new sets? Nothing makes clothes before a loom exists. Why Cold? Snow chills anyone, whatever they wear. Why GuildSlighted so early? A guild formed with a 10-day hall deadline before there was stone or hands to build one. Why Rival? A cold-rolled pair counted as rivals each time they merely passed. Fixes: arrivals come dressed (leather where winter snows) with 5 spare sets and uneven wear, leather shrugs off Cold, a first guild hall gets 30 days and a 40-day rest after failing, a rival grates only when met face to face.
