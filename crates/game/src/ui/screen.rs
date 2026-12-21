@@ -2,6 +2,7 @@
 //! picture on the left and the form on the right, Back at the bottom left
 //! and the main action at the bottom right.
 
+#[cfg(test)]
 use super::shell::Rect;
 use super::theme::{self, Size};
 use crate::*;
