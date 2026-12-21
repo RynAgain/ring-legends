@@ -587,7 +587,14 @@ pub(crate) fn marks(
     view: Res<View>,
     ping: Res<Ping>,
     mut ring: Local<Option<Handle<Image>>>,
-    mut select: Query<&mut Sprite, (With<SelectMarker>, Without<PingMarker>)>,
+    mut select: Query<
+        &mut Sprite,
+        (
+            With<SelectMarker>,
+            Without<PingMarker>,
+            Without<OutlineEdge>,
+        ),
+    >,
     mut pings: Query<
         (&mut Transform, &mut Sprite, &mut Visibility),
         (With<PingMarker>, Without<OutlineEdge>),

@@ -150,7 +150,14 @@ fn main() {
             ..default()
         }))
         .insert_resource(ClearColor(Color::srgb_u8(10, 10, 14)))
-        .init_state::<Screen>()
+        .add_plugins(game)
+        .run();
+}
+
+/// Every screen's plugin and the play systems: all of the app but the
+/// window and renderer that `DefaultPlugins` brings.
+fn game(app: &mut App) {
+    app.init_state::<Screen>()
         .add_plugins((
             title::plugin,
             arena::plugin,
@@ -217,8 +224,7 @@ fn main() {
             )
                 .chain()
                 .run_if(in_state(Screen::Playing)),
-        )
-        .run();
+        );
 }
 
 #[derive(States, Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -483,6 +489,34 @@ fn reclaim() -> Command {
 mod tests {
     use super::*;
     use sim::Rng;
+
+    /// Bevy checks that a system's queries cannot alias only when the
+    /// schedule is built, which the window does at start; a clash there
+    /// stops the game before its first frame.
+    #[test]
+    fn every_schedule_builds_without_clashing_queries() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::state::app::StatesPlugin,
+            AssetPlugin::default(),
+            bevy::image::ImagePlugin::default(),
+        ))
+        .add_plugins(game);
+        let world = app.world_mut();
+        let labels: Vec<_> = world
+            .resource::<Schedules>()
+            .iter()
+            .map(|(_, s)| s.label())
+            .collect();
+        for label in labels {
+            world.schedule_scope(label, |world, schedule| {
+                schedule
+                    .initialize(world)
+                    .unwrap_or_else(|e| panic!("{label:?} does not build: {e}"));
+            });
+        }
+    }
 
     #[test]
     fn every_buildable_piece_costs_only_build_materials() {
