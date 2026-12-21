@@ -494,17 +494,25 @@ impl Site {
     }
 
     fn wants_bulk(&self) -> bool {
-        BUILD_MATERIALS.iter().any(|&m| self.wanted_in(m, true) > 0)
+        BUILD_MATERIALS
+            .iter()
+            .any(|&m| self.wanted_in(m, true, true) > 0)
     }
 
     /// Units of `m` the site still takes.
     pub fn wanted(&self, m: MaterialId) -> u16 {
-        self.wanted_in(m, false)
+        self.wanted_in(m, false, true)
+    }
+
+    /// Units of `m` the site takes once nothing of the exact material it
+    /// started with is left to bring, so a site is never stuck waiting.
+    pub fn wanted_mixed(&self, m: MaterialId) -> u16 {
+        self.wanted_in(m, false, false)
     }
 
     /// Units still wanted of `m`, a pile's exact material, or with `class`
     /// set of anything of the class `m` names.
-    fn wanted_in(&self, m: MaterialId, class_wide: bool) -> u16 {
+    fn wanted_in(&self, m: MaterialId, class_wide: bool, keep_lead: bool) -> u16 {
         let fits = |a: MaterialId, b: MaterialId| {
             material::matches(a, b) || (class_wide && material::matches(b, a))
         };
@@ -515,10 +523,12 @@ impl Site {
             return 0;
         }
         let class = material::class(m);
-        if slot(class).is_some_and(|i| {
-            let lead = self.lead[i];
-            lead != 0 && lead != m && !(class_wide && material::matches(m, lead))
-        }) {
+        if keep_lead
+            && slot(class).is_some_and(|i| {
+                let lead = self.lead[i];
+                lead != 0 && lead != m && !(class_wide && material::matches(m, lead))
+            })
+        {
             return 0;
         }
         self.piece
@@ -947,18 +957,34 @@ impl World {
                     && supplies
                         .range((region, 0)..=(region, MaterialId::MAX))
                         .any(|(&(_, m), &n)| n > 0 && material::is_bar(m));
-                let want = |m: MaterialId| {
+                let in_region = |want: &dyn Fn(MaterialId) -> u16| -> u32 {
+                    supplies
+                        .range((region, 0)..=(region, MaterialId::MAX))
+                        .filter(|&(&(_, m), _)| want(m) > 0)
+                        .map(|(_, &n)| n)
+                        .sum()
+                };
+                let exact = |m: MaterialId| {
                     if metal_first && !material::is_bar(m) {
                         0
                     } else {
                         site.wanted(m)
                     }
                 };
-                let left: u32 = supplies
-                    .range((region, 0)..=(region, MaterialId::MAX))
-                    .filter(|&(&(_, m), _)| want(m) > 0)
-                    .map(|(_, &n)| n)
-                    .sum();
+                let mixed = |m: MaterialId| {
+                    if metal_first && !material::is_bar(m) {
+                        0
+                    } else {
+                        site.wanted_mixed(m)
+                    }
+                };
+                let mut left = in_region(&exact);
+                let want: &dyn Fn(MaterialId) -> u16 = if left > 0 {
+                    &exact
+                } else {
+                    left = in_region(&mixed);
+                    &mixed
+                };
                 if left == 0 {
                     continue;
                 }
@@ -1045,7 +1071,9 @@ impl World {
                     .expect("builds keep their site");
                 let i = slot(fetch.material).expect("fetches carry building material");
                 site.delivered[i] += fetch.amount;
-                site.lead[i] = fetch.material;
+                if site.lead[i] == 0 {
+                    site.lead[i] = fetch.material;
+                }
                 self.rooms_version += 1;
                 self.citizens.get_mut(cid).expect("live").build = Some(Build {
                     fetch: None,
@@ -1080,14 +1108,18 @@ impl World {
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
                     let metal_first = self.prefers_metal(build.site) && self.metal_in_reach(at);
-                    let want = |m: MaterialId| {
-                        if metal_first && m != material::METAL {
+                    let want = |m: MaterialId, keep_lead: bool| {
+                        if metal_first && !material::is_bar(m) {
                             0
-                        } else {
+                        } else if keep_lead {
                             site.wanted(m)
+                        } else {
+                            site.wanted_mixed(m)
                         }
                     };
-                    let found = self.supply_for(at, want, |_| true, &mut path);
+                    let found = self
+                        .supply_for(at, |m| want(m, true), |_| true, &mut path)
+                        .or_else(|| self.supply_for(at, |m| want(m, false), |_| true, &mut path));
                     let citizen = self.citizens.get_mut(cid).expect("live");
                     citizen.path = path;
                     match found {
@@ -1383,7 +1415,7 @@ impl World {
             let fits = site.is_some_and(|s| {
                 s.builder == Some(cid)
                     && b.fetch
-                        .is_none_or(|f| f.amount > 0 && f.amount <= s.wanted(f.material))
+                        .is_none_or(|f| f.amount > 0 && f.amount <= s.wanted_mixed(f.material))
             });
             if !fits {
                 return Err(b.site);
@@ -1416,6 +1448,32 @@ mod tests {
         assert!(!Piece::Wall.takes(material::FOOD));
         assert!(door.takes(material::WOOD));
         assert!(!door.takes(material::STONE));
+    }
+
+    #[test]
+    fn a_site_whose_first_stone_ran_out_takes_another_stone() {
+        let mut delivered = [0; BUILD_MATERIALS.len()];
+        delivered[slot(material::STONE).unwrap()] = 1;
+        let mut lead = [0; BUILD_MATERIALS.len()];
+        lead[slot(material::STONE).unwrap()] = material::BASALT;
+        let site = Site {
+            piece: Piece::Stair,
+            delivered,
+            builder: None,
+            progress: 0,
+            item: None,
+            material: None,
+            lead,
+        };
+        assert_eq!(site.wanted(material::BASALT), 1);
+        assert_eq!(site.wanted(material::GRANITE), 0, "basalt first");
+        assert_eq!(site.wanted_mixed(material::GRANITE), 1);
+        assert_eq!(site.made(), material::BASALT);
+        let picked = Site {
+            material: Some(material::BASALT),
+            ..site
+        };
+        assert_eq!(picked.wanted_mixed(material::GRANITE), 0, "a pick holds");
     }
 
     #[test]
