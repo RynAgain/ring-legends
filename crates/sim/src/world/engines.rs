@@ -558,3 +558,397 @@ impl World {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::fight::tests::{M, Z, scene};
+    use crate::world::haul::Pile;
+
+    fn at(dx: i32, dy: i32) -> Pos {
+        Pos::new(M + dx, M + dy, Z)
+    }
+
+    /// One or two hunters near the middle, one raider two tiles east of the
+    /// engine tile `at(-2, 0)`, and a ballista or catapult on that tile.
+    fn yard(folk: usize, piece: Furniture) -> (World, Vec<CitizenId>) {
+        let mut w = scene(folk, 1);
+        let ids: Vec<CitizenId> = w.citizens.iter().map(|(id, _)| id).collect();
+        for &id in &ids {
+            w.citizens.get_mut(id).unwrap().labors = Labors::ALL;
+        }
+        w.furniture.insert(at(-2, 0), piece);
+        w.add_engine(at(-2, 0), piece);
+        (w, ids)
+    }
+
+    fn move_raider(w: &mut World, to: Pos) {
+        let id = w.raiders.iter().next().unwrap().0;
+        w.raiders.get_mut(id).unwrap().pos = to;
+    }
+
+    fn bolt(w: &mut World, p: Pos) -> super::super::ItemId {
+        w.make_item(p, ItemKind::BallistaBolt, material::STONE, 0, None)
+    }
+
+    fn stones(w: &mut World, p: Pos, material: u16, amount: u16, reserved: u16) {
+        w.piles.insert(
+            p,
+            Pile {
+                material,
+                amount,
+                reserved,
+                incoming: 0,
+                age: 0,
+            },
+        );
+    }
+
+    fn crew_at(w: &mut World, cid: CitizenId, engine: Pos, from: Pos, carrying: bool) {
+        w.citizens.get_mut(cid).unwrap().crew = Some(Crew {
+            engine,
+            from,
+            carrying,
+            item: None,
+            idle: 0,
+        });
+    }
+
+    fn engine_mut(w: &mut World) -> &mut Engine {
+        w.engines.get_mut(&at(-2, 0)).unwrap()
+    }
+
+    #[test]
+    fn manned_means_standing_at_the_engine_with_no_walk_left() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        let (cid, engine) = (ids[0], at(-2, 0));
+        assert!(!w.manned(engine), "no crew");
+        crew_at(&mut w, cid, engine, engine, true);
+        assert!(!w.manned(engine), "crew far away, nothing left to walk");
+        w.citizens.get_mut(cid).unwrap().pos = engine;
+        w.citizens.get_mut(cid).unwrap().path = vec![at(0, 5)];
+        assert!(!w.manned(engine), "at the tile but still walking");
+        w.citizens.get_mut(cid).unwrap().path.clear();
+        assert!(w.manned(engine));
+    }
+
+    #[test]
+    fn ballista_ammo_is_a_free_bolt_in_a_stockpile() {
+        let (mut w, _) = yard(1, Furniture::Ballista);
+        let spot = at(-4, 2);
+        assert!(w.ammo_spots(EngineKind::Ballista).is_empty());
+        bolt(&mut w, at(3, 3));
+        assert!(w.ammo_spots(EngineKind::Ballista).is_empty(), "not stockpiled");
+        w.stockpile.insert(spot);
+        let other = w.make_item(spot, ItemKind::Chair, material::STONE, 0, None);
+        assert!(w.ammo_spots(EngineKind::Ballista).is_empty(), "not a bolt");
+        let b = bolt(&mut w, spot);
+        assert_eq!(w.ammo_spots(EngineKind::Ballista), BTreeSet::from([spot]));
+        assert!(w.free_bolt(b));
+        assert!(!w.free_bolt(other));
+        let cid = w.citizens.iter().next().unwrap().0;
+        w.items.get_mut(b).unwrap().carrier = Some(cid);
+        assert!(!w.free_bolt(b), "carried");
+        assert!(w.ammo_spots(EngineKind::Ballista).is_empty());
+    }
+
+    #[test]
+    fn catapult_ammo_is_unreserved_stone_in_a_stockpile() {
+        let (mut w, _) = yard(1, Furniture::Catapult);
+        let (good, tight, off, food) = (at(-4, 2), at(-5, 2), at(-6, 2), at(-7, 2));
+        w.stockpile.extend([good, tight, food]);
+        stones(&mut w, good, material::STONE, 3, 1);
+        stones(&mut w, tight, material::STONE, 2, 2);
+        stones(&mut w, off, material::STONE, 3, 0);
+        stones(&mut w, food, material::FOOD, 3, 0);
+        assert_eq!(w.ammo_spots(EngineKind::Catapult), BTreeSet::from([good]));
+        assert!(w.ammo_spots(EngineKind::Ballista).is_empty());
+    }
+
+    #[test]
+    fn status_tells_why_an_engine_is_not_shooting() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        let (cid, engine, spot) = (ids[0], at(-2, 0), at(-4, 2));
+        assert_eq!(w.engine_status(at(9, 9)), "");
+        assert_eq!(w.engine_status(engine), "No ammo");
+        crew_at(&mut w, cid, engine, spot, false);
+        assert_eq!(w.engine_status(engine), "Fetching ammo", "crewed, no ammo left");
+        w.citizens.get_mut(cid).unwrap().crew = None;
+        w.stockpile.insert(spot);
+        bolt(&mut w, spot);
+        assert_eq!(w.engine_status(engine), "No operator");
+        crew_at(&mut w, cid, engine, spot, false);
+        assert_eq!(w.engine_status(engine), "Fetching ammo");
+        w.citizens.get_mut(cid).unwrap().crew = None;
+        engine_mut(&mut w).loaded = true;
+        assert_eq!(w.engine_status(engine), "No operator", "loaded, nobody there");
+        crew_at(&mut w, cid, engine, engine, true);
+        assert_eq!(w.engine_status(engine), "No operator", "crew still walking");
+        w.citizens.get_mut(cid).unwrap().pos = engine;
+        assert_eq!(w.engine_status(engine), "Ready");
+        engine_mut(&mut w).reload = 1;
+        assert_eq!(w.engine_status(engine), "Reloading");
+        engine_mut(&mut w).hold_fire = true;
+        assert_eq!(w.engine_status(engine), "Holding fire");
+    }
+
+    #[test]
+    fn foes_are_near_within_fifty_tiles_on_the_same_level_and_in_view() {
+        let (mut w, _) = yard(1, Furniture::Ballista);
+        let engine = at(-2, 0);
+        assert!(w.foes_near(engine));
+        move_raider(&mut w, Pos::new(engine.x + ALARM_RANGE, engine.y, Z));
+        assert!(w.foes_near(engine), "at the limit");
+        move_raider(&mut w, Pos::new(engine.x, engine.y - ALARM_RANGE - 1, Z));
+        assert!(!w.foes_near(engine), "just beyond");
+        move_raider(&mut w, Pos::new(engine.x + 3, engine.y, Z + 1));
+        assert!(!w.foes_near(engine), "another level");
+        move_raider(&mut w, at(0, 0));
+        w.bands[0].sneak = Some(crate::world::threats::Sneak {
+            threat: crate::Threat::Thief,
+            hidden: true,
+            opening: 0,
+        });
+        assert!(!w.foes_near(engine), "hidden");
+    }
+
+    fn stock_bolt(w: &mut World) -> (Pos, super::super::ItemId) {
+        let spot = at(-4, 2);
+        w.stockpile.insert(spot);
+        (spot, bolt(w, spot))
+    }
+
+    #[test]
+    fn a_hunter_is_sent_to_fetch_a_bolt_for_an_engine_with_foes_about() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        let (spot, b) = stock_bolt(&mut w);
+        w.assign_crews();
+        let job = w.citizens.get(ids[0]).unwrap().crew.expect("sent");
+        assert_eq!((job.engine, job.from), (at(-2, 0), spot));
+        assert!(!job.carrying);
+        assert_eq!(job.item, Some(b));
+        assert_eq!(job.idle, 0);
+        assert_eq!(w.items.get(b).unwrap().carrier, Some(ids[0]));
+        assert_eq!(w.engine_crew(at(-2, 0)), Some(ids[0]));
+    }
+
+    #[test]
+    fn a_crewed_engine_gets_no_second_crew() {
+        let (mut w, ids) = yard(2, Furniture::Ballista);
+        stock_bolt(&mut w);
+        w.assign_crews();
+        w.assign_crews();
+        let crewed = ids
+            .iter()
+            .filter(|&&id| w.citizens.get(id).unwrap().crew.is_some())
+            .count();
+        assert_eq!(crewed, 1);
+    }
+
+    #[test]
+    fn no_crew_is_sent_when_fire_is_held_or_no_foes_are_near() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        stock_bolt(&mut w);
+        engine_mut(&mut w).hold_fire = true;
+        w.assign_crews();
+        assert!(w.citizens.get(ids[0]).unwrap().crew.is_none(), "held");
+        engine_mut(&mut w).hold_fire = false;
+        move_raider(&mut w, at(0, 200));
+        w.assign_crews();
+        assert!(w.citizens.get(ids[0]).unwrap().crew.is_none(), "no foes");
+    }
+
+    #[test]
+    fn no_crew_is_sent_for_an_empty_engine_with_no_ammo_but_a_loaded_one_is_manned() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        w.assign_crews();
+        assert!(w.citizens.get(ids[0]).unwrap().crew.is_none(), "no ammo");
+        engine_mut(&mut w).loaded = true;
+        w.assign_crews();
+        let job = w.citizens.get(ids[0]).unwrap().crew.expect("sent");
+        assert!(job.carrying, "nothing to fetch");
+        assert_eq!(job.from, at(-2, 0));
+        assert_eq!(job.item, None);
+    }
+
+    #[test]
+    fn a_catapult_crew_reserves_one_stone() {
+        let (mut w, ids) = yard(1, Furniture::Catapult);
+        let spot = at(-4, 2);
+        w.stockpile.insert(spot);
+        stones(&mut w, spot, material::STONE, 3, 0);
+        w.assign_crews();
+        assert!(w.citizens.get(ids[0]).unwrap().crew.is_some());
+        assert_eq!(w.piles[&spot].reserved, 1);
+        assert_eq!(w.piles[&spot].amount, 3);
+    }
+
+    #[test]
+    fn a_loaded_engine_reserves_nothing() {
+        let (mut w, ids) = yard(1, Furniture::Catapult);
+        let spot = at(-4, 2);
+        w.stockpile.insert(spot);
+        stones(&mut w, spot, material::STONE, 3, 0);
+        engine_mut(&mut w).loaded = true;
+        w.assign_crews();
+        assert!(w.citizens.get(ids[0]).unwrap().crew.is_some());
+        assert_eq!(w.piles[&spot].reserved, 0);
+    }
+
+    #[test]
+    fn a_busy_or_unfit_citizen_is_not_sent() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        stock_bolt(&mut w);
+        let c = w.citizens.get_mut(ids[0]).unwrap();
+        c.clean = Some(super::super::gore::Clean {
+            at: at(0, 0),
+            progress: 0,
+        });
+        w.assign_crews();
+        assert!(w.citizens.get(ids[0]).unwrap().crew.is_none(), "busy");
+        let c = w.citizens.get_mut(ids[0]).unwrap();
+        c.clean = None;
+        c.labors = Labors::ALL;
+        c.labors.remove(Labors::HUNTING);
+        w.assign_crews();
+        assert!(w.citizens.get(ids[0]).unwrap().crew.is_none(), "no hunting");
+        let c = w.citizens.get_mut(ids[0]).unwrap();
+        c.labors = Labors::ALL;
+        c.crew = Some(Crew {
+            engine: at(9, 9),
+            from: at(9, 9),
+            carrying: false,
+            item: None,
+            idle: 0,
+        });
+        w.assign_crews();
+        assert_eq!(w.engine_crew(at(-2, 0)), None, "already on a crew");
+    }
+
+    #[test]
+    fn the_nearest_hunter_goes_and_the_first_wins_a_tie() {
+        let (mut w, ids) = yard(2, Furniture::Ballista);
+        stock_bolt(&mut w);
+        w.citizens.get_mut(ids[0]).unwrap().pos = at(-9, 0);
+        w.citizens.get_mut(ids[1]).unwrap().pos = at(-3, 0);
+        w.assign_crews();
+        assert_eq!(w.engine_crew(at(-2, 0)), Some(ids[1]), "nearer");
+
+        let (mut w, ids) = yard(2, Furniture::Ballista);
+        stock_bolt(&mut w);
+        w.citizens.get_mut(ids[0]).unwrap().pos = at(-3, 1);
+        w.citizens.get_mut(ids[1]).unwrap().pos = at(-3, -1);
+        w.assign_crews();
+        assert_eq!(w.engine_crew(at(-2, 0)), Some(ids[0]), "tie goes to the first");
+
+        let (mut w, ids) = yard(2, Furniture::Ballista);
+        stock_bolt(&mut w);
+        w.citizens.get_mut(ids[0]).unwrap().pos = at(-3, 0);
+        w.citizens.get_mut(ids[1]).unwrap().pos = at(-9, 0);
+        w.assign_crews();
+        assert_eq!(w.engine_crew(at(-2, 0)), Some(ids[0]), "first is nearer");
+    }
+
+    #[test]
+    fn take_ammo_spends_the_bolt_and_sets_the_crew_off_carrying() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        let (spot, b) = stock_bolt(&mut w);
+        w.assign_crews();
+        let cid = ids[0];
+        w.citizens.get_mut(cid).unwrap().pos = spot;
+        let job = w.citizens.get(cid).unwrap().crew.unwrap();
+        w.take_ammo(cid, EngineKind::Ballista, job);
+        let now = w.citizens.get(cid).unwrap().crew.unwrap();
+        assert!(now.carrying);
+        assert_eq!(now.item, None);
+        assert_eq!((now.engine, now.from), (job.engine, job.from));
+        assert!(w.items.get(b).is_none(), "the bolt is spent");
+        assert!(!w.citizens.get(cid).unwrap().path.is_empty(), "walking to it");
+    }
+
+    #[test]
+    fn take_ammo_takes_a_reserved_stone_or_gives_up() {
+        let (mut w, ids) = yard(1, Furniture::Catapult);
+        let spot = at(-4, 2);
+        w.stockpile.insert(spot);
+        stones(&mut w, spot, material::STONE, 3, 0);
+        w.assign_crews();
+        let cid = ids[0];
+        let job = w.citizens.get(cid).unwrap().crew.unwrap();
+        w.take_ammo(cid, EngineKind::Catapult, job);
+        assert_eq!((w.piles[&spot].amount, w.piles[&spot].reserved), (2, 0));
+        assert!(w.citizens.get(cid).unwrap().crew.unwrap().carrying);
+
+        let (mut w, ids) = yard(1, Furniture::Catapult);
+        let cid = ids[0];
+        w.stockpile.insert(spot);
+        stones(&mut w, spot, material::STONE, 3, 0);
+        let job = Crew {
+            engine: at(-2, 0),
+            from: spot,
+            carrying: false,
+            item: None,
+            idle: 0,
+        };
+        w.citizens.get_mut(cid).unwrap().crew = Some(job);
+        w.take_ammo(cid, EngineKind::Catapult, job);
+        assert!(w.citizens.get(cid).unwrap().crew.is_none(), "nothing reserved");
+        assert_eq!(w.piles[&spot].amount, 3);
+    }
+
+    fn standing(w: &mut World, cid: CitizenId, idle: u16) -> Crew {
+        let engine = at(-2, 0);
+        let job = Crew {
+            engine,
+            from: engine,
+            carrying: true,
+            item: None,
+            idle,
+        };
+        let c = w.citizens.get_mut(cid).unwrap();
+        c.pos = engine;
+        c.crew = Some(job);
+        job
+    }
+
+    #[test]
+    fn standing_at_an_empty_engine_loads_it_and_resets_the_wait() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        let job = standing(&mut w, ids[0], 5);
+        let e = *engine_mut(&mut w);
+        w.stand_at_engine(ids[0], job, e);
+        assert!(w.engines[&at(-2, 0)].loaded);
+        assert_eq!(w.citizens.get(ids[0]).unwrap().crew.unwrap().idle, 0);
+    }
+
+    #[test]
+    fn a_loaded_engine_waits_with_foes_about_and_stands_down_without() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        engine_mut(&mut w).loaded = true;
+        let job = standing(&mut w, ids[0], 5);
+        let e = *engine_mut(&mut w);
+        w.stand_at_engine(ids[0], job, e);
+        assert_eq!(w.citizens.get(ids[0]).unwrap().crew.unwrap().idle, 0, "foes");
+
+        let held = Engine {
+            hold_fire: true,
+            ..e
+        };
+        w.stand_at_engine(ids[0], job, held);
+        assert_eq!(w.citizens.get(ids[0]).unwrap().crew.unwrap().idle, 6, "held");
+
+        move_raider(&mut w, at(0, 200));
+        w.stand_at_engine(ids[0], job, e);
+        assert_eq!(w.citizens.get(ids[0]).unwrap().crew.unwrap().idle, 6, "no foes");
+
+        let last = standing(&mut w, ids[0], STAND_DOWN - 2);
+        w.stand_at_engine(ids[0], last, e);
+        assert_eq!(
+            w.citizens.get(ids[0]).unwrap().crew.unwrap().idle,
+            STAND_DOWN - 1
+        );
+        let last = standing(&mut w, ids[0], STAND_DOWN - 1);
+        w.stand_at_engine(ids[0], last, e);
+        assert!(w.citizens.get(ids[0]).unwrap().crew.is_none(), "stood down");
+    }
+}
