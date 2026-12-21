@@ -307,7 +307,7 @@ impl World {
         let mut count = 0;
         for &p in &party.members {
             if self.people.get(p).alive() {
-                self.spawn_person(at, p);
+                self.spawn_arrival(at, p);
                 count += 1;
             }
         }

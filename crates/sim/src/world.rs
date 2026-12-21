@@ -283,6 +283,10 @@ pub struct Citizen {
     pub smooth: Option<Smooth>,
     /// Days of wear left in the clothes they have on.
     pub clothes: u16,
+    /// What the clothes they have on are made of.
+    pub clad: crate::MaterialId,
+    /// Spare sets they carry with them, put on as the worn set wears out.
+    pub pack: Vec<Worn>,
     pub carry: Option<Carry>,
     pub hunt: Option<Hunt>,
     pub farm: Option<Farm>,
@@ -1383,7 +1387,7 @@ impl World {
             Command::SetFarm { area, on } => self.set_farm(area, on),
             Command::SetFertilize { area, on } => self.set_fertilize(area, on),
             Command::SpreadSoil { area, on } => self.set_soil(area, on),
-            Command::SpawnPerson { at, person } => self.spawn_person(at, person),
+            Command::SpawnPerson { at, person } => self.spawn_arrival(at, person),
             Command::AnswerPetition { party, accept } => self.answer_petition(party, accept),
             Command::AnswerRingDemand { give } => self.answer_ring_demand(give),
             Command::TakeBook { index } => self.take_visitor_book(usize::from(index)),
