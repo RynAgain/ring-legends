@@ -4,7 +4,7 @@
 //! one with nothing left to wear goes ragged and unhappy. Leather sets
 //! are warm; people who arrive at a site with snow come in leather.
 
-use super::{CitizenId, ItemKind, Worn, World};
+use super::{CitizenId, ItemKind, World, Worn};
 use crate::{Quality, Rng, material};
 
 const DRESS_SALT: u64 = 0x31c7_a5d2_0e94_b6f3;
@@ -194,7 +194,10 @@ mod tests {
             );
             left.push(w.clothes_left(id));
         }
-        assert!(left.iter().all(|&d| (CLOTHES_DAYS / 2..=CLOTHES_DAYS).contains(&d)));
+        assert!(
+            left.iter()
+                .all(|&d| (CLOTHES_DAYS / 2..=CLOTHES_DAYS).contains(&d))
+        );
         assert!(left.iter().any(|&d| d < CLOTHES_DAYS));
         left.sort_unstable();
         left.dedup();
@@ -292,7 +295,13 @@ mod tests {
         w.wear_clothes();
         assert_eq!(w.clothes_left(id), REPLACE_AT + 1);
         assert_eq!(w.pack_sets(id), ARRIVAL_SPARES);
-        w.make_item(Pos::new(2, 2, Z), ItemKind::Clothes, material::LEATHER, 0, None);
+        w.make_item(
+            Pos::new(2, 2, Z),
+            ItemKind::Clothes,
+            material::LEATHER,
+            0,
+            None,
+        );
         w.wear_clothes();
         assert_eq!(w.clothes_left(id), CLOTHES_DAYS);
         assert_eq!(w.pack_sets(id), ARRIVAL_SPARES - 1);
@@ -320,7 +329,13 @@ mod tests {
         let mut w = testkit::hall();
         let id = testkit::citizen(&mut w, 0, 0);
         w.citizens.get_mut(id).unwrap().clothes = REPLACE_AT + 1;
-        w.make_item(Pos::new(2, 2, Z), ItemKind::Clothes, material::LEATHER, 0, None);
+        w.make_item(
+            Pos::new(2, 2, Z),
+            ItemKind::Clothes,
+            material::LEATHER,
+            0,
+            None,
+        );
         w.wear_clothes();
         assert!(w.clad_warm(id));
         assert_eq!(w.clothes_left(id), CLOTHES_DAYS);

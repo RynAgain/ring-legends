@@ -175,14 +175,15 @@ impl World {
         }
     }
 
-    /// A chat with a friend cheers, and a rival close by grates.
+    /// A chat with a friend cheers, and a rival met face to face grates; a
+    /// rival glimpsed across a busy yard does not.
     fn bond_thoughts(&mut self, cid: CitizenId, other: PersonId, chat: bool) {
         let now = self.tick;
         let Some(c) = self.citizens.get_mut(cid) else {
             return;
         };
         let score = c.bonds.score(other);
-        if score <= RIVAL_AT {
+        if score <= RIVAL_AT && chat {
             c.feelings.think(ThoughtKind::RivalNearby, now);
         } else if score >= FRIEND_AT && chat {
             c.feelings.think(ThoughtKind::TalkedWithFriend, now);
@@ -526,7 +527,7 @@ mod tests {
             c.feelings = Default::default();
         };
         for (score, chat, want) in [
-            (RIVAL_AT, false, vec![ThoughtKind::RivalNearby]),
+            (RIVAL_AT, false, vec![]),
             (RIVAL_AT, true, vec![ThoughtKind::RivalNearby]),
             (RIVAL_AT + 1, true, vec![]),
             (FRIEND_AT, true, vec![ThoughtKind::TalkedWithFriend]),

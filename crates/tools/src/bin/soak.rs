@@ -1687,7 +1687,11 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             world = loaded;
         }
         if tick % sim::SEASON_TICKS == sim::SEASON_TICKS - 1 {
-            let ragged = world.citizens().iter().filter(|(_, c)| c.clothes == 0).count();
+            let ragged = world
+                .citizens()
+                .iter()
+                .filter(|(_, c)| c.clothes == 0)
+                .count();
             clothes.push((ragged, world.citizens().len(), world.spare_clothes()));
         }
         if tick % 100 == 0 {
@@ -2017,7 +2021,10 @@ fn main() -> ExitCode {
                     "seed {seed}: tantrums by year {:?}, bad thoughts held then {:?}",
                     r.tantrum_years, r.tantrum_thoughts
                 );
-                eprintln!("seed {seed}: tantrums by bad thoughts held together {:?}", r.tantrum_sets);
+                eprintln!(
+                    "seed {seed}: tantrums by bad thoughts held together {:?}",
+                    r.tantrum_sets
+                );
                 eprintln!(
                     "seed {seed}: clothes at each season's end (ragged, citizens, spare sets) {:?}",
                     r.clothes

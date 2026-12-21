@@ -175,7 +175,11 @@ mod tests {
         let mut w = testkit::hall();
         for x in 0..FORM_MEMBERS as i32 {
             let id = testkit::citizen(&mut w, x, 0);
-            w.citizens.get_mut(id).unwrap().skills.raise_for_tests(SKILLED_LEVEL, 0);
+            w.citizens
+                .get_mut(id)
+                .unwrap()
+                .skills
+                .raise_for_tests(SKILLED_LEVEL, 0);
         }
         w
     }
@@ -183,7 +187,11 @@ mod tests {
     fn slighted(w: &World) -> usize {
         w.citizens
             .iter()
-            .filter(|(_, c)| c.feelings.top_thoughts(20).contains(&ThoughtKind::GuildSlighted))
+            .filter(|(_, c)| {
+                c.feelings
+                    .top_thoughts(20)
+                    .contains(&ThoughtKind::GuildSlighted)
+            })
             .count()
     }
 
