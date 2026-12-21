@@ -638,7 +638,10 @@ mod tests {
         let spot = at(-4, 2);
         assert!(w.ammo_spots(EngineKind::Ballista).is_empty());
         bolt(&mut w, at(3, 3));
-        assert!(w.ammo_spots(EngineKind::Ballista).is_empty(), "not stockpiled");
+        assert!(
+            w.ammo_spots(EngineKind::Ballista).is_empty(),
+            "not stockpiled"
+        );
         w.stockpile.insert(spot);
         let other = w.make_item(spot, ItemKind::Chair, material::STONE, 0, None);
         assert!(w.ammo_spots(EngineKind::Ballista).is_empty(), "not a bolt");
@@ -672,7 +675,11 @@ mod tests {
         assert_eq!(w.engine_status(at(9, 9)), "");
         assert_eq!(w.engine_status(engine), "No ammo");
         crew_at(&mut w, cid, engine, spot, false);
-        assert_eq!(w.engine_status(engine), "Fetching ammo", "crewed, no ammo left");
+        assert_eq!(
+            w.engine_status(engine),
+            "Fetching ammo",
+            "crewed, no ammo left"
+        );
         w.citizens.get_mut(cid).unwrap().crew = None;
         w.stockpile.insert(spot);
         bolt(&mut w, spot);
@@ -681,7 +688,11 @@ mod tests {
         assert_eq!(w.engine_status(engine), "Fetching ammo");
         w.citizens.get_mut(cid).unwrap().crew = None;
         engine_mut(&mut w).loaded = true;
-        assert_eq!(w.engine_status(engine), "No operator", "loaded, nobody there");
+        assert_eq!(
+            w.engine_status(engine),
+            "No operator",
+            "loaded, nobody there"
+        );
         crew_at(&mut w, cid, engine, engine, true);
         assert_eq!(w.engine_status(engine), "No operator", "crew still walking");
         w.citizens.get_mut(cid).unwrap().pos = engine;
@@ -808,8 +819,7 @@ mod tests {
         assert!(w.citizens.get(ids[0]).unwrap().crew.is_none(), "busy");
         let c = w.citizens.get_mut(ids[0]).unwrap();
         c.clean = None;
-        c.labors = Labors::ALL;
-        c.labors.remove(Labors::HUNTING);
+        c.labors = Labors::HAULING;
         w.assign_crews();
         assert!(w.citizens.get(ids[0]).unwrap().crew.is_none(), "no hunting");
         let c = w.citizens.get_mut(ids[0]).unwrap();
@@ -839,7 +849,11 @@ mod tests {
         w.citizens.get_mut(ids[0]).unwrap().pos = at(-3, 1);
         w.citizens.get_mut(ids[1]).unwrap().pos = at(-3, -1);
         w.assign_crews();
-        assert_eq!(w.engine_crew(at(-2, 0)), Some(ids[0]), "tie goes to the first");
+        assert_eq!(
+            w.engine_crew(at(-2, 0)),
+            Some(ids[0]),
+            "tie goes to the first"
+        );
 
         let (mut w, ids) = yard(2, Furniture::Ballista);
         stock_bolt(&mut w);
@@ -863,7 +877,10 @@ mod tests {
         assert_eq!(now.item, None);
         assert_eq!((now.engine, now.from), (job.engine, job.from));
         assert!(w.items.get(b).is_none(), "the bolt is spent");
-        assert!(!w.citizens.get(cid).unwrap().path.is_empty(), "walking to it");
+        assert!(
+            !w.citizens.get(cid).unwrap().path.is_empty(),
+            "walking to it"
+        );
     }
 
     #[test]
@@ -892,7 +909,10 @@ mod tests {
         };
         w.citizens.get_mut(cid).unwrap().crew = Some(job);
         w.take_ammo(cid, EngineKind::Catapult, job);
-        assert!(w.citizens.get(cid).unwrap().crew.is_none(), "nothing reserved");
+        assert!(
+            w.citizens.get(cid).unwrap().crew.is_none(),
+            "nothing reserved"
+        );
         assert_eq!(w.piles[&spot].amount, 3);
     }
 
@@ -928,18 +948,30 @@ mod tests {
         let job = standing(&mut w, ids[0], 5);
         let e = *engine_mut(&mut w);
         w.stand_at_engine(ids[0], job, e);
-        assert_eq!(w.citizens.get(ids[0]).unwrap().crew.unwrap().idle, 0, "foes");
+        assert_eq!(
+            w.citizens.get(ids[0]).unwrap().crew.unwrap().idle,
+            0,
+            "foes"
+        );
 
         let held = Engine {
             hold_fire: true,
             ..e
         };
         w.stand_at_engine(ids[0], job, held);
-        assert_eq!(w.citizens.get(ids[0]).unwrap().crew.unwrap().idle, 6, "held");
+        assert_eq!(
+            w.citizens.get(ids[0]).unwrap().crew.unwrap().idle,
+            6,
+            "held"
+        );
 
         move_raider(&mut w, at(0, 200));
         w.stand_at_engine(ids[0], job, e);
-        assert_eq!(w.citizens.get(ids[0]).unwrap().crew.unwrap().idle, 6, "no foes");
+        assert_eq!(
+            w.citizens.get(ids[0]).unwrap().crew.unwrap().idle,
+            6,
+            "no foes"
+        );
 
         let last = standing(&mut w, ids[0], STAND_DOWN - 2);
         w.stand_at_engine(ids[0], last, e);
@@ -950,5 +982,124 @@ mod tests {
         let last = standing(&mut w, ids[0], STAND_DOWN - 1);
         w.stand_at_engine(ids[0], last, e);
         assert!(w.citizens.get(ids[0]).unwrap().crew.is_none(), "stood down");
+    }
+
+    #[test]
+    fn a_ballista_targets_the_nearest_raider_on_its_line_only() {
+        let (mut w, _) = yard(1, Furniture::Ballista);
+        let engine = at(-2, 0);
+        move_raider(&mut w, at(5, 0));
+        assert!(w.ballista_target(engine, 0).is_some(), "east, in line");
+        assert!(w.ballista_target(engine, 1).is_none(), "west faces away");
+        assert!(w.ballista_target(engine, 2).is_none(), "south");
+        move_raider(&mut w, at(5, 1));
+        assert!(w.ballista_target(engine, 0).is_none(), "off the line");
+        move_raider(&mut w, Pos::new(engine.x, engine.y + 6, Z));
+        assert!(w.ballista_target(engine, 2).is_some(), "south, in line");
+        assert!(w.ballista_target(engine, 3).is_none(), "north faces away");
+        move_raider(&mut w, Pos::new(engine.x + 6, engine.y, Z + 1));
+        assert!(w.ballista_target(engine, 0).is_none(), "other level");
+        move_raider(&mut w, Pos::new(engine.x + BALLISTA_RANGE + 1, engine.y, Z));
+        assert!(w.ballista_target(engine, 0).is_none(), "out of range");
+    }
+
+    #[test]
+    fn a_catapult_targets_raiders_between_its_least_and_greatest_reach() {
+        let (mut w, _) = yard(1, Furniture::Catapult);
+        let engine = at(-2, 0);
+        for (dist, hit) in [
+            (CATAPULT_MIN - 1, false),
+            (CATAPULT_MIN, true),
+            (CATAPULT_MAX, true),
+            (CATAPULT_MAX + 1, false),
+        ] {
+            move_raider(&mut w, Pos::new(engine.x + dist, engine.y, Z));
+            assert_eq!(w.catapult_target(engine).is_some(), hit, "{dist}");
+        }
+        move_raider(&mut w, Pos::new(engine.x + 12, engine.y, Z + 1));
+        assert!(w.catapult_target(engine).is_none(), "other level");
+    }
+
+    #[test]
+    fn a_manned_loaded_ballista_shoots_and_reloads() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        let engine = at(-2, 0);
+        move_raider(&mut w, at(5, 0));
+        engine_mut(&mut w).loaded = true;
+        standing(&mut w, ids[0], 0);
+        w.fire_engines();
+        let e = w.engines[&engine];
+        assert!(!e.loaded);
+        assert_eq!(e.reload, RELOAD_TICKS);
+        assert!(
+            w.citizens.get(ids[0]).unwrap().crew.is_none(),
+            "crew released"
+        );
+        w.fire_engines();
+        assert_eq!(w.engines[&engine].reload, RELOAD_TICKS - 1);
+    }
+
+    #[test]
+    fn an_engine_does_not_shoot_unmanned_unloaded_held_or_reloading() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        let engine = at(-2, 0);
+        move_raider(&mut w, at(5, 0));
+        engine_mut(&mut w).loaded = true;
+        w.fire_engines();
+        assert!(w.engines[&engine].loaded, "nobody there");
+        standing(&mut w, ids[0], 0);
+        engine_mut(&mut w).hold_fire = true;
+        w.fire_engines();
+        assert!(w.engines[&engine].loaded, "held");
+        let e = engine_mut(&mut w);
+        e.hold_fire = false;
+        e.loaded = false;
+        w.fire_engines();
+        assert_eq!(w.engines[&engine].reload, 0);
+        engine_mut(&mut w).loaded = true;
+        engine_mut(&mut w).reload = 3;
+        w.fire_engines();
+        assert!(w.engines[&engine].loaded, "reloading");
+        assert_eq!(w.engines[&engine].reload, 2);
+    }
+
+    #[test]
+    fn engines_and_crews_are_consistent_only_when_they_match_the_map() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        assert_eq!(w.engines_consistent(), Ok(()));
+        engine_mut(&mut w).facing = 4;
+        assert_eq!(w.engines_consistent(), Err(at(-2, 0)));
+        engine_mut(&mut w).facing = 3;
+        assert_eq!(w.engines_consistent(), Ok(()));
+        engine_mut(&mut w).kind = EngineKind::Catapult;
+        assert_eq!(w.engines_consistent(), Err(at(-2, 0)));
+        engine_mut(&mut w).kind = EngineKind::Ballista;
+        crew_at(&mut w, ids[0], at(8, 8), at(8, 8), false);
+        assert_eq!(w.engines_consistent(), Err(at(8, 8)));
+        crew_at(&mut w, ids[0], at(-2, 0), at(-2, 0), false);
+        assert_eq!(w.engines_consistent(), Ok(()));
+    }
+
+    #[test]
+    fn config_turns_only_a_ballista_and_sets_hold_fire() {
+        let (mut w, _) = yard(1, Furniture::Ballista);
+        let engine = at(-2, 0);
+        w.config_engine(engine, true, true);
+        assert_eq!(
+            (w.engines[&engine].facing, w.engines[&engine].hold_fire),
+            (1, true)
+        );
+        w.config_engine(engine, false, false);
+        assert_eq!(
+            (w.engines[&engine].facing, w.engines[&engine].hold_fire),
+            (1, false)
+        );
+        for _ in 0..3 {
+            w.config_engine(engine, true, false);
+        }
+        assert_eq!(w.engines[&engine].facing, 0, "wraps");
+        let (mut w, _) = yard(1, Furniture::Catapult);
+        w.config_engine(engine, true, false);
+        assert_eq!(w.engines[&engine].facing, 0);
     }
 }
