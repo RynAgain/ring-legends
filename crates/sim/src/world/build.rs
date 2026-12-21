@@ -1184,6 +1184,9 @@ impl World {
             self.cancel(Area::single(p));
         }
         self.map.set(p, Tile::new(made, shape));
+        // The one who made it sees what is next to it, as a digger does.
+        self.map
+            .reveal_from(std::iter::once(p).chain(super::neighbours_3d(p)));
         self.reach.link(&self.map, p);
         self.reach_version += 1;
     }

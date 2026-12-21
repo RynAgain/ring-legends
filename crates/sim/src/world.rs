@@ -1024,6 +1024,11 @@ impl World {
         &self.map
     }
 
+    /// The cavern layer (0 the shallowest) a tile is in, if any.
+    pub fn cavern_of(&self, p: Pos) -> Option<usize> {
+        self.map.cavern_of(p)
+    }
+
     pub fn citizens(&self) -> &Store<Citizen> {
         &self.citizens
     }
