@@ -139,7 +139,7 @@ pub use world::{
 };
 pub use world::{
     Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, DIRECTOR_LOG_CAP, Demand,
-    Difficulty, Rank,
+    Difficulty, Rank, SiegeDig,
 };
 pub use world::{
     BELT_SIDES, BeltInfo, BeltLoad, WAREHOUSE_FILTERS, WAREHOUSE_TILES, WAREHOUSE_TOP,

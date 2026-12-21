@@ -365,6 +365,10 @@ pub enum Command {
     SetDifficulty {
         difficulty: crate::Difficulty,
     },
+    /// Picks how far sieges may dig; none follows the difficulty.
+    SetSiegeDig {
+        mode: Option<crate::SiegeDig>,
+    },
     /// Holds raids, sneaks and arrivals back, or lets them come.
     /// Sets how far the auto fort runs one part (0 off, 1 advise, 2 plan,
     /// 3 auto).
@@ -915,6 +919,14 @@ pub enum Command {
         /// The one material builders bring for its walls, floors and doors
         /// that can be made of it, or any.
         material: Option<MaterialId>,
+    },
+    /// What the auto fort's Defence part has done: the way down it walled
+    /// off, and the wall tiles that take metal before anything else.
+    /// `on` false forgets them again.
+    MarkDefence {
+        closed: Vec<Pos>,
+        metal: Vec<Pos>,
+        on: bool,
     },
 }
 

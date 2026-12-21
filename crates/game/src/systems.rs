@@ -1652,6 +1652,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::GoLevel(_)
         | Action::ClearFilter
         | Action::SetDifficulty(_)
+        | Action::SetSiegeDig(_)
         | Action::PickOffer(_)
         | Action::PickEnvoy(_)
         | Action::ToggleNewsFilters

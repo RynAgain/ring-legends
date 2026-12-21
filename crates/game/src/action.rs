@@ -486,6 +486,8 @@ pub(crate) enum Action {
     ShopTab(crate::ui::inspector::ShopTab),
     /// Sets the storyteller difficulty.
     SetDifficulty(sim::Difficulty),
+    /// Picks how far sieges dig; none follows the difficulty.
+    SetSiegeDig(Option<sim::SiegeDig>),
     /// Picks the treaty to offer on a town's page.
     PickOffer(sim::TreatyKind),
     /// Picks the citizen to send as envoy.

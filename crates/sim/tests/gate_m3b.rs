@@ -585,7 +585,8 @@ mod auto_parts {
     #[test]
     fn level_two_queues_changes_and_does_nothing_until_accepted() {
         let w = at_level(12, 2, 40);
-        assert_eq!(w.auto_log().count(), 0);
+        // Defence sets the shelter and the alert at once, logged; the rest queues.
+        assert!(w.auto_log().all(|d| d.part == AutoPart::Defence));
         let parts: Vec<_> = w.auto_pending().iter().map(|p| p.part).collect();
         for part in [
             AutoPart::Layout,
@@ -630,7 +631,7 @@ mod auto_parts {
         w.submit(Command::RejectPending { id: first });
         w.step();
         assert!(w.auto_pending().iter().all(|p| p.id != first));
-        assert_eq!(w.auto_log().count(), 0);
+        assert!(w.auto_log().all(|d| d.part == AutoPart::Defence));
     }
 
     #[test]

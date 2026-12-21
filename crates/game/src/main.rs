@@ -346,6 +346,7 @@ fn found(ground: sim::Ground, people: sim::Register, plan: &founding::Plan) -> S
     let mut world = World::new(map);
     world.set_people(people);
     world.set_difficulty(plan.difficulty);
+    world.set_siege_dig(plan.siege_dig);
     world.fill_magma(&magma);
     for at in trees {
         world.submit(Command::PlantTree { at, grown: true });

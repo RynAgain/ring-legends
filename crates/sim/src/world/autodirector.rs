@@ -298,6 +298,12 @@ impl World {
         self.autofort.director.favour[room_index(room)] = favour;
     }
 
+    /// Counts one more raid seen, as a band at the gate would, for the
+    /// tests.
+    pub fn see_raid_for_tests(&mut self) {
+        self.autofort.director.raids_seen += 1;
+    }
+
     /// Puts the colony in a phase, for the tests.
     pub fn set_auto_phase_for_tests(&mut self, phase: Phase) {
         self.autofort.director.phase = phase;

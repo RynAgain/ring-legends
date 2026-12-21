@@ -1,8 +1,8 @@
 //! The auto fort director: phases, the Defence part, the save, and a
 //! Full auto colony of seven run for a year.
 use sim::{
-    AutoPart, CHUNK, Command, DAY_TICKS, Death, Event, Favour, Map, Need, Phase, Pos, Preset, Rng,
-    RoomFor, Shape, Tile, World, material,
+    AutoPart, CHUNK, Command, DAY_TICKS, Death, Event, Favour, Map, MechKind, Need, Phase, Piece,
+    Pos, Preset, Rng, RoomFor, Shape, Tile, World, material,
 };
 
 const SURFACE: i32 = 10;
@@ -10,11 +10,40 @@ const SURFACE: i32 = 10;
 /// A surface colony of `n`, with food, drink and stone, and two stairs
 /// down from the surface when `stairs` says so.
 fn colony(n: i32, stairs: bool) -> World {
+    build(n, stairs, false)
+}
+
+/// A colony with two stairs and a dug-out hall joining them one level
+/// down, so a way in can be walled and a gate laid.
+fn dug_colony(n: i32) -> World {
+    build(n, true, true)
+}
+
+fn build(n: i32, stairs: bool, hall: bool) -> World {
     let mut map = Map::layered(2, 2, 1, SURFACE, &mut Rng::new(3));
+    if hall {
+        for x in 4..=30 {
+            for y in 3..=5 {
+                map.set(
+                    Pos::new(x, y, SURFACE - 1),
+                    Tile::new(material::STONE, Shape::Floor).with_revealed(true),
+                );
+            }
+        }
+    }
     if stairs {
         for x in [8, 26] {
             let down = Pos::new(x, 4, SURFACE - 1);
-            map.set(down, Tile::new(material::STONE, Shape::Stair));
+            map.set(
+                down,
+                Tile::new(material::STONE, Shape::Stair).with_revealed(true),
+            );
+            if hall {
+                map.set(
+                    Pos::new(x, 4, SURFACE),
+                    Tile::new(material::STONE, Shape::Stair).with_revealed(true),
+                );
+            }
         }
     }
     let mut w = World::new(map);
@@ -77,22 +106,240 @@ fn defence_level_one_is_quiet_with_one_way_in_and_a_shelter() {
 }
 
 #[test]
-fn defence_level_two_queues_a_shelter_and_the_alert_for_accepting() {
+fn defence_level_two_sets_the_shelter_and_the_alert_at_once_and_logs_it() {
     let mut w = colony(7, false);
     defence(&mut w, 2);
     run(&mut w, DAY_TICKS * 2);
-    assert!(w.alert().shelter.is_none());
-    let id = w
-        .auto_pending()
-        .iter()
-        .find(|p| p.part == AutoPart::Defence)
-        .expect("a pending shelter")
-        .id;
-    w.submit(Command::AcceptPending { id });
-    w.step();
     assert!(w.alert().auto);
     let shelter = w.alert().shelter.expect("a shelter");
     assert!(!w.burrows()[&shelter].tiles.is_empty());
+    assert!(w.auto_pending().iter().all(|p| p.part != AutoPart::Defence));
+    let done: Vec<_> = w
+        .auto_log()
+        .filter(|d| d.part == AutoPart::Defence)
+        .collect();
+    assert!(!done.is_empty());
+    assert!(done.iter().all(|d| d.can_undo()));
+    let id = done[0].id;
+    w.submit(Command::UndoAuto { id });
+    w.step();
+    assert!(w.alert().shelter.is_none() || !w.alert().auto);
+}
+
+fn pieces(w: &World, piece: Piece) -> Vec<Pos> {
+    w.sites()
+        .iter()
+        .filter(|(_, s)| s.piece == piece)
+        .map(|(&p, _)| p)
+        .collect()
+}
+
+fn fortify(level: u8) -> World {
+    let mut w = dug_colony(7);
+    w.set_auto_phase_for_tests(Phase::Fortify);
+    defence(&mut w, level);
+    w
+}
+
+fn far(w: &World) -> Vec<Pos> {
+    let hatch = pieces(w, Piece::Mechanism(MechKind::Hatch));
+    let stairs = [Pos::new(8, 4, SURFACE - 1), Pos::new(26, 4, SURFACE - 1)];
+    stairs.into_iter().filter(|s| !hatch.contains(s)).collect()
+}
+
+#[test]
+fn defence_level_three_in_fortify_walls_the_other_stair_gates_the_main_one_and_lays_traps() {
+    let mut w = fortify(3);
+    run(&mut w, DAY_TICKS * 2);
+    let hatch = pieces(&w, Piece::Mechanism(MechKind::Hatch));
+    assert_eq!(hatch.len(), 1);
+    let main = hatch[0];
+    let levers = pieces(&w, Piece::Mechanism(MechKind::Lever));
+    assert_eq!(levers.len(), 1);
+    let near = |p: Pos| (p.x - main.x).abs() + (p.y - main.y).abs() <= 4 && p.z == main.z;
+    assert!(near(levers[0]));
+    let traps = pieces(&w, Piece::Mechanism(MechKind::Trap));
+    assert_eq!(traps.len(), 3);
+    assert!(traps.iter().all(|&p| near(p) && p != levers[0]));
+    let other = far(&w);
+    assert_eq!(other.len(), 1);
+    assert!(walled_in(&w, other[0]));
+}
+
+/// Whether the four tiles beside the stair are wall, built or sited.
+fn walled_in(w: &World, stair: Pos) -> bool {
+    let sited = pieces(w, Piece::Wall);
+    [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|&(dx, dy)| {
+        let p = stair.offset(dx, dy, 0);
+        sited.contains(&p) || w.map().get(p).unwrap().shape() == Shape::Wall
+    })
+}
+
+#[test]
+fn defence_level_three_does_not_repeat_itself() {
+    let mut w = fortify(3);
+    run(&mut w, DAY_TICKS * 2);
+    let before = w.sites().len();
+    run(&mut w, DAY_TICKS * 4);
+    assert_eq!(w.sites().len(), before);
+    assert_eq!(before, 5);
+}
+
+#[test]
+fn defence_builds_nothing_before_fortify_and_nothing_below_level_three() {
+    for phase in [Phase::Found, Phase::Settle, Phase::Grow] {
+        let mut w = dug_colony(7);
+        w.set_auto_phase_for_tests(phase);
+        defence(&mut w, 3);
+        run(&mut w, DAY_TICKS * 2);
+        assert!(w.sites().is_empty(), "{phase:?}");
+    }
+    for level in [0, 1] {
+        let mut w = fortify(level);
+        run(&mut w, DAY_TICKS * 2);
+        assert!(w.sites().is_empty(), "level {level}");
+        assert!(w.auto_pending().is_empty(), "level {level}");
+    }
+}
+
+#[test]
+fn defence_builds_in_deep_too() {
+    let mut w = dug_colony(7);
+    w.set_auto_phase_for_tests(Phase::Deep);
+    defence(&mut w, 3);
+    run(&mut w, DAY_TICKS * 2);
+    assert_eq!(pieces(&w, Piece::Mechanism(MechKind::Hatch)).len(), 1);
+    assert!(walled_in(&w, far(&w)[0]));
+}
+
+#[test]
+fn defence_level_two_queues_the_walls_and_the_gate_for_accepting() {
+    let mut w = fortify(2);
+    run(&mut w, DAY_TICKS * 2);
+    assert!(w.alert().auto);
+    assert!(w.sites().is_empty());
+    let labels: Vec<&str> = w
+        .auto_pending()
+        .iter()
+        .filter(|p| p.part == AutoPart::Defence)
+        .map(|p| p.label.as_str())
+        .collect();
+    assert!(labels.contains(&"Wall off a way in besides the main stair"));
+    assert!(labels.contains(&"Put the main stair's gate on a lever"));
+    let id = w
+        .auto_pending()
+        .iter()
+        .find(|p| p.label.starts_with("Wall off"))
+        .unwrap()
+        .id;
+    w.submit(Command::AcceptPending { id });
+    w.step();
+    assert_eq!(pieces(&w, Piece::Wall).len(), 4);
+}
+
+#[test]
+fn undoing_the_wall_takes_the_sites_back_and_lets_it_be_planned_again() {
+    let mut w = fortify(3);
+    for _ in 0..DAY_TICKS {
+        w.step();
+        if !pieces(&w, Piece::Wall).is_empty() {
+            break;
+        }
+    }
+    assert_eq!(pieces(&w, Piece::Wall).len(), 4);
+    let id = w
+        .auto_log()
+        .find(|d| d.label.starts_with("Wall off"))
+        .expect("logged")
+        .id;
+    w.submit(Command::UndoAuto { id });
+    w.apply_pending();
+    assert!(pieces(&w, Piece::Wall).is_empty());
+    run(&mut w, DAY_TICKS * 2);
+    assert!(walled_in(&w, far(&w)[0]));
+}
+
+#[test]
+fn a_raid_in_a_colony_with_two_stairs_goes_to_fortify_then_walls_in_and_goes_deep() {
+    let mut w = dug_colony(7);
+    w.set_auto_phase_for_tests(Phase::Grow);
+    defence(&mut w, 3);
+    w.see_raid_for_tests();
+    run(&mut w, DAY_TICKS * 4);
+    assert_eq!(w.auto_phase(), Phase::Fortify);
+    assert_eq!(w.auto_phase_why(), "A raid or siege has come");
+    let mut days = 0;
+    while w.auto_phase() == Phase::Fortify && days < 30 {
+        run(&mut w, DAY_TICKS);
+        days += 1;
+    }
+    assert_eq!(w.auto_phase(), Phase::Deep, "after {days} days");
+    let other = far(&w);
+    assert_eq!(other.len(), 1);
+    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+        let t = w.map().get(other[0].offset(dx, dy, 0)).unwrap();
+        assert_eq!(t.shape(), Shape::Wall);
+        assert_eq!(t.material(), material::STONE);
+    }
+}
+
+#[test]
+fn without_defence_a_colony_with_two_stairs_stays_in_fortify() {
+    let mut w = dug_colony(7);
+    w.set_auto_phase_for_tests(Phase::Grow);
+    defence(&mut w, 1);
+    w.see_raid_for_tests();
+    run(&mut w, DAY_TICKS * 12);
+    assert_eq!(w.auto_phase(), Phase::Fortify);
+}
+
+#[test]
+fn walls_of_a_colony_with_metal_in_stock_are_metal() {
+    let mut w = dug_colony(7);
+    w.submit(Command::AddGoods {
+        at: Pos::new(CHUNK / 2, CHUNK / 2 + 4, SURFACE),
+        material: material::METAL,
+        amount: 40,
+    });
+    w.set_auto_phase_for_tests(Phase::Fortify);
+    defence(&mut w, 3);
+    let mut days = 0;
+    while w.auto_phase() != Phase::Deep && days < 30 {
+        run(&mut w, DAY_TICKS);
+        days += 1;
+    }
+    assert_eq!(w.auto_phase(), Phase::Deep);
+    let other = far(&w);
+    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+        let t = w.map().get(other[0].offset(dx, dy, 0)).unwrap();
+        assert_eq!(t.shape(), Shape::Wall);
+        assert_eq!(t.material(), material::METAL);
+    }
+}
+
+#[test]
+fn defence_marks_are_saved_hashed_and_undone() {
+    let mut w = dug_colony(7);
+    let clean = w.state_hash();
+    let (a, b) = (Pos::new(26, 4, SURFACE - 1), Pos::new(25, 4, SURFACE - 1));
+    let mark =
+        |on: bool, closed: Vec<Pos>, metal: Vec<Pos>| Command::MarkDefence { closed, metal, on };
+    w.submit(mark(true, vec![a], vec![]));
+    w.apply_pending();
+    let closed = w.state_hash();
+    assert_ne!(clean, closed);
+    w.submit(mark(true, vec![], vec![b]));
+    w.apply_pending();
+    let both = w.state_hash();
+    assert_ne!(closed, both);
+    let loaded = World::load_bytes(&w.save_bytes()).expect("loads");
+    assert_eq!(loaded.state_hash(), both);
+    w.submit(mark(false, vec![], vec![b]));
+    w.apply_pending();
+    assert_eq!(w.state_hash(), closed);
+    w.submit(mark(false, vec![a], vec![]));
+    w.apply_pending();
+    assert_eq!(w.state_hash(), clean);
 }
 
 #[test]

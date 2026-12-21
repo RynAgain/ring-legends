@@ -331,3 +331,38 @@ fn only_a_new_colony_opens_the_colony_hub_on_needs() {
         Panel::Needs
     );
 }
+
+#[test]
+fn the_storyteller_form_picks_siege_digging_and_can_go_back_to_the_difficulty() {
+    let mut sim = new_sim(1, AREA);
+    let mut view = test_view();
+    let rows = storyteller_rows(&sim.world);
+    assert!(
+        cells(&rows)
+            .iter()
+            .any(|(_, l)| l == "Siege digging: Level (storyteller)")
+    );
+    for m in sim::SiegeDig::ALL {
+        assert!(has(&rows, Action::SetSiegeDig(Some(m)), m.name()), "{m:?}");
+    }
+    assert!(has(
+        &rows,
+        Action::SetSiegeDig(None),
+        "Siege digging: follow storyteller"
+    ));
+    dispatch(
+        &mut view,
+        &mut sim,
+        Action::SetSiegeDig(Some(sim::SiegeDig::Full)),
+    );
+    sim.world.apply_pending();
+    assert_eq!(sim.world.siege_dig(), sim::SiegeDig::Full);
+    assert!(
+        cells(&storyteller_rows(&sim.world))
+            .iter()
+            .any(|(_, l)| l == "Siege digging: Full")
+    );
+    dispatch(&mut view, &mut sim, Action::SetSiegeDig(None));
+    sim.world.apply_pending();
+    assert_eq!(sim.world.siege_dig(), sim::SiegeDig::Level);
+}

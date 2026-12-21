@@ -547,6 +547,7 @@ impl View {
             | Action::AutoUndo(_)
             | Action::CycleDifficulty
             | Action::SetDifficulty(_)
+            | Action::SetSiegeDig(_)
             | Action::PickEnvoy(_)
             | Action::TogglePauseThreats
             | Action::CycleHousing
@@ -689,6 +690,7 @@ impl View {
                 difficulty: world.difficulty().next(),
             }),
             Action::SetDifficulty(difficulty) => Some(Command::SetDifficulty { difficulty }),
+            Action::SetSiegeDig(mode) => Some(Command::SetSiegeDig { mode }),
             Action::TogglePauseThreats => Some(Command::PauseThreats {
                 on: !world.threats_paused(),
             }),
@@ -1190,6 +1192,7 @@ impl View {
             | Action::NextNameTags
             | Action::ClearFilter
             | Action::SetDifficulty(_)
+            | Action::SetSiegeDig(_)
             | Action::PickOffer(_)
             | Action::PickEnvoy(_)
             | Action::ToggleNewsFilters
