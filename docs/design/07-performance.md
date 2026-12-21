@@ -63,6 +63,26 @@ The embark map is 4 chunks (64 levels) deep: 12 levels of sky, the ground, three
 
 Depth costs memory and save size (about double per doubling of depth) but no tick time: p99 is the same at 2, 4 and 8 chunks deep. Under the 4 ms warning line, 4 chunks deep holds at 4x4 and 6x6 (worst seed 1.4 and 2.7 ms) and at 8x8 on average (worst seed 4.0 ms, a warning); 10x10 and 16x16 pass the 6 ms gate only on average and the worst seeds go over it, which is why the picker tiers them. The worst tick holds under 16 ms at 4x4 and 6x6 (13.9 ms at most) and goes over it from 8x8 up (18 to 44 ms); those are single spikes the p99 does not see, and the soak only gates the default size. The generating cost of the ground is 0.004 to 0.19 s, nothing next to the world's 0.2 to 0.6 s.
 
+### Fort stress
+
+`soak --fort-stress true --years 3 --chunks N --seeds 4` runs the Full auto preset from the game's own embark (7 founders on the real ground, 4 chunks deep unless `--depth` says otherwise, 150 food and drink, seeds, and a kit of 4 picks, 4 axes, wood, stone and metal; `--bare true` drops the kit) with a friendly town sending migrants, and feeds nothing in. Tick times are thread CPU time. It writes one CSV row per in-game month (`--csv DIR`, file `fort_stress.csv`: citizens, rooms, built, levels dug, workshops, items, beds, food, drink, deaths by cause, tantrums, phase, tick p50/p99/max, peak RSS) and prints a table. It fails if the fort dies, if nothing grows (no new peak of citizens, rooms, built, levels, workshops or beds) and the phase holds for a year, if an invariant breaks, if a month's p99 reaches 6 ms, or if any tick after the first goes over 16 ms. The first tick is left out because it builds the regions, which the game pays at load.
+
+First numbers, 4 seeds of up to 3 years on an M4 (run p99 per seed; all runs failed, see below):
+
+| Play area | Tick p99, seeds 0 to 3 | Worst tick | Peak memory | How the runs ended |
+|---|---|---|---|---|
+| 4x4 | 1.16, 1.10, 1.14, 1.00 ms | 25 to 555 ms | 19 MB | 3 died by month 7; 1 invariant break |
+| 6x6 | 2.47, 1.65, 1.58, 1.30 | 133 to 694 | 28 MB | 3 died (months 15 to 19), 1 stalled |
+| 8x8 | 2.19, 1.99, 1.45, 2.99 | 152 to 566 | 38 MB | 3 died, 1 over 16 ms |
+| 10x10 | 4.06, 3.13, 2.51, 1.66 | 243 to 396 | 52 MB | 3 died, 1 stalled |
+| 12x12 | 4.31, 2.00, 2.75, 2.03 | 114 to 425 | 71 MB | 1 died, 1 stalled, 2 over 16 ms |
+| 16x16 | 5.93, 3.82, 3.75, 3.79 | 445 to 861 | 112 MB | all alive at 3 years, all over a limit |
+
+- **p99 crossing.** The first seed to pass 4 ms is 10x10 (4.06); the mean of four seeds passes 4 ms at 16x16 (4.32). 6 ms: no run p99 reaches it (worst 5.93 ms, 16x16), but one 16x16 month (the first) had a p99 of 7.85 ms. These forts stay at 1 to 12 citizens and 20 to 90 rooms, so this is the map's cost with a small fort on it, the same as the play area table, not the cost of a big fort. Rerun when auto fort keeps a fort alive.
+- **Worst tick.** Every run has ticks over 16 ms, at every size. The first eight logged per seed all fall on tick 20 of a day (where the auto fort's daily pass runs; not profiled further) and run 17 to 860 ms; 4x4 has them too (seed 2: 390 ms). This is the first limit broken.
+- **First thing that breaks in the fort.** Beds: no bed is ever made (workshops stay at 0 in every run, so no carpenter), and the "fewer beds than citizens" line fires at month 3 in every run. Defence is next: giant animals maul the founders (`Mauled` is the main cause of death, with `Bled` after it) and a colony of 7 is dead by month 7 to 19 on most small maps. Food and drink are not the limit (most of the 150 food is left at month 7), and tantrums are rare (0 to 12 in a run, up to 38 at 16x16).
+- **Also found.** 4x4 seed 1 broke the lever, bridge and trap invariant at tick 6663. With `--bare true` (no tools) the fort builds nothing and all four seeds die, at 4x4 between tick 11,700 and 35,300.
+
 ## Why DF slows down, and our answer
 
 | Cause in DF (as widely reported by players) | Our answer |
