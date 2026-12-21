@@ -51,8 +51,10 @@ pub struct Part {
 }
 
 const ROUGH: &[MaterialId] = &[material::STONE, material::ORE, material::BLOCK];
-/// What a door or hatch can be made of: planks or blocks.
-const DOOR_STUFF: &[MaterialId] = &[material::WOOD, material::BLOCK];
+/// What a door or hatch can be made of: planks, blocks or metal. Left on
+/// Any, a door takes no metal, so it stays for the walls; metal is for a
+/// door the player picks it for.
+const DOOR_STUFF: &[MaterialId] = &[material::WOOD, material::BLOCK, material::METAL];
 const BED_STUFF: &[MaterialId] = &[
     material::STONE,
     material::ORE,
@@ -482,6 +484,15 @@ impl Site {
         self.piece.item().filter(|_| self.item.is_none())
     }
 
+    /// A door or hatch left on Any: it takes no metal.
+    fn spares_metal(&self) -> bool {
+        self.material.is_none()
+            && matches!(
+                self.piece,
+                Piece::Mechanism(MechKind::Door | MechKind::Hatch)
+            )
+    }
+
     fn wants_bulk(&self) -> bool {
         BUILD_MATERIALS.iter().any(|&m| self.wanted_in(m, true) > 0)
     }
@@ -498,6 +509,9 @@ impl Site {
             material::matches(a, b) || (class_wide && material::matches(b, a))
         };
         if self.material.is_some_and(|only| !fits(only, m)) {
+            return 0;
+        }
+        if self.spares_metal() && material::is_bar(m) {
             return 0;
         }
         let class = material::class(m);

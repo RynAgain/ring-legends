@@ -195,7 +195,14 @@ impl View {
                 material: self.material_for(self.tool),
             },
             Tool::Build(Piece::Ramp) => Command::PlanRamp { area },
-            Tool::Build(Piece::Mechanism(kind)) => Command::PlanMechanism { area, kind },
+            Tool::Build(Piece::Mechanism(kind)) => match self.material_for(self.tool) {
+                Some(material) => Command::PlanMechanismOf {
+                    area,
+                    kind,
+                    material: Some(material),
+                },
+                None => Command::PlanMechanism { area, kind },
+            },
             Tool::Zone(zone) => Command::SetZone { area, zone },
             Tool::Fell(on) => Command::MarkTrees { area, on },
             Tool::Gather(on) => Command::SetGather { area, on },
@@ -1308,7 +1315,7 @@ impl View {
 }
 
 /// How many tools keep their own material.
-pub(crate) const MATERIAL_SLOTS: usize = 4;
+pub(crate) const MATERIAL_SLOTS: usize = 5;
 
 /// Where a tool keeps its material: walls, floors, replacing, and the
 /// stamps (one slot for a stamp and the fill-area tool).
@@ -1318,6 +1325,7 @@ pub(crate) fn material_slot(tool: Tool) -> Option<usize> {
         Tool::Build(Piece::Floor) => Some(1),
         Tool::Replace => Some(2),
         Tool::Stamp | Tool::FillArea => Some(3),
+        Tool::Build(Piece::Mechanism(MechKind::Door | MechKind::Hatch)) => Some(4),
         _ => None,
     }
 }

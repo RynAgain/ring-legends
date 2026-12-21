@@ -13,6 +13,7 @@ fn tool_words(tool: Tool) -> &'static str {
         Tool::Build(Piece::Wall) => "walls",
         Tool::Build(Piece::Floor) => "floors",
         Tool::Replace => "replacing",
+        Tool::Build(_) => "doors",
         _ => "stamps",
     }
 }

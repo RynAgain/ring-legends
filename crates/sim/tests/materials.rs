@@ -393,3 +393,35 @@ fn a_wall_of_granite_takes_granite_and_not_the_nearer_marble() {
     assert_eq!(tile(&w, p), (Shape::Wall, material::GRANITE));
     assert_eq!(w.stock(material::MARBLE), 4);
 }
+
+fn plan_door(w: &mut World, p: Pos, material: Option<MaterialId>) {
+    w.submit(Command::PlanMechanismOf {
+        area: Area::single(p),
+        kind: sim::MechKind::Door,
+        material,
+    });
+    w.apply_pending();
+}
+
+#[test]
+fn a_door_with_metal_picked_is_built_of_metal() {
+    let mut w = room();
+    goods(&mut w, at(3, 0, GROUND), material::IRON_BAR, 2);
+    let p = at(5, 3, GROUND);
+    plan_door(&mut w, p, Some(material::IRON_BAR));
+    run(&mut w, 2_500);
+    assert!(w.sites().is_empty());
+    assert_eq!(w.door_material(p), Some(material::IRON_BAR));
+}
+
+#[test]
+fn an_any_door_uses_wood_though_metal_is_nearer() {
+    let mut w = room();
+    goods(&mut w, at(1, 0, GROUND), material::METAL, 2);
+    let p = at(5, 3, GROUND);
+    plan_door(&mut w, p, None);
+    run(&mut w, 2_500);
+    assert!(w.sites().is_empty());
+    assert_eq!(w.door_material(p), Some(material::WOOD));
+    assert_eq!(w.stock(material::METAL), 2);
+}

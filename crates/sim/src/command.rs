@@ -664,6 +664,13 @@ pub enum Command {
         area: Area,
         kind: MechKind,
     },
+    /// As `PlanMechanism`, with a door or hatch built of `material`
+    /// only (none for any: planks or blocks first, metal last).
+    PlanMechanismOf {
+        area: Area,
+        kind: MechKind,
+        material: Option<MaterialId>,
+    },
     /// Links the lever at `lever` to the bridge or trap at `target`, or
     /// cuts the link.
     LinkLever {

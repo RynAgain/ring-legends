@@ -1352,6 +1352,11 @@ impl World {
             Command::PlanRamp { area } => self.plan(area, Piece::Ramp),
             Command::PlaceMechanism { area, kind } => self.place_mechanism(area, kind),
             Command::PlanMechanism { area, kind } => self.plan(area, Piece::Mechanism(kind)),
+            Command::PlanMechanismOf {
+                area,
+                kind,
+                material,
+            } => self.plan_of(area, Piece::Mechanism(kind), material),
             Command::LinkLever { lever, target, on } => self.link_signal(lever, target, on),
             Command::LinkSignal { source, target, on } => self.link_signal(source, target, on),
             Command::SetSensor { at, watch, level } => self.set_sensor(at, watch, level),

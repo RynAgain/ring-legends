@@ -1718,6 +1718,27 @@ mod tests {
     }
 
     #[test]
+    fn a_door_takes_the_picked_material() {
+        let mut view = test_view();
+        let area = Area::single(Pos::new(1, 1, SURFACE));
+        let kind = sim::MechKind::Door;
+        view.act(Action::Pick(Tool::Build(Piece::Mechanism(kind))));
+        assert_eq!(
+            view.command(area),
+            Some(Command::PlanMechanism { area, kind })
+        );
+        view.act(Action::SetMaterial(Some(sim::material::METAL)));
+        assert_eq!(
+            view.command(area),
+            Some(Command::PlanMechanismOf {
+                area,
+                kind,
+                material: Some(sim::material::METAL)
+            })
+        );
+    }
+
+    #[test]
     fn each_tool_remembers_its_own_material() {
         let mut view = test_view();
         let area = Area::single(Pos::new(1, 1, SURFACE));
