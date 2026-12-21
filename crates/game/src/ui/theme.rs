@@ -37,12 +37,6 @@ impl Size {
     }
 }
 
-/// A size in pixels at the player's UI size (a whole percent).
-#[allow(dead_code)] // for pages sized to the UI setting
-pub(crate) fn scale(px: f32, percent: u32) -> f32 {
-    (px * percent as f32 / 100.0).round()
-}
-
 /// The colour a tone is drawn in.
 pub(crate) fn tone_color(tone: crate::ui::Tone) -> Color {
     use crate::ui::Tone;

@@ -13,7 +13,6 @@ pub(crate) enum Tone {
     Good,
     Warn,
     Bad,
-    #[allow(dead_code)] // other streams use it
     Link,
 }
 

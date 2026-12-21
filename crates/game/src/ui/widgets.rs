@@ -9,13 +9,11 @@ pub(crate) fn button(label: &str, action: Action) -> Cell {
     Cell::new(Some(action), label)
 }
 
-#[allow(dead_code)] // other streams use it
 /// A short fact, such as "Food 12".
 pub(crate) fn chip(label: &str, tone: Tone) -> Cell {
     Cell::text(label).tone(tone)
 }
 
-#[allow(dead_code)] // other streams use it
 /// Words that open something.
 pub(crate) fn link(label: &str, action: Action) -> Cell {
     Cell::new(Some(action), label).tone(Tone::Link)
@@ -43,7 +41,6 @@ pub(crate) fn toggle(label: &str, on: bool, action: Action) -> Cell {
     Cell::new(Some(action), label).tone(if on { Tone::Good } else { Tone::Normal })
 }
 
-#[allow(dead_code)] // other streams use it
 /// One of several choices, the chosen one lit.
 pub(crate) fn radio(choices: &[(&str, Action, bool)]) -> Block {
     Block::Buttons(
@@ -54,7 +51,6 @@ pub(crate) fn radio(choices: &[(&str, Action, bool)]) -> Block {
     )
 }
 
-#[allow(dead_code)] // other streams use it
 /// Sibling pages, the open one lit.
 pub(crate) fn tab_strip(tabs: &[(&str, Action, bool)]) -> Block {
     radio(tabs)
@@ -86,7 +82,6 @@ pub(crate) fn with_icons(block: Block, icons: &[Option<Icon>]) -> Block {
     }
 }
 
-#[allow(dead_code)] // other streams use it
 /// A page with its title and blocks.
 pub(crate) fn frame(title: &str, blocks: Vec<Block>) -> Vec<Block> {
     let mut page = vec![Block::Header(Cell::text(title))];

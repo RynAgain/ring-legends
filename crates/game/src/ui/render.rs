@@ -7,51 +7,125 @@ use super::theme;
 use crate::render::icons::IconSlot;
 use crate::*;
 
+/// Lists longer than this draw only the rows in view.
+const LONG_LIST: usize = 80;
+/// The height every row takes once a list draws only a window of its rows.
+pub(crate) const ROW_HEIGHT: f32 = 26.0;
+/// Rows drawn past each edge of the view, and the step the window moves in.
+const OVERSCAN: usize = 12;
+const STEP: usize = 8;
+
+/// Where a list is scrolled to and how much of it shows, in UI pixels.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct View {
+    pub(crate) offset: f32,
+    pub(crate) height: f32,
+}
+
+/// The rows `[first, end)` of `total` a list draws at `view`. The window
+/// moves in steps so a slow scroll does not respawn rows every frame.
+pub(crate) fn window(total: usize, view: View) -> (usize, usize) {
+    let top = (view.offset.max(0.0) / ROW_HEIGHT) as usize;
+    let first = (top / STEP * STEP).saturating_sub(OVERSCAN).min(total);
+    let shown = (view.height.max(0.0) / ROW_HEIGHT).ceil() as usize + 2 * OVERSCAN + STEP;
+    (first, (first + shown).min(total))
+}
+
 /// What is drawn in a list now, line by line.
 #[derive(Default)]
 pub(crate) struct Shown {
     list: Option<Entity>,
     reading: bool,
+    /// The rows from `first` on, between two spacers when `spacers` is set.
     lines: Vec<(Line, Entity)>,
+    first: usize,
+    spacers: Option<[Entity; 2]>,
+    /// How many rows the spacers stand in for, above and below.
+    hidden: [usize; 2],
 }
 
 /// Brings the list to `now`. `reading` is the history, whose lines wrap
-/// and sit tight.
+/// and sit tight. A long list with a `view` draws only the rows in it,
+/// with a spacer above and below to keep the scroll bar honest.
 pub(crate) fn sync(
     commands: &mut Commands,
     list: Entity,
     shown: &mut Shown,
     now: Vec<Line>,
     reading: bool,
+    view: Option<View>,
 ) {
-    if shown.list != Some(list) || shown.reading != reading {
+    let view = view.filter(|_| !reading && now.len() > LONG_LIST);
+    if shown.list != Some(list)
+        || shown.reading != reading
+        || shown.spacers.is_some() != view.is_some()
+    {
         commands.entity(list).despawn_related::<Children>();
         shown.lines.clear();
         shown.list = Some(list);
         shown.reading = reading;
+        shown.first = 0;
+        shown.spacers = None;
+        shown.hidden = [0; 2];
     }
-    for (i, line) in now.iter().enumerate() {
+    let (first, end) = view.map_or((0, now.len()), |v| window(now.len(), v));
+    if view.is_some() {
+        if shown.first != first {
+            for (_, old) in shown.lines.drain(..) {
+                commands.entity(old).despawn();
+            }
+            shown.first = first;
+        }
+        let spacers = *shown.spacers.get_or_insert_with(|| {
+            let both = [
+                commands.spawn(Node::default()).id(),
+                commands.spawn(Node::default()).id(),
+            ];
+            commands.entity(list).add_children(&both);
+            both
+        });
+        let hidden = [first, now.len() - end];
+        for (i, spacer) in spacers.into_iter().enumerate() {
+            if shown.hidden[i] != hidden[i] {
+                commands.entity(spacer).insert(Node {
+                    height: Val::Px(hidden[i] as f32 * ROW_HEIGHT),
+                    flex_shrink: 0.0,
+                    ..default()
+                });
+            }
+        }
+        shown.hidden = hidden;
+    }
+    let lead = usize::from(shown.spacers.is_some());
+    for (i, line) in now[first..end].iter().enumerate() {
+        let tall = view.is_some();
         match shown.lines.get(i) {
             Some((old, _)) if old == line => continue,
             Some((_, old)) => {
                 commands.entity(*old).despawn();
-                let new = spawn_line(commands, line, i == 0, reading);
-                commands.entity(list).insert_children(i, &[new]);
+                let new = spawn_line(commands, line, first + i == 0, reading, tall);
+                commands.entity(list).insert_children(lead + i, &[new]);
                 shown.lines[i] = (line.clone(), new);
             }
             None => {
-                let new = spawn_line(commands, line, i == 0, reading);
-                commands.entity(list).add_child(new);
+                let new = spawn_line(commands, line, first + i == 0, reading, tall);
+                commands.entity(list).insert_children(lead + i, &[new]);
                 shown.lines.push((line.clone(), new));
             }
         }
     }
-    for (_, old) in shown.lines.drain(now.len().min(shown.lines.len())..) {
+    for (_, old) in shown.lines.drain((end - first).min(shown.lines.len())..) {
         commands.entity(old).despawn();
     }
 }
 
-fn spawn_line(commands: &mut Commands, line: &Line, first: bool, reading: bool) -> Entity {
+fn spawn_line(
+    commands: &mut Commands,
+    line: &Line,
+    first: bool,
+    reading: bool,
+    tall: bool,
+) -> Entity {
     let table = !line.widths.is_empty();
     let cells: Vec<Entity> = line
         .cells
@@ -74,6 +148,8 @@ fn spawn_line(commands: &mut Commands, line: &Line, first: bool, reading: bool) 
         } else {
             AlignItems::Stretch
         },
+        height: if tall { Val::Px(ROW_HEIGHT) } else { Val::Auto },
+        flex_shrink: if tall { 0.0 } else { 1.0 },
         padding: if line.action.is_some() && table {
             UiRect::axes(Val::Px(theme::PAD_X), Val::Px(theme::PAD_Y))
         } else {

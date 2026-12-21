@@ -5709,21 +5709,123 @@ mod people_page_tests {
     }
 
     #[test]
-    fn the_hover_box_clears_the_dock_hub_and_right_column() {
-        for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0)] {
-            for dock in [60.0, 140.0, 240.0] {
-                let l = Layout::compute(Vec2::new(w, h), 44.0, dock);
-                assert!(l.hover.h > 0.0 && l.hover.w > 0.0);
-                for other in l.regions() {
-                    if other == l.hover {
-                        continue;
+    fn no_play_region_overlaps_another_or_leaves_the_window_at_any_size() {
+        let windows = [(1280.0, 720.0), (1600.0, 900.0), (1920.0, 1080.0)];
+        for (w, h) in windows {
+            for percent in [100.0, 125.0, 150.0] {
+                for dock in [60.0, 140.0, 240.0] {
+                    let size = Vec2::new(w, h) / (percent / 100.0);
+                    let l = Layout::compute(size, 44.0, dock);
+                    let at = format!("{w}x{h} at {percent}% dock {dock}");
+                    let all = l.regions();
+                    assert!(l.hover.h > 0.0 && l.hover.w > 0.0, "{at}");
+                    for (i, a) in all.iter().enumerate() {
+                        assert!(a.x >= 0.0 && a.right() <= size.x + 0.01, "{at}: {a:?}");
+                        assert!(a.y >= 0.0 && a.bottom() <= size.y + 0.01, "{at}: {a:?}");
+                        for b in &all[i + 1..] {
+                            assert!(!a.overlaps(b), "{at}: {a:?} overlaps {b:?}");
+                        }
                     }
-                    assert!(!l.hover.overlaps(&other), "{w}x{h} dock {dock}: {other:?}");
+                    assert!(l.hover.bottom() < l.dock.y, "{at}");
+                    assert!(l.column().bottom() <= l.dock.y, "{at}");
                 }
-                assert!(!l.strip.overlaps(&l.hub));
-                assert!(l.hover.bottom() < l.dock.y);
             }
         }
+    }
+
+    #[test]
+    fn long_tables_draw_only_the_rows_in_view() {
+        use ui::render::{ROW_HEIGHT, Shown, View as ListView, sync, window};
+        let mut sim = Sim::running(World::new(Map::layered(4, 4, 1, 10, &mut sim::Rng::new(1))));
+        for i in 0..250 {
+            sim.world.submit(Command::SpawnCitizen {
+                at: Pos::new(2 + i % 16 * 3, 2 + i / 16 * 3, 10),
+            });
+        }
+        sim.world.apply_pending();
+        for panel in [Panel::Citizens, Panel::Work] {
+            let mut view = test_view();
+            view.panel = Some(panel);
+            let lines = side_page(&sim, &view).lines();
+            assert!(lines.len() >= 250, "{panel:?} has a row a citizen");
+            let mut ui = bevy::ecs::world::World::new();
+            let list = ui.spawn(Node::default()).id();
+            let mut shown = Shown::default();
+            let at = |offset: f32, ui: &mut bevy::ecs::world::World, shown: &mut Shown| {
+                let mut queue = bevy::ecs::world::CommandQueue::default();
+                let mut commands = Commands::new(&mut queue, &*ui);
+                let list_view = ListView {
+                    offset,
+                    height: 400.0,
+                };
+                sync(
+                    &mut commands,
+                    list,
+                    shown,
+                    lines.clone(),
+                    false,
+                    Some(list_view),
+                );
+                queue.apply(ui);
+                ui.get::<Children>(list).map_or(0, |c| c.len())
+            };
+            let top = at(0.0, &mut ui, &mut shown);
+            assert!(
+                top > 2 && top < 60,
+                "{panel:?} draws {top} nodes at the top"
+            );
+            let deep = at(150.0 * ROW_HEIGHT, &mut ui, &mut shown);
+            assert!(
+                deep > 2 && deep < 60,
+                "{panel:?} draws {deep} nodes deep in"
+            );
+            let (first, end) = window(
+                lines.len(),
+                ListView {
+                    offset: 150.0 * ROW_HEIGHT,
+                    height: 400.0,
+                },
+            );
+            assert!(first > 100 && first <= 150 && end > 150, "{first}..{end}");
+        }
+    }
+
+    #[test]
+    fn the_offered_stamp_box_is_outlined_on_its_level_until_dismissed() {
+        let sim = world_sim();
+        let mut view = test_view();
+        view.site_page = None;
+        assert_eq!(ui::map::footprint(&sim.world, &view), None);
+        let area = sim::Area::new(Pos::new(3, 4, view.z), Pos::new(8, 9, view.z));
+        view.suggest.offer = Some(suggest::Offer {
+            key: "bed".into(),
+            name: "beds".into(),
+            count: 6,
+            area,
+        });
+        assert_eq!(
+            ui::map::footprint(&sim.world, &view),
+            Some((area.min(), area.max()))
+        );
+        view.z += 1;
+        assert_eq!(ui::map::footprint(&sim.world, &view), None);
+        view.z -= 1;
+        view.suggest.dismiss(None);
+        assert_eq!(ui::map::footprint(&sim.world, &view), None);
+    }
+
+    #[test]
+    fn a_new_colony_opens_on_the_middle_of_its_founders() {
+        let spots = [
+            Pos::new(2, 2, 5),
+            Pos::new(10, 6, 5),
+            Pos::new(6, 10, 5),
+            Pos::new(0, 0, 9),
+        ];
+        assert_eq!(
+            shell_spawn::party_centre(&spots, spots[0]),
+            Pos::new(6, 6, 5)
+        );
     }
 
     #[test]

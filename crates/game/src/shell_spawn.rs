@@ -155,6 +155,18 @@ pub(crate) fn menu_buttons() -> Vec<(Action, &'static str)> {
     ]
 }
 
+/// The middle of the founders standing on `level`'s level, so a new colony
+/// opens on the whole party and not on one of them.
+pub(crate) fn party_centre(spots: &[Pos], level: Pos) -> Pos {
+    let near: Vec<&Pos> = spots.iter().filter(|p| p.z == level.z).collect();
+    let n = near.len().max(1) as i32;
+    Pos::new(
+        near.iter().map(|p| p.x).sum::<i32>() / n,
+        near.iter().map(|p| p.y).sum::<i32>() / n,
+        level.z,
+    )
+}
+
 pub(crate) fn setup(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
@@ -263,13 +275,12 @@ pub(crate) fn setup(
         cache: render::LevelCache::default(),
         drawn: None,
     });
-    let start = sim
-        .world
-        .citizens()
-        .iter()
-        .next()
-        .map(|(_, c)| c.pos)
-        .unwrap_or(Pos::new(sx / 2, sy / 2, sim.surface));
+    let spots: Vec<Pos> = sim.world.citizens().iter().map(|(_, c)| c.pos).collect();
+    let start = match (first.is_some(), spots.first()) {
+        (true, Some(&at)) => party_centre(&spots, at),
+        (false, Some(&at)) => at,
+        (_, None) => Pos::new(sx / 2, sy / 2, sim.surface),
+    };
     commands.insert_resource(View {
         help: false,
         look_at: Some(start),
@@ -1085,7 +1096,7 @@ pub(crate) fn help_panel(
     {
         let typing = (view.editing == Some(Field::HelpFilter)).then_some(view.typed.as_str());
         let page = help_page(&view.binds, &view.help_filter, typing);
-        ui::render::sync(&mut commands, list, &mut shown, page.lines(), false);
+        ui::render::sync(&mut commands, list, &mut shown, page.lines(), false, None);
     }
     for mut v in &mut panel {
         *v = if view.help {

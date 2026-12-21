@@ -289,6 +289,13 @@ pub(crate) fn panel(
     if shown.1.as_ref() != Some(&key) {
         bar.bar.move_to(0.0);
     }
-    render::sync(&mut commands, entity, &mut shown.0, page.lines(), false);
+    render::sync(
+        &mut commands,
+        entity,
+        &mut shown.0,
+        page.lines(),
+        false,
+        None,
+    );
     shown.1 = Some(key);
 }

@@ -139,7 +139,7 @@ impl Layout {
             x: hub.right() + MARGIN,
             y,
             w: free.clamp(0.0, ARENA_WIDTH),
-            h: (h * 0.6).floor(),
+            h: (h * 0.6).floor().min((hover.y - MARGIN - y).max(0.0)),
         };
         Layout {
             window,

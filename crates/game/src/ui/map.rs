@@ -292,9 +292,15 @@ pub(crate) fn tags(world: &World, view: &View, mode: NameTags) -> Vec<Tag> {
 }
 
 /// The corners of what the open page selects, to outline: a bench with
-/// its reach, a room's area or a single machine.
+/// its reach, a room's area or a single machine; with no page open, the
+/// box a stamp suggestion offers to save.
 pub(crate) fn footprint(world: &World, view: &View) -> Option<(Pos, Pos)> {
     use hud::SitePage::*;
+    if view.site_page.is_none() {
+        let area = view.suggest.offer.as_ref()?.area;
+        let (a, b) = (area.min(), area.max());
+        return (a.z == view.z).then_some((a, b));
+    }
     let one = |p: Pos| Some((p, p));
     let zone = |id| {
         let z = world.zones().get(id)?;

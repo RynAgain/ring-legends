@@ -15,11 +15,24 @@ pub(crate) const FOOTER_HEIGHT: f32 = 56.0;
 pub(crate) const PREVIEW: f32 = 514.0;
 /// Widest the form grows beside a picture.
 pub(crate) const FORM_WIDTH: f32 = 700.0;
+/// Narrowest form the screens read well in.
+const LEAST_FORM: f32 = 320.0;
 const BACK_WIDTH: f32 = 160.0;
 const PRIMARY_WIDTH: f32 = 260.0;
 
-#[allow(dead_code)] // the layout test reads it, and spawn follows it
-/// Where each region of a menu screen sits.
+/// The UI size a menu screen can use in `window` physical pixels: the one
+/// asked for, cut so the 514 px picture, the header and the footer fit.
+pub(crate) fn fit_scale(window: Vec2, wanted: f32) -> f32 {
+    let need_h = 2.0 * MARGIN + HEADER_HEIGHT + FOOTER_HEIGHT + PREVIEW;
+    let need_w = 2.0 * MARGIN + PREVIEW + GAP + LEAST_FORM;
+    wanted
+        .min(window.y / need_h)
+        .min(window.x / need_w)
+        .max(0.25)
+}
+
+/// Where each region of a menu screen sits, for the layout test.
+#[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Regions {
     pub(crate) title: Rect,
@@ -29,8 +42,8 @@ pub(crate) struct Regions {
     pub(crate) primary: Rect,
 }
 
-#[allow(dead_code)] // the layout test reads it, and spawn follows it
 /// The regions of a window of `window` pixels, with or without a picture.
+#[cfg(test)]
 pub(crate) fn regions(window: Vec2, preview: bool) -> Regions {
     let inner = (window.x - 2.0 * MARGIN).max(0.0);
     let body_y = MARGIN + HEADER_HEIGHT;
@@ -362,9 +375,21 @@ mod tests {
 
     #[test]
     fn the_picture_is_left_of_the_form_and_no_region_overlaps_another() {
-        for window in [Vec2::new(1280.0, 720.0), Vec2::new(1920.0, 1080.0)] {
+        let windows = [(1280.0, 720.0), (1600.0, 900.0), (1920.0, 1080.0)];
+        for ((w, h), percent) in windows
+            .into_iter()
+            .flat_map(|w| [100.0, 125.0, 150.0].map(|p| (w, p)))
+        {
+            let physical = Vec2::new(w, h);
+            let window = physical / fit_scale(physical, percent / 100.0);
             for with_picture in [true, false] {
                 let r = regions(window, with_picture);
+                if let Some(p) = r.preview {
+                    assert_eq!(
+                        p.w, PREVIEW,
+                        "the picture keeps its size at {percent}% in {physical}"
+                    );
+                }
                 let mut all = vec![r.title, r.form, r.back, r.primary];
                 if let Some(p) = r.preview {
                     assert!(p.right() <= r.form.x, "picture sits left of the form");

@@ -1954,6 +1954,7 @@ pub(crate) fn side_panel(
     mut commands: Commands,
     sim: Res<Sim>,
     view: Res<View>,
+    layout: Res<ui::shell::Layout>,
     mut shown: Local<(ui::render::Shown, Option<String>)>,
     mut panel: Query<&mut Node, With<SidePanel>>,
     mut list: Query<(Entity, &mut scroll::Scroll, &mut ScrollPosition), With<SideList>>,
@@ -1997,16 +1998,37 @@ pub(crate) fn side_panel(
     if node.display != display {
         node.display = display;
     }
-    ui::render::sync(&mut commands, entity, &mut shown.0, page.lines(), reading);
+    let view = ui::render::View {
+        offset: position.0.y,
+        height: layout.hub.h,
+    };
+    ui::render::sync(
+        &mut commands,
+        entity,
+        &mut shown.0,
+        page.lines(),
+        reading,
+        Some(view),
+    );
     shown.1 = title;
 }
 
 /// Keeps Bevy's UI scale at the player's UI size setting.
-pub(crate) fn apply_ui_scale(view: Option<Res<View>>, mut scale: ResMut<UiScale>) {
+pub(crate) fn apply_ui_scale(
+    view: Option<Res<View>>,
+    screen: Res<State<Screen>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut scale: ResMut<UiScale>,
+) {
     let Some(view) = view else {
         return;
     };
-    let want = view.feel.ui_factor();
+    let mut want = view.feel.ui_factor();
+    if *screen.get() != Screen::Playing
+        && let Ok(window) = windows.single()
+    {
+        want = ui::screen::fit_scale(Vec2::new(window.width(), window.height()), want);
+    }
     if scale.0 != want {
         scale.0 = want;
     }
