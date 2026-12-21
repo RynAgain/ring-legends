@@ -289,8 +289,17 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>, run: Res<Watc
         .despawn_children()
         .with_child((screen::label("Pause", Size::Heading.px()), Label::Pause));
     let buttons = screen::line(&mut commands, 8.0, &[pause, slower, faster]);
-    let mut graph_image = crate::newworld::map_image_of(GRAPH_W, population_graph(&run.counts));
-    graph_image.texture_descriptor.size.height = GRAPH_H;
+    let mut graph_image = bevy::image::Image::new(
+        bevy::render::render_resource::Extent3d {
+            width: GRAPH_W,
+            height: GRAPH_H,
+            depth_or_array_layers: 1,
+        },
+        bevy::render::render_resource::TextureDimension::D2,
+        population_graph(&run.counts),
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD | bevy::asset::RenderAssetUsages::MAIN_WORLD,
+    );
     graph_image.sampler = bevy::image::ImageSampler::nearest();
     let graph_handle = images.add(graph_image);
     let graph = commands
@@ -310,11 +319,8 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>, run: Res<Watc
         .map(|(i, _)| {
             let c = FOLK_COLORS[i];
             commands
-                .spawn((
-                    text(""),
-                    TextColor(Color::srgb_u8(c[0], c[1], c[2])),
-                    Label::Folk(i),
-                ))
+                .spawn((text(""), Label::Folk(i)))
+                .insert(TextColor(Color::srgb_u8(c[0], c[1], c[2])))
                 .id()
         })
         .collect();

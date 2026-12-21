@@ -43,7 +43,10 @@ fn hunts_never_leave_a_warren_realm_without_warrens_though_they_may_end_its_peop
         }
     }
     assert!(seen >= 12, "{seen} warren realms over twelve worlds");
-    assert!(peopled > wiped, "most warren realms live: {peopled} v {wiped}");
+    assert!(
+        peopled > wiped,
+        "most warren realms live: {peopled} v {wiped}"
+    );
     assert!(wiped > 0, "hunts may wipe a warren realm out");
 }
 

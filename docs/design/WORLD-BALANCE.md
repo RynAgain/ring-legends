@@ -37,3 +37,20 @@ DF defaults to about 50 land and 15 sky z-levels. The embark `DEPTH` in game
 `main.rs` is 2 chunks = 32 levels; it is not changed here. Caverns at layer 2 or deeper
 are reachable only by embarks whose site generates that cavern layer (ground.rs
 CAVERN_DEPTH); shallower embarks release a beast only through the first cavern.
+
+## After (Stage B, 5 seeds, 250 years, `balance` tool)
+
+| size | goblins at year 250 by seed | beasts (total / above ground) |
+|------|-----------------------------|-------------------------------|
+| 65   | 132 / 47 / 132 / 232 / 31   | 4 / 1 |
+| 129  | 188 / 136 / 130 / 346 / 547 | 8 / 2 |
+| 257  | 396 / 760 / 776 / 721 / 733 | 12 / 3 |
+
+Goblin growth is 0.8x of the old warren breeding rate; hunts spare 24 and
+kill a demon only when the warren loses decisively with its seat (else 8%).
+A demon's death stills that warren's line everywhere (`Register.stilled`,
+`Person.warren`). Warrens stay hostile; hunts can leave a realm with no
+people. Bound beasts sit at cavern layer 2 or 3 (`Megabeast.layer`, 0 is
+surface) and come out when `cavern_opened(layer)` (from `World::cavern_of`)
+reaches layer-1 within BEAST_REACH. Territory reach: town 3, warren 2,
+camp 1, +1 per 10 adults, held in `Atlas.territory` and stamped.

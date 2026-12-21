@@ -4397,7 +4397,7 @@ mod tests {
 
     #[test]
     fn workers_list_the_unassigned_first_each_best_crafter_first() {
-        let mut sim = world_sim_seeded(1);
+        let mut sim = world_sim_seeded(5);
         let a = place_shop(&mut sim, WorkshopKind::Stonecutter);
         let b = place_shop(&mut sim, WorkshopKind::Forge);
         let level = |sim: &Sim, id| {

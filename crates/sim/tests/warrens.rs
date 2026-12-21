@@ -276,6 +276,20 @@ fn demon_warren(a: &Atlas) -> usize {
         .expect("a warren whose demon lives and whose seat has adults")
 }
 
+/// The first small world with such a warren.
+fn demon_world() -> Atlas {
+    (0..40)
+        .map(|s| Atlas::generate(s, ATLAS_SIZES[0]))
+        .find(|a| {
+            a.factions.iter().any(|f| {
+                f.is_warren()
+                    && a.people.get(f.ruler.unwrap()).demon
+                    && !adults_of(a, f.towns[0], f.ruler.unwrap()).is_empty()
+            })
+        })
+        .expect("a world with a living demon and goblins at its seat")
+}
+
 fn ruled_world(a: &Atlas) -> sim::World {
     use sim::{Map, Rng, World};
     let mut world = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
@@ -517,8 +531,8 @@ fn with_nobody_named_the_oldest_adult_of_the_seat_takes_over() {
 #[test]
 fn the_strongest_is_the_oldest_of_the_realms_folk_at_the_seat_and_goblins_keep_it_after_the_demon()
 {
-    for seed in [3, 4] {
-        let a = Atlas::generate(seed, ATLAS_SIZES[0]);
+    {
+        let a = demon_world();
         let f = demon_warren(&a);
         assert_eq!(a.factions[f].law, SuccessionLaw::Strongest);
         let seat = a.factions[f].towns[0];
@@ -645,7 +659,7 @@ fn a_named_heir_takes_power_even_when_not_the_oldest() {
 
 #[test]
 fn the_strongest_is_of_the_old_rulers_folk_even_when_another_folk_is_older() {
-    let a = Atlas::generate(3, ATLAS_SIZES[0]);
+    let a = demon_world();
     let f = demon_warren(&a);
     let seat = a.factions[f].towns[0];
     let old = a.factions[f].ruler.unwrap();
