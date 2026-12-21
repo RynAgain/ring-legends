@@ -229,6 +229,15 @@ struct Manual {
     zones: BTreeSet<ZoneId>,
 }
 
+/// What the Defence part has built, so it is not counted or built twice.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct DefenceWork {
+    /// Ways down it walled off, by the stair at the bottom.
+    pub closed: BTreeSet<Pos>,
+    /// Wall tiles that take metal before anything else.
+    pub metal: BTreeSet<Pos>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AutoFort {
     parts: Vec<PartCfg>,
@@ -238,6 +247,7 @@ pub struct AutoFort {
     manual: Manual,
     next_id: u32,
     pub(super) director: super::autodirector::Director,
+    pub(super) defence: DefenceWork,
 }
 
 impl Default for AutoFort {
@@ -250,6 +260,7 @@ impl Default for AutoFort {
             manual: Manual::default(),
             next_id: 1,
             director: Default::default(),
+            defence: DefenceWork::default(),
         }
     }
 }
@@ -293,6 +304,13 @@ impl AutoFort {
         }
         h.write(u64::from(self.next_id));
         self.director.hash_into(h);
+        for &p in &self.defence.closed {
+            h.pos(p);
+        }
+        h.write(u64::MAX);
+        for &p in &self.defence.metal {
+            h.pos(p);
+        }
     }
 
     fn note_manual(&mut self, command: &Command) {
@@ -331,9 +349,9 @@ fn hand_area(command: &Command) -> Option<Area> {
         | Command::MarkTrees { area, .. }
         | Command::PlaceFurniture { area, .. }
         | Command::PlanFurniture { area, .. }
-        | Command::PlanWall { area }
-        | Command::PlanFloor { area }
-        | Command::PlanReplace { area }
+        | Command::PlanWall { area, .. }
+        | Command::PlanFloor { area, .. }
+        | Command::PlanReplace { area, .. }
         | Command::PlanStairwell { area }
         | Command::PlaceMechanism { area, .. }
         | Command::PlanMechanism { area, .. } => Some(*area),
@@ -554,6 +572,13 @@ impl World {
         }
         let batch = doable.into_iter().take(usize::from(cfg.caps.per_day));
         match cfg.level {
+            2 if part == AutoPart::Defence => batch.for_each(|p| {
+                if super::autodefence::applies_at_plan(&p) {
+                    self.do_now(part, p);
+                } else {
+                    self.add_pending(part, p);
+                }
+            }),
             2 => batch.for_each(|p| self.add_pending(part, p)),
             3 => batch.for_each(|p| self.do_now(part, p)),
             _ => {}

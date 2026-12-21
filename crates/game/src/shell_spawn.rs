@@ -288,6 +288,7 @@ pub(crate) fn setup(
         tool: Tool::Select,
         hover: None,
         drag_start: None,
+        materials: [None; view::MATERIAL_SLOTS],
         well_up: 0,
         well_down: 0,
         selected: None,
@@ -652,10 +653,11 @@ pub(crate) fn tray_groups() -> Vec<TrayGroup> {
 }
 
 /// The thin line of options under the tray; each shows only with its tool.
-pub(crate) const TRAY_OPTIONS: [(Action, &str); 17] = [
+pub(crate) const TRAY_OPTIONS: [(Action, &str); 18] = [
     (Action::PriorityCycle, ""),
     (Action::CycleSelect, ""),
     (Action::ToggleBlueprint, ""),
+    (Action::CycleMaterial, ""),
     (Action::WellUp, ""),
     (Action::WellDown, ""),
     (Action::ToggleBrush, ""),
@@ -1209,6 +1211,7 @@ pub(crate) fn button_row(
 pub(crate) fn button_width(action: Action, label: &str) -> f32 {
     match action {
         Action::PriorityCycle | Action::ToggleBlueprint | Action::ToggleBrush => 180.0,
+        Action::CycleMaterial => 180.0,
         Action::CycleSelect => 130.0,
         Action::Undo => 150.0,
         Action::Chip(Chip::Drink) => 190.0,

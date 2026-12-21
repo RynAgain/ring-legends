@@ -85,7 +85,14 @@ fn every_cavern_floor_has_stone_over_it_and_stone_under_it_and_lies_hidden() {
                         continue;
                     }
                     checked += 1;
-                    let above = g.map.get(Pos::new(xx, yy, z + 1)).unwrap();
+                    for h in 1..=sim::CAVERN_HEADROOM {
+                        let air = g.map.get(Pos::new(xx, yy, z + h)).unwrap();
+                        assert_eq!(air.shape(), Shape::Open, "room over {xx},{yy},{z}");
+                    }
+                    let above = g
+                        .map
+                        .get(Pos::new(xx, yy, z + sim::CAVERN_HEADROOM + 1))
+                        .unwrap();
                     let below = g.map.get(Pos::new(xx, yy, z - 1)).unwrap();
                     assert_eq!(above.shape(), Shape::Wall, "roof over {xx},{yy},{z}");
                     assert_eq!(below.shape(), Shape::Wall, "floor under {xx},{yy},{z}");

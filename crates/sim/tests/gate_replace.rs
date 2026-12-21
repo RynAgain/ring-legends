@@ -73,7 +73,10 @@ fn a_wall_replaced_with_blocks_becomes_block_and_drops_the_old_stone() {
     let mut w = room(20);
     let p = Pos::new(4, 1, Z);
     let stone = stock(&w, material::STONE);
-    w.submit(Command::PlanReplace { area: area(p) });
+    w.submit(Command::PlanReplace {
+        area: area(p),
+        material: None,
+    });
     w.step();
     assert!(w.replacing().contains(&p));
     assert!(run_until_built(&mut w, p));
@@ -91,7 +94,10 @@ fn a_wall_replaced_with_blocks_becomes_block_and_drops_the_old_stone() {
 fn a_wall_is_never_a_gap_while_it_is_replaced() {
     let mut w = room(20);
     let p = Pos::new(4, 1, Z);
-    w.submit(Command::PlanReplace { area: area(p) });
+    w.submit(Command::PlanReplace {
+        area: area(p),
+        material: None,
+    });
     for _ in 0..3000 {
         w.step();
         assert_eq!(
@@ -111,7 +117,10 @@ fn a_wall_is_never_a_gap_while_it_is_replaced() {
 fn a_floor_replaced_lays_the_new_material() {
     let mut w = room(20);
     let p = Pos::new(6, 3, Z);
-    w.submit(Command::PlanReplace { area: area(p) });
+    w.submit(Command::PlanReplace {
+        area: area(p),
+        material: None,
+    });
     w.step();
     assert!(w.replacing().contains(&p));
     assert!(run_until_built(&mut w, p));
@@ -124,6 +133,7 @@ fn open_air_dig_jobs_and_unrevealed_tiles_are_skipped() {
     let mut w = room(20);
     w.submit(Command::PlanReplace {
         area: area(Pos::new(2, 2, Z + 3)),
+        material: None,
     });
     let dug = Pos::new(4, 3, Z);
     w.submit(Command::Designate {
@@ -131,9 +141,13 @@ fn open_air_dig_jobs_and_unrevealed_tiles_are_skipped() {
         order: DigOrder::new(DigKind::Floor),
     });
     w.step();
-    w.submit(Command::PlanReplace { area: area(dug) });
+    w.submit(Command::PlanReplace {
+        area: area(dug),
+        material: None,
+    });
     w.submit(Command::PlanReplace {
         area: area(Pos::new(7, 4, Z - 1)),
+        material: None,
     });
     w.step();
     assert!(w.replacing().is_empty());
@@ -143,7 +157,10 @@ fn open_air_dig_jobs_and_unrevealed_tiles_are_skipped() {
 fn cancelling_clears_the_plan_and_the_old_wall_stays() {
     let mut w = room(20);
     let p = Pos::new(4, 1, Z);
-    w.submit(Command::PlanReplace { area: area(p) });
+    w.submit(Command::PlanReplace {
+        area: area(p),
+        material: None,
+    });
     w.step();
     assert!(w.replacing().contains(&p));
     w.submit(Command::CancelDesignation { area: area(p) });
@@ -160,7 +177,10 @@ fn cancelling_clears_the_plan_and_the_old_wall_stays() {
 fn a_replacing_tile_cannot_be_dug() {
     let mut w = room(20);
     let p = Pos::new(4, 1, Z);
-    w.submit(Command::PlanReplace { area: area(p) });
+    w.submit(Command::PlanReplace {
+        area: area(p),
+        material: None,
+    });
     w.step();
     w.submit(Command::Designate {
         area: area(p),
@@ -177,7 +197,10 @@ fn a_plan_pending_is_in_the_hash_and_the_save() {
     let mut w = room(20);
     let h = w.state_hash();
     let p = Pos::new(4, 1, Z);
-    w.submit(Command::PlanReplace { area: area(p) });
+    w.submit(Command::PlanReplace {
+        area: area(p),
+        material: None,
+    });
     w.step();
     let mut twin = room(20);
     twin.step();

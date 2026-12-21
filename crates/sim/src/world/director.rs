@@ -65,6 +65,50 @@ impl Difficulty {
     }
 }
 
+/// How far a siege's diggers may tunnel to reach a colony.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SiegeDig {
+    /// Sieges never dig; they try ladders, then starve the colony.
+    Off,
+    /// Diggers tunnel on their own level only.
+    Level,
+    /// Diggers also dig down and up, slowly. Metal is never dug.
+    Full,
+}
+
+impl SiegeDig {
+    pub const ALL: [SiegeDig; 3] = [SiegeDig::Off, SiegeDig::Level, SiegeDig::Full];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SiegeDig::Off => "Off",
+            SiegeDig::Level => "Level",
+            SiegeDig::Full => "Full",
+        }
+    }
+
+    /// Whether diggers may tunnel at all.
+    pub fn digs(self) -> bool {
+        self != SiegeDig::Off
+    }
+
+    /// Whether diggers may also change level.
+    pub fn digs_levels(self) -> bool {
+        self == SiegeDig::Full
+    }
+}
+
+impl Difficulty {
+    /// The siege digging a storyteller gives unless the player picks one.
+    pub fn siege_dig(self) -> SiegeDig {
+        match self {
+            Difficulty::Gentle => SiegeDig::Off,
+            Difficulty::Standard => SiegeDig::Level,
+            Difficulty::Harsh => SiegeDig::Full,
+        }
+    }
+}
+
 /// What an event the director may let through is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spend {
@@ -99,6 +143,9 @@ impl Spend {
 pub struct Director {
     budget: u32,
     difficulty: Difficulty,
+    /// The player's pick for siege digging; none follows the difficulty.
+    #[serde(default)]
+    siege_dig: Option<SiegeDig>,
     /// No raids, sneaks or arrivals while on.
     paused: bool,
     /// Days in a row with no fight on the map.
@@ -113,6 +160,7 @@ impl Default for Director {
         Director {
             budget: BUDGET_START,
             difficulty: Difficulty::Standard,
+            siege_dig: None,
             paused: false,
             calm_days: 0,
             recovery_until: 0,
@@ -125,6 +173,7 @@ impl Director {
     pub(super) fn hash_into(&self, h: &mut super::Fnv) {
         h.write(u64::from(self.budget));
         h.write(self.difficulty as u64);
+        h.write(self.siege_dig.map_or(0, |m| 1 + m as u64));
         h.write(u64::from(self.paused));
         h.write(u64::from(self.calm_days));
         h.write(self.recovery_until);
@@ -168,6 +217,23 @@ impl World {
     /// The last decisions, newest first.
     pub fn director_log(&self) -> impl Iterator<Item = &str> {
         self.director.log.iter().rev().map(String::as_str)
+    }
+
+    /// How far sieges may dig: the player's pick, else the difficulty's.
+    pub fn siege_dig(&self) -> SiegeDig {
+        self.director
+            .siege_dig
+            .unwrap_or_else(|| self.director.difficulty.siege_dig())
+    }
+
+    /// Whether the player picked siege digging, or it follows difficulty.
+    pub fn siege_dig_picked(&self) -> bool {
+        self.director.siege_dig.is_some()
+    }
+
+    /// Picks siege digging; none goes back to the difficulty's.
+    pub fn set_siege_dig(&mut self, mode: Option<SiegeDig>) {
+        self.director.siege_dig = mode;
     }
 
     pub fn set_difficulty(&mut self, difficulty: Difficulty) {

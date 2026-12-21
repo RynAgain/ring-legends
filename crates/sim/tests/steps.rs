@@ -399,6 +399,7 @@ fn ledge_wall(stool: bool) -> World {
     }
     w.submit(Command::PlanWall {
         area: Area::single(ONE_UP),
+        material: None,
     });
     w
 }

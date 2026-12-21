@@ -271,6 +271,8 @@ pub(crate) enum Action {
     PriorityCycle,
     CycleSelect,
     ToggleBlueprint,
+    /// Next material walls, floors and stamps are built of, or any.
+    CycleMaterial,
     /// Next count of levels up, or down, the stairwell tool reaches.
     WellUp,
     WellDown,
@@ -484,6 +486,8 @@ pub(crate) enum Action {
     ShopTab(crate::ui::inspector::ShopTab),
     /// Sets the storyteller difficulty.
     SetDifficulty(sim::Difficulty),
+    /// Picks how far sieges dig; none follows the difficulty.
+    SetSiegeDig(Option<sim::SiegeDig>),
     /// Picks the treaty to offer on a town's page.
     PickOffer(sim::TreatyKind),
     /// Picks the citizen to send as envoy.
@@ -795,7 +799,11 @@ pub(crate) fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
             return;
         }
         Action::FillAccept => {
-            let commands = view.fill.commands(view.priority, view.blueprint);
+            let commands = view.fill.commands(
+                view.priority,
+                view.blueprint,
+                view.material_for(Tool::Stamp),
+            );
             view.fill.clear();
             view.place_stamps(&mut sim.world, commands);
             return;

@@ -408,21 +408,25 @@ impl World {
     }
 
     /// Whether the tile can take the piece: floor, or for a bridge also
-    /// water or a gap with something under it.
+    /// water or a gap with something under it. A floor piece also goes over
+    /// bare soil, which is ground and not a built floor.
     pub(super) fn site_ground(&self, p: Pos, piece: Piece) -> bool {
         let Some(tile) = self.map.get(p).filter(|t| t.revealed()) else {
             return false;
         };
         let bridge = piece == Piece::Mechanism(MechKind::Bridge);
         if piece == Piece::Stair && tile.shape() == Shape::Open {
-            return self
-                .map
-                .get(p.down())
-                .is_some_and(|t| t.shape() == Shape::Stair);
+            // Open air takes a stair from the one under it, or hangs it
+            // from the one over it, so a shaft can go on down into a cavern.
+            let stair = |q: Pos| self.map.get(q).is_some_and(|t| t.shape() == Shape::Stair);
+            return stair(p.down()) || stair(p.up());
         }
         match tile.shape() {
             Shape::Floor if self.replacing.contains(&p) => piece == Piece::Floor,
-            Shape::Floor => piece != Piece::Floor && piece != Piece::Mechanism(MechKind::Hatch),
+            Shape::Floor if piece == Piece::Floor => {
+                material::kind(tile.material()) == material::Kind::Soil
+            }
+            Shape::Floor => piece != Piece::Mechanism(MechKind::Hatch),
             Shape::Stair => piece == Piece::Mechanism(MechKind::Hatch),
             Shape::Wall => piece == Piece::Wall && self.replacing.contains(&p),
             Shape::Liquid => bridge || piece == Piece::Floor && tile.material() == material::WATER,
@@ -440,20 +444,23 @@ impl World {
     /// Where builders can stand to work a site: the tile, or for a bridge
     /// over water or a gap the walkable tiles beside it.
     pub(super) fn site_stands(&self, p: Pos) -> Vec<Pos> {
-        if self.map.walkable(p) {
-            return vec![p];
-        }
-        let below = self
-            .sites
-            .get(&p)
-            .is_some_and(|s| s.piece == Piece::Stair)
+        let stair_site = self.sites.get(&p).is_some_and(|s| s.piece == Piece::Stair);
+        let below = stair_site
             .then(|| p.down())
             .filter(|&q| self.map.walkable(q));
+        // A stair hung from the stair over it is made from that one.
+        let above = stair_site
+            .then(|| p.up())
+            .filter(|&q| self.map.get(q).is_some_and(|t| t.shape() == Shape::Stair));
+        if self.map.walkable(p) {
+            return std::iter::once(p).chain(above).collect();
+        }
         SIDES
             .into_iter()
             .map(|(dx, dy)| p.offset(dx, dy, 0))
             .filter(|&q| self.map.walkable(q))
             .chain(below)
+            .chain(above)
             .collect()
     }
 

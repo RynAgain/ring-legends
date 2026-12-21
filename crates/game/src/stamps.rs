@@ -175,7 +175,12 @@ impl Fill {
     }
 
     /// A stamp placement per copy, and a floor dig for each corridor tile.
-    pub fn commands(&self, priority: Priority, blueprint: bool) -> Vec<Command> {
+    pub fn commands(
+        &self,
+        priority: Priority,
+        blueprint: bool,
+        material: Option<sim::MaterialId>,
+    ) -> Vec<Command> {
         let order = DigOrder::new(DigKind::Floor)
             .priority(priority)
             .blueprint(blueprint);
@@ -193,6 +198,7 @@ impl Fill {
                 priority,
                 blueprint,
                 owner: None,
+                material,
             });
         }
         out

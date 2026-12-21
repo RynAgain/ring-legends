@@ -87,10 +87,10 @@ fn area_of(command: &Command) -> Option<Area> {
     match *command {
         Command::Designate { area, .. }
         | Command::PlanFurniture { area, .. }
-        | Command::PlanWall { area }
-        | Command::PlanFloor { area }
+        | Command::PlanWall { area, .. }
+        | Command::PlanFloor { area, .. }
         | Command::PlanStairwell { area }
-        | Command::PlanReplace { area }
+        | Command::PlanReplace { area, .. }
         | Command::PlanRamp { area }
         | Command::PlanMechanism { area, .. } => Some(area),
         _ => None,
@@ -287,6 +287,7 @@ mod tests {
         let mut u = Undo::default();
         let wall = Command::PlanWall {
             area: Area::single(Pos::new(6, 6, 10)),
+            material: None,
         };
         u.submit(&mut w, 1, wall, false);
         w.submit(Command::SpawnCitizen {

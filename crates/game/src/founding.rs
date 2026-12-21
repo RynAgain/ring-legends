@@ -101,6 +101,29 @@ pub struct Plan {
     pub amounts: [u16; Supply::ALL.len()],
     /// How hard the storyteller pushes.
     pub difficulty: sim::Difficulty,
+    /// Siege digging the player picked; none follows the difficulty.
+    pub siege_dig: Option<sim::SiegeDig>,
+}
+
+/// The next siege digging pick: the storyteller's own, then each mode.
+pub fn next_siege_dig(now: Option<sim::SiegeDig>) -> Option<sim::SiegeDig> {
+    match now {
+        None => Some(sim::SiegeDig::Off),
+        Some(sim::SiegeDig::Off) => Some(sim::SiegeDig::Level),
+        Some(sim::SiegeDig::Level) => Some(sim::SiegeDig::Full),
+        Some(sim::SiegeDig::Full) => None,
+    }
+}
+
+/// The siege digging line of the founding screen.
+pub fn siege_dig_label(plan: &Plan) -> String {
+    match plan.siege_dig {
+        Some(m) => format!("Siege digging: {}", m.name()),
+        None => format!(
+            "Siege digging: {} (storyteller)",
+            plan.difficulty.siege_dig().name()
+        ),
+    }
 }
 
 /// Points the founders cost: nothing up to [`FREE_FOUNDERS`], then
@@ -119,6 +142,7 @@ impl Plan {
             founders: people.party(START_CITIZENS as usize, &mut rng, &[]),
             amounts: Supply::ALL.map(Supply::default_amount),
             difficulty: sim::Difficulty::Standard,
+            siege_dig: None,
         }
     }
 
@@ -310,6 +334,7 @@ impl Founding {
             }
             Pick::MoreFounders => self.more_founders(atlas),
             Pick::CycleDifficulty => self.plan.difficulty = self.plan.difficulty.next(),
+            Pick::CycleSiegeDig => self.plan.siege_dig = next_siege_dig(self.plan.siege_dig),
             Pick::DrawAgain => {
                 self.drawing.again += 1;
                 self.redraw(atlas);
@@ -354,6 +379,7 @@ enum Pick {
     MoreFounders,
     DrawAgain,
     CycleDifficulty,
+    CycleSiegeDig,
     Fewer(usize),
     More(usize),
     Found,
@@ -383,6 +409,7 @@ enum Line {
     Points,
     Count,
     Difficulty,
+    SiegeDig,
     Status,
 }
 
@@ -486,7 +513,8 @@ fn open(mut commands: Commands, chosen: Res<Chosen>) {
         Line::Difficulty,
         260.0,
     );
-    let settings = line(&mut commands, 8.0, &[difficulty, standard]);
+    let siege_dig = shown_button(&mut commands, Pick::CycleSiegeDig, Line::SiegeDig, 260.0);
+    let settings = line(&mut commands, 8.0, &[difficulty, siege_dig, standard]);
     let name = commands.spawn((text(""), Line::Name)).id();
     let points = commands.spawn((text(""), Line::Points)).id();
     let status = commands.spawn((text(""), Line::Status)).id();
@@ -677,6 +705,7 @@ fn show(
             ),
             Line::Count => format!("Founders: {}", f.plan.founders.len()),
             Line::Difficulty => format!("Storyteller: {}", f.plan.difficulty.name()),
+            Line::SiegeDig => siege_dig_label(&f.plan),
             Line::Status => f.status.clone(),
         };
     }
@@ -917,6 +946,7 @@ mod tests {
             Pick::MoreFounders,
             Pick::DrawAgain,
             Pick::CycleDifficulty,
+            Pick::CycleSiegeDig,
             Pick::Found,
             Pick::Standard,
             Pick::Back,
@@ -929,7 +959,7 @@ mod tests {
         for pick in want {
             assert!(picks.contains(&pick), "{pick:?} has no button");
         }
-        assert_eq!(picks.len(), 7 + want_realms + 2 * Supply::ALL.len());
+        assert_eq!(picks.len(), 8 + want_realms + 2 * Supply::ALL.len());
     }
 
     #[test]
@@ -946,5 +976,41 @@ mod tests {
         crate::scroll::assert_has_bar(&mut world, list);
         let rows = world.get::<Children>(list).unwrap().len();
         assert_eq!(rows, realms(&atlas()).len(), "every realm is in the list");
+    }
+}
+
+#[cfg(test)]
+mod siege_dig_tests {
+    use super::*;
+
+    #[test]
+    fn the_pick_cycles_through_the_storyteller_then_each_mode() {
+        let mut now = None;
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            now = next_siege_dig(now);
+            seen.push(now);
+        }
+        assert_eq!(
+            seen,
+            [
+                Some(sim::SiegeDig::Off),
+                Some(sim::SiegeDig::Level),
+                Some(sim::SiegeDig::Full),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn the_label_names_the_pick_or_what_the_storyteller_gives() {
+        let people = Register::default();
+        let mut plan = Plan::standard(&people, 1);
+        assert_eq!(plan.siege_dig, None);
+        assert_eq!(siege_dig_label(&plan), "Siege digging: Level (storyteller)");
+        plan.difficulty = sim::Difficulty::Harsh;
+        assert_eq!(siege_dig_label(&plan), "Siege digging: Full (storyteller)");
+        plan.siege_dig = Some(sim::SiegeDig::Off);
+        assert_eq!(siege_dig_label(&plan), "Siege digging: Off");
     }
 }

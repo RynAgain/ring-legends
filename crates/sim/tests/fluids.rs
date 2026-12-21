@@ -114,6 +114,7 @@ fn a_wall_built_over_water_pushes_it_out() {
     pour(&mut w, at);
     w.submit(Command::PlanWall {
         area: Area::single(at),
+        material: None,
     });
     run(&mut w, 1500);
     assert_eq!(

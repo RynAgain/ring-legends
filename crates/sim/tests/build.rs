@@ -284,6 +284,7 @@ fn plain_floor_only() {
 fn plan_wall(w: &mut World, at: Pos) {
     w.submit(Command::PlanWall {
         area: Area::single(at),
+        material: None,
     });
 }
 

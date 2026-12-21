@@ -54,6 +54,7 @@ fn place(w: &mut World, stamp: &Stamp, at: Pos, owner: Option<sim::CitizenId>) {
         priority: Priority::DEFAULT,
         blueprint: false,
         owner,
+        material: None,
     });
     w.apply_pending();
 }

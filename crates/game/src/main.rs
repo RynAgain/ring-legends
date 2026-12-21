@@ -65,8 +65,12 @@ pub(crate) use tools::*;
 pub(crate) use ui::shell::{Hub, Layout};
 pub(crate) use view::*;
 
-/// Levels of chunks under a new colony.
-const DEPTH: i32 = 2;
+/// Levels of chunks under a new colony: 64 levels, room for the sky, the
+/// hills, three cavern layers and the magma sea.
+const DEPTH: i32 = 4;
+/// Levels of chunks under the flat test map.
+#[cfg(test)]
+const FLAT_DEPTH: i32 = 2;
 /// Play area chunks a side the tests build on.
 #[cfg(test)]
 const AREA: i32 = 4;
@@ -256,7 +260,7 @@ fn leave_play(mut commands: Commands, drawn: Query<Entity, (Drawn, Without<Child
 fn new_sim(seed: u64, chunks: i32) -> Sim {
     use sim::Rng;
     let mut rng = Rng::new(seed);
-    let map = Map::layered(chunks, chunks, DEPTH, SURFACE, &mut rng);
+    let map = Map::layered(chunks, chunks, FLAT_DEPTH, SURFACE, &mut rng);
     let (sx, sy, _) = map.size();
     // Trees draw from their own stream, so the map stays the same.
     let mut trees = Rng::new(seed ^ 0x94d0_49bb_1331_11eb);
@@ -346,6 +350,7 @@ fn found(ground: sim::Ground, people: sim::Register, plan: &founding::Plan) -> S
     let mut world = World::new(map);
     world.set_people(people);
     world.set_difficulty(plan.difficulty);
+    world.set_siege_dig(plan.siege_dig);
     world.fill_magma(&magma);
     for at in trees {
         world.submit(Command::PlantTree { at, grown: true });
@@ -1649,6 +1654,91 @@ mod tests {
     }
 
     #[test]
+    fn the_material_button_cycles_any_then_each_building_material() {
+        let mut view = test_view();
+        view.act(Action::Pick(Tool::Build(Piece::Wall)));
+        assert_eq!(view.material_for(view.tool), None);
+        for m in sim::BUILD_MATERIALS {
+            view.act(Action::CycleMaterial);
+            assert_eq!(view.material_for(view.tool), Some(m));
+        }
+        view.act(Action::CycleMaterial);
+        assert_eq!(view.material_for(view.tool), None);
+        assert_eq!(view::next_material(Some(sim::material::AIR)), None);
+    }
+
+    #[test]
+    fn each_tool_remembers_its_own_material() {
+        let mut view = test_view();
+        let area = Area::single(Pos::new(1, 1, SURFACE));
+        view.act(Action::Pick(Tool::Build(Piece::Wall)));
+        view.act(Action::CycleMaterial);
+        view.act(Action::Pick(Tool::Build(Piece::Floor)));
+        assert_eq!(view.material_for(view.tool), None);
+        view.act(Action::CycleMaterial);
+        view.act(Action::CycleMaterial);
+        assert_eq!(
+            view.command(area),
+            Some(Command::PlanFloor {
+                area,
+                material: Some(sim::BUILD_MATERIALS[1])
+            })
+        );
+        view.act(Action::Pick(Tool::Build(Piece::Wall)));
+        assert_eq!(
+            view.command(area),
+            Some(Command::PlanWall {
+                area,
+                material: Some(sim::BUILD_MATERIALS[0])
+            })
+        );
+        view.act(Action::Pick(Tool::Replace));
+        view.act(Action::CycleMaterial);
+        assert_eq!(
+            view.command(area),
+            Some(Command::PlanReplace {
+                area,
+                material: Some(sim::BUILD_MATERIALS[0])
+            })
+        );
+        let slots = [
+            Tool::Build(Piece::Wall),
+            Tool::Build(Piece::Floor),
+            Tool::Replace,
+            Tool::Stamp,
+        ];
+        let used: Vec<_> = slots.iter().map(|&t| view::material_slot(t)).collect();
+        assert_eq!(used, [Some(0), Some(1), Some(2), Some(3)]);
+        assert_eq!(view::material_slot(Tool::FillArea), Some(3));
+        assert_eq!(view::material_slot(Tool::Select), None);
+        assert_eq!(
+            view::material_slot(Tool::Build(Piece::Furniture(Furniture::Bed))),
+            None
+        );
+    }
+
+    #[test]
+    fn the_material_button_shows_only_for_tools_with_a_material() {
+        let sim = new_sim(1, AREA);
+        let mut view = test_view();
+        assert!(!view.shown(&sim.world, Action::CycleMaterial));
+        view.act(Action::Pick(Tool::Build(BED)));
+        assert!(!view.shown(&sim.world, Action::CycleMaterial));
+        view.act(Action::Pick(Tool::Build(Piece::Floor)));
+        assert!(view.shown(&sim.world, Action::CycleMaterial));
+        let label = |view: &View| systems::bar_label(&sim, view, Action::CycleMaterial);
+        assert_eq!(label(&view).as_deref(), Some("Material: any"));
+        view.act(Action::CycleMaterial);
+        assert_eq!(
+            label(&view),
+            Some(format!(
+                "Material: {}",
+                render::material_name(sim::BUILD_MATERIALS[0])
+            ))
+        );
+    }
+
+    #[test]
     fn options_show_only_while_the_tool_uses_them() {
         let world = new_sim(1, AREA).world;
         let mut view = test_view();
@@ -2539,6 +2629,7 @@ mod tests {
             tool: Tool::Select,
             hover: None,
             drag_start: None,
+            materials: [None; view::MATERIAL_SLOTS],
             well_up: 0,
             well_down: 0,
             selected: None,
@@ -2825,7 +2916,13 @@ mod tests {
             presses += 1;
             assert!(presses < PIECES.len(), "the cycle never reaches the wall");
         }
-        assert_eq!(view.command(area), Some(Command::PlanWall { area }));
+        assert_eq!(
+            view.command(area),
+            Some(Command::PlanWall {
+                area,
+                material: None
+            })
+        );
         for kind in [
             MechKind::Lever,
             MechKind::Bridge,
@@ -2851,7 +2948,13 @@ mod tests {
             );
         }
         view.act(tool);
-        assert_eq!(view.command(area), Some(Command::PlanFloor { area }));
+        assert_eq!(
+            view.command(area),
+            Some(Command::PlanFloor {
+                area,
+                material: None
+            })
+        );
         view.act(tool);
         assert_eq!(view.command(area), Some(Command::PlanStairwell { area }));
         view.act(tool);
@@ -3715,7 +3818,13 @@ mod tests {
         view.act(Action::Pick(tool));
         assert_eq!(view.tool, tool);
         assert!(view.tool.paints());
-        assert_eq!(view.command(area), Some(Command::PlanFloor { area }));
+        assert_eq!(
+            view.command(area),
+            Some(Command::PlanFloor {
+                area,
+                material: None
+            })
+        );
         assert_eq!(cost_text(Piece::Floor), "1 of any material");
     }
 
@@ -4697,7 +4806,13 @@ mod tests {
         view.act(Action::Pick(Tool::Replace));
         assert_eq!(view.tool, Tool::Replace);
         assert!(view.tool.drags());
-        assert_eq!(view.command(area), Some(Command::PlanReplace { area }));
+        assert_eq!(
+            view.command(area),
+            Some(Command::PlanReplace {
+                area,
+                material: None
+            })
+        );
         for on in [true, false] {
             let tool = Tool::Engrave(on);
             assert!(in_category(Category::Orders, tool));

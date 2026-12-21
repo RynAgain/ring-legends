@@ -166,7 +166,7 @@ pub use curses::{
 pub use diplomacy::{
     HOSTILE_STANDING, PEACE_STANDING, REQUEST_DAYS, REQUEST_MET_STANDING, REQUEST_MISSED_STANDING,
 };
-pub use director::{Difficulty, LOG_CAP as DIRECTOR_LOG_CAP};
+pub use director::{Difficulty, LOG_CAP as DIRECTOR_LOG_CAP, SiegeDig};
 pub use engines::{
     BALLISTA_RANGE, CATAPULT_MAX, CATAPULT_MIN, Crew, Engine, EngineKind, RELOAD_TICKS, SCATTER,
 };
@@ -641,6 +641,9 @@ pub struct World {
     planned_smooth: BTreeSet<Pos>,
     /// Roof tiles of placed stamps, waiting for their walls and floor.
     planned_roofs: BTreeSet<Pos>,
+    /// The one material asked for the pieces and roofs of placed stamps
+    /// still waiting at a tile.
+    wished: BTreeMap<Pos, crate::MaterialId>,
     /// Stone tiles ordered smoothed, and those done.
     smooth: BTreeSet<Pos>,
     smoothed: BTreeSet<Pos>,
@@ -857,6 +860,7 @@ impl World {
             planned_engrave: BTreeSet::new(),
             planned_smooth: BTreeSet::new(),
             planned_roofs: BTreeSet::new(),
+            wished: BTreeMap::new(),
             smooth: BTreeSet::new(),
             smoothed: BTreeSet::new(),
             traffic: BTreeMap::new(),
@@ -1022,6 +1026,11 @@ impl World {
 
     pub fn map(&self) -> &Map {
         &self.map
+    }
+
+    /// The cavern layer (0 the shallowest) a tile is in, if any.
+    pub fn cavern_of(&self, p: Pos) -> Option<usize> {
+        self.map.cavern_of(p)
     }
 
     pub fn citizens(&self) -> &Store<Citizen> {
@@ -1226,6 +1235,7 @@ impl World {
             Command::RefuseDemand => self.refuse_demand(),
             Command::AllowBans { on } => self.set_allow_bans(on),
             Command::SetDifficulty { difficulty } => self.set_difficulty(difficulty),
+            Command::SetSiegeDig { mode } => self.set_siege_dig(mode),
             Command::PauseThreats { on } => self.set_threats_paused(on),
             Command::SetAutoLevel { part, level } => self.set_auto_level(part, level),
             Command::SetAutoArea { part, area } => self.set_auto_area(part, area),
@@ -1336,9 +1346,9 @@ impl World {
             Command::PlanFurniture { area, furniture } => {
                 self.plan(area, Piece::Furniture(furniture))
             }
-            Command::PlanWall { area } => self.plan(area, Piece::Wall),
-            Command::PlanReplace { area } => self.plan_replace(area),
-            Command::PlanFloor { area } => self.plan(area, Piece::Floor),
+            Command::PlanWall { area, material } => self.plan_of(area, Piece::Wall, material),
+            Command::PlanReplace { area, material } => self.plan_replace(area, material),
+            Command::PlanFloor { area, material } => self.plan_of(area, Piece::Floor, material),
             Command::PlanStairwell { area } => self.plan_stairwell(area),
             Command::SwapSlopes { area } => self.swap_slopes(area),
             Command::PlanRamp { area } => self.plan(area, Piece::Ramp),
@@ -1438,7 +1448,9 @@ impl World {
                 priority,
                 blueprint,
                 owner,
-            } => self.place_stamp(&stamp, at, priority, blueprint, owner),
+                material,
+            } => self.place_stamp(&stamp, at, priority, blueprint, owner, material),
+            Command::MarkDefence { closed, metal, on } => self.mark_defence(&closed, &metal, on),
         }
     }
 
@@ -1557,6 +1569,7 @@ impl World {
             if self.planned_sites.remove(&p).is_some() {
                 self.rooms_version += 1;
             }
+            self.wished.remove(&p);
             let Some(job_id) = self.job_at.remove(&p) else {
                 continue;
             };
@@ -1581,6 +1594,7 @@ impl World {
             self.planned_roofs.remove(&p);
             self.events.push(Event::JobCancelled { job: job_id });
         }
+        self.prune_wished();
     }
 
     /// Hands out every kind of work. With one priority level among the
@@ -2874,6 +2888,7 @@ impl World {
             h.write(s.builder.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(s.progress));
             h.write(s.item.map_or(u64::MAX, |i| u64::from(i.index())));
+            h.write(s.material.map_or(u64::MAX, u64::from));
         }
         for holder in self.posts {
             h.write(holder.map_or(u64::MAX, |c| u64::from(c.index())));
@@ -3212,6 +3227,10 @@ impl World {
         }
         for &p in &self.planned_roofs {
             h.pos(p);
+        }
+        for (&p, &m) in &self.wished {
+            h.pos(p);
+            h.write(u64::from(m));
         }
         for (&bottom, &top) in &self.wells {
             h.pos(bottom);

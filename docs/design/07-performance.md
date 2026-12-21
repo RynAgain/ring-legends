@@ -4,11 +4,13 @@
 
 | Scenario | Target |
 |---|---|
-| 250 citizens, 3000 items, 10 in-game years, 1x speed | Sim tick p99 < 4 ms, steady 60 fps render |
-| 1000+ creatures (250 citizens, 750 animals and enemies), 10,000+ unique items, a siege in progress | Sim tick p99 < 4 ms, render p99 < 16.7 ms (60 fps) |
+| 250 citizens, 3000 items, 10 in-game years, 1x speed | Sim tick p99 < 6 ms (warning above 4 ms), worst tick < 16 ms, worst frame < 33 ms, steady 60 fps render |
+| 1000+ creatures (250 citizens, 750 animals and enemies), 10,000+ unique items, a siege in progress | Sim tick p99 < 6 ms (warning above 4 ms), worst tick < 16 ms, render p99 < 16.7 ms (60 fps), worst frame < 33 ms |
 | Same at max speed | >= 30x real time |
 | Worldgen, 512x512 regions, 250 years history | < 60 s |
 | Save or load mid-game | < 2 s, autosave never blocks play |
+
+The 6 ms is about 54% of one core at the top speed of 90 ticks a second, which leaves the frame room to render; Ryan chose it on 2026-12-21 over the earlier 4 ms, so large and deep maps may ask for a fast CPU. A tick p99 over 4 ms is a soak WARNING line, not a failure. The worst frame is not timed by the soak (it has no renderer); the F12 frame log covers it.
 
 Soak tests in `tools/soak` record tick percentiles and fail the run if a target regresses. The soak runs 250 citizens by default, so every change is checked at the target population. Run it on an idle machine: other heavy work (a release build elsewhere) inflates p99 several times over.
 
@@ -38,7 +40,28 @@ Gate M10 status: `soak --perf true --seeds 8 --ticks 20000` runs plain and magic
 | 10 by 10 | 160 by 160 | 4.6 to 5.4 ms | 10 to 21 ms |
 | 16 by 16 | 256 by 256 | 7.7 to 11.8 ms | 21 to 31 ms |
 
-The site picker's estimate uses the mean of the four seeds' p99 at each size and scales by tile count between them, so 9 by 9 still fits the 4 ms budget (about 3.8 ms) and 10 by 10 and up are shown over it.
+The site picker's estimate uses the mean of the seeds' p99 at each size and scales by tile count between them. Tiers by estimated p99: up to 6 ms no warning; 6 to 12 ms "Needs a fast CPU: top speed may lag"; over 12 ms "Needs a high-end CPU: fast speeds will lag". Depth counts in the estimate (5% per measured depth).
+
+### Depth cost (4 chunks deep, zdepth stream)
+
+The embark map is 4 chunks (64 levels) deep: 12 levels of sky, the ground, three cavern layers and the magma sea. `soak --depth N` builds the real `Atlas::ground` at N chunks deep, with a dug shaft every 2500 ticks, 250 citizens, 8 seeds of 20,000 ticks, `--cpu-time true`, on an M4 (stage A used the old ground; the rows marked B are the new ground):
+
+| Run | Tick p99 mean / worst seed | Worst tick | Largest save | Slowest save, load | Peak memory |
+|---|---|---|---|---|---|
+| 4x4, 2 chunks deep (A) | 1.20 / 1.42 ms | 7.6 ms | 384 KB | 34 ms, 87 ms | 16 MB |
+| 4x4, 4 deep (A) | 1.18 / 1.34 | 6.7 | 657 KB | 9 ms, 59 ms | 32 MB |
+| 6x6, 2 deep (A) | 2.02 / 2.67 | 11.5 | 741 KB | 12 ms, 57 ms | 34 MB |
+| 6x6, 4 deep (A) | 2.09 / 2.70 | 11.6 | 1354 KB | 20 ms, 85 ms | 42 MB |
+| 4x4, 4 deep (B) | 1.19 / 1.38 | 7.1 | 681 KB | 26 ms, 21 ms | 30 MB |
+| 4x4, 8 deep (B) | 1.19 / 1.37 | 6.7 | 1236 KB | 3 ms, 48 ms | |
+| 6x6, 4 deep (B) | 2.08 / 2.74 | 13.9 | 1415 KB | 3 ms, 46 ms | |
+| 6x6, 8 deep (B) | 2.07 / 2.74 | 13.0 | 2643 KB | 31 ms, 148 ms | |
+| 8x8, 4 deep (B, 3 seeds) | 3.29 / 4.04 | 18.4 | 2357 KB | 13 ms, 63 ms | |
+| 10x10, 2 deep (B, 3 seeds) | 5.43 / 6.72 | 27.9 | 1890 KB | 9 ms, 100 ms | |
+| 10x10, 4 deep (B, 3 seeds) | 5.33 / 6.43 | 26.7 | 3629 KB | 9 ms, 166 ms | |
+| 16x16, 4 deep (B, 2 seeds) | 8.26 / 11.34 | 44.0 | 9076 KB | 29 ms, 180 ms | |
+
+Depth costs memory and save size (about double per doubling of depth) but no tick time: p99 is the same at 2, 4 and 8 chunks deep. Under the 4 ms warning line, 4 chunks deep holds at 4x4 and 6x6 (worst seed 1.4 and 2.7 ms) and at 8x8 on average (worst seed 4.0 ms, a warning); 10x10 and 16x16 pass the 6 ms gate only on average and the worst seeds go over it, which is why the picker tiers them. The worst tick holds under 16 ms at 4x4 and 6x6 (13.9 ms at most) and goes over it from 8x8 up (18 to 44 ms); those are single spikes the p99 does not see, and the soak only gates the default size. The generating cost of the ground is 0.004 to 0.19 s, nothing next to the world's 0.2 to 0.6 s.
 
 ## Why DF slows down, and our answer
 

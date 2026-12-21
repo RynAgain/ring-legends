@@ -60,7 +60,10 @@ pub use book::{
 };
 pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
 pub use faith::{Deity, SPHERES};
-pub use ground::{Aquifer, DEEP_LEVELS, Flora, Ground, SKY, Terrain};
+pub use ground::{
+    Aquifer, CAVERN_HEADROOM, DEEP_LEVELS, Flora, Ground, SKY, TALL_LEVELS, TALL_SKY, Terrain,
+    sky_for,
+};
 pub use history::{ArtifactAct, Entry, Happened, History, Names, Seg, Subject, plain};
 pub use known::Known;
 pub use ley::{Alignment, LeyNode, alignment, corruption_word, ley_word};
@@ -140,7 +143,7 @@ pub use world::{
 };
 pub use world::{
     Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, DIRECTOR_LOG_CAP, Demand,
-    Difficulty, Rank,
+    Difficulty, Rank, SiegeDig,
 };
 pub use world::{
     BELT_SIDES, BeltInfo, BeltLoad, WAREHOUSE_FILTERS, WAREHOUSE_TILES, WAREHOUSE_TOP,
