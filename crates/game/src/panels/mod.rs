@@ -75,7 +75,7 @@ pub(crate) fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, Strin
         Panel::Needs => rows_as_lines(planner::rows(None, None)),
         Panel::Housing => rows_as_lines(homes::rows(&sim.world)),
         Panel::Spells => rows_as_lines(spells::rows(&sim.world)),
-        Panel::Stamps => Vec::new(),
+        Panel::Stamps | Panel::Assign => Vec::new(),
         Panel::World => world_list_page(&sim.world)
             .flatten()
             .into_iter()
@@ -152,6 +152,7 @@ pub(crate) fn side_page(sim: &Sim, view: &View) -> Page {
         Some(Panel::Housing) => return homes::page(&sim.world),
         Some(Panel::Spells) => return spells::page(&sim.world),
         Some(Panel::Stamps) => return crate::suggest::library_page(view),
+        Some(Panel::Assign) => return crate::suggest::assign_page(&sim.world, view),
         Some(Panel::Posts) => return post_page(&sim.world, view.post),
         Some(Panel::Justice) => return justice_page(&sim.world, view.crime),
         Some(Panel::Trade) => return trade_page(&sim.world),
@@ -201,3 +202,5 @@ pub(crate) fn rows_as_lines(rows: Vec<PanelRow>) -> Vec<PanelLine> {
 
 #[cfg(test)]
 mod icon_tray_tests;
+#[cfg(test)]
+mod stamp_room_tests;

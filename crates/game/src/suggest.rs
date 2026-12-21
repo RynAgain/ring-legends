@@ -250,6 +250,8 @@ pub enum Act {
     Pick(usize),
     /// Picks the stamp tool with the picked stamp.
     Use,
+    /// Takes the nth built-in stamp from the Build tray and places it.
+    Room(usize),
     /// Deletes the picked stamp and its file.
     Delete,
     /// Offers every kind again.
@@ -284,6 +286,11 @@ impl View {
                 self.fill.restamp();
             }
             Act::Use => self.stamp_tool(),
+            Act::Room(i) => {
+                self.stamp = i.min(self.stamps.len().saturating_sub(1));
+                self.fill.restamp();
+                self.stamp_tool();
+            }
             Act::Delete => self.delete_stamp(),
             Act::Reset => {
                 let dir = self.feel_dir.clone();
@@ -466,6 +473,60 @@ pub(crate) fn offer_card(commands: &mut Commands, view: &View, text: &str) -> En
         commands.entity(card).add_child(button);
     }
     card
+}
+
+/// Who gets the room a placed stamp makes: those without one of its kind
+/// first, then the rest, and a button that leaves it to Housing.
+pub(crate) fn assign_page(world: &World, view: &View) -> Page {
+    let office = view
+        .pending
+        .as_ref()
+        .is_some_and(|p| p.kind == ZoneKind::Office);
+    let (first, rest) = assign_order(world, office);
+    let rows: Vec<Row> = first
+        .iter()
+        .map(|&id| (id, false))
+        .chain(rest.iter().map(|&id| (id, true)))
+        .map(|(id, has)| Row {
+            action: Some(Action::StampOwner(Some(id))),
+            cells: vec![
+                Cell::text(crate::pages::name_of(world, id)),
+                Cell::text(match (has, office) {
+                    (false, _) => "",
+                    (true, true) => "Has an office",
+                    (true, false) => "Has a bedroom",
+                })
+                .tone(Tone::Dim),
+            ],
+            flat: None,
+        })
+        .collect();
+    let mut blocks = Vec::new();
+    if !rows.is_empty() {
+        blocks.push(widgets::table(&[("Name", 220.0), ("", 120.0)], rows));
+    }
+    blocks.push(Block::Buttons(vec![
+        widgets::button("Leave for Housing", Action::StampOwner(None)),
+        widgets::button("Cancel", Action::Back),
+    ]));
+    Page {
+        blocks: widgets::frame("Assign to", blocks),
+    }
+}
+
+/// The citizens without a room of the kind first, then those with one.
+pub(crate) fn assign_order(world: &World, office: bool) -> (Vec<CitizenId>, Vec<CitizenId>) {
+    let (rest, first): (Vec<_>, Vec<_>) = crate::hud::citizen_lines(world, false)
+        .into_iter()
+        .map(|(id, _)| id)
+        .partition(|&id| {
+            if office {
+                world.office_of(id).is_some()
+            } else {
+                world.bedroom_of(id).is_some()
+            }
+        });
+    (first, rest)
 }
 
 #[cfg(test)]

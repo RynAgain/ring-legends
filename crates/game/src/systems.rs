@@ -598,9 +598,8 @@ pub(crate) fn pointer(
             Tool::Capture => view.capture(&sim.world, area),
             Tool::FillArea => view.fill.pick(area),
             Tool::Stamp => {
-                for command in view.stamp_commands(area) {
-                    sim.world.submit(command);
-                }
+                let commands = view.stamp_commands(area);
+                view.place_stamps(&mut sim.world, commands);
             }
             _ => {
                 if let Some(command) = view.command_in(Some(&sim.world), area) {
@@ -1613,6 +1612,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::Engine(..)
         | Action::Warehouse(..)
         | Action::GiveRoom(..)
+        | Action::StampOwner(_)
         | Action::OpenBook(_)
         | Action::History(_)
         | Action::OpenSubject(_)
@@ -1692,7 +1692,7 @@ pub(crate) fn hud(
         set(&mut text, hud::date_label(&sim.world));
     }
     if let Ok((mut text, parent)) = info.single_mut() {
-        let s = hud::status_text(&view);
+        let s = hud::status_text(&sim.world, &view);
         let display = if s.is_empty() {
             Display::None
         } else {
@@ -1749,7 +1749,8 @@ pub(crate) fn hover_box(
     } else {
         ui::map::hover_lines(&sim, &view)
     };
-    let show = words.iter().any(|l| !l.text.is_empty()) || !hud::status_text(&view).is_empty();
+    let show =
+        words.iter().any(|l| !l.text.is_empty()) || !hud::status_text(&sim.world, &view).is_empty();
     let display = if show { Display::Flex } else { Display::None };
     if node.display != display {
         node.display = display;
@@ -1844,20 +1845,30 @@ pub(crate) fn stamp_ghosts(
         copies.extend(fix.rooms.iter().map(|(stamp, at)| (stamp, *at, &[][..])));
     }
     'copies: for (stamp, at, corridor) in copies {
-        for (p, cell) in stamp.place(at).filter(|(p, _)| p.z == view.z) {
+        let plan = sim.world.plan_stamp(stamp, at);
+        for (p, cell) in plan.steps().iter().filter(|(p, _)| p.z == view.z) {
             if cells.len() == MAX_GHOSTS {
                 break 'copies;
             }
             let [r, g, b] = match cell.dig {
-                _ if !stamps::fits(map, p, &cell) => [230, 60, 60],
+                _ if plan.refused_at(*p).is_some() => [230, 60, 60],
                 _ if cell.furniture.is_some() => render::BED_GHOST,
                 None if cell.door => [190, 140, 70],
                 None if cell.wall => [150, 150, 150],
                 Some(kind) => render::dig_color(kind),
+                None if cell.floor => render::dig_color(DigKind::Floor),
                 None if cell.stockpile => [70, 120, 190],
                 None => cell.zone.map_or([70, 120, 190], render::zone_color),
             };
-            cells.push((p, Color::srgba_u8(r, g, b, 110)));
+            cells.push((*p, Color::srgba_u8(r, g, b, 110)));
+        }
+        for &(p, _) in plan.refused().iter().filter(|(p, _)| p.z == view.z) {
+            if !plan.steps().iter().any(|(q, _)| *q == p) {
+                cells.push((p, Color::srgba_u8(230, 60, 60, 110)));
+            }
+        }
+        for &p in plan.roofs().iter().filter(|p| p.z == view.z) {
+            cells.push((p, Color::srgba_u8(120, 100, 80, 110)));
         }
         let [r, g, b] = render::dig_color(DigKind::Floor);
         for &p in corridor.iter().filter(|p| p.z == view.z) {

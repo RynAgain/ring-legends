@@ -608,10 +608,12 @@ pub(crate) enum BuildGroup {
     Water,
     Transport,
     Magic,
+    /// The built-in stamps, whole rooms placed in one drag.
+    Rooms,
 }
 
 impl BuildGroup {
-    pub(crate) const ALL: [BuildGroup; 10] = [
+    pub(crate) const ALL: [BuildGroup; 11] = [
         BuildGroup::Furniture,
         BuildGroup::Structure,
         BuildGroup::Workshops,
@@ -622,6 +624,7 @@ impl BuildGroup {
         BuildGroup::Water,
         BuildGroup::Transport,
         BuildGroup::Magic,
+        BuildGroup::Rooms,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -636,6 +639,7 @@ impl BuildGroup {
             BuildGroup::Water => "Water",
             BuildGroup::Transport => "Transport",
             BuildGroup::Magic => "Magic",
+            BuildGroup::Rooms => "Rooms",
         }
     }
 }

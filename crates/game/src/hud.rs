@@ -78,7 +78,7 @@ pub(crate) fn top_line(sim: &Sim, _view: &View) -> String {
 
 /// What the box above the tray says: the tool, the size of a drag, the
 /// stamp and the last thing that happened. Empty when there is nothing.
-pub(crate) fn status_text(view: &View) -> String {
+pub(crate) fn status_text(world: &World, view: &View) -> String {
     let mut lines = Vec::new();
     if view.tool != Tool::Select {
         lines.push(view.tool.name().to_string());
@@ -106,11 +106,32 @@ pub(crate) fn status_text(view: &View) -> String {
             if d == 1 { "" } else { "s" },
             if n == 1 { "y" } else { "ies" }
         ));
+        lines.extend(stamp_counts(world, view));
     }
     if let Some(status) = &view.status {
         lines.push(status.clone());
     }
     lines.join("\n")
+}
+
+/// The steps the stamp being placed would take, summed over its copies
+/// ("Dig 18, walls 12, door 1, floor 9, roof 9, beds 3").
+pub(crate) fn stamp_counts(world: &World, view: &View) -> Option<String> {
+    let stamp = view.current_stamp()?;
+    let hover = view.hover?;
+    let area = Area::new(view.drag_start.unwrap_or(hover), hover);
+    let mut total = sim::StepCounts::default();
+    for at in stamps::copies(stamp, area) {
+        let n = world.plan_stamp(stamp, at).counts;
+        total.dig += n.dig;
+        total.walls += n.walls;
+        total.doors += n.doors;
+        total.floors += n.floors;
+        total.roofs += n.roofs;
+        total.beds += n.beds;
+        total.furniture += n.furniture;
+    }
+    Some(total.text())
 }
 
 /// A book on the ground: its title, author, medium and how much it holds.
@@ -154,8 +175,7 @@ pub(crate) fn stamp_reason(world: &World, view: &View, p: Pos) -> Option<String>
     let stamp = view.current_stamp()?;
     let area = Area::new(view.drag_start.unwrap_or(p), p);
     stamps::copies(stamp, area).into_iter().find_map(|at| {
-        let (q, cell) = stamp.place(at).find(|(q, _)| *q == p)?;
-        let why = stamps::misfit(world.map(), q, &cell)?;
+        let why = world.plan_stamp(stamp, at).refused_at(p)?;
         Some(format!("Stamp cannot go here: {why}"))
     })
 }
@@ -1685,7 +1705,7 @@ pub(crate) fn plant_text(world: &World, at: sim::Pos, plant: &sim::Plant) -> Str
 /// Status, hover and card words joined, for tests that read all three.
 #[cfg(test)]
 pub(crate) fn info_text(sim: &Sim, view: &View) -> String {
-    let mut lines = vec![status_text(view), hover_text(sim, view)];
+    let mut lines = vec![status_text(&sim.world, view), hover_text(sim, view)];
     if let Some(c) = card(sim, view) {
         lines.extend([
             c.name, c.who, c.state, c.injuries, c.kin, c.bedroom, c.skills,

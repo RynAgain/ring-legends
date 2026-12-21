@@ -87,7 +87,10 @@ fn every_buildable_piece_is_in_exactly_one_group() {
             "{tool:?}"
         );
     }
-    for group in BuildGroup::ALL {
+    for group in BuildGroup::ALL
+        .into_iter()
+        .filter(|&g| g != BuildGroup::Rooms)
+    {
         assert!(tools.iter().any(|&t| build_group(t) == Some(group)));
     }
 }

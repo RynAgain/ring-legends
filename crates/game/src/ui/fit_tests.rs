@@ -108,6 +108,15 @@ fn hub_pages(sim: &Sim, fails: &mut Vec<String>, tag: &str) {
             views.push(("Keys".to_string(), keys));
         }
     }
+    for kind in [sim::ZoneKind::Bedroom, sim::ZoneKind::Office] {
+        let mut view = test_view();
+        view.panel = Some(Panel::Assign);
+        view.pending = Some(stamps::Pending {
+            kind,
+            commands: Vec::new(),
+        });
+        views.push((format!("Assign {kind:?}"), view));
+    }
     for (name, view) in &views {
         let page = panels::side_page(sim, view);
         let reading = view.panel == Some(Panel::History);

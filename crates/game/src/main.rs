@@ -2571,6 +2571,7 @@ mod tests {
             fill: stamps::Fill::default(),
             suggest: suggest::Suggest::default(),
             fix: None,
+            pending: None,
             fix_row: None,
             status: None,
             undo: undo::Undo::default(),
