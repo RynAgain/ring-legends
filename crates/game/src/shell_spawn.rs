@@ -334,6 +334,7 @@ pub(crate) fn setup(
             hints
         },
         fix: None,
+        pending: None,
         fix_row: None,
         status: None,
         undo: undo::Undo::default(),
@@ -638,6 +639,15 @@ pub(crate) fn tray_groups() -> Vec<TrayGroup> {
             });
         }
     }
+    all.push(TrayGroup {
+        name: BuildGroup::Rooms.name(),
+        lone: false,
+        buttons: stamps::STARTER_NAMES
+            .iter()
+            .enumerate()
+            .map(|(i, &name)| (Action::Stamp(crate::suggest::Act::Room(i)), name))
+            .collect(),
+    });
     all
 }
 

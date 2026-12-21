@@ -1089,6 +1089,9 @@ impl World {
                         self.install_mechanism(build.site, kind);
                     }
                 }
+                if !self.planned_roofs.is_empty() {
+                    self.settle_roofs();
+                }
                 self.events.push(Event::Built {
                     at: build.site,
                     piece,

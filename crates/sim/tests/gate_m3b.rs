@@ -545,7 +545,6 @@ mod smoothing_and_clothes {
 
 mod auto_parts {
     use super::*;
-    use std::collections::BTreeMap;
 
     fn at_level(n: i32, level: u8, days: u64) -> World {
         let mut w = colony(n);
@@ -561,14 +560,6 @@ mod auto_parts {
         w.submit(Command::SetAutoLevel { part, level });
         run(&mut w, DAY_TICKS * days);
         w
-    }
-
-    fn logged(w: &World) -> BTreeMap<&'static str, usize> {
-        let mut by = BTreeMap::new();
-        for d in w.auto_log() {
-            *by.entry(d.part.name()).or_insert(0) += 1;
-        }
-        by
     }
 
     #[test]
@@ -660,21 +651,22 @@ mod auto_parts {
             w.submit(Command::SetAutoLevel { part, level: 3 });
         }
         let mut said = 0;
+        let mut parts = std::collections::BTreeSet::new();
         for _ in 0..DAY_TICKS * 40 {
             w.step();
-            said += w
-                .events()
-                .iter()
-                .filter(
-                    |e| matches!(e, sim::Event::AutoDid { text, .. } if text.starts_with("auto: ")),
-                )
-                .count();
+            for e in w.events() {
+                if let sim::Event::AutoDid { text, .. } = e
+                    && let Some(rest) = text.strip_prefix("auto: ")
+                {
+                    said += 1;
+                    parts.insert(rest.split(':').next().unwrap_or("").to_string());
+                }
+            }
         }
         assert!(said > 0);
         assert_eq!(said.min(sim::AUTO_LOG_CAP), w.auto_log().count());
-        let by = logged(&w);
-        for part in ["Layout", "Zones", "Jobs", "Dig", "Housing"] {
-            assert!(by.contains_key(part), "{part} did nothing: {by:?}");
+        for part in ["layout", "zones", "jobs", "dig", "housing"] {
+            assert!(parts.contains(part), "{part} did nothing: {parts:?}");
         }
         assert!(w.auto_pending().is_empty());
     }

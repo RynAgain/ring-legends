@@ -1390,6 +1390,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 at,
                 priority: Priority::new(rng.range_i32(1, 8) as u8),
                 blueprint: rng.chance(0.2),
+                owner: None,
             });
         }
         if tick % 500 == 250 {

@@ -3,9 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use sim::layout::{self, Placement, Target};
-use sim::{Area, Cell, Command, DigKind, DigOrder, Map, Pos, Priority, Stamp, World};
+use sim::{Area, Command, DigKind, DigOrder, Pos, Priority, Stamp, World, ZoneKind};
+#[cfg(test)]
+use sim::{Cell, Map};
 
-const STARTER: [&str; 9] = [
+const STARTER: [&str; 16] = [
     include_str!("../../../assets/stamps/bedroom.txt"),
     include_str!("../../../assets/stamps/bedroom-row.txt"),
     include_str!("../../../assets/stamps/dormitory.txt"),
@@ -15,6 +17,34 @@ const STARTER: [&str; 9] = [
     include_str!("../../../assets/stamps/family-suite.txt"),
     include_str!("../../../assets/stamps/dining-hall.txt"),
     include_str!("../../../assets/stamps/workshop-bay.txt"),
+    include_str!("../../../assets/stamps/guild-hall.txt"),
+    include_str!("../../../assets/stamps/tavern.txt"),
+    include_str!("../../../assets/stamps/temple.txt"),
+    include_str!("../../../assets/stamps/library.txt"),
+    include_str!("../../../assets/stamps/hospital.txt"),
+    include_str!("../../../assets/stamps/barracks.txt"),
+    include_str!("../../../assets/stamps/office.txt"),
+];
+
+/// The built-in stamps' names, in the order of `starter()`, for the Build
+/// tray's Rooms buttons.
+pub const STARTER_NAMES: [&str; 16] = [
+    "Bedroom",
+    "Bedroom row",
+    "Dormitory",
+    "Store room",
+    "Stairwell",
+    "Corridor",
+    "Family suite",
+    "Dining hall",
+    "Workshop bay",
+    "Guild hall",
+    "Tavern",
+    "Temple",
+    "Library",
+    "Hospital",
+    "Barracks",
+    "Office",
 ];
 
 pub fn starter() -> Vec<Stamp> {
@@ -162,17 +192,63 @@ impl Fill {
                 at: copy.at,
                 priority,
                 blueprint,
+                owner: None,
             });
         }
         out
     }
 }
 
+/// Placements held back while the player picks who gets the room they make.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pending {
+    /// The kind of room being given: a bedroom or an office.
+    pub kind: ZoneKind,
+    pub commands: Vec<Command>,
+}
+
+/// The kind of owned room the first placement among `commands` makes, a
+/// bedroom before an office.
+pub fn owned_kind(commands: &[Command]) -> Option<ZoneKind> {
+    let kinds: Vec<ZoneKind> = commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::PlaceStamp { stamp, at, .. } => Some(stamp.zones(*at)),
+            _ => None,
+        })
+        .flatten()
+        .map(|(_, kind)| kind)
+        .collect();
+    [ZoneKind::Bedroom, ZoneKind::Office]
+        .into_iter()
+        .find(|k| kinds.contains(k))
+}
+
+impl Pending {
+    /// The commands with `owner` set on the first placement that makes
+    /// this kind of room.
+    pub fn with_owner(mut self, owner: Option<sim::CitizenId>) -> Vec<Command> {
+        let kind = self.kind;
+        let first = self.commands.iter_mut().find_map(|c| match c {
+            Command::PlaceStamp {
+                stamp, at, owner, ..
+            } if stamp.zones(*at).iter().any(|(_, k)| *k == kind) => Some(owner),
+            _ => None,
+        });
+        if let Some(slot) = first {
+            *slot = owner;
+        }
+        self.commands
+    }
+}
+
 /// Whether the cell can do its work at `p`.
+#[cfg(test)]
 pub fn fits(map: &Map, p: Pos, cell: &Cell) -> bool {
     misfit(map, p, cell).is_none()
 }
 
+#[cfg(test)]
 pub use sim::misfit;
 
 /// How many stamps come built in; the library lists them first.

@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::World;
-use crate::{Area, Pos, Shape, Stamp, misfit};
+use crate::{Area, Pos, Shape, Stamp};
 
 /// The most copies one call returns.
 const MAX_COPIES: usize = 64;
@@ -43,9 +43,10 @@ struct Block {
 impl Block {
     fn of(stamp: &Stamp, at: Pos) -> Block {
         let (w, h, d) = stamp.size();
+        let m = stamp.margin();
         Block {
-            min: at.offset(0, 0, 1 - d),
-            max: at.offset(w - 1, h - 1, 0),
+            min: at.offset(-m, -m, 1 - d),
+            max: at.offset(w - 1 + m, h - 1 + m, 0),
         }
     }
 
@@ -167,9 +168,7 @@ impl World {
                 && !self.job_at.contains_key(&p)
         };
         Area::new(block.min, block.max).positions().all(free)
-            && stamp
-                .place(at)
-                .all(|(p, cell)| misfit(&self.map, p, &cell).is_none())
+            && self.plan_stamp(stamp, at).refused().is_empty()
     }
 
     /// The tiles to dig so each door of the stamp (or, with no door, some
@@ -184,10 +183,12 @@ impl World {
         regions: &BTreeSet<u32>,
     ) -> Option<Vec<Pos>> {
         let own = Block::of(stamp, at);
-        let mut doors: Vec<Pos> = stamp
-            .place(at)
+        let plan = self.plan_stamp_steps(stamp, at);
+        let mut doors: Vec<Pos> = plan
+            .steps()
+            .iter()
             .filter(|(p, c)| c.door && p.z == at.z)
-            .map(|(p, _)| p)
+            .map(|&(p, _)| p)
             .collect();
         let each = !doors.is_empty();
         if !each {
@@ -209,9 +210,11 @@ impl World {
                 out.extend(self.path_to_colony(&starts, &blocked, dug, search, regions)?);
             }
         } else {
+            let foot: BTreeSet<Pos> = stamp.place(at).map(|(p, _)| p).collect();
+            let outside = |p: Pos| foot.contains(&p) || blocks.iter().any(|b| b.contains(p));
             let starts: Vec<Pos> = doors
                 .iter()
-                .flat_map(|&d| self.exits(d, &blocked))
+                .flat_map(|&d| self.exits(d, &outside))
                 .collect();
             out = self.path_to_colony(&starts, &blocked, dug, search, regions)?;
         }

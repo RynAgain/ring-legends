@@ -9,6 +9,8 @@ use crate::*;
 pub(crate) enum Mode {
     /// A drag, a brush stroke or a box select in progress.
     Drag,
+    /// Choosing who gets a placed stamp's room.
+    Assign,
     /// The fill-area plan.
     Fill,
     /// A fix being previewed.
@@ -43,6 +45,10 @@ impl View {
                     || self.painted.is_some()
                     || self.roles.box_start.is_some(),
             ),
+            (
+                Mode::Assign,
+                self.pending.is_some() && self.panel == Some(Panel::Assign),
+            ),
             (Mode::Fill, self.fill.area.is_some()),
             (Mode::Fix, self.fix.is_some()),
             (Mode::Menu, self.menu),
@@ -74,6 +80,10 @@ impl View {
                 self.drag_start = None;
                 self.painted = None;
                 self.roles.box_start = None;
+            }
+            Mode::Assign => {
+                self.pending = None;
+                self.panel = None;
             }
             Mode::Fill => self.fill.clear(),
             Mode::Fix => self.fix = None,

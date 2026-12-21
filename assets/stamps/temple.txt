@@ -1,0 +1,15 @@
+stamp Temple
+level 0
+mmmmm
+mmmmm
+mmmmm
+mmmmm
+mmmmm
+rooms 0
+ttttt
+ttttt
+ttttt
+ttttt
+ttttt
+pieces 0
+2 2 OfferingPlace

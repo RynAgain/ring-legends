@@ -42,6 +42,8 @@ pub(crate) enum Panel {
     Spells,
     /// The stamp library: list, rename, delete and where the files are.
     Stamps,
+    /// Who gets the bedroom or office a stamp just placed makes.
+    Assign,
 }
 
 /// Units one press changes a standing order by.
@@ -457,6 +459,8 @@ pub(crate) enum Action {
     /// A row on a bedroom's page: gives that room to the citizen, or
     /// frees it.
     GiveRoom(sim::ZoneId, Option<CitizenId>),
+    /// Who owns the room of the stamp waiting to be placed; none leaves it to Housing.
+    StampOwner(Option<CitizenId>),
     /// A row on a library page, or the book lying on a clicked tile: opens
     /// the book to read.
     OpenBook(sim::BookId),
@@ -791,10 +795,13 @@ pub(crate) fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
             return;
         }
         Action::FillAccept => {
-            for command in view.fill.commands(view.priority, view.blueprint) {
-                sim.world.submit(command);
-            }
+            let commands = view.fill.commands(view.priority, view.blueprint);
             view.fill.clear();
+            view.place_stamps(&mut sim.world, commands);
+            return;
+        }
+        Action::StampOwner(owner) => {
+            view.assign_stamp(&mut sim.world, owner);
             return;
         }
         Action::FixAccept => {

@@ -200,6 +200,21 @@ impl Stamp {
         &self.name
     }
 
+    /// Whether the stamp makes a room: it names a zone, a stockpile or
+    /// furniture, so it wants walls, a door and a roof where there is none.
+    pub fn is_room(&self) -> bool {
+        self.cells
+            .iter()
+            .any(|c| c.zone.is_some() || c.stockpile || c.furniture.is_some())
+    }
+
+    /// Tiles of outline a placement adds around the stamp on each side: one
+    /// for a room that spells no wall or door itself, else none.
+    pub fn margin(&self) -> i32 {
+        let spelled = self.cells.iter().any(|c| c.wall || c.door);
+        i32::from(self.is_room() && !spelled)
+    }
+
     pub fn cells(&self) -> &[Cell] {
         &self.cells
     }
@@ -558,7 +573,7 @@ fn cell_char(dig: Option<DigKind>, stockpile: bool) -> u8 {
     }
 }
 
-const ROOM_CHARS: [(Option<ZoneKind>, u8); 16] = [
+const ROOM_CHARS: [(Option<ZoneKind>, u8); 17] = [
     (None, b'x'),
     (Some(ZoneKind::Bedroom), b'b'),
     (Some(ZoneKind::Dormitory), b'd'),
@@ -568,6 +583,7 @@ const ROOM_CHARS: [(Option<ZoneKind>, u8); 16] = [
     (Some(ZoneKind::Tavern), b'v'),
     (Some(ZoneKind::Jail), b'j'),
     (Some(ZoneKind::Guildhall), b'g'),
+    (Some(ZoneKind::Library), b'l'),
     (Some(ZoneKind::Vault), b'k'),
     (Some(ZoneKind::Tomb), b'z'),
     (Some(ZoneKind::Office), b'o'),

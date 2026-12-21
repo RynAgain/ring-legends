@@ -2,7 +2,8 @@
 
 use super::World;
 use crate::{
-    Area, Cell, DigKind, DigOrder, Furniture, MechKind, Piece, Pos, Priority, Shape, Stamp,
+    Area, Cell, CitizenId, DigKind, DigOrder, Furniture, MechKind, Piece, Pos, Priority, Shape,
+    Stamp, ZoneKind,
 };
 
 /// What a cell builds, in the order to try: a door or wall, else the
@@ -26,74 +27,124 @@ fn bench_kind(choices: &[Piece]) -> Option<crate::WorkshopKind> {
 }
 
 impl World {
+    /// Roof tiles waiting for a wall to hold them.
+    pub fn planned_roofs(&self) -> &std::collections::BTreeSet<Pos> {
+        &self.planned_roofs
+    }
+
     /// Stockpile tiles waiting for their dig to finish.
     pub fn planned_stockpile(&self) -> &std::collections::BTreeSet<Pos> {
         &self.planned_stockpile
     }
 
+    /// Places the stamp as [`plan_stamp`](Self::plan_stamp) works it out.
+    /// `owner` is given the first bedroom or office the stamp makes, if
+    /// they are still here.
     pub(super) fn place_stamp(
         &mut self,
         stamp: &Stamp,
         at: Pos,
         priority: Priority,
         blueprint: bool,
+        owner: Option<CitizenId>,
     ) {
-        for (p, cell) in stamp.place(at) {
-            if let Some(kind) = cell.dig
-                && self.map.get(p).is_some()
-            {
+        let plan = self.plan_stamp(stamp, at);
+        let steps = plan.steps();
+        for (p, cell) in steps {
+            if let Some(kind) = cell.dig {
                 self.add_job(
-                    p,
+                    *p,
                     DigOrder::new(kind).priority(priority).blueprint(blueprint),
                 );
             }
         }
-        for (p, cell) in stamp.place(at) {
+        for (p, cell) in steps {
             if !cell.stockpile {
                 continue;
             }
             let ready = self
                 .map
-                .get(p)
+                .get(*p)
                 .is_some_and(|t| t.walkable() && t.revealed() && !t.designated());
             if ready {
-                self.set_stockpile(Area::single(p), true);
-            } else if self.job_at.contains_key(&p) && self.planned_stockpile.insert(p) {
+                self.set_stockpile(Area::single(*p), true);
+            } else if self.job_at.contains_key(p) && self.planned_stockpile.insert(*p) {
                 self.goods_version += 1;
             }
         }
-        for (p, cell) in stamp.place(at) {
-            let choices = cell_pieces(&cell);
+        for (p, cell) in steps {
+            let choices = cell_pieces(cell);
             if !choices.is_empty() {
-                self.plan_pieces(p, choices);
+                self.plan_pieces(*p, choices);
             }
         }
-        for (p, cell) in stamp.place(at) {
+        for (p, cell) in steps {
             if cell.replace {
-                self.plan_replace(Area::single(p));
+                self.plan_replace(Area::single(*p));
             }
         }
-        self.plan_floors(stamp.place(at).filter(|(_, c)| c.floor).map(|(p, _)| p));
-        for (p, cell) in stamp.place(at) {
+        self.plan_floors(steps.iter().filter(|(_, c)| c.floor).map(|(p, _)| *p));
+        for (p, cell) in steps {
             if cell.smooth {
-                if self.job_at.contains_key(&p) {
-                    self.planned_smooth.insert(p);
+                if self.job_at.contains_key(p) {
+                    self.planned_smooth.insert(*p);
                 } else {
-                    self.mark_smooth(Area::single(p), true);
+                    self.mark_smooth(Area::single(*p), true);
                 }
             }
         }
-        for (p, cell) in stamp.place(at) {
+        for (p, cell) in steps {
             if cell.engrave {
-                if self.job_at.contains_key(&p) {
-                    self.planned_engrave.insert(p);
+                if self.job_at.contains_key(p) {
+                    self.planned_engrave.insert(*p);
                 } else {
-                    self.mark_engrave(Area::single(p), true);
+                    self.mark_engrave(Area::single(*p), true);
                 }
             }
         }
+        self.planned_roofs.extend(plan.roofs().iter().copied());
+        self.settle_roofs();
         for (area, kind) in stamp.zones(at) {
             self.set_zone(area, Some(kind));
+        }
+        self.give_stamp_room(stamp, at, owner);
+    }
+
+    /// Hands the first bedroom or office the stamp made to `owner`. A
+    /// citizen who is gone leaves it to the housing policy.
+    fn give_stamp_room(&mut self, stamp: &Stamp, at: Pos, owner: Option<CitizenId>) {
+        let Some(owner) = owner.filter(|&c| self.citizens.contains(c)) else {
+            return;
+        };
+        let room = stamp
+            .zones(at)
+            .into_iter()
+            .filter(|(_, kind)| matches!(kind, ZoneKind::Bedroom | ZoneKind::Office))
+            .find_map(|(area, _)| self.zone_at(area.min()).map(|(id, _)| id));
+        if let Some(room) = room {
+            self.assign_bedroom(room, Some(owner));
+        }
+    }
+
+    /// Roofs of placed stamps wait for a wall or floor to hold them up;
+    /// this sites each that one now does, and those beside it in turn.
+    pub(super) fn settle_roofs(&mut self) {
+        loop {
+            let open: Vec<Pos> = self
+                .planned_roofs
+                .iter()
+                .copied()
+                .filter(|&p| self.map.get(p).is_some_and(|t| t.shape() == Shape::Open))
+                .collect();
+            self.planned_roofs.retain(|p| open.contains(p));
+            let ready: Vec<Pos> = open.into_iter().filter(|&p| self.floor_held(p)).collect();
+            if ready.is_empty() {
+                return;
+            }
+            for p in ready {
+                self.planned_roofs.remove(&p);
+                self.add_site(p, Piece::Floor);
+            }
         }
     }
 

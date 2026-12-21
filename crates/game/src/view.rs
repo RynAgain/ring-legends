@@ -70,6 +70,8 @@ pub(crate) struct View {
     pub(crate) fill: stamps::Fill,
     /// The fix the player is looking at, until Accept or Cancel.
     pub(crate) fix: Option<planner::FixPreview>,
+    /// A stamp's placements held back until the player says who gets its room.
+    pub(crate) pending: Option<stamps::Pending>,
     /// The Needs row to mark, from the Fix a click came from.
     pub(crate) fix_row: Option<alerts::FixKind>,
     /// Result of the last capture, shown until the tool changes.
@@ -533,6 +535,7 @@ impl View {
             | Action::FewerKept
             | Action::NextRecipe
             | Action::GiveRoom(..)
+            | Action::StampOwner(_)
             | Action::History(_)
             | Action::OpenSubject(_)
             | Action::TakeBook(_)
@@ -943,6 +946,35 @@ impl View {
         }
     }
 
+    /// Places the stamps now, or holds them while the player picks who gets
+    /// the bedroom or office they make.
+    pub(crate) fn place_stamps(&mut self, world: &mut World, commands: Vec<Command>) {
+        match stamps::owned_kind(&commands) {
+            Some(kind) => {
+                self.pending = Some(stamps::Pending { kind, commands });
+                self.panel = Some(Panel::Assign);
+            }
+            None => {
+                for command in commands {
+                    world.submit(command);
+                }
+            }
+        }
+    }
+
+    /// Places the held stamps, the first room going to `owner`; none
+    /// leaves it to Housing.
+    pub(crate) fn assign_stamp(&mut self, world: &mut World, owner: Option<CitizenId>) {
+        if let Some(pending) = self.pending.take() {
+            for command in pending.with_owner(owner) {
+                world.submit(command);
+            }
+        }
+        if self.panel == Some(Panel::Assign) {
+            self.panel = None;
+        }
+    }
+
     pub(crate) fn current_stamp(&self) -> Option<&Stamp> {
         self.stamps.get(self.stamp)
     }
@@ -959,6 +991,7 @@ impl View {
                 at,
                 priority: self.priority,
                 blueprint: self.blueprint,
+                owner: None,
             })
             .collect()
     }
@@ -1025,6 +1058,14 @@ impl View {
                     && self.in_build_view(t)
             }
             Action::MoreShops => self.category == Some(Category::Build) && !self.narrowed(),
+            Action::Stamp(crate::suggest::Act::Room(i)) => {
+                self.category == Some(Category::Build)
+                    && self.build_group.is_none_or(|g| g == BuildGroup::Rooms)
+                    && stamps::STARTER_NAMES.get(i).is_some_and(|name| {
+                        name.to_lowercase()
+                            .contains(&self.find_text().trim().to_lowercase())
+                    })
+            }
             Action::BuildGroup(_) | Action::Edit(Field::BuildFind) => {
                 self.category == Some(Category::Build)
             }
@@ -1090,6 +1131,9 @@ impl View {
             Action::Menu => self.menu,
             Action::MoreShops => self.more_shops,
             Action::BuildGroup(group) => self.build_group == group,
+            Action::Stamp(crate::suggest::Act::Room(i)) => {
+                self.tool == Tool::Stamp && self.stamp == i
+            }
             Action::ToggleDebug => self.debug,
             Action::Back
             | Action::Reclaim
@@ -1185,6 +1229,7 @@ impl View {
             | Action::Terms(..)
             | Action::Shop(..)
             | Action::GiveRoom(..)
+            | Action::StampOwner(_)
             | Action::OpenBook(_)
             | Action::History(_)
             | Action::OpenSubject(_)

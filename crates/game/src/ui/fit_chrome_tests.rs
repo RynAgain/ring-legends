@@ -365,7 +365,7 @@ fn the_hover_box_fits_its_words_in_the_height_it_is_given() {
                 layout.hover.h + layout.hub.h + ui::shell::MARGIN,
             );
         }
-        let status = hud::status_text(&view);
+        let status = hud::status_text(&sim.world, &view);
         let h = hover_height(&[status], 14.0, layout.hover.w);
         fails.down("hover box status", &at, h, layout.hover.h + layout.hub.h);
     }

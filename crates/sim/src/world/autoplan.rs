@@ -131,7 +131,7 @@ impl World {
 
     /// Whether water, magma, a cavern or the deep floor lies within the
     /// gap of `p`, or `p` itself seeps.
-    fn near_hazard(&self, p: Pos) -> bool {
+    pub(super) fn near_hazard(&self, p: Pos) -> bool {
         if self.map.get(p).is_none_or(|t| t.aquifer() != Aquifer::None) {
             return true;
         }
@@ -347,6 +347,7 @@ fn layout_proposal(stamp: &Stamp, why: &str, site: Placement) -> Proposal {
         at: site.at,
         priority: Priority::DEFAULT,
         blueprint: false,
+        owner: None,
     });
     let mut undo: Vec<Command> = site
         .corridor
