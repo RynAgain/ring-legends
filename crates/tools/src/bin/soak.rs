@@ -28,6 +28,10 @@
 //! sent at it. It fails if the siege stalls (its state must change at
 //! least once a day) or any invariant breaks, and reports the ways the
 //! army tried and how it ended; use `--ticks 700000` or so.
+//! `--fort-stress true` runs the Full auto preset from a real embark (`--founders`,
+//! default 7; `--bare true` leaves out the pick, axe and building-goods kit; `--depth` chunks deep, default 4; `--years`, default 3) and logs
+//! one CSV row a month. It fails if the fort dies, stalls for a year or breaks
+//! the 07 tick limits. See 07 "Fort stress".
 //! `--mechanisms true` places levers, bridges, spike traps and piston walls
 //! (reach, facing and safety set at random), links and
 //! pulls them every so often; a bridge that cannot finish rising or a
@@ -51,6 +55,9 @@
 //! joined by stairwells dug through rock, with work on every level. It
 //! reports tiles visited per path search (mean, p99, max) and the slowest
 //! tick on which a stairwell tile was dug out, against the p99 tick.
+
+#[path = "soak/fort_stress.rs"]
+mod fort_stress;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -104,6 +111,12 @@ struct Args {
     cpu_time: bool,
     /// Runs the 07 checks and prints each against its target.
     perf: bool,
+    /// The fort stress: Full auto from a real embark, for `years`.
+    fort_stress: bool,
+    founders: u32,
+    years: u64,
+    /// The fort stress embarks with the default supplies only: no tools.
+    bare: bool,
 }
 
 /// A tick's start, in wall time or in this thread's CPU time.
@@ -237,6 +250,10 @@ fn base_args() -> Args {
         auto_fort: false,
         cpu_time: false,
         perf: false,
+        fort_stress: false,
+        founders: 7,
+        years: 3,
+        bare: false,
     }
 }
 
@@ -279,6 +296,10 @@ fn parse_args() -> Result<Args, String> {
             "--auto-fort" => args.auto_fort = value.parse().map_err(|_| bad())?,
             "--perf" => args.perf = value.parse().map_err(|_| bad())?,
             "--cpu-time" => args.cpu_time = value.parse().map_err(|_| bad())?,
+            "--fort-stress" => args.fort_stress = value.parse().map_err(|_| bad())?,
+            "--founders" => args.founders = value.parse().map_err(|_| bad())?,
+            "--bare" => args.bare = value.parse().map_err(|_| bad())?,
+            "--years" => args.years = value.parse().map_err(|_| bad())?,
             "--tall-fort" => args.tall_fort = value.parse().map_err(|_| bad())?,
             _ => return Err(format!("unknown flag {flag}")),
         }
@@ -1850,6 +1871,37 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
     })
 }
 
+/// Runs the fort stress over the seeds, prints the table, writes the CSV
+/// (`--csv DIR` gets `fort_stress.csv`) and fails if any seed failed.
+fn fort_stress_main(args: &Args) -> ExitCode {
+    let mut csv = String::from(fort_stress::CSV_HEADER);
+    let mut outcomes = Vec::new();
+    for seed in args.first_seed..args.first_seed + args.seeds {
+        let out = fort_stress::run(seed, args);
+        out.rows.iter().for_each(|r| csv.push_str(&r.csv()));
+        outcomes.push(out);
+    }
+    print!("{}", fort_stress::summary(&outcomes, args));
+    eprintln!(
+        "peak memory {:.0} MB",
+        peak_rss_bytes() as f64 / (1024.0 * 1024.0)
+    );
+    let mut failed = outcomes.iter().any(|o| o.failure.is_some());
+    if let Some(dir) = &args.csv {
+        let written = std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(dir.join("fort_stress.csv"), &csv));
+        if let Err(e) = written {
+            eprintln!("could not write CSV to {}: {e}", dir.display());
+            failed = true;
+        }
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
 /// Ticks per second the game runs at 1x speed, and the speed-up asked of
 /// max speed (07).
 const BASE_TICKS_PER_SECOND: f64 = 10.0;
@@ -2024,7 +2076,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--tailor true] [--auto-fort true] [--cpu-time true] [--perf true] [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--tailor true] [--auto-fort true] [--cpu-time true] [--perf true] [--fort-stress true [--founders N] [--years N] [--depth N] [--bare true]] [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }
@@ -2034,6 +2086,9 @@ fn main() -> ExitCode {
     }
     if args.perf {
         return perf(&args);
+    }
+    if args.fort_stress {
+        return fort_stress_main(&args);
     }
     println!(
         "seed      dug   hauled      met   died  rooms  built  crafts  felled  killed  tamed  born  arrived  sunroot  dimcap  meals  brew  cured  items  stored  trees  below  open_jobs   p50_us   p99_us   max_us  hash"
