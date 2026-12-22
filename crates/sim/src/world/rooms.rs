@@ -208,7 +208,56 @@ pub type ZoneId = Id<Zone>;
 /// is [`super::REST_PER_TICK`].
 pub const BED_REST_PER_TICK: u16 = 20;
 
+/// What a room is missing to do its work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZoneNeed {
+    /// No bed stands in it, so nobody can sleep or be treated there, and
+    /// housing gives a bedroom to nobody.
+    Bed,
+    /// Nobody owns it: housing gives a bedroom to a citizen once it has a
+    /// bed, and an office goes to a post holder.
+    Owner,
+}
+
+impl ZoneNeed {
+    pub fn text(self) -> &'static str {
+        match self {
+            ZoneNeed::Bed => "Needs a bed inside it",
+            ZoneNeed::Owner => "Has no owner yet",
+        }
+    }
+}
+
 impl World {
+    /// Beds standing on the tiles of `area`.
+    pub fn beds_in(&self, area: Area) -> usize {
+        self.furniture
+            .iter()
+            .filter(|&(&p, &f)| f == Furniture::Bed && area.contains(p))
+            .count()
+    }
+
+    /// What zone `id` lacks to work, by the rules the housing, sleep and
+    /// needs code use.
+    pub fn zone_needs(&self, id: ZoneId) -> Vec<ZoneNeed> {
+        let Some(z) = self.zones.get(id) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let bed = matches!(
+            z.kind,
+            ZoneKind::Bedroom | ZoneKind::Dormitory | ZoneKind::Hospital
+        );
+        if bed && self.beds_in(z.area) == 0 {
+            out.push(ZoneNeed::Bed);
+        }
+        let owned = matches!(z.kind, ZoneKind::Bedroom | ZoneKind::Office);
+        if owned && z.owner.is_none() {
+            out.push(ZoneNeed::Owner);
+        }
+        out
+    }
+
     pub fn furniture(&self) -> &BTreeMap<Pos, Furniture> {
         &self.furniture
     }
@@ -536,5 +585,32 @@ mod tests {
         }
         assert_eq!(w.furniture.get(&at(0)), Some(&Furniture::Chair));
         assert_eq!(w.furniture.get(&at(5)), None, "under the planned bench");
+    }
+
+    #[test]
+    fn a_room_lacks_a_bed_and_an_owner_until_it_has_them() {
+        use crate::world::testkit::{Z, citizen, hall};
+        use crate::{Area, Command};
+        let mut w = hall();
+        let at = Pos::new(4, 4, Z);
+        let room = |w: &mut World, kind| {
+            w.submit(Command::SetZone {
+                area: Area::single(at),
+                zone: Some(kind),
+            });
+            w.apply_pending();
+            w.zone_at(at).unwrap().0
+        };
+        let id = room(&mut w, ZoneKind::Bedroom);
+        assert_eq!(w.zone_needs(id), [ZoneNeed::Bed, ZoneNeed::Owner]);
+        w.furniture.insert(at, Furniture::Bed);
+        assert_eq!(w.beds_in(Area::single(at)), 1);
+        assert_eq!(w.zone_needs(id), [ZoneNeed::Owner]);
+        let c = citizen(&mut w, 1, 1);
+        w.zones.get_mut(id).unwrap().owner = Some(c);
+        assert!(w.zone_needs(id).is_empty());
+        w.zones.get_mut(id).unwrap().kind = ZoneKind::Tavern;
+        w.furniture.remove(&at);
+        assert!(w.zone_needs(id).is_empty());
     }
 }

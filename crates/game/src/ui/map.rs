@@ -340,7 +340,7 @@ pub(crate) fn footprint(world: &World, view: &View) -> Option<(Pos, Pos)> {
             (at.offset(-hx, -hy, 0), at.offset(hx, hy, 0))
         }
         Lever(p) | Piston(p) | Gate(p) | Sink(p) | Engine(p) | Power(p) => one(p)?,
-        Bedroom(id) | Library(id) | Warehouse(id) => zone(id)?,
+        Bedroom(id) | Library(id) | Warehouse(id) | Zone(id) => zone(id)?,
         Book(_) => return None,
     };
     (a.z == view.z).then_some((a, b))

@@ -860,22 +860,12 @@ impl View {
         {
             Some(hud::SitePage::Book(book))
         } else {
-            world
-                .zone_at(at)
-                .filter(|(_, z)| {
-                    matches!(
-                        z.kind,
-                        ZoneKind::Bedroom
-                            | ZoneKind::Office
-                            | ZoneKind::Library
-                            | ZoneKind::Warehouse
-                    )
-                })
-                .map(|(id, z)| match z.kind {
-                    ZoneKind::Library => hud::SitePage::Library(id),
-                    ZoneKind::Warehouse => hud::SitePage::Warehouse(id),
-                    _ => hud::SitePage::Bedroom(id),
-                })
+            world.zone_at(at).map(|(id, z)| match z.kind {
+                ZoneKind::Library => hud::SitePage::Library(id),
+                ZoneKind::Warehouse => hud::SitePage::Warehouse(id),
+                ZoneKind::Bedroom | ZoneKind::Office => hud::SitePage::Bedroom(id),
+                _ => hud::SitePage::Zone(id),
+            })
         };
         None
     }
@@ -989,6 +979,7 @@ impl View {
                 .zones()
                 .get(zone)
                 .is_some_and(|z| matches!(z.kind, ZoneKind::Bedroom | ZoneKind::Office)),
+            Some(hud::SitePage::Zone(zone)) => world.zones().get(zone).is_some(),
             Some(hud::SitePage::Library(zone)) => world
                 .zones()
                 .get(zone)

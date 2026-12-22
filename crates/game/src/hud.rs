@@ -1219,6 +1219,8 @@ pub(crate) enum SitePage {
     Bedroom(sim::ZoneId),
     Library(sim::ZoneId),
     Warehouse(sim::ZoneId),
+    /// Any other room zone: what it is and what it lacks.
+    Zone(sim::ZoneId),
     Book(sim::BookId),
 }
 
@@ -1439,7 +1441,7 @@ pub(crate) fn rank_line(world: &World) -> String {
     )
 }
 
-fn room_word(kind: sim::ZoneKind) -> &'static str {
+pub(crate) fn room_word(kind: sim::ZoneKind) -> &'static str {
     match kind {
         sim::ZoneKind::Bedroom => "bedroom",
         sim::ZoneKind::Dormitory => "dormitory",

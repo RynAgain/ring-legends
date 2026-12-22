@@ -69,6 +69,7 @@ pub(crate) fn site_page_rows(world: &World, view: &View, page: hud::SitePage) ->
         hud::SitePage::Power(at) => power_page(world, at),
         hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
         hud::SitePage::Library(zone) => library_page(world, zone),
+        hud::SitePage::Zone(zone) => zone_page(world, zone),
         hud::SitePage::Warehouse(zone) => warehouse_page(world, zone),
         hud::SitePage::Book(book) => book_page(world, book),
     };
@@ -927,6 +928,30 @@ fn title_of(kind: WorkshopKind) -> String {
         .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
+/// A line for each thing the room still needs, from the sim's rules.
+fn need_lines(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
+    world
+        .zone_needs(zone)
+        .into_iter()
+        .map(|n| (None, n.text().to_string()))
+        .collect()
+}
+
+/// A room with no page of its own: its kind, size and what it lacks.
+fn zone_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
+    let Some(room) = world.zones().get(zone) else {
+        return Vec::new();
+    };
+    let mut lines = vec![(None, capital(hud::room_word(room.kind)))];
+    lines.push((None, format!("{} tiles", room.area.positions().count())));
+    let beds = world.beds_in(room.area);
+    if beds > 0 {
+        lines.push((None, format!("Beds: {beds}")));
+    }
+    lines.extend(need_lines(world, zone));
+    lines
+}
+
 fn bedroom_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     let Some(room) = world
         .zones()
@@ -938,6 +963,7 @@ fn bedroom_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     let office = room.kind == ZoneKind::Office;
     let title = if office { "Office" } else { "Bedroom" };
     let mut lines = vec![(None, title.to_string())];
+    lines.extend(need_lines(world, zone));
     match room.owner {
         Some(owner) => {
             let by_hand = if room.locked { ", given by hand" } else { "" };

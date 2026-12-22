@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use super::craft::WorkshopKind;
 use super::haul::STOCKPILE_CAPACITY;
 use super::needs::Need;
-use super::{Furniture, World, ZoneKind};
+use super::{World, ZoneKind};
 use crate::{LifeStage, Pos};
 
 /// Days the log keeps.
@@ -248,11 +248,7 @@ impl World {
     }
 
     pub(super) fn beds_row(&self) -> BedsRow {
-        let has_bed = |z: &super::Zone| {
-            self.furniture
-                .iter()
-                .any(|(&p, &f)| f == Furniture::Bed && z.area.contains(p))
-        };
+        let has_bed = |z: &super::Zone| self.beds_in(z.area) > 0;
         let mut row = BedsRow {
             bedrooms_owned: 0,
             bedrooms_free: 0,
@@ -274,11 +270,7 @@ impl World {
                     }
                 }
                 ZoneKind::Dormitory => {
-                    row.dorm_beds += self
-                        .furniture
-                        .iter()
-                        .filter(|&(&p, &f)| f == Furniture::Bed && z.area.contains(p))
-                        .count();
+                    row.dorm_beds += self.beds_in(z.area);
                 }
                 _ => {}
             }

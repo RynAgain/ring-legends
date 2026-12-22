@@ -223,7 +223,7 @@ pub use pump::{
 pub use ring::{RingMark, RingWish, TheOne, WornStage};
 pub use ring_world::{GIVE_STANDING, REFUSE_STANDING, RING_DEMAND_DAYS, RingDemand, RingWord};
 pub use roles::{MAX_ROLES, Role, RoleId};
-pub use rooms::{BED_REST_PER_TICK, Furniture, WAREHOUSE_TILES, Zone, ZoneId, ZoneKind};
+pub use rooms::{BED_REST_PER_TICK, Furniture, WAREHOUSE_TILES, Zone, ZoneId, ZoneKind, ZoneNeed};
 pub use smooth::{SMOOTH_TICKS, Smooth};
 pub use spells::TEACH_PERIOD;
 pub use squads::{

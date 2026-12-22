@@ -4481,6 +4481,38 @@ mod tests {
     }
 
     #[test]
+    fn a_bedroom_page_says_what_it_needs_and_other_rooms_open_a_page() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let start = sim.world.citizens().iter().next().unwrap().1.pos;
+        let at = start.offset(3, 3, 0);
+        for (kind, y) in [(ZoneKind::Bedroom, 3), (ZoneKind::Dormitory, 6)] {
+            sim.world.submit(Command::SetZone {
+                area: Area::single(start.offset(3, y, 0)),
+                zone: Some(kind),
+            });
+        }
+        sim.world.apply_pending();
+        view.hover = Some(at);
+        view.click_site(&sim.world);
+        let lines: Vec<String> = side_lines(&sim, &view).into_iter().map(|l| l.1).collect();
+        assert!(
+            lines.contains(&"Needs a bed inside it".to_string()),
+            "{lines:?}"
+        );
+        assert!(lines.contains(&"Has no owner yet".to_string()), "{lines:?}");
+        view.hover = Some(start.offset(3, 6, 0));
+        view.click_site(&sim.world);
+        assert!(matches!(view.site_page, Some(hud::SitePage::Zone(_))));
+        let lines: Vec<String> = side_lines(&sim, &view).into_iter().map(|l| l.1).collect();
+        assert_eq!(lines[0], "Dormitory");
+        assert!(
+            lines.contains(&"Needs a bed inside it".to_string()),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
     fn a_page_closes_when_its_workshop_is_gone() {
         let mut sim = world_sim();
         let mut view = test_view();
