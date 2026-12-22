@@ -9,12 +9,17 @@ const BED: Piece = Piece::Furniture(Furniture::Bed);
 /// row, food and drink in the corners, and `stone` single units of stone
 /// along the top row.
 fn room(citizens: i32, stone: i32) -> World {
+    room_with(citizens, stone, |_| {})
+}
+
+fn room_with(citizens: i32, stone: i32, shape: impl FnOnce(&mut Map)) -> World {
     let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
     for y in 0..5 {
         for x in 0..8 {
             map.set(Pos::new(x, y, 5), Tile::new(material::STONE, Shape::Floor));
         }
     }
+    shape(&mut map);
     map.reveal_from([Pos::new(0, 0, 5)]);
     let mut w = World::new(map);
     for x in 0..citizens {
@@ -410,4 +415,82 @@ fn loose_blocks_and_metal_do_not_make_a_bed() {
     assert_eq!(w.sites()[&SITE].brought(), 0);
     assert_eq!(on_ground(&w, material::BLOCK), 3);
     assert_eq!(on_ground(&w, material::METAL), 3);
+}
+
+fn deconstruct(w: &mut World, at: Pos) {
+    w.submit(Command::Designate {
+        area: Area::single(at),
+        order: DigOrder::new(DigKind::Deconstruct),
+    });
+    w.apply_pending();
+}
+
+#[test]
+fn a_built_wall_comes_down_to_floor_and_drops_its_block() {
+    let mut w = room_with(1, 0, |m| {
+        m.set(
+            SITE,
+            Tile::new(material::BLOCK, Shape::Wall).with_built(true),
+        )
+    });
+    deconstruct(&mut w, SITE);
+    assert!(w.map().get(SITE).unwrap().designated());
+    run(&mut w, 3000, |w| {
+        w.map().get(SITE).unwrap().shape() == Shape::Floor
+    });
+    assert_eq!(w.map().get(SITE).unwrap().shape(), Shape::Floor);
+    assert_eq!(on_ground(&w, material::BLOCK), 1);
+    assert_eq!(
+        on_ground(&w, material::STONE),
+        0,
+        "it was dug, not taken down"
+    );
+}
+
+#[test]
+fn natural_rock_cannot_be_deconstructed() {
+    let rock = Pos::new(8, 2, 5);
+    let mut w = room(1, 0);
+    deconstruct(&mut w, rock);
+    assert!(!w.map().get(rock).unwrap().designated());
+    run(&mut w, 500, |_| false);
+    assert_eq!(w.map().get(rock).unwrap().shape(), Shape::Wall);
+}
+
+#[test]
+fn a_bed_is_taken_down_and_leaves_the_floor() {
+    let mut w = room(1, 0);
+    bed_item(&mut w, Pos::new(0, 4, 5), material::STONE);
+    plan_bed(&mut w, SITE);
+    run(&mut w, 3000, |w| !w.furniture().is_empty());
+    assert_eq!(w.furniture().get(&SITE), Some(&Furniture::Bed));
+    deconstruct(&mut w, SITE);
+    run(&mut w, 3000, |w| w.furniture().is_empty());
+    assert!(w.furniture().is_empty(), "the bed is still up");
+    assert_eq!(w.map().get(SITE).unwrap().shape(), Shape::Floor);
+    assert_eq!(beds_lying(&w), 1, "the bed item came back");
+    assert_eq!(
+        on_ground(&w, material::STONE),
+        0,
+        "the bed was duplicated as stone"
+    );
+}
+
+#[test]
+fn a_workshop_made_of_parts_gives_its_parts_back() {
+    let mut w = room(1, 4);
+    goods(&mut w, Pos::new(6, 4, 5), material::METAL, 3);
+    w.submit(Command::PlanFurniture {
+        area: Area::single(SITE),
+        furniture: Furniture::Workshop(WorkshopKind::Stonecutter),
+    });
+    run(&mut w, 4_000, |w| w.workshops().contains_key(&SITE));
+    assert!(w.workshops().contains_key(&SITE));
+    assert_eq!(on_ground(&w, material::METAL), 2);
+    assert_eq!(on_ground(&w, material::STONE), 2);
+    deconstruct(&mut w, SITE);
+    run(&mut w, 3000, |w| w.workshops().is_empty());
+    assert!(w.workshops().is_empty(), "the workshop is still up");
+    assert_eq!(on_ground(&w, material::METAL), 3);
+    assert_eq!(on_ground(&w, material::STONE), 4);
 }

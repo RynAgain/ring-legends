@@ -8,9 +8,12 @@
 //! one that did, stays active for the next pass; one that settled sleeps and
 //! costs nothing. Every `WAKE_PERIOD` ticks every wet tile is woken once,
 //! so water finds a way round a wall that was dug or a floor that was made.
-//! Magma works a limited number of tiles a pass. It is woken when a dig opens a wall beside it, and once on load, since
+//! Magma works a limited number of tiles a pass. It is woken when a dig
+//! opens a wall beside it, and once when the world first runs, since
 //! a whole sea waking every few hundred ticks would cost too much. The
-//! active lists are caches: a loaded game wakes every wet and magma tile.
+//! active lists are saved, since which tiles are awake decides where water
+//! goes next: a river intake keeps water moving, so a loaded game that woke
+//! every tile would part ways with the one it was saved from.
 //!
 //! Water and magma that meet turn the tile they meet in into obsidian wall.
 //! Magma lights what burns beside a tile it flowed into.
@@ -76,11 +79,8 @@ pub(super) struct Fluid {
     /// pass takes from each. Looked at again every pump pass.
     #[serde(skip)]
     pub(super) pumped: BTreeMap<Pos, u8>,
-    #[serde(skip)]
     active: BTreeSet<Pos>,
-    #[serde(skip)]
     magma_active: BTreeSet<Pos>,
-    #[serde(skip)]
     woken: bool,
     /// Wet pipe ends, kept full. A cache of the pipe runs, worked out
     /// again when `plumb_stale`.
@@ -88,8 +88,13 @@ pub(super) struct Fluid {
     pub(super) feeds: BTreeMap<Pos, u8>,
     #[serde(skip)]
     pub(super) wet: BTreeSet<Pos>,
-    #[serde(skip)]
+    #[serde(skip, default = "stale")]
     pub(super) plumb_stale: bool,
+}
+
+/// A loaded game works its pipe runs out again.
+fn stale() -> bool {
+    true
 }
 
 impl Fluid {

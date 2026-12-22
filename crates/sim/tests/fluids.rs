@@ -257,3 +257,38 @@ fn water_on_bare_rock_silts_to_mud_every_five_hundred_ticks_and_leaves_soil_alon
     assert_eq!(floor(&w, soil), material::SOIL);
     assert_eq!(w.map().get(rock).unwrap().shape(), Shape::Floor);
 }
+
+#[test]
+fn a_channel_dug_beside_a_lake_fills_from_it_and_keeps_filling() {
+    let lake = Pos::new(9, 8, Z);
+    let channel = Pos::new(8, 8, Z);
+    let mut w = shaped(|m| set(m, lake, Shape::Liquid, material::WATER));
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(5, 8, Z),
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(5, 8, Z),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.apply_pending();
+    w.submit(Command::Designate {
+        area: Area::single(channel),
+        order: sim::DigOrder::new(sim::DigKind::Channel),
+    });
+    run(&mut w, 1500);
+    assert_eq!(w.map().get(channel).unwrap().shape(), Shape::Open);
+    assert!(w.water_depth(channel.down()) > 0, "the channel stayed dry");
+    let first = total(&w);
+    assert!(first > 7, "the lake gave only {first} units");
+    let mut b = World::load_bytes(&w.save_bytes()).unwrap();
+    assert_eq!(b.state_hash(), w.state_hash());
+    run(&mut w, 600);
+    run(&mut b, 600);
+    assert_eq!(
+        w.state_hash(),
+        b.state_hash(),
+        "the intake was lost in the save"
+    );
+    assert!(total(&w) >= first, "the lake stopped feeding the channel");
+}

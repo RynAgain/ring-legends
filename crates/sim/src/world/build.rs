@@ -1447,7 +1447,11 @@ impl World {
         match tile.shape() {
             Shape::Floor if self.furniture.contains_key(&p) => {
                 let anchor = self.workshop_at(p).unwrap_or(p);
-                if let Some(&furniture) = self.furniture.get(&anchor) {
+                // A piece set up from an item gets that item back from
+                // drop_furniture, so only one made of parts drops them.
+                if !self.placed.contains_key(&anchor)
+                    && let Some(&furniture) = self.furniture.get(&anchor)
+                {
                     self.drop_parts(anchor, Piece::Furniture(furniture));
                 }
                 self.drop_furniture(p);

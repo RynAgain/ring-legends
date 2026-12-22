@@ -1996,7 +1996,11 @@ impl World {
             }
             DigKind::Stair => self.map.set(job.target, Tile::new(left, Shape::Stair)),
             DigKind::Ramp => self.map.set(job.target, Tile::new(left, Shape::Ramp)),
-            DigKind::Deconstruct => self.take_down(job.target, cid),
+            DigKind::Deconstruct => {
+                // Furniture and mechanisms come off a tile that stays put.
+                self.map.set(job.target, tile.with_designated(false));
+                self.take_down(job.target, cid)
+            }
             DigKind::Channel => {
                 self.map
                     .set(job.target, Tile::new(material::AIR, Shape::Open));

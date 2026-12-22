@@ -95,6 +95,9 @@ impl Default for Baked {
     }
 }
 
+/// Levels down that open air looks through before giving up.
+const FAR_LEVELS: i32 = 12;
+
 impl Baked {
     pub fn new() -> Baked {
         let walls = |bits: usize| [0, 1, 2, 3].map(|i| bits >> i & 1 == 1);
@@ -170,6 +173,52 @@ impl Baked {
         }
     }
 
+    /// What shows through open air from the open level `below`: unknown
+    /// rock dimly, a wall's colour, water or the floor, dimmed.
+    fn seen_below(&self, map: &Map, below: Tile, p: Pos, out: &mut [Rgb]) {
+        if !below.revealed() {
+            self.copy_ground(Ground::Unknown, p, out);
+            blend_all(out, [0; 3], 102);
+            return;
+        }
+        match below.shape() {
+            Shape::Wall => out.fill(scale(material_color(below.material()), 0.42)),
+            Shape::Liquid => {
+                self.water(map, p, out);
+                blend_all(out, OPEN_DARK, 115);
+            }
+            Shape::Open => out.fill(OPEN_DARK),
+            _ => {
+                let around = Around {
+                    sky: true,
+                    walls: [false; 4],
+                };
+                self.ground(below, p, around, out);
+                blend_all(out, OPEN_DARK, 115);
+            }
+        }
+    }
+
+    /// Open air over more open air: the first thing seen within
+    /// [`FAR_LEVELS`] levels down, darker the further it is, so a cliff or
+    /// valley floor is not a black void.
+    fn far_floor(&self, map: &Map, p: Pos, out: &mut [Rgb]) {
+        let mut q = p.down();
+        for depth in 2..=FAR_LEVELS {
+            q = q.down();
+            match map.get(q) {
+                Some(t) if t.revealed() && t.shape() == Shape::Open => {}
+                Some(t) => {
+                    self.seen_below(map, t, q, out);
+                    blend_all(out, OPEN_DARK, (25 * depth).min(200) as u8);
+                    return;
+                }
+                None => break,
+            }
+        }
+        out.fill(OPEN_DARK);
+    }
+
     /// The tile itself, before anything over it.
     fn base(&self, map: &Map, tile: Tile, p: Pos, out: &mut [Rgb]) {
         if !tile.revealed() {
@@ -177,26 +226,11 @@ impl Baked {
         }
         match tile.shape() {
             Shape::Open => match map.get(p.down()) {
-                Some(below) if !below.revealed() => {
-                    self.copy_ground(Ground::Unknown, p, out);
-                    blend_all(out, [0; 3], 102);
+                Some(below) if below.revealed() && below.shape() == Shape::Open => {
+                    self.far_floor(map, p, out)
                 }
-                Some(below) if below.shape() == Shape::Wall => {
-                    out.fill(scale(material_color(below.material()), 0.42));
-                }
-                Some(below) if below.shape() == Shape::Liquid => {
-                    self.water(map, p.down(), out);
-                    blend_all(out, OPEN_DARK, 115);
-                }
-                Some(below) if below.shape() != Shape::Open => {
-                    let around = Around {
-                        sky: true,
-                        walls: [false; 4],
-                    };
-                    self.ground(below, p.down(), around, out);
-                    blend_all(out, OPEN_DARK, 115);
-                }
-                _ => out.fill(OPEN_DARK),
+                Some(below) => self.seen_below(map, below, p.down(), out),
+                None => out.fill(OPEN_DARK),
             },
             Shape::Wall => {
                 let m = tile.material();
@@ -350,10 +384,11 @@ fn bake_layer(layer: Layer) -> Overlay {
         }),
         Layer::Sky(weather) => overlay(move |x, y| sky_pixel(weather, x, y)),
         Layer::Flood(depth) => overlay(move |_, _| {
-            // Deeper water is darker as well as thicker, so each depth reads.
+            // The colour falls faster than the cover rises, so each depth
+            // is darker than the last over any floor, light or dark.
             Some((
-                [60 - 6 * depth, 140 - 14 * depth, 235 - 8 * depth],
-                50 + 22 * depth,
+                [60 - 7 * depth, 140 - 16 * depth, 235 - 25 * depth],
+                150 + 15 * depth,
             ))
         }),
         Layer::Lava(depth) => overlay(move |_, _| Some(([230, 90, 20], 100 + 20 * depth))),
@@ -761,6 +796,55 @@ mod tests {
         assert_eq!(blend([10, 20, 30], [200; 3], 0), [10, 20, 30]);
         assert_eq!(blend([0; 3], [200; 3], 128), [100; 3]);
         assert_eq!(blend([0; 3], [1; 3], 128), [1; 3], "rounds to nearest");
+    }
+
+    fn brightness(out: &[Rgb]) -> u32 {
+        out.iter()
+            .map(|c| c.iter().map(|&v| u32::from(v)).sum::<u32>())
+            .sum()
+    }
+
+    #[test]
+    fn each_water_depth_is_darker_than_the_one_before() {
+        let art = Baked::new();
+        let floor = Tile::new(material::STONE, Shape::Floor).with_revealed(true);
+        let map = Map::new(1, 1, 1, floor);
+        let p = Pos::new(3, 3, 3);
+        let mut base = vec![[0; 3]; AREA];
+        art.base(&map, floor, p, &mut base);
+        let shades: Vec<u32> = (1..=7)
+            .map(|depth| {
+                let mut out = base.clone();
+                apply(&mut out, &art.layer(Layer::Flood(depth)));
+                brightness(&out)
+            })
+            .collect();
+        assert!(shades.windows(2).all(|w| w[1] < w[0]), "{shades:?}");
+    }
+
+    #[test]
+    fn open_air_shows_the_ground_far_below_dimmer_the_further_it_is() {
+        let open = Tile::new(material::AIR, Shape::Open).with_revealed(true);
+        let floor = Tile::new(material::STONE, Shape::Floor).with_revealed(true);
+        let art = Baked::new();
+        let top = Pos::new(3, 3, 14);
+        let paint = |levels: i32| {
+            let mut map = Map::new(1, 1, 1, open);
+            map.set(top.offset(0, 0, -levels), floor);
+            let mut out = vec![[0; 3]; AREA];
+            art.base(&map, open, top, &mut out);
+            out
+        };
+        let void = vec![OPEN_DARK; AREA];
+        let (near, far) = (paint(3), paint(8));
+        assert_ne!(near, void, "a valley floor 3 levels down is a black void");
+        assert_ne!(far, void, "a valley floor 8 levels down is a black void");
+        assert!(brightness(&far) < brightness(&near));
+        assert_eq!(
+            paint(FAR_LEVELS + 1),
+            void,
+            "it looks no further than FAR_LEVELS"
+        );
     }
 
     #[test]
