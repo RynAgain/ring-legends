@@ -1536,7 +1536,8 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         }
         Action::NextStamp => format!(
             "Stamp: {} (])",
-            view.current_stamp().map_or("none", |s| s.name())
+            view.current_stamp()
+                .map_or("none".to_string(), stamps::describe)
         ),
         Action::FixAccept => view
             .fix

@@ -38,13 +38,16 @@ fn the_tray_names_every_starter_stamp_in_a_rooms_group() {
         .collect();
     assert_eq!(names, stamps::STARTER_NAMES);
     let groups = shell_spawn::tray_groups();
-    let rooms = groups
+    let rooms: Vec<_> = groups
         .iter()
-        .find(|g| g.name == "Rooms" && matches!(g.buttons[0].0, Action::Stamp(_)))
-        .expect("a Rooms group");
-    assert_eq!(rooms.buttons.len(), stamps::starter_count());
-    for (i, (action, label)) in rooms.buttons.iter().enumerate() {
-        assert_eq!(*action, Action::Stamp(suggest::Act::Room(i)));
+        .filter(|g| g.name.starts_with("Rooms: "))
+        .flat_map(|g| g.buttons.iter())
+        .collect();
+    assert_eq!(rooms.len(), stamps::starter_count());
+    for (action, label) in rooms {
+        let Action::Stamp(suggest::Act::Room(i)) = *action else {
+            panic!("not a stamp button");
+        };
         assert_eq!(*label, stamps::STARTER_NAMES[i]);
         assert!(label.is_ascii());
     }

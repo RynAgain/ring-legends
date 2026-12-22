@@ -47,6 +47,26 @@ pub const STARTER_NAMES: [&str; 16] = [
     "Office",
 ];
 
+/// The Rooms tray's headings and the `STARTER_NAMES` indexes under each, so
+/// sixteen buttons read as four short rows.
+pub const STARTER_SECTIONS: [(&str, &[usize]); 4] = [
+    ("Rooms: sleeping", &[0, 1, 2, 6, 14]),
+    ("Rooms: halls", &[7, 10, 9, 11, 12, 13, 15]),
+    ("Rooms: work and storage", &[8, 3]),
+    ("Rooms: passages", &[4, 5]),
+];
+
+/// A stamp's name with its footprint, for the current-stamp button: "Tavern
+/// 7x5", with its level count when it spans more than one.
+pub fn describe(stamp: &Stamp) -> String {
+    let (w, h, levels) = stamp.size();
+    if levels > 1 {
+        format!("{} {w}x{h}, {levels} levels", stamp.name())
+    } else {
+        format!("{} {w}x{h}", stamp.name())
+    }
+}
+
 pub fn starter() -> Vec<Stamp> {
     STARTER
         .iter()
@@ -294,6 +314,31 @@ pub fn fresh_name(library: &[Stamp]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_starter_stamp_is_in_exactly_one_section() {
+        let mut seen: Vec<usize> = STARTER_SECTIONS
+            .iter()
+            .flat_map(|(_, list)| list.iter().copied())
+            .collect();
+        seen.sort_unstable();
+        assert_eq!(seen, (0..STARTER_NAMES.len()).collect::<Vec<_>>());
+        for (name, _) in STARTER_SECTIONS {
+            assert!(name.starts_with("Rooms: "));
+        }
+    }
+
+    #[test]
+    fn describe_gives_the_footprint() {
+        let stamps = starter();
+        for stamp in &stamps {
+            let (w, h, levels) = stamp.size();
+            let text = describe(stamp);
+            assert!(text.starts_with(stamp.name()), "{text}");
+            assert!(text.contains(&format!("{w}x{h}")), "{text}");
+            assert_eq!(text.contains("levels"), levels > 1, "{text}");
+        }
+    }
+
     use super::*;
     use sim::{DigKind, Furniture, Rng, Shape, Tile, ZoneKind, material};
 

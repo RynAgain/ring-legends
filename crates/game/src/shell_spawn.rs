@@ -644,15 +644,21 @@ pub(crate) fn tray_groups() -> Vec<TrayGroup> {
             });
         }
     }
-    all.push(TrayGroup {
-        name: BuildGroup::Rooms.name(),
-        lone: false,
-        buttons: stamps::STARTER_NAMES
-            .iter()
-            .enumerate()
-            .map(|(i, &name)| (Action::Stamp(crate::suggest::Act::Room(i)), name))
-            .collect(),
-    });
+    for (name, list) in stamps::STARTER_SECTIONS {
+        all.push(TrayGroup {
+            name,
+            lone: false,
+            buttons: list
+                .iter()
+                .map(|&i| {
+                    (
+                        Action::Stamp(crate::suggest::Act::Room(i)),
+                        stamps::STARTER_NAMES[i],
+                    )
+                })
+                .collect(),
+        });
+    }
     all
 }
 
