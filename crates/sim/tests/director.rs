@@ -463,3 +463,58 @@ fn full_auto_colony_of_seven_lives_a_year() {
     assert!(w.alert().shelter.is_some());
     assert!(w.alert().auto);
 }
+
+fn benches_planned(w: &World) -> Vec<sim::WorkshopKind> {
+    let mut kinds: Vec<_> = w
+        .sites()
+        .values()
+        .filter_map(|s| match s.piece {
+            Piece::Furniture(sim::Furniture::Workshop(k)) => Some(k),
+            _ => None,
+        })
+        .chain(w.workshops().values().map(|s| s.kind))
+        .collect();
+    kinds.sort();
+    kinds
+}
+
+fn layout_with(goods: &[(u16, u16)]) -> World {
+    let mut w = colony(7, false);
+    for &(material, amount) in goods {
+        w.submit(Command::AddGoods {
+            at: Pos::new(CHUNK / 2, CHUNK / 2 + 4, SURFACE),
+            material,
+            amount,
+        });
+    }
+    w.submit(Command::SetAutoLevel {
+        part: AutoPart::Layout,
+        level: 3,
+    });
+    run(&mut w, DAY_TICKS * 20);
+    w
+}
+
+#[test]
+fn layout_plans_a_forge_when_tools_are_short_and_metal_is_in_stock() {
+    let w = layout_with(&[(material::METAL, 20)]);
+    let kinds = benches_planned(&w);
+    assert!(kinds.contains(&sim::WorkshopKind::Forge), "{kinds:?}");
+    assert!(!kinds.contains(&sim::WorkshopKind::Smelter), "{kinds:?}");
+}
+
+#[test]
+fn layout_plans_a_smelter_after_the_forge_when_there_is_ore() {
+    let w = layout_with(&[(material::ORE, 4000)]);
+    let kinds = benches_planned(&w);
+    assert!(kinds.contains(&sim::WorkshopKind::Forge), "{kinds:?}");
+    assert!(kinds.contains(&sim::WorkshopKind::Smelter), "{kinds:?}");
+}
+
+#[test]
+fn layout_plans_no_forge_without_metal_or_ore() {
+    let w = layout_with(&[]);
+    let kinds = benches_planned(&w);
+    assert!(!kinds.contains(&sim::WorkshopKind::Forge), "{kinds:?}");
+    assert!(!kinds.contains(&sim::WorkshopKind::Smelter), "{kinds:?}");
+}

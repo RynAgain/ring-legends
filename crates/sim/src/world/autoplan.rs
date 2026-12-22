@@ -41,12 +41,16 @@ const ORE_LOW: u32 = 10;
 const HAZARD_GAP: i32 = 2;
 /// How Layout's advice ends when no room it can build was found.
 const NO_ROOM: &str = ", no room found";
-/// Benches a colony is given one of each, in this order, before rooms.
-const STARTER_BENCHES: [WorkshopKind; 4] = [
+/// Benches a colony is given one of each, in this order, before rooms. The
+/// forge and smelter only once [`World::bench_wanted`] says there is work
+/// and input for them.
+const STARTER_BENCHES: [WorkshopKind; 6] = [
     WorkshopKind::Carpenter,
     WorkshopKind::Stonecutter,
     WorkshopKind::Brewery,
     WorkshopKind::Kitchen,
+    WorkshopKind::Forge,
+    WorkshopKind::Smelter,
 ];
 
 const BEDROOM: &str = include_str!("../../../../assets/stamps/bedroom.txt");
@@ -449,6 +453,24 @@ impl World {
         }
     }
 
+    /// Whether a starter bench is worth building now. The forge waits for
+    /// picks or axes to run short with metal or ore to make them from, and
+    /// the smelter for ore with a forge to feed.
+    fn bench_wanted(&self, kind: WorkshopKind) -> bool {
+        match kind {
+            WorkshopKind::Forge => {
+                !super::autoplan_ops::tools_short(self).is_empty()
+                    && self.stock(material::METAL) + self.stock(material::ORE) > 0
+            }
+            WorkshopKind::Smelter => {
+                self.stock(material::ORE) > 0
+                    && self.stock(material::METAL) < ORE_LOW
+                    && self.has_bench(WorkshopKind::Forge)
+            }
+            _ => true,
+        }
+    }
+
     /// Whether the colony has a `kind` bench, built or planned.
     fn has_bench(&self, kind: WorkshopKind) -> bool {
         let piece = Piece::Furniture(Furniture::Workshop(kind));
@@ -460,7 +482,9 @@ impl World {
     /// The first starter bench the colony lacks, on the bare floor nearest
     /// the core with its whole footprint free and clear of hazards.
     fn starter_bench(&self, cfg: &PartCfg, core: Pos) -> Option<Proposal> {
-        let kind = STARTER_BENCHES.into_iter().find(|&k| !self.has_bench(k))?;
+        let kind = STARTER_BENCHES
+            .into_iter()
+            .find(|&k| !self.has_bench(k) && self.bench_wanted(k))?;
         let name = format!("{kind:?} workshop");
         if self.did_lately(AutoPart::Layout, &name, WAIT_DAYS) {
             return None;

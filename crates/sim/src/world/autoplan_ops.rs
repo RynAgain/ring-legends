@@ -484,8 +484,10 @@ fn plan_ammo(world: &World, out: &mut Vec<Proposal>) {
     }
 }
 
-/// One pick per miner and one axe per woodcutter.
-fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
+/// Picks and axes the colony lacks: one pick per miner, one axe per
+/// woodcutter.
+pub(super) fn tools_short(world: &World) -> Vec<(ItemKind, &'static str, usize)> {
+    let mut out = Vec::new();
     for (kind, labor, name) in [
         (ItemKind::Pick, Labors::MINING, "picks"),
         (ItemKind::Axe, Labors::WOODCUTTING, "axes"),
@@ -496,19 +498,66 @@ fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
             .filter(|(_, c)| c.labors.contains(labor))
             .count();
         let have = world.items.iter().filter(|(_, i)| i.kind == kind).count();
-        let Some(short) = workers.checked_sub(have).filter(|&n| n > 0) else {
-            continue;
-        };
-        let makes = |w: &Workshop| w.recipe().product == Product::Item(kind);
-        let shop = world
+        if let Some(short) = workers.checked_sub(have).filter(|&n| n > 0) {
+            out.push((kind, name, short));
+        }
+    }
+    out
+}
+
+/// One pick per miner and one axe per woodcutter, from a bench that makes
+/// them. A forge works one recipe at a time, so an idle one is switched to
+/// the tool that is short.
+fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
+    let short = tools_short(world);
+    let mut busy: BTreeSet<Pos> = BTreeSet::new();
+    for &(kind, name, n) in &short {
+        let product = Product::Item(kind);
+        let label = format!("{n} {name} short: keep {n}");
+        let making = world
             .workshops
             .iter()
-            .find(|(_, w)| makes(w) && w.keep == 0);
-        if let Some((&at, _)) = shop {
-            let label = format!("{short} {name} short: keep {short}");
-            out.push(keep_proposal(at, short as u16, label));
-        } else if !world.workshops.values().any(makes) {
-            out.push(advice(format!("{short} {name} short, no forge"), None));
+            .find(|(_, w)| w.recipe().product == product && w.keep == 0);
+        if let Some((&at, _)) = making {
+            busy.insert(at);
+            out.push(keep_proposal(at, n as u16, label));
+            continue;
+        }
+        let other_short = |w: &Workshop| {
+            short
+                .iter()
+                .any(|&(k, ..)| w.recipe().product == Product::Item(k))
+        };
+        let idle = world.workshops.iter().find(|(at, w)| {
+            w.orders == 0
+                && !busy.contains(*at)
+                && !world.is_manual(**at)
+                && !other_short(w)
+                && w.kind.recipes().iter().any(|r| r.product == product)
+        });
+        if let Some((&at, shop)) = idle {
+            busy.insert(at);
+            let recipe = shop
+                .kind
+                .recipes()
+                .iter()
+                .position(|r| r.product == product)
+                .expect("checked") as u8;
+            out.push(Proposal {
+                label,
+                at: Some(at),
+                commands: vec![
+                    Command::SetRecipe { at, recipe },
+                    Command::SetKeep { at, keep: n as u16 },
+                ],
+                undo: vec![Command::SetKeep { at, keep: 0 }],
+            });
+        } else if !world
+            .workshops
+            .values()
+            .any(|w| w.kind.recipes().iter().any(|r| r.product == product))
+        {
+            out.push(advice(format!("{n} {name} short, no forge"), None));
         }
     }
 }
@@ -606,4 +655,68 @@ pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
     plan_ammo(world, &mut out);
     plan_tools(world, &mut out);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testkit::{self, Z};
+    use super::*;
+    use crate::{Furniture, WorkshopKind};
+
+    fn forge_world() -> (World, Pos) {
+        let mut w = testkit::hall();
+        testkit::citizen(&mut w, 3, 3);
+        let at = Pos::new(10, 5, Z);
+        let piece = Furniture::Workshop(WorkshopKind::Forge);
+        w.furniture.insert(at, piece);
+        w.add_workshop(at, piece);
+        (w, at)
+    }
+
+    fn keeps(out: &[Proposal]) -> Vec<&str> {
+        out.iter()
+            .filter(|p| !p.commands.is_empty())
+            .map(|p| p.label.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_pick_shortage_keeps_picks_at_a_forge_on_the_pick_recipe() {
+        let (w, at) = forge_world();
+        let mut out = Vec::new();
+        plan_tools(&w, &mut out);
+        let picks = out.iter().find(|p| p.label.contains("picks short"));
+        let picks = picks.expect("a pick order");
+        assert_eq!(picks.at, Some(at));
+        assert!(matches!(picks.commands[..], [Command::SetKeep { .. }]));
+    }
+
+    #[test]
+    fn an_axe_shortage_switches_an_idle_forge_to_axes() {
+        let (mut w, at) = forge_world();
+        // Picks are in hand, so only axes are short.
+        w.make_item(at, ItemKind::Pick, crate::material::METAL, 0, None);
+        let mut out = Vec::new();
+        plan_tools(&w, &mut out);
+        let axes = out.iter().find(|p| p.label.contains("axes short"));
+        let axes = axes.expect("an axe order");
+        assert!(matches!(
+            axes.commands[..],
+            [
+                Command::SetRecipe { recipe: 1, .. },
+                Command::SetKeep { .. }
+            ]
+        ));
+        assert_eq!(keeps(&out).len(), 1);
+    }
+
+    #[test]
+    fn a_tool_shortage_without_any_forge_is_advice() {
+        let mut w = testkit::hall();
+        testkit::citizen(&mut w, 3, 3);
+        let mut out = Vec::new();
+        plan_tools(&w, &mut out);
+        assert!(keeps(&out).is_empty());
+        assert!(out.iter().any(|p| p.label.ends_with("no forge")));
+    }
 }

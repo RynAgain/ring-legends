@@ -47,6 +47,10 @@ Layout plans the Hospital stamp (7 x 5, 6 beds in a Hospital zone) when the colo
 - In a frost (lakes iced over, or the day at or below -3 C) it plants no new sunroot.
 - With no free roofed soil for dimcap, it digs a 3 by 3 soil cellar ("Farm cellar") nearest the core. Every tile must be a soil wall with rock or floor above it, and one tile must be seen and beside walked ground. It digs at most one cellar every 6 days.
 
+## Forge and smelter
+- Layout gives the colony one of each starter bench: Carpenter, Stonecutter, Brewery, Kitchen, then a Forge and a Smelter once they are wanted. The Forge is wanted when picks or axes run short (one per miner and woodcutter) and there is metal or ore to make them from. The Smelter is wanted once there is a Forge, ore in stock and under 10 metal. Before, neither was ever planned, so picks and axes only ever came from the starting kit (#5).
+- Production keeps picks and axes at a forge. One forge works one recipe at a time, so an idle forge (no orders, not hand-managed) is switched to axes when axes are the short tool; it was only ever asked for the recipe it already had, and the other tool was reported as "no forge".
+
 ## Defence part
 | Level | What it does |
 |---|---|
