@@ -275,6 +275,7 @@ impl World {
             if t.is_none_or(|t| t.material() != material::ICE) {
                 self.ice.tiles.remove(&p);
             } else if !self.furniture.contains_key(&p)
+                && !self.mechs.contains_key(&p)
                 && !self.sites.contains_key(&p)
                 && !self.piles.contains_key(&p)
             {
@@ -314,7 +315,7 @@ impl World {
 mod tests {
     use super::super::build::Site;
     use super::super::testkit::{self, Z};
-    use super::super::{Furniture, Piece, animals::Species};
+    use super::super::{Furniture, Mech, Piece, animals::Species};
     use super::*;
     use crate::ThoughtKind;
 
@@ -615,9 +616,15 @@ mod tests {
         w.map.set(heap, Tile::new(material::ICE, Shape::Floor));
         w.ice.tiles.insert(heap);
         w.add_goods(heap, material::STONE, 3);
+        let door = Pos::new(15, 3, Z);
+        w.map.set(door, Tile::new(material::ICE, Shape::Floor));
+        w.ice.tiles.insert(door);
+        w.mechs
+            .insert(door, Mech::Door(super::super::plumb::Gate::default()));
         set_degrees(&mut w, 20);
         w.turn_ice();
-        for p in [lake_pos(10), lake_pos(11), lake_pos(12), set, heap] {
+        assert_eq!(w.mechs_consistent(), Ok(()));
+        for p in [lake_pos(10), lake_pos(11), lake_pos(12), set, heap, door] {
             assert_eq!(w.map.get(p).unwrap().material(), material::ICE, "{p:?}");
             assert!(w.is_ice(p), "{p:?}");
         }
