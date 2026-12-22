@@ -1,0 +1,44 @@
+name: Beta
+
+# Every push to gate/integrate that passes fmt, clippy and the tests is
+# built for macOS, Windows and Linux and published as a beta pre-release.
+on:
+  push:
+    branches: ["gate/integrate"]
+  workflow_dispatch:
+
+concurrency:
+  group: beta
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux libraries
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - id: tag
+        run: echo "tag=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)-beta.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: test
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.test.outputs.tag }}
+    secrets: inherit

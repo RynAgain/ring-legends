@@ -4,7 +4,16 @@ A colony simulation game in a living, simulated world, written in Rust. Run a se
 
 Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
 
-> **Status: early development.** The colony loop, the living world, society, books and knowledge, war, machines and fluids are in (M2 to M8), artifacts and magic (M9) and the polish pass (M10) are in (M2 to M10). The game runs, but it is not yet a finished game, and save formats change often (save version 39). The latest release is 0.2.0; 0.3.0 is being checked. See [In development](#in-development) for what is still to come and [Roadmap](#roadmap).
+> **Status: early development.** M2 to M10 are done: the colony loop, living people, the world and its history, society, books and knowledge, war, machines and fluids, artifacts and magic, and the polish pass. The game runs, but it is not yet a finished game, and save formats change often (save version 47). The stable release is still 0.2.0; 0.3.0 is in beta. See [Releases](#releases), [In development](#in-development) and [Roadmap](#roadmap).
+
+## Releases
+
+| Channel | Version | Built from | Where it is |
+|---|---|---|---|
+| **Stable** | ![stable](https://img.shields.io/github/v/release/RynAgain/ring-legends?label=stable) | a `v*` tag on `main` | v0.2.0: M0 to M2 done, M3 mostly in, M4 started |
+| **Beta** | ![beta](https://img.shields.io/github/v/release/RynAgain/ring-legends?include_prereleases&sort=semver&label=beta) | every push to [`gate/integrate`](https://github.com/RynAgain/ring-legends/tree/gate/integrate) that passes the tests | M0 to M10 done, and the work since; see its [README](https://github.com/RynAgain/ring-legends/blob/gate/integrate/README.md) |
+
+Stable is the [latest release](https://github.com/RynAgain/ring-legends/releases/latest). Betas are the [releases](https://github.com/RynAgain/ring-legends/releases) marked Pre-release; the three newest are kept. A beta's saves may not load in the next one.
 
 ## Why another colony game?
 
@@ -45,6 +54,7 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 - **Tools and labors:** miners need a pick and woodcutters an axe (the card says when none is free); Smithing and Medicine are labors of their own.
 - **Goblins:** warrens breed fast and spread camps, and the other folk hunt them to keep them in check.
 - **Minds:** attributes, moods, thoughts and stress, and relationships between citizens.
+- **Since M10:** an auto-fort director that plans by phase; per-tile stamp steps; a material for every build tool, and items that keep their exact material (sturdiness, finish and room value by material); siege digging and automatic defence; a deeper embark (64 levels, three cavern layers and a magma sea); arrivals dressed for the site; great beasts bound under the caverns until someone digs to them; and a world history with 200 first elves and half-elves among Men and elves, towns that dig too deep and become a demon king's warren (or let up three demons), demon kings who hold an artifact of random magic, and heroes remembered for slaying one. Warrens cannot be conquered: a won raid wipes one out and brings the demon's artifact home. A town the colony conquers is left alone by the realms' wars and moves.
 - **Saves:** quicksave, autosave and load, by world and colony, and a Worlds screen on the title to open or delete a world or a save.
 
 ## In development
