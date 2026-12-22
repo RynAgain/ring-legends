@@ -194,7 +194,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
-| Wild animals roaming, resting and fleeing | Match | M3 | Started: three surface species wander, rest and run from citizens on cheap time-sliced behaviour (07) |
+| Wild animals roaming, resting and fleeing | Match | M3 | Started: three surface species wander, rest and run from citizens on cheap time-sliced behaviour (07). A giant that attacks (aggressive, or one that was hurt) is met like a monster: citizens in sight stand and strike it when enough able friends are near (half its size plus one, so 2 for a dire wolf and 3 for a cave bear) or the alert is at Fight, and run otherwise; each blow that hurts is one wound, and it dies at its health, as from a hunter's shots. Hunters already after it keep to their hunt |
 | Domestic animals, pastures, grazing, breeding | Match | M3 | Started: tame animals graze within 8 tiles of where they were tamed and a tame pair has young up to a herd of 10; wild herds wander in at the map edge |
 | Milking, shearing, eggs | Match | M3 | |
 | Taming and training wild animals | Match | M3 | |

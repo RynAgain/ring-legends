@@ -1176,6 +1176,7 @@ impl World {
         self.track_hunts();
         self.fight();
         self.monsters_tick();
+        self.giants_tick();
         self.tick_mechanisms();
         self.move_citizens();
         self.carry_babies();

@@ -262,16 +262,27 @@ impl World {
     }
 
     fn shoot(&mut self, cid: CitizenId, id: AnimalId) {
-        let a = self.animals.get_mut(id).expect("hunts keep their animal");
+        if !self.wound_animal(id, cid) {
+            let c = self.citizens.get_mut(cid).expect("live");
+            c.hunt = c.hunt.map(|h| Hunt { aim: 0, ..h });
+        }
+    }
+
+    /// One wound to the animal from `cid`, by shot or blow. A giant takes
+    /// [`super::animals::Giant::health`] wounds; anything else dies at the
+    /// first. Whether it died.
+    pub(super) fn wound_animal(&mut self, id: AnimalId, cid: CitizenId) -> bool {
+        let a = self.animals.get_mut(id).expect("a live animal");
         if let Some(g) = a.species.giant() {
             a.wounds += 1;
             if a.wounds < g.health {
-                let c = self.citizens.get_mut(cid).expect("live");
-                c.hunt = c.hunt.map(|h| Hunt { aim: 0, ..h });
-                return;
+                return false;
             }
         }
-        self.citizens.get_mut(cid).expect("live").hunt = None;
+        let c = self.citizens.get_mut(cid).expect("live");
+        if c.hunt.is_some_and(|h| h.animal == id) {
+            c.hunt = None;
+        }
         let animal = self.animals.remove(id).expect("hunts keep their animal");
         let party: Vec<CitizenId> = self
             .citizens
@@ -293,6 +304,7 @@ impl World {
             at: animal.pos,
             by: cid,
         });
+        true
     }
 
     fn tame(&mut self, cid: CitizenId, id: AnimalId) {

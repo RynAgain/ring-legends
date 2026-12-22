@@ -7,6 +7,7 @@
 //! that comes up when the deep realm is broken into; a megabeast or a
 //! forgotten beast only comes while no other great monster is about.
 
+use super::animals::AnimalId;
 use super::blows::{Kit, Outcome, Stats, Who, resolve};
 use super::director::Spend;
 use super::fight::{beside, distance, near};
@@ -38,6 +39,7 @@ const FORGOTTEN_SALT: u64 = 0x7f4a_7c15_9e37_79b9;
 const ARRIVE_SALT: u64 = 0x1d8e_4e27_c47b_ef03;
 const DEEP_SALT: u64 = 0x94d0_49bb_1331_11eb;
 const BLOW_SALT: u64 = 0x6c07_8965_cc9e_d1f3;
+const GIANT_BLOW_SALT: u64 = 0x2f4a_91d3_57b0_e6c5;
 const SYLLABLES: [&str; 12] = [
     "zul", "mor", "kra", "ish", "ul", "dra", "gor", "vek", "nox", "thar", "ghol", "rum",
 ];
@@ -532,6 +534,133 @@ impl World {
             }
         }
         fighting
+    }
+
+    /// Citizens and a giant that fights (an aggressive one, or any that
+    /// was hurt): they stand and strike it when enough able friends are
+    /// near or the alert says Fight, else they run, as from a monster.
+    /// Hunters already after it keep to their hunt.
+    pub(super) fn giants_tick(&mut self) {
+        let giants: Vec<(AnimalId, Pos, u8)> = self
+            .animals
+            .iter()
+            .filter(|(_, a)| a.fights())
+            .filter_map(|(id, a)| a.species.giant().map(|g| (id, a.pos, g.size)))
+            .collect();
+        if giants.is_empty() {
+            return;
+        }
+        let fighters = self.citizens_meet_giants(&giants);
+        self.strike_giants(&giants, &fighters);
+    }
+
+    fn citizens_meet_giants(&mut self, giants: &[(AnimalId, Pos, u8)]) -> Vec<CitizenId> {
+        let ranks = self.squad_ranks();
+        let defenders: Vec<Pos> = self
+            .citizens
+            .iter()
+            .filter(|&(id, _)| self.can_fight(id) || ranks.contains_key(&id))
+            .map(|(_, c)| c.pos)
+            .collect();
+        let mut fighting = Vec::new();
+        for index in 0..self.citizens.slot_count() {
+            let Some(cid) = self.citizens.id_at(index) else {
+                continue;
+            };
+            let c = self.citizens.get(cid).expect("live");
+            let at = c.pos;
+            let close: Vec<(AnimalId, Pos, u8)> = giants
+                .iter()
+                .copied()
+                .filter(|&(_, p, _)| self.sees(at, p))
+                .collect();
+            if close.is_empty() || self.stage_of(cid) == LifeStage::Baby {
+                continue;
+            }
+            if c.hunt
+                .is_some_and(|h| close.iter().any(|&(id, _, _)| id == h.animal))
+            {
+                continue;
+            }
+            let squad = ranks.contains_key(&cid);
+            let able = if squad {
+                self.squad_can_fight(cid)
+            } else {
+                self.can_fight(cid) && c.body.harm() < LIGHT_WOUND
+            };
+            let friends = defenders.iter().filter(|&&p| near(at, p)).count();
+            let threat: usize = close.iter().map(|&(_, _, s)| usize::from(s) / 2 + 1).sum();
+            let fights =
+                able && (squad || friends >= threat || self.alert.level == AlertLevel::Fight);
+            if (!fights && self.holds_still(cid, able))
+                || self.citizens.get(cid).expect("live").perch.is_some()
+            {
+                continue;
+            }
+            let c = self.citizens.get(cid).expect("live");
+            if !c.idle() || c.errand.is_some() {
+                self.abandon(cid);
+            }
+            let spots: Vec<Pos> = close.iter().map(|&(_, p, _)| p).collect();
+            if fights {
+                fighting.push(cid);
+                self.close_in_on(cid, &spots);
+            } else {
+                self.run_from(cid, &spots);
+            }
+        }
+        fighting
+    }
+
+    /// Each fighter beside a giant, or with a bow in line of it, strikes on
+    /// their own beat; a blow that hurts is a wound to it.
+    fn strike_giants(&mut self, giants: &[(AnimalId, Pos, u8)], fighters: &[CitizenId]) {
+        let mut rng = Rng::mixed(self.tick ^ GIANT_BLOW_SALT);
+        for &cid in fighters {
+            if !(self.tick + u64::from(cid.index())).is_multiple_of(STRIKE_TICKS) {
+                continue;
+            }
+            let at = self.citizens.get(cid).expect("live").pos;
+            let kit = self.citizen_kit(cid);
+            let shot = kit.shoots();
+            let target = giants.iter().find(|&&(id, p, _)| {
+                self.animals.get(id).is_some()
+                    && if shot {
+                        self.clear_line(at, p, super::BOW_RANGE)
+                    } else {
+                        beside(at, p)
+                    }
+            });
+            let Some(&(id, _, size)) = target else {
+                continue;
+            };
+            let name = self.animals.get(id).expect("checked").species.name();
+            let result = resolve(
+                &mut rng,
+                self.citizen_stats(cid),
+                &kit,
+                &Kit::hide(i32::from(size)),
+            );
+            let who = self.fighter_name(Who::Citizen(cid));
+            self.log_combat(match result {
+                Outcome::Miss => format!("{who} misses the {name}"),
+                Outcome::Glance(part) => {
+                    format!(
+                        "{who} strikes the {name}'s {} but the hide holds",
+                        part_word(part)
+                    )
+                }
+                Outcome::Hurt(part, _, _) => {
+                    format!("{who} strikes the {name}'s {}", part_word(part))
+                }
+            });
+            if let Some(c) = self.citizens.get_mut(cid) {
+                c.skills.practice_fighting();
+            }
+            if matches!(result, Outcome::Hurt(..)) {
+                self.wound_animal(id, cid);
+            }
+        }
     }
 
     /// Walks a fighting citizen to the nearest of `foes`.
