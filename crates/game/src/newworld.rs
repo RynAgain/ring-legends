@@ -96,6 +96,7 @@ pub fn biome_color(biome: Biome) -> [u8; 3] {
 }
 
 const RIVER: [u8; 3] = [70, 120, 220];
+pub const VOLCANO: [u8; 3] = [214, 60, 24];
 
 /// One pixel a region. The sea darkens with depth, land lightens with
 /// height, and slopes facing north-west catch the light.
@@ -105,7 +106,13 @@ pub fn preview(atlas: &Atlas) -> Vec<u8> {
     for y in 0..s {
         for x in 0..s {
             let r = atlas.get(x, y);
-            let color = if r.river { RIVER } else { biome_color(r.biome) };
+            let color = if r.volcano {
+                VOLCANO
+            } else if r.river {
+                RIVER
+            } else {
+                biome_color(r.biome)
+            };
             let shade = if r.biome == Biome::Ocean {
                 0.6 + 0.4 * r.height as f32 / SEA_LEVEL as f32
             } else {
@@ -198,8 +205,9 @@ pub fn describe(region: &Region) -> String {
         return name;
     }
     let river = if region.river { ", river" } else { "" };
+    let volcano = if region.volcano { ", volcano" } else { "" };
     format!(
-        "{name}, {} C, rain {}%{river}",
+        "{name}, {} C, rain {}%{river}{volcano}",
         region.temperature, region.rain
     )
 }
@@ -578,6 +586,7 @@ mod tests {
             rain: 62,
             biome: Biome::Forest,
             river: true,
+            volcano: false,
             down: 0,
             ley: 0,
             corruption: 0,

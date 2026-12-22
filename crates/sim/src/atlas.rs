@@ -5,6 +5,7 @@
 //! on floats, so a seed gives the same map on every machine.
 
 use crate::people::{HISTORY_YEARS, Register};
+use crate::rng::Rng;
 use crate::settlement::{
     Faction, Relations, Settlement, form_factions, form_warren_factions, place_towns, place_warrens,
 };
@@ -94,6 +95,8 @@ pub struct Region {
     pub rain: u8,
     pub biome: Biome,
     pub river: bool,
+    /// A volcano stands here; every world has at least one.
+    pub volcano: bool,
     /// The cell this one drains into; ocean cells drain into themselves.
     pub down: u32,
     /// Ley strength, 0 to 100 (see `ley.rs`).
@@ -131,6 +134,45 @@ pub struct Atlas {
     /// year (see `territory.rs`).
     #[serde(default)]
     pub territory: Vec<Option<crate::FactionId>>,
+}
+
+/// A volcano per 100 regions of width, at least one, apart from each other.
+const VOLCANO_SPACING: i64 = 6;
+
+/// Stands volcanoes on the land, mountains first, then hills, then
+/// anywhere dry, picking among equals by hash so a seed always makes the
+/// same ones.
+fn raise_volcanoes(seed: u64, size: u32, regions: &mut [Region]) {
+    let want = 1 + size as usize / 100;
+    let mut land: Vec<(u64, usize)> = (0..regions.len())
+        .filter(|&i| !regions[i].biome.is_water())
+        .map(|i| {
+            let tier = match regions[i].biome {
+                Biome::Mountains => 2,
+                Biome::Hills => 1,
+                _ => 0,
+            };
+            let roll = Rng::mixed(seed ^ 0x0701_CA40 ^ ((i as u64) << 20)).next_u64() >> 8;
+            ((tier << 56) | roll, i)
+        })
+        .collect();
+    land.sort_unstable_by_key(|&(key, i)| (Reverse(key), i));
+    let n = size as i64;
+    let mut placed: Vec<(i64, i64)> = Vec::new();
+    for (_, i) in land {
+        let at = (i as i64 % n, i as i64 / n);
+        if placed
+            .iter()
+            .any(|&(x, y)| (x - at.0).abs().max((y - at.1).abs()) < VOLCANO_SPACING)
+        {
+            continue;
+        }
+        regions[i].volcano = true;
+        placed.push(at);
+        if placed.len() == want {
+            break;
+        }
+    }
 }
 
 /// What a site to settle offers, from its region and the ones around it.
@@ -225,12 +267,14 @@ impl Atlas {
                 rain: (rain[i] * 100.0) as u8,
                 biome,
                 river: !biome.is_water() && flow[i] >= river_flow,
+                volcano: false,
                 down: down[i],
                 ley: 0,
                 corruption: 0,
             });
         }
         let (ley_nodes, ley_lines) = crate::ley::grow(seed, size, &mut regions);
+        raise_volcanoes(seed, size, &mut regions);
         let mut atlas = Atlas {
             seed,
             history_seed: 0,
@@ -791,6 +835,22 @@ mod tests {
             .sum::<f32>()
             / 20.0;
         assert!((0.056..0.063).contains(&share), "mountain share {share}");
+    }
+
+    #[test]
+    fn every_world_has_a_volcano_on_dry_land_and_the_same_ones_each_time() {
+        for size in [33, 65, 129] {
+            for seed in 0..12 {
+                let atlas = Atlas::generate_land(seed, size);
+                let at: Vec<usize> = (0..atlas.regions().len())
+                    .filter(|&i| atlas.regions()[i].volcano)
+                    .collect();
+                assert!(!at.is_empty(), "seed {seed} size {size} has no volcano");
+                assert!(at.len() <= 1 + size as usize / 100);
+                assert!(at.iter().all(|&i| !atlas.regions()[i].biome.is_water()));
+                assert_eq!(atlas, Atlas::generate_land(seed, size));
+            }
+        }
     }
 
     #[test]

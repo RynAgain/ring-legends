@@ -35,7 +35,9 @@ fn region_colors(atlas: &Atlas) -> Vec<[u8; 3]> {
         .regions()
         .iter()
         .map(|r| {
-            if r.river {
+            if r.volcano {
+                [214, 60, 24]
+            } else if r.river {
                 [70, 120, 220]
             } else {
                 biome_color(r.biome)
