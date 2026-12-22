@@ -74,7 +74,7 @@ impl World {
             return true;
         }
         let working = citizen.forage.is_some() || citizen.fell.is_some();
-        let down = perch.down || !(working || self.raider_near(at));
+        let down = perch.down || !(working || self.raider_near(at) || self.giant_near(at));
         let citizen = self.citizens.get_mut(cid).expect("live");
         if down {
             if perch.height <= 1 {

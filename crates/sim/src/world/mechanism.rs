@@ -1109,6 +1109,7 @@ impl World {
             self.wound_raider(id, BodyPart::Leg, Wound::Cut, half);
         }
         self.trap_monsters(p);
+        self.trap_giants(p, 2);
     }
 
     /// Fires every trap no source drives that a raider stands on, and
@@ -1122,6 +1123,12 @@ impl World {
             .iter()
             .map(|(_, r)| r.pos)
             .chain(self.monsters.list.iter().map(|m| m.pos))
+            .chain(
+                self.animals
+                    .iter()
+                    .filter(|(_, a)| a.species.is_giant() && !a.tame())
+                    .map(|(_, a)| a.pos),
+            )
             .filter(|p| self.mechs.contains_key(p))
             .collect();
         for &p in &steps {
@@ -1600,5 +1607,39 @@ mod tests {
         }
         assert_eq!(w.gore.len(), GORE_CAP);
         assert!(!w.gore.contains_key(&at.offset(0, 1, 0)), "the oldest went");
+    }
+
+    #[test]
+    fn a_spike_trap_wounds_a_dire_wolf_and_a_second_spring_kills_it() {
+        let mut w = crate::world::fight::tests::scene(1, 0);
+        let at = Pos::new(
+            crate::world::fight::tests::M + 6,
+            crate::world::fight::tests::M,
+            crate::world::fight::tests::Z,
+        );
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(at),
+            kind: MechKind::Trap,
+        });
+        w.apply_pending();
+        assert!(w.mechs.contains_key(&at), "the trap fits");
+        w.spawn_animal(at, crate::Species::DireWolf, false);
+        let id = w
+            .animals
+            .iter()
+            .find(|(_, a)| a.pos == at)
+            .expect("spawned")
+            .0;
+        w.giants_tick();
+        assert_eq!(w.animals.get(id).expect("still up").wounds, 2);
+        w.tick += TRAP_RESET;
+        w.giants_tick();
+        assert!(w.animals.get(id).is_none(), "the second spring kills it");
+        assert!(
+            w.piles
+                .get(&at)
+                .is_some_and(|p| p.material == crate::material::CARCASS),
+            "its carcass drops on the trap"
+        );
     }
 }

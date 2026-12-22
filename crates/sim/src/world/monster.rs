@@ -541,6 +541,11 @@ impl World {
     /// near or the alert says Fight, else they run, as from a monster.
     /// Hunters already after it keep to their hunt.
     pub(super) fn giants_tick(&mut self) {
+        // fight() and monsters_tick() spring traps only while raiders or
+        // monsters are on the map.
+        if self.raiders.is_empty() && self.monsters.list.is_empty() {
+            self.spring_traps();
+        }
         let giants: Vec<(AnimalId, Pos, u8)> = self
             .animals
             .iter()
@@ -552,6 +557,13 @@ impl World {
         }
         let fighters = self.citizens_meet_giants(&giants);
         self.strike_giants(&giants, &fighters);
+    }
+
+    /// Whether a wild giant that fights is in sight of `at`.
+    pub(super) fn giant_near(&self, at: Pos) -> bool {
+        self.animals
+            .iter()
+            .any(|(_, a)| a.fights() && near(at, a.pos))
     }
 
     fn citizens_meet_giants(&mut self, giants: &[(AnimalId, Pos, u8)]) -> Vec<CitizenId> {

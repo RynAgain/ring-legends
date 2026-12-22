@@ -745,7 +745,11 @@ impl World {
         let prey = self
             .citizens
             .iter()
-            .filter(|(_, c)| c.pos.z == at.z && chebyshev(c.pos, at) <= AGGRO_RANGE)
+            .filter(|(_, c)| {
+                c.pos.z == at.z
+                    && chebyshev(c.pos, at) <= AGGRO_RANGE
+                    && !c.perch.is_some_and(|p| p.out_of_reach())
+            })
             .map(|(cid, c)| (chebyshev(c.pos, at), cid.index(), cid, c.pos))
             .min();
         let Some((near, _, cid, p)) = prey else {
@@ -1217,5 +1221,26 @@ mod tests {
         }
         let gold = [(11, 9), (9, 9), (9, 7), (11, 7)];
         assert_eq!(ends, gold.repeat(3));
+    }
+
+    #[test]
+    fn a_dire_wolf_does_not_go_for_a_citizen_up_a_tree() {
+        let mut w = crate::world::fight::tests::scene(1, 0);
+        let cid = w.citizens.iter().next().expect("someone").0;
+        let at = w.citizens.get(cid).unwrap().pos;
+        w.citizens.get_mut(cid).unwrap().perch = Some(super::super::Perch {
+            height: super::super::TREE_TOP,
+            down: false,
+        });
+        let beside = at.offset(1, 0, 0);
+        w.spawn_animal(beside, Species::DireWolf, false);
+        let id = w
+            .animals
+            .iter()
+            .find(|(_, a)| a.pos == beside)
+            .expect("spawned")
+            .0;
+        let mut rng = Rng::new(0);
+        assert!(!w.giant_look(id, &mut rng, &[at]), "nobody in reach");
     }
 }

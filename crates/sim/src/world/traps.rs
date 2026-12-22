@@ -228,6 +228,7 @@ impl World {
         for m in self.monsters.list.iter_mut().filter(|m| m.pos == q) {
             m.body.hurt_part(part, wound, points);
         }
+        self.trap_giants(q, 1);
     }
 
     /// Why a trap is not ready, or that it is.

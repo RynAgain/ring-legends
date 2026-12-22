@@ -283,7 +283,39 @@ impl World {
         if c.hunt.is_some_and(|h| h.animal == id) {
             c.hunt = None;
         }
-        let animal = self.animals.remove(id).expect("hunts keep their animal");
+        let (species, at) = self.kill_animal(id);
+        self.events.push(Event::AnimalKilled {
+            species,
+            at,
+            by: cid,
+        });
+        true
+    }
+
+    /// A trap sprung under wild giants gives each `wounds`; one that has
+    /// taken its health falls.
+    pub(super) fn trap_giants(&mut self, p: Pos, wounds: u8) {
+        let hit: Vec<AnimalId> = self
+            .animals
+            .iter()
+            .filter(|(_, a)| a.pos == p && a.species.is_giant() && !a.tame())
+            .map(|(id, _)| id)
+            .collect();
+        for id in hit {
+            let a = self.animals.get_mut(id).expect("live");
+            let health = a.species.giant().expect("a giant").health;
+            a.wounds = a.wounds.saturating_add(wounds);
+            if a.wounds >= health {
+                let (species, _) = self.kill_animal(id);
+                self.log_combat(format!("The {} falls in a trap", species.name()));
+            }
+        }
+    }
+
+    /// Takes a dead animal off the map: its hunters stand down, and its
+    /// carcass and hide drop where it fell.
+    fn kill_animal(&mut self, id: AnimalId) -> (Species, Pos) {
+        let animal = self.animals.remove(id).expect("live");
         let party: Vec<CitizenId> = self
             .citizens
             .iter()
@@ -299,12 +331,7 @@ impl World {
             self.drop_goods(animal.pos, material::HIDE, animal.species.hide());
         }
         self.goods_version += 1;
-        self.events.push(Event::AnimalKilled {
-            species: animal.species,
-            at: animal.pos,
-            by: cid,
-        });
-        true
+        (animal.species, animal.pos)
     }
 
     fn tame(&mut self, cid: CitizenId, id: AnimalId) {

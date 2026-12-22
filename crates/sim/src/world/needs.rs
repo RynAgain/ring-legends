@@ -270,7 +270,9 @@ impl World {
 
     /// Sends citizens with a pressing need to meet it. Idle citizens go
     /// once a need is past `seek`, busy ones drop their work past
-    /// `urgent`. Nobody leaves work for relief they cannot reach.
+    /// `urgent`. Nobody leaves work for relief they cannot reach, and
+    /// nobody up a tree with a raider or giant near comes down before a
+    /// need is critical.
     pub(super) fn assign_errands(&mut self) {
         let relief_in = |w: &World, m: &[MaterialId]| {
             w.regions_with(|w, mark| {
@@ -302,8 +304,10 @@ impl World {
                 continue;
             }
             let (start, busy) = (c.pos, !c.idle());
+            // Climbing down beside a foe is how the treed get caught.
+            let treed = c.perch.is_some() && (self.raider_near(start) || self.giant_near(start));
             for (need, stage) in c.needs.pressing() {
-                if busy && stage < Stage::Urgent {
+                if (busy && stage < Stage::Urgent) || (treed && stage < Stage::Critical) {
                     continue;
                 }
                 let m = need.relief();
@@ -632,5 +636,32 @@ mod tests {
             Need::Hunger.left_after(material::PEARS)
         );
         assert_eq!(w.goods_version, version + 1);
+    }
+
+    #[test]
+    fn a_citizen_up_a_tree_stays_up_for_a_need_while_a_dire_wolf_is_near() {
+        let treed = |wolf: bool| {
+            let mut w = crate::world::fight::tests::scene(1, 0);
+            let cid = w.citizens.iter().next().expect("someone").0;
+            let c = w.citizens.get_mut(cid).unwrap();
+            c.perch = Some(super::super::Perch {
+                height: super::super::TREE_TOP,
+                down: false,
+            });
+            c.needs.set(Need::Sleep, Need::Sleep.def().urgent);
+            let at = c.pos;
+            if wolf {
+                w.spawn_animal(at.offset(3, 0, 0), crate::Species::DireWolf, false);
+            }
+            w.assign_errands();
+            let c = w.citizens.get(cid).unwrap();
+            (c.errand.is_some(), c.perch.is_some())
+        };
+        assert_eq!(
+            treed(false),
+            (true, false),
+            "with no wolf about they climb down and go"
+        );
+        assert_eq!(treed(true), (false, true), "they wait it out");
     }
 }
