@@ -2,13 +2,23 @@
 //! is raised, and a level for those who could fight. Civilians drop work
 //! outside the shelter and walk to it; work inside it carries on. With
 //! auto on, a raid seen coming raises it and it lifts a day after the
-//! band has left. Until squads exist, `Ready` holds able adults in place
+//! band has left. An alert raised by auto also works the gates: once
+//! every held civilian is inside the shelter, or [`GATE_GRACE`] ticks
+//! after it was raised, each lever linked to an open hatch is queued for
+//! a pull so the hatch shuts, and when auto lifts the alert they are
+//! pulled again so the hatches open. Until squads exist, `Ready` holds able adults in place
 //! without fleeing and `Fight` has them stand and fight even outnumbered.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::mechanism::Mech;
 use super::{Burrow, BurrowId, Citizen, CitizenId, World};
 use crate::{DAY_TICKS, Happened, LifeStage, Pos};
+
+/// Ticks after an auto alert is raised that its gates shut even with
+/// civilians still outside, so one who cannot get in does not keep the
+/// way open for the raid.
+pub const GATE_GRACE: u64 = 300;
 
 #[derive(
     Debug,
@@ -66,6 +76,8 @@ pub struct Alert {
     pub by_auto: bool,
     /// When auto lifts it, once the raid is over.
     pub lift_at: Option<u64>,
+    /// When an auto alert shuts its gates at the latest.
+    pub gate_at: Option<u64>,
     /// Civilians held to the shelter, kept up to date every assignment
     /// pass.
     pub held: BTreeSet<CitizenId>,
@@ -119,6 +131,9 @@ impl World {
         self.alert.raised = true;
         self.alert.by_auto = by_auto;
         self.alert.lift_at = None;
+        if changed || !by_auto {
+            self.alert.gate_at = by_auto.then_some(self.tick + GATE_GRACE);
+        }
         if changed && self.raid_on_map() {
             self.chronicle(Happened::AlertRaised);
         }
@@ -129,9 +144,13 @@ impl World {
         if !self.alert.raised {
             return;
         }
+        if self.alert.by_auto {
+            self.work_hatches(false);
+        }
         self.alert.raised = false;
         self.alert.by_auto = false;
         self.alert.lift_at = None;
+        self.alert.gate_at = None;
         self.alert.held.clear();
         if self.raid_on_map() {
             self.chronicle(Happened::AlertReleased);
@@ -195,8 +214,34 @@ impl World {
                     .is_some_and(|c| !self.burrows[&shelter].tiles.contains(&c.pos))
             })
             .collect();
+        let all_in = outside.is_empty();
         for id in outside {
             self.send_to_shelter(id, shelter);
+        }
+        if self.alert.by_auto && (all_in || self.alert.gate_at.is_some_and(|t| self.tick >= t)) {
+            self.work_hatches(true);
+        }
+    }
+
+    /// Queues a pull of each lever linked to a hatch that is not yet as
+    /// wanted, shut or open. A lever already waiting for a pull is left.
+    fn work_hatches(&mut self, shut: bool) {
+        let levers: Vec<Pos> = self
+            .mechs
+            .iter()
+            .filter_map(|(&p, m)| match m {
+                Mech::Lever(l) if !l.queued => Some((p, l)),
+                _ => None,
+            })
+            .filter(|(_, l)| {
+                l.links
+                    .iter()
+                    .any(|t| matches!(self.mechs.get(t), Some(Mech::Hatch(g)) if g.shut != shut))
+            })
+            .map(|(p, _)| p)
+            .collect();
+        for p in levers {
+            self.queue_pull(p);
         }
     }
 
@@ -283,5 +328,91 @@ impl World {
         }
         path.clear();
         self.scratch_path = path;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Area, Command, Map, MechKind, Shape, Tile, material};
+
+    const Z: i32 = 5;
+
+    /// A walled room at z 5 with a stair at (6,2) under a hatch linked to
+    /// a lever at (1,1), every floor tile in burrow 0, and two citizens.
+    fn gated() -> (World, Pos, BurrowId) {
+        let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+        for y in 0..5 {
+            for x in 0..8 {
+                map.set(Pos::new(x, y, Z), Tile::new(material::STONE, Shape::Floor));
+            }
+        }
+        let stair = Pos::new(6, 2, Z);
+        map.set(stair, Tile::new(material::STONE, Shape::Stair));
+        map.reveal_from([Pos::new(0, 0, Z)]);
+        let mut w = World::new(map);
+        for x in 0..2 {
+            w.submit(Command::SpawnCitizen {
+                at: Pos::new(x, 4, Z),
+            });
+        }
+        let lever = Pos::new(1, 1, Z);
+        for (p, kind) in [(stair, MechKind::Hatch), (lever, MechKind::Lever)] {
+            w.submit(Command::PlaceMechanism {
+                area: Area::single(p),
+                kind,
+            });
+        }
+        w.submit(Command::LinkSignal {
+            source: lever,
+            target: stair,
+            on: true,
+        });
+        w.submit(Command::AddBurrow);
+        w.apply_pending();
+        let burrow = *w.burrows.keys().next().expect("added");
+        w.submit(Command::PaintBurrow {
+            burrow,
+            area: Area::new(Pos::new(0, 0, Z), Pos::new(7, 4, Z)),
+            on: true,
+        });
+        w.apply_pending();
+        (w, stair, burrow)
+    }
+
+    fn shut(w: &World, p: Pos) -> bool {
+        w.mechs.get(&p).and_then(Mech::gate).is_some_and(|g| g.shut)
+    }
+
+    fn run_until(w: &mut World, ticks: u64, done: impl Fn(&World) -> bool) {
+        for _ in 0..ticks {
+            w.step();
+            w.check_invariants().unwrap();
+            if done(w) {
+                return;
+            }
+        }
+    }
+
+    #[test]
+    fn an_auto_alert_shuts_the_hatch_and_opens_it_when_it_lifts() {
+        let (mut w, stair, burrow) = gated();
+        assert!(!shut(&w, stair));
+        w.raise_alert(burrow, true);
+        run_until(&mut w, 1500, |w| shut(w, stair));
+        assert!(shut(&w, stair), "the hatch stayed open through the alert");
+        w.release_alert();
+        run_until(&mut w, 1500, |w| !shut(w, stair));
+        assert!(!shut(&w, stair), "the hatch stayed shut after the alert");
+        let back = World::load_bytes(&w.save_bytes()).unwrap();
+        assert_eq!(back.state_hash(), w.state_hash());
+    }
+
+    #[test]
+    fn a_hand_raised_alert_leaves_the_gates_to_the_player() {
+        let (mut w, stair, burrow) = gated();
+        w.raise_alert(burrow, false);
+        run_until(&mut w, 1500, |_| false);
+        assert!(!shut(&w, stair));
     }
 }

@@ -63,6 +63,7 @@ Set by the player: Siege digging Off, Level or Full, picked when founding or on 
 - Sieges seen and raids seen are counted when a band first shows (a siege band, or a raid band that is not a sneak). The count is saved.
 - Wealth (`World::wealth`) and people tell it the colony is worth defending before anything comes.
 - The raid warning days (`under_raid`) already raise the alert through the auto alert; Defence only makes sure that is on and has a shelter.
+- An alert raised by auto works the gates (`alert.rs` `work_hatches`): once every held civilian is inside the shelter, or `GATE_GRACE` (300) ticks after it was raised, each lever linked to an open hatch is queued for a pull and the nearest free adult pulls it, so the main-stair hatch shuts. When auto lifts the alert the same levers are pulled again and the hatches open. A hand-raised alert leaves the levers to the player. The grace time is saved with the alert (save version bump).
 
 ## Success tests
 Measured by `crates/sim/tests/director.rs` (Full auto, 7 founders on a surface map, seed 3, migration off, one year of 20000 ticks):
