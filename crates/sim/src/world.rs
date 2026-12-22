@@ -1463,7 +1463,15 @@ impl World {
                 blueprint,
                 owner,
                 material,
-            } => self.place_stamp(&stamp, at, priority, blueprint, owner, material),
+            } => {
+                let (w, h, d) = stamp.size();
+                self.place_stamp(&stamp, at, priority, blueprint, owner, material);
+                if !blueprint {
+                    let foot = Area::new(at.offset(0, 0, 1 - d), at.offset(w - 1, h - 1, 0));
+                    self.make_site_items(foot, false);
+                }
+            }
+            Command::MakeSiteItems { area } => self.make_site_items(area, true),
             Command::MarkDefence { closed, metal, on } => self.mark_defence(&closed, &metal, on),
         }
     }

@@ -582,6 +582,7 @@ impl View {
             | Action::FewerKept
             | Action::NextRecipe
             | Action::GiveRoom(..)
+            | Action::MakeFurniture(_)
             | Action::StampOwner(_)
             | Action::History(_)
             | Action::OpenSubject(_)
@@ -789,6 +790,10 @@ impl View {
             },
             Action::Engine(at, edit) => engine_command(world, at, edit),
             Action::Warehouse(zone, edit) => warehouse_command(world, zone, edit),
+            Action::MakeFurniture(zone) => world
+                .zones()
+                .get(zone)
+                .map(|z| Command::MakeSiteItems { area: z.area }),
             Action::GiveRoom(zone, citizen) => world
                 .zones()
                 .get(zone)
@@ -1287,6 +1292,7 @@ impl View {
             | Action::Terms(..)
             | Action::Shop(..)
             | Action::GiveRoom(..)
+            | Action::MakeFurniture(_)
             | Action::StampOwner(_)
             | Action::OpenBook(_)
             | Action::History(_)

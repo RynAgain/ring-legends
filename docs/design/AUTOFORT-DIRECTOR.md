@@ -51,6 +51,9 @@ Layout plans the Hospital stamp (7 x 5, 6 beds in a Hospital zone) when the colo
 - Layout gives the colony one of each starter bench: Carpenter, Stonecutter, Brewery, Kitchen, then a Forge and a Smelter once they are wanted. The Forge is wanted when picks or axes run short (one per miner and woodcutter) and there is metal or ore to make them from. The Smelter is wanted once there is a Forge, ore in stock and under 10 metal. Before, neither was ever planned, so picks and axes only ever came from the starting kit (#5).
 - Production keeps picks and axes at a forge. One forge works one recipe at a time, so an idle forge (no orders, not hand-managed) is switched to axes when axes are the short tool; it was only ever asked for the recipe it already had, and the other tool was reported as "no forge".
 
+## Furniture for rooms
+Furniture a stamp or a room waits on (beds, chairs, tables, doors made at a bench) is ordered at an idle workshop that makes it from stock the colony has. A stamp placed without being a blueprint does this for its own area at once, leaving benches the player has set by hand alone. A room's page has a "Make missing furniture (N waiting)" button that does the same for that room and may use any idle bench. Items already free or on order count, so asking again orders nothing new, and furniture waiting on a dig is counted too (#32).
+
 ## Defence part
 | Level | What it does |
 |---|---|

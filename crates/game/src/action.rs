@@ -465,6 +465,9 @@ pub(crate) enum Action {
     /// A row on a bedroom's page: gives that room to the citizen, or
     /// frees it.
     GiveRoom(sim::ZoneId, Option<CitizenId>),
+    /// A button on a room's page: orders the furniture waiting in it at
+    /// idle workshops.
+    MakeFurniture(sim::ZoneId),
     /// Who owns the room of the stamp waiting to be placed; none leaves it to Housing.
     StampOwner(Option<CitizenId>),
     /// A row on a library page, or the book lying on a clicked tile: opens

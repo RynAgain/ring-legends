@@ -4549,6 +4549,39 @@ mod tests {
     }
 
     #[test]
+    fn a_room_page_button_orders_the_furniture_waiting_in_it() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let start = sim.world.citizens().iter().next().unwrap().1.pos;
+        let at = start.offset(3, 3, 0);
+        let bench = place_shop(&mut sim, WorkshopKind::Carpenter);
+        sim.world.submit(Command::AddGoods {
+            at: start,
+            material: sim::material::WOOD,
+            amount: 20,
+        });
+        sim.world.submit(Command::SetZone {
+            area: Area::single(at),
+            zone: Some(ZoneKind::Bedroom),
+        });
+        sim.world.submit(Command::PlanFurniture {
+            area: Area::single(at),
+            furniture: sim::Furniture::Bed,
+        });
+        sim.world.apply_pending();
+        view.hover = Some(at);
+        view.click_site(&sim.world);
+        click_line(&mut sim, &mut view, "Make missing furniture (1 waiting)");
+        sim.world.apply_pending();
+        assert_eq!(sim.world.workshops()[&bench].orders, 1);
+        let lines: Vec<String> = side_lines(&sim, &view).into_iter().map(|l| l.1).collect();
+        assert!(
+            !lines.iter().any(|l| l.starts_with("Make missing")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
     fn a_page_closes_when_its_workshop_is_gone() {
         let mut sim = world_sim();
         let mut view = test_view();

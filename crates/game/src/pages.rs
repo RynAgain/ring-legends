@@ -928,6 +928,18 @@ fn title_of(kind: WorkshopKind) -> String {
         .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
+/// The button that orders a room's waiting furniture, when some waits.
+fn make_row(world: &World, zone: sim::ZoneId) -> Option<PanelLine> {
+    let room = world.zones().get(zone)?;
+    let waiting = world.furniture_waiting(room.area);
+    (waiting > 0).then(|| {
+        (
+            Some(Action::MakeFurniture(zone)),
+            format!("Make missing furniture ({waiting} waiting)"),
+        )
+    })
+}
+
 /// A line for each thing the room still needs, from the sim's rules.
 fn need_lines(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     world
@@ -949,6 +961,7 @@ fn zone_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
         lines.push((None, format!("Beds: {beds}")));
     }
     lines.extend(need_lines(world, zone));
+    lines.extend(make_row(world, zone));
     lines
 }
 
@@ -964,6 +977,7 @@ fn bedroom_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     let title = if office { "Office" } else { "Bedroom" };
     let mut lines = vec![(None, title.to_string())];
     lines.extend(need_lines(world, zone));
+    lines.extend(make_row(world, zone));
     match room.owner {
         Some(owner) => {
             let by_hand = if room.locked { ", given by hand" } else { "" };

@@ -932,6 +932,11 @@ pub enum Command {
         /// that can be made of it, or any.
         material: Option<MaterialId>,
     },
+    /// Orders at idle workshops for the furniture waiting inside the
+    /// area, which a placed stamp does by itself.
+    MakeSiteItems {
+        area: Area,
+    },
     /// What the auto fort's Defence part has done: the way down it walled
     /// off, and the wall tiles that take metal before anything else.
     /// `on` false forgets them again.
