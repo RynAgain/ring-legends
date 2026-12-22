@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::mechanism::Mech;
 use super::{Burrow, BurrowId, Citizen, CitizenId, World};
-use crate::{DAY_TICKS, Happened, LifeStage, Pos};
+use crate::{DAY_TICKS, Happened, Labors, LifeStage, Pos, Priority};
 
 /// Ticks after an auto alert is raised that its gates shut even with
 /// civilians still outside, so one who cannot get in does not keep the
@@ -191,6 +191,16 @@ impl World {
         self.alert.level == AlertLevel::Off || !self.can_fight(citizen)
     }
 
+    /// An able adult with hunting first, who goes out after a giant
+    /// rather than shelter from it.
+    fn giant_hunter(&self, citizen: CitizenId) -> bool {
+        self.can_fight(citizen)
+            && self.citizens.get(citizen).is_some_and(|c| {
+                c.labors.contains(Labors::HUNTING)
+                    && c.priority(Labors::HUNTING) == Priority::HIGHEST
+            })
+    }
+
     /// Each assignment pass: auto raising and lifting, then who is held,
     /// and sending those held outside the shelter to it.
     pub(super) fn update_alert(&mut self) {
@@ -203,8 +213,57 @@ impl World {
             return;
         };
         self.hold_civilians();
-        let outside: Vec<CitizenId> = self
+        let outside = self.held_outside(shelter);
+        let all_in = outside.is_empty();
+        for id in outside {
+            self.send_to_shelter(id, shelter);
+        }
+        let late = self.alert.gate_at.is_some_and(|t| self.tick >= t) && self.under_raid();
+        if self.alert.by_auto {
+            let shut = (all_in || late) && !self.held_in_need(shelter);
+            self.work_hatches(shut);
+        }
+    }
+
+    /// After work is handed out: walks in those held outside the shelter
+    /// left idle and standing. A job search that found nothing for them
+    /// in the shelter drops the way in [`World::update_alert`] gave them.
+    pub(super) fn walk_held_in(&mut self) {
+        let Some(shelter) = self
             .alert
+            .shelter
+            .filter(|b| self.alert.raised && self.burrows.contains_key(b))
+        else {
+            return;
+        };
+        for id in self.held_outside(shelter) {
+            if self
+                .citizens
+                .get(id)
+                .is_some_and(|c| c.idle() && c.path.is_empty())
+            {
+                self.send_to_shelter(id, shelter);
+            }
+        }
+    }
+
+    /// Whether one held inside is pressed for food or drink the shelter
+    /// does not have: the way out stays open for them.
+    fn held_in_need(&self, shelter: BurrowId) -> bool {
+        let tiles = &self.burrows[&shelter].tiles;
+        self.alert.held.iter().any(|&id| {
+            self.citizens.get(id).is_some_and(|c| {
+                c.needs.pressing().any(|(need, stage)| {
+                    stage >= super::needs::Stage::Urgent
+                        && !need.relief().is_empty()
+                        && !tiles.iter().any(|&p| self.relief_at(need, p))
+                })
+            })
+        })
+    }
+
+    fn held_outside(&self, shelter: BurrowId) -> Vec<CitizenId> {
+        self.alert
             .held
             .iter()
             .copied()
@@ -213,14 +272,7 @@ impl World {
                     .get(id)
                     .is_some_and(|c| !self.burrows[&shelter].tiles.contains(&c.pos))
             })
-            .collect();
-        let all_in = outside.is_empty();
-        for id in outside {
-            self.send_to_shelter(id, shelter);
-        }
-        if self.alert.by_auto && (all_in || self.alert.gate_at.is_some_and(|t| self.tick >= t)) {
-            self.work_hatches(true);
-        }
+            .collect()
     }
 
     /// Queues a pull of each lever linked to a hatch that is not yet as
@@ -264,10 +316,11 @@ impl World {
         }
     }
 
-    /// Something is coming or here that auto answers: a raid, or a
-    /// great monster on the map.
+    /// Something is coming or here that auto answers: a raid, a great
+    /// monster on the map, or a wild giant that fights, in sight of a
+    /// citizen, so the shelter fills before it is close enough to charge.
     fn threat_seen(&self) -> bool {
-        self.under_raid() || self.monsters.great_here()
+        self.under_raid() || self.monsters.great_here() || self.giant_menace().is_some()
     }
 
     /// The shelter picked, else the first burrow that has tiles.
@@ -287,11 +340,12 @@ impl World {
         if !self.alert.raised {
             return;
         }
+        let giant = self.giant_menace().is_some();
         let held: BTreeSet<CitizenId> = self
             .citizens
             .iter()
             .map(|(id, _)| id)
-            .filter(|&id| self.is_civilian(id))
+            .filter(|&id| self.is_civilian(id) && !(giant && self.giant_hunter(id)))
             .collect();
         self.alert.held = held;
     }
@@ -414,5 +468,52 @@ mod tests {
         w.raise_alert(burrow, false);
         run_until(&mut w, 1500, |_| false);
         assert!(!shut(&w, stair));
+    }
+
+    #[test]
+    fn those_held_outside_and_left_idle_are_walked_into_the_shelter() {
+        let (mut w, _, burrow) = gated();
+        w.submit(Command::PaintBurrow {
+            burrow,
+            area: Area::new(Pos::new(4, 0, Z), Pos::new(7, 4, Z)),
+            on: false,
+        });
+        w.apply_pending();
+        let out = Pos::new(6, 0, Z);
+        w.submit(Command::SpawnCitizen { at: out });
+        w.apply_pending();
+        w.raise_alert(burrow, false);
+        let stray = w
+            .citizens
+            .iter()
+            .find(|(_, c)| c.pos == out)
+            .map(|(id, _)| id)
+            .expect("spawned");
+        assert!(w.sheltered(stray));
+        let c = w.citizens.get_mut(stray).unwrap();
+        c.path.clear();
+        c.errand = None;
+        w.walk_held_in();
+        let c = w.citizens.get(stray).unwrap();
+        assert!(!c.path.is_empty(), "they were left standing outside");
+        let inside = w.burrows[&burrow].tiles.clone();
+        assert!(inside.contains(c.path.first().expect("a path")));
+    }
+
+    #[test]
+    fn the_hatch_opens_for_a_held_citizen_dying_of_thirst_the_shelter_cannot_slake() {
+        let (mut w, stair, burrow) = gated();
+        w.raise_alert(burrow, true);
+        run_until(&mut w, 1500, |w| shut(w, stair));
+        assert!(shut(&w, stair));
+        let c = w.citizens.iter().next().expect("someone").0;
+        let urgent = crate::world::needs::Need::Thirst.def().urgent;
+        w.citizens
+            .get_mut(c)
+            .unwrap()
+            .needs
+            .set(crate::world::needs::Need::Thirst, urgent + 1);
+        run_until(&mut w, 1500, |w| !shut(w, stair));
+        assert!(!shut(&w, stair), "they were shut in with no drink");
     }
 }

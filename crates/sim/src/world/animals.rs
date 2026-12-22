@@ -724,6 +724,27 @@ impl World {
         self.watchers = watchers;
     }
 
+    /// A wild giant that fights within [`NOTICE_RANGE`] of a citizen and
+    /// a level or two of them: one a hunting party should go after.
+    pub(super) fn giant_menace(&self) -> Option<Species> {
+        self.giant_menaces(None).first().copied()
+    }
+
+    /// Every such giant, one entry each.
+    pub(super) fn giant_menaces(&self, within: Option<(Pos, i32)>) -> Vec<Species> {
+        self.animals
+            .iter()
+            .filter(|(_, a)| a.fights() && !a.tame())
+            .filter(|(_, a)| within.is_none_or(|(at, r)| chebyshev(at, a.pos) <= r))
+            .filter(|(_, a)| {
+                self.citizens.iter().any(|(_, c)| {
+                    (c.pos.z - a.pos.z).abs() <= 2 && chebyshev(c.pos, a.pos) <= NOTICE_RANGE
+                })
+            })
+            .map(|(_, a)| a.species)
+            .collect()
+    }
+
     /// What a giant does at a look around: report itself near the
     /// colony, and when it fights, bite a citizen beside it or charge
     /// the nearest in range. Whether it acted.

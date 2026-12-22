@@ -152,7 +152,7 @@ impl Needs {
     }
 
     /// The needs past `seek`, most pressing first.
-    fn pressing(self) -> impl Iterator<Item = (Need, Stage)> {
+    pub(super) fn pressing(self) -> impl Iterator<Item = (Need, Stage)> {
         let mut order = Need::ALL.map(|n| (n, self.stage(n)));
         order.sort_by_key(|&(n, stage)| (std::cmp::Reverse(stage), n));
         order.into_iter().filter(|(_, s)| *s >= Stage::Seek)
@@ -272,7 +272,9 @@ impl World {
     /// once a need is past `seek`, busy ones drop their work past
     /// `urgent`. Nobody leaves work for relief they cannot reach, and
     /// nobody up a tree with a raider or giant near comes down before a
-    /// need is critical.
+    /// need is critical. Those the alert holds meet needs inside the
+    /// shelter, sleeping where they are without a bed there, and leave it
+    /// only for food or drink once the need is urgent.
     pub(super) fn assign_errands(&mut self) {
         let relief_in = |w: &World, m: &[MaterialId]| {
             w.regions_with(|w, mark| {
@@ -295,6 +297,18 @@ impl World {
         for (d, &w) in drink.iter_mut().zip(&self.water.regions) {
             *d |= w;
         }
+        let shelter: Option<std::collections::BTreeSet<Pos>> = self
+            .alert
+            .shelter
+            .filter(|_| self.alert.raised)
+            .and_then(|b| self.burrows.get(&b))
+            .map(|b| b.tiles.clone());
+        let in_shelter = |need: Need| {
+            shelter
+                .as_ref()
+                .is_some_and(|tiles| tiles.iter().any(|&p| self.relief_at(need, p)))
+        };
+        let shelter_has = [in_shelter(Need::Hunger), in_shelter(Need::Thirst)];
         for index in 0..self.citizens.slot_count() {
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
@@ -306,16 +320,22 @@ impl World {
             let (start, busy) = (c.pos, !c.idle());
             // Climbing down beside a foe is how the treed get caught.
             let treed = c.perch.is_some() && (self.raider_near(start) || self.giant_near(start));
+            let held = shelter.as_ref().filter(|_| self.alert.held.contains(&cid));
             for (need, stage) in c.needs.pressing() {
                 if (busy && stage < Stage::Urgent) || (treed && stage < Stage::Critical) {
                     continue;
                 }
                 let m = need.relief();
                 if m.is_empty() {
+                    if held.is_some_and(|tiles| !tiles.contains(&start)) {
+                        continue;
+                    }
                     self.abandon(cid);
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-                    let at = self.find_bed(cid, start, &mut path);
+                    let at = self
+                        .find_bed(cid, start, &mut path)
+                        .filter(|bed| held.is_none_or(|tiles| tiles.contains(bed)));
                     let c = self.citizens.get_mut(cid).expect("live");
                     if at.is_none() {
                         path.clear();
@@ -331,21 +351,18 @@ impl World {
                 if !self.in_regions(table, start) {
                     continue;
                 }
+                let kept = held.filter(|_| stage < Stage::Urgent);
+                if kept.is_some() && !shelter_has[need as usize] {
+                    continue;
+                }
                 self.abandon(cid);
                 let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-                let (piles, furniture, wells) = (&self.piles, &self.furniture, self.water.wells);
-                let cisterns = &self.fluid.cisterns;
-                let (items, item_at) = (&self.items, &self.item_at);
-                let found = self.search.best(&self.map, start, &mut path, 0, |p| {
-                    let pile = piles.get(&p).is_some_and(|pile| {
-                        m.contains(&pile.material) && pile.amount > pile.reserved
-                    });
-                    let water = need == Need::Thirst
-                        && water::can_drink_at(&self.map, furniture, cisterns, wells, p);
-                    let barrel =
-                        need == Need::Thirst && items::full_barrel_in(items, item_at, p).is_some();
-                    (pile || water || barrel).then_some((0, ()))
+                let mut search = std::mem::take(&mut self.search);
+                let found = search.best(&self.map, start, &mut path, 0, |p| {
+                    (kept.is_none_or(|tiles| tiles.contains(&p)) && self.relief_at(need, p))
+                        .then_some((0, ()))
                 });
+                self.search = search;
                 let c = self.citizens.get_mut(cid).expect("live");
                 c.path = path;
                 if let Some((at, _)) = found {
@@ -354,6 +371,24 @@ impl World {
                 }
             }
         }
+    }
+
+    /// Whether `p` holds food (for hunger) or drink (for thirst) free to take.
+    pub(super) fn relief_at(&self, need: Need, p: Pos) -> bool {
+        let m = need.relief();
+        let pile = self
+            .piles
+            .get(&p)
+            .is_some_and(|pile| m.contains(&pile.material) && pile.amount > pile.reserved);
+        let thirst = need == Need::Thirst
+            && (water::can_drink_at(
+                &self.map,
+                &self.furniture,
+                &self.fluid.cisterns,
+                self.water.wells,
+                p,
+            ) || items::full_barrel_in(&self.items, &self.item_at, p).is_some());
+        pile || thirst
     }
 
     /// Eats or drinks for a citizen who has reached the end of an errand.
@@ -663,5 +698,55 @@ mod tests {
             "with no wolf about they climb down and go"
         );
         assert_eq!(treed(true), (false, true), "they wait it out");
+    }
+
+    fn sheltered_at(w: &mut World, cid: CitizenId) {
+        w.submit(crate::Command::AddBurrow);
+        w.apply_pending();
+        let burrow = *w.burrows.keys().next().expect("added");
+        w.submit(crate::Command::PaintBurrow {
+            burrow,
+            area: crate::Area::new(at(1, 1), at(4, 2)),
+            on: true,
+        });
+        w.apply_pending();
+        w.raise_alert(burrow, false);
+        assert!(w.sheltered(cid), "the alert holds them");
+    }
+
+    #[test]
+    fn a_held_citizen_eats_what_the_shelter_has_and_not_the_store_outside() {
+        let mut w = hall();
+        let c = citizen(&mut w, 2, 1);
+        sheltered_at(&mut w, c);
+        w.add_goods(at(30, 10), material::FOOD, 2);
+        pressed(&mut w, c, Need::Hunger);
+        w.assign_errands();
+        assert_eq!(errand_of(&w, c), None, "the food is outside");
+        w.add_goods(at(4, 1), material::FOOD, 2);
+        w.assign_errands();
+        assert_eq!(
+            errand_of(&w, c),
+            Some(Errand {
+                need: Need::Hunger,
+                at: at(4, 1)
+            })
+        );
+    }
+
+    #[test]
+    fn a_held_citizen_starving_leaves_the_shelter_for_food() {
+        let mut w = hall();
+        let c = citizen(&mut w, 2, 1);
+        sheltered_at(&mut w, c);
+        w.add_goods(at(30, 10), material::FOOD, 2);
+        let critical = Need::Hunger.def().critical;
+        w.citizens
+            .get_mut(c)
+            .expect("live")
+            .needs
+            .set(Need::Hunger, critical + 1);
+        w.assign_errands();
+        assert!(errand_of(&w, c).is_some());
     }
 }

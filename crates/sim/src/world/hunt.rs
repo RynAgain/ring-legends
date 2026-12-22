@@ -87,7 +87,8 @@ impl World {
     }
 
     fn assign_chases(&mut self, kind: Chase) {
-        let prey: Vec<(AnimalId, Pos, Species)> = self
+        // A giant on the attack comes first: it is the danger.
+        let mut prey: Vec<(AnimalId, Pos, Species)> = self
             .animals
             .iter()
             .filter(|(_, a)| {
@@ -104,6 +105,9 @@ impl World {
             .collect();
         if prey.is_empty() {
             return;
+        }
+        if kind == Chase::Kill {
+            prey.sort_by_key(|&(id, _, _)| !self.animals.get(id).is_some_and(|a| a.fights()));
         }
         let labor = if kind == Chase::Kill {
             Labors::HUNTING

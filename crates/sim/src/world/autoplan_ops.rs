@@ -14,7 +14,9 @@ use super::needs::Need;
 use super::needs_report::{NeedsReport, StockRow, StoreTier};
 use super::{Citizen, CitizenId, World, ZoneKind};
 use crate::skills::LABORS;
-use crate::{Area, Command, DAY_TICKS, ItemKind, Labors, LifeStage, Pos, Priority, Shape};
+use crate::{
+    Area, Command, DAY_TICKS, ItemKind, Labors, LifeStage, Pos, Priority, Shape, material,
+};
 
 /// Side of the stockpile and farm boxes.
 const BOX: i32 = 3;
@@ -57,6 +59,10 @@ const AMMO_KEEP: u16 = 40;
 const INPUT_KEEP_MAX: u32 = 60;
 /// Advice lines about inputs per pass.
 const INPUT_ADVICE_MAX: usize = 2;
+/// Wood in stock under which Production marks trees to fell.
+const WOOD_LOW: u32 = 40;
+/// Marked trees nobody has felled yet that Production keeps.
+const TREES_MARKED: usize = 6;
 /// Most items one order for build sites asks of a bench.
 const SITE_ORDERS_MAX: u16 = 6;
 /// Steps kept while a site can only be reached from one.
@@ -684,6 +690,66 @@ impl World {
     }
 }
 
+/// Marks the grown trees nearest the core that the citizens can reach
+/// when wood runs low, keeping a few marked at a time.
+fn plan_wood(world: &World, out: &mut Vec<Proposal>) {
+    if world.stock(material::WOOD) >= WOOD_LOW {
+        return;
+    }
+    let marked = world.trees.values().filter(|t| t.marked).count();
+    let Some(want) = TREES_MARKED.checked_sub(marked).filter(|&n| n > 0) else {
+        return;
+    };
+    let Some(core) = world.colony_core() else {
+        return;
+    };
+    let ours: BTreeSet<u32> = world
+        .citizens
+        .iter()
+        .filter_map(|(_, c)| world.reach.region(&world.map, c.pos))
+        .collect();
+    let mut trees: Vec<Pos> = world
+        .trees
+        .iter()
+        .filter(|(p, t)| {
+            t.grown()
+                && !t.marked
+                && !world.is_manual(**p)
+                && world
+                    .reach
+                    .region(&world.map, **p)
+                    .is_some_and(|r| ours.contains(&r))
+        })
+        .map(|(&p, _)| p)
+        .collect();
+    if trees.is_empty() {
+        if marked == 0 {
+            out.push(advice(
+                "Wood is low and no tree is in reach".to_string(),
+                None,
+            ));
+        }
+        return;
+    }
+    trees.sort_by_key(|&p| (distance(p, core), p));
+    trees.truncate(want);
+    let mark = |on: bool| -> Vec<Command> {
+        trees
+            .iter()
+            .map(|&p| Command::MarkTrees {
+                area: Area::single(p),
+                on,
+            })
+            .collect()
+    };
+    out.push(Proposal {
+        label: format!("Wood is low: fell {} trees", trees.len()),
+        at: Some(trees[0]),
+        commands: mark(true),
+        undo: mark(false),
+    });
+}
+
 /// Standing orders for food, drink, inputs and ammo.
 pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
     let report = world.needs_report();
@@ -706,6 +772,7 @@ pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
     }
     plan_inputs(world, &mut out);
     plan_site_items(world, &mut out);
+    plan_wood(world, &mut out);
     plan_ammo(world, &mut out);
     plan_tools(world, &mut out);
     out
@@ -715,6 +782,7 @@ pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
 mod tests {
     use super::super::testkit::{self, Z};
     use super::*;
+    use crate::world::trees::Tree;
     use crate::{Area, Furniture, WorkshopKind};
 
     fn forge_world() -> (World, Pos) {
@@ -837,5 +905,73 @@ mod tests {
         });
         w.apply_pending();
         assert!(w.workshops[&bench].orders > 0);
+    }
+
+    fn tree(w: &mut World, x: i32, y: i32, growth: u16) -> Pos {
+        let p = Pos::new(x, y, Z);
+        w.trees.insert(
+            p,
+            Tree {
+                growth,
+                marked: false,
+                feller: None,
+            },
+        );
+        p
+    }
+
+    #[test]
+    fn low_wood_marks_the_nearest_grown_trees_and_leaves_saplings() {
+        let mut w = testkit::hall();
+        testkit::citizen(&mut w, 2, 1);
+        let near = tree(&mut w, 4, 1, crate::GROWN_AT);
+        let far = tree(&mut w, 20, 8, crate::GROWN_AT);
+        let sapling = tree(&mut w, 3, 2, 0);
+        let mut out = Vec::new();
+        plan_wood(&w, &mut out);
+        assert_eq!(out.len(), 1);
+        let marks: Vec<Pos> = out[0]
+            .commands
+            .iter()
+            .map(|c| match c {
+                Command::MarkTrees { area, on: true } => area.min(),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(marks, vec![near, far]);
+        assert!(!marks.contains(&sapling));
+        assert_eq!(out[0].undo.len(), 2);
+    }
+
+    #[test]
+    fn plenty_of_wood_or_enough_marked_trees_marks_nothing() {
+        let mut w = testkit::hall();
+        testkit::citizen(&mut w, 2, 1);
+        for i in 0..8 {
+            tree(&mut w, 4 + i, 1, crate::GROWN_AT);
+        }
+        w.add_goods(Pos::new(30, 10, Z), crate::material::WOOD, WOOD_LOW as u16);
+        let mut out = Vec::new();
+        plan_wood(&w, &mut out);
+        assert!(out.is_empty(), "wood is not low");
+        let mut w = testkit::hall();
+        testkit::citizen(&mut w, 2, 1);
+        for i in 0..8 {
+            let p = tree(&mut w, 4 + i, 1, crate::GROWN_AT);
+            w.trees.get_mut(&p).unwrap().marked = i < TREES_MARKED as i32;
+        }
+        plan_wood(&w, &mut out);
+        assert!(out.is_empty(), "enough are marked already");
+    }
+
+    #[test]
+    fn low_wood_with_no_tree_in_reach_gives_advice() {
+        let mut w = testkit::hall();
+        testkit::citizen(&mut w, 2, 1);
+        let mut out = Vec::new();
+        plan_wood(&w, &mut out);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].commands.is_empty());
+        assert!(out[0].label.contains("no tree"));
     }
 }

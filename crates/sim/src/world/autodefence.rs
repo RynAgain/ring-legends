@@ -8,12 +8,14 @@
 
 use std::collections::BTreeSet;
 
-use super::World;
 use super::autodirector::Phase;
 use super::autofort::{PartCfg, Proposal};
 use super::autoplan::{advice, distance, window};
 use super::mechanism::Mech;
-use crate::{Area, Cell, Command, MechKind, Pos, Priority, Shape, Stamp, material};
+use super::{CitizenId, World};
+use crate::{
+    Area, Cell, Command, Labors, LifeStage, MechKind, Pos, Priority, Shape, Stamp, material,
+};
 
 /// Tiles of the colony's windows beside the core the shelter covers.
 const SHELTER_REACH: i32 = 8;
@@ -25,13 +27,25 @@ const GATE_TRAPS: usize = 3;
 const GATE_REACH: i32 = 4;
 /// Tiles the walk over a level looks at before it gives up.
 const FLOOD_LIMIT: usize = 4000;
+/// Tiles the walk from a shelter looks at for open sky before it gives
+/// up and calls the shelter open.
+const SKY_FLOOD: usize = 12_000;
 
 const SHELTER_LABEL: &str = "No shelter: make a burrow and raise the alert by itself";
 const ALERT_LABEL: &str = "The alert does not raise itself";
+const SHELTER_MOVE: &str = "Shelter moves where animals cannot walk";
+/// Adults who stay in the shelter whatever the party: traps and the
+/// shelter do the work, hunting is the backup.
+const HUNT_RESERVE: usize = 2;
+/// How far from the core a giant is for the party to go after it; past
+/// that it is left to the traps, not chased across the map.
+const HUNT_REACH: i32 = 14;
+const HUNT_LABEL: &str = "Hunt";
+const HUNT_DONE: &str = "The giant is gone: hunters stand down";
 
 /// Whether level 2 sets this proposal at once instead of queuing it.
 pub(super) fn applies_at_plan(p: &Proposal) -> bool {
-    p.label == SHELTER_LABEL || p.label == ALERT_LABEL
+    p.label == SHELTER_LABEL || p.label == ALERT_LABEL || p.label.starts_with(SHELTER_MOVE)
 }
 
 /// Ways down from the surface, and whether a shelter with tiles is set.
@@ -108,9 +122,12 @@ pub(super) fn plan_defence(world: &World, _: &PartCfg) -> Vec<Proposal> {
         let text = format!("{} ways in besides the main stair", extra.len());
         out.push(advice(text, Some(first)));
     }
+    out.extend(hunt_proposal(world, core));
     let (_, sheltered) = defence_state(world);
     if !sheltered {
         out.extend(shelter_proposal(world, core, surface));
+    } else if let Some(down) = shelter_down(world, core, surface) {
+        out.push(down);
     } else if !world.alert().auto {
         out.push(Proposal {
             label: ALERT_LABEL.to_string(),
@@ -184,15 +201,198 @@ fn shelter_proposal(world: &World, core: Pos, surface: i32) -> Option<Proposal> 
     })
 }
 
-/// The dug-out level just under the surface, else the surface.
-fn shelter_level(world: &World, core: Pos, surface: i32) -> i32 {
+/// With a giant hunting near the colony: a party of able adults take
+/// hunting first, which keeps them out of the shelter to go after it
+/// (see `giant_hunter`). Once it is gone they stand down.
+fn hunt_proposal(world: &World, core: Pos) -> Option<Proposal> {
+    let hunters = auto_hunters(world);
+    let menaces = world.giant_menaces(Some((core, HUNT_REACH)));
+    if menaces.is_empty() {
+        return stand_down(&hunters, world, core);
+    }
+    let want = menaces.iter().map(|s| s.party()).sum::<usize>() + 1;
+    let mut able: Vec<CitizenId> = world
+        .citizens
+        .iter()
+        .map(|(id, _)| id)
+        .filter(|&id| {
+            let c = world.citizens.get(id).expect("live");
+            world.stage_of(id) == LifeStage::Adult
+                && world.can_fight(id)
+                && c.roles.is_empty()
+                && !world.is_manual_citizen(id)
+                && !hunters.contains(&id)
+        })
+        .collect();
+    able.sort_by_key(|&id| {
+        let c = world.citizens.get(id).expect("live");
+        (std::cmp::Reverse(c.skills.level(Labors::HUNTING)), id)
+    });
+    if menaces.len() > 1 || able.len() + hunters.len() < want + HUNT_RESERVE {
+        return stand_down(&hunters, world, core);
+    }
+    let new: Vec<CitizenId> = able
+        .into_iter()
+        .take(want.saturating_sub(hunters.len()))
+        .collect();
+    if new.is_empty() {
+        return None;
+    }
+    let mut commands = Vec::new();
+    let mut undo = Vec::new();
+    for &id in &new {
+        let c = world.citizens.get(id).expect("live");
+        commands.push(Command::SetLaborPriority {
+            citizen: id,
+            labor: Labors::HUNTING,
+            priority: Priority::HIGHEST,
+        });
+        undo.push(Command::SetLabors {
+            citizen: id,
+            labors: c.labors,
+        });
+        undo.push(Command::SetLaborPriority {
+            citizen: id,
+            labor: Labors::HUNTING,
+            priority: c.priority(Labors::HUNTING),
+        });
+    }
+    Some(Proposal {
+        label: format!(
+            "{HUNT_LABEL} the {}: {} hunters",
+            menaces[0].name(),
+            hunters.len() + new.len()
+        ),
+        at: Some(core),
+        commands,
+        undo,
+    })
+}
+
+/// Takes the party off hunting once the giant is gone, or when too few
+/// are able to match what is out there: then the shelter must do.
+fn stand_down(hunters: &[CitizenId], world: &World, core: Pos) -> Option<Proposal> {
+    if hunters.is_empty() {
+        return None;
+    }
+    let mut commands = Vec::new();
+    let mut undo = Vec::new();
+    for &id in hunters {
+        let labors = world.citizens.get(id).expect("live").labors;
+        commands.push(Command::SetLabors {
+            citizen: id,
+            labors: labors.toggle(Labors::HUNTING),
+        });
+        undo.push(Command::SetLabors {
+            citizen: id,
+            labors,
+        });
+    }
+    Some(Proposal {
+        label: HUNT_DONE.to_string(),
+        at: Some(core),
+        commands,
+        undo,
+    })
+}
+
+/// Citizens the Defence part set to hunt first: hunting at the highest
+/// priority, set by no hand.
+fn auto_hunters(world: &World) -> Vec<CitizenId> {
     world
+        .citizens
+        .iter()
+        .filter(|&(id, c)| {
+            c.labors.contains(Labors::HUNTING)
+                && c.priority(Labors::HUNTING) == Priority::HIGHEST
+                && !world.is_manual_citizen(id)
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Moves a shelter that animals can walk into from open ground to a
+/// dug-out level they cannot, once there is one.
+fn shelter_down(world: &World, core: Pos, surface: i32) -> Option<Proposal> {
+    let id = world.alert().shelter?;
+    let burrow = world.burrows().get(&id)?;
+    let now = burrow.tiles.iter().map(|p| p.z).min()?;
+    let z = shelter_level(world, core, surface);
+    if z == now || !sky_free(world, core, z) || sky_free(world, core, now) {
+        return None;
+    }
+    let area = Area::new(
+        Pos::new(core.x - SHELTER_REACH, core.y - SHELTER_REACH, z),
+        Pos::new(core.x + SHELTER_REACH, core.y + SHELTER_REACH, z),
+    )
+    .clamped(world.map.size())?;
+    let old: Vec<Pos> = burrow.tiles.iter().copied().collect();
+    let paint = |p: Pos, on: bool| Command::PaintBurrow {
+        burrow: id,
+        area: Area::single(p),
+        on,
+    };
+    let mut commands: Vec<Command> = old.iter().map(|&p| paint(p, false)).collect();
+    commands.push(Command::PaintBurrow {
+        burrow: id,
+        area,
+        on: true,
+    });
+    let mut undo = vec![Command::PaintBurrow {
+        burrow: id,
+        area,
+        on: false,
+    }];
+    undo.extend(old.iter().map(|&p| paint(p, true)));
+    Some(Proposal {
+        label: format!("{SHELTER_MOVE}, to level {z}"),
+        at: Some(Pos::new(core.x, core.y, z)),
+        commands,
+        undo,
+    })
+}
+
+/// The dug-out level nearest under the surface that animals cannot walk
+/// to, else the nearest dug-out one, else the surface.
+fn shelter_level(world: &World, core: Pos, surface: i32) -> i32 {
+    let mut dug: Vec<i32> = world
         .levels_near(core)
         .into_iter()
         .filter(|&(z, walk, _)| z < surface && walk >= DUG_OUT)
         .map(|(z, _, _)| z)
-        .min_by_key(|&z| distance(Pos::new(0, 0, z), Pos::new(0, 0, surface)))
+        .collect();
+    dug.sort_by_key(|&z| std::cmp::Reverse(z));
+    dug.iter()
+        .copied()
+        .find(|&z| sky_free(world, core, z))
+        .or_else(|| dug.first().copied())
         .unwrap_or(surface)
+}
+
+/// Whether no walk from the shelter's tiles on level `z` reaches a tile
+/// open to the sky without taking a stair. Animals never take stairs, so
+/// that is a shelter no animal from the surface walks into.
+fn sky_free(world: &World, core: Pos, z: i32) -> bool {
+    let mut todo: Vec<Pos> = (-SHELTER_REACH..=SHELTER_REACH)
+        .flat_map(|dy| (-SHELTER_REACH..=SHELTER_REACH).map(move |dx| (dx, dy)))
+        .map(|(dx, dy)| Pos::new(core.x + dx, core.y + dy, z))
+        .filter(|&p| world.map.walkable(p))
+        .collect();
+    if todo.is_empty() {
+        return false;
+    }
+    let mut seen: BTreeSet<Pos> = todo.iter().copied().collect();
+    while let Some(p) = todo.pop() {
+        if seen.len() > SKY_FLOOD || world.map.top(p.x, p.y) == Some(p) {
+            return false;
+        }
+        crate::path::for_each_step(&world.map, p, |q| {
+            if (q.x, q.y) != (p.x, p.y) && seen.insert(q) {
+                todo.push(q);
+            }
+        });
+    }
+    true
 }
 
 impl World {
@@ -496,5 +696,164 @@ impl World {
                 work.metal.remove(&p);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::burrow::BurrowId;
+    use crate::world::testkit::{Z, citizen, hall};
+    use crate::{Area, Species};
+
+    fn crew(n: i32) -> (World, Vec<CitizenId>) {
+        let mut w = hall();
+        let ids = (0..n).map(|i| citizen(&mut w, 10 + i, 8)).collect();
+        (w, ids)
+    }
+
+    fn apply(w: &mut World, p: &Proposal) {
+        for c in &p.commands {
+            w.apply(c.clone());
+        }
+    }
+
+    #[test]
+    fn a_giant_near_the_colony_makes_a_hunting_party_that_stands_down_after() {
+        let (mut w, ids) = crew(7);
+        let core = w.colony_core().expect("a colony");
+        assert!(hunt_proposal(&w, core).is_none(), "no giant, no hunt");
+        w.spawn_animal(Pos::new(14, 8, Z), Species::DireWolf, false);
+        assert_eq!(w.giant_menace(), Some(Species::DireWolf));
+        let p = hunt_proposal(&w, core).expect("a party");
+        assert!(p.label.starts_with(HUNT_LABEL), "{}", p.label);
+        apply(&mut w, &p);
+        let hunters = auto_hunters(&w);
+        assert_eq!(hunters.len(), Species::DireWolf.party() + 1);
+        assert!(hunters.iter().all(|h| ids.contains(h)));
+        assert!(
+            hunt_proposal(&w, core).is_none(),
+            "a full party asks for no more"
+        );
+        let beast = w.animals.iter().next().expect("the wolf").0;
+        w.animals.remove(beast);
+        let done = hunt_proposal(&w, core).expect("stand down");
+        assert_eq!(done.label, HUNT_DONE);
+        apply(&mut w, &done);
+        assert!(auto_hunters(&w).is_empty());
+        assert!(hunt_proposal(&w, core).is_none());
+    }
+
+    #[test]
+    fn a_hunting_party_is_only_able_adults_the_player_has_not_set() {
+        let (mut w, ids) = crew(6);
+        let core = w.colony_core().expect("a colony");
+        w.spawn_animal(Pos::new(14, 8, Z), Species::DireWolf, false);
+        w.submit(Command::SetLaborPriority {
+            citizen: ids[0],
+            labor: Labors::HUNTING,
+            priority: Priority::HIGHEST,
+        });
+        w.apply_pending();
+        assert!(w.is_manual_citizen(ids[0]));
+        assert!(auto_hunters(&w).is_empty());
+        let p = hunt_proposal(&w, core).expect("a party");
+        apply(&mut w, &p);
+        assert!(!auto_hunters(&w).contains(&ids[0]));
+    }
+
+    #[test]
+    fn no_party_goes_out_that_is_too_small_for_the_giants_about() {
+        let (mut w, _) = crew(5);
+        let core = w.colony_core().expect("a colony");
+        w.spawn_animal(Pos::new(14, 8, Z), Species::DireWolf, false);
+        let p = hunt_proposal(&w, core).expect("a party");
+        apply(&mut w, &p);
+        assert_eq!(auto_hunters(&w).len(), 3);
+        w.spawn_animal(Pos::new(15, 8, Z), Species::DireWolf, false);
+        let p = hunt_proposal(&w, core).expect("too few now");
+        assert_eq!(p.label, HUNT_DONE);
+        apply(&mut w, &p);
+        assert!(auto_hunters(&w).is_empty());
+        assert!(hunt_proposal(&w, core).is_none(), "the shelter does it");
+    }
+
+    /// The hall's upper floor is open ground; its lower floor is dug out,
+    /// joined to it by one stair, with the shelter on the open floor.
+    fn shelter_above() -> (World, BurrowId) {
+        let mut w = hall();
+        let up = Z + 1;
+        for z in up + 1..w.map.size().2 {
+            for y in 0..16 {
+                for x in 0..40 {
+                    w.map.set(
+                        Pos::new(x, y, z),
+                        crate::Tile::new(crate::material::AIR, crate::Shape::Open),
+                    );
+                }
+            }
+        }
+        for z in [Z, up] {
+            w.map.set(
+                Pos::new(30, 12, z),
+                crate::Tile::new(crate::material::STONE, crate::Shape::Stair),
+            );
+        }
+        w.reach.rebuild(&w.map);
+        for i in 0..3 {
+            w.add_citizen(Pos::new(10 + i, 8, up), None);
+        }
+        w.submit(Command::AddBurrow);
+        w.apply_pending();
+        let burrow = *w.burrows.keys().next().expect("added");
+        w.submit(Command::PaintBurrow {
+            burrow,
+            area: Area::new(Pos::new(8, 6, up), Pos::new(12, 10, up)),
+            on: true,
+        });
+        w.submit(Command::SetShelter {
+            shelter: Some(burrow),
+        });
+        w.apply_pending();
+        (w, burrow)
+    }
+
+    #[test]
+    fn a_shelter_on_open_ground_moves_down_to_a_level_animals_cannot_walk_to() {
+        let (mut w, burrow) = shelter_above();
+        let core = w.colony_core().expect("a colony");
+        let surface = w.colony_surface().expect("a surface");
+        assert_eq!(surface, Z + 1);
+        assert!(!sky_free(&w, core, surface));
+        assert!(sky_free(&w, core, Z));
+        let p = shelter_down(&w, core, surface).expect("a move");
+        assert!(applies_at_plan(&p));
+        apply(&mut w, &p);
+        let tiles = &w.burrows()[&burrow].tiles;
+        assert!(!tiles.is_empty() && tiles.iter().all(|t| t.z == Z));
+        assert!(
+            shelter_down(&w, core, surface).is_none(),
+            "once down it stays"
+        );
+        for c in &p.undo {
+            w.apply(c.clone());
+        }
+        assert!(w.burrows()[&burrow].tiles.iter().all(|t| t.z == Z + 1));
+    }
+
+    #[test]
+    fn a_shelter_stays_put_where_there_is_no_dug_out_level() {
+        let (mut w, _) = shelter_above();
+        let core = w.colony_core().expect("a colony");
+        let surface = w.colony_surface().expect("a surface");
+        for x in 0..40 {
+            for y in 0..16 {
+                w.map.set(
+                    Pos::new(x, y, Z),
+                    crate::Tile::new(crate::material::STONE, crate::Shape::Wall),
+                );
+            }
+        }
+        assert!(shelter_down(&w, core, surface).is_none());
     }
 }

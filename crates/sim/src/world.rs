@@ -1112,6 +1112,7 @@ impl World {
             self.update_alert();
             self.assign_squads();
             self.assign_work();
+            self.walk_held_in();
             self.assign_housing();
             self.assign_errands();
             self.assign_care();
