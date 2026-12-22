@@ -208,6 +208,12 @@ impl World {
         }
     }
 
+    /// Whether the open ground is frozen, or will be by the day's end:
+    /// the lakes are iced over, or today is at or below freezing.
+    pub(super) fn frost(&self) -> bool {
+        self.ice.frozen || self.temperature().is_some_and(|d| d <= FREEZE_AT)
+    }
+
     /// Whether a sunroot on `p` cannot grow, the ground being frozen
     /// under the open sky.
     pub(super) fn ground_frozen(&self, p: Pos) -> bool {

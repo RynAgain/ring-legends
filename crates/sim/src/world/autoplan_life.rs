@@ -6,12 +6,12 @@
 use std::collections::BTreeSet;
 
 use super::autofort::{AutoPart, PartCfg, Proposal};
-use super::autoplan::{advice, distance, window};
+use super::autoplan::{advice, cancel, dig, distance, open_side, window};
 use super::craft::{Product, Recipe, Workshop};
 use super::needs::Need;
 use super::needs_report::StockRow;
 use super::{CitizenId, World, Zone, ZoneId, ZoneKind};
-use crate::{Area, Command, CropKind, Furniture, ItemKind, Pos};
+use crate::{Area, Command, CropKind, Furniture, ItemKind, Pos, Select, Shape, material};
 
 /// Days of food and of drink the Food part keeps (REVIEW 268 guess).
 const FOOD_DAYS: u32 = 10;
@@ -25,6 +25,11 @@ const SEEDS_MIN: u32 = 2;
 const FARM_BOX: i32 = 3;
 /// Days a kind of Food action waits before it is made again.
 const FOOD_WAIT_DAYS: u64 = 2;
+/// Days between soil cellars dug for dimcap, so one is dug out first.
+const CELLAR_WAIT_DAYS: u64 = 6;
+/// Crop stock under which a bench that cooks or brews crops asks for a
+/// farm, however much food is stored.
+const CROPS_MIN: u32 = 10;
 
 /// Sets of clothes kept over those due, and the most kept in all.
 const CLOTHES_SPARE: usize = 2;
@@ -108,6 +113,15 @@ pub(super) fn plan_food_for(
     out
 }
 
+/// Whether the plot at `p` can grow its crop now: a sunroot plot on
+/// frozen ground, or a crop in the wrong light, feeds nobody.
+fn plot_grows(world: &World, p: Pos) -> bool {
+    !world.crop_stalled(p)
+        && world
+            .crop_for(p)
+            .is_some_and(|k| k != CropKind::Sunroot || !world.ground_frozen(p))
+}
+
 fn plots_of(world: &World, crop: CropKind) -> usize {
     world
         .farms()
@@ -123,11 +137,66 @@ fn crop_choice(world: &World) -> Option<CropKind> {
     [CropKind::Sunroot, CropKind::Dimcap]
         .into_iter()
         .filter(|c| c.plants_in(season))
+        .filter(|&c| c != CropKind::Sunroot || !world.frost())
         .filter(|c| world.stock(c.seed()) >= SEEDS_MIN || plots_of(world, *c) > 0)
         .min_by_key(|&c| (plots_of(world, c), c))
 }
 
 impl World {
+    /// Whether a bench works crops (a kitchen or brewery) and the colony
+    /// has under [`CROPS_MIN`] of them: stored food can last all year with
+    /// no farm, and then those benches get nothing to work.
+    pub(super) fn benches_want_crops(&self) -> bool {
+        let crops = [CropKind::Sunroot, CropKind::Dimcap].map(CropKind::material);
+        let uses = self
+            .workshops
+            .values()
+            .any(|w| w.kind.recipes().iter().any(|r| crops.contains(&r.input)));
+        uses && crops.iter().map(|&m| self.stock(m)).sum::<u32>() < CROPS_MIN
+    }
+
+    /// A farm box of soil walls with ground or rock over every tile, one
+    /// revealed tile beside ground the colony walks, nearest the core: dug
+    /// out it is roofed soil, where Dimcap grows in any weather. Like a
+    /// stone tunnel, the dig runs on into soil not seen yet.
+    fn find_cellar(&self, cfg: &PartCfg, core: Pos) -> Option<Area> {
+        // Boxes overlap, so each tile's answer is worked out once.
+        let known = std::cell::RefCell::new(std::collections::HashMap::new());
+        let soil_wall = |p: Pos| {
+            *known.borrow_mut().entry(p).or_insert_with(|| {
+                self.map.get(p).is_some_and(|t| {
+                    material::kind(t.material()) == material::Kind::Soil && self.diggable(p, t)
+                }) && self
+                    .map
+                    .get(p.up())
+                    .is_some_and(|t| matches!(t.shape(), Shape::Wall | Shape::Floor))
+            })
+        };
+        let mut best: Option<((i64, Pos), Area)> = None;
+        for z in self.site_levels(core) {
+            for (x, y) in window(self, core) {
+                let at = Pos::new(x, y, z);
+                let area = Area::new(at, at.offset(FARM_BOX - 1, FARM_BOX - 1, 0));
+                let inside = cfg
+                    .area
+                    .is_none_or(|a| a.contains(area.min()) && a.contains(area.max()));
+                if inside
+                    && area.positions().all(soil_wall)
+                    && area.positions().any(|p| {
+                        open_side(self, p).is_some()
+                            && self.map.get(p).is_some_and(|t| t.revealed())
+                    })
+                {
+                    let key = (distance(at, core), at);
+                    if best.as_ref().is_none_or(|(k, _)| key < *k) {
+                        best = Some((key, area));
+                    }
+                }
+            }
+        }
+        best.map(|(_, area)| area)
+    }
+
     /// The free farm box nearest the core that grows `crop`, touching
     /// existing plots first. The part's area, if set, must hold all of it.
     fn find_farm_box(&self, cfg: &PartCfg, core: Pos, crop: CropKind) -> Option<Area> {
@@ -169,8 +238,12 @@ fn plan_plots(
     people: usize,
     out: &mut Vec<Proposal>,
 ) {
-    let plots = world.farms().len();
-    let short = food.days_left.is_none_or(|d| d < FOOD_DAYS);
+    let plots = world
+        .farms()
+        .keys()
+        .filter(|&&p| plot_grows(world, p))
+        .count();
+    let short = food.days_left.is_none_or(|d| d < FOOD_DAYS) || world.benches_want_crops();
     if plots >= people || !short || world.did_lately(AutoPart::Food, "Farm", FOOD_WAIT_DAYS) {
         return;
     }
@@ -189,6 +262,22 @@ fn plan_plots(
             commands: vec![Command::SetFarm { area, on: true }],
             undo: vec![Command::SetFarm { area, on: false }],
         }),
+        None if crop == CropKind::Dimcap => {
+            if world.did_lately(AutoPart::Food, "Farm cellar", CELLAR_WAIT_DAYS) {
+                return;
+            }
+            match world.find_cellar(cfg, core) {
+                Some(area) => out.push(Proposal {
+                    label: format!(
+                        "Farm cellar: {plots} plots for {people} people, dig soil for Dimcap"
+                    ),
+                    at: Some(area.min()),
+                    commands: vec![dig(area, Select::All)],
+                    undo: vec![cancel(area)],
+                }),
+                None => out.push(advice(format!("{label}, no soil to dig for Dimcap"), None)),
+            }
+        }
         None => out.push(advice(format!("{label}, no room for {crop:?}"), None)),
     }
 }
@@ -468,4 +557,99 @@ pub(super) fn plan_bedroom(world: &World, _: &PartCfg) -> Vec<Proposal> {
         return vec![advice(label, Some(z.area.min()))];
     }
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testkit::{Z, citizen, hall};
+    use super::*;
+    use crate::material;
+    use crate::world::craft::WorkshopKind;
+    use crate::world::haul::Pile;
+
+    fn pile(w: &mut World, x: i32, m: crate::MaterialId, amount: u16) {
+        let pile = Pile {
+            material: m,
+            amount,
+            reserved: 0,
+            incoming: 0,
+            age: 0,
+        };
+        w.piles.insert(Pos::new(x, 2, Z), pile);
+    }
+
+    fn farms(w: &World) -> usize {
+        plan_food(w, &PartCfg::new(AutoPart::Food))
+            .iter()
+            .filter(|p| p.label.starts_with("Farm"))
+            .count()
+    }
+
+    /// Plenty of stored meals keep the Food part from farming, but a
+    /// brewery with no crops to brew still gets a farm, and stops asking
+    /// once crops are in.
+    #[test]
+    fn a_brewery_with_no_crops_gets_a_farm_however_much_food_is_stored() {
+        let mut w = hall();
+        for x in 10..14 {
+            citizen(&mut w, x, 8);
+        }
+        pile(&mut w, 1, material::MEAL, 400);
+        for _ in 0..4 {
+            w.log_use(Need::Hunger);
+        }
+        pile(&mut w, 2, material::SUNROOT_SEED, 10);
+        assert_eq!(farms(&w), 0, "food for many days, no bench to feed");
+        w.add_workshop(
+            Pos::new(30, 10, Z),
+            Furniture::Workshop(WorkshopKind::Brewery),
+        );
+        assert!(w.benches_want_crops());
+        assert_eq!(farms(&w), 1, "the brewery has nothing to brew");
+        pile(&mut w, 3, material::SUNROOT, CROPS_MIN as u16);
+        assert!(!w.benches_want_crops());
+        assert_eq!(farms(&w), 0, "crops in store");
+    }
+
+    /// In a hard frost no sunroot grows, so with stone floors only the
+    /// Food part digs a soil cellar under a roof for dimcap.
+    #[test]
+    fn in_a_frost_the_food_part_digs_a_soil_cellar_for_dimcap() {
+        let mut map = crate::Map::new(4, 4, 1, crate::Tile::new(material::STONE, Shape::Wall));
+        for z in [Z, Z + 1] {
+            for y in 0..16 {
+                for x in 0..40 {
+                    let p = Pos::new(x, y, z);
+                    map.set(p, crate::Tile::new(material::STONE, Shape::Floor));
+                }
+            }
+        }
+        let cellar = Area::new(Pos::new(20, 6, Z), Pos::new(22, 8, Z));
+        for p in cellar.positions() {
+            map.set(p, crate::Tile::new(material::SOIL, Shape::Wall));
+        }
+        map.reveal_from([Pos::new(0, 0, Z), Pos::new(0, 0, Z + 1)]);
+        let mut w = World::new(map);
+        for x in 10..14 {
+            citizen(&mut w, x, 2);
+        }
+        pile(&mut w, 1, material::SUNROOT_SEED, 10);
+        pile(&mut w, 2, material::DIMCAP_SEED, 10);
+        w.add_workshop(
+            Pos::new(30, 10, Z),
+            Furniture::Workshop(WorkshopKind::Brewery),
+        );
+        w.world_map.climate = Some(crate::Climate {
+            temperature: -40,
+            rain: 0,
+        });
+        assert!(w.frost());
+        assert_eq!(crop_choice(&w), Some(CropKind::Dimcap));
+        let plans = plan_food(&w, &PartCfg::new(AutoPart::Food));
+        let dig = plans
+            .iter()
+            .find(|p| p.label.starts_with("Farm cellar"))
+            .expect("a cellar to dig");
+        assert_eq!(dig.at, Some(cellar.min()));
+    }
 }

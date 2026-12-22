@@ -71,14 +71,14 @@ pub(super) fn advice(label: String, at: Option<Pos>) -> Proposal {
     }
 }
 
-fn dig(area: Area, select: Select) -> Command {
+pub(super) fn dig(area: Area, select: Select) -> Command {
     Command::Designate {
         area,
         order: DigOrder::new(DigKind::Floor).select(select),
     }
 }
 
-fn cancel(area: Area) -> Command {
+pub(super) fn cancel(area: Area) -> Command {
     Command::CancelDesignation { area }
 }
 
@@ -163,7 +163,7 @@ impl World {
     }
 
     /// A tile the auto fort may dig: rock wall nobody marked or built.
-    fn diggable(&self, p: Pos, t: Tile) -> bool {
+    pub(super) fn diggable(&self, p: Pos, t: Tile) -> bool {
         t.shape() == Shape::Wall
             && !t.designated()
             && !t.built()
@@ -722,7 +722,7 @@ fn mining_candidates(world: &World, cfg: &PartCfg, core: Pos) -> Vec<Pos> {
 }
 
 /// The step from `p` to a walkable neighbour on its level, if one.
-fn open_side(world: &World, p: Pos) -> Option<(i32, i32)> {
+pub(super) fn open_side(world: &World, p: Pos) -> Option<(i32, i32)> {
     [(1, 0), (0, 1), (-1, 0), (0, -1)]
         .into_iter()
         .find(|&(dx, dy)| world.walkable_at(p.offset(dx, dy, 0)))

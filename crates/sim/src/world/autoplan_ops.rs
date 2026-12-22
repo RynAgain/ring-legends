@@ -225,7 +225,7 @@ fn plan_farm_box(
 ) {
     let plots = world.farms.len();
     let people = report.beds.people;
-    let short = report.food.days_left.is_none_or(|d| d < FARM_DAYS);
+    let short = report.food.days_left.is_none_or(|d| d < FARM_DAYS) || world.benches_want_crops();
     if plots >= people || !short || world.did_lately(AutoPart::Zones, "Farm", ZONE_WAIT_DAYS) {
         return;
     }

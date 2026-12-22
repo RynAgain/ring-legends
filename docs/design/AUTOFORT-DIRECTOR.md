@@ -41,6 +41,12 @@ Layout plans the Hospital stamp (7 x 5, 6 beds in a Hospital zone) when the colo
 ## Housing advice
 "N citizens have no bed" counts citizens with no bedroom past the dormitory beds, which nobody owns. Layout counts beds the same way, so the advice and the beds Layout plans agree; before, everyone in a dormitory was listed as having no bedroom and the line never went away.
 
+## Food part farms
+- Plots are counted only when they can grow now. A sunroot plot on frozen open ground, or a crop in the wrong light, does not count.
+- The part farms when food runs under 10 days, or when a Kitchen or Brewery has under 10 sunroot and dimcap in store, however much else is stored (#6).
+- In a frost (lakes iced over, or the day at or below -3 C) it plants no new sunroot.
+- With no free roofed soil for dimcap, it digs a 3 by 3 soil cellar ("Farm cellar") nearest the core. Every tile must be a soil wall with rock or floor above it, and one tile must be seen and beside walked ground. It digs at most one cellar every 6 days.
+
 ## Defence part
 | Level | What it does |
 |---|---|
