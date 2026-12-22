@@ -618,9 +618,14 @@ mod dig_tests {
         ticks_to_aim(&mut w, 10_000).expect("gets there");
         let mut got: Vec<_> = w.piles.values().map(|p| (p.material, p.amount)).collect();
         got.sort();
-        let mut want = vec![(material::STONE, 3), (material::IRON_ORE, 1)];
+        let mut want = vec![
+            (material::STONE, 1),
+            (material::STONE, 1),
+            (material::STONE, 1),
+            (material::IRON_ORE, 1),
+        ];
         want.sort();
-        assert_eq!(got, want);
+        assert_eq!(got, want, "one unit on each tile dug");
     }
 
     #[test]
