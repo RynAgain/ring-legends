@@ -186,19 +186,45 @@ fn defence_level_three_does_not_repeat_itself() {
 }
 
 #[test]
-fn defence_builds_nothing_before_fortify_and_nothing_below_level_three() {
-    for phase in [Phase::Found, Phase::Settle, Phase::Grow] {
-        let mut w = dug_colony(7);
-        w.set_auto_phase_for_tests(phase);
-        defence(&mut w, 3);
-        run(&mut w, DAY_TICKS * 2);
-        assert!(w.sites().is_empty(), "{phase:?}");
-    }
+fn defence_builds_nothing_while_founding_and_nothing_below_level_three() {
+    let mut w = dug_colony(7);
+    w.set_auto_phase_for_tests(Phase::Found);
+    defence(&mut w, 3);
+    run(&mut w, DAY_TICKS * 2);
+    assert!(w.sites().is_empty());
     for level in [0, 1] {
         let mut w = fortify(level);
         run(&mut w, DAY_TICKS * 2);
         assert!(w.sites().is_empty(), "level {level}");
         assert!(w.auto_pending().is_empty(), "level {level}");
+    }
+}
+
+#[test]
+fn from_settle_on_defence_gates_the_main_stair_and_lays_traps_but_walls_nothing() {
+    for phase in [Phase::Settle, Phase::Grow] {
+        let mut w = dug_colony(7);
+        defence(&mut w, 3);
+        // The test colony has no beds, so Settle would fall back to Found.
+        for _ in 0..DAY_TICKS * 2 {
+            w.set_auto_phase_for_tests(phase);
+            w.step();
+        }
+        w.check_invariants().unwrap();
+        let hatch = pieces(&w, Piece::Mechanism(MechKind::Hatch));
+        assert_eq!(hatch.len(), 1, "{phase:?}");
+        assert_eq!(
+            pieces(&w, Piece::Mechanism(MechKind::Lever)).len(),
+            1,
+            "{phase:?}"
+        );
+        assert_eq!(
+            pieces(&w, Piece::Mechanism(MechKind::Trap)).len(),
+            3,
+            "{phase:?}"
+        );
+        assert!(pieces(&w, Piece::Wall).is_empty(), "{phase:?}");
+        assert!(!walled_in(&w, far(&w)[0]), "{phase:?}");
     }
 }
 

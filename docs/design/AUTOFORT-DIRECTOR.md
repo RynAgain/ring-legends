@@ -39,11 +39,11 @@ Where a kind of room goes: Surface (the surface level first), Dug-in (levels und
 | Level | What it does |
 |---|---|
 | 1 Advise | "N ways in besides the main stair" (stairs and ramps down from the surface level, grouped where they touch); "No shelter"; "The alert does not raise itself" |
-| 2 Plan | Sets the shelter burrow (a box of 17 x 17 on the dug-out level under the surface, else the surface) named Shelter and the auto alert at once, logged with Undo like L3. In Fortify or Deep it also queues the builds below for accepting |
-| 3 Auto | Does the same, and builds in Fortify or Deep, each logged and undoable |
+| 2 Plan | Sets the shelter burrow (a box of 17 x 17 on the dug-out level under the surface, else the surface) named Shelter and the auto alert at once, logged with Undo like L3. From Settle on it also queues the builds below for accepting (the walls only in Fortify or Deep) |
+| 3 Auto | Does the same, and builds them, each logged and undoable |
 
-What L3 builds (only in Fortify or Deep, one thing at a time, nothing twice):
-- Walls across every extra way in, by a stamp (`stamp_plan.rs`, `place_stamp`) of wall tiles on the floor beside each stair. A way is closed only when the rest of its level stays joined to the main stair without it. A way with no walkable tile beside it, or one the Defence part closed and a wall now seals, no longer counts as a way in, so Fortify can move on to Deep. The way nearest the core is the main stair.
+What L3 builds (nothing while Found, one thing at a time, nothing twice). The gate and traps come from Settle on, because the first giants (dire wolf, cave bear) arrive before the colony fortifies; the walls wait for Fortify or Deep:
+- Fortify and Deep only: walls across every extra way in, by a stamp (`stamp_plan.rs`, `place_stamp`) of wall tiles on the floor beside each stair. A way is closed only when the rest of its level stays joined to the main stair without it. A way with no walkable tile beside it, or one the Defence part closed and a wall now seals, no longer counts as a way in, so Fortify can move on to Deep. The way nearest the core is the main stair.
 - A hatch on the main stair with a lever on a free floor tile within 4 steps (a corridor tile before a room tile), then a link from the lever to the hatch once both are built.
 - Up to 3 spike traps on free floor within 4 steps of the main stair.
 - Metal first: when unreserved metal is in stock for the wall tiles, builders fetch only metal for them (the tiles are marked in `AutoFort.defence`). Otherwise stone or wood as for any wall. Metal walls cannot be dug by a siege.

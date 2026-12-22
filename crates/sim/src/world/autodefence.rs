@@ -1,9 +1,10 @@
 //! The Defence part of the auto fort: ways in, a shelter and an alert
 //! that raises itself. Level 1 and up says what is missing. Level 2 sets
 //! the shelter and the auto alert at once and queues what it would build;
-//! level 3 builds as well, in a colony that is Fortifying or Deep: walls
-//! across the ways in besides the main stair, a hatch on the main stair
-//! worked by a lever, and a few spike traps behind it.
+//! level 3 builds as well. From Settle on it puts a hatch on the main
+//! stair worked by a lever, and a few spike traps behind it, because the
+//! first giants come before the colony fortifies. Once it is Fortifying or
+//! Deep it also walls across the ways in besides the main stair.
 
 use std::collections::BTreeSet;
 
@@ -118,10 +119,13 @@ pub(super) fn plan_defence(world: &World, _: &PartCfg) -> Vec<Proposal> {
             undo: vec![Command::SetAlertAuto { on: false }],
         });
     }
-    if matches!(world.auto_phase(), Phase::Fortify | Phase::Deep)
+    let phase = world.auto_phase();
+    if phase != Phase::Found
         && let Some((main, extra)) = split
     {
-        out.extend(close_ways(world, main, &extra));
+        if matches!(phase, Phase::Fortify | Phase::Deep) {
+            out.extend(close_ways(world, main, &extra));
+        }
         out.extend(gate_proposal(world, main));
         out.extend(link_proposal(world, main));
         out.extend(trap_proposal(world, main));
