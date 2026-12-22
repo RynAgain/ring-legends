@@ -995,3 +995,69 @@ fn a_channel_cancels_a_dig_below_that_no_longer_fits() {
         "the ramp lost its dig, the other kept its"
     );
 }
+
+/// Every kind of rock, dug every way a citizen digs, leaves one unit of
+/// itself (#30); soil leaves nothing.
+#[test]
+fn every_rock_dug_any_way_drops_one_unit() {
+    let z = 5;
+    let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+    for x in 0..3 {
+        map.set(Pos::new(x, 0, z), Tile::new(material::STONE, Shape::Floor));
+    }
+    let row = [
+        material::SANDSTONE,
+        material::OBSIDIAN,
+        material::IRON_ORE,
+        material::SILVER,
+        material::DIAMOND,
+        material::SOIL,
+    ];
+    for (i, &m) in row.iter().enumerate() {
+        map.set(Pos::new(3 + i as i32, 0, z), Tile::new(m, Shape::Wall));
+    }
+    let ways = [
+        (DigKind::Stair, material::GRANITE),
+        (DigKind::Ramp, material::BASALT),
+        (DigKind::Channel, material::LIMESTONE),
+    ];
+    for (x, &(_, m)) in ways.iter().enumerate() {
+        map.set(Pos::new(x as i32, 1, z), Tile::new(m, Shape::Wall));
+    }
+    map.reveal_from([Pos::new(0, 0, z)]);
+    let mut w = World::new(map);
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(0, 0, z),
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, z),
+        kind: sim::ItemKind::Pick,
+        material: material::STONE,
+    });
+    w.submit(Command::Designate {
+        area: Area::new(Pos::new(3, 0, z), Pos::new(8, 0, z)),
+        order: DigOrder::new(DigKind::Floor),
+    });
+    for (x, &(kind, _)) in ways.iter().enumerate() {
+        w.submit(Command::Designate {
+            area: Area::single(Pos::new(x as i32, 1, z)),
+            order: DigOrder::new(kind),
+        });
+    }
+    run(&mut w, 3_000);
+    assert!(w.jobs().is_empty(), "every dig done");
+    let mut got: Vec<_> = w
+        .piles()
+        .values()
+        .filter(|p| p.amount > 0)
+        .map(|p| (p.material, p.amount))
+        .collect();
+    got.sort();
+    let mut want: Vec<_> = row[..5]
+        .iter()
+        .chain(ways.iter().map(|(_, m)| m))
+        .map(|&m| (m, 1))
+        .collect();
+    want.sort();
+    assert_eq!(got, want);
+}

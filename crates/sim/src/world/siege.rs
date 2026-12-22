@@ -383,6 +383,7 @@ impl World {
         self.map.set(p, floor.with_revealed(true));
         self.reach.link(&self.map, p);
         self.reach_version += 1;
+        self.drop_dug(p, tile);
         Tunnel::Open
     }
 
@@ -409,8 +410,18 @@ impl World {
                 self.map.set(p, made.with_revealed(true));
             }
             self.reach.link(&self.map, p);
+            self.drop_dug(p, tile);
         }
         self.reach_version += 1;
+    }
+
+    /// Rock a siege digs out drops a unit on the spot, as a miner's does.
+    fn drop_dug(&mut self, p: Pos, old: Tile) {
+        if old.shape() == Shape::Wall
+            && let Some(goods) = material::dug(old.material())
+        {
+            self.drop_goods(p, goods, 1);
+        }
     }
 
     /// Sets a ladder against a wall where one would join the camp's
@@ -599,6 +610,19 @@ mod dig_tests {
         assert!(joined(&w, Pos::new(2, 5, Z), Pos::new(7, 5, Z)));
     }
 
+    /// Each rock tile the tunnel goes through leaves one unit of it.
+    #[test]
+    fn a_siege_tunnel_drops_the_rock_it_digs() {
+        let mut w = sideways(5);
+        wall_at(&mut w, Pos::new(4, 5, Z), material::IRON_ORE);
+        ticks_to_aim(&mut w, 10_000).expect("gets there");
+        let mut got: Vec<_> = w.piles.values().map(|p| (p.material, p.amount)).collect();
+        got.sort();
+        let mut want = vec![(material::STONE, 3), (material::IRON_ORE, 1)];
+        want.sort();
+        assert_eq!(got, want);
+    }
+
     #[test]
     fn more_diggers_dig_faster_up_to_five() {
         for (raiders, every) in [
@@ -643,6 +667,8 @@ mod dig_tests {
             w.map.get(Pos::new(5, 5, Z + 1)).unwrap().shape(),
             Shape::Stair
         );
+        let stone: u16 = w.piles.values().map(|p| p.amount).sum();
+        assert_eq!(stone, 1, "the wall cut into a stair");
     }
 
     #[test]

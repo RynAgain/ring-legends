@@ -70,6 +70,7 @@ Set by the player: Siege digging Off, Level or Full, picked when founding or on 
 - Full: diggers also dig down and up, slowly: a level step costs 4 times a sideways step (`LEVEL_COST`) and cuts a stair that a walker can use. The tunnel goes sideways toward the target first.
 - In every mode metal walls and metal floors are never dug. Stone, block and wood walls dig as fast as rock. A colony cased in metal is not breached by digging (ladders and doors still apply).
 - A tile with a mechanism, a site or a job on it is gone round (or dug past), never a dead end; the tunnel gives up only when no diggable tile is left.
+- Rock a siege digs out (a tunnel tile, or a wall cut into a stair) drops one unit on the spot, as a miner's dig does (#30).
 
 ## How the director reads threats
 - Sieges seen and raids seen are counted when a band first shows (a siege band, or a raid band that is not a sneak). The count is saved.
