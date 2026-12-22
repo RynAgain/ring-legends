@@ -435,6 +435,10 @@ pub struct Register {
     /// Warrens whose demon has been killed: their line has no more children.
     #[serde(default)]
     pub stilled: Vec<FactionId>,
+    /// Living goblins a warren holds before its births stop; a town's
+    /// room when unset.
+    #[serde(default)]
+    pub warren_room: Option<usize>,
     /// What happened in the world, worldgen and play alike (see 02).
     pub history: History,
     /// Goals, grudges, wars, ruins and great works of the history.
@@ -614,7 +618,14 @@ impl Register {
         for id in self.living() {
             *living.entry(self.people[id as usize].home).or_default() += 1;
         }
-        let room = |home: Home| 1.0 - (living[&home] as f32 / TOWN_ROOM as f32).min(1.0);
+        let (warrens, warren_room) = (self.warrens.clone(), self.warren_room);
+        let room = |home: Home| {
+            let full = match home {
+                Home::Town(t) if warrens.contains(&t) => warren_room.unwrap_or(TOWN_ROOM),
+                _ => TOWN_ROOM,
+            };
+            1.0 - (living[&home] as f32 / full as f32).min(1.0)
+        };
         let mothers: Vec<(PersonId, Option<PersonId>, f32)> = self
             .living()
             .into_iter()

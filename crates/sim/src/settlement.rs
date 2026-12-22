@@ -292,15 +292,16 @@ pub fn place_towns(atlas: &Atlas) -> Vec<Settlement> {
 /// Goblin warrens for a world, best sites first: hills, with mountains and
 /// more hills around them. Goblins dislike the sun and the world map has no
 /// caverns yet, so they live under the high ground. Warrens keep clear of
-/// `towns` and of each other.
-pub fn place_warrens(atlas: &Atlas, towns: &[Settlement]) -> Vec<Settlement> {
+/// `towns` and of each other. `asked` is how many the world was set to have;
+/// fewer stand if the high ground has no more room.
+pub fn place_warrens(atlas: &Atlas, towns: &[Settlement], asked: Option<usize>) -> Vec<Settlement> {
     let size = atlas.size;
     let upland = atlas
         .regions()
         .iter()
         .filter(|r| matches!(r.biome, Biome::Hills | Biome::Mountains))
         .count();
-    let want = (upland / UPLAND_PER_WARREN).clamp(1, MAX_WARRENS);
+    let want = asked.unwrap_or((upland / UPLAND_PER_WARREN).clamp(1, MAX_WARRENS));
     let mut sites: Vec<(u32, u64, u32, u32)> = (0..size)
         .flat_map(|y| (0..size).map(move |x| (x, y)))
         .filter_map(|(x, y)| {

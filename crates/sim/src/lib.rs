@@ -31,6 +31,7 @@ mod rng;
 mod road;
 mod rule;
 mod save;
+mod settings;
 mod settlement;
 mod skills;
 mod stamp;
@@ -86,6 +87,10 @@ pub use replay::Replay;
 pub use rng::Rng;
 pub use road::{ROAD_REACH, Road, TOUCH_REACH};
 pub use save::{LoadError, SAVE_VERSION};
+pub use settings::{
+    BEAST_CHOICES, MOST_BEASTS, MOST_VOLCANOES, MOST_WARRENS, VOLCANO_CHOICES, WARREN_CHOICES,
+    WARREN_ROOM_CHOICES, WorldSettings,
+};
 pub use settlement::{
     FAME_WEALTH, FORGET_YEARS, FOUNDER_GOODWILL, Faction, FactionId, LAND_PER_TOWN, MAX_FACTIONS,
     MAX_TOWNS, MAX_WARRENS, MIN_FACTIONS, MIN_TOWNS, MOST_GOODWILL, Relations, Settlement,

@@ -134,6 +134,9 @@ pub struct Atlas {
     /// year (see `territory.rs`).
     #[serde(default)]
     pub territory: Vec<Option<crate::FactionId>>,
+    /// The counts this world was asked to be made with.
+    #[serde(default)]
+    pub settings: crate::WorldSettings,
 }
 
 /// A volcano per 100 regions of width, at least one, apart from each other.
@@ -142,8 +145,8 @@ const VOLCANO_SPACING: i64 = 6;
 /// Stands volcanoes on the land, mountains first, then hills, then
 /// anywhere dry, picking among equals by hash so a seed always makes the
 /// same ones.
-fn raise_volcanoes(seed: u64, size: u32, regions: &mut [Region]) {
-    let want = 1 + size as usize / 100;
+fn raise_volcanoes(seed: u64, size: u32, want: Option<usize>, regions: &mut [Region]) {
+    let want = want.unwrap_or(1 + size as usize / 100);
     let mut land: Vec<(u64, usize)> = (0..regions.len())
         .filter(|&i| !regions[i].biome.is_water())
         .map(|i| {
@@ -224,9 +227,20 @@ impl Atlas {
         Atlas::generate_with(seed, seed, size, HISTORY_YEARS)
     }
 
+    /// `generate`, with the counts of `settings`.
+    pub fn generate_settled(seed: u64, size: u32, settings: crate::WorldSettings) -> Atlas {
+        let land = Atlas::generate_land_with(seed, size, settings);
+        Atlas::run_history(land, seed, HISTORY_YEARS)
+    }
+
     /// A finished world: land from `land`, history from `history`.
     pub fn generate_with(land: u64, history: u64, size: u32, years: i32) -> Atlas {
-        let mut run = Worldgen::start(Atlas::generate_land(land, size), history);
+        Atlas::run_history(Atlas::generate_land(land, size), history, years)
+    }
+
+    /// `years` of history from `history` on `land`, then the finished world.
+    pub fn run_history(land: Atlas, history: u64, years: i32) -> Atlas {
+        let mut run = Worldgen::start(land, history);
         for _ in 0..years {
             run.step();
         }
@@ -236,6 +250,12 @@ impl Atlas {
     /// The land only, from the land seed alone: terrain, the towns' sites and
     /// the realms they fall into by nearness. No people, no history.
     pub fn generate_land(seed: u64, size: u32) -> Atlas {
+        Atlas::generate_land_with(seed, size, crate::WorldSettings::default())
+    }
+
+    /// `generate_land`, with the counts of `settings`, which the atlas keeps
+    /// for the history to follow.
+    pub fn generate_land_with(seed: u64, size: u32, settings: crate::WorldSettings) -> Atlas {
         assert!(size >= 3, "a world needs at least 3 by 3 regions");
         let n = size as usize;
         let heights = shape(seed, size);
@@ -274,7 +294,7 @@ impl Atlas {
             });
         }
         let (ley_nodes, ley_lines) = crate::ley::grow(seed, size, &mut regions);
-        raise_volcanoes(seed, size, &mut regions);
+        raise_volcanoes(seed, size, settings.volcanoes(), &mut regions);
         let mut atlas = Atlas {
             seed,
             history_seed: 0,
@@ -291,10 +311,11 @@ impl Atlas {
             ley_nodes,
             ley_lines,
             territory: Vec::new(),
+            settings,
         };
         let mut towns = place_towns(&atlas);
         let (mut factions, relations) = form_factions(seed, &mut towns);
-        let mut warrens = place_warrens(&atlas, &towns);
+        let mut warrens = place_warrens(&atlas, &towns, settings.warrens());
         let (goblin_factions, relations) = form_warren_factions(
             seed,
             &mut warrens,

@@ -9,10 +9,10 @@ use crate::{Atlas, World};
 const MAGIC: &[u8; 4] = b"RLSV";
 /// Bump whenever a saved type changes shape, so old saves are refused
 /// instead of misread.
-pub const SAVE_VERSION: u32 = 50;
+pub const SAVE_VERSION: u32 = 51;
 const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
-pub const ATLAS_VERSION: u32 = 19;
+pub const ATLAS_VERSION: u32 = 20;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum LoadError {

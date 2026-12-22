@@ -1001,6 +1001,9 @@ const RAVAGE_ODDS: f32 = 0.03;
 
 /// Beasts a world holds: most lie bound in caverns.
 pub(crate) fn beast_slots(atlas: &Atlas) -> u32 {
+    if let Some(asked) = atlas.settings.beasts() {
+        return asked;
+    }
     match atlas.size {
         0..=99 => 4,
         100..=199 => 8,

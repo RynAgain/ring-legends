@@ -12,7 +12,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::RelativeCursorPosition;
 use sim::{
-    ATLAS_SIZES, Atlas, Biome, HISTORY_LENGTHS, Region, SEA_LEVEL, SettlementKind, Worldgen,
+    ATLAS_SIZES, Atlas, BEAST_CHOICES, Biome, HISTORY_LENGTHS, Region, SEA_LEVEL, SettlementKind,
+    VOLCANO_CHOICES, WARREN_CHOICES, WARREN_ROOM_CHOICES, WorldSettings, Worldgen,
 };
 
 pub const WORLDS: [&str; 3] = ["Small", "Medium", "Large"];
@@ -38,6 +39,8 @@ pub struct Setup {
     /// Watch the history run instead of making the world at once.
     pub watch: bool,
     pub focus: Focus,
+    /// The counts to make the world with; unset ones follow the usual rules.
+    pub settings: WorldSettings,
 }
 
 impl Setup {
@@ -50,6 +53,7 @@ impl Setup {
             length: 2,
             watch: false,
             focus: Focus::Land,
+            settings: WorldSettings::default(),
         }
     }
 
@@ -226,6 +230,10 @@ pub enum Pick {
     World(usize),
     Length(usize),
     Watch(bool),
+    Warrens(Option<u8>),
+    Volcanoes(Option<u8>),
+    Beasts(Option<u8>),
+    WarrenRoom(Option<u16>),
     Create,
     Back,
 }
@@ -296,9 +304,26 @@ fn seed_row(commands: &mut Commands, label: &str, which: Focus, shown: u64) -> E
     screen::line(commands, 8.0, &[field, random])
 }
 
+/// A row of buttons: the usual count, then each of `choices`.
+fn choice_row<T: std::fmt::Display + Copy>(
+    commands: &mut Commands,
+    label: &str,
+    choices: &[T],
+    pick: fn(Option<T>) -> Pick,
+) -> Entity {
+    let buttons = std::iter::once(None)
+        .chain(choices.iter().copied().map(Some))
+        .map(|choice| {
+            let name = choice.map_or("Usual".to_owned(), |n| n.to_string());
+            screen::button(commands, &name, PickButton(pick(choice)))
+        })
+        .collect();
+    screen::row(commands, label, buttons)
+}
+
 fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let setup = Setup::new(title::seed_from_clock());
-    let land = Atlas::generate_land(setup.seed, setup.world_size());
+    let land = Atlas::generate_land_with(setup.seed, setup.world_size(), setup.settings);
     let slots = screen::spawn(&mut commands, Screen::NewWorld, "New world", 28.0, true);
     let map = commands
         .spawn((
@@ -353,11 +378,41 @@ fn open(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         .map(|(watch, name)| screen::button(&mut commands, name, PickButton(Pick::Watch(watch))))
         .to_vec();
     let modes = screen::row(&mut commands, "Making the history", modes);
+    let warrens = choice_row(
+        &mut commands,
+        "Starting warrens",
+        &WARREN_CHOICES,
+        Pick::Warrens,
+    );
+    let volcanoes = choice_row(
+        &mut commands,
+        "Volcanoes",
+        &VOLCANO_CHOICES,
+        Pick::Volcanoes,
+    );
+    let beasts = choice_row(&mut commands, "Megabeasts", &BEAST_CHOICES, Pick::Beasts);
+    let room = choice_row(
+        &mut commands,
+        "Goblins a warren holds",
+        &WARREN_ROOM_CHOICES,
+        Pick::WarrenRoom,
+    );
     let status = commands.spawn((screen::text(""), Status)).id();
     screen::fill(
         &mut commands,
         slots.form,
-        &[land_row, history_row, worlds, lengths, modes, status],
+        &[
+            land_row,
+            history_row,
+            worlds,
+            lengths,
+            modes,
+            warrens,
+            volcanoes,
+            beasts,
+            room,
+            status,
+        ],
     );
     let create = screen::primary(&mut commands, "Create world", PickButton(Pick::Create));
     let back = screen::button(&mut commands, "Back", PickButton(Pick::Back));
@@ -406,6 +461,10 @@ fn is_active(pick: Pick, setup: Setup) -> bool {
         Pick::World(i) => i == setup.world,
         Pick::Length(i) => i == setup.length,
         Pick::Watch(w) => w == setup.watch,
+        Pick::Warrens(n) => n == setup.settings.warrens,
+        Pick::Volcanoes(n) => n == setup.settings.volcanoes,
+        Pick::Beasts(n) => n == setup.settings.beasts,
+        Pick::WarrenRoom(n) => n == setup.settings.warren_room,
         _ => false,
     }
 }
@@ -457,6 +516,10 @@ fn click(
         Some(Pick::World(i)) => changed.world = i,
         Some(Pick::Length(i)) => changed.length = i,
         Some(Pick::Watch(w)) => changed.watch = w,
+        Some(Pick::Warrens(n)) => changed.settings.warrens = n,
+        Some(Pick::Volcanoes(n)) => changed.settings.volcanoes = n,
+        Some(Pick::Beasts(n)) => changed.settings.beasts = n,
+        Some(Pick::WarrenRoom(n)) => changed.settings.warren_room = n,
         Some(Pick::Create) => {
             if setup.watch {
                 commands.insert_resource(watch::Watching::new(
@@ -488,8 +551,12 @@ fn click(
         None => {}
     }
     shown.setup = changed;
-    if shown.land.seed != changed.seed || shown.land.size != changed.world_size() {
-        shown.land = Atlas::generate_land(changed.seed, changed.world_size());
+    if shown.land.seed != changed.seed
+        || shown.land.size != changed.world_size()
+        || shown.land.settings != changed.settings
+    {
+        shown.land =
+            Atlas::generate_land_with(changed.seed, changed.world_size(), changed.settings);
         for mut node in &mut map {
             node.image = map_image(&mut images, &shown.land);
         }
@@ -642,6 +709,16 @@ mod tests {
             Pick::Create,
             Pick::Back,
         ];
+        want.extend([
+            Pick::Warrens(None),
+            Pick::Volcanoes(None),
+            Pick::Beasts(None),
+            Pick::WarrenRoom(None),
+        ]);
+        want.extend(WARREN_CHOICES.map(|n| Pick::Warrens(Some(n))));
+        want.extend(VOLCANO_CHOICES.map(|n| Pick::Volcanoes(Some(n))));
+        want.extend(BEAST_CHOICES.map(|n| Pick::Beasts(Some(n))));
+        want.extend(WARREN_ROOM_CHOICES.map(|n| Pick::WarrenRoom(Some(n))));
         want.extend((0..WORLDS.len()).map(Pick::World));
         want.extend((0..HISTORY_LENGTHS.len()).map(Pick::Length));
         for pick in &want {
@@ -690,5 +767,58 @@ mod tests {
         let before = app.world().resource::<Shown>().setup.history_seed;
         press(&mut app, Pick::NewSeed(Focus::History));
         assert_ne!(app.world().resource::<Shown>().setup.history_seed, before);
+    }
+
+    #[test]
+    fn the_count_buttons_set_the_world_settings_and_remake_the_land() {
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .init_state::<Screen>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Startup, open)
+            .add_systems(Update, click);
+        app.update();
+        let press = |app: &mut App, pick: Pick| {
+            let found: Vec<(Entity, Pick)> = app
+                .world_mut()
+                .query::<(Entity, &PickButton)>()
+                .iter(app.world())
+                .map(|(e, b)| (e, b.0))
+                .collect();
+            for (entity, button) in found {
+                app.world_mut()
+                    .entity_mut(entity)
+                    .insert(Hovered(button == pick));
+            }
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.release(MouseButton::Left);
+            mouse.clear();
+            mouse.press(MouseButton::Left);
+            app.update();
+        };
+        press(&mut app, Pick::Volcanoes(Some(4)));
+        press(&mut app, Pick::Warrens(Some(3)));
+        press(&mut app, Pick::Beasts(Some(0)));
+        press(&mut app, Pick::WarrenRoom(Some(50)));
+        let shown = app.world().resource::<Shown>();
+        assert_eq!(
+            shown.setup.settings,
+            WorldSettings {
+                warrens: Some(3),
+                volcanoes: Some(4),
+                beasts: Some(0),
+                warren_room: Some(50),
+            }
+        );
+        assert_eq!(shown.land.settings, shown.setup.settings);
+        let volcanoes = shown.land.regions().iter().filter(|r| r.volcano).count();
+        assert_eq!(volcanoes, 4);
+        press(&mut app, Pick::Volcanoes(None));
+        assert_eq!(
+            app.world().resource::<Shown>().setup.settings.volcanoes,
+            None
+        );
     }
 }
