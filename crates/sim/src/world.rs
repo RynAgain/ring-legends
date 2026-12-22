@@ -101,7 +101,7 @@ mod wells;
 mod word;
 mod writing;
 
-pub use artifacts::{Relics, Strange};
+pub use artifacts::{LEGEND_START, Relics, Strange, lore_magic};
 pub use blows::{BOW_RANGE, DOWN_AT, LOG_CAP, QUIVER};
 pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
 pub use missions::{CONQUER_DAYS, Kit, Mission};

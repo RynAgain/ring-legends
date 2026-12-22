@@ -682,7 +682,7 @@ fn head(page: Page, names: &Names, known: &Known) -> Vec<Row> {
         Page::Of(Subject::Place(p)) => unknown(names.settlements[usize::from(p)].name.clone()),
         Page::Of(Subject::Person(p)) if known.person(p) => person_head(names, known, p),
         Page::Of(Subject::Person(p)) => unknown(names.people.get(p).name()),
-        Page::Of(Subject::Artifact(a)) if known.artifact(a) => artifact_head(names, a),
+        Page::Of(Subject::Artifact(a)) if known.artifact(a) => artifact_head(names, known, a),
         Page::Of(Subject::Artifact(a)) => {
             unknown(names.people.lore.artifacts[usize::from(a)].name.clone())
         }
@@ -812,7 +812,7 @@ pub(crate) fn ring_head(names: &Names) -> Vec<Row> {
     rows
 }
 
-fn artifact_head(names: &Names, id: u16) -> Vec<Row> {
+fn artifact_head(names: &Names, known: &Known, id: u16) -> Vec<Row> {
     let a = &names.people.lore.artifacts[usize::from(id)];
     let mut rows = vec![heading(a.name.clone())];
     let mut made = vec![
@@ -844,7 +844,55 @@ fn artifact_head(names: &Names, id: u16) -> Vec<Row> {
         Holder::Lost => vec![plain("Lost.")],
         Holder::Colony => vec![plain("Kept by the colony.")],
     });
+    rows.extend(trait_rows(id, a.work));
+    rows.push(records_row(names, known, Subject::Artifact(id), "it"));
     rows
+}
+
+/// The traits of an artifact once it is a real item, and the ones more
+/// legend can wake. Its traits are fixed by its index in the lore.
+fn trait_rows(id: u16, work: sim::Work) -> Vec<Row> {
+    let name = |t: &sim::TraitId| t.def().name;
+    let now = sim::lore_magic(id, work, sim::LEGEND_START);
+    let have: Vec<_> = now.traits.iter().flatten().collect();
+    let mut rows = vec![vec![plain(if have.is_empty() {
+        "Traits: none.".to_string()
+    } else {
+        format!(
+            "Traits: {}.",
+            have.iter().map(|t| name(t)).collect::<Vec<_>>().join(", ")
+        )
+    })]];
+    let grown = sim::lore_magic(id, work, sim::MAX_POWER);
+    let later: Vec<_> = grown
+        .traits
+        .iter()
+        .flatten()
+        .filter(|t| !now.traits.iter().flatten().any(|n| n.0 == t.0))
+        .collect();
+    if !later.is_empty() {
+        rows.push(vec![plain(format!(
+            "More legend could wake: {}.",
+            later.iter().map(|t| name(t)).collect::<Vec<_>>().join(", ")
+        ))]);
+    }
+    rows
+}
+
+/// How many of the records the reader can see are about `who`.
+fn records_row(names: &Names, known: &Known, who: Subject, they: &str) -> Row {
+    let n = names
+        .people
+        .history
+        .about(who, |p| names.faction_of(p))
+        .into_iter()
+        .filter(|e| known.sees(e))
+        .count();
+    vec![plain(match n {
+        0 => format!("No record tells of {they}."),
+        1 => format!("One record tells of {they}."),
+        n => format!("{n} records tell of {they}."),
+    })]
 }
 
 fn realm_head(names: &Names, f: sim::FactionId) -> Vec<Row> {
@@ -1017,6 +1065,12 @@ fn person_head(names: &Names, known: &Known, id: sim::PersonId) -> Vec<Row> {
     rows.extend(artifact_rows(names, known, "Made:", |a| a.maker == id));
     let held = |a: &sim::Artifact| a.holder == Holder::Person(id);
     rows.extend(artifact_rows(names, known, "Holds:", held));
+    let they = if p.sex == sim::Sex::Male {
+        "him"
+    } else {
+        "her"
+    };
+    rows.push(records_row(names, known, Subject::Person(id), they));
     rows
 }
 
@@ -1587,6 +1641,66 @@ mod tests {
         assert!(says(Page::Of(
             Subject::Place(town.unwrap() as SettlementId)
         )));
+    }
+
+    fn page_text(names: &Names, who: Subject) -> Vec<String> {
+        let mut state = State::default();
+        state.apply(Act::Go(Page::Of(who)), names, false);
+        state.rows(names, false).iter().map(text).collect()
+    }
+
+    #[test]
+    fn a_person_page_counts_the_records_that_tell_of_them() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let who = Subject::Person(0);
+        let n = names
+            .people
+            .history
+            .about(who, |p| names.faction_of(p))
+            .len();
+        let rows = page_text(&names, who);
+        let want = match n {
+            0 => "No record tells of ".to_string(),
+            1 => "One record tells of ".to_string(),
+            n => format!("{n} records tell of "),
+        };
+        assert!(rows.iter().any(|r| r.starts_with(&want)), "{n} {rows:?}");
+        let p = names.people.get(0);
+        assert!(
+            rows[3].contains(&p.folk.name().to_lowercase()),
+            "folk is named: {}",
+            rows[3]
+        );
+    }
+
+    #[test]
+    fn an_artifact_page_says_what_it_is_who_made_it_holds_it_and_its_traits() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let all = &names.people.lore.artifacts;
+        assert!(!all.is_empty(), "the test world has great works");
+        for (i, a) in all.iter().enumerate() {
+            let rows = page_text(&names, Subject::Artifact(i as u16));
+            assert_eq!(rows[2], a.name);
+            assert!(rows[3].starts_with("A great "), "{}", rows[3]);
+            assert!(rows[3].contains(&names.people.get(a.maker).name()));
+            assert!(rows.iter().any(|r| r.starts_with("Traits: ")), "{rows:?}");
+            assert!(rows.iter().any(|r| r.contains("tell")), "{rows:?}");
+        }
+    }
+
+    #[test]
+    fn traits_are_those_of_the_item_the_artifact_becomes() {
+        let have = |rows: &[Row]| text(&rows[0]);
+        for id in 0..40u16 {
+            let rows = trait_rows(id, sim::Work::Sword);
+            let now = sim::lore_magic(id, sim::Work::Sword, sim::LEGEND_START);
+            let first = now.traits[0].expect("a legend of tier 2 wakes a first trait");
+            assert_eq!(have(&rows), format!("Traits: {}.", first.def().name));
+            let grown = sim::lore_magic(id, sim::Work::Sword, sim::MAX_POWER);
+            assert_eq!(rows.len() == 2, grown.traits[1].is_some());
+        }
     }
 
     #[test]

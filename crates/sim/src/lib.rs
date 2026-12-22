@@ -191,6 +191,7 @@ pub use world::{
 pub use world::{
     HOSTILE_STANDING, PEACE_STANDING, REQUEST_DAYS, REQUEST_MET_STANDING, REQUEST_MISSED_STANDING,
 };
+pub use world::{LEGEND_START, lore_magic};
 pub use world::{
     LIBRARY_CAP, NOTABLE_SCORE, READ_EVERY, READ_TICKS, REVEL_EVERY, REVEL_TICKS, Reading, Revel,
     Revelry, Show,

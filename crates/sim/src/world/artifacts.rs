@@ -36,7 +36,7 @@ const STUDY_NEEDED: u16 = 60;
 /// Feats it takes to lift an artifact one tier of legend.
 const FEATS_PER_TIER: u8 = 2;
 /// The tier of legend an artifact starts at.
-const LEGEND_START: u8 = 2;
+pub const LEGEND_START: u8 = 2;
 /// Skill level at which a craftsman can fall into a strange mood.
 const INSPIRE_LEVEL: u8 = 10;
 /// One craftsman in this many, on a day, falls into the mood.
@@ -88,6 +88,18 @@ fn item_of(work: Work) -> (ItemKind, MaterialId) {
     }
 }
 
+fn magic_at(artifact: u16, material: MaterialId, legend: u8) -> Magic {
+    let tiers = [material_tier(material), legend, legend];
+    Magic::from_tiers(tiers, u64::from(artifact) ^ MAKE_SALT)
+}
+
+/// The magic a lore artifact has when it first reaches the colony and
+/// the traits its legend can grow into, for the legends pages. Its traits
+/// are fixed by its index, so this matches the item it becomes.
+pub fn lore_magic(artifact: u16, work: Work, legend: u8) -> Magic {
+    magic_at(artifact, item_of(work).1, legend.min(MAX_POWER))
+}
+
 impl World {
     /// The item an artifact is, if it lies in the colony.
     pub fn artifact_item(&self, artifact: u16) -> Option<ItemId> {
@@ -115,9 +127,7 @@ impl World {
     /// The magic of the item an artifact is: its legend, never past what
     /// its material can hold.
     fn artifact_magic(&self, artifact: u16, material: MaterialId) -> Magic {
-        let legend = self.legend_of(artifact);
-        let tiers = [material_tier(material), legend, legend];
-        Magic::from_tiers(tiers, u64::from(artifact) ^ MAKE_SALT)
+        magic_at(artifact, material, self.legend_of(artifact))
     }
 
     /// Brings a lore artifact into the colony as an item at `at`. Nothing
