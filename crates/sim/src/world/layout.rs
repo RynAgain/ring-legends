@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::World;
+use super::stamp_plan::outline_offsets;
 use crate::{Area, Pos, Shape, Stamp};
 
 /// The most copies one call returns.
@@ -71,6 +72,60 @@ impl Block {
     }
 }
 
+/// The tiles of an area a stamp cannot take, counted as a running sum on
+/// each level, so whether a box holds one is a few lookups however big it
+/// is. A fill tests every spot and turn, and the boxes overlap.
+struct Taken {
+    min: Pos,
+    width: usize,
+    height: usize,
+    sums: Vec<u32>,
+}
+
+impl Taken {
+    fn of(world: &World, area: Area) -> Taken {
+        let (min, max) = (area.min(), area.max());
+        let width = (max.x - min.x + 1) as usize;
+        let height = (max.y - min.y + 1) as usize;
+        let row = width + 1;
+        let level = row * (height + 1);
+        let mut sums = vec![0; level * (max.z - min.z + 1) as usize];
+        for p in area.positions() {
+            let (x, y) = ((p.x - min.x) as usize, (p.y - min.y) as usize);
+            let base = level * (p.z - min.z) as usize;
+            let here = u32::from(!world.tile_free(p));
+            sums[base + (y + 1) * row + x + 1] =
+                here + sums[base + y * row + x + 1] + sums[base + (y + 1) * row + x]
+                    - sums[base + y * row + x];
+        }
+        Taken {
+            min,
+            width,
+            height,
+            sums,
+        }
+    }
+
+    /// Whether `block`, which lies inside the area, holds a taken tile.
+    fn any(&self, block: Block) -> bool {
+        let row = self.width + 1;
+        let level = row * (self.height + 1);
+        let (x0, x1) = (
+            (block.min.x - self.min.x) as usize,
+            (block.max.x - self.min.x + 1) as usize,
+        );
+        let (y0, y1) = (
+            (block.min.y - self.min.y) as usize,
+            (block.max.y - self.min.y + 1) as usize,
+        );
+        (block.min.z..=block.max.z).any(|z| {
+            let base = level * (z - self.min.z) as usize;
+            let at = |x: usize, y: usize| self.sums[base + y * row + x];
+            at(x1, y1) + at(x0, y0) - at(x0, y1) - at(x1, y0) > 0
+        })
+    }
+}
+
 /// The stamp as placed, then each quarter turn, then each of those
 /// flipped, without repeats.
 fn orientations(stamp: &Stamp) -> Vec<Stamp> {
@@ -98,9 +153,11 @@ pub fn fill(world: &World, area: Area, stamp: &Stamp, target: Target) -> Vec<Pla
     };
     let regions = world.colony_regions();
     let options = orientations(stamp);
+    let outlines: Vec<Vec<Pos>> = options.iter().map(outline_offsets).collect();
     let mut placed: Vec<Placement> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
     let mut dug: BTreeSet<Pos> = BTreeSet::new();
+    let taken = Taken::of(world, area);
     let (lo, hi) = (area.min(), area.max());
     for z in lo.z..=hi.z {
         for y in lo.y..=hi.y {
@@ -109,15 +166,16 @@ pub fn fill(world: &World, area: Area, stamp: &Stamp, target: Target) -> Vec<Pla
                     return placed;
                 }
                 let at = Pos::new(x, y, z);
-                for option in &options {
+                for (option, outline) in options.iter().zip(&outlines) {
                     let block = Block::of(option, at);
-                    let inside = Area::new(block.min, block.max);
                     if !(area.contains(block.min) && area.contains(block.max)) {
                         continue;
                     }
                     if blocks.iter().any(|b| b.grown().touches(block))
-                        || inside.positions().any(|p| dug.contains(&p))
-                        || !world.stamp_fits(option, at, block)
+                        || dug.iter().any(|&p| block.contains(p))
+                        || taken.any(block)
+                        || world.outline_over_air(outline, at)
+                        || !world.plan_stamp(option, at).refused().is_empty()
                     {
                         continue;
                     }
@@ -150,25 +208,30 @@ impl World {
             .collect()
     }
 
-    /// Whether every tile of the block is explored, free of anything
-    /// placed or planned, and each cell can do its work there.
-    fn stamp_fits(&self, stamp: &Stamp, at: Pos, block: Block) -> bool {
-        let free = |p: Pos| {
-            self.map.get(p).is_some_and(|t| t.revealed())
-                && !self.is_manual(p)
-                && self.zone_at(p).is_none()
-                && !self.furniture.contains_key(&p)
-                && !self.sites.contains_key(&p)
-                && !self.planned_sites.contains_key(&p)
-                && !self.mechs.contains_key(&p)
-                && !self.farms.contains_key(&p)
-                && !self.trees.contains_key(&p)
-                && !self.stockpile.contains(&p)
-                && !self.planned_stockpile.contains(&p)
-                && !self.job_at.contains_key(&p)
-        };
-        Area::new(block.min, block.max).positions().all(free)
-            && self.plan_stamp(stamp, at).refused().is_empty()
+    /// Whether an outline tile is open air, which no wall can stand on.
+    fn outline_over_air(&self, outline: &[Pos], at: Pos) -> bool {
+        outline.iter().any(|o| {
+            self.map
+                .get(at.offset(o.x, o.y, o.z))
+                .is_some_and(|t| t.shape() == Shape::Open)
+        })
+    }
+
+    /// Whether a stamp can take `p`: explored, and free of anything
+    /// placed or planned.
+    fn tile_free(&self, p: Pos) -> bool {
+        self.map.get(p).is_some_and(|t| t.revealed())
+            && !self.is_manual(p)
+            && self.zone_at(p).is_none()
+            && !self.furniture.contains_key(&p)
+            && !self.sites.contains_key(&p)
+            && !self.planned_sites.contains_key(&p)
+            && !self.mechs.contains_key(&p)
+            && !self.farms.contains_key(&p)
+            && !self.trees.contains_key(&p)
+            && !self.stockpile.contains(&p)
+            && !self.planned_stockpile.contains(&p)
+            && !self.job_at.contains_key(&p)
     }
 
     /// The tiles to dig so each door of the stamp (or, with no door, some
@@ -318,5 +381,88 @@ impl World {
                 None => return out,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Command, Map, Priority, Tile, material};
+
+    /// Stone with a dug hall, an open pit and a planned store in it, and
+    /// open air from z 12 up: spots of every kind a fill passes over.
+    fn world() -> World {
+        let mut map = Map::new(2, 2, 1, Tile::new(material::STONE, Shape::Wall));
+        for z in 12..16 {
+            for y in 0..32 {
+                for x in 0..32 {
+                    map.set(Pos::new(x, y, z), Tile::new(material::STONE, Shape::Open));
+                }
+            }
+        }
+        for y in 4..24 {
+            for x in 4..24 {
+                let shape = if (14..18).contains(&x) && (6..10).contains(&y) {
+                    Shape::Open
+                } else {
+                    Shape::Floor
+                };
+                map.set(Pos::new(x, y, 10), Tile::new(material::STONE, shape));
+            }
+        }
+        map.reveal_from([Pos::new(5, 5, 10)]);
+        let mut w = World::new(map);
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(5, 5, 10),
+        });
+        w.submit(Command::PlaceStamp {
+            stamp: Stamp::from_text("stamp Store\nlevel 0\nMMM\nMMM\n").unwrap(),
+            at: Pos::new(6, 18, 10),
+            priority: Priority::DEFAULT,
+            blueprint: false,
+            owner: None,
+            material: None,
+        });
+        w.apply_pending();
+        w
+    }
+
+    /// The two quick tests a fill runs before planning a spot give the
+    /// answer the full checks would: `Taken` the tile-by-tile scan, and an
+    /// outline over air a plan with a refusal.
+    #[test]
+    fn the_quick_tests_agree_with_the_full_checks() {
+        let w = world();
+        let area = Area::new(Pos::new(0, 0, 8), Pos::new(31, 31, 13));
+        let taken = Taken::of(&w, area);
+        let mut over_air = 0;
+        for name in ["family-suite", "dining-hall", "hospital", "store-room"] {
+            let path = format!(
+                "{}/../../assets/stamps/{name}.txt",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let stamp = Stamp::from_text(&std::fs::read_to_string(path).unwrap()).unwrap();
+            for option in orientations(&stamp) {
+                let outline = outline_offsets(&option);
+                for at in area.positions() {
+                    let block = Block::of(&option, at);
+                    if !(area.contains(block.min) && area.contains(block.max)) {
+                        continue;
+                    }
+                    let scan = !Area::new(block.min, block.max)
+                        .positions()
+                        .all(|p| w.tile_free(p));
+                    assert_eq!(taken.any(block), scan, "{name} at {at:?}");
+                    if w.outline_over_air(&outline, at) {
+                        over_air += 1;
+                        assert!(
+                            !w.plan_stamp(&option, at).refused().is_empty(),
+                            "{name} at {at:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(over_air > 0, "some outline should sit over air");
     }
 }

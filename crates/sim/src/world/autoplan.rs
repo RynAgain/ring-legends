@@ -3,7 +3,7 @@
 //! pick their own sites near the colony core on revealed tiles; the part's
 //! area, if set, only limits them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use super::World;
 use super::autofort::{AutoPart, PartCfg, Proposal};
@@ -465,20 +465,27 @@ impl World {
         if self.did_lately(AutoPart::Layout, &name, WAIT_DAYS) {
             return None;
         }
+        // Footprints overlap, so each tile's answer is worked out once.
+        let ground = std::cell::RefCell::new(HashMap::new());
+        let good = |q: Pos| {
+            *ground
+                .borrow_mut()
+                .entry(q)
+                .or_insert_with(|| self.floor_is_free(q, false) && !self.near_hazard(q))
+        };
         let fits = |at: Pos| {
             let foot = kind.footprint(at);
             cfg.area.is_none_or(|a| foot.iter().all(|&q| a.contains(q)))
+                && foot.iter().all(|&q| good(q))
                 && self.bench_misfit(at, kind).is_none()
-                && foot
-                    .iter()
-                    .all(|&q| self.floor_is_free(q, false) && !self.near_hazard(q))
         };
-        let at = self
+        let mut spots: Vec<Pos> = self
             .site_levels(core)
             .into_iter()
             .flat_map(|z| window(self, core).map(move |(x, y)| Pos::new(x, y, z)))
-            .filter(|&at| fits(at))
-            .min_by_key(|&at| (distance(at, core), at));
+            .collect();
+        spots.sort_by_key(|&at| (distance(at, core), at));
+        let at = spots.into_iter().find(|&at| fits(at));
         let Some(at) = at else {
             return Some(advice(format!("{name}: no room for a bench"), None));
         };

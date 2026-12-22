@@ -11,6 +11,25 @@ use crate::{Cell, DigKind, Furniture, MechKind, Piece, Pos, Shape, Stamp, misfit
 
 const NEAR_WATER: &str = "Too close to water, magma or a cavern";
 
+/// The tiles round a room's footprint that its outline walls take.
+fn outline_ring(foot: &BTreeSet<Pos>) -> BTreeSet<Pos> {
+    foot.iter()
+        .flat_map(|p| (-1..=1).flat_map(move |dy| (-1..=1).map(move |dx| p.offset(dx, dy, 0))))
+        .filter(|q| !foot.contains(q))
+        .collect()
+}
+
+/// The outline of `stamp` anchored at the origin, as offsets; empty for a
+/// stamp that gets none. [`World::plan_stamp`] refuses an outline tile
+/// over open air, so a search can test these few tiles first.
+pub(super) fn outline_offsets(stamp: &Stamp) -> Vec<Pos> {
+    if !stamp.is_room() || stamp.margin() == 0 {
+        return Vec::new();
+    }
+    let foot: BTreeSet<Pos> = stamp.place(Pos::new(0, 0, 0)).map(|(p, _)| p).collect();
+    outline_ring(&foot).into_iter().collect()
+}
+
 /// How many tiles each kind of step covers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StepCounts {
@@ -295,11 +314,7 @@ impl World {
     /// facing the colony. Rock and floor under rock stay as they are.
     /// Returns the outline tiles that are not open air.
     fn plan_outline(&self, foot: &BTreeSet<Pos>, plan: &mut StampPlan) -> Vec<Pos> {
-        let ring: BTreeSet<Pos> = foot
-            .iter()
-            .flat_map(|p| (-1..=1).flat_map(move |dy| (-1..=1).map(move |dx| p.offset(dx, dy, 0))))
-            .filter(|q| !foot.contains(q))
-            .collect();
+        let ring = outline_ring(foot);
         let mut standing: Vec<Pos> = Vec::new();
         let mut walls: Vec<Pos> = Vec::new();
         for &r in &ring {
