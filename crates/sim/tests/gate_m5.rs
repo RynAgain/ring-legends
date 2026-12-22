@@ -133,8 +133,12 @@ mod mission {
                 w.submit(Command::JoinSquad { squad: 0, citizen });
             }
             w.step();
+            // A squad of six beats only a small town; the smallest with
+            // anyone in it, as in the raid test.
             let Some(town) = (0..a.settlements.len() as u16)
-                .find(|&t| w.mission_blocked(0, t, MissionKind::Raid).is_none())
+                .filter(|&t| w.mission_blocked(0, t, MissionKind::Raid).is_none())
+                .filter(|&t| !a.people.adults_at(Home::Town(t)).is_empty())
+                .min_by_key(|&t| a.people.adults_at(Home::Town(t)).len())
             else {
                 continue;
             };

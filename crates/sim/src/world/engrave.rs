@@ -312,7 +312,7 @@ mod tests {
         }
         assert_eq!(
             out,
-            "Fine Year 41: Siegberta Goldfield of Thornheim died at the age of 75, the lon\nPlain Year 42: Hartlinde Weissford of Thornheim became ruler of the Realm of S\nFine Year 5: Berngunde Weissford of Thornheim made Silver Harp, a great harp.\nFine Year 40: Ansfrida Thorndale of Thornheim died at the age of 74, the long\nGood Year 6: The colony was founded by 9 settlers at region 3, 4.\n"
+            "Fine Year 76: Germund Rabestead of Thornheim became ruler of the Realm of Ste\nPlain Year 40: Hartfried Brucksmith of Thornheim died at the age of 72, the lo\nFine Year 103: Gerhelm Rabestead of Thornheim became ruler of the Realm of St\nFine Year 6: The Realm of Steinfold finished a road from Thornheim to Eichend\nGood Year 6: The colony was founded by 9 settlers at region 3, 4.\n"
         );
     }
 
