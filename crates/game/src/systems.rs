@@ -410,6 +410,7 @@ pub(crate) fn camera_controls(
     if let Some(scale) = view.zoom_request.take() {
         ortho.scale = scale;
     }
+    view.keep_on_followed(&sim.world);
     if let Some(p) = view.look_at.take() {
         let (x, y) = render::tile_center(sim.world.map().size(), p.x, p.y);
         transform.translation.x = x;
@@ -496,6 +497,9 @@ pub(crate) fn camera_controls(
         }
     }
     let scale = ortho.scale;
+    if pan != Vec2::ZERO || mouse.pressed(MouseButton::Middle) {
+        view.follow = false;
+    }
     transform.translation += (pan * PAN_SPEED * scale * time.delta_secs()).extend(0.0);
     if mouse.pressed(MouseButton::Middle) {
         transform.translation.x -= motion.delta.x * scale;
@@ -1549,6 +1553,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::Menu
         | Action::CloseCard
         | Action::SelectCitizen(_)
+        | Action::ToggleFollow
         | Action::WorkCell(..)
         | Action::WorkCellLower(..)
         | Action::NewBurrow

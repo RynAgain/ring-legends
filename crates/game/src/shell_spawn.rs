@@ -291,6 +291,7 @@ pub(crate) fn setup(
         well_up: 0,
         well_down: 0,
         selected: None,
+        follow: false,
         pointer_on_ui: false,
         priority: Priority::DEFAULT,
         select: Select::All,

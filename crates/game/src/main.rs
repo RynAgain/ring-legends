@@ -2731,6 +2731,7 @@ mod tests {
             well_up: 0,
             well_down: 0,
             selected: None,
+            follow: false,
             pointer_on_ui: false,
             priority: Priority::LOWEST,
             select: Select::All,
@@ -4828,6 +4829,36 @@ mod tests {
         view.act(Action::Back);
         assert!(!view.menu, "Esc closes the menu first");
         assert_eq!(view.tool, Tool::Dig(DigKind::Floor));
+    }
+
+    /// Follow keeps the camera and the level on the selected citizen each
+    /// frame as they walk, and closing the card stops it.
+    #[test]
+    fn follow_keeps_the_camera_on_the_citizen_as_they_move() {
+        let mut sim = new_sim(1, AREA);
+        let mut view = test_view();
+        view.act(Action::ToggleFollow);
+        assert!(!view.follow, "nobody to follow");
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        dispatch(&mut view, &mut sim, Action::SelectCitizen(id));
+        view.look_at = None;
+        dispatch(&mut view, &mut sim, Action::ToggleFollow);
+        assert!(view.follow);
+        assert!(view.active(Action::ToggleFollow));
+        let start = sim.world.citizens().get(id).unwrap().pos;
+        let mut moved = false;
+        for _ in 0..400 {
+            sim.world.step();
+            view.keep_on_followed(&sim.world);
+            let now = sim.world.citizens().get(id).unwrap().pos;
+            assert_eq!((view.look_at.take(), view.z), (Some(now), now.z));
+            moved |= now != start;
+        }
+        assert!(moved, "the citizen walked somewhere");
+        view.act(Action::CloseCard);
+        assert!(!view.follow);
+        view.keep_on_followed(&sim.world);
+        assert_eq!(view.look_at, None);
     }
 
     #[test]

@@ -267,6 +267,8 @@ pub(crate) enum Action {
     Panel(Panel),
     /// Selects a citizen and centres on them.
     SelectCitizen(CitizenId),
+    /// Keeps the camera on the selected citizen as they move, or stops.
+    ToggleFollow,
     PriorityDown,
     PriorityUp,
     /// Next priority number, wrapping from 7 back to 1.

@@ -130,7 +130,11 @@ pub(crate) fn citizen_page(sim: &Sim, view: &View) -> Option<Page> {
     let mut name = Cell::text(card.name.clone());
     name.tint = Some(NAME_TINT);
     let mut blocks = vec![
-        Block::Line(vec![name, Cell::new(Some(Action::CloseCard), "<")]),
+        Block::Line(vec![
+            name,
+            Cell::new(Some(Action::ToggleFollow), "Follow"),
+            Cell::new(Some(Action::CloseCard), "<"),
+        ]),
         tabs(&CardTab::ALL.map(|t| (t.name(), Action::CardTab(t), view.card_tab == t))),
     ];
     match view.card_tab {

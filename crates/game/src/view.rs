@@ -20,6 +20,8 @@ pub(crate) struct View {
     pub(crate) well_up: u8,
     pub(crate) well_down: u8,
     pub(crate) selected: Option<CitizenId>,
+    /// The camera keeps on the selected citizen.
+    pub(crate) follow: bool,
     pub(crate) pointer_on_ui: bool,
     pub(crate) priority: Priority,
     pub(crate) select: Select,
@@ -390,6 +392,7 @@ impl View {
                 self.linking = None;
             }
             Action::SelectCitizen(id) => self.selected = Some(id),
+            Action::ToggleFollow => self.follow = !self.follow && self.selected.is_some(),
             Action::NextStamp => {
                 self.stamp = (self.stamp + 1) % self.stamps.len().max(1);
                 self.fill.restamp();
@@ -621,7 +624,10 @@ impl View {
             Action::Toggle25d => self.deep = !self.deep,
             Action::CycleOverlay => self.overlay = self.overlay.next(),
             Action::Menu => self.menu = !self.menu,
-            Action::CloseCard => self.selected = None,
+            Action::CloseCard => {
+                self.selected = None;
+                self.follow = false;
+            }
             Action::MoreShops => self.more_shops = !self.more_shops,
             Action::BuildGroup(group) => self.build_group = group,
             Action::ClearBuildFind => self.build_find.clear(),
@@ -929,6 +935,21 @@ impl View {
     }
 
     /// Closes a page whose workshop or bedroom is gone.
+    /// Moves the camera, and the level, to the followed citizen; stops
+    /// following when they are gone.
+    pub(crate) fn keep_on_followed(&mut self, world: &World) {
+        if !self.follow {
+            return;
+        }
+        match self.selected.and_then(|id| world.citizens().get(id)) {
+            Some(c) => {
+                self.z = c.pos.z;
+                self.look_at = Some(c.pos);
+            }
+            None => self.follow = false,
+        }
+    }
+
     pub(crate) fn drop_stale_page(&mut self, world: &World) {
         let live = match self.site_page {
             Some(hud::SitePage::Workshop(at)) => world.workshops().contains_key(&at),
@@ -1157,6 +1178,7 @@ impl View {
             Action::ShopTab(tab) => self.shop_tab == tab,
             Action::Fix(_) | Action::FixAccept | Action::FixCancel => false,
             Action::SelectCitizen(id) => self.selected == Some(id),
+            Action::ToggleFollow => self.follow,
             Action::PickBurrow(id) => self.burrow == Some(id),
             Action::Squad(squads::Edit::Pick(i)) => self.squad == Some(i),
             Action::Roles(roles::Edit::Pick(id)) => self.roles.role == Some(id),
