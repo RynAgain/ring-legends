@@ -349,7 +349,13 @@ fn bake_layer(layer: Layer) -> Overlay {
             Some((if flame { [255, 190, 40] } else { [220, 70, 20] }, 170))
         }),
         Layer::Sky(weather) => overlay(move |x, y| sky_pixel(weather, x, y)),
-        Layer::Flood(depth) => overlay(move |_, _| Some(([40, 100, 200], 60 + 20 * depth))),
+        Layer::Flood(depth) => overlay(move |_, _| {
+            // Deeper water is darker as well as thicker, so each depth reads.
+            Some((
+                [60 - 6 * depth, 140 - 14 * depth, 235 - 8 * depth],
+                50 + 22 * depth,
+            ))
+        }),
         Layer::Lava(depth) => overlay(move |_, _| Some(([230, 90, 20], 100 + 20 * depth))),
         Layer::Zone(kind) => overlay(|_, _| Some((zone_color(kind), 64))),
         Layer::Plot(look) => overlay(|dx, dy| plot_pixel(look, dx, dy).map(|c| (c, 255))),

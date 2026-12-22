@@ -139,7 +139,7 @@ pub fn misfit(map: &Map, p: Pos, cell: &Cell) -> Option<&'static str> {
     };
     if let Some(kind) = cell.dig {
         let done = match kind {
-            DigKind::Floor | DigKind::Remove => Shape::Floor,
+            DigKind::Floor | DigKind::Remove | DigKind::Deconstruct => Shape::Floor,
             DigKind::Stair => Shape::Stair,
             DigKind::Channel => Shape::Open,
             DigKind::Ramp => Shape::Ramp,

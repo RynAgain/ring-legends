@@ -781,6 +781,7 @@ pub fn dig_color(kind: DigKind) -> Rgb {
         DigKind::Channel => [240, 130, 50],
         DigKind::Ramp => [110, 220, 110],
         DigKind::Remove => [200, 120, 230],
+        DigKind::Deconstruct => [230, 90, 90],
     }
 }
 

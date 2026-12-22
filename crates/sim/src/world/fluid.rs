@@ -15,8 +15,10 @@
 //! Water and magma that meet turn the tile they meet in into obsidian wall.
 //! Magma lights what burns beside a tile it flowed into.
 //!
-//! Lakes and rivers are not sources, so a shore never floods. A lake takes
-//! in any water that reaches it. Digging into aquifer rock opens a seep: a
+//! A shore never floods, but a space dug beside open water, at its level or
+//! under it, is an intake: it is kept full from the lake or river, so a
+//! channel cut from a river fills and flows on. A lake takes in any water
+//! that reaches it, except through an intake. Digging into aquifer rock opens a seep: a
 //! tile that takes a unit of water now and then, a unit every pass for a
 //! heavy aquifer and every `LIGHT_SEEP_PERIOD` ticks for a light one.
 
@@ -66,6 +68,8 @@ pub(super) struct Fluid {
     pub(super) magma: BTreeMap<Pos, u8>,
     /// Dug-out aquifer tiles that keep letting water in, `true` for heavy.
     pub(super) seeps: BTreeMap<Pos, bool>,
+    /// Dug-out tiles beside open water that the lake or river keeps full.
+    pub(super) intakes: BTreeSet<Pos>,
     /// Water each cistern holds, in units.
     pub(super) cisterns: BTreeMap<Pos, u16>,
     /// Pipe tiles a running pump lifts water into, and the units a flow
@@ -208,9 +212,48 @@ impl World {
             self.fluid.seeps.insert(at, heavy);
             self.wake_around(Liquid::Water, at);
         }
+        if self.map.get(at).is_some_and(|t| holds_fluid(t.shape())) && self.open_water_beside(at) {
+            self.fluid.intakes.insert(at);
+            self.wake_around(Liquid::Water, at);
+        }
         for q in around(at) {
             if self.fluid.magma.contains_key(&q) {
                 self.wake_around(Liquid::Magma, q);
+            }
+        }
+    }
+
+    /// Whether a lake or river lies beside `p` at its level, or above it,
+    /// so that water would run into a dug `p`.
+    fn open_water_beside(&self, p: Pos) -> bool {
+        let open_water = |q: Pos| {
+            self.map
+                .get(q)
+                .is_some_and(|t| t.shape() == Shape::Liquid && t.material() == material::WATER)
+        };
+        open_water(p.up())
+            || SIDES
+                .iter()
+                .any(|&(dx, dy)| open_water(p.offset(dx, dy, 0)) || open_water(p.offset(dx, dy, 1)))
+    }
+
+    /// Fills each intake to the brim from the open water beside it, and
+    /// forgets one that has no water beside it or can no longer hold any.
+    fn take_in(&mut self) {
+        if self.fluid.intakes.is_empty() {
+            return;
+        }
+        let intakes: Vec<Pos> = self.fluid.intakes.iter().copied().collect();
+        for p in intakes {
+            let open = self.map.get(p).is_some_and(|t| holds_fluid(t.shape()));
+            if !open || !self.open_water_beside(p) {
+                self.fluid.intakes.remove(&p);
+            } else if !self.shut_out(Liquid::Water, p) {
+                let held = self.water_depth(p);
+                if held < MAX_DEPTH {
+                    self.put(Liquid::Water, p, MAX_DEPTH - held);
+                    self.wake_around(Liquid::Water, p);
+                }
             }
         }
     }
@@ -240,6 +283,7 @@ impl World {
             self.silt_floors();
         }
         self.seep();
+        self.take_in();
         self.feed_pipes();
         if !self.fluid.active.is_empty() {
             let cells = std::mem::take(&mut self.fluid.active);
@@ -483,8 +527,10 @@ impl World {
             match next.shape() {
                 Shape::Wall => {}
                 Shape::Liquid if liquid == Liquid::Water && next.material() == material::WATER => {
-                    d -= 1;
-                    moved = true;
+                    if !self.fluid.intakes.contains(&p) {
+                        d -= 1;
+                        moved = true;
+                    }
                 }
                 Shape::Liquid => {}
                 _ if self.shut_out(liquid, at) => {}

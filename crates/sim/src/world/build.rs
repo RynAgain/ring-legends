@@ -62,6 +62,15 @@ const BED_STUFF: &[MaterialId] = &[
     material::WOOD,
 ];
 
+/// Whether a tile of `m` is what builders make things of, so it is not
+/// bare rock or soil.
+fn built_stuff(m: MaterialId) -> bool {
+    m == material::BLOCK
+        || m == material::WOOD
+        || material::block_stone(m).is_some()
+        || material::is_bar(m)
+}
+
 impl Piece {
     pub fn cost(self) -> &'static [Part] {
         match self {
@@ -1405,6 +1414,87 @@ impl World {
                 .with_built(true),
         );
         self.reach_version += 1;
+    }
+
+    /// Whether a deconstruct order has something to take down at `p`: a
+    /// built wall, a floor, stair or ramp of building material, or what
+    /// stands on a floor. Natural rock is dug instead.
+    pub(super) fn can_take_down(&self, p: Pos) -> bool {
+        let Some(tile) = self.map.get(p) else {
+            return false;
+        };
+        match tile.shape() {
+            Shape::Wall => tile.built(),
+            Shape::Floor => {
+                self.furniture.contains_key(&p)
+                    || self.mechs.contains_key(&p)
+                    || built_stuff(tile.material())
+            }
+            Shape::Stair | Shape::Ramp => built_stuff(tile.material()),
+            _ => false,
+        }
+    }
+
+    /// Takes down what a deconstruct order is on at `p`, finishing at the
+    /// first of: what stands on the floor, or the wall, floor, stair or
+    /// ramp itself. The material drops as goods, as a swapped wall's does.
+    pub(super) fn take_down(&mut self, p: Pos, worker: CitizenId) {
+        if !self.can_take_down(p) {
+            return;
+        }
+        let tile = self.map.get(p).expect("checked above");
+        let m = tile.material();
+        match tile.shape() {
+            Shape::Floor if self.furniture.contains_key(&p) => {
+                let anchor = self.workshop_at(p).unwrap_or(p);
+                if let Some(&furniture) = self.furniture.get(&anchor) {
+                    self.drop_parts(anchor, Piece::Furniture(furniture));
+                }
+                self.drop_furniture(p);
+            }
+            Shape::Floor if self.mechs.contains_key(&p) => {
+                let kind = self.mechs.get(&p).expect("checked above").kind();
+                let made = self.door_made.remove(&p);
+                self.drop_mechanism(p);
+                match made {
+                    Some(made) if matches!(kind, MechKind::Door | MechKind::Hatch) => {
+                        self.drop_goods(p, made, 1);
+                    }
+                    _ => self.drop_parts(p, Piece::Mechanism(kind)),
+                }
+            }
+            Shape::Floor => {
+                let at = self.citizens.get(worker).expect("live").pos;
+                self.map.set(p, Tile::new(material::AIR, Shape::Open));
+                self.step_aside_from(p, worker);
+                self.displace_goods(p, at);
+                self.drop_goods(at, m, 1);
+            }
+            shape => {
+                let amount = if shape == Shape::Wall { 1 } else { 2 };
+                let floor = Tile::new(material::STONE, Shape::Floor).with_revealed(true);
+                self.map.set(p, floor);
+                self.drop_built(p, m, amount);
+            }
+        }
+        self.rooms_version += 1;
+    }
+
+    /// Drops the first material of each part of `piece`'s cost at `p`.
+    fn drop_parts(&mut self, p: Pos, piece: Piece) {
+        for part in piece.cost() {
+            self.drop_goods(p, part.materials[0], part.amount);
+        }
+    }
+
+    /// Drops `amount` of what a wall or slope of `m` was built from.
+    fn drop_built(&mut self, p: Pos, m: MaterialId, amount: u16) {
+        let goods = material::dug(m).unwrap_or(if m == material::WOOD {
+            m
+        } else {
+            material::BLOCK
+        });
+        self.drop_goods(p, goods, amount);
     }
 
     /// Drops the old floor at `p` as goods when it was built of a building

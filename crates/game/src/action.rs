@@ -727,6 +727,7 @@ pub(crate) fn dig_name(kind: DigKind) -> &'static str {
         DigKind::Channel => "Channel",
         DigKind::Ramp => "Ramp",
         DigKind::Remove => "Remove stairs/ramp",
+        DigKind::Deconstruct => "Deconstruct",
     }
 }
 

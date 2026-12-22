@@ -322,6 +322,7 @@ pub(crate) const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Dig(DigKind::Channel), "Channel"),
             (Tool::Dig(DigKind::Ramp), "Ramp"),
             (Tool::Dig(DigKind::Remove), "Remove stairs"),
+            (Tool::Dig(DigKind::Deconstruct), "Deconstruct"),
         ],
     ),
     (

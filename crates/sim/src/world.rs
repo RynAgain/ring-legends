@@ -1549,7 +1549,8 @@ impl World {
         let tile = self.map.get(p).expect("jobs are inside the map");
         if tile.designated()
             || !order.kind.can_dig(tile.shape())
-            || self.mechs.contains_key(&p)
+            || (order.kind == DigKind::Deconstruct && !self.can_take_down(p))
+            || (order.kind != DigKind::Deconstruct && self.mechs.contains_key(&p))
             || self.in_piston_zone(p)
             || self.replacing.contains(&p)
             || tile.material() == material::DEEP_ROCK
@@ -1985,7 +1986,7 @@ impl World {
         self.job_at.remove(&job.target);
         self.orders_version += 1;
         let tile = self.map.get(job.target).expect("jobs are inside the map");
-        let yields = (tile.shape() == Shape::Wall)
+        let yields = (tile.shape() == Shape::Wall && job.kind != DigKind::Deconstruct)
             .then(|| material::dug(tile.material()))
             .flatten();
         let left = material::left(tile.material());
@@ -1995,6 +1996,7 @@ impl World {
             }
             DigKind::Stair => self.map.set(job.target, Tile::new(left, Shape::Stair)),
             DigKind::Ramp => self.map.set(job.target, Tile::new(left, Shape::Ramp)),
+            DigKind::Deconstruct => self.take_down(job.target, cid),
             DigKind::Channel => {
                 self.map
                     .set(job.target, Tile::new(material::AIR, Shape::Open));
@@ -2025,7 +2027,9 @@ impl World {
             DigKind::Floor | DigKind::Stair | DigKind::Ramp => {
                 self.reach.link(&self.map, job.target)
             }
-            DigKind::Channel | DigKind::Remove => self.reach.rebuild(&self.map),
+            DigKind::Channel | DigKind::Remove | DigKind::Deconstruct => {
+                self.reach.rebuild(&self.map)
+            }
         }
         self.reach_version += 1;
         if let Some(goods) = yields {
@@ -2673,6 +2677,9 @@ impl World {
         for (&p, &heavy) in &self.fluid.seeps {
             h.pos(p);
             h.write(u64::from(heavy));
+        }
+        for &p in &self.fluid.intakes {
+            h.pos(p);
         }
         for (&p, &n) in &self.fluid.cisterns {
             h.pos(p);

@@ -19,15 +19,19 @@ pub enum DigKind {
     Ramp,
     /// Stair or ramp is levelled back to floor.
     Remove,
+    /// A built wall, floor, stair, ramp, workshop, furniture or mechanism is
+    /// taken down and its material drops as goods. Natural rock is dug.
+    Deconstruct,
 }
 
 impl DigKind {
-    pub const ALL: [DigKind; 5] = [
+    pub const ALL: [DigKind; 6] = [
         DigKind::Floor,
         DigKind::Stair,
         DigKind::Channel,
         DigKind::Ramp,
         DigKind::Remove,
+        DigKind::Deconstruct,
     ];
 
     pub fn can_dig(self, shape: crate::Shape) -> bool {
@@ -36,6 +40,7 @@ impl DigKind {
             DigKind::Floor | DigKind::Ramp => shape == Wall,
             DigKind::Stair | DigKind::Channel => matches!(shape, Wall | Floor),
             DigKind::Remove => matches!(shape, Stair | Ramp),
+            DigKind::Deconstruct => matches!(shape, Wall | Floor | Stair | Ramp),
         }
     }
 }
