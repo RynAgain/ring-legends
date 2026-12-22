@@ -69,6 +69,7 @@ What L3 builds (nothing while Found, one thing at a time, nothing twice). The ga
 - Bedrooms stay Dug-in by default.
 
 - Giants. Traps and the shelter do most of the work; hunting is the backup. A wild giant that fights, within notice range of a citizen, raises the auto alert early. A shelter on open ground moves down to a dug-out level no walk from the surface reaches without a stair (animals never take stairs). Held citizens meet needs inside the shelter, leaving it for food or drink only when the need is critical. A party of able adults without a role (the giant's party size plus one) is set to hunting first; they go out after the giant and the rest shelter. When the giant is gone they stand down. Both are logged and undoable.
+- Great monsters (a megabeast, a forgotten beast, a demon). The auto alert already raises when one is on the map. Its gate shuts once every held citizen is in, or when the monster is within 14 tiles of the shelter, however many are still out. Held citizens go out to pull the gate's lever, which stands on the open side of the hatch, and an urgent need no longer opens the gate while such a monster is about, only a critical one.
 - Production marks up to 6 grown trees nearest the core when wood stock is under 40.
 
 Saved data: `AutoFort.defence` (the ways closed and the wall tiles that want metal) is saved and in `state_hash`; `Command::MarkDefence` sets it.

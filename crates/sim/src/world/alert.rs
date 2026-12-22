@@ -20,6 +20,9 @@ use crate::{DAY_TICKS, Happened, Labors, LifeStage, Pos, Priority};
 /// way open for the raid.
 pub const GATE_GRACE: u64 = 300;
 
+/// Tiles from the shelter at which a great monster shuts the gate.
+const BEAST_CLOSE: i32 = 14;
+
 #[derive(
     Debug,
     Clone,
@@ -185,6 +188,19 @@ impl World {
         self.raid || self.bands.iter().any(|b| !b.hidden())
     }
 
+    /// The tile whose burrow rule a puller of the lever at `lever` is held
+    /// to. The lever of an auto alert's gate lies on the open side of the
+    /// hatch, outside the shelter, so those held may still go and pull it.
+    pub(super) fn pull_spot(&self, lever: Pos) -> Pos {
+        let shelter = self.alert.shelter.and_then(|b| self.burrows.get(&b));
+        match shelter {
+            Some(b) if self.alert.raised && self.alert.by_auto && self.monsters.great_here() => {
+                b.tiles.iter().next().copied().unwrap_or(lever)
+            }
+            _ => lever,
+        }
+    }
+
     /// Whether the alert counts this citizen a civilian: everyone while
     /// the level is Off, else those who cannot fight.
     fn is_civilian(&self, citizen: CitizenId) -> bool {
@@ -218,7 +234,8 @@ impl World {
         for id in outside {
             self.send_to_shelter(id, shelter);
         }
-        let late = self.alert.gate_at.is_some_and(|t| self.tick >= t) && self.under_raid();
+        let late = self.alert.gate_at.is_some_and(|t| self.tick >= t) && self.under_raid()
+            || self.beast_close(shelter);
         if self.alert.by_auto {
             let shut = (all_in || late) && !self.held_in_need(shelter);
             self.work_hatches(shut);
@@ -247,14 +264,30 @@ impl World {
         }
     }
 
+    /// Whether a great monster is within [`BEAST_CLOSE`] tiles of the
+    /// shelter: near enough to be at the gate before the held are in.
+    fn beast_close(&self, shelter: BurrowId) -> bool {
+        let tiles = &self.burrows[&shelter].tiles;
+        self.monsters.list.iter().filter(|m| m.great()).any(|m| {
+            tiles
+                .iter()
+                .any(|t| (t.x - m.pos.x).abs().max((t.y - m.pos.y).abs()) <= BEAST_CLOSE)
+        })
+    }
+
     /// Whether one held inside is pressed for food or drink the shelter
     /// does not have: the way out stays open for them.
     fn held_in_need(&self, shelter: BurrowId) -> bool {
         let tiles = &self.burrows[&shelter].tiles;
+        let from = if self.monsters.great_here() {
+            super::needs::Stage::Critical
+        } else {
+            super::needs::Stage::Urgent
+        };
         self.alert.held.iter().any(|&id| {
             self.citizens.get(id).is_some_and(|c| {
                 c.needs.pressing().any(|(need, stage)| {
-                    stage >= super::needs::Stage::Urgent
+                    stage >= from
                         && !need.relief().is_empty()
                         && !tiles.iter().any(|&p| self.relief_at(need, p))
                 })
@@ -395,9 +428,14 @@ mod tests {
     /// A walled room at z 5 with a stair at (6,2) under a hatch linked to
     /// a lever at (1,1), every floor tile in burrow 0, and two citizens.
     fn gated() -> (World, Pos, BurrowId) {
+        gated_with(false)
+    }
+
+    /// `gated()`, with the corner tile (7, 4) walled off from the rest when `split`.
+    fn gated_with(split: bool) -> (World, Pos, BurrowId) {
         let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
         for y in 0..5 {
-            for x in 0..8 {
+            for x in (0..8).filter(|&x| !split || !matches!((x, y), (6, 4) | (7, 3))) {
                 map.set(Pos::new(x, y, Z), Tile::new(material::STONE, Shape::Floor));
             }
         }
@@ -515,5 +553,71 @@ mod tests {
             .set(crate::world::needs::Need::Thirst, urgent + 1);
         run_until(&mut w, 1500, |w| !shut(w, stair));
         assert!(!shut(&w, stair), "they were shut in with no drink");
+    }
+
+    /// A gated room with its lever on the open side of the hatch, off the
+    /// shelter, as the auto fort builds it, and a megabeast `far` tiles
+    /// beyond the shelter's east edge, walled in so it stays put.
+    fn beast_at_the_gate(far: i32, split: bool) -> (World, Pos, BurrowId) {
+        let (mut w, stair, burrow) = gated_with(split);
+        let lever = Pos::new(1, 1, Z);
+        w.submit(Command::PaintBurrow {
+            burrow,
+            area: Area::single(lever),
+            on: false,
+        });
+        if split {
+            w.submit(Command::PaintBurrow {
+                burrow,
+                area: Area::single(Pos::new(7, 4, Z)),
+                on: false,
+            });
+            w.submit(Command::SpawnCitizen {
+                at: Pos::new(7, 4, Z),
+            });
+        }
+        w.apply_pending();
+        w.place_beast(Pos::new(7 + far, 4, Z));
+        w.raise_alert(burrow, true);
+        (w, stair, burrow)
+    }
+
+    #[test]
+    fn a_beast_near_gets_the_gate_shut_by_a_held_citizen_though_the_lever_is_outside() {
+        let (mut w, stair, _) = beast_at_the_gate(BEAST_CLOSE, false);
+        run_until(&mut w, 1500, |w| shut(w, stair));
+        assert!(shut(&w, stair), "no one went out to pull the lever");
+    }
+
+    #[test]
+    fn a_beast_far_off_leaves_the_gate_open_for_those_still_out() {
+        let (mut w, stair, _) = beast_at_the_gate(BEAST_CLOSE + 1, true);
+        run_until(&mut w, 400, |w| shut(w, stair));
+        assert!(!shut(&w, stair), "the gate shut on those held outside");
+    }
+
+    #[test]
+    fn a_beast_near_shuts_the_gate_on_those_still_out() {
+        let (mut w, stair, _) = beast_at_the_gate(BEAST_CLOSE, true);
+        run_until(&mut w, 1500, |w| shut(w, stair));
+        assert!(shut(&w, stair), "the gate stayed open for the beast");
+    }
+
+    #[test]
+    fn a_beast_at_the_gate_waits_for_a_critical_need_before_the_gate_opens() {
+        let (mut w, stair, _) = beast_at_the_gate(BEAST_CLOSE, false);
+        run_until(&mut w, 1500, |w| shut(w, stair));
+        let c = w.citizens.iter().next().expect("someone").0;
+        let need = crate::world::needs::Need::Thirst;
+        w.citizens
+            .get_mut(c)
+            .unwrap()
+            .needs
+            .set(need, need.def().urgent + 1);
+        run_until(&mut w, 300, |w| !shut(w, stair));
+        assert!(
+            shut(&w, stair),
+            "the gate opened on the beast for an urgent need"
+        );
     }
 }

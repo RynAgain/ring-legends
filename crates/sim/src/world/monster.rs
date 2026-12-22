@@ -210,7 +210,7 @@ impl Monster {
     }
 
     /// Anything but cavern fauna.
-    fn great(&self) -> bool {
+    pub(super) fn great(&self) -> bool {
         !self.breed.is_fauna()
     }
 }
@@ -287,6 +287,13 @@ impl World {
     }
 
     // ---- arrivals ----
+
+    /// A megabeast stood at `at`, for tests of what the colony does at its coming.
+    #[cfg(test)]
+    pub(super) fn place_beast(&mut self, at: Pos) {
+        let m = Monster::megabeast(0, "Test".to_string(), BeastKind::Giant, at, self.tick);
+        self.add_monster(m);
+    }
 
     /// A cavern layer was opened for the first time: fauna wake, and now
     /// and then a forgotten beast.

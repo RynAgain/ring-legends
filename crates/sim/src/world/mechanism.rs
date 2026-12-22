@@ -643,7 +643,8 @@ impl World {
         let mut waiting =
             self.waiting_where(|cid, _| self.stage_of(cid) == crate::LifeStage::Adult);
         for p in open {
-            let Some((cid, path)) = self.nearest_waiting_for(p, p, &mut waiting) else {
+            let spot = self.pull_spot(p);
+            let Some((cid, path)) = self.nearest_waiting_for(spot, p, &mut waiting) else {
                 continue;
             };
             let citizen = self.citizens.get_mut(cid).expect("live");
