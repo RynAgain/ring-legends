@@ -1097,9 +1097,10 @@ pub enum Event {
         b: CitizenId,
     },
     /// A child is on the way, due [`crate::PREGNANCY_TICKS`] from now.
+    /// `father` is `None` for an elf who conceived alone.
     Conceived {
         mother: CitizenId,
-        father: CitizenId,
+        father: Option<CitizenId>,
     },
     CitizenBorn {
         citizen: CitizenId,

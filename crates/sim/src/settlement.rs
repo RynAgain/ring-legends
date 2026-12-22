@@ -105,7 +105,7 @@ impl SuccessionLaw {
     /// The law a people usually keeps.
     pub fn usual(folk: Folk) -> SuccessionLaw {
         match folk {
-            Folk::Men => SuccessionLaw::Bloodline,
+            Folk::Men | Folk::HalfElf => SuccessionLaw::Bloodline,
             Folk::Elf => SuccessionLaw::NamedHeir,
             Folk::Orc | Folk::Goblin => SuccessionLaw::Strongest,
             Folk::Dwarf | Folk::StagWildblood | Folk::HareWildblood | Folk::BoarWildblood => {
@@ -173,6 +173,18 @@ impl Relations {
         let n = usize::from(self.count);
         self.scores[usize::from(a) * n + usize::from(b)] = score;
         self.scores[usize::from(b) * n + usize::from(a)] = score;
+    }
+
+    /// Room for one more faction, neutral to all; gives its id.
+    pub fn grow(&mut self) -> FactionId {
+        let was = self.clone();
+        *self = Relations::new(was.count + 1);
+        for a in 0..was.count {
+            for b in 0..was.count {
+                self.set(a, b, was.get(a, b));
+            }
+        }
+        was.count
     }
 }
 

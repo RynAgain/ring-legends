@@ -717,8 +717,13 @@ fn megabeasts_are_few_far_from_towns_and_each_other_and_at_home_in_their_lairs()
         let beasts = &atlas.people.lore.beasts;
         assert_eq!(*beasts, again.people.lore.beasts);
         // A slot whose year finds no room for a lair wakes nothing.
-        assert!(beasts.len() <= 4, "{} beasts", beasts.len());
-        total += beasts.len();
+        // Demons that came up where a town dug too deep woke in no slot.
+        let woke = beasts
+            .iter()
+            .filter(|b| b.kind != sim::BeastKind::Demon)
+            .count();
+        assert!(woke <= 4, "{woke} beasts");
+        total += woke;
         let old: Vec<u16> = atlas
             .people
             .history
@@ -730,6 +735,10 @@ fn megabeasts_are_few_far_from_towns_and_each_other_and_at_home_in_their_lairs()
             })
             .collect();
         let dist = |a: (u32, u32), b: (u32, u32)| a.0.abs_diff(b.0).max(a.1.abs_diff(b.1));
+        // Demons come up where a town dug too deep, not in a lair.
+        let beasts: Vec<_> = (beasts.iter())
+            .filter(|b| b.kind != sim::BeastKind::Demon)
+            .collect();
         for (i, b) in beasts.iter().enumerate() {
             // Bound beasts lie under any ground; only the roaming one keeps
             // to its biome and away from towns.

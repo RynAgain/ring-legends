@@ -625,6 +625,7 @@ fn regard(me: Folk, other: Folk) -> i32 {
     };
     match (a, if wild(b) { Folk::StagWildblood } else { b }) {
         (Elf, StagWildblood) | (StagWildblood, Elf) => 1,
+        (HalfElf, Men | Elf) | (Men | Elf, HalfElf) => 1,
         (Men, Orc) | (Orc, Men) | (Dwarf, Elf) | (Elf, Dwarf) | (Dwarf, Orc) | (Orc, Dwarf) => -1,
         (Men, Goblin) | (Goblin, Men) | (Goblin, StagWildblood) | (StagWildblood, Goblin) => -2,
         (Dwarf, Goblin)

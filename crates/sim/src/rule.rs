@@ -137,7 +137,8 @@ pub(crate) fn scramble_ring(
 }
 
 /// `new` takes the seat of `faction` from `old`: an heir living in another
-/// town of the realm comes to the seat, and The One goes with it.
+/// town of the realm comes to the seat with their partner, and The One goes
+/// with it.
 pub(crate) fn take_seat(
     people: &mut Register,
     faction: &mut Faction,
@@ -151,7 +152,11 @@ pub(crate) fn take_seat(
     if let Home::Town(town) = people.get(new).home
         && town != seat
     {
-        people.resettle(new, Home::Town(seat), Allegiance::Faction(faction_id));
+        let partner =
+            (people.get(new).partner).filter(|&q| matches!(people.get(q).home, Home::Town(_)));
+        for who in [Some(new), partner].into_iter().flatten() {
+            people.resettle(who, Home::Town(seat), Allegiance::Faction(faction_id));
+        }
     }
     let year = people.year;
     people.history.push(

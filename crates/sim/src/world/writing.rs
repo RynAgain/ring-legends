@@ -453,7 +453,7 @@ impl World {
                 self.translate_book(shelf, original, to, title, person, skill);
             }
             _ => {
-                let language = person.map_or(Folk::Men, |p| self.people.get(p).folk);
+                let language = person.map_or(Folk::Men, |p| self.people.get(p).folk.speech());
                 self.write_book(shelf, title, person, order.medium, language, words);
             }
         }

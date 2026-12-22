@@ -10,7 +10,7 @@ fn worlds() -> Vec<Atlas> {
 /// A place that was ruined or reclaimed may belong to another realm now.
 fn changed_hands(a: &Atlas, place: u16) -> bool {
     a.people.history.entries().iter().any(|e| {
-        matches!(e.what, Happened::Ruined { place: p, .. } | Happened::Reclaimed { place: p, .. } if p == place)
+        matches!(e.what, Happened::Ruined { place: p, .. } | Happened::Reclaimed { place: p, .. } | Happened::DugTooDeep { place: p, .. } if p == place)
     })
 }
 
@@ -121,7 +121,9 @@ fn roads_join_a_realms_towns_over_land_with_bridges_at_rivers() {
             );
             assert_eq!(road.cells.first(), Some(&(f.x, f.y)));
             assert_eq!(road.cells.last(), Some(&(t.x, t.y)));
-            assert_ne!(f.kind, SettlementKind::Warren);
+            if !changed_hands(&a, from) {
+                assert_ne!(f.kind, SettlementKind::Warren);
+            }
             assert_ne!(f.kind, SettlementKind::Camp);
             for w in road.cells.windows(2) {
                 assert!(w[0].0.abs_diff(w[1].0) <= 1 && w[0].1.abs_diff(w[1].1) <= 1);

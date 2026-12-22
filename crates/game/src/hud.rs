@@ -1594,7 +1594,10 @@ pub(crate) fn kin_line(world: &World, c: &Citizen) -> Option<String> {
     let mut line = if p.genesis() {
         "Of the first people".to_owned()
     } else {
-        format!("{child} of {} and {}", name(p.mother), name(p.father))
+        match people.born_of(c.person?) {
+            Some(sire) => format!("{child} of {}, born of {sire}", name(p.mother)),
+            None => format!("{child} of {} and {}", name(p.mother), name(p.father)),
+        }
     };
     if let Some(partner) = p.partner {
         line += &format!(", partner of {}", people.get(partner).name());

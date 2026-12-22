@@ -437,9 +437,8 @@ fn a_trade_treaty_brings_a_caravan_each_season_that_leaves_goods_and_goes_home()
         world.world_map().settlements[usize::from(from)].faction,
         treaty.faction
     );
-    let walking: Vec<u32> = world
-        .parties()
-        .iter()
+    let walking: Vec<u32> = (world.parties().iter())
+        .chain(world.petitions().iter().map(|p| &p.party))
         .flat_map(|p| p.members.clone())
         .collect();
     for id in 0..world.people().len() as u32 {

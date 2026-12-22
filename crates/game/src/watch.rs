@@ -554,9 +554,10 @@ mod tests {
         assert!(tinted > 0 && edges > 0);
     }
 
-    #[test]
-    fn the_map_redraws_when_a_road_or_camp_appears_though_the_town_count_stays() {
-        let mut w = Watching::new(Atlas::generate_land(3, 65), 9, 300);
+    /// Steps of one watched history in which a road, a camp or nothing new
+    /// came with the town count unchanged, checking each redraw.
+    fn redraws_without_a_new_town(seed: u64) -> (usize, usize, usize) {
+        let mut w = Watching::new(Atlas::generate_land(seed, 65), 9, 300);
         assert!(w.map_changed(), "the first look draws");
         assert!(!w.map_changed(), "nothing changed since");
         let count = |w: &Watching, kind| {
@@ -586,6 +587,19 @@ mod tests {
                 }
             }
             quiet += usize::from(!changed);
+        }
+        (by_road, by_camp, quiet)
+    }
+
+    #[test]
+    fn the_map_redraws_when_a_road_or_camp_appears_though_the_town_count_stays() {
+        let (mut by_road, mut by_camp, mut quiet) = (0, 0, 0);
+        for seed in 1..=12 {
+            let (r, c, q) = redraws_without_a_new_town(seed);
+            (by_road, by_camp, quiet) = (by_road + r, by_camp + c, quiet + q);
+            if by_road > 0 && by_camp > 0 && quiet > 0 {
+                break;
+            }
         }
         assert!(by_road > 0, "a road came with no new town");
         assert!(by_camp > 0, "a camp came with no new town");

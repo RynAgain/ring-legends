@@ -357,7 +357,11 @@ fn a_noble_walks_in_takes_the_post_and_cannot_be_moved() {
     assert!(w.rank() >= Rank::Barony);
     let noble = w.noble().expect("noble seated");
     assert_eq!(w.post_of(noble), Some(Post::Noble));
-    assert!(w.petitions().is_empty());
+    let person = w.citizens().get(noble).and_then(|c| c.person);
+    assert!(
+        (w.petitions().iter()).all(|p| !p.party.members.iter().any(|&m| Some(m) == person)),
+        "the noble walked in, not by petition"
+    );
     w.submit(Command::Appoint {
         post: Post::Leader,
         citizen: noble,

@@ -94,23 +94,33 @@ fn households_found_towns_in_the_year_they_leave_within_the_cap() {
     let mut total = 0;
     for seed in 1..=12 {
         let a = world(seed, seed + 50, 500);
+        // A town that dug too deep is a warren now, and its room may be
+        // taken by a new town.
+        let dug: Vec<u16> = (a.people.history.entries().iter())
+            .filter_map(|e| match e.what {
+                Happened::DugTooDeep { place, .. } => Some(place),
+                _ => None,
+            })
+            .collect();
         let start = a
             .people
             .history
             .entries()
             .iter()
-            .filter(|e| e.year == 0 && matches!(e.what, Happened::Settled { place } if a.settlements[usize::from(place)].kind == SettlementKind::Town))
+            .filter(|e| e.year == 0 && matches!(e.what, Happened::Settled { place } | Happened::Founded { place, .. } if a.settlements[usize::from(place)].kind == SettlementKind::Town || dug.contains(&place)))
             .count();
-        let new = founded(&a);
+        let new: Vec<_> = (founded(&a).into_iter())
+            .filter(|&(year, ..)| year > 0)
+            .collect();
         total += new.len();
-        assert_eq!(towns(&a), start + new.len());
+        assert_eq!(towns(&a) + dug.len(), start + new.len());
         assert!(towns(&a) <= start * 3 / 2, "seed {seed}: cap broken");
         for (year, place, from) in new {
             let s = &a.settlements[usize::from(place)];
             let origin = &a.settlements[usize::from(from)];
             assert!((1..=500).contains(&year));
             let changed = a.people.history.entries().iter().any(|e| {
-                matches!(e.what, Happened::Ruined { place: p, .. } | Happened::Reclaimed { place: p, .. } if p == place || p == from)
+                matches!(e.what, Happened::Ruined { place: p, .. } | Happened::Reclaimed { place: p, .. } | Happened::DugTooDeep { place: p, .. } if p == place || p == from)
             });
             if !changed {
                 assert_eq!(s.faction, origin.faction, "joins the realm it left");
@@ -197,6 +207,9 @@ fn towns_are_founded_over_the_years_not_as_soon_as_a_town_fills() {
     let mut all = 0;
     for seed in 1..=8 {
         for (year, _, _) in founded(&world(seed, seed, 250)) {
+            if year == 0 {
+                continue;
+            }
             all += 1;
             assert!(year > 30, "seed {seed}: a town founded in year {year}");
         }
@@ -273,4 +286,25 @@ fn names_are_unique_as_the_land_is_first_settled() {
     for seed in 1..=300 {
         assert_names_unique(&Atlas::generate_land(seed, SIZE));
     }
+}
+
+#[test]
+fn the_wildblood_stocks_share_one_turn_of_realms_with_the_other_folk() {
+    let mut stocks = Vec::new();
+    for seed in 1..=12 {
+        let run = Worldgen::start(Atlas::generate_land(seed, ATLAS_SIZES[1]), seed);
+        let realms: Vec<sim::Folk> = (run.atlas().factions.iter())
+            .filter(|f| !f.is_warren())
+            .map(|f| f.folk)
+            .collect();
+        let count = |pick: fn(&sim::Folk) -> bool| realms.iter().filter(|f| pick(f)).count();
+        let wild = count(|f| f.is_wildblood());
+        let dwarf = count(|f| *f == sim::Folk::Dwarf);
+        let orc = count(|f| *f == sim::Folk::Orc);
+        assert!(wild <= dwarf.min(orc) + 1, "seed {seed}: {realms:?}");
+        stocks.extend(realms.iter().filter(|f| f.is_wildblood()).copied());
+    }
+    stocks.sort_by_key(|f| f.name());
+    stocks.dedup();
+    assert_eq!(stocks.len(), 3, "every stock turns up: {stocks:?}");
 }

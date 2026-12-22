@@ -543,10 +543,17 @@ mod tests {
     #[test]
     fn grief_goes_to_kin_then_friends() {
         let mut w = testkit::hall();
-        let ids = plain_folk(&mut w, &[(10, 8, Z, 0)]);
+        let reg = crate::Register::lineage(7, 1);
+        let everyone = 0..reg.len() as PersonId;
+        let kin_of = |me: PersonId| everyone.clone().find(|&p| p != me && reg.direct_kin(me, p));
+        let me = everyone.clone().find(|&p| kin_of(p).is_some()).unwrap();
+        let kin = kin_of(me).unwrap();
+        let other = everyone
+            .clone()
+            .find(|&p| p != me && !reg.direct_kin(me, p))
+            .unwrap();
+        let ids = plain_folk(&mut w, &[(10, 8, Z, me)]);
         let id = ids[0];
-        let kin = (1..60).find(|&p| w.people.direct_kin(0, p)).unwrap();
-        let other = (1..60).find(|&p| !w.people.direct_kin(0, p)).unwrap();
         assert_eq!(w.grief_for(id, kin), Some(ThoughtKind::KinDied));
         assert_eq!(w.grief_for(id, other), None);
         let c = w.citizens.get_mut(id).unwrap();

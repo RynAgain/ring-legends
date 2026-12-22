@@ -67,12 +67,15 @@ impl World {
             return;
         };
         let before = self.people.history.len();
+        let held: Vec<crate::SettlementId> =
+            self.world_map.tributaries.iter().map(|t| t.town).collect();
         let mut realms = Realms {
             settlements: &mut self.world_map.settlements,
             factions: &mut self.world_map.factions,
             relations: &self.world_map.relations,
             people: &mut self.people,
             history_seed: self.world_map.history_seed,
+            held: &held,
         };
         let seated = &mut self.background.seated;
         deeds::run_step(&mut realms, run.step, &mut run.rng, seated);

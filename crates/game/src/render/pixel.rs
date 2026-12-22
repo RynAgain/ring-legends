@@ -1138,6 +1138,7 @@ pub fn citizen_sprite(look: CitizenLook) -> Vec<u8> {
         Folk::StagWildblood => ([192, 151, 103], [96, 67, 49]),
         Folk::HareWildblood => ([214, 198, 176], [135, 115, 104]),
         Folk::BoarWildblood => ([169, 148, 130], [71, 58, 49]),
+        Folk::HalfElf => ([234, 192, 158], [122, 86, 47]),
     };
     let hair = if look.stage == LifeStage::Elder {
         [168, 164, 166]
@@ -1205,9 +1206,13 @@ pub fn citizen_sprite(look: CitizenLook) -> Vec<u8> {
         paint(x + 2, face_y + 10, outline);
     }
     match look.folk {
-        Folk::Elf | Folk::Goblin => {
+        Folk::Elf | Folk::HalfElf | Folk::Goblin => {
             let x = if adult { 7 } else { 10 };
-            let length = if look.folk == Folk::Goblin { 4 } else { 3 };
+            let length = match look.folk {
+                Folk::Goblin => 4,
+                Folk::HalfElf => 2,
+                _ => 3,
+            };
             for dx in 0..length {
                 let y = face_y + usize::from(dx < 2);
                 for side in [x - length + dx, SPRITE - 1 - (x - length + dx)] {
@@ -1296,6 +1301,7 @@ pub fn citizen_sprite(look: CitizenLook) -> Vec<u8> {
     let (width, height) = match look.folk {
         Folk::Dwarf => (34, 28),
         Folk::Elf => (30, 34),
+        Folk::HalfElf => (30, 32),
         Folk::Orc => (36, 34),
         Folk::Goblin => (33, 24),
         _ => return out,

@@ -64,6 +64,7 @@ fn folk_steps(folk: Folk) -> [i32; 8] {
     match folk {
         Folk::Dwarf => [1, -2, 2, 1, 0, 0, 0, -2],
         Folk::Elf => [-2, 2, -2, 0, 2, 0, 0, 0],
+        Folk::HalfElf => [-1, 1, -1, 0, 1, 0, 0, 0],
         Folk::Orc => [2, 0, 1, 2, -2, -2, 0, -1],
         Folk::Goblin => [-2, 2, -1, 0, 0, 2, -1, 0],
         _ => [0; 8],
@@ -108,6 +109,7 @@ fn folk_leanings(folk: Folk) -> [i32; 6] {
     match folk {
         Folk::Dwarf => [2, 0, -1, 3, 1, -2],
         Folk::Elf => [-2, 0, -3, 0, -1, 2],
+        Folk::HalfElf => [-1, 0, -1, 0, 0, 1],
         Folk::Orc => [4, 3, 0, 0, 0, -1],
         Folk::Goblin => [0, -3, 0, 0, 3, 3],
         _ => [0; 6],
@@ -428,7 +430,7 @@ mod tests {
         ]
     }
 
-    const GOLDEN_MINDS: u64 = 14538934416527464389;
+    const GOLDEN_MINDS: u64 = 4636595630947898481;
 
     fn luck_digest(l: &Luck) -> (Vec<i32>, Vec<i32>, [Option<usize>; 2]) {
         (l.attributes.to_vec(), l.facets.to_vec(), l.likes)
