@@ -173,12 +173,19 @@ fn every_town_belongs_to_the_faction_with_the_nearest_seat() {
     for seed in 0..6 {
         let a = atlas(seed);
         let later = founded(&a);
-        let towns = a
-            .settlements
-            .iter()
-            .filter(|t| t.kind == SettlementKind::Town)
-            .count()
-            - later.len();
+        // A town that dug too deep is a warren now and has left its realm.
+        let dug: Vec<u16> = (a.people.history.entries().iter())
+            .filter_map(|e| match e.what {
+                sim::Happened::DugTooDeep { place, .. } => Some(place),
+                _ => None,
+            })
+            .collect();
+        let towns = (0..a.settlements.len() as u16)
+            .filter(|t| !later.contains(t))
+            .filter(|&t| {
+                a.settlements[usize::from(t)].kind == SettlementKind::Town || dug.contains(&t)
+            })
+            .count();
         let want = towns
             .div_ceil(TOWNS_PER_FACTION)
             .clamp(MIN_FACTIONS, MAX_FACTIONS)
@@ -204,9 +211,9 @@ fn every_town_belongs_to_the_faction_with_the_nearest_seat() {
         }
         let ruined = (0..a.settlements.len() as u16)
             .filter(|&t| {
-                a.settlements[usize::from(t)].kind == SettlementKind::Town
-                    && !later.contains(&t)
-                    && a.people.lore.is_ruin(t)
+                let ruin = a.settlements[usize::from(t)].kind == SettlementKind::Town
+                    && a.people.lore.is_ruin(t);
+                !later.contains(&t) && (ruin || dug.contains(&t))
             })
             .count();
         assert_eq!(

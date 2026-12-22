@@ -79,6 +79,10 @@ fn every_ruler_change_is_recorded_and_the_chain_ends_at_the_ruler_now() {
                         assert_eq!(e.year, 0);
                         ruler = Some(person);
                     }
+                    Happened::DugTooDeep { warren, demon, .. } if warren == f => {
+                        assert_eq!(ruler, None, "crowned twice");
+                        ruler = Some(demon);
+                    }
                     Happened::Succeeded {
                         realm, old, new, ..
                     } if realm == f => {

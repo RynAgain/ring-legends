@@ -3,6 +3,8 @@
 //! armies, and walks home with what it won. Members who fall die with a
 //! line in the history; the wounded come home hurt. A squad that conquers
 //! holds the town for a month, and then the town pays the colony tribute.
+//! A warren is never held: a raid that wins there kills every goblin in
+//! it, its demon king too, and carries off his artifact with the loot.
 
 use super::squads::Worn;
 use super::{CitizenId, World};
@@ -126,6 +128,7 @@ impl World {
                 Some("Has a treaty")
             }
             MissionKind::Raid => None,
+            MissionKind::Conquer if t.kind.is_goblin() => Some("Warrens are razed, not held"),
             MissionKind::Tribute | MissionKind::Conquer if !self.at_war_with(faction) => {
                 Some("Needs a war")
             }
@@ -355,7 +358,15 @@ impl World {
     fn mission_wins(&mut self, i: usize, party: &mut Party, adults: usize) {
         let (town, kind) = (self.missions[i].town, self.missions[i].kind);
         match kind {
-            MissionKind::Raid => self.missions[i].loot = adults as u64 * LOOT_PER_ADULT,
+            MissionKind::Raid => {
+                self.missions[i].loot = adults as u64 * LOOT_PER_ADULT;
+                if self.world_map.settlements[usize::from(town)]
+                    .kind
+                    .is_goblin()
+                {
+                    self.exterminate(town, party.members.first().copied());
+                }
+            }
             MissionKind::Tribute => {
                 let faction = self.world_map.settlements[usize::from(town)].faction;
                 let tired = self.world_map.war_with(faction).map_or(0, |w| w.exhaustion);
@@ -377,6 +388,28 @@ impl World {
                 }
             }
             MissionKind::Conquer => {}
+        }
+    }
+
+    /// Every goblin of the warren `town` dies. The demon king among them is
+    /// written slain by `hero`, who takes what he held.
+    fn exterminate(&mut self, town: SettlementId, hero: Option<PersonId>) {
+        for p in self.people.living() {
+            let q = self.people.get(p);
+            if q.home != Home::Town(town) || q.allegiance == Allegiance::Colony {
+                continue;
+            }
+            let demon = q.demon;
+            self.people.end(p, Gone::Died);
+            let Some(hero) = hero.filter(|_| demon) else {
+                continue;
+            };
+            self.chronicle(Happened::HeroSlewDemon { hero, demon: p });
+            for a in &mut self.people.lore.artifacts {
+                if a.holder == Holder::Person(p) {
+                    a.holder = Holder::Person(hero);
+                }
+            }
         }
     }
 
@@ -403,6 +436,11 @@ impl World {
             self.restore_member(&m, p);
         }
         self.receive_goods(m.loot);
+        if m.kind == MissionKind::Raid && m.won {
+            for &p in &party.members {
+                self.loot_artifacts(p, at);
+            }
+        }
         if m.kind == MissionKind::Recover && m.won {
             self.bring_ring_home(m.town, at);
         }
@@ -464,5 +502,56 @@ impl World {
                 h.write(u64::from(w));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fight::tests::scene;
+    use super::*;
+
+    #[test]
+    fn a_won_raid_on_a_warren_kills_every_goblin_and_takes_the_demons_artifact() {
+        let mut w = scene(2, 0);
+        let seat = w
+            .world_map
+            .factions
+            .iter()
+            .find(|f| f.is_warren() && f.ruler.is_some_and(|r| w.people.get(r).alive()))
+            .map(|f| f.towns[0])
+            .expect("a warren with its demon");
+        let demon = w.world_map.factions
+            [usize::from(w.world_map.settlements[usize::from(seat)].faction)]
+        .ruler
+        .expect("a demon");
+        let held = |w: &World, who: PersonId| {
+            w.people
+                .lore
+                .artifacts
+                .iter()
+                .position(|a| a.holder == Holder::Person(who))
+        };
+        let artifact = held(&w, demon).expect("a demon king holds an artifact");
+        let hero = w
+            .citizens
+            .iter()
+            .find_map(|(_, c)| c.person)
+            .expect("a citizen");
+        w.exterminate(seat, Some(hero));
+        assert!(!w.people.get(demon).alive());
+        assert!(
+            w.people
+                .living()
+                .iter()
+                .all(|&p| w.people.get(p).home != Home::Town(seat))
+        );
+        assert_eq!(held(&w, hero), Some(artifact));
+        let slew = w
+            .people
+            .history
+            .entries()
+            .iter()
+            .any(|e| e.what == Happened::HeroSlewDemon { hero, demon });
+        assert!(slew, "the hero is written in the history");
     }
 }

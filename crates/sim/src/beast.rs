@@ -12,6 +12,8 @@ pub enum BeastKind {
     Roc,
     Hydra,
     Titan,
+    /// Comes up only where a town digs too deep, so not in [`BeastKind::ALL`].
+    Demon,
 }
 
 /// What a kind of beast is: where it makes a lair and how often it
@@ -57,6 +59,11 @@ impl BeastKind {
                 name: "Titan",
                 lairs: &[Biome::Mountains, Biome::Desert, Biome::Tundra],
                 menace: 10,
+            },
+            BeastKind::Demon => BeastDef {
+                name: "Demon",
+                lairs: &[Biome::Mountains, Biome::Hills],
+                menace: 9,
             },
         }
     }

@@ -297,7 +297,8 @@ impl World {
         });
     }
 
-    /// Hook for conquest: the town now pays the colony tribute each year.
+    /// The colony conquered `town`: it is part of the colony's realm now,
+    /// pays tribute each year, and the realms' deeds leave its people be.
     pub fn mark_tributary(&mut self, town: SettlementId) {
         if self.world_map.tributaries.iter().all(|t| t.town != town) {
             self.world_map.tributaries.push(Tributary {

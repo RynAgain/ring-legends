@@ -155,11 +155,13 @@ impl Monster {
         m.power = 200 + menace * 40;
         m.hide = menace / 3;
         m.limbs = match kind {
-            BeastKind::Hydra | BeastKind::Titan => 4,
+            BeastKind::Hydra | BeastKind::Titan | BeastKind::Demon => 4,
             _ => 2,
         };
         m.attacks = match kind {
-            BeastKind::Wyrm | BeastKind::Titan => vec![MonsterAttack::Bite, MonsterAttack::Fire],
+            BeastKind::Wyrm | BeastKind::Titan | BeastKind::Demon => {
+                vec![MonsterAttack::Bite, MonsterAttack::Fire]
+            }
             BeastKind::Hydra => vec![MonsterAttack::Bite, MonsterAttack::Poison],
             BeastKind::Giant | BeastKind::Roc => vec![MonsterAttack::Bite],
         };

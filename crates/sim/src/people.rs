@@ -896,6 +896,45 @@ impl Register {
         (self.people.len() - 1) as PersonId
     }
 
+    /// A grown goblin of `sex` come up with a demon to `home`, of the line
+    /// of `warren`.
+    pub(crate) fn add_goblin(
+        &mut self,
+        rng: &mut Rng,
+        home: Home,
+        warren: FactionId,
+        sex: Sex,
+    ) -> PersonId {
+        let family = names::family(Tongue::Goblin, rng);
+        let given = names::given(Tongue::Goblin, rng, sex, &family);
+        let folk = Folk::Goblin;
+        let born = self.year - rng.range_i32(folk.pairing_age(), folk.last_child_age());
+        self.people.push(Person {
+            given,
+            family,
+            sex,
+            folk,
+            allegiance: Allegiance::Faction(warren),
+            born,
+            gone: None,
+            mother: None,
+            father: None,
+            partner: None,
+            home,
+            demon: false,
+            warren: Some(warren),
+        });
+        self.kids.push(0);
+        (self.people.len() - 1) as PersonId
+    }
+
+    /// `id` comes under the demon of `warren` at `home` and is of its
+    /// line from now on, so a goblin of a stilled line may breed again.
+    pub(crate) fn join_warren(&mut self, id: PersonId, home: Home, warren: FactionId) {
+        self.resettle(id, home, Allegiance::Faction(warren));
+        self.people[id as usize].warren = Some(warren);
+    }
+
     /// Living adults of `folk`'s seat, oldest first, ties by id. Demons
     /// do not count.
     fn seat_adults(&self, seat: SettlementId) -> Vec<PersonId> {

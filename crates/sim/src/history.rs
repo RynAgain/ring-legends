@@ -14,6 +14,7 @@ use crate::lore::{Arrival, Feat};
 use crate::people::{Person, PersonId, Register, Sex};
 use crate::settlement::{Faction, FactionId, Settlement, SettlementId, SettlementKind};
 use crate::treaty::TreatyKind;
+use crate::worldgen::deeds::DEMONS_RISEN;
 
 /// What a record can be about, and what the history can be asked about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -354,6 +355,21 @@ pub enum Happened {
     BeastSlain {
         beast: u16,
     },
+    /// `place` of the realm `from` dug too deep and became the seat of the
+    /// warren realm `warren` under the demon king `demon`, who came up with
+    /// a brood, or with the demons from beast `first_beast` on loose.
+    DugTooDeep {
+        place: SettlementId,
+        from: FactionId,
+        warren: FactionId,
+        demon: PersonId,
+        first_beast: Option<u16>,
+    },
+    /// `hero` slew the demon king `demon` in battle.
+    HeroSlewDemon {
+        hero: PersonId,
+        demon: PersonId,
+    },
     /// A colonist made a masterwork.
     MasterworkMade {
         maker: PersonId,
@@ -653,6 +669,22 @@ impl Happened {
                 named,
                 ..
             } => who == Subject::Beast(beast) || place(p) || named.is_some_and(person),
+            Happened::DugTooDeep {
+                place: p,
+                from,
+                warren,
+                demon,
+                first_beast,
+            } => {
+                place(p)
+                    || realm(from)
+                    || realm(warren)
+                    || person(demon)
+                    || first_beast.is_some_and(
+                        |b| matches!(who, Subject::Beast(x) if (b..b + DEMONS_RISEN).contains(&x)),
+                    )
+            }
+            Happened::HeroSlewDemon { hero, demon } => person(hero) || person(demon),
             Happened::MasterworkMade { maker, .. } => who == Subject::Colony || person(maker),
             Happened::BookWritten { book, author } => {
                 who == Subject::Book(book) || author.is_some_and(person)
@@ -814,6 +846,21 @@ impl Happened {
                 .into_iter()
                 .chain(named.map(Person))
                 .collect(),
+            Happened::DugTooDeep {
+                place,
+                from,
+                warren,
+                demon,
+                first_beast,
+            } => [Place(place), Realm(from), Realm(warren), Person(demon)]
+                .into_iter()
+                .chain(
+                    first_beast
+                        .into_iter()
+                        .flat_map(|b| (b..b + DEMONS_RISEN).map(Subject::Beast)),
+                )
+                .collect(),
+            Happened::HeroSlewDemon { hero, demon } => vec![Person(hero), Person(demon)],
             Happened::MasterworkMade { maker, .. } => vec![Colony, Person(maker)],
             Happened::BookWritten { book, author } => [Subject::Book(book)]
                 .into_iter()
@@ -1546,6 +1593,49 @@ impl Entry {
                     None => line.text("."),
                 }
             }
+            Happened::DugTooDeep {
+                place,
+                from,
+                warren,
+                demon,
+                first_beast,
+            } => {
+                let line = line
+                    .text("The people of")
+                    .place(names, place)
+                    .text("of the")
+                    .realm(names, from)
+                    .text("dug too deep");
+                match first_beast {
+                    None => line
+                        .text("and")
+                        .person(names, demon, None)
+                        .text("rose from the dark with a brood and made it the seat of the")
+                        .realm(names, warren)
+                        .text("."),
+                    Some(b) => {
+                        let mut line = line.text(", and demons came up out of the dark:");
+                        for i in 0..DEMONS_RISEN {
+                            let beast = b + i;
+                            let title = names.people.lore.beasts[usize::from(beast)].name.clone();
+                            if i > 0 {
+                                line = line.text(if i + 1 == DEMONS_RISEN { "and" } else { "," });
+                            }
+                            line = line.link(title, Subject::Beast(beast));
+                        }
+                        line.text(".")
+                            .person(names, demon, None)
+                            .text("rules it now as the seat of the")
+                            .realm(names, warren)
+                            .text(".")
+                    }
+                }
+            }
+            Happened::HeroSlewDemon { hero, demon } => line
+                .person(names, hero, None)
+                .text("slew the demon")
+                .person(names, demon, None)
+                .text("and is remembered as a great hero."),
             Happened::MasterworkMade { maker, kind } => line
                 .person(names, maker, None)
                 .text(format!("made a masterwork {}.", kind.name())),

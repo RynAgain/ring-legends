@@ -11,8 +11,9 @@ use crate::LifeStage;
 use crate::army::{Army, ArmyGoal, clash};
 use crate::beast::{BEAST_NAMES, BeastKind, Megabeast};
 use crate::lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Ruin, War, Work};
+use crate::people::Sex;
 use crate::rule::Succeeded;
-use crate::settlement::{Faction, Relations};
+use crate::settlement::{Faction, Relations, WARREN_STANDING};
 
 /// Towns of two realms this near may fight.
 const WAR_REACH: u32 = 30;
@@ -49,6 +50,9 @@ pub(crate) struct Realms<'a> {
     pub relations: &'a Relations,
     pub people: &'a mut Register,
     pub history_seed: u64,
+    /// Towns the colony conquered: part of its realm now, so no deed
+    /// ruins them or moves their people out.
+    pub held: &'a [SettlementId],
 }
 
 impl<'a> Realms<'a> {
@@ -59,6 +63,7 @@ impl<'a> Realms<'a> {
             relations: &atlas.relations,
             people: &mut atlas.people,
             history_seed: atlas.history_seed,
+            held: &[],
         }
     }
 }
@@ -75,6 +80,7 @@ pub(crate) fn year_rng(history_seed: u64, year: i32) -> Rng {
 /// and grows with any that take one because of what happens here.
 pub(super) fn year_of_deeds(atlas: &mut Atlas, mut seated: Vec<Succeeded>) {
     wake_beasts(atlas);
+    dig_too_deep(atlas);
     let mut realms = Realms::of(atlas);
     let mut rng = year_rng(realms.history_seed, realms.people.year);
     for step in 0..STEPS {
@@ -583,6 +589,15 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
             ruler_slain: slain,
         },
     );
+    if let Some(demon) = slain.filter(|_| demon_ruler) {
+        let hero = winners.iter().copied().find(|&p| {
+            !dead.contains(&p) && grown_and_alive(atlas, p) && !in_colony(atlas.people, p)
+        });
+        if let Some(hero) = hero {
+            let what = Happened::HeroSlewDemon { hero, demon };
+            atlas.people.history.push(year, what);
+        }
+    }
     if slain.is_some() {
         seated.extend(crate::rule::succeed(atlas.people, atlas.factions));
     }
@@ -619,6 +634,9 @@ fn mourn(atlas: &mut Realms, dead: &[PersonId], lost_realm: FactionId, won_realm
 /// Empties `place`, sends its people to the nearest town of their realm,
 /// and shares out whatever great works it held.
 fn ruin(atlas: &mut Realms, rng: &mut Rng, place: SettlementId, by: FactionId) {
+    if atlas.held.contains(&place) {
+        return;
+    }
     let year = atlas.people.year;
     let was = atlas.settlements[usize::from(place)].faction;
     let towns = &mut atlas.factions[usize::from(was)].towns;
@@ -805,7 +823,7 @@ fn settle_seat(atlas: &mut Realms, rng: &mut Rng, realm: FactionId, seat: Settle
         .filter(|&t| t != seat)
         .collect();
     others.sort_by_key(|&t| (apart(here, &atlas.settlements[usize::from(t)]), t));
-    for from in others {
+    for from in others.into_iter().filter(|t| !atlas.held.contains(t)) {
         let Some(household) = household_to_send(atlas.factions, atlas.people, from, rng) else {
             continue;
         };
@@ -837,7 +855,7 @@ fn reclaim_ruins(atlas: &mut Realms, rng: &mut Rng) {
             &atlas.settlements[usize::from(ruin.place)],
             &atlas.settlements[usize::from(from)],
         );
-        if near > FOUNDING_REACH {
+        if near > FOUNDING_REACH || atlas.held.contains(&from) {
             continue;
         }
         let Some(household) = household_to_send(atlas.factions, atlas.people, from, rng) else {
@@ -1122,6 +1140,219 @@ fn ravage(atlas: &mut Realms, rng: &mut Rng) {
     }
 }
 
+// ---- digging too deep ----
+
+/// Yearly odds that some town of a world digs too deep.
+const DIG_TOO_DEEP_ODDS: f32 = 1.0 / 400.0;
+/// Dwarves dig deepest: a dwarven town is this many times likelier.
+const DWARF_DIGS: u32 = 4;
+/// One in this many of a town that dug too deep dies when the dark comes up.
+const DUG_DEAD_ONE_IN: usize = 5;
+/// Goblins that come up with a demon king, half of them women.
+const DEMON_BROOD: usize = 12;
+/// Demons that come up when no king does.
+pub(crate) const DEMONS_RISEN: u16 = 3;
+
+/// Now and then a town digs too deep and the dark takes it: it becomes the
+/// seat of a new warren realm, under a demon king with a brood, or with
+/// three demons loose around it. Its own draw, so the rest of history is
+/// the same whether or not it happens.
+pub(super) fn dig_too_deep(atlas: &mut Atlas) {
+    let year = atlas.people.year;
+    let mut rng = Rng::mixed(hash(atlas.history_seed, 64, i64::from(year), 0));
+    if !rng.chance(DIG_TOO_DEEP_ODDS) {
+        return;
+    }
+    let seats: Vec<SettlementId> = atlas
+        .factions
+        .iter()
+        .filter_map(|f| f.towns.first().copied())
+        .collect();
+    let weighted: Vec<(SettlementId, u32)> = (0..atlas.settlements.len() as SettlementId)
+        .filter(|&t| {
+            let s = &atlas.settlements[usize::from(t)];
+            s.kind == SettlementKind::Town
+                && !seats.contains(&t)
+                && !atlas.people.lore.is_ruin(t)
+                && atlas.factions[usize::from(s.faction)].towns.contains(&t)
+        })
+        .map(|t| {
+            let folk = atlas.factions[usize::from(atlas.settlements[usize::from(t)].faction)].folk;
+            (t, if folk == Folk::Dwarf { DWARF_DIGS } else { 1 })
+        })
+        .collect();
+    let total: u32 = weighted.iter().map(|w| w.1).sum();
+    if total == 0 {
+        return;
+    }
+    let mut roll = rng.range_i32(0, total as i32) as u32;
+    let place = weighted
+        .iter()
+        .find(|&&(_, w)| {
+            let hit = roll < w;
+            roll = roll.saturating_sub(w);
+            hit
+        })
+        .map(|w| w.0)
+        .expect("a roll under the total lands on a town");
+    let king = rng.chance(0.5);
+    dig_at(atlas, &mut rng, place, king);
+}
+
+/// A demon king comes up holding a work of the deep, named for him, whose
+/// magic is drawn at random like any artifact's. It writes the deed.
+pub(crate) fn arm_demon(
+    people: &mut Register,
+    history_seed: u64,
+    demon: PersonId,
+    at: SettlementId,
+) {
+    let pick = hash(history_seed, 66, i64::from(demon), 0);
+    let work = Work::ALL[(pick % Work::ALL.len() as u64) as usize];
+    let name = format!("{} of {}", work.name(), people.get(demon).given);
+    if people.lore.artifacts.iter().any(|a| a.name == name) {
+        return;
+    }
+    people.lore.artifacts.push(Artifact {
+        name,
+        work,
+        maker: demon,
+        made: people.year,
+        holder: Holder::Person(demon),
+    });
+    let artifact = (people.lore.artifacts.len() - 1) as u16;
+    let what = Happened::ArtifactMade {
+        artifact,
+        maker: demon,
+        at,
+    };
+    people.history.push(people.year, what);
+}
+
+/// `place` digs too deep this year: with a demon king and his brood when
+/// `king`, else with three demons.
+pub(crate) fn dig_at(atlas: &mut Atlas, rng: &mut Rng, place: SettlementId, king: bool) {
+    let year = atlas.people.year;
+    let from = atlas.settlements[usize::from(place)].faction;
+    let folk = atlas.factions[usize::from(from)].folk;
+    let here = Home::Town(place);
+    let adults = atlas.people.adults_at(here);
+    let realms = Realms::of(atlas);
+    let dead = pick_dead(&realms, rng, &adults, adults.len() / DUG_DEAD_ONE_IN, 0);
+    for &p in &dead {
+        atlas.people.end(p, Gone::Died);
+    }
+    atlas.factions[usize::from(from)]
+        .towns
+        .retain(|&t| t != place);
+    let at = |t: SettlementId| &atlas.settlements[usize::from(t)];
+    let open = |t: SettlementId| {
+        at(t).kind == SettlementKind::Town
+            && !atlas.people.lore.is_ruin(t)
+            && atlas.factions[usize::from(at(t).faction)]
+                .towns
+                .contains(&t)
+    };
+    let nearest = |of_folk: bool| {
+        (0..atlas.settlements.len() as SettlementId)
+            .filter(|&t| t != place && open(t))
+            .filter(|&t| {
+                let realm = at(t).faction;
+                if of_folk {
+                    atlas.factions[usize::from(realm)].folk == folk
+                } else {
+                    realm == from
+                }
+            })
+            .min_by_key(|&t| (apart(at(place), at(t)), t))
+    };
+    if let Some(refuge) = nearest(true).or_else(|| nearest(false)) {
+        let realm = atlas.settlements[usize::from(refuge)].faction;
+        for id in atlas.people.living() {
+            if atlas.people.get(id).home == here {
+                atlas
+                    .people
+                    .resettle(id, Home::Town(refuge), Allegiance::Faction(realm));
+            }
+        }
+    }
+    let warren = atlas.relations.grow();
+    for f in 0..warren {
+        if !atlas.factions[usize::from(f)].is_warren() {
+            atlas.relations.set(f, warren, WARREN_STANDING);
+        }
+    }
+    let name = crate::names::realm_avoiding(
+        crate::names::Tongue::Goblin,
+        hash(atlas.history_seed, 65, i64::from(year), 0),
+        |n| atlas.factions.iter().any(|f| f.name == n),
+    );
+    let ruler = atlas
+        .people
+        .add_demon(rng, here, Allegiance::Faction(warren));
+    atlas.factions.push(Faction {
+        name,
+        folk: Folk::Goblin,
+        towns: vec![place],
+        ruler: Some(ruler),
+        law: SuccessionLaw::usual(Folk::Goblin),
+        named_heir: None,
+    });
+    let s = &mut atlas.settlements[usize::from(place)];
+    s.kind = SettlementKind::Warren;
+    s.faction = warren;
+    let at = atlas.people.warrens.partition_point(|&w| w < place);
+    atlas.people.warrens.insert(at, place);
+    arm_demon(&mut atlas.people, atlas.history_seed, ruler, place);
+    let first_beast = if king {
+        for _ in 0..DEMON_BROOD / 2 {
+            let wife = atlas.people.add_goblin(rng, here, warren, Sex::Female);
+            let man = atlas.people.add_goblin(rng, here, warren, Sex::Male);
+            atlas.people.pair(wife, man);
+        }
+        for id in atlas.people.living() {
+            if atlas.people.get(id).folk == Folk::Goblin && atlas.people.is_stilled(id) {
+                atlas.people.join_warren(id, here, warren);
+            }
+        }
+        None
+    } else {
+        let first = atlas.people.lore.beasts.len() as u16;
+        let lair = (
+            atlas.settlements[usize::from(place)].x,
+            atlas.settlements[usize::from(place)].y,
+        );
+        for _ in 0..DEMONS_RISEN {
+            let taken = |n: &str| atlas.people.lore.beasts.iter().any(|b| b.name == n);
+            let name = (0..8)
+                .map(|_| crate::names::given(crate::names::Tongue::Demon, rng, Sex::Male, ""))
+                .find(|n| !taken(n))
+                .unwrap_or_else(|| format!("Nameless {}", atlas.people.lore.beasts.len()));
+            atlas.people.lore.beasts.push(Megabeast {
+                name,
+                kind: BeastKind::Demon,
+                lair,
+                woke: year,
+                kills: 0,
+                slain: None,
+                layer: 0,
+                freed: None,
+            });
+        }
+        Some(first)
+    };
+    atlas.people.history.push(
+        year,
+        Happened::DugTooDeep {
+            place,
+            from,
+            warren,
+            demon: ruler,
+            first_beast,
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1193,6 +1424,169 @@ mod tests {
             .find(|(_, f)| f.towns.len() >= 2 && !f.is_warren())
             .expect("a realm with two towns");
         (realm, f.towns[0], f.towns[1])
+    }
+
+    fn names(atlas: &Atlas) -> crate::Names<'_> {
+        crate::Names {
+            people: &atlas.people,
+            settlements: &atlas.settlements,
+            factions: &atlas.factions,
+            first_king: atlas.first_elven_king,
+            length: atlas.years,
+            history_seed: atlas.history_seed,
+        }
+    }
+
+    fn last_line(atlas: &Atlas) -> String {
+        let e = atlas.people.history.entries().last().expect("an entry");
+        crate::plain(&e.sentence(&names(atlas)))
+    }
+
+    #[test]
+    fn a_town_that_digs_too_deep_becomes_a_demon_kings_warren() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let (realm, _, town) = two_town_realm(&atlas);
+        let folk = atlas.factions[realm].folk;
+        let before = atlas.people.adults_at(Home::Town(town)).len();
+        let living = atlas.people.living().len();
+        let realms = atlas.factions.len();
+        dig_at(&mut atlas, &mut Rng::new(7), town, true);
+        let warren = realms as FactionId;
+        assert_eq!(atlas.factions.len(), realms + 1);
+        let f = &atlas.factions[usize::from(warren)];
+        assert!(f.is_warren() && f.towns == vec![town]);
+        assert!(f.name.starts_with("Warrens of "), "{}", f.name);
+        let king = f.ruler.expect("a ruler");
+        assert!(atlas.people.get(king).demon);
+        assert!(!atlas.factions[realm].towns.contains(&town));
+        let s = &atlas.settlements[usize::from(town)];
+        assert_eq!((s.kind, s.faction), (SettlementKind::Warren, warren));
+        assert!(atlas.people.warrens.contains(&town));
+        for r in 0..realms as FactionId {
+            if !atlas.factions[usize::from(r)].is_warren() {
+                assert_eq!(atlas.relations.get(r, warren), WARREN_STANDING);
+            }
+        }
+        let here = atlas.people.adults_at(Home::Town(town));
+        assert!(
+            here.iter()
+                .all(|&p| atlas.people.get(p).folk == Folk::Goblin)
+        );
+        assert!(here.len() >= DEMON_BROOD, "the brood came up");
+        let fled = atlas.people.living().len() + before / DUG_DEAD_ONE_IN;
+        assert!(
+            fled > living + DEMON_BROOD,
+            "a fifth died, the rest live on"
+        );
+        assert!(atlas.people.living().iter().all(|&p| {
+            let q = atlas.people.get(p);
+            q.folk != folk || q.home != Home::Town(town)
+        }));
+        let line = last_line(&atlas);
+        assert!(
+            line.contains("dug too deep") && line.contains("rose from the dark with a brood"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_town_that_digs_too_deep_without_a_king_lets_up_three_demons() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let (_, _, town) = two_town_realm(&atlas);
+        let beasts = atlas.people.lore.beasts.len();
+        dig_at(&mut atlas, &mut Rng::new(7), town, false);
+        let risen = &atlas.people.lore.beasts[beasts..];
+        assert_eq!(risen.len(), usize::from(DEMONS_RISEN));
+        let s = &atlas.settlements[usize::from(town)];
+        assert!(
+            risen
+                .iter()
+                .all(|b| b.kind == BeastKind::Demon && b.lair == (s.x, s.y) && b.loose())
+        );
+        assert!(
+            !BeastKind::ALL.contains(&BeastKind::Demon),
+            "demons never wake on their own"
+        );
+        let line = last_line(&atlas);
+        assert!(line.contains("demons came up out of the dark"), "{line}");
+    }
+
+    #[test]
+    fn digging_too_deep_happens_now_and_then() {
+        let mut dug = 0;
+        for seed in 1..=4 {
+            let mut atlas = Atlas::generate(seed, ATLAS_SIZES[0]);
+            for _ in 0..800 {
+                atlas.people.year += 1;
+                dig_too_deep(&mut atlas);
+            }
+            let entries = atlas.people.history.entries();
+            dug += entries
+                .iter()
+                .filter(|e| matches!(e.what, Happened::DugTooDeep { .. }))
+                .count();
+        }
+        assert!((1..=20).contains(&dug), "{dug} digs in 3200 years");
+    }
+
+    #[test]
+    fn a_hero_who_slays_a_demon_king_is_remembered() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let (_, _, town) = two_town_realm(&atlas);
+        dig_at(&mut atlas, &mut Rng::new(7), town, true);
+        let demon = atlas.factions.last().and_then(|f| f.ruler).expect("a king");
+        let hero = atlas
+            .people
+            .living()
+            .into_iter()
+            .find(|&p| !atlas.people.get(p).demon)
+            .expect("someone");
+        atlas
+            .people
+            .history
+            .push(atlas.people.year, Happened::HeroSlewDemon { hero, demon });
+        let line = last_line(&atlas);
+        assert!(
+            line.contains("slew the demon") && line.contains("great hero"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_conquered_town_is_neither_ruined_nor_emptied_by_the_deeds() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let (realm, _, town) = two_town_realm(&atlas);
+        empty(&mut atlas, town);
+        let mut rng = year_rng(atlas.history_seed, atlas.people.year);
+        let held = [town];
+        let mut realms = Realms::of(&mut atlas);
+        realms.held = &held;
+        empty_towns(&mut realms, &mut rng);
+        ruin(&mut realms, &mut rng, town, 0);
+        assert!(atlas.factions[realm].towns.contains(&town));
+        assert!(!atlas.people.lore.is_ruin(town));
+    }
+
+    #[test]
+    fn a_seat_is_never_refilled_from_a_conquered_town() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let (realm, seat, _) = two_town_realm(&atlas);
+        let others: Vec<SettlementId> = atlas.factions[realm].towns[1..].to_vec();
+        empty(&mut atlas, seat);
+        let there: Vec<usize> = others
+            .iter()
+            .map(|&t| atlas.people.living_at(Home::Town(t)))
+            .collect();
+        let mut rng = year_rng(atlas.history_seed, atlas.people.year);
+        let mut realms = Realms::of(&mut atlas);
+        realms.held = &others;
+        empty_towns(&mut realms, &mut rng);
+        let now: Vec<usize> = others
+            .iter()
+            .map(|&t| atlas.people.living_at(Home::Town(t)))
+            .collect();
+        assert_eq!(now, there);
+        assert!(atlas.people.adults_at(Home::Town(seat)).is_empty());
     }
 
     #[test]

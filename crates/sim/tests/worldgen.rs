@@ -94,25 +94,33 @@ fn households_found_towns_in_the_year_they_leave_within_the_cap() {
     let mut total = 0;
     for seed in 1..=12 {
         let a = world(seed, seed + 50, 500);
+        // A town that dug too deep is a warren now, and its room may be
+        // taken by a new town.
+        let dug: Vec<u16> = (a.people.history.entries().iter())
+            .filter_map(|e| match e.what {
+                Happened::DugTooDeep { place, .. } => Some(place),
+                _ => None,
+            })
+            .collect();
         let start = a
             .people
             .history
             .entries()
             .iter()
-            .filter(|e| e.year == 0 && matches!(e.what, Happened::Settled { place } | Happened::Founded { place, .. } if a.settlements[usize::from(place)].kind == SettlementKind::Town))
+            .filter(|e| e.year == 0 && matches!(e.what, Happened::Settled { place } | Happened::Founded { place, .. } if a.settlements[usize::from(place)].kind == SettlementKind::Town || dug.contains(&place)))
             .count();
         let new: Vec<_> = (founded(&a).into_iter())
             .filter(|&(year, ..)| year > 0)
             .collect();
         total += new.len();
-        assert_eq!(towns(&a), start + new.len());
+        assert_eq!(towns(&a) + dug.len(), start + new.len());
         assert!(towns(&a) <= start * 3 / 2, "seed {seed}: cap broken");
         for (year, place, from) in new {
             let s = &a.settlements[usize::from(place)];
             let origin = &a.settlements[usize::from(from)];
             assert!((1..=500).contains(&year));
             let changed = a.people.history.entries().iter().any(|e| {
-                matches!(e.what, Happened::Ruined { place: p, .. } | Happened::Reclaimed { place: p, .. } if p == place || p == from)
+                matches!(e.what, Happened::Ruined { place: p, .. } | Happened::Reclaimed { place: p, .. } | Happened::DugTooDeep { place: p, .. } if p == place || p == from)
             });
             if !changed {
                 assert_eq!(s.faction, origin.faction, "joins the realm it left");

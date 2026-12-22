@@ -55,8 +55,8 @@ pub struct Worldgen {
     /// reach.
     linked: Vec<bool>,
     unreachable: Vec<bool>,
-    /// Realm pairs whose seats have been looked at, a realm's row by pair.
-    joined: Vec<bool>,
+    /// Realm pairs whose seats have been looked at.
+    joined: std::collections::BTreeSet<(usize, usize)>,
 }
 
 /// A master wizard names a new master one year in this many.
@@ -100,7 +100,7 @@ impl Worldgen {
             * TOWN_GROWTH.0
             / TOWN_GROWTH.1;
         let camp_cap = land.people.warrens.len() * CAMP_GROWTH.0 / CAMP_GROWTH.1;
-        let (size, realms) = (land.size, land.factions.len());
+        let size = land.size;
         let mut run = Worldgen {
             atlas: land,
             rng,
@@ -109,7 +109,7 @@ impl Worldgen {
             on_road: vec![false; (size * size) as usize],
             linked: Vec::new(),
             unreachable: Vec::new(),
-            joined: vec![false; realms * realms],
+            joined: std::collections::BTreeSet::new(),
         };
         run.choose_laws();
         run.record_settling(&spread);
@@ -228,11 +228,11 @@ impl Worldgen {
             let seat = atlas.factions[f].towns[0];
             let allegiance = Allegiance::Faction(f as FactionId);
             let ruler = if atlas.factions[f].is_warren() {
-                Some(
-                    atlas
-                        .people
-                        .add_demon(&mut rng, Home::Town(seat), allegiance),
-                )
+                let demon = atlas
+                    .people
+                    .add_demon(&mut rng, Home::Town(seat), allegiance);
+                deeds::arm_demon(&mut atlas.people, atlas.history_seed, demon, seat);
+                Some(demon)
             } else {
                 let king = atlas.first_elven_king.is_none() && atlas.factions[f].folk == Folk::Elf;
                 let ruler = if king {
@@ -488,10 +488,10 @@ impl Worldgen {
                 let due = JOIN_AFTER
                     + (hash(atlas.history_seed, 54, a as i64, b as i64) % JOIN_SPREAD) as i32;
                 let (fa, fb) = (&atlas.factions[a], &atlas.factions[b]);
-                if self.joined[a * realms + b] || year < due || fa.is_warren() || fb.is_warren() {
+                if self.joined.contains(&(a, b)) || year < due || fa.is_warren() || fb.is_warren() {
                     continue;
                 }
-                self.joined[a * realms + b] = true;
+                self.joined.insert((a, b));
                 let at = |t: SettlementId| {
                     let s = &atlas.settlements[usize::from(t)];
                     (s.x, s.y)

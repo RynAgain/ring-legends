@@ -174,6 +174,18 @@ impl Relations {
         self.scores[usize::from(a) * n + usize::from(b)] = score;
         self.scores[usize::from(b) * n + usize::from(a)] = score;
     }
+
+    /// Room for one more faction, neutral to all; gives its id.
+    pub fn grow(&mut self) -> FactionId {
+        let was = self.clone();
+        *self = Relations::new(was.count + 1);
+        for a in 0..was.count {
+            for b in 0..was.count {
+                self.set(a, b, was.get(a, b));
+            }
+        }
+        was.count
+    }
 }
 
 /// A relation in words (see 15).

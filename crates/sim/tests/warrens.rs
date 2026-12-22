@@ -16,11 +16,24 @@ fn warrens(a: &Atlas) -> Vec<(usize, &sim::Settlement)> {
         .collect()
 }
 
+/// Towns that dug too deep and are warrens now.
+fn dug(a: &Atlas) -> Vec<u16> {
+    (a.people.history.entries().iter())
+        .filter_map(|e| match e.what {
+            sim::Happened::DugTooDeep { place, .. } => Some(place),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn warrens_stand_under_hills_and_mountains_apart_from_each_other_and_towns() {
     let mut found = 0;
     for a in worlds() {
-        let ws = warrens(&a);
+        let dug = dug(&a);
+        let ws: Vec<_> = (warrens(&a).into_iter())
+            .filter(|(i, _)| !dug.contains(&(*i as u16)))
+            .collect();
         assert!(ws.len() <= MAX_WARRENS);
         found += ws.len();
         for (i, (_, w)) in ws.iter().enumerate() {
@@ -53,10 +66,11 @@ fn warrens_stand_under_hills_and_mountains_apart_from_each_other_and_towns() {
 #[test]
 fn towns_come_before_warrens_and_goblin_factions_hold_only_warrens() {
     for a in worlds() {
-        let first = a
-            .settlements
-            .iter()
-            .position(|s| s.kind == SettlementKind::Warren)
+        let dug = dug(&a);
+        let first = (0..a.settlements.len())
+            .position(|i| {
+                a.settlements[i].kind == SettlementKind::Warren && !dug.contains(&(i as u16))
+            })
             .unwrap();
         // Towns and camps founded during history are added after the warrens.
         let initial = a
@@ -72,9 +86,9 @@ fn towns_come_before_warrens_and_goblin_factions_hold_only_warrens() {
                 .all(|s| s.kind == SettlementKind::Warren)
         );
         assert!(
-            a.settlements[initial..]
-                .iter()
-                .all(|s| s.kind != SettlementKind::Warren)
+            (initial..a.settlements.len())
+                .all(|i| a.settlements[i].kind != SettlementKind::Warren
+                    || dug.contains(&(i as u16)))
         );
         for (f, faction) in a.factions.iter().enumerate() {
             assert!(!faction.towns.is_empty());
