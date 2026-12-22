@@ -459,6 +459,19 @@ impl State {
         row
     }
 
+    /// The records on screen, in order; none on a page that lists realms,
+    /// places or beasts.
+    pub fn records<'a>(&self, names: &'a Names, colony: bool) -> Vec<&'a Entry> {
+        let known = Known::of(names, colony);
+        let list = body(self.page(), names, &known, &self.filter());
+        let List::Records(records) = list else {
+            return Vec::new();
+        };
+        let from = self.here().scroll.min(records.len().saturating_sub(PAGE));
+        let to = (from + PAGE).min(records.len());
+        records[from..to].to_vec()
+    }
+
     /// Every row on screen: the buttons, the page's head, a screenful of
     /// its list and how far down that is.
     pub fn rows(&self, names: &Names, colony: bool) -> Vec<Row> {
@@ -1197,6 +1210,17 @@ pub enum Spot {
     Here,
     /// A place a row on the page names: a yellow cross.
     Named,
+    /// Where a side of a battle or war set out from: a white square.
+    Origin,
+    /// Where a battle was fought: a red cross.
+    Field,
+}
+
+/// A line of battle on the map, from where a side came to where they met.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Line {
+    pub from: (u32, u32),
+    pub to: (u32, u32),
 }
 
 /// A region the history map marks, as its map cell.
@@ -1207,6 +1231,8 @@ pub struct Mark {
 }
 
 const NAMED_MARK: [u8; 3] = [255, 230, 60];
+const ORIGIN_MARK: [u8; 3] = [255, 255, 255];
+const BATTLE_LINE: [u8; 3] = [230, 60, 200];
 
 fn mark_place(names: &Names, p: SettlementId, spot: Spot) -> Mark {
     let s = &names.settlements[usize::from(p)];
@@ -1269,8 +1295,81 @@ pub fn regions_to_mark(page: Page, rows: &[Row], names: &Names, known: &Known) -
     marks
 }
 
-/// The map with the known ruins in orange and `marks` on it.
-pub fn marked_map(names: &Names, colony: bool, mut rgba: Vec<u8>, marks: &[Mark]) -> Vec<u8> {
+/// The marks and lines of battle for the battle and war `records` on a
+/// page. A battle is recorded between the town its people marched from and
+/// the town they marched on, so the line runs from one to the other. A war
+/// declared has no field in the record, so its line joins the two realms'
+/// seats. Places the colony does not know are left out, and a line is drawn
+/// only when both its ends are known.
+pub fn lines_of_battle(records: &[&Entry], names: &Names, known: &Known) -> (Vec<Mark>, Vec<Line>) {
+    let mut marks: Vec<Mark> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
+    let mut mark = |p: SettlementId, spot: Spot| -> Option<(u32, u32)> {
+        if !known.place(p) {
+            return None;
+        }
+        let m = mark_place(names, p, spot);
+        if !marks.contains(&m) {
+            marks.push(m);
+        }
+        Some(m.at)
+    };
+    for entry in records {
+        let (from, to) = match entry.what {
+            Happened::Battle {
+                attacker, defender, ..
+            } => (mark(attacker, Spot::Origin), mark(defender, Spot::Field)),
+            Happened::WarDeclared { realm, against } => {
+                let seat =
+                    |f: sim::FactionId| names.factions[usize::from(f)].towns.first().copied();
+                (
+                    seat(realm).and_then(|t| mark(t, Spot::Origin)),
+                    seat(against).and_then(|t| mark(t, Spot::Origin)),
+                )
+            }
+            _ => continue,
+        };
+        if let (Some(from), Some(to)) = (from, to) {
+            let line = Line { from, to };
+            if from != to && !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+    }
+    (marks, lines)
+}
+
+/// The cells of a straight line between two cells, both included.
+fn line_cells(from: (u32, u32), to: (u32, u32)) -> Vec<(i64, i64)> {
+    let (mut x, mut y) = (i64::from(from.0), i64::from(from.1));
+    let (x1, y1) = (i64::from(to.0), i64::from(to.1));
+    let (dx, dy) = ((x1 - x).abs(), -(y1 - y).abs());
+    let (sx, sy) = ((x1 - x).signum(), (y1 - y).signum());
+    let mut err = dx + dy;
+    let mut cells = vec![(x, y)];
+    while (x, y) != (x1, y1) {
+        let e2 = 2 * err;
+        if e2 >= dy {
+            err += dy;
+            x += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y += sy;
+        }
+        cells.push((x, y));
+    }
+    cells
+}
+
+/// The map with the known ruins in orange, the `lines` of battle and `marks` on it.
+pub fn marked_map(
+    names: &Names,
+    colony: bool,
+    mut rgba: Vec<u8>,
+    marks: &[Mark],
+    lines: &[Line],
+) -> Vec<u8> {
     let known = Known::of(names, colony);
     let size = (rgba.len() as f64 / 4.0).sqrt() as u32;
     for ruin in &names.people.lore.ruins {
@@ -1279,10 +1378,28 @@ pub fn marked_map(names: &Names, colony: bool, mut rgba: Vec<u8>, marks: &[Mark]
             put(&mut rgba, size, s.x.into(), s.y.into(), RUIN_MARK);
         }
     }
+    for line in lines {
+        for (x, y) in line_cells(line.from, line.to) {
+            put(&mut rgba, size, x, y, BATTLE_LINE);
+        }
+    }
     for mark in marks.iter().filter(|m| m.spot == Spot::Named) {
         let (x, y) = (i64::from(mark.at.0), i64::from(mark.at.1));
         for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
             put(&mut rgba, size, x + dx, y + dy, NAMED_MARK);
+        }
+    }
+    for mark in marks.iter().filter(|m| m.spot == Spot::Origin) {
+        let (x, y) = (i64::from(mark.at.0), i64::from(mark.at.1));
+        for (dx, dy) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy))) {
+            put(&mut rgba, size, x + dx, y + dy, ORIGIN_MARK);
+        }
+    }
+    for mark in marks.iter().filter(|m| m.spot == Spot::Field) {
+        let (x, y) = (i64::from(mark.at.0), i64::from(mark.at.1));
+        for d in -2..=2 {
+            put(&mut rgba, size, x + d, y + d, PLACE_MARK);
+            put(&mut rgba, size, x + d, y - d, PLACE_MARK);
         }
     }
     for mark in marks.iter().filter(|m| m.spot == Spot::Here) {
@@ -1387,8 +1504,16 @@ fn play_pane(
 /// The map for the page the reader is on, or none when it marks nothing.
 fn page_map(names: &Names, colony: bool, state: &State, base: Vec<u8>) -> Option<Vec<u8>> {
     let rows = state.rows(names, colony);
-    let marks = regions_to_mark(state.page(), &rows, names, &Known::of(names, colony));
-    (!marks.is_empty()).then(|| marked_map(names, colony, base, &marks))
+    let known = Known::of(names, colony);
+    let mut marks = regions_to_mark(state.page(), &rows, names, &known);
+    let (fronts, lines) = lines_of_battle(&state.records(names, colony), names, &known);
+    for front in fronts {
+        marks.retain(|m| m.at != front.at || m.spot == Spot::Here);
+        if !marks.iter().any(|m| m.at == front.at) {
+            marks.push(front);
+        }
+    }
+    (!marks.is_empty()).then(|| marked_map(names, colony, base, &marks, &lines))
 }
 
 /// A saved world being read from the title screen.
@@ -1952,11 +2077,158 @@ mod tests {
                 spot: Spot::Named,
             },
         ];
-        let out = marked_map(&names, false, base, &marks);
+        let out = marked_map(&names, false, base, &marks, &[]);
         let px = |x: usize, y: usize| out[(y * size as usize + x) * 4..][..3].to_vec();
         assert_eq!(px(17, 20), PLACE_MARK);
         assert_eq!(px(40, 40), NAMED_MARK);
         assert_eq!(px(41, 40), NAMED_MARK);
+    }
+
+    fn records_where<'a>(names: &'a Names, f: impl Fn(&Happened) -> bool) -> Vec<&'a Entry> {
+        names
+            .people
+            .history
+            .entries()
+            .iter()
+            .filter(|e| f(&e.what))
+            .collect()
+    }
+
+    fn cell(names: &Names, p: SettlementId) -> (u32, u32) {
+        let s = &names.settlements[usize::from(p)];
+        (s.x, s.y)
+    }
+
+    #[test]
+    fn a_battle_draws_a_line_from_where_it_set_out_to_the_field() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let known = Known::of(&names, false);
+        let battles = records_where(&names, |h| matches!(h, Happened::Battle { .. }));
+        let entry = battles
+            .iter()
+            .find(|e| {
+                matches!(e.what, Happened::Battle { attacker, defender, .. }
+                    if cell(&names, attacker) != cell(&names, defender))
+            })
+            .expect("a world has battles");
+        let Happened::Battle {
+            attacker, defender, ..
+        } = entry.what
+        else {
+            unreachable!()
+        };
+        let (marks, lines) = lines_of_battle(&[entry], &names, &known);
+        let (from, to) = (cell(&names, attacker), cell(&names, defender));
+        assert_eq!(lines, [Line { from, to }]);
+        assert!(marks.contains(&Mark {
+            at: from,
+            spot: Spot::Origin
+        }));
+        assert!(marks.contains(&Mark {
+            at: to,
+            spot: Spot::Field
+        }));
+    }
+
+    #[test]
+    fn a_declared_war_joins_the_seats_of_both_realms() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let known = Known::of(&names, false);
+        let seat = |f: sim::FactionId| names.factions[usize::from(f)].towns.first().copied();
+        let wars = records_where(&names, |h| {
+            matches!(h, Happened::WarDeclared { realm, against }
+                if seat(*realm).is_some() && seat(*against).is_some())
+        });
+        let entry = wars.first().expect("a world has wars");
+        let Happened::WarDeclared { realm, against } = entry.what else {
+            unreachable!()
+        };
+        let (_, lines) = lines_of_battle(&[entry], &names, &known);
+        let ends = (
+            cell(&names, seat(realm).unwrap()),
+            cell(&names, seat(against).unwrap()),
+        );
+        assert!(
+            lines.is_empty()
+                || lines
+                    == [Line {
+                        from: ends.0,
+                        to: ends.1
+                    }]
+        );
+        assert_eq!(lines.is_empty(), ends.0 == ends.1);
+    }
+
+    #[test]
+    fn battles_at_places_the_colony_does_not_know_are_left_out() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let known = Known::of(&names, true);
+        let battles = records_where(&names, |h| matches!(h, Happened::Battle { .. }));
+        for entry in battles {
+            let Happened::Battle {
+                attacker, defender, ..
+            } = entry.what
+            else {
+                unreachable!()
+            };
+            let (marks, lines) = lines_of_battle(&[entry], &names, &known);
+            for m in &marks {
+                assert!(
+                    [attacker, defender]
+                        .iter()
+                        .any(|&p| known.place(p) && cell(&names, p) == m.at)
+                );
+            }
+            let both = known.place(attacker) && known.place(defender);
+            assert_eq!(
+                lines.is_empty(),
+                !both || cell(&names, attacker) == cell(&names, defender)
+            );
+        }
+        let unknown = records_where(&names, |h| {
+            matches!(h, Happened::Battle { attacker, defender, .. }
+                if !known.place(*attacker) && !known.place(*defender))
+        });
+        for entry in unknown {
+            assert_eq!(lines_of_battle(&[entry], &names, &known), (vec![], vec![]));
+        }
+    }
+
+    #[test]
+    fn pages_with_no_battle_or_war_draw_no_lines() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let known = Known::of(&names, false);
+        let rest = records_where(&names, |h| {
+            !matches!(h, Happened::Battle { .. } | Happened::WarDeclared { .. })
+        });
+        assert!(!rest.is_empty());
+        assert_eq!(lines_of_battle(&rest, &names, &known), (vec![], vec![]));
+        let mut state = State::default();
+        state.apply(Act::Top(Page::Realms), &names, false);
+        assert!(state.records(&names, false).is_empty());
+    }
+
+    #[test]
+    fn the_line_of_battle_is_painted_between_its_ends() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let size = 65u32;
+        let base = vec![0u8; (size * size * 4) as usize];
+        let line = Line {
+            from: (10, 10),
+            to: (30, 20),
+        };
+        let out = marked_map(&names, false, base, &[], &[line]);
+        let px = |x: usize, y: usize| out[(y * size as usize + x) * 4..][..3].to_vec();
+        assert_eq!(px(10, 10), BATTLE_LINE);
+        assert_eq!(px(30, 20), BATTLE_LINE);
+        assert_eq!(px(20, 15), BATTLE_LINE);
+        assert_eq!(px(10, 20), [0, 0, 0]);
+        assert_eq!(line_cells((3, 3), (3, 3)), [(3, 3)]);
     }
 
     #[test]
