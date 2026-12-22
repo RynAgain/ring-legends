@@ -448,7 +448,7 @@ impl Sim {
 
     fn save(&self, dir: &std::path::Path, name: &str) -> String {
         match saves::write(dir, name, &self.world) {
-            Ok(path) => format!("Saved to {}", path.display()),
+            Ok(_) => format!("Saved: {name}"),
             Err(e) => format!("Could not save: {e}"),
         }
     }
@@ -2448,7 +2448,9 @@ mod tests {
             sim.world.step();
         }
         let saved = (sim.world.tick(), sim.world.state_hash());
-        assert!(sim.save(&dir, saves::QUICK).starts_with("Saved to"));
+        let said = sim.save(&dir, saves::QUICK);
+        assert_eq!(said, format!("Saved: {}", saves::QUICK));
+        assert!(!said.contains(&*dir.to_string_lossy()), "no path: {said}");
         for _ in 0..50 {
             sim.world.step();
         }
@@ -6202,6 +6204,11 @@ mod people_page_tests {
         assert_eq!(keyed.overlay, overlay::Overlay::Off);
         let buttons = shell_spawn::overlay_buttons();
         assert_eq!(buttons.len(), overlay::Overlay::ALL.len());
+        let tools = shell_spawn::tool_buttons();
+        assert!(
+            tools.iter().all(|(a, _)| *a != Action::CycleOverlay),
+            "the overlay row is the only overlay control in the bar"
+        );
         assert_eq!(buttons[0].1, "Normal");
         assert!(overlay::legend(overlay::Overlay::Off).is_none());
         for o in &overlay::Overlay::ALL[1..] {

@@ -671,6 +671,17 @@ pub(crate) fn marks(
     }
 }
 
+/// How much a map tag is scaled at camera scale `zoom`: zoomed out up to
+/// [`TAG_KEEP_SIZE`] it grows with the camera so it keeps its on-screen
+/// size; zoomed in it is never drawn smaller than its font.
+fn tag_scale(zoom: f32) -> f32 {
+    zoom.clamp(1.0, TAG_KEEP_SIZE)
+}
+
+/// The camera scale past which map tags shrink again, so a far view is
+/// not covered in words.
+const TAG_KEEP_SIZE: f32 = 2.5;
+
 /// Puts the name tags over citizens and benches, reusing text entities.
 #[allow(clippy::type_complexity)]
 pub(crate) fn name_tags(
@@ -687,6 +698,7 @@ pub(crate) fn name_tags(
         .iter()
         .map(|(id, tr)| (id.0, tr.translation))
         .collect();
+    let tag_size = tag_scale(view.zoom);
     let mut slots = slots.iter_mut();
     for tag in tags(world, &view, mode) {
         let (x, y) = match tag.at {
@@ -701,7 +713,7 @@ pub(crate) fn name_tags(
                 (x, y + TILE as f32 * 0.7)
             }
         };
-        let at = Transform::from_xyz(x, y, 10.0);
+        let at = Transform::from_xyz(x, y, 10.0).with_scale(Vec3::splat(tag_size));
         let color = TextColor(if tag.warn {
             ui::theme::WARN
         } else {
@@ -718,7 +730,7 @@ pub(crate) fn name_tags(
             commands.spawn((
                 Text2d::new(tag.text),
                 TextFont {
-                    font_size: FontSize::Px(11.0),
+                    font_size: FontSize::Px(13.0),
                     ..default()
                 },
                 color,
@@ -730,5 +742,19 @@ pub(crate) fn name_tags(
     }
     for (_, _, _, mut vis) in slots {
         *vis = Visibility::Hidden;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tag_keeps_its_screen_size_zoomed_out_then_shrinks_and_never_drops_below_its_font() {
+        for zoom in [1.0, 1.5, 2.0, 2.5] {
+            assert_eq!(tag_scale(zoom) / zoom, 1.0, "zoom {zoom}");
+        }
+        assert!(tag_scale(4.0) / 4.0 < 1.0);
+        assert_eq!(tag_scale(0.5), 1.0);
     }
 }

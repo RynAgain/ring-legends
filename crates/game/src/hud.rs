@@ -47,7 +47,7 @@ pub(crate) fn chip_text(sim: &Sim, chip: Chip) -> String {
             true => format!("Drink {} + water", supply(world, Need::Thirst)),
             false => format!("Drink {}", supply(world, Need::Thirst)),
         },
-        Chip::Alerts => format!("Alerts {}", sim.watch.alerts(world).len()),
+        Chip::Alerts => format!("Alerts {}", sim.watch.stacked(world).len()),
     }
 }
 

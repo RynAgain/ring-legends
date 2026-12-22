@@ -103,7 +103,6 @@ pub(crate) fn tool_buttons() -> Vec<(Action, &'static str)> {
             .iter()
             .map(|&(c, label, _)| (Action::Category(c), label)),
     );
-    bar.push((Action::CycleOverlay, ""));
     bar.push((Action::Undo, ""));
     bar
 }
@@ -842,7 +841,7 @@ pub(crate) fn alert_list(
     let Ok(list) = list.single() else {
         return;
     };
-    let now = sim.watch.alerts(&sim.world);
+    let now = sim.watch.stacked(&sim.world);
     let asking: Vec<(sim::PartyId, String)> = sim
         .world
         .petitions()
@@ -923,9 +922,7 @@ pub(crate) fn alert_list(
         commands.entity(list).add_child(card);
     }
     for alert in &now {
-        let color = if alert.auto {
-            Color::srgb_u8(60, 60, 64)
-        } else if alert.loud() {
+        let color = if alert.loud() {
             LOUD_ALERT
         } else if alert.urgent {
             Color::srgb_u8(120, 30, 30)
@@ -1020,7 +1017,7 @@ pub(crate) fn combat_log_card(commands: &mut Commands, view: &View, lines: Vec<S
             BackgroundColor(button_color(false, false)),
             UiButton(Action::ToggleCombatLog),
         ))
-        .with_child(text(format!("{verb} combat log")))
+        .with_child(text(format!("Combat log ({verb})")))
         .id();
     commands.entity(card).add_child(button);
     if view.combat_log_open {

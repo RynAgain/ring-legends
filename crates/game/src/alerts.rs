@@ -596,6 +596,14 @@ impl Watch {
         self.active = keys;
     }
 
+    /// The alerts the player still has to act on: those the auto fort
+    /// is handling stay out of the stack and its count.
+    pub fn stacked(&self, world: &World) -> Vec<Alert> {
+        let mut out = self.alerts(world);
+        out.retain(|a| !a.auto);
+        out
+    }
+
     pub fn alerts(&self, world: &World) -> Vec<Alert> {
         let mut out = Vec::new();
         if world.lost() {
@@ -715,11 +723,7 @@ const AUTO_TAKES_OVER: u8 = 2;
 fn policy_alert(world: &World, fix: FixKind, text: String, bad: bool, at: Option<Pos>) -> Alert {
     let auto = world.auto_level(fix.part()) >= AUTO_TAKES_OVER;
     Alert {
-        text: if auto {
-            format!("{text}: auto fort is on it")
-        } else {
-            text
-        },
+        text: if auto { format!("{text} (auto)") } else { text },
         at,
         urgent: bad && !auto,
         kind: fix.alert_kind(),
@@ -1253,6 +1257,26 @@ mod tests {
         let mut watch = Watch::default();
         run(&mut w, &mut watch, IDLE_AFTER - 10);
         assert_eq!(texts(&watch.alerts(&w)), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_need_the_auto_fort_handles_says_auto_and_leaves_the_stack() {
+        let mut w = world(2);
+        let mut watch = Watch::default();
+        run(&mut w, &mut watch, 1);
+        let beds = |a: &[Alert]| a.iter().find(|a| a.kind == Kind::NoBeds).cloned();
+        let before = beds(&watch.alerts(&w)).expect("a beds alert");
+        assert!(!before.auto && before.fix.is_some());
+        assert!(beds(&watch.stacked(&w)).is_some());
+        w.submit(Command::SetAutoLevel {
+            part: sim::AutoPart::Layout,
+            level: AUTO_TAKES_OVER,
+        });
+        run(&mut w, &mut watch, planner::REFRESH_TICKS);
+        let after = beds(&watch.alerts(&w)).expect("still listed");
+        assert!(after.auto && after.fix.is_none() && !after.urgent);
+        assert_eq!(after.text, format!("{} (auto)", before.text));
+        assert!(beds(&watch.stacked(&w)).is_none());
     }
 
     #[test]
