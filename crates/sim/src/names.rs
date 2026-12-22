@@ -84,7 +84,7 @@ impl Tongue {
 impl Folk {
     pub fn tongue(self) -> Tongue {
         match self {
-            Folk::Men => Tongue::Men,
+            Folk::Men | Folk::HalfElf => Tongue::Men,
             Folk::Dwarf => Tongue::Dwarf,
             Folk::Elf => Tongue::Elf,
             Folk::Orc => Tongue::Orc,

@@ -93,6 +93,7 @@ fn towns_come_before_warrens_and_goblin_factions_hold_only_warrens() {
 
 #[test]
 fn goblins_live_only_in_warrens_and_breed_there() {
+    let mut lived = 0;
     for a in worlds() {
         let mut born_in_warren = 0;
         for id in a.people.living() {
@@ -106,14 +107,25 @@ fn goblins_live_only_in_warrens_and_breed_there() {
                 born_in_warren += 1;
             }
         }
-        let ws = warrens(&a);
+        // A warren whose line has died out, but for a demon, stands empty.
+        let lives = |f: u16| {
+            (a.people.living().into_iter()).any(|id| {
+                let p = a.people.get(id);
+                !p.demon && p.warren == Some(f)
+            })
+        };
+        let ws: Vec<_> = (warrens(&a).into_iter())
+            .filter(|(_, w)| lives(w.faction))
+            .collect();
         let full = ws
             .iter()
             .filter(|(t, _)| a.people.living_at(Home::Town(*t as u16)) >= 10)
             .count();
         assert!(full * 4 >= ws.len(), "{full} of {}", ws.len());
-        assert!(born_in_warren > 20, "{born_in_warren}");
+        assert!(ws.is_empty() || born_in_warren > 20, "{born_in_warren}");
+        lived += usize::from(!ws.is_empty());
     }
+    assert!(lived >= 4, "goblins live on in only {lived} worlds");
 }
 
 #[test]
@@ -304,6 +316,13 @@ fn every_faction_has_a_living_adult_ruler_of_its_seat_or_a_demon() {
     for a in worlds() {
         for (f, faction) in a.factions.iter().enumerate() {
             let ruler = a.people.get(faction.ruler.expect("a ruler"));
+            let anyone = (a.people.living().into_iter())
+                .any(|id| a.people.get(id).allegiance == sim::Allegiance::Faction(f as u16));
+            if faction.is_warren() && !anyone {
+                // A stilled warren whose line died out keeps its last ruler.
+                assert!(a.people.stilled.contains(&(f as u16)));
+                continue;
+            }
             assert!(ruler.alive());
             assert_eq!(ruler.home, Home::Town(faction.towns[0]));
             assert_eq!(ruler.allegiance, sim::Allegiance::Faction(f as u16));
@@ -699,6 +718,7 @@ fn the_hash_sees_when_the_colony_became_famous() {
 
 #[test]
 fn only_goblins_not_demons_or_warren_dwellers_are_founders() {
+    let mut moved = 0;
     for seed in 0..6 {
         let a = Atlas::generate(seed, ATLAS_SIZES[0]);
         assert!(!a.people.warrens.is_empty());
@@ -723,11 +743,14 @@ fn only_goblins_not_demons_or_warren_dwellers_are_founders() {
         }
         assert!(!goblin_elsewhere || all.len() > 1);
         let mut reg = a.people.clone();
-        let g = warrens
+        let Some(g) = warrens
             .iter()
             .flat_map(|&w| reg.adults_at(Home::Town(w)))
             .find(|&id| !reg.get(id).demon)
-            .expect("a warren adult");
+        else {
+            continue;
+        };
+        moved += 1;
         reg.set_home(g, Home::Town(0));
         let all = reg.party(100_000, &mut sim::Rng::new(seed), &[]);
         assert!(all.contains(&g), "a goblin living in a town may found");
@@ -737,6 +760,7 @@ fn only_goblins_not_demons_or_warren_dwellers_are_founders() {
                 .contains(&g)
         );
     }
+    assert!(moved >= 4, "a warren adult in only {moved} worlds");
 }
 
 #[test]

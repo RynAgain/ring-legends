@@ -378,7 +378,8 @@ pub struct Citizen {
 /// A child on the way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Expecting {
-    pub father: PersonId,
+    /// `None` for an elf who conceived alone.
+    pub father: Option<PersonId>,
     /// The tick of the birth.
     pub due: u64,
 }
@@ -2800,7 +2801,7 @@ impl World {
             h.write(u64::from(c.arrived));
             h.write(c.person.map_or(u64::MAX, u64::from));
             if let Some(e) = c.expecting {
-                h.write(u64::from(e.father));
+                h.write(e.father.map_or(u64::MAX, u64::from));
                 h.write(e.due);
             }
             for need in Need::ALL {

@@ -33,7 +33,8 @@ fn paired_adult(people: &Register) -> PersonId {
         .into_iter()
         .find(|&id| {
             let p = people.get(id);
-            p.partner.is_some() && p.age(people.year) >= ADULT_AGE
+            let year = people.year;
+            p.in_prime(year) && p.partner.is_some_and(|q| people.get(q).in_prime(year))
         })
         .expect("a couple")
 }
@@ -259,7 +260,12 @@ fn the_world_off_the_map_lives_on_but_leaves_citizens_to_the_colony() {
     assert!(!born.is_empty());
     for id in born {
         let p = reg.get(id);
-        assert!(!kept.contains(&p.mother.unwrap()) && !kept.contains(&p.father.unwrap()));
+        assert!(
+            ![p.mother, p.father]
+                .into_iter()
+                .flatten()
+                .any(|parent| kept.contains(&parent))
+        );
     }
     let died = (0..len as PersonId)
         .filter(|&id| !kept.contains(&id) && !reg.get(id).alive())
@@ -391,7 +397,14 @@ fn young_colony() -> Young {
         .filter(|id| young(id) && reg.get(*id).partner.is_none())
         .take(8)
         .collect();
-    for id in reg.living().into_iter().filter(young) {
+    let mut wives: Vec<PersonId> = reg.living().into_iter().filter(young).collect();
+    let children = |id: PersonId| {
+        (0..reg.len() as PersonId)
+            .filter(|&c| reg.get(c).mother == Some(id))
+            .count()
+    };
+    wives.sort_by_key(|&id| (children(id), reg.get(id).age(year), id));
+    for id in wives {
         if let Some(q) = reg.get(id).partner
             && reg.get(id).sex == Sex::Female
             && reg.get(q).sex == Sex::Male
@@ -465,7 +478,10 @@ fn the_turn_of_the_year_leaves_citizens_to_the_colony() {
     let in_colony: Vec<PersonId> = w.citizens().iter().filter_map(|(_, c)| c.person).collect();
     for id in len..reg.len() as PersonId {
         let p = reg.get(id);
-        let colony_born = party.contains(&p.mother.unwrap()) || party.contains(&p.father.unwrap());
+        let colony_born = [p.mother, p.father]
+            .into_iter()
+            .flatten()
+            .any(|parent| party.contains(&parent));
         assert_eq!(colony_born, in_colony.contains(&id), "{}", p.name());
     }
 }
@@ -482,6 +498,7 @@ fn colony_couples_pair_and_have_babies_beside_the_mother() {
     for (tick, e) in &timed {
         match *e {
             Event::Conceived { mother, father } => {
+                let father = father.expect("a father in a colony of men");
                 conceived += 1;
                 assert!(!carrying.iter().any(|c| c.0 == mother));
                 assert_eq!(reg.get(person(mother)).partner, Some(person(father)));
@@ -519,7 +536,7 @@ fn colony_couples_pair_and_have_babies_beside_the_mother() {
                 let m = w.citizens().get(mother).unwrap().person.unwrap();
                 assert_eq!(p.mother, Some(m));
                 assert_eq!(p.home, sim::Home::Colony);
-                assert!(party.contains(&p.father.unwrap()));
+                assert!(p.father.is_none_or(|f| party.contains(&f)));
                 assert!(w.map().walkable(at));
             }
             Event::Paired { a, b } => {
@@ -540,7 +557,7 @@ fn colony_couples_pair_and_have_babies_beside_the_mother() {
         if let Some(e) = c.expecting {
             let p = reg.get(c.person.unwrap());
             assert_eq!(p.sex, Sex::Female);
-            assert_eq!(p.partner, Some(e.father));
+            assert!(e.father.is_none() || p.partner == e.father);
             assert!(e.due > w.tick() && e.due <= w.tick() + PREGNANCY_TICKS);
             assert_ne!(w.stage_of(id), LifeStage::Child);
         }

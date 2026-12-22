@@ -312,7 +312,7 @@ mod tests {
         }
         assert_eq!(
             out,
-            "Fine Year 120: The Realm of Steinfold finished a road from Thornheim to Linde\nPlain Year 234: Dawn Sword passed from Heinmara Rabebrook to their child Wolff\nFine Year 234: Hollow Sword passed from Heinmara Rabebrook to their child Wol\nFine Year 0: Hartfried Brucksmith of Thornheim was crowned ruler of the Realm\nGood Year 127: Wilmar Rabebrook of Thornheim became ruler of the Realm of Ste\n"
+            "Fine Year 41: Siegberta Goldfield of Thornheim died at the age of 75, the lon\nPlain Year 42: Hartlinde Weissford of Thornheim became ruler of the Realm of S\nFine Year 5: Berngunde Weissford of Thornheim made Silver Harp, a great harp.\nFine Year 40: Ansfrida Thorndale of Thornheim died at the age of 74, the long\nGood Year 6: The colony was founded by 9 settlers at region 3, 4.\n"
         );
     }
 

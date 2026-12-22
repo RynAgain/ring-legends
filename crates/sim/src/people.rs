@@ -16,7 +16,18 @@ use crate::{Labors, Rng};
 pub type PersonId = u32;
 
 /// People in the genesis set of each town, half of them women.
-pub const GENESIS_PER_TOWN: u32 = 10;
+pub const GENESIS_PER_TOWN: u32 = 30;
+/// Elves at year 0, shared by the elf towns in place of
+/// [`GENESIS_PER_TOWN`]: so few children would leave a realm of ten
+/// standing still for centuries.
+pub const ELF_GENESIS: u32 = 200;
+/// Elves a year-0 elf town is given at most, when worldgen finds room
+/// for enough towns: a town of 200 would rally armies no warren can meet,
+/// and one this small is not yet crowded enough to send settlers out.
+pub const ELF_TOWN_START: u32 = 34;
+/// Share of the children of an elf and a man who are born elves; the rest
+/// are half-elves.
+pub const ELF_OF_MIXED: f32 = 0.2;
 /// Years the lineage pass runs, about ten generations.
 pub const HISTORY_YEARS: i32 = 250;
 /// The lengths of history worldgen offers, in years.
@@ -35,6 +46,38 @@ pub const TOWN_ROOM: usize = 100;
 pub const GRAPHED_FOLK: [Folk; 5] = [Folk::Men, Folk::Dwarf, Folk::Elf, Folk::Orc, Folk::Goblin];
 
 const WARREN_BREEDING: f32 = 0.8;
+/// Odds that a search for a partner may end in an elf and a man; the rest
+/// of the time an elf looks only among elves and half-elves.
+const ELF_WEDS_OUT: f32 = 0.1;
+/// Widest age gap between partners, in men's years, stretched over the
+/// folk's childhood. An elf and a man may be any years apart.
+const MOST_YEARS_APART: i32 = 20;
+/// Share of the yearly odds of a child an elf woman with no man takes up
+/// alone: elves may conceive without a father if they choose.
+const ELF_ALONE: f32 = 0.25;
+/// Share of the children of a half-elf and a man who are men.
+const HALF_ELF_AND_MAN_HAVE_A_MAN: f32 = 0.75;
+/// Share of the children of a half-elf and an elf who are elves.
+const HALF_ELF_AND_ELF_HAVE_AN_ELF: f32 = 0.3;
+/// What an elf born with no father is said to be born of.
+const ELF_SIRES: [&str; 16] = [
+    "the north wind",
+    "the first frost",
+    "the spring rain",
+    "the moonlight",
+    "the morning mist",
+    "the oldest oak",
+    "the deep river",
+    "the falling snow",
+    "the summer storm",
+    "the evening star",
+    "the turning leaves",
+    "the sea foam",
+    "the mountain stream",
+    "the wild rose",
+    "the dawn",
+    "the silver birch",
+];
 /// Share of pairings looked for outside one's own town; the one who
 /// pairs away moves to their partner's.
 const AWAY_SHARE: f32 = 0.2;
@@ -89,6 +132,7 @@ pub enum Folk {
     StagWildblood,
     HareWildblood,
     BoarWildblood,
+    HalfElf,
 }
 
 impl Folk {
@@ -98,6 +142,7 @@ impl Folk {
         match self {
             Self::Dwarf => 30,
             Self::Elf => 60,
+            Self::HalfElf => 20,
             Self::Orc => 12,
             Self::Goblin => 10,
             _ => MEN_ADULT_AGE,
@@ -109,6 +154,7 @@ impl Folk {
         match self {
             Self::Dwarf => 200,
             Self::Elf => 600,
+            Self::HalfElf => 180,
             Self::Orc => 50,
             Self::Goblin => 40,
             _ => MEN_OLD_AGE,
@@ -158,8 +204,9 @@ impl Folk {
     /// Most children a couple has (see 12).
     pub fn children_per_family(self) -> u32 {
         match self {
-            Self::Dwarf => 3,
+            Self::Dwarf => 4,
             Self::Elf => 2,
+            Self::HalfElf => 3,
             Self::Orc => 6,
             Self::Goblin => 8,
             _ => 4,
@@ -183,13 +230,43 @@ impl Folk {
         years_old * AGE_DEATH_STEP * MEN_OLD_AGE as f32 / self.old_age() as f32
     }
 
+    pub fn is_wildblood(self) -> bool {
+        matches!(
+            self,
+            Self::StagWildblood | Self::HareWildblood | Self::BoarWildblood
+        )
+    }
+
+    /// Whether a person of this folk may pair with one of `other`: each
+    /// folk keeps to its own, the three wildblood stocks count as one, and
+    /// elves, men and half-elves are the only folk who pair across.
+    pub fn pairs_with(self, other: Folk) -> bool {
+        self == other || (self.is_wildblood() && other.is_wildblood()) || self.pairs_across(other)
+    }
+
+    /// Elves, men and half-elves: the pairs of folk who may be any years
+    /// apart.
+    fn pairs_across(self, other: Folk) -> bool {
+        let kin = |f: Folk| matches!(f, Self::Elf | Self::Men | Self::HalfElf);
+        self != other && kin(self) && kin(other)
+    }
+
+    /// The folk whose tongue a person speaks and writes: half-elves grow
+    /// up speaking the tongue of men.
+    pub fn speech(self) -> Folk {
+        match self {
+            Self::HalfElf => Self::Men,
+            folk => folk,
+        }
+    }
+
     /// Whether the peoples of the world generally dislike this folk. A seam
     /// only: no opinion system reads it yet (see 14, step 7).
     pub fn disliked(self) -> bool {
         self == Folk::Goblin
     }
 
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Men,
         Self::Dwarf,
         Self::Elf,
@@ -198,6 +275,7 @@ impl Folk {
         Self::StagWildblood,
         Self::HareWildblood,
         Self::BoarWildblood,
+        Self::HalfElf,
     ];
 
     pub fn name(self) -> &'static str {
@@ -210,6 +288,7 @@ impl Folk {
             Self::StagWildblood => "Stag wildblood",
             Self::HareWildblood => "Hare wildblood",
             Self::BoarWildblood => "Boar wildblood",
+            Self::HalfElf => "Half-elf",
         }
     }
 }
@@ -414,10 +493,28 @@ impl Register {
             seed,
             ..Register::default()
         };
-        for i in 0..GENESIS_PER_TOWN * towns.len() as u32 {
-            let town = (i / GENESIS_PER_TOWN) as SettlementId;
+        let mut elf_towns = towns.iter().filter(|(f, _)| *f == Folk::Elf).count() as u32;
+        let mut elves_left = ELF_GENESIS;
+        let mut homes = Vec::new();
+        for (town, &(folk, _)) in towns.iter().enumerate() {
+            let count = if folk == Folk::Elf {
+                let share = elves_left.div_ceil(elf_towns);
+                elves_left -= share;
+                elf_towns -= 1;
+                share
+            } else {
+                GENESIS_PER_TOWN
+            };
+            homes.extend(std::iter::repeat_n(town as SettlementId, count as usize));
+        }
+        for (i, &town) in homes.iter().enumerate() {
+            let i = i as u32;
             let (folk, allegiance) = towns[usize::from(town)];
-            let sex = if i % 2 == 0 { Sex::Female } else { Sex::Male };
+            let sex = if i.is_multiple_of(2) {
+                Sex::Female
+            } else {
+                Sex::Male
+            };
             let tongue = folk.tongue();
             let family = names::family(tongue, &mut rng);
             let given = names::given(tongue, &mut rng, sex, &family);
@@ -518,15 +615,17 @@ impl Register {
             *living.entry(self.people[id as usize].home).or_default() += 1;
         }
         let room = |home: Home| 1.0 - (living[&home] as f32 / TOWN_ROOM as f32).min(1.0);
-        let mothers: Vec<(PersonId, PersonId)> = self
+        let mothers: Vec<(PersonId, Option<PersonId>, f32)> = self
             .living()
             .into_iter()
             .filter(free)
-            .filter_map(|id| Some((id, self.father_for(id)?)))
-            .filter(|(_, father)| free(father))
+            .filter_map(|id| match self.father_for(id) {
+                Some(father) => free(&father).then(|| (id, Some(father), self.birth_odds(id))),
+                None => self.alone_odds(id).map(|odds| (id, None, odds)),
+            })
             .collect();
-        for (mother, father) in mothers {
-            if rng.chance(self.birth_odds(mother) * room(self.people[mother as usize].home)) {
+        for (mother, father, odds) in mothers {
+            if rng.chance(odds * room(self.people[mother as usize].home)) {
                 self.birth(mother, father, rng);
             }
         }
@@ -543,9 +642,22 @@ impl Register {
         }
         let same = rng.chance(SAME_SEX_SHARE);
         let sex = self.people[a as usize].sex;
-        (0..PAIRING_TRIES)
-            .map(|_| pool[rng.range_i32(0, pool.len() as i32) as usize])
-            .find(|&b| (self.people[b as usize].sex == sex) == same && self.can_pair(a, b))
+        let folk = self.people[a as usize].folk;
+        let open = rng.chance(ELF_WEDS_OUT);
+        for _ in 0..PAIRING_TRIES {
+            let b = pool[rng.range_i32(0, pool.len() as i32) as usize];
+            if (self.people[b as usize].sex == sex) != same || !self.can_pair(a, b) {
+                continue;
+            }
+            let other = self.people[b as usize].folk;
+            let elvish = |f: Folk| matches!(f, Folk::Elf | Folk::HalfElf);
+            let weds_out =
+                (folk == Folk::Elf || other == Folk::Elf) && elvish(folk) != elvish(other);
+            if !weds_out || open {
+                return Some(b);
+            }
+        }
+        None
     }
 
     /// Makes `a` and `b` partners, with no children together yet.
@@ -565,6 +677,19 @@ impl Register {
             && self.people[father as usize].sex == Sex::Male
             && p.age(self.year) <= p.folk.last_child_age())
         .then_some(father)
+    }
+
+    /// Yearly odds that an elf woman with no man for a partner has a child
+    /// with no father; `None` for anyone else.
+    pub fn alone_odds(&self, mother: PersonId) -> Option<f32> {
+        let p = &self.people[mother as usize];
+        (p.alive()
+            && p.folk == Folk::Elf
+            && p.sex == Sex::Female
+            && p.age(self.year) >= p.folk.pairing_age()
+            && p.age(self.year) <= p.folk.last_child_age()
+            && self.father_for(mother).is_none())
+        .then(|| self.birth_odds(mother) * ELF_ALONE)
     }
 
     /// Yearly odds of a child for a mother with room to spare, falling
@@ -592,15 +717,17 @@ impl Register {
     }
 
     /// A child born now to `mother` and `father` at her home, taking
-    /// either's family name.
-    pub fn birth(&mut self, mother: PersonId, father: PersonId, rng: &mut Rng) -> PersonId {
+    /// either's family name; with no father, the mother's.
+    pub fn birth(&mut self, mother: PersonId, father: Option<PersonId>, rng: &mut Rng) -> PersonId {
         let sex = if rng.chance(0.5) {
             Sex::Female
         } else {
             Sex::Male
         };
-        let family = if rng.chance(0.5) { mother } else { father };
-        let ancestry = self.get(family).folk;
+        let (family, ancestry) = match father {
+            None => (mother, self.get(mother).folk),
+            Some(father) => self.parent_to_follow(mother, father, rng),
+        };
         let allegiance = self.get(mother).allegiance;
         let person = Person {
             given: names::given(
@@ -616,7 +743,7 @@ impl Register {
             born: self.year,
             gone: None,
             mother: Some(mother),
-            father: Some(father),
+            father,
             partner: None,
             home: self.people[mother as usize].home,
             demon: false,
@@ -626,6 +753,45 @@ impl Register {
         self.kids.push(0);
         self.kids[mother as usize] += 1;
         (self.people.len() - 1) as PersonId
+    }
+
+    /// The parent a child of `mother` and `father` takes its family name
+    /// from, and the child's folk. An elf and a man have an elf one time
+    /// in five and a half-elf otherwise; a half-elf and a man have a man
+    /// three times in four; a half-elf and an elf an elf three times in ten.
+    /// Any other couple's child follows either parent, half and half.
+    fn parent_to_follow(
+        &self,
+        mother: PersonId,
+        father: PersonId,
+        rng: &mut Rng,
+    ) -> (PersonId, Folk) {
+        let folk = |id: PersonId| self.get(id).folk;
+        let of = |f: Folk| if folk(mother) == f { mother } else { father };
+        let either = |rng: &mut Rng| if rng.chance(0.5) { mother } else { father };
+        let (mf, ff) = (folk(mother), folk(father));
+        let has = |f: Folk| mf == f || ff == f;
+        if mf == ff || !mf.pairs_across(ff) {
+            let p = either(rng);
+            return (p, folk(p));
+        }
+        if has(Folk::Elf) && has(Folk::Men) {
+            return if rng.chance(ELF_OF_MIXED) {
+                (of(Folk::Elf), Folk::Elf)
+            } else {
+                (of(Folk::Men), Folk::HalfElf)
+            };
+        }
+        let (other, odds) = if has(Folk::Men) {
+            (Folk::Men, HALF_ELF_AND_MAN_HAVE_A_MAN)
+        } else {
+            (Folk::Elf, HALF_ELF_AND_ELF_HAVE_AN_ELF)
+        };
+        if rng.chance(odds) {
+            (of(other), other)
+        } else {
+            (of(Folk::HalfElf), Folk::HalfElf)
+        }
     }
 
     /// Takes a person from the living. A baby or child is spirited away,
@@ -1072,7 +1238,32 @@ impl Register {
 
     /// Both single and not close kin.
     pub fn can_pair(&self, a: PersonId, b: PersonId) -> bool {
-        a != b && self.single(a) && self.single(b) && !self.close_kin(a, b)
+        a != b
+            && self.single(a)
+            && self.single(b)
+            && self.people[a as usize]
+                .folk
+                .pairs_with(self.people[b as usize].folk)
+            && self.close_in_years(a, b)
+            && !self.close_kin(a, b)
+    }
+
+    /// The part of nature an elf born of no father is said to be born of,
+    /// the same for them every time; `None` for anyone with a father or
+    /// of the first people.
+    pub fn born_of(&self, id: PersonId) -> Option<&'static str> {
+        let p = &self.people[id as usize];
+        (p.mother.is_some() && p.father.is_none()).then(|| {
+            ELF_SIRES[(hash(self.seed, 63, i64::from(id), 0) % ELF_SIRES.len() as u64) as usize]
+        })
+    }
+
+    /// Whether `a` and `b` are near enough in age to pair, by their folk's
+    /// years; an elf, a man and a half-elf always are with each other.
+    fn close_in_years(&self, a: PersonId, b: PersonId) -> bool {
+        let (pa, pb) = (&self.people[a as usize], &self.people[b as usize]);
+        pa.folk.pairs_across(pb.folk)
+            || (pa.born - pb.born).abs() <= pa.folk.childhood(MOST_YEARS_APART)
     }
 
     /// Parents, children, siblings, grandparents, grandchildren, aunts and
@@ -1304,7 +1495,7 @@ mod tests {
         assert!(reg.stilled.is_empty());
         reg.end(men, Gone::Died);
         assert!(reg.stilled.is_empty(), "an ordinary death stills no one");
-        let kid = reg.birth(a, reg.father_for(a).unwrap_or(a + 1), &mut rng);
+        let kid = reg.birth(a, Some(reg.father_for(a).unwrap_or(a + 1)), &mut rng);
         assert_eq!(reg.get(kid).warren, Some(1), "a child keeps the line");
         reg.end(demon, Gone::Died);
         assert_eq!(reg.stilled, vec![1]);
@@ -1332,6 +1523,247 @@ mod tests {
         reg.end(0, Gone::Died);
         assert_eq!(reg.living_by_folk()[4], g - 1);
         assert_eq!(reg.living_by_folk()[0], g);
+    }
+
+    #[test]
+    fn each_folk_pairs_with_its_own_and_only_elves_men_and_half_elves_across() {
+        let wild = [
+            Folk::StagWildblood,
+            Folk::HareWildblood,
+            Folk::BoarWildblood,
+        ];
+        let kin = [Folk::Elf, Folk::Men, Folk::HalfElf];
+        for a in Folk::ALL {
+            for b in Folk::ALL {
+                let allowed = a == b
+                    || (wild.contains(&a) && wild.contains(&b))
+                    || (kin.contains(&a) && kin.contains(&b));
+                assert_eq!(a.pairs_with(b), allowed, "{a:?} with {b:?}");
+            }
+        }
+        let mut reg = Register {
+            people: vec![born_at(Folk::Elf, 0), born_at(Folk::Orc, 0)],
+            kids: vec![0, 0],
+            year: 100,
+            ..Register::default()
+        };
+        reg.people[1].sex = Sex::Male;
+        assert!(!reg.can_pair(0, 1), "an elf and an orc");
+        reg.people[1].folk = Folk::Men;
+        assert!(reg.can_pair(0, 1), "an elf and a man");
+        reg.people[1].folk = Folk::Dwarf;
+        assert_eq!(reg.find_partner(0, &[1, 1, 1], &mut Rng::new(2)), None);
+    }
+
+    #[test]
+    fn the_elf_towns_share_two_hundred_at_genesis() {
+        let towns = [
+            (Folk::Men, Allegiance::Faction(0)),
+            (Folk::Elf, Allegiance::Faction(1)),
+            (Folk::Dwarf, Allegiance::Faction(2)),
+            (Folk::Elf, Allegiance::Faction(1)),
+            (Folk::Elf, Allegiance::Faction(1)),
+        ];
+        let (reg, _) = Register::genesis(7, &towns);
+        let count = |town: SettlementId| {
+            (0..reg.len() as PersonId)
+                .filter(|&id| reg.get(id).home == Home::Town(town))
+                .count()
+        };
+        let g = GENESIS_PER_TOWN as usize;
+        assert_eq!([0, 1, 2, 3, 4].map(count), [g, 67, g, 67, 66]);
+        let elves = (0..reg.len() as PersonId).filter(|&id| reg.get(id).folk == Folk::Elf);
+        assert_eq!(elves.count(), ELF_GENESIS as usize);
+        let women = (0..reg.len() as PersonId).filter(|&id| reg.get(id).sex == Sex::Female);
+        assert_eq!(women.count(), reg.len() / 2);
+    }
+
+    #[test]
+    fn an_elf_woman_with_no_man_may_conceive_alone_and_the_child_is_hers() {
+        let mut reg = Register {
+            people: vec![born_at(Folk::Elf, 0), born_at(Folk::Men, 0)],
+            kids: vec![0, 0],
+            year: Folk::Elf.pairing_age(),
+            ..Register::default()
+        };
+        let alone = reg.alone_odds(0).expect("an elf woman of age");
+        assert!((alone - reg.birth_odds(0) * ELF_ALONE).abs() < 1e-6);
+        assert_eq!(reg.alone_odds(1), None, "a woman of men");
+        reg.year -= 1;
+        assert_eq!(reg.alone_odds(0), None, "too young");
+        reg.year = Folk::Elf.last_child_age() + 1;
+        assert_eq!(reg.alone_odds(0), None, "too old");
+        reg.year = 100;
+        let kid = reg.birth(0, None, &mut Rng::new(4));
+        let p = reg.get(kid);
+        assert_eq!((p.folk, p.father, p.mother), (Folk::Elf, None, Some(0)));
+        assert_eq!(p.family, reg.get(0).family);
+        assert!(!p.genesis());
+        let sire = reg.born_of(kid).expect("born of nature");
+        assert!(ELF_SIRES.contains(&sire));
+        assert_eq!(reg.born_of(kid), Some(sire), "the same each time");
+        assert_eq!(reg.born_of(0), None, "of the first people");
+        let kids: Vec<PersonId> = (0..40)
+            .map(|_| reg.birth(0, None, &mut Rng::new(4)))
+            .collect();
+        let sires: std::collections::BTreeSet<_> =
+            kids.iter().filter_map(|&k| reg.born_of(k)).collect();
+        assert!(sires.len() > 5, "{sires:?}");
+        reg.people[1].sex = Sex::Male;
+        reg.people[1].folk = Folk::Elf;
+        reg.pair(0, 1);
+        assert_eq!(reg.alone_odds(0), None, "she has a man");
+    }
+
+    #[test]
+    fn partners_are_close_in_age_but_an_elf_and_a_man_may_be_any_years_apart() {
+        let mut reg = Register {
+            people: vec![
+                born_at(Folk::Men, 0),
+                born_at(Folk::Men, 20),
+                born_at(Folk::Men, 21),
+            ],
+            kids: vec![0; 3],
+            year: 200,
+            ..Register::default()
+        };
+        assert!(reg.can_pair(0, 1), "20 years apart");
+        assert!(!reg.can_pair(0, 2), "21 years apart");
+        reg.people[0].folk = Folk::Dwarf;
+        reg.people[2].folk = Folk::Dwarf;
+        assert!(reg.can_pair(0, 2), "a dwarf's 20 years are longer");
+        reg.people[0].folk = Folk::Elf;
+        reg.people[2].folk = Folk::Men;
+        reg.people[0].born = -300;
+        assert!(reg.can_pair(0, 2), "an elf and a man");
+        reg.people[2].folk = Folk::HalfElf;
+        assert!(reg.can_pair(0, 2), "an elf and a half-elf");
+        reg.people[0].folk = Folk::Men;
+        assert!(reg.can_pair(0, 2), "a man and a half-elf");
+        reg.people[0].folk = Folk::HalfElf;
+        assert!(!reg.can_pair(0, 2), "two half-elves keep to their years");
+    }
+
+    #[test]
+    fn an_elf_mostly_turns_down_a_man_but_not_a_half_elf() {
+        let mut reg = Register {
+            people: vec![born_at(Folk::Elf, 0), born_at(Folk::Men, 0)],
+            kids: vec![0, 0],
+            year: 100,
+            ..Register::default()
+        };
+        reg.people[1].sex = Sex::Male;
+        let mut rng = Rng::new(9);
+        let took = (0..2000)
+            .filter(|_| reg.find_partner(0, &[1], &mut rng).is_some())
+            .count();
+        let expected = 2000.0 * (1.0 - SAME_SEX_SHARE) * ELF_WEDS_OUT;
+        assert!(
+            (took as f32 - expected).abs() < 50.0,
+            "{took} against {expected}"
+        );
+        reg.people[0].folk = Folk::Men;
+        let took = (0..200)
+            .filter(|_| reg.find_partner(0, &[1], &mut rng).is_some())
+            .count();
+        assert!(took > 180, "two men of men: {took}");
+        reg.people[0].folk = Folk::Elf;
+        reg.people[1].folk = Folk::HalfElf;
+        let took = (0..200)
+            .filter(|_| reg.find_partner(0, &[1], &mut rng).is_some())
+            .count();
+        assert!(took > 180, "an elf takes a half-elf as an elf: {took}");
+    }
+
+    #[test]
+    fn a_fifth_of_the_children_of_an_elf_and_a_man_are_elves_and_the_rest_half_elves() {
+        let mut reg = Register {
+            people: vec![born_at(Folk::Elf, 0), born_at(Folk::Men, 0)],
+            kids: vec![0, 0],
+            ..Register::default()
+        };
+        reg.people[1].sex = Sex::Male;
+        let mut rng = Rng::new(11);
+        let kids: Vec<PersonId> = (0..2000).map(|_| reg.birth(0, Some(1), &mut rng)).collect();
+        let elves = kids
+            .iter()
+            .filter(|&&k| reg.get(k).folk == Folk::Elf)
+            .count();
+        assert!((340..460).contains(&elves), "{elves} of 2000");
+        for &k in &kids {
+            let p = reg.get(k);
+            assert!(matches!(p.folk, Folk::Elf | Folk::HalfElf), "{:?}", p.folk);
+            let parent = if p.folk == Folk::Elf { 0 } else { 1 };
+            assert_eq!(
+                p.family,
+                reg.get(parent).family,
+                "the family name goes with the folk"
+            );
+        }
+        reg.people[0].folk = Folk::HareWildblood;
+        reg.people[1].folk = Folk::StagWildblood;
+        let others: Vec<PersonId> = (0..200).map(|_| reg.birth(0, Some(1), &mut rng)).collect();
+        assert!(
+            others
+                .iter()
+                .any(|&k| reg.get(k).folk == Folk::HareWildblood)
+        );
+        assert!(
+            others
+                .iter()
+                .any(|&k| reg.get(k).folk == Folk::StagWildblood)
+        );
+    }
+
+    #[test]
+    fn three_in_four_children_of_a_half_elf_and_a_man_are_men() {
+        let mut reg = Register {
+            people: vec![born_at(Folk::HalfElf, 0), born_at(Folk::Men, 0)],
+            kids: vec![0, 0],
+            ..Register::default()
+        };
+        reg.people[1].sex = Sex::Male;
+        reg.people[1].family = "Man".into();
+        let mut rng = Rng::new(12);
+        let mut born = |reg: &mut Register, folk: Folk| {
+            let kids: Vec<PersonId> = (0..2000).map(|_| reg.birth(0, Some(1), &mut rng)).collect();
+            let n = kids.iter().filter(|&&k| reg.get(k).folk == folk).count();
+            (kids, n)
+        };
+        let (kids, men) = born(&mut reg, Folk::Men);
+        assert!((1400..1600).contains(&men), "{men} men of 2000");
+        for &k in &kids {
+            let p = reg.get(k);
+            assert!(matches!(p.folk, Folk::Men | Folk::HalfElf), "{:?}", p.folk);
+            let parent = if p.folk == Folk::Men { 1 } else { 0 };
+            assert_eq!(p.family, reg.get(parent).family);
+            assert_eq!(p.tongue(), Tongue::Men, "a half-elf is named as men are");
+        }
+        reg.people[1].folk = Folk::Elf;
+        let (_, elves) = born(&mut reg, Folk::Elf);
+        assert!((520..680).contains(&elves), "{elves} elves of 2000");
+        reg.people[1].folk = Folk::HalfElf;
+        let (_, halves) = born(&mut reg, Folk::HalfElf);
+        assert_eq!(halves, 2000);
+    }
+
+    #[test]
+    fn half_elves_live_between_men_and_elves_and_speak_as_men() {
+        let h = Folk::HalfElf;
+        assert_eq!(h.children_per_family(), 3);
+        assert_eq!(h.speech(), Folk::Men);
+        assert_eq!(Folk::Elf.speech(), Folk::Elf);
+        let mut reg = Register {
+            people: vec![born_at(h, 0)],
+            kids: vec![0],
+            year: 40,
+            ..Register::default()
+        };
+        assert_eq!(reg.alone_odds(0), None, "no half-elf conceives alone");
+        reg.people[0].folk = Folk::Elf;
+        reg.year = 100;
+        assert!(reg.alone_odds(0).is_some());
+        assert!(Folk::Men.old_age() < h.old_age() && h.old_age() < Folk::Elf.old_age());
     }
 
     #[test]
@@ -1455,7 +1887,7 @@ mod tests {
             warren: None,
         };
         let mut r = Register {
-            people: vec![person(Sex::Female, 0), person(Sex::Male, -30)],
+            people: vec![person(Sex::Female, 0), person(Sex::Male, -20)],
             kids: vec![0, 0],
             year: Folk::Men.pairing_age() - 1,
             ..Register::default()
@@ -1493,6 +1925,7 @@ mod tests {
             (Folk::Elf, 60, 600),
             (Folk::Orc, 12, 50),
             (Folk::Goblin, 10, 40),
+            (Folk::HalfElf, 20, 180),
         ];
         for (folk, adult, old) in table {
             assert_eq!((folk.adult_age(), folk.old_age()), (adult, old), "{folk:?}");
@@ -1558,7 +1991,7 @@ mod tests {
         assert!(close(Folk::Orc.birth_chance(), 0.3 * 27.0 / 18.0));
         assert!(close(Folk::Goblin.birth_chance(), 0.3 * 27.0 / 15.0));
         let caps: Vec<u32> = FOLKS.iter().map(|f| f.children_per_family()).collect();
-        assert_eq!(caps, [4, 3, 2, 6, 8]);
+        assert_eq!(caps, [4, 4, 2, 6, 8]);
         let mut r = Register {
             people: vec![born_at(Folk::Elf, 0)],
             kids: vec![2],
@@ -1588,7 +2021,12 @@ mod tests {
     fn genesis_people_start_between_pairing_age_and_thirty_five_scaled() {
         for folk in FOLKS {
             let (reg, _) = Register::genesis(3, &[(folk, Allegiance::Independent)]);
-            assert_eq!(reg.len(), GENESIS_PER_TOWN as usize);
+            let per_town = if folk == Folk::Elf {
+                ELF_GENESIS
+            } else {
+                GENESIS_PER_TOWN
+            };
+            assert_eq!(reg.len(), per_town as usize);
             for id in 0..reg.len() as PersonId {
                 let age = reg.get(id).age(0);
                 assert!(

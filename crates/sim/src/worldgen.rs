@@ -8,6 +8,7 @@ mod libraries;
 use crate::atlas::{Atlas, hash};
 use crate::history::Happened;
 use crate::people::{Allegiance, Folk, Gone, Home, PersonId, Register};
+use crate::people::{ELF_GENESIS, ELF_TOWN_START};
 use crate::road::{self, ROAD_REACH, Road, TOUCH_REACH};
 use crate::settlement::{
     Faction, FactionId, Settlement, SettlementId, SettlementKind, SuccessionLaw, TOWN_SPACING,
@@ -16,7 +17,7 @@ use crate::settlement::{
 use crate::{Rng, TOWN_ROOM};
 
 /// A town this full may send a household out to found another.
-const CROWDED: usize = TOWN_ROOM * 2 / 5;
+const CROWDED: usize = TOWN_ROOM * 7 / 10;
 /// Yearly odds that a crowded town does.
 const FOUNDING_ODDS: f32 = 0.04;
 /// How many steps over land a household will walk to look for a site.
@@ -71,6 +72,7 @@ impl Worldgen {
             land.factions[f].folk = folk;
         }
         rename_by_folk(&mut land, history_seed);
+        let spread = spread_elves(&mut land, history_seed);
         let founders: Vec<_> = land
             .settlements
             .iter()
@@ -110,7 +112,7 @@ impl Worldgen {
             joined: vec![false; realms * realms],
         };
         run.choose_laws();
-        run.record_settling();
+        run.record_settling(&spread);
         run.crown_rulers();
         run.atlas.claim_territory();
         run
@@ -145,6 +147,7 @@ impl Worldgen {
         let atlas = &mut self.atlas;
         let rulers = crate::rule::rulers(&atlas.factions);
         atlas.people.pass_year(&mut self.rng, &[], &rulers);
+        half_elves_live_among_men_and_elves(atlas, &rulers);
         let seated = crate::rule::succeed(&mut atlas.people, &mut atlas.factions);
         atlas.years = atlas.people.year;
         self.found_towns();
@@ -170,12 +173,31 @@ impl Worldgen {
 
     /// Every town and warren stands from year 0; the ones history adds are
     /// written when they are founded.
-    fn record_settling(&mut self) {
+    /// Year 0's towns of the land were settled; the elves' spread towns
+    /// were founded from their first towns.
+    fn record_settling(&mut self, spread: &[(SettlementId, SettlementId)]) {
+        let people = &mut self.atlas.people;
         for place in 0..self.atlas.settlements.len() as SettlementId {
-            self.atlas
-                .people
-                .history
-                .push(0, Happened::Settled { place });
+            let Some(&(_, from)) = spread.iter().find(|&&(p, _)| p == place) else {
+                people.history.push(0, Happened::Settled { place });
+                continue;
+            };
+            let home = Home::Town(place);
+            let living = people.living();
+            let mut here = living.iter().filter(|&&id| people.get(id).home == home);
+            let Some(&by) = here.next() else {
+                continue;
+            };
+            let count = 1 + here.count() as u16;
+            people.history.push(
+                0,
+                Happened::Founded {
+                    place,
+                    from,
+                    by,
+                    people: count,
+                },
+            );
         }
     }
 
@@ -304,20 +326,7 @@ impl Worldgen {
                 continue;
             };
             let realm = atlas.settlements[usize::from(from)].faction;
-            let place = atlas.settlements.len() as SettlementId;
-            let name = crate::names::place_avoiding(
-                atlas.factions[usize::from(realm)].folk.tongue(),
-                hash(atlas.history_seed, 28, i64::from(place), 0),
-                |n| atlas.settlements.iter().any(|t| t.name == n),
-            );
-            atlas.settlements.push(Settlement {
-                name,
-                kind: SettlementKind::Town,
-                x,
-                y,
-                faction: realm,
-            });
-            atlas.factions[usize::from(realm)].towns.push(place);
+            let place = add_town(atlas, realm, (x, y));
             for &who in &household {
                 atlas
                     .people
@@ -569,15 +578,19 @@ fn rename_by_folk(land: &mut Atlas, seed: u64) {
 }
 
 /// The people each realm of Men's neighbours are: realm `f` gets the
-/// folk `others` rotated by the history seed. Realm 0 stays Men. At least
-/// one realm is elven when there are two or more.
+/// next of dwarves, elves, orcs and wildblood, rotated by the history
+/// seed. The three wildblood stocks share one turn, so they hold no more
+/// realms than any other folk; which stock a wildblood realm is comes from
+/// the seed. Realm 0 stays Men. At least one realm is elven when there are
+/// two or more.
 fn people_of(atlas: &Atlas, seed: u64) -> Vec<(usize, Folk)> {
-    let others: Vec<Folk> = Folk::ALL[1..]
-        .iter()
-        .copied()
-        .filter(|&f| f != Folk::Goblin)
-        .collect();
-    let offset = (hash(seed, 25, 0, 0) % others.len() as u64) as usize;
+    const TURNS: [Folk; 4] = [Folk::Dwarf, Folk::Elf, Folk::Orc, Folk::StagWildblood];
+    const STOCKS: [Folk; 3] = [
+        Folk::StagWildblood,
+        Folk::HareWildblood,
+        Folk::BoarWildblood,
+    ];
+    let offset = (hash(seed, 25, 0, 0) % TURNS.len() as u64) as usize;
     let realms: Vec<usize> = (0..atlas.factions.len())
         .filter(|&f| !atlas.factions[f].is_warren())
         .collect();
@@ -586,7 +599,10 @@ fn people_of(atlas: &Atlas, seed: u64) -> Vec<(usize, Folk)> {
         .copied()
         .enumerate()
         .skip(1)
-        .map(|(i, f)| (f, others[(offset + i - 1) % others.len()]))
+        .map(|(i, f)| match TURNS[(offset + i - 1) % TURNS.len()] {
+            Folk::StagWildblood => (f, STOCKS[(hash(seed, 56, f as i64, 0) % 3) as usize]),
+            folk => (f, folk),
+        })
         .collect();
     if realms.len() >= 2 && !out.iter().any(|&(_, folk)| folk == Folk::Elf) {
         out[0].1 = Folk::Elf;
@@ -683,6 +699,107 @@ fn free_ground(atlas: &Atlas, from: SettlementId, reach: u32) -> Vec<(u32, u32)>
     free
 }
 
+/// A new town of `realm` at `at`, named in the realm's tongue.
+fn add_town(atlas: &mut Atlas, realm: FactionId, (x, y): (u32, u32)) -> SettlementId {
+    let place = atlas.settlements.len() as SettlementId;
+    let name = crate::names::place_avoiding(
+        atlas.factions[usize::from(realm)].folk.tongue(),
+        hash(atlas.history_seed, 28, i64::from(place), 0),
+        |n| atlas.settlements.iter().any(|t| t.name == n),
+    );
+    atlas.settlements.push(Settlement {
+        name,
+        kind: SettlementKind::Town,
+        x,
+        y,
+        faction: realm,
+    });
+    atlas.factions[usize::from(realm)].towns.push(place);
+    place
+}
+
+/// Every grown half-elf lives in a town of men or of elves: one anywhere
+/// else goes to the nearest, with their partner. A ruler stays, and so
+/// does the partner of one.
+fn half_elves_live_among_men_and_elves(atlas: &mut Atlas, rulers: &[PersonId]) {
+    let year = atlas.people.year;
+    let kin_town = |atlas: &Atlas, t: SettlementId| {
+        let s = &atlas.settlements[usize::from(t)];
+        s.kind == SettlementKind::Town
+            && matches!(
+                atlas.factions[usize::from(s.faction)].folk,
+                Folk::Men | Folk::Elf
+            )
+            && !atlas.people.lore.is_ruin(t)
+    };
+    let towns: Vec<SettlementId> = (0..atlas.settlements.len() as SettlementId)
+        .filter(|&t| kin_town(atlas, t))
+        .collect();
+    let place = |atlas: &Atlas, t: SettlementId| {
+        let s = &atlas.settlements[usize::from(t)];
+        (s.x, s.y)
+    };
+    for id in atlas.people.living() {
+        let p = atlas.people.get(id);
+        let Home::Town(from) = p.home else {
+            continue;
+        };
+        let partner = p.partner;
+        if p.folk != Folk::HalfElf
+            || p.age(year) < Folk::HalfElf.adult_age()
+            || !matches!(p.allegiance, Allegiance::Faction(_))
+            || kin_town(atlas, from)
+            || [Some(id), partner]
+                .iter()
+                .flatten()
+                .any(|q| rulers.contains(q))
+        {
+            continue;
+        }
+        let Some(&to) = (towns.iter())
+            .min_by_key(|&&t| (deeds::cells_apart(place(atlas, from), place(atlas, t)), t))
+        else {
+            continue;
+        };
+        let realm = atlas.settlements[usize::from(to)].faction;
+        for q in [Some(id), partner].into_iter().flatten() {
+            atlas
+                .people
+                .resettle(q, Home::Town(to), Allegiance::Faction(realm));
+        }
+    }
+}
+
+/// Year 0: the elf realms gain towns beside their own until there is one
+/// for every [`ELF_TOWN_START`] of the [`ELF_GENESIS`] elves, so the many
+/// first elves are not packed into a town or two. Gives each new town and
+/// the town it was founded from.
+fn spread_elves(atlas: &mut Atlas, seed: u64) -> Vec<(SettlementId, SettlementId)> {
+    let mut rng = Rng::mixed(hash(seed, 55, 0, 0));
+    let want = ELF_GENESIS.div_ceil(ELF_TOWN_START) as usize;
+    let elf_town = |atlas: &Atlas, s: &Settlement| {
+        s.kind == SettlementKind::Town && atlas.factions[usize::from(s.faction)].folk == Folk::Elf
+    };
+    let mut towns: Vec<SettlementId> = (0..atlas.settlements.len() as SettlementId)
+        .filter(|&t| elf_town(atlas, &atlas.settlements[usize::from(t)]))
+        .collect();
+    let (mut tried, mut spread) = (0, Vec::new());
+    while !towns.is_empty() && towns.len() < want && tried < towns.len() {
+        let from = towns[(towns.len() + tried) % towns.len()];
+        match new_site(atlas, from, &mut rng) {
+            Some(at) => {
+                let realm = atlas.settlements[usize::from(from)].faction;
+                let place = add_town(atlas, realm, at);
+                towns.push(place);
+                spread.push((place, from));
+                tried = 0;
+            }
+            None => tried += 1,
+        }
+    }
+    spread
+}
+
 /// The best site for a town within [`FOUNDING_REACH`] steps of land from
 /// `from`, not within [`TOWN_SPACING`] of any settlement.
 fn new_site(atlas: &Atlas, from: SettlementId, rng: &mut Rng) -> Option<(u32, u32)> {
@@ -706,4 +823,93 @@ fn camp_site(atlas: &Atlas, from: SettlementId, rng: &mut Rng) -> Option<(u32, u
         .map(|(x, y)| (warren_score(atlas, x, y).unwrap_or(0), rng.next_u64(), x, y))
         .max_by_key(|&(score, tie, ..)| (score, tie))
         .map(|(_, _, x, y)| (x, y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::people::Sex;
+
+    #[test]
+    fn a_grown_half_elf_lives_only_in_a_town_of_men_or_elves() {
+        let mut run = Worldgen::start(Atlas::generate_land(1, crate::ATLAS_SIZES[1]), 1);
+        let atlas = &mut run.atlas;
+        let realm_folk = |atlas: &Atlas, t: SettlementId| {
+            atlas.factions[usize::from(atlas.settlements[usize::from(t)].faction)].folk
+        };
+        let town_of = |atlas: &Atlas, folk: Folk| {
+            (0..atlas.settlements.len() as SettlementId)
+                .find(|&t| {
+                    atlas.settlements[usize::from(t)].kind == SettlementKind::Town
+                        && realm_folk(atlas, t) == folk
+                })
+                .expect("a town")
+        };
+        let (dwarf_town, elf_town) = (town_of(atlas, Folk::Dwarf), town_of(atlas, Folk::Elf));
+        let living = atlas.people.living();
+        let find = |atlas: &Atlas, folk: Folk, sex: Sex| {
+            *(living.iter())
+                .find(|&&id| {
+                    let p = atlas.people.get(id);
+                    p.folk == folk && p.sex == sex && p.partner.is_none()
+                })
+                .expect("one")
+        };
+        let (elf, man) = (
+            find(atlas, Folk::Elf, Sex::Female),
+            find(atlas, Folk::Men, Sex::Male),
+        );
+        let half_elf = |people: &mut Register, rng: &mut Rng| loop {
+            let child = people.birth(elf, Some(man), rng);
+            if people.get(child).folk == Folk::HalfElf {
+                break child;
+            }
+        };
+        let mut rng = Rng::new(3);
+        let (wed, alone, stays, young) = (
+            half_elf(&mut atlas.people, &mut rng),
+            half_elf(&mut atlas.people, &mut rng),
+            half_elf(&mut atlas.people, &mut rng),
+            {
+                atlas.people.year += 1;
+                half_elf(&mut atlas.people, &mut rng)
+            },
+        );
+        atlas.people.year += Folk::HalfElf.adult_age() - 1;
+        let dwarf_home = Home::Town(dwarf_town);
+        let dwarf_realm = Allegiance::Faction(atlas.settlements[usize::from(dwarf_town)].faction);
+        for q in [wed, alone, young] {
+            atlas.people.resettle(q, dwarf_home, dwarf_realm);
+        }
+        let elf_realm = Allegiance::Faction(atlas.settlements[usize::from(elf_town)].faction);
+        atlas
+            .people
+            .resettle(stays, Home::Town(elf_town), elf_realm);
+        let partner = find(atlas, Folk::Men, Sex::Female);
+        atlas.people.pair(wed, partner);
+        atlas.people.resettle(partner, dwarf_home, dwarf_realm);
+        half_elves_live_among_men_and_elves(atlas, &[]);
+        assert_eq!(atlas.people.get(young).home, dwarf_home, "not grown yet");
+        assert_eq!(atlas.people.get(stays).home, Home::Town(elf_town));
+        let at = |t: SettlementId| {
+            let s = &atlas.settlements[usize::from(t)];
+            (s.x, s.y)
+        };
+        let nearest = (0..atlas.settlements.len() as SettlementId)
+            .filter(|&t| {
+                atlas.settlements[usize::from(t)].kind == SettlementKind::Town
+                    && matches!(realm_folk(atlas, t), Folk::Men | Folk::Elf)
+            })
+            .min_by_key(|&t| (deeds::cells_apart(at(dwarf_town), at(t)), t))
+            .expect("a town of men or elves");
+        for q in [wed, alone, partner] {
+            let p = atlas.people.get(q);
+            assert_eq!(p.home, Home::Town(nearest), "{}", p.name());
+            let realm = atlas.settlements[usize::from(nearest)].faction;
+            assert_eq!(p.allegiance, Allegiance::Faction(realm));
+        }
+        atlas.people.resettle(alone, dwarf_home, dwarf_realm);
+        half_elves_live_among_men_and_elves(atlas, &[alone]);
+        assert_eq!(atlas.people.get(alone).home, dwarf_home, "a ruler stays");
+    }
 }

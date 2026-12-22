@@ -89,7 +89,7 @@ mod mission {
             w.step();
             let Some(town) = (0..a.settlements.len() as u16)
                 .filter(|&t| w.mission_blocked(0, t, MissionKind::Raid).is_none())
-                .filter(|&t| a.people.adults_at(Home::Town(t)).len() >= 8)
+                .filter(|&t| !a.people.adults_at(Home::Town(t)).is_empty())
                 .min_by_key(|&t| a.people.adults_at(Home::Town(t)).len())
             else {
                 continue;

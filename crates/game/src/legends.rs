@@ -979,6 +979,11 @@ fn person_head(names: &Names, known: &Known, id: sim::PersonId) -> Vec<Row> {
         if let Some(kin) = kin {
             rows.push(vec![plain(what), person_link(names, kin)]);
         }
+        if what == "Mother:"
+            && let Some(sire) = names.people.born_of(id)
+        {
+            rows.push(vec![plain(format!("Born of {sire}."))]);
+        }
     }
     let kids: Vec<_> = names.people.children(id).collect();
     if !kids.is_empty() {
@@ -1520,6 +1525,32 @@ mod tests {
     }
 
     #[test]
+    fn an_elf_of_no_father_is_born_of_nature_and_one_with_a_father_is_not() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let page = |id: u32| {
+            let mut state = State::default();
+            state.apply(Act::Go(Page::Of(Subject::Person(id))), &names, false);
+            state
+                .rows(&names, false)
+                .iter()
+                .map(text)
+                .collect::<Vec<_>>()
+        };
+        let fatherless = (0..names.people.len() as u32)
+            .find(|&i| names.people.born_of(i).is_some())
+            .expect("an elf of no father in the test world");
+        let rows = page(fatherless);
+        let sire = names.people.born_of(fatherless).unwrap();
+        assert!(rows.contains(&format!("Born of {sire}.")), "{rows:?}");
+        assert!(!rows.iter().any(|r| r.starts_with("Father:")));
+        let fathered = (0..names.people.len() as u32)
+            .find(|&i| names.people.get(i).father.is_some())
+            .unwrap();
+        assert!(!page(fathered).iter().any(|r| r.starts_with("Born of")));
+    }
+
+    #[test]
     fn a_clicked_name_says_what_it_means_unless_it_is_goblin() {
         let atlas = atlas();
         let names = names_of_atlas(&atlas);
@@ -1625,7 +1656,7 @@ mod tests {
                 .filter(|r| r.iter().any(|c| c.text == ", of the"))
                 .count()
         };
-        assert_eq!(places(&cold), atlas.settlements.len());
+        assert_eq!(places(&cold), atlas.settlements.len().min(PAGE));
         assert!(places(&live) < places(&cold));
         assert!(linked(&live, |s| s == Subject::Colony).is_some());
         assert!(linked(&cold, |s| s == Subject::Colony).is_none());

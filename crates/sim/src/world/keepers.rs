@@ -137,7 +137,7 @@ impl World {
         };
         let title = TITLES[(rng.next_u64() % TITLES.len() as u64) as usize].to_string();
         let at = self.citizens.get(cid).expect("checked").pos;
-        let language = self.people.get(person).folk;
+        let language = self.people.get(person).folk.speech();
         let shelf = self.shelf_for(at);
         self.write_book(shelf, title, Some(person), medium, language, contents);
     }

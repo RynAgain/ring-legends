@@ -105,7 +105,7 @@ impl SuccessionLaw {
     /// The law a people usually keeps.
     pub fn usual(folk: Folk) -> SuccessionLaw {
         match folk {
-            Folk::Men => SuccessionLaw::Bloodline,
+            Folk::Men | Folk::HalfElf => SuccessionLaw::Bloodline,
             Folk::Elf => SuccessionLaw::NamedHeir,
             Folk::Orc | Folk::Goblin => SuccessionLaw::Strongest,
             Folk::Dwarf | Folk::StagWildblood | Folk::HareWildblood | Folk::BoarWildblood => {

@@ -86,8 +86,11 @@ fn every_ruler_change_is_recorded_and_the_chain_ends_at_the_ruler_now() {
                         assert_eq!(ruler, Some(old), "seed {seed}: the chain breaks");
                         let (o, n) = (a.people.get(old), a.people.get(new));
                         let died = o.gone.map(|g| g.0).expect("the old ruler died");
+                        // A warren's seat may stand empty of adults for a
+                        // while after a raid; it waits for its brood to grow.
+                        let wait = if faction.is_warren() { 15 } else { 2 };
                         assert!(
-                            died <= e.year && e.year - died <= 2,
+                            died <= e.year && e.year - died <= wait,
                             "seed {seed}: the old ruler died in {died}, succeeded in {}",
                             e.year
                         );

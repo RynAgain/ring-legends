@@ -191,7 +191,7 @@ impl World {
         let faction = &map.factions[usize::from(realm)];
         let known = self.colony_known();
         let scholar = party.members[0];
-        let language = self.people.get(scholar).folk;
+        let language = self.people.get(scholar).folk.speech();
         let mut rng = Rng::mixed(self.tick ^ u64::from(party.id) ^ BOOK_SALT);
         let library = self.library_offer(party.from, &mut rng);
         let mut offers = Vec::new();

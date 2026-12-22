@@ -347,15 +347,20 @@ impl World {
             }
         }
         for &(mother, person) in &folk {
-            let Some(father) = self.people.father_for(person) else {
-                continue;
+            let (father, dad, yearly) = match self.people.father_for(person) {
+                Some(father) => {
+                    let Some(dad) = citizen_of(father) else {
+                        continue;
+                    };
+                    (Some(father), Some(dad), self.people.birth_odds(person))
+                }
+                None => match self.people.alone_odds(person) {
+                    Some(odds) => (None, None, odds),
+                    None => continue,
+                },
             };
             let c = self.citizens.get(mother).expect("live");
-            let odds = self.people.birth_odds(person) / DAYS_PER_YEAR as f32;
-            if c.expecting.is_none()
-                && let Some(dad) = citizen_of(father)
-                && rng.chance(odds)
-            {
+            if c.expecting.is_none() && rng.chance(yearly / DAYS_PER_YEAR as f32) {
                 self.citizens.get_mut(mother).expect("live").expecting = Some(Expecting {
                     father,
                     due: self.tick + PREGNANCY_TICKS,

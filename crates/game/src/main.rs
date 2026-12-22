@@ -1937,7 +1937,7 @@ mod tests {
             let (_, father) = founders.next().unwrap();
             let baby = people.birth(
                 carrier.person.unwrap(),
-                father.person.unwrap(),
+                father.person,
                 &mut sim::Rng::new(1),
             );
             (mother, carrier.pos, baby)

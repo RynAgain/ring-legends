@@ -160,7 +160,7 @@ impl World {
             return false;
         };
         let own = c.person.map_or(Folk::Men, |p| self.people.get(p).folk);
-        own == language || c.languages.contains(&language)
+        own.speech() == language || c.languages.contains(&language)
     }
 
     /// Once a day an adult of two years in the colony learns the tongue
@@ -172,7 +172,7 @@ impl World {
         let mut count = [0usize; Folk::ALL.len()];
         for (_, c) in self.citizens.iter() {
             if let Some(p) = c.person {
-                let folk = self.people.get(p).folk;
+                let folk = self.people.get(p).folk.speech();
                 if let Some(i) = Folk::ALL.iter().position(|&f| f == folk) {
                     count[i] += 1;
                 }
@@ -189,7 +189,7 @@ impl World {
             {
                 continue;
             }
-            let own = self.people.get(person).folk;
+            let own = self.people.get(person).folk.speech();
             let next = Folk::ALL
                 .iter()
                 .enumerate()
