@@ -570,6 +570,29 @@ pub(crate) fn tile_what(tile: Tile) -> String {
     }
 }
 
+/// How deep the water on `p` is: flowing water in units of 7, a lake or
+/// river in levels down to its bed.
+pub(crate) fn water_words(world: &World, p: Pos, tile: Tile) -> Option<String> {
+    if !tile.revealed() {
+        return None;
+    }
+    if tile.shape() == Shape::Liquid {
+        let map = world.map();
+        let levels = (0..p.z + 1)
+            .take_while(|&d| {
+                map.get(Pos::new(p.x, p.y, p.z - d))
+                    .is_some_and(|t| t.shape() == Shape::Liquid)
+            })
+            .count();
+        let word = if levels == 1 { "level" } else { "levels" };
+        return Some(format!("{levels} {word} deep"));
+    }
+    match world.water_depth(p) {
+        0 => None,
+        d => Some(format!("water {d} of 7 deep")),
+    }
+}
+
 /// Everything known about one tile.
 fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     let lost = world.unreachable_jobs();
@@ -605,6 +628,9 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         && digging
     {
         s += ", Aquifer: digging here lets water in";
+    }
+    if let Some(words) = water_words(world, p, tile) {
+        s += &format!(", {words}");
     }
     if world.magma_depth(p) > 0 {
         s += ", magma";
@@ -1989,7 +2015,41 @@ pub(crate) fn combat_log_lines(world: &World, open: bool) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::phrases;
+    use super::{phrases, water_words};
+    use sim::{Area, Command, Map, Pos, Shape, Tile, World, material};
+
+    /// A lake two levels deep at x 0, open ground over a floor elsewhere.
+    fn pond() -> World {
+        let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+        for x in 0..8 {
+            map.set(Pos::new(x, 0, 4), Tile::new(material::STONE, Shape::Floor));
+            map.set(Pos::new(x, 0, 5), Tile::new(material::STONE, Shape::Open));
+        }
+        for z in [3, 4] {
+            map.set(Pos::new(0, 0, z), Tile::new(material::WATER, Shape::Liquid));
+        }
+        map.reveal_from([Pos::new(4, 0, 5)]);
+        World::new(map)
+    }
+
+    fn words(w: &World, p: Pos) -> Option<String> {
+        water_words(w, p, w.map().get(p).unwrap())
+    }
+
+    #[test]
+    fn water_says_how_deep_it_is() {
+        let mut w = pond();
+        assert_eq!(words(&w, Pos::new(0, 0, 4)).as_deref(), Some("2 levels deep"));
+        assert_eq!(words(&w, Pos::new(0, 0, 3)).as_deref(), Some("1 level deep"));
+        let dry = Pos::new(6, 0, 5);
+        assert_eq!(words(&w, dry), None);
+        w.submit(Command::PourWater {
+            area: Area::single(dry),
+            on: true,
+        });
+        w.apply_pending();
+        assert_eq!(words(&w, dry).as_deref(), Some("water 7 of 7 deep"));
+    }
 
     #[test]
     fn phrases_split_on_commas_but_keep_brackets_whole() {
