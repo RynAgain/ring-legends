@@ -169,6 +169,15 @@ impl World {
         }
     }
 
+    /// Whether [`plan_stamp`](Self::plan_stamp) refuses `cell` at `p`. Each
+    /// cell is planned alone and a refusal is never taken back, so a stamp
+    /// with any such cell is refused.
+    pub(super) fn cell_refused(&self, p: Pos, cell: &Cell) -> bool {
+        let mut plan = StampPlan::default();
+        self.plan_cell(p, cell.clone(), &mut plan);
+        !plan.refused.is_empty()
+    }
+
     fn plan_cell(&self, p: Pos, mut cell: Cell, plan: &mut StampPlan) {
         let Some(tile) = self.map.get(p) else {
             plan.refuse(p, "Off the map");

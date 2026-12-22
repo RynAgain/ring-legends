@@ -2,11 +2,11 @@
 //! between them and a walkable path from each door to the colony. Pure: it
 //! reads the world and returns placements, and uses no Rng.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::World;
 use super::stamp_plan::outline_offsets;
-use crate::{Area, Pos, Shape, Stamp};
+use crate::{Area, Cell, Pos, Shape, Stamp};
 
 /// The most copies one call returns.
 const MAX_COPIES: usize = 64;
@@ -154,6 +154,7 @@ pub fn fill(world: &World, area: Area, stamp: &Stamp, target: Target) -> Vec<Pla
     let regions = world.colony_regions();
     let options = orientations(stamp);
     let outlines: Vec<Vec<Pos>> = options.iter().map(outline_offsets).collect();
+    let mut cells = CellChecks::of(&options);
     let mut placed: Vec<Placement> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
     let mut dug: BTreeSet<Pos> = BTreeSet::new();
@@ -166,7 +167,7 @@ pub fn fill(world: &World, area: Area, stamp: &Stamp, target: Target) -> Vec<Pla
                     return placed;
                 }
                 let at = Pos::new(x, y, z);
-                for (option, outline) in options.iter().zip(&outlines) {
+                for (i, (option, outline)) in options.iter().zip(&outlines).enumerate() {
                     let block = Block::of(option, at);
                     if !(area.contains(block.min) && area.contains(block.max)) {
                         continue;
@@ -175,6 +176,7 @@ pub fn fill(world: &World, area: Area, stamp: &Stamp, target: Target) -> Vec<Pla
                         || dug.iter().any(|&p| block.contains(p))
                         || taken.any(block)
                         || world.outline_over_air(outline, at)
+                        || cells.any_refused(world, i, at)
                         || !world.plan_stamp(option, at).refused().is_empty()
                     {
                         continue;
@@ -197,6 +199,56 @@ pub fn fill(world: &World, area: Area, stamp: &Stamp, target: Target) -> Vec<Pla
         }
     }
     placed
+}
+
+/// Each orientation's cells as offsets with an index into the distinct
+/// cells, so a fill plans each kind of cell on each tile once: spots
+/// overlap, and most are refused for one cell.
+struct CellChecks {
+    kinds: Vec<Cell>,
+    options: Vec<Vec<(Pos, usize)>>,
+    known: HashMap<(Pos, usize), bool>,
+}
+
+impl CellChecks {
+    fn of(options: &[Stamp]) -> CellChecks {
+        let mut index: HashMap<Cell, usize> = HashMap::new();
+        let mut kinds = Vec::new();
+        let options = options
+            .iter()
+            .map(|option| {
+                option
+                    .place(Pos::new(0, 0, 0))
+                    .map(|(o, cell)| {
+                        let kind = *index.entry(cell.clone()).or_insert_with(|| {
+                            kinds.push(cell);
+                            kinds.len() - 1
+                        });
+                        (o, kind)
+                    })
+                    .collect()
+            })
+            .collect();
+        CellChecks {
+            kinds,
+            options,
+            known: HashMap::new(),
+        }
+    }
+
+    fn any_refused(&mut self, world: &World, option: usize, at: Pos) -> bool {
+        let CellChecks {
+            kinds,
+            options,
+            known,
+        } = self;
+        options[option].iter().any(|&(o, kind)| {
+            let p = at.offset(o.x, o.y, o.z);
+            *known
+                .entry((p, kind))
+                .or_insert_with(|| world.cell_refused(p, &kinds[kind]))
+        })
+    }
 }
 
 impl World {
@@ -427,25 +479,28 @@ mod tests {
         w
     }
 
-    /// The two quick tests a fill runs before planning a spot give the
-    /// answer the full checks would: `Taken` the tile-by-tile scan, and an
-    /// outline over air a plan with a refusal.
+    /// The quick tests a fill runs before planning a spot give the answer
+    /// the full checks would: `Taken` the tile-by-tile scan, and an outline
+    /// over air or a refused cell a plan with a refusal.
     #[test]
     fn the_quick_tests_agree_with_the_full_checks() {
         let w = world();
         let area = Area::new(Pos::new(0, 0, 8), Pos::new(31, 31, 13));
         let taken = Taken::of(&w, area);
         let mut over_air = 0;
+        let mut cell_refused = 0;
         for name in ["family-suite", "dining-hall", "hospital", "store-room"] {
             let path = format!(
                 "{}/../../assets/stamps/{name}.txt",
                 env!("CARGO_MANIFEST_DIR")
             );
             let stamp = Stamp::from_text(&std::fs::read_to_string(path).unwrap()).unwrap();
-            for option in orientations(&stamp) {
-                let outline = outline_offsets(&option);
+            let options = orientations(&stamp);
+            let mut cells = CellChecks::of(&options);
+            for (i, option) in options.iter().enumerate() {
+                let outline = outline_offsets(option);
                 for at in area.positions() {
-                    let block = Block::of(&option, at);
+                    let block = Block::of(option, at);
                     if !(area.contains(block.min) && area.contains(block.max)) {
                         continue;
                     }
@@ -453,16 +508,19 @@ mod tests {
                         .positions()
                         .all(|p| w.tile_free(p));
                     assert_eq!(taken.any(block), scan, "{name} at {at:?}");
+                    let refused = !w.plan_stamp(option, at).refused().is_empty();
                     if w.outline_over_air(&outline, at) {
                         over_air += 1;
-                        assert!(
-                            !w.plan_stamp(&option, at).refused().is_empty(),
-                            "{name} at {at:?}"
-                        );
+                        assert!(refused, "{name} at {at:?}");
+                    }
+                    if cells.any_refused(&w, i, at) {
+                        cell_refused += 1;
+                        assert!(refused, "{name} at {at:?}");
                     }
                 }
             }
         }
         assert!(over_air > 0, "some outline should sit over air");
+        assert!(cell_refused > 0, "some cell should be refused");
     }
 }
