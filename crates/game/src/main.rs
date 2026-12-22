@@ -6068,6 +6068,46 @@ mod people_page_tests {
     }
 
     #[test]
+    fn a_refused_placement_adds_its_reason_without_cutting_a_line() {
+        let sim = world_sim();
+        let tree = *sim
+            .world
+            .trees()
+            .keys()
+            .next()
+            .expect("the start has trees");
+        let mut view = test_view();
+        view.z = tree.z;
+        view.hover = Some(tree.offset(1, 0, 0));
+        let plain = ui::map::hover_lines(&sim, &view);
+        view.act(Action::Pick(Tool::Build(Piece::Furniture(
+            Furniture::Workshop(WorkshopKind::Carpenter),
+        ))));
+        let refused = ui::map::hover_lines(&sim, &view);
+        assert_eq!(refused.len(), plain.len() + 1);
+        assert!(refused.len() <= ui::map::HOVER_LINES);
+        assert!(refused.iter().zip(&plain).all(|(a, b)| a.text == b.text));
+    }
+
+    #[test]
+    fn the_hover_words_are_only_about_what_the_pointer_is_on() {
+        use ui::map::hover_words;
+        let sim = world_sim();
+        let mut view = test_view();
+        view.status = Some("Autosave failed: disk full".into());
+        view.hover = sim.world.citizens().iter().next().map(|(_, c)| c.pos);
+        let words = hover_words(&sim, &view, None, false, true);
+        assert!(!words.is_empty());
+        assert!(words.iter().all(|l| !l.text.contains("Autosave")));
+        assert!(hover_words(&sim, &view, None, false, false).is_empty());
+        let tip = hover_words(&sim, &view, Some("Pause".into()), false, true);
+        assert_eq!(tip.len(), 1);
+        assert_eq!(tip[0].text, "Pause");
+        let meter = hover_words(&sim, &view, None, true, true);
+        assert_eq!(meter[0].text, hud::wealth_hover(&sim.world));
+    }
+
+    #[test]
     fn no_play_region_overlaps_another_or_leaves_the_window_at_any_size() {
         let windows = [(1280.0, 720.0), (1600.0, 900.0), (1920.0, 1080.0)];
         for (w, h) in windows {

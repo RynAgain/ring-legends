@@ -64,7 +64,11 @@ pub(crate) struct HoverBox;
 
 #[derive(Component)]
 pub(crate) struct HoverText;
-/// One of the three lines about the pointer, top first.
+/// The dark panel behind the lines about the pointer; the status words
+/// have their own above it.
+#[derive(Component)]
+pub(crate) struct HoverPanel;
+/// One of the lines about the pointer, top first.
 #[derive(Component)]
 pub(crate) struct HoverLine(pub(crate) usize);
 #[derive(Component)]
@@ -792,36 +796,53 @@ pub(crate) fn spawn_card(commands: &mut Commands) -> Entity {
     lists.wrapper
 }
 
-/// The box above the dock at the left: the status words, then up to three
-/// lines about what is under the pointer.
+/// The boxes above the dock at the left: the status words, then up to four
+/// lines about what is under the pointer, each on a panel of its own.
 pub(crate) fn spawn_hover_box(commands: &mut Commands) {
     let font = || TextFont {
         font_size: FontSize::Px(14.0),
         ..default()
     };
+    let panel = Color::srgba(0.05, 0.05, 0.07, 0.95);
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
                 flex_direction: FlexDirection::Column,
                 max_width: Val::Px(ui::shell::HOVER_WIDTH),
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                row_gap: Val::Px(4.0),
                 display: Display::None,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.05, 0.05, 0.07, 0.95)),
             GlobalZIndex(6),
             HoverBox,
         ))
         .with_children(|b| {
-            b.spawn(Node {
-                display: Display::None,
-                ..default()
-            })
+            b.spawn((
+                Node {
+                    padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(panel),
+            ))
             .with_child((Text::new(""), font(), Info));
-            b.spawn((Text::new(""), font(), HoverText, HoverLine(0)));
-            b.spawn((Text::new(""), font(), HoverLine(1)));
-            b.spawn((Text::new(""), font(), HoverLine(2)));
+            b.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(panel),
+                HoverPanel,
+            ))
+            .with_children(|p| {
+                p.spawn((Text::new(""), font(), HoverText, HoverLine(0)));
+                for i in 1..ui::map::HOVER_LINES {
+                    p.spawn((Text::new(""), font(), HoverLine(i)));
+                }
+            });
         });
 }
 

@@ -50,9 +50,38 @@ fn line(text: impl Into<String>, warn: bool) -> Line {
     }
 }
 
-/// At most three lines about the top thing under the pointer: a citizen,
+/// The most lines the hover box shows: the three about the thing, and the
+/// red reason a placement is refused.
+pub(crate) const HOVER_LINES: usize = 4;
+
+/// What the hover box says: a tip under the pointer, else the wealth
+/// meter's levels, else the tile (all of its words in debug). Nothing
+/// when the pointer is not on the map or a control, so no other
+/// system's message is left in it.
+pub(crate) fn hover_words(
+    sim: &Sim,
+    view: &View,
+    tip: Option<String>,
+    on_meter: bool,
+    pointing: bool,
+) -> Vec<Line> {
+    if !pointing {
+        Vec::new()
+    } else if let Some(text) = tip {
+        vec![line(text, false)]
+    } else if on_meter {
+        vec![line(hud::wealth_hover(&sim.world), false)]
+    } else if view.debug {
+        vec![line(hud::hover_text(sim, view), false)]
+    } else {
+        hover_lines(sim, view)
+    }
+}
+
+/// Up to three lines about the top thing under the pointer: a citizen,
 /// else an animal, else a building, else an item, else the tile. What it
-/// is, how it is doing, one number.
+/// is, how it is doing, one number. A refused placement adds a red line
+/// after them rather than replacing one.
 pub(crate) fn hover_lines(sim: &Sim, view: &View) -> Vec<Line> {
     let world = &sim.world;
     let Some(p) = view.hover else {
@@ -70,9 +99,8 @@ pub(crate) fn hover_lines(sim: &Sim, view: &View) -> Vec<Line> {
             .or_else(|| item_lines(world, p))
             .unwrap_or_else(|| tile_lines(world, p, tile))
     };
-    lines.truncate(3);
+    lines.truncate(HOVER_LINES - 1);
     if let Some(why) = hud::place_reason(world, view, p) {
-        lines.truncate(2);
         lines.push(line(why, true));
     }
     lines

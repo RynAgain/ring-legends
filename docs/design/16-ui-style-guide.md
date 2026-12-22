@@ -90,7 +90,7 @@ Title, load, new world, site and founding screens put their choices in a column 
 - One bottom bar: tool categories on the left, panels on the right. Save, Load, Settings, Help and the debug toggle live in the Menu (Menu button, or Esc with nothing left to step back from).
 - One tool tray above the bar for the open category, grouped under headings, with one thin options line. Extra workshops sit behind "+N more".
 - The citizen card is its own right-side panel (needs as bars and words, bedroom, skills, labor toggles, close x).
-- The hover box follows the pointer and uses words only. Tiles, ticks and ids show only with the debug toggle (F12).
+- The hover box sits above the dock and uses words only. It describes only what the pointer is on (up to four lines, wrapped to fit); the tool and status words have a panel of their own above it, so they no longer mix into the tile's description. Tiles, ticks and ids show only with the debug toggle (F12).
 - Panels and buttons have fixed widths, and button text never wraps.
 - Pages are width-checked by ui/fit_tests; wide columns squeeze, and a picture-only column head shows its name on hover.
 - Menus, the top bar, the dock and the Build tray are also checked (ui/fit_chrome_tests) at every window size and UI scale. The play UI scale is cut so the window is never under 1000x600 UI pixels (screen::play_scale), the tray's groups scroll past 22% of the window height, and the hover box is capped to the window.

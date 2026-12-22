@@ -1734,7 +1734,11 @@ pub(crate) fn hover_box(
     sim: Res<Sim>,
     view: Res<View>,
     mut boxes: Query<&mut Node, With<HoverBox>>,
-    mut lines: Query<(&HoverLine, &mut Text, &mut TextColor, &mut Node), Without<HoverBox>>,
+    mut panels: Query<&mut Node, (With<HoverPanel>, Without<HoverBox>, Without<HoverLine>)>,
+    mut lines: Query<
+        (&HoverLine, &mut Text, &mut TextColor, &mut Node),
+        (Without<HoverBox>, Without<HoverPanel>),
+    >,
     buttons: Query<(&Hovered, &UiButton)>,
     tips: Query<(&Hovered, &ui::render::Tip)>,
 ) {
@@ -1747,28 +1751,15 @@ pub(crate) fn hover_box(
         .any(|(h, b)| h.get() && b.0 == Action::WealthMeter);
     let pointing =
         window.cursor_position().is_some() && (on_meter || tip.is_some() || !view.pointer_on_ui);
-    let words: Vec<ui::map::Line> = if !pointing {
-        Vec::new()
-    } else if let Some(tip) = tip {
-        vec![ui::map::Line {
-            text: tip,
-            warn: false,
-        }]
-    } else if on_meter {
-        vec![ui::map::Line {
-            text: hud::wealth_hover(&sim.world),
-            warn: false,
-        }]
-    } else if view.debug {
-        vec![ui::map::Line {
-            text: hud::hover_text(&sim, &view),
-            warn: false,
-        }]
-    } else {
-        ui::map::hover_lines(&sim, &view)
-    };
-    let show =
-        words.iter().any(|l| !l.text.is_empty()) || !hud::status_text(&sim.world, &view).is_empty();
+    let words = ui::map::hover_words(&sim, &view, tip, on_meter, pointing);
+    let about = words.iter().any(|l| !l.text.is_empty());
+    let show = about || !hud::status_text(&sim.world, &view).is_empty();
+    let panel_display = if about { Display::Flex } else { Display::None };
+    if let Ok(mut panel) = panels.single_mut()
+        && panel.display != panel_display
+    {
+        panel.display = panel_display;
+    }
     let display = if show { Display::Flex } else { Display::None };
     if node.display != display {
         node.display = display;
