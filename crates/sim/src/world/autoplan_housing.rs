@@ -34,9 +34,12 @@ impl World {
         )
     }
 
-    /// Citizens the policy should house but has no bedroom for.
+    /// Citizens the policy should house with neither a bedroom nor a
+    /// dormitory bed to sleep in. Dormitory beds are not owned, so they
+    /// cover that many of those without a bedroom, as Layout counts them.
     fn homeless_count(&self) -> usize {
-        self.citizens
+        let unroomed = self
+            .citizens
             .iter()
             .filter(|&(id, c)| {
                 !c.no_housing
@@ -44,7 +47,8 @@ impl World {
                     && self.sleeps_in(id).is_none()
                     && self.stage_of(id) != LifeStage::Baby
             })
-            .count()
+            .count();
+        unroomed.saturating_sub(self.beds_row().dorm_beds)
     }
 
     /// Whether a rule change was already made or undone, so it is not
@@ -110,7 +114,7 @@ pub(super) fn plan_housing(world: &World, _: &PartCfg) -> Vec<Proposal> {
     }
     let homeless = world.homeless_count();
     if homeless > 0 {
-        out.push(advice(format!("{homeless} citizens have no bedroom")));
+        out.push(advice(format!("{homeless} citizens have no bed")));
     }
     let moves = world.housing_moves().len();
     if moves > 0 {

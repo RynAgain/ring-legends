@@ -783,6 +783,59 @@ mod auto_parts {
     }
 
     #[test]
+    fn citizens_in_a_dormitory_with_a_bed_each_are_not_homeless() {
+        let mut w = colony(4);
+        let row = |x| Pos::new(CHUNK / 2 + x, CHUNK / 2 + 6, SURFACE);
+        w.submit(Command::PlaceFurniture {
+            area: Area::new(row(0), row(3)),
+            furniture: sim::Furniture::Bed,
+        });
+        w.submit(Command::SetZone {
+            area: Area::new(row(0), row(3)),
+            zone: Some(sim::ZoneKind::Dormitory),
+        });
+        w.submit(Command::SetAutoLevel {
+            part: AutoPart::Housing,
+            level: 1,
+        });
+        run(&mut w, DAY_TICKS * 2);
+        assert_eq!(w.needs_report().beds.dorm_beds, 4);
+        let homeless: Vec<_> = w
+            .auto_advice()
+            .iter()
+            .filter(|a| a.label.contains("no bed"))
+            .map(|a| a.label.clone())
+            .collect();
+        assert!(homeless.is_empty(), "{homeless:?}");
+    }
+
+    #[test]
+    fn citizens_past_the_dormitory_beds_are_counted_as_having_no_bed() {
+        let mut w = colony(6);
+        let row = |x| Pos::new(CHUNK / 2 + x, CHUNK / 2 + 6, SURFACE);
+        w.submit(Command::PlaceFurniture {
+            area: Area::new(row(0), row(3)),
+            furniture: sim::Furniture::Bed,
+        });
+        w.submit(Command::SetZone {
+            area: Area::new(row(0), row(3)),
+            zone: Some(sim::ZoneKind::Dormitory),
+        });
+        w.submit(Command::SetAutoLevel {
+            part: AutoPart::Housing,
+            level: 1,
+        });
+        run(&mut w, DAY_TICKS * 2);
+        assert!(
+            w.auto_advice()
+                .iter()
+                .any(|a| a.label == "2 citizens have no bed"),
+            "{:?}",
+            w.auto_advice().iter().map(|a| &a.label).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn housing_at_level_two_queues_one_and_accepting_sets_the_rules() {
         let mut w = only(AutoPart::Housing, 2, 10);
         let items: Vec<_> = w.auto_pending().iter().map(|p| p.id).collect();

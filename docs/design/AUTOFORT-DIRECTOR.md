@@ -38,6 +38,9 @@ Where a kind of room goes: Surface (the surface level first), Dug-in (levels und
 ## Hospital
 Layout plans the Hospital stamp (7 x 5, 6 beds in a Hospital zone) when the colony has no Hospital zone and someone needs care or it has 5 citizens or more. The wounded only rest and heal in a hospital bed, so without one they bleed out. It goes in the day's one room like beds, seats, bays and stores, waits 3 days like them, and is not a Needs panel fix.
 
+## Housing advice
+"N citizens have no bed" counts citizens with no bedroom past the dormitory beds, which nobody owns. Layout counts beds the same way, so the advice and the beds Layout plans agree; before, everyone in a dormitory was listed as having no bedroom and the line never went away.
+
 ## Defence part
 | Level | What it does |
 |---|---|

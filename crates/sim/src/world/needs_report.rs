@@ -247,7 +247,7 @@ impl World {
         }
     }
 
-    fn beds_row(&self) -> BedsRow {
+    pub(super) fn beds_row(&self) -> BedsRow {
         let has_bed = |z: &super::Zone| {
             self.furniture
                 .iter()
