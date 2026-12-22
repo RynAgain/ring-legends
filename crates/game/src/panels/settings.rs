@@ -35,6 +35,14 @@ pub(crate) fn settings_page(feel: &feel::Feel, debug: bool) -> Page {
                     Some(Action::NextNameTags),
                     format!("Name tags: {}", crate::ui::map::NameTags::of(feel).name()),
                 )]),
+                Block::Line(vec![widgets::toggle(
+                    &format!(
+                        "Plans on other levels: {}",
+                        if feel.other_plans == 1 { "On" } else { "Off" }
+                    ),
+                    feel.other_plans == 1,
+                    Action::ToggleOtherPlans,
+                )]),
                 Block::Line(vec![Cell::new(Some(Action::KeysPage), "Keys")]),
             ],
         ),

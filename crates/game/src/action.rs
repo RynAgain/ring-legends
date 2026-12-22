@@ -327,6 +327,8 @@ pub(crate) enum Action {
     GoLevel(i32),
     /// Moves the name tags to the next of selected, all, off.
     NextNameTags,
+    /// Shows or hides the plans on other levels over the viewed one.
+    ToggleOtherPlans,
     /// Clears the citizen list's find text.
     ClearFilter,
     /// Turns a labor on or off for the selected citizen.

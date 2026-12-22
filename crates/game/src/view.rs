@@ -499,6 +499,10 @@ impl View {
                 self.feel.next_name_tags();
                 self.keep_feel();
             }
+            Action::ToggleOtherPlans => {
+                self.feel.toggle_other_plans();
+                self.keep_feel();
+            }
             Action::SetOverlay(overlay) => self.overlay = overlay,
             Action::GoLevel(_) => {}
             Action::TogglePause | Action::Speed(_) => {}
@@ -1220,6 +1224,7 @@ impl View {
             | Action::NextTrackpad
             | Action::NextUiScale
             | Action::NextNameTags
+            | Action::ToggleOtherPlans
             | Action::ClearFilter
             | Action::SetDifficulty(_)
             | Action::SetSiegeDig(_)

@@ -2338,7 +2338,7 @@ mod tests {
         let side = tile * sx as usize;
         for z in [SURFACE, SURFACE - 1] {
             let mut out = vec![0; side * side * 4];
-            render::draw_level(&art, world.map(), &level_decor(world, z), z, &mut out);
+            render::draw_level(&art, world.map(), &level_decor(world, z, true), z, &mut out);
             let mut stamp = |at: Pos, rgba: &[u8]| {
                 if at.z != z {
                     return;
@@ -2424,7 +2424,7 @@ mod tests {
         sim.world.apply_pending();
         assert_eq!(sim.world.jobs().iter().count(), 3);
         let sx = sim.world.map().size().0;
-        let tile = |z, x: i32, y: i32| level_decor(&sim.world, z)[(y * sx + x) as usize];
+        let tile = |z, x: i32, y: i32| level_decor(&sim.world, z, true)[(y * sx + x) as usize];
         use render::Ghost;
         assert_eq!(tile(5, 1, 1).ghost, Some(Ghost::Wall));
         assert_eq!(tile(5, 2, 1).ghost, Some(Ghost::Floor));
@@ -2438,6 +2438,17 @@ mod tests {
         assert!(!tile(6, 3, 2).up && !tile(6, 3, 2).down);
         assert!(tile(6, 3, 2).mark.is_some());
         assert!(tile(4, 3, 2).up && tile(6, 1, 2).down);
+        let own = |z, x: i32, y: i32| level_decor(&sim.world, z, false)[(y * sx + x) as usize];
+        assert_eq!(own(5, 1, 1).ghost, Some(Ghost::Wall), "built ghost stays");
+        assert_eq!(own(5, 3, 2).ghost, None, "no plan ghost from another level");
+        assert!(!own(5, 3, 2).up && !own(5, 1, 2).down && !own(4, 3, 2).up);
+        assert!(
+            own(6, 3, 2).mark.is_some(),
+            "the level's own plans still draw"
+        );
+        let level = |z| plans_shown(&[Pos::new(0, 0, z)], false).count();
+        assert_eq!(level(5), 0);
+        assert_eq!(plans_shown(&[Pos::new(0, 0, 5)], true).count(), 1);
     }
 
     #[test]

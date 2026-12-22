@@ -25,6 +25,9 @@ pub struct Feel {
     pub ui_scale: u32,
     /// Which name tags show on the map: 0 selected, 1 all, 2 off.
     pub name_tags: u32,
+    /// Whether dig and build plans on other levels show on the viewed one:
+    /// 0 off, 1 on.
+    pub other_plans: u32,
 }
 
 impl Default for Feel {
@@ -34,6 +37,7 @@ impl Default for Feel {
             trackpad_pixels: 40,
             ui_scale: 100,
             name_tags: 0,
+            other_plans: 0,
         }
     }
 }
@@ -88,6 +92,10 @@ impl Feel {
         self.name_tags = next_in(&NAME_TAGS, self.name_tags);
     }
 
+    pub fn toggle_other_plans(&mut self) {
+        self.other_plans = 1 - self.other_plans.min(1);
+    }
+
     /// What every UI size is multiplied by.
     pub fn ui_factor(&self) -> f32 {
         self.ui_scale as f32 / 100.0
@@ -95,8 +103,8 @@ impl Feel {
 
     pub fn to_text(self) -> String {
         format!(
-            "zoom_step {}\ntrackpad_pixels {}\nui_scale {}\nname_tags {}\n",
-            self.zoom_step, self.trackpad_pixels, self.ui_scale, self.name_tags
+            "zoom_step {}\ntrackpad_pixels {}\nui_scale {}\nname_tags {}\nother_plans {}\n",
+            self.zoom_step, self.trackpad_pixels, self.ui_scale, self.name_tags, self.other_plans
         )
     }
 
@@ -118,6 +126,7 @@ impl Feel {
                 }
                 "ui_scale" if UI_SCALES.contains(&value) => out.ui_scale = value,
                 "name_tags" if NAME_TAGS.contains(&value) => out.name_tags = value,
+                "other_plans" if value <= 1 => out.other_plans = value,
                 _ => {}
             }
         }
@@ -172,6 +181,17 @@ mod tests {
     }
 
     #[test]
+    fn plans_on_other_levels_are_off_until_turned_on() {
+        let mut f = Feel::default();
+        assert_eq!(f.other_plans, 0);
+        f.toggle_other_plans();
+        assert_eq!(f.other_plans, 1);
+        f.toggle_other_plans();
+        assert_eq!(f.other_plans, 0);
+        assert_eq!(Feel::from_text("other_plans 2\n").other_plans, 0);
+    }
+
+    #[test]
     fn settings_round_trip_through_a_file_and_bad_values_keep_defaults() {
         let dir = std::env::temp_dir().join(format!("rl-feel-{}", std::process::id()));
         assert_eq!(Feel::load(&dir), Feel::default());
@@ -180,6 +200,7 @@ mod tests {
             trackpad_pixels: 120,
             ui_scale: 150,
             name_tags: 2,
+            other_plans: 1,
         };
         f.save(&dir).unwrap();
         assert_eq!(Feel::load(&dir), f);

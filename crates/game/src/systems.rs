@@ -81,7 +81,7 @@ pub(crate) struct MapArt {
     pub(crate) cache: render::LevelCache,
     /// Era, then map, orders, goods, reach, rooms, trees and farms versions,
     /// and level last checked.
-    pub(crate) drawn: Option<([u64; 10], i32, bool)>,
+    pub(crate) drawn: Option<([u64; 11], i32, bool)>,
 }
 
 /// Sprite images for creatures, made once at start.
@@ -683,8 +683,15 @@ pub(crate) fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>, mut view: ResMut<V
     }
 }
 
+/// The plans to mark on other levels: none unless the setting is on, so
+/// a level shows only its own plans (the built ghost above still draws).
+pub(crate) fn plans_shown(plans: &[Pos], on: bool) -> impl Iterator<Item = Pos> + '_ {
+    plans.iter().copied().filter(move |_| on)
+}
+
 /// Everything drawn over the tiles of level `z`.
-pub(crate) fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
+/// `other_plans` also draws the plans on the levels above and below.
+pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<render::Decor> {
     let map = world.map();
     let lost = world.unreachable_jobs();
     let jobs = world.jobs().iter().map(|(id, j)| {
@@ -703,8 +710,8 @@ pub(crate) fn level_decor(world: &World, z: i32) -> Vec<render::Decor> {
         .map(|(_, j)| j.target)
         .chain(world.sites().keys().copied())
         .collect();
-    render::lay_above(map, &mut marks, plans.iter().copied(), z);
-    render::lay_elsewhere(map, &mut marks, plans.iter().copied(), z);
+    render::lay_above(map, &mut marks, plans_shown(&plans, other_plans), z);
+    render::lay_elsewhere(map, &mut marks, plans_shown(&plans, other_plans), z);
     let piles = world
         .piles()
         .iter()
@@ -897,6 +904,7 @@ pub(crate) fn draw_map(
             world.farms_version(),
             world.plants_version(),
             world.weather() as u64,
+            u64::from(view.feel.other_plans),
         ],
         view.z,
         view.deep,
@@ -904,7 +912,7 @@ pub(crate) fn draw_map(
     if art.drawn == Some(key) {
         return;
     }
-    let marks = level_decor(world, view.z);
+    let marks = level_decor(world, view.z, view.feel.other_plans == 1);
     let art = &mut *art;
     for (cx, cy) in art.cache.dirty_chunks(map, &marks, view.z, view.deep) {
         let handle = &art.chunks[(cy * art.chunks_wide + cx) as usize];
@@ -1653,6 +1661,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::NextTrackpad
         | Action::NextUiScale
         | Action::NextNameTags
+        | Action::ToggleOtherPlans
         | Action::SetOverlay(_)
         | Action::GoLevel(_)
         | Action::ClearFilter
