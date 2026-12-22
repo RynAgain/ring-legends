@@ -479,9 +479,34 @@ impl Site {
         self.piece.cost().iter().all(|p| self.has(p) >= p.amount) && self.wanted_item().is_none()
     }
 
+    /// Whether builders still have stuff to bring, apart from an item.
+    pub(super) fn short_of_stuff(&self) -> bool {
+        self.piece.cost().iter().any(|p| self.has(p) < p.amount)
+    }
+
     /// The kind of item the site still waits for.
     pub fn wanted_item(&self) -> Option<ItemKind> {
         self.piece.item().filter(|_| self.item.is_none())
+    }
+
+    /// A wall, floor, stair or ramp left on Any: it takes metal last, so
+    /// bars stay for the forge and the benches while other stuff is there.
+    fn bars_last(&self) -> bool {
+        self.material.is_none()
+            && matches!(
+                self.piece,
+                Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp
+            )
+    }
+
+    /// Whether a builder fetching for this site passes `m` over: all but
+    /// metal when it wants metal first, metal while `other` is in reach.
+    fn passes_over(&self, m: MaterialId, metal_first: bool, other: bool) -> bool {
+        if metal_first {
+            !material::is_bar(m)
+        } else {
+            other && self.bars_last() && material::is_bar(m)
+        }
     }
 
     /// A door or hatch left on Any: it takes no metal.
@@ -648,6 +673,34 @@ impl World {
                 .map
                 .get(p.up())
                 .is_some_and(|t| t.shape() == Shape::Open)
+    }
+
+    /// Whether unreserved stuff other than metal that `site` takes lies
+    /// where a walker at `at` can fetch it.
+    fn other_than_metal_in_reach(&self, at: Pos, site: &Site) -> bool {
+        let Some(region) = self.reach.region(&self.map, at) else {
+            return false;
+        };
+        self.piles.iter().any(|(&p, pile)| {
+            !material::is_bar(pile.material)
+                && pile.amount > pile.reserved
+                && site.wanted_mixed(pile.material) > 0
+                && self.reach.region(&self.map, p) == Some(region)
+        })
+    }
+
+    /// Wall and floor sites no builder can reach without a step.
+    pub(super) fn sites_needing_steps(&self) -> usize {
+        self.sites
+            .iter()
+            .filter(|(p, s)| {
+                matches!(s.piece, Piece::Wall | Piece::Floor)
+                    && self
+                        .site_stands(**p)
+                        .into_iter()
+                        .all(|q| self.reach.region(&self.map, q).is_none())
+            })
+            .count()
     }
 
     pub(super) fn add_site(&mut self, p: Pos, piece: Piece) {
@@ -957,6 +1010,9 @@ impl World {
                     && supplies
                         .range((region, 0)..=(region, MaterialId::MAX))
                         .any(|(&(_, m), &n)| n > 0 && material::is_bar(m));
+                let other = supplies
+                    .range((region, 0)..=(region, MaterialId::MAX))
+                    .any(|(&(_, m), &n)| n > 0 && !material::is_bar(m) && site.wanted_mixed(m) > 0);
                 let in_region = |want: &dyn Fn(MaterialId) -> u16| -> u32 {
                     supplies
                         .range((region, 0)..=(region, MaterialId::MAX))
@@ -965,14 +1021,14 @@ impl World {
                         .sum()
                 };
                 let exact = |m: MaterialId| {
-                    if metal_first && !material::is_bar(m) {
+                    if site.passes_over(m, metal_first, other) {
                         0
                     } else {
                         site.wanted(m)
                     }
                 };
                 let mixed = |m: MaterialId| {
-                    if metal_first && !material::is_bar(m) {
+                    if site.passes_over(m, metal_first, other) {
                         0
                     } else {
                         site.wanted_mixed(m)
@@ -1108,8 +1164,9 @@ impl World {
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
                     let metal_first = self.prefers_metal(build.site) && self.metal_in_reach(at);
+                    let other = self.other_than_metal_in_reach(at, &site);
                     let want = |m: MaterialId, keep_lead: bool| {
-                        if metal_first && !material::is_bar(m) {
+                        if site.passes_over(m, metal_first, other) {
                             0
                         } else if keep_lead {
                             site.wanted(m)
@@ -1341,8 +1398,12 @@ impl World {
         if let Some(goods) = material::dug(old.material()) {
             self.drop_goods(at, goods, 1);
         }
-        self.map
-            .set(p, Tile::new(made, Shape::Wall).with_revealed(true));
+        self.map.set(
+            p,
+            Tile::new(made, Shape::Wall)
+                .with_revealed(true)
+                .with_built(true),
+        );
         self.reach_version += 1;
     }
 
@@ -1360,7 +1421,7 @@ impl World {
     /// Turns the floor at `p` into a wall of `made`. Anyone on it steps to
     /// `landing`, and so do the goods there.
     fn raise_wall(&mut self, p: Pos, landing: Pos, made: MaterialId) {
-        self.close_tile(p, Tile::new(made, Shape::Wall), landing);
+        self.close_tile(p, Tile::new(made, Shape::Wall).with_built(true), landing);
     }
 
     /// Turns the walkable tile at `p` into `closed`, which nobody can
@@ -1492,6 +1553,40 @@ mod tests {
         site.material = None;
         assert_eq!(site.wanted(material::STONE), 1);
         assert_eq!(site.wanted(material::WOOD), 1);
+    }
+
+    #[test]
+    fn a_wall_on_any_takes_metal_last_unless_metal_is_asked_first() {
+        let site = Site {
+            piece: Piece::Wall,
+            delivered: [0; BUILD_MATERIALS.len()],
+            builder: None,
+            progress: 0,
+            item: None,
+            material: None,
+            lead: [0; BUILD_MATERIALS.len()],
+        };
+        assert!(site.passes_over(material::METAL, false, true));
+        assert!(
+            !site.passes_over(material::METAL, false, false),
+            "only metal left"
+        );
+        assert!(!site.passes_over(material::STONE, false, true));
+        assert!(!site.passes_over(material::METAL, true, true));
+        assert!(site.passes_over(material::STONE, true, true));
+        let picked = Site {
+            material: Some(material::METAL),
+            ..site
+        };
+        assert!(
+            !picked.passes_over(material::METAL, false, true),
+            "metal picked"
+        );
+        let bed = Site {
+            piece: Piece::Furniture(Furniture::Bed),
+            ..site
+        };
+        assert!(!bed.passes_over(material::METAL, false, true));
     }
 
     #[test]

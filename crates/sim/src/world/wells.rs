@@ -61,6 +61,9 @@ impl World {
                     self.reach.rebuild(&self.map);
                     self.reach_version += 1;
                 }
+                Some(Shape::Wall) if self.dug_from_above(p, top) => {
+                    self.add_site(p.up(), Piece::Stair);
+                }
                 Some(Shape::Wall) => {
                     self.add_job(p, DigOrder::new(DigKind::Stair));
                 }
@@ -68,6 +71,26 @@ impl World {
                 _ => {}
             }
         }
+    }
+
+    /// Whether rock at `p` can only be reached through the well's floor
+    /// above it, which must become a stair first for a miner to stand on.
+    fn dug_from_above(&self, p: Pos, top: i32) -> bool {
+        let above = p.up();
+        let floor_above = above.z <= top
+            && self
+                .map
+                .get(above)
+                .is_some_and(|t| t.shape() == Shape::Floor);
+        let walled_in = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+            .into_iter()
+            .all(|(dx, dy)| {
+                !self
+                    .map
+                    .get(p.offset(dx, dy, 0))
+                    .is_some_and(|t| t.walkable())
+            });
+        floor_above && walled_in
     }
 
     /// Turns each stair in `area` into a ramp where there is open space

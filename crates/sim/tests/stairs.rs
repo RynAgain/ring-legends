@@ -479,6 +479,20 @@ fn a_stairwell_builds_where_open_and_digs_where_rock() {
 }
 
 #[test]
+fn a_stairwell_down_from_a_floor_builds_the_top_stair_then_digs_below() {
+    let mut w = hall();
+    blocks(&mut w, 2);
+    let below = FOOT.offset(0, 0, -1);
+    w.submit(Command::PlanStairwell {
+        area: Area::new(below, FOOT),
+    });
+    run(&mut w, 2500);
+    assert_eq!(tile(&w, FOOT).shape(), Shape::Stair);
+    assert_eq!(tile(&w, below).shape(), Shape::Stair);
+    assert!(w.stairwells().is_empty());
+}
+
+#[test]
 fn a_stairwell_takes_a_whole_rectangle_of_columns() {
     let mut w = hall();
     w.submit(Command::PlanStairwell {

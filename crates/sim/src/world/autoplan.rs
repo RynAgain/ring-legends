@@ -9,8 +9,8 @@ use super::World;
 use super::autofort::{AutoPart, PartCfg, Proposal};
 use super::layout::{self, Placement, Target};
 use crate::{
-    Aquifer, Area, Command, DAY_TICKS, DigKind, DigOrder, Pos, Priority, Select, Shape, Stamp,
-    Tile, material,
+    Aquifer, Area, Command, DAY_TICKS, DigKind, DigOrder, Furniture, Piece, Pos, Priority, Select,
+    Shape, Stamp, Tile, WorkshopKind, material,
 };
 
 /// Boxes of this half-width around the core are searched, nearest first.
@@ -39,6 +39,15 @@ const STONE_LOW: u32 = 20;
 const ORE_LOW: u32 = 10;
 /// Tiles a hazard may be from a dig: two tiles of rock stay between.
 const HAZARD_GAP: i32 = 2;
+/// How Layout's advice ends when no room it can build was found.
+const NO_ROOM: &str = ", no room found";
+/// Benches a colony is given one of each, in this order, before rooms.
+const STARTER_BENCHES: [WorkshopKind; 4] = [
+    WorkshopKind::Carpenter,
+    WorkshopKind::Stonecutter,
+    WorkshopKind::Brewery,
+    WorkshopKind::Kitchen,
+];
 
 const BEDROOM: &str = include_str!("../../../../assets/stamps/bedroom.txt");
 const FAMILY_SUITE: &str = include_str!("../../../../assets/stamps/family-suite.txt");
@@ -150,17 +159,27 @@ impl World {
         })
     }
 
-    /// A tile the auto fort may dig: rock wall nobody marked yet.
+    /// A tile the auto fort may dig: rock wall nobody marked or built.
     fn diggable(&self, p: Pos, t: Tile) -> bool {
         t.shape() == Shape::Wall
             && !t.designated()
-            && material::dug(t.material()).is_some()
+            && !t.built()
+            && (material::dug(t.material()).is_some()
+                || material::kind(t.material()) == material::Kind::Soil)
             && !self.is_manual(p)
             && !self.near_hazard(p)
     }
 
     fn walkable_at(&self, p: Pos) -> bool {
         self.map.get(p).is_some_and(|t| t.walkable())
+    }
+
+    /// Whether Layout found no room it could build on its last pass, so
+    /// Dig opens new rock for it.
+    pub(super) fn layout_stuck(&self) -> bool {
+        self.auto_advice()
+            .iter()
+            .any(|a| a.part == AutoPart::Layout && a.label.ends_with(NO_ROOM))
     }
 
     /// Whether a room of this kind waits in the pending list or was made
@@ -176,19 +195,32 @@ impl World {
                 .any(|d| d.part == AutoPart::Layout && d.tick >= recent && named(&d.label))
     }
 
-    /// Levels with a walkable tile in the window around `core`, with their
-    /// walkable and free wall counts, deepest first.
+    /// Levels with a tile the citizens can walk to in the window around
+    /// `core`, with those walkable and the free wall counts, deepest
+    /// first. A cavern nobody has dug into is not one of them.
     pub(super) fn levels_near(&self, core: Pos) -> Vec<(i32, usize, usize)> {
         let depth = self.map.size().2;
+        let ours: BTreeSet<u32> = self
+            .citizens
+            .iter()
+            .filter_map(|(_, c)| self.reach.region(&self.map, c.pos))
+            .collect();
         let mut out = Vec::new();
         for z in 0..depth {
             let (mut walk, mut free) = (0, 0);
             for (x, y) in window(self, core) {
-                let Some(t) = self.map.get(Pos::new(x, y, z)) else {
+                let p = Pos::new(x, y, z);
+                let Some(t) = self.map.get(p) else {
                     continue;
                 };
                 if t.walkable() {
-                    walk += 1;
+                    if self
+                        .reach
+                        .region(&self.map, p)
+                        .is_some_and(|r| ours.contains(&r))
+                    {
+                        walk += 1;
+                    }
                 } else if t.revealed() && t.shape() == Shape::Wall && !t.designated() {
                     free += 1;
                 }
@@ -209,8 +241,33 @@ impl World {
         zs
     }
 
-    /// The nearest place for `stamp`: boxes around the core grow ring by
-    /// ring on each level, and a spot near a hazard is passed over.
+    /// Build pieces a new room may take: the stone, block, ore and wood
+    /// in stock that no site waits for. With nothing waiting any room
+    /// may go, so a colony short of stock still builds one at a time
+    /// and Mining digs for what it takes.
+    fn room_budget(&self) -> usize {
+        let stock: u32 = [
+            material::STONE,
+            material::BLOCK,
+            material::ORE,
+            material::WOOD,
+        ]
+        .iter()
+        .map(|&m| self.stock(m))
+        .sum();
+        let waiting = self.sites.values().filter(|s| s.short_of_stuff()).count()
+            + self.planned_sites.values().map(Vec::len).sum::<usize>();
+        if waiting == 0 {
+            return usize::MAX;
+        }
+        (stock as usize).saturating_sub(waiting)
+    }
+
+    /// The nearest place for `stamp` the colony has the stuff to build:
+    /// boxes around the core grow ring by ring on each level, a spot near
+    /// a hazard is passed over, and of the spots a box offers the one with
+    /// the fewest walls, floors, roofs and doors to put up wins. Rock dug
+    /// out takes nothing, so a room dug in is cheapest.
     fn find_site(
         &self,
         cfg: &PartCfg,
@@ -219,6 +276,7 @@ impl World {
         stamp: &Stamp,
     ) -> Option<Placement> {
         let levels = self.levels_for(core, room);
+        let budget = self.room_budget();
         for r in RINGS {
             for &z in &levels {
                 let around = Area::new(
@@ -238,12 +296,26 @@ impl World {
                         .chain(p.corridor.iter().copied())
                         .any(|q| self.near_hazard(q))
                 };
-                if let Some(p) = found.into_iter().find(clear) {
+                let cheapest = found
+                    .into_iter()
+                    .filter(clear)
+                    .map(|p| (self.build_pieces(&p), p))
+                    .filter(|&(n, _)| n <= budget)
+                    .min_by_key(|(n, _)| *n);
+                if let Some((_, p)) = cheapest {
                     return Some(p);
                 }
             }
         }
         None
+    }
+}
+
+impl World {
+    /// The pieces builders put up for a placement, each taking one unit.
+    fn build_pieces(&self, p: &Placement) -> usize {
+        let n = self.plan_stamp(&p.stamp, p.at).counts;
+        n.walls + n.doors + n.floors + n.roofs
     }
 }
 
@@ -326,14 +398,68 @@ pub(super) fn plan_rooms(world: &World, cfg: &PartCfg, only: Option<RoomFor>) ->
             world.find_site(cfg, core, room, &stamp)
         };
         let Some(site) = site else {
-            let note = if placed { "" } else { ", no room found" };
+            let note = if placed { "" } else { NO_ROOM };
             out.push(advice(format!("{why}{note}"), None));
             continue;
         };
         placed = true;
         out.push(layout_proposal(&stamp, &why, site));
     }
+    // After the rooms, so a day's one room goes to beds first.
+    if only.is_none_or(|o| o == RoomFor::Bay)
+        && let Some(bench) = world.starter_bench(cfg, core)
+    {
+        out.push(bench);
+    }
     out
+}
+
+impl World {
+    /// Whether the colony has a `kind` bench, built or planned.
+    fn has_bench(&self, kind: WorkshopKind) -> bool {
+        let piece = Piece::Furniture(Furniture::Workshop(kind));
+        self.workshops.values().any(|w| w.kind == kind)
+            || self.sites.values().any(|s| s.piece == piece)
+            || self.planned_sites.values().any(|v| v.contains(&piece))
+    }
+
+    /// The first starter bench the colony lacks, on the bare floor nearest
+    /// the core with its whole footprint free and clear of hazards.
+    fn starter_bench(&self, cfg: &PartCfg, core: Pos) -> Option<Proposal> {
+        let kind = STARTER_BENCHES.into_iter().find(|&k| !self.has_bench(k))?;
+        let name = format!("{kind:?} workshop");
+        if self.did_lately(AutoPart::Layout, &name, WAIT_DAYS) {
+            return None;
+        }
+        let fits = |at: Pos| {
+            let foot = kind.footprint(at);
+            cfg.area.is_none_or(|a| foot.iter().all(|&q| a.contains(q)))
+                && self.bench_misfit(at, kind).is_none()
+                && foot
+                    .iter()
+                    .all(|&q| self.floor_is_free(q, false) && !self.near_hazard(q))
+        };
+        let at = self
+            .site_levels(core)
+            .into_iter()
+            .flat_map(|z| window(self, core).map(move |(x, y)| Pos::new(x, y, z)))
+            .filter(|&at| fits(at))
+            .min_by_key(|&at| (distance(at, core), at));
+        let Some(at) = at else {
+            return Some(advice(format!("{name}: no room for a bench"), None));
+        };
+        let foot = kind.footprint(at);
+        let area = Area::new(foot[0], foot[foot.len() - 1]);
+        Some(Proposal {
+            label: format!("{name}: the colony has none"),
+            at: Some(at),
+            commands: vec![Command::PlanFurniture {
+                area: Area::single(at),
+                furniture: Furniture::Workshop(kind),
+            }],
+            undo: vec![cancel(area)],
+        })
+    }
 }
 
 fn layout_proposal(stamp: &Stamp, why: &str, site: Placement) -> Proposal {
@@ -377,7 +503,8 @@ pub(super) fn plan_dig(world: &World, _: &PartCfg) -> Vec<Proposal> {
     let deep_wanted = levels
         .first()
         .is_some_and(|&(z, _, _)| world.wants_depth(z));
-    if !deep_wanted && levels.iter().any(|&(_, _, free)| free >= FREE_MIN) {
+    let roomy = levels.iter().any(|&(_, _, free)| free >= FREE_MIN);
+    if !deep_wanted && !world.layout_stuck() && roomy {
         return Vec::new();
     }
     if let Some(&(z, _, _)) = levels.iter().find(|&&(_, walk, _)| walk < OPEN_MIN) {
@@ -534,10 +661,10 @@ fn is_kind(world: &World, p: Pos, kind: material::Kind) -> bool {
 }
 
 /// Revealed diggable tiles beside open ground within the window, on the
-/// colony's levels, nearest first.
+/// levels the colony walks, nearest first.
 fn mining_candidates(world: &World, cfg: &PartCfg, core: Pos) -> Vec<Pos> {
     let mut out: Vec<Pos> = Vec::new();
-    for z in world.site_levels(core) {
+    for (z, _, _) in world.levels_near(core) {
         for (x, y) in window(world, core) {
             let p = Pos::new(x, y, z);
             let Some(t) = world.map.get(p) else {
@@ -569,4 +696,49 @@ fn stone_tunnel(world: &World, near: &[Pos]) -> Option<Vec<Pos>> {
             line.extend(tunnel_from(world, p, -dx, -dy, TUNNEL_LENGTH - 1).unwrap_or_default());
             Some(line)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testkit::{Z, citizen, hall};
+    use super::*;
+
+    /// The rock walls of the hall's long side, beside its floor.
+    fn side_wall() -> impl Iterator<Item = Pos> {
+        (0..40).map(|x| Pos::new(x, 16, Z))
+    }
+
+    #[test]
+    fn mining_tunnels_rock_but_not_a_wall_builders_put_up() {
+        let mut w = hall();
+        citizen(&mut w, 20, 14);
+        let cfg = PartCfg::new(AutoPart::Mining);
+        let tunnel = |w: &World| {
+            plan_mining(w, &cfg)
+                .into_iter()
+                .find(|p| p.label == "Tunnel for stone")
+        };
+        let rock = tunnel(&w).expect("rock to tunnel").at.expect("placed");
+        assert_eq!(rock.y, 16);
+        for p in side_wall() {
+            let t = w.map.get(p).expect("inside");
+            w.map.set(p, t.with_built(true));
+        }
+        let x_wall = (0..16).map(|y| Pos::new(40, y, Z));
+        for p in x_wall {
+            let t = w.map.get(p).expect("inside");
+            w.map.set(p, t.with_built(true));
+        }
+        assert_eq!(tunnel(&w), None, "only built walls are left");
+    }
+
+    #[test]
+    fn soil_is_dug_like_rock_though_it_gives_nothing() {
+        let w = hall();
+        let p = Pos::new(20, 16, Z);
+        let soil = Tile::new(material::SOIL, Shape::Wall).with_revealed(true);
+        assert!(w.diggable(p, soil));
+        assert!(!w.diggable(p, soil.with_built(true)));
+        assert!(!w.diggable(p, Tile::new(material::SOIL, Shape::Floor)));
+    }
 }

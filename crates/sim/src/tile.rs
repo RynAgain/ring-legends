@@ -327,6 +327,7 @@ const AQUIFER: u32 = 1 << 18;
 const AQUIFER_HEAVY: u32 = 1 << 19;
 const BLOCKED: u32 = 1 << 20;
 const LIFT: u32 = 1 << 21;
+const BUILT: u32 = 1 << 22;
 
 /// One map cell packed into a `u32`: material (12 bits), shape (4 bits), flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -423,6 +424,19 @@ impl Tile {
             Tile(self.0 | LIFT)
         } else {
             Tile(self.0 & !LIFT)
+        }
+    }
+
+    /// A wall builders put up, as against rock that was always there.
+    pub fn built(self) -> bool {
+        self.0 & BUILT != 0
+    }
+
+    pub fn with_built(self, on: bool) -> Tile {
+        if on {
+            Tile(self.0 | BUILT)
+        } else {
+            Tile(self.0 & !BUILT)
         }
     }
 

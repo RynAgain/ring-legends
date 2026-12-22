@@ -57,6 +57,10 @@ const AMMO_KEEP: u16 = 40;
 const INPUT_KEEP_MAX: u32 = 60;
 /// Advice lines about inputs per pass.
 const INPUT_ADVICE_MAX: usize = 2;
+/// Most items one order for build sites asks of a bench.
+const SITE_ORDERS_MAX: u16 = 6;
+/// Steps kept while a site can only be reached from one.
+const STEPS_FOR_SITES: usize = 2;
 
 impl World {
     /// Whether this part has a pending or recent action starting with
@@ -509,6 +513,74 @@ fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
     }
 }
 
+/// What build sites wait for that nobody has made: the furniture they
+/// take, and a step when a site can only be worked from one. Most short
+/// first; steps come first, as one serves every high site in turn.
+fn site_wants(world: &World) -> Vec<(ItemKind, usize)> {
+    let mut short: Vec<(ItemKind, usize)> = Vec::new();
+    let free = |kind: ItemKind| {
+        world
+            .items
+            .iter()
+            .filter(|(_, i)| i.kind == kind && i.carrier.is_none())
+            .count()
+    };
+    if world.sites_needing_steps() > 0 {
+        let steps = free(ItemKind::Stool) + free(ItemKind::Ladder);
+        if let Some(n) = STEPS_FOR_SITES.checked_sub(steps).filter(|&n| n > 0) {
+            short.push((ItemKind::Stool, n));
+        }
+    }
+    let mut waiting: Vec<(ItemKind, usize)> = Vec::new();
+    for kind in world.sites.values().filter_map(|s| s.wanted_item()) {
+        match waiting.iter_mut().find(|(k, _)| *k == kind) {
+            Some((_, n)) => *n += 1,
+            None => waiting.push((kind, 1)),
+        }
+    }
+    waiting.sort_by_key(|&(kind, n)| (Reverse(n), kind));
+    for (kind, n) in waiting {
+        if let Some(n) = n.checked_sub(free(kind)).filter(|&n| n > 0) {
+            short.push((kind, n));
+        }
+    }
+    short
+}
+
+/// Orders at an idle bench for what build sites wait on, switching its
+/// recipe when it makes something else, from stuff the colony has.
+fn plan_site_items(world: &World, out: &mut Vec<Proposal>) {
+    let mut busy: BTreeSet<Pos> = BTreeSet::new();
+    for (kind, n) in site_wants(world) {
+        let bench = world.workshops.iter().find_map(|(&at, w)| {
+            let idle = w.orders == 0 && w.keep == 0 && !busy.contains(&at);
+            if !idle || world.is_manual(at) {
+                return None;
+            }
+            let recipe = w.kind.recipes().iter().position(|r| {
+                r.product == Product::Item(kind) && world.stock(r.input) >= u32::from(r.cost)
+            })?;
+            Some((at, w, recipe as u8))
+        });
+        let Some((at, shop, recipe)) = bench else {
+            continue;
+        };
+        busy.insert(at);
+        let orders = (n as u16).min(SITE_ORDERS_MAX);
+        let mut commands = Vec::new();
+        if shop.recipe != recipe {
+            commands.push(Command::SetRecipe { at, recipe });
+        }
+        commands.push(Command::SetOrders { at, orders });
+        out.push(Proposal {
+            label: format!("{:?} for build sites: make {orders}", kind),
+            at: Some(at),
+            commands,
+            undo: vec![Command::SetOrders { at, orders: 0 }],
+        });
+    }
+}
+
 /// Standing orders for food, drink, inputs and ammo.
 pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
     let report = world.needs_report();
@@ -530,6 +602,7 @@ pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
         plan_stock(world, &report.food, "food", "kitchen", food, &mut out);
     }
     plan_inputs(world, &mut out);
+    plan_site_items(world, &mut out);
     plan_ammo(world, &mut out);
     plan_tools(world, &mut out);
     out

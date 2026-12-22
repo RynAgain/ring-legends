@@ -1062,6 +1062,7 @@ impl World {
                 } else {
                     0
                 };
+                let held_as = self.batch_of(held_as, limit.as_ref(), region, &supplies);
                 let found = self.supply_for(
                     p,
                     |m| if accepts(input, held_as, m) { want } else { 0 },
@@ -1097,6 +1098,23 @@ impl World {
                 barrel,
                 writing: false,
             });
+        }
+    }
+
+    /// The material a batch holding `held_as` goes on with: the same,
+    /// or any of the recipe's class once none of it is left to bring, so
+    /// a bench is never stuck on a part batch.
+    fn batch_of(
+        &self,
+        held_as: MaterialId,
+        limit: Option<&BTreeSet<Pos>>,
+        region: u32,
+        supplies: &BTreeMap<(u32, MaterialId), u32>,
+    ) -> MaterialId {
+        if held_as != 0 && self.input_in(limit, region, held_as, supplies) {
+            held_as
+        } else {
+            0
         }
     }
 
@@ -1227,6 +1245,14 @@ impl World {
                         found = self.supply_for(
                             at,
                             |m| if accepts(input, held_as, m) { want } else { 0 },
+                            ok,
+                            &mut path,
+                        );
+                    }
+                    if found.is_none() && held_as != 0 {
+                        found = self.supply_for(
+                            at,
+                            |m| if accepts(input, 0, m) { want } else { 0 },
                             ok,
                             &mut path,
                         );
@@ -1679,6 +1705,28 @@ mod tests {
         w.drop_workshop(p);
         assert_eq!(w.rooms_version, v + 4);
         assert!(w.workshops.is_empty());
+    }
+
+    #[test]
+    fn a_part_batch_goes_on_with_other_stone_once_its_own_is_gone() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Stonecutter);
+        let bed = WorkshopKind::Stonecutter
+            .recipes()
+            .iter()
+            .position(|r| r.product == Product::Item(ItemKind::Bed))
+            .expect("a stone bed") as u8;
+        let s = w.workshops.get_mut(&p).unwrap();
+        s.recipe = bed;
+        s.orders = 1;
+        s.held = 1;
+        s.held_as = material::GRANITE;
+        w.drop_goods(at(20, 5), material::STONE, 5);
+        let c = crafter(&mut w, 12, 5, 0);
+        w.assign_crafts();
+        let fetch = w.citizens.get(c).unwrap().craft.and_then(|k| k.fetch);
+        assert_eq!(fetch.map(|f| f.material), Some(material::STONE));
     }
 
     #[test]

@@ -148,7 +148,7 @@ pub struct PartCfg {
 }
 
 impl PartCfg {
-    fn new(part: AutoPart) -> PartCfg {
+    pub(super) fn new(part: AutoPart) -> PartCfg {
         let per_day = match part {
             AutoPart::Layout | AutoPart::Dig | AutoPart::BedroomQuality => 1,
             _ => 3,

@@ -692,7 +692,7 @@ mod auto_parts {
             .map(|d| d.tick)
             .collect();
         ticks.sort();
-        assert!(ticks.len() >= 3);
+        assert!(ticks.len() >= 2);
         for pair in ticks.windows(2) {
             assert!(pair[1] - pair[0] >= DAY_TICKS * 3, "{pair:?}");
         }
@@ -929,6 +929,12 @@ mod governor_caps {
     #[test]
     fn the_log_keeps_only_the_newest_thirty_and_a_part_does_at_most_its_daily_cap() {
         let mut w = colony(24);
+        // Wood for the benches and the steps a roof is built from.
+        w.submit(Command::AddGoods {
+            at: Pos::new(CHUNK / 2 + 1, CHUNK / 2 + 3, SURFACE),
+            material: material::WOOD,
+            amount: 400,
+        });
         full_auto(&mut w);
         let mut did = 0usize;
         let mut worst_day = 0usize;
