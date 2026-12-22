@@ -103,6 +103,14 @@ Worn time accumulates and never fully resets.
 
 Taking the ring off is possible early and gets harder over time.
 
+### The One and old age
+
+While an elven ruler holds The One, elves do not die of old age (`Register::ring_keeps_elves`, used by the yearly lineage pass and the colony's daily deaths). They can still die any other way. The heir takes the ring the same day the ruler dies, and a holder who died this year still counts, so there is no gap in which old elves die off. The effect ends when the ring is lost, in the colony's hands, held by a ruler of another folk, or its dead holder has no heir seated by the next year.
+
+### Lesser rings of the elements
+
+There are four lesser rings, fire, water, earth and air. Each is given to an elven prince or princess (a grown elf child of a living elven ruler) and passes to the holder's eldest living child when the holder dies; with no living child it is written lost and given to another prince or princess (`lesser.rs`, run with the succession). Giving, passing and losing are in the history (`LesserRingGiven`, `LesserRingPassed`, `LesserRingLost`). Each ring has two traits rolled once, from the world seed and the element, out of the twelve artifact traits at tier 3; the roll is stored in `Register.lesser_magic`, fixed for life and passes unchanged to heirs. The traits are shown on the "given" history line. They have no effect yet: they apply once wearing lands (#44); the rings are not yet colony items.
+
 ### Keepers
 
 An untouched wearer is a **Keeper**: the one kind of person the ring cannot corrupt. They are extremely rare, because maxing every skill takes a lifetime, and worldgen may produce none at all.

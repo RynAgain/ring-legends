@@ -214,15 +214,12 @@ impl World {
         self.count_ring_day();
         self.grow_plants();
         self.turn_ice();
-        let year = self.people.year;
         let mut rng = Rng::mixed(self.tick ^ AGE_SALT);
         let mut dying = Vec::new();
         for (id, c) in self.citizens.iter() {
             let Some(person) = c.person else { continue };
-            let odds = {
-                let p = self.people.get(person);
-                p.folk.age_death_odds(p.age(year))
-            } / if c.ring_mark.keeps_alive() { 1.5 } else { 1.0 };
+            let odds = self.people.age_death_odds_of(person)
+                / if c.ring_mark.keeps_alive() { 1.5 } else { 1.0 };
             if odds > 0.0 && rng.chance(odds / DAYS_PER_YEAR as f32) {
                 dying.push(id);
             }

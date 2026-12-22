@@ -105,6 +105,25 @@ pub enum Happened {
     RingTaken {
         person: PersonId,
     },
+    /// A lesser ring of an element was given to an elven prince or princess.
+    LesserRingGiven {
+        element: crate::Element,
+        realm: FactionId,
+        to: PersonId,
+        /// Indexes into [`crate::TRAITS`] rolled for the ring.
+        traits: [Option<u8>; 2],
+    },
+    /// A lesser ring went to the holder's child when the holder died.
+    LesserRingPassed {
+        element: crate::Element,
+        old: PersonId,
+        new: PersonId,
+    },
+    /// A lesser ring's holder died with no living child, so it has no hand.
+    LesserRingLost {
+        element: crate::Element,
+        old: PersonId,
+    },
     /// A master wizard named a wizard at the top of their skill a master.
     MasterNamed {
         by: PersonId,
@@ -557,6 +576,9 @@ impl Happened {
             Happened::RingRumour { realm: f } | Happened::RingAnswered { realm: f, .. } => {
                 who == Subject::Ring || who == Subject::Colony || realm(f)
             }
+            Happened::LesserRingGiven { realm: f, to, .. } => realm(f) || person(to),
+            Happened::LesserRingPassed { old, new, .. } => person(old) || person(new),
+            Happened::LesserRingLost { old, .. } => person(old),
             Happened::RingWorn { person: p }
             | Happened::RingRemoved { person: p }
             | Happened::RingTaken { person: p } => who == Subject::Ring || person(p),
@@ -738,6 +760,9 @@ impl Happened {
             Happened::RingPassed { realm, old, new } => {
                 vec![Subject::Ring, Realm(realm), Person(old), Person(new)]
             }
+            Happened::LesserRingGiven { realm, to, .. } => vec![Realm(realm), Person(to)],
+            Happened::LesserRingPassed { old, new, .. } => vec![Person(old), Person(new)],
+            Happened::LesserRingLost { old, .. } => vec![Person(old)],
             Happened::MasterNamed { by, person } => vec![Person(by), Person(person)],
             Happened::OrderFounded { first } => vec![Person(first)],
             Happened::KeeperNamed { person } => vec![Subject::Ring, Person(person)],
@@ -1109,6 +1134,45 @@ impl Entry {
                 .text("who rules the")
                 .realm(names, realm)
                 .text("."),
+            Happened::LesserRingGiven {
+                element,
+                realm,
+                to,
+                traits,
+            } => {
+                let named: Vec<&str> = traits
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| crate::TRAITS.get(usize::from(t)))
+                    .map(|t| t.name)
+                    .collect();
+                let gift = if named.is_empty() {
+                    ".".to_string()
+                } else {
+                    format!(", a ring of {}.", named.join(" and "))
+                };
+                line.text(format!(
+                    "The lesser ring of {} was given to",
+                    element.name()
+                ))
+                .person(names, to, None)
+                .text("of the")
+                .realm(names, realm)
+                .text(gift)
+            }
+            Happened::LesserRingPassed { element, old, new } => line
+                .text(format!("The lesser ring of {} passed from", element.name()))
+                .person(names, old, None)
+                .text("to")
+                .person(names, new, None)
+                .text("."),
+            Happened::LesserRingLost { element, old } => line
+                .text(format!(
+                    "The lesser ring of {} lay with the dead",
+                    element.name()
+                ))
+                .person(names, old, None)
+                .text(", who left no child."),
             Happened::MasterNamed { by, person } => line
                 .person(names, by, None)
                 .text("named")

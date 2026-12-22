@@ -158,6 +158,7 @@ impl Worldgen {
         self.keep_order();
         let atlas = &mut self.atlas;
         crate::rule::scramble_ring(&mut atlas.people, &atlas.factions, &atlas.settlements);
+        crate::lesser::keep_lesser_rings(&mut atlas.people, &atlas.factions);
         atlas.claim_territory();
     }
 

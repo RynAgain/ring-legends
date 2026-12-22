@@ -13,6 +13,7 @@ mod faith;
 mod ground;
 mod history;
 mod known;
+mod lesser;
 mod ley;
 mod lore;
 mod magic;
@@ -67,6 +68,7 @@ pub use ground::{
 };
 pub use history::{ArtifactAct, Entry, Happened, History, Names, Seg, Subject, plain};
 pub use known::Known;
+pub use lesser::Element;
 pub use ley::{Alignment, LeyNode, alignment, corruption_word, ley_word};
 pub use lore::{
     Arrival, Artifact, Cause, Feat, Goal, GoalKind, Grudge, Holder, Library, Lore, Ruin, War, Work,

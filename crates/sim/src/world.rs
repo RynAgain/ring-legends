@@ -2527,6 +2527,12 @@ impl World {
         h.write(u64::from(self.people.ring_lost));
         h.write(self.people.ring_at.map_or(u64::MAX, u64::from));
         h.write(u64::from(self.people.ring_colony));
+        for r in self.people.lesser_rings {
+            h.write(r.map_or(u64::MAX, u64::from));
+        }
+        for m in self.people.lesser_magic {
+            h.write(m.map_or(u64::MAX, |m| m.hash_word()));
+        }
         for faction in &self.world_map.factions {
             h.write(faction.ruler.map_or(u64::MAX, u64::from));
             h.write(faction.law as u64);

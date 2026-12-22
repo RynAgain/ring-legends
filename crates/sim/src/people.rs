@@ -458,6 +458,14 @@ pub struct Register {
     /// The colony has the ring; `ring` is then the last holder before it.
     #[serde(default)]
     pub ring_colony: bool,
+    /// Who holds each lesser ring of the elements, in [`Element::ALL`]
+    /// order (see 05).
+    #[serde(default)]
+    pub lesser_rings: [Option<PersonId>; 4],
+    /// What each lesser ring does when worn, rolled once when the ring is
+    /// first given and fixed for life, so it goes unchanged to heirs.
+    #[serde(default)]
+    pub lesser_magic: [Option<crate::Magic>; 4],
     /// The order of master wizards (see 05).
     #[serde(default)]
     pub order: crate::WizardOrder,
@@ -487,6 +495,15 @@ impl Register {
             reg.pass_year(&mut rng, &[], &[]);
         }
         reg
+    }
+
+    #[cfg(test)]
+    pub(crate) fn of_people(people: Vec<Person>) -> Register {
+        Register {
+            kids: vec![0; people.len()],
+            people,
+            ..Register::default()
+        }
     }
 
     /// Only the genesis set, and the rng to carry on the lineage with.
@@ -558,7 +575,7 @@ impl Register {
             let odds = if p.demon {
                 0.0
             } else if p.stage(year) == LifeStage::Elder {
-                p.folk.age_death_odds(p.age(year))
+                self.age_death_odds_of(id)
             } else if p.stage(year) == LifeStage::Adult {
                 p.folk.early_death_odds()
             } else {
@@ -643,6 +660,34 @@ impl Register {
         if self.year % MOVES_EVERY == 0 {
             self.note_moves();
         }
+    }
+
+    /// Whether The One keeps the elves from old age: an elven ruler holds
+    /// it. A holder who died this year still counts, because the heir takes
+    /// the ring the same day, so there is no gap between kings when the old
+    /// die off. Once it is lost, or in the colony's hands, or with a ruler
+    /// of another folk, or its holder has been dead for a year with no heir
+    /// seated, it does not.
+    pub fn ring_keeps_elves(&self) -> bool {
+        self.ring.is_some_and(|holder| {
+            let Some(p) = self.people.get(holder as usize) else {
+                return false;
+            };
+            !self.ring_lost
+                && !self.ring_colony
+                && p.folk == Folk::Elf
+                && p.gone.is_none_or(|(year, _)| year >= self.year)
+        })
+    }
+
+    /// Yearly odds that `id` dies of age: the folk's curve, nothing for an
+    /// elf while [`Self::ring_keeps_elves`].
+    pub fn age_death_odds_of(&self, id: PersonId) -> f32 {
+        let p = &self.people[id as usize];
+        if p.folk == Folk::Elf && self.ring_keeps_elves() {
+            return 0.0;
+        }
+        p.folk.age_death_odds(p.age(self.year))
     }
 
     /// Someone from `pool` who may pair with `a`, tried a few at random;
@@ -2030,6 +2075,80 @@ mod tests {
         assert!(close(Folk::Men.early_death_odds(), 0.004));
         assert!(close(Folk::Elf.early_death_odds(), 0.004 * 70.0 / 600.0));
         assert!(close(Folk::Goblin.early_death_odds(), 0.004 * 70.0 / 40.0));
+    }
+
+    #[test]
+    fn elves_past_old_age_do_not_die_of_it_while_an_elf_holds_the_one() {
+        let mut r = Register::of_people(vec![
+            born_at(Folk::Elf, -1000),
+            born_at(Folk::Elf, -1000),
+            born_at(Folk::Men, -80),
+        ]);
+        r.year = 0;
+        assert!(r.age_death_odds_of(1) > 0.0);
+        r.ring = Some(0);
+        assert!(r.ring_keeps_elves());
+        assert_eq!(r.age_death_odds_of(1), 0.0);
+        assert!(r.age_death_odds_of(2) > 0.0, "men still age");
+        let mut rng = Rng::mixed(7);
+        for _ in 0..50 {
+            r.pass_year(&mut rng, &[], &[]);
+        }
+        assert!(r.get(1).alive());
+    }
+
+    #[test]
+    fn old_age_returns_when_no_elf_holds_the_one() {
+        let mut r = Register::of_people(vec![
+            born_at(Folk::Elf, -1000),
+            born_at(Folk::Elf, -1000),
+            born_at(Folk::Men, 0),
+        ]);
+        r.year = 0;
+        r.ring = Some(2);
+        assert!(!r.ring_keeps_elves());
+        assert!(r.age_death_odds_of(1) > 0.0);
+        r.ring = Some(0);
+        r.ring_lost = true;
+        assert!(r.age_death_odds_of(1) > 0.0);
+        r.ring_lost = false;
+        r.ring_colony = true;
+        assert!(r.age_death_odds_of(1) > 0.0);
+        r.ring_colony = false;
+        r.ring = None;
+        assert!(r.age_death_odds_of(1) > 0.0);
+    }
+
+    #[test]
+    fn a_king_dying_leaves_no_gap_for_the_old_to_die_in() {
+        let mut r = Register::of_people(vec![
+            born_at(Folk::Elf, -1000),
+            born_at(Folk::Elf, -1000),
+            born_at(Folk::Elf, -1000),
+        ]);
+        r.year = 0;
+        r.ring = Some(0);
+        r.end(0, Gone::Died);
+        assert!(!r.get(0).alive());
+        assert!(r.ring_keeps_elves());
+        assert_eq!(r.age_death_odds_of(1), 0.0);
+        r.ring = Some(2);
+        assert_eq!(r.age_death_odds_of(1), 0.0);
+        r.year = 1;
+        r.ring = Some(0);
+        assert!(
+            !r.ring_keeps_elves(),
+            "a holder long dead with no heir keeps nothing"
+        );
+    }
+
+    #[test]
+    fn elves_can_still_die_other_ways_while_the_one_is_held() {
+        let mut r = Register::of_people(vec![born_at(Folk::Elf, -1000), born_at(Folk::Elf, -1000)]);
+        r.year = 0;
+        r.ring = Some(0);
+        r.end(1, Gone::Died);
+        assert!(!r.get(1).alive());
     }
 
     #[test]

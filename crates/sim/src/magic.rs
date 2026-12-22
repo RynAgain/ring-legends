@@ -126,7 +126,7 @@ pub const TRAITS: [TraitDef; 12] = [
 ];
 
 /// An index into [`TRAITS`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct TraitId(pub u8);
 
 impl TraitId {
@@ -136,7 +136,7 @@ impl TraitId {
 }
 
 /// The magic in one item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Magic {
     /// Material, craft and arcane tiers at the forging, in that order.
     pub tiers: [u8; 3],

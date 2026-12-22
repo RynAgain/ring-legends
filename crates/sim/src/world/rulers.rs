@@ -30,6 +30,7 @@ impl World {
         self.note_seated(&done);
         let map = &self.world_map;
         crate::rule::scramble_ring(&mut self.people, &map.factions, &map.settlements);
+        crate::lesser::keep_lesser_rings(&mut self.people, &map.factions);
         for s in done {
             self.events.push(Event::RulerSucceeded {
                 faction: s.faction,

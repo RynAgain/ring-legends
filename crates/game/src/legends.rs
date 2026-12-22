@@ -113,6 +113,9 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::RingRecovered { .. }
         | Happened::RingRumour { .. }
         | Happened::RingAnswered { .. }
+        | Happened::LesserRingGiven { .. }
+        | Happened::LesserRingPassed { .. }
+        | Happened::LesserRingLost { .. }
         | Happened::MasterNamed { .. }
         | Happened::OrderFounded { .. }
         | Happened::KeeperNamed { .. }
