@@ -1,8 +1,18 @@
 name: Release
 
+# A v* tag on main is a stable release. The beta workflow calls this with
+# a v<version>-beta.<n> tag for each push to gate/integrate.
 on:
   push:
     tags: ["v*"]
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
@@ -15,10 +25,13 @@ jobs:
       - name: Tag matches Cargo.toml version
         run: |
           want="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          if [ "$want" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $want"
-            exit 1
-          fi
+          case "$TAG" in
+            "$want" | "$want"-beta.*) ;;
+            *)
+              echo "Tag $TAG does not match Cargo.toml version $want"
+              exit 1
+              ;;
+          esac
 
   build:
     needs: check
@@ -58,7 +71,7 @@ jobs:
       - name: Stage
         shell: bash
         run: |
-          dir="ring-legends-${GITHUB_REF_NAME}-${{ matrix.name }}"
+          dir="ring-legends-${TAG}-${{ matrix.name }}"
           mkdir "$dir"
           cp "target/release/${{ matrix.exe }}" LICENSE CREDITS.md README.md licenses/FiraMono-OFL.txt "$dir/"
           echo "DIR=$dir" >> "$GITHUB_ENV"
@@ -82,4 +95,19 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" ring-legends-*.zip --repo "$GITHUB_REPOSITORY" --title "Ring Legends $GITHUB_REF_NAME" --generate-notes --prerelease
+        run: |
+          case "$TAG" in
+            *-beta.*) kind=(--prerelease --title "Ring Legends $TAG (beta)") ;;
+            *) kind=(--latest --title "Ring Legends $TAG") ;;
+          esac
+          gh release create "$TAG" ring-legends-*.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes "${kind[@]}"
+      - name: Keep the three newest betas
+        if: contains(env.TAG, '-beta.')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | contains("-beta."))] | sort_by(.createdAt) | reverse | .[3:] | .[].tagName' |
+            while read -r old; do
+              gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            done
