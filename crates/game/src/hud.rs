@@ -2039,8 +2039,11 @@ mod tests {
     #[test]
     fn water_says_how_deep_it_is() {
         let mut w = pond();
-        assert_eq!(words(&w, Pos::new(0, 0, 4)).as_deref(), Some("2 levels deep"));
-        assert_eq!(words(&w, Pos::new(0, 0, 3)).as_deref(), Some("1 level deep"));
+        assert_eq!(
+            words(&w, Pos::new(0, 0, 4)).as_deref(),
+            Some("2 levels deep")
+        );
+        assert_eq!(words(&w, Pos::new(0, 0, 3)), None, "not seen yet");
         let dry = Pos::new(6, 0, 5);
         assert_eq!(words(&w, dry), None);
         w.submit(Command::PourWater {

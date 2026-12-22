@@ -4835,10 +4835,37 @@ mod tests {
     /// frame as they walk, and closing the card stops it.
     #[test]
     fn follow_keeps_the_camera_on_the_citizen_as_they_move() {
-        let mut sim = new_sim(1, AREA);
+        let mut sim = world_sim();
         let mut view = test_view();
         view.act(Action::ToggleFollow);
         assert!(!view.follow, "nobody to follow");
+        let mut map = sim::Map::new(
+            1,
+            1,
+            1,
+            sim::Tile::new(sim::material::STONE, sim::Shape::Wall),
+        );
+        for x in 0..6 {
+            map.set(
+                Pos::new(x, 0, 5),
+                sim::Tile::new(sim::material::STONE, sim::Shape::Floor),
+            );
+        }
+        map.reveal_from([Pos::new(0, 0, 5)]);
+        sim.world = World::new(map);
+        sim.world.submit(Command::SpawnCitizen {
+            at: Pos::new(0, 0, 5),
+        });
+        sim.world.submit(Command::Designate {
+            area: Area::single(Pos::new(6, 0, 5)),
+            order: sim::DigOrder::new(sim::DigKind::Floor),
+        });
+        sim.world.submit(Command::AddItem {
+            at: Pos::new(5, 0, 5),
+            kind: sim::ItemKind::Pick,
+            material: sim::material::STONE,
+        });
+        sim.world.apply_pending();
         let id = sim.world.citizens().iter().next().unwrap().0;
         dispatch(&mut view, &mut sim, Action::SelectCitizen(id));
         view.look_at = None;
@@ -4847,7 +4874,7 @@ mod tests {
         assert!(view.active(Action::ToggleFollow));
         let start = sim.world.citizens().get(id).unwrap().pos;
         let mut moved = false;
-        for _ in 0..400 {
+        for _ in 0..2_000 {
             sim.world.step();
             view.keep_on_followed(&sim.world);
             let now = sim.world.citizens().get(id).unwrap().pos;
