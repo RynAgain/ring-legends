@@ -880,6 +880,26 @@ mod auto_parts {
     }
 
     #[test]
+    fn layout_plans_one_hospital_for_a_colony_of_twelve() {
+        let w = only(AutoPart::Layout, 3, 12);
+        let hospitals: Vec<_> = w
+            .auto_log()
+            .filter(|d| d.part == AutoPart::Layout && d.label.starts_with("Hospital"))
+            .collect();
+        assert_eq!(
+            hospitals.len(),
+            1,
+            "{:?}",
+            w.auto_log().map(|d| &d.label).collect::<Vec<_>>()
+        );
+        assert!(
+            w.zones()
+                .iter()
+                .any(|(_, z)| z.kind == sim::ZoneKind::Hospital)
+        );
+    }
+
+    #[test]
     fn machines_with_nothing_built_say_nothing() {
         let w = only(AutoPart::Machines, 3, 20);
         assert_eq!(w.auto_log().count(), 0);

@@ -54,6 +54,9 @@ const FAMILY_SUITE: &str = include_str!("../../../../assets/stamps/family-suite.
 const DINING_HALL: &str = include_str!("../../../../assets/stamps/dining-hall.txt");
 const WORKSHOP_BAY: &str = include_str!("../../../../assets/stamps/workshop-bay.txt");
 const STORE_ROOM: &str = include_str!("../../../../assets/stamps/store-room.txt");
+const HOSPITAL: &str = include_str!("../../../../assets/stamps/hospital.txt");
+/// Citizens from which a colony wants a hospital before anyone is hurt.
+const HOSPITAL_FROM: usize = 5;
 
 fn stamp(text: &str) -> Stamp {
     Stamp::from_text(text).expect("starter stamps are valid")
@@ -360,6 +363,13 @@ pub(super) fn plan_rooms(world: &World, cfg: &PartCfg, only: Option<RoomFor>) ->
         let text = if short >= 2 { FAMILY_SUITE } else { BEDROOM };
         wants.push((RoomFor::Beds, stamp(text), format!("{short} beds short")));
     }
+    // The wounded only rest and heal in a hospital bed; without one they
+    // bleed out in a bed or on the floor. Not a fix's room, so only a pass.
+    if only.is_none()
+        && let Some(why) = world.hospital_wanted()
+    {
+        wants.push((RoomFor::Beds, stamp(HOSPITAL), why));
+    }
     let seats = report.seats.have.unwrap_or(0);
     if seats < report.seats.peak_eaters {
         let short = report.seats.peak_eaters - seats;
@@ -415,6 +425,30 @@ pub(super) fn plan_rooms(world: &World, cfg: &PartCfg, only: Option<RoomFor>) ->
 }
 
 impl World {
+    /// Why the colony wants a hospital, if it has no hospital zone yet and
+    /// someone needs care or it has [`HOSPITAL_FROM`] citizens.
+    fn hospital_wanted(&self) -> Option<String> {
+        if self
+            .zones
+            .iter()
+            .any(|(_, z)| z.kind == crate::ZoneKind::Hospital)
+        {
+            return None;
+        }
+        let hurt = self
+            .citizens
+            .iter()
+            .filter(|(_, c)| c.body.needs_care())
+            .count();
+        if hurt > 0 {
+            Some(format!("{hurt} hurt and no hospital"))
+        } else if self.citizens.len() >= HOSPITAL_FROM {
+            Some("No hospital for the wounded".to_string())
+        } else {
+            None
+        }
+    }
+
     /// Whether the colony has a `kind` bench, built or planned.
     fn has_bench(&self, kind: WorkshopKind) -> bool {
         let piece = Piece::Furniture(Furniture::Workshop(kind));

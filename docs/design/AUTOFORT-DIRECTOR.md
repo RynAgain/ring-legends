@@ -35,6 +35,9 @@ The phase, the day it began and the reason in words are saved and in the state h
 ## Favour
 Where a kind of room goes: Surface (the surface level first), Dug-in (levels under it first) or Mixed (nearest the core, as before). Set per room kind: Bedrooms Dug-in, Dining halls Mixed, Workshops Surface (near the way in), Stores Mixed. The setting only orders the levels searched; the rings still grow outward on each level, nearest first. Levels the colony has dug count even before anyone stands on them. While the phase is Found everything reads Surface. If Bedrooms are Dug-in and the colony has no level under the surface, Dig opens one (stairs down) outside the 120-free-tiles rule. The player sets Favour with three buttons per room kind.
 
+## Hospital
+Layout plans the Hospital stamp (7 x 5, 6 beds in a Hospital zone) when the colony has no Hospital zone and someone needs care or it has 5 citizens or more. The wounded only rest and heal in a hospital bed, so without one they bleed out. It goes in the day's one room like beds, seats, bays and stores, waits 3 days like them, and is not a Needs panel fix.
+
 ## Defence part
 | Level | What it does |
 |---|---|
