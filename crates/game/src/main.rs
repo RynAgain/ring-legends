@@ -1870,10 +1870,10 @@ mod tests {
         view.act(Action::Pick(Tool::Zone(None)));
         assert!(view.shown(&world, Action::CycleHousing));
 
-        let labor = Action::ToggleLabor(Labors::MINING);
-        assert!(!view.shown(&world, labor));
+        let doctor = Action::ToggleDoctor;
+        assert!(!view.shown(&world, doctor));
         view.selected = world.citizens().iter().next().map(|(id, _)| id);
-        assert!(view.shown(&world, labor));
+        assert!(view.shown(&world, doctor));
 
         view.act(Action::Category(Category::Zones));
         assert_eq!(view.category, None);
@@ -1908,8 +1908,8 @@ mod tests {
         let born = sim.world.people().get(c.person.unwrap()).born;
         view.selected = Some(id);
         let label = |sim: &Sim, labor| labor_label(&sim.world, id, labor).unwrap();
-        assert_eq!(label(&sim, Labors::MINING), "[x] Mining");
-        assert_eq!(label(&sim, Labors::HUNTING), "[ ] Hunting");
+        assert_eq!(label(&sim, Labors::MINING), "Mining 4");
+        assert_eq!(label(&sim, Labors::HUNTING), "Hunting off");
         let mut people = sim.world.people().clone();
         people.year = born + sim::Folk::Men.hauling_age();
         sim.world.set_people(people.clone());
@@ -1919,7 +1919,7 @@ mod tests {
             "{info}"
         );
         assert_eq!(label(&sim, Labors::MINING), "Mining (young)");
-        assert_eq!(label(&sim, Labors::HAULING), "[x] Hauling");
+        assert_eq!(label(&sim, Labors::HAULING), "Hauling 4");
         assert_eq!(label(&sim, Labors::FARMING), "Farming (young)");
         people.year = born;
         sim.world.set_people(people);
@@ -2855,28 +2855,53 @@ mod tests {
     }
 
     #[test]
-    fn labor_buttons_flip_the_selected_citizens_labor() {
+    fn a_labor_on_the_card_steps_through_off_and_the_seven_priorities() {
         let mut sim = new_sim(1, AREA);
-        let mut view = test_view();
-        let toggle = Action::ToggleLabor(Labors::HAULING);
-        assert_eq!(view.world_command(toggle, &sim.world), None);
         let id = sim.world.citizens().iter().next().unwrap().0;
-        view.selected = Some(id);
-        let command = view.world_command(toggle, &sim.world).unwrap();
-        assert_eq!(
-            command,
-            Command::SetLabors {
-                citizen: id,
-                labors: Labors::default().toggle(Labors::HAULING)
-            }
-        );
-        sim.world.submit(command);
+        let labor = Labors::HUNTING;
+        let level = |sim: &Sim| {
+            let c = sim.world.citizens().get(id).unwrap();
+            c.labors.contains(labor).then(|| c.priority(labor).level())
+        };
+        let mut seen = vec![level(&sim)];
+        for _ in 0..8 {
+            let command = work_cell_command(&sim.world, id, labor).unwrap();
+            sim.world.submit(command);
+            sim.world.apply_pending();
+            seen.push(level(&sim));
+        }
+        let mut want = vec![None];
+        want.extend((1..=7).map(Some));
+        want.push(None);
+        assert_eq!(seen, want, "off, 1 to 7, off");
+        let lower = work_cell_lower_command(&sim.world, id, labor).unwrap();
+        sim.world.submit(lower);
         sim.world.apply_pending();
-        assert_eq!(
-            sim.world.citizens().get(id).unwrap().labors,
-            Labors::default().toggle(Labors::HAULING)
-        );
-        assert_eq!(view.world_command(Action::PriorityUp, &sim.world), None);
+        assert_eq!(level(&sim), Some(7), "right click on off goes to 7");
+    }
+
+    #[test]
+    fn a_priority_set_by_hand_stays_when_the_citizens_role_is_applied() {
+        let mut sim = new_sim(1, AREA);
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        let role = *sim.world.roles().keys().next().expect("starter roles");
+        sim.world.submit(Command::AddCitizenRole {
+            citizens: vec![id],
+            role,
+        });
+        sim.world.apply_pending();
+        sim.world.submit(Command::SetLaborPriority {
+            citizen: id,
+            labor: Labors::HAULING,
+            priority: Priority::new(2),
+        });
+        sim.world.apply_pending();
+        for _ in 0..50 {
+            sim.world.step();
+        }
+        let c = sim.world.citizens().get(id).unwrap();
+        assert!(c.labors.contains(Labors::HAULING));
+        assert_eq!(c.priority(Labors::HAULING).level(), 2);
     }
 
     #[test]
@@ -4315,7 +4340,7 @@ mod tests {
         assert!(
             work.iter()
                 .flatten()
-                .any(|c| matches!(c.0, Some(Action::ToggleLabor(_))))
+                .any(|c| matches!(c.0, Some(Action::WorkCell(..))))
         );
         view.card_tab = ui::inspector::CardTab::Magic;
         assert!(!rows(&view).is_empty());

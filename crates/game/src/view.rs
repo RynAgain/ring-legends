@@ -536,8 +536,7 @@ impl View {
                 self.rebinding = None;
                 self.keep_keys();
             }
-            Action::ToggleLabor(_)
-            | Action::ToggleDoctor
+            Action::ToggleDoctor
             | Action::WearRing
             | Action::WorkCell(..)
             | Action::WorkCellLower(..)
@@ -668,11 +667,6 @@ impl View {
                         town,
                         treaty: self.offer,
                     })
-            }
-            Action::ToggleLabor(labor) => {
-                let citizen = self.selected?;
-                let labors = world.citizens().get(citizen)?.labors.toggle(labor);
-                Some(Command::SetLabors { citizen, labors })
             }
             Action::ToggleDoctor => {
                 let citizen = self.selected?;
@@ -1149,7 +1143,7 @@ impl View {
             Action::CycleHousing => {
                 matches!(tool, Tool::Zone(_)) || self.category == Some(Category::Zones)
             }
-            Action::ToggleLabor(_) | Action::ToggleDoctor => self
+            Action::ToggleDoctor => self
                 .selected
                 .is_some_and(|id| world.citizens().contains(id)),
             Action::WearRing => self.selected.is_some_and(|id| {
@@ -1246,7 +1240,6 @@ impl View {
             | Action::OpenMaterials
             | Action::WellUp
             | Action::WellDown
-            | Action::ToggleLabor(_)
             | Action::ToggleDoctor
             | Action::WearRing
             | Action::WorkCell(..)

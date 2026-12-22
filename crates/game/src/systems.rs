@@ -1495,9 +1495,6 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::Edit(Field::StampName)
         | Action::Edit(Field::StampRename)
         | Action::LevelDown => return None,
-        Action::ToggleLabor(labor) => view
-            .selected
-            .and_then(|id| labor_label(&sim.world, id, labor))?,
         Action::ToggleDoctor => {
             let c = view.selected.and_then(|id| sim.world.citizens().get(id))?;
             format!("[{}] Doctor", if c.doctor { "x" } else { " " })

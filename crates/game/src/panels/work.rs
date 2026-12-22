@@ -4,17 +4,17 @@ use super::*;
 use crate::render::icons::Icon;
 use crate::ui::{Block, Cell, Page, Row, Tone, widgets};
 
-/// A labor toggle on the citizen card: "[x] Mining", "[ ] Mining", or
-/// "Mining (too young)".
+/// A labor on the citizen card with its priority: "Mining 1" (1 is done
+/// first, 7 last), "Mining off", or "Mining (young)".
 pub(crate) fn labor_label(world: &World, id: CitizenId, labor: Labors) -> Option<String> {
     let c = world.citizens().get(id)?;
     let name = LABORS.iter().find(|(l, _)| *l == labor).map_or("", |l| l.1);
     Some(if !world.allowed_labors(id).contains(labor) {
         format!("{name} (young)")
     } else if c.labors.contains(labor) {
-        format!("[x] {name}")
+        format!("{name} {}", c.priority(labor).level())
     } else {
-        format!("[ ] {name}")
+        format!("{name} off")
     })
 }
 

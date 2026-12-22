@@ -1251,7 +1251,7 @@ pub(crate) fn button_width(action: Action, label: &str) -> f32 {
         Action::WealthMeter => 330.0,
         Action::MoreShops => 90.0,
         Action::Edit(Field::BuildFind) => 190.0,
-        Action::ToggleLabor(_) | Action::ToggleDoctor | Action::WearRing => 176.0,
+        Action::ToggleDoctor | Action::WearRing => 176.0,
         Action::QuickSave
         | Action::QuickLoad
         | Action::Panel(Panel::Settings)

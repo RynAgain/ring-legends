@@ -209,12 +209,14 @@ fn work_tab(blocks: &mut Vec<Block>, sim: &Sim, view: &View, card: &hud::Card) {
     let Some(id) = view.selected else {
         return;
     };
-    blocks.push(Block::Section("Labors".into()));
+    blocks.push(Block::Section("Labors (priority 1 first, 7 last)".into()));
     let cells: Vec<Cell> = LABORS
         .iter()
         .filter_map(|&(labor, _)| {
             let label = labor_label(&sim.world, id, labor)?;
-            Some(Cell::new(Some(Action::ToggleLabor(labor)), label))
+            let mut cell = Cell::new(Some(Action::WorkCell(id, labor)), label);
+            cell.alt = Some(Action::WorkCellLower(id, labor));
+            Some(cell)
         })
         .collect();
     let rows = cells

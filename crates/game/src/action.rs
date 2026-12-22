@@ -331,8 +331,6 @@ pub(crate) enum Action {
     ToggleOtherPlans,
     /// Clears the citizen list's find text.
     ClearFilter,
-    /// Turns a labor on or off for the selected citizen.
-    ToggleLabor(Labors),
     /// Makes the selected citizen a doctor, or not.
     ToggleDoctor,
     /// The selected citizen puts on The One, or takes it off.
