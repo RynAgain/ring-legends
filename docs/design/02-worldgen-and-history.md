@@ -70,6 +70,7 @@ Event kinds for v1: birth, death, battle, siege, founding, ruin, artifact create
 ## How history reaches the player
 
 - **Legends view in-game.** Timeline, map overlay, figure pages and family trees. No external tool needed.
+- **The history map shows where things are.** The map beside the history viewer marks, for the page open, what it is about with a red box (a town, a person's home town, the town that holds or keeps an artifact, a beast's lair, a realm's seat) and every known place named by the rows on screen with a small yellow cross, over the ruins in orange. It moves as the list scrolls. Pages whose subject has no place (a lost artifact, the road, the colony, a book) get only the crosses, and the map is left out when nothing is marked. Which regions are marked is `legends::regions_to_mark`; it never marks a place the reader does not know.
 - **Arrivals carry history.** Migrants, traders and raiders are real figures with pasts and grudges.
 - **Places carry history.** Ruins contain the items, books and bodies their history says they should.
 - **Knowledge is gated.** The player only sees what their people know. Books, rumours and explorers reveal more (see 04). This turns history into something to discover, not a wiki.

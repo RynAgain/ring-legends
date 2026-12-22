@@ -456,14 +456,6 @@ impl State {
         row
     }
 
-    /// The place whose page is open, which gets a map beside it.
-    pub fn map_place(&self) -> Option<SettlementId> {
-        match self.page() {
-            Page::Of(Subject::Place(p)) => Some(p),
-            _ => None,
-        }
-    }
-
     /// Every row on screen: the buttons, the page's head, a screenful of
     /// its list and how far down that is.
     pub fn rows(&self, names: &Names, colony: bool) -> Vec<Row> {
@@ -1195,8 +1187,87 @@ fn put(rgba: &mut [u8], size: u32, x: i64, y: i64, color: [u8; 3]) {
     }
 }
 
-/// The map with the known ruins in orange and a red box round `place`.
-pub fn marked_map(names: &Names, colony: bool, mut rgba: Vec<u8>, place: SettlementId) -> Vec<u8> {
+/// How a region is marked on the map.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Spot {
+    /// What the page is about: a red box.
+    Here,
+    /// A place a row on the page names: a yellow cross.
+    Named,
+}
+
+/// A region the history map marks, as its map cell.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Mark {
+    pub at: (u32, u32),
+    pub spot: Spot,
+}
+
+const NAMED_MARK: [u8; 3] = [255, 230, 60];
+
+fn mark_place(names: &Names, p: SettlementId, spot: Spot) -> Mark {
+    let s = &names.settlements[usize::from(p)];
+    Mark {
+        at: (s.x, s.y),
+        spot,
+    }
+}
+
+/// The regions to mark for `page`, given the `rows` on screen: where the
+/// page's own subject is (a town, a person's home town, an artifact's
+/// holder, a beast's lair, a realm's seat) and every known place the rows
+/// link to. A region named both ways is marked as the subject.
+pub fn regions_to_mark(page: Page, rows: &[Row], names: &Names, known: &Known) -> Vec<Mark> {
+    let lore = &names.people.lore;
+    let town = |home: Home| match home {
+        Home::Town(t) => Some(t),
+        _ => None,
+    };
+    let here: Vec<Mark> = match page {
+        Page::Of(Subject::Place(p)) => vec![mark_place(names, p, Spot::Here)],
+        Page::Of(Subject::Person(id)) => town(names.people.get(id).home)
+            .map(|t| mark_place(names, t, Spot::Here))
+            .into_iter()
+            .collect(),
+        Page::Of(Subject::Artifact(id)) => match lore.artifacts[usize::from(id)].holder {
+            Holder::Place(p) => Some(p),
+            Holder::Person(who) => town(names.people.get(who).home),
+            Holder::Lost | Holder::Colony => None,
+        }
+        .map(|t| mark_place(names, t, Spot::Here))
+        .into_iter()
+        .collect(),
+        Page::Of(Subject::Beast(id)) => {
+            let b = &lore.beasts[usize::from(id)];
+            vec![Mark {
+                at: b.lair,
+                spot: Spot::Here,
+            }]
+        }
+        Page::Of(Subject::Realm(f)) => names.factions[usize::from(f)]
+            .towns
+            .first()
+            .map(|&t| mark_place(names, t, Spot::Here))
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    };
+    let mut marks = here;
+    for cell in rows.iter().flatten() {
+        if let Some(Act::Go(Page::Of(Subject::Place(p)))) = cell.act
+            && known.place(p)
+        {
+            let mark = mark_place(names, p, Spot::Named);
+            if !marks.iter().any(|m| m.at == mark.at) {
+                marks.push(mark);
+            }
+        }
+    }
+    marks
+}
+
+/// The map with the known ruins in orange and `marks` on it.
+pub fn marked_map(names: &Names, colony: bool, mut rgba: Vec<u8>, marks: &[Mark]) -> Vec<u8> {
     let known = Known::of(names, colony);
     let size = (rgba.len() as f64 / 4.0).sqrt() as u32;
     for ruin in &names.people.lore.ruins {
@@ -1205,11 +1276,18 @@ pub fn marked_map(names: &Names, colony: bool, mut rgba: Vec<u8>, place: Settlem
             put(&mut rgba, size, s.x.into(), s.y.into(), RUIN_MARK);
         }
     }
-    let at = &names.settlements[usize::from(place)];
-    let (x, y) = (i64::from(at.x), i64::from(at.y));
-    for d in -3..=3 {
-        for (dx, dy) in [(d, -3), (d, 3), (-3, d), (3, d)] {
-            put(&mut rgba, size, x + dx, y + dy, PLACE_MARK);
+    for mark in marks.iter().filter(|m| m.spot == Spot::Named) {
+        let (x, y) = (i64::from(mark.at.0), i64::from(mark.at.1));
+        for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
+            put(&mut rgba, size, x + dx, y + dy, NAMED_MARK);
+        }
+    }
+    for mark in marks.iter().filter(|m| m.spot == Spot::Here) {
+        let (x, y) = (i64::from(mark.at.0), i64::from(mark.at.1));
+        for d in -3..=3 {
+            for (dx, dy) in [(d, -3), (d, 3), (-3, d), (3, d)] {
+                put(&mut rgba, size, x + dx, y + dy, PLACE_MARK);
+            }
         }
     }
     rgba
@@ -1266,30 +1344,48 @@ pub fn show_pane(
     node.display = Display::Flex;
 }
 
-/// Keeps the colony's map pane showing the open place page.
+/// Keeps the colony's map pane showing what the open history page is about.
 fn play_pane(
     sim: Res<crate::Sim>,
     view: Res<crate::View>,
     mut images: ResMut<Assets<Image>>,
     mut pane: Query<(&mut ImageNode, &mut Node), With<MapPane>>,
-    mut shown: Local<(Option<SettlementId>, u64)>,
+    mut shown: Local<Option<(State, usize, i32)>>,
 ) {
     let Ok((mut image, mut node)) = pane.single_mut() else {
         return;
     };
-    let open = (view.panel == Some(crate::Panel::History) && view.site_page.is_none())
-        .then(|| view.legends.map_place())
-        .flatten();
-    let now = (open, sim.world.world_map().roads.len() as u64);
-    if *shown == now && (open.is_some() == (node.display != Display::None)) {
+    let open = view.panel == Some(crate::Panel::History) && view.site_page.is_none();
+    if !open {
+        if shown.take().is_some() {
+            show_pane(&mut images, &mut image, &mut node, None);
+        }
         return;
     }
-    *shown = now;
-    let pixels = open.map(|place| {
-        let names = names_of_world(&sim.world);
-        marked_map(&names, true, travel_pixels(sim.world.world_map()), place)
-    });
+    let names = names_of_world(&sim.world);
+    let now = (
+        view.legends.clone(),
+        sim.world.world_map().roads.len(),
+        names.people.year,
+    );
+    if shown.as_ref() == Some(&now) {
+        return;
+    }
+    *shown = Some(now);
+    let pixels = page_map(
+        &names,
+        true,
+        &view.legends,
+        travel_pixels(sim.world.world_map()),
+    );
     show_pane(&mut images, &mut image, &mut node, pixels);
+}
+
+/// The map for the page the reader is on, or none when it marks nothing.
+fn page_map(names: &Names, colony: bool, state: &State, base: Vec<u8>) -> Option<Vec<u8>> {
+    let rows = state.rows(names, colony);
+    let marks = regions_to_mark(state.page(), &rows, names, &Known::of(names, colony));
+    (!marks.is_empty()).then(|| marked_map(names, colony, base, &marks))
 }
 
 /// A saved world being read from the title screen.
@@ -1378,7 +1474,7 @@ fn read(
     mut shelf: Query<(Entity, &mut Scroll), With<Shelf>>,
     mut shown: Local<Vec<Row>>,
     mut last: Local<usize>,
-    mut mapped: Local<Option<SettlementId>>,
+    mut mapped: Local<Option<State>>,
     mut images: ResMut<Assets<Image>>,
     mut pane: Query<(&mut ImageNode, &mut Node), With<MapPane>>,
     mut next: ResMut<NextState<Screen>>,
@@ -1425,20 +1521,14 @@ fn read(
         return;
     };
     sync(&mut bar, &mut reading.state, &names, false, &mut last);
-    let place = reading.state.map_place();
-    if let (Some(place), true) = (place, *mapped != place) {
-        if let Ok((mut image, mut node)) = pane.single_mut() {
-            let base = crate::newworld::preview_settled(&reading.atlas);
-            let pixels = marked_map(&names, false, base, place);
-            show_pane(&mut images, &mut image, &mut node, Some(pixels));
-        }
-    } else if place.is_none()
-        && mapped.is_some()
+    if mapped.as_ref() != Some(&reading.state)
         && let Ok((mut image, mut node)) = pane.single_mut()
     {
-        show_pane(&mut images, &mut image, &mut node, None);
+        let base = crate::newworld::preview_settled(&reading.atlas);
+        let pixels = page_map(&names, false, &reading.state, base);
+        *mapped = Some(reading.state.clone());
+        show_pane(&mut images, &mut image, &mut node, pixels);
     }
-    *mapped = place;
     let rows = reading.state.rows(&names, false);
     if *shown != rows {
         draw(&mut commands, shelf, &rows);
@@ -1756,6 +1846,114 @@ mod tests {
         assert_eq!(state.page(), Page::Years);
         state.apply(Act::Back, &names, false);
         assert_eq!(state.page(), Page::Years, "back from the first page stays");
+    }
+
+    #[test]
+    fn the_map_marks_the_subject_of_the_page_and_the_places_its_rows_name() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let known = Known::of(&names, false);
+        let at = |p: SettlementId| {
+            let s = &names.settlements[usize::from(p)];
+            (s.x, s.y)
+        };
+        let marks = |page| {
+            let mut state = State::default();
+            state.apply(Act::Go(page), &names, false);
+            regions_to_mark(page, &state.rows(&names, false), &names, &known)
+        };
+        let here = |marks: &[Mark]| -> Vec<(u32, u32)> {
+            marks
+                .iter()
+                .filter(|m| m.spot == Spot::Here)
+                .map(|m| m.at)
+                .collect()
+        };
+
+        let years = marks(Page::Years);
+        assert!(!years.is_empty(), "the first rows name towns");
+        assert!(years.iter().all(|m| m.spot == Spot::Named));
+
+        let town = (0..names.settlements.len() as SettlementId)
+            .find(|&p| names.people.living_at(Home::Town(p)) > 0)
+            .unwrap();
+        assert_eq!(here(&marks(Page::Of(Subject::Place(town)))), [at(town)]);
+
+        let lives = (0..names.people.len() as sim::PersonId)
+            .find_map(|id| match names.people.get(id).home {
+                Home::Town(t) => Some((id, t)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            here(&marks(Page::Of(Subject::Person(lives.0)))),
+            [at(lives.1)]
+        );
+
+        let lore = &names.people.lore;
+        if !lore.beasts.is_empty() {
+            assert_eq!(
+                here(&marks(Page::Of(Subject::Beast(0)))),
+                [lore.beasts[0].lair]
+            );
+        }
+        let kept = lore
+            .artifacts
+            .iter()
+            .position(|a| matches!(a.holder, Holder::Place(_)));
+        if let Some(i) = kept {
+            let Holder::Place(p) = lore.artifacts[i].holder else {
+                unreachable!()
+            };
+            assert_eq!(here(&marks(Page::Of(Subject::Artifact(i as u16)))), [at(p)]);
+        }
+    }
+
+    #[test]
+    fn a_region_named_and_subject_is_marked_once_as_the_subject() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let known = Known::of(&names, false);
+        let page = Page::Of(Subject::Place(0));
+        let rows = vec![vec![place_link(&names, 0)]];
+        let marks = regions_to_mark(page, &rows, &names, &known);
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].spot, Spot::Here);
+    }
+
+    #[test]
+    fn the_map_leaves_out_places_the_colony_does_not_know() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let known = Known::of(&names, true);
+        let unknown = (0..names.settlements.len() as SettlementId)
+            .find(|&p| !known.place(p))
+            .expect("the colony knows few towns");
+        let rows = vec![vec![place_link(&names, unknown)]];
+        assert!(regions_to_mark(Page::Years, &rows, &names, &known).is_empty());
+    }
+
+    #[test]
+    fn marking_the_map_paints_the_box_and_the_crosses() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let size = 65u32;
+        let base = vec![0u8; (size * size * 4) as usize];
+        let marks = [
+            Mark {
+                at: (20, 20),
+                spot: Spot::Here,
+            },
+            Mark {
+                at: (40, 40),
+                spot: Spot::Named,
+            },
+        ];
+        let out = marked_map(&names, false, base, &marks);
+        let px = |x: usize, y: usize| out[(y * size as usize + x) * 4..][..3].to_vec();
+        assert_eq!(px(17, 20), PLACE_MARK);
+        assert_eq!(px(40, 40), NAMED_MARK);
+        assert_eq!(px(41, 40), NAMED_MARK);
     }
 
     #[test]
