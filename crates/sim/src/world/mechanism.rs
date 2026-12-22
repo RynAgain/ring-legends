@@ -501,7 +501,7 @@ impl World {
             MechKind::Lever => Mech::Lever(Lever::default()),
             MechKind::PlumbPipe => Mech::PlumbPipe,
             MechKind::Floodgate => Mech::Floodgate(Gate::default()),
-            MechKind::Grate => Mech::Grate(Gate::default()),
+            MechKind::Grate => Mech::Grate(Gate { shut: true }),
             MechKind::Door => Mech::Door(Gate::default()),
             MechKind::Hatch => Mech::Hatch(Gate::default()),
             MechKind::Trap
@@ -533,7 +533,11 @@ impl World {
                 })
             }
         };
+        let grate = matches!(mech, Mech::Grate(_));
         self.mechs.insert(p, mech);
+        if grate {
+            self.bar_tile(p, true);
+        }
         self.fluid.plumb_stale = true;
         self.rooms_version += 1;
     }
@@ -580,7 +584,7 @@ impl World {
         let drives = matches!(
             self.mechs.get(&target),
             Some(Mech::Bridge(_) | Mech::Trap(_) | Mech::Piston(_))
-                | Some(Mech::Floodgate(_) | Mech::Grate(_) | Mech::Door(_) | Mech::Hatch(_))
+                | Some(Mech::Floodgate(_) | Mech::Door(_) | Mech::Hatch(_))
         );
         if let Some(links) = self.mechs.get_mut(&source).and_then(Mech::links_mut)
             && (drives || !on)
@@ -1641,5 +1645,22 @@ mod tests {
                 .is_some_and(|p| p.material == crate::material::CARCASS),
             "its carcass drops on the trap"
         );
+    }
+
+    #[test]
+    fn a_save_from_when_a_grate_could_be_open_loads_shut() {
+        let mut w = scene(0, 0);
+        let at = Pos::new(M + 3, M, Z);
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(at),
+            kind: MechKind::Grate,
+        });
+        w.apply_pending();
+        assert!(w.barred(at));
+        let tile = w.map.get(at).unwrap();
+        w.map.set(at, tile.with_blocked(false));
+        assert!(!w.barred(at), "as an old save held it");
+        let loaded = World::load_bytes(&w.save_bytes()).expect("loads");
+        assert!(loaded.barred(at), "loads shut");
     }
 }

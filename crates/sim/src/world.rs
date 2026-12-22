@@ -988,6 +988,21 @@ impl World {
     /// Restores what a save leaves out, which all follows from the map.
     pub(crate) fn rebuild_scratch(&mut self) {
         self.search = Search::new(self.map.volume());
+        // A grate is always barred; a save from when it could be open
+        // loads shut.
+        let open: Vec<Pos> = self
+            .mechs
+            .iter()
+            .filter(|(p, m)| {
+                matches!(m, Mech::Grate(_)) && self.map.get(**p).is_some_and(|t| !t.blocked())
+            })
+            .map(|(&p, _)| p)
+            .collect();
+        for p in open {
+            if let Some(t) = self.map.get(p) {
+                self.map.set(p, t.with_blocked(true));
+            }
+        }
         self.reach = Reach::new(&self.map);
         self.water = water::Water::default();
         // A loaded world reads its supply now, as the saved one had read

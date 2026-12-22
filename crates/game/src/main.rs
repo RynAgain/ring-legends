@@ -3473,6 +3473,31 @@ mod tests {
     }
 
     #[test]
+    fn the_grate_is_in_the_build_menu_and_its_page_has_nothing_to_toggle() {
+        let grate = Piece::Mechanism(MechKind::Grate);
+        let tool = Tool::Build(grate);
+        assert!(PIECES.contains(&grate));
+        assert!(in_category(Category::Build, tool));
+        assert_eq!(tool.name(), "Build: grate");
+        assert!(!cost_text(grate).is_empty());
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_mech_wide(&mut sim, MechKind::Grate, &[]);
+        assert!(sim.world.barred(at));
+        view.hover = Some(at);
+        assert_eq!(view.click_site(&sim.world), None);
+        assert_eq!(view.site_page, Some(hud::SitePage::Gate(at)));
+        let lines = side_lines(&sim, &view);
+        assert_eq!(lines[0].1, "Grate");
+        assert!(
+            lines
+                .iter()
+                .all(|(_, text)| !text.starts_with("Open") && !text.starts_with("Shut")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
     fn a_workshop_that_will_not_fit_says_why_and_one_that_fits_is_planned() {
         let mut sim = world_sim();
         let kind = WorkshopKind::Carpenter;
@@ -3569,7 +3594,6 @@ mod tests {
                 "Open floodgate",
                 "Shut floodgate",
             ),
-            (MechKind::Grate, "Grate", "Open grate", "Shut grate"),
             (MechKind::Door, "Door", "Unlock door", "Lock door"),
         ] {
             let at = place_mech_wide(&mut sim, kind, &taken);

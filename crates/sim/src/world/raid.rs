@@ -708,6 +708,20 @@ mod tests {
     }
 
     #[test]
+    fn a_raider_finds_no_path_through_a_grate() {
+        let mut w = lane(false);
+        assert!(!picked_path(&mut w).is_empty(), "the lane is open first");
+        let grate = Pos::new(M + 3, M, Z);
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(grate),
+            kind: MechKind::Grate,
+        });
+        w.apply_pending();
+        assert!(w.mechs.contains_key(&grate), "the grate fits");
+        assert!(picked_path(&mut w).is_empty(), "the grate bars the lane");
+    }
+
+    #[test]
     fn a_faction_that_knows_a_trap_goes_round_it() {
         let mut w = lane(true);
         let f = faction_of_band(&w);

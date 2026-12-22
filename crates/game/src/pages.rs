@@ -561,11 +561,15 @@ fn gate_page(world: &World, at: Pos) -> Vec<PanelLine> {
         let state = if world.pipe_wet(at) { "Full" } else { "Dry" };
         return vec![(None, "Pipe".to_string()), (None, state.to_string())];
     };
+    if mech.kind() == MechKind::Grate {
+        return vec![
+            (None, "Grate".to_string()),
+            (None, "Water passes".to_string()),
+        ];
+    }
     let (name, state, verb) = match (mech.kind(), gate.shut) {
         (MechKind::Floodgate, true) => ("Floodgate", "Shut", "Open floodgate"),
         (MechKind::Floodgate, false) => ("Floodgate", "Open", "Shut floodgate"),
-        (MechKind::Grate, true) => ("Grate", "Shut", "Open grate"),
-        (MechKind::Grate, false) => ("Grate", "Open", "Shut grate"),
         (MechKind::Door, true) => ("Door", "Locked", "Unlock door"),
         (MechKind::Door, false) => ("Door", "Unlocked", "Lock door"),
         (_, true) => ("Hatch", "Locked", "Unlock hatch"),

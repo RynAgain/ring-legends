@@ -204,7 +204,7 @@ impl World {
         let Some(gate) = self.mechs.get_mut(&at).and_then(Mech::gate_mut) else {
             return;
         };
-        if gate.shut == shut {
+        if gate.shut == shut || kind == super::MechKind::Grate {
             return;
         }
         gate.shut = shut;
@@ -218,7 +218,7 @@ impl World {
 
     /// Bars the tile to walkers, or lets them through again. Whoever stands
     /// on a barred tile steps to the nearest free one.
-    fn bar_tile(&mut self, p: Pos, shut: bool) {
+    pub(super) fn bar_tile(&mut self, p: Pos, shut: bool) {
         let Some(tile) = self.map.get(p) else {
             return;
         };

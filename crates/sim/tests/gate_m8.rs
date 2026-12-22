@@ -421,7 +421,6 @@ mod pressure {
                 Tile::new(material::STONE, Shape::Stair).with_revealed(true),
             );
         });
-        mech(&mut w, at(5, 5), MechKind::Grate);
         mech(&mut w, at(6, 5), MechKind::Door);
         mech(&mut w, at(9, 9), MechKind::Hatch);
         mech(&mut w, at(7, 7), MechKind::Hatch);
@@ -429,7 +428,7 @@ mod pressure {
             w.mechanisms().get(&at(7, 7)).is_none(),
             "a hatch needs a stair"
         );
-        for p in [at(5, 5), at(6, 5), at(9, 9)] {
+        for p in [at(6, 5), at(9, 9)] {
             assert!(!w.barred(p));
             w.submit(Command::SetGate { at: p, shut: true });
             w.apply_pending();
@@ -469,28 +468,99 @@ mod pressure {
         assert!(w.mechanisms().get(&at(5, 4)).is_some());
     }
 
+    /// A wall down x = 8 with a gap at y = 5, filled by a grate or left open.
+    fn grate_wall(grate: bool) -> World {
+        let mut w = yard_with(|m| {
+            for y in 0..16 {
+                if y != 5 {
+                    m.set(
+                        at(8, y),
+                        Tile::new(material::STONE, Shape::Wall).with_revealed(true),
+                    );
+                }
+            }
+        });
+        if grate {
+            mech(&mut w, at(8, 5), MechKind::Grate);
+        }
+        w
+    }
+
+    #[test]
+    fn water_flows_through_a_grate_but_walkers_do_not() {
+        let mut w = grate_wall(true);
+        assert!(w.mechanisms().get(&at(8, 5)).is_some());
+        assert!(w.barred(at(8, 5)), "a fresh grate bars walkers");
+        assert!(!w.connected(at(7, 5), at(9, 5)));
+        w.submit(Command::SetGate {
+            at: at(8, 5),
+            shut: false,
+        });
+        w.apply_pending();
+        assert!(w.barred(at(8, 5)), "a grate cannot be opened");
+        for _ in 0..300 {
+            w.submit(Command::PourWater {
+                area: Area::single(at(7, 5)),
+                on: true,
+            });
+            w.step();
+        }
+        assert!(w.water_depth(at(8, 5)) > 0, "water in the grate");
+        assert!(w.water_depth(at(9, 5)) > 0, "water past the grate");
+        assert!(
+            grate_wall(false).connected(at(7, 5), at(9, 5)),
+            "the gap is open without it"
+        );
+    }
+
+    #[test]
+    fn a_dire_wolf_cannot_cross_a_grate() {
+        let mut w = grate_wall(true);
+        w.submit(Command::SpawnAnimal {
+            at: at(12, 5),
+            species: sim::Species::DireWolf,
+        });
+        w.apply_pending();
+        run(&mut w, 1500);
+        assert!(
+            w.animals().iter().all(|(_, a)| a.pos.x > 8),
+            "the wolf stays east of the grate"
+        );
+    }
+
+    #[test]
+    fn a_grate_survives_a_save_round_trip_still_barring_walkers() {
+        let mut w = grate_wall(true);
+        run(&mut w, 5);
+        let loaded = World::load_bytes(&w.save_bytes()).expect("loads");
+        assert_eq!(loaded.state_hash(), w.state_hash());
+        assert!(matches!(
+            loaded.mechanisms().get(&at(8, 5)),
+            Some(sim::Mech::Grate(_))
+        ));
+        assert!(loaded.barred(at(8, 5)));
+        assert!(!loaded.connected(at(7, 5), at(9, 5)));
+    }
+
     #[test]
     fn a_lever_link_shuts_a_gate_and_dropping_the_gate_unlinks_it() {
         let mut w = yard();
         mech(&mut w, at(2, 2), MechKind::Lever);
-        mech(&mut w, at(4, 2), MechKind::Grate);
         mech(&mut w, at(5, 2), MechKind::Door);
-        for t in [at(4, 2), at(5, 2)] {
-            w.submit(Command::LinkLever {
-                lever: at(2, 2),
-                target: t,
-                on: true,
-            });
-        }
+        w.submit(Command::LinkLever {
+            lever: at(2, 2),
+            target: at(5, 2),
+            on: true,
+        });
         w.apply_pending();
         w.submit(Command::PullLever { lever: at(2, 2) });
         for _ in 0..600 {
             w.step();
-            if w.barred(at(4, 2)) {
+            if w.barred(at(5, 2)) {
                 break;
             }
         }
-        assert!(w.barred(at(4, 2)) && w.barred(at(5, 2)));
+        assert!(w.barred(at(5, 2)));
         w.submit(Command::LinkLever {
             lever: at(2, 2),
             target: at(5, 2),
@@ -500,7 +570,7 @@ mod pressure {
         w.submit(Command::PullLever { lever: at(2, 2) });
         for _ in 0..600 {
             w.step();
-            if !w.barred(at(4, 2)) {
+            if !w.barred(at(5, 2)) {
                 break;
             }
         }
