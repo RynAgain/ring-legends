@@ -8,3 +8,4 @@ repository.workspace = true
 
 [dependencies]
 sim = { path = "../sim" }
+png = "0.18"

@@ -2825,7 +2825,12 @@ name = "game"
 version = "0.3.0"
 dependencies = [
  "bevy",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "png",
  "sim",
+ "winit",
 ]
 
 [[package]]
@@ -5304,6 +5309,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 name = "tools"
 version = "0.3.0"
 dependencies = [
+ "png",
  "sim",
 ]
 

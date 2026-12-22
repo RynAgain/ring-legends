@@ -1,5 +1,6 @@
 mod action;
 mod alerts;
+mod app_icon;
 mod arena;
 mod binds;
 mod feel;
@@ -163,6 +164,7 @@ fn main() {
 fn game(app: &mut App) {
     app.init_state::<Screen>()
         .add_plugins((
+            app_icon::plugin,
             title::plugin,
             arena::plugin,
             newworld::plugin,
