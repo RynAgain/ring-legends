@@ -20,7 +20,8 @@
 //!
 //! A shore never floods, but a space dug beside open water, at its level or
 //! under it, is an intake: it is kept full from the lake or river, so a
-//! channel cut from a river fills and flows on. A lake takes in any water
+//! channel cut from a river fills and flows on, but its water stops at the
+//! lip and never climbs onto the ground beside it. A lake takes in any water
 //! that reaches it, except through an intake. Digging into aquifer rock opens a seep: a
 //! tile that takes a unit of water now and then, a unit every pass for a
 //! heavy aquifer and every `LIGHT_SEEP_PERIOD` ticks for a light one.
@@ -539,6 +540,9 @@ impl World {
                 }
                 Shape::Liquid => {}
                 _ if self.shut_out(liquid, at) => {}
+                // A pit's water stops at the lip: a full channel tile does
+                // not climb out onto the ground beside it.
+                Shape::Floor if liquid == Liquid::Water && here == Some(Shape::Open) => {}
                 _ => {
                     let there = self.fluid.layer(liquid).get(&at).copied().unwrap_or(0);
                     if d > there + 1 && there < MAX_DEPTH {
@@ -623,5 +627,41 @@ mod tests {
         w.farms_version = 7;
         w.silt_floors();
         assert_eq!(w.farms_version, 7);
+    }
+
+    fn spill(liquid: Liquid, pit: Shape) -> World {
+        let mut w = hall();
+        let (at, beside) = (Pos::new(3, 3, Z), Pos::new(4, 3, Z));
+        w.map.set(at, Tile::new(material::AIR, pit));
+        w.fluid.layer_mut(liquid).insert(at, MAX_DEPTH);
+        w.flow_cell(liquid, at);
+        assert_eq!(
+            w.fluid.layer(liquid).contains_key(&beside),
+            pit != Shape::Open || liquid == Liquid::Magma
+        );
+        w
+    }
+
+    #[test]
+    fn a_full_pit_does_not_spill_water_onto_the_ground_beside_it() {
+        spill(Liquid::Water, Shape::Open);
+    }
+
+    #[test]
+    fn water_on_the_ground_and_magma_in_a_pit_still_spread() {
+        spill(Liquid::Water, Shape::Floor);
+        spill(Liquid::Magma, Shape::Open);
+    }
+
+    #[test]
+    fn a_full_pit_still_spills_into_the_pit_beside_it() {
+        let mut w = hall();
+        let (at, beside) = (Pos::new(3, 3, Z), Pos::new(4, 3, Z));
+        for p in [at, beside] {
+            w.map.set(p, Tile::new(material::AIR, Shape::Open));
+        }
+        w.fluid.depth.insert(at, MAX_DEPTH);
+        w.flow_cell(Liquid::Water, at);
+        assert!(w.water_depth(beside) > 0);
     }
 }

@@ -292,3 +292,32 @@ fn a_channel_dug_beside_a_lake_fills_from_it_and_keeps_filling() {
     );
     assert!(total(&w) >= first, "the lake stopped feeding the channel");
 }
+
+#[test]
+fn a_channel_beside_a_lake_does_not_flood_the_ground_around_it() {
+    let lake = Pos::new(9, 8, Z);
+    let channel = Pos::new(8, 8, Z);
+    let mut w = shaped(|m| set(m, lake, Shape::Liquid, material::WATER));
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(5, 8, Z),
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(5, 8, Z),
+        kind: sim::ItemKind::Pick,
+        material: sim::material::STONE,
+    });
+    w.apply_pending();
+    w.submit(Command::Designate {
+        area: Area::single(channel),
+        order: sim::DigOrder::new(sim::DigKind::Channel),
+    });
+    run(&mut w, 3000);
+    assert_eq!(w.map().get(channel).unwrap().shape(), Shape::Open);
+    assert!(w.water_depth(channel.down()) > 0, "the channel stayed dry");
+    let strays: Vec<_> = w
+        .flowing_water()
+        .keys()
+        .filter(|p| p.z == Z && **p != channel)
+        .collect();
+    assert!(strays.is_empty(), "water on the ground: {strays:?}");
+}
