@@ -19,6 +19,8 @@ const RINGS: [i32; 4] = [6, 12, 20, 30];
 const SITE_LEVELS: usize = 3;
 /// Placements asked of the layout per box; the first clear of hazards wins.
 const SITE_TRIES: usize = 6;
+/// Days in Found with no site for a bedroom before trees are felled for one.
+const FOUND_STUCK_DAYS: u64 = 15;
 /// Days before the same room kind is planned again.
 const WAIT_DAYS: u64 = 3;
 /// Half-width of the box around the core that Dig and Mining look at.
@@ -419,6 +421,19 @@ pub(super) fn plan_rooms(world: &World, cfg: &PartCfg, only: Option<RoomFor>) ->
         placed = true;
         out.push(layout_proposal(&stamp, &why, site));
     }
+    // Found waits on bedrooms, and a forest leaves no clear ground for
+    // one until trees are felled.
+    if !placed
+        && world.auto_phase() == super::autodirector::Phase::Found
+        && world.tick.saturating_sub(world.auto_phase_since()) >= FOUND_STUCK_DAYS * DAY_TICKS
+        && only.is_none_or(|o| o == RoomFor::Beds)
+        && out
+            .iter()
+            .any(|p| p.commands.is_empty() && p.label.ends_with(NO_ROOM) && p.label.contains("bed"))
+        && let Some(felling) = world.clear_for_bedroom(core)
+    {
+        out.push(felling);
+    }
     // After the rooms, so a day's one room goes to beds first.
     if only.is_none_or(|o| o == RoomFor::Bay)
         && let Some(bench) = world.starter_bench(cfg, core)
@@ -429,6 +444,69 @@ pub(super) fn plan_rooms(world: &World, cfg: &PartCfg, only: Option<RoomFor>) ->
 }
 
 impl World {
+    /// Marks the trees on the nearest bare ground big enough for a bedroom
+    /// when standing trees are what leaves no site, so the loggers clear
+    /// it. Waits while some tree is still marked.
+    fn clear_for_bedroom(&self, core: Pos) -> Option<Proposal> {
+        if self.trees.values().any(|t| t.marked) {
+            return None;
+        }
+        let stamp = stamp(BEDROOM);
+        let (w, h, _) = stamp.size();
+        let m = stamp.margin();
+        let ours: BTreeSet<u32> = self
+            .citizens
+            .iter()
+            .filter_map(|(_, c)| self.reach.region(&self.map, c.pos))
+            .collect();
+        let mut best: Option<(usize, i64, Vec<Pos>)> = None;
+        for z in self.levels_for(core, RoomFor::Beds) {
+            for (x, y) in window(self, core) {
+                for (bw, bh) in [(w + 2 * m, h + 2 * m), (h + 2 * m, w + 2 * m)] {
+                    let mut trees = Vec::new();
+                    let bare = (x..x + bw).all(|tx| {
+                        (y..y + bh).all(|ty| {
+                            let p = Pos::new(tx, ty, z);
+                            let ground = self.map.get(p).is_some_and(|t| t.shape() == Shape::Floor)
+                                && self
+                                    .reach
+                                    .region(&self.map, p)
+                                    .is_some_and(|r| ours.contains(&r));
+                            if self.trees.contains_key(&p) {
+                                trees.push(p);
+                                return ground && !self.is_manual(p);
+                            }
+                            ground && self.tile_free(p)
+                        })
+                    });
+                    if !bare || trees.is_empty() {
+                        continue;
+                    }
+                    let key = (trees.len(), distance(Pos::new(x, y, z), core));
+                    if best.as_ref().is_none_or(|b| key < (b.0, b.1)) {
+                        best = Some((key.0, key.1, trees));
+                    }
+                }
+            }
+        }
+        let (_, _, trees) = best?;
+        let mark = |on: bool| -> Vec<Command> {
+            trees
+                .iter()
+                .map(|&p| Command::MarkTrees {
+                    area: Area::single(p),
+                    on,
+                })
+                .collect()
+        };
+        Some(Proposal {
+            label: format!("Fell {} trees where a bedroom would go", trees.len()),
+            at: Some(trees[0]),
+            commands: mark(true),
+            undo: mark(false),
+        })
+    }
+
     /// Why the colony wants a hospital, if it has no hospital zone yet and
     /// someone needs care or it has [`HOSPITAL_FROM`] citizens.
     fn hospital_wanted(&self) -> Option<String> {
@@ -805,5 +883,60 @@ mod tests {
         assert!(w.diggable(p, soil));
         assert!(!w.diggable(p, soil.with_built(true)));
         assert!(!w.diggable(p, Tile::new(material::SOIL, Shape::Floor)));
+    }
+
+    fn forest(w: &mut World) {
+        for z in [Z, Z + 1] {
+            for y in 0..16 {
+                for x in 0..40 {
+                    w.trees.insert(
+                        Pos::new(x, y, z),
+                        crate::world::trees::Tree {
+                            growth: crate::GROWN_AT,
+                            marked: false,
+                            feller: None,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    fn felled(w: &World) -> Option<Proposal> {
+        plan_layout(w, &PartCfg::new(AutoPart::Layout))
+            .into_iter()
+            .find(|p| p.label.starts_with("Fell"))
+    }
+
+    #[test]
+    fn a_forest_with_no_bedroom_site_gets_trees_marked_once_found_has_waited() {
+        let mut w = hall();
+        citizen(&mut w, 2, 1);
+        forest(&mut w);
+        w.tick = (FOUND_STUCK_DAYS - 1) * DAY_TICKS;
+        assert!(felled(&w).is_none(), "not stuck for long enough yet");
+        w.tick = FOUND_STUCK_DAYS * DAY_TICKS;
+        let fell = felled(&w).expect("trees to fell for a bedroom");
+        assert!(!fell.commands.is_empty());
+        assert!(
+            fell.commands
+                .iter()
+                .all(|c| matches!(c, Command::MarkTrees { on: true, .. }))
+        );
+        for c in &fell.commands {
+            w.apply(c.clone());
+        }
+        assert!(felled(&w).is_none(), "waits while those trees stand");
+    }
+
+    #[test]
+    fn felling_for_a_bedroom_is_only_for_found_and_a_blocked_site() {
+        let mut w = hall();
+        citizen(&mut w, 2, 1);
+        w.tick = FOUND_STUCK_DAYS * DAY_TICKS;
+        assert!(felled(&w).is_none(), "bare ground has a site");
+        forest(&mut w);
+        w.set_auto_phase_for_tests(super::super::autodirector::Phase::Settle);
+        assert!(felled(&w).is_none(), "only Found waits on a first bedroom");
     }
 }

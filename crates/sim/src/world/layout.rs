@@ -271,7 +271,7 @@ impl World {
 
     /// Whether a stamp can take `p`: explored, and free of anything
     /// placed or planned.
-    fn tile_free(&self, p: Pos) -> bool {
+    pub(super) fn tile_free(&self, p: Pos) -> bool {
         self.map.get(p).is_some_and(|t| t.revealed())
             && !self.is_manual(p)
             && self.zone_at(p).is_none()
