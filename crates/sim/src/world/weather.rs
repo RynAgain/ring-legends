@@ -260,7 +260,8 @@ impl World {
         }
     }
 
-    /// Melts the ice nobody stands on and nothing was built on.
+    /// Melts the ice nobody stands on and nothing was built on. Ice under a
+    /// stockpile melts too: the tile leaves it and its pile moves aside.
     fn thaw_lakes(&mut self) {
         let busy: BTreeSet<Pos> = self
             .citizens
@@ -283,12 +284,21 @@ impl World {
             } else if !self.furniture.contains_key(&p)
                 && !self.mechs.contains_key(&p)
                 && !self.sites.contains_key(&p)
-                && !self.piles.contains_key(&p)
             {
-                self.map.set(
-                    p,
-                    Tile::new(material::WATER, Shape::Liquid).with_revealed(true),
-                );
+                let stocked = self.stockpile.contains(&p);
+                if self.piles.contains_key(&p) && !stocked {
+                    continue;
+                }
+                let water = Tile::new(material::WATER, Shape::Liquid).with_revealed(true);
+                if stocked {
+                    // Its stockpile, pile and hauls go the way they do when a wall is built there.
+                    let Some(landing) = self.landing_beside(p) else {
+                        continue;
+                    };
+                    self.close_tile(p, water, landing);
+                } else {
+                    self.map.set(p, water);
+                }
                 self.ice.tiles.remove(&p);
                 changed = true;
             }
@@ -634,6 +644,34 @@ mod tests {
             assert_eq!(w.map.get(p).unwrap().material(), material::ICE, "{p:?}");
             assert!(w.is_ice(p), "{p:?}");
         }
+    }
+
+    #[test]
+    fn a_flooded_stockpile_tile_keeps_the_invariants() {
+        let mut w = frozen_lake();
+        w.stockpile.insert(lake_pos(10));
+        set_degrees(&mut w, 20);
+        w.turn_ice();
+        assert_eq!(kind_at(&w, 10), (material::WATER, Shape::Liquid));
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn melting_ice_leaves_its_stockpile_and_moves_the_pile_off() {
+        let mut w = frozen_lake();
+        let (empty, piled) = (lake_pos(10), lake_pos(11));
+        for p in [empty, piled] {
+            w.stockpile.insert(p);
+        }
+        w.add_goods(piled, material::STONE, 3);
+        set_degrees(&mut w, 20);
+        w.turn_ice();
+        assert_eq!(kind_at(&w, 10), (material::WATER, Shape::Liquid));
+        assert_eq!(kind_at(&w, 11), (material::WATER, Shape::Liquid));
+        assert!(w.stockpile.is_empty());
+        assert!(!w.piles.contains_key(&piled));
+        assert_eq!(w.piles.values().map(|p| p.amount).sum::<u16>(), 3);
+        assert_eq!(w.check_invariants(), Ok(()));
     }
 
     #[test]
