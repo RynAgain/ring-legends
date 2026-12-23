@@ -190,11 +190,17 @@ impl World {
 
     /// The tile whose burrow rule a puller of the lever at `lever` is held
     /// to. The lever of an auto alert's gate lies on the open side of the
-    /// hatch, outside the shelter, so those held may still go and pull it.
+    /// hatch, outside the shelter, so those held may still go and pull it:
+    /// against a great monster, and to open the way for one held who is
+    /// pressed for food or drink the shelter lacks, or a gate shut by a
+    /// lesser threat would keep them in until they died.
     pub(super) fn pull_spot(&self, lever: Pos) -> Pos {
-        let shelter = self.alert.shelter.and_then(|b| self.burrows.get(&b));
-        match shelter {
-            Some(b) if self.alert.raised && self.alert.by_auto && self.monsters.great_here() => {
+        let shelter = self
+            .alert
+            .shelter
+            .filter(|_| self.alert.raised && self.alert.by_auto);
+        match shelter.and_then(|id| Some((id, self.burrows.get(&id)?))) {
+            Some((id, b)) if self.monsters.great_here() || self.held_in_need(id) => {
                 b.tiles.iter().next().copied().unwrap_or(lever)
             }
             _ => lever,
@@ -553,6 +559,31 @@ mod tests {
             .set(crate::world::needs::Need::Thirst, urgent + 1);
         run_until(&mut w, 1500, |w| !shut(w, stair));
         assert!(!shut(&w, stair), "they were shut in with no drink");
+    }
+
+    #[test]
+    fn a_held_citizen_in_need_may_pull_a_lever_outside_the_shelter_though_no_beast_is_near() {
+        let (mut w, _, burrow) = gated();
+        let lever = Pos::new(1, 1, Z);
+        w.submit(Command::PaintBurrow {
+            burrow,
+            area: Area::single(lever),
+            on: false,
+        });
+        w.apply_pending();
+        w.raise_alert(burrow, true);
+        assert_eq!(w.pull_spot(lever), lever, "no one is in need");
+        let c = w.citizens.iter().next().expect("someone").0;
+        let urgent = crate::world::needs::Need::Thirst.def().urgent;
+        w.citizens
+            .get_mut(c)
+            .unwrap()
+            .needs
+            .set(crate::world::needs::Need::Thirst, urgent + 1);
+        w.set_gate(Pos::new(6, 2, Z), true);
+        let spot = w.pull_spot(lever);
+        assert!(w.burrows[&burrow].tiles.contains(&spot));
+        assert!(w.may_work(c, spot), "the held may not go to pull it");
     }
 
     /// A gated room with its lever on the open side of the hatch, off the
