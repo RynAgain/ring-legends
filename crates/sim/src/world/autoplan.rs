@@ -939,4 +939,91 @@ mod tests {
         w.set_auto_phase_for_tests(super::super::autodirector::Phase::Settle);
         assert!(felled(&w).is_none(), "only Found waits on a first bedroom");
     }
+
+    fn area(a: (i32, i32, i32), b: (i32, i32, i32)) -> Area {
+        Area::new(Pos::new(a.0, a.1, a.2), Pos::new(b.0, b.1, b.2))
+    }
+
+    #[test]
+    fn clip_keeps_what_lies_inside_the_limit_and_nothing_if_it_misses() {
+        let a = area((0, 0, 0), (10, 10, 10));
+        assert_eq!(clip(a, None), Some(a));
+        let inside = area((3, 4, 5), (20, 20, 20));
+        assert_eq!(clip(a, Some(inside)), Some(area((3, 4, 5), (10, 10, 10))));
+        let below = area((-5, -6, -7), (6, 7, 8));
+        assert_eq!(clip(a, Some(below)), Some(area((0, 0, 0), (6, 7, 8))));
+        assert_eq!(
+            clip(a, Some(area((10, 10, 10), (12, 12, 12)))).map(Area::min),
+            Some(Pos::new(10, 10, 10))
+        );
+        assert_eq!(clip(a, Some(area((11, 0, 0), (12, 10, 10)))), None, "x");
+        assert_eq!(clip(a, Some(area((0, 11, 0), (10, 12, 10)))), None, "y");
+        assert_eq!(clip(a, Some(area((0, 0, 11), (10, 10, 12)))), None, "z");
+        assert_eq!(clip(a, Some(area((-3, 0, 0), (-1, 10, 10)))), None, "-x");
+        assert_eq!(clip(a, Some(area((0, -3, 0), (10, -1, 10)))), None, "-y");
+        assert_eq!(clip(a, Some(area((0, 0, -3), (10, 10, -1)))), None, "-z");
+    }
+
+    #[test]
+    fn a_stamp_takes_the_box_from_its_anchor_down_and_across() {
+        let stamp = Stamp::from_text("stamp Room\nlevel 0\nmm.\nMMs\nlevel -1\n..u\n").unwrap();
+        assert_eq!(stamp.size(), (3, 2, 2));
+        let at = Pos::new(10, 8, Z);
+        assert_eq!(block(&stamp, at), area((10, 8, Z - 1), (12, 9, Z)));
+    }
+
+    #[test]
+    fn distance_is_squared_with_a_level_counting_eight_tiles() {
+        let o = Pos::new(0, 0, 0);
+        assert_eq!(distance(o, o), 0);
+        assert_eq!(distance(Pos::new(3, 4, 0), o), 25);
+        assert_eq!(distance(o, Pos::new(3, 4, 0)), 25);
+        assert_eq!(distance(Pos::new(0, 0, 1), o), 64);
+        let (a, b) = (Pos::new(1, 2, 3), Pos::new(4, 6, 8));
+        assert_eq!(distance(a, b), 9 + 16 + 40 * 40);
+        assert_eq!(distance(b, a), distance(a, b));
+        assert_eq!(
+            distance(Pos::new(5, 7, 9), Pos::new(2, 3, 4)),
+            9 + 16 + 1600
+        );
+    }
+
+    #[test]
+    fn the_window_is_cut_off_at_the_map_edge() {
+        let w = hall();
+        let (mw, mh, _) = w.map.size();
+        let bounds = |core: Pos| {
+            let cols: Vec<(i32, i32)> = window(&w, core).collect();
+            let xs = cols.iter().map(|c| c.0);
+            let ys = cols.iter().map(|c| c.1);
+            (
+                (xs.clone().min().unwrap(), xs.max().unwrap()),
+                (ys.clone().min().unwrap(), ys.max().unwrap()),
+                cols.len() as i32,
+            )
+        };
+        let mid = Pos::new(30, 31, Z);
+        assert_eq!(bounds(mid), ((6, 54), (7, 55), 49 * 49));
+        assert_eq!(bounds(Pos::new(2, 3, Z)), ((0, 26), (0, 27), 27 * 28));
+        let far = Pos::new(mw - 3, mh - 2, Z);
+        let (x0, y0) = (mw - 3 - WINDOW, mh - 2 - WINDOW);
+        assert_eq!(
+            bounds(far),
+            ((x0, mw - 1), (y0, mh - 1), (mw - x0) * (mh - y0))
+        );
+    }
+
+    #[test]
+    fn the_colony_core_is_the_citizen_nearest_the_average_spot() {
+        let core = |spots: [(i32, i32); 3]| {
+            let mut w = hall();
+            for (x, y) in spots {
+                citizen(&mut w, x, y);
+            }
+            w.colony_core().map(|p| (p.x, p.y))
+        };
+        assert_eq!(core([(0, 10), (20, 10), (2, 10)]), Some((2, 10)), "x");
+        assert_eq!(core([(10, 0), (10, 15), (10, 2)]), Some((10, 2)), "y");
+        assert_eq!(hall().colony_core(), None);
+    }
 }

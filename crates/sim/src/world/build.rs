@@ -1875,4 +1875,167 @@ mod tests {
         assert!(w.map.get(below).unwrap().revealed());
         assert!(w.map.get(p).unwrap().revealed());
     }
+
+    fn carved(rows: &[String]) -> World {
+        let mut map = crate::Map::new(4, 4, 1, Tile::new(material::STONE, Shape::Wall));
+        for (y, row) in rows.iter().enumerate() {
+            for (x, c) in row.chars().enumerate() {
+                if c != '#' {
+                    let p = Pos::new(x as i32, y as i32, Z);
+                    map.set(p, Tile::new(material::STONE, Shape::Floor));
+                }
+            }
+        }
+        World::new(map)
+    }
+
+    fn rows(rows: &[&str], outer: usize, outer_row: usize) -> Vec<String> {
+        let mut out: Vec<String> = rows.iter().map(|r| r.to_string()).collect();
+        out[outer_row].push_str(&".".repeat(outer));
+        out
+    }
+
+    fn wall_at(w: &mut World, p: Pos, landing: Option<Pos>, at: &[(i32, i32)]) -> bool {
+        for &(x, y) in at {
+            w.add_citizen(Pos::new(x, y, Z), None);
+        }
+        w.seals_in(p, Tile::new(material::STONE, Shape::Wall), landing)
+    }
+
+    #[test]
+    fn a_wall_that_shuts_a_citizen_in_a_small_pocket_is_refused() {
+        let p = Pos::new(2, 0, Z);
+        let west = |outer| rows(&["..p", "..#"], outer, 0);
+        let pocket = [(0, 0)];
+        assert!(wall_at(&mut carved(&west(4)), p, None, &pocket));
+        assert!(
+            !wall_at(&mut carved(&west(3)), p, None, &pocket),
+            "the pocket must be less than half of what it was part of"
+        );
+        assert!(!wall_at(&mut carved(&west(5)), p, None, &[(8, 0)]));
+        assert!(!wall_at(&mut carved(&west(5)), p, None, &[]));
+        let north = rows(&["..#", "..#", ".##", ""], 5, 3);
+        assert!(wall_at(
+            &mut carved(&north),
+            Pos::new(0, 2, Z),
+            None,
+            &pocket
+        ));
+        let five = rows(&["...p", "..##"], 20, 0);
+        assert!(
+            !wall_at(&mut carved(&five), Pos::new(3, 0, Z), None, &pocket),
+            "five tiles are a room"
+        );
+    }
+
+    #[test]
+    fn who_stands_on_the_wall_is_counted_where_they_step_to() {
+        let p = Pos::new(2, 0, Z);
+        let on_it = [(2, 0)];
+        let w = || carved(&rows(&["..p", "..#"], 5, 0));
+        assert!(wall_at(&mut w(), p, Some(Pos::new(1, 0, Z)), &on_it));
+        assert!(!wall_at(&mut w(), p, Some(Pos::new(3, 0, Z)), &on_it));
+        assert!(!wall_at(&mut w(), p, None, &on_it));
+    }
+
+    /// A ramp up to a small loft with the open air over the ramp at (10, 8):
+    /// a floor there cuts the loft off from the ground. One citizen stands
+    /// in the loft and the floor site has all it needs.
+    fn loft(tiles: &[(i32, i32)]) -> (World, Pos) {
+        let mut map = crate::Map::new(4, 4, 1, Tile::new(material::STONE, Shape::Wall));
+        for y in 0..16 {
+            for x in 0..40 {
+                map.set(
+                    Pos::new(x, y, Z),
+                    Tile::new(material::STONE, Shape::Floor).with_revealed(true),
+                );
+            }
+        }
+        map.set(
+            Pos::new(10, 8, Z),
+            Tile::new(material::STONE, Shape::Ramp).with_revealed(true),
+        );
+        let site = Pos::new(10, 8, Z + 1);
+        map.set(
+            site,
+            Tile::new(material::STONE, Shape::Open).with_revealed(true),
+        );
+        for &(x, y) in tiles {
+            map.set(
+                Pos::new(x, y, Z + 1),
+                Tile::new(material::STONE, Shape::Floor).with_revealed(true),
+            );
+        }
+        let mut w = World::new(map);
+        let (x, y) = tiles[tiles.len() - 1];
+        w.add_citizen(Pos::new(x, y, Z + 1), None);
+        w.add_site_of(site, Piece::Floor, None);
+        assert!(w.sites.contains_key(&site), "the floor is planned");
+        w.sites.get_mut(&site).unwrap().delivered[slot(material::STONE).unwrap()] = 9;
+        (w, site)
+    }
+
+    fn work(w: &mut World, ticks: u32) {
+        for _ in 0..ticks {
+            w.step();
+        }
+    }
+
+    #[test]
+    fn a_floor_that_would_cut_a_loft_off_is_dropped_unbuilt() {
+        let (mut w, site) = loft(&[(11, 8), (12, 8), (12, 9)]);
+        work(&mut w, BUILD_TICKS * 3);
+        assert!(!w.sites.contains_key(&site), "the plan is dropped");
+        assert_eq!(w.map.get(site).unwrap().shape(), Shape::Open);
+    }
+
+    #[test]
+    fn a_floor_that_leaves_a_room_is_built() {
+        let (mut w, site) = loft(&[(11, 8), (12, 8), (11, 9), (12, 9)]);
+        work(&mut w, BUILD_TICKS * 3);
+        assert_eq!(w.map.get(site).unwrap().shape(), Shape::Floor);
+    }
+
+    #[test]
+    fn a_swap_floor_is_built_whatever_it_cuts_off() {
+        let (mut w, site) = loft(&[(11, 8), (12, 8), (12, 9)]);
+        w.replacing.insert(site);
+        work(&mut w, BUILD_TICKS * 3);
+        assert_eq!(w.map.get(site).unwrap().shape(), Shape::Floor);
+    }
+
+    #[test]
+    fn the_pocket_is_found_whichever_side_of_the_wall_it_is_on() {
+        let outer = 6;
+        let east = vec![format!("{}p..", ".".repeat(outer)), "#".repeat(outer + 3)];
+        let p = Pos::new(outer as i32, 0, Z);
+        let pocket = [(outer as i32 + 1, 0)];
+        assert!(wall_at(&mut carved(&east), p, None, &pocket));
+    }
+
+    #[test]
+    fn a_swap_floor_with_nothing_to_hold_it_is_still_built() {
+        let mut map = crate::Map::new(4, 4, 1, Tile::new(material::STONE, Shape::Wall));
+        let site = Pos::new(10, 8, Z + 1);
+        for p in [site.down(), site] {
+            map.set(
+                p,
+                Tile::new(material::STONE, Shape::Floor).with_revealed(true),
+            );
+        }
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            map.set(
+                site.offset(dx, dy, 0),
+                Tile::new(material::STONE, Shape::Open).with_revealed(true),
+            );
+        }
+        let mut w = World::new(map);
+        w.add_citizen(site, None);
+        w.replacing.insert(site);
+        w.add_site_of(site, Piece::Floor, None);
+        assert!(w.sites.contains_key(&site) && !w.floor_held(site));
+        w.sites.get_mut(&site).unwrap().delivered[slot(material::WOOD).unwrap()] = 9;
+        work(&mut w, BUILD_TICKS * 3);
+        assert_eq!(w.map.get(site).unwrap().material(), material::WOOD);
+    }
 }
