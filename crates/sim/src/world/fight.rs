@@ -486,6 +486,9 @@ impl World {
                 self.sneak_hunt(id, s.threat);
             } else if !self.take_loot(id) && self.raiders.get(id).expect("live").path.is_empty() {
                 self.pick_target(id);
+                if self.raiders.get(id).expect("live").path.is_empty() {
+                    self.siege_raider_pulls(id);
+                }
             }
         }
     }

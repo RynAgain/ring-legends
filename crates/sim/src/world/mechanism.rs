@@ -656,6 +656,55 @@ impl World {
         }
     }
 
+    /// Whether throwing the lever at `p` would open a shut door or hatch,
+    /// that is, one it holds shut and no other source does.
+    fn lever_opens_barrier(&self, p: Pos) -> bool {
+        let Some(Mech::Lever(l)) = self.mechs.get(&p) else {
+            return false;
+        };
+        l.thrown
+            && l.links.iter().any(|t| {
+                matches!(self.mechs.get(t), Some(Mech::Door(g) | Mech::Hatch(g)) if g.shut)
+                    && self.sources_of(*t).iter().all(|&(at, on)| at == p || !on)
+            })
+    }
+
+    /// A siege raider with nothing it can walk to: pulls the lever it stands
+    /// on if that opens a shut door or hatch, else heads for the nearest
+    /// such lever it can reach. Only sieging raiders do this; monsters and
+    /// animals never touch a lever.
+    pub(super) fn siege_raider_pulls(&mut self, id: crate::RaiderId) {
+        let r = self.raiders.get(id).expect("live");
+        let (pos, band) = (r.pos, r.band);
+        if !self
+            .bands
+            .iter()
+            .any(|b| b.party == band && b.siege.is_some())
+        {
+            return;
+        }
+        if self.lever_opens_barrier(pos) {
+            self.pull_lever(pos);
+            return;
+        }
+        let levers: BTreeSet<Pos> = self
+            .mechs
+            .keys()
+            .copied()
+            .filter(|&p| self.lever_opens_barrier(p))
+            .collect();
+        if levers.is_empty() {
+            return;
+        }
+        let mut path = Vec::new();
+        let dread = self.dreaded_by(band);
+        if super::fight::route_search(&mut self.search, &self.map, pos, &mut path, &dread, |p| {
+            levers.contains(&p)
+        }) {
+            self.raiders.get_mut(id).expect("live").path = path;
+        }
+    }
+
     pub(super) fn work_pull(&mut self, cid: CitizenId) {
         let c = self.citizens.get(cid).expect("live");
         let (at, lever) = (c.pos, c.pull.expect("called for pullers"));
@@ -685,7 +734,7 @@ impl World {
         }
     }
 
-    fn pull_lever(&mut self, p: Pos) {
+    pub(super) fn pull_lever(&mut self, p: Pos) {
         let Some(Mech::Lever(l)) = self.mechs.get_mut(&p) else {
             return;
         };
@@ -1398,6 +1447,91 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, Event::TrapSprung { .. }))
         );
+    }
+
+    /// A one-wide lane running east from the raider with a shut door at
+    /// `M + 2`, a pile behind it, and a thrown lever at `lever_x` linked to
+    /// the door.
+    fn shut_lane(lever_x: i32, siege: bool) -> (World, Pos, Pos) {
+        let mut w = scene(0, 1);
+        let wall = Tile::new(material::STONE, Shape::Wall);
+        for x in M - 1..=M + 6 {
+            for dy in [-1, 1] {
+                w.map.set(Pos::new(x, M + dy, Z), wall);
+            }
+        }
+        w.map.set(Pos::new(M - 1, M, Z), wall);
+        w.map.set(Pos::new(M + 6, M, Z), wall);
+        w.reach.rebuild(&w.map);
+        let (door, lever) = (Pos::new(M + 2, M, Z), Pos::new(lever_x, M, Z));
+        for (at, kind) in [(door, MechKind::Door), (lever, MechKind::Lever)] {
+            w.submit(Command::PlaceMechanism {
+                area: Area::single(at),
+                kind,
+            });
+        }
+        w.submit(Command::AddGoods {
+            at: Pos::new(M + 5, M, Z),
+            material: material::FOOD,
+            amount: 100,
+        });
+        w.apply_pending();
+        w.submit(Command::LinkLever {
+            lever,
+            target: door,
+            on: true,
+        });
+        w.apply_pending();
+        w.pull_lever(lever);
+        assert!(matches!(w.mechs.get(&door), Some(Mech::Door(g)) if g.shut));
+        if siege {
+            let at = raider_pos(&w);
+            w.bands[0].siege = Some(w.begin_siege(at));
+        }
+        (w, door, lever)
+    }
+
+    fn door_shut(w: &World, door: Pos) -> bool {
+        matches!(w.mechs.get(&door), Some(Mech::Door(g)) if g.shut)
+    }
+
+    #[test]
+    fn a_siege_raider_shut_out_pulls_a_lever_it_can_reach() {
+        let (mut w, door, _) = shut_lane(M + 1, true);
+        for _ in 0..200 {
+            w.step();
+        }
+        assert!(!door_shut(&w, door), "the raider threw the lever");
+    }
+
+    #[test]
+    fn a_siege_raider_does_not_pull_a_lever_it_cannot_reach() {
+        let (mut w, door, _) = shut_lane(M + 4, true);
+        for _ in 0..200 {
+            w.step();
+        }
+        assert!(door_shut(&w, door), "the lever is behind the door");
+    }
+
+    #[test]
+    fn a_raider_not_besieging_leaves_the_lever_alone() {
+        let (mut w, door, _) = shut_lane(M + 1, false);
+        for _ in 0..200 {
+            w.step();
+        }
+        assert!(door_shut(&w, door));
+    }
+
+    #[test]
+    fn a_monster_never_pulls_a_lever_it_can_reach() {
+        let (mut w, door, _) = shut_lane(M + 1, false);
+        w.raiders.remove(w.raiders.id_at(0).unwrap());
+        w.bands.clear();
+        w.place_beast(Pos::new(M, M, Z));
+        for _ in 0..300 {
+            w.step();
+        }
+        assert!(door_shut(&w, door));
     }
 
     #[test]
