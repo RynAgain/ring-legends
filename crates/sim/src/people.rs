@@ -444,8 +444,8 @@ pub struct Register {
     /// Goals, grudges, wars, ruins and great works of the history.
     #[serde(default)]
     pub lore: crate::lore::Lore,
-    /// Who holds The One (see 05). Only a holder for now: the ring is not
-    /// yet an item.
+    /// Who holds The One (see 05). While the colony has the ring it is an
+    /// item (`world/ring.rs`) and this is the last holder before it.
     pub ring: Option<PersonId>,
     /// The holder of the ring died with no heir and the loss is written;
     /// cleared when the ring passes on.
@@ -466,6 +466,10 @@ pub struct Register {
     /// first given and fixed for life, so it goes unchanged to heirs.
     #[serde(default)]
     pub lesser_magic: [Option<crate::Magic>; 4],
+    /// The colony has this lesser ring as an item; its holder is then the
+    /// one who brought it, and it is neither passed on nor given again.
+    #[serde(default)]
+    pub lesser_colony: [bool; 4],
     /// The order of master wizards (see 05).
     #[serde(default)]
     pub order: crate::WizardOrder,

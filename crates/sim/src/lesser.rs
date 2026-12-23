@@ -2,8 +2,9 @@
 //! given to the elven princes and princesses (grown elf children of a
 //! living elven ruler) and handed to the holder's offspring when the
 //! holder dies. Each ring's traits are rolled once when it is first given
-//! and stay with the ring. They show in the history; wearing one in the
-//! colony is not possible yet, as the ring is not an item (see 05).
+//! and stay with the ring. A holder who joins the colony brings the ring
+//! as a magic ring item (see `world/ring_world.rs`); the register then
+//! marks it as the colony's and history leaves it where it is.
 
 use crate::history::Happened;
 use crate::people::{Folk, LifeStage, PersonId, Register};
@@ -51,7 +52,7 @@ const GIVE_SALT: u64 = 0x1e55_e2a1_9b0c_77d3;
 pub(crate) fn keep_lesser_rings(people: &mut Register, factions: &[Faction]) {
     let year = people.year;
     for (i, element) in Element::ALL.into_iter().enumerate() {
-        let Some(old) = people.lesser_rings[i] else {
+        let Some(old) = people.lesser_rings[i].filter(|_| !people.lesser_colony[i]) else {
             continue;
         };
         if people.get(old).alive() {
@@ -68,12 +69,13 @@ pub(crate) fn keep_lesser_rings(people: &mut Register, factions: &[Faction]) {
         };
         people.history.push(year, what);
     }
-    if people.lesser_rings.iter().all(Option::is_some) {
+    let held = |i: usize| people.lesser_rings[i].is_some() || people.lesser_colony[i];
+    if (0..4).all(held) {
         return;
     }
     let mut royals = princes(people, factions);
     for (i, element) in Element::ALL.into_iter().enumerate() {
-        if people.lesser_rings[i].is_some() || royals.is_empty() {
+        if people.lesser_rings[i].is_some() || people.lesser_colony[i] || royals.is_empty() {
             continue;
         }
         let mut rng = Rng::mixed(people.seed ^ GIVE_SALT ^ (year as u64) << 8 ^ i as u64);
@@ -246,6 +248,24 @@ mod tests {
                 new: 6
             }
         )));
+    }
+
+    #[test]
+    fn a_ring_the_colony_has_is_not_given_again() {
+        let (mut r, f) = court();
+        r.lesser_colony[0] = true;
+        keep_lesser_rings(&mut r, &f);
+        assert_eq!(r.lesser_rings[0], None);
+        assert!(r.lesser_rings[1..].iter().all(Option::is_some));
+        r.lesser_rings[1] = Some(2);
+        r.end(2, Gone::Died);
+        r.lesser_colony[1] = true;
+        keep_lesser_rings(&mut r, &f);
+        assert_eq!(
+            r.lesser_rings[1],
+            Some(2),
+            "no heir takes the colony's ring"
+        );
     }
 
     #[test]

@@ -2533,6 +2533,9 @@ impl World {
         for r in self.people.lesser_rings {
             h.write(r.map_or(u64::MAX, u64::from));
         }
+        for c in self.people.lesser_colony {
+            h.write(u64::from(c));
+        }
         for m in self.people.lesser_magic {
             h.write(m.map_or(u64::MAX, |m| m.hash_word()));
         }

@@ -1389,6 +1389,83 @@ mod ring_in_the_world {
         assert!(w.the_one.item.is_some() && w.people.ring_colony);
     }
 
+    fn lesser_rings_in_the_colony(w: &World) -> Vec<crate::Magic> {
+        w.items
+            .iter()
+            .filter(|(_, i)| i.kind == ItemKind::MagicRing)
+            .filter_map(|(_, i)| i.magic)
+            .collect()
+    }
+
+    #[test]
+    fn a_lesser_ring_comes_in_with_its_holder_and_keeps_its_traits() {
+        let mut w = bare();
+        let at = w.citizens.iter().next().map(|(_, c)| c.pos).unwrap();
+        let magic = crate::lesser::forge(w.people.seed, crate::Element::Water);
+        w.people.lesser_rings[1] = Some(5);
+        w.people.lesser_magic[1] = Some(magic);
+        w.holder_brings_lesser_rings(Some(6), at);
+        w.holder_brings_lesser_rings(None, at);
+        assert!(lesser_rings_in_the_colony(&w).is_empty(), "not the holder");
+        w.holder_brings_lesser_rings(Some(5), at);
+        assert_eq!(lesser_rings_in_the_colony(&w), vec![magic]);
+        assert!(w.people.lesser_colony[1]);
+        assert_eq!(
+            w.people.lesser_magic[1],
+            Some(magic),
+            "the roll is not redone"
+        );
+        assert!(w.people.history.entries().iter().any(|e| matches!(
+            e.what,
+            Happened::LesserRingArrived {
+                element: crate::Element::Water,
+                person: 5
+            }
+        )));
+    }
+
+    #[test]
+    fn a_lesser_ring_in_the_colony_is_not_brought_or_given_again() {
+        let mut w = bare();
+        let at = w.citizens.iter().next().map(|(_, c)| c.pos).unwrap();
+        w.people.lesser_rings[0] = Some(5);
+        w.holder_brings_lesser_rings(Some(5), at);
+        w.holder_brings_lesser_rings(Some(5), at);
+        assert_eq!(lesser_rings_in_the_colony(&w).len(), 1);
+        let held = w.people.lesser_rings;
+        w.people.end(5, crate::Gone::Died);
+        crate::lesser::keep_lesser_rings(&mut w.people, &w.world_map.factions);
+        assert_eq!(w.people.lesser_rings[0], held[0], "it does not pass on");
+        assert!(w.people.lesser_colony[0]);
+        let given = w
+            .people
+            .history
+            .entries()
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.what,
+                    Happened::LesserRingGiven {
+                        element: crate::Element::Fire,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert!(given <= 1, "never given a second time");
+    }
+
+    #[test]
+    fn lesser_ring_colony_state_is_in_the_hash_and_the_save() {
+        let mut w = bare();
+        let base = w.state_hash();
+        w.people.lesser_colony[2] = true;
+        assert_ne!(w.state_hash(), base);
+        let loaded = World::load_bytes(&w.save_bytes()).unwrap();
+        assert_eq!(loaded.people.lesser_colony, w.people.lesser_colony);
+        assert_eq!(loaded.state_hash(), w.state_hash());
+    }
+
     #[test]
     fn a_realm_wants_the_ring_when_refused_or_on_bad_terms() {
         let (mut w, _) = world_with_ring();

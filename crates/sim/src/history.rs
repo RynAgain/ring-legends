@@ -124,6 +124,11 @@ pub enum Happened {
         element: crate::Element,
         old: PersonId,
     },
+    /// A lesser ring came to the colony on the hand of a colonist.
+    LesserRingArrived {
+        element: crate::Element,
+        person: PersonId,
+    },
     /// A master wizard named a wizard at the top of their skill a master.
     MasterNamed {
         by: PersonId,
@@ -579,6 +584,7 @@ impl Happened {
             Happened::LesserRingGiven { realm: f, to, .. } => realm(f) || person(to),
             Happened::LesserRingPassed { old, new, .. } => person(old) || person(new),
             Happened::LesserRingLost { old, .. } => person(old),
+            Happened::LesserRingArrived { person: p, .. } => who == Subject::Colony || person(p),
             Happened::RingWorn { person: p }
             | Happened::RingRemoved { person: p }
             | Happened::RingTaken { person: p } => who == Subject::Ring || person(p),
@@ -763,6 +769,7 @@ impl Happened {
             Happened::LesserRingGiven { realm, to, .. } => vec![Realm(realm), Person(to)],
             Happened::LesserRingPassed { old, new, .. } => vec![Person(old), Person(new)],
             Happened::LesserRingLost { old, .. } => vec![Person(old)],
+            Happened::LesserRingArrived { person, .. } => vec![Subject::Colony, Person(person)],
             Happened::MasterNamed { by, person } => vec![Person(by), Person(person)],
             Happened::OrderFounded { first } => vec![Person(first)],
             Happened::KeeperNamed { person } => vec![Subject::Ring, Person(person)],
@@ -1173,6 +1180,13 @@ impl Entry {
                 ))
                 .person(names, old, None)
                 .text(", who left no child."),
+            Happened::LesserRingArrived { element, person } => line
+                .text(format!(
+                    "The lesser ring of {} came to the colony on",
+                    element.name()
+                ))
+                .person(names, person, None)
+                .text("."),
             Happened::MasterNamed { by, person } => line
                 .person(names, by, None)
                 .text("named")

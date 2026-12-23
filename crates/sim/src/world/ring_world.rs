@@ -8,10 +8,10 @@
 
 use super::raid::{Loot, RAID_STANDING};
 use super::threats::beside;
-use super::{RaiderId, World};
+use super::{Item, ItemKind, Quality, RaiderId, World};
 use crate::{
-    DAY_TICKS, Event, FactionId, Happened, Home, Knowledge, PersonId, Pos, Rng, SettlementId,
-    YEAR_TICKS,
+    DAY_TICKS, Element, Event, FactionId, Happened, Home, Knowledge, PersonId, Pos, Rng,
+    SettlementId, YEAR_TICKS, material,
 };
 
 pub(super) const WORLD_PERIOD: u64 = DAY_TICKS;
@@ -79,6 +79,39 @@ impl World {
             && !self.people.ring_colony;
         if holds && self.place_the_one(at).is_some() {
             self.people.ring_colony = true;
+        }
+    }
+
+    /// A founder or newcomer who holds a lesser ring carries it in as a
+    /// magic ring with the traits the register rolled for it.
+    pub(super) fn holder_brings_lesser_rings(&mut self, person: Option<PersonId>, at: Pos) {
+        let Some(person) = person else {
+            return;
+        };
+        for (i, element) in Element::ALL.into_iter().enumerate() {
+            if self.people.lesser_rings[i] != Some(person)
+                || self.people.lesser_colony[i]
+                || !self.map.walkable(at)
+            {
+                continue;
+            }
+            let magic = *self.people.lesser_magic[i]
+                .get_or_insert_with(|| crate::lesser::forge(self.people.seed, element));
+            let item = self.items.insert(Item {
+                kind: ItemKind::MagicRing,
+                material: material::GOLD,
+                quality: Quality::Masterwork,
+                brew: 0,
+                maker: None,
+                book: None,
+                magic: Some(magic),
+                artifact: None,
+                at,
+                carrier: None,
+            });
+            self.place_item(item, at);
+            self.people.lesser_colony[i] = true;
+            self.chronicle(Happened::LesserRingArrived { element, person });
         }
     }
 

@@ -171,6 +171,7 @@ impl World {
         self.lost = false;
         self.bear_curse(citizen);
         self.holder_brings_ring(person, at);
+        self.holder_brings_lesser_rings(person, at);
         self.teach_gifted(citizen);
         citizen
     }
