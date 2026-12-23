@@ -1534,6 +1534,57 @@ mod tests {
         assert!(door_shut(&w, door));
     }
 
+    fn second_lever(w: &mut World, door: Pos, thrown: bool) {
+        let at = Pos::new(M + 3, M, Z);
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(at),
+            kind: MechKind::Lever,
+        });
+        w.apply_pending();
+        w.submit(Command::LinkLever {
+            lever: at,
+            target: door,
+            on: true,
+        });
+        w.apply_pending();
+        if thrown {
+            w.pull_lever(at);
+        }
+    }
+
+    #[test]
+    fn a_lever_opens_the_door_when_its_other_sources_are_off() {
+        let (mut w, door, lever) = shut_lane(M + 1, false);
+        second_lever(&mut w, door, false);
+        assert!(w.lever_opens_barrier(lever));
+    }
+
+    #[test]
+    fn a_lever_does_not_open_a_door_another_source_holds_shut() {
+        let (mut w, door, lever) = shut_lane(M + 1, false);
+        second_lever(&mut w, door, true);
+        assert!(!w.lever_opens_barrier(lever));
+    }
+
+    #[test]
+    fn a_lever_does_not_open_a_door_that_is_already_open() {
+        let (mut w, door, lever) = shut_lane(M + 1, false);
+        if let Some(Mech::Door(g)) = w.mechs.get_mut(&door) {
+            g.shut = false;
+        }
+        assert!(!w.lever_opens_barrier(lever));
+    }
+
+    #[test]
+    fn a_lever_not_thrown_does_not_open_a_shut_door() {
+        let (mut w, door, lever) = shut_lane(M + 1, false);
+        if let Some(Mech::Lever(l)) = w.mechs.get_mut(&lever) {
+            l.thrown = false;
+        }
+        assert!(door_shut(&w, door));
+        assert!(!w.lever_opens_barrier(lever));
+    }
+
     #[test]
     fn a_trap_a_lever_drives_ignores_raiders() {
         let (mut w, at) = trapped();
