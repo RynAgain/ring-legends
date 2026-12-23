@@ -10,6 +10,7 @@ use super::haul::Waiting;
 use super::{
     CARRY, CitizenId, Furniture, ItemId, ItemKind, MAX_LIFT, MechKind, WorkshopKind, World,
 };
+use crate::path::for_each_step;
 use crate::{Area, Event, Labors, MaterialId, Pos, Shape, Tile, material};
 
 /// What pieces are built from.
@@ -22,6 +23,8 @@ pub const BUILD_MATERIALS: [MaterialId; 5] = [
 ];
 /// Ticks of work to put a supplied piece together.
 pub const BUILD_TICKS: u32 = 40;
+/// A pocket this small or smaller, cut off from more, is a trap; a bigger one is a room.
+const POCKET_TILES: usize = 4;
 /// Builders one assignment pass sends out.
 pub const BUILD_TRIPS_PER_PASS: usize = 8;
 
@@ -1230,6 +1233,13 @@ impl World {
                     self.drop_site(build.site);
                     return;
                 }
+                if piece == Piece::Floor
+                    && !self.replacing.contains(&build.site)
+                    && self.seals_in(build.site, Tile::new(floor, Shape::Floor), None)
+                {
+                    self.drop_site(build.site);
+                    return;
+                }
                 if let Piece::Furniture(Furniture::Workshop(kind)) = piece
                     && !self.bench_room_around(build.site, kind)
                 {
@@ -1241,6 +1251,18 @@ impl World {
                     Piece::Wall if build.up.is_some() => build.up,
                     Piece::Wall | Piece::Mechanism(MechKind::Piston) => {
                         match self.landing_beside(build.site) {
+                            Some(landing)
+                                if piece == Piece::Wall
+                                    && self.seals_in(
+                                        build.site,
+                                        Tile::new(made, Shape::Wall).with_built(true),
+                                        Some(landing),
+                                    ) =>
+                            {
+                                // Raising it would shut a pocket on someone.
+                                self.drop_site(build.site);
+                                return;
+                            }
                             Some(landing) => Some(landing),
                             None => {
                                 // Raising it would wall someone in.
@@ -1370,6 +1392,55 @@ impl World {
             Some(stand) => stand,
             None => self.site_stand_near(build.site, from).unwrap_or(build.site),
         }
+    }
+
+    /// Whether turning `p` into `closed` would leave a citizen in a small
+    /// pocket cut off from a bigger region. Whoever stands on `p` steps to
+    /// `landing` first.
+    fn seals_in(&mut self, p: Pos, closed: Tile, landing: Option<Pos>) -> bool {
+        let Some(open) = self.map.get(p) else {
+            return false;
+        };
+        let people: std::collections::BTreeSet<Pos> = self
+            .citizens
+            .iter()
+            .filter_map(|(_, c)| if c.pos == p { landing } else { Some(c.pos) })
+            .collect();
+        self.map.set(p, closed);
+        let mut sealed = false;
+        let mut done = std::collections::BTreeSet::new();
+        for (dx, dy, dz) in (-1..=1)
+            .flat_map(|dx| (-1..=1).flat_map(move |dy| (-1..=1).map(move |dz| (dx, dy, dz))))
+        {
+            let start = p.offset(dx, dy, dz);
+            if sealed || done.contains(&start) || !self.map.walkable(start) {
+                continue;
+            }
+            let Some(before) = self
+                .reach
+                .region(&self.map, start)
+                .map(|r| self.reach.size_of(r))
+            else {
+                continue;
+            };
+            let mut seen = std::collections::BTreeSet::from([start]);
+            let mut stack = vec![start];
+            while let Some(q) = stack.pop() {
+                if seen.len() > POCKET_TILES {
+                    break;
+                }
+                for_each_step(&self.map, q, |n| {
+                    if seen.insert(n) {
+                        stack.push(n);
+                    }
+                });
+            }
+            let shut = seen.len() <= POCKET_TILES && seen.len() * 2 < before as usize;
+            sealed = shut && seen.iter().any(|q| people.contains(q));
+            done.extend(seen);
+        }
+        self.map.set(p, open);
+        sealed
     }
 
     /// The nearest tile someone standing on `p` can step to.

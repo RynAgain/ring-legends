@@ -33,6 +33,11 @@ impl Reach {
         map.index(p).map(|i| self.label[i]).filter(|&l| l != 0)
     }
 
+    /// Tiles in the region labelled `label`.
+    pub fn size_of(&self, label: u32) -> u32 {
+        self.size[label as usize]
+    }
+
     /// One past the highest label in use, for tables indexed by region.
     pub fn labels(&self) -> usize {
         self.size.len()

@@ -37,7 +37,7 @@ Every layer becomes ordinary jobs on the job board, with the stamp's priority. L
 - **Repeat:** drag out a line or a rectangle and the stamp repeats along it. The HUD shows the count ("12 bedrooms").
 - **Fill an area:** select a region and a target ("30 bedrooms" or "as many as fit"). The planner lays out rooms and corridors, keeps a walkable path to every door, and shows the result as a blueprint. You edit or accept it.
 - **Blueprint first:** placed stamps start as blueprints (M1 already supports this) unless you turn that off. You see the whole project, its cost in jobs and materials, and activate it when ready.
-- **Material:** walls, floors, replace and stamps each keep a material (Any, stone, ore, block, metal or wood; a stamp and Fill an area share one). Builders bring only that material. Floors can be laid on bare soil.
+- **Material:** walls, floors, replace and stamps each keep a material (Any, stone, ore, block, metal or wood; a stamp and Fill an area share one). Builders bring only that material. Floors can be laid on bare soil. A wall or floor that would leave a citizen in a pocket of 4 tiles or fewer, cut off from a region twice its size, is not finished: the site is dropped.
 
 ### Making stamps
 

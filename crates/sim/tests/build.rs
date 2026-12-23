@@ -384,6 +384,32 @@ fn a_wall_that_would_shut_its_builder_in_is_not_raised() {
 }
 
 #[test]
+fn a_wall_that_would_shut_a_digger_in_a_pocket_is_not_raised() {
+    let (alcove, mouth) = (Pos::new(3, 5, 5), Pos::new(3, 4, 5));
+    let mut w = room_with(0, 0, |map| {
+        map.set(alcove, Tile::new(material::STONE, Shape::Floor));
+    });
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(0, 0, 5),
+    });
+    w.submit(Command::SpawnCitizen { at: alcove });
+    w.submit(Command::AddItem {
+        at: alcove,
+        kind: ItemKind::Pick,
+        material: material::STONE,
+    });
+    w.submit(Command::Designate {
+        area: Area::new(Pos::new(3, 6, 5), Pos::new(3, 12, 5)),
+        order: DigOrder::new(DigKind::Floor),
+    });
+    goods(&mut w, Pos::new(1, 0, 5), material::BLOCK, 1);
+    plan_wall(&mut w, mouth);
+    let events = run(&mut w, 600, |w| w.sites().is_empty());
+    assert!(!events.iter().any(|e| matches!(e, Event::Built { .. })));
+    assert_eq!(w.map().get(mouth).unwrap().shape(), Shape::Floor);
+}
+
+#[test]
 fn a_stonecutter_waits_for_metal() {
     let mut w = room(1, 4);
     let piece = Furniture::Workshop(WorkshopKind::Stonecutter);
