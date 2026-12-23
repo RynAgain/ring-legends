@@ -2448,8 +2448,11 @@ impl World {
             .map_err(|at| Violation::FireMismatch { at })?;
         if let Some(&at) = self
             .planned_sites
-            .keys()
-            .find(|p| !self.job_at.contains_key(p))
+            .iter()
+            .find(|&(p, choices)| {
+                !self.job_at.contains_key(p) && !self.bench_waits_for_dig(*p, choices)
+            })
+            .map(|(p, _)| p)
         {
             return Err(Violation::DesignationMismatch { at });
         }

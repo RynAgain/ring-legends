@@ -197,7 +197,7 @@ impl World {
     }
 
     /// Whether the first choice is a bench with a tile still to be dug.
-    fn bench_waits_for_dig(&self, p: Pos, choices: &[Piece]) -> bool {
+    pub(super) fn bench_waits_for_dig(&self, p: Pos, choices: &[Piece]) -> bool {
         bench_kind(choices).is_some_and(|kind| {
             kind.footprint(p)
                 .iter()
@@ -432,5 +432,16 @@ mod tests {
         w.planned_sites.insert(p, vec![Piece::Wall]);
         w.prune_wished();
         assert_eq!(w.wished.len(), 1, "a waiting piece keeps its choice");
+    }
+
+    #[test]
+    fn a_bench_waiting_on_a_dig_beside_its_centre_is_a_consistent_world() {
+        let (mut w, p) = digging();
+        let centre = p.offset(1, 0, 0);
+        let bench = Piece::Furniture(Furniture::Workshop(crate::WorkshopKind::Stonecutter));
+        w.plan_pieces(centre, vec![bench], None);
+        assert!(w.planned_sites.contains_key(&centre));
+        assert!(!w.job_at.contains_key(&centre));
+        w.check_invariants().unwrap();
     }
 }
