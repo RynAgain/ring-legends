@@ -291,7 +291,19 @@ impl World {
     /// A megabeast stood at `at`, for tests of what the colony does at its coming.
     #[cfg(test)]
     pub(super) fn place_beast(&mut self, at: Pos) {
-        let m = Monster::megabeast(0, "Test".to_string(), BeastKind::Giant, at, self.tick);
+        let lore = &mut self.people.lore.beasts;
+        lore.push(crate::beast::Megabeast {
+            name: "Test".to_string(),
+            kind: BeastKind::Giant,
+            lair: (at.x as u32, at.y as u32),
+            woke: self.people.year,
+            kills: 0,
+            slain: None,
+            layer: 0,
+            freed: None,
+        });
+        let beast = (lore.len() - 1) as u16;
+        let m = Monster::megabeast(beast, "Test".to_string(), BeastKind::Giant, at, self.tick);
         self.add_monster(m);
     }
 
@@ -946,6 +958,32 @@ mod tests {
         ] {
             body.hurt_part(part, Wound::Burn, n);
         }
+    }
+
+    #[test]
+    fn a_placed_beast_is_counted_in_the_lore_when_it_kills_and_is_slain() {
+        let (mut w, _) = knot(1);
+        w.place_beast(Pos::new(4, 3, Z));
+        assert_eq!(w.people.lore.beasts.len(), 1);
+        let id = w.monsters.list[0].id;
+        for _ in 0..2000 {
+            if w.people.lore.beasts[0].kills > 0 {
+                break;
+            }
+            w.tick += 1;
+            if (w.tick + u64::from(id)).is_multiple_of(STRIKE_TICKS) {
+                w.monsters_trade_blows(&[]);
+            }
+        }
+        assert_eq!(w.people.lore.beasts[0].kills, 1, "it killed the citizen");
+        assert_eq!(w.people.lore.beasts[0].slain, None);
+        w.monsters.list[0].size = 1;
+        w.monsters.list[0]
+            .body
+            .hurt_part(BodyPart::Torso, Wound::Cut, 5);
+        w.bury_monsters();
+        assert!(w.monsters.list.is_empty());
+        assert_eq!(w.people.lore.beasts[0].slain, Some(w.people.year));
     }
 
     #[test]
