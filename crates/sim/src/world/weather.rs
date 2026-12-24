@@ -286,7 +286,7 @@ impl World {
                 && !self.sites.contains_key(&p)
             {
                 let stocked = self.stockpile.contains(&p);
-                if self.piles.contains_key(&p) && !stocked {
+                if !stocked && (self.piles.contains_key(&p) || !self.items_at(p).is_empty()) {
                     continue;
                 }
                 let water = Tile::new(material::WATER, Shape::Liquid).with_revealed(true);
@@ -671,6 +671,55 @@ mod tests {
         assert!(w.stockpile.is_empty());
         assert!(!w.piles.contains_key(&piled));
         assert_eq!(w.piles.values().map(|p| p.amount).sum::<u16>(), 3);
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn melting_ice_does_not_leave_a_loose_item_in_the_water() {
+        let mut w = frozen_lake();
+        let p = lake_pos(10);
+        let item = w.items.insert(crate::Item {
+            kind: crate::ItemKind::Barrel,
+            material: material::STONE,
+            quality: crate::Quality::Plain,
+            brew: 0,
+            maker: None,
+            book: None,
+            magic: None,
+            artifact: None,
+            at: p,
+            carrier: None,
+        });
+        w.place_item(item, p);
+        set_degrees(&mut w, 20);
+        w.turn_ice();
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn ice_melts_once_the_loose_item_on_it_is_gone() {
+        let mut w = frozen_lake();
+        let p = lake_pos(10);
+        let item = w.items.insert(crate::Item {
+            kind: crate::ItemKind::Barrel,
+            material: material::STONE,
+            quality: crate::Quality::Plain,
+            brew: 0,
+            maker: None,
+            book: None,
+            magic: None,
+            artifact: None,
+            at: p,
+            carrier: None,
+        });
+        w.place_item(item, p);
+        set_degrees(&mut w, 20);
+        w.turn_ice();
+        assert_eq!(w.map.get(p).unwrap().material(), material::ICE);
+        w.lift_item(item);
+        w.items.remove(item);
+        w.turn_ice();
+        assert_eq!(w.map.get(p).unwrap().material(), material::WATER);
         assert_eq!(w.check_invariants(), Ok(()));
     }
 
