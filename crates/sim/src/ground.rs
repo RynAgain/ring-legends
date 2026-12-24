@@ -300,9 +300,9 @@ impl Atlas {
             low > terrain.soil,
             "{depth} chunks is too shallow for the relief"
         );
-        let heights = heights(seed, sx, sy, low, terrain.relief);
+        let mut heights = heights(seed, sx, sy, low, terrain.relief);
+        let wet = water(seed, self.site(x, y).water, &mut heights, sx, sy);
         let at = |x: i32, y: i32| heights[(y * sx + x) as usize];
-        let wet = water(seed, self.site(x, y).water, &heights, sx, sy);
         let strata = strata(seed);
         let soil = |h: i32| {
             if terrain.bare_tops && h > low + terrain.relief / 2 {
@@ -722,8 +722,10 @@ fn strata(seed: u64) -> [MaterialId; BANDS] {
 }
 
 /// Which columns are under water: a winding river across a river site,
-/// the low ground along one edge of a lake or coast site.
-fn water(seed: u64, water: Water, heights: &[i32], sx: i32, sy: i32) -> Vec<bool> {
+/// the low ground along one edge of a lake or coast site. A river's bed is
+/// carved into `heights` so its surface never rises downstream, falls at most
+/// a level a step, and is never above its banks.
+fn water(seed: u64, water: Water, heights: &mut [i32], sx: i32, sy: i32) -> Vec<bool> {
     let mut wet = vec![false; (sx * sy) as usize];
     let roll = hash(seed, 16, 0, 0);
     match water {
@@ -731,6 +733,7 @@ fn water(seed: u64, water: Water, heights: &[i32], sx: i32, sy: i32) -> Vec<bool
             let across = roll & 1 == 1;
             let (length, width) = if across { (sy, sx) } else { (sx, sy) };
             let mut last = None;
+            let mut spans = Vec::new();
             for t in 0..length {
                 let n = layered(seed, 17, t as f32, 0.0, RIVER_BEND, 2);
                 let c = (((n - 0.5) * 1.4 + 0.5) * width as f32) as i32;
@@ -740,7 +743,37 @@ fn water(seed: u64, water: Water, heights: &[i32], sx: i32, sy: i32) -> Vec<bool
                     let (x, y) = if across { (w, t) } else { (t, w) };
                     wet[(y * sx + x) as usize] = true;
                 }
+                spans.push((a, b));
                 last = Some(c);
+            }
+            let cell = |t: i32, w: i32| {
+                let (x, y) = if across { (w, t) } else { (t, w) };
+                (y * sx + x) as usize
+            };
+            let mut level: Vec<i32> = spans
+                .iter()
+                .enumerate()
+                .map(|(t, &(a, b))| {
+                    ((a - 2).max(0)..=(b + 2).min(width - 1))
+                        .map(|w| heights[cell(t as i32, w)])
+                        .min()
+                        .expect("a river is at least one column wide")
+                })
+                .collect();
+            for t in 1..level.len() {
+                level[t] = level[t].min(level[t - 1]);
+            }
+            for t in (1..level.len()).rev() {
+                level[t - 1] = level[t - 1].min(level[t] + 1);
+            }
+            ford(&mut wet, sx, sy);
+            for (t, &(a, b)) in spans.iter().enumerate() {
+                for w in (a - 1).max(0)..=(b + 1).min(width - 1) {
+                    let i = cell(t as i32, w);
+                    if wet[i] {
+                        heights[i] = level[t];
+                    }
+                }
             }
         }
         Water::Lake | Water::Coast => {
@@ -1279,6 +1312,125 @@ mod tests {
             );
         }
         assert_eq!(count(&watered(Water::Dry), WATER), 0);
+    }
+
+    #[test]
+    fn a_river_never_runs_uphill_and_is_never_above_its_banks() {
+        let mut rivers = 0;
+        for world in 0..12 {
+            let atlas = Atlas::generate(world, 65);
+            let sites = (0..atlas.size)
+                .flat_map(|y| (0..atlas.size).map(move |x| (x, y)))
+                .filter(|&(x, y)| atlas.can_settle(x, y) && atlas.site(x, y).water == Water::River)
+                .take(3);
+            for (x, y) in sites {
+                rivers += 1;
+                let g = atlas.ground(x, y, 6, 2);
+                let across = hash(atlas.site_seed(x, y), 16, 0, 0) & 1 == 1;
+                let (sx, sy, sz) = g.map.size();
+                let top = |x: i32, y: i32| {
+                    (0..sz)
+                        .rev()
+                        .find(|&z| {
+                            g.map.get(Pos::new(x, y, z)).unwrap().material() != material::AIR
+                        })
+                        .unwrap()
+                };
+                let (length, width) = if across { (sy, sx) } else { (sx, sy) };
+                let cell = |t: i32, w: i32| if across { (w, t) } else { (t, w) };
+                let mut before: Option<i32> = None;
+                for t in 0..length {
+                    let wet: Vec<i32> = (0..width)
+                        .filter(|&w| {
+                            let (x, y) = cell(t, w);
+                            g.map.get(Pos::new(x, y, top(x, y))).unwrap().material() == WATER
+                        })
+                        .collect();
+                    if wet.is_empty() {
+                        continue;
+                    }
+                    let zs: Vec<i32> = wet
+                        .iter()
+                        .map(|&w| top(cell(t, w).0, cell(t, w).1))
+                        .collect();
+                    let z = zs[0];
+                    assert!(zs.iter().all(|&q| q == z), "level across {t}: {zs:?}");
+                    if let Some(b) = before {
+                        assert!(
+                            z <= b && z >= b - 1,
+                            "world {world} {x},{y}: {b} to {z} at {t}"
+                        );
+                    }
+                    before = Some(z);
+                    let (lo, hi) = (wet[0] - 1, wet[wet.len() - 1] + 1);
+                    for bank in [lo, hi].into_iter().filter(|w| (0..width).contains(w)) {
+                        let (bx, by) = cell(t, bank);
+                        assert!(
+                            top(bx, by) >= z,
+                            "world {world} {x},{y}: bank under water at {t}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(rivers >= 6, "only {rivers} rivers");
+    }
+
+    #[test]
+    fn a_river_still_has_banks_level_with_or_one_below_a_walker_to_drink_from() {
+        let mut rivers = 0;
+        for world in 0..12 {
+            let atlas = Atlas::generate(world, 65);
+            let sites = (0..atlas.size)
+                .flat_map(|y| (0..atlas.size).map(move |x| (x, y)))
+                .filter(|&(x, y)| atlas.can_settle(x, y) && atlas.site(x, y).water == Water::River)
+                .take(3);
+            for (x, y) in sites {
+                rivers += 1;
+                let g = atlas.ground(x, y, 6, 2);
+                let (sx, sy, sz) = g.map.size();
+                let top = |x: i32, y: i32| {
+                    (0..sz)
+                        .rev()
+                        .find(|&z| {
+                            g.map.get(Pos::new(x, y, z)).unwrap().material() != material::AIR
+                        })
+                        .unwrap()
+                };
+                let (mut water, mut drinkable, mut deepest) = (0, 0, 0);
+                for y in 0..sy {
+                    for x in 0..sx {
+                        let z = top(x, y);
+                        if g.map.get(Pos::new(x, y, z)).unwrap().material() != WATER {
+                            continue;
+                        }
+                        water += 1;
+                        let banks = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                            .map(|(dx, dy)| (x + dx, y + dy))
+                            .into_iter()
+                            .filter(|&(bx, by)| (0..sx).contains(&bx) && (0..sy).contains(&by))
+                            .map(|(bx, by)| {
+                                (top(bx, by), g.map.get(Pos::new(bx, by, top(bx, by))))
+                            });
+                        for (bz, tile) in banks {
+                            if tile.unwrap().material() == WATER {
+                                continue;
+                            }
+                            deepest = deepest.max(bz - z);
+                            if bz == z || bz == z + 1 {
+                                drinkable += 1;
+                                break;
+                            }
+                        }
+                    }
+                }
+                assert!(
+                    drinkable >= 20,
+                    "world {world} {x},{y}: {drinkable} of {water} water tiles have a bank to drink from, banks up to {deepest} above it"
+                );
+            }
+        }
+        assert!(rivers >= 6);
     }
 
     #[test]
