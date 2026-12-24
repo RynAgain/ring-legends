@@ -666,7 +666,7 @@ impl World {
                     && if shot {
                         self.clear_line(at, p, super::BOW_RANGE)
                     } else {
-                        beside(at, p)
+                        beside(&self.map, at, p)
                     }
             });
             let Some(&(id, _, size)) = target else {
@@ -705,7 +705,7 @@ impl World {
     fn close_in_on(&mut self, cid: CitizenId, foes: &[Pos]) {
         let c = self.citizens.get_mut(cid).expect("live");
         let at = c.pos;
-        if foes.iter().any(|&p| beside(at, p)) {
+        if foes.iter().any(|&p| beside(&self.map, at, p)) {
             c.path.clear();
             return;
         }
@@ -745,7 +745,7 @@ impl World {
                 .copied()
                 .filter(|&p| !fauna || (self.sees(pos, p) && distance(p, lair) <= LEASH * LEASH))
                 .collect();
-            if wanted.iter().any(|&p| beside(pos, p)) {
+            if wanted.iter().any(|&p| beside(&self.map, pos, p)) {
                 self.monsters.list[i].path.clear();
                 continue;
             }
@@ -792,7 +792,7 @@ impl World {
             let victims: Vec<(CitizenId, Pos)> = targets
                 .iter()
                 .copied()
-                .filter(|&(_, p)| beside(pos, p))
+                .filter(|&(_, p)| beside(&self.map, pos, p))
                 .take(usize::from(limbs))
                 .collect();
             for (cid, at) in victims {
@@ -839,7 +839,7 @@ impl World {
                 if shot {
                     self.clear_line(at, m.pos, super::BOW_RANGE)
                 } else {
-                    beside(at, m.pos)
+                    beside(&self.map, at, m.pos)
                 }
             });
             let Some(i) = target else {
@@ -958,6 +958,51 @@ mod tests {
         ] {
             body.hurt_part(part, Wound::Burn, n);
         }
+    }
+
+    /// A citizen on (3,3) and a beast on (4,4), with walls on the listed
+    /// corner tiles; true when the beast hurt anyone over many beats.
+    fn bites_across_corner(walls: &[(i32, i32)]) -> bool {
+        let (mut w, ids) = knot(1);
+        for &(x, y) in walls {
+            w.map.set(
+                Pos::new(x, y, Z),
+                crate::Tile::new(crate::material::STONE, crate::Shape::Wall),
+            );
+        }
+        w.place_beast(Pos::new(4, 4, Z));
+        w.monsters.list[0].pos = Pos::new(4, 4, Z);
+        let id = w.monsters.list[0].id;
+        for _ in 0..600 {
+            w.tick += 1;
+            if (w.tick + u64::from(id)).is_multiple_of(STRIKE_TICKS) {
+                w.monsters_trade_blows(&[]);
+            }
+        }
+        w.citizens.get(ids[0]).is_none_or(|c| c.body.harm() > 0)
+    }
+
+    #[test]
+    fn a_monster_does_not_bite_through_a_wall_corner() {
+        assert!(bites_across_corner(&[]), "open corner: it bites");
+        assert!(!bites_across_corner(&[(4, 3), (3, 4)]), "sealed corner");
+        assert!(!bites_across_corner(&[(4, 3)]), "one side walled");
+        assert!(!bites_across_corner(&[(3, 4)]), "other side walled");
+    }
+
+    #[test]
+    fn melee_reach_matches_the_walking_rule() {
+        let mut w = testkit::hall();
+        let (a, d, side) = (Pos::new(3, 3, Z), Pos::new(4, 4, Z), Pos::new(4, 3, Z));
+        assert!(beside(&w.map, a, d) && beside(&w.map, a, side));
+        w.map.set(
+            side,
+            crate::Tile::new(crate::material::STONE, crate::Shape::Wall),
+        );
+        assert!(!beside(&w.map, a, d), "diagonal cuts the wall corner");
+        assert!(beside(&w.map, a, Pos::new(3, 4, Z)), "orthogonal stays");
+        assert!(!beside(&w.map, a, Pos::new(3, 3, Z + 1)), "other level");
+        assert!(!beside(&w.map, a, Pos::new(5, 3, Z)), "two away");
     }
 
     #[test]

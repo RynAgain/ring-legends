@@ -13,12 +13,12 @@ use std::collections::BTreeSet;
 use super::blows::{BOW_RANGE, DOWN_AT, Stats, Strike, Who, resolve};
 use super::raid::{LORE_DREAD, Loot, RAID_GRACE, RAID_LOAD};
 use super::{AlertLevel, CitizenId, LIFT_TICKS, MOVE_TICKS, RaiderId, World};
-use crate::ArmyPlan;
 use crate::atlas::hash;
 use crate::lore::Cause;
 use crate::path::for_each_step;
 use crate::people::{Allegiance, Home, PersonId};
 use crate::worldgen::deeds;
+use crate::{ArmyPlan, Map};
 use crate::{Event, Gone, Item, ItemKind, LifeStage, Pos, Quality, Rng, Threat};
 
 /// Health of a citizen or raider.
@@ -64,8 +64,15 @@ pub(super) fn near(a: Pos, b: Pos) -> bool {
     (a.x - b.x).abs() <= SIGHT && (a.y - b.y).abs() <= SIGHT && (a.z - b.z).abs() <= SIGHT_LEVELS
 }
 
-pub(super) fn beside(a: Pos, b: Pos) -> bool {
-    a.z == b.z && (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1
+/// Melee reach: the eight neighbours, but a diagonal needs both tiles beside
+/// the corner open, the same rule `for_each_step` applies to walking.
+pub(super) fn beside(map: &Map, a: Pos, b: Pos) -> bool {
+    if a.z != b.z || (a.x - b.x).abs() > 1 || (a.y - b.y).abs() > 1 {
+        return false;
+    }
+    a.x == b.x
+        || a.y == b.y
+        || (map.walkable(a.offset(b.x - a.x, 0, 0)) && map.walkable(a.offset(0, b.y - a.y, 0)))
 }
 
 pub(super) fn distance(a: Pos, b: Pos) -> i32 {
@@ -219,7 +226,7 @@ impl World {
         let shooting = self.citizen_kit(cid).shoots()
             && foes.iter().any(|&(_, p)| self.clear_line(at, p, BOW_RANGE));
         let c = self.citizens.get_mut(cid).expect("live");
-        if shooting || foes.iter().any(|&(_, p)| beside(at, p)) {
+        if shooting || foes.iter().any(|&(_, p)| beside(&self.map, at, p)) {
             c.path.clear();
             return;
         }
@@ -291,7 +298,7 @@ impl World {
             } else {
                 targets
                     .iter()
-                    .find(|&&(_, p)| beside(at, p))
+                    .find(|&&(_, p)| beside(&self.map, at, p))
                     .map(|&(c, _)| c)
             };
             if let Some(cid) = target {
@@ -319,7 +326,7 @@ impl World {
                 if shot {
                     self.clear_line(at, p, BOW_RANGE)
                 } else {
-                    beside(at, p)
+                    beside(&self.map, at, p)
                 }
                 .then_some(id)
             };
