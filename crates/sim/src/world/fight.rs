@@ -1251,4 +1251,24 @@ pub(super) mod tests {
         let path = &w.citizens.get(cid).unwrap().path;
         assert_eq!(path.len(), 1);
     }
+
+    #[test]
+    fn a_squad_member_fights_raiders_unless_held_at_level_off() {
+        let mut w = scene(1, 1);
+        let cid = w.citizens.iter().next().map(|(id, _)| id).unwrap();
+        w.add_squad();
+        w.join_squad(0, cid);
+        let at = w.citizens.get(cid).unwrap().pos;
+        let rid = w.raiders.iter().next().map(|(id, _)| id).unwrap();
+        w.raiders.get_mut(rid).unwrap().pos = Pos::new(at.x + 2, at.y, at.z);
+        let foes: Vec<_> = w.raiders.iter().map(|(id, r)| (id, r.pos)).collect();
+        assert_eq!(w.citizens_react(&foes), vec![cid], "free to fight");
+        w.submit(crate::Command::AddBurrow);
+        w.apply_pending();
+        w.alert.shelter = w.burrows.keys().next().copied();
+        w.alert.held.insert(cid);
+        assert!(w.citizens_react(&foes).is_empty(), "held at Off");
+        w.alert.level = AlertLevel::Fight;
+        assert_eq!(w.citizens_react(&foes), vec![cid], "Fight sends it out");
+    }
 }

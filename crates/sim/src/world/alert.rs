@@ -259,7 +259,8 @@ impl World {
         let late = self.alert.gate_at.is_some_and(|t| self.tick >= t) && self.under_raid()
             || self.beast_close(shelter);
         if self.alert.by_auto {
-            let shut = (all_in || late) && !self.held_in_need(shelter);
+            let shut =
+                !self.alert.held.is_empty() && (all_in || late) && !self.held_in_need(shelter);
             self.work_hatches(shut);
         }
     }
@@ -579,6 +580,22 @@ mod tests {
     }
 
     #[test]
+    fn the_gate_stays_open_when_the_level_is_fight_and_nobody_is_held() {
+        let (mut w, _, _) = guarded(4, 3, false);
+        let stair = Pos::new(6, 2, Z);
+        w.raise_alert(w.burrows.keys().next().copied().unwrap(), true);
+        w.alert.level = AlertLevel::Fight;
+        w.alert.level_by_auto = true;
+        w.alert.lift_at = Some(u64::MAX);
+        for _ in 0..600 {
+            w.step();
+            assert!(w.alert.raised && w.alert.level == AlertLevel::Fight);
+            assert!(w.alert.held.is_empty());
+            assert!(!shut(&w, stair), "shut with no one to keep in");
+        }
+    }
+
+    #[test]
     fn those_held_outside_and_left_idle_are_walked_into_the_shelter() {
         let (mut w, _, burrow) = gated();
         w.submit(Command::PaintBurrow {
@@ -852,5 +869,36 @@ mod tests {
         assert!(!fighters.contains(&member));
         w.alert.level = AlertLevel::Fight;
         assert!(w.citizens_meet_monsters().contains(&member));
+    }
+
+    #[test]
+    fn a_player_raise_takes_over_the_level_auto_set_but_an_auto_one_does_not() {
+        let (mut w, _, burrow) = guarded(4, 3, false);
+        w.spawn_animal(Pos::new(6, 3, Z), Species::DireWolf, false);
+        w.update_alert();
+        assert!(w.alert.level_by_auto);
+        w.raise_alert(burrow, true);
+        assert!(w.alert.level_by_auto, "auto raising again keeps it");
+        w.raise_alert(burrow, false);
+        assert!(!w.alert.level_by_auto);
+        assert_eq!(w.alert.level, AlertLevel::Fight);
+        w.release_alert();
+        assert_eq!(w.alert.level, AlertLevel::Fight, "the player's now");
+    }
+
+    #[test]
+    fn auto_leaves_the_level_off_for_an_alert_the_player_raised_or_none_raised() {
+        let (mut w, _, burrow) = guarded(4, 3, false);
+        w.raise_alert(burrow, false);
+        w.spawn_animal(Pos::new(6, 3, Z), Species::DireWolf, false);
+        w.update_alert();
+        assert!(w.alert.raised && !w.alert.by_auto);
+        assert_eq!(w.alert.level, AlertLevel::Off);
+        let (mut w, _, burrow) = guarded(4, 3, false);
+        w.burrows.get_mut(&burrow).unwrap().tiles.clear();
+        w.spawn_animal(Pos::new(6, 3, Z), Species::DireWolf, false);
+        w.update_alert();
+        assert!(!w.alert.raised);
+        assert_eq!(w.alert.level, AlertLevel::Off);
     }
 }

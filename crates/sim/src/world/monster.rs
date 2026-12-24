@@ -575,7 +575,10 @@ impl World {
             .any(|(_, a)| a.fights() && near(at, a.pos))
     }
 
-    fn citizens_meet_giants(&mut self, giants: &[(AnimalId, Pos, u8)]) -> Vec<CitizenId> {
+    pub(super) fn citizens_meet_giants(
+        &mut self,
+        giants: &[(AnimalId, Pos, u8)],
+    ) -> Vec<CitizenId> {
         let ranks = self.squad_ranks();
         let defenders: Vec<Pos> = self
             .citizens
@@ -898,5 +901,119 @@ impl World {
                 self.add_to_legend(crate::Feat::Beast);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::testkit::{self, Z};
+    use crate::{BodyPart, Command, Species, Wound};
+
+    /// A hall with `n` citizens in a knot, the first the one to watch, and
+    /// a foe of `size` in sight of them all.
+    fn knot(n: i32) -> (World, Vec<CitizenId>) {
+        let mut w = testkit::hall();
+        let ids = (0..n).map(|i| testkit::citizen(&mut w, 3 + i, 3)).collect();
+        (w, ids)
+    }
+
+    fn beast(w: &mut World, size: u8) {
+        w.place_beast(Pos::new(11, 3, Z));
+        w.monsters.list[0].size = size;
+    }
+
+    fn giant(w: &mut World, size: u8) -> Vec<(AnimalId, Pos, u8)> {
+        let at = Pos::new(11, 3, Z);
+        w.spawn_animal(at, Species::DireWolf, false);
+        let id = w.animals.iter().next().expect("the wolf").0;
+        vec![(id, at, size)]
+    }
+
+    fn hold_at_off(w: &mut World, cid: CitizenId) {
+        w.submit(Command::AddBurrow);
+        w.apply_pending();
+        w.alert.shelter = w.burrows.keys().next().copied();
+        w.alert.held.insert(cid);
+    }
+
+    fn wound(w: &mut World, cid: CitizenId) {
+        let body = &mut w.citizens.get_mut(cid).unwrap().body;
+        for (part, n) in [
+            (BodyPart::Torso, 5),
+            (BodyPart::Head, 2),
+            (BodyPart::Leg, 1),
+        ] {
+            body.hurt_part(part, Wound::Burn, n);
+        }
+    }
+
+    #[test]
+    fn citizens_stand_to_a_monster_when_friends_match_its_threat() {
+        let (mut w, ids) = knot(3);
+        beast(&mut w, 12);
+        assert!(w.citizens_meet_monsters().contains(&ids[0]), "3 meet 3");
+        let (mut w, ids) = knot(2);
+        beast(&mut w, 12);
+        assert!(!w.citizens_meet_monsters().contains(&ids[0]), "2 run");
+        w.alert.level = AlertLevel::Fight;
+        assert!(w.citizens_meet_monsters().contains(&ids[0]), "Fight stands");
+    }
+
+    #[test]
+    fn a_squad_member_stands_to_a_monster_though_outnumbered() {
+        let (mut w, ids) = knot(1);
+        beast(&mut w, 12);
+        assert!(!w.citizens_meet_monsters().contains(&ids[0]));
+        w.add_squad();
+        w.join_squad(0, ids[0]);
+        assert!(w.citizens_meet_monsters().contains(&ids[0]));
+    }
+
+    #[test]
+    fn citizens_stand_to_a_giant_when_friends_match_its_threat() {
+        let (mut w, ids) = knot(4);
+        let g = giant(&mut w, 6);
+        assert!(w.citizens_meet_giants(&g).contains(&ids[0]), "4 meet 4");
+        let (mut w, ids) = knot(3);
+        let g = giant(&mut w, 6);
+        assert!(!w.citizens_meet_giants(&g).contains(&ids[0]), "3 run");
+        w.alert.level = AlertLevel::Fight;
+        assert!(w.citizens_meet_giants(&g).contains(&ids[0]), "Fight stands");
+    }
+
+    #[test]
+    fn a_squad_member_stands_to_a_giant_unless_held_at_level_off_or_hurt() {
+        let (mut w, ids) = knot(1);
+        let g = giant(&mut w, 6);
+        w.add_squad();
+        w.join_squad(0, ids[0]);
+        assert!(w.citizens_meet_giants(&g).contains(&ids[0]), "free");
+        hold_at_off(&mut w, ids[0]);
+        assert!(!w.citizens_meet_giants(&g).contains(&ids[0]), "held at Off");
+        w.alert.level = AlertLevel::Fight;
+        assert!(w.citizens_meet_giants(&g).contains(&ids[0]), "Fight");
+        wound(&mut w, ids[0]);
+        assert!(!w.citizens_meet_giants(&g).contains(&ids[0]), "hurt");
+    }
+
+    #[test]
+    fn a_held_civilian_still_stands_to_a_giant_with_friends_enough() {
+        let (mut w, ids) = knot(4);
+        let g = giant(&mut w, 6);
+        hold_at_off(&mut w, ids[0]);
+        assert!(w.citizens_meet_giants(&g).contains(&ids[0]));
+    }
+
+    #[test]
+    fn a_hurt_citizen_does_not_stand_to_a_giant_even_with_friends_or_a_squad() {
+        let (mut w, ids) = knot(4);
+        let g = giant(&mut w, 6);
+        wound(&mut w, ids[0]);
+        assert!(!w.citizens_meet_giants(&g).contains(&ids[0]));
+        w.add_squad();
+        w.join_squad(0, ids[1]);
+        wound(&mut w, ids[1]);
+        assert!(!w.citizens_meet_giants(&g).contains(&ids[1]));
     }
 }

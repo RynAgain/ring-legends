@@ -1352,6 +1352,107 @@ mod tests {
     }
 
     #[test]
+    fn metal_in_stock_without_a_forge_leaves_the_spears_wooden() {
+        let (mut w, bench) = carpenter_world(2);
+        w.add_goods(Pos::new(30, 10, Z), crate::material::METAL, 5);
+        let out = short_spears(&w);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].at, Some(bench), "the carpenter, not advice");
+    }
+
+    #[test]
+    fn spears_nobody_can_pick_up_do_not_form_a_guard() {
+        let (mut w, at) = carpenter_world(5);
+        w.make_item(at, ItemKind::Stool, crate::material::WOOD, 0, None);
+        assert!(ready(&w).is_empty(), "a stool is not arms");
+        let spear = w.make_item(at, ItemKind::Spear, crate::material::WOOD, 0, None);
+        let carrier = w.citizens.iter().next().unwrap().0;
+        w.items.get_mut(spear).unwrap().carrier = Some(carrier);
+        assert!(ready(&w).is_empty(), "a carried spear is not free");
+    }
+
+    #[test]
+    fn the_guard_pool_takes_free_adults_who_can_fight_and_wants_four() {
+        let (mut w, at) = carpenter_world(4);
+        w.make_item(at, ItemKind::Spear, crate::material::WOOD, 0, None);
+        assert_eq!(ready(&w).len(), 1, "exactly four adults is enough");
+        let ids: Vec<CitizenId> = w.citizens.iter().map(|(id, _)| id).collect();
+        w.add_squad();
+        w.join_squad(0, ids[0]);
+        assert!(ready(&w).is_empty(), "one is in a squad already");
+        w.leave_squad(ids[0]);
+        assert_eq!(ready(&w).len(), 1);
+        for (part, n) in [
+            (crate::BodyPart::Torso, 5),
+            (crate::BodyPart::Head, 2),
+            (crate::BodyPart::Leg, 1),
+        ] {
+            let c = w.citizens.get_mut(ids[0]).unwrap();
+            c.body.hurt_part(part, crate::Wound::Burn, n);
+        }
+        assert!(ready(&w).is_empty(), "one is too hurt to fight");
+    }
+
+    fn guard_of(members: usize, armed: usize) -> World {
+        let (mut w, at) = carpenter_world(6);
+        w.make_item(at, ItemKind::Spear, crate::material::WOOD, 0, None);
+        w.submit(Command::AddSquad);
+        w.submit(Command::RenameSquad {
+            squad: 0,
+            name: GUARD.into(),
+        });
+        let ids: Vec<CitizenId> = w.citizens.iter().map(|(id, _)| id).collect();
+        for (i, &id) in ids.iter().take(members).enumerate() {
+            w.submit(Command::JoinSquad {
+                squad: 0,
+                citizen: id,
+            });
+            if i < armed {
+                w.citizens
+                    .get_mut(id)
+                    .unwrap()
+                    .arms
+                    .worn
+                    .push(crate::world::Worn {
+                        kind: ItemKind::Spear,
+                        material: crate::material::WOOD,
+                        quality: crate::Quality::Plain,
+                    });
+            }
+        }
+        w.apply_pending();
+        w
+    }
+
+    fn equips(w: &World) -> bool {
+        ready(w).first().is_some_and(|p| {
+            p.commands
+                .iter()
+                .any(|c| matches!(c, Command::EquipSquad { .. }))
+        })
+    }
+
+    #[test]
+    fn a_full_armed_guard_has_nothing_to_fetch() {
+        let w = guard_of(3, 3);
+        assert!(ready(&w).is_empty());
+    }
+
+    #[test]
+    fn a_full_guard_with_one_bare_hand_fetches_for_it() {
+        let w = guard_of(3, 2);
+        assert!(equips(&w));
+        assert_eq!(ready(&w)[0].commands.len(), 1);
+    }
+
+    #[test]
+    fn an_armed_guard_short_of_members_fetches_for_the_new_ones() {
+        let w = guard_of(1, 1);
+        assert!(equips(&w));
+        assert_eq!(ready(&w)[0].commands.len(), 3, "two join, then equip");
+    }
+
+    #[test]
     fn arrows_wait_for_a_bow() {
         let (mut w, at) = carpenter_world(2);
         w.submit(Command::AddSquad);

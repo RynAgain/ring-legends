@@ -1813,6 +1813,80 @@ mod tests {
         assert_eq!(beds, [material::STONE]);
     }
 
+    fn stone_bed_bench(w: &mut World, p: Pos, held: u16, held_as: MaterialId) {
+        shop(w, p, WorkshopKind::Stonecutter);
+        let bed = WorkshopKind::Stonecutter
+            .recipes()
+            .iter()
+            .position(|r| r.product == Product::Item(ItemKind::Bed))
+            .expect("a stone bed") as u8;
+        let s = w.workshops.get_mut(&p).unwrap();
+        s.recipe = bed;
+        s.orders = 1;
+        s.held = held;
+        s.held_as = held_as;
+    }
+
+    #[test]
+    fn a_part_batch_with_its_stone_still_to_bring_is_topped_up_not_returned() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        stone_bed_bench(&mut w, p, 1, material::STONE);
+        w.drop_goods(at(20, 5), material::STONE, 5);
+        let c = crafter(&mut w, 12, 5, 0);
+        let (rooms, goods) = (w.rooms_version, w.goods_version);
+        w.assign_crafts();
+        let fetch = w.citizens.get(c).unwrap().craft.and_then(|k| k.fetch);
+        assert_eq!(
+            fetch.map(|f| (f.material, f.amount)),
+            Some((material::STONE, 2))
+        );
+        assert_eq!(
+            (w.workshops[&p].held, w.workshops[&p].held_as),
+            (1, material::STONE)
+        );
+        assert!(!w.piles.contains_key(&p));
+        assert_eq!(
+            (w.rooms_version, w.goods_version),
+            (rooms, goods + 1),
+            "only the reservation"
+        );
+    }
+
+    #[test]
+    fn an_empty_bench_fetches_the_full_cost_and_returns_nothing() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        stone_bed_bench(&mut w, p, 0, 0);
+        w.drop_goods(at(20, 5), material::STONE, 5);
+        let c = crafter(&mut w, 12, 5, 0);
+        let (rooms, goods) = (w.rooms_version, w.goods_version);
+        w.assign_crafts();
+        let fetch = w.citizens.get(c).unwrap().craft.and_then(|k| k.fetch);
+        assert_eq!(
+            fetch.map(|f| (f.material, f.amount)),
+            Some((material::STONE, 3))
+        );
+        assert!(!w.piles.contains_key(&p));
+        assert_eq!(
+            (w.rooms_version, w.goods_version),
+            (rooms, goods + 1),
+            "only the reservation"
+        );
+    }
+
+    #[test]
+    fn giving_back_a_part_batch_bumps_each_version_for_the_goods_it_puts_down() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        stone_bed_bench(&mut w, p, 2, material::GRANITE);
+        let (rooms, goods) = (w.rooms_version, w.goods_version);
+        w.return_batch(p);
+        assert_eq!(w.rooms_version, rooms + 1);
+        assert_eq!(w.goods_version, goods + 2, "its own bump and the pile's");
+        assert_eq!(w.piles[&p].amount, 2);
+    }
+
     #[test]
     fn dropping_a_bench_clears_its_annex_and_gives_back_what_it_held() {
         let mut w = testkit::hall();
