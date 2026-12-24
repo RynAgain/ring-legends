@@ -750,22 +750,7 @@ fn water(seed: u64, water: Water, heights: &mut [i32], sx: i32, sy: i32) -> Vec<
                 let (x, y) = if across { (w, t) } else { (t, w) };
                 (y * sx + x) as usize
             };
-            let mut level: Vec<i32> = spans
-                .iter()
-                .enumerate()
-                .map(|(t, &(a, b))| {
-                    ((a - 2).max(0)..=(b + 2).min(width - 1))
-                        .map(|w| heights[cell(t as i32, w)])
-                        .min()
-                        .expect("a river is at least one column wide")
-                })
-                .collect();
-            for t in 1..level.len() {
-                level[t] = level[t].min(level[t - 1]);
-            }
-            for t in (1..level.len()).rev() {
-                level[t - 1] = level[t - 1].min(level[t] + 1);
-            }
+            let level = river_levels(&spans, width, |t, w| heights[cell(t as i32, w)]);
             ford(&mut wet, sx, sy);
             for (t, &(a, b)) in spans.iter().enumerate() {
                 for w in (a - 1).max(0)..=(b + 1).min(width - 1) {
@@ -806,6 +791,28 @@ fn water(seed: u64, water: Water, heights: &mut [i32], sx: i32, sy: i32) -> Vec<
     }
     ford(&mut wet, sx, sy);
     wet
+}
+
+/// The surface of a river at each step: the lowest ground within two columns
+/// of its span, then never rising downstream and falling at most a level a step.
+fn river_levels(spans: &[(i32, i32)], width: i32, bed: impl Fn(usize, i32) -> i32) -> Vec<i32> {
+    let mut level: Vec<i32> = spans
+        .iter()
+        .enumerate()
+        .map(|(t, &(a, b))| {
+            ((a - 2).max(0)..=(b + 2).min(width - 1))
+                .map(|w| bed(t, w))
+                .min()
+                .expect("a river is at least one column wide")
+        })
+        .collect();
+    for t in 1..level.len() {
+        level[t] = level[t].min(level[t - 1]);
+    }
+    for t in (1..level.len()).rev() {
+        level[t - 1] = level[t - 1].min(level[t] + 1);
+    }
+    level
 }
 
 /// Dries a path across the water from each stretch of ground it cuts off,
@@ -1431,6 +1438,56 @@ mod tests {
             }
         }
         assert!(rivers >= 6);
+    }
+
+    #[test]
+    fn the_river_level_is_the_lowest_ground_within_two_columns_of_its_span() {
+        let dip = |col: i32, at: i32| move |_: usize, w: i32| if w == col { at } else { 10 };
+        assert_eq!(river_levels(&[(10, 12)], 30, dip(8, 3)), [3]);
+        assert_eq!(river_levels(&[(10, 12)], 30, dip(14, 3)), [3]);
+        assert_eq!(river_levels(&[(10, 12)], 30, dip(7, 3)), [10]);
+        assert_eq!(river_levels(&[(10, 12)], 30, dip(15, 3)), [10]);
+        assert_eq!(river_levels(&[(2, 2)], 30, dip(0, 3)), [3]);
+        assert_eq!(river_levels(&[(1, 1)], 30, dip(3, 3)), [3]);
+        assert_eq!(river_levels(&[(1, 1)], 30, dip(4, 3)), [10]);
+        assert_eq!(river_levels(&[(27, 28)], 30, dip(29, 3)), [3]);
+    }
+
+    #[test]
+    fn the_river_falls_a_level_a_step_and_no_more() {
+        let steps = |lows: &[i32]| {
+            let spans = vec![(5, 5); lows.len()];
+            river_levels(&spans, 12, |t, w| if w == 5 { lows[t] } else { 20 })
+        };
+        assert_eq!(steps(&[9, 8, 7]), [9, 8, 7]);
+        assert_eq!(steps(&[9, 7]), [8, 7]);
+        assert_eq!(steps(&[9, 9, 5]), [7, 6, 5]);
+        assert_eq!(steps(&[5, 9, 9]), [5, 5, 5]);
+    }
+
+    #[test]
+    fn every_wet_column_of_a_river_step_is_carved_to_its_level() {
+        let (sx, sy) = (24, 24);
+        for seed in 0..40 {
+            let mut heights: Vec<i32> = (0..sx * sy)
+                .map(|i| 30 + (hash(seed, 99, i as i64, 0) % 6) as i32)
+                .collect();
+            let before = heights.clone();
+            let wet = water(seed, Water::River, &mut heights, sx, sy);
+            let across = hash(seed, 16, 0, 0) & 1 == 1;
+            let (length, width) = if across { (sy, sx) } else { (sx, sy) };
+            let mut carved = 0;
+            for t in 0..length {
+                let row: Vec<usize> = (0..width)
+                    .map(|w| if across { t * sx + w } else { w * sx + t } as usize)
+                    .filter(|&i| wet[i])
+                    .collect();
+                carved += row.len();
+                assert!(row.iter().all(|&i| heights[i] == heights[row[0]]));
+                assert!(row.iter().all(|&i| heights[i] <= before[i]));
+            }
+            assert!(carved > 20);
+        }
     }
 
     #[test]
