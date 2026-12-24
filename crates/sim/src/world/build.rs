@@ -1655,7 +1655,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::WorkshopKind;
-    use crate::world::testkit::{Z, hall};
+    use crate::world::testkit::{self, Z, hall};
 
     #[test]
     fn a_bench_needs_room_for_all_of_its_tiles() {
@@ -1762,6 +1762,68 @@ mod tests {
         w.add_site_of(b, Piece::Mechanism(MechKind::Door), Some(material::STONE));
         assert_eq!(w.sites[&a].material, Some(material::WOOD));
         assert_eq!(w.sites[&b].material, None);
+    }
+
+    #[test]
+    fn placing_a_build_item_on_its_site_bumps_the_room_and_goods_versions_once() {
+        let mut w = hall();
+        let (site, from) = (Pos::new(10, 8, Z), Pos::new(3, 3, Z));
+        let cid = testkit::citizen(&mut w, 3, 3);
+        let item = w.make_item(from, ItemKind::Mechanism, material::WOOD, 0, None);
+        w.add_site_of(site, Piece::Mechanism(MechKind::Lever), None);
+        let stand = w.site_stands(site)[0];
+        w.citizens.get_mut(cid).unwrap().pos = stand;
+        let carry = ItemFetch {
+            item,
+            carrying: true,
+        };
+        let build = Build {
+            site,
+            fetch: None,
+            item: Some(carry),
+            up: None,
+        };
+        w.citizens.get_mut(cid).unwrap().build = Some(build);
+        let (rooms, goods) = (w.rooms_version, w.goods_version);
+        w.work_build(cid);
+        assert_eq!(w.sites[&site].item, Some(item));
+        assert_eq!(w.rooms_version, rooms + 1, "the site holds its item");
+        assert_eq!(w.goods_version, goods + 1, "the item left the goods");
+    }
+
+    #[test]
+    fn a_mechanism_built_from_an_item_uses_it_up_and_bumps_the_goods_version() {
+        let mut w = hall();
+        let site = Pos::new(10, 8, Z);
+        let cid = testkit::citizen(&mut w, 3, 3);
+        let item = w.make_item(
+            Pos::new(3, 3, Z),
+            ItemKind::Mechanism,
+            material::WOOD,
+            0,
+            None,
+        );
+        w.add_site_of(site, Piece::Mechanism(MechKind::Lever), None);
+        let stand = w.site_stands(site)[0];
+        w.citizens.get_mut(cid).unwrap().pos = stand;
+        w.sites.get_mut(&site).unwrap().item = Some(item);
+        w.sites.get_mut(&site).unwrap().builder = Some(cid);
+        w.citizens.get_mut(cid).unwrap().build = Some(Build {
+            site,
+            fetch: None,
+            item: None,
+            up: None,
+        });
+        let goods = w.goods_version;
+        for _ in 0..1000 {
+            if !w.sites.contains_key(&site) {
+                break;
+            }
+            w.work_build(cid);
+        }
+        assert!(!w.sites.contains_key(&site), "built");
+        assert!(w.items.get(item).is_none(), "the item was used up");
+        assert_eq!(w.goods_version, goods + 1);
     }
 
     #[test]
