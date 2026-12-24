@@ -309,6 +309,7 @@ impl World {
                 .is_some_and(|tiles| tiles.iter().any(|&p| self.relief_at(need, p)))
         };
         let shelter_has = [in_shelter(Need::Hunger), in_shelter(Need::Thirst)];
+        let mut stranded = Vec::new();
         for index in 0..self.citizens.slot_count() {
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
@@ -321,6 +322,7 @@ impl World {
             // Climbing down beside a foe is how the treed get caught.
             let treed = c.perch.is_some() && (self.raider_near(start) || self.giant_near(start));
             let held = shelter.as_ref().filter(|_| self.alert.held.contains(&cid));
+            let kept_in = held.is_some() || c.jail.is_some();
             for (need, stage) in c.needs.pressing() {
                 if (busy && stage < Stage::Urgent) || (treed && stage < Stage::Critical) {
                     continue;
@@ -349,6 +351,9 @@ impl World {
                 }
                 let table = if need == Need::Hunger { &food } else { &drink };
                 if !self.in_regions(table, start) {
+                    if stage >= Stage::Urgent && table.contains(&true) {
+                        stranded.push((cid, need, start, !kept_in));
+                    }
                     continue;
                 }
                 let kept = held.filter(|_| stage < Stage::Urgent);
@@ -371,6 +376,16 @@ impl World {
                 }
             }
         }
+        for &(_, need, start, may_dig) in &stranded {
+            let table = if need == Need::Hunger { &food } else { &drink };
+            if may_dig {
+                self.dig_way_out(start, table);
+            }
+        }
+        self.cut_off = stranded
+            .into_iter()
+            .map(|(cid, need, ..)| (cid, need))
+            .collect();
     }
 
     /// Whether `p` holds food (for hunger) or drink (for thirst) free to take.
@@ -621,6 +636,162 @@ mod tests {
                 at: at(2, 1)
             })
         );
+    }
+
+    /// A citizen walled in with drink in stock elsewhere is not left to die
+    /// of thirst: either they get a way out (a dig job) or an errand.
+    #[test]
+    fn a_walled_in_thirsty_citizen_is_not_left_to_die() {
+        let mut w = hall();
+        w.add_goods(at(30, 10), material::DRINK, 20);
+        let c = citizen(&mut w, 5, 5);
+        for y in 4..=6 {
+            for x in 4..=6 {
+                if (x, y) != (5, 5) {
+                    w.map.set(
+                        at(x, y),
+                        Tile::new(material::STONE, Shape::Wall).with_revealed(true),
+                    );
+                }
+            }
+        }
+        w.reach.rebuild(&w.map);
+        pressed(&mut w, c, Need::Thirst);
+        w.citizens
+            .get_mut(c)
+            .expect("live")
+            .needs
+            .set(Need::Thirst, Need::Thirst.def().critical);
+        for _ in 0..200 {
+            w.step();
+        }
+        let way_out = errand_of(&w, c).is_some()
+            || w.jobs.iter().any(|(_, j)| j.is_open())
+            || w.citizens.get(c).is_some_and(|c| c.job.is_some());
+        assert!(way_out, "idle, sealed in, drink 25 tiles away, no way out");
+    }
+
+    fn sealed_in(drink_at: Pos) -> (World, CitizenId) {
+        let mut w = hall();
+        w.add_goods(drink_at, material::DRINK, 20);
+        let c = citizen(&mut w, 5, 5);
+        for y in 4..=6 {
+            for x in 4..=6 {
+                if (x, y) != (5, 5) {
+                    w.map.set(
+                        at(x, y),
+                        Tile::new(material::STONE, Shape::Wall).with_revealed(true),
+                    );
+                }
+            }
+        }
+        w.reach.rebuild(&w.map);
+        let urgent = Need::Thirst.def().urgent;
+        w.citizens
+            .get_mut(c)
+            .expect("live")
+            .needs
+            .set(Need::Thirst, urgent);
+        (w, c)
+    }
+
+    #[test]
+    fn a_walled_in_citizen_digs_out_and_drinks() {
+        let (mut w, c) = sealed_in(at(30, 10));
+        citizen(&mut w, 10, 8);
+        w.submit(crate::Command::AddItem {
+            at: at(10, 5),
+            kind: ItemKind::Pick,
+            material: material::STONE,
+        });
+        let mut drank = false;
+        for _ in 0..2000 {
+            w.step();
+            drank |= w
+                .citizens
+                .get(c)
+                .is_some_and(|c| c.needs.get(Need::Thirst) < Need::Thirst.def().seek);
+        }
+        assert!(w.citizens.get(c).is_some(), "died of thirst");
+        assert!(drank, "never drank");
+    }
+
+    #[test]
+    fn a_cut_off_citizen_is_reported_and_advised_on() {
+        let (mut w, c) = sealed_in(at(30, 10));
+        w.assign_errands();
+        assert_eq!(w.needs_report().cut_off, vec![(c, Need::Thirst)]);
+        w.submit(crate::Command::SetAutoLevel {
+            part: crate::AutoPart::Machines,
+            level: 1,
+        });
+        let day = crate::DAY_TICKS;
+        while w.tick() < 2 * day {
+            w.step();
+            if w.auto_advice()
+                .iter()
+                .any(|a| a.label.contains("cut off from drink"))
+            {
+                return;
+            }
+        }
+        panic!("no advice: {:?}", w.auto_advice());
+    }
+
+    #[test]
+    fn a_held_citizen_is_not_dug_out_of_a_sealed_shelter() {
+        let (mut w, c) = sealed_in(at(30, 10));
+        w.submit(crate::Command::AddBurrow);
+        w.apply_pending();
+        let burrow = *w.burrows.keys().next().expect("added");
+        w.submit(crate::Command::PaintBurrow {
+            burrow,
+            area: crate::Area::single(at(5, 5)),
+            on: true,
+        });
+        w.apply_pending();
+        w.raise_alert(burrow, false);
+        assert!(w.alert.held.contains(&c));
+        w.assign_errands();
+        assert_eq!(w.needs_report().cut_off, vec![(c, Need::Thirst)]);
+        assert!(w.job_at.is_empty(), "the seal was dug through");
+    }
+
+    #[test]
+    fn a_prisoner_is_not_dug_out_of_a_walled_cell() {
+        let (mut w, c) = sealed_in(at(30, 10));
+        w.citizens.get_mut(c).expect("live").jail = Some(crate::world::Jail {
+            cell: at(5, 5),
+            until: u64::MAX,
+            crime: 0,
+        });
+        w.assign_errands();
+        assert_eq!(w.needs_report().cut_off, vec![(c, Need::Thirst)]);
+        assert!(w.job_at.is_empty(), "the cell wall was dug through");
+    }
+
+    #[test]
+    fn nobody_is_cut_off_from_relief_that_is_not_there() {
+        let mut w = hall();
+        let c = citizen(&mut w, 5, 5);
+        w.map.set(at(6, 5), Tile::new(material::STONE, Shape::Wall));
+        w.citizens
+            .get_mut(c)
+            .expect("live")
+            .needs
+            .set(Need::Thirst, Need::Thirst.def().urgent);
+        w.assign_errands();
+        assert!(w.needs_report().cut_off.is_empty());
+    }
+
+    #[test]
+    fn the_way_out_is_queued_once() {
+        let (mut w, _) = sealed_in(at(30, 10));
+        w.assign_errands();
+        let queued = w.jobs.iter().count();
+        assert!(queued > 0);
+        w.assign_errands();
+        assert_eq!(w.jobs.iter().count(), queued);
     }
 
     #[test]

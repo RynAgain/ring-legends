@@ -738,6 +738,10 @@ pub struct World {
     housing_dismissed: BTreeSet<(CitizenId, ZoneId)>,
     #[serde(skip)]
     water: water::Water,
+    /// Citizens in dire need with relief somewhere they cannot reach, as
+    /// found by the last errand round.
+    #[serde(skip)]
+    cut_off: Vec<(CitizenId, Need)>,
     /// Power networks, worked out from the furniture.
     #[serde(skip)]
     power: power::Grid,
@@ -919,6 +923,7 @@ impl World {
             housing_moves: Vec::new(),
             housing_dismissed: BTreeSet::new(),
             power_units: BTreeMap::new(),
+            cut_off: Vec::new(),
             water: water::Water::default(),
             power: power::Grid::default(),
             pumps: pump::Pumps::default(),

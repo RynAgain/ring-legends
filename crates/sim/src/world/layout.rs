@@ -6,12 +6,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::World;
 use super::stamp_plan::outline_offsets;
-use crate::{Area, Cell, Pos, Shape, Stamp};
+use crate::{Area, Cell, DigKind, DigOrder, Pos, Shape, Stamp};
 
 /// The most copies one call returns.
 const MAX_COPIES: usize = 64;
 /// How far past the area a path may wander to reach the colony.
 const PATH_MARGIN: i32 = 16;
+/// How far from a walled-in citizen a way out is looked for.
+const WAY_OUT_REACH: i32 = 48;
 /// Tiles one path search may look at.
 const PATH_BUDGET: usize = 4000;
 /// A dug tile costs more than a walked one, so paths follow open ground.
@@ -258,6 +260,26 @@ impl World {
             .iter()
             .filter_map(|(_, c)| self.reach.region(&self.map, c.pos))
             .collect()
+    }
+
+    /// Queues the dig that joins `from` to the nearest region marked in
+    /// `relief`: the way out for a citizen walled off from food or drink.
+    /// Tiles already queued count as dug, so it asks for nothing twice.
+    pub(super) fn dig_way_out(&mut self, from: Pos, relief: &[bool]) {
+        let regions: BTreeSet<u32> = (0..)
+            .zip(relief)
+            .filter(|&(_, &r)| r)
+            .map(|(i, _)| i)
+            .collect();
+        let dug: BTreeSet<Pos> = self.job_at.keys().copied().collect();
+        let search = Area::new(
+            from.offset(-WAY_OUT_REACH, -WAY_OUT_REACH, 0),
+            from.offset(WAY_OUT_REACH, WAY_OUT_REACH, 0),
+        );
+        let path = self.path_to_colony(&[from], &|_| false, &dug, search, &regions);
+        for p in path.into_iter().flatten() {
+            self.designate(Area::single(p), DigOrder::new(DigKind::Floor));
+        }
     }
 
     /// Whether an outline tile is open air, which no wall can stand on.

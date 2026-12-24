@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, VecDeque};
 use super::autoplan::{RoomFor, plan_rooms};
 use super::autoplan_life::{plan_clothing, plan_food_for};
 use super::autoplan_ops::plan_inputs;
-use super::{Fnv, World};
+use super::{Fnv, Need, World};
 use crate::{Area, CitizenId, Command, DAY_TICKS, Event, Pos, ZoneId};
 
 /// Items the pending list holds; the rest wait for the next day.
@@ -416,6 +416,17 @@ fn plan_machines(world: &World, _: &PartCfg) -> Vec<Proposal> {
     if row.water.pumps > row.water.pumps_running {
         let stopped = row.water.pumps - row.water.pumps_running;
         advise(format!("{stopped} pumps are not running"));
+    }
+    for &(id, need) in &world.needs_report().cut_off {
+        let name = world.name_of(id);
+        let what = if need == Need::Hunger {
+            "food"
+        } else {
+            "drink"
+        };
+        advise(format!(
+            "{name} is cut off from {what}; a way out is queued"
+        ));
     }
     out
 }

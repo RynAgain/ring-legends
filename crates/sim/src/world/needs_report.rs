@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use super::craft::WorkshopKind;
 use super::haul::STOCKPILE_CAPACITY;
 use super::needs::Need;
-use super::{World, ZoneKind};
+use super::{CitizenId, World, ZoneKind};
 use crate::{LifeStage, Pos};
 
 /// Days the log keeps.
@@ -197,6 +197,9 @@ pub struct NeedsReport {
     /// Open jobs by priority, index 0 first.
     pub open_jobs: Vec<usize>,
     pub machines: MachinesRow,
+    /// Citizens in dire need of food or drink that stands where they cannot
+    /// walk to.
+    pub cut_off: Vec<(CitizenId, Need)>,
 }
 
 impl World {
@@ -240,6 +243,7 @@ impl World {
             workshops: self.workshop_rows(),
             stores: self.store_rows(),
             open_jobs: self.open.to_vec(),
+            cut_off: self.cut_off.clone(),
             machines: MachinesRow {
                 worst_power_percent: self.worst_power_percent(),
                 water: self.water_row(),
