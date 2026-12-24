@@ -93,6 +93,8 @@ impl Worldgen {
             .filter(|(_, s)| s.kind == SettlementKind::Warren)
             .map(|(i, _)| i as SettlementId)
             .collect();
+        land.people.goblin_cap =
+            Some(land.people.warrens.len() * land.people.warren_room.unwrap_or(TOWN_ROOM));
         let town_cap = land
             .settlements
             .iter()
@@ -356,6 +358,15 @@ impl Worldgen {
             atlas.settlements.iter().filter(camp).count()
         };
         if camps(atlas) >= self.camp_cap {
+            return;
+        }
+        let goblins = atlas
+            .people
+            .living()
+            .into_iter()
+            .filter(|&id| atlas.people.get(id).folk == Folk::Goblin)
+            .count();
+        if atlas.people.goblin_cap.is_some_and(|cap| goblins >= cap) {
             return;
         }
         let year = atlas.people.year;
@@ -913,5 +924,51 @@ mod tests {
         atlas.people.resettle(alone, dwarf_home, dwarf_realm);
         half_elves_live_among_men_and_elves(atlas, &[alone]);
         assert_eq!(atlas.people.get(alone).home, dwarf_home, "a ruler stays");
+    }
+
+    #[test]
+    fn no_camp_is_pitched_while_the_goblins_are_at_their_cap() {
+        let settings = crate::WorldSettings {
+            warrens: Some(3),
+            warren_room: Some(300),
+            ..crate::WorldSettings::default()
+        };
+        let made =
+            |seed: u64| Worldgen::start(Atlas::generate_land_with(seed, 65, settings), seed + 10);
+        let camps = |run: &Worldgen| {
+            run.atlas
+                .settlements
+                .iter()
+                .filter(|s| s.kind == SettlementKind::Camp)
+                .count()
+        };
+        let goblins = |run: &Worldgen| {
+            let a = &run.atlas;
+            a.people
+                .living()
+                .into_iter()
+                .filter(|&id| a.people.get(id).folk == Folk::Goblin)
+                .count()
+        };
+        let mut checked = false;
+        for seed in 1..=6 {
+            let mut free = made(seed);
+            while free.year() < 250 && camps(&free) == 0 {
+                free.step();
+            }
+            if camps(&free) == 0 {
+                continue;
+            }
+            let mut held = made(seed);
+            while held.year() < free.year() - 1 {
+                held.step();
+            }
+            held.atlas.people.goblin_cap = Some(goblins(&held));
+            held.step();
+            assert_eq!(camps(&held), 0, "seed {seed}: a camp at the cap");
+            checked = true;
+            break;
+        }
+        assert!(checked, "no seed founded a camp to compare with");
     }
 }

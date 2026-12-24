@@ -439,6 +439,10 @@ pub struct Register {
     /// room when unset.
     #[serde(default)]
     pub warren_room: Option<usize>,
+    /// Most goblins the world holds: the warrens at year 0 times their
+    /// room. Camps share it. No limit when unset (older worlds).
+    #[serde(default)]
+    pub goblin_cap: Option<usize>,
     /// What happened in the world, worldgen and play alike (see 02).
     pub history: History,
     /// Goals, grudges, wars, ruins and great works of the history.
@@ -647,6 +651,11 @@ impl Register {
             };
             1.0 - (living[&home] as f32 / full as f32).min(1.0)
         };
+        let mut goblins = self
+            .living()
+            .into_iter()
+            .filter(|&id| self.people[id as usize].folk == Folk::Goblin)
+            .count();
         let mothers: Vec<(PersonId, Option<PersonId>, f32)> = self
             .living()
             .into_iter()
@@ -657,8 +666,15 @@ impl Register {
             })
             .collect();
         for (mother, father, odds) in mothers {
+            let goblin = self.people[mother as usize].folk == Folk::Goblin;
+            if goblin && self.goblin_cap.is_some_and(|cap| goblins >= cap) {
+                continue;
+            }
             if rng.chance(odds * room(self.people[mother as usize].home)) {
-                self.birth(mother, father, rng);
+                let child = self.birth(mother, father, rng);
+                if self.people[child as usize].folk == Folk::Goblin {
+                    goblins += 1;
+                }
             }
         }
         if self.year % MOVES_EVERY == 0 {
@@ -2408,5 +2424,31 @@ mod tests {
             assert!(!r.direct_kin(a, b), "{a} {b}");
         }
         assert!(r.direct_kin(6, 5));
+    }
+
+    #[test]
+    fn goblins_stop_being_born_at_the_world_cap() {
+        let goblins = |r: &Register| {
+            r.living()
+                .into_iter()
+                .filter(|&id| r.get(id).folk == Folk::Goblin)
+                .count()
+        };
+        let run = |capped: bool| {
+            let (mut r, mut rng) =
+                Register::genesis(7, &[(Folk::Goblin, Allegiance::Independent); 4]);
+            let start = goblins(&r);
+            r.goblin_cap = capped.then_some(start);
+            let mut most = start;
+            for _ in 0..60 {
+                r.pass_year(&mut rng, &[], &[]);
+                most = most.max(goblins(&r));
+            }
+            (start, most)
+        };
+        let (start, most) = run(true);
+        assert_eq!(most, start, "no births at the cap");
+        let (start, most) = run(false);
+        assert!(most > start, "{most} > {start}: births go on without a cap");
     }
 }

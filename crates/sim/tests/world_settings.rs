@@ -145,3 +145,59 @@ fn the_same_settings_make_the_same_world_and_are_saved_with_it() {
         settings
     );
 }
+
+fn goblins(atlas: &Atlas) -> usize {
+    atlas
+        .people
+        .living()
+        .into_iter()
+        .filter(|&id| atlas.people.get(id).folk == Folk::Goblin)
+        .count()
+}
+
+fn warrens_at_year_zero(land: &Atlas) -> usize {
+    count(land, SettlementKind::Warren)
+}
+
+#[test]
+fn the_goblin_total_never_passes_the_warrens_times_their_room() {
+    for room in [25u16, 50, 100] {
+        for seed in 1..=4u64 {
+            let settings = WorldSettings {
+                warren_room: Some(room),
+                ..WorldSettings::default()
+            };
+            let land = Atlas::generate_land_with(seed, 65, settings);
+            let cap = warrens_at_year_zero(&land) * usize::from(room);
+            let mut run = sim::Worldgen::start(land, seed + 10);
+            assert_eq!(run.atlas().people.goblin_cap, Some(cap));
+            let mut last = goblins(run.atlas());
+            let start = last;
+            while run.year() < 250 {
+                run.step();
+                let n = goblins(run.atlas());
+                assert!(n <= cap.max(start), "seed {seed} room {room}: {n} > {cap}");
+                assert!(n <= last || last < cap, "grew past the cap: {last} to {n}");
+                last = n;
+            }
+        }
+    }
+}
+
+#[test]
+fn camps_still_form_under_the_cap() {
+    let settings = WorldSettings {
+        warrens: Some(3),
+        warren_room: Some(300),
+        ..WorldSettings::default()
+    };
+    let formed = (1..=6u64).any(|seed| {
+        let atlas = Atlas::run_history(
+            Atlas::generate_land_with(seed, 65, settings),
+            seed + 10,
+            250,
+        );
+        count(&atlas, SettlementKind::Camp) > 0
+    });
+    assert!(formed);
+}
