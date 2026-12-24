@@ -12,10 +12,11 @@ use super::autoplan::{advice, distance, window};
 use super::craft::{Product, Recipe, Workshop};
 use super::needs::Need;
 use super::needs_report::{NeedsReport, StockRow, StoreTier};
-use super::{Citizen, CitizenId, World, ZoneKind};
+use super::{Citizen, CitizenId, Slot, World, ZoneKind};
 use crate::skills::LABORS;
 use crate::{
-    Area, Command, DAY_TICKS, ItemKind, Labors, LifeStage, Pos, Priority, Shape, material,
+    Area, Command, DAY_TICKS, ItemKind, Labors, LifeStage, MaterialId, Pos, Priority, Shape,
+    WorkshopKind, material,
 };
 
 /// Side of the stockpile and farm boxes.
@@ -55,6 +56,10 @@ const KEEP_MAX: u32 = 120;
 /// Ammo: below LOW the workshop keeps AMMO_KEEP (also the per-good cap).
 const AMMO_LOW: usize = 20;
 const AMMO_KEEP: u16 = 40;
+/// Spears or swords the colony keeps in hand or lying about, and the name
+/// of the squad that wears them.
+const ARMED_WANTED: usize = 3;
+const GUARD: &str = "Guard";
 /// Cap of a standing order made for an input another bench lacks.
 const INPUT_KEEP_MAX: u32 = 60;
 /// Advice lines about inputs per pass.
@@ -454,10 +459,15 @@ pub(super) fn plan_inputs(world: &World, out: &mut Vec<Proposal>) {
     }
 }
 
-/// Arrows, and ballista bolts if there is an engine, once a squad or an
+/// Arrows, and ballista bolts if there is an engine, once a bow or an
 /// engine can use them.
 fn plan_ammo(world: &World, out: &mut Vec<Proposal>) {
-    if world.squads.is_empty() && world.engines.is_empty() {
+    let bows = world.items.iter().any(|(_, i)| i.kind == ItemKind::Bow)
+        || world
+            .citizens
+            .iter()
+            .any(|(_, c)| c.arms.worn.iter().any(|w| w.kind == ItemKind::Bow));
+    if !bows && world.engines.is_empty() {
         return;
     }
     let mut kinds = vec![(ItemKind::Arrow, "arrows")];
@@ -511,35 +521,101 @@ pub(super) fn tools_short(world: &World) -> Vec<(ItemKind, &'static str, usize)>
     out
 }
 
-/// One pick per miner and one axe per woodcutter, from a bench that makes
-/// them. A forge works one recipe at a time, so an idle one is switched to
-/// the tool that is short.
+/// A good the colony lacks, and the bench input that makes it when the
+/// kind alone does not say (a wooden spear or a metal one).
+struct Short {
+    kind: ItemKind,
+    name: &'static str,
+    n: usize,
+    input: Option<MaterialId>,
+    maker: &'static str,
+}
+
+impl Short {
+    fn makes(&self, r: &Recipe) -> bool {
+        r.product == Product::Item(self.kind) && self.input.is_none_or(|m| r.input == m)
+    }
+}
+
+/// Metal spears once a forge and metal are at hand, wooden ones before.
+fn spear_input(world: &World) -> MaterialId {
+    let forge = world
+        .workshops
+        .values()
+        .any(|w| w.kind == WorkshopKind::Forge);
+    if forge && world.stock(material::METAL) > 0 {
+        material::METAL
+    } else {
+        material::WOOD
+    }
+}
+
+/// Spears or swords the colony lacks of [`ARMED_WANTED`]: any count while
+/// spears are wooden, only metal ones once they can be metal.
+fn arms_short(world: &World) -> Option<Short> {
+    let input = spear_input(world);
+    let held = world
+        .citizens
+        .iter()
+        .flat_map(|(_, c)| c.arms.worn.iter().map(|w| (w.kind, w.material)));
+    let lying = world.items.iter().map(|(_, i)| (i.kind, i.material));
+    let have = held
+        .chain(lying)
+        .filter(|&(k, m)| {
+            matches!(k, ItemKind::Spear | ItemKind::Sword)
+                && (input == material::WOOD || material::class(m) == input)
+        })
+        .count();
+    let n = ARMED_WANTED.checked_sub(have).filter(|&n| n > 0)?;
+    let maker = if input == material::WOOD {
+        "carpenter"
+    } else {
+        "forge"
+    };
+    Some(Short {
+        kind: ItemKind::Spear,
+        name: "spears",
+        n,
+        input: Some(input),
+        maker,
+    })
+}
+
+/// One pick per miner, one axe per woodcutter and spears to arm a few,
+/// from a bench that makes them. A bench works one recipe at a time, so an
+/// idle one is switched to the good that is short.
 fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
-    let short = tools_short(world);
+    let mut short: Vec<Short> = tools_short(world)
+        .into_iter()
+        .map(|(kind, name, n)| Short {
+            kind,
+            name,
+            n,
+            input: None,
+            maker: "forge",
+        })
+        .collect();
+    short.extend(arms_short(world));
     let mut busy: BTreeSet<Pos> = BTreeSet::new();
-    for &(kind, name, n) in &short {
-        let product = Product::Item(kind);
-        let label = format!("{n} {name} short: keep {n}");
+    for s in &short {
+        let n = s.n;
+        let label = format!("{n} {} short: keep {n}", s.name);
         let making = world
             .workshops
             .iter()
-            .find(|(_, w)| w.recipe().product == product && w.keep == 0);
+            .find(|(_, w)| s.makes(&w.recipe()) && w.keep == 0);
         if let Some((&at, _)) = making {
             busy.insert(at);
             out.push(keep_proposal(at, n as u16, label));
             continue;
         }
-        let other_short = |w: &Workshop| {
-            short
-                .iter()
-                .any(|&(k, ..)| w.recipe().product == Product::Item(k))
-        };
+        let other_short = |w: &Workshop| short.iter().any(|o| o.makes(&w.recipe()));
         let idle = world.workshops.iter().find(|(at, w)| {
             w.orders == 0
                 && !busy.contains(*at)
                 && !world.is_manual(**at)
                 && !other_short(w)
-                && w.kind.recipes().iter().any(|r| r.product == product)
+                && w.kind.recipes().iter().any(|r| s.makes(r))
         });
         if let Some((&at, shop)) = idle {
             busy.insert(at);
@@ -547,7 +623,7 @@ fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
                 .kind
                 .recipes()
                 .iter()
-                .position(|r| r.product == product)
+                .position(|r| s.makes(r))
                 .expect("checked") as u8;
             out.push(Proposal {
                 label,
@@ -561,11 +637,98 @@ fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
         } else if !world
             .workshops
             .values()
-            .any(|w| w.kind.recipes().iter().any(|r| r.product == product))
+            .any(|w| w.kind.recipes().iter().any(|r| s.makes(r)))
         {
-            out.push(advice(format!("{n} {name} short, no forge"), None));
+            out.push(advice(
+                format!("{n} {} short, no {}", s.name, s.maker),
+                None,
+            ));
         }
     }
+}
+
+/// A squad of a few able adults, hunters first, that wears the spears and
+/// swords the colony has; made when there is one to wear, topped up as
+/// members die, and sent to fetch what lies about.
+fn plan_guard(world: &World, out: &mut Vec<Proposal>) {
+    let free_arms = world
+        .items
+        .iter()
+        .any(|(_, i)| matches!(i.kind, ItemKind::Spear | ItemKind::Sword) && i.carrier.is_none());
+    let guard = world.squads.iter().position(|s| s.name == GUARD);
+    if guard.is_none() && (!free_arms || world.squads.len() >= crate::MAX_SQUADS) {
+        return;
+    }
+    let members = guard.map_or(0, |g| world.squads[g].members.len());
+    let mut pool: Vec<CitizenId> = world
+        .citizens
+        .iter()
+        .map(|(id, _)| id)
+        .filter(|&id| world.stage_of(id) == LifeStage::Adult && world.squad_of(id).is_none())
+        .filter(|&id| world.squad_can_fight(id) && !world.is_keeper(id))
+        .collect();
+    if guard.is_none() && pool.len() < JOBS_MIN_ADULTS {
+        return;
+    }
+    pool.sort_by_key(|&id| {
+        let hunts = world
+            .citizens
+            .get(id)
+            .expect("live")
+            .labors
+            .contains(Labors::HUNTING);
+        (!hunts, id)
+    });
+    pool.truncate(ARMED_WANTED.saturating_sub(members));
+    let at = guard.unwrap_or(world.squads.len()) as u32;
+    let unarmed = |id: &CitizenId| {
+        let c = world.citizens.get(*id).expect("live");
+        !c.arms
+            .worn
+            .iter()
+            .any(|w| w.kind.slot() == Some(Slot::Hand))
+    };
+    let fetching = guard.is_some_and(|g| world.squads[g].equipping);
+    let any_unarmed = guard.is_some_and(|g| world.squads[g].members.iter().any(unarmed));
+    let equip = free_arms && !fetching && (guard.is_none() || !pool.is_empty() || any_unarmed);
+    let mut commands = Vec::new();
+    let mut undo = Vec::new();
+    if guard.is_none() {
+        commands.push(Command::AddSquad);
+        commands.push(Command::RenameSquad {
+            squad: at,
+            name: GUARD.to_string(),
+        });
+        commands.push(Command::SetLoadout {
+            squad: at,
+            slot: Slot::Hand,
+            want: super::Want::Any,
+        });
+        undo.push(Command::RemoveSquad { squad: at });
+    }
+    for &citizen in &pool {
+        commands.push(Command::JoinSquad { squad: at, citizen });
+        if guard.is_some() {
+            undo.push(Command::LeaveSquad { citizen });
+        }
+    }
+    if equip {
+        commands.push(Command::EquipSquad { squad: at });
+    }
+    if commands.is_empty() {
+        return;
+    }
+    let label = if guard.is_none() {
+        format!("Arm a guard of {} with the spears made", pool.len())
+    } else {
+        "Guard fetches the arms lying about".to_string()
+    };
+    out.push(Proposal {
+        label,
+        at: None,
+        commands,
+        undo,
+    });
 }
 
 /// What build sites wait for that nobody has made: the furniture they
@@ -775,6 +938,7 @@ pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
     plan_wood(world, &mut out);
     plan_ammo(world, &mut out);
     plan_tools(world, &mut out);
+    plan_guard(world, &mut out);
     out
 }
 
@@ -973,5 +1137,282 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert!(out[0].commands.is_empty());
         assert!(out[0].label.contains("no tree"));
+    }
+
+    fn carpenter_world(adults: i32) -> (World, Pos) {
+        let mut w = testkit::hall();
+        for i in 0..adults {
+            testkit::citizen(&mut w, 3 + i, 3);
+        }
+        let at = Pos::new(10, 5, Z);
+        let piece = Furniture::Workshop(WorkshopKind::Carpenter);
+        w.furniture.insert(at, piece);
+        w.add_workshop(at, piece);
+        (w, at)
+    }
+
+    fn short_spears(w: &World) -> Vec<Proposal> {
+        let mut out = Vec::new();
+        plan_tools(w, &mut out);
+        out.retain(|p| p.label.contains("spears"));
+        out
+    }
+
+    #[test]
+    fn no_spears_orders_three_wooden_ones_at_an_idle_carpenter() {
+        let (w, at) = carpenter_world(2);
+        let out = short_spears(&w);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].label, "3 spears short: keep 3");
+        let spear = WorkshopKind::Carpenter
+            .recipes()
+            .iter()
+            .position(|r| r.product == Product::Item(ItemKind::Spear))
+            .unwrap() as u8;
+        assert_eq!(
+            out[0].commands,
+            vec![
+                Command::SetRecipe { at, recipe: spear },
+                Command::SetKeep { at, keep: 3 }
+            ]
+        );
+    }
+
+    #[test]
+    fn spears_in_hand_or_lying_about_count_towards_three() {
+        let (mut w, at) = carpenter_world(2);
+        w.make_item(at, ItemKind::Spear, crate::material::WOOD, 0, None);
+        w.make_item(at, ItemKind::Sword, crate::material::METAL, 0, None);
+        assert_eq!(short_spears(&w)[0].label, "1 spears short: keep 1");
+        let (id, _) = w.citizens.iter().next().unwrap();
+        w.citizens
+            .get_mut(id)
+            .unwrap()
+            .arms
+            .worn
+            .push(crate::world::Worn {
+                kind: ItemKind::Spear,
+                material: crate::material::WOOD,
+                quality: crate::Quality::Fine,
+            });
+        assert!(short_spears(&w).is_empty());
+    }
+
+    #[test]
+    fn a_bench_already_on_spears_just_gets_its_keep() {
+        let (mut w, at) = carpenter_world(2);
+        let spear = WorkshopKind::Carpenter
+            .recipes()
+            .iter()
+            .position(|r| r.product == Product::Item(ItemKind::Spear))
+            .unwrap() as u8;
+        w.submit(Command::SetRecipe { at, recipe: spear });
+        w.apply_pending();
+        let out = short_spears(&w);
+        assert_eq!(out[0].commands, vec![Command::SetKeep { at, keep: 3 }]);
+    }
+
+    #[test]
+    fn no_carpenter_for_spears_is_advice_and_a_busy_one_waits() {
+        let mut w = testkit::hall();
+        testkit::citizen(&mut w, 3, 3);
+        let out = short_spears(&w);
+        assert!(out[0].commands.is_empty());
+        assert!(out[0].label.ends_with("no carpenter"));
+        let (mut w, at) = carpenter_world(2);
+        w.workshops.get_mut(&at).unwrap().orders = 2;
+        assert!(short_spears(&w).is_empty());
+    }
+
+    #[test]
+    fn metal_in_stock_and_a_forge_make_the_spears_metal() {
+        let (mut w, _) = forge_world();
+        w.make_item(
+            Pos::new(3, 3, Z),
+            ItemKind::Pick,
+            crate::material::METAL,
+            0,
+            None,
+        );
+        w.make_item(
+            Pos::new(3, 3, Z),
+            ItemKind::Axe,
+            crate::material::METAL,
+            0,
+            None,
+        );
+        let bench = Pos::new(12, 5, Z);
+        let piece = Furniture::Workshop(WorkshopKind::Carpenter);
+        w.furniture.insert(bench, piece);
+        w.add_workshop(bench, piece);
+        let wood = w.make_item(bench, ItemKind::Spear, crate::material::WOOD, 0, None);
+        w.make_item(bench, ItemKind::Spear, crate::material::WOOD, 0, None);
+        w.make_item(bench, ItemKind::Spear, crate::material::WOOD, 0, None);
+        assert!(
+            short_spears(&w).is_empty(),
+            "wood spears are enough without metal"
+        );
+        w.add_goods(Pos::new(30, 10, Z), crate::material::METAL, 5);
+        let out = short_spears(&w);
+        assert_eq!(out[0].label, "3 spears short: keep 3");
+        assert_eq!(out[0].at, Some(Pos::new(10, 5, Z)), "the forge");
+        w.items.remove(wood);
+        assert_eq!(short_spears(&w)[0].at, Some(Pos::new(10, 5, Z)));
+    }
+
+    fn ready(w: &World) -> Vec<Proposal> {
+        let mut out = Vec::new();
+        plan_guard(w, &mut out);
+        out
+    }
+
+    #[test]
+    fn a_free_spear_and_four_adults_form_a_guard_of_three_hunters_first() {
+        let (mut w, at) = carpenter_world(5);
+        assert!(ready(&w).is_empty(), "nothing to wear yet");
+        w.make_item(at, ItemKind::Spear, crate::material::WOOD, 0, None);
+        let ids: Vec<CitizenId> = w.citizens.iter().map(|(id, _)| id).collect();
+        for &id in &ids {
+            w.citizens.get_mut(id).unwrap().labors = Labors::HAULING;
+        }
+        let hunter = ids[4];
+        w.citizens.get_mut(hunter).unwrap().labors = Labors::HUNTING;
+        let out = ready(&w);
+        assert_eq!(out.len(), 1);
+        let c = &out[0].commands;
+        assert!(matches!(c[0], Command::AddSquad));
+        assert!(matches!(&c[1], Command::RenameSquad { name, .. } if name == GUARD));
+        assert!(matches!(
+            c[2],
+            Command::SetLoadout {
+                slot: Slot::Hand,
+                want: crate::world::Want::Any,
+                ..
+            }
+        ));
+        assert!(matches!(c[3], Command::JoinSquad { citizen, .. } if citizen == hunter));
+        assert!(matches!(c.last(), Some(Command::EquipSquad { squad: 0 })));
+        assert_eq!(c.len(), 7);
+        assert_eq!(out[0].undo, vec![Command::RemoveSquad { squad: 0 }]);
+    }
+
+    #[test]
+    fn too_few_adults_or_a_full_squad_list_form_no_guard() {
+        let (mut w, at) = carpenter_world(3);
+        w.make_item(at, ItemKind::Spear, crate::material::WOOD, 0, None);
+        assert!(ready(&w).is_empty());
+        let (mut w, at) = carpenter_world(5);
+        w.make_item(at, ItemKind::Spear, crate::material::WOOD, 0, None);
+        for _ in 0..crate::MAX_SQUADS {
+            w.submit(Command::AddSquad);
+        }
+        w.apply_pending();
+        assert!(ready(&w).is_empty());
+    }
+
+    #[test]
+    fn a_guard_short_of_members_is_topped_up_and_told_to_fetch() {
+        let (mut w, at) = carpenter_world(5);
+        w.make_item(at, ItemKind::Spear, crate::material::WOOD, 0, None);
+        w.submit(Command::AddSquad);
+        w.submit(Command::RenameSquad {
+            squad: 0,
+            name: GUARD.into(),
+        });
+        let first = w.citizens.iter().next().unwrap().0;
+        w.submit(Command::JoinSquad {
+            squad: 0,
+            citizen: first,
+        });
+        w.apply_pending();
+        let out = ready(&w);
+        let c = &out[0].commands;
+        assert_eq!(c.len(), 3, "two more join, then equip: {c:?}");
+        assert!(matches!(c[2], Command::EquipSquad { squad: 0 }));
+        assert_eq!(out[0].undo.len(), 2);
+        w.submit(Command::EquipSquad { squad: 0 });
+        w.apply_pending();
+        assert!(
+            !ready(&w)[0]
+                .commands
+                .iter()
+                .any(|c| matches!(c, Command::EquipSquad { .. }))
+        );
+    }
+
+    #[test]
+    fn a_hand_made_squad_is_not_the_guard() {
+        let (mut w, at) = carpenter_world(5);
+        w.make_item(at, ItemKind::Spear, crate::material::WOOD, 0, None);
+        w.submit(Command::AddSquad);
+        w.apply_pending();
+        let out = ready(&w);
+        assert!(matches!(out[0].commands[..], [Command::AddSquad, ..]));
+        assert!(out[0].undo == vec![Command::RemoveSquad { squad: 1 }]);
+    }
+
+    #[test]
+    fn arrows_wait_for_a_bow() {
+        let (mut w, at) = carpenter_world(2);
+        w.submit(Command::AddSquad);
+        w.apply_pending();
+        let mut out = Vec::new();
+        plan_ammo(&w, &mut out);
+        assert!(out.is_empty(), "a squad without a bow needs no arrows");
+        w.make_item(at, ItemKind::Bow, crate::material::WOOD, 0, None);
+        plan_ammo(&w, &mut out);
+        assert!(out.iter().any(|p| p.label.contains("arrows left")));
+    }
+
+    #[test]
+    fn a_worn_bow_also_calls_for_arrows() {
+        let (mut w, _) = carpenter_world(2);
+        let (id, _) = w.citizens.iter().next().unwrap();
+        w.citizens
+            .get_mut(id)
+            .unwrap()
+            .arms
+            .worn
+            .push(crate::world::Worn {
+                kind: ItemKind::Bow,
+                material: crate::material::WOOD,
+                quality: crate::Quality::Fine,
+            });
+        let mut out = Vec::new();
+        plan_ammo(&w, &mut out);
+        assert!(out.iter().any(|p| p.label.contains("arrows left")));
+    }
+
+    #[test]
+    fn the_full_auto_fort_orders_spears_and_the_guard_ends_up_holding_them() {
+        let (mut w, bench) = carpenter_world(6);
+        for m in [
+            crate::material::WOOD,
+            crate::material::FOOD,
+            crate::material::DRINK,
+        ] {
+            w.submit(Command::AddGoods {
+                at: Pos::new(14, 8, Z),
+                material: m,
+                amount: 200,
+            });
+        }
+        w.submit(Command::SetAutoPreset {
+            preset: crate::Preset::FullAuto,
+        });
+        let mut ordered = false;
+        for _ in 0..12_000 {
+            w.step();
+            ordered |= w.workshops[&bench].keep > 0;
+        }
+        w.check_invariants().unwrap();
+        assert!(ordered, "the carpenter was asked for spears");
+        let armed = w
+            .citizens
+            .iter()
+            .filter(|(_, c)| c.arms.worn.iter().any(|a| a.kind == ItemKind::Spear))
+            .count();
+        assert!(armed >= 1, "somebody holds a spear");
+        assert_eq!(w.squads()[0].name, GUARD);
     }
 }

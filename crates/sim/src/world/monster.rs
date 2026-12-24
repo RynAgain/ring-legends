@@ -489,7 +489,7 @@ impl World {
 
     /// Citizens with a monster in sight fight or run. Returns those who
     /// fight.
-    fn citizens_meet_monsters(&mut self) -> Vec<CitizenId> {
+    pub(super) fn citizens_meet_monsters(&mut self) -> Vec<CitizenId> {
         let ranks = self.squad_ranks();
         let foes: Vec<(Pos, u8)> = self.monsters.list.iter().map(|m| (m.pos, m.size)).collect();
         let defenders: Vec<Pos> = self
@@ -513,6 +513,7 @@ impl World {
                 continue;
             }
             let squad = ranks.contains_key(&cid);
+            let down = squad && self.stands_down(cid);
             let able = if squad {
                 self.squad_can_fight(cid)
             } else {
@@ -521,8 +522,9 @@ impl World {
             };
             let friends = defenders.iter().filter(|&&p| near(at, p)).count();
             let threat: usize = close.iter().map(|&(_, s)| usize::from(s) / 6 + 1).sum();
-            let fights =
-                able && (squad || friends >= threat || self.alert.level == AlertLevel::Fight);
+            let fights = able
+                && !down
+                && (squad || friends >= threat || self.alert.level == AlertLevel::Fight);
             if (!fights && self.holds_still(cid, able))
                 || self.citizens.get(cid).expect("live").perch.is_some()
             {
@@ -602,6 +604,7 @@ impl World {
                 continue;
             }
             let squad = ranks.contains_key(&cid);
+            let down = squad && self.stands_down(cid);
             let able = if squad {
                 self.squad_can_fight(cid)
             } else {
@@ -609,8 +612,9 @@ impl World {
             };
             let friends = defenders.iter().filter(|&&p| near(at, p)).count();
             let threat: usize = close.iter().map(|&(_, _, s)| usize::from(s) / 2 + 1).sum();
-            let fights =
-                able && (squad || friends >= threat || self.alert.level == AlertLevel::Fight);
+            let fights = able
+                && !down
+                && (squad || friends >= threat || self.alert.level == AlertLevel::Fight);
             if (!fights && self.holds_still(cid, able))
                 || self.citizens.get(cid).expect("live").perch.is_some()
             {

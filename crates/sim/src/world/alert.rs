@@ -11,7 +11,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::arms::ArmsCategory;
 use super::mechanism::Mech;
+use super::squads::MAX_MEMBERS;
 use super::{Burrow, BurrowId, Citizen, CitizenId, World};
 use crate::{DAY_TICKS, Happened, Labors, LifeStage, Pos, Priority};
 
@@ -19,6 +21,10 @@ use crate::{DAY_TICKS, Happened, Labors, LifeStage, Pos, Priority};
 /// civilians still outside, so one who cannot get in does not keep the
 /// way open for the raid.
 pub const GATE_GRACE: u64 = 300;
+
+/// Armed squad members it takes for auto to set Fight against a raid or
+/// a giant.
+const LESSER_GUARD: usize = 3;
 
 /// Tiles from the shelter at which a great monster shuts the gate.
 const BEAST_CLOSE: i32 = 14;
@@ -84,6 +90,9 @@ pub struct Alert {
     /// Civilians held to the shelter, kept up to date every assignment
     /// pass.
     pub held: BTreeSet<CitizenId>,
+    /// `level` was set by auto, so auto also puts it back.
+    #[serde(default)]
+    pub level_by_auto: bool,
 }
 
 impl Alert {
@@ -133,6 +142,9 @@ impl World {
         self.alert.shelter = Some(shelter);
         self.alert.raised = true;
         self.alert.by_auto = by_auto;
+        if !by_auto {
+            self.alert.level_by_auto = false;
+        }
         self.alert.lift_at = None;
         if changed || !by_auto {
             self.alert.gate_at = by_auto.then_some(self.tick + GATE_GRACE);
@@ -152,6 +164,9 @@ impl World {
         }
         self.alert.raised = false;
         self.alert.by_auto = false;
+        if std::mem::take(&mut self.alert.level_by_auto) {
+            self.alert.level = AlertLevel::Off;
+        }
         self.alert.lift_at = None;
         self.alert.gate_at = None;
         self.alert.held.clear();
@@ -162,6 +177,7 @@ impl World {
 
     pub(super) fn set_alert_level(&mut self, level: AlertLevel) {
         self.alert.level = level;
+        self.alert.level_by_auto = false;
         self.hold_civilians();
     }
 
@@ -353,6 +369,53 @@ impl World {
                 self.release_alert();
             }
         }
+        if self.alert.raised && self.alert.by_auto && self.threat_seen() {
+            self.answer_with_level();
+        }
+    }
+
+    /// Fight when the squads can meet what is here, else Off so everyone
+    /// shelters: spears and swords do not answer a great monster, which
+    /// wants a full squad in armour. A level the player set is left be.
+    fn answer_with_level(&mut self) {
+        if self.alert.level != AlertLevel::Off && !self.alert.level_by_auto {
+            return;
+        }
+        let strong = if self.monsters.great_here() {
+            self.squads
+                .iter()
+                .any(|s| s.members.len() >= MAX_MEMBERS && self.all_wear(s, true))
+        } else {
+            self.squads
+                .iter()
+                .any(|s| s.members.len() >= LESSER_GUARD && self.all_wear(s, false))
+        };
+        let level = if strong {
+            AlertLevel::Fight
+        } else {
+            AlertLevel::Off
+        };
+        if level != self.alert.level {
+            self.alert.level = level;
+            self.hold_civilians();
+        }
+        self.alert.level_by_auto = level != AlertLevel::Off;
+    }
+
+    /// Whether every member of `squad` holds a weapon, and wears armour too
+    /// when `armoured`.
+    fn all_wear(&self, squad: &super::squads::Squad, armoured: bool) -> bool {
+        let has = |c: &Citizen, category| {
+            c.arms
+                .worn
+                .iter()
+                .any(|w| w.kind.arms_category() == Some(category))
+        };
+        squad.members.iter().all(|&m| {
+            self.citizens.get(m).is_some_and(|c| {
+                has(c, ArmsCategory::Weapons) && (!armoured || has(c, ArmsCategory::Armour))
+            })
+        })
     }
 
     /// Something is coming or here that auto answers: a raid, a great
@@ -427,7 +490,8 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Area, Command, Map, MechKind, Shape, Tile, material};
+    use crate::world::squads::Worn;
+    use crate::{Area, Command, ItemKind, Map, MechKind, Shape, Species, Tile, material};
 
     const Z: i32 = 5;
 
@@ -650,5 +714,143 @@ mod tests {
             shut(&w, stair),
             "the gate opened on the beast for an urgent need"
         );
+    }
+
+    /// `gated()` with `n` more adults, the first `armed` of them in one
+    /// squad, each with a spear and, when `armour`, a helm too.
+    fn guarded(n: usize, armed: usize, armour: bool) -> (World, Vec<CitizenId>, BurrowId) {
+        let (mut w, _, burrow) = gated();
+        w.alert.auto = true;
+        for i in 0..n {
+            w.submit(Command::SpawnCitizen {
+                at: Pos::new(2 + (i % 5) as i32, 1 + (i / 5) as i32, Z),
+            });
+        }
+        w.apply_pending();
+        let ids: Vec<CitizenId> = w.citizens.iter().map(|(id, _)| id).collect();
+        w.add_squad();
+        for &id in ids.iter().take(armed) {
+            w.join_squad(0, id);
+            let worn = &mut w.citizens.get_mut(id).unwrap().arms.worn;
+            let gear = |kind| Worn {
+                kind,
+                material: material::STONE,
+                quality: crate::Quality::Plain,
+            };
+            worn.push(gear(ItemKind::Spear));
+            if armour {
+                worn.push(gear(ItemKind::Helm));
+            }
+        }
+        (w, ids, burrow)
+    }
+
+    #[test]
+    fn auto_sets_fight_against_a_giant_when_three_guards_hold_weapons() {
+        let (mut w, _, _) = guarded(4, 3, false);
+        w.spawn_animal(Pos::new(6, 3, Z), Species::DireWolf, false);
+        w.update_alert();
+        assert!(w.alert.raised && w.alert.by_auto);
+        assert_eq!(w.alert.level, AlertLevel::Fight);
+        assert!(w.alert.level_by_auto);
+    }
+
+    #[test]
+    fn two_armed_guards_or_one_bare_hand_leave_the_level_off_against_a_giant() {
+        let (mut w, _, _) = guarded(4, 2, false);
+        w.spawn_animal(Pos::new(6, 3, Z), Species::DireWolf, false);
+        w.update_alert();
+        assert!(w.alert.raised);
+        assert_eq!(w.alert.level, AlertLevel::Off);
+        let (mut w, ids, _) = guarded(4, 3, false);
+        w.citizens.get_mut(ids[1]).unwrap().arms.worn.clear();
+        w.spawn_animal(Pos::new(6, 3, Z), Species::DireWolf, false);
+        w.update_alert();
+        assert_eq!(w.alert.level, AlertLevel::Off);
+    }
+
+    #[test]
+    fn a_great_monster_leaves_the_level_off_against_that_same_guard_and_all_shelter() {
+        let (mut w, ids, _) = guarded(4, 3, true);
+        w.place_beast(Pos::new(7, 4, Z));
+        w.update_alert();
+        assert!(w.alert.raised);
+        assert_eq!(w.alert.level, AlertLevel::Off);
+        assert!(!w.alert.level_by_auto);
+        assert!(ids.iter().all(|&id| w.sheltered(id)), "someone left out");
+    }
+
+    #[test]
+    fn a_full_armoured_squad_sets_fight_against_a_great_monster() {
+        let (mut w, _, _) = guarded(12, 12, true);
+        w.place_beast(Pos::new(7, 4, Z));
+        w.update_alert();
+        assert_eq!(w.alert.level, AlertLevel::Fight);
+        let (mut w, _, _) = guarded(12, 12, false);
+        w.place_beast(Pos::new(7, 4, Z));
+        w.update_alert();
+        assert_eq!(w.alert.level, AlertLevel::Off, "weapons alone");
+        let (mut w, _, _) = guarded(12, 11, true);
+        w.place_beast(Pos::new(7, 4, Z));
+        w.update_alert();
+        assert_eq!(w.alert.level, AlertLevel::Off, "eleven armoured");
+    }
+
+    #[test]
+    fn the_level_goes_back_to_off_when_auto_lifts_the_alert() {
+        let (mut w, _, _) = guarded(4, 3, false);
+        w.spawn_animal(Pos::new(6, 3, Z), Species::DireWolf, false);
+        w.update_alert();
+        assert_eq!(w.alert.level, AlertLevel::Fight);
+        let wolf = w.animals.iter().next().expect("the wolf").0;
+        w.animals.remove(wolf);
+        w.update_alert();
+        assert_eq!(w.alert.level, AlertLevel::Fight, "held while it lingers");
+        w.tick += DAY_TICKS;
+        w.update_alert();
+        w.tick += 1;
+        w.update_alert();
+        assert!(!w.alert.raised);
+        assert_eq!(w.alert.level, AlertLevel::Off);
+        assert!(!w.alert.level_by_auto);
+    }
+
+    #[test]
+    fn a_level_the_player_set_is_left_alone() {
+        let (mut w, _, _) = guarded(4, 3, false);
+        w.apply(Command::SetAlertLevel {
+            level: AlertLevel::Ready,
+        });
+        w.spawn_animal(Pos::new(6, 3, Z), Species::DireWolf, false);
+        w.update_alert();
+        assert_eq!(w.alert.level, AlertLevel::Ready);
+        assert!(!w.alert.level_by_auto);
+        w.alert.lift_at = Some(0);
+        w.release_alert();
+        assert_eq!(w.alert.level, AlertLevel::Ready);
+        let (mut w, _, burrow) = guarded(4, 3, false);
+        w.spawn_animal(Pos::new(6, 3, Z), Species::DireWolf, false);
+        w.update_alert();
+        w.apply(Command::SetAlertLevel {
+            level: AlertLevel::Ready,
+        });
+        assert!(!w.alert.level_by_auto, "the player took it over");
+        w.raise_alert(burrow, false);
+        w.update_alert();
+        assert_eq!(w.alert.level, AlertLevel::Ready);
+    }
+
+    #[test]
+    fn a_sheltered_squad_member_does_not_go_out_to_a_monster_at_level_off() {
+        let (mut w, ids, burrow) = guarded(4, 3, true);
+        w.raise_alert(burrow, true);
+        let beast_at = Pos::new(7, 4, Z);
+        w.place_beast(beast_at);
+        let member = ids[0];
+        w.citizens.get_mut(member).unwrap().pos = Pos::new(6, 4, Z);
+        let fighters = w.citizens_meet_monsters();
+        assert!(!fighters.contains(&member));
+        w.alert.level = AlertLevel::Fight;
+        assert!(w.citizens_meet_monsters().contains(&member));
     }
 }

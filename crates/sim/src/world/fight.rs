@@ -143,7 +143,9 @@ impl World {
                 self.can_fight(cid)
                     && self.citizens.get(cid).expect("live").body.harm() < LIGHT_WOUND
             };
+            let down = squad.is_some() && self.stands_down(cid);
             let fights = able
+                && !down
                 && (squad.is_some()
                     || friends >= close.len()
                     || self.alert.level == AlertLevel::Fight);
@@ -169,6 +171,12 @@ impl World {
             }
         }
         fighting
+    }
+
+    /// Whether a held citizen shelters with the rest at level Off, so a
+    /// squad member of theirs does not go out to the fight.
+    pub(super) fn stands_down(&self, cid: CitizenId) -> bool {
+        self.alert.level == AlertLevel::Off && self.sheltered(cid)
     }
 
     /// Whether the alert has this citizen stay where they are rather than
