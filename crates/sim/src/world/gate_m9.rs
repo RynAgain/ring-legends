@@ -1425,6 +1425,39 @@ mod ring_in_the_world {
     }
 
     #[test]
+    fn a_lesser_ring_that_came_in_can_be_worn_and_its_traits_apply() {
+        let mut w = bare();
+        let (cid, at) = w.citizens.iter().next().map(|(id, c)| (id, c.pos)).unwrap();
+        for (i, element) in crate::Element::ALL.into_iter().enumerate() {
+            w.people.lesser_rings[i] = Some(5 + i as u32);
+            let magic = crate::lesser::forge(w.people.seed, element);
+            w.holder_brings_lesser_rings(Some(5 + i as u32), at);
+            let item = w
+                .items
+                .iter()
+                .find(|(_, it)| it.magic == Some(magic))
+                .map(|(id, _)| id)
+                .expect("the ring is an item");
+            let power = |w: &World| -> u32 {
+                magic
+                    .traits
+                    .iter()
+                    .flatten()
+                    .map(|t| u32::from(w.charm_power(cid, crate::TRAITS[t.0 as usize].effect)))
+                    .sum()
+            };
+            assert_eq!(power(&w), 0);
+            w.submit(Command::WearMagic { citizen: cid, item });
+            w.apply_pending();
+            assert!(w.citizens.get(cid).unwrap().charms.contains(&item));
+            assert!(power(&w) > 0, "{element:?} does something worn");
+            w.submit(Command::RemoveMagic { citizen: cid, item });
+            w.apply_pending();
+            assert_eq!(power(&w), 0);
+        }
+    }
+
+    #[test]
     fn a_lesser_ring_in_the_colony_is_not_brought_or_given_again() {
         let mut w = bare();
         let at = w.citizens.iter().next().map(|(_, c)| c.pos).unwrap();
