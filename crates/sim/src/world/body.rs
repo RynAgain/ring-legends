@@ -1,7 +1,8 @@
 //! Bodies and care. A citizen's hurt is a short list of injuries, each on
 //! one body part with a severity of 1 to [`MAX_SEVERITY`]. A cut that is
-//! bad enough bleeds, and a bleeding injury worsens until it clots or a
-//! doctor binds it; one that reaches the top bleeds the citizen dead.
+//! bad enough bleeds, and a bleeding injury worsens, a point a day at
+//! most, until it clots, the citizen lies in a hospital bed or a doctor
+//! binds it; one that reaches the top bleeds the citizen dead.
 //! Injuries mend a point at a time, faster once treated and fastest
 //! treated in a hospital bed. A bad leg slows, a bad arm leaves a citizen
 //! unable to work or fight, and a bad enough head or torso kills.
@@ -20,9 +21,9 @@ pub const BAD_AT: u8 = 2;
 /// A leg this hurt is crawled on.
 const CRAWL_AT: u8 = 4;
 /// Ticks between bleeding steps.
-pub const BLEED_PERIOD: u64 = 50;
+pub const BLEED_PERIOD: u64 = 250;
 /// Chance per bleeding step that a cut clots on its own.
-const CLOT_CHANCE: f32 = 0.35;
+const CLOT_CHANCE: f32 = 0.5;
 /// Ticks a doctor takes to treat a patient.
 pub const TREAT_TICKS: u8 = 20;
 /// Days an injury takes to mend a point: untreated, treated, and treated
@@ -233,6 +234,14 @@ impl Body {
             }
         }
         self.injuries.retain(|i| i.severity > 0);
+    }
+
+    /// Lying in a hospital bed stops the bleeding; only a doctor's binding
+    /// marks an injury treated.
+    fn first_aid(&mut self) {
+        for i in &mut self.injuries {
+            i.bleeding = false;
+        }
     }
 
     /// A doctor binds every injury: bleeding stops and mending speeds up.
@@ -567,6 +576,8 @@ impl World {
             Care::Patient { bed } => {
                 if at != bed || !c.body.needs_care() {
                     self.drop_care(cid);
+                } else if c.body.is_bleeding() {
+                    self.citizens.get_mut(cid).expect("live").body.first_aid();
                 }
             }
             Care::Doctor { patient, left } => {
@@ -1038,6 +1049,62 @@ mod tests {
     }
 
     #[test]
+    fn an_untreated_minor_cut_leaves_a_day_to_find_help() {
+        for seed in 0..60u64 {
+            let mut w = ward(&[3]);
+            let id = ids(&w)[0];
+            w.tick = seed * 7919;
+            hurt(&mut w, id, BodyPart::Arm, Wound::Cut, 2);
+            run(&mut w, crate::DAY_TICKS);
+            assert!(w.citizens.contains(id), "seed {seed} bled out inside a day");
+        }
+    }
+
+    #[test]
+    fn a_bleeding_patient_who_reaches_a_hospital_bed_stops_bleeding_untreated() {
+        let mut w = ward(&[3]);
+        hospital(&mut w, &[14]);
+        let id = ids(&w)[0];
+        hurt(&mut w, id, BodyPart::Leg, Wound::Break, 2);
+        for _ in 0..400 {
+            w.step();
+            if w.citizens.get(id).unwrap().pos == at(14) {
+                break;
+            }
+        }
+        assert_eq!(w.citizens.get(id).unwrap().pos, at(14), "walked to the bed");
+        hurt(&mut w, id, BodyPart::Arm, Wound::Cut, 2);
+        assert!(w.citizens.get(id).unwrap().body.is_bleeding());
+        w.step();
+        let c = w.citizens.get(id).unwrap();
+        assert!(!c.body.is_bleeding(), "still bleeding in bed");
+        assert!(c.body.needs_doctor(), "first aid is not a doctor's binding");
+        assert!(c.body.injuries().iter().all(|i| !i.treated));
+    }
+
+    #[test]
+    fn a_doctor_heals_faster_than_the_bed_alone() {
+        let day = |treated: bool| {
+            let mut w = ward(&[9]);
+            hospital(&mut w, &[9]);
+            let id = ids(&w)[0];
+            hurt(&mut w, id, BodyPart::Arm, Wound::Cut, 3);
+            let b = &mut w.citizens.get_mut(id).unwrap().body;
+            if treated {
+                b.treat();
+            } else {
+                b.first_aid();
+            }
+            for _ in 0..3 {
+                w.heal_wounds();
+            }
+            w.citizens.get(id).unwrap().body.harm()
+        };
+        assert_eq!(day(false), 2, "the bed alone: a point in three days");
+        assert_eq!(day(true), 0, "a doctor and the bed: a point a day");
+    }
+
+    #[test]
     fn injuries_care_and_the_hospital_are_saved_and_hashed() {
         let mut w = ward(&[3, 4]);
         hospital(&mut w, &[9]);
@@ -1506,7 +1573,7 @@ mod tests {
         }
         assert_eq!(
             out,
-            "3b2c3b2c3b3b 2c2c2c2c3b2c 3b2c3b3b3b3b 3b3b2c3b3b2c 2c2c2c3b3b3b 3b2c2c3b3b3b 2c2c2c3b3b3b 3b2c2c3b3b3b 2c3b2c3b2c2c "
+            "3b2c2c2c3b3b 2c2c2c2c3b2c 3b2c3b3b3b3b 2c3b2c3b2c2c 2c2c2c3b3b2c 3b2c2c3b2c3b 2c2c2c3b3b3b 2c2c2c3b2c2c 2c3b2c3b2c2c "
         );
     }
 
