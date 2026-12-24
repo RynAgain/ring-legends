@@ -59,6 +59,9 @@ pub struct Skills {
     /// The labor The One lifts and holds, as its slot plus one; 0 when
     /// the ring is not worn.
     ring: u8,
+    /// Levels worn magic adds per labor and to fighting; see [`crate::Magic`].
+    charm: [u8; 11],
+    fighting_charm: u8,
 }
 
 impl Skills {
@@ -99,14 +102,30 @@ impl Skills {
         labor_index(labor)
     }
 
-    /// The level at work, with the ring's lift when it is this labor.
+    /// The level at work, with the ring's lift when it is this labor and
+    /// the lift of worn magic.
     pub fn level(&self, labor: Labors) -> u8 {
         let i = Self::index(labor);
-        if usize::from(self.ring) == i + 1 {
-            (self.level[i] + RING_BOOST).min(MAX_LEVEL)
+        let ring = if usize::from(self.ring) == i + 1 {
+            RING_BOOST
         } else {
-            self.level[i]
-        }
+            0
+        };
+        (self.level[i] + ring + self.charm[i]).min(MAX_LEVEL)
+    }
+
+    /// What worn magic adds to `labor`, as set by [`Skills::set_charm`].
+    pub fn charm(&self, labor: Labors) -> u8 {
+        self.charm[Self::index(labor)]
+    }
+
+    /// Sets the levels worn magic adds to `labor` (none to take it off).
+    pub fn set_charm(&mut self, labor: Labors, levels: u8) {
+        self.charm[Self::index(labor)] = levels;
+    }
+
+    pub fn set_fighting_charm(&mut self, levels: u8) {
+        self.fighting_charm = levels;
     }
 
     /// The labor The One lifts and holds, while it is worn.
@@ -152,8 +171,9 @@ impl Skills {
         }
     }
 
+    /// Fighting at the blow, with the lift of worn magic.
     pub fn fighting(&self) -> u8 {
-        self.fighting
+        (self.fighting + self.fighting_charm).min(MAX_LEVEL)
     }
 
     /// Every craft and fighting at the top but not arcane, for tests of a
@@ -232,6 +252,12 @@ impl Skills {
             ^ u64::from(self.arcane)
             ^ u64::from(self.arcane_xp) << 40
             ^ u64::from(self.ring) << 56
+            ^ self
+                .charm
+                .iter()
+                .fold(u64::from(self.fighting_charm), |h, &c| {
+                    h.rotate_left(5) ^ u64::from(c)
+                })
     }
 }
 

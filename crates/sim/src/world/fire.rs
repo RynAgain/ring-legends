@@ -204,6 +204,11 @@ impl World {
         }
         for cid in doomed {
             self.abandon(cid);
+            let ward = self.charm_power(cid, crate::TraitEffect::ResistFire);
+            let mut rng = Rng::mixed(self.tick ^ SALT ^ u64::from(cid.index()));
+            if ward > 0 && rng.next_u64() % 4 < u64::from(ward) {
+                continue;
+            }
             let c = self.citizens.get_mut(cid).expect("live");
             c.burn += 1;
             let burnt = c.burn;
@@ -212,7 +217,6 @@ impl World {
                 self.kill(cid, crate::Death::Fire);
                 continue;
             }
-            let mut rng = Rng::mixed(self.tick ^ SALT ^ u64::from(cid.index()));
             let part = [BodyPart::Leg, BodyPart::Leg, BodyPart::Arm, BodyPart::Torso]
                 [rng.range_i32(0, 4) as usize];
             self.injure(cid, part, Wound::Burn, 1, crate::Death::Fire);
@@ -273,6 +277,27 @@ mod tests {
     use crate::DAY_TICKS;
     use crate::world::Tree;
     use crate::world::fight::tests::{M, Z, scene};
+
+    #[test]
+    fn a_worn_fire_ward_turns_the_flames_aside_and_off_it_they_burn() {
+        use crate::world::charms::kit;
+        let mut w = scene(1, 0);
+        let cid = w.citizens.iter().next().map(|(id, _)| id).expect("one");
+        let at = w.citizens.get(cid).unwrap().pos;
+        let burns = |w: &mut World| {
+            w.fires.left.insert(at, FUEL_STEPS);
+            let before = w.citizens.get(cid).unwrap().burn;
+            for _ in 0..2 {
+                w.scorch();
+            }
+            w.citizens.get(cid).unwrap().burn - before
+        };
+        assert_eq!(burns(&mut w), 2);
+        let item = kit::wear(&mut w, cid, crate::TraitEffect::ResistFire, 4);
+        assert_eq!(burns(&mut w), 0, "full ward");
+        kit::take_off(&mut w, cid, item);
+        assert_eq!(burns(&mut w), 2, "off again: it burns");
+    }
 
     /// Tiles lit beside a burning tree by one step, summed over `ticks`
     /// ticks from the start of `day`, each from a fresh grove.

@@ -17,6 +17,7 @@ mod bonds;
 mod build;
 mod burrow;
 mod carts;
+mod charms;
 mod climb;
 mod clothes;
 mod colony;
@@ -245,7 +246,7 @@ use crate::reach::Reach;
 use crate::{
     Allegiance, Area, Command, DAY_TICKS, DigKind, DigOrder, Event, Home, Id, Labors, Map, Mind,
     PartyId, PersonId, Pos, Priority, Purpose, Register, Select, SettlementId, Shape, Shelter,
-    Skills, Store, Tile, WorldMap, material,
+    Skills, Store, Tile, TraitEffect, WorldMap, material,
 };
 
 /// Ticks a citizen waits between steps.
@@ -369,6 +370,8 @@ pub struct Citizen {
     pub spells: crate::Spells,
     /// What The One has done to them; see [`ring`].
     pub ring_mark: ring::RingMark,
+    /// The magic rings and amulets they wear; see [`charms`].
+    pub charms: Vec<ItemId>,
     /// The curse they bear, if any; see [`curses`].
     pub curse: Option<curses::Curse>,
     /// Corruption, 0 to 100; see [`curses`].
@@ -1354,6 +1357,8 @@ impl World {
                     self.drop_care(citizen);
                 }
             }
+            Command::WearMagic { citizen, item } => self.wear_magic(citizen, item),
+            Command::RemoveMagic { citizen, item } => self.remove_magic(citizen, item),
             Command::PutOnRing { citizen } => self.put_on_ring(citizen),
             Command::TakeOffRing { citizen } => self.give_up_ring(citizen),
             Command::ForceOffRing { citizen } => self.force_off_ring(citizen),
@@ -1867,6 +1872,10 @@ impl World {
                 } else {
                     (MOVE_TICKS - 1 + slowed).saturating_add_signed(shift)
                 };
+                let swift = charms::worn_power(&self.items, &citizen.charms, TraitEffect::Speed);
+                if !on_lift && Self::swift_step(tick, cid, swift) {
+                    citizen.move_cooldown = citizen.move_cooldown.saturating_sub(1);
+                }
                 if citizen.haul.is_some_and(|h| h.carrying)
                     || citizen.carry.is_some_and(|k| k.carrying)
                 {
@@ -2834,6 +2843,9 @@ impl World {
             h.write(u64::from(c.override_labors.bits()));
             h.write(u64::from(self.alert.held.contains(&id)));
             h.write(u64::from(c.burn));
+            for &i in &c.charms {
+                h.write(u64::from(i.index()));
+            }
             h.write(pack(&[
                 (u64::from(c.feelings.stress), 16),
                 (u64::from(c.feelings.sulk), 0),
@@ -3668,5 +3680,33 @@ mod tests {
             );
             w.citizens.remove(id);
         }
+    }
+
+    #[test]
+    fn a_worn_speed_trait_quickens_steps_and_off_it_they_slow_again() {
+        use charms::kit;
+        let (mut w, _) = snowy_world();
+        let clear = (0..100_000u64)
+            .step_by(crate::DAY_TICKS as usize)
+            .find(|&t| {
+                w.tick = t;
+                w.weather() == weather::Weather::Clear
+            })
+            .expect("a clear day");
+        let id = testkit::citizen(&mut w, 0, 0);
+        let cooldown = |w: &mut World| {
+            let c = w.citizens.get_mut(id).unwrap();
+            c.pos = Pos::new(0, 0, Z);
+            c.move_cooldown = 0;
+            c.path = vec![Pos::new(1, 0, Z)];
+            w.move_citizens();
+            w.citizens.get(id).unwrap().move_cooldown
+        };
+        w.tick = clear;
+        let plain = cooldown(&mut w);
+        let item = kit::wear(&mut w, id, TraitEffect::Speed, 4);
+        assert_eq!(cooldown(&mut w), plain - 1);
+        kit::take_off(&mut w, id, item);
+        assert_eq!(cooldown(&mut w), plain);
     }
 }

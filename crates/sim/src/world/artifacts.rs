@@ -261,6 +261,7 @@ impl World {
         let material = self.items.get(id).expect("listed").material;
         let magic = self.artifact_magic(artifact, material);
         self.items.get_mut(id).expect("listed").magic = Some(magic);
+        self.refresh_wearers_of(id);
         self.chronicle(Happened::ArtifactColony {
             artifact,
             act: ArtifactAct::Feat(feat),

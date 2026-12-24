@@ -286,6 +286,7 @@ impl World {
     /// A citizen about to leave the map or die drops the ring first.
     pub(super) fn drop_ring(&mut self, cid: CitizenId) {
         self.take_off_ring(cid);
+        self.drop_charms(cid);
     }
 
     /// The raiders who slew the wearer may take the ring off the body:

@@ -50,8 +50,8 @@ impl Limiter {
     }
 }
 
-/// What a trait does for the one who wears the item. Wearing is applied
-/// elsewhere; this is the def.
+/// What a trait does for the one who wears the item, by the item's power.
+/// What each does in the sim is in `world/charms.rs`; this is the def.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TraitEffect {
     /// Raises a labor skill.
@@ -209,6 +209,18 @@ impl Magic {
             | t(0) << 12
             | t(1) << 20
             | active << 28
+    }
+
+    /// What the item adds for `effect`: the item's power for each of its
+    /// traits that does it.
+    pub fn power_of(&self, effect: TraitEffect) -> u8 {
+        let hits = self
+            .traits
+            .iter()
+            .flatten()
+            .filter(|t| t.def().effect == effect)
+            .count() as u8;
+        hits * self.power()
     }
 
     /// The tooltip: power, traits, the active spell, and the limiter.

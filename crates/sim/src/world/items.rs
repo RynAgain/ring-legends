@@ -691,6 +691,17 @@ impl World {
                 return Err(c.pos);
             }
         }
+        for (_, c) in self.citizens.iter() {
+            for &worn in &c.charms {
+                let magic = self
+                    .items
+                    .get(worn)
+                    .is_some_and(|i| i.carrier.is_none() && i.kind.is_magic() && i.magic.is_some());
+                if !magic || used.insert(worn, c.pos).is_some() {
+                    return Err(c.pos);
+                }
+            }
+        }
         for (id, item) in self.items.iter() {
             let claim = item
                 .carrier

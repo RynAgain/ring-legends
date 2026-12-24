@@ -343,6 +343,17 @@ pub enum Command {
     PutOnRing {
         citizen: CitizenId,
     },
+    /// The citizen puts on a magic ring or amulet lying free; each of its
+    /// traits then works for them (see `world/charms.rs`).
+    WearMagic {
+        citizen: CitizenId,
+        item: ItemId,
+    },
+    /// The citizen takes a magic item off and sets it down where they stand.
+    RemoveMagic {
+        citizen: CitizenId,
+        item: ItemId,
+    },
     /// The wearer takes The One off and sets it down. After weeks they
     /// refuse; see [`Command::ForceOffRing`].
     TakeOffRing {

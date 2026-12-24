@@ -58,6 +58,25 @@ All original, defined in defs.
 
 Only a citizen with **both** a high craft skill (Smithing, Jewelcrafting, Carving...) **and** arcane skill can forge one. Such people are rare, so magic items are rare.
 
+### Wearing magic items
+
+A citizen can put on a magic ring or amulet that lies free (`Command::WearMagic`; `RemoveMagic` sets it down where they stand). They wear up to two rings and one amulet, besides The One. The item leaves the ground while worn, and drops where the wearer stands if they die, leave, or lose it to the same routes that drop The One. Each trait works at the item's power while it is worn, and the powers of all worn items add up (`world/charms.rs`):
+
+| Trait | What it changes |
+|---|---|
+| Smithing, Mining, Building | that skill's level, +power (never past the top level) |
+| Fighting | fighting level at the blow, +power |
+| Cold ward | the cold thought of snow is not felt |
+| Fire ward | each step standing in flames is turned aside power times in 4 |
+| Rot ward | corruption taken is lessened by power |
+| Cheer | mood, +power while worn |
+| Strain relief | stress eased 2 x power more at each mood look |
+| Swiftness | each step takes a tick less, power times in 4 |
+| Warding | a quarter less of the extra work time a curse or corruption costs, per point |
+| Carrying | nothing: hauling loads are one constant for every hauler, so there is no number to change |
+
+Remaking an item's magic (re-forging by a feat) reaches the wearer at once. No screen or job puts magic on yet; only the command does.
+
 ### Material tiers
 
 | Tier | Materials (examples) | Max power |
@@ -109,7 +128,7 @@ While an elven ruler holds The One, elves do not die of old age (`Register::ring
 
 ### Lesser rings of the elements
 
-There are four lesser rings, fire, water, earth and air. Each is given to an elven prince or princess (a grown elf child of a living elven ruler) and passes to the holder's eldest living child when the holder dies; with no living child it is written lost and given to another prince or princess (`lesser.rs`, run with the succession). Giving, passing and losing are in the history (`LesserRingGiven`, `LesserRingPassed`, `LesserRingLost`). Each ring has two traits rolled once, from the world seed and the element, out of the twelve artifact traits at tier 3; the roll is stored in `Register.lesser_magic`, fixed for life and passes unchanged to heirs. The traits are shown on the "given" history line. A holder who is, or joins as, a colonist carries the ring in: it becomes a gold magic ring item in the colony with the stored `Magic` unchanged (`holder_brings_lesser_rings` in `ring_world.rs`, called whenever a person becomes a citizen, the one route The One's founder uses; the ring has no place where it lies lost, so there is no squad route). `Register.lesser_colony` records it and `LesserRingArrived` writes it in the history. While the colony has it, the ring is neither passed to an heir nor given to a prince again. Its traits are those of any magic item (see Forging magic items); they are not themed by element, and nothing yet reads the traits of a worn magic item.
+There are four lesser rings, fire, water, earth and air. Each is given to an elven prince or princess (a grown elf child of a living elven ruler) and passes to the holder's eldest living child when the holder dies; with no living child it is written lost and given to another prince or princess (`lesser.rs`, run with the succession). Giving, passing and losing are in the history (`LesserRingGiven`, `LesserRingPassed`, `LesserRingLost`). Each ring has two traits rolled once, from the world seed and the element, out of the twelve artifact traits at tier 3; the roll is stored in `Register.lesser_magic`, fixed for life and passes unchanged to heirs. The traits are shown on the "given" history line. A holder who is, or joins as, a colonist carries the ring in: it becomes a gold magic ring item in the colony with the stored `Magic` unchanged (`holder_brings_lesser_rings` in `ring_world.rs`, called whenever a person becomes a citizen, the one route The One's founder uses; the ring has no place where it lies lost, so there is no squad route). `Register.lesser_colony` records it and `LesserRingArrived` writes it in the history. While the colony has it, the ring is neither passed to an heir nor given to a prince again. Its traits are those of any magic item (see Forging magic items); they are not themed by element, and they work once a citizen wears it.
 
 ### Keepers
 

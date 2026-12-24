@@ -9,7 +9,7 @@
 
 use super::bonds::BOND_PERIOD;
 use super::{CitizenId, Furniture, World};
-use crate::{Attribute, DAY_TICKS, Event, Facet, Folk, LifeStage, Pos, Rng};
+use crate::{Attribute, DAY_TICKS, Event, Facet, Folk, LifeStage, Pos, Rng, TraitEffect};
 
 use super::needs::{Need, Stage};
 
@@ -115,6 +115,8 @@ pub enum ThoughtKind {
     Warmed,
     /// Felt safe under a warding.
     Warded,
+    /// Cheered by the magic they wear; the number is the lift.
+    Cheered(i8),
 }
 
 impl ThoughtKind {
@@ -147,6 +149,7 @@ impl ThoughtKind {
             ThoughtKind::Wasting => -4,
             ThoughtKind::Warmed => 2,
             ThoughtKind::Warded => 3,
+            ThoughtKind::Cheered(n) => i32::from(n),
             ThoughtKind::Forsaken => -2,
             ThoughtKind::DemandMet => 5,
             ThoughtKind::DemandFailed => -8,
@@ -235,6 +238,7 @@ impl ThoughtKind {
             ThoughtKind::Wasting => "wasting from corruption",
             ThoughtKind::Warmed => "warmed by a spell",
             ThoughtKind::Warded => "felt safe under a warding",
+            ThoughtKind::Cheered(_) => "cheered by what they wear",
             ThoughtKind::Forsaken => "forsaken by their god",
             ThoughtKind::DemandMet => "pleased the colony met a demand",
             ThoughtKind::DemandFailed => "insulted that a demand went unmet",
@@ -324,6 +328,15 @@ impl Feelings {
 
     fn forget(&mut self, kind: ThoughtKind) {
         self.thoughts.retain(|t| t.kind != kind);
+    }
+
+    /// Swaps the charm thought for the lift worn magic gives now, if any.
+    fn set_cheer(&mut self, lift: u8, now: u64) {
+        self.thoughts
+            .retain(|t| !matches!(t.kind, ThoughtKind::Cheered(_)));
+        if lift > 0 {
+            self.think(ThoughtKind::Cheered(lift.min(i8::MAX as u8) as i8), now);
+        }
     }
 
     /// Swaps the folk-regard thought for the current one, if any.
@@ -486,10 +499,12 @@ impl World {
     /// Hunger, thirst, tiredness and hurt, as thoughts that fade soon
     /// after the state ends.
     fn feel_state(&mut self, cid: CitizenId, now: u64) {
-        let outside = self
-            .citizens
-            .get(cid)
-            .and_then(|c| self.weather_thought(c.pos).filter(|&k| !c.shrugs_off(k)));
+        let cold_ward = self.charm_power(cid, TraitEffect::ResistCold) > 0;
+        let cheer = self.charm_power(cid, TraitEffect::Mood);
+        let outside = self.citizens.get(cid).and_then(|c| {
+            self.weather_thought(c.pos)
+                .filter(|&k| !c.shrugs_off(k) && !(cold_ward && k == ThoughtKind::Cold))
+        });
         let forsaken = self.forsaken_thought(cid, now);
         let officeless = self
             .post_of(cid)
@@ -498,6 +513,7 @@ impl World {
         let regard = self.folk_regard_of(cid);
         let c = self.citizens.get_mut(cid).expect("live");
         c.feelings.set_folk_regard(regard, now);
+        c.feelings.set_cheer(cheer, now);
         for kind in outside.into_iter().chain(forsaken).chain(officeless) {
             c.feelings.think(kind, now);
         }
@@ -535,6 +551,7 @@ impl World {
 
     /// Builds or eases stress, and acts on how high it is.
     fn strain(&mut self, cid: CitizenId, now: u64) {
+        let relief = 2 * u16::from(self.charm_power(cid, TraitEffect::StrainRelief));
         let c = self.citizens.get_mut(cid).expect("live");
         let score = c.feelings.mood_score(c.mind.facet(Facet::Temper));
         let will = c.mind.attribute(Attribute::Will);
@@ -550,6 +567,7 @@ impl World {
         } else {
             f.stress = f.stress.saturating_sub(2);
         }
+        f.stress = f.stress.saturating_sub(relief);
         f.stress = (f.stress + ring_stress).min(STRESS_MAX);
         let mut rng = Rng::mixed(now ^ MOOD_SALT ^ u64::from(cid.index()).rotate_left(23));
         if f.stress >= STRESS_MAX {
@@ -1413,6 +1431,82 @@ mod tests {
             assert!(!w.furniture.contains_key(&Pos::new(hit.0, hit.1, Z)));
             assert_eq!(w.furniture.len(), 2);
         }
+    }
+
+    #[test]
+    fn a_worn_cold_ward_keeps_off_the_cold_of_snow_and_off_it_the_cold_returns() {
+        use crate::world::charms::kit;
+        let mut w = testkit::hall();
+        w.world_map.climate = Some(super::super::weather::Climate {
+            temperature: -100,
+            rain: 100,
+        });
+        let (_, _, depth) = w.map.size();
+        for z in Z + 1..depth {
+            w.map.set(
+                Pos::new(1, 0, z),
+                crate::Tile::new(crate::material::STONE, crate::Shape::Open),
+            );
+        }
+        w.tick = (0..100_000u64)
+            .step_by(crate::DAY_TICKS as usize)
+            .find(|&t| {
+                w.tick = t;
+                w.weather() == super::super::weather::Weather::Snow
+            })
+            .expect("a snowy day");
+        let id = testkit::citizen(&mut w, 1, 0);
+        let cold = |w: &mut World| {
+            w.citizens.get_mut(id).unwrap().feelings = Feelings::default();
+            w.feel_state(id, w.tick);
+            let held = w.citizens.get(id).unwrap().feelings.top_thoughts(8);
+            held.contains(&ThoughtKind::Cold)
+        };
+        assert!(cold(&mut w));
+        let item = kit::wear(&mut w, id, TraitEffect::ResistCold, 1);
+        assert!(!cold(&mut w));
+        kit::take_off(&mut w, id, item);
+        assert!(cold(&mut w));
+    }
+
+    #[test]
+    fn a_worn_mood_trait_cheers_by_its_power_and_off_it_the_cheer_goes() {
+        use crate::world::charms::kit;
+        let mut w = testkit::hall();
+        let id = testkit::citizen(&mut w, 3, 3);
+        let score = |w: &mut World| {
+            w.feel_state(id, w.tick);
+            let c = w.citizens.get(id).unwrap();
+            c.feelings.mood_score(c.mind.facet(Facet::Temper))
+        };
+        let base = score(&mut w);
+        for power in 1..=4u8 {
+            let item = kit::wear(&mut w, id, TraitEffect::Mood, power);
+            assert_eq!(score(&mut w), base + i32::from(power));
+            kit::take_off(&mut w, id, item);
+            assert_eq!(score(&mut w), base, "off again");
+        }
+    }
+
+    #[test]
+    fn a_worn_strain_relief_eases_stress_by_twice_its_power_each_look() {
+        use crate::world::charms::kit;
+        let mut w = testkit::hall();
+        let id = testkit::citizen(&mut w, 3, 3);
+        let after = |w: &mut World| {
+            w.citizens.get_mut(id).unwrap().feelings = Feelings {
+                stress: 40,
+                ..Feelings::default()
+            };
+            w.strain(id, 0);
+            w.citizens.get(id).unwrap().feelings.stress
+        };
+        let plain = after(&mut w);
+        assert!(plain > 0);
+        let item = kit::wear(&mut w, id, TraitEffect::StrainRelief, 3);
+        assert_eq!(after(&mut w), plain - 6);
+        kit::take_off(&mut w, id, item);
+        assert_eq!(after(&mut w), plain);
     }
 
     #[test]

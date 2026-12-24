@@ -207,6 +207,7 @@ impl World {
 
     /// Adds `by` corruption to a citizen.
     pub(super) fn taint_citizen(&mut self, cid: CitizenId, by: u8) {
+        let by = by.saturating_sub(self.charm_power(cid, crate::TraitEffect::ResistRot));
         if let Some(c) = self.citizens.get_mut(cid) {
             c.corruption = c.corruption.saturating_add(by).min(MAX_CORRUPTION);
         }
@@ -227,7 +228,8 @@ impl World {
         if c.corruption >= CORRUPTED_AT {
             pct = pct * CORRUPTED_PERCENT / 100;
         }
-        pct
+        let ward = u32::from(self.charm_power(cid, crate::TraitEffect::Warding).min(4));
+        100 + pct.saturating_sub(100) * (4 - ward) / 4
     }
 
     /// The nearest grave within `radius` of `at`.

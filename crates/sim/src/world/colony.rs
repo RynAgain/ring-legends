@@ -163,6 +163,7 @@ impl World {
             strain: Default::default(),
             spells: Default::default(),
             ring_mark: Default::default(),
+            charms: Vec::new(),
             curse: None,
             corruption: 0,
         });
