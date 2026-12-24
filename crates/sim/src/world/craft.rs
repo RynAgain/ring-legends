@@ -1056,13 +1056,18 @@ impl World {
                     continue;
                 }
                 let mut path = std::mem::take(&mut self.scratch_path);
-                let want = recipe.cost - held;
                 let held_as = if held > 0 {
                     self.workshops[&p].stuff()
                 } else {
                     0
                 };
                 let held_as = self.batch_of(held_as, limit.as_ref(), region, &supplies);
+                let switching = held > 0 && held_as == 0;
+                let want = if switching {
+                    recipe.cost
+                } else {
+                    recipe.cost - held
+                };
                 let found = self.supply_for(
                     p,
                     |m| if accepts(input, held_as, m) { want } else { 0 },
@@ -1071,6 +1076,9 @@ impl World {
                 );
                 self.scratch_path = path;
                 let fetch = found.expect("the region has unreserved input");
+                if switching {
+                    self.return_batch(p);
+                }
                 *supplies
                     .get_mut(&(region, fetch.material))
                     .expect("counted") -= u32::from(fetch.amount);
@@ -1099,6 +1107,18 @@ impl World {
                 writing: false,
             });
         }
+    }
+
+    /// Puts the part batch a bench holds back on the ground, for the bench
+    /// to start again with other stone.
+    fn return_batch(&mut self, p: Pos) {
+        let shop = self.workshops.get_mut(&p).expect("open");
+        let (stuff, held) = (shop.stuff(), shop.held);
+        shop.held = 0;
+        shop.held_as = 0;
+        self.rooms_version += 1;
+        self.goods_version += 1;
+        self.drop_goods(p, stuff, held);
     }
 
     /// The material a batch holding `held_as` goes on with: the same,
@@ -1249,17 +1269,22 @@ impl World {
                             &mut path,
                         );
                     }
+                    let mut switching = false;
                     if found.is_none() && held_as != 0 {
                         found = self.supply_for(
                             at,
-                            |m| if accepts(input, 0, m) { want } else { 0 },
+                            |m| if accepts(input, 0, m) { recipe.cost } else { 0 },
                             ok,
                             &mut path,
                         );
+                        switching = found.is_some();
                     }
                     self.citizens.get_mut(cid).expect("live").path = path;
                     match found {
                         Some(fetch) => {
+                            if switching {
+                                self.return_batch(craft.shop);
+                            }
                             self.reserve(fetch);
                             self.citizens.get_mut(cid).expect("live").craft = Some(Craft {
                                 fetch: Some(fetch),
@@ -1727,6 +1752,65 @@ mod tests {
         w.assign_crafts();
         let fetch = w.citizens.get(c).unwrap().craft.and_then(|k| k.fetch);
         assert_eq!(fetch.map(|f| f.material), Some(material::STONE));
+    }
+
+    #[test]
+    fn a_part_batch_that_goes_on_with_other_stone_is_still_consistent() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Stonecutter);
+        let bed = WorkshopKind::Stonecutter
+            .recipes()
+            .iter()
+            .position(|r| r.product == Product::Item(ItemKind::Bed))
+            .expect("a stone bed") as u8;
+        let s = w.workshops.get_mut(&p).unwrap();
+        s.recipe = bed;
+        s.orders = 1;
+        s.held = 1;
+        s.held_as = material::GRANITE;
+        w.drop_goods(at(20, 5), material::STONE, 5);
+        crafter(&mut w, 12, 5, 0);
+        w.assign_crafts();
+        assert_eq!(w.workshops_consistent(), Ok(()));
+    }
+
+    #[test]
+    fn a_bench_that_goes_on_with_other_stone_gives_back_its_part_batch() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Stonecutter);
+        let bed = WorkshopKind::Stonecutter
+            .recipes()
+            .iter()
+            .position(|r| r.product == Product::Item(ItemKind::Bed))
+            .expect("a stone bed") as u8;
+        let s = w.workshops.get_mut(&p).unwrap();
+        s.recipe = bed;
+        s.orders = 1;
+        s.held = 1;
+        s.held_as = material::GRANITE;
+        w.drop_goods(at(20, 5), material::STONE, 5);
+        let c = crafter(&mut w, 12, 5, 0);
+        w.assign_crafts();
+        let fetch = w.citizens.get(c).unwrap().craft.and_then(|k| k.fetch);
+        assert_eq!(
+            fetch.map(|f| (f.material, f.amount)),
+            Some((material::STONE, 3))
+        );
+        assert_eq!((w.workshops[&p].held, w.workshops[&p].held_as), (0, 0));
+        assert_eq!(w.piles[&p].material, material::GRANITE);
+        for _ in 0..2000 {
+            w.step();
+            assert_eq!(w.workshops_consistent(), Ok(()));
+        }
+        let beds: Vec<_> = w
+            .items
+            .iter()
+            .filter(|(_, i)| i.kind == ItemKind::Bed)
+            .map(|(_, i)| i.material)
+            .collect();
+        assert_eq!(beds, [material::STONE]);
     }
 
     #[test]
