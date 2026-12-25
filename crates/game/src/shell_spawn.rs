@@ -467,6 +467,7 @@ pub(crate) fn setup(
         .add_child(fields);
 
     spawn_panels(&mut commands);
+    ui::float::spawn(&mut commands);
 
     let alerts = commands
         .spawn((

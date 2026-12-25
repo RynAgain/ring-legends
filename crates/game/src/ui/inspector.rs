@@ -1,5 +1,4 @@
-//! The inspector in the right column: a citizen with tabs, or the page of
-//! the bench, room or machine clicked on the map, both on one frame.
+//! The inspector in the right column: the selected citizen, with tabs.
 
 use super::{Block, Cell, Page, Tone, render, theme, widgets};
 use crate::*;
@@ -74,15 +73,10 @@ pub(crate) fn tabs(tabs: &[(&str, Action, bool)]) -> Block {
     }
 }
 
-/// The page of what is open: a map site's page when one is, else the
-/// selected citizen's.
+/// The page of the inspector: the selected citizen's. A map site's page
+/// opens in its own window, see `float`.
 pub(crate) fn page(sim: &Sim, view: &View) -> Option<Page> {
-    match view.site_page {
-        Some(site) => {
-            Some(pages::drawn_page(&sim.world, view, site)).filter(|p| !p.blocks.is_empty())
-        }
-        None => citizen_page(sim, view),
-    }
+    citizen_page(sim, view)
 }
 
 /// Words cut into lines that fit the frame, at the spaces.

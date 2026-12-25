@@ -4,6 +4,7 @@
 //! sees do not depend on how a block is drawn.
 
 pub(crate) mod fit;
+pub(crate) mod float;
 pub(crate) mod inspector;
 pub(crate) mod links;
 pub(crate) mod map;

@@ -2,9 +2,9 @@
 //! list or region it is drawn in. The width is the model in `fit`; a
 //! region that scrolls (the lists) only has to fit across.
 
-use super::fit;
 use super::inspector::{self, CardTab, ShopTab};
 use super::shell::{Hub, Layout};
+use super::{fit, float};
 use crate::tests::{test_view, world_sim};
 use crate::*;
 
@@ -266,20 +266,24 @@ fn card_pages(sim: &mut Sim, fails: &mut Vec<String>, tag: &str) -> Vec<String> 
     }
     let mut drawn = Vec::new();
     for (name, view) in &views {
-        let Some(page) = inspector::page(sim, view) else {
+        let site = view.site_page.is_some();
+        let page = if site {
+            float::page(sim, view).map(|(_, blocks)| super::Page { blocks })
+        } else {
+            inspector::page(sim, view)
+        };
+        let Some(page) = page else {
             continue;
         };
         drawn.push(name.clone());
         for (at, layout) in layouts() {
-            let lines = page.lines_in(layout.card_room());
-            check(
-                fails,
-                &format!("{name} {tag}"),
-                &at,
-                &lines,
-                layout.card_room(),
-                false,
-            );
+            let room = if site {
+                float::room(&layout)
+            } else {
+                layout.card_room()
+            };
+            let lines = page.lines_in(room);
+            check(fails, &format!("{name} {tag}"), &at, &lines, room, false);
         }
     }
     drawn

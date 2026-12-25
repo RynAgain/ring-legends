@@ -177,6 +177,19 @@ fn game(app: &mut App) {
             perf::plugin,
         ))
         .init_resource::<Layout>()
+        .init_resource::<ui::float::FloatPos>()
+        .add_systems(
+            Update,
+            (
+                ui::float::drag.after(scroll::ScrollSet),
+                ui::float::block_map
+                    .after(ui::float::drag)
+                    .after(ui_buttons)
+                    .before(pointer),
+                ui::float::panel,
+            )
+                .run_if(in_state(Screen::Playing)),
+        )
         .init_resource::<ui::map::Ping>()
         .add_systems(Update, apply_ui_scale)
         .add_systems(OnEnter(Screen::Playing), setup)
@@ -4345,8 +4358,35 @@ mod tests {
             side_page(&sim, &view).title().as_deref(),
             Some("Citizens (F2)")
         );
-        let page = ui::inspector::page(&sim, &view).unwrap();
-        assert_eq!(page.title().as_deref(), Some("Forge"));
+        assert!(ui::inspector::page(&sim, &view).is_none());
+        let (title, body) = ui::float::page(&sim, &view).unwrap();
+        assert_eq!(title, "Forge");
+        assert!(!body.is_empty());
+        assert!(
+            !body
+                .iter()
+                .any(|b| matches!(b, ui::Block::Header(c) if c.label == "Forge")),
+            "the title bar says it, not the body"
+        );
+    }
+
+    #[test]
+    fn every_site_page_opens_in_the_window_and_the_citizen_card_stays_in_the_inspector() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        assert!(ui::float::page(&sim, &view).is_none());
+        open_shop_page(&mut sim, &mut view, at);
+        assert!(ui::float::page(&sim, &view).is_some());
+        view.act(Action::Back);
+        assert!(ui::float::page(&sim, &view).is_none());
+        let id = sim.world.citizens().iter().next().map(|(id, _)| id);
+        view.selected = id;
+        assert!(ui::inspector::page(&sim, &view).is_some());
+        assert!(ui::float::page(&sim, &view).is_none());
+        open_shop_page(&mut sim, &mut view, at);
+        assert!(ui::inspector::page(&sim, &view).is_some());
+        assert!(ui::float::page(&sim, &view).is_some());
     }
 
     #[test]

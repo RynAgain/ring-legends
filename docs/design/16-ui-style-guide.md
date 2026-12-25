@@ -11,7 +11,7 @@ Status: built. Every action has a mouse way, including the ones that used to be 
 1. **Two levels, never three.** A panel shows a list, and a row opens that thing's detail. A detail page links sideways to other things (a town to its faction, a faction to a treaty), never deeper.
 2. **One way back.** `Esc` always steps back one level. Right-click does the same on the play area. Nothing needs a special key to leave.
 3. **The same key opens and closes.** A panel's key opens it and closes it again, and the label says which key: "World (F4)".
-4. **Fixed layout.** Title, then rows, then actions at the bottom. Actions are verbs: "Send envoy", "Settle here", "Back".
+4. **Fixed layout.** Title, then rows, then actions at the bottom. The panels sit in fixed regions; the one exception is the page window of a map site, which floats over the map and can be dragged. Actions are verbs: "Send envoy", "Settle here", "Back".
 5. **Rows read the same everywhere.** Name first, then what it is doing or how it is, then numbers. Lists are ordered by what matters most: nearest, most urgent, newest.
 6. **Anything named can be clicked.** A citizen, town or faction named on screen opens it, or will once it has a detail page.
 7. **Every "no" explains itself** (06 principle 2). An action that cannot be done stays visible and says why, for example "No adult is free".
@@ -63,7 +63,7 @@ A side panel is a list of lines on the right.
 - **Empty**: a panel with nothing to list says so in one line, "No town is known".
 - **Actions**: buttons at the bottom, verbs, each saying why if it cannot be used now.
 - **People lists**: a list of citizens to choose from (workers at a workshop, who gets a bedroom) starts with an "Unassigned" section, citizens with no workshop allowing them or no bedroom, then an "Assigned" section. Workers are ranked by skill in the work, best first, ties by id; bedroom candidates keep the citizens panel's order. An empty section is left out.
-- **Map pages**: clicking a workshop or a bedroom on the map opens its page (with the Select tool); clicking bare ground closes it. Its buttons act on that workshop whatever is under the pointer.
+- **Map pages**: clicking a workshop, room or machine on the map (with the Select tool) opens its page in a floating window, not in a region of the layout. The window has a title bar with the page's name and an "x" button; drag the title bar to move it. It stays between the top bar and the dock and keeps its place for the next page; it first opens left of the right column. Clicks on the window never reach the map. Clicking bare ground, "x", "Back", `Esc` or right-click closes it. Its buttons act on that site whatever is under the pointer.
 - **Back**: a detail page ends with a "Back" button, and `Esc` does the same.
 
 ## Menu screens
