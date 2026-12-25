@@ -564,9 +564,8 @@ pub(crate) fn pointer(
             }
             Tool::Select => {
                 view.roles.box_start = None;
-                view.selected = cursor.and_then(|at| nearest(at, drawn_citizens()));
-                if view.selected.is_none() {
-                    view.click_site(&sim.world);
+                let picked = cursor.and_then(|at| nearest(at, drawn_citizens()));
+                if view.pick_citizen_or_site(&sim.world, picked) {
                     view.roles.box_start = view.hover;
                 }
             }

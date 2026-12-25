@@ -803,6 +803,24 @@ impl View {
         }
     }
 
+    /// A select-tool click on the map. The citizen near it is selected, but
+    /// a click on the citizen already selected goes on to the site under
+    /// them, so a room they stand in (a sleeper in their bedroom) can still
+    /// be opened. True when it reached the site, not a new citizen.
+    pub(crate) fn pick_citizen_or_site(
+        &mut self,
+        world: &World,
+        picked: Option<CitizenId>,
+    ) -> bool {
+        let again = picked.is_some() && picked == self.selected;
+        self.selected = picked;
+        if picked.is_some() && !again {
+            return false;
+        }
+        self.click_site(world);
+        true
+    }
+
     /// A left click on the map with the select tool and no citizen near:
     /// links a stockpile while linking, else opens the page of the
     /// workshop or bedroom clicked, or closes the page on bare ground.

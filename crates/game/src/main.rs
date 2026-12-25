@@ -4543,6 +4543,29 @@ mod tests {
     }
 
     #[test]
+    fn a_second_click_on_a_citizen_in_a_bedroom_opens_the_room() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let (id, start) = {
+            let (id, c) = sim.world.citizens().iter().next().unwrap();
+            (id, c.pos)
+        };
+        sim.world.submit(Command::SetZone {
+            area: Area::single(start),
+            zone: Some(ZoneKind::Bedroom),
+        });
+        sim.world.apply_pending();
+        view.hover = Some(start);
+        assert!(!view.pick_citizen_or_site(&sim.world, Some(id)));
+        assert_eq!(view.selected, Some(id));
+        assert_eq!(view.site_page, None);
+        assert!(view.pick_citizen_or_site(&sim.world, Some(id)));
+        assert!(matches!(view.site_page, Some(hud::SitePage::Bedroom(_))));
+        assert!(view.pick_citizen_or_site(&sim.world, None));
+        assert_eq!(view.selected, None);
+    }
+
+    #[test]
     fn a_bedroom_page_says_what_it_needs_and_other_rooms_open_a_page() {
         let mut sim = world_sim();
         let mut view = test_view();
