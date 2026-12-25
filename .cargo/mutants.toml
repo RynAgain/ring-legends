@@ -5,4 +5,6 @@ exclude_re = [
     "ground.rs:612:69",
     # strain: the mood seed mixes now, salt and index; | for ^ is another fair stream, nothing depends on which.
     "mood.rs:492:50",
+    # pass_year full-town guard: >= vs > only differs at exactly full, where room is 0 and the draw already misses.
+    "people.rs:673:30",
 ]

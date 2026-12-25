@@ -644,13 +644,11 @@ impl Register {
             *living.entry(self.people[id as usize].home).or_default() += 1;
         }
         let (warrens, warren_room) = (self.warrens.clone(), self.warren_room);
-        let room = |home: Home| {
-            let full = match home {
-                Home::Town(t) if warrens.contains(&t) => warren_room.unwrap_or(TOWN_ROOM),
-                _ => TOWN_ROOM,
-            };
-            1.0 - (living[&home] as f32 / full as f32).min(1.0)
+        let full = |home: Home| match home {
+            Home::Town(t) if warrens.contains(&t) => warren_room.unwrap_or(TOWN_ROOM),
+            _ => TOWN_ROOM,
         };
+        let room = |home: Home| 1.0 - (living[&home] as f32 / full(home) as f32).min(1.0);
         let mut goblins = self
             .living()
             .into_iter()
@@ -670,7 +668,12 @@ impl Register {
             if goblin && self.goblin_cap.is_some_and(|cap| goblins >= cap) {
                 continue;
             }
-            if rng.chance(odds * room(self.people[mother as usize].home)) {
+            let home = self.people[mother as usize].home;
+            let lucky = rng.chance(odds * room(home));
+            if living[&home] >= full(home) {
+                continue;
+            }
+            if lucky {
                 let child = self.birth(mother, father, rng);
                 if self.people[child as usize].folk == Folk::Goblin {
                     goblins += 1;
