@@ -312,3 +312,44 @@ fn mud_under_the_sky_grows_nothing_and_soil_grows_sunroot() {
     assert_eq!(w.crop_for(Pos::new(1, 0, 5)), None);
     assert_eq!(w.crop_for(Pos::new(2, 0, 5)), None);
 }
+
+#[test]
+fn every_crop_has_its_own_seed_and_a_harvest_returns_three() {
+    assert_eq!(CropKind::Sunroot.seed(), material::SUNROOT_SEED);
+    assert_eq!(CropKind::Dimcap.seed(), material::DIMCAP_SEED);
+    assert_eq!(CropKind::Sunroot.seeds(), 3);
+    assert_eq!(CropKind::Dimcap.seeds(), 3);
+}
+
+#[test]
+fn a_dimcap_harvest_leaves_three_dimcap_seeds_and_no_other_seed() {
+    let mut w = cave();
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(4, 5, 5),
+    });
+    let plot = Pos::new(6, 5, 5);
+    farm(&mut w, plot);
+    goods(&mut w, Pos::new(5, 5, 5), material::DIMCAP_SEED, 1);
+    let ripe = u64::from(CropKind::Dimcap.ripe_at()) * GROW_PERIOD;
+    let events = run(&mut w, ripe + 500, harvested);
+    assert!(events.iter().any(harvested));
+    assert_eq!(on_ground(&w, material::DIMCAP_SEED), 3);
+    assert_eq!(on_ground(&w, material::SUNROOT_SEED), 0);
+}
+
+#[test]
+fn a_farmer_replants_one_of_the_three_seeds_at_once() {
+    let mut w = cave();
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(4, 5, 5),
+    });
+    let plot = Pos::new(6, 5, 5);
+    farm(&mut w, plot);
+    goods(&mut w, Pos::new(5, 5, 5), material::DIMCAP_SEED, 1);
+    let ripe = u64::from(CropKind::Dimcap.ripe_at()) * GROW_PERIOD;
+    run(&mut w, ripe + 500, harvested);
+    assert_eq!(on_ground(&w, material::DIMCAP_SEED), 3);
+    run(&mut w, 400, planted);
+    assert!(w.farms()[&plot].crop.is_some(), "replanted");
+    assert_eq!(on_ground(&w, material::DIMCAP_SEED), 2);
+}

@@ -85,10 +85,10 @@ impl CropKind {
         }
     }
 
-    /// Seeds one harvest gives, more than the one planted, so a farm can
-    /// spread.
+    /// Seeds one harvest gives: one replants the plot at once and the rest
+    /// stay spare, so a farm can spread.
     pub fn seeds(self) -> u16 {
-        2
+        3
     }
 
     pub fn plants_in(self, season: Season) -> bool {
