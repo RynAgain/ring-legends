@@ -1439,6 +1439,19 @@ mod tests {
     }
 
     #[test]
+    fn only_a_warren_town_is_full_at_the_warren_room() {
+        let births = |warrens: Vec<SettlementId>| {
+            let mut r = couples_in_one_town(40);
+            r.warrens = warrens;
+            r.warren_room = Some(10);
+            r.pass_year(&mut Rng::mixed(11), &[], &[]);
+            r.people.len() - 40
+        };
+        assert!(births(vec![1]) >= 1, "town 0 is no warren, so it has room");
+        assert_eq!(births(vec![0]), 0, "warren town 0 is past its room of 10");
+    }
+
+    #[test]
     fn birth_odds_scale_by_the_room_left_as_a_product() {
         let roomy = births_in_a_year(20);
         assert!(roomy >= 1, "{roomy} births with room to spare");
