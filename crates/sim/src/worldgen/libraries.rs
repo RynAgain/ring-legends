@@ -336,6 +336,117 @@ mod tests {
         }
     }
 
+    fn wrote_until(atlas: &Atlas, place: SettlementId) -> i32 {
+        if atlas.settlements[usize::from(place)].kind == SettlementKind::Town {
+            return atlas.people.year;
+        }
+        atlas
+            .people
+            .lore
+            .ruins
+            .iter()
+            .filter(|r| r.place == place)
+            .map(|r| r.since)
+            .max()
+            .expect("a library off a town is a ruin's")
+    }
+
+    fn first_record(atlas: &Atlas, place: SettlementId) -> Option<i32> {
+        let at = Subject::Place(place);
+        let entries = atlas.people.history.entries();
+        entries
+            .iter()
+            .filter(|e| e.what.subjects().contains(&at))
+            .map(|e| e.year)
+            .min()
+    }
+
+    #[test]
+    fn a_town_stood_from_the_year_of_its_first_record() {
+        let mut seen = 0;
+        for seed in 1..=3 {
+            let atlas = world(seed);
+            for place in 0..atlas.settlements.len() as SettlementId {
+                match first_record(&atlas, place) {
+                    Some(year) => {
+                        seen += 1;
+                        assert_eq!(stood_since(&atlas, place), year, "seed {seed}");
+                    }
+                    None => assert_eq!(stood_since(&atlas, place), 0, "seed {seed}"),
+                }
+            }
+        }
+        assert!(seen > 0);
+        let atlas = world(1);
+        let late = (0..atlas.settlements.len() as SettlementId)
+            .filter_map(|p| first_record(&atlas, p))
+            .any(|y| y > 1);
+        assert!(late, "some town is first recorded after year 1");
+    }
+
+    /// The earliest year a book could be dated: the town stood, and every
+    /// record and map in it was made.
+    fn not_before(atlas: &Atlas, place: SettlementId, book: &Book) -> i32 {
+        let entries = atlas.people.history.entries();
+        let mut year = first_record(atlas, place).unwrap_or(0);
+        for k in &book.contents {
+            match *k {
+                Knowledge::History(i) => year = year.max(entries[i as usize].year),
+                Knowledge::Map(t) => year = year.max(first_record(atlas, t).unwrap_or(0)),
+                _ => {}
+            }
+        }
+        year
+    }
+
+    #[test]
+    fn a_book_is_dated_up_to_its_librarys_last_year_and_no_later() {
+        let mut last_year = 0;
+        for seed in 1..=3 {
+            let atlas = world(seed);
+            for lib in &atlas.people.lore.libraries {
+                let until = wrote_until(&atlas, lib.place);
+                for &id in &lib.books {
+                    let book = &atlas.people.lore.books[id as usize];
+                    let year = written(&atlas, id);
+                    assert!(year <= until, "seed {seed}: {year} after {until}");
+                    // Only a book with room before `until` shows it is reachable.
+                    if not_before(&atlas, lib.place, book) < until {
+                        last_year += usize::from(year == until);
+                    }
+                }
+            }
+        }
+        assert!(last_year > 0, "no book dated in its library's last year");
+    }
+
+    #[test]
+    fn a_map_shows_another_town_that_stood_by_its_librarys_last_year() {
+        let mut maps = 0;
+        let mut ruined_maps = 0;
+        for seed in 1..=10 {
+            let atlas = world(seed);
+            for lib in &atlas.people.lore.libraries {
+                let until = wrote_until(&atlas, lib.place);
+                for &id in &lib.books {
+                    for k in &atlas.people.lore.books[id as usize].contents {
+                        let Knowledge::Map(t) = *k else { continue };
+                        maps += 1;
+                        ruined_maps += usize::from(until < atlas.people.year);
+                        assert_ne!(t, lib.place, "seed {seed}: a map of its own town");
+                        let first = first_record(&atlas, t).unwrap_or(0);
+                        assert!(first <= until, "seed {seed}: {first} after {until}");
+                        assert!(first <= written(&atlas, id), "seed {seed}");
+                    }
+                }
+            }
+        }
+        assert!(
+            maps > 0 && ruined_maps > 0,
+            "{maps} maps, {ruined_maps} ruined"
+        );
+    }
+
     #[test]
     fn worldgen_books_have_no_author_to_outlive() {
         let atlas = world(1);

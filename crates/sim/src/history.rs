@@ -1802,3 +1802,40 @@ pub fn plain(line: &[Seg]) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn founded(year: i32, first: PersonId) -> Entry {
+        Entry {
+            year,
+            what: Happened::OrderFounded { first },
+        }
+    }
+
+    fn firsts(history: &History) -> Vec<(i32, PersonId)> {
+        history
+            .entries()
+            .iter()
+            .map(|e| match e.what {
+                Happened::OrderFounded { first } => (e.year, first),
+                _ => unreachable!(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn new_records_go_after_old_ones_of_the_same_year() {
+        let mut history = History::default();
+        for (year, first) in [(1, 10), (2, 20), (3, 30)] {
+            history.push(year, founded(year, first).what);
+        }
+        let moved = history.insert_dated(vec![founded(2, 99), founded(3, 98), founded(4, 97)]);
+        assert_eq!(
+            firsts(&history),
+            [(1, 10), (2, 20), (2, 99), (3, 30), (3, 98), (4, 97)]
+        );
+        assert_eq!(moved, [0, 1, 3]);
+    }
+}
