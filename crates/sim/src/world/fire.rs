@@ -299,6 +299,32 @@ mod tests {
         assert_eq!(burns(&mut w), 2, "off again: it burns");
     }
 
+    #[test]
+    fn a_fire_ward_of_power_p_turns_aside_exactly_p_in_four_beats() {
+        use crate::world::charms::kit;
+        let mut w = scene(1, 0);
+        let cid = w.citizens.iter().next().map(|(id, _)| id).expect("one");
+        let at = w.citizens.get(cid).unwrap().pos;
+        for power in 1..=3u8 {
+            let item = kit::wear(&mut w, cid, crate::TraitEffect::ResistFire, power);
+            let (mut burnt, mut expected) = (0, 0);
+            for t in 0..200u64 {
+                w.tick = t;
+                w.fires.left.insert(at, FUEL_STEPS);
+                let c = w.citizens.get_mut(cid).unwrap();
+                c.burn = 0;
+                c.body = crate::Body::default();
+                w.scorch();
+                burnt += u32::from(w.citizens.get(cid).unwrap().burn);
+                let roll = Rng::mixed(t ^ SALT ^ u64::from(cid.index())).next_u64() % 4;
+                expected += u32::from(roll >= u64::from(power));
+            }
+            assert_eq!(burnt, expected, "power {power}");
+            assert!(burnt > 0 && burnt < 200, "power {power}: {burnt}");
+            kit::take_off(&mut w, cid, item);
+        }
+    }
+
     /// Tiles lit beside a burning tree by one step, summed over `ticks`
     /// ticks from the start of `day`, each from a fresh grove.
     fn spread_over(day: u64, ticks: u64) -> usize {

@@ -1278,4 +1278,64 @@ pub(super) mod tests {
         w.alert.level = AlertLevel::Fight;
         assert_eq!(w.citizens_react(&foes), vec![cid], "Fight sends it out");
     }
+
+    /// A walking citizen (a path of one step) and the lone raider, the
+    /// citizen `dx` tiles west of it, on a tick that is no thinking beat.
+    fn walker_by_raider(dx: i32) -> (World, CitizenId, (RaiderId, Pos)) {
+        let mut w = scene(1, 1);
+        let cid = w.citizens.iter().next().expect("a citizen").0;
+        let (rid, r) = w.raiders.iter().next().expect("a raider");
+        let foe = (rid, r.pos);
+        let c = w.citizens.get_mut(cid).unwrap();
+        c.pos = foe.1.offset(-dx, 0, 0);
+        c.path = vec![c.pos.offset(0, 1, 0)];
+        while (w.tick + u64::from(cid.index())).is_multiple_of(RAIDER_THINK) {
+            w.tick += 1;
+        }
+        (w, cid, foe)
+    }
+
+    #[test]
+    fn a_fighter_beside_a_raider_stops_walking() {
+        let (mut w, cid, foe) = walker_by_raider(1);
+        w.close_in(cid, &[foe]);
+        assert!(w.citizens.get(cid).unwrap().path.is_empty());
+    }
+
+    #[test]
+    fn a_fighter_still_away_from_a_raider_keeps_walking_between_thinking_beats() {
+        let (mut w, cid, foe) = walker_by_raider(3);
+        w.close_in(cid, &[foe]);
+        assert_eq!(w.citizens.get(cid).unwrap().path.len(), 1);
+    }
+
+    #[test]
+    fn an_archer_with_a_clear_line_stops_walking_before_the_raider_is_beside_them() {
+        let (mut w, cid, foe) = walker_by_raider(4);
+        let c = w.citizens.get_mut(cid).unwrap();
+        c.arms.worn.push(crate::world::squads::Worn {
+            kind: crate::ItemKind::Bow,
+            material: material::STONE,
+            quality: crate::Quality::Plain,
+        });
+        c.arms.ammo = 5;
+        let at = c.pos;
+        assert!(w.citizen_kit(cid).shoots());
+        assert!(w.clear_line(at, foe.1, BOW_RANGE));
+        assert!(!beside(&w.map, at, foe.1));
+        w.close_in(cid, &[foe]);
+        assert!(w.citizens.get(cid).unwrap().path.is_empty());
+    }
+
+    #[test]
+    fn reach_along_a_row_or_column_does_not_need_the_corner_tiles() {
+        let mut w = scene(0, 0);
+        let a = Pos::new(M, M, Z);
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let b = a.offset(dx, dy, 0);
+            w.map
+                .set(b, crate::Tile::new(material::STONE, crate::Shape::Wall));
+            assert!(beside(&w.map, a, b), "{dx},{dy}");
+        }
+    }
 }

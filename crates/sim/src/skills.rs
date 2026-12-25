@@ -303,3 +303,70 @@ pub fn trade(labor: Labors) -> &'static str {
         _ => "Tamer",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn skilled() -> Skills {
+        let mut s = Skills::default();
+        s.raise_for_tests(7, 3);
+        s
+    }
+
+    #[test]
+    fn level_adds_earned_ring_and_worn_magic_and_stops_at_the_top() {
+        let mut s = skilled();
+        let mining = Labors::MINING;
+        assert_eq!(s.level(mining), 7);
+        s.set_charm(mining, 2);
+        assert_eq!(s.level(mining), 9);
+        s.set_ring_labor(Some(mining));
+        assert_eq!(s.level(mining), 7 + RING_BOOST + 2);
+        assert_eq!(s.level(Labors::BUILDING), 7, "only that labor");
+        s.set_charm(mining, 9);
+        assert_eq!(s.level(mining), MAX_LEVEL);
+    }
+
+    #[test]
+    fn charm_reads_back_what_was_set_for_that_labor_only() {
+        let mut s = skilled();
+        for (n, &l) in LABORS.iter().enumerate() {
+            s.set_charm(l, n as u8 + 1);
+        }
+        for (n, &l) in LABORS.iter().enumerate() {
+            assert_eq!(s.charm(l), n as u8 + 1, "{l:?}");
+        }
+        s.set_charm(Labors::MINING, 0);
+        assert_eq!(s.charm(Labors::MINING), 0);
+    }
+
+    #[test]
+    fn the_hash_sees_every_worn_charm_and_the_fighting_charm() {
+        for base in [Skills::default(), skilled()] {
+            let mut seen = std::collections::HashSet::new();
+            assert!(seen.insert(base.hash_word()));
+            for slot in 0..=LABORS.len() {
+                for power in 1..=4u8 {
+                    let mut s = base;
+                    match LABORS.get(slot) {
+                        Some(&l) => s.set_charm(l, power),
+                        None => s.set_fighting_charm(power),
+                    }
+                    assert!(seen.insert(s.hash_word()), "slot {slot} power {power}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_hash_keeps_a_charm_that_overlaps_the_bits_of_an_earlier_one() {
+        let hash = |first, second| {
+            let mut s = Skills::default();
+            s.set_charm(LABORS[0], first);
+            s.set_charm(LABORS[1], second);
+            s.hash_word()
+        };
+        assert_ne!(hash(1, 32), hash(0, 32));
+    }
+}

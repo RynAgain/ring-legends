@@ -1099,4 +1099,38 @@ mod tests {
         wound(&mut w, ids[1]);
         assert!(!w.citizens_meet_giants(&g).contains(&ids[1]));
     }
+
+    #[test]
+    fn a_fighter_walks_toward_a_foe_and_stops_once_beside_it() {
+        let (mut w, ids) = knot(1);
+        let cid = ids[0];
+        let foe = Pos::new(11, 3, Z);
+        while !(w.tick + u64::from(cid.index())).is_multiple_of(THINK) {
+            w.tick += 1;
+        }
+        w.close_in_on(cid, &[foe]);
+        let path = w.citizens.get(cid).unwrap().path.clone();
+        assert!(!path.is_empty(), "it sets off");
+        assert!(!path.contains(&foe), "it stops short of the foe's tile");
+        assert!(beside(&w.map, path[0], foe));
+        w.citizens.get_mut(cid).unwrap().pos = Pos::new(10, 3, Z);
+        w.close_in_on(cid, &[foe]);
+        assert!(
+            w.citizens.get(cid).unwrap().path.is_empty(),
+            "beside: halts"
+        );
+    }
+
+    #[test]
+    fn a_fighter_keeps_its_path_between_thinking_beats() {
+        let (mut w, ids) = knot(1);
+        let cid = ids[0];
+        while (w.tick + u64::from(cid.index())).is_multiple_of(THINK) {
+            w.tick += 1;
+        }
+        let step = Pos::new(3, 4, Z);
+        w.citizens.get_mut(cid).unwrap().path = vec![step];
+        w.close_in_on(cid, &[Pos::new(11, 3, Z)]);
+        assert_eq!(w.citizens.get(cid).unwrap().path, vec![step]);
+    }
 }

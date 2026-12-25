@@ -95,7 +95,8 @@ impl World {
 
     /// A citizen about to die or leave sets down everything they wear.
     pub(super) fn drop_charms(&mut self, cid: CitizenId) {
-        while let Some(&item) = self.citizens.get(cid).and_then(|c| c.charms.first()) {
+        let worn = self.citizens.get(cid).map_or(vec![], |c| c.charms.clone());
+        for item in worn {
             self.remove_magic(cid, item);
         }
     }
@@ -420,5 +421,102 @@ mod tests {
         w.items.get_mut(item).unwrap().magic = Some(magic_of(TraitEffect::Fighting, 4));
         w.refresh_wearers_of(item);
         assert_eq!(w.citizens.get(cid).unwrap().skills.fighting(), 4);
+    }
+
+    #[test]
+    fn taking_off_one_of_two_worn_items_sets_that_one_down_where_they_stand() {
+        let (mut w, cid) = one();
+        let first = wear(&mut w, cid, TraitEffect::Fighting, 1);
+        let second = wear(&mut w, cid, TraitEffect::Skill(Labors::MINING), 2);
+        let at = w.citizens.get(cid).unwrap().pos;
+        take_off(&mut w, cid, second);
+        assert_eq!(w.citizens.get(cid).unwrap().charms, vec![first]);
+        assert!(w.item_at.get(&at).is_some_and(|l| l.contains(&second)));
+        assert_eq!(w.items.get(second).unwrap().at, at);
+        assert_eq!(w.charm_power(cid, TraitEffect::Skill(Labors::MINING)), 0);
+        assert_eq!(w.charm_power(cid, TraitEffect::Fighting), 1);
+        assert_eq!(w.items_consistent(), Ok(()));
+    }
+
+    #[test]
+    fn setting_down_everything_worn_leaves_it_all_on_the_ground() {
+        let (mut w, cid) = one();
+        let items = [
+            wear(&mut w, cid, TraitEffect::Fighting, 1),
+            wear(&mut w, cid, TraitEffect::Skill(Labors::MINING), 2),
+        ];
+        let at = w.citizens.get(cid).unwrap().pos;
+        w.drop_charms(cid);
+        assert!(w.citizens.get(cid).unwrap().charms.is_empty());
+        let ground = w.item_at.get(&at).cloned().unwrap_or_default();
+        for item in items {
+            assert!(ground.contains(&item));
+        }
+        assert_eq!(w.charm_power(cid, TraitEffect::Fighting), 0);
+        assert_eq!(w.items_consistent(), Ok(()));
+    }
+
+    fn swift_pattern(cid: CitizenId, power: u8) -> String {
+        (0..64u64)
+            .map(|t| {
+                if World::swift_step(t, cid, power) {
+                    '1'
+                } else {
+                    '0'
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn swiftness_takes_a_tick_off_in_proportion_to_its_power() {
+        let (mut w, a) = one();
+        let b = testkit::citizen(&mut w, 5, 3);
+        let c = testkit::citizen(&mut w, 6, 3);
+        let d = testkit::citizen(&mut w, 7, 3);
+        for cid in [a, b, c, d] {
+            assert_eq!(swift_pattern(cid, 0), "0".repeat(64));
+            assert_eq!(swift_pattern(cid, 4), "1".repeat(64));
+            let ones = |p| swift_pattern(cid, p).matches('1').count();
+            assert!((8..=24).contains(&ones(1)), "{}", ones(1));
+            assert!((24..=40).contains(&ones(2)), "{}", ones(2));
+            assert!((40..=56).contains(&ones(3)), "{}", ones(3));
+        }
+        assert_eq!(
+            swift_pattern(a, 2),
+            "1100100110010110010101101101101100011001110110111011110100011111"
+        );
+        assert_eq!(
+            swift_pattern(b, 2),
+            "0000000100101011000001010101100010010010110000111101110100001001"
+        );
+        assert_eq!(
+            swift_pattern(c, 2),
+            "0011111111000101100010100100000100100101010101110011100001110101"
+        );
+        assert_eq!(
+            swift_pattern(d, 2),
+            "0000110000001001000110010000111000111000101111111111011000000000"
+        );
+        assert_eq!(
+            swift_pattern(a, 1),
+            "0100100110000110000000001100101100000001010010101000100100000000"
+        );
+    }
+
+    #[test]
+    fn the_item_check_flags_a_worn_thing_that_is_no_longer_magic() {
+        let (mut w, cid) = one();
+        let at = w.citizens.get(cid).unwrap().pos;
+        let item = wear(&mut w, cid, TraitEffect::Mood, 1);
+        assert_eq!(w.items_consistent(), Ok(()));
+        let magic = w.items.get(item).unwrap().magic;
+        w.items.get_mut(item).unwrap().kind = ItemKind::Sword;
+        assert_eq!(w.items_consistent(), Err(at), "a sword with magic");
+        w.items.get_mut(item).unwrap().kind = ItemKind::MagicRing;
+        w.items.get_mut(item).unwrap().magic = None;
+        assert_eq!(w.items_consistent(), Err(at), "a ring without magic");
+        w.items.get_mut(item).unwrap().magic = magic;
+        assert_eq!(w.items_consistent(), Ok(()));
     }
 }
