@@ -1402,6 +1402,47 @@ impl Register {
 
 #[cfg(test)]
 mod tests {
+    fn couples_in_one_town(count: usize) -> Register {
+        let mut people: Vec<Person> = (0..count).map(|_| born_at(Folk::Men, -25)).collect();
+        for pair in (0..count).step_by(2) {
+            people[pair + 1].sex = Sex::Male;
+            people[pair].partner = Some(pair as PersonId + 1);
+            people[pair + 1].partner = Some(pair as PersonId);
+        }
+        let mut r = Register::of_people(people);
+        r.year = 0;
+        r
+    }
+
+    fn births_in_a_year(count: usize) -> usize {
+        let mut r = couples_in_one_town(count);
+        let mut rng = Rng::mixed(11);
+        r.pass_year(&mut rng, &[], &[]);
+        r.people.len() - count
+    }
+
+    #[test]
+    fn a_year_passed_moves_the_register_on() {
+        let mut r = couples_in_one_town(40);
+        let mut rng = Rng::mixed(11);
+        r.pass_year(&mut rng, &[], &[]);
+        assert_eq!(r.year, 1);
+        assert!(r.people.len() > 40, "a town with room has births");
+    }
+
+    #[test]
+    fn a_full_town_has_no_births() {
+        assert_eq!(births_in_a_year(TOWN_ROOM + 20), 0);
+    }
+
+    #[test]
+    fn birth_odds_scale_by_the_room_left_as_a_product() {
+        let roomy = births_in_a_year(20);
+        assert!(roomy >= 1, "{roomy} births with room to spare");
+        let nearly_full = births_in_a_year(TOWN_ROOM - 2);
+        assert!(nearly_full <= 3, "{nearly_full} births with 2% room left");
+    }
+
     #[test]
     fn each_year_passed_is_counted() {
         let (mut reg, mut rng) = Register::genesis(3, &[(Folk::Men, Allegiance::Independent)]);

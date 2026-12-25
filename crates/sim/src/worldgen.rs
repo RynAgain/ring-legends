@@ -872,11 +872,14 @@ mod tests {
             find(atlas, Folk::Elf, Sex::Female),
             find(atlas, Folk::Men, Sex::Male),
         );
-        let half_elf = |people: &mut Register, rng: &mut Rng| loop {
-            let child = people.birth(elf, Some(man), rng);
-            if people.get(child).folk == Folk::HalfElf {
-                break child;
+        let half_elf = |people: &mut Register, rng: &mut Rng| {
+            for _ in 0..200 {
+                let child = people.birth(elf, Some(man), rng);
+                if people.get(child).folk == Folk::HalfElf {
+                    return child;
+                }
             }
+            panic!("no half-elf in 200 births")
         };
         let mut rng = Rng::new(3);
         let (wed, alone, stays, young) = (
@@ -950,19 +953,28 @@ mod tests {
                 .filter(|&id| a.people.get(id).folk == Folk::Goblin)
                 .count()
         };
+        const MAX_YEARS: i32 = 250;
         let mut checked = false;
         for seed in 1..=6 {
             let mut free = made(seed);
-            while free.year() < 250 && camps(&free) == 0 {
+            for _ in 0..MAX_YEARS {
+                if camps(&free) > 0 {
+                    break;
+                }
                 free.step();
             }
+            assert!(free.year() <= MAX_YEARS, "seed {seed}: history overran");
             if camps(&free) == 0 {
                 continue;
             }
             let mut held = made(seed);
-            while held.year() < free.year() - 1 {
+            for _ in 0..MAX_YEARS {
+                if held.year() >= free.year() - 1 {
+                    break;
+                }
                 held.step();
             }
+            assert_eq!(held.year(), free.year() - 1, "seed {seed}: years must pass");
             held.atlas.people.goblin_cap = Some(goblins(&held));
             held.step();
             assert_eq!(camps(&held), 0, "seed {seed}: a camp at the cap");

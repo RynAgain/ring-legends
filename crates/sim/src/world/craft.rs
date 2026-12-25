@@ -1603,9 +1603,16 @@ mod tests {
     fn crafter(w: &mut World, x: i32, y: i32, level: u8) -> CitizenId {
         let id = testkit::citizen(w, x, y);
         let c = w.citizens.get_mut(id).unwrap();
-        while c.skills.level(Labors::CRAFTING) < level {
+        for _ in 0..100_000 {
+            if c.skills.level(Labors::CRAFTING) >= level {
+                break;
+            }
             c.skills.practice(Labors::CRAFTING);
         }
+        assert!(
+            c.skills.level(Labors::CRAFTING) >= level,
+            "never reached level {level}"
+        );
         id
     }
 

@@ -24,19 +24,30 @@ fn hall_for(gifted: bool) -> World {
     w
 }
 
+/// Most practice ticks a helper may spend; a break in skills must fail, not hang.
+const PRACTICE_CAP: u32 = 100_000;
+
 fn train(w: &mut World, cid: CitizenId, labor: Labors, level: u8) {
     let c = w.citizens.get_mut(cid).expect("live");
-    while c.skills.level(labor) < level {
+    for _ in 0..PRACTICE_CAP {
+        if c.skills.level(labor) >= level {
+            return;
+        }
         c.skills.practice(labor);
     }
+    panic!("never reached level {level}");
 }
 
 fn arcane_to(w: &mut World, cid: CitizenId, level: u8) {
     let gift = w.has_aptitude(cid);
     let c = w.citizens.get_mut(cid).expect("live");
-    while c.skills.arcane() < level {
+    for _ in 0..PRACTICE_CAP {
+        if c.skills.arcane() >= level {
+            return;
+        }
         c.skills.practice_arcane(gift);
     }
+    panic!("never reached arcane {level}");
 }
 
 fn foundation(w: &mut World, cid: CitizenId, school: SchoolId) {
