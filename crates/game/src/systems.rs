@@ -1782,7 +1782,7 @@ pub(crate) fn hover_box(
     if node.max_width != Val::Px(at.w) {
         node.max_width = Val::Px(at.w);
     }
-    let tall = Val::Px(at.h + layout.hub.h + ui::shell::MARGIN);
+    let tall = Val::Px(layout.hover_room());
     if node.max_height != tall {
         node.max_height = tall;
         node.overflow = Overflow::clip_y();

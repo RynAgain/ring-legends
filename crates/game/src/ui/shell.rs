@@ -22,6 +22,8 @@ pub(crate) const STRIP_WIDTH: f32 = 28.0;
 /// The box about the pointer: widest, and tall enough for four lines.
 pub(crate) const HOVER_WIDTH: f32 = 460.0;
 pub(crate) const HOVER_HEIGHT: f32 = 84.0;
+/// The combat log above the hover box: its button and a few blows.
+pub(crate) const LOG_HEIGHT: f32 = 100.0;
 /// Padding of the hub frame and the inspector frame, and what a list's
 /// scroll track takes beside it.
 pub(crate) const HUB_PAD: f32 = 10.0;
@@ -79,6 +81,8 @@ pub(crate) struct Layout {
     pub(crate) strip: Rect,
     /// The box about what is under the pointer, above the dock.
     pub(crate) hover: Rect,
+    /// The combat log, stacked above the hover box.
+    pub(crate) log: Rect,
 }
 
 impl Default for Layout {
@@ -124,11 +128,20 @@ impl Layout {
             w: HOVER_WIDTH.min(column_x - MARGIN - left).max(0.0),
             h: hover_h,
         };
+        let log_h = LOG_HEIGHT
+            .min((hover.y - MARGIN - y).max(0.0) / 2.0)
+            .floor();
+        let log = Rect {
+            x: left,
+            y: hover.y - MARGIN - log_h,
+            w: hover.w.min(hub_w),
+            h: log_h,
+        };
         let hub = Rect {
             x: left,
             y,
             w: hub_w,
-            h: (h - hover_h - MARGIN).max(0.0),
+            h: (log.y - MARGIN - y).max(0.0),
         };
         let alerts_h = (h * ALERTS_SHARE).floor();
         let alerts = Rect {
@@ -160,12 +173,13 @@ impl Layout {
             arena,
             strip,
             hover,
+            log,
         }
     }
 
     /// Every region, for checking that none overlap.
     #[cfg(test)]
-    pub(crate) fn regions(&self) -> [Rect; 8] {
+    pub(crate) fn regions(&self) -> [Rect; 9] {
         [
             self.strip,
             self.hover,
@@ -175,7 +189,14 @@ impl Layout {
             self.alerts,
             self.inspector,
             self.arena,
+            self.log,
         ]
+    }
+
+    /// How tall the hover box may grow: up from the dock over the log and
+    /// the hub's foot.
+    pub(crate) fn hover_room(&self) -> f32 {
+        self.hover.bottom() - self.hub.y
     }
 
     /// Pixels a page in the hub's list has across: the frame less its
@@ -299,6 +320,9 @@ pub(crate) struct Dock;
 /// The column at the right: alerts above the inspector.
 #[derive(Component)]
 pub(crate) struct RightColumn;
+/// Holds the combat log at the bottom left, above the hover box.
+#[derive(Component)]
+pub(crate) struct CombatLogDock;
 /// The inspector's scrolling list.
 #[derive(Component)]
 pub(crate) struct CardList;
@@ -400,6 +424,20 @@ pub(crate) fn place_regions(
 fn set<T: PartialEq>(field: &mut T, value: T) {
     if *field != value {
         *field = value;
+    }
+}
+
+/// Puts the combat log's holder above the hover box.
+pub(crate) fn place_combat_log(
+    layout: Res<Layout>,
+    mut holder: Query<&mut Node, With<CombatLogDock>>,
+) {
+    let px = Val::Px;
+    for mut node in &mut holder {
+        set(&mut node.left, px(layout.log.x));
+        set(&mut node.top, px(layout.log.y));
+        set(&mut node.width, px(layout.log.w));
+        set(&mut node.height, px(layout.log.h));
     }
 }
 

@@ -1,7 +1,7 @@
 //! The in-play chrome: its marker components, bar buttons and the spawn functions.
 
 use super::*;
-use crate::ui::shell::{CardList, Dock, HubTitle, RightColumn, TopBar, tab_name};
+use crate::ui::shell::{CardList, CombatLogDock, Dock, HubTitle, RightColumn, TopBar, tab_name};
 
 #[derive(Component)]
 pub(crate) struct MainCamera;
@@ -481,6 +481,17 @@ pub(crate) fn setup(
             AlertList,
         ))
         .id();
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::FlexEnd,
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        GlobalZIndex(5),
+        CombatLogDock,
+    ));
     let next_thing = ui::next::spawn(&mut commands);
     let inspector = spawn_card(&mut commands);
     commands
@@ -865,8 +876,9 @@ pub(crate) fn alert_list(
     view: Res<View>,
     mut shown: Local<(Option<Entity>, Vec<alerts::Alert>, Vec<String>)>,
     list: Query<Entity, With<AlertList>>,
+    log: Query<Entity, With<CombatLogDock>>,
 ) {
-    let Ok(list) = list.single() else {
+    let (Ok(list), Ok(log)) = (list.single(), log.single()) else {
         return;
     };
     let now = sim.watch.stacked(&sim.world);
@@ -891,6 +903,7 @@ pub(crate) fn alert_list(
         return;
     }
     commands.entity(list).despawn_related::<Children>();
+    commands.entity(log).despawn_related::<Children>();
     for (petition, (id, text)) in sim.world.petitions().iter().zip(&asking) {
         let card = petition_card(&mut commands, &sim.world, petition, *id, text);
         commands.entity(list).add_child(card);
@@ -1005,10 +1018,21 @@ pub(crate) fn alert_list(
         commands.entity(list).add_child(entry);
     }
     if !fights.is_empty() {
-        let card = combat_log_card(&mut commands, &view, fights);
-        commands.entity(list).add_child(card);
+        show_combat_log(&mut commands, log, &view, fights);
     }
     *shown = (Some(list), now, asked);
+}
+
+/// Hangs the combat log on its holder at the bottom left, so it never
+/// takes room from the alerts in the right column.
+pub(crate) fn show_combat_log(
+    commands: &mut Commands,
+    dock: Entity,
+    view: &View,
+    lines: Vec<String>,
+) {
+    let card = combat_log_card(commands, view, lines);
+    commands.entity(dock).add_child(card);
 }
 
 /// The combat log: a button that opens it, and the latest blows below.

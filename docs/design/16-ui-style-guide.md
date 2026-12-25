@@ -89,6 +89,7 @@ Title, load, new world, site and founding screens put their choices in a column 
 - Top bar: date, colony name, counts, speed, level, zoom, Menu.
 - One bottom bar: tool categories on the left, panels on the right. Save, Load, Settings, Help and the debug toggle live in the Menu (Menu button, or Esc with nothing left to step back from).
 - One tool tray above the bar for the open category, grouped under headings, with one thin options line. Extra workshops sit behind "+N more".
+- The right column holds the alert stack (only what you act on: petitions, offers, alerts) with the "Next: ..." card under it and the inspector below. The combat log is not in that column: its Show/Hide button and latest blows sit at the bottom left, just above the hover box, in a region of their own (Layout.log) that the hub gives room to, so the three never pile up over the colony.
 - The citizen card is its own right-side panel (needs as bars and words, bedroom, skills, labor priorities, close x).
 - The hover box sits above the dock and uses words only. It describes only what the pointer is on (up to four lines, wrapped to fit); the tool and status words have a panel of their own above it, so they no longer mix into the tile's description. Tiles, ticks and ids show only with the debug toggle (F12).
 - Panels and buttons have fixed widths, and button text never wraps.

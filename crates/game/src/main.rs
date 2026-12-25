@@ -207,6 +207,7 @@ fn game(app: &mut App) {
                     (
                         ui::shell::update_layout,
                         ui::shell::place_regions,
+                        ui::shell::place_combat_log,
                         ui::shell::fit_lists,
                         ui::shell::hub_title,
                     ),
@@ -6541,6 +6542,65 @@ mod m10_click_tests {
             ]
         );
         assert!(!view.back(), "nothing left, so Esc may open the menu");
+    }
+
+    #[test]
+    fn the_combat_log_hangs_on_its_own_holder_not_the_alert_list() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.insert_resource(test_view());
+        let list = app.world_mut().spawn((AlertList, Node::default())).id();
+        let dock = app
+            .world_mut()
+            .spawn((ui::shell::CombatLogDock, Node::default()))
+            .id();
+        for open in [false, true] {
+            app.world_mut().resource_mut::<View>().combat_log_open = open;
+            app.world_mut()
+                .entity_mut(dock)
+                .despawn_related::<Children>();
+            app.world_mut()
+                .run_system_once(move |mut c: Commands, view: Res<View>| {
+                    show_combat_log(&mut c, dock, &view, vec!["A goblin hits Ann".into()]);
+                })
+                .unwrap();
+            let kids = app.world().get::<Children>(dock).unwrap();
+            assert_eq!(kids.len(), 1, "one card on the holder");
+            assert!(app.world().get::<Children>(list).is_none(), "{open}");
+            let words: Vec<String> = app
+                .world_mut()
+                .query::<&Text>()
+                .iter(app.world())
+                .map(|t| t.0.clone())
+                .collect();
+            let verb = if open { "Hide" } else { "Show" };
+            assert!(words.contains(&format!("Combat log ({verb})")), "{words:?}");
+            assert_eq!(words.iter().any(|w| w.contains("hits Ann")), open);
+        }
+        let mut view = test_view();
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, 10, &mut sim::Rng::new(1))));
+        dispatch(&mut view, &mut sim, Action::ToggleCombatLog);
+        assert!(view.combat_log_open);
+        dispatch(&mut view, &mut sim, Action::ToggleCombatLog);
+        assert!(!view.combat_log_open);
+    }
+
+    #[test]
+    fn the_combat_log_has_its_own_corner_clear_of_the_alert_column() {
+        for (w, h) in [(1280.0, 720.0), (1600.0, 900.0), (1920.0, 1080.0)] {
+            for dock in [60.0, 140.0, 240.0] {
+                let l = Layout::compute(Vec2::new(w, h), 44.0, dock);
+                let at = format!("{w}x{h} dock {dock}");
+                assert!(l.log.h > 0.0 && l.log.w > 0.0, "{at}");
+                assert!(!l.log.overlaps(&l.column()), "{at}");
+                assert!(!l.log.overlaps(&l.hub) && !l.log.overlaps(&l.hover), "{at}");
+                assert!(
+                    l.hub.bottom() <= l.log.y && l.log.bottom() <= l.hover.y,
+                    "{at}"
+                );
+                assert_eq!(l.hover_room(), l.hover.bottom() - l.hub.y, "{at}");
+            }
+        }
     }
 
     #[test]
