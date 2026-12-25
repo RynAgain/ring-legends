@@ -1730,6 +1730,20 @@ mod tests {
     }
 
     #[test]
+    fn a_beast_woken_beside_another_never_takes_its_name() {
+        let mut atlas = Atlas::generate(1, ATLAS_SIZES[0]);
+        atlas.people.lore.beasts.clear();
+        atlas.settings.beasts = Some(1);
+        atlas.people.year = 5 + (hash(atlas.history_seed, 62, 0, 0) % 100) as i32;
+        wake_beasts(&mut atlas);
+        wake_beasts(&mut atlas);
+        let beasts = &atlas.people.lore.beasts;
+        assert_eq!(beasts.len(), 2);
+        assert_ne!(beasts[0].name, beasts[1].name);
+        assert!(BEAST_NAMES.contains(&beasts[1].name.as_str()));
+    }
+
+    #[test]
     fn a_town_that_digs_too_deep_without_a_king_lets_up_three_demons() {
         let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
         let (_, _, town) = two_town_realm(&atlas);
@@ -1737,6 +1751,17 @@ mod tests {
         dig_at(&mut atlas, &mut Rng::new(7), town, false);
         let risen = &atlas.people.lore.beasts[beasts..];
         assert_eq!(risen.len(), usize::from(DEMONS_RISEN));
+        for (i, beast) in risen.iter().enumerate() {
+            assert!(!beast.name.starts_with("Nameless"), "{}", beast.name);
+            let others = atlas.people.lore.beasts.iter().enumerate();
+            assert!(
+                others
+                    .filter(|&(j, _)| j != beasts + i)
+                    .all(|(_, o)| o.name != beast.name),
+                "{} is named twice",
+                beast.name
+            );
+        }
         let s = &atlas.settlements[usize::from(town)];
         assert!(
             risen
