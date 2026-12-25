@@ -436,7 +436,7 @@ impl Animal {
     }
 }
 
-const DIRECTIONS: [(i32, i32); 8] = [
+pub(super) const DIRECTIONS: [(i32, i32); 8] = [
     (1, 0),
     (1, 1),
     (0, 1),
@@ -456,7 +456,7 @@ fn can_step(map: &crate::Map, from: Pos, to: Pos) -> bool {
 }
 
 /// The tile one step from `at` in a direction: level, or up or down a ramp.
-fn step_toward(map: &crate::Map, at: Pos, (dx, dy): (i32, i32)) -> Option<Pos> {
+pub(super) fn step_toward(map: &crate::Map, at: Pos, (dx, dy): (i32, i32)) -> Option<Pos> {
     [0, 1, -1]
         .into_iter()
         .map(|dz| at.offset(dx, dy, dz))

@@ -8,6 +8,7 @@
 //! forgotten beast only comes while no other great monster is about.
 
 use super::animals::AnimalId;
+use super::animals::{DIRECTIONS, step_toward};
 use super::blows::{Kit, Outcome, Stats, Who, resolve};
 use super::director::Spend;
 use super::fight::{beside, distance, near};
@@ -21,6 +22,8 @@ use crate::{
 
 /// Ticks between a monster's decisions.
 const THINK: u64 = 5;
+/// Steps of one wander of a great monster with no one in sight.
+const ROAM: (i32, i32) = (6, 14);
 /// Tiles cavern fauna wander from where they woke.
 const LEASH: i32 = 12;
 /// Days a megabeast stays before it goes home.
@@ -36,6 +39,7 @@ const ARTIFACT_LURE: f32 = 3.0;
 const LIGHT_WOUND: u8 = 2;
 const FAUNA_SALT: u64 = 0x2b99_6f1d_a3c5_e741;
 const FORGOTTEN_SALT: u64 = 0x7f4a_7c15_9e37_79b9;
+const WANDER_SALT: u64 = 0x3c6e_f372_fe94_f82b;
 const ARRIVE_SALT: u64 = 0x1d8e_4e27_c47b_ef03;
 const DEEP_SALT: u64 = 0x94d0_49bb_1331_11eb;
 const BLOW_SALT: u64 = 0x6c07_8965_cc9e_d1f3;
@@ -718,7 +722,7 @@ impl World {
 
     /// Each monster picks the nearest citizen to walk to. All of them go
     /// only for those they can see, and fauna never far from where they
-    /// woke.
+    /// woke; a great one with no one in sight roams.
     fn monsters_think(&mut self) {
         let folk: Vec<Pos> = self
             .citizens
@@ -733,7 +737,7 @@ impl World {
             if !(self.tick + u64::from(m.id)).is_multiple_of(THINK) {
                 continue;
             }
-            let (pos, fauna, lair) = (m.pos, m.breed.is_fauna(), m.lair);
+            let (pos, fauna, lair, m_id) = (m.pos, m.breed.is_fauna(), m.lair, m.id);
             let wanted: Vec<Pos> = folk
                 .iter()
                 .copied()
@@ -741,6 +745,15 @@ impl World {
                 .collect();
             if wanted.iter().any(|&p| beside(&self.map, pos, p)) {
                 self.monsters.list[i].path.clear();
+                continue;
+            }
+            if wanted.is_empty() && !fauna {
+                // Nobody in sight: roam on, and keep a walk already begun.
+                if self.monsters.list[i].path.is_empty() {
+                    let mut rng = Rng::mixed(self.tick ^ WANDER_SALT ^ u64::from(m_id));
+                    let path = self.roam_path(&mut rng, pos);
+                    self.monsters.list[i].path = path;
+                }
                 continue;
             }
             let mut path = Vec::new();
@@ -756,6 +769,26 @@ impl World {
             }
             self.monsters.list[i].path = path;
         }
+    }
+
+    /// A few steps one way from `at`, turning when blocked, in reverse
+    /// order as a path is kept.
+    fn roam_path(&self, rng: &mut Rng, at: Pos) -> Vec<Pos> {
+        let steps = rng.range_i32(ROAM.0, ROAM.1) as usize;
+        let mut dir = DIRECTIONS[rng.range_i32(0, 8) as usize];
+        let (mut at, mut turns) = (at, 0);
+        let mut path = Vec::new();
+        while path.len() < steps && turns < 3 {
+            if let Some(next) = step_toward(&self.map, at, dir) {
+                path.push(next);
+                at = next;
+            } else {
+                dir = DIRECTIONS[rng.range_i32(0, 8) as usize];
+                turns += 1;
+            }
+        }
+        path.reverse();
+        path
     }
 
     /// Everyone beside a monster may land a blow on their own beat, and
@@ -1170,6 +1203,14 @@ mod tests {
         assert_eq!(w.citizens.get(cid).unwrap().path, vec![step]);
     }
 
+    /// Whether the beast's path ends beside the citizen on (3,3).
+    fn heads_for_citizen(w: &World) -> bool {
+        w.monsters.list[0]
+            .path
+            .first()
+            .is_some_and(|&p| beside(&w.map, p, Pos::new(3, 3, Z)))
+    }
+
     #[test]
     fn a_great_beast_hunts_only_citizens_it_can_see() {
         let (mut w, _) = knot(1);
@@ -1185,14 +1226,14 @@ mod tests {
         w.monsters.list[0].path.clear();
         w.monsters.list[0].pos = Pos::new(3 + SIGHT + 1, 3, Z);
         w.monsters_think();
-        assert!(w.monsters.list[0].path.is_empty(), "out of range: ignored");
+        assert!(!heads_for_citizen(&w), "out of range: it roams instead");
         w.monsters.list[0].pos = Pos::new(11, 3, Z);
         w.map.set(
             Pos::new(7, 3, Z),
             crate::Tile::new(crate::material::STONE, crate::Shape::Wall),
         );
         w.monsters_think();
-        assert!(w.monsters.list[0].path.is_empty(), "behind a wall: ignored");
+        assert!(!heads_for_citizen(&w), "behind a wall: it roams instead");
     }
 
     #[test]
@@ -1219,5 +1260,60 @@ mod tests {
         }
         w.monsters_think();
         assert!(w.monsters.list[0].path.is_empty());
+    }
+
+    #[test]
+    fn a_great_beast_with_no_one_in_sight_roams_without_beelining_to_the_fort() {
+        let (mut w, ids) = knot(1);
+        beast(&mut w, 30);
+        let home = w.citizens.get(ids[0]).unwrap().pos;
+        let start = Pos::new(35, 12, Z);
+        w.monsters.list[0].pos = start;
+        let mut seen = std::collections::HashSet::new();
+        let mut gaps = Vec::new();
+        for _ in 0..400 {
+            w.tick += 1;
+            let at = w.monsters.list[0].pos;
+            if w.sees(home, at) {
+                break;
+            }
+            w.monsters_think();
+            w.monsters_move();
+            let at = w.monsters.list[0].pos;
+            assert!(w.map.walkable(at), "stays on walkable ground");
+            seen.insert(at);
+            gaps.push(distance(at, home));
+        }
+        assert_ne!(w.monsters.list[0].pos, start, "it moved");
+        assert!(seen.len() > 5, "it roams over many tiles");
+        assert!(
+            gaps.windows(2).any(|g| g[1] > g[0]),
+            "it sometimes walks away from the fort: no beeline"
+        );
+    }
+
+    #[test]
+    fn a_roaming_beast_attacks_once_a_citizen_is_within_sight() {
+        let (mut w, ids) = knot(1);
+        beast(&mut w, 30);
+        let home = w.citizens.get(ids[0]).unwrap().pos;
+        w.monsters.list[0].pos = Pos::new(home.x + SIGHT, home.y, Z);
+        w.tick = 0;
+        let id = u64::from(w.monsters.list[0].id);
+        while !(w.tick + id).is_multiple_of(THINK) {
+            w.tick += 1;
+        }
+        w.monsters.list[0].path = vec![Pos::new(home.x + SIGHT, home.y + 1, Z)];
+        w.monsters_think();
+        let path = &w.monsters.list[0].path;
+        assert!(!path.is_empty());
+        assert!(
+            path[0].x < home.x + SIGHT || path.len() > 1,
+            "its path now leads toward the citizen"
+        );
+        assert_eq!(
+            path[0],
+            *path.iter().min_by_key(|p| distance(**p, home)).unwrap()
+        );
     }
 }
