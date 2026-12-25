@@ -4,6 +4,8 @@ In DF, books exist but are mostly flavour. In Ring Legends, knowledge is a simul
 
 Status: built in M6: Scriptorium and Bookcase, written and copied books with drift, Library zone and reading, reveal of places, folk languages and translation, book loss, and town and ruin libraries from worldgen. Not built: Arcane books.
 
+Worldgen books are dated within the history: each falls in a random year from the later of its town's first record (a map also needs the mapped town standing) and the newest record it holds, up to the final year (for a ruin's library, up to the year the town fell: its books record nothing after it and map no town founded later), and sits in the history at that year. They have no author. Authored books are dated by when the colony writes them.
+
 ## Knowledge model
 
 A `Knowledge` item is one of:

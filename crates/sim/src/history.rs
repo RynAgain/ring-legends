@@ -464,6 +464,24 @@ impl History {
         self.entries.push(Entry { year, what });
     }
 
+    /// Slips records into their years, after any record of the same year.
+    /// Returns where each old entry went, so what points at an entry by its
+    /// place in the list can follow it.
+    pub(crate) fn insert_dated(&mut self, new: Vec<Entry>) -> Vec<u32> {
+        let old = std::mem::take(&mut self.entries);
+        let mut moved = Vec::with_capacity(old.len());
+        let mut new = new.into_iter().peekable();
+        for entry in old {
+            while let Some(early) = new.next_if(|n| n.year < entry.year) {
+                self.entries.push(early);
+            }
+            moved.push(self.entries.len() as u32);
+            self.entries.push(entry);
+        }
+        self.entries.extend(new);
+        moved
+    }
+
     /// Oldest first.
     pub fn entries(&self) -> &[Entry] {
         &self.entries
