@@ -4209,6 +4209,43 @@ mod tests {
     }
 
     #[test]
+    fn the_dig_tray_has_cancel_and_it_clears_mine_and_channel_marks_and_keeps_its_key() {
+        let (sx, sy, _) = new_sim(1, AREA).world.map().size();
+        let at = Pos::new(sx / 2, sy / 2, SURFACE - 1);
+        let area = Area::new(at, at.offset(1, 1, 0));
+        for kind in [DigKind::Floor, DigKind::Channel] {
+            let mut sim = new_sim(1, AREA);
+            sim.world.submit(Command::Designate {
+                area,
+                order: DigOrder::new(kind),
+            });
+            sim.world.apply_pending();
+            assert!(sim.world.open_jobs() > 0, "{kind:?} was designated");
+            let mut view = test_view();
+            view.act(Action::Category(Category::Dig));
+            let world = &sim.world;
+            assert!(view.shown(world, Action::Pick(Tool::Cancel)));
+            view.act(Action::Pick(Tool::Cancel));
+            assert_eq!(view.category, Some(Category::Dig), "the tray stays");
+            let cmd = view.command(area).expect("cancel sends an order");
+            sim.world.submit(cmd);
+            sim.world.apply_pending();
+            assert_eq!(sim.world.open_jobs(), 0, "{kind:?} mark is gone");
+        }
+        let dig = CATEGORIES.iter().find(|c| c.0 == Category::Dig).unwrap();
+        assert!(dig.2.contains(&(Tool::Cancel, "Cancel plans")));
+        let mut view = test_view();
+        view.act(Action::Category(Category::Orders));
+        assert!(view.shown(&new_sim(1, AREA).world, Action::Pick(Tool::Cancel)));
+        view.act(Action::Pick(Tool::Cancel));
+        assert_eq!(view.category, Some(Category::Orders), "Orders keeps it");
+        assert!(
+            KEYS.iter()
+                .any(|k| k.1 == KeyCode::KeyX && k.2 == Action::Tool(Tool::Cancel))
+        );
+    }
+
+    #[test]
     fn the_compost_tools_are_buttons_and_drags_send_their_orders() {
         let zones = CATEGORIES
             .iter()

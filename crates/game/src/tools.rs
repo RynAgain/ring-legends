@@ -68,6 +68,20 @@ impl Tool {
             .map(|&(c, ..)| c)
     }
 
+    /// Whether `category`'s tray lists this tool. Cancel sits in two.
+    pub(crate) fn listed_in(self, category: Category) -> bool {
+        CATEGORIES
+            .iter()
+            .any(|(c, _, tools)| *c == category && tools.iter().any(|&(t, _)| t == self))
+    }
+
+    /// The tray to show for this tool: the open one if it lists the tool,
+    /// so picking Cancel in Orders does not jump to Dig.
+    pub(crate) fn home(self, open: Option<Category>) -> Option<Category> {
+        open.filter(|&c| self.listed_in(c))
+            .or_else(|| self.category())
+    }
+
     /// Whether the priority applies to what this tool orders.
     pub(crate) fn uses_priority(self) -> bool {
         matches!(
@@ -323,6 +337,7 @@ pub(crate) const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Dig(DigKind::Ramp), "Ramp"),
             (Tool::Dig(DigKind::Remove), "Remove stairs"),
             (Tool::Dig(DigKind::Deconstruct), "Deconstruct"),
+            (Tool::Cancel, "Cancel plans"),
         ],
     ),
     (

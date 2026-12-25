@@ -288,7 +288,7 @@ impl View {
         let before = self.tool;
         self.apply(action);
         if self.tool != before && !matches!(action, Action::Category(_)) {
-            self.category = self.tool.category();
+            self.category = self.tool.home(self.category);
         }
     }
 
@@ -325,7 +325,7 @@ impl View {
             }
             Action::Pick(tool) => {
                 self.tool = tool;
-                self.category = tool.category().or(self.category);
+                self.category = tool.home(self.category).or(self.category);
                 self.drag_start = None;
                 self.status = None;
             }
@@ -1139,7 +1139,7 @@ impl View {
         match action {
             Action::Panel(p) => Hub::of(p).is_none_or(|h| self.panel.and_then(Hub::of) == Some(h)),
             Action::Pick(t) => {
-                t.category().is_some_and(|c| self.category == Some(c))
+                self.category.is_some_and(|c| t.listed_in(c))
                     && (self.more_shops || tool == t || !extra_shop(t) || self.narrowed())
                     && self.in_build_view(t)
             }
