@@ -1559,6 +1559,8 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::CloseCard
         | Action::SelectCitizen(_)
         | Action::ToggleFollow
+        | Action::WearMagic(..)
+        | Action::TakeOffMagic(..)
         | Action::WorkCell(..)
         | Action::WorkCellLower(..)
         | Action::NewBurrow

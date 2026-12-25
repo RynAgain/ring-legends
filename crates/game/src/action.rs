@@ -335,6 +335,10 @@ pub(crate) enum Action {
     ToggleDoctor,
     /// The selected citizen puts on The One, or takes it off.
     WearRing,
+    /// The citizen puts on a magic ring or amulet lying free.
+    WearMagic(CitizenId, ItemId),
+    /// The citizen takes a worn magic ring or amulet off.
+    TakeOffMagic(CitizenId, ItemId),
     /// Next priority of one labor for one citizen: off, then 1 to 7.
     WorkCell(CitizenId, Labors),
     /// The same cell on a right click: the priority before.

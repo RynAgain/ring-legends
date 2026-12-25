@@ -20,6 +20,7 @@
 //! wearer stands when they take it off, die or go.
 
 use super::{CitizenId, Item, ItemId, ItemKind, Store, World};
+use crate::Pos;
 use crate::skills::LABORS;
 use crate::{Rng, TraitEffect};
 
@@ -63,6 +64,25 @@ impl World {
             && i.carrier.is_none()
             && self.item_at.get(&i.at).is_some_and(|l| l.contains(&item))
             && worn < room
+    }
+
+    /// Lays a magic ring or amulet of `magic` free at `at`, for the game's
+    /// tests: the forge is the only other way to one.
+    pub fn lay_magic_for_tests(&mut self, kind: ItemKind, magic: crate::Magic, at: Pos) -> ItemId {
+        let item = self.items.insert(Item {
+            kind,
+            material: crate::material::GOLD,
+            quality: super::Quality::Masterwork,
+            brew: 0,
+            maker: None,
+            book: None,
+            magic: Some(magic),
+            artifact: None,
+            at,
+            carrier: None,
+        });
+        self.place_item(item, at);
+        item
     }
 
     /// The citizen takes the item from where it lies and puts it on.
@@ -181,7 +201,7 @@ pub(super) mod kit {
     /// has them put it on.
     pub fn wear(w: &mut World, cid: CitizenId, effect: TraitEffect, power: u8) -> ItemId {
         let at = w.citizens.get(cid).expect("live").pos;
-        let item = lay(w, ItemKind::MagicRing, Some(magic_of(effect, power)), at);
+        let item = w.lay_magic_for_tests(ItemKind::MagicRing, magic_of(effect, power), at);
         w.submit(crate::Command::WearMagic { citizen: cid, item });
         w.apply_pending();
         assert!(w.citizens.get(cid).unwrap().charms.contains(&item));

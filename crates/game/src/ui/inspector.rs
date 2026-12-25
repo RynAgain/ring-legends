@@ -256,8 +256,95 @@ fn magic_tab(blocks: &mut Vec<Block>, sim: &Sim, view: &View, card: &hud::Card) 
     if let Some(label) = view.selected.and_then(|id| ring_label(&sim.world, id)) {
         blocks.push(Block::Line(vec![Cell::new(Some(Action::WearRing), label)]));
     }
+    if let Some(id) = view.selected {
+        charm_rows(blocks, &sim.world, id);
+    }
     if blocks.len() == 2 {
         blocks.push(Block::Empty("Untouched".into()));
+    }
+}
+
+/// Free magic items shown to wear at most, nearest first.
+const WEAR_LISTED: usize = 6;
+
+fn charm_name(world: &World, item: ItemId) -> Option<String> {
+    let i = world.items().get(item)?;
+    Some(format!(
+        "{} {}",
+        crate::render::material_name(i.material),
+        item_name(i.kind)
+    ))
+}
+
+/// The magic the citizen wears with a button to take each off, then the
+/// free rings and amulets they could put on.
+fn charm_rows(blocks: &mut Vec<Block>, world: &World, id: CitizenId) {
+    let Some(c) = world.citizens().get(id) else {
+        return;
+    };
+    if !c.charms.is_empty() {
+        blocks.push(Block::Section("Worn".into()));
+    }
+    for &item in &c.charms {
+        let (Some(name), Some(magic)) = (
+            charm_name(world, item),
+            world.items().get(item).and_then(|i| i.magic),
+        ) else {
+            continue;
+        };
+        blocks.push(Block::Line(vec![Cell::new(
+            Some(Action::TakeOffMagic(id, item)),
+            format!("Take off {name}"),
+        )]));
+        notes(blocks, &magic.describe(), Tone::Normal);
+    }
+    let mut free: Vec<_> = world
+        .items()
+        .iter()
+        .filter(|(item, i)| {
+            i.magic.is_some()
+                && i.carrier.is_none()
+                && matches!(i.kind, ItemKind::MagicRing | ItemKind::Amulet)
+                && world.items_at(i.at).contains(item)
+        })
+        .map(|(item, i)| {
+            let d = (i.at.x - c.pos.x).abs() + (i.at.y - c.pos.y).abs() + (i.at.z - c.pos.z).abs();
+            (d, item)
+        })
+        .collect();
+    free.sort_by_key(|&(d, _)| d);
+    if free.is_empty() {
+        return;
+    }
+    blocks.push(Block::Section("Free to wear".into()));
+    let mut full = [false; 2];
+    let mut listed = 0;
+    for &(_, item) in &free {
+        let Some(i) = world.items().get(item) else {
+            continue;
+        };
+        if !world.can_wear(id, item) {
+            full[usize::from(i.kind == ItemKind::Amulet)] = true;
+            continue;
+        }
+        if listed == WEAR_LISTED {
+            continue;
+        }
+        listed += 1;
+        let (Some(name), Some(magic)) = (charm_name(world, item), i.magic) else {
+            continue;
+        };
+        blocks.push(Block::Line(vec![Cell::new(
+            Some(Action::WearMagic(id, item)),
+            format!("Wear {name}"),
+        )]));
+        notes(blocks, &magic.describe(), Tone::Normal);
+    }
+    if full[0] {
+        notes(blocks, "Two rings worn: take one off first", Tone::Warn);
+    }
+    if full[1] {
+        notes(blocks, "An amulet worn: take it off first", Tone::Warn);
     }
 }
 

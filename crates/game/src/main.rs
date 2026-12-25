@@ -55,7 +55,7 @@ use render::{CitizenLook, Goods, ItemLook, Mark, Outfit, PlantLook, PlotLook, TI
 pub(crate) use shell_spawn::*;
 use sim::{
     AnimalId, AnimalOrder, Area, BUILD_TICKS, CHUNK, CitizenId, Command, CropKind, DigKind,
-    DigOrder, Event, Furniture, Housing, HousingRule, ItemKind, Labors, LifeStage, Link,
+    DigOrder, Event, Furniture, Housing, HousingRule, ItemId, ItemKind, Labors, LifeStage, Link,
     MOVE_TICKS, Map, Mech, MechKind, Need, Piece, Pos, Post, Priority, Product, Quality, Recipe,
     Season, Select, Shape, Species, Stage, Stamp, TreatyKind, WorkshopKind, World, ZoneKind,
     material,
@@ -5590,6 +5590,80 @@ mod tests {
                 Some(Command::AnswerRingDemand { give })
             );
         }
+    }
+
+    fn magic_row_actions(sim: &Sim, view: &View) -> Vec<Action> {
+        let page = ui::inspector::page(sim, view).expect("a card");
+        page.flatten()
+            .iter()
+            .flatten()
+            .filter_map(|c| c.0)
+            .collect()
+    }
+
+    #[test]
+    fn the_magic_tab_wears_and_takes_off_rings_and_amulets_up_to_the_limit() {
+        let mut sim = world_sim();
+        let id = sim.world.citizens().iter().next().map(|(i, _)| i).unwrap();
+        let at = sim.world.citizens().get(id).unwrap().pos;
+        let mut view = test_view();
+        view.selected = Some(id);
+        view.card_tab = ui::inspector::CardTab::Magic;
+        let magic = sim::Magic::from_tiers([3, 3, 3], 1);
+        let rings: Vec<_> = (0..3)
+            .map(|_| {
+                sim.world
+                    .lay_magic_for_tests(ItemKind::MagicRing, magic, at)
+            })
+            .collect();
+        let amulet = sim.world.lay_magic_for_tests(ItemKind::Amulet, magic, at);
+        let acts = magic_row_actions(&sim, &view);
+        for &r in &rings {
+            assert!(
+                acts.contains(&Action::WearMagic(id, r)),
+                "a free ring is offered"
+            );
+        }
+        assert!(acts.contains(&Action::WearMagic(id, amulet)));
+        for item in [rings[0], rings[1], amulet] {
+            let cmd = view.world_command(Action::WearMagic(id, item), &sim.world);
+            assert_eq!(cmd, Some(Command::WearMagic { citizen: id, item }));
+            sim.world.submit(cmd.unwrap());
+            sim.world.apply_pending();
+        }
+        assert_eq!(
+            sim.world.citizens().get(id).unwrap().charms,
+            [rings[0], rings[1], amulet]
+        );
+        let acts = magic_row_actions(&sim, &view);
+        assert!(
+            !acts.contains(&Action::WearMagic(id, rings[2])),
+            "two rings is the limit"
+        );
+        assert_eq!(
+            view.world_command(Action::WearMagic(id, rings[2]), &sim.world),
+            None
+        );
+        for item in [rings[0], rings[1], amulet] {
+            assert!(acts.contains(&Action::TakeOffMagic(id, item)));
+        }
+        let cmd = view.world_command(Action::TakeOffMagic(id, rings[0]), &sim.world);
+        assert_eq!(
+            cmd,
+            Some(Command::RemoveMagic {
+                citizen: id,
+                item: rings[0]
+            })
+        );
+        sim.world.submit(cmd.unwrap());
+        sim.world.apply_pending();
+        assert_eq!(sim.world.citizens().get(id).unwrap().charms.len(), 2);
+        assert_eq!(
+            view.world_command(Action::TakeOffMagic(id, rings[0]), &sim.world),
+            None,
+            "it is no longer worn"
+        );
+        assert!(magic_row_actions(&sim, &view).contains(&Action::WearMagic(id, rings[2])));
     }
 
     #[test]

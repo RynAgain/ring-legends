@@ -538,6 +538,8 @@ impl View {
             }
             Action::ToggleDoctor
             | Action::WearRing
+            | Action::WearMagic(..)
+            | Action::TakeOffMagic(..)
             | Action::WorkCell(..)
             | Action::WorkCellLower(..)
             | Action::NewBurrow
@@ -684,6 +686,14 @@ impl View {
                     Some(Command::PutOnRing { citizen })
                 }
             }
+            Action::WearMagic(citizen, item) => world
+                .can_wear(citizen, item)
+                .then_some(Command::WearMagic { citizen, item }),
+            Action::TakeOffMagic(citizen, item) => world
+                .citizens()
+                .get(citizen)
+                .is_some_and(|c| c.charms.contains(&item))
+                .then_some(Command::RemoveMagic { citizen, item }),
             Action::WorkCell(citizen, labor) => work_cell_command(world, citizen, labor),
             Action::WorkCellLower(citizen, labor) => work_cell_lower_command(world, citizen, labor),
             Action::Appoint(post, citizen) => Some(Command::Appoint { post, citizen }),
@@ -1265,6 +1275,8 @@ impl View {
             | Action::WellDown
             | Action::ToggleDoctor
             | Action::WearRing
+            | Action::WearMagic(..)
+            | Action::TakeOffMagic(..)
             | Action::WorkCell(..)
             | Action::WorkCellLower(..)
             | Action::NewBurrow

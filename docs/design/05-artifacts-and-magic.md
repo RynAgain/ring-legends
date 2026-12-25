@@ -75,7 +75,7 @@ A citizen can put on a magic ring or amulet that lies free (`Command::WearMagic`
 | Warding | a quarter less of the extra work time a curse or corruption costs, per point |
 | Carrying | nothing: hauling loads are one constant for every hauler, so there is no number to change |
 
-Remaking an item's magic (re-forging by a feat) reaches the wearer at once. No screen or job puts magic on yet; only the command does.
+Remaking an item's magic (re-forging by a feat) reaches the wearer at once. The citizen card's Magic tab does it: "Take off" for each item worn, and "Wear" for the six free rings and amulets nearest the citizen, each with its traits underneath; with two rings or an amulet already worn, a note says to take one off first. No job puts magic on by itself yet.
 
 ### Material tiers
 
