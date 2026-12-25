@@ -7,10 +7,12 @@
 use std::collections::BTreeSet;
 
 use super::*;
+use crate::Biome;
 use crate::LifeStage;
 use crate::army::{Army, ArmyGoal, clash};
 use crate::beast::{BEAST_NAMES, BeastKind, Megabeast};
 use crate::lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Ruin, War, Work};
+use crate::names::Tongue;
 use crate::people::Sex;
 use crate::rule::Succeeded;
 use crate::settlement::{Faction, Relations, WARREN_STANDING};
@@ -80,6 +82,8 @@ pub(crate) fn year_rng(history_seed: u64, year: i32) -> Rng {
 /// and grows with any that take one because of what happens here.
 pub(super) fn year_of_deeds(atlas: &mut Atlas, mut seated: Vec<Succeeded>) {
     wake_beasts(atlas);
+    roam_beasts(atlas);
+    break_into_caverns(atlas);
     dig_too_deep(atlas);
     let mut realms = Realms::of(atlas);
     let mut rng = year_rng(realms.history_seed, realms.people.year);
@@ -991,38 +995,59 @@ fn move_works(atlas: &mut Realms, rng: &mut Rng) {
 
 // ---- megabeasts ----
 
-/// A lair is at least this many regions from every settlement and from
-/// every other lair.
-const LAIR_SPACE: u32 = 10;
+/// A lair is at least this many regions from every settlement.
+const LAIR_SPACE: u32 = 5;
+/// A beast on the surface keeps this many regions from another's lair.
+const ROAM_SPACE: u32 = 3;
+/// A beast that wanders comes no nearer a settlement than this.
+const WANDER_GAP: u32 = 2;
 /// A beast will come down on a place this many regions from its lair.
 pub(crate) const BEAST_REACH: u32 = 20;
-/// Yearly odds that a beast of menace 10 falls on a place.
-const RAVAGE_ODDS: f32 = 0.03;
+/// Yearly odds that a beast of menace 10 falls on a place; low because a
+/// world has dozens of them loose.
+const RAVAGE_ODDS: f32 = 0.003;
 
-/// Beasts a world holds: most lie bound in caverns.
+/// Beasts a world holds: over two hundred, most bound in caverns.
 pub(crate) fn beast_slots(atlas: &Atlas) -> u32 {
     if let Some(asked) = atlas.settings.beasts() {
         return asked;
     }
     match atlas.size {
-        0..=99 => 4,
-        100..=199 => 8,
-        _ => 12,
+        0..=99 => 200,
+        100..=199 => 240,
+        _ => 320,
     }
 }
 
-/// The first slots roam the surface; the rest lie bound in caverns. A
-/// handful above ground, however big the world.
+/// The first slots roam the surface (one in ten); the rest lie bound in
+/// caverns, so a default world starts with 20 to 32 above ground.
 pub(crate) fn surface_slots(atlas: &Atlas) -> u32 {
-    match atlas.size {
-        0..=99 => 1,
-        100..=199 => 2,
-        _ => 3,
-    }
+    beast_slots(atlas) / 10
+}
+
+/// The bound beast that breaking into cavern `layer` at `at` lets out: the
+/// nearest in reach, one to a break-in so the surface stays a handful.
+pub(crate) fn beast_freed_at(beasts: &[Megabeast], layer: usize, at: (u32, u32)) -> Option<u16> {
+    (0..beasts.len() as u16)
+        .filter_map(|i| {
+            let b = &beasts[usize::from(i)];
+            let apart = cells_apart(b.lair, at);
+            b.freed_by(layer, apart).then_some((apart, i))
+        })
+        .min()
+        .map(|(_, i)| i)
 }
 
 /// Regions a bound beast's lair keeps from another's.
-const CAGE_SPACE: u32 = 6;
+const CAGE_SPACE: u32 = 2;
+/// Yearly odds that a beast on the surface moves on to another region.
+const ROAM_ODDS: f32 = 0.5;
+/// The most regions a roaming beast moves in a year, along each axis.
+const ROAM_STEP: i32 = 3;
+/// No town breaks a beast out while this many already roam the surface.
+const MOST_ROAMING: usize = 45;
+/// Yearly odds that some town breaks into a cavern (about three a century).
+const BREAK_IN_ODDS: f32 = 0.03;
 
 pub(crate) fn cells_apart(a: (u32, u32), b: (u32, u32)) -> u32 {
     a.0.abs_diff(b.0).max(a.1.abs_diff(b.1))
@@ -1038,25 +1063,29 @@ fn wake_beasts(atlas: &mut Atlas) {
             continue;
         }
         let mut rng = Rng::mixed(slot_hash);
-        let kind = BeastKind::ALL[rng.range_i32(0, BeastKind::ALL.len() as i32) as usize];
+        let first = rng.range_i32(0, BeastKind::ALL.len() as i32) as usize;
         let layer = if slot < surface_slots(atlas) {
             0
         } else {
             rng.range_i32(2, 4) as u8
         };
-        let Some(lair) = find_lair(atlas, &mut rng, kind, layer) else {
+        // A kind with no lair to be had gives way to the next, so a slot
+        // wakes a beast wherever there is room for one.
+        let Some((kind, lair)) = (0..BeastKind::ALL.len()).find_map(|i| {
+            let kind = BeastKind::ALL[(first + i) % BeastKind::ALL.len()];
+            find_lair(atlas, &mut rng, kind, layer).map(|lair| (kind, lair))
+        }) else {
             continue;
         };
         let start = rng.range_i32(0, BEAST_NAMES.len() as i32) as usize;
         let taken = |n: &str| atlas.people.lore.beasts.iter().any(|b| b.name == n);
-        let Some(name) = (0..BEAST_NAMES.len())
+        let name = (0..BEAST_NAMES.len())
             .map(|i| BEAST_NAMES[(start + i) % BEAST_NAMES.len()])
             .find(|n| !taken(n))
-        else {
-            continue;
-        };
+            .map(str::to_owned)
+            .unwrap_or_else(|| crate::names::place_avoiding(Tongue::Goblin, slot_hash, taken));
         atlas.people.lore.beasts.push(Megabeast {
-            name: name.to_owned(),
+            name,
             kind,
             lair,
             woke: year,
@@ -1081,13 +1110,17 @@ fn find_lair(atlas: &Atlas, rng: &mut Rng, kind: BeastKind, layer: u8) -> Option
             rng.range_i32(0, atlas.size as i32) as u32,
             rng.range_i32(0, atlas.size as i32) as u32,
         );
-        let space = if bound { CAGE_SPACE } else { LAIR_SPACE };
-        let fits = (bound || biomes.contains(&atlas.get(at.0, at.1).biome))
-            && (bound
-                || atlas
-                    .settlements
-                    .iter()
-                    .all(|s| cells_apart(at, (s.x, s.y)) >= LAIR_SPACE))
+        let space = if bound { CAGE_SPACE } else { ROAM_SPACE };
+        let biome = atlas.get(at.0, at.1).biome;
+        let fits = (if bound {
+            !matches!(biome, Biome::Ocean | Biome::Lake)
+        } else {
+            biomes.contains(&biome)
+        }) && (bound
+            || atlas
+                .settlements
+                .iter()
+                .all(|s| cells_apart(at, (s.x, s.y)) >= LAIR_SPACE))
             && atlas
                 .people
                 .lore
@@ -1096,6 +1129,79 @@ fn find_lair(atlas: &Atlas, rng: &mut Rng, kind: BeastKind, layer: u8) -> Option
                 .all(|b| cells_apart(at, b.lair) >= space);
         fits.then_some(at)
     })
+}
+
+/// Beasts on the surface wander: now and then one moves a few regions, over
+/// land, never onto a settlement or another beast's ground. Its own draw,
+/// so the rest of history is the same whether or not they do.
+fn roam_beasts(atlas: &mut Atlas) {
+    let year = atlas.people.year;
+    let mut rng = Rng::mixed(hash(atlas.history_seed, 67, i64::from(year), 0));
+    let size = atlas.size as i32;
+    for i in 0..atlas.people.lore.beasts.len() {
+        let beast = &atlas.people.lore.beasts[i];
+        if beast.slain.is_some() || !beast.loose() || !rng.chance(ROAM_ODDS) {
+            continue;
+        }
+        let from = beast.lair;
+        let to = (
+            (from.0 as i32 + rng.range_i32(-ROAM_STEP, ROAM_STEP + 1)).clamp(0, size - 1) as u32,
+            (from.1 as i32 + rng.range_i32(-ROAM_STEP, ROAM_STEP + 1)).clamp(0, size - 1) as u32,
+        );
+        let land = !matches!(atlas.get(to.0, to.1).biome, Biome::Ocean | Biome::Lake);
+        let clear = atlas
+            .settlements
+            .iter()
+            .all(|s| cells_apart(to, (s.x, s.y)) >= WANDER_GAP)
+            && atlas.people.lore.beasts.iter().enumerate().all(|(j, b)| {
+                let space = if b.loose() { ROAM_SPACE } else { CAGE_SPACE };
+                j == i || cells_apart(to, b.lair) >= space
+            });
+        if land && clear {
+            atlas.people.lore.beasts[i].lair = to;
+        }
+    }
+}
+
+/// Now and then a town digs down into a cavern and lets out the nearest
+/// bound beast in reach, which is a deed. A town is chosen only among
+/// those with something to let out, so every break-in frees a beast. Its
+/// own draw, like [`dig_too_deep`].
+fn break_into_caverns(atlas: &mut Atlas) {
+    let year = atlas.people.year;
+    let mut rng = Rng::mixed(hash(atlas.history_seed, 68, i64::from(year), 0));
+    if !rng.chance(BREAK_IN_ODDS) {
+        return;
+    }
+    let roaming = atlas
+        .people
+        .lore
+        .beasts
+        .iter()
+        .filter(|b| b.loose() && b.slain.is_none())
+        .count();
+    if roaming >= MOST_ROAMING {
+        return;
+    }
+    let layer = rng.range_i32(1, 3) as usize;
+    let digs = |atlas: &Atlas, t: SettlementId| {
+        let s = &atlas.settlements[usize::from(t)];
+        beast_freed_at(&atlas.people.lore.beasts, layer, (s.x, s.y))
+    };
+    let sites: Vec<(SettlementId, u16)> = (0..atlas.settlements.len() as SettlementId)
+        .filter(|&t| {
+            atlas.settlements[usize::from(t)].kind == SettlementKind::Town
+                && !atlas.people.lore.is_ruin(t)
+        })
+        .filter_map(|t| digs(atlas, t).map(|b| (t, b)))
+        .collect();
+    if sites.is_empty() {
+        return;
+    }
+    let (place, beast) = sites[rng.range_i32(0, sites.len() as i32) as usize];
+    atlas.people.lore.beasts[usize::from(beast)].freed = Some(year);
+    let what = Happened::CavernBroken { place, beast };
+    atlas.people.history.push(year, what);
 }
 
 /// A beast now and then falls on the nearest living place in its reach and
@@ -1360,6 +1466,137 @@ pub(crate) fn dig_at(atlas: &mut Atlas, rng: &mut Rng, place: SettlementId, king
 mod tests {
     use super::*;
     use crate::ATLAS_SIZES;
+
+    fn bound(lair: (u32, u32), layer: u8) -> Megabeast {
+        Megabeast {
+            name: "Test".to_owned(),
+            kind: BeastKind::Wyrm,
+            lair,
+            woke: 5,
+            kills: 0,
+            slain: None,
+            layer,
+            freed: None,
+        }
+    }
+
+    #[test]
+    fn a_world_holds_over_two_hundred_beasts_and_twenty_to_fifty_roam() {
+        for (size, total, surface) in [(65, 200, 20), (129, 240, 24), (257, 320, 32)] {
+            let mut atlas = Atlas::generate_land(1, size);
+            atlas.settings = crate::WorldSettings::default();
+            assert_eq!(beast_slots(&atlas), total);
+            assert_eq!(surface_slots(&atlas), surface);
+            atlas.settings.beasts = Some(0);
+            assert_eq!(beast_slots(&atlas), 0);
+        }
+    }
+
+    #[test]
+    fn a_break_in_frees_the_nearest_bound_beast_in_reach_and_only_one() {
+        let beasts = [
+            bound((20, 20), 2),
+            bound((24, 20), 3),
+            bound((22, 20), 2),
+            bound((20, 20 + BEAST_REACH + 1), 2),
+        ];
+        assert_eq!(beast_freed_at(&beasts, 1, (20, 20)), Some(0));
+        assert_eq!(
+            beast_freed_at(&beasts, 1, (25, 20)),
+            Some(2),
+            "the nearer one lies too deep for this dig"
+        );
+        assert_eq!(beast_freed_at(&beasts, 2, (25, 20)), Some(1));
+        assert_eq!(beast_freed_at(&beasts, 0, (20, 20)), None, "too shallow");
+        assert_eq!(beast_freed_at(&beasts[3..], 2, (20, 20)), None, "too far");
+        assert_eq!(beast_freed_at(&[], 2, (20, 20)), None);
+        let mut taken = beasts.clone();
+        taken[0].freed = Some(9);
+        assert_eq!(beast_freed_at(&taken, 1, (20, 20)), Some(2));
+    }
+
+    #[test]
+    fn towns_break_into_caverns_every_few_decades_and_free_a_beast_each_time() {
+        for seed in [1, 2, 3] {
+            let mut atlas = Atlas::generate(seed, ATLAS_SIZES[0]);
+            let from = atlas.people.history.len();
+            let bound_before = atlas
+                .people
+                .lore
+                .beasts
+                .iter()
+                .filter(|b| !b.loose())
+                .count();
+            for _ in 0..100 {
+                atlas.people.year += 1;
+                break_into_caverns(&mut atlas);
+            }
+            let deeds: Vec<(i32, SettlementId, u16)> = atlas.people.history.entries()[from..]
+                .iter()
+                .filter_map(|e| match e.what {
+                    Happened::CavernBroken { place, beast } => Some((e.year, place, beast)),
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                (1..=8).contains(&deeds.len()),
+                "{} in a century",
+                deeds.len()
+            );
+            for &(year, place, beast) in &deeds {
+                let b = &atlas.people.lore.beasts[usize::from(beast)];
+                assert_eq!(b.freed, Some(year));
+                assert!(b.layer > 0);
+                let s = &atlas.settlements[usize::from(place)];
+                assert!(cells_apart(b.lair, (s.x, s.y)) <= BEAST_REACH);
+            }
+            let bound_after = atlas
+                .people
+                .lore
+                .beasts
+                .iter()
+                .filter(|b| !b.loose())
+                .count();
+            assert_eq!(bound_before - bound_after, deeds.len());
+        }
+    }
+
+    #[test]
+    fn no_cavern_is_broken_while_the_surface_is_crowded() {
+        let mut atlas = Atlas::generate(1, ATLAS_SIZES[0]);
+        let mut crowd = vec![bound((1, 1), 0); MOST_ROAMING];
+        atlas.people.lore.beasts.append(&mut crowd);
+        let from = atlas.people.history.len();
+        for _ in 0..600 {
+            atlas.people.year += 1;
+            break_into_caverns(&mut atlas);
+        }
+        assert_eq!(atlas.people.history.len(), from);
+    }
+
+    #[test]
+    fn surface_beasts_wander_over_land_a_few_regions_a_year() {
+        let mut atlas = Atlas::generate(2, ATLAS_SIZES[0]);
+        let before: Vec<(u32, u32)> = atlas.people.lore.beasts.iter().map(|b| b.lair).collect();
+        let mut moved = 0;
+        for _ in 0..40 {
+            let last: Vec<(u32, u32)> = atlas.people.lore.beasts.iter().map(|b| b.lair).collect();
+            atlas.people.year += 1;
+            roam_beasts(&mut atlas);
+            for (i, b) in atlas.people.lore.beasts.iter().enumerate() {
+                let step = cells_apart(b.lair, last[i]);
+                assert!(step <= ROAM_STEP as u32);
+                if b.loose() {
+                    moved += usize::from(step > 0);
+                    let biome = atlas.get(b.lair.0, b.lair.1).biome;
+                    assert!(!matches!(biome, Biome::Ocean | Biome::Lake));
+                } else {
+                    assert_eq!(b.lair, before[i], "a bound beast stays in its cavern");
+                }
+            }
+        }
+        assert!(moved > 100, "{moved} moves in forty years");
+    }
 
     /// Colony people are never a traitor or a victim, and no deed kills them.
     #[test]

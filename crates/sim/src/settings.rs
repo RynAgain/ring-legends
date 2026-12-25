@@ -11,22 +11,21 @@ pub struct WorldSettings {
     /// Volcanoes; `None` is one and one more for each 100 regions of width.
     pub volcanoes: Option<u8>,
     /// Megabeasts the world holds, bound and loose; `None` follows its size.
-    pub beasts: Option<u8>,
+    pub beasts: Option<u16>,
     /// Living goblins a warren holds before its births slow to nothing;
     /// `None` is as many as a town.
     pub warren_room: Option<u16>,
 }
 
-/// Most warrens, volcanoes and beasts a world may be asked for. Beasts are
-/// bounded by the names there are for them.
+/// Most warrens, volcanoes and beasts a world may be asked for.
 pub const MOST_WARRENS: u8 = 24;
 pub const MOST_VOLCANOES: u8 = 16;
-pub const MOST_BEASTS: u8 = 12;
+pub const MOST_BEASTS: u16 = 400;
 
 /// The choices the new world screen offers, besides the default.
 pub const WARREN_CHOICES: [u8; 5] = [1, 3, 6, 12, 24];
 pub const VOLCANO_CHOICES: [u8; 4] = [1, 2, 4, 8];
-pub const BEAST_CHOICES: [u8; 5] = [0, 2, 4, 8, 12];
+pub const BEAST_CHOICES: [u16; 6] = [0, 20, 50, 100, 200, 400];
 pub const WARREN_ROOM_CHOICES: [u16; 4] = [25, 50, 150, 300];
 
 impl WorldSettings {

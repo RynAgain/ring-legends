@@ -31,7 +31,7 @@ The new world screen has a row of buttons for each count worldgen otherwise deci
 |---|---|---|---|
 | Starting warrens | one per 120 hills and mountain regions, 1 to 12 | 1, 3, 6, 12, 24 | land; fewer stand if the high ground has no room |
 | Volcanoes | 1, and one more per 100 regions of width | 1, 2, 4, 8 | land |
-| Megabeasts | 4, 8 or 12 by world size | 0, 2, 4, 8, 12 (12 is the most there are names for) | history; the first slots roam, the rest lie bound |
+| Megabeasts | 200, 240 or 320 by world size (one in ten starts on the surface, so 20 to 32) | 0, 20, 50, 100, 200, 400 | history; the first slots roam, the rest lie bound in caverns |
 | Goblins a warren holds | 100, as many as a town | 25, 50, 150, 300 | history; births in a warren slow to nothing at this many living, and the world's goblins never pass the warrens at year 0 times this: camps share that room, add none, and no camp is pitched at the limit |
 
 Changing a land setting remakes the map preview; history settings follow the land. Same seeds and same settings always give the same world.

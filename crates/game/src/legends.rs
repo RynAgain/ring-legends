@@ -138,6 +138,7 @@ pub fn group_of(what: &Happened) -> Group {
         Happened::BeastWoke { .. }
         | Happened::BeastRavaged { .. }
         | Happened::BeastFreed { .. }
+        | Happened::CavernBroken { .. }
         | Happened::BeastSlain { .. }
         | Happened::DugTooDeep { .. }
         | Happened::HeroSlewDemon { .. } => Group::Beasts,

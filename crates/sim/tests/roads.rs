@@ -14,6 +14,15 @@ fn changed_hands(a: &Atlas, place: u16) -> bool {
     })
 }
 
+/// A realm that ruined or dug out one of its towns since the road was laid
+/// may have lost the town that was close.
+fn lost_a_town(a: &Atlas, realm: u16) -> bool {
+    a.people.history.entries().iter().any(|e| {
+        matches!(e.what, Happened::Ruined { place: p, .. } | Happened::DugTooDeep { place: p, .. }
+            if a.settlements[usize::from(p)].faction == realm)
+    })
+}
+
 fn camps(a: &Atlas) -> Vec<usize> {
     (0..a.settlements.len())
         .filter(|&i| a.settlements[i].kind == SettlementKind::Camp)
@@ -245,7 +254,12 @@ fn roads_between_realms_join_seats_at_peace_whose_towns_are_close() {
                 &a.settlements[usize::from(r.from)],
                 &a.settlements[usize::from(r.to)],
             );
-            if f.faction == t.faction || changed_hands(&a, r.from) || changed_hands(&a, r.to) {
+            if f.faction == t.faction
+                || changed_hands(&a, r.from)
+                || changed_hands(&a, r.to)
+                || lost_a_town(&a, f.faction)
+                || lost_a_town(&a, t.faction)
+            {
                 continue;
             }
             crossing += 1;

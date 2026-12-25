@@ -54,3 +54,29 @@ people. Bound beasts sit at cavern layer 2 or 3 (`Megabeast.layer`, 0 is
 surface) and come out when `cavern_opened(layer)` (from `World::cavern_of`)
 reaches layer-1 within BEAST_REACH. Territory reach: town 3, warren 2,
 camp 1, +1 per 10 adults, held in `Atlas.territory` and stamped.
+
+## Beasts by the hundred (issues 55 and 56)
+
+A world holds 200, 240 or 320 megabeasts (sizes 65, 129, 257). One in ten wakes on the
+surface (20, 24, 32); the rest lie bound at cavern layer 2 or 3, each in its own region
+(2 apart; surface lairs 3 apart and 5 from a town). Names run out after 12, so later
+beasts take goblin-tongue names. Slots draw a kind with room for a lair, trying the next
+kind if there is none, so a world always reaches its count.
+
+- **Roaming**: each year a beast that is loose (born on the surface, or freed) moves
+  with odds 1 in 2, up to 3 regions along each axis, over land and not within 2 regions
+  of a settlement or onto another beast's ground. Its lair is its current region, so a
+  beast ravages and comes to the colony from where it has wandered by the end of
+  history. Own draw (`roam_beasts`, tag 67), no deed written. Play does not move beasts.
+- **Breaking into caverns**: each year a town of history breaks into a cavern with odds
+  3 in 100 (about three a century), picking at random among towns with a bound beast in
+  reach (`BEAST_REACH`, 20) that the dig's depth (layer 1 or 2) frees. The nearest such
+  beast is freed (`Megabeast.freed`, `Happened::CavernBroken`), one to a break-in
+  (`break_into_caverns`, tag 68; none while 45 roam). The colony's own first dig into
+  a cavern layer also frees only the nearest beast (`beast_freed_at`), where it used
+  to free every one in reach, which would be dozens at this density.
+- A world at year 250 has 25 to 50 beasts above ground (20 to 32 born there plus about
+  8 freed); a 500-year history stops freeing at 45 roaming.
+- Beasts that are loose ravage a nearby town as before, so a world sees far more
+  ravages (see the numbers in the issue 55 commit).
+

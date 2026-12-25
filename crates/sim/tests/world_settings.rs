@@ -23,9 +23,9 @@ fn fingerprint(atlas: &Atlas) -> u64 {
 
 const SEEDS: [u64; 3] = [1, 2, 3];
 const BASELINE: [u64; 3] = [
-    4213194036262718192,
-    15091942067711846940,
-    2557253383919241147,
+    10910268952699803184,
+    9278179739365086531,
+    16642262852242434630,
 ];
 
 fn made(seed: u64, settings: WorldSettings) -> Atlas {
@@ -95,16 +95,25 @@ fn asked_for_beasts_wake_over_the_years() {
             },
         );
         assert!(few.people.lore.beasts.is_empty());
-        let many = made(
+        let some = made(
             seed,
             WorldSettings {
-                beasts: Some(12),
+                beasts: Some(50),
                 ..WorldSettings::default()
             },
         );
         let usual = made(seed, WorldSettings::default());
-        assert!(many.people.lore.beasts.len() > usual.people.lore.beasts.len());
-        assert!(many.people.lore.beasts.len() <= 12);
+        let woke = |a: &Atlas| {
+            let kind = sim::BeastKind::Demon;
+            a.people
+                .lore
+                .beasts
+                .iter()
+                .filter(|b| b.kind != kind)
+                .count()
+        };
+        assert!(woke(&some) > 0 && woke(&some) < woke(&usual));
+        assert!(woke(&some) <= 50);
     }
 }
 

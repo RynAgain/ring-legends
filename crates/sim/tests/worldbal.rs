@@ -7,19 +7,59 @@ fn world(seed: u64, size: u32, years: i32) -> Atlas {
 }
 
 #[test]
-fn most_beasts_lie_bound_and_a_handful_roam_the_surface() {
-    for (size, total, surface) in [(ATLAS_SIZES[0], 4, 1), (ATLAS_SIZES[1], 8, 2)] {
-        for seed in 1..4 {
-            let atlas = world(seed, size, 110);
+fn a_world_holds_over_two_hundred_beasts_and_twenty_to_fifty_roam_the_surface() {
+    for (size, seeds) in [(ATLAS_SIZES[0], 1..6), (ATLAS_SIZES[1], 1..4)] {
+        for seed in seeds {
+            let atlas = world(seed, size, 250);
             let beasts = &atlas.people.lore.beasts;
             let loose = beasts.iter().filter(|b| b.loose()).count();
-            assert_eq!(beasts.len(), total, "size {size} seed {seed}");
-            assert_eq!(loose, surface, "size {size} seed {seed}");
+            assert!(
+                beasts.len() >= 200,
+                "size {size} seed {seed}: {}",
+                beasts.len()
+            );
+            assert!(
+                (20..=50).contains(&loose),
+                "size {size} seed {seed}: {loose}"
+            );
             for b in beasts.iter().filter(|b| !b.loose()) {
                 assert!((2..=3).contains(&b.layer));
-                assert_eq!(b.freed, None);
             }
         }
+    }
+}
+
+#[test]
+fn history_breaks_into_caverns_regularly_and_each_frees_a_beast() {
+    for seed in 1..5 {
+        let atlas = world(seed, ATLAS_SIZES[0], 250);
+        let breaks: Vec<(i32, u16)> = atlas
+            .people
+            .history
+            .entries()
+            .iter()
+            .filter_map(|e| match e.what {
+                Happened::CavernBroken { beast, .. } => Some((e.year, beast)),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            (3..=20).contains(&breaks.len()),
+            "seed {seed}: {}",
+            breaks.len()
+        );
+        for (year, beast) in breaks {
+            let b = &atlas.people.lore.beasts[usize::from(beast)];
+            assert_eq!(b.freed, Some(year));
+            assert!(b.loose() && b.layer > 0);
+        }
+        let freed = atlas
+            .people
+            .lore
+            .beasts
+            .iter()
+            .filter(|b| b.freed.is_some());
+        assert!(freed.count() >= 3);
     }
 }
 

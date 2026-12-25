@@ -75,8 +75,25 @@ fn main() {
             let beasts = &atlas.people.lore.beasts;
             let slain = beasts.iter().filter(|b| b.slain.is_some()).count();
             let above = beasts.iter().filter(|b| b.loose()).count();
+            let born = beasts.iter().filter(|b| b.layer == 0).count();
+            let freed = beasts.iter().filter(|b| b.freed.is_some()).count();
+            let mut breaks: Vec<(i32, u16)> = atlas
+                .people
+                .history
+                .entries()
+                .iter()
+                .filter_map(|e| match e.what {
+                    sim::Happened::CavernBroken { place, .. } => Some((e.year, place)),
+                    _ => None,
+                })
+                .collect();
+            breaks.dedup();
             println!(
-                "  beasts {} (above ground {above}, bound {}, slain {slain})",
+                "  cavern break-ins {} in {years} years, beasts freed {freed}",
+                breaks.len()
+            );
+            println!(
+                "  beasts {} (above ground {above}, born on surface {born}, bound {}, slain {slain})",
                 beasts.len(),
                 beasts.len() - above
             );

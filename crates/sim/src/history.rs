@@ -427,6 +427,11 @@ pub enum Happened {
     BeastFreed {
         beast: u16,
     },
+    /// A town dug down into a cavern and let a bound megabeast out.
+    CavernBroken {
+        place: SettlementId,
+        beast: u16,
+    },
 }
 
 /// What happened to an artifact in the colony.
@@ -688,6 +693,7 @@ impl Happened {
             Happened::BeastFreed { beast } => {
                 who == Subject::Colony || who == Subject::Beast(beast)
             }
+            Happened::CavernBroken { place: p, beast } => place(p) || who == Subject::Beast(beast),
             Happened::BeastSlain { beast } => {
                 who == Subject::Colony || who == Subject::Beast(beast)
             }
@@ -868,6 +874,7 @@ impl Happened {
             }
             Happened::BeastWoke { beast } => vec![Subject::Beast(beast)],
             Happened::BeastFreed { beast } => vec![Colony, Subject::Beast(beast)],
+            Happened::CavernBroken { place, beast } => vec![Place(place), Subject::Beast(beast)],
             Happened::BeastSlain { beast } => vec![Colony, Subject::Beast(beast)],
             Happened::BeastRavaged {
                 beast,
@@ -1643,6 +1650,13 @@ impl Entry {
             Happened::BeastFreed { beast } => {
                 let b = &names.people.lore.beasts[usize::from(beast)];
                 line.link("The colony", Subject::Colony)
+                    .text("dug into the cavern of")
+                    .link(b.title(), Subject::Beast(beast))
+                    .text("and let it out.")
+            }
+            Happened::CavernBroken { place, beast } => {
+                let b = &names.people.lore.beasts[usize::from(beast)];
+                line.place(names, place)
                     .text("dug into the cavern of")
                     .link(b.title(), Subject::Beast(beast))
                     .text("and let it out.")

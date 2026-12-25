@@ -312,7 +312,7 @@ mod tests {
         }
         assert_eq!(
             out,
-            "Fine Year 76: Germund Rabestead of Thornheim became ruler of the Realm of Ste\nPlain Year 40: Hartfried Brucksmith of Thornheim died at the age of 72, the lo\nFine Year 103: Gerhelm Rabestead of Thornheim became ruler of the Realm of St\nFine Year 6: The Realm of Steinfold finished a road from Thornheim to Eichend\nGood Year 6: The colony was founded by 9 settlers at region 3, 4.\n"
+            "Fine Year 170: 3 people moved from Thornheim to Eichendale in the last ten ye\nPlain Year 40: Ansfrida Thorndale of Thornheim died at the age of 74, the long\nFine Year 45: Wilbert Brackton of Thornheim died at the age of 77, the longes\nFine Year 123: Silver Harp was left by Gerhelm Rabestead to Thornheim.\nGood Year 40: Ansfrida Thorndale of Thornheim died at the age of 74, the long\n"
         );
     }
 

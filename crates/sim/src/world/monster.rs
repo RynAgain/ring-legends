@@ -13,7 +13,7 @@ use super::director::Spend;
 use super::fight::{beside, distance, near};
 use super::{AlertLevel, Body, CitizenId, LIFT_TICKS, MOVE_TICKS, STRIKE_TICKS, World};
 use crate::lore::Holder;
-use crate::worldgen::deeds::{BEAST_REACH, cells_apart};
+use crate::worldgen::deeds::{BEAST_REACH, beast_freed_at, cells_apart};
 use crate::{
     Allegiance, Area, BeastKind, BodyPart, DAY_TICKS, DEEP_LEVELS, Death, Event, Happened,
     LifeStage, Pos, Rng, SIGHT, Wound, material,
@@ -315,22 +315,15 @@ impl World {
         self.wake_forgotten_beast();
     }
 
-    /// Digging down to cavern `layer` lets out the bound megabeasts whose
-    /// lairs lie in reach of the site; the first comes at once.
+    /// Digging down to cavern `layer` lets out the nearest bound megabeast
+    /// in reach of the site, and it comes at once.
     fn free_bound_beasts(&mut self, layer: usize) {
-        let site = self.world_map.site;
         let year = self.people.year;
-        let freed: Vec<u16> = (0..self.people.lore.beasts.len() as u16)
-            .filter(|&i| {
-                let b = &self.people.lore.beasts[usize::from(i)];
-                b.freed_by(layer, cells_apart(b.lair, site))
-            })
-            .collect();
-        for &beast in &freed {
+        let site = self.world_map.site;
+        let freed = beast_freed_at(&self.people.lore.beasts, layer, site);
+        if let Some(beast) = freed {
             self.people.lore.beasts[usize::from(beast)].freed = Some(year);
             self.chronicle(Happened::BeastFreed { beast });
-        }
-        if let Some(&beast) = freed.first() {
             self.beast_comes(beast);
         }
     }
@@ -928,6 +921,48 @@ mod tests {
         let mut w = testkit::hall();
         let ids = (0..n).map(|i| testkit::citizen(&mut w, 3 + i, 3)).collect();
         (w, ids)
+    }
+
+    #[test]
+    fn breaking_into_a_cavern_lets_out_only_the_nearest_bound_beast_in_reach() {
+        let mut w = testkit::hall();
+        let site = w.world_map.site;
+        let bound = |dx: u32, kind| crate::beast::Megabeast {
+            name: format!("Bound{dx}"),
+            kind,
+            lair: (site.0 + dx, site.1),
+            woke: 5,
+            kills: 0,
+            slain: None,
+            layer: 2,
+            freed: None,
+        };
+        w.people.lore.beasts = vec![
+            bound(9, BeastKind::Wyrm),
+            bound(3, BeastKind::Giant),
+            bound(BEAST_REACH + 1, BeastKind::Roc),
+        ];
+        w.free_bound_beasts(0);
+        assert!(w.people.lore.beasts.iter().all(|b| b.freed.is_none()));
+        w.free_bound_beasts(1);
+        let freed: Vec<bool> = w
+            .people
+            .lore
+            .beasts
+            .iter()
+            .map(|b| b.freed.is_some())
+            .collect();
+        assert_eq!(freed, [false, true, false]);
+        assert_eq!(w.people.lore.beasts[1].freed, Some(w.people.year));
+        w.free_bound_beasts(2);
+        let freed: Vec<bool> = w
+            .people
+            .lore
+            .beasts
+            .iter()
+            .map(|b| b.freed.is_some())
+            .collect();
+        assert_eq!(freed, [true, true, false], "the next dig frees the next");
     }
 
     fn beast(w: &mut World, size: u8) {

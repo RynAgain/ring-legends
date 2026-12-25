@@ -223,7 +223,9 @@ fn filters_keep_what_touches_the_subject() {
             Happened::RingHeld { realm, .. }
             | Happened::RingLost { realm, .. }
             | Happened::RingPassed { realm, .. } => realm == 0,
-            Happened::BeastRavaged { place, .. } => faction_of(place) == 0,
+            Happened::BeastRavaged { place, .. } | Happened::CavernBroken { place, .. } => {
+                faction_of(place) == 0
+            }
             _ => false,
         };
         assert!(ok, "{:?}", e.what);

@@ -232,7 +232,7 @@ pub enum Pick {
     Watch(bool),
     Warrens(Option<u8>),
     Volcanoes(Option<u8>),
-    Beasts(Option<u8>),
+    Beasts(Option<u16>),
     WarrenRoom(Option<u16>),
     Create,
     Back,
