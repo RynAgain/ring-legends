@@ -716,8 +716,9 @@ impl World {
         self.citizens.get_mut(cid).expect("live").path = path;
     }
 
-    /// Each monster picks the nearest citizen to walk to. Fauna only go
-    /// for those they can see, and never far from where they woke.
+    /// Each monster picks the nearest citizen to walk to. All of them go
+    /// only for those they can see, and fauna never far from where they
+    /// woke.
     fn monsters_think(&mut self) {
         let folk: Vec<Pos> = self
             .citizens
@@ -736,7 +737,7 @@ impl World {
             let wanted: Vec<Pos> = folk
                 .iter()
                 .copied()
-                .filter(|&p| !fauna || (self.sees(pos, p) && distance(p, lair) <= LEASH * LEASH))
+                .filter(|&p| self.sees(pos, p) && (!fauna || distance(p, lair) <= LEASH * LEASH))
                 .collect();
             if wanted.iter().any(|&p| beside(&self.map, pos, p)) {
                 self.monsters.list[i].path.clear();
@@ -1167,5 +1168,56 @@ mod tests {
         w.citizens.get_mut(cid).unwrap().path = vec![step];
         w.close_in_on(cid, &[Pos::new(11, 3, Z)]);
         assert_eq!(w.citizens.get(cid).unwrap().path, vec![step]);
+    }
+
+    #[test]
+    fn a_great_beast_hunts_only_citizens_it_can_see() {
+        let (mut w, _) = knot(1);
+        beast(&mut w, 30);
+        w.monsters.list[0].pos = Pos::new(3 + SIGHT, 3, Z);
+        w.tick = 0;
+        let id = u64::from(w.monsters.list[0].id);
+        while !(w.tick + id).is_multiple_of(THINK) {
+            w.tick += 1;
+        }
+        w.monsters_think();
+        assert!(!w.monsters.list[0].path.is_empty(), "in range: it comes");
+        w.monsters.list[0].path.clear();
+        w.monsters.list[0].pos = Pos::new(3 + SIGHT + 1, 3, Z);
+        w.monsters_think();
+        assert!(w.monsters.list[0].path.is_empty(), "out of range: ignored");
+        w.monsters.list[0].pos = Pos::new(11, 3, Z);
+        w.map.set(
+            Pos::new(7, 3, Z),
+            crate::Tile::new(crate::material::STONE, crate::Shape::Wall),
+        );
+        w.monsters_think();
+        assert!(w.monsters.list[0].path.is_empty(), "behind a wall: ignored");
+    }
+
+    #[test]
+    fn a_citizen_out_of_sight_of_a_great_beast_does_not_react() {
+        let (mut w, ids) = knot(2);
+        beast(&mut w, 30);
+        w.citizens.get_mut(ids[1]).unwrap().pos = Pos::new(3, 3 + SIGHT + 1, Z);
+        w.monsters.list[0].pos = Pos::new(3 + SIGHT, 3, Z);
+        let seen_before = w.citizens.get(ids[1]).unwrap().path.clone();
+        w.citizens_meet_monsters();
+        assert_eq!(w.citizens.get(ids[1]).unwrap().path, seen_before);
+        assert!(!w.sees(w.citizens.get(ids[1]).unwrap().pos, w.monsters.list[0].pos));
+        assert!(w.sees(w.citizens.get(ids[0]).unwrap().pos, w.monsters.list[0].pos));
+    }
+
+    #[test]
+    fn a_cave_spider_still_hunts_only_what_it_sees() {
+        let (mut w, _) = knot(1);
+        w.add_monster(Monster::cave_spider(Pos::new(3 + SIGHT + 1, 3, Z), 0));
+        w.tick = 0;
+        let id = u64::from(w.monsters.list[0].id);
+        while !(w.tick + id).is_multiple_of(THINK) {
+            w.tick += 1;
+        }
+        w.monsters_think();
+        assert!(w.monsters.list[0].path.is_empty());
     }
 }

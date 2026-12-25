@@ -165,6 +165,16 @@ fn a_friendly_world_never_raids() {
     let mut world = colony(&a, 0, 3);
     for _ in 0..60_000 {
         world.step();
+        // Warrens are hostile whatever the standing, and once they know of
+        // the colony they may raid it; only the realms are friendly here.
+        let wm = world.world_map();
+        let sources = world.raid_sources();
+        if !sources.is_empty() {
+            assert!(sources.iter().all(|&t| {
+                wm.factions[usize::from(wm.settlements[usize::from(t)].faction)].is_warren()
+            }));
+            break;
+        }
         assert!(!world.under_raid());
         assert!(world.bands().is_empty());
     }

@@ -139,6 +139,7 @@ The colony is a fortress and will be besieged, so it needs ways to hold.
 ## Threats and combat
 
 - Raids, sieges and monsters are driven by history: who hates you, who wants your artifacts, who knows where The One is.
+- Monsters of every kind, megabeasts included, hunt only citizens they can see: within 8 tiles on the same level with no wall between. A beast that arrives with no one in sight stands until someone comes into view or it goes home. Citizens react (fight or run) only to a monster they can see the same way. The "Beast comes" announcement stays fort-wide.
 - A **storyteller** paces events (RimWorld-style) but only picks from what the world state allows. It never spawns threats from nothing.
 - Combat is part-targeted with materials (DF-style), and the log is readable and collapsible.
 
