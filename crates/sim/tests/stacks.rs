@@ -371,3 +371,78 @@ fn what_a_part_filled_tile_cannot_take_goes_to_empty_tiles_in_the_same_pass() {
     assert_eq!(to.iter().filter(|t| t.0 == full).count(), 1);
     assert_eq!(to.len(), 3, "the rest is planned at once: {to:?}");
 }
+
+fn zone(w: &mut World, x: i32, y: i32, on: bool) {
+    w.submit(Command::SetGather {
+        area: Area::single(Pos::new(x, y, SURFACE)),
+        on,
+    });
+}
+
+fn at_tile(w: &World, x: i32, y: i32) -> u16 {
+    w.piles()
+        .get(&Pos::new(x, y, SURFACE))
+        .map_or(0, |p| p.amount)
+}
+
+fn stored(w: &World, material: sim::MaterialId) -> u32 {
+    w.stockpile()
+        .iter()
+        .filter_map(|p| w.piles().get(p))
+        .filter(|p| p.material == material)
+        .map(|p| u32::from(p.amount))
+        .sum()
+}
+
+#[test]
+fn fallen_fruit_is_hauled_only_from_the_gather_zone() {
+    for fruit in [material::APPLES, material::PEARS] {
+        let mut w = world(2);
+        row(&mut w, 2, 5);
+        goods(&mut w, 8, 3, fruit, 5);
+        goods(&mut w, 9, 3, fruit, 5);
+        goods(&mut w, 8, 4, fruit, 5);
+        zone(&mut w, 8, 3, true);
+        w.apply_pending();
+        let haul = first_haul(&mut w);
+        assert_eq!(haul.from, Pos::new(8, 3, SURFACE));
+        assert_eq!(haul.amount, 5, "no fruit gathered from beside the zone");
+        run(&mut w, 300);
+        assert_eq!(stored(&w, fruit), 5, "only the zone's fruit is stored");
+        assert_eq!(at_tile(&w, 9, 3), 5);
+        assert_eq!(at_tile(&w, 8, 4), 5);
+    }
+}
+
+#[test]
+fn with_no_gather_zone_nobody_hauls_fallen_fruit_but_berries_still_go() {
+    let mut w = world(2);
+    row(&mut w, 2, 5);
+    goods(&mut w, 8, 3, material::APPLES, 5);
+    goods(&mut w, 9, 3, material::PEARS, 5);
+    w.apply_pending();
+    run(&mut w, 400);
+    assert_eq!(
+        stored(&w, material::APPLES) + stored(&w, material::PEARS),
+        0
+    );
+    assert_eq!(at_tile(&w, 8, 3), 5);
+    assert_eq!(at_tile(&w, 9, 3), 5);
+    goods(&mut w, 10, 3, material::BERRIES, 5);
+    w.apply_pending();
+    first_haul(&mut w);
+}
+
+#[test]
+fn fruit_dropped_in_a_zone_that_is_then_removed_stops_being_hauled() {
+    let mut w = world(2);
+    row(&mut w, 2, 5);
+    goods(&mut w, 8, 3, material::APPLES, 5);
+    zone(&mut w, 8, 3, true);
+    w.apply_pending();
+    zone(&mut w, 8, 3, false);
+    w.apply_pending();
+    run(&mut w, 400);
+    assert_eq!(stored(&w, material::APPLES), 0);
+    assert_eq!(at_tile(&w, 8, 3), 5);
+}

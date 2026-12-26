@@ -533,3 +533,35 @@ fn clearing_the_zone_mid_pick_sends_the_picker_away() {
     assert!(w.citizens().iter().all(|(_, c)| c.forage.is_none()));
     w.check_invariants().unwrap();
 }
+
+#[test]
+fn fruit_on_a_stockpile_never_rots_but_loose_fruit_and_stored_berries_do() {
+    let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
+    for x in [2, 3, 4] {
+        w.submit(Command::SetStockpile {
+            area: Area::single(Pos::new(x, 2, Z)),
+            on: true,
+        });
+    }
+    for (x, m) in [
+        (2, material::APPLES),
+        (3, material::PEARS),
+        (4, material::BERRIES),
+        (8, material::APPLES),
+        (9, material::PEARS),
+    ] {
+        w.submit(Command::AddGoods {
+            at: Pos::new(x, 2, Z),
+            material: m,
+            amount: 8,
+        });
+    }
+    w.apply_pending();
+    run_to(&mut w, SEASON_TICKS * 4);
+    let left = |x| w.piles().get(&Pos::new(x, 2, Z)).map_or(0, |p| p.amount);
+    assert_eq!(left(2), 8, "stored apples keep");
+    assert_eq!(left(3), 8, "stored pears keep");
+    assert_eq!(left(4), 0, "stored berries still rot");
+    assert_eq!(left(8), 0, "loose apples rot");
+    assert_eq!(left(9), 0, "loose pears rot");
+}

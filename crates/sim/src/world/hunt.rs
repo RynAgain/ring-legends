@@ -53,6 +53,10 @@ pub const PERISHABLE: [MaterialId; 7] = [
     material::PEARS,
 ];
 
+/// Fruit that falls from trees: hauled only from the Gather zone, and
+/// it keeps on a stockpile.
+pub const FRUIT: [MaterialId; 2] = [material::APPLES, material::PEARS];
+
 /// A hunter's chase of one animal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Hunt {
@@ -371,6 +375,10 @@ impl World {
         let slow = self.tick / ROT_PERIOD % 2 == 1;
         for (&p, pile) in self.piles.iter_mut() {
             if !PERISHABLE.contains(&pile.material) {
+                continue;
+            }
+            // Fruit keeps on a stockpile tile.
+            if FRUIT.contains(&pile.material) && self.stockpile.contains(&p) {
                 continue;
             }
             // A cold pile rots on every other pass.

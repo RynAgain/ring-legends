@@ -282,6 +282,12 @@ impl World {
         self.displace_items(p, to);
     }
 
+    /// Fallen fruit is carried off only from the Gather zone; outside it,
+    /// or with no zone, it stays and rots. Other goods go from anywhere.
+    fn may_haul(&self, p: Pos, material: MaterialId) -> bool {
+        !super::hunt::FRUIT.contains(&material) || self.gather_zone.contains(&p)
+    }
+
     /// Gives idle haulers hauls. Each loose pile with unclaimed goods
     /// looks for a stockpile tile with room, then for its nearest idle
     /// hauler, so one search per trip is short however many haulers
@@ -319,7 +325,11 @@ impl World {
         let sources: Vec<Pos> = self
             .piles
             .iter()
-            .filter(|&(p, pile)| pile.amount > pile.reserved && !self.stockpile.contains(p))
+            .filter(|&(p, pile)| {
+                pile.amount > pile.reserved
+                    && !self.stockpile.contains(p)
+                    && self.may_haul(*p, pile.material)
+            })
             .map(|(&p, _)| p)
             .filter(|&p| {
                 self.reach
@@ -648,6 +658,7 @@ impl World {
                     && free > 0
                     && pile.material == haul.material
                     && !self.stockpile.contains(&q)
+                    && self.may_haul(q, pile.material)
                     && self.gives_to(q).is_none()
                     && self.reach.region(&self.map, q) == Some(region)
                 {
