@@ -1,6 +1,7 @@
 use sim::{
     Area, Command, DigKind, DigOrder, Event, Furniture, GROW_PERIOD, GROWN_AT, Labors, Map,
-    MaterialId, Piece, Pos, Rng, SEED_RANGE, Shape, TREE_WOOD, Tile, World, material,
+    MaterialId, Piece, Pos, Rng, SEED_RANGE, Shape, TREE_HEIGHT, TREE_WOOD, Tile, TreePart, World,
+    material,
 };
 
 const Z: i32 = 10;
@@ -234,4 +235,134 @@ fn a_bed_is_set_up_from_a_wooden_bed_item() {
         piece: Piece::Furniture(Furniture::Bed)
     }));
     assert_eq!(w.item_count(sim::ItemKind::Bed, material::WOOD), 0);
+}
+
+fn standing_levels(w: &World, base: Pos) -> Vec<Pos> {
+    (0..8)
+        .map(|k| base.offset(0, 0, k))
+        .filter(|&p| w.tree_base_at(p).is_some())
+        .collect()
+}
+
+#[test]
+fn a_fully_grown_tree_stands_on_more_than_one_level() {
+    let mut w = surface(0);
+    let (grown, young) = (Pos::new(8, 8, Z), Pos::new(11, 8, Z));
+    plant(&mut w, grown, true);
+    plant(&mut w, young, false);
+    assert_eq!(w.tree_levels(grown), TREE_HEIGHT);
+    assert_eq!(standing_levels(&w, grown).len(), usize::from(TREE_HEIGHT));
+    for p in standing_levels(&w, grown) {
+        assert_eq!(w.tree_base_at(p), Some(grown));
+    }
+    assert_eq!(w.tree_levels(young), 1);
+    assert_eq!(standing_levels(&w, young), vec![young]);
+    let parts: Vec<_> = w
+        .tree_parts()
+        .filter(|(p, ..)| p.x == grown.x)
+        .map(|(_, part, _)| part)
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            TreePart::Base,
+            TreePart::Trunk,
+            TreePart::Branch,
+            TreePart::Crown
+        ]
+    );
+}
+
+#[test]
+fn felling_at_the_base_takes_down_every_level_and_drops_a_log_each() {
+    let mut w = surface(1);
+    let at = Pos::new(8, 8, Z);
+    plant(&mut w, at, true);
+    no_spread(&mut w, at);
+    w.submit(Command::MarkTrees {
+        area: Area::single(at),
+        on: true,
+    });
+    let events = run(&mut w, 2_000, |w| w.trees().is_empty());
+    assert!(w.trees().is_empty());
+    assert!(standing_levels(&w, at).is_empty(), "nothing above stands");
+    assert_eq!(w.tree_parts().count(), 0);
+    let wood = TREE_HEIGHT;
+    assert!(events.contains(&Event::TreeFelled { at, wood }));
+    assert_eq!(on_ground(&w, material::WOOD), u32::from(wood));
+}
+
+#[test]
+fn a_citizen_up_the_tree_is_on_the_ground_when_it_falls() {
+    let mut w = surface(1);
+    let at = Pos::new(8, 8, Z);
+    plant(&mut w, at, true);
+    no_spread(&mut w, at);
+    w.submit(Command::MarkTrees {
+        area: Area::single(at),
+        on: true,
+    });
+    let mut was_up = false;
+    run(&mut w, 2_000, |w| {
+        was_up |= w.citizens().iter().any(|(_, c)| c.perch.is_some());
+        w.trees().is_empty()
+    });
+    assert!(was_up, "the woodcutter climbed to chop from above");
+    for (_, c) in w.citizens().iter() {
+        assert!(c.perch.is_none(), "no one is left up a felled tree");
+        let ground = w.map().get(c.pos).expect("on the map");
+        assert_eq!(ground.shape(), Shape::Floor, "standing on solid ground");
+    }
+}
+
+#[test]
+fn a_ladder_set_against_a_tree_is_no_footing_when_it_falls() {
+    let mut w = surface(1);
+    let at = Pos::new(8, 8, Z);
+    plant(&mut w, at, true);
+    no_spread(&mut w, at);
+    let cid = w.citizens().iter().next().unwrap().0;
+    w.submit(Command::MarkTrees {
+        area: Area::single(at),
+        on: true,
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(7, 8, Z),
+        kind: sim::ItemKind::Ladder,
+        material: material::WOOD,
+    });
+    run(&mut w, 2_000, |w| w.trees().is_empty());
+    let c = w.citizens().get(cid).expect("alive");
+    assert!(c.climb.is_none() && c.perch.is_none());
+    assert!(w.tree_base_at(at.up()).is_none());
+}
+
+#[test]
+fn a_dig_under_a_grown_tree_fells_the_whole_tree() {
+    let mut w = surface(1);
+    let a = Pos::new(8, 8, Z);
+    plant(&mut w, a, true);
+    no_spread(&mut w, a);
+    assert_eq!(standing_levels(&w, a).len(), usize::from(TREE_HEIGHT));
+    w.submit(Command::Designate {
+        area: Area::single(a),
+        order: DigOrder::new(DigKind::Channel),
+    });
+    run(&mut w, 2_000, |w| !w.trees().contains_key(&a));
+    assert!(standing_levels(&w, a).is_empty(), "no level is left");
+    assert_eq!(w.tree_parts().count(), 0);
+}
+
+#[test]
+fn nothing_is_planned_on_an_upper_level_of_a_tree() {
+    let mut w = surface(1);
+    let a = Pos::new(8, 8, Z);
+    plant(&mut w, a, true);
+    let up = a.offset(0, 0, 2);
+    w.submit(Command::PlanFloor {
+        area: Area::new(up, up.offset(1, 0, 0)),
+        material: None,
+    });
+    w.apply_pending();
+    assert!(w.sites().get(&up).is_none(), "the trunk is in the way");
 }

@@ -12,6 +12,12 @@
 //! - a grown tree stands in that box to seed it, or, rarely, a seed blew
 //!   in from off the map, so a cleared surface slowly comes back.
 //!
+//! A grown tree stands on up to [`TREE_HEIGHT`] levels: base, trunk,
+//! branches and a crown, all derived from the one record at its base. It
+//! only rises through open air, so a roof leaves it shorter. Felling it
+//! at the base (or any of its levels) takes down every level at once, and
+//! the wood is one log a level.
+//!
 //! A citizen with the woodcutting labor fells a marked tree for wood. A
 //! grown tree is felled from above: the woodcutter climbs it first (see
 //! `perch`), and chopping from the top takes half the time.
@@ -32,12 +38,16 @@ pub const SPROUT_TRIES: usize = 24;
 /// Chance a tried tile with no grown tree near still gets a sapling.
 const WIND_SEED: f32 = 0.02;
 pub const FELL_TICKS: u32 = 50;
-/// Wood from a felled sapling and a felled grown tree.
+/// Wood from a felled sapling and a felled grown tree: one log a level.
 pub const SAPLING_WOOD: u16 = 1;
-pub const TREE_WOOD: u16 = 4;
+pub const TREE_WOOD: u16 = TREE_HEIGHT;
+/// Levels a grown tree stands on at most, base included.
+pub const TREE_HEIGHT: u16 = 4;
 /// Woodcutters one assignment pass sends out.
 pub const FELL_TRIPS_PER_PASS: usize = 8;
 /// Mixed into the tick to seed each growth pass.
+/// Levels a sapling stands on.
+const SAPLING_LEVELS: u16 = 1;
 const GROW_SALT: u64 = 0x7f4a_7c15_9e37_79b9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -52,12 +62,43 @@ impl Tree {
     pub fn grown(&self) -> bool {
         self.growth >= GROWN_AT
     }
+}
 
-    pub fn wood(&self) -> u16 {
-        if self.grown() {
-            TREE_WOOD
-        } else {
-            SAPLING_WOOD
+/// What one level of a tree is made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TreePart {
+    /// A young tree, one small tile.
+    Sapling,
+    /// A grown tree with no air above it to rise into: one tile.
+    Whole,
+    /// Root and trunk on the ground.
+    Base,
+    /// Trunk on a level above.
+    Trunk,
+    /// The trunk's top, with branches.
+    Branch,
+    /// The crown, topmost level.
+    Crown,
+}
+
+impl TreePart {
+    pub const ALL: [TreePart; 6] = [
+        TreePart::Sapling,
+        TreePart::Whole,
+        TreePart::Base,
+        TreePart::Trunk,
+        TreePart::Branch,
+        TreePart::Crown,
+    ];
+
+    /// The part at `level` (0 is the base) of a grown tree `levels` high.
+    pub fn at_level(level: u16, levels: u16) -> TreePart {
+        match (level, levels) {
+            (_, 0 | 1) => TreePart::Whole,
+            (0, _) => TreePart::Base,
+            (l, n) if l + 1 == n => TreePart::Crown,
+            (l, n) if l + 2 == n && n > 2 => TreePart::Branch,
+            _ => TreePart::Trunk,
         }
     }
 }
@@ -80,12 +121,60 @@ impl World {
         self.trees_version
     }
 
-    /// Soil floor with only air above, the one tile a tree can stand on.
-    fn under_sky(&self, p: Pos) -> bool {
-        let sz = self.map.size().2;
+    /// Levels the tree based at `base` stands on, 0 with none there: a
+    /// sapling one, a grown tree up through the open air above it.
+    pub fn tree_levels(&self, base: Pos) -> u16 {
+        let Some(tree) = self.trees.get(&base) else {
+            return 0;
+        };
+        if !tree.grown() {
+            return SAPLING_LEVELS;
+        }
+        let open = (1..TREE_HEIGHT)
+            .take_while(|&k| {
+                self.map
+                    .get(base.offset(0, 0, i32::from(k)))
+                    .is_some_and(|t| t.shape() == Shape::Open)
+            })
+            .count();
+        1 + open as u16
+    }
+
+    /// The base of the tree that stands on level `p`, whichever level of
+    /// it that is.
+    pub fn tree_base_at(&self, p: Pos) -> Option<Pos> {
+        (0..TREE_HEIGHT).find_map(|k| {
+            let base = p.offset(0, 0, -i32::from(k));
+            (k < self.tree_levels(base)).then_some(base)
+        })
+    }
+
+    /// Every level of every tree: where it is, what part, and whether
+    /// the tree is marked for felling.
+    pub fn tree_parts(&self) -> impl Iterator<Item = (Pos, TreePart, bool)> + '_ {
+        self.trees.iter().flat_map(move |(&base, tree)| {
+            let levels = self.tree_levels(base);
+            (0..levels).map(move |l| {
+                let part = if tree.grown() {
+                    TreePart::at_level(l, levels)
+                } else {
+                    TreePart::Sapling
+                };
+                (base.offset(0, 0, i32::from(l)), part, tree.marked)
+            })
+        })
+    }
+
+    fn soil_floor(&self, p: Pos) -> bool {
         self.map
             .get(p)
             .is_some_and(|t| t.material() == material::SOIL && t.shape() == Shape::Floor)
+    }
+
+    /// Soil floor with only air above, the one tile a tree can stand on.
+    fn under_sky(&self, p: Pos) -> bool {
+        let sz = self.map.size().2;
+        self.soil_floor(p)
             && (p.z + 1..sz).all(|z| {
                 self.map
                     .get(Pos::new(p.x, p.y, z))
@@ -143,17 +232,26 @@ impl World {
         }
     }
 
-    /// Removes the tree at `p`, which is no longer soil open to the sky.
-    pub(super) fn drop_tree(&mut self, p: Pos) {
-        let Some(tree) = self.trees.get(&p).copied() else {
-            return;
-        };
+    /// Takes down the whole tree that stands on `p`, base or any level
+    /// above it: every level goes at once, its feller stops and anyone up
+    /// it comes down. Returns the base and how many levels stood, or
+    /// `None` with no tree there. The one way a tree leaves the world.
+    pub(super) fn remove_tree(&mut self, p: Pos) -> Option<(Pos, u16)> {
+        let base = self.tree_base_at(p)?;
+        let levels = self.tree_levels(base);
+        let tree = self.trees.remove(&base)?;
         if let Some(cid) = tree.feller {
             self.drop_fell(cid);
         }
-        self.trees.remove(&p);
         self.trees_version += 1;
-        self.drop_perches_at(p);
+        self.drop_perches_at(base);
+        Some((base, levels))
+    }
+
+    /// Removes the tree standing on `p` for no wood, as a dig, a fire or
+    /// a roof does.
+    pub(super) fn drop_tree(&mut self, p: Pos) {
+        self.remove_tree(p);
     }
 
     pub(super) fn drop_fell(&mut self, cid: CitizenId) {
@@ -292,13 +390,11 @@ impl World {
             return;
         }
         citizen.fell = None;
-        let tree = self.trees.remove(&at).expect("fells keep their tree");
-        self.trees_version += 1;
+        let (_, levels) = self.remove_tree(at).expect("fells keep their tree");
         self.goods_version += 1;
-        let wood = tree.wood();
+        let wood = levels;
         self.drop_goods(at, material::WOOD, wood);
         self.events.push(Event::TreeFelled { at, wood });
-        self.drop_perches_at(at);
     }
 
     /// Trees only on soil open to the sky with nothing built on them,
@@ -317,7 +413,7 @@ impl World {
             let built = self.furniture.contains_key(&p)
                 || self.sites.contains_key(&p)
                 || self.mechs.contains_key(&p);
-            if !self.under_sky(p) || built || !feller || tree.growth > GROWN_AT {
+            if !self.soil_floor(p) || built || !feller || tree.growth > GROWN_AT {
                 return Err(p);
             }
         }
@@ -332,5 +428,101 @@ impl World {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Command, Map};
+
+    const GROUND: i32 = 5;
+    const AT: Pos = Pos::new(3, 3, GROUND);
+
+    fn yard() -> World {
+        World::new(Map::layered(1, 1, 1, GROUND, &mut Rng::new(3)))
+    }
+
+    fn planted(grown: bool) -> World {
+        let mut w = yard();
+        w.submit(Command::PlantTree { at: AT, grown });
+        w.apply_pending();
+        w
+    }
+
+    #[test]
+    fn a_tree_under_a_roof_stays_short() {
+        for (roof, levels) in [(1, 1), (2, 2), (3, 3), (4, 4)] {
+            let mut w = planted(true);
+            w.map.set(
+                AT.offset(0, 0, roof),
+                crate::Tile::new(material::BLOCK, Shape::Floor),
+            );
+            assert_eq!(w.tree_levels(AT), levels, "roof {roof} up");
+            assert_eq!(
+                w.tree_parts().filter(|t| t.0.x == AT.x).count() as u16,
+                levels
+            );
+        }
+    }
+
+    #[test]
+    fn a_roof_over_a_sapling_only_caps_the_tree_it_grows_into() {
+        let mut w = planted(false);
+        w.lay_floor(AT.offset(0, 0, 3), material::WOOD);
+        assert!(w.trees.contains_key(&AT), "above a sapling is no loss");
+        w.trees.get_mut(&AT).expect("tree").growth = GROWN_AT;
+        assert_eq!(w.tree_levels(AT), 3, "it grows up to the roof");
+        w.lay_floor(AT.offset(0, 0, 1), material::WOOD);
+        assert!(w.trees.is_empty(), "a floor in the trunk's way takes it");
+    }
+
+    #[test]
+    fn a_roof_above_the_crown_leaves_a_grown_tree_standing() {
+        let mut w = planted(true);
+        w.lay_floor(AT.offset(0, 0, i32::from(TREE_HEIGHT)), material::WOOD);
+        assert_eq!(w.tree_levels(AT), TREE_HEIGHT);
+    }
+
+    #[test]
+    fn a_floor_on_a_trunk_level_takes_the_whole_tree() {
+        let mut w = planted(true);
+        w.lay_floor(AT.offset(0, 0, 2), material::WOOD);
+        assert_eq!(w.tree_parts().count(), 0);
+    }
+
+    #[test]
+    fn removing_from_any_level_takes_the_whole_tree() {
+        for level in 0..i32::from(TREE_HEIGHT) {
+            let mut w = planted(true);
+            let version = w.trees_version();
+            let gone = w.remove_tree(AT.offset(0, 0, level));
+            assert_eq!(gone, Some((AT, TREE_HEIGHT)), "level {level}");
+            assert!(w.trees.is_empty() && w.trees_version() > version);
+            assert_eq!(w.tree_base_at(AT.offset(0, 0, level)), None);
+        }
+        assert_eq!(planted(true).remove_tree(AT.offset(0, 0, 4)), None);
+        assert_eq!(planted(true).remove_tree(AT.offset(1, 0, 1)), None);
+    }
+
+    #[test]
+    fn the_level_parts_run_base_to_crown() {
+        let part = |levels| {
+            (0..levels)
+                .map(|l| TreePart::at_level(l, levels))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(part(1), [TreePart::Whole]);
+        assert_eq!(part(2), [TreePart::Base, TreePart::Crown]);
+        assert_eq!(part(3), [TreePart::Base, TreePart::Branch, TreePart::Crown]);
+        assert_eq!(
+            part(4),
+            [
+                TreePart::Base,
+                TreePart::Trunk,
+                TreePart::Branch,
+                TreePart::Crown
+            ]
+        );
     }
 }

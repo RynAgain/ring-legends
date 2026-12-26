@@ -870,15 +870,15 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
     render::lay_trees(
         map,
         &mut marks,
-        world.trees().iter().map(|(&p, t)| {
-            (
-                p,
-                TreeLook {
-                    grown: t.grown(),
-                    marked: t.marked,
-                },
-            )
-        }),
+        world
+            .tree_parts()
+            .map(|(p, part, marked)| (p, TreeLook { part, marked })),
+        z,
+    );
+    render::lay_trees_above(
+        map,
+        &mut marks,
+        world.tree_parts().map(|(p, part, _)| (p, part)),
         z,
     );
     marks

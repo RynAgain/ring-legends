@@ -302,7 +302,7 @@ impl World {
             && !self.planned_sites.contains_key(&p)
             && !self.mechs.contains_key(&p)
             && !self.farms.contains_key(&p)
-            && !self.trees.contains_key(&p)
+            && self.tree_base_at(p).is_none()
             && !self.stockpile.contains(&p)
             && !self.planned_stockpile.contains(&p)
             && !self.job_at.contains_key(&p)

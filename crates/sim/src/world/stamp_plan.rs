@@ -284,7 +284,7 @@ impl World {
             || self.mechs.contains_key(&p)
             || self.sites.contains_key(&p)
             || self.planned_sites.contains_key(&p)
-            || self.trees.contains_key(&p)
+            || self.tree_base_at(p).is_some()
             || self.farms.contains_key(&p)
     }
 

@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{BUILD_MATERIALS, Mech, Site, World};
+use super::{BUILD_MATERIALS, Mech, Site, TREE_HEIGHT, World};
 use crate::{MaterialId, Piece, Pos, Shape, Tile, material};
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -151,7 +151,15 @@ impl World {
         else {
             return;
         };
-        self.drop_tree(ground);
+        // A roof on a level the tree rises through takes it down; above
+        // its crown, or over a sapling, it only caps its height.
+        let reach = self
+            .trees
+            .get(&ground)
+            .map(|t| if t.grown() { i32::from(TREE_HEIGHT) } else { 1 });
+        if reach.is_some_and(|r| p.z - ground.z < r) {
+            self.drop_tree(ground);
+        }
         if self
             .farms
             .get(&ground)

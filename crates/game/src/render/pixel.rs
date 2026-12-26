@@ -2,6 +2,7 @@
 //! 32 pixels a tile. [`super::baked`] bakes these into the tiles drawn.
 
 use super::{CitizenLook, Folk, Goods, MechLook, Outfit, PlotLook, Rgb, TreeLook};
+use sim::TreePart;
 use sim::{
     BeastKind, CropKind, DigKind, Furniture, LifeStage, MaterialId, MechKind, MonsterBreed, Piece,
     Sex, Species, WorkshopKind, ZoneKind, material,
@@ -855,27 +856,113 @@ pub fn crop_color(kind: CropKind) -> Rgb {
     }
 }
 
-/// A sapling is a small tuft, a grown tree a round crown over a trunk.
-/// Trees marked for felling get notched corners.
+/// A sapling is a small tuft. A grown tree is a column of parts, one a
+/// level: the base with flared roots, bare trunk, trunk with branches, and
+/// a round crown on a trunk stub; one with no room above is a single round
+/// crown over a trunk. Trees marked for felling get notched corners.
 pub(super) fn tree_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
     let edge = |v: i32| !(4..=PX - 5).contains(&v);
     if look.marked && edge(px) && edge(py) {
         return Some(FELL_MARK);
     }
+    match look.part {
+        TreePart::Sapling => sapling_pixel(px, py),
+        TreePart::Whole => whole_pixel(px, py),
+        TreePart::Base => base_pixel(px, py),
+        TreePart::Trunk => trunk_pixel(px, py),
+        TreePart::Branch => branch_pixel(px, py),
+        TreePart::Crown => crown_pixel(px, py),
+    }
+}
+
+fn sapling_pixel(px: i32, py: i32) -> Option<Rgb> {
     let (dx, dy) = (px * 2 - (PX - 1), py * 2 - (PX - 1));
-    let d2 = dx * dx + dy * dy;
-    if look.grown {
-        if d2 <= 26 * 26 {
-            Some(if d2 > 22 * 22 { LEAVES_DARK } else { LEAVES })
-        } else if (14..=17).contains(&px) && py >= 26 {
-            Some(TRUNK)
-        } else {
-            None
-        }
-    } else if d2 <= 10 * 10 {
+    if dx * dx + dy * dy <= 10 * 10 {
         Some(LEAVES)
     } else {
         ((15..=16).contains(&px) && (21..=25).contains(&py)).then_some(TRUNK)
+    }
+}
+
+fn whole_pixel(px: i32, py: i32) -> Option<Rgb> {
+    let (dx, dy) = (px * 2 - (PX - 1), py * 2 - (PX - 1));
+    let d2 = dx * dx + dy * dy;
+    if d2 <= 26 * 26 {
+        Some(if d2 > 22 * 22 { LEAVES_DARK } else { LEAVES })
+    } else {
+        ((14..=17).contains(&px) && py >= 26).then_some(TRUNK)
+    }
+}
+
+/// Bark with a lit left edge and dark grain, the same on every trunk level
+/// so the column reads as one tree.
+fn bark(px: i32, py: i32) -> Rgb {
+    if px == 12 || px == 13 {
+        scale(TRUNK, 1.25)
+    } else if (px + py / 6) % 3 == 0 {
+        scale(TRUNK, 0.72)
+    } else {
+        TRUNK
+    }
+}
+
+const TRUNK_WIDTH: std::ops::RangeInclusive<i32> = 12..=19;
+
+fn trunk_pixel(px: i32, py: i32) -> Option<Rgb> {
+    TRUNK_WIDTH.contains(&px).then(|| {
+        // A knot now and then.
+        if (px, py % 16) == (16, 5) || (px, py % 16) == (14, 12) {
+            scale(TRUNK, 0.5)
+        } else {
+            bark(px, py)
+        }
+    })
+}
+
+/// The foot of a trunk on the ground: roots flare out over the bottom rows.
+fn base_pixel(px: i32, py: i32) -> Option<Rgb> {
+    let flare = match py {
+        ..=22 => 0,
+        23..=26 => 1,
+        27..=29 => 2,
+        _ => 3,
+    };
+    let root = (TRUNK_WIDTH.start() - flare..=TRUNK_WIDTH.end() + flare).contains(&px);
+    if !root {
+        return None;
+    }
+    Some(if flare > 0 && !TRUNK_WIDTH.contains(&px) {
+        scale(TRUNK, 0.6)
+    } else {
+        bark(px, py)
+    })
+}
+
+/// A trunk with a limb out to each side, rising, and leaves on the tips.
+fn branch_pixel(px: i32, py: i32) -> Option<Rgb> {
+    let side = if px < PX / 2 { px } else { PX - 1 - px };
+    let tip = (side * 2 - 9, py * 2 - 22);
+    let d2 = tip.0 * tip.0 + tip.1 * tip.1;
+    if d2 <= 9 * 9 {
+        return Some(if d2 > 6 * 6 { LEAVES_DARK } else { LEAVES });
+    }
+    let limb = (3..=11).contains(&side) && (py - (20 - (11 - side))).abs() <= 1;
+    if limb {
+        return Some(scale(TRUNK, 0.85));
+    }
+    trunk_pixel(px, py)
+}
+
+/// A round crown of leaves with the trunk stub under it.
+fn crown_pixel(px: i32, py: i32) -> Option<Rgb> {
+    let (dx, dy) = (px * 2 - (PX - 1), py * 2 - 25);
+    let d2 = dx * dx + dy * dy;
+    if d2 <= 26 * 26 {
+        Some(if d2 > 22 * 22 { LEAVES_DARK } else { LEAVES })
+    } else if py >= 22 {
+        trunk_pixel(px, py)
+    } else {
+        None
     }
 }
 
@@ -2371,21 +2458,84 @@ mod tests {
         ART.get_or_init(Baked::new)
     }
 
+    fn look(part: TreePart) -> TreeLook {
+        TreeLook {
+            part,
+            marked: false,
+        }
+    }
+
+    fn tile(part: TreePart) -> Vec<Option<Rgb>> {
+        (0..PX * PX)
+            .map(|i| tree_pixel(look(part), i % PX, i / PX))
+            .collect()
+    }
+
     #[test]
     fn trees_draw_a_crown_or_a_tuft_and_marked_corners() {
-        let grown = TreeLook {
-            grown: true,
-            marked: false,
-        };
         let sapling = TreeLook {
-            grown: false,
+            part: TreePart::Sapling,
             marked: true,
         };
-        assert!(tree_pixel(grown, 8, 14).is_some());
+        assert!(tree_pixel(look(TreePart::Whole), 8, 14).is_some());
         assert_eq!(tree_pixel(sapling, 8, 14), None);
         assert!(tree_pixel(sapling, 15, 15).is_some());
         assert_eq!(tree_pixel(sapling, 0, 0), Some(FELL_MARK));
-        assert_eq!(tree_pixel(grown, 0, 0), None);
+        assert_eq!(tree_pixel(look(TreePart::Whole), 0, 0), None);
+    }
+
+    #[test]
+    fn each_tree_part_has_its_own_image_and_none_is_one_flat_colour() {
+        let all = TreePart::ALL.map(tile);
+        for (i, a) in all.iter().enumerate() {
+            let colours: std::collections::BTreeSet<_> = a.iter().flatten().collect();
+            assert!(colours.len() > 1, "{:?} is flat", TreePart::ALL[i]);
+            assert!(
+                a.iter().flatten().count() > 20,
+                "{:?} is empty",
+                TreePart::ALL[i]
+            );
+            for (j, b) in all.iter().enumerate().skip(i + 1) {
+                assert_ne!(
+                    a,
+                    b,
+                    "{:?} and {:?} match",
+                    TreePart::ALL[i],
+                    TreePart::ALL[j]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_fully_grown_tree_draws_a_different_tile_on_each_level() {
+        let levels = sim::TREE_HEIGHT;
+        let tiles: Vec<_> = (0..levels)
+            .map(|l| tile(TreePart::at_level(l, levels)))
+            .collect();
+        for (i, a) in tiles.iter().enumerate() {
+            assert!(tiles[i + 1..].iter().all(|b| a != b), "level {i} repeats");
+        }
+        assert!(levels > 1);
+    }
+
+    #[test]
+    fn a_sapling_is_still_one_small_tile() {
+        let drawn = tile(TreePart::Sapling).iter().flatten().count();
+        let crown = tile(TreePart::Crown).iter().flatten().count();
+        assert!(drawn > 0 && drawn * 3 < crown, "{drawn} against {crown}");
+        let rows: Vec<i32> = (0..PX * PX)
+            .filter(|&i| tree_pixel(look(TreePart::Sapling), i % PX, i / PX).is_some())
+            .map(|i| i / PX)
+            .collect();
+        assert!(rows.iter().max().unwrap() - rows.iter().min().unwrap() < PX / 2);
+    }
+
+    #[test]
+    fn only_a_crown_casts_a_shadow() {
+        let shades = |part| look(part).shades();
+        assert!(shades(TreePart::Whole) && shades(TreePart::Crown));
+        assert!(!shades(TreePart::Sapling) && !shades(TreePart::Trunk));
     }
 
     #[test]

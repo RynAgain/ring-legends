@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex};
 const GHOST_WALL: Rgb = [200, 205, 220];
 const GHOST_FLOOR: Rgb = [210, 175, 120];
 const GHOST_PLAN: Rgb = [255, 215, 110];
+const GHOST_TREE: Rgb = [120, 200, 110];
 const MARK_UP: Rgb = [255, 215, 110];
 const MARK_DOWN: Rgb = [120, 200, 255];
 
@@ -403,7 +404,7 @@ fn bake_layer(layer: Layer) -> Overlay {
         Layer::Tree(look, seed) => overlay(|dx, dy| {
             tree_pixel(look, dx, dy)
                 .map(|c| (shade_leaf(c, seed, dx, dy), 255))
-                .or((look.grown && tree_shadow(dx, dy)).then_some(([0; 3], 82)))
+                .or((look.shades() && tree_shadow(dx, dy)).then_some(([0; 3], 82)))
         }),
         Layer::Piece(piece) => overlay(|dx, dy| piece_pixel(piece, dx, dy).map(|c| (c, 255))),
         Layer::Site(Piece::Furniture(f)) => overlay(|dx, dy| {
@@ -427,6 +428,18 @@ fn bake_layer(layer: Layer) -> Overlay {
             let near = |v: i32| v <= 5 || v >= PX - 6;
             (near(dx) && near(dy) && (dx <= 1 || dy <= 1 || dx >= PX - 2 || dy >= PX - 2))
                 .then_some((GHOST_FLOOR, 110))
+        }),
+        Layer::Ghost(Ghost::Tree(part)) => overlay(|dx, dy| {
+            let look = TreeLook {
+                part,
+                marked: false,
+            };
+            let solid = |x: i32, y: i32| tree_pixel(look, x, y).is_some();
+            let rim = solid(dx, dy)
+                && [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                    .iter()
+                    .any(|(ox, oy)| !solid(dx + ox, dy + oy));
+            rim.then_some((GHOST_TREE, 130))
         }),
         Layer::Ghost(Ghost::Plan) => overlay(|dx, dy| {
             let ring = (3..PX - 3).contains(&dx) && (3..PX - 3).contains(&dy);
@@ -766,6 +779,14 @@ mod tests {
                 ..Decor::default()
             },
             Decor {
+                ghost: Some(Ghost::Tree(sim::TreePart::Crown)),
+                ..Decor::default()
+            },
+            Decor {
+                ghost: Some(Ghost::Tree(sim::TreePart::Trunk)),
+                ..Decor::default()
+            },
+            Decor {
                 up: true,
                 ..Decor::default()
             },
@@ -788,7 +809,7 @@ mod tests {
             ..Decor::default()
         };
         let both = paint(Decor { down: true, ..up });
-        assert!(both != looks[3] && both != looks[4]);
+        assert!(both != looks[5] && both != looks[6]);
     }
 
     #[test]

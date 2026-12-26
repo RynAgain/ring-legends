@@ -203,6 +203,8 @@ pub enum Ghost {
     Wall,
     Floor,
     Plan,
+    /// A part of a tree on the level above.
+    Tree(sim::TreePart),
 }
 
 /// A placed lever, bridge, trap or piston wall. `on` is thrown for a lever,
@@ -249,8 +251,16 @@ pub struct PlantLook {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TreeLook {
-    pub grown: bool,
+    pub part: sim::TreePart,
     pub marked: bool,
+}
+
+impl TreeLook {
+    /// A grown tree's crown casts a shadow; a sapling, trunk or branch
+    /// does not.
+    pub fn shades(&self) -> bool {
+        matches!(self.part, sim::TreePart::Whole | sim::TreePart::Crown)
+    }
 }
 
 pub fn material_name(m: MaterialId) -> &'static str {
@@ -460,6 +470,22 @@ pub fn lay_above(map: &Map, decor: &mut [Decor], plans: impl Iterator<Item = Pos
         decor[(p.y * sx + p.x) as usize]
             .ghost
             .get_or_insert(Ghost::Plan);
+    }
+}
+
+/// Adds the tree parts of level `z + 1` to `decor` as ghosts where no
+/// wall, floor or plan is already shown.
+pub fn lay_trees_above(
+    map: &Map,
+    decor: &mut [Decor],
+    parts: impl Iterator<Item = (Pos, sim::TreePart)>,
+    z: i32,
+) {
+    let sx = map.size().0;
+    for (p, part) in parts.filter(|(p, _)| p.z == z + 1) {
+        decor[(p.y * sx + p.x) as usize]
+            .ghost
+            .get_or_insert(Ghost::Tree(part));
     }
 }
 
@@ -839,6 +865,44 @@ mod tests {
             cache.dirty_chunks(&map, &decor, p.z, false),
             [(0, 0), (1, 0)]
         );
+    }
+
+    #[test]
+    fn a_grown_tree_draws_a_part_on_every_level_and_the_level_below_ghosts_it() {
+        let mut w = sim::World::new(Map::layered(1, 1, 1, 5, &mut Rng::new(3)));
+        let base = Pos::new(2, 2, 5);
+        w.submit(sim::Command::PlantTree {
+            at: base,
+            grown: true,
+        });
+        w.apply_pending();
+        let map = w.map();
+        let sx = map.size().0;
+        let cell = (base.y * sx + base.x) as usize;
+        let looks = |z| {
+            let mut decor = vec![Decor::default(); (sx * map.size().1) as usize];
+            let trees = w
+                .tree_parts()
+                .map(|(p, part, marked)| (p, TreeLook { part, marked }));
+            lay_trees(map, &mut decor, trees, z);
+            lay_trees_above(
+                map,
+                &mut decor,
+                w.tree_parts().map(|(p, part, _)| (p, part)),
+                z,
+            );
+            (decor[cell].tree, decor[cell].ghost)
+        };
+        let parts: Vec<_> = (0..i32::from(sim::TREE_HEIGHT))
+            .map(|l| looks(5 + l).0.expect("a tree part on this level").part)
+            .collect();
+        assert_eq!(parts.len(), usize::from(sim::TREE_HEIGHT));
+        for (i, a) in parts.iter().enumerate() {
+            assert!(parts[i + 1..].iter().all(|b| a != b));
+        }
+        assert_eq!(looks(5 + i32::from(sim::TREE_HEIGHT)).0, None);
+        assert_eq!(looks(4).1, Some(Ghost::Tree(parts[0])), "seen from below");
+        assert_eq!(looks(5).1, Some(Ghost::Tree(parts[1])));
     }
 
     #[test]

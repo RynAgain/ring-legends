@@ -235,7 +235,7 @@ pub use tavern::{NOTABLE_SCORE, REVEL_EVERY, REVEL_TICKS, Revel, Revelry, Show};
 pub use tools::{Skipped, Tool};
 pub use trees::{
     CROWDED, FELL_TICKS, FELL_TRIPS_PER_PASS, Fell, GROW_PERIOD, GROWN_AT, SAPLING_WOOD,
-    SEED_RANGE, SPROUT_TRIES, TREE_WOOD, Tree,
+    SEED_RANGE, SPROUT_TRIES, TREE_HEIGHT, TREE_WOOD, Tree, TreePart,
 };
 pub use water::{WELL_DEPTH, WELL_REACH};
 pub use weather::{Climate, Weather, Wind};

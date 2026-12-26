@@ -235,7 +235,7 @@ fn tile_lines(world: &World, p: Pos, tile: sim::Tile) -> Vec<Line> {
         out.push(line("farm plot", false));
     } else if world.gather_zone().contains(&p) {
         out.push(line("gather zone", false));
-    } else if let Some(tree) = world.trees().get(&p) {
+    } else if let Some(tree) = world.tree_base_at(p).and_then(|b| world.trees().get(&b)) {
         out.push(line(if tree.grown() { "tree" } else { "sapling" }, false));
     }
     out.push(line(format!("{} C", world.temperature_at(p)), false));

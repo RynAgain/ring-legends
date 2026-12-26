@@ -772,7 +772,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     if let Some(plant) = world.plants().get(&p) {
         s += &plant_text(world, p, plant);
     }
-    if let Some(tree) = world.trees().get(&p) {
+    if let Some(tree) = world.tree_base_at(p).and_then(|b| world.trees().get(&b)) {
         s += if tree.grown() { ", tree" } else { ", sapling" };
         if tree.marked {
             s += if tree.feller.is_some() {
