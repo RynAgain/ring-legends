@@ -24,6 +24,11 @@ pub const GATHER: usize = 3;
 /// How far, in tiles either way on the same level, those piles may lie
 /// from the first. Close enough that the walk between them is short.
 pub const GATHER_REACH: i32 = 3;
+/// Tidying trips one assignment pass hands out to idle haulers.
+pub(super) const TIDY_TRIPS_PER_PASS: usize = 4;
+/// How far apart, in tiles either way, two stacks may lie and still be
+/// merged: the same stockpile, not one across the map.
+pub(super) const TIDY_REACH: i32 = 12;
 
 /// Bulk goods of one material lying on a tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -369,6 +374,74 @@ impl World {
                 break;
             }
         }
+        if trips < HAUL_TRIPS_PER_PASS {
+            self.tidy_stacks(&mut waiting);
+        }
+    }
+
+    /// Idle haulers with nothing to carry merge part-filled stacks of one
+    /// material on one level of a store, the smallest onto the largest
+    /// that takes it whole, so a tile empties for other goods. A stack
+    /// only ever grows by this, so no pair moves back and forth. Runs on
+    /// the hauling pass only, over the part-filled tiles, a few trips at
+    /// most.
+    fn tidy_stacks(&mut self, waiting: &mut Waiting) {
+        let warehouses = self.has_warehouse();
+        // By region, store level, material and height.
+        let mut groups: BTreeMap<_, Vec<(u16, Pos)>> = BTreeMap::new();
+        for &p in &self.stockpile {
+            let Some(pile) = self.piles.get(&p) else {
+                continue;
+            };
+            if pile.amount == 0
+                || pile.amount >= STOCKPILE_CAPACITY
+                || pile.reserved != 0
+                || pile.incoming != 0
+            {
+                continue;
+            }
+            let Some(region) = self.reach.region(&self.map, p) else {
+                continue;
+            };
+            if !waiting.any_in(region) {
+                continue;
+            }
+            let level = if warehouses {
+                warehouse_in(&self.zones, p).map_or(1, |z| z.priority)
+            } else {
+                1
+            };
+            groups
+                .entry((region, level, pile.material, p.z))
+                .or_default()
+                .push((pile.amount, p));
+        }
+        let mut trips = 0;
+        for stacks in groups.values_mut() {
+            stacks.sort_unstable();
+            let Some(&(small, from)) = stacks.first() else {
+                continue;
+            };
+            let Some(&(_, to)) = stacks.iter().skip(1).rev().find(|&&(n, q)| {
+                n + small <= STOCKPILE_CAPACITY
+                    && (q.x - from.x).abs().max((q.y - from.y).abs()) <= TIDY_REACH
+            }) else {
+                continue;
+            };
+            let Some((cid, path)) = self.nearest_waiting(from, 1, waiting).pop() else {
+                continue;
+            };
+            let material = self.piles[&from].material;
+            self.begin_haul(
+                cid,
+                path,
+                Haul::single(from, to, material, small.min(CARRY)),
+            );
+            trips += 1;
+            if trips == TIDY_TRIPS_PER_PASS || waiting.is_empty() {
+                break;
+            }
+        }
     }
 
     /// Hands `haul` to a citizen: reserves the goods at the sources and
@@ -485,31 +558,57 @@ impl World {
                 None => STOCKPILE_CAPACITY,
             }
         };
+        // A tile already holding this material, rather than an empty one.
+        let is_started = |p: Pos| {
+            piles
+                .get(&p)
+                .is_some_and(|q| q.material == material && q.amount + q.incoming > 0)
+        };
         'passes: for &pass in passes {
             for &level in levels {
                 // Counting the tiles with room in the region lets a search
                 // skip a region with none, and stop once it has seen the
                 // last of them, instead of covering the whole region.
-                let mut left = stockpile
-                    .iter()
-                    .filter(|&&p| {
-                        self.reach.region(&self.map, p) == region && room_at(p, pass, level) > 0
-                    })
-                    .count();
+                let (mut left, mut started) = (0, 0);
+                for &p in stockpile {
+                    if self.reach.region(&self.map, p) == region && room_at(p, pass, level) > 0 {
+                        left += 1;
+                        started += usize::from(is_started(p));
+                    }
+                }
                 if left == 0 {
                     continue;
                 }
+                // Empty tiles met before the last started one wait here,
+                // nearest first, so goods top up part-filled stacks
+                // before they start a new tile.
+                let mut spare: Vec<(Pos, u16)> = Vec::new();
                 let mut drained = false;
+                let fill = |p: Pos, mut room: u16, amount: &mut u16, plan: &mut Vec<_>| {
+                    while room > 0 && *amount > 0 && plan.len() < most {
+                        let load = (*amount).min(room).min(CARRY);
+                        plan.push((p, load));
+                        (room, *amount) = (room - load, *amount - load);
+                    }
+                };
                 let done = self.search.best(&self.map, from, &mut path, 0, |p| {
-                    let mut room = room_at(p, pass, level);
+                    let room = room_at(p, pass, level);
                     if room == 0 {
                         return None;
                     }
                     left -= 1;
-                    while room > 0 && amount > 0 && plan.len() < most {
-                        let load = amount.min(room).min(CARRY);
-                        plan.push((p, load));
-                        (room, amount) = (room - load, amount - load);
+                    if is_started(p) {
+                        started -= 1;
+                        fill(p, room, &mut amount, &mut plan);
+                    } else if started > 0 {
+                        spare.push((p, room));
+                    } else {
+                        fill(p, room, &mut amount, &mut plan);
+                    }
+                    if started == 0 {
+                        for (q, room) in std::mem::take(&mut spare) {
+                            fill(q, room, &mut amount, &mut plan);
+                        }
                     }
                     if amount == 0 || plan.len() == most {
                         return Some((0, ()));
@@ -517,6 +616,9 @@ impl World {
                     drained = left == 0;
                     drained.then_some((0, ()))
                 });
+                for (q, room) in spare {
+                    fill(q, room, &mut amount, &mut plan);
+                }
                 let done = done.filter(|_| !drained || amount == 0 || plan.len() == most);
                 if pass != Some(true) {
                     full &= done.is_none();

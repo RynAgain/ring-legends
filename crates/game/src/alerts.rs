@@ -1328,11 +1328,14 @@ mod tests {
         supply(&mut w, Pos::new(1, 7, Z), material::DRINK, 40);
         let mut watch = Watch::default();
         // Long enough that the moments between hauls add up past the limit.
-        run(&mut w, &mut watch, IDLE_AFTER * 3);
-        assert!(
-            !w.citizens().iter().next().unwrap().1.idle(),
-            "ran out of work"
-        );
+        run(&mut w, &mut watch, IDLE_AFTER * 3 - sim::ASSIGN_PERIOD);
+        // A pass apart, a hauler is idle for a moment between trips.
+        let mut busy = false;
+        for _ in 0..sim::ASSIGN_PERIOD {
+            run(&mut w, &mut watch, 1);
+            busy |= !w.citizens().iter().next().unwrap().1.idle();
+        }
+        assert!(busy, "ran out of work");
         assert!(
             !texts(&watch.alerts(&w))
                 .iter()

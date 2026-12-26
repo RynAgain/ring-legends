@@ -90,7 +90,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Work orders and manager | Improve | M2 | Standing orders ("keep 20 meals") with conditions. No manager noble required to use them. Started: an order count per workshop, and a standing "keep N of the product" per workshop |
 | Work details (only selected, everyone, nobody) and specialists | Improve | M2 | The priorities grid plus a "specialist" toggle. Started: per-citizen mining and hauling labors |
 | Fortress standing orders (auto-collect, refuse handling, auto-forbid, cleaning, trap reset) | Match | M2 (trap reset in M8) | |
-| Stockpiles, bins, barrels, wheelbarrows | Improve | M2 | Filters like RimWorld, containers count as one entity. Started: floor stockpile tiles, one material per tile |
+| Stockpiles, bins, barrels, wheelbarrows | Improve | M2 | Filters like RimWorld, containers count as one entity. Started: floor stockpile tiles, one material per tile; hauls top up part-filled stacks first and idle haulers merge them |
 | Stockpile categories (food, stone, wood, bars and blocks, cloth, leather, gems, furniture, finished goods, weapons, armor, ammo, corpses, refuse, coins, sheets, animals) and quality filters | Match | M2 | |
 | Give and take links between stockpiles and workshops; container limits | Match | M2 | |
 | Bulk storage: shelves, bulk bins, stone and wood yards, granaries, cellars, vaults, warehouses | Improve | M2 to M8 | DF stores one item per tile or per container. We store bulk goods as quantities and add RimWorld-style store priorities (see 03 Storage) |
