@@ -11,7 +11,7 @@ exclude_re = [
     "haul.rs:569:30",
     "haul.rs:593:26",
     # open_jobs_workable_from: lift > 0 vs >= 0 only differs at lift 0, where open_jobs_above's level loop (1..=0) is empty.
-    "world.rs:3395:13",
+    "world.rs:3414:13",
     # answer_strange: n > 0 vs >= 0 on trade_stock counts, which never lists a material with nothing free.
     "artifacts.rs:409:33",
     # tool_work: open_jobs() > 0 vs >= 0 is a fast path for the any(open) scan beside it; the count is the number of open jobs.
