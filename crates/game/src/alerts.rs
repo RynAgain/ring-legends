@@ -989,13 +989,17 @@ fn magic_news(world: &World, e: &Event) -> Option<Said> {
     };
     let at_of = |id: CitizenId| world.citizens().get(id).map(|c| c.pos);
     let artifact = |i: u16| world.people().lore.artifacts[usize::from(i)].name.clone();
+    let made_of = |i: u16| {
+        world.artifact_material(i).map_or(String::new(), |m| {
+            format!(" of {}", crate::render::material_name(m))
+        })
+    };
     Some(match *e {
-        Event::InspirationStruck { citizen, material } => (
+        Event::InspirationStruck { citizen } => (
             Kind::Inspired,
             format!(
-                "{} is in a strange mood and asks for {}",
-                who(citizen),
-                crate::render::material_name(material)
+                "{} is in a strange mood and asks for the finest material in store",
+                who(citizen)
             ),
             at_of(citizen),
             Some(Page::Citizen(citizen)),
@@ -1005,7 +1009,7 @@ fn magic_news(world: &World, e: &Event) -> Option<Said> {
             artifact: Some(a),
         } => (
             Kind::Inspired,
-            format!("{} made {}", who(citizen), artifact(a)),
+            format!("{} made {}{}", who(citizen), artifact(a), made_of(a)),
             at_of(citizen),
             Some(Page::Subject(Subject::Artifact(a))),
         ),

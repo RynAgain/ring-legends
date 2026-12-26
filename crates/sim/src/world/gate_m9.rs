@@ -2529,8 +2529,7 @@ mod artifacts_in_the_colony {
             w.relics.strange = Some(super::super::artifacts::Strange {
                 citizen: cid,
                 person,
-                material: crate::material::SILVER,
-                work: crate::lore::Work::ALL[0],
+                work: crate::lore::Work::Sword,
                 until: w.tick + 6 * DAY_TICKS,
             });
             (w, cid)
@@ -2566,6 +2565,123 @@ mod artifacts_in_the_colony {
                 .any(|e| matches!(e, Event::InspirationPassed { artifact: None, .. }))
         );
         assert!(w.items.iter().all(|(_, i)| i.artifact.is_none()));
+    }
+
+    fn mood_for(work: crate::lore::Work) -> super::World {
+        let mut w = scene(2, 0);
+        let cid = w.citizens.iter().next().map(|(id, _)| id).unwrap();
+        super::train(&mut w, cid, crate::Labors::SMITHING, 12);
+        let person = w.citizens.get(cid).unwrap().person.unwrap();
+        w.relics.strange = Some(super::super::artifacts::Strange {
+            citizen: cid,
+            person,
+            work,
+            until: w.tick + 6 * DAY_TICKS,
+        });
+        w
+    }
+
+    fn stock_of(w: &super::World, m: crate::MaterialId) -> u32 {
+        w.trade_stock()
+            .iter()
+            .find(|&&(x, _)| x == m)
+            .map_or(0, |&(_, n)| n)
+    }
+
+    fn add(w: &mut super::World, m: crate::MaterialId, amount: u16) {
+        w.submit(crate::Command::AddGoods {
+            at: pos_of(w),
+            material: m,
+            amount,
+        });
+        w.apply_pending();
+    }
+
+    fn made(w: &super::World) -> (crate::MaterialId, crate::Quality) {
+        let a = (w.people.lore.artifacts.len() - 1) as u16;
+        let item = w.items.get(w.artifact_item(a).unwrap()).unwrap();
+        (item.material, item.quality)
+    }
+
+    #[test]
+    fn a_mood_takes_the_most_valuable_free_material_of_any_kind() {
+        use crate::material::{GOLD, MARBLE, PLANKS, RUBY, TIN_BAR};
+        let mut w = mood_for(crate::lore::Work::Harp);
+        add(&mut w, TIN_BAR, 3);
+        add(&mut w, PLANKS, 3);
+        add(&mut w, MARBLE, 3);
+        add(&mut w, GOLD, 2);
+        add(&mut w, RUBY, 2);
+        w.run_strange_moods();
+        assert!(w.strange_mood().is_none());
+        assert_eq!(stock_of(&w, RUBY), 1, "one ruby taken");
+        for m in [TIN_BAR, PLANKS, MARBLE] {
+            assert_eq!(stock_of(&w, m), 3, "the rest is left");
+        }
+        assert_eq!(stock_of(&w, GOLD), 2);
+        assert_eq!(made(&w).0, RUBY, "a harp of ruby: any work, any material");
+        w.check_invariants().unwrap();
+    }
+
+    #[test]
+    fn a_mood_with_only_plain_stuff_makes_its_work_of_that() {
+        use crate::material::{PLANKS, TIN_BAR};
+        let mut w = mood_for(crate::lore::Work::Sword);
+        add(&mut w, PLANKS, 2);
+        w.run_strange_moods();
+        assert_eq!(
+            made(&w).0,
+            PLANKS,
+            "a sword of planks when that is all there is"
+        );
+        let mut w = mood_for(crate::lore::Work::Sword);
+        add(&mut w, PLANKS, 2);
+        add(&mut w, TIN_BAR, 2);
+        w.run_strange_moods();
+        assert_eq!(made(&w).0, TIN_BAR);
+    }
+
+    #[test]
+    fn food_seed_and_ore_do_not_answer_a_mood_and_it_passes() {
+        use crate::material::{DRINK, FOOD, SUNROOT_SEED, TIN_ORE};
+        let mut w = mood_for(crate::lore::Work::Crown);
+        let before = w.people.lore.artifacts.len();
+        for m in [FOOD, DRINK, SUNROOT_SEED, TIN_ORE] {
+            add(&mut w, m, 4);
+        }
+        w.run_strange_moods();
+        assert!(w.strange_mood().is_some(), "nothing it can work");
+        w.tick += 7 * DAY_TICKS;
+        w.run_strange_moods();
+        assert!(w.strange_mood().is_none());
+        assert_eq!(w.people.lore.artifacts.len(), before);
+        for m in [FOOD, DRINK, SUNROOT_SEED, TIN_ORE] {
+            assert_eq!(stock_of(&w, m), 4);
+        }
+    }
+
+    #[test]
+    fn the_makers_skill_sets_the_quality_and_so_the_value() {
+        use super::super::artifacts::mood_quality;
+        use crate::Quality;
+        use crate::material::GOLD;
+        assert_eq!(mood_quality(10), Quality::Superior);
+        assert_eq!(mood_quality(14), Quality::Superior);
+        assert_eq!(mood_quality(15), Quality::Masterwork);
+        let quality_at = |level| {
+            let mut w = mood_for(crate::lore::Work::Cup);
+            let cid = w.relics.strange.unwrap().citizen;
+            super::train(&mut w, cid, crate::Labors::SMITHING, level);
+            add(&mut w, GOLD, 1);
+            w.run_strange_moods();
+            made(&w)
+        };
+        assert_eq!(quality_at(12), (GOLD, Quality::Superior));
+        assert_eq!(quality_at(16), (GOLD, Quality::Masterwork));
+        assert!(
+            super::super::wealth::item_value(GOLD, Quality::Masterwork)
+                > super::super::wealth::item_value(GOLD, Quality::Superior)
+        );
     }
 
     #[test]

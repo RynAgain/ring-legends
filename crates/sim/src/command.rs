@@ -1216,10 +1216,9 @@ pub enum Event {
         at: Pos,
         how: crate::Arrival,
     },
-    /// A craftsman fell into a strange mood and asks for a material.
+    /// A craftsman fell into a strange mood and asks for material.
     InspirationStruck {
         citizen: CitizenId,
-        material: MaterialId,
     },
     /// A strange mood ended, with a masterwork made or without.
     InspirationPassed {

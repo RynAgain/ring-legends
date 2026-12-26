@@ -100,14 +100,20 @@ pub(crate) fn life_news(world: &World, e: &Event) -> Option<String> {
             };
             format!("An unidentified artifact {how} {}", place(at))
         }
-        Event::InspirationStruck { material, .. } => format!(
-            "A craftsman is struck by inspiration and asks for {}",
-            render::material_name(material)
-        ),
+        Event::InspirationStruck { .. } => {
+            "A craftsman is struck by inspiration and asks for the finest material in store"
+                .to_string()
+        }
         Event::InspirationPassed { artifact, .. } => match artifact {
             Some(a) => format!(
-                "A strange mood ended in a masterwork, {}",
-                world.people().lore.artifacts[usize::from(a)].name
+                "A strange mood ended in a masterwork, {}{}",
+                world.people().lore.artifacts[usize::from(a)].name,
+                world
+                    .artifact_material(a)
+                    .map_or(String::new(), |m| format!(
+                        " of {}",
+                        render::material_name(m)
+                    ))
             ),
             None => "A strange mood passed with no masterwork made".to_string(),
         },

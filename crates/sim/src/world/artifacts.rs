@@ -19,7 +19,7 @@ use crate::lore::{Arrival, Artifact, Feat, Holder, Work};
 use crate::magic::{MAX_POWER, material_tier, skill_tier};
 use crate::{
     ArtifactAct, DAY_TICKS, Event, Happened, Labors, LifeStage, Magic, MaterialId, PersonId, Pos,
-    Rng, YEAR_TICKS, material,
+    Rng, YEAR_TICKS, material, unit_value,
 };
 
 /// Ticks between looks at what scholars study.
@@ -51,12 +51,44 @@ const MOOD_SALT: u64 = 0x2b9a_6d1c_51e7_f4a3;
 const RUIN_SALT: u64 = 0x7c0d_93e2_a864_1b5f;
 const MAKE_SALT: u64 = 0x4e1f_08b7_d3a9_c562;
 
-/// A craftsman in a strange mood, asking for a material.
+/// Whether a strange mood can make its work of goods of `m`: any stone,
+/// metal, gem, wood, cloth or hide, never food, seed or ore.
+fn mood_takes(m: MaterialId) -> bool {
+    use material::Kind;
+    match material::kind(m) {
+        Kind::Stone | Kind::FineStone | Kind::Precious | Kind::Gem => true,
+        Kind::Goods => {
+            material::is_bar(m)
+                || material::block_stone(m).is_some()
+                || matches!(
+                    m,
+                    material::WOOD
+                        | material::PLANKS
+                        | material::CLOTH
+                        | material::LEATHER
+                        | material::HIDE
+                        | material::WOOL
+                )
+        }
+        _ => false,
+    }
+}
+
+/// How well a master of `level` makes a strange mood's work: the best
+/// masters make masterworks, the rest superior work.
+pub fn mood_quality(level: u8) -> Quality {
+    if skill_tier(level) >= 4 {
+        Quality::Masterwork
+    } else {
+        Quality::Superior
+    }
+}
+
+/// A craftsman in a strange mood, asking for material.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Strange {
     pub citizen: CitizenId,
     pub person: PersonId,
-    pub material: MaterialId,
     pub work: Work,
     /// The tick the mood passes unanswered.
     pub until: u64,
@@ -107,6 +139,11 @@ impl World {
             .iter()
             .find(|(_, i)| i.artifact == Some(artifact))
             .map(|(id, _)| id)
+    }
+
+    /// What the colony's item of the artifact is made of.
+    pub fn artifact_material(&self, artifact: u16) -> Option<MaterialId> {
+        Some(self.items.get(self.artifact_item(artifact)?)?.material)
     }
 
     /// Whether a scholar has identified the artifact.
@@ -315,19 +352,10 @@ impl World {
         }
     }
 
-    /// The material a craftsman of `level` asks for in a strange mood.
-    fn inspired_material(level: u8, rng: &mut Rng) -> MaterialId {
-        let asks: &[MaterialId] = match skill_tier(level) {
-            0..=2 => &[material::SILVER],
-            3 => &[material::GOLD, material::METAL],
-            _ => &[material::MYTHRIL, material::GOLD],
-        };
-        asks[rng.range_i32(0, asks.len() as i32) as usize]
-    }
-
     /// A craftsman of high skill, not moved in the last year, may fall
-    /// into a strange mood and ask for a material; with one mood at a time.
-    /// When the colony has the material free, the work is made at once
+    /// into a strange mood and ask for a kind of material; with one mood at a
+    /// time. When the colony has some of the kind free, the most valuable
+    /// is taken and the work is made of it at once
     /// and the mood ends; when the wait runs out the mood passes, and the
     /// maker is sore for it.
     pub(super) fn run_strange_moods(&mut self) {
@@ -355,22 +383,19 @@ impl World {
                         .is_none_or(|&t| self.tick >= t + YEAR_TICKS)
             })
             .collect();
-        for (citizen, person, level) in moved {
+        for (citizen, person, _) in moved {
             if !rng.next_u64().is_multiple_of(INSPIRE_ONE_IN) {
                 continue;
             }
-            let material = Self::inspired_material(level, &mut rng);
             let work = Work::ALL[rng.range_i32(0, Work::ALL.len() as i32) as usize];
             self.relics.inspired.insert(person, self.tick);
             self.relics.strange = Some(Strange {
                 citizen,
                 person,
-                material,
                 work,
                 until: self.tick + INSPIRE_WAIT,
             });
-            self.events
-                .push(Event::InspirationStruck { citizen, material });
+            self.events.push(Event::InspirationStruck { citizen });
             return;
         }
     }
@@ -378,15 +403,17 @@ impl World {
     fn answer_strange(&mut self, strange: Strange) {
         let now = self.tick;
         let gone = self.citizens.get(strange.citizen).is_none();
-        let free = self
+        let best = self
             .trade_stock()
-            .iter()
-            .any(|&(m, n)| m == strange.material && n > 0);
-        if !gone && free {
-            self.take_goods(strange.material, 1);
+            .into_iter()
+            .filter(|&(m, n)| n > 0 && mood_takes(m))
+            .map(|(m, _)| m)
+            .max_by_key(|&m| (unit_value(m), m));
+        if let Some(material) = best.filter(|_| !gone) {
+            self.take_goods(material, 1);
             self.goods_version += 1;
             self.relics.strange = None;
-            self.make_inspired(strange);
+            self.make_inspired(strange, material);
         } else if gone || now >= strange.until {
             self.relics.strange = None;
             if let Some(c) = self.citizens.get_mut(strange.citizen) {
@@ -401,7 +428,7 @@ impl World {
 
     /// The masterwork of a strange mood: a new named artifact of the lore,
     /// kept by the colony, as good as its material and its maker's skill.
-    fn make_inspired(&mut self, strange: Strange) {
+    fn make_inspired(&mut self, strange: Strange, material: MaterialId) {
         let Some(c) = self.citizens.get(strange.citizen) else {
             return;
         };
@@ -436,13 +463,13 @@ impl World {
         let (kind, _) = item_of(strange.work);
         let tier = skill_tier(level);
         let magic = Magic::from_tiers(
-            [material_tier(strange.material), tier, tier],
+            [material_tier(material), tier, tier],
             u64::from(artifact) ^ MAKE_SALT,
         );
         let item = self.items.insert(Item {
             kind,
-            material: strange.material,
-            quality: Quality::Masterwork,
+            material,
+            quality: mood_quality(level),
             brew: 0,
             maker: Some(strange.person),
             book: None,
@@ -544,7 +571,7 @@ impl World {
         }
         if let Some(s) = r.strange {
             h.write(u64::from(s.citizen.index()) << 32 | u64::from(s.person));
-            h.write(u64::from(s.material) << 8 | s.work as u64);
+            h.write(s.work as u64);
             h.write(s.until);
         }
     }
