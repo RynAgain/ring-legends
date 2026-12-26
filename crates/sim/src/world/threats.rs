@@ -15,7 +15,7 @@ use super::raid::{Band, Loot, RAID_STANDING};
 use crate::{
     Allegiance, Army, ArmyGoal, ArmyPlan, Attribute, CitizenId, DAY_TICKS, Event, FactionId,
     Happened, Home, ItemKind, LifeStage, Party, PartyId, PersonId, Pos, Purpose, RaiderId, Rng,
-    SettlementId, Threat, YEAR_TICKS,
+    SettlementId, Threat,
 };
 
 const THREAT_SALT: u64 = 0x6a09_e667_f3bc_c908;
@@ -124,7 +124,7 @@ impl World {
     /// or an ambush, never in the first year and never while a raid or
     /// another sneak is out.
     pub(super) fn send_threats(&mut self) {
-        if self.tick < YEAR_TICKS || self.lost || self.citizens.is_empty() || self.raid_out() {
+        if self.in_grace_year() || self.lost || self.citizens.is_empty() || self.raid_out() {
             return;
         }
         let mut rng = Rng::mixed(self.tick ^ THREAT_SALT);

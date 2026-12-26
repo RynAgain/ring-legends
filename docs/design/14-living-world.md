@@ -51,6 +51,7 @@ A settlement only acts on what it knows about.
 A goblin warren that knows of a colony (`WorldMap::hostile_who_know`) decides once a season whether to raid it.
 
 - **Will.** It raids more when its stores are low, when it holds a grudge, when the colony looks rich (by what word says, not what is true), and when it has enough fighters. It raids less the further away the colony is, and after a raid that went badly.
+- **Grace year.** In the colony's first year (`World::in_grace_year`, the first `YEAR_TICKS` after Settle here) no threat reaches it on any difficulty: no raid, siege or sneak party, megabeast, forgotten beast, cave fauna or demon. Each is held, not dropped: the seasonal roll simply starts when the year ends, and a cavern broken, a bound beast freed or the deep realm dug into in year one wakes its monsters on the first day after it. Wildlife is unchanged.
 - **Size.** A raid takes adults of fighting age, up to a share of the warren's adults, so a small warren sends a small band, and a warren that loses its band is weak for years.
 - **Goal.** Loot first: food, metal, items. Later goals come with M7: capture, artifacts, destruction, conquest.
 - **On the map.** Raiders go for the nearest loot they can reach. They fight whoever stands in the way, carry off what they can, and leave when they are loaded, when their morale breaks or when their time runs out. The reachability system tells them whether the colony is sealed; if it is, they wait, then give up and go home. They dig, climb or starve the colony out only once M7 adds those plans.

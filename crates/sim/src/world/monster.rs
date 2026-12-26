@@ -239,6 +239,18 @@ pub struct Monsters {
     pub deep_broken: bool,
     /// The world-year a forgotten beast last woke.
     forgotten_year: Option<i32>,
+    /// Threats woken or freed in the colony's first year, held until it
+    /// is out.
+    held: Vec<Held>,
+}
+
+/// A monster event put off by the first year's grace.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum Held {
+    Fauna(u8, Pos),
+    Forgotten,
+    Beast(u16),
+    Demon(Pos),
 }
 
 impl Monsters {
@@ -262,6 +274,7 @@ impl Monsters {
         h.write(u64::from(self.next_id));
         h.write(u64::from(self.deep_broken));
         h.write(self.forgotten_year.map_or(0, |y| 1 + y as u64));
+        h.write(self.held.len() as u64);
     }
 }
 
@@ -314,9 +327,26 @@ impl World {
     /// A cavern layer was opened for the first time: fauna wake, and now
     /// and then a forgotten beast.
     pub(super) fn cavern_opened(&mut self, layer: usize, at: Pos) {
-        self.wake_fauna(layer, at);
+        if self.in_grace_year() {
+            self.monsters.held.push(Held::Fauna(layer as u8, at));
+            self.monsters.held.push(Held::Forgotten);
+        } else {
+            self.wake_fauna(layer, at);
+            self.wake_forgotten_beast();
+        }
         self.free_bound_beasts(layer);
-        self.wake_forgotten_beast();
+    }
+
+    /// The colony's first year is out: what it held back now comes.
+    fn release_held(&mut self) {
+        for held in std::mem::take(&mut self.monsters.held) {
+            match held {
+                Held::Fauna(layer, at) => self.wake_fauna(usize::from(layer), at),
+                Held::Forgotten => self.wake_forgotten_beast(),
+                Held::Beast(beast) => self.beast_comes(beast),
+                Held::Demon(at) => self.wake_demon(at),
+            }
+        }
     }
 
     /// Digging down to cavern `layer` lets out the nearest bound megabeast
@@ -335,6 +365,13 @@ impl World {
     /// The megabeast `beast` comes to the colony from its lair, if the
     /// director allows.
     fn beast_comes(&mut self, beast: u16) {
+        if self.in_grace_year() {
+            let held = Held::Beast(beast);
+            if !self.monsters.held.contains(&held) {
+                self.monsters.held.push(held);
+            }
+            return;
+        }
         let b = &self.people.lore.beasts[usize::from(beast)];
         let (title, kind, lair) = (b.title(), b.kind, b.lair);
         let Some(at) = self.entry(lair) else {
@@ -422,6 +459,11 @@ impl World {
     /// once in a world.
     pub(super) fn note_deep(&mut self, at: Pos) {
         if self.monsters.deep_broken
+            || self
+                .monsters
+                .held
+                .iter()
+                .any(|h| matches!(h, Held::Demon(_)))
             || at.z > DEEP_LEVELS
             || self
                 .map
@@ -430,6 +472,14 @@ impl World {
         {
             return;
         }
+        if self.in_grace_year() {
+            self.monsters.held.push(Held::Demon(at));
+        } else {
+            self.wake_demon(at);
+        }
+    }
+
+    fn wake_demon(&mut self, at: Pos) {
         self.monsters.deep_broken = true;
         let mut rng = Rng::mixed(self.tick ^ DEEP_SALT);
         let m = Monster::demon(&mut rng, at, self.tick);
@@ -444,6 +494,10 @@ impl World {
         self.monsters.list.retain(|m| {
             !matches!(m.breed, MonsterBreed::Megabeast(_)) || tick < m.came + STAY_DAYS * DAY_TICKS
         });
+        if self.in_grace_year() {
+            return;
+        }
+        self.release_held();
         if self.citizens.is_empty() || self.monsters.great_here() {
             return;
         }

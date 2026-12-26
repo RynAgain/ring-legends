@@ -293,37 +293,22 @@ fn a_misplaced_raider_is_a_violation() {
 #[test]
 fn a_band_is_a_quarter_of_the_adults_at_least_two_and_at_most_the_cap() {
     let a = atlas();
-    let mut world = colony(&a, HOSTILE, 8);
     let mut checked = 0;
-    for _ in 0..60_000 {
-        let before: Vec<usize> = (0..world.world_map().settlements.len() as u16)
-            .map(|t| world.people().adults_at(Home::Town(t)).len())
-            .collect();
-        world.step();
-        // A band coming home in this step is back among the adults before
-        // the next one is picked.
-        let mut before = before;
-        for e in world.events() {
-            if let Event::RaidHome {
-                from, survivors, ..
-            } = *e
-            {
-                before[usize::from(from)] += usize::from(survivors);
-            }
+    // The seasonal roll holds off through the colony's first year, so the
+    // size is read from a band sent by hand, one per fresh colony.
+    for town in 0..a.settlements.len() as u16 {
+        let mut world = colony(&a, HOSTILE, 8);
+        let adults = world.people().adults_at(Home::Town(town)).len();
+        if !world.send_raid_for_tests(town) {
+            continue;
         }
-        for e in world.events() {
-            if let Event::PartySetOut {
-                purpose: Purpose::Raid,
-                from,
-                count,
-                ..
-            } = *e
-            {
-                let want = (before[usize::from(from)] / RAID_SHARE).clamp(2, RAID_MAX);
-                assert_eq!(usize::from(count), want);
-                checked += 1;
-            }
-        }
+        let band = world.world_map().parties.last().expect("set out");
+        assert_eq!(
+            band.members.len(),
+            (adults / RAID_SHARE).clamp(2, RAID_MAX),
+            "town {town} of {adults} adults"
+        );
+        checked += 1;
     }
     assert!(checked >= 2);
 }

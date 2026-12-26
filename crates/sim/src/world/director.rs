@@ -5,7 +5,7 @@
 //! colonists are cut down it holds every threat back for a while.
 
 use super::World;
-use crate::{DAY_TICKS, SettlementId};
+use crate::{DAY_TICKS, SettlementId, YEAR_TICKS};
 use std::collections::VecDeque;
 
 /// Decisions the pacing log keeps.
@@ -194,6 +194,13 @@ impl Director {
 }
 
 impl World {
+    /// The colony's first year, from settling: no threat but wildlife
+    /// reaches it. Each threat source holds its event until the year is
+    /// out, so the world's history is the same.
+    pub fn in_grace_year(&self) -> bool {
+        self.tick < YEAR_TICKS
+    }
+
     pub fn threat_budget(&self) -> u32 {
         self.director.budget
     }

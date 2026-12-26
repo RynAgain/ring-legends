@@ -258,7 +258,7 @@ impl World {
     /// hostile sends a siege army instead.
     pub(super) fn send_raid(&mut self) {
         self.forget_old_lore();
-        if self.lost || self.citizens.is_empty() || self.raid_out() {
+        if self.in_grace_year() || self.lost || self.citizens.is_empty() || self.raid_out() {
             return;
         }
         let wealth = self.wealth();
