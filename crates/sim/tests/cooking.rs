@@ -1,5 +1,5 @@
 use sim::{
-    Area, Command, Event, Furniture, ItemKind, Map, MaterialId, Need, Pos, Rng, WorkshopKind,
+    Area, Command, Event, Furniture, ItemKind, Map, MaterialId, Need, Pos, Rng, Wait, WorkshopKind,
     World, material,
 };
 
@@ -247,4 +247,101 @@ fn a_brewed_barrel_counts_as_stock_and_each_drink_takes_one_from_it() {
     assert_eq!(brew_in_barrels(&w), 2, "one brew a drink");
     assert_eq!(w.stock(material::BREW), 2);
     assert_eq!(w.item_count(ItemKind::Barrel, material::WOOD), 1);
+}
+
+fn find_recipe(kind: WorkshopKind, input: MaterialId) -> u8 {
+    kind.recipes()
+        .iter()
+        .position(|r| r.input == input)
+        .expect("the bench takes it") as u8
+}
+
+#[test]
+fn a_kitchen_cooks_berries_apples_and_pears_into_meals() {
+    for fruit in [material::BERRIES, material::APPLES, material::PEARS] {
+        let mut w = world();
+        goods(&mut w, Pos::new(2, 2, Z), fruit, 3);
+        workshop(
+            &mut w,
+            Pos::new(5, 5, Z),
+            WorkshopKind::Kitchen,
+            find_recipe(WorkshopKind::Kitchen, fruit),
+        );
+        assert!(run(&mut w, 1_000, crafted), "{fruit} is cooked");
+        assert_eq!(on_ground(&w, material::MEAL), 2);
+        assert_eq!(on_ground(&w, fruit), 0);
+    }
+}
+
+#[test]
+fn a_brewery_brews_berries_apples_and_pears_into_barrels() {
+    for fruit in [material::BERRIES, material::APPLES, material::PEARS] {
+        let mut w = world();
+        goods(&mut w, Pos::new(2, 2, Z), fruit, 3);
+        barrel(&mut w, Pos::new(3, 2, Z));
+        workshop(
+            &mut w,
+            Pos::new(5, 5, Z),
+            WorkshopKind::Brewery,
+            find_recipe(WorkshopKind::Brewery, fruit),
+        );
+        assert!(run(&mut w, 1_000, crafted), "{fruit} is brewed");
+        let brew: u32 = w.items().iter().map(|(_, i)| u32::from(i.brew)).sum();
+        assert!(brew >= 2, "a batch fills the barrel");
+        assert_eq!(on_ground(&w, fruit), 0);
+    }
+}
+
+#[test]
+fn a_brewery_with_input_says_it_waits_for_a_barrel_and_starts_when_one_is_made() {
+    let mut w = world();
+    let shop = Pos::new(5, 5, Z);
+    goods(&mut w, Pos::new(2, 2, Z), material::BERRIES, 3);
+    workshop(
+        &mut w,
+        shop,
+        WorkshopKind::Brewery,
+        find_recipe(WorkshopKind::Brewery, material::BERRIES),
+    );
+    assert!(!run(&mut w, 600, crafted));
+    assert_eq!(w.workshop_wait(shop), Some(Wait::NoBarrel));
+    barrel(&mut w, Pos::new(3, 2, Z));
+    assert!(run(&mut w, 1_000, crafted), "the barrel lets it start");
+}
+
+#[test]
+fn a_workshop_says_why_it_idles() {
+    let mut w = world();
+    let shop = Pos::new(5, 5, Z);
+    workshop(&mut w, shop, WorkshopKind::Brewery, 0);
+    assert_eq!(
+        w.workshop_wait(shop),
+        Some(Wait::NoInput(material::SUNROOT)),
+        "orders but nothing to brew"
+    );
+    w.submit(Command::SetOrders {
+        at: shop,
+        orders: 0,
+    });
+    w.apply_pending();
+    assert_eq!(w.workshop_wait(shop), Some(Wait::NoOrders));
+    w.submit(Command::SetOrders {
+        at: shop,
+        orders: 1,
+    });
+    for m in [
+        material::SUNROOT,
+        material::DIMCAP,
+        material::BERRIES,
+        material::APPLES,
+        material::PEARS,
+    ] {
+        w.submit(Command::SetIngredient {
+            at: shop,
+            material: m,
+            allowed: false,
+        });
+    }
+    w.apply_pending();
+    assert!(matches!(w.workshop_wait(shop), Some(Wait::Refused(_))));
 }

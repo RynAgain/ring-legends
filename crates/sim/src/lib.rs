@@ -136,7 +136,7 @@ pub use world::{
     TRAP_SPENT, TREADMILL_REACH, TREADMILL_UNITS, TREE_HEIGHT, TREE_LEVELS, TREE_TOP, TREE_WOOD,
     TURN_AWAY_STANDING, Temper, TradeSide, Trap, Tree, TreePart, Violation, Visit,
     WATER_WHEEL_UNITS, WAVE_WEALTH, WAVES_MAX, WEALTH_FACTOR_MAX, WEALTH_FACTOR_MIN, WEAPON_HITS,
-    WEAPON_USES, WELL_DEPTH, WELL_REACH, WHEEL_DEPTH, WILD_CAP, WealthSource, Weather, Wind,
+    WEAPON_USES, WELL_DEPTH, WELL_REACH, WHEEL_DEPTH, WILD_CAP, Wait, WealthSource, Weather, Wind,
     Workshop, WorkshopKind, World, Zone, ZoneId, ZoneKind, ZoneNeed, biome_goods, goods_value,
     loadout_for_wealth, unit_value,
 };

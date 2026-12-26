@@ -74,6 +74,8 @@ pub enum Product {
 /// Units of brew a batch puts in a barrel, by what it is brewed from.
 const SUNROOT_BREW: u16 = 3;
 const DIMCAP_BREW: u16 = 2;
+const BERRY_BREW: u16 = 2;
+const FRUIT_BREW: u16 = 3;
 
 /// A kind of thing the colony keeps a count of.
 #[derive(
@@ -203,6 +205,9 @@ const KITCHEN: &[Recipe] = &[
     Recipe::bulk(material::MEAT, 2, 60, material::MEAL, 3),
     Recipe::bulk(material::MILK, 2, 60, material::MEAL, 2),
     Recipe::bulk(material::EGGS, 3, 50, material::MEAL, 3),
+    Recipe::bulk(material::BERRIES, 3, 50, material::MEAL, 2),
+    Recipe::bulk(material::APPLES, 3, 50, material::MEAL, 2),
+    Recipe::bulk(material::PEARS, 3, 50, material::MEAL, 2),
 ];
 const MECHANIC: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 70, ItemKind::Mechanism),
@@ -231,6 +236,10 @@ const SAW: &[Recipe] = &[Recipe::bulk(material::WOOD, 1, 50, material::PLANKS, 2
 const BREWERY: &[Recipe] = &[
     Recipe::brew(material::SUNROOT, 2, 90, SUNROOT_BREW),
     Recipe::brew(material::DIMCAP, 2, 90, DIMCAP_BREW),
+    // Wine, cider and perry are all brew: the barrel holds one drink.
+    Recipe::brew(material::BERRIES, 3, 90, BERRY_BREW),
+    Recipe::brew(material::APPLES, 3, 90, FRUIT_BREW),
+    Recipe::brew(material::PEARS, 3, 90, FRUIT_BREW),
 ];
 
 impl WorkshopKind {
@@ -499,7 +508,87 @@ pub struct Craft {
     pub writing: bool,
 }
 
+/// Why a workshop is not making anything right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// A crafter is at it.
+    Working,
+    /// No orders and no standing order.
+    NoOrders,
+    /// A standing order, and the stock already meets it.
+    Enough,
+    /// The profile and skill range let nobody in.
+    Nobody,
+    /// No input of any recipe it may work: the first recipe's input.
+    NoInput(MaterialId),
+    /// Every ingredient it could use is switched off.
+    Refused(MaterialId),
+    /// The batch is supplied but no empty barrel lies free.
+    NoBarrel,
+    /// Everything is ready; a crafter has yet to come.
+    Crafter,
+}
+
 impl World {
+    /// Why the workshop at `at` waits, for the panel and for tests.
+    pub fn workshop_wait(&self, at: Pos) -> Option<Wait> {
+        let shop = self.workshops.get(&at)?;
+        if shop.worker.is_some() {
+            return Some(Wait::Working);
+        }
+        if shop.orders == 0 {
+            return Some(if shop.keep > 0 {
+                Wait::Enough
+            } else {
+                Wait::NoOrders
+            });
+        }
+        if self.qualified_crafters(at) == 0 {
+            return Some(Wait::Nobody);
+        }
+        let recipes = shop.kind.recipes();
+        let working = |i: usize| shop.held == 0 || i == usize::from(shop.recipe);
+        let limit = self.input_limit(at);
+        let region = self.reach.region(&self.map, at);
+        let has = |input: MaterialId| {
+            input == material::WATER
+                || self.piles.iter().any(|(q, pile)| {
+                    material::matches(input, pile.material)
+                        && pile.amount > pile.reserved
+                        && limit.as_ref().is_none_or(|tiles| tiles.contains(q))
+                        && self.reach.region(&self.map, *q) == region
+                })
+        };
+        let usable = (0..recipes.len())
+            .filter(|&i| working(i) && shop.allows(i))
+            .collect::<Vec<_>>();
+        if usable.is_empty() {
+            let refused = recipes[usize::from(shop.recipe)].input;
+            return Some(Wait::Refused(refused));
+        }
+        let ready = shop.held > 0 || usable.iter().any(|&i| has(recipes[i].input));
+        if !ready {
+            let first = recipes[usable[0]].input;
+            let own = recipes[usize::from(shop.recipe)].input;
+            let input = if usable.contains(&usize::from(shop.recipe)) {
+                own
+            } else {
+                first
+            };
+            return Some(Wait::NoInput(input));
+        }
+        if shop.wants_barrel() {
+            let free = self
+                .free_items_by_region()
+                .iter()
+                .any(|(&(r, kind), &n)| kind == ItemKind::Barrel && n > 0 && Some(r) == region);
+            if !free {
+                return Some(Wait::NoBarrel);
+            }
+        }
+        Some(Wait::Crafter)
+    }
+
     pub fn workshops(&self) -> &BTreeMap<Pos, Workshop> {
         &self.workshops
     }

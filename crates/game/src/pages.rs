@@ -4,7 +4,7 @@
 use super::*;
 use crate::ui::inspector::{self, ShopTab};
 use crate::ui::{Block, Cell, Page, Tone, widgets};
-use sim::WriteKind;
+use sim::{Wait, WriteKind};
 use std::cmp::Reverse;
 
 /// Citizens listed on a page: those allowed at no workshop (or with no
@@ -700,27 +700,21 @@ fn status_text(world: &World, at: Pos) -> String {
     if let Some(id) = shop.worker {
         return format!("Working: {} on {}", who(id), product_text(recipe));
     }
-    if shop.orders == 0 {
-        return if shop.keep > 0 {
-            "Idle: stock is enough".to_string()
-        } else {
-            "Idle: no orders".to_string()
-        };
-    }
-    if world.qualified_crafters(at) == 0 {
-        return "Waiting: nobody qualifies".to_string();
-    }
-    if shop.kind.powered() && world.power_info(at).is_some_and(|p| p.percent == 0) {
+    if shop.kind.powered()
+        && world.power_info(at).is_some_and(|p| p.percent == 0)
+        && shop.orders > 0
+    {
         return "Waiting: no power".to_string();
     }
-    let input = render::material_name(recipe.input);
-    if shop.refused.contains(&recipe.input) {
-        return format!("Waiting: not taking {input}");
+    match world.workshop_wait(at) {
+        Some(Wait::NoOrders) => "Idle: no orders".to_string(),
+        Some(Wait::Enough) => "Idle: stock is enough".to_string(),
+        Some(Wait::Nobody) => "Waiting: nobody qualifies".to_string(),
+        Some(Wait::Refused(m)) => format!("Waiting: not taking {}", render::material_name(m)),
+        Some(Wait::NoInput(m)) => format!("Waiting: no {}", render::material_name(m)),
+        Some(Wait::NoBarrel) => "Waiting: no empty barrel (a carpenter makes them)".to_string(),
+        _ => "Waiting for a crafter".to_string(),
     }
-    if recipe.input != sim::material::WATER && shop.held == 0 && world.stock(recipe.input) == 0 {
-        return format!("Waiting: no {input}");
-    }
-    "Waiting for a crafter".to_string()
 }
 
 /// The ingredient on/off cells, a few to a row; none when there is one.

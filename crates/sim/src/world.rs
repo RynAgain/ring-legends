@@ -159,7 +159,7 @@ pub use compost::{
     SPREAD_TICKS, Scraps,
 };
 pub use craft::{
-    CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Workshop, WorkshopKind,
+    CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Wait, Workshop, WorkshopKind,
 };
 pub use curses::{
     CORRUPTED_AT, CURSE_PERIOD, CURSED_ONE_IN, Curse, CurseKind, LIFT_CASTS, MANY_CASTERS,

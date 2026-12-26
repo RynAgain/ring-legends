@@ -4979,7 +4979,7 @@ mod tests {
             .filter(|l| matches!(l.0, Some(Action::Shop(_, ShopEdit::Ingredient(_)))))
             .map(|l| l.1.clone())
             .collect();
-        assert_eq!(takes.len(), 2, "{takes:?}");
+        assert_eq!(takes.len(), 5, "{takes:?}");
         assert!(takes.iter().all(|t| t.ends_with(": on")));
         click_line(&mut sim, &mut view, &takes[0]);
         assert_eq!(shop(&sim).refused.len(), 1);
@@ -6816,5 +6816,166 @@ mod m10_click_tests {
             .unwrap()
             .display;
         assert_eq!(shown, Display::Flex);
+    }
+}
+
+#[cfg(test)]
+mod brewing {
+    use super::*;
+    use crate::tests::test_view;
+    use sim::{Area, Furniture, ItemKind, PlantKind, Wait, WorkshopKind};
+
+    /// Each bench's wait, one line, for the failure message.
+    fn waits(sim: &Sim) -> String {
+        let w = &sim.world;
+        let barrels = w
+            .items()
+            .iter()
+            .filter(|(_, i)| i.kind == ItemKind::Barrel)
+            .count();
+        let mut out = format!("tick {} barrels {barrels}:", w.tick());
+        for (&at, s) in w.workshops() {
+            out += &format!(
+                " {:?} {:?} orders {};",
+                s.kind,
+                w.workshop_wait(at),
+                s.orders
+            );
+        }
+        out
+    }
+
+    /// A fitting spot for a bench near `c`, away from `avoid`.
+    fn bench_spot(sim: &Sim, c: Pos, kind: WorkshopKind, avoid: &[Pos]) -> Pos {
+        (-14..14)
+            .flat_map(|dy| (-14..14).map(move |dx| c.offset(dx, dy, 0)))
+            .find(|&p| {
+                avoid
+                    .iter()
+                    .all(|a| (p.x - a.x).abs() + (p.y - a.y).abs() > 6)
+                    && sim.world.bench_misfit(p, kind).is_none()
+            })
+            .expect("room for a bench")
+    }
+
+    /// The standard embark with a carpenter and a brewery, wild berries and
+    /// an apple tree about, and fellers marked: what a player would set up.
+    fn colony() -> (Sim, Pos, Pos) {
+        let mut sim = new_sim(1, 4);
+        let (sx, sy, _) = sim.world.map().size();
+        let c = Pos::new(sx / 2, sy / 2, SURFACE);
+        let carp = bench_spot(&sim, c.offset(8, -6, 0), WorkshopKind::Carpenter, &[]);
+        let brew = bench_spot(&sim, c.offset(-8, -6, 0), WorkshopKind::Brewery, &[carp]);
+        for (at, kind) in [
+            (carp, WorkshopKind::Carpenter),
+            (brew, WorkshopKind::Brewery),
+        ] {
+            sim.world.submit(Command::PlaceFurniture {
+                area: Area::single(at),
+                furniture: Furniture::Workshop(kind),
+            });
+        }
+        for (i, kind) in [PlantKind::Berrybush, PlantKind::Berrybush, PlantKind::Apple]
+            .into_iter()
+            .enumerate()
+        {
+            sim.world.submit(Command::PlantWild {
+                at: c.offset(-4 + 2 * i as i32, 6, 0),
+                kind,
+                grown: true,
+            });
+        }
+        sim.world.submit(Command::SetGather {
+            area: Area::new(c.offset(-6, 5, 0), c.offset(2, 8, 0)),
+            on: true,
+        });
+        sim.world.submit(Command::SetStockpile {
+            area: Area::new(c.offset(-3, 3, 0), c.offset(0, 4, 0)),
+            on: true,
+        });
+        sim.world.submit(Command::MarkTrees {
+            area: Area::new(c.offset(-20, -20, 0), c.offset(20, 20, 0)),
+            on: true,
+        });
+        // The embark brings no axes yet (#116 adds two): lend them.
+        for i in 0..2 {
+            sim.world.submit(Command::AddItem {
+                at: c.offset(i, 1, 0),
+                kind: ItemKind::Axe,
+                material: material::METAL,
+            });
+        }
+        sim.world.apply_pending();
+        sim.world.submit(Command::SetRecipe {
+            at: carp,
+            recipe: CARPENTER_BARREL,
+        });
+        sim.world.submit(Command::SetOrders {
+            at: carp,
+            orders: 2,
+        });
+        sim.world.submit(Command::SetOrders {
+            at: brew,
+            orders: 2,
+        });
+        sim.world.apply_pending();
+        (sim, carp, brew)
+    }
+
+    const CARPENTER_BARREL: u8 = 3;
+
+    #[test]
+    fn a_standard_colony_with_a_carpenter_and_brewery_brews_from_wild_berries_by_the_end_of_summer()
+    {
+        let (mut sim, _, brew) = colony();
+        let mut log = String::new();
+        let mut brewed = false;
+        for tick in 0..3 * sim::SEASON_TICKS {
+            sim.world.step();
+            if tick % 1000 == 0 {
+                log += &waits(&sim);
+                log += "\n";
+            }
+            brewed = sim.world.items().iter().any(|(_, i)| i.brew > 0);
+            if brewed {
+                break;
+            }
+        }
+        assert!(brewed, "nothing brewed by the end of summer:\n{log}");
+        assert_ne!(sim.world.workshop_wait(brew), Some(Wait::NoBarrel));
+    }
+
+    #[test]
+    fn the_brewery_panel_says_it_waits_for_a_barrel() {
+        let mut sim = new_sim(1, 4);
+        let (sx, sy, _) = sim.world.map().size();
+        let c = Pos::new(sx / 2, sy / 2, SURFACE);
+        let at = bench_spot(&sim, c.offset(-8, -6, 0), WorkshopKind::Brewery, &[]);
+        sim.world.submit(Command::PlaceFurniture {
+            area: Area::single(at),
+            furniture: Furniture::Workshop(WorkshopKind::Brewery),
+        });
+        sim.world.submit(Command::AddGoods {
+            at: c.offset(0, 3, 0),
+            material: material::BERRIES,
+            amount: 3,
+        });
+        sim.world.submit(Command::SetOrders { at, orders: 1 });
+        sim.world.apply_pending();
+        for _ in 0..600 {
+            sim.world.step();
+        }
+        let says = |sim: &Sim| -> String {
+            let rows = pages::workshop_rows(&sim.world, &test_view(), at);
+            rows.iter()
+                .flatten()
+                .map(|l| l.1.clone())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert!(says(&sim).contains("no empty barrel"), "{}", says(&sim));
+        sim.world.submit(Command::SetOrders { at, orders: 0 });
+        sim.world.apply_pending();
+        assert!(says(&sim).contains("Idle: no orders"));
     }
 }
