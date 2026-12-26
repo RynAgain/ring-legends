@@ -343,7 +343,7 @@ impl World {
             match held {
                 Held::Fauna(layer, at) => self.wake_fauna(usize::from(layer), at),
                 Held::Forgotten => self.wake_forgotten_beast(),
-                Held::Beast(beast) => self.beast_comes(beast),
+                Held::Beast(beast) => self.beast_comes_or_waits(beast),
                 Held::Demon(at) => self.wake_demon(at),
             }
         }
@@ -358,32 +358,45 @@ impl World {
         if let Some(beast) = freed {
             self.people.lore.beasts[usize::from(beast)].freed = Some(year);
             self.chronicle(Happened::BeastFreed { beast });
-            self.beast_comes(beast);
+            self.beast_comes_or_waits(beast);
         }
     }
 
     /// The megabeast `beast` comes to the colony from its lair, if the
-    /// director allows.
-    fn beast_comes(&mut self, beast: u16) {
+    /// director allows. Whether the director held it back.
+    fn beast_comes(&mut self, beast: u16) -> bool {
         if self.in_grace_year() {
-            let held = Held::Beast(beast);
-            if !self.monsters.held.contains(&held) {
-                self.monsters.held.push(held);
-            }
-            return;
+            self.hold_beast(beast);
+            return false;
         }
         let b = &self.people.lore.beasts[usize::from(beast)];
         let (title, kind, lair) = (b.title(), b.kind, b.lair);
         let Some(at) = self.entry(lair) else {
-            return;
+            return false;
         };
         let spend = Spend::Beast(kind.def().menace);
         if !self.director_allows(spend, None) {
-            return;
+            return true;
         }
         self.director_spend(spend, None);
         self.add_monster(Monster::megabeast(beast, title, kind, at, self.tick));
         self.events.push(Event::BeastComes { at });
+        false
+    }
+
+    /// A freed or held beast the director turns away waits for the
+    /// budget, not dropped like a missed daily roll.
+    fn beast_comes_or_waits(&mut self, beast: u16) {
+        if self.beast_comes(beast) {
+            self.hold_beast(beast);
+        }
+    }
+
+    fn hold_beast(&mut self, beast: u16) {
+        let held = Held::Beast(beast);
+        if !self.monsters.held.contains(&held) {
+            self.monsters.held.push(held);
+        }
     }
 
     /// One to three small creatures on the cavern floor around `at`.
@@ -1464,6 +1477,33 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, Event::BeastComes { .. }))
         );
+    }
+
+    #[test]
+    fn a_held_beast_the_budget_cannot_pay_for_waits_and_comes_once_it_can() {
+        let (mut w, _) = knot(1);
+        bound_beast(&mut w);
+        w.monsters.held = vec![Held::Beast(0)];
+        w.tick = YEAR_TICKS;
+        w.set_threat_budget_for_tests(0);
+        w.release_held();
+        assert_eq!(w.monsters.held, [Held::Beast(0)], "still held");
+        assert!(w.monsters.list.is_empty());
+        w.set_threat_budget_for_tests(10_000);
+        w.release_held();
+        assert!(w.monsters.held.is_empty());
+        assert_eq!(w.monsters.list.len(), 1, "it came");
+    }
+
+    #[test]
+    fn a_beast_the_daily_roll_brings_is_not_held_when_turned_away() {
+        let (mut w, _) = knot(1);
+        bound_beast(&mut w);
+        w.tick = YEAR_TICKS;
+        w.set_threat_budget_for_tests(0);
+        assert!(w.beast_comes(0), "the director held it back");
+        assert!(w.monsters.held.is_empty());
+        assert!(w.monsters.list.is_empty());
     }
 
     #[test]

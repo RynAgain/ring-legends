@@ -63,15 +63,20 @@ struct Tally {
     home_survivors: u32,
     home_loot: u64,
     slain_raiders: u32,
+    raids: Vec<u32>,
 }
 
 fn tally(world: &World, t: &mut Tally) {
     for e in world.events() {
         match *e {
             Event::PartySetOut {
+                party,
                 purpose: Purpose::Raid,
                 ..
-            } => t.set_out += 1,
+            } => {
+                t.set_out += 1;
+                t.raids.push(party);
+            }
             Event::RaidSeen { .. } => t.seen += 1,
             Event::RaidArrived { count, .. } => {
                 t.arrived += 1;
@@ -81,9 +86,13 @@ fn tally(world: &World, t: &mut Tally) {
                 t.left += 1;
                 t.left_survivors += u32::from(survivors);
             }
+            // A sneak party home is told with the same event.
             Event::RaidHome {
-                survivors, loot, ..
-            } => {
+                party,
+                survivors,
+                loot,
+                ..
+            } if t.raids.contains(&party) => {
                 t.home += 1;
                 t.home_survivors += u32::from(survivors);
                 t.home_loot += u64::from(loot);
@@ -116,9 +125,20 @@ fn forgive_arrivals(world: &mut World) {
     }
 }
 
+/// The seasonal roll holds off through the first year and the threat
+/// budget with it, so a band is sent by hand before a great beast can end
+/// the colony first.
+fn send_a_raid(world: &mut World) {
+    let towns = world.world_map().settlements.len() as u16;
+    let sent = (0..towns).any(|town| world.send_raid_for_tests(town));
+    assert!(sent, "some town can raid");
+}
+
 /// Runs until one raid has been home, checking invariants as it goes.
 fn run_one_raid(world: &mut World) -> Tally {
     let mut t = Tally::default();
+    send_a_raid(world);
+    tally(world, &mut t);
     for _ in 0..80_000 {
         world.step();
         tally(world, &mut t);
@@ -227,6 +247,7 @@ fn a_raid_within_sight_counts_as_under_raid() {
     let a = atlas();
     let mut world = colony(&a, HOSTILE, 8);
     assert!(!world.under_raid());
+    send_a_raid(&mut world);
     let mut warned = false;
     for _ in 0..80_000 {
         world.step();

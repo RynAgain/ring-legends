@@ -258,14 +258,20 @@ impl World {
     }
 
     /// Daily: the budget fills with wealth (on a log scale) and calm.
+    /// It stays put in the grace year, so the threats held through it do
+    /// not all land on the first day after.
     pub(super) fn director_day(&mut self) {
         let fighting = !self.bands.is_empty() || !self.monsters.list.is_empty();
+        let grace = self.in_grace_year();
         let d = &mut self.director;
         d.calm_days = if fighting {
             0
         } else {
             (d.calm_days + 1).min(CALM_MAX)
         };
+        if grace {
+            return;
+        }
         let wealth = self.wealth_log.last().copied().unwrap_or(0);
         let scale = (1 + wealth / FILL_WEALTH).ilog2();
         let fill = (FILL_BASE + 2 * scale + d.calm_days / 2) * d.difficulty.fill_percent() / 100;
@@ -421,6 +427,7 @@ mod tests {
         let mut fills = Vec::new();
         for d in [Difficulty::Gentle, Difficulty::Standard, Difficulty::Harsh] {
             let mut w = colony();
+            w.tick = YEAR_TICKS;
             w.set_difficulty(d);
             w.set_threat_budget_for_tests(0);
             w.director_day();
@@ -428,14 +435,36 @@ mod tests {
         }
         assert!(fills[0] < fills[1] && fills[1] < fills[2], "{fills:?}");
         let mut w = colony();
+        w.tick = YEAR_TICKS;
         w.set_threat_budget_for_tests(BUDGET_CAP - 1);
         w.director_day();
         assert_eq!(w.threat_budget(), BUDGET_CAP);
     }
 
     #[test]
+    fn the_budget_stays_put_through_the_grace_year_and_fills_after() {
+        let mut w = colony();
+        for _ in 0..YEAR_TICKS / DAY_TICKS - 1 {
+            w.tick += DAY_TICKS;
+            w.director_day();
+        }
+        assert!(w.in_grace_year());
+        assert_eq!(w.threat_budget(), BUDGET_START);
+        w.tick += DAY_TICKS;
+        assert!(!w.in_grace_year());
+        w.director_day();
+        let calm = (FILL_BASE + CALM_MAX / 2) * Difficulty::Standard.fill_percent() / 100;
+        assert!(
+            w.threat_budget() >= BUDGET_START + calm,
+            "the calm of the grace year counts: {}",
+            w.threat_budget()
+        );
+    }
+
+    #[test]
     fn calm_days_raise_the_fill() {
         let mut w = colony();
+        w.tick = YEAR_TICKS;
         w.set_threat_budget_for_tests(0);
         w.director_day();
         let first = w.threat_budget();
