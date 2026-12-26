@@ -3,8 +3,8 @@
 
 use super::{CitizenLook, Folk, Goods, MechLook, Outfit, PlotLook, Rgb, TreeLook};
 use sim::{
-    CropKind, DigKind, Furniture, LifeStage, MaterialId, MechKind, Piece, Sex, Species,
-    WorkshopKind, ZoneKind, material,
+    BeastKind, CropKind, DigKind, Furniture, LifeStage, MaterialId, MechKind, MonsterBreed, Piece,
+    Sex, Species, WorkshopKind, ZoneKind, material,
 };
 
 /// Pixels per tile edge.
@@ -1107,17 +1107,699 @@ const TUSKHOG: [&str; SPRITE] = [
     "................................",
 ];
 
+/// Side of a great beast's drawing: one art pixel is one world pixel at its size.
+pub const BIG: usize = 64;
+
+const WYRM: [&str; BIG] = [
+    "................................................................",
+    "................................................................",
+    ".......................t........................................",
+    ".......................t.o......................................",
+    "............666666.....ooloo....................11..............",
+    "..........669998986llllohlbo.....................11.............",
+    ".......llllllllllll9ssolsssso.....................111...........",
+    ".ltllll9ssssssssssss8llobsso.......................131..........",
+    "..stssss999998888988llloosooo.............111111....11..........",
+    "....67988999888878ll9slsoosso...............11431...131.........",
+    ".....687788888888llssllsobslbo................1331..121.........",
+    "......6688878888llssllss7ollso.................1331..141........",
+    "........688888ll8ss8lss87olbsso.................1331.131........",
+    ".........6888llss78llss88obsbso..................13311331.......",
+    "..........68llss888lss8888olbso..................13331ooo.o.....",
+    "..........ll8ss888llss8788obbsso..................1ooobbboooo...",
+    ".........llss99788lss88888obblso..................ohhlhhlleeo...",
+    ".......ll.ss99988llss888887olbsso.................olhhhllbbpbo..",
+    "......llss8999988lss8788888obsbso.................olbblbsooooo..",
+    ".....llss9999888llss8888788obllso................oolbbbsbohlboop",
+    "...ll.ss9999988llsss88888887olsbbo..............ohobbssssoblslbp",
+    "..llss698999888lsss788888887olssso.............ohhlobssssossssso",
+    ".llss699999788llsss888788888obblbbo............ohhhhooobsooototo",
+    "ltss6998988788lsss88888887888olsbso...........ohhhhsHHooooototot",
+    ".st6887887788llsss88888888887osbssso..........olbblsBBolssbbsso.",
+    "....666877887lsss8887888888888ollbso..........olhhlsHBooooooooo.",
+    ".......66687l8sss8888887888887olsbsso........ohhlhsHHSS.........",
+    "..........66lsls88888888887888osbbsso........obbllsBBSS.........",
+    "...........l.s8s887888888888878olbsbbo.......olhhlsHBS..........",
+    "...........lsls99888878888818881bsb1so.1....ohhhhlsLBS..........",
+    "..........l.s8s99877788178818881obl1so.1....obhhbssBSS..........",
+    "...........sls9977777771881418141h131bo1...ohhhhlsHHSS..........",
+    "...........l9s9877777771881318131b131s141..olhllssLLSS..........",
+    "..........6ls987777166141812114ooo4221ooooobhhbbssBSS...........",
+    "..........lls8777761..121oooooohhboooohhhllhhhllsHHSS...........",
+    "..........lss7776613111oohhllllhlbllohhhhlllhhlssHLSS...........",
+    ".........lls7776..131oohbbhlsbllsblobbhhbbllbbbsBBSS............",
+    ".........lss766..14oohhhhhhhllhllhlolhhhhhhlbsssHLSS............",
+    "........lls66....1ohlhhhhhhhhllhlbbolhllllsssssHHSS.............",
+    "........lts...oooobbhhbohhbbhlbblbsolbssbsssssLBBSS.............",
+    ".........st..olhhHlhooohooohlbblbboobssbssssHHHSSS..............",
+    "...........oohhhHLSohlllllbobbbbbbolosbsssHHHBSSS...............",
+    "..........ohbbhhBBohbbllssbbosbbsohhBSBBBBBSSSS.................",
+    ".........ohhhhhhHohhhhhlblbbbolbbohhhhBSSSSSSSS.................",
+    ".........olhhhlbBolhhhhlbbbbsobsHobbllbssssoSS..................",
+    "........olbbhssssobbhhlobbsssoBBBobsblooossoSS..................",
+    "........ollhssssollhooohooosssoHHobllohhbosoS...................",
+    ".......ohhhbsssssolohlhlllbosoHLLBolohhlbboS....................",
+    ".......obbbssssooolobbhhsssosoSSSSoobbhlssbo....................",
+    "......ohhlsssoo..obolhhhbssosoSSSSSolhhlsbso....................",
+    "......ollssso.....ohlllbssssoSSSSSSosbbsbsso....................",
+    ".....obbssso......obhlbssssosSSS..osolssbsso....................",
+    ".....ollsso.......ohhhbssssosso...ososslssso....................",
+    "....ohlsso.......ohhllsssssosso....obolbssbso...................",
+    "...obbsso........olhbsssssosso.....osobssssso...................",
+    ".oohssoo.........ohlbssssolssso....obsolllsso...................",
+    "olbsoo...........olsssssoobssso....ossolbbsso...................",
+    ".ooo.............ossbsso.osssso.....obosbbsso...................",
+    "..................ohooooo.olsso.....obsohooooo..................",
+    "..................oohlllboobsso.....obsoohlllboo................",
+    "..................olblssssossso.....ossollbbssso................",
+    "..................oobss5t5t5to.......oooosss5t5t5t..............",
+    "....................ooooo................ooooo..................",
+    "................................................................",
+];
+
+const GIANT: [&str; BIG] = [
+    "...............................6666666..........................",
+    ".............................66098098866........................",
+    "............................6899809798896.......................",
+    "............................6809808788776.......................",
+    "............................6087877777776...........11111111111.",
+    "............................6877877777776...........15544444321.",
+    ".............................66877777766o...........14453333521.",
+    "..............................o6666666bso...........13315442121.",
+    "..............................oblhhloooso...........14445422221.",
+    ".............................ohooohhoooooo..........14554322221.",
+    ".............................ololohbtpstpoo.........14433222221.",
+    ".............................oollsossssohlbo........13224332221.",
+    "..............................oososssssobsso........135444325221",
+    "..............................oooossssssooo..........1143332121.",
+    "..............................obsbssssooo............1443322221.",
+    "...............................oosssoooo86.ooo.......1334422221.",
+    "..........................ooo..69ooooo987oollllb.....1433322221.",
+    "........................ooooooo609799787ohhhlllbb....1333225221.",
+    "........................oollllb697787777ohhhlllsbs....13532121..",
+    ".......................olollllh68788777ohllhhbbsss.....112221...",
+    "......................ohlolllllh6687777ollbllbsssso....132221...",
+    "......................obhollhhlhob66666obllbbssssso....111111...",
+    ".....................olllolhlblllooooolhobbbssssssso...1321.....",
+    "....................olhblolssbbbbbbblllbobbssssssbbso..1421.....",
+    "....................obllsolllssssbsbsbbbsossssssbssso..1431.....",
+    "...................ollblsolllllllssbssssllobbbbbbsssbo.1421.....",
+    "...................obllsollhllbbbllsllllsssossssbbsbbso1321.....",
+    "..................oblbsssollbbbbbblsbbbbssssosblbbbbbso1421.....",
+    ".................ollllsssolbsbbbbbbsssbbsssssolbssbbsso1431.....",
+    ".................obllssssobbbbllbbbsbbbbsssssosbbslssbbo421.....",
+    ".................olbbssso.ollllsssssbbbssssssoosslbssbso321.....",
+    ".................obllssso.olbllllllssssssssso..olbbbbsso321.....",
+    ".................obbssso..obbllssssslooooosso..obsbbsssbo21.....",
+    ".................obbssso.6666666666666666666666.olbbbbbso21.....",
+    ".................obbssso.6098098998111998098986.obblbbsso21.....",
+    ".................ossbsso.6087987891543188887976..olsbbsbbo......",
+    "..................obsssso6877777771222177777776..osslsssso......",
+    "..................obbbsso6666666666111666666666...olbblsso......",
+    "..................obllssobOLBBHLBLLLHHHBLHLBBSO...obbbooooo.....",
+    "..................obbbssooOBLLHBLLHHHHLLHHLBSSO....olohhllbo....",
+    "..................obbsssooOLHBBBBHHHLLBHLBSSSSO....osoohosoo....",
+    "..................obooosooOLLBHLBLLLBBLLBSSSSSO.....oollbsso....",
+    "..................ooblsoooOLLLBSSSBBBSSSSSSSSSO......olsssso....",
+    "..................obhbbsooOLLSSSSSBSSSSSSSSSSSO......obsssso....",
+    "..................osbbssooOLBBSSSSSBBSSSSSSSSSO.......ooooo.....",
+    "..................osssssooOBBBBSSSSBBSSSSSSSSSO.......1421......",
+    "...................ossso.obOBSSSSSBSBSSSSSBSSSO.......1421......",
+    "....................ooo..oblOLSSOOBBBSSSSOSSSSO.......1321......",
+    ".........................olbOBSOssOBBSSSOlOBSOo......14321......",
+    ".........................obbbOOsso.OBSSOhlbOSOo.......121.......",
+    ".........................obbbbssso..OSOllbssOso........1........",
+    ".........................olllbssso...Obssssssso.................",
+    ".........................obllsssso...olssssssso.................",
+    ".........................olbbsssso...olbssssso..................",
+    ".........................obbbssso....obsbbssso..................",
+    ".........................olblssso.....ollllsso..................",
+    ".........................oblsssso.....olllssso..................",
+    ".........................olbsssso.....olbbbsso..................",
+    ".........................obooooooo....obslooooooo...............",
+    ".........................oollllllbo....ooohlllblboo.............",
+    ".........................obbbsbsssso...olbbbsblssbso............",
+    "..........................ossssssso....ooobssssosoo.............",
+    "...........................ooooooo......ooooooooo...............",
+    "................................................................",
+];
+
+const ROC: [&str; BIG] = [
+    "....................................lo..........................",
+    "....................................lo..........................",
+    "6............................lo.....lo.....lo...................",
+    ".666..........................lo....olo....lo...................",
+    "..6.666......................ollo..oblo...loo...................",
+    "...66.6......................oblooollloo.oloo...................",
+    "....666.....................olblloblslosolloso...lo.............",
+    ".....666....................ollbllolblosslloso..lo..............",
+    ".....6666..................obbbbslobblloblossboloo..............",
+    "...6697966..................obsbbblosbloblobbsloso..............",
+    "66667878866..ooo............olbbbbslobloslobslolso..............",
+    ".66666687966ohbbo...........obbbsbbllololloblobsso.o............",
+    "....6666998obhlbbo...........osbbbbblololoslobsssbooolo.........",
+    "......66697ollbbsbo..........obbbbsbbllololobsoolllooo..........",
+    ".......6866obbslsso..........osbslsbbllllloblloolosobo..........",
+    "......60ooohobbbsbso..........ollbbbsbllllllloboobssoo..........",
+    "......699oshlolbsbbbo.........obbssbsbbllloosbsobossoho.........",
+    ".....69976obbosbbbbbso........obsbbbbbsbbbobolloobosobo.........",
+    ".6666666668oslobbbsbbbo.......obsbbbsbsbbbsoboslolboobso........",
+    ".....6668889olhobbbbsso........obbslbbbbsbbboboosobooooo........",
+    "........6098olbosbbbsbbo.......osbbsbbsbsbbbsolbooohllobo11.....",
+    "........6966ohhlobslbbbbo.......obsbsbbbbbsbsobbsohhhbsee4311...",
+    "........6660olllsobbbbsbbo......osslsbsbsbssssobohlhbhb1p33431..",
+    ".......66099olblbobbsllbbbo......obssbsbsssssssoolbhlbs13243p31.",
+    ".....6669978hlbbsbobblbbsbbo.....osssbsssssssso.obbbssss11322331",
+    "....66698778ohhssbbolbslbbbbo.....olbsssssssoo.ohobbssssso111231",
+    "...66666668oobhhbbbosbsbbbsbbo....obssssssoo..ohhhobssss11111131",
+    "..........666oohhbsbobbbslbbbbo....osbssoo...ohhlhlooooo13333211",
+    "..........h6998oshhbbosbsblssbbo...ossoo.....obhhhsHSSS.1111111.",
+    "..........6hh778obhhslobblslbbbbo...oo......ohhhhsBHSS........1.",
+    "..........69shh86obhhssosbbbbbsbbo.........ohhhhbsHLSS..........",
+    ".........68877shhobbshhobbbssbbbbbo...ooooohhhbhsHHSS...........",
+    ".........6666678shhbsshhobsbsbbssso..obhlllhbhhbsHBSS...........",
+    "........6.....6667shhobhhobbooooooooohhhblbhhhlsBHSS............",
+    "..............667776shoosooobhllllbohhhhbhhhlbssHLSS............",
+    "..............66776..6s7ohbhhhhlshbolhbhhlhlsssHHSS.............",
+    "..............6676...6oobhhhlhblblbobhlllsssssHHSSS.............",
+    "...............66.....ohhhhhbhhllbsolbbssssssHBLSS..............",
+    "...............6.....ohhhhbhhhllslbobssbsssHBHSSS...............",
+    ".....................olhlhhhhlsllbllobbssHBHBSSS................",
+    "....................ohbhhhhlslbbbbslbLLLBHBSSSS.................",
+    "....................ohhllhbhbbbbslbbbbSBSSSSsHLS................",
+    "....................olslsbbbbbslbbbbslbbbbsbsLBS................",
+    "....................osslbsbbslblbbslbbbbsbbssHBLS...............",
+    "...................66obssssbhlhlshbbbbslbbbsBHLSS...............",
+    ".................6660obssbhhhlbhllbbslbbbsssHLBSS...............",
+    "..............66666690obbshhbhllbbsbsbbbsssHHLSSS...............",
+    "............66806669807obhbhhhhlslooooossssHBLSS................",
+    ".......6666680669660977BohllllsloohlbhbooHBHBSSS................",
+    "...666699989960966008776.bbsssssohbhlbbboHLLBSS.................",
+    "..608887787660769699776...sbbssobhhlllsbsoBSSSS.................",
+    "...66666666089606088776...bssssollllbssssoSSS...................",
+    ".......660897690608776......s111bssb111ssoSS....................",
+    ".....6698877698608776.......15421bb13431o.......................",
+    "...66977766680699876........14321os14321o.......................",
+    "..6976666.609869776.........13221.o13231........................",
+    "...66....6987689776..........1431..11321........................",
+    "........6987608776...........1421..11421........................",
+    ".......6987668776............1321...1311........................",
+    "......6976669766.............1311...1131111.....................",
+    ".....6766.6976................13111..113113111..................",
+    "......6...686.................11311111.13111111.................",
+    ".........686....................1311111.1311..1.................",
+    "..........6......................1111....11111..................",
+];
+
+const HYDRA: [&str; BIG] = [
+    ".............6...........ooooooooo..............................",
+    ".............666........ohhllhheelo.6...........................",
+    "..............666ooo....olhllboopoooo6..........................",
+    ".............obblloooo..olbbbboblbsss666........................",
+    "............ohhhhlbeebo.olbssbolbsoooo666ooo....................",
+    "............olhhhboopoooobssssoooto.tohllloooo..................",
+    "............obllssolsbbbsoosssssso..obllbbbeeso.................",
+    "............ohbsssobbsooooloooooo...ohhlhhoopoooop..............",
+    "............obsbssooooo.olllsLBS....ollbblolllbbso..............",
+    "............ooossssstotothbbsBSS....olssbsosssooo6..............",
+    ".6..........olboooooorroohhhsHBS....obsbbsooooo...6.............",
+    "..6.........oblbbLooooooolhbsLBS....ooobsssstot.t.666...........",
+    "..666.......osblsBSS...obbllsBSS....obloooooorroo..666ooo.......",
+    "...666ooo..olhlbsLLS...olllssLLS...ohhhbsLooooooo.ohhhhoooo.....",
+    "..ohlllooooobllbsLBS...olbbssLBS...olhhssHSS.....ohhhhlbeebo....",
+    ".obbhlbseesolbsssSSS...ollbssBSS...ollbsBBS......obbhhsoopoooop.",
+    ".olhhhboopooooplssBLS..ohhhlsLBS..ohhhllLLS......olhhbsohlbllso.",
+    ".olllssolllbbsobssLBS..olllbsLBS..olhhhbLBS......olbsssobssoooo.",
+    ".olbsssosssoooobssSSS..obbblsSSS..olbblsBSS......osssssoooto.t..",
+    ".obssbsoootootlbsssBHS.olllsssBHS.ollhlsHBS......ooobssssso.....",
+    ".ooosssssso.obbsbssBSS.olllssbLBSohhllbsLBS.....ohlhoooooo......",
+    ".ossoooooo..obssbbssSBSollbbbsBSSobbhhssBSS.....ollbbsBSS.......",
+    ".obbssLBS....obbbbssBSSolbblbsBSSolhhhssLBS....ohhhhssHSS.......",
+    ".obsssBSS....obsbbbssSBobbllbssBLolblhssLBS....ohhhlsHLS........",
+    ".obbsssSSS....olssbsssSBobllsssBSollssssBSS...ohbbhssBSS........",
+    ".olbbbssBBS...obbllbssBSohlblbbBSohhhbbsHBS...ohhhhsHLS.........",
+    ".obssbsssSSB..osbbsbbssBolbbbsssBollhlssLBS..ohhlhssLBS.........",
+    ".ossbssssssSBS.obsssbssSolbsblssBobbllssBSS.ohlbhlssBSS.........",
+    "..obsssbsssbBSBobbbbbbssolblhbssohhhllssLBSohhhhhssHLS..........",
+    "..osssssssbbssBLobsblbssobbllbssolhhhlssLBSohhhhlssHSS..........",
+    "...ossssssbssssSosblsssssollbsssobblbbssBSohbbhlssBBS...........",
+    "....osssssbssbbssolbsblssohllbbsohhlhhssHohhhhhbssHSS...........",
+    "....oosssssssbsbsobsbbsssollbbbsolhhhbssLolhhhbssHLS............",
+    "......osssssbbssbossbssssobsbbbsolbbbsssohlbhlsssBSS............",
+    ".......osssssssbbsolbsblsolhhllbollllsssohhhhlssHLS.............",
+    "........ossssssbssossbbssolllllsolbbllsohhhhhsssHSS.............",
+    ".........osssssssssossblsolbsbbsobllbbsobbhhbssBBS..............",
+    "..........osssssssbolhhlsobblllbohhhhbohhhhhbssLBS..............",
+    "...........osssssssobllbssolbbbbolllbsohhhlhsssHSS..............",
+    "............ossssbsolbssssobllbbolbslsobllbbssBBS...............",
+    ".............osbbbsolbooooooooooolbllbohhllhssLBS...............",
+    "..............obbsoooohlllllllhlbooooohhhhhlssLBS...............",
+    "..............oboohlbbhhbbllsbhbsbllsoohbbhbssBSS...............",
+    "..............oohhhhbhhhhhhbbhhblhlbblloohhbssHBS...............",
+    "............oohhlhhhllhhhhlbbllllbbblbblboosssLBS...............",
+    "...........ohlbbhhbbllbbhlbsllbbbbsbbbssblsossBSS...............",
+    "..........ohhhlhhhhhhllhhbbllblllbllbbbllbbbosHSS...............",
+    "........ooolhhhlhhhhlblbbbbbbbbbbbbbbbllbsssoHLS................",
+    "......oobohhbooooolbssbbssbbssbbssbbsslbsssbsoSS................",
+    ".....ohlhLhhohhllbobbllbbllbbllbbllbbllsssbboLSS................",
+    "....ohhhlBlohhllbbbobbbbbbbbbooooobbbbbssooolooo................",
+    "...ohhbbhBobhhbblbssobssbbsoohbblboobbssolbbllbso...............",
+    "..ohhhhhhBohhhhhbbbsobblbbbohhhhbbbossssolhhhlbso...............",
+    "..olhhhbssolhhhlssssobbbbbohhhhlbbsbosssolhhhbsso...............",
+    "..olbbssssolbblsssssosssssolbbhlssbsossobbllsssbso..............",
+    "..ollsssssollhlsssssossssbollhhlsbssboHHollbssbsso..............",
+    "..olbsssssolllbssssoLBssssolsblsbssbsoLSolbbsbssso..............",
+    "..obbsssooobllsssssoBSSBBBosblsssssssoSSobssbbssso..............",
+    "..obbsso..ohhbssssoSSSHLLHLolbsbbssssoSsoosblbssbbo.............",
+    "...obbso..olbbssssoSSSSSSSSobbbbbssssosso.olbbbssso.............",
+    "...oosso..obssboooooo.SSSSSSosbbsooooooo..obsboooooo............",
+    ".....oobo..oboohllhsoo.......obbohlllllso..olohllllbo...........",
+    ".......o....ooosssssto........obobsssssto..obosssssto...........",
+    ".............ooooooo..........oooooooooo....oooooooo............",
+];
+
+const TITAN: [&str; BIG] = [
+    "................................................................",
+    "................................................................",
+    "............................ooooooooooooo.......................",
+    "............................ohollhlllllooo......................",
+    "............................olhohllblhooso......................",
+    "...........................ollllohhbbhlssso.....................",
+    "...........................ooooooooooooooooo....................",
+    "..........................oooooooooooooooooo....................",
+    "...........................olllLLbbbssLLsso.....................",
+    "...........................ollsHHsssssHHsso.....................",
+    "...........................olbsbssssssssso......................",
+    "...........................obbbsssssssssso......................",
+    "...........................oobsssssssssso.......................",
+    ".............................osoooooooooo.......................",
+    "..............................oooooooooo........................",
+    "...............................olllbssso......o.................",
+    "...................ooo.........ohhlsssso..ooooloooo.............",
+    ".................oohbsoooooooooohlhbsssooohllhllllbo............",
+    "................obblssolllllllobblbsssssohhhhlslhlsbo...........",
+    "...............olllbsbolhbhlllhollsssssohhhhhblblsbbbo..........",
+    "..............obbbbbbsolhhblbbbolssssssol334444ooo443o..........",
+    "..............olbhlhbsollhhhhlhobssssssolh332oohbboo2o..........",
+    ".............ollslllssoblhlhllbbooosooolll43ohllbllbobo.........",
+    "............ollbbllbssohllhhhhblsbboHhholl3ohlhlblbbbo..........",
+    "............olllblbsssohbhhhhllbbbsLhlholbbolhhhbbbsso..........",
+    "...........obbbbbbssssbbbbbbbbsssssbLbbobbobbbbbbssssso.........",
+    "..........olbllllbssssoblbsbsssssssssHsbosolblllbssbsbso........",
+    "..........olbllllsssssobbbsBsssssssssbLbsoossbbbbsbsssso........",
+    ".........oblblllsssssollssssBssssssbbsLsssoosbblsLbsssbbo.......",
+    "........olllbllsssssssolbssssBssssbsbHsssssosblsbbLssbsso.......",
+    "........obbbbbsssssssoobblbsssssbsbbLbobssBsobssssLsssssso......",
+    ".......oblllllsssssso..oblbblbBbsbbbLbbbbBssobbbslbLbsssso......",
+    ".......oslbllssssssso..obsblbbsBbbbLbbbbbbsssobbsbbHssbssbo.....",
+    ".......osblblsssssso...obbbbblbbbbLHsbbbBsssssolsbbbLssbsso.....",
+    ".......osbbbbssssso.....olbbllbsbbLbbsooooosssobsbsbLlsssbso....",
+    ".......ossssssssso.....ooblblbbsbLHboobbbbsoosoosssLssssssso....",
+    ".......oblbbssLsso....olbollbbsssLsoblhhlbblsoo.olbLsbbsssso....",
+    ".......obssbssLsso....oblolbssssssohbhhlhblbsbo.obbbsblsssso....",
+    ".......ossbbsLssso...oll111111111olhbhhhllbbsbbo.obbsbbsssso....",
+    "........obbbsLssso...olll13333333olhbhlllbbbsbso.ollbbbsssso....",
+    "........osssssssso...osss1444434obbbbbbbssssssss4545454543so....",
+    "........obbblbsssso..olbs1333233olhlhhllsbbbssbs4444444432so....",
+    "........ollllssssso..ollbb122222ohllllbbsbbssbss3322222222so....",
+    "........obllsssssso..ollbb111111olbbllbbsbbsssss4322222222o.....",
+    "........obbssssssso..obbsbbbssssobblbbbbsbssssss3222222222o.....",
+    "........osssoooooso..osssssssssssobsssssLsssssssobbbbssssso.....",
+    "........ossobbbbsoo..obbbbbbsssssobbsbbblLsbssssolhlbooosso.....",
+    ".........oolbllssso..olllblbsssssobssblbbHbsssssobboohlbooo.....",
+    ".........oolblbbsso..olblllbssssssolbblll1L1ssssobohbhlblbo.....",
+    ".........ollbbbsssso.obbblbsssssssolsll11L5311sbbohollolboso....",
+    "..........ossssssso..osssssssssssoossb144443431ssobbbbbsssso....",
+    "..........ossssssso..ollbssbssssso.oh13333332221sohlhlbsssso....",
+    "...........ossssso...obbsbbbssssso.ol15444332221solsbsssssso....",
+    "............ooooo....obssbbbssssso.ol13322222221sobsssssssso....",
+    ".....................osbsbbbssssso.obb122222221ssoossssssso.....",
+    "......................osssssssssso..oss1132211ssso.oosssoo......",
+    "......................ollbbbssssso..obLls111ssssso...ooo........",
+    "......................obbblbssssso...olHblbbssssso..............",
+    "......................oooooooooooooo.oooLooooooooooo............",
+    "......................olbllbbblblbbbo.ohlhllblllllhbo...........",
+    "......................ossssssssssssso.obssssssssssssso..........",
+    "......................obsssssssssssssoossssssssssssssso.........",
+    "......................oooooooooooooooooooooooooooooooooo........",
+    "........................ooooooooo.......ooooooooo...............",
+];
+
+const DEMON: [&str; BIG] = [
+    ".......................OOO..............OOOOOOOOO...............",
+    "............O.........OBBSOOOOOO........OLLBSOOOBO..............",
+    "...........OLOO.......OOOOOLBBBO.......OLBSOO...OO..............",
+    ".....66666OLBLBO.....OO....OOOBBO......OLSO.......O.............",
+    ".....699444OBBSBO...OO........OLBO....OLBSO.....................",
+    "....6994444OBBBBBO..O.........OBBO....OLSO......................",
+    "....69442424OBSBBBO............OBBO..OLLSO..........r...........",
+    "...6949244242OBBBBBO...........OBBBO.oLBSO..........r...........",
+    "...44929422427OBSBBBO...........OBoooloooO..........rr..........",
+    "..4422944248278OBBBBBO..........Oohlhlllbo..........rr..........",
+    ".442298422428888OBSBBBO.........ohlhhhlobso.........rrf...rr....",
+    "46229984284288888OBBBBBO........olhhhhbsoso.........rrf..rrr....",
+    ".29788482842887888OBSBBBO......ohhhhhlssooooo.......rrfrrrrr....",
+    "5687884288428888877OBBBBBO.....ollhllsssseep....r...rrffrrrr..r.",
+    ".5668482874288888788OBSBBBO....osbbssssooooooop.rrrrrrffrrrr.rr.",
+    "....64278742788888888OBBLSO.....olsssssohllllbp.rrrfffffffffrrr.",
+    "....462878428887888888OLSBBO....ossssssolhllbso.rrrfffyyffffrrr.",
+    "....42.668428888887888OBBLBBO....osssssolbsssso..rrfffyyyfffrrr.",
+    "...4.2...64288888888877OLSBSO.....ooosoooootsto..rrfffyyyyffrrr.",
+    "...42.....4298988888878OBBBSoooooohhhooohlbooof..rrffyyyyyffrrr.",
+    "..442....642998878888888OLSBohlllolhlsohhlblso.y.rrrrryyyyrrrrr.",
+    "..422...6942998888878888OBBBolhlbolbbohhhlbsso.....OHLrrrrrrr...",
+    ".442...694929888888888788OSoollhbosssolllhsssbo....OLLLSSO......",
+    ".422..69942988788888888887Ooollbllossosblbssbsbo..oOBSSSSO......",
+    "442..689942888888788888887ololbbbhhoooolsssbsssboohhOOSOO.......",
+    "422.6999942888888888788888obolllllhbbbosssssbsbsllhhbsOo........",
+    "42.6999994287888888888878ollolhhhhbbbbhoossssbsblhlbssso........",
+    "2269899884288887888888888ollolsshhbbbbbhhosssslblbsssso.........",
+    "568888778428888888788888olllolbsssbbbsssssossssbssssso..........",
+    ".56687887428888888888788oblbollblsssssbssssosssssssso...........",
+    "....6687742887888888888ollbolhhhbbbsbbssssssosssssso............",
+    "......66842888887888888oblbsolllsblsbbssssssoossssso............",
+    "........64288888888788olllssolbsbbbsbbssssso..ooooo.............",
+    ".........4278998877777oblsssobssssssssssssso....................",
+    ".........4269977777777obssssosblbbbsbbssssso....................",
+    "........4.269977777777osssssoolbbblsbsssssso....................",
+    "........42.688777776666obbssoolllllsoooooso.....................",
+    "........42.68777766....oblsssolssssohlllboo.....................",
+    "........426987766......obssssobbblohhhlssbo.....................",
+    "........4268766........ossbssosslohhhhlsbsbo....................",
+    "........42666...........obbssoolbolhhhlbssso....................",
+    "........426.............obsssoossolhhhlsssso....................",
+    ".........5..............obsbsoobsollhhssssso....................",
+    "..........5............oosbsssooohhlllssssso....................",
+    ".....................oohlosssossolhhlssssso.....................",
+    "....................ohlhhoosoossobbllssssso.....................",
+    "...................ohhllsolobsssollllsssso......................",
+    ".................oohhbsssobllsssolhhlsssso......................",
+    "................ohllsssoolllbsssollhsssso.......................",
+    "...............ohlbssoo.obllsssohhllsssso.......................",
+    "..............ohlssso...obsbsssolllbssso........................",
+    "..OOOOO......ohbbsoo....ossssssosblsssso........................",
+    "..OLLBO.....ohbsso.......ossssssolsssssbo.......................",
+    "..OLLSO...oohbsoo........oosssssossssbbso.......................",
+    "..OLSSOooolbsso............osssssosssbssso......................",
+    "..OBSSOlbsoooo..............osssssosssssso......................",
+    "..OOBSOooo...................osOOOOosslsso......................",
+    "....OSO.......................oOHLHBoOOOOso.....................",
+    ".....OO........................OLLBSoOLLBOOOO...................",
+    "...............................OBSSSOOLBSLLLBO..................",
+    "...............................OOOOOOOBSSSSSSSO.................",
+    ".....................................OOOOOOOOOO.................",
+    ".............................................t.t................",
+    "................................................................",
+];
+
+const FORGOTTEN_GIANT: [&str; BIG] = [
+    "...............................6666666..........................",
+    ".............................66098098866........................",
+    "............................6899809798896.......................",
+    "............................6809808788776.......................",
+    "............................6087877777776...........11111111111.",
+    "............................6877877777776...........15544444321.",
+    ".............................66877777ee6o...........14453333521.",
+    "..............................o666666pbso...........13315442121.",
+    "..............................oblhhloooso...........14445422221.",
+    ".............................ohooohhooooeo..........14554322221.",
+    ".............................ololohbtpstpoo.........14433222221.",
+    ".............................oollsossssohlbo........13224332221.",
+    "..............................oososssssobsso........135444325221",
+    "..............................oooossssssooo..........1143332121.",
+    "..............................obsbssssooo............1443322221.",
+    "...............................oosssoooo86.ooo.......1334422221.",
+    "..........................ooo..69ooooo987oollllb.....1433322221.",
+    "........................ooooooo609799787ohhhlllbb....1333225221.",
+    "........................oollllb697787777ohhhlllsbs....13532121..",
+    ".......................olollllh68788777ohllhhbbsss.....112221...",
+    "......................ohlolllllh6687777ollbllbsssso....132221...",
+    "......................obhollhhlhob66666ogllbbssssso....111111...",
+    ".....................olllolhlbgllooogolhobbbssssssso...1321.....",
+    "....................olhblolssbbbbbbblllbobbssssssbbso..1421.....",
+    "....................obllsolllssgsbsbsbbbsgssssssbssso..1431.....",
+    "...................ollblsolllllllssbssssllobbbbbbsssbo.1421.....",
+    "...................gbllsollhllbbgllsllllsssossssbbsbbso1321.....",
+    "..................oblbsssollbbbbbblsbbbbssssosblbbbbbso1421.....",
+    ".................ollglsssolbsbbgbbbsssbbgssssolbssbbsso1431.....",
+    ".................obllssssobbbbllbbbsbgbbsssssosbbslssbbo421.....",
+    ".................olbbgsso.ollllssgssbbbssssssoosslbssbso321.....",
+    ".................obllssso.olbglllllsssssssgso..olbbbbsso321.....",
+    ".................obgssso..obbllssssslooooosso..obsbbsssbo21.....",
+    ".................obbssso.6666666666666666666666.olbbbbbso21.....",
+    ".................obbgsso.6098098998111998098986.obblbbsso21.....",
+    ".................ossbsso.6087987891543188887976..olsbbsbbo......",
+    "..................obsgsso6877777771222177777776..osslsssso......",
+    "..................obbbsso6666666666111666666666...olbblsso......",
+    "..................ogllssobOLBBHLBLLLHHHBLHLBBSO...obbbooooo.....",
+    "..................obbbssooOBLLHBLLHHHHLLHHLBSSO....olohhllbo....",
+    "..................obbsssooOLHBBBBHHHLLBHLBSSSSO....osoohosoo....",
+    "..................obooosooOLLBHLBLLLBBLLBSSSSSO.....oollbsso....",
+    "..................ooblsoooOLLLBSSSBBBSSSSSSSSSO......olsssso....",
+    "..................obhbbsooOLLSSSSSBSSSSSSSSSSSO......obsssso....",
+    "..................osbbssooOLBBSSSSSBBSSSSSSSSSO.......ooooo.....",
+    "..................osssssooOBBBBSSSSBBSSSSSSSSSO.......1421......",
+    "...................ossso.obOBSSSSSBSBSSSSSBSSSO.......1421......",
+    "....................ooo..oblOLSSOOBBBSSSSOSSSSO.......1321......",
+    ".........................olbOBSOssOBBSSSOlOBSOo......14321......",
+    ".........................obbbOOsso.OBSSOhlbOSOo.......121.......",
+    ".........................obbbbssso..OSOllbssOso........1........",
+    ".........................olllbssso...Obssssssso.................",
+    ".........................obllsssso...olssssssso.................",
+    ".........................olbbsssso...olbssssso..................",
+    ".........................obbbssso....obsbbssso..................",
+    ".........................olblssso.....ollllsso..................",
+    ".........................oblsssso.....olllssso..................",
+    ".........................olbsssso.....olbbbsso..................",
+    ".........................obooooooo....obslooooooo...............",
+    ".........................oollllllbo....ooohlllblboo.............",
+    ".........................obbbsbsssso...olbbbsblssbso............",
+    "..........................ossssssso....ooobssssosoo.............",
+    "...........................ooooooo......ooooooooo...............",
+    "................................................................",
+];
+
+const FORGOTTEN_HYDRA: [&str; BIG] = [
+    ".............6...........ooooooooo..............................",
+    ".............666........ohhllhheelo.6...........................",
+    "..............666ooo....olhlleoopoooo6..........................",
+    ".............obblloooo..olbbeboblbsss666........................",
+    "............ohhhhlbeebo.olbssbolbsoooo666ooo....................",
+    "............olhhheoopoooobssssoooto.tohllloooo..................",
+    "............obllesolsbbbsoosssssso..obllbbbeeso.................",
+    "............ohbsssobbsooooloooooo...ohhlheoopoooop..............",
+    "............obsbssooooo.olllsLBS....ollbelolllbbso..............",
+    "............ooossssstotothbbsBSS....olssbsosssooo6..............",
+    ".6..........olboooooorroohhhsHBS....obsbbsooooo...6.............",
+    "..6.........oblbbLooooooolhbsLBS....ooobsssstot.t.666...........",
+    "..666.......osblsBSS...obbllsBSS....obloooooorroo..666ooo.......",
+    "...666ooo..olhlbsLLS...olllssLLS...ohhhbsLooooooo.ohhhhoooo.....",
+    "..ohlllooooobllbsLBS...olbbssLBS...olhhssHSS.....ohhhhlbeebo....",
+    ".obbhlbseesolbsssSSS...ollbssBSS...ollbsBBS......obbhheoopoooop.",
+    ".olhhheoopooooplssBLS..ohhhlsLBS..ohhhllLLS......olhhesohlbllso.",
+    ".olllesolllbbsobssLBS..olllbsLBS..olhhhbLBS......olbsssobssoooo.",
+    ".olbsssosssoooobssSSS..obbblsSSS..olbblsBSS......osssssoooto.t..",
+    ".obssbsoootootlbsssBHS.olllsssBHS.ollhlsHBS......ooobssssso.....",
+    ".ooosssssso.obbsbssBSS.olllssbLBSohhllbsLBS.....ohlhoooooo......",
+    ".ossoooooo..obssbbssSBSollbbbsBSSobbhhssBSS.....ollbbsBSS.......",
+    ".obbssLBS....obbbbssBSSolbblbsBSSolhhhssLBS....ohhhhssHSS.......",
+    ".obsssBSS....obsbbbssSBobbllbssBLolblhssLBS....ohhhlsHLS........",
+    ".obbsssSSS....olssbsssSBobllsssBSollssssBSS...ohbbhssBSS........",
+    ".olbbbssBBS...obbllbssBSohlblbbBSohhhbbsHBS...ohhhhsHLS.........",
+    ".obssbsssSSB..osbbsbbssBolbbbsssBollhlssLBS..ohhlhssLBS.........",
+    ".ossbssssssSBS.obsssbssSolbsblssBobbllssBSS.ohlbhlssBSS.........",
+    "..obsssbsssbBSBobbbbbbssolblhbssohhhllssLBSohhhhhssHLS..........",
+    "..osssssssbbssBLobsblbssobbllbssolhhhlssLBSohhhhlssHSS..........",
+    "...ossssssbssssSosblsssssollbsssobblbbssBSohbbhlssBBS...........",
+    "....osssssbssbbssolbsblssohllbbsohhlhhssHohhhhhbssHSS...........",
+    "....oosssssssbsbsobsbbsssollbbbsolhhhbssLolhhhbssHLS............",
+    "......osssssbbssbossbssssobsbbbsolbbbsssohlbhlsssBSS............",
+    ".......osssssssbbsolbsblsolhhllbollllsssohhhhlssHLS.............",
+    "........ossssssbssossbbssolllllsolbbllsohhhhhsssHSS.............",
+    ".........osssssssssossblsolbsbbsobllbbsobbhhbssBBS..............",
+    "..........osssssssbolhhlsobblllbohhhhbohhhhhbssLBS..............",
+    "...........osssssssobllbssolbbbbolllbsohhhlhsssHSS..............",
+    "............ossssbsolbssssobllbbolbslsobllbbssBBS...............",
+    ".............osbbbsolbooooooooooolbllbohhllhssLBS...............",
+    "..............obbsoooohlllllllhlbooooohhhhhlssLBS...............",
+    "..............oboohlbbhhbbllsbhbsbllsoohbbhbssBSS...............",
+    "..............oohhhhbhhhhhhgghhblhlbblloohhbssHBS...............",
+    "............oohhlhhhgghhhhlbbllllbbblbblboosssLBS...............",
+    "...........ohlbbhhbbllbbhlbsllbbbbsbbbssblsossBSS...............",
+    "..........ohhhgghhhhhllhhbbllblllgglbbbllbbbosHSS...............",
+    "........ooolhhhlhhhhlblbbbbbbbbbbbbbbbllbsssoHLS................",
+    "......oobohhbooooolbssbbssbbssbbssbbsslbsssbsoSS................",
+    ".....ohlhLhhohhllbobbllbbllbbllbbllbblggssbboLSS................",
+    "....ohhhlBlohhllbbbobbbbggbbbooooobbbbbssooolooo................",
+    "...ohhbbhBobhhbblbssobssbbsoohbblboobbssolbbllbso...............",
+    "..ohhhhhhBohhhhhbbbsobblbbbohhhhbbbossssolhhhlbso...............",
+    "..olhhhbssolhhhlssssobbbbbohhhhlbbsbosssolhhhbsso...............",
+    "..olbbssssolbblsssssosssssolbbhlssbsossobbllsssbso..............",
+    "..ollsssssollhlsssssossssbollhhlsbssboHHollbssbsso..............",
+    "..olbsssssolllbssssoLBssssolsblsbssbsoLSolbbsbssso..............",
+    "..obbsssooobllsssssoBSSBBBosblsssssssoSSobssbbssso..............",
+    "..obbsso..ohhbssssoSSSHLLHLolbsbbssssoSsoosblbssbbo.............",
+    "...obbso..olbbssssoSSSSSSSSobbbbbssssosso.olbbbssso.............",
+    "...oosso..obssboooooo.SSSSSSosbbsooooooo..obsboooooo............",
+    ".....oobo..oboohllhsoo.......obbohlllllso..olohllllbo...........",
+    ".......o....ooosssssto........obobsssssto..obosssssto...........",
+    ".............ooooooo..........oooooooooo....oooooooo............",
+];
+
+const FORGOTTEN_WYRM: [&str; BIG] = [
+    "................................................................",
+    "................................................................",
+    ".......................t........................................",
+    ".......................t.o......................................",
+    "............666666.....ooloo....................11..............",
+    "..........669998986llllohlbo.....................11.............",
+    ".......llllllllllll9ssolsssso.....................111...........",
+    ".ltllll9ssssssssssss8llobsso.......................131..........",
+    "..stssss999998888988llloosooo.............111111....11..........",
+    "....67988999888878ll9slsoosso...............11431...131.........",
+    "....g687788888888llssllsobslbo................1331..121.........",
+    "......6688878888llssllss7ollso.................1331..141........",
+    "........688888ll8ss8lss87olbsso.................1331.131........",
+    ".........6888llss78llss88obsbso..................13311331.......",
+    "..........68llss888lss8888olbso..................13331ooo.o.....",
+    "..........ll8ss888llss8788obbsso..................1ooobbboooo...",
+    ".........llss99788lss88888obblso..................ohhlhplleeo...",
+    ".......ll.ss99988llss888887olbsso.................olhhhlebbpbo..",
+    "......llss8999988lss8788888obsbso.................olbblbsooooo..",
+    ".....llss9999888llss8888788obllso................oolbbbsbohlboop",
+    "...ll.ss9999988llsss88888887olsbbo..............ohobbssssoblslbp",
+    "..llss698999888lsss788888887olssso.............ohhlobssssossssso",
+    ".llss699999788llsss888788888obblbbo............ohhhhooobsooototo",
+    "ltss6998988788lsss88888887888olsbso...........ohhhhsHHooooototot",
+    ".st6887887788llsss88888888887osbssso..........olbblsBBolssbbsso.",
+    "....666877887lsss8887888888888ollbso..........olhhlsHBooooooooo.",
+    "...g...66687l8sss8888887888887olsbsso........ohhlhsHHSS.........",
+    "..........66lsls88888888887888osbbsso........obbllsBBSS.........",
+    "...........l.s8s887888888888878olbsbbo.......olhhlsHBS..........",
+    "...........lsls99888878888818881bsb1so.1....ohhhhlsLBS..........",
+    "..........l.s8s99877788178818881obl1so.1....obhhbssBSS..........",
+    "...........sls9977777771881418141h131bo1...ohhhhlsHHSS..........",
+    "...........l9s9877777771881318131b131s141..olhllssLLSS..........",
+    "..........6ls987777166141812114ooo4221ooooobhhbbssBSS...........",
+    "..........lls8777761..121oooooohhboooohhhllhhhllsHHSS...........",
+    "..........lss7776613111oohhllllhlbllohhhhlllhhlssHLSS...........",
+    ".........lls7776..131oohbbhlsbllsblobbhhbbllbbbsBBSS............",
+    ".........lss766..14oohhhhhhhllhllhlolhhhhhhlbsssHLSS............",
+    "........lls66..g.1oglhhghhhghllglbbglhllllsssssHHSS.............",
+    "........lts...oooobbhhbohhbbhlbblbsolbssbsssssLBBSS.............",
+    ".........st..olggHlggooggooggbbggboggssbssssHHHSSS..............",
+    "...........oohhggLSggllgglbggbbggboggsbsssHHHBSSS...............",
+    "..........ogbbhhBBohgbllssbbosbbsohhBSBBBBBSSSS.................",
+    ".........ohhhhghHohhhhhlblbbbolbbohhhhBSSSSSSSS.................",
+    ".........olhhhlbBolhhhhlbbbbsobsHobbllbssssoSS..................",
+    "........olbbhssssobbhhlobbsssoBBBobsblooossoSS..................",
+    "........ollgssssollhooohooosssoHHobllohhbosoS...................",
+    ".......ohhhbsssssolohlhlllbosoHLLBolohhlbboS....................",
+    ".......obbbssssooolobbhhsssosoSSSSoobbhlssbo....................",
+    "......ohhlsssoo..obolhhhbssosoSSSSSolhhlsbso....................",
+    "......olgssso.....ohlllbssssoSSSSSSosbbsbsso....................",
+    ".....obbssso......obhlbssssosSSS..osolssbsso....................",
+    ".....ollsso.......ohhhbssssosso...ososslssso....................",
+    "....ohlsso.......ohhllsssssosso....obolbssbso...................",
+    "...ogbsso........olhbsssssosso.....osobssssso...................",
+    ".oohssoo.........ohlbssssolssso....obsolllsso...................",
+    "olbsoo...........olsssssoobssso....ossolbbsso...................",
+    ".ooo.............ossbsso.osssso.....obosbbsso...................",
+    "..................ohooooo.olsso.....obsohooooo..................",
+    "..................oohlllboobsso.....obsoohlllboo................",
+    "..................olblssssossso.....ossollbbssso................",
+    "..................oobss5t5t5to.......oooosss5t5t5t..............",
+    "....................ooooo................ooooo..................",
+    "................................................................",
+];
+
+const CAVE_SPIDER: [&str; SPRITE] = [
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    ".......o..o...o..o..............",
+    "......oboobo.oboobo.............",
+    "......obbobbooboobo.............",
+    ".....obddbddoobbobbo...o........",
+    ".....obooboobobdobbo.ooboo......",
+    ".....oboobdodbbobbboobbbbbo.....",
+    ".....odoobobobbbbbbbobbbebo.....",
+    "....obo.obobbbbbbbbbbbbbbedo....",
+    "....obo.odokbbbbbbbbbbbbbbo.....",
+    "...obdooboodbbbbbbbbbddbddo.....",
+    "...obo.obo.obbbbbbbbboodoo......",
+    "...odo.odo.odbbbbbbbdo.o........",
+    "....o...o...odddbdddo...........",
+    ".............ooodooo............",
+    "................o...............",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+];
+
+const CAVE_CRAWLER: [&str; SPRITE] = [
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+    "..........................o...o.",
+    ".........................oao.oao",
+    ".........................oaooaao",
+    ".........................oaooao.",
+    "......o....o....o....o..ooaoao..",
+    "....ooboooodooooboooodoobbbbbo..",
+    "...obbbbbdddddbbbbbdddddbbbebo..",
+    "..obbbbbdddddbbbbbdddddbbbbbbdo.",
+    "..obbbbbdddddbbbbbddddddbbbbbo..",
+    "..odbbbbdddddbbbbbddddddddbddo..",
+    "...odbbdbddddddbbdbdddddoodoo...",
+    "....okdokokdokokdokokdoko.o.....",
+    "...okkookokookkkookokookko......",
+    "...oko..oko..oko..oko..oko......",
+    "...oko..oko..oko..oko..oko......",
+    "....o....o....o....o....o.......",
+    "................................",
+    "................................",
+    "................................",
+    "................................",
+];
+
 /// RGBA pixels of a sprite drawn from `art`, one character a pixel; `.`
 /// and space are clear and unknown characters fall back to `body`.
-fn sprite(art: &[&str], origin: (usize, usize), palette: &[(char, Rgb)], body: Rgb) -> Vec<u8> {
-    let mut out = vec![0; SPRITE * SPRITE * 4];
+fn sprite(
+    art: &[&str],
+    side: usize,
+    origin: (usize, usize),
+    palette: &[(char, Rgb)],
+    body: Rgb,
+) -> Vec<u8> {
+    let mut out = vec![0; side * side * 4];
     for (y, row) in art.iter().enumerate() {
         for (x, ch) in row.chars().enumerate() {
             if ch == '.' || ch == ' ' {
                 continue;
             }
             let c = palette.iter().find(|(k, _)| *k == ch).map_or(body, |p| p.1);
-            let i = ((origin.1 + y) * SPRITE + origin.0 + x) * 4;
+            let i = ((origin.1 + y) * side + origin.0 + x) * 4;
             out[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
         }
     }
@@ -1160,6 +1842,7 @@ pub fn citizen_sprite(look: CitizenLook) -> Vec<u8> {
     let outline = [24, 20, 26];
     let mut out = sprite(
         art,
+        SPRITE,
         origin,
         &[
             ('o', outline),
@@ -1435,6 +2118,7 @@ pub fn animal_sprite(species: Species, tame: bool) -> Vec<u8> {
     };
     sprite(
         art,
+        SPRITE,
         (0, 0),
         &[
             ('o', scale(body, 0.35)),
@@ -1448,6 +2132,196 @@ pub fn animal_sprite(species: Species, tame: bool) -> Vec<u8> {
         ],
         body,
     )
+}
+
+/// Which drawing a monster gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MonsterShape {
+    CaveSpider,
+    CaveCrawler,
+    Beast(BeastKind),
+}
+
+/// A monster's picture: its drawing, and whether it is painted in the
+/// sickly purple of a forgotten beast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MonsterLook {
+    pub shape: MonsterShape,
+    pub forgotten: bool,
+}
+
+const SPIDER_BODY: Rgb = [77, 51, 89];
+const CRAWLER_BODY: Rgb = [128, 102, 64];
+/// A forgotten beast has no kind, so it takes one of these bodies.
+const FORGOTTEN_BODIES: [BeastKind; 3] = [BeastKind::Giant, BeastKind::Hydra, BeastKind::Wyrm];
+
+impl MonsterLook {
+    /// The look of a monster of `breed`. `lore_kind` is the kind of the
+    /// lore beast a megabeast is; `seed` (the monster's id) picks a forgotten
+    /// beast's body, so the same monster always looks the same.
+    pub fn of(breed: MonsterBreed, lore_kind: BeastKind, seed: u32) -> MonsterLook {
+        let (shape, forgotten) = match breed {
+            MonsterBreed::CaveSpider => (MonsterShape::CaveSpider, false),
+            MonsterBreed::CaveCrawler => (MonsterShape::CaveCrawler, false),
+            MonsterBreed::Megabeast(_) => (MonsterShape::Beast(lore_kind), false),
+            MonsterBreed::Forgotten => (
+                MonsterShape::Beast(FORGOTTEN_BODIES[seed as usize % FORGOTTEN_BODIES.len()]),
+                true,
+            ),
+            MonsterBreed::Demon => (MonsterShape::Beast(BeastKind::Demon), false),
+        };
+        MonsterLook { shape, forgotten }
+    }
+
+    /// Every look a monster can have.
+    pub fn every() -> Vec<MonsterLook> {
+        let look = |shape, forgotten| MonsterLook { shape, forgotten };
+        let mut all = vec![
+            look(MonsterShape::CaveSpider, false),
+            look(MonsterShape::CaveCrawler, false),
+            look(MonsterShape::Beast(BeastKind::Demon), false),
+        ];
+        all.extend(
+            BeastKind::ALL
+                .into_iter()
+                .map(|kind| look(MonsterShape::Beast(kind), false)),
+        );
+        all.extend(
+            FORGOTTEN_BODIES
+                .into_iter()
+                .map(|kind| look(MonsterShape::Beast(kind), true)),
+        );
+        all
+    }
+
+    /// Side of its square image: cave things are small, great beasts are
+    /// drawn at their own size.
+    pub fn side(self) -> usize {
+        match self.shape {
+            MonsterShape::Beast(_) => BIG,
+            _ => SPRITE,
+        }
+    }
+}
+
+/// Outline, shadow, base, light and highlight of one material, lit from
+/// the top left like the tree crowns.
+fn ramp(base: Rgb) -> [Rgb; 5] {
+    [
+        mix(scale(base, 0.28), [16, 10, 28], 0.35),
+        mix(scale(base, 0.58), [30, 20, 60], 0.2),
+        base,
+        mix(base, [255, 246, 220], 0.28),
+        mix(base, [255, 250, 235], 0.58),
+    ]
+}
+
+/// Body, belly or cloth, horn or beak or wood, and wing or hair, per kind.
+fn beast_materials(kind: BeastKind, forgotten: bool) -> [Rgb; 4] {
+    if forgotten {
+        return [[118, 70, 150], [146, 124, 176], [84, 50, 110], [62, 36, 84]];
+    }
+    match kind {
+        BeastKind::Wyrm => [[84, 108, 50], [226, 206, 150], [176, 138, 84], [66, 82, 56]],
+        BeastKind::Roc => [
+            [176, 122, 62],
+            [232, 208, 160],
+            [232, 178, 40],
+            [112, 70, 38],
+        ],
+        BeastKind::Hydra => [
+            [46, 142, 120],
+            [170, 214, 176],
+            [200, 190, 150],
+            [28, 84, 86],
+        ],
+        BeastKind::Giant => [[190, 146, 112], [122, 84, 52], [150, 108, 60], [70, 48, 34]],
+        BeastKind::Titan => [[128, 116, 100], [232, 170, 70], [96, 76, 52], [84, 92, 70]],
+        BeastKind::Demon => [[170, 24, 28], [44, 32, 40], [120, 60, 40], [120, 26, 50]],
+    }
+}
+
+/// The letters of a great beast's drawing: `osblh` body, `OSBLH` belly,
+/// `12345` horn, `67890` wing, and the shared eye, fire and glow.
+fn beast_palette(kind: BeastKind, forgotten: bool) -> Vec<(char, Rgb)> {
+    let mut out = Vec::new();
+    for (letters, base) in ["osblh", "OSBLH", "12345", "67890"]
+        .into_iter()
+        .zip(beast_materials(kind, forgotten))
+    {
+        out.extend(letters.chars().zip(ramp(base)));
+    }
+    let (eye, glow) = if forgotten {
+        ([190, 255, 110], [150, 255, 130])
+    } else {
+        ([250, 220, 70], [255, 176, 60])
+    };
+    out.extend([
+        ('e', eye),
+        ('p', [14, 10, 16]),
+        ('t', [240, 232, 210]),
+        ('f', [255, 150, 30]),
+        ('y', [255, 225, 90]),
+        ('r', [214, 60, 24]),
+        ('g', glow),
+    ]);
+    out
+}
+
+pub fn monster_sprite(look: MonsterLook) -> Vec<u8> {
+    let kind = match look.shape {
+        MonsterShape::CaveSpider => {
+            return sprite(
+                &CAVE_SPIDER,
+                SPRITE,
+                (0, 0),
+                &cave_palette(SPIDER_BODY),
+                SPIDER_BODY,
+            );
+        }
+        MonsterShape::CaveCrawler => {
+            return sprite(
+                &CAVE_CRAWLER,
+                SPRITE,
+                (0, 0),
+                &cave_palette(CRAWLER_BODY),
+                CRAWLER_BODY,
+            );
+        }
+        MonsterShape::Beast(kind) => kind,
+    };
+    let art = match (kind, look.forgotten) {
+        (BeastKind::Giant, true) => &FORGOTTEN_GIANT,
+        (BeastKind::Hydra, true) => &FORGOTTEN_HYDRA,
+        (_, true) => &FORGOTTEN_WYRM,
+        (BeastKind::Wyrm, _) => &WYRM,
+        (BeastKind::Giant, _) => &GIANT,
+        (BeastKind::Roc, _) => &ROC,
+        (BeastKind::Hydra, _) => &HYDRA,
+        (BeastKind::Titan, _) => &TITAN,
+        (BeastKind::Demon, _) => &DEMON,
+    };
+    sprite(
+        art,
+        BIG,
+        (0, 0),
+        &beast_palette(kind, look.forgotten),
+        [255, 0, 255],
+    )
+}
+
+fn cave_palette(body: Rgb) -> [(char, Rgb); 9] {
+    [
+        ('o', scale(body, 0.3)),
+        ('b', body),
+        ('d', scale(body, 0.72)),
+        ('k', scale(body, 0.5)),
+        ('p', [60, 20, 24]),
+        ('w', mix(body, [250, 244, 230], 0.45)),
+        ('e', [250, 230, 90]),
+        ('a', [226, 208, 170]),
+        ('f', [255, 190, 60]),
+    ]
 }
 
 #[cfg(test)]
@@ -1550,6 +2424,200 @@ mod tests {
         for species in Species::EVERY {
             assert_ne!(animal_sprite(species, false), animal_sprite(species, true));
         }
+    }
+
+    fn flat(rgba: &[u8]) -> bool {
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[3] != 0)
+            .all(|px| {
+                *px == rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .find(|p| p[3] != 0)
+                    .copied()
+                    .unwrap()
+            })
+    }
+
+    fn opaque(rgba: &[u8]) -> impl Iterator<Item = &[u8; 4]> {
+        rgba.as_chunks::<4>().0.iter().filter(|px| px[3] != 0)
+    }
+
+    fn great_beasts() -> Vec<MonsterLook> {
+        MonsterLook::every()
+            .into_iter()
+            .filter(|look| matches!(look.shape, MonsterShape::Beast(_)))
+            .collect()
+    }
+
+    /// The colour a drawing uses most.
+    fn dominant(rgba: &[u8]) -> [u8; 4] {
+        let mut counts = std::collections::HashMap::new();
+        for px in opaque(rgba) {
+            *counts.entry(*px).or_insert(0) += 1;
+        }
+        counts
+            .into_iter()
+            .max_by_key(|&(px, n)| (n, px))
+            .map(|(px, _)| px)
+            .unwrap()
+    }
+
+    #[test]
+    fn every_beast_kind_has_its_own_drawn_sprite() {
+        let kinds = [BeastKind::Demon]
+            .into_iter()
+            .chain(BeastKind::ALL)
+            .collect::<Vec<_>>();
+        let images: Vec<_> = kinds
+            .iter()
+            .map(|&kind| monster_sprite(MonsterLook::of(MonsterBreed::Megabeast(0), kind, 0)))
+            .collect();
+        for (i, image) in images.iter().enumerate() {
+            assert!(!flat(image), "{:?} is a flat blob", kinds[i]);
+            for other in &images[i + 1..] {
+                assert_ne!(image, other);
+            }
+        }
+        for art in [
+            &WYRM,
+            &GIANT,
+            &ROC,
+            &HYDRA,
+            &TITAN,
+            &DEMON,
+            &FORGOTTEN_GIANT,
+            &FORGOTTEN_HYDRA,
+            &FORGOTTEN_WYRM,
+        ] {
+            assert!(art.iter().all(|row| row.chars().count() == BIG));
+        }
+        for art in [&CAVE_SPIDER, &CAVE_CRAWLER] {
+            assert!(art.iter().all(|row| row.chars().count() == SPRITE));
+        }
+    }
+
+    #[test]
+    fn great_beast_images_are_64_square_and_cave_ones_32() {
+        for look in MonsterLook::every() {
+            let side = match look.shape {
+                MonsterShape::Beast(_) => 64,
+                _ => 32,
+            };
+            assert_eq!(look.side(), side, "{look:?}");
+            assert_eq!(monster_sprite(look).len(), side * side * 4, "{look:?}");
+        }
+    }
+
+    #[test]
+    fn every_great_beast_is_shaded_in_several_colours() {
+        for look in great_beasts() {
+            let image = monster_sprite(look);
+            let colours: std::collections::HashSet<_> = opaque(&image).collect();
+            assert!(colours.len() >= 4, "{look:?} has {} colours", colours.len());
+        }
+    }
+
+    #[test]
+    fn no_great_beast_has_a_flat_7_by_7_patch() {
+        for look in great_beasts() {
+            let image = monster_sprite(look);
+            let at = |x: usize, y: usize| image[(y * BIG + x) * 4..][..4].to_vec();
+            for y in 0..=BIG - 7 {
+                for x in 0..=BIG - 7 {
+                    let first = at(x, y);
+                    let flat = first[3] != 0
+                        && (0..7).all(|dy| (0..7).all(|dx| at(x + dx, y + dy) == first));
+                    assert!(!flat, "{look:?} has a flat patch at {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_beast_kind_has_its_own_main_colour() {
+        let looks: Vec<_> = great_beasts();
+        let main: Vec<_> = looks
+            .iter()
+            .map(|&l| dominant(&monster_sprite(l)))
+            .collect();
+        for (i, a) in looks.iter().enumerate() {
+            for (j, b) in looks.iter().enumerate().skip(i + 1) {
+                if !(a.forgotten && b.forgotten) {
+                    assert_ne!(main[i], main[j], "{a:?} and {b:?} share a main colour");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_megabeast_is_drawn_as_its_lore_kind() {
+        for kind in BeastKind::ALL {
+            let look = MonsterLook::of(MonsterBreed::Megabeast(3), kind, 9);
+            assert_eq!(look.shape, MonsterShape::Beast(kind));
+        }
+        assert_eq!(
+            MonsterLook::of(MonsterBreed::Demon, BeastKind::Wyrm, 0).shape,
+            MonsterShape::Beast(BeastKind::Demon)
+        );
+    }
+
+    #[test]
+    fn forgotten_beasts_vary_by_seed_and_keep_their_look() {
+        let image = |seed| {
+            monster_sprite(MonsterLook::of(
+                MonsterBreed::Forgotten,
+                BeastKind::Wyrm,
+                seed,
+            ))
+        };
+        let all: Vec<_> = (0..3).map(image).collect();
+        assert_ne!(all[0], all[1]);
+        assert_ne!(all[1], all[2]);
+        assert_ne!(all[0], all[2]);
+        for seed in 0..30 {
+            assert_eq!(image(seed), image(seed));
+            assert_eq!(image(seed), all[seed as usize % 3]);
+        }
+    }
+
+    #[test]
+    fn no_monster_breed_is_left_a_square() {
+        let lore = BeastKind::Giant;
+        let breeds = [
+            MonsterBreed::CaveSpider,
+            MonsterBreed::CaveCrawler,
+            MonsterBreed::Megabeast(0),
+            MonsterBreed::Forgotten,
+            MonsterBreed::Demon,
+        ];
+        let every = MonsterLook::every();
+        for breed in breeds {
+            for seed in 0..6 {
+                let look = MonsterLook::of(breed, lore, seed);
+                assert!(every.contains(&look), "{breed:?} has no baked image");
+                let image = monster_sprite(look);
+                let drawn = image
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|px| px[3] != 0)
+                    .count();
+                let side = look.side();
+                assert!(
+                    0 < drawn && drawn < side * side * 3 / 4,
+                    "{breed:?} fills its tile like a square"
+                );
+                assert!(!flat(&image));
+            }
+        }
+        assert_ne!(
+            monster_sprite(MonsterLook::of(MonsterBreed::CaveSpider, lore, 0)),
+            monster_sprite(MonsterLook::of(MonsterBreed::CaveCrawler, lore, 0))
+        );
     }
 
     #[test]

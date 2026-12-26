@@ -7,12 +7,13 @@ use super::flora::plant_pixel;
 use super::pixel::{
     DIGIT_BACK, GLYPH, OPEN_DARK, PX, SPRITE, STOCKPILE_HATCH, UNKNOWN, UNREACHABLE_BACK,
     animal_sprite, citizen_sprite, dig_color, digit_pixel, fleck, goods_color, goods_pixel,
-    gore_pixel, is_ramp_glyph, is_stair_glyph, item_pixel, material_color, mech_pixel, mix, noise,
-    piece_frame, piece_pixel, plot_pixel, scale, shade_leaf, tree_pixel, tree_shadow, zone_color,
+    gore_pixel, is_ramp_glyph, is_stair_glyph, item_pixel, material_color, mech_pixel, mix,
+    monster_sprite, noise, piece_frame, piece_pixel, plot_pixel, scale, shade_leaf, tree_pixel,
+    tree_shadow, zone_color,
 };
 use super::{
-    Around, Art, CitizenLook, Decor, Ghost, Goods, ItemLook, Mark, MechLook, PlantLook, PlotLook,
-    Rgb, TreeLook, shore_banks,
+    Around, Art, CitizenLook, Decor, Ghost, Goods, ItemLook, Mark, MechLook, MonsterLook,
+    PlantLook, PlotLook, Rgb, TreeLook, shore_banks,
 };
 use sim::{
     Furniture, Map, MaterialId, Piece, Pos, Shape, Species, Tile, Weather, ZoneKind, material,
@@ -299,6 +300,10 @@ impl Art for Baked {
 
     fn animal(&self, species: Species, tame: bool) -> Vec<u8> {
         animal_sprite(species, tame)
+    }
+
+    fn monster(&self, look: MonsterLook) -> Vec<u8> {
+        monster_sprite(look)
     }
 }
 

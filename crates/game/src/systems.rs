@@ -92,6 +92,7 @@ pub(crate) struct Looks {
     pub(crate) raiders: HashMap<CitizenLook, Handle<Image>>,
     /// Indexed by species, then tame.
     pub(crate) animals: Vec<[Handle<Image>; 2]>,
+    pub(crate) monsters: HashMap<render::MonsterLook, Handle<Image>>,
 }
 
 impl Looks {
@@ -1183,50 +1184,117 @@ pub(crate) fn sync_raiders(
     }
 }
 
-/// A monster is a plain square, bigger the tougher it is.
-pub(crate) fn monster_look(m: &sim::Monster) -> (Color, f32) {
+/// How big a monster is drawn, in tiles: bigger the tougher it is.
+pub(crate) fn monster_scale(breed: sim::MonsterBreed) -> f32 {
     use sim::MonsterBreed::*;
-    match m.breed {
-        CaveSpider => (Color::srgb(0.3, 0.2, 0.35), 0.5),
-        CaveCrawler => (Color::srgb(0.5, 0.4, 0.25), 0.6),
-        Megabeast(_) => (Color::srgb(0.75, 0.25, 0.15), 1.8),
-        Forgotten => (Color::srgb(0.55, 0.3, 0.7), 1.5),
-        Demon => (Color::srgb(0.9, 0.1, 0.1), 2.0),
+    match breed {
+        CaveSpider => 0.5,
+        CaveCrawler => 0.6,
+        Megabeast(_) => 1.8,
+        Forgotten => 1.5,
+        Demon => 2.0,
+    }
+}
+
+/// The kind of the lore beast a megabeast monster is.
+pub(crate) fn lore_kind(beasts: &[sim::Megabeast], breed: sim::MonsterBreed) -> sim::BeastKind {
+    match breed {
+        sim::MonsterBreed::Megabeast(i) => beasts
+            .get(usize::from(i))
+            .map_or(sim::BeastKind::Wyrm, |b| b.kind),
+        _ => sim::BeastKind::Wyrm,
+    }
+}
+
+pub(crate) fn monster_look(world: &World, m: &sim::Monster) -> render::MonsterLook {
+    let kind = lore_kind(&world.people().lore.beasts, m.breed);
+    render::MonsterLook::of(m.breed, kind, m.id)
+}
+
+#[cfg(test)]
+mod monster_tests {
+    use super::*;
+
+    #[test]
+    fn a_megabeast_takes_the_kind_of_its_lore_beast() {
+        let beast = |kind| sim::Megabeast {
+            name: "B".to_string(),
+            kind,
+            lair: (0, 0),
+            woke: 0,
+            kills: 0,
+            slain: None,
+            layer: 0,
+            freed: None,
+        };
+        let lore = [beast(sim::BeastKind::Roc), beast(sim::BeastKind::Titan)];
+        assert_eq!(
+            lore_kind(&lore, sim::MonsterBreed::Megabeast(0)),
+            sim::BeastKind::Roc
+        );
+        assert_eq!(
+            lore_kind(&lore, sim::MonsterBreed::Megabeast(1)),
+            sim::BeastKind::Titan
+        );
     }
 }
 
 pub(crate) fn sync_monsters(
     mut commands: Commands,
     sim: Res<Sim>,
+    looks: Res<Looks>,
     view: Res<View>,
-    mut sprites: Query<(Entity, &MonsterSprite, &mut Transform, &mut Visibility)>,
+    mut sprites: Query<(
+        Entity,
+        &MonsterSprite,
+        &mut Glide,
+        &mut Sprite,
+        &mut Transform,
+        &mut Visibility,
+    )>,
 ) {
     let world = &sim.world;
     let size = world.map().size();
+    let now = sim_time(&sim);
     let crowd = Crowd::of(world);
     let depth = Depth::new(size);
-    let place = |m: &sim::Monster| {
-        let (x, y) = render::tile_center(size, m.pos.x, m.pos.y);
+    let spot = |m: &sim::Monster| {
         let who = Who::monster(m.id);
-        let at = Vec2::new(x, y) + crowd.slot(m.pos, who).unwrap_or(Vec2::ZERO);
-        at.extend(depth.of(at.y, who))
+        let (x, y) = render::tile_center(size, m.pos.x, m.pos.y);
+        (
+            Vec2::new(x, y) + crowd.slot(m.pos, who).unwrap_or(Vec2::ZERO),
+            who,
+        )
     };
     let mut seen = Vec::new();
-    for (entity, id, mut transform, mut visibility) in &mut sprites {
+    for (entity, id, mut glide, mut sprite, mut transform, mut visibility) in &mut sprites {
         let Some(m) = world.monsters().iter().find(|m| m.id == id.0) else {
             commands.entity(entity).despawn();
             continue;
         };
         seen.push(id.0);
-        transform.translation = place(m);
+        let (to, who) = spot(m);
+        glide.follow(m.pos, to, now, MOVE_TICKS as f32);
+        let at = glide.drawn(now);
+        transform.translation = at.extend(depth.of(at.y, who));
+        sprite.flip_x = glide.facing_left;
+        sprite.color = if m.body.hurt() {
+            Color::srgb(1.0, 0.6, 0.6)
+        } else {
+            Color::WHITE
+        };
         *visibility = visible_on(m.pos.z, &view);
     }
     for m in world.monsters().iter().filter(|m| !seen.contains(&m.id)) {
-        let (color, scale) = monster_look(m);
+        let (at, who) = spot(m);
         commands.spawn((
-            Sprite::from_color(color, Vec2::splat(TILE as f32 * scale)),
-            Transform::from_translation(place(m)),
+            creature(
+                looks.monsters[&monster_look(world, m)].clone(),
+                monster_scale(m.breed),
+            ),
+            Transform::from_translation(at.extend(depth.of(at.y, who))),
             visible_on(m.pos.z, &view),
+            Glide::standing(m.pos, at),
             MonsterSprite(m.id),
         ));
     }

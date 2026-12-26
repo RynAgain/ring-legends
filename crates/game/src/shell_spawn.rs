@@ -266,10 +266,20 @@ pub(crate) fn setup(
                 .map(|tame| sprite_image(&mut images, art.sprite_px(), art.animal(s, tame)))
         })
         .collect();
+    let monsters = render::MonsterLook::every()
+        .into_iter()
+        .map(|look| {
+            (
+                look,
+                sprite_image(&mut images, look.side(), art.monster(look)),
+            )
+        })
+        .collect();
     commands.insert_resource(Looks {
         citizens,
         raiders,
         animals,
+        monsters,
     });
     commands.insert_resource(MapArt {
         art,

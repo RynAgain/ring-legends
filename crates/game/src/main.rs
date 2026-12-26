@@ -1986,6 +1986,7 @@ mod tests {
             citizens,
             raiders: HashMap::new(),
             animals: Vec::new(),
+            monsters: HashMap::new(),
         })
         .insert_resource(sim)
         .insert_resource(view)

@@ -9,7 +9,7 @@ mod item_art;
 mod pixel;
 
 pub use baked::Baked;
-pub use pixel::{BED_GHOST, dig_color, piece_color, zone_color};
+pub use pixel::{BED_GHOST, MonsterLook, dig_color, piece_color, zone_color};
 use sim::{
     CHUNK, CropKind, DigKind, Furniture, ItemKind, LifeStage, Map, MaterialId, Piece, Pos,
     Priority, Sex, Shape, Species, Tile, Weather, ZoneKind, material,
@@ -28,6 +28,7 @@ pub trait Art: Send + Sync {
     /// RGBA pixels, `sprite_px` square, transparent around the figure.
     fn citizen(&self, look: CitizenLook) -> Vec<u8>;
     fn animal(&self, species: Species, tame: bool) -> Vec<u8>;
+    fn monster(&self, look: MonsterLook) -> Vec<u8>;
 }
 
 pub use sim::Folk;
@@ -792,6 +793,9 @@ mod tests {
         fn animal(&self, _: Species, _: bool) -> Vec<u8> {
             vec![255; 4]
         }
+        fn monster(&self, _: MonsterLook) -> Vec<u8> {
+            vec![255; 4]
+        }
     }
 
     #[test]
@@ -936,6 +940,9 @@ mod tests {
             vec![255; 4]
         }
         fn animal(&self, _: Species, _: bool) -> Vec<u8> {
+            vec![255; 4]
+        }
+        fn monster(&self, _: MonsterLook) -> Vec<u8> {
             vec![255; 4]
         }
     }
