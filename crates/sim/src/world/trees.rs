@@ -219,8 +219,9 @@ impl World {
             .filter(|&p| area.contains(p))
             .collect();
         for p in hit {
+            let held = !on && self.dig_waits_on_tree(p);
             let tree = self.trees.get_mut(&p).expect("listed");
-            if tree.marked == on {
+            if tree.marked == on || held {
                 continue;
             }
             tree.marked = on;

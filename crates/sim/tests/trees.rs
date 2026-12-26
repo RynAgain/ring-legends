@@ -191,7 +191,7 @@ fn trees_need_bare_soil_under_the_sky() {
 }
 
 #[test]
-fn nothing_is_built_on_a_tree_and_digging_under_it_removes_it() {
+fn nothing_is_built_on_a_tree_and_digging_under_it_fells_it() {
     let mut w = surface(1);
     let (a, b) = (Pos::new(8, 8, Z), Pos::new(10, 8, Z));
     plant(&mut w, a, true);
@@ -213,7 +213,7 @@ fn nothing_is_built_on_a_tree_and_digging_under_it_removes_it() {
     run(&mut w, 2_000, |w| !w.trees().contains_key(&a));
     assert!(!w.trees().contains_key(&a));
     assert!(w.trees().contains_key(&b));
-    assert_eq!(on_ground(&w, material::WOOD), 0);
+    assert_eq!(on_ground(&w, material::WOOD), u32::from(TREE_WOOD));
 }
 
 #[test]
@@ -315,6 +315,36 @@ fn a_citizen_up_the_tree_is_on_the_ground_when_it_falls() {
     }
 }
 
+/// A stair or channel on a tree waits for the woodcutter, then digs (#104).
+#[test]
+fn a_dig_on_a_tree_fells_it_for_wood_and_then_goes_ahead() {
+    for (kind, left) in [
+        (DigKind::Channel, Shape::Open),
+        (DigKind::Stair, Shape::Stair),
+    ] {
+        let mut w = surface(1);
+        let at = Pos::new(8, 8, Z);
+        plant(&mut w, at, true);
+        no_spread(&mut w, at);
+        w.submit(Command::Designate {
+            area: Area::single(at),
+            order: DigOrder::new(kind),
+        });
+        let events = run(&mut w, 2_000, |w| w.jobs().is_empty());
+        let felled = events
+            .iter()
+            .position(|e| matches!(e, Event::TreeFelled { .. }))
+            .expect("the tree is felled");
+        let dug = events
+            .iter()
+            .position(|e| matches!(e, Event::TileDug { .. }))
+            .expect("the dig finishes");
+        assert!(felled < dug, "{kind:?}: felled first");
+        assert_eq!(w.map().get(at).unwrap().shape(), left);
+        assert_eq!(on_ground(&w, material::WOOD), u32::from(TREE_WOOD));
+    }
+}
+
 #[test]
 fn a_ladder_set_against_a_tree_is_no_footing_when_it_falls() {
     let mut w = surface(1);
@@ -365,4 +395,42 @@ fn nothing_is_planned_on_an_upper_level_of_a_tree() {
     });
     w.apply_pending();
     assert!(w.sites().get(&up).is_none(), "the trunk is in the way");
+}
+
+#[test]
+fn a_tree_under_a_dig_stays_marked_and_a_dig_on_a_sapling_waits_too() {
+    let mut w = surface(1);
+    let at = Pos::new(8, 8, Z);
+    plant(&mut w, at, false);
+    no_spread(&mut w, at);
+    w.submit(Command::Designate {
+        area: Area::single(at),
+        order: DigOrder::new(DigKind::Channel),
+    });
+    w.apply_pending();
+    assert!(w.trees()[&at].marked, "ordering the dig marks the tree");
+    w.submit(Command::MarkTrees {
+        area: Area::single(at),
+        on: false,
+    });
+    w.apply_pending();
+    assert!(w.trees()[&at].marked, "unmarking cannot strand the dig");
+    run(&mut w, 2_000, |w| w.jobs().is_empty());
+    assert_eq!(on_ground(&w, material::WOOD), 1);
+    assert_eq!(w.map().get(at).unwrap().shape(), Shape::Open);
+}
+
+#[test]
+fn a_dig_beside_a_tree_does_not_touch_it() {
+    let mut w = surface(1);
+    let (tree, hole) = (Pos::new(8, 8, Z), Pos::new(9, 8, Z));
+    plant(&mut w, tree, true);
+    no_spread(&mut w, tree);
+    w.submit(Command::Designate {
+        area: Area::single(hole),
+        order: DigOrder::new(DigKind::Channel),
+    });
+    run(&mut w, 500, |w| w.jobs().is_empty());
+    assert_eq!(w.map().get(hole).unwrap().shape(), Shape::Open);
+    assert!(!w.trees()[&tree].marked);
 }

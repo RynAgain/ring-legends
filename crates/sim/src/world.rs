@@ -24,6 +24,7 @@ mod colony;
 mod compost;
 mod craft;
 mod curses;
+mod digorder;
 mod diplomacy;
 mod director;
 mod engines;
@@ -248,6 +249,7 @@ use crate::{
     PartyId, PersonId, Pos, Priority, Purpose, Register, Select, SettlementId, Shape, Shelter,
     Skills, Store, Tile, TraitEffect, WorldMap, material,
 };
+use digorder::Waits;
 
 /// Ticks a citizen waits between steps.
 pub const MOVE_TICKS: u32 = 3;
@@ -787,6 +789,10 @@ pub struct World {
     /// Scratch list of the open jobs a search passed.
     #[serde(skip)]
     passed: Vec<(u8, JobId)>,
+    /// How far in each floor channel lies, `None` once a job came or went
+    /// (see digorder.rs).
+    #[serde(skip)]
+    dig_depth: Option<BTreeMap<Pos, u16>>,
     /// While work is handed out in priority rounds, the level taken now.
     #[serde(skip)]
     labor_round: Option<Priority>,
@@ -949,6 +955,7 @@ impl World {
             spawned: 0,
             regions: Vec::new(),
             passed: Vec::new(),
+            dig_depth: None,
             labor_round: None,
             migration: true,
             lost: false,
@@ -1538,6 +1545,7 @@ impl World {
         for id in ids {
             self.count_open(id, -1);
             self.orders_version += 1;
+            self.dig_depth = None;
             let job = self.jobs.get_mut(id).expect("live");
             edit(job);
             if job.blueprint
@@ -1605,6 +1613,8 @@ impl World {
         self.job_at.insert(p, job);
         self.count_open(job, 1);
         self.orders_version += 1;
+        self.dig_depth = None;
+        self.mark_tree_under_dig(p, order.kind);
         true
     }
 
@@ -1624,6 +1634,7 @@ impl World {
             };
             self.count_open(job_id, -1);
             self.orders_version += 1;
+            self.dig_depth = None;
             let job = self
                 .jobs
                 .remove(job_id)
@@ -1720,6 +1731,7 @@ impl World {
         if self.open_jobs() == 0 {
             return;
         }
+        self.ensure_dig_depth();
         let mut stock = self.free_steps();
         let lift_any = stock.iter().map(|&s| lift_of(s)).max().unwrap_or(0);
         let has_work = self.regions_with_miner_work(lift_any);
@@ -1760,17 +1772,12 @@ impl World {
                 .map_or(0, |r| lift_of(stock[r as usize]));
             let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
             let held = burrow.and_then(|b| self.burrows.get(&b));
-            let (map, reach, jobs, job_at, passed) = (
-                &self.map,
-                &self.reach,
-                &self.jobs,
-                &self.job_at,
-                &mut self.passed,
-            );
+            let (map, reach, jobs, passed) = (&self.map, &self.reach, &self.jobs, &mut self.passed);
+            let waits = Waits::new(&self.trees, &self.dig_depth, &self.job_at);
             passed.clear();
             let found = self.search.best(map, start, &mut path, good_enough, |p| {
                 let before = passed.len();
-                open_jobs_workable_from(map, reach, jobs, job_at, p, lift, passed);
+                open_jobs_workable_from(map, reach, jobs, &waits, p, lift, passed);
                 if let Some(b) = held {
                     let mut i = before;
                     while i < passed.len() {
@@ -2296,7 +2303,12 @@ impl World {
                 missing += 1;
             }
         }
-        for (_, job) in self.jobs.iter().filter(|(_, j)| j.is_open()) {
+        let waits = Waits::new(&self.trees, &self.dig_depth, &self.job_at);
+        for (_, job) in self
+            .jobs
+            .iter()
+            .filter(|(_, j)| j.is_open() && !waits.holds(j))
+        {
             if missing == 0 {
                 break;
             }
@@ -3348,7 +3360,7 @@ fn open_jobs_workable_from(
     map: &Map,
     reach: &Reach,
     jobs: &Store<Job>,
-    job_at: &BTreeMap<Pos, JobId>,
+    waits: &Waits,
     p: Pos,
     lift: u8,
     out: &mut Vec<(u8, JobId)>,
@@ -3369,16 +3381,16 @@ fn open_jobs_workable_from(
         if !map.get(target).is_some_and(Tile::designated) {
             continue;
         }
-        let Some(&job_id) = job_at.get(&target) else {
+        let Some(&job_id) = waits.job_at.get(&target) else {
             continue;
         };
         let job = jobs.get(job_id).expect("job_at points at live jobs");
-        if job.is_open() && workable_from(map, p, target, job.kind, 0) {
+        if job.is_open() && !waits.holds(job) && workable_from(map, p, target, job.kind, 0) {
             out.push((job.priority.index() as u8, job_id));
         }
     }
     if lift > 0 {
-        open_jobs_above(map, reach, jobs, job_at, p, lift, out);
+        open_jobs_above(map, reach, jobs, waits, p, lift, out);
     }
 }
 
@@ -3388,7 +3400,7 @@ fn open_jobs_above(
     map: &Map,
     reach: &Reach,
     jobs: &Store<Job>,
-    job_at: &BTreeMap<Pos, JobId>,
+    waits: &Waits,
     p: Pos,
     lift: u8,
     out: &mut Vec<(u8, JobId)>,
@@ -3403,11 +3415,11 @@ fn open_jobs_above(
                 if !map.get(target).is_some_and(Tile::designated) {
                     continue;
                 }
-                let Some(&job_id) = job_at.get(&target) else {
+                let Some(&job_id) = waits.job_at.get(&target) else {
                     continue;
                 };
                 let job = jobs.get(job_id).expect("job_at points at live jobs");
-                if job.is_open() && !grounded_in(map, reach, job, region) {
+                if job.is_open() && !waits.holds(job) && !grounded_in(map, reach, job, region) {
                     out.push((job.priority.index() as u8, job_id));
                 }
             }

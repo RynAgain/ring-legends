@@ -6,7 +6,7 @@
 //! takes it to the next job that needs one, or to a stockpile.
 
 use super::items::has_room;
-use super::{CitizenId, ItemId, ItemKind, Piece, World, open_jobs_above};
+use super::{CitizenId, ItemId, ItemKind, Piece, World, digorder::Waits, open_jobs_above};
 use crate::{Event, Labors, Pos};
 
 /// The step a worker fetches, carries or stands on.
@@ -254,12 +254,14 @@ impl World {
             return None;
         }
         let at = citizen.pos;
+        self.ensure_dig_depth();
         let mut path = std::mem::take(&mut self.scratch_path);
         let mut hits = Vec::new();
-        let (map, reach_map, jobs, job_at) = (&self.map, &self.reach, &self.jobs, &self.job_at);
+        let waits = Waits::new(&self.trees, &self.dig_depth, &self.job_at);
+        let (map, reach_map, jobs) = (&self.map, &self.reach, &self.jobs);
         let found = self.search.best(map, at, &mut path, 0, |p| {
             hits.clear();
-            open_jobs_above(map, reach_map, jobs, job_at, p, reach, &mut hits);
+            open_jobs_above(map, reach_map, jobs, &waits, p, reach, &mut hits);
             hits.iter().copied().min_by_key(|(rank, _)| *rank)
         });
         let Some((spot, (_, job_id))) = found else {

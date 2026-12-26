@@ -5,6 +5,7 @@
 //! a stockpile, or lies where they fell. With none free, the work is
 //! skipped and the citizen says why.
 
+use super::digorder::Waits;
 use super::{CitizenId, ItemId, ItemKind, World};
 use crate::{Labors, Pos};
 
@@ -56,7 +57,14 @@ impl World {
     /// Whether `kind` has work waiting for someone to take.
     fn tool_work(&self, kind: ItemKind) -> bool {
         match kind {
-            ItemKind::Pick => self.open_jobs() > 0,
+            ItemKind::Pick => {
+                let waits = Waits::new(&self.trees, &self.dig_depth, &self.job_at);
+                self.open_jobs() > 0
+                    && self
+                        .jobs
+                        .iter()
+                        .any(|(_, j)| j.is_open() && !waits.holds(j))
+            }
             _ => self.trees.values().any(|t| t.marked && t.feller.is_none()),
         }
     }
@@ -86,6 +94,7 @@ impl World {
     /// Sends idle miners and woodcutters for a tool, puts back tools whose
     /// labor is off, and notes who finds none.
     pub(super) fn assign_tools(&mut self) {
+        self.ensure_dig_depth();
         let free = TOOLS.map(|(kind, ..)| self.free_tool(kind));
         let work = TOOLS.map(|(kind, ..)| self.tool_work(kind));
         let mut dead: [Vec<u32>; 2] = Default::default();

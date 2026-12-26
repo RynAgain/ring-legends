@@ -1061,3 +1061,132 @@ fn every_rock_dug_any_way_drops_one_unit() {
     want.sort();
     assert_eq!(got, want);
 }
+
+fn miners(w: &mut World, n: i32) {
+    for i in 0..n {
+        let at = Pos::new(2 + i, 2, SURFACE);
+        w.submit(Command::SpawnCitizen { at });
+        for kind in [sim::ItemKind::Pick, sim::ItemKind::Axe] {
+            w.submit(Command::AddItem {
+                at,
+                kind,
+                material: sim::material::STONE,
+            });
+        }
+    }
+    w.apply_pending();
+}
+
+const HOME: Pos = Pos::new(2, 2, SURFACE);
+
+/// Channels `area` on the surface and returns the tiles left undug, who
+/// cannot walk home, and the order tiles were dug in.
+fn channel(n: i32, area: Area, skip: &[Pos]) -> (World, Vec<Pos>, Vec<Pos>, Vec<Pos>) {
+    let mut w = world(21);
+    miners(&mut w, n);
+    for p in area.positions().filter(|p| !skip.contains(p)) {
+        w.submit(Command::Designate {
+            area: Area::single(p),
+            order: DigOrder::new(DigKind::Channel),
+        });
+    }
+    let events = run(&mut w, 6_000);
+    let undug = area
+        .positions()
+        .filter(|p| !skip.contains(p) && shape(&w, *p) != Shape::Open)
+        .collect();
+    let stranded = w
+        .citizens()
+        .iter()
+        .filter(|(_, c)| !w.connected(c.pos, HOME))
+        .map(|(_, c)| c.pos)
+        .collect();
+    let order = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::TileDug {
+                at,
+                kind: DigKind::Channel,
+                ..
+            } => Some(*at),
+            _ => None,
+        })
+        .collect();
+    (w, undug, stranded, order)
+}
+
+/// Channelling digs the floor out from under the tiles beside it, so a
+/// 5 by 5 area used to leave every second tile standing with no floor
+/// beside it to be worked from (#104).
+#[test]
+fn a_channelled_box_is_dug_through_whatever_the_number_of_diggers() {
+    let area = Area::new(Pos::new(8, 8, SURFACE), Pos::new(12, 12, SURFACE));
+    for n in [1, 3] {
+        let (w, undug, stranded, _) = channel(n, area, &[]);
+        assert!(undug.is_empty(), "{n} miners left {undug:?}");
+        assert!(w.jobs().is_empty());
+        assert!(stranded.is_empty(), "{n} miners: {stranded:?} stranded");
+        for p in area.positions() {
+            assert_eq!(shape(&w, p.down()), Shape::Ramp);
+        }
+    }
+}
+
+#[test]
+fn a_channelled_box_is_dug_from_the_inside_out() {
+    let area = Area::new(Pos::new(8, 8, SURFACE), Pos::new(12, 12, SURFACE));
+    let ring = |p: Pos| (p.x - 8).min(12 - p.x).min(p.y - 8).min(12 - p.y);
+    for n in [1, 3] {
+        let (_, _, _, order) = channel(n, area, &[]);
+        assert_eq!(order.len(), 25);
+        for (i, &p) in order.iter().enumerate() {
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let next = p.offset(dx, dy, 0);
+                if area.contains(next) && ring(next) > ring(p) {
+                    assert!(
+                        order[..i].contains(&next),
+                        "{p:?} was dug before {next:?} with {n} miners"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pillar_left_in_a_channelled_area_does_not_stall_the_rest() {
+    let area = Area::new(Pos::new(8, 8, SURFACE), Pos::new(12, 12, SURFACE));
+    let pillar = Pos::new(10, 10, SURFACE);
+    let (w, undug, stranded, _) = channel(2, area, &[pillar]);
+    assert!(undug.is_empty(), "left {undug:?}");
+    assert_eq!(shape(&w, pillar), Shape::Floor);
+    assert!(stranded.is_empty());
+    assert!(w.connected(pillar, HOME), "the pillar can be walked off");
+}
+
+#[test]
+fn a_one_wide_corridor_is_mined_into_a_hill() {
+    let z = 5;
+    let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+    for x in 0..3 {
+        map.set(Pos::new(x, 0, z), Tile::new(material::STONE, Shape::Floor));
+    }
+    map.reveal_from([Pos::new(0, 0, z)]);
+    let mut w = World::new(map);
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(0, 0, z),
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(0, 0, z),
+        kind: sim::ItemKind::Pick,
+        material: material::STONE,
+    });
+    let corridor = Area::new(Pos::new(3, 0, z), Pos::new(10, 0, z));
+    w.submit(Command::Designate {
+        area: corridor,
+        order: DigOrder::new(DigKind::Floor),
+    });
+    run(&mut w, 3_000);
+    assert!(corridor.positions().all(|p| shape(&w, p) == Shape::Floor));
+    assert!(w.jobs().is_empty());
+}
