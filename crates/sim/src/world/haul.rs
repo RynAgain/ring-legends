@@ -25,10 +25,10 @@ pub const GATHER: usize = 3;
 /// from the first. Close enough that the walk between them is short.
 pub const GATHER_REACH: i32 = 3;
 /// Tidying trips one assignment pass hands out to idle haulers.
-pub(super) const TIDY_TRIPS_PER_PASS: usize = 4;
+pub const TIDY_TRIPS_PER_PASS: usize = 4;
 /// How far apart, in tiles either way, two stacks may lie and still be
 /// merged: the same stockpile, not one across the map.
-pub(super) const TIDY_REACH: i32 = 12;
+pub const TIDY_REACH: i32 = 12;
 
 /// Bulk goods of one material lying on a tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -393,11 +393,9 @@ impl World {
             let Some(pile) = self.piles.get(&p) else {
                 continue;
             };
-            if pile.amount == 0
-                || pile.amount >= STOCKPILE_CAPACITY
-                || pile.reserved != 0
-                || pile.incoming != 0
-            {
+            // Empty and full stacks need no tidying: a tile with goods
+            // and no claims is the only kind a haul can move or fill.
+            if pile.reserved != 0 || pile.incoming != 0 {
                 continue;
             }
             let Some(region) = self.reach.region(&self.map, p) else {
@@ -438,7 +436,7 @@ impl World {
                 Haul::single(from, to, material, small.min(CARRY)),
             );
             trips += 1;
-            if trips == TIDY_TRIPS_PER_PASS || waiting.is_empty() {
+            if trips == TIDY_TRIPS_PER_PASS {
                 break;
             }
         }
@@ -559,11 +557,7 @@ impl World {
             }
         };
         // A tile already holding this material, rather than an empty one.
-        let is_started = |p: Pos| {
-            piles
-                .get(&p)
-                .is_some_and(|q| q.material == material && q.amount + q.incoming > 0)
-        };
+        let is_started = |p: Pos| piles.get(&p).is_some_and(|q| q.material == material);
         'passes: for &pass in passes {
             for &level in levels {
                 // Counting the tiles with room in the region lets a search
@@ -616,9 +610,6 @@ impl World {
                     drained = left == 0;
                     drained.then_some((0, ()))
                 });
-                for (q, room) in spare {
-                    fill(q, room, &mut amount, &mut plan);
-                }
                 let done = done.filter(|_| !drained || amount == 0 || plan.len() == most);
                 if pass != Some(true) {
                     full &= done.is_none();

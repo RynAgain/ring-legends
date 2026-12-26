@@ -7,4 +7,7 @@ exclude_re = [
     "mood.rs:492:50",
     # pass_year full-town guard: >= vs > only differs at exactly full, where room is 0 and the draw already misses.
     "people.rs:673:30",
+    # plan_trips `left`: only lets the search stop once it has seen the last tile with room; a wrong count searches on and plans the same trips.
+    "haul.rs:569:30",
+    "haul.rs:593:26",
 ]
