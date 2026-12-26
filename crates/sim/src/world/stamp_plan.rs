@@ -408,3 +408,62 @@ impl World {
         plan.roofs = roofs.into_iter().collect();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::mechanism::Mech;
+    use crate::world::testkit::{self, Z};
+
+    type Put = fn(&mut World, Pos);
+
+    #[test]
+    fn a_tile_is_occupied_by_anything_built_planned_grown_or_farmed_on_it() {
+        let p = Pos::new(10, 8, Z);
+        assert!(!testkit::hall().occupied(p), "bare floor");
+        let puts: [(&str, Put); 6] = [
+            ("furniture", |w, p| {
+                w.furniture.insert(p, Furniture::Bed);
+            }),
+            ("mechanism", |w, p| {
+                w.mechs.insert(p, Mech::PlumbPipe);
+            }),
+            ("site", |w, p| {
+                w.sites.insert(
+                    p,
+                    crate::world::build::Site {
+                        piece: Piece::Floor,
+                        delivered: Default::default(),
+                        builder: None,
+                        progress: 0,
+                        item: None,
+                        material: None,
+                        lead: Default::default(),
+                    },
+                );
+            }),
+            ("planned site", |w, p| {
+                w.planned_sites.insert(p, vec![Piece::Floor]);
+            }),
+            ("tree", |w, p| {
+                w.trees.insert(
+                    p,
+                    crate::world::trees::Tree {
+                        growth: 0,
+                        marked: false,
+                        feller: None,
+                    },
+                );
+            }),
+            ("farm", |w, p| {
+                w.farms.insert(p, Default::default());
+            }),
+        ];
+        for (what, put) in puts {
+            let mut w = testkit::hall();
+            put(&mut w, p);
+            assert!(w.occupied(p), "{what}");
+            assert!(!w.occupied(p.offset(3, 0, 0)), "{what}: only that tile");
+        }
+    }
+}

@@ -440,7 +440,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, Map};
+    use crate::{Command, DigKind, Map};
 
     const GROUND: i32 = 5;
     const AT: Pos = Pos::new(3, 3, GROUND);
@@ -530,5 +530,125 @@ mod tests {
                 TreePart::Crown
             ]
         );
+    }
+
+    #[test]
+    fn felling_a_tree_changes_the_goods_and_leaves_its_wood() {
+        let mut w = planted(false);
+        w.submit(Command::SpawnCitizen { at: AT });
+        w.apply_pending();
+        let cid = w
+            .citizens
+            .iter()
+            .next()
+            .map(|(id, _)| id)
+            .expect("a citizen");
+        let tree = w.trees.get_mut(&AT).expect("tree");
+        tree.marked = true;
+        tree.feller = Some(cid);
+        w.citizens.get_mut(cid).unwrap().fell = Some(Fell {
+            tree: AT,
+            progress: 0,
+        });
+        let before = w.goods_version;
+        for _ in 0..1000 {
+            if w.citizens.get(cid).unwrap().fell.is_none() {
+                break;
+            }
+            w.work_fell(cid);
+        }
+        assert!(w.trees.is_empty(), "felled");
+        assert_eq!(w.goods_version, before + 2, "the tree and its wood");
+        assert!(w.trees_consistent().is_ok());
+    }
+
+    #[test]
+    fn ordering_a_stair_or_channel_marks_the_tree_under_it_once() {
+        for kind in [DigKind::Stair, DigKind::Channel] {
+            let mut w = planted(true);
+            let version = w.trees_version();
+            w.mark_tree_under_dig(AT, kind);
+            assert!(w.trees[&AT].marked);
+            assert_eq!(w.trees_version(), version + 1, "{kind:?}");
+            w.mark_tree_under_dig(AT, kind);
+            assert_eq!(w.trees_version(), version + 1, "already marked");
+        }
+        let mut w = planted(true);
+        w.mark_tree_under_dig(AT, DigKind::Floor);
+        assert!(!w.trees[&AT].marked, "a floor dig leaves it");
+    }
+
+    fn site() -> crate::world::build::Site {
+        crate::world::build::Site {
+            piece: crate::Piece::Floor,
+            delivered: Default::default(),
+            builder: None,
+            progress: 0,
+            item: None,
+            material: None,
+            lead: Default::default(),
+        }
+    }
+
+    type Break = fn(&mut World);
+
+    #[test]
+    fn trees_are_consistent_only_bare_on_soil_with_a_matching_feller() {
+        assert_eq!(planted(true).trees_consistent(), Ok(()));
+        assert_eq!(planted(false).trees_consistent(), Ok(()));
+        let broken: [(&str, Break); 8] = [
+            ("furniture", |w| {
+                w.furniture.insert(AT, crate::Furniture::Bed);
+            }),
+            ("site", |w| {
+                w.sites.insert(AT, site());
+            }),
+            ("mechanism", |w| {
+                w.mechs.insert(AT, crate::world::mechanism::Mech::PlumbPipe);
+            }),
+            ("rock", |w| {
+                w.map
+                    .set(AT, crate::Tile::new(material::STONE, Shape::Floor));
+            }),
+            ("overgrown", |w| {
+                w.trees.get_mut(&AT).unwrap().growth = GROWN_AT + 1;
+            }),
+            ("feller on an unmarked tree", |w| {
+                let cid = w.add_citizen(AT, None);
+                w.trees.get_mut(&AT).unwrap().feller = Some(cid);
+                w.citizens.get_mut(cid).unwrap().fell = Some(Fell {
+                    tree: AT,
+                    progress: 0,
+                });
+            }),
+            ("feller who is not felling", |w| {
+                let cid = w.add_citizen(AT, None);
+                let tree = w.trees.get_mut(&AT).unwrap();
+                tree.marked = true;
+                tree.feller = Some(cid);
+            }),
+            ("felling a tree that is not theirs", |w| {
+                let cid = w.add_citizen(AT, None);
+                w.citizens.get_mut(cid).unwrap().fell = Some(Fell {
+                    tree: AT,
+                    progress: 0,
+                });
+            }),
+        ];
+        for (what, spoil) in broken {
+            let mut w = planted(true);
+            spoil(&mut w);
+            assert_eq!(w.trees_consistent(), Err(AT), "{what}");
+        }
+        let mut w = planted(true);
+        let cid = w.add_citizen(AT, None);
+        let tree = w.trees.get_mut(&AT).unwrap();
+        tree.marked = true;
+        tree.feller = Some(cid);
+        w.citizens.get_mut(cid).unwrap().fell = Some(Fell {
+            tree: AT,
+            progress: 0,
+        });
+        assert_eq!(w.trees_consistent(), Ok(()), "a feller at work");
     }
 }

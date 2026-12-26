@@ -338,6 +338,17 @@ mod tests {
     }
 
     #[test]
+    fn the_first_year_is_the_grace_year_and_no_more() {
+        let mut w = colony();
+        for (tick, grace) in [(0, true), (YEAR_TICKS - 1, true), (YEAR_TICKS, false)] {
+            w.tick = tick;
+            assert_eq!(w.in_grace_year(), grace, "tick {tick}");
+        }
+        w.tick = YEAR_TICKS + 1;
+        assert!(!w.in_grace_year());
+    }
+
+    #[test]
     fn a_new_colony_starts_with_the_starting_budget_and_standard_difficulty() {
         let w = colony();
         assert_eq!(w.threat_budget(), BUDGET_START);

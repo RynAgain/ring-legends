@@ -577,7 +577,8 @@ mod tests {
     use super::*;
     use crate::world::fight::tests::{M, Z, scene};
     use crate::world::mechanism::{Mech, TRAP_RESET};
-    use crate::{Area, Command, MechKind, Shape, Tile, material};
+    use crate::world::testkit;
+    use crate::{Area, Command, MechKind, Shape, Tile, YEAR_TICKS, material};
 
     const FACTION: crate::FactionId = 0;
 
@@ -870,5 +871,55 @@ mod tests {
         let mut c = lane(false);
         c.band_hurt_at(77, &[trap_at()]);
         assert_ne!(c.state_hash(), b.state_hash());
+    }
+
+    /// Whether a raid is out after `send_raid` on any of the ticks, which
+    /// each seed the odds differently.
+    fn raid_sent_on(w: &mut World, ticks: impl Iterator<Item = u64>) -> Option<u64> {
+        for tick in ticks {
+            w.tick = tick;
+            w.send_raid();
+            if w.raid_out() {
+                return Some(tick);
+            }
+        }
+        None
+    }
+
+    fn raiding_world() -> World {
+        let mut w = testkit::hostile_colony(RAID_STANDING - 30, 8);
+        w.set_threat_budget_for_tests(10_000);
+        w
+    }
+
+    #[test]
+    fn a_raid_is_sent_only_after_the_first_year_to_a_colony_that_stands_with_none_out() {
+        let after = YEAR_TICKS..YEAR_TICKS + 4000;
+        let tick = raid_sent_on(&mut raiding_world(), after.clone()).expect("a raid comes");
+        let mut w = raiding_world();
+        assert!(raid_sent_on(&mut w, 0..4000).is_none(), "grace year");
+        let mut w = raiding_world();
+        w.lost = true;
+        assert!(raid_sent_on(&mut w, tick..tick + 1).is_none(), "lost");
+        let mut w = raiding_world();
+        let folk: Vec<_> = w.citizens.iter().map(|(id, _)| id).collect();
+        for id in folk {
+            w.citizens.remove(id);
+        }
+        assert!(
+            raid_sent_on(&mut w, tick..tick + 1).is_none(),
+            "no one left"
+        );
+        let mut w = raiding_world();
+        let from = w.raid_sources()[0];
+        assert!(w.send_raid_for_tests(from));
+        let parties = w.world_map.parties.len();
+        let bands = w.bands.len();
+        for t in after {
+            w.tick = t;
+            w.send_raid();
+        }
+        assert_eq!(w.world_map.parties.len(), parties, "one raid at a time");
+        assert_eq!(w.bands.len(), bands);
     }
 }

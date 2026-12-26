@@ -3724,4 +3724,99 @@ mod tests {
         kit::take_off(&mut w, id, item);
         assert_eq!(cooldown(&mut w), plain);
     }
+
+    fn dig_at(w: &mut World, p: Pos, kind: DigKind, wall: bool) -> JobId {
+        if wall {
+            w.map.set(p, Tile::new(material::STONE, Shape::Wall));
+            w.reach.rebuild(&w.map);
+        }
+        w.submit(Command::Designate {
+            area: Area::single(p),
+            order: DigOrder::new(kind),
+        });
+        w.apply_pending();
+        w.ensure_dig_depth();
+        w.job_at[&p]
+    }
+
+    fn jobs_above(w: &World, p: Pos, lift: u8) -> Vec<JobId> {
+        let waits = Waits::new(&w.trees, &w.dig_depth, &w.job_at);
+        let mut out = Vec::new();
+        open_jobs_above(&w.map, &w.reach, &w.jobs, &waits, p, lift, &mut out);
+        out.into_iter().map(|(_, id)| id).collect()
+    }
+
+    #[test]
+    fn a_job_a_level_up_is_offered_only_while_it_is_open() {
+        let mut w = testkit::hall();
+        let miner = testkit::citizen(&mut w, 3, 3);
+        let p = Pos::new(10, 8, Z);
+        let job = dig_at(&mut w, p.up(), DigKind::Floor, true);
+        assert_eq!(jobs_above(&w, p, 1), [job]);
+        w.jobs.get_mut(job).unwrap().worker = Some(miner);
+        assert!(jobs_above(&w, p, 1).is_empty(), "someone is on it");
+    }
+
+    /// Channels over the 3 by 3 floor tiles round `middle`: the middle one
+    /// is deepest in, so the four beside it wait for it.
+    fn channel_block(w: &mut World, middle: Pos) -> Vec<(Pos, JobId)> {
+        let mut jobs = Vec::new();
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let p = middle.offset(dx, dy, 0);
+                jobs.push((p, dig_at(w, p, DigKind::Channel, false)));
+            }
+        }
+        jobs
+    }
+
+    #[test]
+    fn channels_that_wait_on_a_deeper_one_are_not_offered_a_level_up() {
+        let mut w = testkit::hall();
+        let p = Pos::new(10, 8, Z);
+        let jobs = channel_block(&mut w, p.up());
+        let waits = Waits::new(&w.trees, &w.dig_depth, &w.job_at);
+        let (held, free): (Vec<_>, Vec<_>) = jobs
+            .iter()
+            .map(|&(_, id)| id)
+            .partition(|&id| waits.holds(w.jobs.get(id).unwrap()));
+        assert_eq!((held.len(), free.len()), (4, 5), "the sides wait");
+        let mut offered = jobs_above(&w, p, 1);
+        offered.sort();
+        let mut free = free;
+        free.sort();
+        assert_eq!(offered, free);
+    }
+
+    fn miner_regions(w: &World, miner: CitizenId) -> bool {
+        let set = w.regions_with_miner_work(0);
+        let at = w.citizens.get(miner).unwrap().pos;
+        set[w.reach.region(&w.map, at).unwrap() as usize]
+    }
+
+    #[test]
+    fn an_idle_miners_region_has_work_only_in_open_jobs_that_are_not_held() {
+        let mut w = testkit::hall();
+        let miner = testkit::citizen(&mut w, 3, 3);
+        assert!(!miner_regions(&w, miner), "no jobs");
+        let job = dig_at(&mut w, Pos::new(10, 8, Z), DigKind::Floor, true);
+        assert!(miner_regions(&w, miner), "an open job");
+        w.jobs.get_mut(job).unwrap().worker = Some(miner);
+        assert!(!miner_regions(&w, miner), "taken");
+
+        let mut w = testkit::hall();
+        let miner = testkit::citizen(&mut w, 3, 3);
+        let jobs = channel_block(&mut w, Pos::new(10, 8, Z));
+        assert!(miner_regions(&w, miner), "the middle is open");
+        let waits = Waits::new(&w.trees, &w.dig_depth, &w.job_at);
+        let free: Vec<JobId> = jobs
+            .iter()
+            .map(|&(_, id)| id)
+            .filter(|&id| !waits.holds(w.jobs.get(id).unwrap()))
+            .collect();
+        for id in free {
+            w.jobs.get_mut(id).unwrap().worker = Some(miner);
+        }
+        assert!(!miner_regions(&w, miner), "the sides wait on the middle");
+    }
 }

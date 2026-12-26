@@ -1001,7 +1001,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::world::testkit::{self, Z};
-    use crate::{BodyPart, Command, Species, Wound};
+    use crate::{BodyPart, Command, Shape, Species, Tile, Wound, YEAR_TICKS};
 
     /// A hall with `n` citizens in a knot, the first the one to watch, and
     /// a foe of `size` in sight of them all.
@@ -1384,5 +1384,238 @@ mod tests {
         w.monsters_think();
         assert!(w.sees(Pos::new(8, 3, Z), Pos::new(3, 3, Z)));
         assert!(w.monsters.list[0].path.is_empty());
+    }
+
+    fn fnv_of(m: &Monsters) -> u64 {
+        let mut h = crate::world::Fnv::new();
+        m.hash_into(&mut h);
+        h.finish()
+    }
+
+    #[test]
+    fn what_the_monsters_hold_goes_into_the_state_hash() {
+        let (mut w, _) = knot(1);
+        let none = fnv_of(&w.monsters);
+        assert_ne!(none, crate::world::Fnv::new().finish(), "counts go in");
+        beast(&mut w, 30);
+        let one = fnv_of(&w.monsters);
+        assert_ne!(one, none, "a monster");
+        w.monsters.held.push(Held::Forgotten);
+        assert_ne!(fnv_of(&w.monsters), one, "a held threat");
+    }
+
+    /// A megabeast of the lore bound in cavern layer 2, three cells from
+    /// the site.
+    fn bound_beast(w: &mut World) {
+        let (_, _, sz) = w.map.size();
+        w.map.set(
+            Pos::new(0, 0, sz - 1),
+            Tile::new(material::STONE, Shape::Floor),
+        );
+        let site = w.world_map.site;
+        w.people.lore.beasts = vec![crate::beast::Megabeast {
+            name: "Bound".to_string(),
+            kind: BeastKind::Giant,
+            lair: (site.0 + 3, site.1),
+            woke: 5,
+            kills: 0,
+            slain: None,
+            layer: 2,
+            freed: None,
+        }];
+    }
+
+    #[test]
+    fn a_cavern_opened_in_the_first_year_holds_its_wakings_and_frees_the_bound_beast() {
+        let (mut w, _) = knot(1);
+        bound_beast(&mut w);
+        let at = Pos::new(5, 5, Z);
+        assert!(w.in_grace_year());
+        w.cavern_opened(1, at);
+        assert_eq!(
+            w.monsters.held,
+            [Held::Fauna(1, at), Held::Forgotten, Held::Beast(0)]
+        );
+        assert!(w.monsters.list.is_empty(), "nothing wakes yet");
+        assert_eq!(w.people.lore.beasts[0].freed, Some(w.people.year));
+    }
+
+    #[test]
+    fn a_beast_that_comes_in_the_first_year_is_held_once() {
+        let (mut w, _) = knot(1);
+        bound_beast(&mut w);
+        w.beast_comes(0);
+        w.beast_comes(0);
+        assert_eq!(w.monsters.held, [Held::Beast(0)]);
+        assert!(w.monsters.list.is_empty());
+    }
+
+    #[test]
+    fn a_beast_comes_to_the_colony_once_the_first_year_is_out() {
+        let (mut w, _) = knot(1);
+        bound_beast(&mut w);
+        w.tick = YEAR_TICKS;
+        w.set_threat_budget_for_tests(10_000);
+        w.beast_comes(0);
+        assert!(w.monsters.held.is_empty());
+        assert_eq!(w.monsters.list.len(), 1, "it came");
+        assert!(
+            w.events()
+                .iter()
+                .any(|e| matches!(e, Event::BeastComes { .. }))
+        );
+    }
+
+    #[test]
+    fn the_held_threats_come_out_with_the_first_year() {
+        let (mut w, _) = knot(1);
+        bound_beast(&mut w);
+        let at = Pos::new(5, 5, Z);
+        w.monsters.held = vec![Held::Beast(0), Held::Demon(at)];
+        w.tick = YEAR_TICKS;
+        w.set_threat_budget_for_tests(10_000);
+        w.release_held();
+        assert!(w.monsters.held.is_empty());
+        assert!(w.monsters.deep_broken, "the demon woke");
+        assert_eq!(w.monsters.list.len(), 2, "the beast and the demon");
+    }
+
+    fn deep_world() -> (World, Pos) {
+        let (mut w, _) = knot(1);
+        w.map.set(
+            Pos::new(5, 5, 0),
+            crate::Tile::new(material::DEEP_ROCK, crate::Shape::Wall),
+        );
+        (w, Pos::new(5, 5, 1))
+    }
+
+    #[test]
+    fn breaking_the_deep_in_the_first_year_holds_one_demon() {
+        let (mut w, at) = deep_world();
+        w.note_deep(at);
+        w.note_deep(at);
+        assert_eq!(w.monsters.held, [Held::Demon(at)], "held, and only once");
+        assert!(!w.monsters.deep_broken && w.monsters.list.is_empty());
+    }
+
+    #[test]
+    fn breaking_the_deep_after_the_first_year_lets_the_demon_up_once() {
+        let (mut w, at) = deep_world();
+        w.tick = YEAR_TICKS;
+        w.note_deep(at);
+        assert!(w.monsters.deep_broken);
+        assert_eq!(w.monsters.list.len(), 1);
+        w.note_deep(at);
+        assert_eq!(w.monsters.list.len(), 1, "once in a world");
+    }
+
+    #[test]
+    fn a_broken_deep_lets_no_second_demon_up_though_none_is_held() {
+        let (mut w, at) = deep_world();
+        w.tick = YEAR_TICKS;
+        w.monsters.deep_broken = true;
+        w.note_deep(at);
+        assert!(w.monsters.list.is_empty());
+    }
+
+    #[test]
+    fn a_megabeast_goes_home_after_its_stay_and_the_held_come_after_the_first_year() {
+        let (mut w, _) = knot(1);
+        beast(&mut w, 30);
+        let came = w.monsters.list[0].came;
+        w.tick = came + STAY_DAYS * DAY_TICKS - 1;
+        w.monsters_day();
+        assert_eq!(w.monsters.list.len(), 1, "still staying");
+        w.tick = came + STAY_DAYS * DAY_TICKS;
+        w.monsters_day();
+        assert!(w.monsters.list.is_empty(), "it has gone home");
+        w.monsters.held = vec![Held::Demon(Pos::new(5, 5, Z))];
+        w.tick = YEAR_TICKS;
+        w.monsters_day();
+        assert!(w.monsters.held.is_empty() && w.monsters.deep_broken);
+    }
+
+    #[test]
+    fn a_cave_spider_goes_for_one_within_its_leash() {
+        let (mut w, _) = knot(1);
+        w.add_monster(Monster::cave_spider(Pos::new(8, 3, Z), 0));
+        w.monsters.list[0].lair = Pos::new(3 + LEASH - 2, 3, Z);
+        w.tick = 0;
+        let id = u64::from(w.monsters.list[0].id);
+        while !(w.tick + id).is_multiple_of(THINK) {
+            w.tick += 1;
+        }
+        w.monsters_think();
+        assert!(!w.monsters.list[0].path.is_empty(), "it comes");
+    }
+
+    #[test]
+    fn a_roaming_beast_wanders_on_a_walk_seeded_by_the_tick_and_itself() {
+        let (mut w, _) = knot(1);
+        beast(&mut w, 30);
+        let start = Pos::new(35, 12, Z);
+        w.monsters.list[0].pos = start;
+        for (tick, num) in [
+            (1000, 3),
+            (1001, 5),
+            (1002, 6),
+            (1003, 9),
+            (1004, 12),
+            (1005, 255),
+        ] {
+            w.monsters.list[0].id = num;
+            let id = u64::from(num);
+            w.tick = tick;
+            while !(w.tick + id).is_multiple_of(THINK) {
+                w.tick += 1;
+            }
+            w.monsters.list[0].path.clear();
+            let mut rng = Rng::mixed(w.tick ^ WANDER_SALT ^ id);
+            let walk = w.roam_path(&mut rng, start);
+            w.monsters_think();
+            assert_eq!(w.monsters.list[0].path, walk, "tick {}", w.tick);
+        }
+    }
+
+    #[test]
+    fn a_roam_takes_as_many_steps_as_drawn() {
+        let w = testkit::hall();
+        for seed in 0..20 {
+            let steps = Rng::mixed(seed).range_i32(ROAM.0, ROAM.1) as usize;
+            let walk = w.roam_path(&mut Rng::mixed(seed), Pos::new(20, 8, Z));
+            assert_eq!(walk.len(), steps, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn a_boxed_in_roam_turns_three_times_and_gives_up() {
+        let mut w = testkit::hall();
+        let at = Pos::new(20, 8, Z);
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                if (dx, dy) != (0, 0) {
+                    w.map.set(
+                        at.offset(dx, dy, 0),
+                        crate::Tile::new(material::STONE, crate::Shape::Wall),
+                    );
+                }
+            }
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut rng = Rng::mixed(7);
+            let walk = w.roam_path(&mut rng, at);
+            sender.send((walk, rng.next_u64())).ok();
+        });
+        let (walk, next) = receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("a walk with nowhere to go still ends");
+        assert!(walk.is_empty());
+        let mut rng = Rng::mixed(7);
+        rng.range_i32(ROAM.0, ROAM.1);
+        for _ in 0..=3 {
+            rng.range_i32(0, 8);
+        }
+        assert_eq!(next, rng.next_u64(), "one heading and three turns drawn");
     }
 }

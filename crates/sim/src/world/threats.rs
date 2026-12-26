@@ -536,3 +536,62 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::YEAR_TICKS;
+    use crate::world::testkit;
+
+    /// The tick of the first `send_threats` among `ticks`, each of which
+    /// seeds the odds differently, that sets a sneaking party out.
+    fn sent_on(w: &mut World, ticks: impl Iterator<Item = u64>) -> Option<u64> {
+        for tick in ticks {
+            w.tick = tick;
+            w.send_threats();
+            if w.raid_out() {
+                return Some(tick);
+            }
+        }
+        None
+    }
+
+    fn sneaking_world() -> World {
+        let mut w = testkit::hostile_colony(RAID_STANDING - 30, 8);
+        w.set_threat_budget_for_tests(10_000);
+        w
+    }
+
+    #[test]
+    fn a_sneak_is_sent_only_after_the_first_year_to_a_colony_that_stands_with_none_out() {
+        let after = YEAR_TICKS..YEAR_TICKS + 4000;
+        let mut w = sneaking_world();
+        let tick = sent_on(&mut w, after.clone()).expect("a sneak comes");
+        assert!(
+            w.world_map
+                .parties
+                .iter()
+                .any(|p| matches!(p.purpose, Purpose::Sneak(_)))
+        );
+        let mut w = sneaking_world();
+        assert!(sent_on(&mut w, 0..4000).is_none(), "grace year");
+        let mut w = sneaking_world();
+        w.lost = true;
+        assert!(sent_on(&mut w, tick..tick + 1).is_none(), "lost");
+        let mut w = sneaking_world();
+        let folk: Vec<_> = w.citizens.iter().map(|(id, _)| id).collect();
+        for id in folk {
+            w.citizens.remove(id);
+        }
+        assert!(sent_on(&mut w, tick..tick + 1).is_none(), "no one left");
+        let mut w = sneaking_world();
+        let from = w.raid_sources()[0];
+        assert!(w.send_raid_for_tests(from));
+        let parties = w.world_map.parties.len();
+        for t in after {
+            w.tick = t;
+            w.send_threats();
+        }
+        assert_eq!(w.world_map.parties.len(), parties, "one threat at a time");
+    }
+}

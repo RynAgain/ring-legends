@@ -10,4 +10,14 @@ exclude_re = [
     # plan_trips `left`: only lets the search stop once it has seen the last tile with room; a wrong count searches on and plans the same trips.
     "haul.rs:569:30",
     "haul.rs:593:26",
+    # open_jobs_workable_from: lift > 0 vs >= 0 only differs at lift 0, where open_jobs_above's level loop (1..=0) is empty.
+    "world.rs:3395:13",
+    # answer_strange: n > 0 vs >= 0 on trade_stock counts, which never lists a material with nothing free.
+    "artifacts.rs:409:33",
+    # tool_work: open_jobs() > 0 vs >= 0 is a fast path for the any(open) scan beside it; the count is the number of open jobs.
+    "tools.rs:64:34",
+    # TreePart::at_level: n > 2 vs n >= 2 only differs at n = 2, where l + 2 == n means l = 0, already the Base arm above.
+    "trees.rs:101:39",
+    # hash_relics: the citizen index is shifted above the 32-bit person id, so | and ^ of the two agree; & and >> are caught.
+    "artifacts.rs:573:56: replace \\| with \\^ ",
 ]

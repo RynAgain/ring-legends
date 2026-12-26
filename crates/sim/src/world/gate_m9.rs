@@ -2410,6 +2410,37 @@ mod artifacts_in_the_colony {
     }
 
     #[test]
+    fn the_material_of_an_artifact_is_that_of_its_item_in_the_colony() {
+        let (mut w, a) = world_and_artifact();
+        assert_eq!(w.artifact_material(a), None, "not in the colony");
+        let item = w
+            .bring_artifact(pos_of(&w), a, Arrival::Gift)
+            .expect("brought");
+        let made_of = w.items.get(item).unwrap().material;
+        assert_ne!(made_of, crate::MaterialId::default());
+        assert_eq!(w.artifact_material(a), Some(made_of));
+    }
+
+    #[test]
+    fn a_strange_mood_is_hashed_by_whom_it_struck_and_which_person() {
+        let (mut w, _) = world_and_artifact();
+        let ids: Vec<_> = w.citizens.iter().map(|(id, _)| id).collect();
+        let mut hash = |citizen, person| {
+            w.relics.strange = Some(super::super::artifacts::Strange {
+                citizen,
+                person,
+                work: crate::lore::Work::Sword,
+                until: 9,
+            });
+            w.state_hash()
+        };
+        let base = hash(ids[0], 3);
+        assert_ne!(hash(ids[1], 3), base, "another citizen");
+        assert_ne!(hash(ids[0], 4), base, "another person");
+        assert_eq!(hash(ids[0], 3), base);
+    }
+
+    #[test]
     fn a_fallen_raider_drops_the_artifact_it_carried() {
         let (mut w, a) = world_and_artifact();
         w.people.lore.artifacts[usize::from(a)].holder = Holder::Person(7);

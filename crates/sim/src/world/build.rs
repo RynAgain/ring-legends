@@ -1891,6 +1891,35 @@ mod tests {
         assert!(w.fits_site(p, Piece::Floor), "a swap is its own plan");
     }
 
+    #[test]
+    fn a_floor_roofs_a_tree_through_an_upper_level_but_not_over_its_base() {
+        let mut w = hall();
+        let p = Pos::new(10, 8, Z);
+        w.map.set(
+            p,
+            Tile::new(material::SOIL, Shape::Floor).with_revealed(true),
+        );
+        w.map.set(
+            p.up(),
+            Tile::new(material::STONE, Shape::Open).with_revealed(true),
+        );
+        assert!(w.fits_site(p, Piece::Floor), "bare soil");
+        w.trees.insert(
+            p,
+            crate::world::trees::Tree {
+                growth: crate::world::trees::GROWN_AT,
+                marked: false,
+                feller: None,
+            },
+        );
+        assert_eq!(w.tree_levels(p), 2);
+        assert!(!w.fits_site(p, Piece::Floor), "the base is the tree's");
+        assert!(
+            w.fits_site(p.up(), Piece::Floor),
+            "a roof through the trunk"
+        );
+    }
+
     fn put(w: &mut World, p: Pos, shape: Shape) {
         w.map
             .set(p, Tile::new(material::STONE, shape).with_revealed(true));
