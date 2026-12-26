@@ -660,7 +660,9 @@ impl World {
             && !self.furniture.contains_key(&p)
             && !self.mechs.contains_key(&p)
             && !self.sites.contains_key(&p)
-            && self.tree_base_at(p).is_none()
+            && self
+                .tree_base_at(p)
+                .is_none_or(|base| piece == Piece::Floor && base != p)
             && !self.farms.contains_key(&p)
             && !self.dug_floor_ordered(p, piece)
             && self.planned_bench_over(p).is_none()

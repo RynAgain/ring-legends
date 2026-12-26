@@ -384,20 +384,6 @@ fn a_dig_under_a_grown_tree_fells_the_whole_tree() {
 }
 
 #[test]
-fn nothing_is_planned_on_an_upper_level_of_a_tree() {
-    let mut w = surface(1);
-    let a = Pos::new(8, 8, Z);
-    plant(&mut w, a, true);
-    let up = a.offset(0, 0, 2);
-    w.submit(Command::PlanFloor {
-        area: Area::new(up, up.offset(1, 0, 0)),
-        material: None,
-    });
-    w.apply_pending();
-    assert!(w.sites().get(&up).is_none(), "the trunk is in the way");
-}
-
-#[test]
 fn a_tree_under_a_dig_stays_marked_and_a_dig_on_a_sapling_waits_too() {
     let mut w = surface(1);
     let at = Pos::new(8, 8, Z);
