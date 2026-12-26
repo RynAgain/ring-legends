@@ -1316,4 +1316,19 @@ mod tests {
             *path.iter().min_by_key(|p| distance(**p, home)).unwrap()
         );
     }
+
+    #[test]
+    fn a_cave_spider_does_not_go_for_one_beyond_its_leash_though_in_sight() {
+        let (mut w, _) = knot(1);
+        w.add_monster(Monster::cave_spider(Pos::new(8, 3, Z), 0));
+        w.monsters.list[0].lair = Pos::new(3 + LEASH + 5, 3, Z);
+        w.tick = 0;
+        let id = u64::from(w.monsters.list[0].id);
+        while !(w.tick + id).is_multiple_of(THINK) {
+            w.tick += 1;
+        }
+        w.monsters_think();
+        assert!(w.sees(Pos::new(8, 3, Z), Pos::new(3, 3, Z)));
+        assert!(w.monsters.list[0].path.is_empty());
+    }
 }
