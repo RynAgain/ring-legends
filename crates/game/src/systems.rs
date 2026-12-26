@@ -1211,34 +1211,6 @@ pub(crate) fn monster_look(world: &World, m: &sim::Monster) -> render::MonsterLo
     render::MonsterLook::of(m.breed, kind, m.id)
 }
 
-#[cfg(test)]
-mod monster_tests {
-    use super::*;
-
-    #[test]
-    fn a_megabeast_takes_the_kind_of_its_lore_beast() {
-        let beast = |kind| sim::Megabeast {
-            name: "B".to_string(),
-            kind,
-            lair: (0, 0),
-            woke: 0,
-            kills: 0,
-            slain: None,
-            layer: 0,
-            freed: None,
-        };
-        let lore = [beast(sim::BeastKind::Roc), beast(sim::BeastKind::Titan)];
-        assert_eq!(
-            lore_kind(&lore, sim::MonsterBreed::Megabeast(0)),
-            sim::BeastKind::Roc
-        );
-        assert_eq!(
-            lore_kind(&lore, sim::MonsterBreed::Megabeast(1)),
-            sim::BeastKind::Titan
-        );
-    }
-}
-
 pub(crate) fn sync_monsters(
     mut commands: Commands,
     sim: Res<Sim>,
@@ -2161,5 +2133,33 @@ pub(crate) fn apply_ui_scale(
     }
     if scale.0 != want {
         scale.0 = want;
+    }
+}
+
+#[cfg(test)]
+mod monster_tests {
+    use super::*;
+
+    #[test]
+    fn a_megabeast_takes_the_kind_of_its_lore_beast() {
+        let beast = |kind| sim::Megabeast {
+            name: "B".to_string(),
+            kind,
+            lair: (0, 0),
+            woke: 0,
+            kills: 0,
+            slain: None,
+            layer: 0,
+            freed: None,
+        };
+        let lore = [beast(sim::BeastKind::Roc), beast(sim::BeastKind::Titan)];
+        assert_eq!(
+            lore_kind(&lore, sim::MonsterBreed::Megabeast(0)),
+            sim::BeastKind::Roc
+        );
+        assert_eq!(
+            lore_kind(&lore, sim::MonsterBreed::Megabeast(1)),
+            sim::BeastKind::Titan
+        );
     }
 }
