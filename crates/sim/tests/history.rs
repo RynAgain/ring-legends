@@ -416,6 +416,10 @@ fn treaties_are_signed_and_end_in_the_history() {
 fn a_raid_is_seen_arrives_and_leaves_in_the_history() {
     let a = atlas(3);
     let mut world = colony(&a, -50, Vec::new());
+    // The seasonal roll holds off through the first year, so a band is sent
+    // by hand before a great beast can end the colony first.
+    let sent = (0..a.settlements.len() as u16).any(|town| world.send_raid_for_tests(town));
+    assert!(sent, "some town can raid");
     let (mut seen, mut arrived, mut left) = (0, 0, 0);
     for _ in 0..80_000 {
         world.step();
