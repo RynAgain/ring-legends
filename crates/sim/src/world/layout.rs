@@ -2,7 +2,7 @@
 //! between them and a walkable path from each door to the colony. Pure: it
 //! reads the world and returns placements, and uses no Rng.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::World;
 use super::stamp_plan::outline_offsets;
@@ -160,6 +160,11 @@ pub fn fill(world: &World, area: Area, stamp: &Stamp, target: Target) -> Vec<Pla
     let mut placed: Vec<Placement> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
     let mut dug: BTreeSet<Pos> = BTreeSet::new();
+    let search = Area::new(
+        area.min().offset(-PATH_MARGIN, -PATH_MARGIN, 0),
+        area.max().offset(PATH_MARGIN, PATH_MARGIN, 0),
+    );
+    let mut joined: HashMap<i32, HashSet<Pos>> = HashMap::new();
     let taken = Taken::of(world, area);
     let (lo, hi) = (area.min(), area.max());
     for z in lo.z..=hi.z {
@@ -183,9 +188,20 @@ pub fn fill(world: &World, area: Area, stamp: &Stamp, target: Target) -> Vec<Pla
                     {
                         continue;
                     }
-                    let Some(corridor) =
-                        world.corridor_for(option, at, &blocks, &dug, area, &regions)
-                    else {
+                    let joined = joined
+                        .entry(at.z)
+                        .or_insert_with(|| world.joined_to_colony(at.z, search, &regions));
+                    let Some(corridor) = world.corridor_for(
+                        option,
+                        at,
+                        &blocks,
+                        &dug,
+                        &ColonyReach {
+                            search,
+                            regions: &regions,
+                            joined,
+                        },
+                    ) else {
                         continue;
                     };
                     dug.extend(corridor.iter().copied());
@@ -201,6 +217,14 @@ pub fn fill(world: &World, area: Area, stamp: &Stamp, target: Target) -> Vec<Pla
         }
     }
     placed
+}
+
+/// Where the colony is and what joins to it, for a corridor search.
+#[derive(Clone, Copy)]
+struct ColonyReach<'a> {
+    search: Area,
+    regions: &'a BTreeSet<u32>,
+    joined: &'a HashSet<Pos>,
 }
 
 /// Each orientation's cells as offsets with an index into the distinct
@@ -276,7 +300,7 @@ impl World {
             from.offset(-WAY_OUT_REACH, -WAY_OUT_REACH, 0),
             from.offset(WAY_OUT_REACH, WAY_OUT_REACH, 0),
         );
-        let path = self.path_to_colony(&[from], &|_| false, &dug, search, &regions);
+        let path = self.path_to_colony(&[from], &|_| false, &dug, search, &regions, None);
         for p in path.into_iter().flatten() {
             self.designate(Area::single(p), DigOrder::new(DigKind::Floor));
         }
@@ -316,9 +340,13 @@ impl World {
         at: Pos,
         blocks: &[Block],
         dug: &BTreeSet<Pos>,
-        area: Area,
-        regions: &BTreeSet<u32>,
+        colony: &ColonyReach,
     ) -> Option<Vec<Pos>> {
+        let ColonyReach {
+            search,
+            regions,
+            joined,
+        } = *colony;
         let own = Block::of(stamp, at);
         let plan = self.plan_stamp_steps(stamp, at);
         let mut doors: Vec<Pos> = plan
@@ -336,15 +364,18 @@ impl World {
                 .collect();
         }
         let blocked = |p: Pos| own.contains(p) || blocks.iter().any(|b| b.contains(p));
-        let search = Area::new(
-            area.min().offset(-PATH_MARGIN, -PATH_MARGIN, 0),
-            area.max().offset(PATH_MARGIN, PATH_MARGIN, 0),
-        );
         let mut out: Vec<Pos> = Vec::new();
         if each {
             for &door in &doors {
                 let starts = self.exits(door, &blocked);
-                out.extend(self.path_to_colony(&starts, &blocked, dug, search, regions)?);
+                out.extend(self.path_to_colony(
+                    &starts,
+                    &blocked,
+                    dug,
+                    search,
+                    regions,
+                    Some(joined),
+                )?);
             }
         } else {
             let foot: BTreeSet<Pos> = stamp.place(at).map(|(p, _)| p).collect();
@@ -353,7 +384,7 @@ impl World {
                 .iter()
                 .flat_map(|&d| self.exits(d, &outside))
                 .collect();
-            out = self.path_to_colony(&starts, &blocked, dug, search, regions)?;
+            out = self.path_to_colony(&starts, &blocked, dug, search, regions, Some(joined))?;
         }
         out.sort();
         out.dedup();
@@ -378,7 +409,13 @@ impl World {
         dug: &BTreeSet<Pos>,
         search: Area,
         regions: &BTreeSet<u32>,
+        joined: Option<&HashSet<Pos>>,
     ) -> Option<Vec<Pos>> {
+        if let Some(joined) = joined
+            && !starts.iter().any(|s| joined.contains(s))
+        {
+            return None;
+        }
         let mut best: BTreeMap<Pos, u32> = BTreeMap::new();
         let mut from: BTreeMap<Pos, Pos> = BTreeMap::new();
         let mut queue: BTreeSet<(u32, Pos)> = BTreeSet::new();
@@ -418,6 +455,44 @@ impl World {
             }
         }
         None
+    }
+
+    /// Every tile of level `z` in `search` that walkable or diggable
+    /// ground joins to the colony's walkable tiles, blocks and corridors
+    /// aside. A spot whose way out starts elsewhere has no path, which one
+    /// sweep shows for all spots; otherwise each would search the whole
+    /// level to find that out.
+    fn joined_to_colony(&self, z: i32, search: Area, regions: &BTreeSet<u32>) -> HashSet<Pos> {
+        let none = BTreeSet::new();
+        let mut seen: HashSet<Pos> = HashSet::new();
+        let mut queue: VecDeque<Pos> = VecDeque::new();
+        let (lo, hi) = (search.min(), search.max());
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let p = Pos::new(x, y, z);
+                let on_colony = self
+                    .reach
+                    .region(&self.map, p)
+                    .is_some_and(|r| regions.contains(&r));
+                if on_colony
+                    && self.map.get(p).is_some_and(|t| t.walkable())
+                    && self.step_cost(p, &none, search).is_some()
+                {
+                    seen.insert(p);
+                    queue.push_back(p);
+                }
+            }
+        }
+        while let Some(p) = queue.pop_front() {
+            for (dx, dy) in [(0, -1), (-1, 0), (1, 0), (0, 1)] {
+                let q = p.offset(dx, dy, 0);
+                if !seen.contains(&q) && self.step_cost(q, &none, search).is_some() {
+                    seen.insert(q);
+                    queue.push_back(q);
+                }
+            }
+        }
+        seen
     }
 
     /// What it costs to cross `p`: little on open floor, more where a dig
@@ -544,5 +619,56 @@ mod tests {
         }
         assert!(over_air > 0, "some outline should sit over air");
         assert!(cell_refused > 0, "some cell should be refused");
+    }
+
+    /// One sweep from the colony says which tiles can have a path, so a
+    /// spot cut off from it is refused without a search of its own, and
+    /// the search gives the same answer for every start.
+    #[test]
+    fn tiles_cut_off_from_the_colony_are_known_without_a_search() {
+        let mut w = world();
+        let island = Pos::new(28, 28, 10);
+        for y in 26..31 {
+            for x in 26..31 {
+                let shape = if (x, y) == (28, 28) {
+                    Shape::Floor
+                } else {
+                    Shape::Open
+                };
+                w.map
+                    .set(Pos::new(x, y, 10), Tile::new(material::STONE, shape));
+            }
+        }
+        w.map.reveal_from([island]);
+        let regions = w.colony_regions();
+        let search = Area::new(Pos::new(0, 0, 10), Pos::new(31, 31, 10));
+        let joined = w.joined_to_colony(10, search, &regions);
+        assert!(joined.contains(&Pos::new(5, 5, 10)), "the colony itself");
+        assert!(joined.contains(&Pos::new(8, 8, 10)), "ground beside it");
+        assert!(!joined.contains(&island), "the island has no way over");
+        let blocked = |_: Pos| false;
+        let dug = BTreeSet::new();
+        for start in [island, Pos::new(8, 8, 10), Pos::new(0, 0, 10)] {
+            let with = w.path_to_colony(&[start], &blocked, &dug, search, &regions, Some(&joined));
+            let without = w.path_to_colony(&[start], &blocked, &dug, search, &regions, None);
+            assert_eq!(with, without, "{start:?}");
+        }
+        assert_eq!(
+            w.path_to_colony(&[island], &blocked, &dug, search, &regions, None),
+            None
+        );
+        let nothing = HashSet::new();
+        assert_eq!(
+            w.path_to_colony(
+                &[Pos::new(8, 8, 10)],
+                &blocked,
+                &dug,
+                search,
+                &regions,
+                Some(&nothing)
+            ),
+            None,
+            "a start the sweep did not reach is refused before any search"
+        );
     }
 }
