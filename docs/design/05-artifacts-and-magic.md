@@ -50,7 +50,7 @@ All original, defined in defs.
 ## Casting cost
 
 - **Charge** from a ley site or a charged focus item.
-- **Strain** builds on the caster per cast and fades with rest. The UI shows the strain bar and the injury risk at the current level, so every risk is a known number.
+- **Strain** builds on the caster per cast and fades with rest. The UI shows the strain bar and the injury risk at the current level, so every risk is a known number. A strain injury is a bruise that never bleeds; a caster it kills is logged as `Death::Strained` ("ley strain"), and a beating in justice (a tantrum with nothing to smash) as `Death::Beaten` ("a beating"), not as `Bled`. Neither starts the director's recovery window, which only `Death::Slain` does. Save version 61.
 - **Corruption** comes only from dark schools and heavy strain. It is slow, visible and partly curable through Wardings.
 - Big workings (ward a whole gate, wake a ley site) are multi-day group jobs with a material bill.
 

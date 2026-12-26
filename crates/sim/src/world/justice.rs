@@ -279,7 +279,7 @@ impl World {
             return false;
         };
         self.commit_crime(CrimeKind::Assault, cid, Some(victim));
-        self.bruise_citizen(victim, HIT_DAMAGE, Death::Bled);
+        self.bruise_citizen(victim, HIT_DAMAGE, Death::Beaten);
         true
     }
 
@@ -428,6 +428,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::body::{BodyPart, Wound};
     use crate::{Area, Command, Map, Rng};
 
     const Z: i32 = 10;
@@ -514,6 +515,40 @@ mod tests {
         assert!(w.strike_nearest(t));
         assert_eq!(w.crimes[0].kind, CrimeKind::Assault);
         assert!(w.crimes[0].victim.is_some());
+    }
+
+    #[test]
+    fn a_beating_that_kills_is_logged_as_beaten_and_starts_no_recovery() {
+        let mut w = town(2);
+        let c = ids(&w);
+        for part in [
+            BodyPart::Head,
+            BodyPart::Torso,
+            BodyPart::Arm,
+            BodyPart::Leg,
+        ] {
+            for wound in [Wound::Cut, Wound::Break, Wound::Burn] {
+                w.citizens
+                    .get_mut(c[1])
+                    .unwrap()
+                    .body
+                    .hurt_part(part, wound, 1);
+            }
+        }
+        assert!(!w.citizens.get(c[1]).unwrap().body.needs_care());
+        w.events.clear();
+        assert!(w.strike_nearest(c[0]));
+        assert!(w.citizens.get(c[1]).is_none());
+        let causes: Vec<_> = w
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                Event::CitizenDied { cause, .. } => Some(*cause),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(causes, [Death::Beaten]);
+        assert_eq!(w.recovery_days_left(), 0);
     }
 
     #[test]

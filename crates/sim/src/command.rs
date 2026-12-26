@@ -994,6 +994,11 @@ pub enum Death {
     /// Rotted away: an undead body at the end of its corruption, or a
     /// body wasted by it.
     Rotted,
+    /// Beaten to death in a tantrum. A beating is not a raid, so it does
+    /// not start the director's recovery window.
+    Beaten,
+    /// Worn out by ley strain: a caster's cast went wrong.
+    Strained,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

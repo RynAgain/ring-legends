@@ -154,7 +154,7 @@ impl World {
     fn maybe_injure_caster(&mut self, cid: CitizenId, strain: u8) {
         let mut rng = Rng::mixed(self.tick ^ STRAIN_SALT ^ u64::from(cid.index()).rotate_left(21));
         if u32::from(rng.next_u64() as u8) % 100 < injury_percent(strain) {
-            self.bruise_citizen(cid, STRAIN_DAMAGE, Death::Bled);
+            self.bruise_citizen(cid, STRAIN_DAMAGE, Death::Strained);
         }
     }
 
@@ -196,5 +196,54 @@ impl World {
                     && magic::material_tier(i.material) >= 3
             })
             .count() as u16
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::body::{BodyPart, Wound};
+    use crate::{Command, Event, Map, Pos, World};
+
+    #[test]
+    fn a_strain_injury_that_kills_is_logged_as_strained_and_starts_no_recovery() {
+        let mut w = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
+        w.set_migration(false);
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(3, 3, 10),
+        });
+        w.step();
+        let cid = w.citizens.iter().map(|(id, _)| id).next().unwrap();
+        for part in [
+            BodyPart::Head,
+            BodyPart::Torso,
+            BodyPart::Arm,
+            BodyPart::Leg,
+        ] {
+            w.citizens
+                .get_mut(cid)
+                .unwrap()
+                .body
+                .hurt_part(part, Wound::Break, 5);
+        }
+        w.events.clear();
+        for tick in 0..400 {
+            w.tick = tick;
+            w.maybe_injure_caster(cid, MAX_STRAIN);
+            if w.citizens.get(cid).is_none() {
+                break;
+            }
+        }
+        assert!(w.citizens.get(cid).is_none(), "an injury landed");
+        let causes: Vec<_> = w
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                Event::CitizenDied { cause, .. } => Some(*cause),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(causes, [Death::Strained]);
+        assert_eq!(w.recovery_days_left(), 0);
     }
 }

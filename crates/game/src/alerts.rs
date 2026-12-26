@@ -740,7 +740,12 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
         Event::AutoDid { at, ref text } => (Kind::Auto, text.clone(), at),
         Event::CitizenDied { at, cause, .. } => {
             let kind = match cause {
-                Death::Slain | Death::Bled | Death::Crushed | Death::Mauled => Kind::CitizenLost,
+                Death::Slain
+                | Death::Bled
+                | Death::Beaten
+                | Death::Strained
+                | Death::Crushed
+                | Death::Mauled => Kind::CitizenLost,
                 _ => Kind::Death,
             };
             (kind, format!("Died of {}", died_of(cause)), Some(at))
@@ -1157,6 +1162,8 @@ pub fn died_of(cause: Death) -> &'static str {
         Death::Crushed => "being crushed",
         Death::Mauled => "a mauling",
         Death::Rotted => "rot",
+        Death::Beaten => "a beating",
+        Death::Strained => "ley strain",
     }
 }
 
@@ -1391,6 +1398,8 @@ mod tests {
         assert_eq!(deaths(&watch, &w), 0);
         assert_eq!(died_of(Death::OldAge), "old age");
         assert_eq!(died_of(Death::Need(Need::Sleep)), "exhaustion");
+        assert_eq!(died_of(Death::Beaten), "a beating");
+        assert_eq!(died_of(Death::Strained), "ley strain");
     }
 
     #[test]
@@ -1574,7 +1583,7 @@ mod tests {
         let w = storied();
         assert!(!Kind::CitizenLost.urgent() && Kind::CitizenLost.can_pause());
         assert!(!Settings::default().pauses(Kind::CitizenLost));
-        for cause in [Death::Crushed, Death::Slain] {
+        for cause in [Death::Crushed, Death::Slain, Death::Beaten, Death::Strained] {
             let mut watch = Watch::default();
             watch.note(
                 &w,
