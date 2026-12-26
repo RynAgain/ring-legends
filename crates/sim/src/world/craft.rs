@@ -341,10 +341,18 @@ pub enum Link {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Workshop {
     pub kind: WorkshopKind,
-    /// Index into the kind's recipes of the one it works.
+    /// Index into the kind's recipes of the one it works now. Set from the
+    /// build queue and keep list when the bench is idle.
     pub recipe: u8,
-    /// Orders still to make.
+    /// Orders of the current recipe still to make now.
     pub orders: u16,
+    /// Whether the current orders are the front of the build queue, not a
+    /// keep line.
+    pub from_queue: bool,
+    /// One-off orders, made front first.
+    pub queue: Vec<QueueLine>,
+    /// Standing targets, one line a recipe.
+    pub keeps: Vec<KeepLine>,
     /// Input brought for the current order.
     pub held: u16,
     /// The exact material of the input held, when it is one of a class
@@ -361,8 +369,6 @@ pub struct Workshop {
     pub take_from: BTreeSet<Pos>,
     /// Stockpile tiles products go to. Empty sends them anywhere.
     pub give_to: BTreeSet<Pos>,
-    /// Units of the product to keep. 0 is no standing order.
-    pub keep: u16,
     /// The empty barrel a brewery has brought for the batch it works.
     pub barrel: Option<ItemId>,
     /// Ingredients this workshop will not take. Only inputs of its own
@@ -378,6 +384,29 @@ pub struct Workshop {
     pub writes: Vec<super::writing::WriteOrder>,
     /// Ticks of work on the first of them.
     pub write_progress: u32,
+}
+
+/// One order in a workshop's build queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct QueueLine {
+    pub recipe: u8,
+    /// Units to make in all.
+    pub count: u16,
+    /// Units made so far.
+    pub made: u16,
+}
+
+impl QueueLine {
+    pub fn left(&self) -> u16 {
+        self.count.saturating_sub(self.made)
+    }
+}
+
+/// A standing target: keep this many units of a recipe's product.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct KeepLine {
+    pub recipe: u8,
+    pub keep: u16,
 }
 
 /// Whether goods of `m` serve a recipe taking `input`: of its class, and
@@ -417,6 +446,9 @@ impl Workshop {
             kind,
             recipe: 0,
             orders: 0,
+            from_queue: false,
+            queue: Vec::new(),
+            keeps: Vec::new(),
             held: 0,
             held_as: 0,
             worker: None,
@@ -425,7 +457,6 @@ impl Workshop {
             allowed: BTreeSet::new(),
             take_from: BTreeSet::new(),
             give_to: BTreeSet::new(),
-            keep: 0,
             barrel: None,
             refused: BTreeSet::new(),
             min_skill: 0,
@@ -449,6 +480,54 @@ impl Workshop {
 
     pub fn recipe(&self) -> Recipe {
         self.kind.recipes()[usize::from(self.recipe)]
+    }
+
+    /// The first recipe of this bench that `makes` accepts.
+    pub fn recipe_for(&self, makes: impl Fn(&Recipe) -> bool) -> Option<u8> {
+        self.kind.recipes().iter().position(makes).map(|i| i as u8)
+    }
+
+    /// What the keep lines that make the same stock as `recipe` ask the
+    /// colony to hold in all: lines for one product add up.
+    pub fn keep_goal(&self, recipe: u8) -> u32 {
+        let recipes = self.kind.recipes();
+        let Some(want) = recipes.get(usize::from(recipe)).map(Recipe::stock) else {
+            return 0;
+        };
+        self.keeps
+            .iter()
+            .filter(|k| recipes[usize::from(k.recipe)].stock() == want)
+            .map(|k| u32::from(k.keep))
+            .sum()
+    }
+
+    /// True when the bench has no queue, no keep and no job running.
+    pub fn is_idle(&self) -> bool {
+        self.queue.is_empty() && self.keeps.is_empty() && self.orders == 0
+    }
+
+    /// The keep target for `recipe`, 0 when there is none.
+    pub fn keep_of(&self, recipe: u8) -> u16 {
+        self.keeps
+            .iter()
+            .find(|k| k.recipe == recipe)
+            .map_or(0, |k| k.keep)
+    }
+
+    /// Counts one made unit against the queue line being worked.
+    pub(super) fn finish_one(&mut self) {
+        self.orders = self.orders.saturating_sub(1);
+        if self.from_queue
+            && let Some(i) = self
+                .queue
+                .iter()
+                .position(|l| l.recipe == self.recipe && l.left() > 0)
+        {
+            self.queue[i].made += 1;
+            if self.queue[i].left() == 0 {
+                self.queue.remove(i);
+            }
+        }
     }
 
     pub fn links(&self, link: Link) -> &BTreeSet<Pos> {
@@ -530,63 +609,80 @@ pub enum Wait {
 }
 
 impl World {
+    /// What stops recipe `recipe` of the bench at `at` from starting
+    /// now, `None` when nothing does.
+    pub fn line_wait(&self, at: Pos, recipe: u8) -> Option<Wait> {
+        let shop = self.workshops.get(&at)?;
+        if usize::from(recipe) >= shop.kind.recipes().len() {
+            return None;
+        }
+        let region = self.reach.region(&self.map, at);
+        let limit = self.input_limit(at);
+        let has = |input: MaterialId| {
+            self.piles.iter().any(|(q, pile)| {
+                material::matches(input, pile.material)
+                    && pile.amount > pile.reserved
+                    && limit.as_ref().is_none_or(|tiles| tiles.contains(q))
+                    && self.reach.region(&self.map, *q) == region
+            })
+        };
+        let barrel_free = self
+            .free_items_by_region()
+            .iter()
+            .any(|(&(r, kind), &n)| kind == ItemKind::Barrel && n > 0 && Some(r) == region);
+        self.line_blocker(at, recipe, has, barrel_free)
+    }
+
+    /// How many of what recipe `recipe` of the bench at `at` makes the
+    /// colony holds now.
+    pub fn line_have(&self, at: Pos, recipe: u8) -> u32 {
+        let Some(r) = self
+            .workshops
+            .get(&at)
+            .and_then(|w| w.kind.recipes().get(usize::from(recipe)))
+        else {
+            return 0;
+        };
+        self.stock_by_kind().get(&r.stock()).copied().unwrap_or(0)
+    }
+
     /// Why the workshop at `at` waits, for the panel and for tests.
     pub fn workshop_wait(&self, at: Pos) -> Option<Wait> {
         let shop = self.workshops.get(&at)?;
         if shop.worker.is_some() {
             return Some(Wait::Working);
         }
-        if shop.orders == 0 {
-            return Some(if shop.keep > 0 {
-                Wait::Enough
-            } else {
+        let stock = self.stock_by_kind();
+        let recipes = shop.kind.recipes();
+        let keeps = shop.keeps.iter().filter(|k| {
+            let have = stock.get(&recipes[usize::from(k.recipe)].stock());
+            shop.keep_goal(k.recipe) > have.copied().unwrap_or(0)
+        });
+        let mut lines: Vec<u8> = shop
+            .queue
+            .iter()
+            .filter(|l| l.left() > 0)
+            .map(|l| l.recipe)
+            .collect();
+        lines.extend(keeps.map(|k| k.recipe));
+        if lines.is_empty() && shop.orders == 0 {
+            return Some(if shop.keeps.is_empty() {
                 Wait::NoOrders
+            } else {
+                Wait::Enough
             });
+        }
+        if lines.is_empty() {
+            lines.push(shop.recipe);
         }
         if self.qualified_crafters(at) == 0 {
             return Some(Wait::Nobody);
         }
-        let recipes = shop.kind.recipes();
-        let working = |i: usize| shop.held == 0 || i == usize::from(shop.recipe);
-        let limit = self.input_limit(at);
-        let region = self.reach.region(&self.map, at);
-        let has = |input: MaterialId| {
-            input == material::WATER
-                || self.piles.iter().any(|(q, pile)| {
-                    material::matches(input, pile.material)
-                        && pile.amount > pile.reserved
-                        && limit.as_ref().is_none_or(|tiles| tiles.contains(q))
-                        && self.reach.region(&self.map, *q) == region
-                })
-        };
-        let usable = (0..recipes.len())
-            .filter(|&i| working(i) && shop.allows(i))
-            .collect::<Vec<_>>();
-        if usable.is_empty() {
-            let refused = recipes[usize::from(shop.recipe)].input;
-            return Some(Wait::Refused(refused));
+        let blockers: Vec<Option<Wait>> = lines.iter().map(|&r| self.line_wait(at, r)).collect();
+        match blockers.iter().position(Option::is_none) {
+            Some(_) => Some(Wait::Crafter),
+            None => blockers[0],
         }
-        let ready = shop.held > 0 || usable.iter().any(|&i| has(recipes[i].input));
-        if !ready {
-            let first = recipes[usable[0]].input;
-            let own = recipes[usize::from(shop.recipe)].input;
-            let input = if usable.contains(&usize::from(shop.recipe)) {
-                own
-            } else {
-                first
-            };
-            return Some(Wait::NoInput(input));
-        }
-        if shop.wants_barrel() {
-            let free = self
-                .free_items_by_region()
-                .iter()
-                .any(|(&(r, kind), &n)| kind == ItemKind::Barrel && n > 0 && Some(r) == region);
-            if !free {
-                return Some(Wait::NoBarrel);
-            }
-        }
-        Some(Wait::Crafter)
     }
 
     pub fn workshops(&self) -> &BTreeMap<Pos, Workshop> {
@@ -707,17 +803,114 @@ impl World {
         }
     }
 
-    pub(super) fn set_orders(&mut self, at: Pos, orders: u16) {
+    /// Ends the job being worked when its line is gone.
+    fn revalidate(&mut self, at: Pos) {
+        let Some(shop) = self.workshops.get_mut(&at) else {
+            return;
+        };
+        let live = if shop.from_queue {
+            shop.queue
+                .iter()
+                .any(|l| l.recipe == shop.recipe && l.left() > 0)
+        } else {
+            shop.keeps.iter().any(|k| k.recipe == shop.recipe)
+        };
+        self.rooms_version += 1;
+        if !live {
+            shop.orders = 0;
+            let recipe = shop.recipe;
+            if let Some(cid) = shop.worker.filter(|&c| !self.is_scribe(c)) {
+                self.drop_craft(cid);
+            }
+            if self.workshops[&at].worker.is_none() {
+                self.switch_recipe(at, recipe);
+            }
+        }
+        self.pick_jobs();
+    }
+
+    /// Puts `count` of recipe `recipe` at the back of the build queue.
+    pub(super) fn queue_add(&mut self, at: Pos, recipe: u8, count: u16) {
         let cap = self.orders_cap();
         let Some(shop) = self.workshops.get_mut(&at) else {
             return;
         };
-        shop.orders = orders.min(cap.max(shop.orders));
-        let worker = shop.worker.filter(|_| orders == 0);
-        self.rooms_version += 1;
-        if let Some(cid) = worker.filter(|&c| !self.is_scribe(c)) {
-            self.drop_craft(cid);
+        if usize::from(recipe) >= shop.kind.recipes().len() || count == 0 {
+            return;
         }
+        shop.queue.push(QueueLine {
+            recipe,
+            count: count.min(cap),
+            made: 0,
+        });
+        self.rooms_version += 1;
+        self.pick_jobs();
+    }
+
+    pub(super) fn queue_remove(&mut self, at: Pos, index: usize) {
+        let Some(shop) = self.workshops.get_mut(&at) else {
+            return;
+        };
+        if index < shop.queue.len() {
+            shop.queue.remove(index);
+            self.revalidate(at);
+        }
+    }
+
+    /// Moves the queue line at `index` to `to`, the lines between shifting.
+    pub(super) fn queue_move(&mut self, at: Pos, index: usize, to: usize) {
+        let Some(shop) = self.workshops.get_mut(&at) else {
+            return;
+        };
+        if index < shop.queue.len() && to < shop.queue.len() {
+            let line = shop.queue.remove(index);
+            shop.queue.insert(to, line);
+            self.rooms_version += 1;
+        }
+    }
+
+    /// Sets the total of a queue line. At or under what it has made, the
+    /// line ends.
+    pub(super) fn queue_set_count(&mut self, at: Pos, index: usize, count: u16) {
+        let cap = self.orders_cap();
+        let Some(shop) = self.workshops.get_mut(&at) else {
+            return;
+        };
+        let Some(line) = shop.queue.get_mut(index) else {
+            return;
+        };
+        line.count = count.min(cap.max(line.count));
+        if line.left() == 0 {
+            shop.queue.remove(index);
+        }
+        self.revalidate(at);
+    }
+
+    pub(super) fn queue_clear(&mut self, at: Pos) {
+        if let Some(shop) = self.workshops.get_mut(&at) {
+            shop.queue.clear();
+            self.revalidate(at);
+        }
+    }
+
+    /// Sets the units of `recipe`'s product the bench keeps; 0 ends the
+    /// line. Other lines stay as they are.
+    pub(super) fn keep_set(&mut self, at: Pos, recipe: u8, keep: u16) {
+        let Some(shop) = self.workshops.get_mut(&at) else {
+            return;
+        };
+        if usize::from(recipe) >= shop.kind.recipes().len() {
+            return;
+        }
+        match shop.keeps.iter().position(|k| k.recipe == recipe) {
+            Some(i) if keep == 0 => {
+                shop.keeps.remove(i);
+            }
+            Some(i) => shop.keeps[i].keep = keep,
+            None if keep > 0 => shop.keeps.push(KeepLine { recipe, keep }),
+            None => return,
+        }
+        self.revalidate(at);
     }
 
     /// Adds `citizen` to or takes them off the profile of the workshop at
@@ -905,20 +1098,12 @@ impl World {
             .filter(|g| !g.is_empty())
     }
 
-    /// Switches the workshop at `at` to another of its recipes. Its
-    /// orders were for the old product, so they end, and the input it
-    /// held goes back on the ground.
-    pub(super) fn set_recipe(&mut self, at: Pos, recipe: u8) {
-        let Some(shop) = self.workshops.get(&at) else {
+    /// Switches the idle workshop at `at` to another of its recipes, and the
+    /// input it held goes back on the ground.
+    fn switch_recipe(&mut self, at: Pos, recipe: u8) {
+        let Some(shop) = self.workshops.get_mut(&at) else {
             return;
         };
-        if shop.recipe == recipe || usize::from(recipe) >= shop.kind.recipes().len() {
-            return;
-        }
-        if let Some(cid) = shop.worker {
-            self.drop_craft(cid);
-        }
-        let shop = self.workshops.get_mut(&at).expect("checked");
         let (input, held) = (shop.stuff(), shop.held);
         let barrel = shop.barrel.take();
         shop.recipe = recipe;
@@ -959,21 +1144,9 @@ impl World {
         }
     }
 
-    pub(super) fn set_keep(&mut self, at: Pos, keep: u16) {
-        if let Some(shop) = self.workshops.get_mut(&at) {
-            shop.keep = keep;
-            self.rooms_version += 1;
-        }
-    }
-
-    /// Raises the orders of each workshop with a standing order until
-    /// what it will make covers the gap between the colony's stock and
-    /// what it should keep. Orders are never lowered, so a workshop
-    /// finishes what it started even if stock comes back another way.
-    fn top_up_orders(&mut self) {
-        if self.workshops.values().all(|w| w.keep == 0) {
-            return;
-        }
+    /// What the colony holds of each product, piles, hands, items and brew
+    /// in barrels.
+    fn stock_by_kind(&self) -> BTreeMap<Stock, u32> {
         let mut stock: BTreeMap<Stock, u32> = BTreeMap::new();
         for pile in self.piles.values() {
             *stock
@@ -995,19 +1168,120 @@ impl World {
                 .entry(Stock::Item(item.kind, material::class(item.material)))
                 .or_default() += 1;
         }
+        stock
+    }
+
+    /// What stops recipe `index` of `shop` right now, `None` when it can
+    /// start: the ingredient is off, none can be had, or no empty barrel.
+    fn line_blocker(
+        &self,
+        at: Pos,
+        index: u8,
+        has: impl Fn(MaterialId) -> bool,
+        barrel_free: bool,
+    ) -> Option<Wait> {
+        let shop = &self.workshops[&at];
+        let recipe = shop.kind.recipes()[usize::from(index)];
+        if !shop.allows(usize::from(index)) {
+            return Some(Wait::Refused(recipe.input));
+        }
+        let holds = shop.held > 0 && shop.recipe == index;
+        if !holds {
+            let ok = if recipe.input == material::WATER {
+                self.can_cast(at)
+            } else {
+                has(recipe.input)
+            };
+            if !ok {
+                return Some(Wait::NoInput(recipe.input));
+            }
+        }
+        let brew = matches!(recipe.product, Product::Brew { .. });
+        let barrel = shop.barrel.is_some() && shop.recipe == index;
+        (brew && !barrel && !barrel_free).then_some(Wait::NoBarrel)
+    }
+
+    /// Settles what each idle workshop works next: the front of its build
+    /// queue, else the keep line furthest below its target. A line that
+    /// cannot start for want of input or a barrel is skipped for now.
+    fn pick_jobs(&mut self) {
+        if self
+            .workshops
+            .values()
+            .all(|w| w.queue.is_empty() && w.keeps.is_empty())
+        {
+            return;
+        }
+        let supplies = self.unreserved_by_region();
+        let free = self.free_items_by_region();
+        let mut stock = self.stock_by_kind();
         let cap = self.orders_cap();
-        for shop in self.workshops.values_mut().filter(|w| w.keep > 0) {
-            let recipe = shop.recipe();
-            let have = stock.get(&recipe.stock()).copied().unwrap_or(0);
-            let gap = u32::from(shop.keep).saturating_sub(have);
-            let needed = gap.div_ceil(u32::from(recipe.makes())).min(u32::from(cap)) as u16;
-            if shop.orders < needed {
-                shop.orders = needed;
+        let at_list: Vec<Pos> = self.workshops.keys().copied().collect();
+        for at in at_list {
+            let shop = &self.workshops[&at];
+            if shop.queue.is_empty() && shop.keeps.is_empty() {
+                continue;
+            }
+            if shop.worker.is_some() {
+                if !shop.from_queue && shop.orders > 0 {
+                    let r = shop.recipe();
+                    *stock.entry(r.stock()).or_default() +=
+                        u32::from(shop.orders) * u32::from(r.makes());
+                }
+                continue;
+            }
+            let region = self.reach.region(&self.map, at);
+            let limit = self.input_limit(at);
+            let barrel_free =
+                region.is_some_and(|r| free.get(&(r, ItemKind::Barrel)).is_some_and(|&n| n > 0));
+            let blocked = |index: u8| {
+                self.line_blocker(
+                    at,
+                    index,
+                    |m| region.is_some_and(|r| self.input_in(limit.as_ref(), r, m, &supplies)),
+                    barrel_free,
+                )
+                .is_some()
+            };
+            let from_queue = |ignore_blocked: bool| {
+                shop.queue
+                    .iter()
+                    .find(|l| l.left() > 0 && (ignore_blocked || !blocked(l.recipe)))
+                    .map(|l| (l.recipe, l.left().min(cap), true))
+            };
+            let from_keeps = |ignore_blocked: bool| {
+                let mut pick = None;
+                let mut best = 0;
+                for k in &shop.keeps {
+                    let r = shop.kind.recipes()[usize::from(k.recipe)];
+                    let have = stock.get(&r.stock()).copied().unwrap_or(0);
+                    let gap = shop.keep_goal(k.recipe).saturating_sub(have);
+                    if gap > best && (ignore_blocked || !blocked(k.recipe)) {
+                        best = gap;
+                        let needed = gap.div_ceil(u32::from(r.makes())).min(u32::from(cap));
+                        pick = Some((k.recipe, needed as u16, false));
+                    }
+                }
+                pick
+            };
+            let pick = from_queue(false)
+                .or_else(|| from_keeps(false))
+                .or_else(|| from_queue(true))
+                .or_else(|| from_keeps(true));
+            let (recipe, orders, from_queue) = pick.unwrap_or((shop.recipe, 0, false));
+            if recipe != shop.recipe {
+                self.switch_recipe(at, recipe);
+            }
+            let shop = self.workshops.get_mut(&at).expect("listed");
+            if (shop.orders, shop.from_queue) != (orders, from_queue) {
+                shop.orders = orders;
+                shop.from_queue = from_queue;
                 self.rooms_version += 1;
             }
-            // Two workshops making the same product share one gap.
-            *stock.entry(recipe.stock()).or_default() +=
-                u32::from(shop.orders) * u32::from(recipe.makes());
+            if !from_queue && orders > 0 {
+                let r = shop.recipe();
+                *stock.entry(r.stock()).or_default() += u32::from(orders) * u32::from(r.makes());
+            }
         }
     }
 
@@ -1071,7 +1345,7 @@ impl World {
         if self.workshops.is_empty() {
             return;
         }
-        self.top_up_orders();
+        self.pick_jobs();
         let open: Vec<Pos> = self
             .workshops
             .iter()
@@ -1106,7 +1380,7 @@ impl World {
             let Some(region) = self.reach.region(&self.map, p) else {
                 continue;
             };
-            if !self.choose_recipe(p, region, &supplies) {
+            if !self.can_start(p, region, &supplies) {
                 continue;
             }
             let shop = &self.workshops[&p];
@@ -1248,36 +1522,18 @@ impl World {
         })
     }
 
-    /// Settles which recipe the idle workshop at `p` works next: the one
-    /// it has, or else the first other recipe whose ingredient it allows
-    /// and can be had. False when it has nothing to work. A workshop
-    /// holding input for a batch keeps its recipe.
-    fn choose_recipe(
-        &mut self,
-        p: Pos,
-        region: u32,
-        supplies: &BTreeMap<(u32, MaterialId), u32>,
-    ) -> bool {
+    /// Whether the idle workshop at `p` can start its recipe: it allows
+    /// the ingredient and holds some or can have it.
+    fn can_start(&self, p: Pos, region: u32, supplies: &BTreeMap<(u32, MaterialId), u32>) -> bool {
         let shop = &self.workshops[&p];
-        let (count, now) = (shop.kind.recipes().len(), usize::from(shop.recipe));
-        if shop.held > 0 {
-            return shop.allows(now);
-        }
-        let limit = self.input_limit(p);
-        let pick = (0..count).map(|step| (now + step) % count).find(|&i| {
-            let input = shop.kind.recipes()[i].input;
-            shop.allows(i)
-                && if input == material::WATER {
+        let input = shop.recipe().input;
+        shop.allows(usize::from(shop.recipe))
+            && (shop.held > 0
+                || if input == material::WATER {
                     self.can_cast(p)
                 } else {
-                    self.input_in(limit.as_ref(), region, input, supplies)
-                }
-        });
-        let Some(pick) = pick else {
-            return false;
-        };
-        self.workshops.get_mut(&p).expect("open").recipe = pick as u8;
-        true
+                    self.input_in(self.input_limit(p).as_ref(), region, input, supplies)
+                })
     }
 
     /// Picks up, delivers, fetches again or works for a crafter at the
@@ -1417,7 +1673,7 @@ impl World {
                 if shop.held == 0 {
                     shop.held_as = 0;
                 }
-                shop.orders -= 1;
+                shop.finish_one();
                 shop.worker = None;
                 self.rooms_version += 1;
                 self.citizens.get_mut(cid).expect("live").craft = None;
@@ -2393,17 +2649,15 @@ mod tests {
     }
 
     #[test]
-    fn a_standing_order_raises_orders_and_redraws_once() {
+    fn a_keep_line_raises_orders_at_once_and_a_second_pick_redraws_nothing() {
         let mut w = testkit::hall();
         let p = at(10, 5);
         shop(&mut w, p, WorkshopKind::Smelter);
-        w.workshops.get_mut(&p).unwrap().keep = 3;
-        w.rooms_version = 5;
-        w.top_up_orders();
+        w.keep_set(p, 0, 3);
         assert_eq!(w.workshops[&p].orders, 3);
-        assert_eq!(w.rooms_version, 6);
-        w.top_up_orders();
-        assert_eq!(w.rooms_version, 6);
+        let version = w.rooms_version;
+        w.pick_jobs();
+        assert_eq!(w.rooms_version, version);
     }
 
     #[test]
@@ -2464,18 +2718,18 @@ mod tests {
     }
 
     #[test]
-    fn a_bench_holding_input_keeps_its_recipe() {
+    fn a_bench_holding_input_can_start_without_more() {
         let mut w = testkit::hall();
         let p = at(10, 5);
-        open_shop(&mut w, p, WorkshopKind::Kitchen, 2);
+        open_shop(&mut w, p, WorkshopKind::Kitchen, 0);
         let region = region_of(&w, p);
         let mut supplies = BTreeMap::new();
-        supplies.insert((region, material::DIMCAP), 5);
-        assert!(w.choose_recipe(p, region, &supplies));
-        assert_eq!(w.workshops[&p].recipe, 0);
+        assert!(!w.can_start(p, region, &supplies), "nothing to cook");
+        w.workshops.get_mut(&p).unwrap().held = 1;
+        assert!(w.can_start(p, region, &supplies));
         w.workshops.get_mut(&p).unwrap().held = 0;
-        assert!(w.choose_recipe(p, region, &supplies));
-        assert_eq!(w.workshops[&p].recipe, 1);
+        supplies.insert((region, material::SUNROOT), 5);
+        assert!(w.can_start(p, region, &supplies));
     }
 
     #[test]

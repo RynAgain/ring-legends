@@ -295,9 +295,10 @@ fn chair_quality(person: Option<PersonId>, shop: Pos) -> usize {
         area: Area::single(shop),
         furniture: sim::Furniture::Workshop(sim::WorkshopKind::Carpenter),
     });
-    w.submit(Command::SetOrders {
+    w.submit(Command::QueueAdd {
         at: shop,
-        orders: 100,
+        recipe: 0,
+        count: 100,
     });
     let mut total = 0;
     let mut made = 0;

@@ -77,9 +77,10 @@ pub(crate) fn site_page_rows(world: &World, view: &View, page: hud::SitePage) ->
 }
 
 /// Headings of a workshop's rows, and the tab each one's rows live under.
-const SHOP_HEADS: [(&str, ShopTab); 6] = [
+const SHOP_HEADS: [(&str, ShopTab); 7] = [
     ("Making", ShopTab::Orders),
-    ("Orders", ShopTab::Orders),
+    ("Build queue", ShopTab::Orders),
+    ("Keep", ShopTab::Orders),
     ("Inputs", ShopTab::Setup),
     ("Output", ShopTab::Setup),
     ("Workers", ShopTab::Workers),
@@ -598,8 +599,6 @@ pub(crate) fn workshop_rows(world: &World, view: &View, at: Pos) -> Vec<PanelRow
     let Some(shop) = world.workshops().get(&at) else {
         return Vec::new();
     };
-    let recipe = shop.recipe();
-    let product = product_text(recipe);
     let edit = |edit: ShopEdit, label: &str| (Some(Action::Shop(at, edit)), label.to_string());
     let link = |link: Link, name: &str| {
         let label = if view.linking == Some(link) {
@@ -624,24 +623,10 @@ pub(crate) fn workshop_rows(world: &World, view: &View, at: Pos) -> Vec<PanelRow
     if shop.kind == WorkshopKind::Scriptorium {
         rows.extend(writing_rows(world, view, at));
     }
-    rows.push(heading("Orders"));
-    rows.push(vec![
-        (None, format!("Orders {}", shop.orders)),
-        edit(ShopEdit::FewerOrders, "-"),
-        edit(ShopEdit::MoreOrders, "+"),
-    ]);
-    let kept = match shop.keep {
-        0 => "Keep: none".to_string(),
-        n => format!(
-            "Keep {n} {}",
-            product.split_once(' ').map_or("", |(_, name)| name)
-        ),
-    };
-    rows.push(vec![
-        (None, kept),
-        edit(ShopEdit::FewerKept, "-"),
-        edit(ShopEdit::MoreKept, "+"),
-    ]);
+    rows.push(heading("Build queue"));
+    rows.extend(queue_rows(world, shop, at));
+    rows.push(heading("Keep"));
+    rows.extend(keep_rows(world, shop, at));
     rows.push(heading("Inputs"));
     rows.extend(ingredient_rows(shop, at));
     let burrow = if shop.burrow_input { "on" } else { "off" };
@@ -658,7 +643,70 @@ pub(crate) fn workshop_rows(world: &World, view: &View, at: Pos) -> Vec<PanelRow
     rows
 }
 
-/// Every recipe the bench knows, the one it works marked; a click picks one.
+/// The queue lines in order, each with its progress, why it waits when it
+/// does, and cells to change its count, move it or take it off.
+fn queue_rows(world: &World, shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
+    if shop.queue.is_empty() {
+        return vec![one((None, "Nothing queued".to_string()))];
+    }
+    let edit = |edit: ShopEdit, label: &str| (Some(Action::Shop(at, edit)), label.to_string());
+    let recipes = shop.kind.recipes();
+    shop.queue
+        .iter()
+        .enumerate()
+        .map(|(i, line)| {
+            let recipe = recipes[usize::from(line.recipe)];
+            let wait = world
+                .line_wait(at, line.recipe)
+                .map_or(String::new(), |w| format!(" ({})", wait_text(w)));
+            vec![
+                (
+                    None,
+                    format!(
+                        "{}. {} {}/{}{wait}",
+                        i + 1,
+                        product_text(recipe),
+                        line.made,
+                        line.count
+                    ),
+                ),
+                edit(ShopEdit::QueueFewer(i), "-"),
+                edit(ShopEdit::QueueMore(i), "+"),
+                edit(ShopEdit::QueueUp(i), "^"),
+                edit(ShopEdit::QueueDown(i), "v"),
+                edit(ShopEdit::QueueRemove(i), "x"),
+            ]
+        })
+        .collect()
+}
+
+/// The keep lines, each with how many are in stock against its target.
+fn keep_rows(world: &World, shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
+    if shop.keeps.is_empty() {
+        return vec![one((None, "Keep: none".to_string()))];
+    }
+    let edit = |edit: ShopEdit, label: &str| (Some(Action::Shop(at, edit)), label.to_string());
+    let recipes = shop.kind.recipes();
+    shop.keeps
+        .iter()
+        .map(|k| {
+            let recipe = recipes[usize::from(k.recipe)];
+            let now = world.line_have(at, k.recipe);
+            let (_, name) = product_text(recipe)
+                .split_once(' ')
+                .map_or((String::new(), String::new()), |(a, b)| {
+                    (a.to_string(), b.to_string())
+                });
+            vec![
+                (None, format!("{name}: have {now}, keep {}", k.keep)),
+                edit(ShopEdit::KeepFewer(k.recipe), "-"),
+                edit(ShopEdit::KeepMore(k.recipe), "+"),
+            ]
+        })
+        .collect()
+}
+
+/// Every recipe the bench knows, with cells to queue one or to keep stock.
 fn recipe_rows(shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
     let recipes = shop.kind.recipes();
     recipes
@@ -670,15 +718,14 @@ fn recipe_rows(shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
             } else {
                 format!("{} {}", recipe.cost, render::material_name(recipe.input))
             };
-            let mark = if i == usize::from(shop.recipe) {
-                "> "
-            } else {
-                "  "
-            };
-            let label = format!("{mark}{} <- {from}", product_text(recipe));
-            let action =
-                (recipes.len() > 1).then_some(Action::Shop(at, ShopEdit::SetRecipe(i as u8)));
-            vec![(action, label)]
+            let label = format!("{} <- {from}", product_text(recipe));
+            vec![
+                (Some(Action::Shop(at, ShopEdit::QueueAdd(i as u8))), label),
+                (
+                    Some(Action::Shop(at, ShopEdit::KeepMore(i as u8))),
+                    "Keep".to_string(),
+                ),
+            ]
         })
         .collect()
 }
@@ -706,14 +753,25 @@ fn status_text(world: &World, at: Pos) -> String {
     {
         return "Waiting: no power".to_string();
     }
-    match world.workshop_wait(at) {
-        Some(Wait::NoOrders) => "Idle: no orders".to_string(),
-        Some(Wait::Enough) => "Idle: stock is enough".to_string(),
-        Some(Wait::Nobody) => "Waiting: nobody qualifies".to_string(),
-        Some(Wait::Refused(m)) => format!("Waiting: not taking {}", render::material_name(m)),
-        Some(Wait::NoInput(m)) => format!("Waiting: no {}", render::material_name(m)),
-        Some(Wait::NoBarrel) => "Waiting: no empty barrel (a carpenter makes them)".to_string(),
-        _ => "Waiting for a crafter".to_string(),
+    match world.workshop_wait(at).unwrap_or(Wait::Crafter) {
+        Wait::NoOrders => "Idle: no orders".to_string(),
+        Wait::Enough => "Idle: stock is enough".to_string(),
+        Wait::Nobody => "Waiting: nobody qualifies".to_string(),
+        wait => format!("Waiting: {}", wait_text(wait)),
+    }
+}
+
+/// Why a line or a bench cannot start, in a few words.
+fn wait_text(wait: Wait) -> String {
+    match wait {
+        Wait::Refused(m) => format!("not taking {}", render::material_name(m)),
+        Wait::NoInput(m) => format!("no {}", render::material_name(m)),
+        Wait::NoBarrel => "no empty barrel (a carpenter makes them)".to_string(),
+        Wait::Nobody => "nobody qualifies".to_string(),
+        Wait::NoOrders => "no orders".to_string(),
+        Wait::Enough => "stock is enough".to_string(),
+        Wait::Working => "being worked".to_string(),
+        Wait::Crafter => "waiting for a crafter".to_string(),
     }
 }
 
@@ -1147,5 +1205,81 @@ fn entry_words(
                 .copied()
                 .unwrap_or("unknown")
         ),
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+    use sim::{Area, Command, Furniture, Map, MaterialId, Rng, material};
+
+    #[test]
+    fn each_wait_has_its_own_words() {
+        let said = [
+            (Wait::Refused(material::SUNROOT), "not taking "),
+            (Wait::NoInput(material::SUNROOT), "no "),
+            (Wait::NoBarrel, "no empty barrel (a carpenter makes them)"),
+            (Wait::Nobody, "nobody qualifies"),
+            (Wait::NoOrders, "no orders"),
+            (Wait::Enough, "stock is enough"),
+            (Wait::Working, "being worked"),
+            (Wait::Crafter, "waiting for a crafter"),
+        ];
+        for (wait, start) in said {
+            let text = wait_text(wait);
+            assert!(text.starts_with(start), "{wait:?}: {text}");
+        }
+        let m: MaterialId = material::SUNROOT;
+        assert_ne!(
+            wait_text(Wait::Refused(m)),
+            wait_text(Wait::NoInput(m)),
+            "refusing is not lacking"
+        );
+        assert!(wait_text(Wait::Refused(m)).len() > "not taking ".len());
+        assert!(wait_text(Wait::NoInput(m)).len() > "no ".len());
+    }
+
+    #[test]
+    fn the_status_line_names_an_idle_or_stuck_bench() {
+        let mut w = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(0, 0, 10),
+        });
+        let at = Pos::new(5, 5, 10);
+        let made = match WorkshopKind::Kitchen.recipes()[0].product {
+            sim::Product::Bulk { material, .. } => material,
+            _ => unreachable!("the kitchen makes bulk"),
+        };
+        w.submit(Command::PlaceFurniture {
+            area: Area::single(at),
+            furniture: Furniture::Workshop(WorkshopKind::Kitchen),
+        });
+        w.apply_pending();
+        assert_eq!(status_text(&w, at), "Idle: no orders");
+        w.submit(Command::AddGoods {
+            at: Pos::new(2, 2, 10),
+            material: made,
+            amount: 5,
+        });
+        w.apply_pending();
+        w.submit(Command::KeepSet {
+            at,
+            recipe: 0,
+            keep: 1,
+        });
+        w.apply_pending();
+        assert_eq!(status_text(&w, at), "Idle: stock is enough");
+        w.submit(Command::SetSkillRange {
+            at,
+            min: 15,
+            max: 20,
+        });
+        w.submit(Command::KeepSet {
+            at,
+            recipe: 0,
+            keep: 50,
+        });
+        w.apply_pending();
+        assert_eq!(status_text(&w, at), "Waiting: nobody qualifies");
     }
 }

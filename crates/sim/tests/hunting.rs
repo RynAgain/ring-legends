@@ -157,17 +157,19 @@ fn a_butcher_cuts_carcasses_into_meat_and_a_smokehouse_cures_it() {
         });
     }
     goods(&mut w, Pos::new(2, 2, Z), material::CARCASS, 1);
-    w.submit(Command::SetOrders {
+    w.submit(Command::QueueAdd {
         at: butcher,
-        orders: 1,
+        recipe: 0,
+        count: 1,
     });
     let crafted = |e: &Event| matches!(e, Event::Crafted { .. });
     run(&mut w, 1_000, crafted);
     assert_eq!(on_ground(&w, material::MEAT), 3);
     assert_eq!(on_ground(&w, material::CARCASS), 0);
-    w.submit(Command::SetOrders {
+    w.submit(Command::QueueAdd {
         at: smokehouse,
-        orders: 1,
+        recipe: 0,
+        count: 1,
     });
     run(&mut w, 1_000, crafted);
     assert_eq!(on_ground(&w, material::CURED), 3);

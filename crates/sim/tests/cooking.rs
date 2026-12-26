@@ -47,8 +47,11 @@ fn workshop(w: &mut World, at: Pos, kind: WorkshopKind, recipe: u8) {
         area: Area::single(at),
         furniture: Furniture::Workshop(kind),
     });
-    w.submit(Command::SetRecipe { at, recipe });
-    w.submit(Command::SetOrders { at, orders: 1 });
+    w.submit(Command::QueueAdd {
+        at,
+        recipe,
+        count: 1,
+    });
     w.apply_pending();
 }
 
@@ -76,13 +79,10 @@ fn a_kitchen_cooks_crops_and_meat_into_meals() {
     assert_eq!(on_ground(&w, material::DIMCAP), 0);
 
     goods(&mut w, Pos::new(2, 2, Z), material::MEAT, 2);
-    w.submit(Command::SetRecipe {
+    w.submit(Command::QueueAdd {
         at: Pos::new(5, 5, Z),
         recipe: 2,
-    });
-    w.submit(Command::SetOrders {
-        at: Pos::new(5, 5, Z),
-        orders: 1,
+        count: 1,
     });
     assert!(run(&mut w, 1_000, crafted));
     assert_eq!(on_ground(&w, material::MEAL), 5);
@@ -129,7 +129,11 @@ fn a_standing_order_counts_the_brew_in_barrels_as_stock() {
     barrel(&mut w, Pos::new(3, 2, Z));
     let shop = Pos::new(5, 5, Z);
     workshop(&mut w, shop, WorkshopKind::Brewery, 0);
-    w.submit(Command::SetKeep { at: shop, keep: 3 });
+    w.submit(Command::KeepSet {
+        at: shop,
+        recipe: 0,
+        keep: 3,
+    });
     assert!(run(&mut w, 1_000, crafted));
     run(&mut w, 200, |_| false);
     assert_eq!(w.workshops()[&shop].orders, 0, "three brew is kept");
@@ -192,6 +196,11 @@ fn a_refused_ingredient_is_skipped_for_the_next_recipe_and_seeds_are_not_ingredi
     barrel(&mut w, Pos::new(3, 2, Z));
     let at = Pos::new(5, 5, Z);
     workshop(&mut w, at, WorkshopKind::Brewery, 0);
+    w.submit(Command::QueueAdd {
+        at,
+        recipe: 1,
+        count: 1,
+    });
     w.submit(Command::SetIngredient {
         at,
         material: material::SUNROOT_SEED,
@@ -319,15 +328,13 @@ fn a_workshop_says_why_it_idles() {
         Some(Wait::NoInput(material::SUNROOT)),
         "orders but nothing to brew"
     );
-    w.submit(Command::SetOrders {
-        at: shop,
-        orders: 0,
-    });
+    w.submit(Command::QueueClear { at: shop });
     w.apply_pending();
     assert_eq!(w.workshop_wait(shop), Some(Wait::NoOrders));
-    w.submit(Command::SetOrders {
+    w.submit(Command::QueueAdd {
         at: shop,
-        orders: 1,
+        recipe: 0,
+        count: 1,
     });
     for m in [
         material::SUNROOT,
@@ -344,4 +351,361 @@ fn a_workshop_says_why_it_idles() {
     }
     w.apply_pending();
     assert!(matches!(w.workshop_wait(shop), Some(Wait::Refused(_))));
+}
+
+fn meals_made(w: &mut World, ticks: u64, at: Pos) -> Vec<u32> {
+    let mut seen = Vec::new();
+    let mut last = on_ground(w, material::MEAL);
+    for _ in 0..ticks {
+        w.step();
+        w.check_invariants().unwrap();
+        let now = on_ground(w, material::MEAL);
+        if now > last {
+            seen.push(now - last);
+        }
+        last = now;
+        if w.workshops()[&at].queue.is_empty() && w.workshop_wait(at) != Some(Wait::Working) {
+            let idle = matches!(w.workshop_wait(at), Some(Wait::Enough | Wait::NoOrders));
+            if idle {
+                break;
+            }
+        }
+    }
+    seen
+}
+
+fn kitchen(w: &mut World, at: Pos) {
+    w.submit(Command::PlaceFurniture {
+        area: Area::single(at),
+        furniture: Furniture::Workshop(WorkshopKind::Kitchen),
+    });
+    w.apply_pending();
+}
+
+#[test]
+fn two_keep_lines_at_one_kitchen_are_both_served() {
+    let mut w = world();
+    let at = Pos::new(5, 5, Z);
+    goods(&mut w, Pos::new(2, 2, Z), material::SUNROOT, 6);
+    goods(&mut w, Pos::new(2, 3, Z), material::MEAT, 6);
+    kitchen(&mut w, at);
+    for (input, keep) in [(material::SUNROOT, 5), (material::MEAT, 5)] {
+        w.submit(Command::KeepSet {
+            at,
+            recipe: find_recipe(WorkshopKind::Kitchen, input),
+            keep,
+        });
+    }
+    w.apply_pending();
+    assert_eq!(w.workshops()[&at].keeps.len(), 2);
+    meals_made(&mut w, 6_000, at);
+    assert!(
+        on_ground(&w, material::MEAL) >= 10,
+        "the lines add up: {}",
+        on_ground(&w, material::MEAL)
+    );
+    assert_eq!(on_ground(&w, material::SUNROOT), 0, "the sunroot line ran");
+    assert!(on_ground(&w, material::MEAT) < 6, "the meat line ran");
+    assert_eq!(w.workshop_wait(at), Some(Wait::Enough));
+}
+
+#[test]
+fn the_queue_makes_lines_in_order_and_then_the_keep_lines() {
+    let mut w = world();
+    let at = Pos::new(5, 5, Z);
+    goods(&mut w, Pos::new(2, 2, Z), material::SUNROOT, 4);
+    goods(&mut w, Pos::new(2, 3, Z), material::MEAT, 2);
+    goods(&mut w, Pos::new(2, 4, Z), material::DIMCAP, 4);
+    kitchen(&mut w, at);
+    let sunroot = find_recipe(WorkshopKind::Kitchen, material::SUNROOT);
+    let meat = find_recipe(WorkshopKind::Kitchen, material::MEAT);
+    let dimcap = find_recipe(WorkshopKind::Kitchen, material::DIMCAP);
+    w.submit(Command::QueueAdd {
+        at,
+        recipe: sunroot,
+        count: 2,
+    });
+    w.submit(Command::QueueAdd {
+        at,
+        recipe: meat,
+        count: 1,
+    });
+    w.submit(Command::KeepSet {
+        at,
+        recipe: dimcap,
+        keep: 8,
+    });
+    w.apply_pending();
+    let made = meals_made(&mut w, 8_000, at);
+    assert_eq!(made[..3], [2, 2, 3], "A, A, then B: {made:?}");
+    assert!(made.len() > 3, "the keep line goes on: {made:?}");
+    assert!(made[3..].iter().all(|&n| n == 2), "dimcap meals: {made:?}");
+    assert!(on_ground(&w, material::DIMCAP) < 4);
+    assert!(w.workshops()[&at].queue.is_empty());
+    assert!(on_ground(&w, material::MEAL) >= 8);
+}
+
+#[test]
+fn a_queued_line_without_input_is_skipped_and_resumes_when_input_arrives() {
+    let mut w = world();
+    let at = Pos::new(5, 5, Z);
+    goods(&mut w, Pos::new(2, 3, Z), material::MEAT, 2);
+    kitchen(&mut w, at);
+    let sunroot = find_recipe(WorkshopKind::Kitchen, material::SUNROOT);
+    let meat = find_recipe(WorkshopKind::Kitchen, material::MEAT);
+    for recipe in [sunroot, meat] {
+        w.submit(Command::QueueAdd {
+            at,
+            recipe,
+            count: 1,
+        });
+    }
+    w.apply_pending();
+    let made = meals_made(&mut w, 2_000, at);
+    assert_eq!(made, [3], "the meat line is made past the starved one");
+    let queue = &w.workshops()[&at].queue;
+    assert_eq!(queue.len(), 1);
+    assert_eq!((queue[0].recipe, queue[0].made), (sunroot, 0));
+    assert_eq!(
+        w.workshop_wait(at),
+        Some(Wait::NoInput(material::SUNROOT)),
+        "the panel says what the line waits for"
+    );
+    goods(&mut w, Pos::new(2, 2, Z), material::SUNROOT, 2);
+    let made = meals_made(&mut w, 2_000, at);
+    assert_eq!(made, [2], "the line resumes with its input");
+    assert!(w.workshops()[&at].queue.is_empty());
+}
+
+#[test]
+fn removing_or_moving_a_line_leaves_the_others_as_they_were() {
+    let mut w = world();
+    let at = Pos::new(5, 5, Z);
+    kitchen(&mut w, at);
+    let line = |recipe, count| (recipe, count);
+    for (recipe, count) in [(0, 1), (1, 2), (2, 3)] {
+        w.submit(Command::QueueAdd { at, recipe, count });
+    }
+    for (recipe, keep) in [(0, 5), (1, 6), (2, 7)] {
+        w.submit(Command::KeepSet { at, recipe, keep });
+    }
+    w.apply_pending();
+    let queue = |w: &World| -> Vec<(u8, u16)> {
+        w.workshops()[&at]
+            .queue
+            .iter()
+            .map(|l| line(l.recipe, l.count))
+            .collect()
+    };
+    let keeps = |w: &World| -> Vec<(u8, u16)> {
+        w.workshops()[&at]
+            .keeps
+            .iter()
+            .map(|k| (k.recipe, k.keep))
+            .collect()
+    };
+    assert_eq!(queue(&w), [(0, 1), (1, 2), (2, 3)]);
+    w.submit(Command::QueueMove {
+        at,
+        index: 2,
+        to: 0,
+    });
+    w.apply_pending();
+    assert_eq!(queue(&w), [(2, 3), (0, 1), (1, 2)]);
+    w.submit(Command::QueueRemove { at, index: 1 });
+    w.apply_pending();
+    assert_eq!(queue(&w), [(2, 3), (1, 2)]);
+    w.submit(Command::QueueSetCount {
+        at,
+        index: 1,
+        count: 4,
+    });
+    w.apply_pending();
+    assert_eq!(queue(&w), [(2, 3), (1, 4)]);
+    assert_eq!(
+        keeps(&w),
+        [(0, 5), (1, 6), (2, 7)],
+        "keeps were not touched"
+    );
+    w.submit(Command::KeepSet {
+        at,
+        recipe: 1,
+        keep: 0,
+    });
+    w.apply_pending();
+    assert_eq!(keeps(&w), [(0, 5), (2, 7)]);
+    assert_eq!(queue(&w), [(2, 3), (1, 4)], "the queue was not touched");
+}
+
+#[test]
+fn a_bench_says_it_is_being_worked_while_a_crafter_is_at_it() {
+    let mut w = world();
+    let shop = Pos::new(5, 5, Z);
+    goods(&mut w, Pos::new(2, 2, Z), material::DIMCAP, 2);
+    workshop(&mut w, shop, WorkshopKind::Kitchen, 1);
+    assert_ne!(w.workshop_wait(shop), Some(Wait::Working));
+    let mut worked = false;
+    for _ in 0..1_000 {
+        w.step();
+        if w.workshops()[&shop].worker.is_some() {
+            worked = true;
+            assert_eq!(w.workshop_wait(shop), Some(Wait::Working));
+            break;
+        }
+    }
+    assert!(worked, "someone took the job");
+}
+
+#[test]
+fn a_bench_asking_more_skill_than_anyone_has_says_nobody_qualifies() {
+    let mut w = world();
+    let shop = Pos::new(5, 5, Z);
+    goods(&mut w, Pos::new(2, 2, Z), material::DIMCAP, 2);
+    workshop(&mut w, shop, WorkshopKind::Kitchen, 1);
+    w.submit(Command::SetSkillRange {
+        at: shop,
+        min: 15,
+        max: 20,
+    });
+    w.apply_pending();
+    assert_eq!(w.workshop_wait(shop), Some(Wait::Nobody));
+    w.submit(Command::SetSkillRange {
+        at: shop,
+        min: 0,
+        max: 20,
+    });
+    w.apply_pending();
+    assert_eq!(w.workshop_wait(shop), Some(Wait::Crafter));
+}
+
+#[test]
+fn with_every_line_blocked_the_wait_is_the_first_lines() {
+    let mut w = world();
+    let shop = Pos::new(5, 5, Z);
+    workshop(
+        &mut w,
+        shop,
+        WorkshopKind::Kitchen,
+        find_recipe(WorkshopKind::Kitchen, material::BERRIES),
+    );
+    w.submit(Command::QueueAdd {
+        at: shop,
+        recipe: find_recipe(WorkshopKind::Kitchen, material::APPLES),
+        count: 1,
+    });
+    w.apply_pending();
+    assert_eq!(
+        w.workshop_wait(shop),
+        Some(Wait::NoInput(material::BERRIES)),
+        "the front line names the wait"
+    );
+}
+
+#[test]
+fn a_bench_mid_batch_is_not_blocked_by_its_own_barrel_or_input() {
+    let mut w = world();
+    let shop = Pos::new(5, 5, Z);
+    goods(&mut w, Pos::new(2, 2, Z), material::BERRIES, 3);
+    barrel(&mut w, Pos::new(3, 2, Z));
+    let berries = find_recipe(WorkshopKind::Brewery, material::BERRIES);
+    workshop(&mut w, shop, WorkshopKind::Brewery, berries);
+    let mut working = false;
+    for _ in 0..1_500 {
+        w.step();
+        let s = &w.workshops()[&shop];
+        if s.worker.is_some() && s.held > 0 && s.barrel.is_some() {
+            working = true;
+            break;
+        }
+    }
+    assert!(working, "a batch is under way");
+    assert_eq!(w.line_wait(shop, berries), None, "its barrel and input");
+    let sunroot = find_recipe(WorkshopKind::Brewery, material::SUNROOT);
+    assert_eq!(
+        w.line_wait(shop, sunroot),
+        Some(Wait::NoInput(material::SUNROOT)),
+        "another recipe has no hold on them"
+    );
+}
+
+#[test]
+fn queue_lines_are_capped_while_unmanaged_and_a_zero_line_is_refused() {
+    let mut w = world();
+    let shop = Pos::new(5, 5, Z);
+    workshop(&mut w, shop, WorkshopKind::Kitchen, 0);
+    let add = |w: &mut World, count: u16| {
+        w.submit(Command::QueueAdd {
+            at: shop,
+            recipe: 0,
+            count,
+        });
+        w.apply_pending();
+    };
+    add(&mut w, 0);
+    assert_eq!(
+        w.workshops()[&shop].queue.len(),
+        1,
+        "a zero line is refused"
+    );
+    add(&mut w, 100);
+    assert_eq!(w.workshops()[&shop].queue[1].count, sim::UNMANAGED_ORDERS);
+    w.submit(Command::QueueSetCount {
+        at: shop,
+        index: 1,
+        count: 100,
+    });
+    w.apply_pending();
+    assert_eq!(w.workshops()[&shop].queue[1].count, sim::UNMANAGED_ORDERS);
+}
+
+#[test]
+fn a_bench_with_only_a_keep_line_is_not_idle() {
+    let mut w = world();
+    let shop = Pos::new(5, 5, Z);
+    workshop(&mut w, shop, WorkshopKind::Kitchen, 0);
+    w.submit(Command::QueueClear { at: shop });
+    w.apply_pending();
+    assert!(w.workshops()[&shop].is_idle());
+    goods(&mut w, Pos::new(2, 2, Z), material::MEAL, 5);
+    w.submit(Command::KeepSet {
+        at: shop,
+        recipe: 0,
+        keep: 3,
+    });
+    w.apply_pending();
+    assert_eq!(w.workshop_wait(shop), Some(Wait::Enough), "nothing to make");
+    assert!(!w.workshops()[&shop].is_idle());
+}
+
+#[test]
+fn a_line_queued_during_a_keep_job_is_not_credited_with_its_meal() {
+    let mut w = world();
+    let shop = Pos::new(5, 5, Z);
+    goods(&mut w, Pos::new(2, 2, Z), material::SUNROOT, 6);
+    workshop(&mut w, shop, WorkshopKind::Kitchen, 0);
+    w.submit(Command::QueueClear { at: shop });
+    w.submit(Command::KeepSet {
+        at: shop,
+        recipe: 0,
+        keep: 2,
+    });
+    w.apply_pending();
+    for _ in 0..1_000 {
+        w.step();
+        if w.workshops()[&shop].worker.is_some() {
+            break;
+        }
+    }
+    assert!(w.workshops()[&shop].worker.is_some(), "the keep job runs");
+    assert!(!w.workshops()[&shop].from_queue);
+    w.submit(Command::QueueAdd {
+        at: shop,
+        recipe: 0,
+        count: 1,
+    });
+    w.apply_pending();
+    assert!(run(&mut w, 1_000, crafted));
+    let line = &w.workshops()[&shop].queue;
+    assert_eq!(line.len(), 1, "the keep job made it, not the line");
+    assert_eq!(line[0].made, 0);
 }

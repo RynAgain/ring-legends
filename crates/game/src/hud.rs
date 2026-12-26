@@ -847,8 +847,8 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
                 } else {
                     String::new()
                 },
-                shop.orders,
-                match shop.keep {
+                shop.queue.iter().map(|l| l.left()).sum::<u16>(),
+                match shop.keep_of(shop.recipe) {
                     0 => "no standing order".to_string(),
                     n => format!("keep {n} {kept}"),
                 },

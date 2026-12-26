@@ -70,7 +70,7 @@ impl World {
             let shop = self.workshops.get_mut(&p).expect("listed");
             shop.progress = 0;
             shop.held -= recipe.cost;
-            shop.orders -= 1;
+            shop.finish_one();
             let cap = shop.kind.machine_cap();
             self.rooms_version += 1;
             if cast {

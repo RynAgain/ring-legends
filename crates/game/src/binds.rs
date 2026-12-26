@@ -17,7 +17,7 @@ pub(crate) enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-pub(crate) const KEYS: [Bind; 80] = [
+pub(crate) const KEYS: [Bind; 79] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -53,12 +53,6 @@ pub(crate) const KEYS: [Bind; 80] = [
         KeyCode::BracketLeft,
         Action::FewerKept,
         "Keep 5 fewer",
-    ),
-    (
-        When::Shift,
-        KeyCode::KeyR,
-        Action::NextRecipe,
-        "Next recipe at the workshop",
     ),
     (
         When::Shift,

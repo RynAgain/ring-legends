@@ -811,8 +811,11 @@ mod mills {
     }
 
     fn order(w: &mut World, p: Pos, recipe: u8, orders: u16) {
-        w.submit(Command::SetRecipe { at: p, recipe });
-        w.submit(Command::SetOrders { at: p, orders });
+        w.submit(Command::QueueAdd {
+            at: p,
+            recipe,
+            count: orders,
+        });
         w.apply_pending();
     }
 
@@ -1026,9 +1029,10 @@ mod temperature {
     fn forge_world(orders: u16) -> World {
         let mut w = yard();
         put(&mut w, at(8, 8), Furniture::Workshop(WorkshopKind::Forge));
-        w.submit(Command::SetOrders {
+        w.submit(Command::QueueAdd {
             at: at(8, 8),
-            orders,
+            recipe: 0,
+            count: orders,
         });
         w.apply_pending();
         w
@@ -1085,7 +1089,11 @@ mod temperature {
             for i in 0..forges {
                 let p = at(2 + (i % 2) * 8, 2 + (i / 2) * 8);
                 put(&mut w, p, Furniture::Workshop(WorkshopKind::Forge));
-                w.submit(Command::SetOrders { at: p, orders: 1 });
+                w.submit(Command::QueueAdd {
+                    at: p,
+                    recipe: 0,
+                    count: 1,
+                });
                 w.apply_pending();
             }
             if magma {
@@ -1131,9 +1139,10 @@ mod temperature {
             material: material::METAL,
             amount: 2,
         });
-        w.submit(Command::SetOrders {
+        w.submit(Command::QueueAdd {
             at: at(10, 6),
-            orders: 1,
+            recipe: 0,
+            count: 1,
         });
         w.apply_pending();
         for t in 1..=2000 {
@@ -1189,13 +1198,10 @@ mod temperature {
                 on: true,
             });
         }
-        w.submit(Command::SetRecipe {
+        w.submit(Command::QueueAdd {
             at: at(8, 8),
             recipe: 9,
-        });
-        w.submit(Command::SetOrders {
-            at: at(8, 8),
-            orders: 1,
+            count: 1,
         });
         w.apply_pending();
         w

@@ -159,7 +159,8 @@ pub use compost::{
     SPREAD_TICKS, Scraps,
 };
 pub use craft::{
-    CRAFT_TRIPS_PER_PASS, Craft, Link, Product, Recipe, Stock, Wait, Workshop, WorkshopKind,
+    CRAFT_TRIPS_PER_PASS, Craft, KeepLine, Link, Product, QueueLine, Recipe, Stock, Wait, Workshop,
+    WorkshopKind,
 };
 pub use curses::{
     CORRUPTED_AT, CURSE_PERIOD, CURSED_ONE_IN, Curse, CurseKind, LIFT_CASTS, MANY_CASTERS,
@@ -1422,14 +1423,21 @@ impl World {
                 turn,
                 hold_fire,
             } => self.config_engine(at, turn, hold_fire),
-            Command::SetOrders { at, orders } => self.set_orders(self.bench_of(at), orders),
+            Command::QueueAdd { at, recipe, count } => {
+                self.queue_add(self.bench_of(at), recipe, count)
+            }
+            Command::QueueRemove { at, index } => self.queue_remove(self.bench_of(at), index),
+            Command::QueueMove { at, index, to } => self.queue_move(self.bench_of(at), index, to),
+            Command::QueueSetCount { at, index, count } => {
+                self.queue_set_count(self.bench_of(at), index, count)
+            }
+            Command::QueueClear { at } => self.queue_clear(self.bench_of(at)),
             Command::Cast { citizen, spell } => self.cast_spell(citizen, spell),
             Command::WriteBook { at, kind, medium } => {
                 self.queue_write(self.bench_of(at), kind, medium)
             }
             Command::ClearWrites { at } => self.clear_writes(self.bench_of(at)),
-            Command::SetKeep { at, keep } => self.set_keep(self.bench_of(at), keep),
-            Command::SetRecipe { at, recipe } => self.set_recipe(self.bench_of(at), recipe),
+            Command::KeepSet { at, recipe, keep } => self.keep_set(self.bench_of(at), recipe, keep),
             Command::SetIngredient {
                 at,
                 material,
@@ -2999,10 +3007,21 @@ impl World {
             h.pos(p);
             h.write(pack(&[
                 (u64::from(w.recipe), 48),
-                (u64::from(w.keep), 32),
+                (u64::from(w.keeps.len() as u16), 32),
                 (u64::from(w.orders), 16),
                 (u64::from(w.held), 0),
             ]));
+            h.write(u64::from(w.from_queue));
+            for q in &w.queue {
+                h.write(pack(&[
+                    (u64::from(q.recipe), 48),
+                    (u64::from(q.count), 16),
+                    (u64::from(q.made), 0),
+                ]));
+            }
+            for k in &w.keeps {
+                h.write(pack(&[(u64::from(k.recipe), 16), (u64::from(k.keep), 0)]));
+            }
             h.write(w.worker.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(w.owner.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(w.progress));

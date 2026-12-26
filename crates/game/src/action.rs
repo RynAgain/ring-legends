@@ -436,8 +436,6 @@ pub(crate) enum Action {
     /// pointer by [`KEEP_STEP`] units.
     MoreKept,
     FewerKept,
-    /// Switches the workshop under the pointer to its next recipe.
-    NextRecipe,
     /// Over a workshop, picks it for linking. Over a stockpile, links
     /// that stockpile to the picked workshop, or unlinks it.
     Link(Link),
@@ -549,13 +547,28 @@ pub(crate) enum LeverEdit {
 /// One change to a workshop, from a key or from its page.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ShopEdit {
+    /// One more or one fewer of the bench's last queued recipe, or of the
+    /// recipe it works, put on the queue.
     MoreOrders,
     FewerOrders,
+    /// Raises or lowers the keep line of that recipe by [`KEEP_STEP`].
     MoreKept,
     FewerKept,
-    NextRecipe,
-    /// Works the recipe at this index of the bench's recipes.
-    SetRecipe(u8),
+    /// Puts one of the recipe at this index at the back of the queue.
+    QueueAdd(u8),
+    /// Raises or lowers the count of the queue line at this index; a line
+    /// lowered to none is taken off.
+    QueueMore(usize),
+    QueueFewer(usize),
+    /// Moves the queue line at this index one place earlier or later.
+    QueueUp(usize),
+    QueueDown(usize),
+    /// Takes the queue line at this index off.
+    QueueRemove(usize),
+    /// Raises or lowers the keep line of the recipe at this index of the
+    /// bench's recipes by [`KEEP_STEP`], to none at the lowest.
+    KeepMore(u8),
+    KeepFewer(u8),
     /// Shows or hides the crafter list; the page keeps it.
     ChooseWorkers,
     /// Lets the citizen work there, or takes them off.
@@ -585,43 +598,99 @@ pub(crate) fn step_level(level: u8, up: bool) -> u8 {
     }
 }
 
+/// Sets a queue line's count, taking the line off at none.
+fn step_line(at: Pos, index: usize, count: u16) -> Command {
+    if count == 0 {
+        Command::QueueRemove { at, index }
+    } else {
+        Command::QueueSetCount { at, index, count }
+    }
+}
+
 /// The order that makes `edit` to the workshop at `at`, if it can.
 pub(crate) fn shop_command(world: &World, at: Pos, edit: ShopEdit) -> Option<Command> {
     let at = world.workshop_at(at)?;
     let shop = world.workshops().get(&at)?;
     Some(match edit {
-        ShopEdit::MoreOrders => Command::SetOrders {
-            at,
-            orders: shop.orders.saturating_add(1),
-        },
-        ShopEdit::FewerOrders => Command::SetOrders {
-            at,
-            orders: shop.orders.saturating_sub(1),
-        },
-        ShopEdit::MoreKept => Command::SetKeep {
-            at,
-            keep: shop.keep.saturating_add(KEEP_STEP),
-        },
-        ShopEdit::FewerKept => Command::SetKeep {
-            at,
-            keep: shop.keep.saturating_sub(KEEP_STEP),
-        },
-        ShopEdit::NextRecipe => {
-            let count = shop.kind.recipes().len();
-            if count < 2 {
-                return None;
-            }
-            Command::SetRecipe {
+        ShopEdit::MoreOrders => match shop.queue.len().checked_sub(1) {
+            Some(index) => Command::QueueSetCount {
                 at,
-                recipe: ((usize::from(shop.recipe) + 1) % count) as u8,
-            }
+                index,
+                count: shop.queue[index].count.saturating_add(1),
+            },
+            None => Command::QueueAdd {
+                at,
+                recipe: shop.recipe,
+                count: 1,
+            },
+        },
+        ShopEdit::FewerOrders => {
+            let index = shop.queue.len().checked_sub(1)?;
+            step_line(at, index, shop.queue[index].count.saturating_sub(1))
         }
-        ShopEdit::SetRecipe(recipe) => {
+        ShopEdit::MoreKept => Command::KeepSet {
+            at,
+            recipe: shop.recipe,
+            keep: shop.keep_of(shop.recipe).saturating_add(KEEP_STEP),
+        },
+        ShopEdit::FewerKept => Command::KeepSet {
+            at,
+            recipe: shop.recipe,
+            keep: shop.keep_of(shop.recipe).saturating_sub(KEEP_STEP),
+        },
+        ShopEdit::QueueAdd(recipe) => {
             if usize::from(recipe) >= shop.kind.recipes().len() {
                 return None;
             }
-            Command::SetRecipe { at, recipe }
+            Command::QueueAdd {
+                at,
+                recipe,
+                count: 1,
+            }
         }
+        ShopEdit::QueueMore(index) => Command::QueueSetCount {
+            at,
+            index,
+            count: shop.queue.get(index)?.count.saturating_add(1),
+        },
+        ShopEdit::QueueFewer(index) => {
+            step_line(at, index, shop.queue.get(index)?.count.saturating_sub(1))
+        }
+        ShopEdit::QueueUp(index) => {
+            shop.queue.get(index)?;
+            Command::QueueMove {
+                at,
+                index,
+                to: index.checked_sub(1)?,
+            }
+        }
+        ShopEdit::QueueDown(index) => {
+            shop.queue.get(index + 1)?;
+            Command::QueueMove {
+                at,
+                index,
+                to: index + 1,
+            }
+        }
+        ShopEdit::QueueRemove(index) => {
+            shop.queue.get(index)?;
+            Command::QueueRemove { at, index }
+        }
+        ShopEdit::KeepMore(recipe) => {
+            if usize::from(recipe) >= shop.kind.recipes().len() {
+                return None;
+            }
+            Command::KeepSet {
+                at,
+                recipe,
+                keep: shop.keep_of(recipe).saturating_add(KEEP_STEP),
+            }
+        }
+        ShopEdit::KeepFewer(recipe) => Command::KeepSet {
+            at,
+            recipe,
+            keep: shop.keep_of(recipe).saturating_sub(KEEP_STEP),
+        },
         ShopEdit::Ingredient(material) => Command::SetIngredient {
             at,
             material,

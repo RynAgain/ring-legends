@@ -3169,15 +3169,44 @@ mod tests {
         });
         sim.world.apply_pending();
         view.hover = Some(at);
-        assert_eq!(
-            view.world_command(Action::FewerOrders, &sim.world),
-            Some(Command::SetOrders { at, orders: 0 })
-        );
+        assert_eq!(view.world_command(Action::FewerOrders, &sim.world), None);
         let more = view.world_command(Action::MoreOrders, &sim.world).unwrap();
-        assert_eq!(more, Command::SetOrders { at, orders: 1 });
+        assert_eq!(
+            more,
+            Command::QueueAdd {
+                at,
+                recipe: 0,
+                count: 1
+            }
+        );
         sim.world.submit(more);
         sim.world.apply_pending();
         assert_eq!(sim.world.workshops()[&at].orders, 1);
+        let again = view.world_command(Action::MoreOrders, &sim.world).unwrap();
+        assert_eq!(
+            again,
+            Command::QueueSetCount {
+                at,
+                index: 0,
+                count: 2
+            }
+        );
+        sim.world.submit(again);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.workshops()[&at].queue[0].count, 2);
+        for want in [1, 0] {
+            let fewer = view.world_command(Action::FewerOrders, &sim.world).unwrap();
+            sim.world.submit(fewer);
+            sim.world.apply_pending();
+            assert_eq!(
+                sim.world.workshops()[&at]
+                    .queue
+                    .iter()
+                    .map(|l| l.count)
+                    .sum::<u16>(),
+                want
+            );
+        }
     }
 
     #[test]
@@ -3231,54 +3260,24 @@ mod tests {
         view.hover = Some(at);
         assert_eq!(
             view.world_command(Action::FewerKept, &sim.world),
-            Some(Command::SetKeep { at, keep: 0 })
+            Some(Command::KeepSet {
+                at,
+                recipe: 0,
+                keep: 0
+            })
         );
         let more = view.world_command(Action::MoreKept, &sim.world).unwrap();
         assert_eq!(
             more,
-            Command::SetKeep {
+            Command::KeepSet {
                 at,
+                recipe: 0,
                 keep: KEEP_STEP
             }
         );
         sim.world.submit(more);
         sim.world.apply_pending();
-        assert_eq!(sim.world.workshops()[&at].keep, KEEP_STEP);
-    }
-
-    #[test]
-    fn shift_r_cycles_the_recipe_of_the_workshop_under_the_pointer() {
-        let mut sim = new_sim(0, AREA);
-        let mut view = test_view();
-        let (at, smelter) = (Pos::new(3, 3, SURFACE), Pos::new(7, 3, SURFACE));
-        for (p, kind) in [(at, WorkshopKind::Forge), (smelter, WorkshopKind::Smelter)] {
-            sim.world.submit(Command::PlaceFurniture {
-                area: Area::single(p),
-                furniture: Furniture::Workshop(kind),
-            });
-        }
-        sim.world.apply_pending();
-        view.hover = Some(at);
-        let count = WorkshopKind::Forge.recipes().len();
-        assert!(count >= 2);
-        for want in (1..count).chain([0]) {
-            let next = view.world_command(Action::NextRecipe, &sim.world).unwrap();
-            assert_eq!(
-                next,
-                Command::SetRecipe {
-                    at,
-                    recipe: want as u8
-                }
-            );
-            sim.world.submit(next);
-            sim.world.apply_pending();
-        }
-        assert_eq!(
-            product_text(sim.world.workshops()[&at].recipe()),
-            product_text(WorkshopKind::Forge.recipes()[0])
-        );
-        view.hover = Some(smelter);
-        assert_eq!(view.world_command(Action::NextRecipe, &sim.world), None);
+        assert_eq!(sim.world.workshops()[&at].keep_of(0), KEEP_STEP);
     }
 
     #[test]
@@ -3355,19 +3354,6 @@ mod tests {
             .into_iter()
             .find(|(a, line)| a.is_some() && line.starts_with(label))
             .unwrap_or_else(|| panic!("no button {label:?}"))
-            .0
-            .unwrap();
-        dispatch(view, sim, action);
-        sim.world.apply_pending();
-    }
-
-    /// Clicks the cell labelled `cell` in the row that starts with `row`.
-    fn click_cell(sim: &mut Sim, view: &mut View, row: &str, cell: &str) {
-        let action = side_rows(sim, view)
-            .into_iter()
-            .filter(|r| r[0].1.starts_with(row))
-            .find_map(|r| r.into_iter().find(|c| c.1 == cell && c.0.is_some()))
-            .unwrap_or_else(|| panic!("no cell {cell:?} in row {row:?}"))
             .0
             .unwrap();
         dispatch(view, sim, action);
@@ -4370,8 +4356,11 @@ mod tests {
         let orders = drawn_rows(&sim, &view);
         assert_eq!(orders[0][0].1, "Forge");
         assert_eq!(orders.last().unwrap()[0].1, "Back");
-        assert!(has(&orders, "Orders ") && has(&orders, "Keep"));
-        assert!(has(&orders, "> ") || has(&orders, "  "));
+        assert!(has(&orders, "Nothing queued") && has(&orders, "Keep: none"));
+        assert!(has(
+            &orders,
+            &product_text(WorkshopKind::Forge.recipes()[0])
+        ));
         assert!(!has(&orders, "Choose workers") && !has(&orders, "Burrow only"));
         view.act(Action::ShopTab(ui::inspector::ShopTab::Workers));
         let workers = drawn_rows(&sim, &view);
@@ -4516,50 +4505,77 @@ mod tests {
         assert!(ui::links::ends(&sim.world, &view).is_empty());
     }
 
+    /// Clicks the cell of the open workshop page that does `action`.
+    fn click_action(sim: &mut Sim, view: &mut View, action: Action) {
+        let cell = side_lines(sim, view)
+            .into_iter()
+            .find(|l| l.0 == Some(action))
+            .unwrap_or_else(|| panic!("no cell for {action:?}"));
+        dispatch(view, sim, cell.0.unwrap());
+        sim.world.apply_pending();
+    }
+
     #[test]
-    fn the_workshop_page_buttons_do_what_the_keys_do() {
+    fn the_workshop_page_lists_queue_and_keep_lines_and_edits_each() {
         let mut sim = world_sim();
         let mut view = test_view();
         let at = place_shop(&mut sim, WorkshopKind::Forge);
         open_shop_page(&mut sim, &mut view, at);
         let shop = |sim: &Sim| sim.world.workshops()[&at].clone();
-        click_cell(&mut sim, &mut view, "Orders ", "+");
-        click_cell(&mut sim, &mut view, "Orders ", "+");
-        assert_eq!(shop(&sim).orders, 2);
-        click_cell(&mut sim, &mut view, "Orders ", "-");
-        assert_eq!(shop(&sim).orders, 1);
-        click_cell(&mut sim, &mut view, "Keep", "+");
-        click_cell(&mut sim, &mut view, "Keep", "+");
-        assert_eq!(shop(&sim).keep, 2 * KEEP_STEP);
-        click_cell(&mut sim, &mut view, "Keep", "-");
-        assert_eq!(shop(&sim).keep, KEEP_STEP);
-        let shown: Vec<String> = side_lines(&sim, &view).into_iter().map(|l| l.1).collect();
-        assert!(shown.contains(&"Orders 1".to_string()), "{shown:?}");
-        assert!(shown.iter().any(|l| l.starts_with("Keep 5 ")), "{shown:?}");
-        let second = Action::Shop(at, ShopEdit::SetRecipe(1));
-        let row = side_lines(&sim, &view)
-            .into_iter()
-            .find(|l| l.0 == Some(second))
-            .expect("a second recipe row");
-        dispatch(&mut view, &mut sim, row.0.unwrap());
-        sim.world.apply_pending();
-        assert_eq!(shop(&sim).recipe, 1);
+        let edit = |e: ShopEdit| Action::Shop(at, e);
+        let shown = |sim: &Sim, view: &View| -> Vec<String> {
+            side_lines(sim, view).into_iter().map(|l| l.1).collect()
+        };
+        assert!(shown(&sim, &view).contains(&"Nothing queued".to_string()));
+        assert!(shown(&sim, &view).contains(&"Keep: none".to_string()));
+        click_action(&mut sim, &mut view, edit(ShopEdit::QueueAdd(0)));
+        click_action(&mut sim, &mut view, edit(ShopEdit::QueueMore(0)));
+        let first = shop(&sim).queue.clone();
+        assert_eq!((first[0].recipe, first[0].count), (0, 2));
+        click_action(&mut sim, &mut view, edit(ShopEdit::KeepMore(0)));
+        click_action(&mut sim, &mut view, edit(ShopEdit::KeepMore(0)));
+        assert_eq!(shop(&sim).keep_of(0), 2 * KEEP_STEP);
+        click_action(&mut sim, &mut view, edit(ShopEdit::KeepFewer(0)));
+        assert_eq!(shop(&sim).keep_of(0), KEEP_STEP);
+        click_action(&mut sim, &mut view, edit(ShopEdit::QueueAdd(1)));
+        click_action(&mut sim, &mut view, edit(ShopEdit::KeepMore(1)));
+        let s = shop(&sim);
+        assert_eq!(&s.queue[0], &first[0], "a new line leaves the old one");
+        assert_eq!((s.queue[1].recipe, s.queue[1].count), (1, 1));
+        assert_eq!((s.keep_of(0), s.keep_of(1)), (KEEP_STEP, KEEP_STEP));
+        let lines = shown(&sim, &view);
+        assert!(lines.iter().any(|l| l.starts_with("1. ")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("2. ")), "{lines:?}");
+        assert_eq!(
+            lines.iter().filter(|l| l.contains(": have ")).count(),
+            2,
+            "{lines:?}"
+        );
+        click_action(&mut sim, &mut view, edit(ShopEdit::QueueDown(0)));
+        let s = shop(&sim);
+        assert_eq!((s.queue[0].recipe, s.queue[1].recipe), (1, 0));
+        click_action(&mut sim, &mut view, edit(ShopEdit::QueueUp(1)));
+        assert_eq!(shop(&sim).queue[0].recipe, 0);
+        click_action(&mut sim, &mut view, edit(ShopEdit::QueueRemove(0)));
+        let s = shop(&sim);
+        assert_eq!((s.queue.len(), s.queue[0].recipe), (1, 1));
+        click_action(&mut sim, &mut view, edit(ShopEdit::QueueFewer(0)));
+        assert!(shop(&sim).queue.is_empty());
+        click_action(&mut sim, &mut view, edit(ShopEdit::KeepFewer(1)));
+        let s = shop(&sim);
+        assert_eq!(s.keeps.len(), 1);
+        assert_eq!(s.keep_of(0), KEEP_STEP);
     }
 
     #[test]
-    fn a_one_recipe_workshop_says_so_instead_of_offering_next_recipe() {
+    fn a_one_recipe_workshop_can_still_queue_its_recipe() {
         let mut sim = world_sim();
         let mut view = test_view();
         let at = place_shop(&mut sim, WorkshopKind::Smelter);
         open_shop_page(&mut sim, &mut view, at);
         let lines = side_lines(&sim, &view);
         let recipe = lines.iter().find(|l| l.1.contains(" <- ")).unwrap();
-        assert_eq!(recipe.0, None, "one recipe is not a button");
-        assert!(
-            lines
-                .iter()
-                .all(|l| !matches!(l.0, Some(Action::Shop(_, ShopEdit::SetRecipe(_)))))
-        );
+        assert_eq!(recipe.0, Some(Action::Shop(at, ShopEdit::QueueAdd(0))));
     }
 
     #[test]
@@ -5201,8 +5217,8 @@ mod tests {
     }
 
     #[test]
-    fn f12_toggles_debug_and_the_key_table_has_seventy_eight_bindings() {
-        assert_eq!(KEYS.len(), 80);
+    fn f12_toggles_debug_and_the_key_table_has_seventy_nine_bindings() {
+        assert_eq!(KEYS.len(), 79);
         assert!(
             KEYS.iter()
                 .any(|k| (k.1, k.2) == (KeyCode::F12, Action::ToggleDebug))
@@ -5772,17 +5788,19 @@ mod tests {
     }
 
     #[test]
-    fn a_workshop_recipe_click_past_the_list_does_nothing() {
+    fn a_workshop_queue_click_past_the_list_does_nothing() {
         let mut sim = world_sim();
         let view = test_view();
         let at = place_shop(&mut sim, WorkshopKind::Forge);
         let n = WorkshopKind::Forge.recipes().len();
-        let past = Action::Shop(at, ShopEdit::SetRecipe(u8::try_from(n).unwrap()));
+        let past = Action::Shop(at, ShopEdit::QueueAdd(u8::try_from(n).unwrap()));
         assert_eq!(view.world_command(past, &sim.world), None);
-        let ok = Action::Shop(at, ShopEdit::SetRecipe(0));
+        let keep_past = Action::Shop(at, ShopEdit::KeepMore(u8::try_from(n).unwrap()));
+        assert_eq!(view.world_command(keep_past, &sim.world), None);
+        let ok = Action::Shop(at, ShopEdit::QueueAdd(0));
         assert!(matches!(
             view.world_command(ok, &sim.world),
-            Some(Command::SetRecipe { recipe: 0, .. })
+            Some(Command::QueueAdd { recipe: 0, .. })
         ));
     }
 
@@ -5796,10 +5814,15 @@ mod tests {
             side_lines(sim, view).iter().any(|l| l.1.contains(start))
         };
         assert!(has(&sim, &view, "Idle: no orders"));
-        click_cell(&mut sim, &mut view, "Keep", "+");
-        assert!(has(&sim, &view, "Idle: stock is enough"));
-        click_cell(&mut sim, &mut view, "Keep", "-");
-        click_cell(&mut sim, &mut view, "Orders ", "+");
+        click_action(&mut sim, &mut view, Action::Shop(at, ShopEdit::KeepMore(0)));
+        assert!(!has(&sim, &view, "Idle: no orders"));
+        click_action(
+            &mut sim,
+            &mut view,
+            Action::Shop(at, ShopEdit::KeepFewer(0)),
+        );
+        assert!(has(&sim, &view, "Idle: no orders"));
+        click_action(&mut sim, &mut view, Action::Shop(at, ShopEdit::QueueAdd(0)));
         let waiting = side_lines(&sim, &view)
             .iter()
             .any(|l| l.1.starts_with("Waiting") || l.1.starts_with("Working"));
@@ -6906,23 +6929,30 @@ mod brewing {
             });
         }
         sim.world.apply_pending();
-        sim.world.submit(Command::SetRecipe {
+        sim.world.submit(Command::QueueAdd {
             at: carp,
             recipe: CARPENTER_BARREL,
+            count: 2,
         });
-        sim.world.submit(Command::SetOrders {
-            at: carp,
-            orders: 2,
-        });
-        sim.world.submit(Command::SetOrders {
+        sim.world.submit(Command::QueueAdd {
             at: brew,
-            orders: 2,
+            recipe: berry_brew(),
+            count: 2,
         });
         sim.world.apply_pending();
         (sim, carp, brew)
     }
 
     const CARPENTER_BARREL: u8 = 3;
+
+    /// The brewery's recipe that brews berries.
+    fn berry_brew() -> u8 {
+        WorkshopKind::Brewery
+            .recipes()
+            .iter()
+            .position(|r| r.input == material::BERRIES)
+            .expect("a berry recipe") as u8
+    }
 
     #[test]
     fn a_standard_colony_with_a_carpenter_and_brewery_brews_from_wild_berries_by_the_end_of_summer()
@@ -6960,7 +6990,11 @@ mod brewing {
             material: material::BERRIES,
             amount: 3,
         });
-        sim.world.submit(Command::SetOrders { at, orders: 1 });
+        sim.world.submit(Command::QueueAdd {
+            at,
+            recipe: berry_brew(),
+            count: 1,
+        });
         sim.world.apply_pending();
         for _ in 0..600 {
             sim.world.step();
@@ -6974,7 +7008,7 @@ mod brewing {
                 .join("\n")
         };
         assert!(says(&sim).contains("no empty barrel"), "{}", says(&sim));
-        sim.world.submit(Command::SetOrders { at, orders: 0 });
+        sim.world.submit(Command::QueueClear { at });
         sim.world.apply_pending();
         assert!(says(&sim).contains("Idle: no orders"));
     }

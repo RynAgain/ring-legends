@@ -1648,7 +1648,6 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::ToggleAllowed
         | Action::MoreKept
         | Action::FewerKept
-        | Action::NextRecipe
         | Action::Back
         | Action::ToggleHelp
         | Action::Reclaim

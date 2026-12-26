@@ -88,9 +88,10 @@ fn wood(w: &World) -> u32 {
 fn a_carpenter_makes_one_item_per_order_from_wood() {
     let mut w = room(1, 3);
     shop(&mut w, WorkshopKind::Carpenter);
-    w.submit(Command::SetOrders {
+    w.submit(Command::QueueAdd {
         at: SHOP,
-        orders: 2,
+        recipe: 0,
+        count: 2,
     });
     let events = run(&mut w, 5_000, |w| w.workshops()[&SHOP].orders == 0);
     let made: Vec<_> = events
@@ -116,9 +117,10 @@ fn haulers_carry_items_to_stockpile_tiles_until_each_is_full() {
     let mut w = room(6, 6);
     appoint_manager(&mut w);
     shop(&mut w, WorkshopKind::Carpenter);
-    w.submit(Command::SetOrders {
+    w.submit(Command::QueueAdd {
         at: SHOP,
-        orders: 6,
+        recipe: 0,
+        count: 6,
     });
     run(&mut w, 20_000, |w| w.workshops()[&SHOP].orders == 0);
     assert_eq!(w.items_at(SHOP).len(), 6);
@@ -154,9 +156,10 @@ fn items_lying_on_a_workshop_go_only_to_its_linked_stockpile() {
         link: Link::GiveTo,
         on: true,
     });
-    w.submit(Command::SetOrders {
+    w.submit(Command::QueueAdd {
         at: SHOP,
-        orders: 2,
+        recipe: 0,
+        count: 2,
     });
     run(&mut w, 10_000, |w| w.items_at(far).len() == 2);
     assert_eq!(w.items_at(far).len(), 2);
@@ -167,7 +170,11 @@ fn items_lying_on_a_workshop_go_only_to_its_linked_stockpile() {
 fn a_standing_order_keeps_a_count_of_items() {
     let mut w = room(1, 10);
     shop(&mut w, WorkshopKind::Carpenter);
-    w.submit(Command::SetKeep { at: SHOP, keep: 3 });
+    w.submit(Command::KeepSet {
+        at: SHOP,
+        recipe: 0,
+        keep: 3,
+    });
     run(&mut w, 15_000, |w| {
         w.items().len() == 3 && w.workshops()[&SHOP].orders == 0
     });
@@ -178,34 +185,26 @@ fn a_standing_order_keeps_a_count_of_items() {
 }
 
 #[test]
-fn switching_recipe_ends_orders_and_puts_held_input_back() {
+fn clearing_the_queue_ends_the_job_and_puts_held_input_back() {
     let mut w = room(1, 4);
     shop(&mut w, WorkshopKind::Carpenter);
-    w.submit(Command::SetRecipe {
+    w.submit(Command::QueueAdd {
         at: SHOP,
         recipe: 1,
-    });
-    w.submit(Command::SetOrders {
-        at: SHOP,
-        orders: 3,
+        count: 3,
     });
     run(&mut w, 5_000, |w| w.workshops()[&SHOP].held > 0);
     assert!(w.workshops()[&SHOP].held > 0);
-    w.submit(Command::SetRecipe {
-        at: SHOP,
-        recipe: 3,
-    });
+    w.submit(Command::QueueClear { at: SHOP });
     run(&mut w, 1, |_| false);
     let s = &w.workshops()[&SHOP];
-    assert_eq!((s.recipe, s.orders, s.held, s.worker), (3, 0, 0, None));
+    assert_eq!((s.orders, s.held, s.worker), (0, 0, None));
+    assert!(s.queue.is_empty());
     assert_eq!(wood(&w), 4);
-    w.submit(Command::SetRecipe {
+    w.submit(Command::QueueAdd {
         at: SHOP,
-        recipe: 99,
-    });
-    w.submit(Command::SetOrders {
-        at: SHOP,
-        orders: 1,
+        recipe: 3,
+        count: 1,
     });
     run(&mut w, 5_000, |w| w.workshops()[&SHOP].orders == 0);
     assert_eq!(w.workshops()[&SHOP].recipe, 3);
@@ -218,13 +217,10 @@ fn a_forge_and_a_stonecutter_make_items_of_their_input() {
     let mut w = room(1, 0);
     goods(&mut w, Pos::new(0, 4, 5), material::METAL, 1);
     shop(&mut w, WorkshopKind::Forge);
-    w.submit(Command::SetRecipe {
+    w.submit(Command::QueueAdd {
         at: SHOP,
         recipe: 1,
-    });
-    w.submit(Command::SetOrders {
-        at: SHOP,
-        orders: 1,
+        count: 1,
     });
     run(&mut w, 5_000, |w| w.workshops()[&SHOP].orders == 0);
     assert_eq!(w.item_count(ItemKind::Axe, material::METAL), 1);
@@ -232,13 +228,10 @@ fn a_forge_and_a_stonecutter_make_items_of_their_input() {
     let mut w = room(1, 0);
     goods(&mut w, Pos::new(0, 4, 5), material::STONE, 2);
     shop(&mut w, WorkshopKind::Stonecutter);
-    w.submit(Command::SetRecipe {
+    w.submit(Command::QueueAdd {
         at: SHOP,
         recipe: 2,
-    });
-    w.submit(Command::SetOrders {
-        at: SHOP,
-        orders: 1,
+        count: 1,
     });
     run(&mut w, 5_000, |w| w.workshops()[&SHOP].orders == 0);
     assert_eq!(w.item_count(ItemKind::Table, material::STONE), 1);
@@ -251,9 +244,10 @@ fn a_hauler_taken_off_hauling_puts_the_item_down() {
     shop(&mut w, WorkshopKind::Carpenter);
     let tile = Pos::new(7, 4, 5);
     stockpile(&mut w, Area::single(tile));
-    w.submit(Command::SetOrders {
+    w.submit(Command::QueueAdd {
         at: SHOP,
-        orders: 1,
+        recipe: 0,
+        count: 1,
     });
     run(&mut w, 10_000, |w| {
         w.citizens()
@@ -286,9 +280,10 @@ fn quality_rolls_follow_the_table_and_vary_between_items() {
     let mut w = room(2, 30);
     appoint_manager(&mut w);
     shop(&mut w, WorkshopKind::Carpenter);
-    w.submit(Command::SetOrders {
+    w.submit(Command::QueueAdd {
         at: SHOP,
-        orders: 30,
+        recipe: 0,
+        count: 30,
     });
     run(&mut w, 60_000, |w| w.workshops()[&SHOP].orders == 0);
     assert_eq!(w.items().len(), 30);
@@ -307,9 +302,10 @@ fn plan(w: &mut World, at: Pos, furniture: Furniture) {
 fn a_builder_sets_up_a_chair_from_a_chair_item_which_stays_with_it() {
     let mut w = room(2, 1);
     shop(&mut w, WorkshopKind::Carpenter);
-    w.submit(Command::SetOrders {
+    w.submit(Command::QueueAdd {
         at: SHOP,
-        orders: 1,
+        recipe: 0,
+        count: 1,
     });
     let seat = Pos::new(6, 3, 5);
     plan(&mut w, seat, Furniture::Chair);
@@ -358,13 +354,10 @@ fn a_table_site_waits_for_a_table_and_cancelling_gives_it_back() {
 
     goods(&mut w, Pos::new(0, 4, 5), material::STONE, 2);
     shop(&mut w, WorkshopKind::Stonecutter);
-    w.submit(Command::SetRecipe {
+    w.submit(Command::QueueAdd {
         at: SHOP,
         recipe: 2,
-    });
-    w.submit(Command::SetOrders {
-        at: SHOP,
-        orders: 1,
+        count: 1,
     });
     run(&mut w, 10_000, |w| w.sites()[&spot].item.is_some());
     assert!(!w.furniture().contains_key(&spot));
@@ -383,7 +376,11 @@ fn a_table_site_waits_for_a_table_and_cancelling_gives_it_back() {
 fn a_standing_order_does_not_count_chairs_set_up_as_furniture() {
     let mut w = room(2, 10);
     shop(&mut w, WorkshopKind::Carpenter);
-    w.submit(Command::SetKeep { at: SHOP, keep: 1 });
+    w.submit(Command::KeepSet {
+        at: SHOP,
+        recipe: 0,
+        keep: 1,
+    });
     let seat = Pos::new(6, 3, 5);
     plan(&mut w, seat, Furniture::Chair);
     run(&mut w, 20_000, |w| {

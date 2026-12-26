@@ -66,7 +66,15 @@ fn place_shop(w: &mut World, kind: WorkshopKind) {
 }
 
 fn orders(w: &mut World, orders: u16) {
-    w.submit(Command::SetOrders { at: SHOP, orders });
+    if orders == 0 {
+        w.submit(Command::QueueClear { at: SHOP });
+    } else {
+        w.submit(Command::QueueAdd {
+            at: SHOP,
+            recipe: 0,
+            count: orders,
+        });
+    }
 }
 
 /// Stone on the ground, held at workshops and carried by crafters.
@@ -500,7 +508,11 @@ fn a_give_to_link_sends_products_past_nearer_stockpiles() {
 }
 
 fn keep(w: &mut World, keep: u16) {
-    w.submit(Command::SetKeep { at: SHOP, keep });
+    w.submit(Command::KeepSet {
+        at: SHOP,
+        recipe: 0,
+        keep,
+    });
 }
 
 #[test]
@@ -716,14 +728,15 @@ fn commands_at_an_annex_tile_act_on_the_bench() {
     place_shop(&mut w, WorkshopKind::Stonecutter);
     w.apply_pending();
     let annex = Pos::new(2, 1, 5);
-    w.submit(Command::SetOrders {
-        at: annex,
-        orders: 3,
-    });
-    w.submit(Command::SetKeep { at: annex, keep: 5 });
-    w.submit(Command::SetRecipe {
+    w.submit(Command::QueueAdd {
         at: annex,
         recipe: 1,
+        count: 3,
+    });
+    w.submit(Command::KeepSet {
+        at: annex,
+        recipe: 0,
+        keep: 5,
     });
     w.submit(Command::SetSkillRange {
         at: annex,
@@ -736,17 +749,12 @@ fn commands_at_an_annex_tile_act_on_the_bench() {
     });
     w.apply_pending();
     let shop = &w.workshops()[&SHOP];
-    assert_eq!(shop.keep, 5);
-    assert_eq!(shop.recipe, 1);
+    assert_eq!(shop.keep_of(0), 5);
+    assert_eq!(shop.queue.len(), 1);
+    assert_eq!((shop.queue[0].recipe, shop.queue[0].count), (1, 3));
     assert_eq!((shop.min_skill, shop.max_skill), (1, 9));
     assert!(shop.burrow_input);
-    assert_eq!(shop.orders, 0, "a new recipe ends the orders");
-    w.submit(Command::SetOrders {
-        at: annex,
-        orders: 3,
-    });
-    w.apply_pending();
-    assert_eq!(w.workshops()[&SHOP].orders, 3);
+    assert_eq!(w.workshops().len(), 1);
     assert_eq!(w.workshops().len(), 1);
 }
 
@@ -951,8 +959,11 @@ fn a_mechanic_makes_mechanisms_from_metal_or_wood_and_a_lever_builds_from_one() 
         let mut w = room(1, 0);
         goods(&mut w, Pos::new(0, 4, 5), input, 2);
         place_shop(&mut w, WorkshopKind::Mechanic);
-        w.submit(Command::SetRecipe { at: SHOP, recipe });
-        orders(&mut w, 2);
+        w.submit(Command::QueueAdd {
+            at: SHOP,
+            recipe,
+            count: 2,
+        });
         run(&mut w, 5_000, |w| w.workshops()[&SHOP].orders == 0);
         assert_eq!(items_of(&w, sim::ItemKind::Mechanism), 2, "{input:?}");
     }
@@ -995,11 +1006,11 @@ fn a_bed_is_made_by_a_carpenter_or_stonecutter_and_a_bed_site_waits_for_it() {
         let mut w = room(1, 0);
         goods(&mut w, Pos::new(0, 4, 5), input, stock);
         place_shop(&mut w, kind);
-        w.submit(Command::SetRecipe {
+        w.submit(Command::QueueAdd {
             at: SHOP,
             recipe: recipe_of(kind, sim::ItemKind::Bed),
+            count: 1,
         });
-        orders(&mut w, 1);
         run(&mut w, 5_000, |w| w.workshops()[&SHOP].orders == 0);
         assert_eq!(items_of(&w, sim::ItemKind::Bed), 1, "{kind:?}");
         assert_eq!(on_ground(&w, input), 0, "{kind:?} takes three");

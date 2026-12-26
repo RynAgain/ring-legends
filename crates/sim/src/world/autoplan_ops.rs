@@ -385,12 +385,16 @@ pub(super) fn plan_jobs(world: &World, _: &PartCfg) -> Vec<Proposal> {
     out
 }
 
-fn keep_proposal(at: Pos, keep: u16, label: String) -> Proposal {
+fn keep_proposal(at: Pos, recipe: u8, keep: u16, label: String) -> Proposal {
     Proposal {
         label,
         at: Some(at),
-        commands: vec![Command::SetKeep { at, keep }],
-        undo: vec![Command::SetKeep { at, keep: 0 }],
+        commands: vec![Command::KeepSet { at, recipe, keep }],
+        undo: vec![Command::KeepSet {
+            at,
+            recipe,
+            keep: 0,
+        }],
     }
 }
 
@@ -407,10 +411,10 @@ fn plan_stock(
     let Some(days) = row.days_left.filter(|&d| d < STOCK_DAYS) else {
         return;
     };
-    let shops: Vec<(&Pos, &Workshop)> = world
+    let shops: Vec<(&Pos, &Workshop, u8)> = world
         .workshops
         .iter()
-        .filter(|(_, w)| makes(&w.recipe()))
+        .filter_map(|(at, w)| Some((at, w, w.recipe_for(&makes)?)))
         .collect();
     if shops.is_empty() {
         out.push(advice(
@@ -420,9 +424,9 @@ fn plan_stock(
         return;
     }
     let keep = (row.used_last_day * KEEP_DAYS).clamp(KEEP_MIN, KEEP_MAX) as u16;
-    if let Some((at, _)) = shops.iter().find(|(_, w)| w.keep == 0) {
+    if let Some((at, _, r)) = shops.iter().find(|(_, w, r)| w.keep_of(*r) == 0) {
         let label = format!("{days} days of {what} left: keep {keep}");
-        out.push(keep_proposal(**at, keep, label));
+        out.push(keep_proposal(**at, *r, keep, label));
     }
 }
 
@@ -435,19 +439,23 @@ pub(super) fn plan_inputs(world: &World, out: &mut Vec<Proposal>) {
         if world.stock(recipe.input) >= u32::from(recipe.cost) {
             continue;
         }
-        let maker = world.workshops.iter().find(|(at, w)| {
-            let makes = matches!(
-                w.recipe().product,
+        let makes_input = |r: &Recipe| {
+            matches!(
+                r.product,
                 Product::Bulk { material, .. } if material == recipe.input
-            );
-            makes && w.keep == 0 && w.orders == 0 && !asked.contains(*at)
-        });
+            )
+        };
+        let maker = world
+            .workshops
+            .iter()
+            .filter(|(at, w)| w.is_idle() && !asked.contains(*at))
+            .find_map(|(at, w)| Some((at, w.recipe_for(makes_input)?)));
         match maker {
-            Some((&at, _)) => {
+            Some((&at, mk_recipe)) => {
                 asked.insert(at);
                 let keep = (u32::from(recipe.cost) * u32::from(shop.orders)).min(INPUT_KEEP_MAX);
                 let label = format!("{:?} waits on input: keep {keep}", shop.kind);
-                out.push(keep_proposal(at, keep as u16, label));
+                out.push(keep_proposal(at, mk_recipe, keep as u16, label));
             }
             None if advised < INPUT_ADVICE_MAX => {
                 advised += 1;
@@ -483,15 +491,19 @@ fn plan_ammo(world: &World, out: &mut Vec<Proposal>) {
         if have >= AMMO_LOW {
             continue;
         }
-        let makes = |w: &Workshop| w.recipe().product == Product::Item(kind);
-        let shop = world
-            .workshops
-            .iter()
-            .find(|(_, w)| makes(w) && w.keep == 0);
-        if let Some((&at, _)) = shop {
+        let makes = |r: &Recipe| r.product == Product::Item(kind);
+        let shop = world.workshops.iter().find_map(|(&at, w)| {
+            let r = w.recipe_for(makes)?;
+            (w.keep_of(r) == 0).then_some((at, r))
+        });
+        if let Some((at, r)) = shop {
             let label = format!("{have} {name} left: keep {AMMO_KEEP}");
-            out.push(keep_proposal(at, AMMO_KEEP, label));
-        } else if !world.workshops.values().any(makes) {
+            out.push(keep_proposal(at, r, AMMO_KEEP, label));
+        } else if !world
+            .workshops
+            .values()
+            .any(|w| w.recipe_for(makes).is_some())
+        {
             out.push(advice(
                 format!("{have} {name} left, no bench makes them"),
                 None,
@@ -600,18 +612,19 @@ fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
     for s in &short {
         let n = s.n;
         let label = format!("{n} {} short: keep {n}", s.name);
-        let making = world
-            .workshops
-            .iter()
-            .find(|(_, w)| s.makes(&w.recipe()) && w.keep == 0);
-        if let Some((&at, _)) = making {
+        let making = world.workshops.iter().find_map(|(&at, w)| {
+            let r = w.recipe_for(|r| s.makes(r))?;
+            (w.keep_of(r) == 0).then_some((at, r))
+        });
+        if let Some((at, r)) = making {
             busy.insert(at);
-            out.push(keep_proposal(at, n as u16, label));
+            out.push(keep_proposal(at, r, n as u16, label));
             continue;
         }
-        let other_short = |w: &Workshop| short.iter().any(|o| o.makes(&w.recipe()));
+        let other_short =
+            |w: &Workshop| short.iter().any(|o| w.recipe_for(|r| o.makes(r)).is_some());
         let idle = world.workshops.iter().find(|(at, w)| {
-            w.orders == 0
+            w.is_idle()
                 && !busy.contains(*at)
                 && !world.is_manual(**at)
                 && !other_short(w)
@@ -628,11 +641,16 @@ fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
             out.push(Proposal {
                 label,
                 at: Some(at),
-                commands: vec![
-                    Command::SetRecipe { at, recipe },
-                    Command::SetKeep { at, keep: n as u16 },
-                ],
-                undo: vec![Command::SetKeep { at, keep: 0 }],
+                commands: vec![Command::KeepSet {
+                    at,
+                    recipe,
+                    keep: n as u16,
+                }],
+                undo: vec![Command::KeepSet {
+                    at,
+                    recipe,
+                    keep: 0,
+                }],
             });
         } else if !world
             .workshops
@@ -803,7 +821,7 @@ pub(super) fn site_item_orders(
     let mut busy: BTreeSet<Pos> = BTreeSet::new();
     for (kind, n) in site_wants(world, area) {
         let bench = world.workshops.iter().find_map(|(&at, w)| {
-            let idle = w.orders == 0 && w.keep == 0 && !busy.contains(&at);
+            let idle = w.is_idle() && !busy.contains(&at);
             if !idle || (world.is_manual(at) && !ignore_manual) {
                 return None;
             }
@@ -812,21 +830,20 @@ pub(super) fn site_item_orders(
             })?;
             Some((at, w, recipe as u8))
         });
-        let Some((at, shop, recipe)) = bench else {
+        let Some((at, _, recipe)) = bench else {
             continue;
         };
         busy.insert(at);
         let orders = (n as u16).min(SITE_ORDERS_MAX);
-        let mut commands = Vec::new();
-        if shop.recipe != recipe {
-            commands.push(Command::SetRecipe { at, recipe });
-        }
-        commands.push(Command::SetOrders { at, orders });
         out.push(Proposal {
             label: format!("{:?} for build sites: make {orders}", kind),
             at: Some(at),
-            commands,
-            undo: vec![Command::SetOrders { at, orders: 0 }],
+            commands: vec![Command::QueueAdd {
+                at,
+                recipe,
+                count: orders,
+            }],
+            undo: vec![Command::QueueClear { at }],
         });
     }
     out
@@ -974,7 +991,7 @@ mod tests {
         let picks = out.iter().find(|p| p.label.contains("picks short"));
         let picks = picks.expect("a pick order");
         assert_eq!(picks.at, Some(at));
-        assert!(matches!(picks.commands[..], [Command::SetKeep { .. }]));
+        assert!(matches!(picks.commands[..], [Command::KeepSet { .. }]));
     }
 
     #[test]
@@ -988,10 +1005,7 @@ mod tests {
         let axes = axes.expect("an axe order");
         assert!(matches!(
             axes.commands[..],
-            [
-                Command::SetRecipe { recipe: 1, .. },
-                Command::SetKeep { .. }
-            ]
+            [Command::KeepSet { recipe: 1, .. }]
         ));
         assert_eq!(keeps(&out).len(), 1);
     }
@@ -1043,10 +1057,7 @@ mod tests {
         let (mut w, bench, table) = table_world();
         w.make_site_items(Area::single(table.offset(5, 0, 0)), true);
         assert_eq!(w.workshops[&bench].orders, 0);
-        w.submit(Command::SetOrders {
-            at: bench,
-            orders: 0,
-        });
+        w.submit(Command::QueueClear { at: bench });
         w.apply_pending();
         w.make_site_items(Area::single(table), false);
         assert_eq!(w.workshops[&bench].orders, 0, "the bench was set by hand");
@@ -1171,10 +1182,11 @@ mod tests {
             .unwrap() as u8;
         assert_eq!(
             out[0].commands,
-            vec![
-                Command::SetRecipe { at, recipe: spear },
-                Command::SetKeep { at, keep: 3 }
-            ]
+            vec![Command::KeepSet {
+                at,
+                recipe: spear,
+                keep: 3
+            }]
         );
     }
 
@@ -1199,29 +1211,25 @@ mod tests {
     }
 
     #[test]
-    fn a_bench_already_on_spears_just_gets_its_keep() {
-        let (mut w, at) = carpenter_world(2);
-        let spear = WorkshopKind::Carpenter
-            .recipes()
-            .iter()
-            .position(|r| r.product == Product::Item(ItemKind::Spear))
-            .unwrap() as u8;
-        w.submit(Command::SetRecipe { at, recipe: spear });
-        w.apply_pending();
-        let out = short_spears(&w);
-        assert_eq!(out[0].commands, vec![Command::SetKeep { at, keep: 3 }]);
-    }
-
-    #[test]
-    fn no_carpenter_for_spears_is_advice_and_a_busy_one_waits() {
+    fn no_carpenter_for_spears_is_advice_and_a_busy_one_takes_a_keep_line() {
         let mut w = testkit::hall();
         testkit::citizen(&mut w, 3, 3);
         let out = short_spears(&w);
         assert!(out[0].commands.is_empty());
         assert!(out[0].label.ends_with("no carpenter"));
         let (mut w, at) = carpenter_world(2);
-        w.workshops.get_mut(&at).unwrap().orders = 2;
-        assert!(short_spears(&w).is_empty());
+        w.submit(Command::QueueAdd {
+            at,
+            recipe: 0,
+            count: 2,
+        });
+        w.apply_pending();
+        let out = short_spears(&w);
+        assert_eq!(out.len(), 1, "a busy bench takes another keep line");
+        assert!(matches!(out[0].commands[..], [Command::KeepSet { .. }]));
+        w.submit(out[0].commands[0].clone());
+        w.apply_pending();
+        assert!(short_spears(&w).is_empty(), "a bench with the keep waits");
     }
 
     #[test]
@@ -1504,7 +1512,7 @@ mod tests {
         let mut ordered = false;
         for _ in 0..12_000 {
             w.step();
-            ordered |= w.workshops[&bench].keep > 0;
+            ordered |= !w.workshops[&bench].keeps.is_empty();
         }
         w.check_invariants().unwrap();
         assert!(ordered, "the carpenter was asked for spears");

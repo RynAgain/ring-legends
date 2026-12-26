@@ -148,7 +148,7 @@ The title screen starts a **New world**: pick a seed and a world size, then a si
 | `Q` | Build; press again for the next piece: bed, workshops, wall, chair, table, depot, offering place, then the M8 machines (axles, wheels, pumps, belts, lifts, tracks) and traps. With a belt piece held, `R` turns it. The Build tray also has Replace, to swap a wall or floor for new material, and the Orders tray has Engrave |
 | `I`, `J` | Zones (bedroom, dormitory, hospital, pasture, temple, tavern, jail, guildhall, library, barracks, archery range, warehouse, clear); give a bedroom to the selected citizen |
 | Shift `X`, Shift `F`, Shift `T` | Fell trees, farm plots, animal orders (tame, slaughter, clear) |
-| Shift `=` / `-`, Shift `]` / `[`, Shift `R` | Workshop orders, standing order, next recipe |
+| Shift `=` / `-`, Shift `]` / `[` | Workshop queue count of the last line, keep line of the recipe worked (the workshop page edits every line) |
 | Shift `J`, Shift `K` / `L` | Workshop profile; link input or product stockpiles |
 | `F5`, `F9` | Quicksave, load the quicksave. The game also autosaves every season. Worlds and their colonies live in `~/.ring-legends/worlds/` |
 | `N` | Spawn a citizen (debug) |

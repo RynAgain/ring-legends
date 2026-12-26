@@ -933,13 +933,10 @@ mod conveyors {
             at(6, 6),
             Furniture::Workshop(WorkshopKind::Millstone),
         );
-        w.submit(Command::SetRecipe {
+        w.submit(Command::QueueAdd {
             at: at(6, 6),
             recipe: 0,
-        });
-        w.submit(Command::SetOrders {
-            at: at(6, 6),
-            orders,
+            count: orders,
         });
         w.apply_pending();
         w
@@ -1676,9 +1673,10 @@ mod mutation_gaps {
             material: material::SUNROOT,
             amount: 4,
         });
-        w.submit(Command::SetOrders {
+        w.submit(Command::QueueAdd {
             at: at(3, 8),
-            orders: 2,
+            recipe: 0,
+            count: 2,
         });
         w.apply_pending();
         w.submit(Command::PourWater {

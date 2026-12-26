@@ -746,10 +746,34 @@ pub enum Command {
         turn: bool,
         hold_fire: bool,
     },
-    /// Sets how many orders the workshop at `at` still has to make.
-    SetOrders {
+    /// Puts `count` of recipe `recipe` at the back of the build queue of
+    /// the workshop at `at`.
+    QueueAdd {
         at: Pos,
-        orders: u16,
+        recipe: u8,
+        count: u16,
+    },
+    /// Takes the build queue line at `index` out.
+    QueueRemove {
+        at: Pos,
+        index: usize,
+    },
+    /// Moves the build queue line at `index` to `to`.
+    QueueMove {
+        at: Pos,
+        index: usize,
+        to: usize,
+    },
+    /// Sets the total of the build queue line at `index`; at or under
+    /// what it has made, it ends.
+    QueueSetCount {
+        at: Pos,
+        index: usize,
+        count: u16,
+    },
+    /// Ends every build queue line of the workshop at `at`.
+    QueueClear {
+        at: Pos,
     },
     /// Plants a sapling, or a grown tree, on soil open to the sky with
     /// nothing on it.
@@ -831,10 +855,12 @@ pub enum Command {
         area: Area,
         on: bool,
     },
-    /// Sets the standing order of the workshop at `at`: how many units of
-    /// its product the colony keeps. 0 ends it.
-    SetKeep {
+    /// Sets a keep line of the workshop at `at`: how many units of
+    /// `recipe`'s product the colony keeps. 0 removes the line; the other
+    /// lines are left as they are.
+    KeepSet {
         at: Pos,
+        recipe: u8,
         keep: u16,
     },
     /// The citizen casts a spell they know: it takes charge and builds
@@ -853,12 +879,6 @@ pub enum Command {
     /// Ends the scriptorium's write orders.
     ClearWrites {
         at: Pos,
-    },
-    /// Switches the workshop at `at` to recipe `recipe` of its kind. Its
-    /// orders end and the input it held goes back on the ground.
-    SetRecipe {
-        at: Pos,
-        recipe: u8,
     },
     /// Lets the workshop at `at` take an ingredient, or stops it. Only
     /// inputs of the workshop's own recipes count.

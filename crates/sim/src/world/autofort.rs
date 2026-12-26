@@ -356,9 +356,12 @@ fn hand_area(command: &Command) -> Option<Area> {
         | Command::PlaceMechanism { area, .. }
         | Command::PlanMechanism { area, .. }
         | Command::PlanMechanismOf { area, .. } => Some(*area),
-        Command::SetKeep { at, .. }
-        | Command::SetOrders { at, .. }
-        | Command::SetRecipe { at, .. }
+        Command::KeepSet { at, .. }
+        | Command::QueueAdd { at, .. }
+        | Command::QueueRemove { at, .. }
+        | Command::QueueMove { at, .. }
+        | Command::QueueSetCount { at, .. }
+        | Command::QueueClear { at }
         | Command::SetWarehouse { at, .. } => Some(Area::single(*at)),
         Command::PlaceStamp { stamp, at, .. } => {
             let (w, h, d) = stamp.size();

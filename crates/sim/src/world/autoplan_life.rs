@@ -42,12 +42,16 @@ const NOBLE_TARGET: u32 = 2 * ROOM_TARGET;
 const ENGRAVE_STEP: usize = 4;
 
 /// Replaces `keep` of the bench at `at`, with its old keep as the inverse.
-fn keep_change(at: Pos, keep: u16, old: u16, label: String) -> Proposal {
+fn keep_change(at: Pos, recipe: u8, keep: u16, old: u16, label: String) -> Proposal {
     Proposal {
         label,
         at: Some(at),
-        commands: vec![Command::SetKeep { at, keep }],
-        undo: vec![Command::SetKeep { at, keep: old }],
+        commands: vec![Command::KeepSet { at, recipe, keep }],
+        undo: vec![Command::KeepSet {
+            at,
+            recipe,
+            keep: old,
+        }],
     }
 }
 
@@ -294,10 +298,10 @@ fn plan_keep(
     out: &mut Vec<Proposal>,
 ) {
     let left = row.days_left.unwrap_or(days);
-    let shops: Vec<(&Pos, &Workshop)> = world
+    let shops: Vec<(&Pos, &Workshop, u8)> = world
         .workshops
         .iter()
-        .filter(|(_, w)| makes(&w.recipe()))
+        .filter_map(|(at, w)| Some((at, w, w.recipe_for(&makes)?)))
         .collect();
     if shops.is_empty() {
         if left < days {
@@ -309,17 +313,17 @@ fn plan_keep(
         return;
     }
     let want = (row.used_last_day * days).clamp(KEEP_MIN, KEEP_MAX) as u16;
-    let have: u32 = shops.iter().map(|(_, w)| u32::from(w.keep)).sum();
+    let have: u32 = shops.iter().map(|(_, w, r)| u32::from(w.keep_of(*r))).sum();
     if have >= u32::from(want) * 3 / 4 {
         return;
     }
     let pick = shops
         .iter()
-        .find(|(_, w)| w.keep == 0)
+        .find(|(_, w, r)| w.keep_of(*r) == 0)
         .or_else(|| shops.first());
-    if let Some(&(&at, w)) = pick {
+    if let Some(&(&at, w, r)) = pick {
         let label = format!("{left} days of {what} left: keep {want}");
-        out.push(keep_change(at, want, w.keep, label));
+        out.push(keep_change(at, r, want, w.keep_of(r), label));
     }
 }
 
@@ -358,20 +362,18 @@ pub(super) fn plan_clothing(world: &World, _: &PartCfg) -> Vec<Proposal> {
         plan_clothes_stop(world, &benches, &mut out);
         return out;
     }
-    let on = |w: &Workshop| clothes_recipe(w) == Some(w.recipe);
+    let on = |w: &Workshop| clothes_recipe(w).is_some_and(|r| w.keep_of(r) > 0);
     if let Some(&(at, w)) = benches.iter().find(|(_, w)| on(w)) {
-        if usize::from(w.keep) < target {
+        let r = clothes_recipe(w).expect("filtered");
+        if usize::from(w.keep_of(r)) < target {
             let label = format!("{tattered} in tattered clothes: keep {target} sets");
-            out.push(keep_change(at, target as u16, w.keep, label));
+            out.push(keep_change(at, r, target as u16, w.keep_of(r), label));
         }
         return out;
     }
     let ready = benches.iter().find(|(at, w)| {
         let recipe = w.kind.recipes()[usize::from(clothes_recipe(w).expect("filtered"))];
-        w.keep == 0
-            && w.orders == 0
-            && !world.is_manual(*at)
-            && world.stock(recipe.input) >= u32::from(recipe.cost)
+        w.is_idle() && !world.is_manual(*at) && world.stock(recipe.input) >= u32::from(recipe.cost)
     });
     match ready {
         Some(&(at, w)) => out.push(clothes_switch(at, w, target)),
@@ -390,20 +392,16 @@ fn clothes_switch(at: Pos, shop: &Workshop, target: usize) -> Proposal {
     Proposal {
         label: format!("Clothes: keep {target} sets, {:?} makes them", shop.kind),
         at: Some(at),
-        commands: vec![
-            Command::SetRecipe { at, recipe },
-            Command::SetKeep {
-                at,
-                keep: target as u16,
-            },
-        ],
-        undo: vec![
-            Command::SetKeep { at, keep: 0 },
-            Command::SetRecipe {
-                at,
-                recipe: shop.recipe,
-            },
-        ],
+        commands: vec![Command::KeepSet {
+            at,
+            recipe,
+            keep: target as u16,
+        }],
+        undo: vec![Command::KeepSet {
+            at,
+            recipe,
+            keep: 0,
+        }],
     }
 }
 
@@ -414,21 +412,22 @@ fn plan_clothes_stop(world: &World, benches: &[(Pos, &Workshop)], out: &mut Vec<
         let ours = world
             .auto_log()
             .any(|d| d.part == AutoPart::Clothing && d.at == Some(at));
-        if clothes_recipe(w) == Some(w.recipe) && w.keep > 0 && ours {
+        let kept = clothes_recipe(w).map_or(0, |r| w.keep_of(r));
+        if kept > 0 && ours {
+            let recipe = clothes_recipe(w).expect("kept");
             out.push(Proposal {
                 label: format!("Clothes enough: {:?} back to cloth work", w.kind),
                 at: Some(at),
-                commands: vec![
-                    Command::SetKeep { at, keep: 0 },
-                    Command::SetRecipe { at, recipe: 0 },
-                ],
-                undo: vec![
-                    Command::SetRecipe {
-                        at,
-                        recipe: w.recipe,
-                    },
-                    Command::SetKeep { at, keep: w.keep },
-                ],
+                commands: vec![Command::KeepSet {
+                    at,
+                    recipe,
+                    keep: 0,
+                }],
+                undo: vec![Command::KeepSet {
+                    at,
+                    recipe,
+                    keep: kept,
+                }],
             });
             return;
         }

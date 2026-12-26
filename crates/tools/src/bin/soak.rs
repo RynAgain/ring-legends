@@ -351,13 +351,10 @@ fn drive_magic(world: &mut World, tick: u64, size: (i32, i32), orders: &mut u64)
             material: recipe.input,
             amount: recipe.cost * 2,
         });
-        world.submit(Command::SetRecipe {
+        world.submit(Command::QueueAdd {
             at: forge,
             recipe: index,
-        });
-        world.submit(Command::SetOrders {
-            at: forge,
-            orders: 2,
+            count: 2,
         });
         *orders += 2;
     }
@@ -391,17 +388,15 @@ fn drive_tailor(world: &mut World, tick: u64, size: (i32, i32)) {
                 .recipes()
                 .iter()
                 .position(|r| r.product == sim::Product::Item(sim::ItemKind::Clothes));
-            let shop = world.workshops().get(&at).map(|w| (w.recipe, w.keep));
-            if let (Some(recipe), Some((now, keep_now))) = (recipe, shop) {
+            let shop = recipe.and_then(|r| world.workshops().get(&at).map(|w| w.keep_of(r as u8)));
+            if let (Some(recipe), Some(keep_now)) = (recipe, shop) {
                 let keep = (world.due_clothes_count() + 2).min(30) as u16;
-                if usize::from(now) != recipe {
-                    world.submit(Command::SetRecipe {
+                if keep_now != keep {
+                    world.submit(Command::KeepSet {
                         at,
                         recipe: recipe as u8,
+                        keep,
                     });
-                }
-                if keep_now != keep {
-                    world.submit(Command::SetKeep { at, keep });
                 }
             }
         }
@@ -722,7 +717,11 @@ fn drive_machines(world: &mut World, rng: &mut Rng, tick: u64, size: (i32, i32))
             .collect();
         if !shops.is_empty() {
             let at = shops[rng.range_i32(0, shops.len() as i32) as usize];
-            world.submit(Command::SetOrders { at, orders: 3 });
+            world.submit(Command::QueueAdd {
+                at,
+                recipe: 0,
+                count: 3,
+            });
         }
     }
     if tick % 700 == 400 {
@@ -1485,22 +1484,30 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             if !shops.is_empty() {
                 let at = shops[shop_rng.range_i32(0, shops.len() as i32) as usize];
                 let orders = shop_rng.range_i32(0, 9) as u16;
-                if shop_rng.chance(0.25) {
-                    let recipe = shop_rng.range_i32(0, 4) as u8;
-                    world.submit(Command::SetRecipe { at, recipe });
-                }
+                let recipe = if shop_rng.chance(0.25) {
+                    shop_rng.range_i32(0, 4) as u8
+                } else {
+                    world.workshops()[&at].recipe
+                };
                 if shop_rng.chance(0.5) {
-                    let input = world.workshops()[&at].recipe().input;
+                    let input = world.workshops()[&at].kind.recipes()
+                        [usize::from(recipe).min(world.workshops()[&at].kind.recipes().len() - 1)]
+                    .input;
                     world.submit(Command::AddGoods {
                         at: at.offset(1, 0, 0),
                         material: input,
                         amount: 10,
                     });
                 }
-                world.submit(Command::SetOrders { at, orders });
+                world.submit(Command::QueueClear { at });
+                world.submit(Command::QueueAdd {
+                    at,
+                    recipe,
+                    count: orders,
+                });
                 if shop_rng.chance(0.4) {
                     let keep = shop_rng.range_i32(0, 5) as u16 * 5;
-                    world.submit(Command::SetKeep { at, keep });
+                    world.submit(Command::KeepSet { at, recipe, keep });
                 }
                 let ids: Vec<_> = world.citizens().iter().map(|(id, _)| id).collect();
                 if !ids.is_empty() && shop_rng.chance(0.3) {

@@ -582,7 +582,6 @@ impl View {
             | Action::ToggleAllowed
             | Action::MoreKept
             | Action::FewerKept
-            | Action::NextRecipe
             | Action::GiveRoom(..)
             | Action::MakeFurniture(_)
             | Action::StampOwner(_)
@@ -780,7 +779,6 @@ impl View {
             }
             Action::MoreKept => shop_command(world, self.hover?, ShopEdit::MoreKept),
             Action::FewerKept => shop_command(world, self.hover?, ShopEdit::FewerKept),
-            Action::NextRecipe => shop_command(world, self.hover?, ShopEdit::NextRecipe),
             Action::MoreOrders => shop_command(world, self.hover?, ShopEdit::MoreOrders),
             Action::FewerOrders => shop_command(world, self.hover?, ShopEdit::FewerOrders),
             Action::ToggleAllowed => {
@@ -1312,7 +1310,6 @@ impl View {
             | Action::ToggleAllowed
             | Action::MoreKept
             | Action::FewerKept
-            | Action::NextRecipe
             | Action::Page(_)
             | Action::CycleOffer
             | Action::CycleEnvoy

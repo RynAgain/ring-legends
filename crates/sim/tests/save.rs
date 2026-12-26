@@ -76,9 +76,10 @@ fn busy() -> World {
         area: Area::single(Pos::new(2, 12, Z)),
         furniture: Furniture::Workshop(WorkshopKind::ALL[0]),
     });
-    w.submit(Command::SetOrders {
+    w.submit(Command::QueueAdd {
         at: Pos::new(2, 12, Z),
-        orders: 5,
+        recipe: 0,
+        count: 5,
     });
     w.submit(Command::PlanFurniture {
         area: Area::new(Pos::new(26, 2, Z), Pos::new(28, 2, Z)),
