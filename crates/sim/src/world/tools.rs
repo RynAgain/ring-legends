@@ -3,7 +3,9 @@
 //! while that labor stays on: nobody else may take it, and hauling leaves
 //! it be. With the labor off, or when they leave or die, it goes back to
 //! a stockpile, or lies where they fell. With none free, the work is
-//! skipped and the citizen says why.
+//! skipped and the citizen says why. A citizen with both labors who finds
+//! no pick free takes a free axe for marked trees, and keeps the tool in
+//! hand while its work waits.
 
 use super::digorder::Waits;
 use super::{CitizenId, ItemId, ItemKind, World};
@@ -113,21 +115,26 @@ impl World {
                 self.put_tool_away(cid);
                 continue;
             }
-            let want = TOOLS.iter().enumerate().find(|&(n, &(_, labor, _))| {
-                work[n] && self.takes(self.citizens.get(cid).expect("live"), labor)
-            });
-            let Some((n, &(kind, _, why))) = want else {
+            let wanted: Vec<usize> = (0..TOOLS.len())
+                .filter(|&n| {
+                    work[n] && self.takes(self.citizens.get(cid).expect("live"), TOOLS[n].1)
+                })
+                .collect();
+            let Some(&first) = wanted.first() else {
                 self.citizens.get_mut(cid).expect("live").skipped = None;
                 continue;
             };
-            if held == Some(kind) {
+            // Keep the tool in hand, else take whichever wanted kind is
+            // free, so a pick shortage never keeps a free axe from them.
+            if wanted.iter().any(|&n| held == Some(TOOLS[n].0)) {
                 self.citizens.get_mut(cid).expect("live").skipped = None;
                 continue;
             }
-            if !free[n] {
-                self.citizens.get_mut(cid).expect("live").skipped = Some(why);
+            let Some(&n) = wanted.iter().find(|&&n| free[n]) else {
+                self.citizens.get_mut(cid).expect("live").skipped = Some(TOOLS[first].2);
                 continue;
-            }
+            };
+            let kind = TOOLS[n].0;
             if held.is_some() {
                 self.drop_tool(cid);
             }
@@ -384,5 +391,61 @@ mod tests {
             w.state_hash()
         };
         assert_eq!(run(false), run(true));
+    }
+
+    /// #116: with picks short, a citizen who also cuts wood takes the free
+    /// axe instead of skipping every job.
+    #[test]
+    fn a_pick_shortage_does_not_keep_a_free_axe_from_a_woodcutter() {
+        let mut w = hall();
+        let all = Labors::MINING.with(Labors::WOODCUTTING);
+        let folk: Vec<_> = (0..3).map(|i| citizen(&mut w, 2 + i, 2)).collect();
+        for &cid in &folk {
+            w.citizens.get_mut(cid).expect("live").labors = all;
+        }
+        let pick = w.make_item(Pos::new(5, 5, Z), ItemKind::Pick, material::STONE, 0, None);
+        let axe = w.make_item(Pos::new(6, 5, Z), ItemKind::Axe, material::STONE, 0, None);
+        open_job(&mut w);
+        w.trees.insert(
+            Pos::new(8, 8, Z),
+            crate::world::trees::Tree {
+                growth: crate::world::trees::GROWN_AT,
+                marked: true,
+                feller: None,
+            },
+        );
+        w.assign_tools();
+        w.assign_tools();
+        let tools: Vec<_> = folk
+            .iter()
+            .map(|&c| w.citizens.get(c).unwrap().tool.map(|t| t.item))
+            .collect();
+        assert!(tools.contains(&Some(pick)), "{tools:?}");
+        assert!(tools.contains(&Some(axe)), "{tools:?}");
+        let idle = folk
+            .iter()
+            .filter(|&&c| w.citizens.get(c).unwrap().tool.is_none())
+            .count();
+        assert_eq!(idle, 1, "the third finds no tool left");
+    }
+
+    #[test]
+    fn a_citizen_keeps_the_axe_in_hand_while_pick_work_waits() {
+        let mut w = hall();
+        let cid = citizen(&mut w, 2, 2);
+        w.citizens.get_mut(cid).expect("live").labors = Labors::MINING.with(Labors::WOODCUTTING);
+        w.equip(cid, ItemKind::Axe);
+        w.make_item(Pos::new(5, 5, Z), ItemKind::Pick, material::STONE, 0, None);
+        open_job(&mut w);
+        w.trees.insert(
+            Pos::new(8, 8, Z),
+            crate::world::trees::Tree {
+                growth: crate::world::trees::GROWN_AT,
+                marked: true,
+                feller: None,
+            },
+        );
+        w.assign_tools();
+        assert_eq!(w.tool_kind(cid), Some(ItemKind::Axe));
     }
 }

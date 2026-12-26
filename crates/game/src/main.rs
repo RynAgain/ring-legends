@@ -89,6 +89,9 @@ const START_ANIMALS: usize = 12;
 const START_SUPPLIES: u16 = 150;
 /// Seeds of each crop brought along at embark.
 const START_SEEDS: u16 = 20;
+/// Picks, and axes, brought along at embark: miners and woodcutters
+/// work only with one in hand.
+const START_TOOLS: u16 = 2;
 /// Ticks per real second at each speed.
 const SPEEDS: [f32; 3] = [10.0, 30.0, 90.0];
 /// A season of play between autosaves. A save takes well under a
@@ -1136,6 +1139,37 @@ mod tests {
                 .priority(Labors::MINING)
                 .level(),
             5
+        );
+    }
+
+    /// #116: a colony founded with the usual embark brings the picks and
+    /// axes its miners and woodcutters need, so a marked tree is felled.
+    #[test]
+    fn a_standard_colony_fells_a_marked_tree_within_a_day() {
+        let mut sim = new_sim(1, 4);
+        let (sx, sy, _) = sim.world.map().size();
+        let grown: Vec<Pos> = sim
+            .world
+            .trees()
+            .iter()
+            .filter(|(_, t)| t.grown())
+            .map(|(&p, _)| p)
+            .collect();
+        let near = |p: &Pos| (p.x - sx / 2).abs() < 20 && (p.y - sy / 2).abs() < 20;
+        let tree = *grown
+            .iter()
+            .find(|p| near(p))
+            .expect("a grown tree near the start");
+        sim.world.submit(Command::MarkTrees {
+            area: Area::single(tree),
+            on: true,
+        });
+        for _ in 0..sim::DAY_TICKS {
+            sim.world.step();
+        }
+        assert!(
+            !sim.world.trees().contains_key(&tree),
+            "{tree:?} still stands"
         );
     }
 

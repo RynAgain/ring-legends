@@ -18,7 +18,8 @@
 //! at the base (or any of its levels) takes down every level at once, and
 //! the wood is one log a level.
 //!
-//! A citizen with the woodcutting labor fells a marked tree for wood. A
+//! A citizen with the woodcutting labor fells a marked tree for wood
+//! (marking any level of a tree marks the tree), holding an axe. A
 //! grown tree is felled from above: the woodcutter climbs it first (see
 //! `perch`), and chopping from the top takes half the time.
 
@@ -210,13 +211,17 @@ impl World {
         }
     }
 
-    /// Marks or unmarks every tree in the area for felling.
+    /// Marks or unmarks every tree in the area for felling. A tree counts
+    /// when the area touches any of its levels, so a player looking at the
+    /// crown can mark it.
     pub(super) fn mark_trees(&mut self, area: Area, on: bool) {
         let hit: Vec<Pos> = self
             .trees
             .keys()
             .copied()
-            .filter(|&p| area.contains(p))
+            .filter(|&base| {
+                (0..self.tree_levels(base)).any(|k| area.contains(base.offset(0, 0, i32::from(k))))
+            })
             .collect();
         for p in hit {
             let held = !on && self.dig_waits_on_tree(p);

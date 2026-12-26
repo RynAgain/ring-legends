@@ -420,3 +420,77 @@ fn a_dig_beside_a_tree_does_not_touch_it() {
     assert_eq!(w.map().get(hole).unwrap().shape(), Shape::Open);
     assert!(!w.trees()[&tree].marked);
 }
+
+/// #116: the player marks at the level on screen, which can be a level
+/// above the tree's base.
+#[test]
+fn marking_any_level_of_a_grown_tree_marks_it() {
+    for level in 0..TREE_HEIGHT {
+        let mut w = surface(1);
+        let at = Pos::new(8, 8, Z);
+        plant(&mut w, at, true);
+        no_spread(&mut w, at);
+        assert_eq!(w.tree_levels(at), TREE_HEIGHT);
+        let above = at.offset(0, 0, i32::from(level));
+        w.submit(Command::MarkTrees {
+            area: Area::single(above),
+            on: true,
+        });
+        w.apply_pending();
+        assert!(w.trees()[&at].marked, "level {level}");
+        w.submit(Command::MarkTrees {
+            area: Area::single(above),
+            on: false,
+        });
+        w.apply_pending();
+        assert!(!w.trees()[&at].marked, "unmark at level {level}");
+    }
+}
+
+#[test]
+fn marking_above_or_beside_a_tree_marks_nothing() {
+    let mut w = surface(1);
+    let at = Pos::new(8, 8, Z);
+    plant(&mut w, at, true);
+    no_spread(&mut w, at);
+    for p in [
+        at.offset(0, 0, i32::from(TREE_HEIGHT)),
+        at.offset(1, 0, 1),
+        at.offset(0, 0, -1),
+    ] {
+        w.submit(Command::MarkTrees {
+            area: Area::single(p),
+            on: true,
+        });
+    }
+    w.apply_pending();
+    assert!(!w.trees()[&at].marked);
+}
+
+#[test]
+fn a_tree_marked_from_its_crown_is_felled() {
+    let mut w = surface(1);
+    let at = Pos::new(8, 8, Z);
+    plant(&mut w, at, true);
+    no_spread(&mut w, at);
+    w.submit(Command::MarkTrees {
+        area: Area::single(at.offset(0, 0, i32::from(TREE_HEIGHT) - 1)),
+        on: true,
+    });
+    run(&mut w, 2_000, |w| w.trees().is_empty());
+    assert!(w.trees().is_empty());
+}
+
+#[test]
+fn a_marked_sapling_is_felled_within_a_day() {
+    let mut w = surface(1);
+    let at = Pos::new(8, 8, Z);
+    plant(&mut w, at, false);
+    no_spread(&mut w, at);
+    w.submit(Command::MarkTrees {
+        area: Area::single(at),
+        on: true,
+    });
+    run(&mut w, sim::DAY_TICKS, |w| w.trees().is_empty());
+    assert!(w.trees().is_empty());
+}
