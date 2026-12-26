@@ -452,14 +452,16 @@ impl World {
     /// The nearest bed `cid` may sleep in from `start`, with the path to
     /// it in `path`. Their own bedroom comes first, then a free dormitory
     /// bed.
+    /// Also whether none was found only because every bed `cid` could
+    /// reach is taken for now.
     pub(super) fn find_bed(
         &mut self,
         cid: CitizenId,
         start: Pos,
         path: &mut Vec<Pos>,
-    ) -> Option<Pos> {
+    ) -> (Option<Pos>, bool) {
         if self.furniture.is_empty() || self.zones.is_empty() {
-            return None;
+            return (None, false);
         }
         let taken: BTreeSet<Pos> = self
             .citizens
@@ -470,6 +472,7 @@ impl World {
             .collect();
         let hurt = self.citizens.get(cid).is_some_and(|c| c.body.needs_care());
         let mut beds: BTreeMap<Pos, u8> = BTreeMap::new();
+        let mut occupied = false;
         for (&p, _) in self.furniture.iter().filter(|(_, f)| **f == Furniture::Bed) {
             let Some((_, zone)) = self.zone_at(p) else {
                 continue;
@@ -494,17 +497,21 @@ impl World {
                 | ZoneKind::ArcheryRange
                 | ZoneKind::Warehouse => continue,
             };
-            if !taken.contains(&p) && self.connected(start, p) {
-                beds.insert(p, rank);
+            if self.connected(start, p) {
+                if taken.contains(&p) {
+                    occupied = true;
+                } else {
+                    beds.insert(p, rank);
+                }
             }
         }
         if beds.is_empty() {
-            return None;
+            return (None, occupied);
         }
         let found = self.search.best(&self.map, start, path, 0, |p| {
             beds.get(&p).map(|&r| (r, ()))
         });
-        found.map(|(at, _)| at)
+        (found.map(|(at, _)| at), false)
     }
 
     /// Furniture on plain floor, zones apart, owners alive and owning one

@@ -125,7 +125,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 |---|---|---|---|
 | Hunger, thirst and sleepiness that rise in stages | Improve | M2 | Each stage is data: seek relief when idle, then a warning, then bad thoughts, then dropping work, then harm. The citizen panel shows the stage and the time to the next one |
 | Starving and dying of thirst | Match | M2 | The stocks screen warns "food runs out in N days" before it happens. A citizen walled off from food or drink that stands elsewhere, once urgently hungry or thirsty, gets a dig queued from them to the nearest reachable stock, and the Machines part (level 1 and up) advises that they are cut off |
-| Sleeping without a bed | Match | M2 | Rough ground gives a bad thought. "No free bed" shows in the rejection log, and the needs planner counts beds (11) |
+| Sleeping without a bed | Match | M2 | Rough ground gives a bad thought. "No free bed" shows in the rejection log, and the needs planner counts beds (11). A sleepy citizen with a reachable bed goes to it (own bedroom first, then a free dormitory bed); when every reachable bed is taken they wait for one and sleep on the floor only once sleepiness is critical, or at once when no bed can be reached |
 | Tiredness slows work and lowers quality | Match | M2 | Shown on the citizen |
 | Water-only colonies, and species that depend on drink | Match | M2 | Water keeps a colony alive but slows it. Dependence is a species flag |
 | Putting off eating or sleeping to finish a task | Match | M3 | Longer for dutiful personalities, never when it risks death |

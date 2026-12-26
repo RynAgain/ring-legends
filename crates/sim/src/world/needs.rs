@@ -272,7 +272,8 @@ impl World {
     /// once a need is past `seek`, busy ones drop their work past
     /// `urgent`. Nobody leaves work for relief they cannot reach, and
     /// nobody up a tree with a raider or giant near comes down before a
-    /// need is critical. Those the alert holds meet needs inside the
+    /// need is critical. A sleepy citizen whose reachable beds are all
+    /// taken waits for one until the need is critical. Those the alert holds meet needs inside the
     /// shelter, sleeping where they are without a bed there, and leave it
     /// only for food or drink once the need is urgent.
     pub(super) fn assign_errands(&mut self) {
@@ -332,12 +333,15 @@ impl World {
                     if held.is_some_and(|tiles| !tiles.contains(&start)) {
                         continue;
                     }
+                    let mut path = Vec::new();
+                    let (found, occupied) = self.find_bed(cid, start, &mut path);
+                    let at = found.filter(|bed| held.is_none_or(|tiles| tiles.contains(bed)));
+                    // A bed that is only busy frees up; the floor is for
+                    // when none can be reached, or the need turns critical.
+                    if at.is_none() && occupied && held.is_none() && stage < Stage::Critical {
+                        continue;
+                    }
                     self.abandon(cid);
-                    let mut path =
-                        std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-                    let at = self
-                        .find_bed(cid, start, &mut path)
-                        .filter(|bed| held.is_none_or(|tiles| tiles.contains(bed)));
                     let c = self.citizens.get_mut(cid).expect("live");
                     if at.is_none() {
                         path.clear();
@@ -919,5 +923,134 @@ mod tests {
             .set(Need::Hunger, critical + 1);
         w.assign_errands();
         assert!(errand_of(&w, c).is_some());
+    }
+
+    fn bedroom_at(w: &mut World, bed: Pos, owner: Option<CitizenId>) {
+        let kind = if owner.is_some() {
+            crate::ZoneKind::Bedroom
+        } else {
+            crate::ZoneKind::Dormitory
+        };
+        w.submit(crate::Command::SetZone {
+            area: crate::Area::single(bed),
+            zone: Some(kind),
+        });
+        w.submit(crate::Command::PlaceFurniture {
+            area: crate::Area::single(bed),
+            furniture: crate::Furniture::Bed,
+        });
+        w.apply_pending();
+        if let Some(c) = owner {
+            let (zone, _) = w.zone_at(bed).expect("zone");
+            w.submit(crate::Command::AssignBedroom {
+                zone,
+                citizen: Some(c),
+            });
+            w.apply_pending();
+        }
+    }
+
+    fn sleeper_spot(w: &mut World, cid: CitizenId, ticks: u64) -> Option<Pos> {
+        for _ in 0..ticks {
+            w.step();
+            if w.asleep(cid) {
+                return Some(w.citizens.get(cid).expect("live").pos);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_sleepy_citizen_walks_to_their_own_bed_and_sleeps_there() {
+        let mut w = hall();
+        let c = citizen(&mut w, 30, 8);
+        bedroom_at(&mut w, at(2, 2), Some(c));
+        pressed(&mut w, c, Need::Sleep);
+        let spot = sleeper_spot(&mut w, c, 400);
+        assert_eq!(spot, Some(at(2, 2)));
+        assert!(w.in_bed(at(2, 2)));
+    }
+
+    #[test]
+    fn a_busy_citizen_with_a_bedroom_sleeps_in_the_bed_not_on_the_way() {
+        let mut w = hall();
+        let c = citizen(&mut w, 30, 8);
+        bedroom_at(&mut w, at(2, 2), Some(c));
+        w.submit(crate::Command::AddItem {
+            at: at(30, 8),
+            kind: ItemKind::Pick,
+            material: material::STONE,
+        });
+        w.map
+            .set(at(34, 8), Tile::new(material::STONE, Shape::Wall));
+        w.reach.rebuild(&w.map);
+        w.submit(crate::Command::Designate {
+            area: crate::Area::single(at(34, 8)),
+            order: crate::DigOrder::new(crate::DigKind::Floor),
+        });
+        for _ in 0..30 {
+            w.step();
+        }
+        assert!(!w.citizens.get(c).unwrap().idle(), "busy");
+        let urgent = Need::Sleep.def().urgent;
+        w.citizens
+            .get_mut(c)
+            .unwrap()
+            .needs
+            .set(Need::Sleep, urgent + 1);
+        let mut on_floor = false;
+        for _ in 0..600 {
+            w.step();
+            on_floor |= w.asleep(c) && !w.in_bed(w.citizens.get(c).unwrap().pos);
+            if w.asleep(c) {
+                break;
+            }
+        }
+        assert!(!on_floor);
+        assert_eq!(w.citizens.get(c).unwrap().pos, at(2, 2));
+        assert!(w.asleep(c));
+    }
+
+    #[test]
+    fn with_no_beds_a_sleepy_citizen_sleeps_where_they_stand() {
+        let mut w = hall();
+        let c = citizen(&mut w, 30, 8);
+        pressed(&mut w, c, Need::Sleep);
+        assert_eq!(sleeper_spot(&mut w, c, 100), Some(at(30, 8)));
+    }
+
+    #[test]
+    fn a_taken_bed_is_waited_for_until_the_need_is_critical() {
+        let mut w = hall();
+        let (a, b) = (citizen(&mut w, 2, 2), citizen(&mut w, 30, 8));
+        bedroom_at(&mut w, at(2, 2), None);
+        pressed(&mut w, a, Need::Sleep);
+        assert_eq!(sleeper_spot(&mut w, a, 100), Some(at(2, 2)));
+        pressed(&mut w, b, Need::Sleep);
+        for _ in 0..100 {
+            w.citizens.get_mut(a).unwrap().needs.set(Need::Sleep, 5_000);
+            w.step();
+        }
+        assert_eq!(errand_of(&w, b), None);
+        assert!(w.asleep(a));
+        let urgent = Need::Sleep.def().urgent;
+        w.citizens
+            .get_mut(b)
+            .unwrap()
+            .needs
+            .set(Need::Sleep, urgent);
+        for _ in 0..100 {
+            w.citizens.get_mut(a).unwrap().needs.set(Need::Sleep, 5_000);
+            w.step();
+        }
+        assert_eq!(errand_of(&w, b), None);
+        let critical = Need::Sleep.def().critical;
+        w.citizens
+            .get_mut(b)
+            .unwrap()
+            .needs
+            .set(Need::Sleep, critical);
+        let spot = sleeper_spot(&mut w, b, 100);
+        assert!(spot.is_some_and(|p| !w.in_bed(p)));
     }
 }

@@ -90,7 +90,7 @@ fn sleeping_on_ground(w: &World) -> usize {
 const SLEEP_SEEK: u64 = NEEDS[Need::Sleep as usize].seek as u64;
 
 #[test]
-fn dormitory_beds_hold_one_sleeper_each_and_the_rest_sleep_rough() {
+fn dormitory_beds_hold_one_sleeper_each_and_the_rest_wait_for_one() {
     // Citizens 0 and 2 get sleepy within a few ticks of each other.
     let mut w = room(3);
     bed(&mut w, Pos::new(3, 4, 5));
@@ -106,7 +106,7 @@ fn dormitory_beds_hold_one_sleeper_each_and_the_rest_sleep_rough() {
         rough = rough.max(sleeping_on_ground(w));
     });
     assert_eq!(in_bed, 1);
-    assert_eq!(rough, 1, "the second sleeper finds the bed taken");
+    assert_eq!(rough, 0, "the second sleeper waits for the taken bed");
 }
 
 #[test]

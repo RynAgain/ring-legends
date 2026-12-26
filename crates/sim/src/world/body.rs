@@ -906,14 +906,14 @@ mod tests {
         hospital(&mut w, &[9]);
         let id = ids(&w)[0];
         let mut path = Vec::new();
-        assert_eq!(w.find_bed(id, at(3), &mut path), None);
+        assert_eq!(w.find_bed(id, at(3), &mut path).0, None);
         hurt(&mut w, id, BodyPart::Leg, Wound::Break, 2);
-        assert_eq!(w.find_bed(id, at(3), &mut path), Some(at(9)));
+        assert_eq!(w.find_bed(id, at(3), &mut path).0, Some(at(9)));
         let mut scratch = ward(&[3]);
         hospital(&mut scratch, &[9]);
         let id = ids(&scratch)[0];
         hurt(&mut scratch, id, BodyPart::Leg, Wound::Break, 1);
-        assert_eq!(scratch.find_bed(id, at(3), &mut path), None, "a scratch");
+        assert_eq!(scratch.find_bed(id, at(3), &mut path).0, None, "a scratch");
     }
 
     #[test]
