@@ -34,6 +34,38 @@ pub enum Subject {
     Colony,
 }
 
+/// Why a figure turned on their ruler, drawn from what was true of the
+/// realm and the two of them that year (see worldgen's `betrayals`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Motive {
+    /// No more than the wish for the seat.
+    Ambition,
+    /// The named heir, who would not wait.
+    Heir,
+    /// Kin of `old`, whom the victim followed on the seat.
+    PassedOver { old: PersonId },
+    /// Kin of the dead of a war, blamed on the victim.
+    Avenging,
+    /// The realm lost a battle at its town `at` not long before.
+    LostBattle { at: SettlementId },
+    /// The realm was at war with `by`, whose gold was said to have bought them.
+    Bribed { by: FactionId },
+}
+
+/// How the ruler was killed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Method {
+    Poison,
+    Knife,
+    /// The traitor, who lived in the town `from` away from the seat, rose
+    /// with its people.
+    Revolt {
+        from: SettlementId,
+    },
+    /// In the camp, while the realm was at war.
+    Camp,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Happened {
     /// A town or warren that stood from the first year.
@@ -333,6 +365,8 @@ pub enum Happened {
         realm: FactionId,
         traitor: PersonId,
         victim: PersonId,
+        motive: Motive,
+        method: Method,
     },
     ArtifactMade {
         artifact: u16,
@@ -694,7 +728,20 @@ impl Happened {
                 realm: f,
                 traitor,
                 victim,
-            } => realm(f) || person(traitor) || person(victim),
+                motive,
+                method,
+            } => {
+                realm(f)
+                    || person(traitor)
+                    || person(victim)
+                    || match motive {
+                        Motive::PassedOver { old } => person(old),
+                        Motive::LostBattle { at } => place(at),
+                        Motive::Bribed { by } => realm(by),
+                        Motive::Ambition | Motive::Heir | Motive::Avenging => false,
+                    }
+                    || matches!(method, Method::Revolt { from } if place(from))
+            }
             Happened::ArtifactMade {
                 artifact: a,
                 maker,
@@ -883,7 +930,21 @@ impl Happened {
                 realm,
                 traitor,
                 victim,
-            } => vec![Realm(realm), Person(traitor), Person(victim)],
+                motive,
+                method,
+            } => {
+                let mut out = vec![Realm(realm), Person(traitor), Person(victim)];
+                match motive {
+                    Motive::PassedOver { old } => out.push(Person(old)),
+                    Motive::LostBattle { at } => out.push(Place(at)),
+                    Motive::Bribed { by } => out.push(Realm(by)),
+                    Motive::Ambition | Motive::Heir | Motive::Avenging => {}
+                }
+                if let Method::Revolt { from } = method {
+                    out.push(Place(from));
+                }
+                out
+            }
             Happened::ArtifactMade {
                 artifact,
                 maker,
@@ -1051,6 +1112,48 @@ fn cause_phrase(line: Line, names: &Names, cause: DeathCause) -> Line {
         DeathCause::Expedition => line.text("fell on a mission of the colony"),
         DeathCause::Raiding => line.text("was slain raiding the colony"),
         DeathCause::Colony(_) => line.text("died in the colony"),
+    }
+}
+
+/// How the betrayal was done, after the victim's title.
+fn method_phrase(line: Line, names: &Names, method: Method) -> Line {
+    match method {
+        Method::Poison => line.text(", with poison at a feast"),
+        Method::Knife => line.text(", with a knife in the night"),
+        Method::Revolt { from } => line
+            .text(", in open revolt with the people of")
+            .place(names, from),
+        Method::Camp => line.text(", in the camp in the midst of the war"),
+    }
+}
+
+/// Why it was done, as a second sentence.
+fn motive_phrase(line: Line, names: &Names, traitor: PersonId, motive: Motive) -> Line {
+    let he = if names.person(traitor).sex == Sex::Male {
+        "He"
+    } else {
+        "She"
+    };
+    match motive {
+        Motive::Ambition => line.text(format!("{he} coveted the seat.")),
+        Motive::Heir => line.text(format!(
+            "{he} was the named heir and would not wait for the seat."
+        )),
+        Motive::PassedOver { old } => line
+            .text(format!("{he} was kin of"))
+            .person(names, old, None)
+            .text(", whom the ruler had followed on the seat, and never forgave it."),
+        Motive::Avenging => line.text(format!(
+            "{he} held the ruler to blame for kin lost in the wars."
+        )),
+        Motive::LostBattle { at } => line
+            .text(format!("{he} blamed the ruler for the defeat at"))
+            .place(names, at)
+            .text("."),
+        Motive::Bribed { by } => line
+            .text(format!("{he} was said to have taken the gold of the"))
+            .realm(names, by)
+            .text(", then at war with the realm."),
     }
 }
 
@@ -1659,13 +1762,22 @@ impl Entry {
                 realm,
                 traitor,
                 victim,
-            } => line
-                .person(names, traitor, None)
-                .text("betrayed and slew")
-                .person(names, victim, None)
-                .text(", ruler of the")
-                .realm(names, realm)
-                .text("."),
+                motive,
+                method,
+            } => {
+                let line = line.person(names, traitor, None);
+                let line = match kin(names, traitor, victim) {
+                    Some(k) => line.text(format!(", {k},")),
+                    None => line,
+                };
+                let line = line
+                    .text("betrayed and slew")
+                    .person(names, victim, None)
+                    .text(", ruler of the")
+                    .realm(names, realm);
+                let line = method_phrase(line, names, method).text(".");
+                motive_phrase(line, names, traitor, motive)
+            }
             Happened::ArtifactMade {
                 artifact,
                 maker,

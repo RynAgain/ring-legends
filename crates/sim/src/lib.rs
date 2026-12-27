@@ -66,7 +66,9 @@ pub use ground::{
     Aquifer, CAVERN_HEADROOM, DEEP_LEVELS, Flora, Ground, SKY, TALL_LEVELS, TALL_SKY, Terrain,
     sky_for,
 };
-pub use history::{ArtifactAct, Entry, Happened, History, Names, Seg, Subject, plain};
+pub use history::{
+    ArtifactAct, Entry, Happened, History, Method, Motive, Names, Seg, Subject, plain,
+};
 pub use known::Known;
 pub use lesser::Element;
 pub use ley::{Alignment, LeyNode, alignment, corruption_word, ley_word};

@@ -11,6 +11,7 @@ use crate::Biome;
 use crate::LifeStage;
 use crate::army::{Army, ArmyGoal, clash};
 use crate::beast::{BEAST_NAMES, BeastKind, Megabeast};
+use crate::history::{Method, Motive};
 use crate::lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Ruin, War, Work};
 use crate::names::Tongue;
 use crate::people::{DeathCause, Sex};
@@ -743,6 +744,14 @@ fn betrayals(atlas: &mut Realms, rng: &mut Rng, seated: &mut Vec<Succeeded>) {
         if !rng.chance(if grudge { 0.03 } else { 0.002 }) {
             continue;
         }
+        // Its own stream, so the story told leaves the rest of the history be.
+        let mut story = Rng::mixed(hash(
+            atlas.history_seed,
+            69,
+            i64::from(year),
+            i64::from(traitor),
+        ));
+        let (motive, method) = betrayal_story(atlas, &mut story, realm, traitor, victim);
         atlas
             .people
             .die(victim, DeathCause::Betrayed { by: traitor });
@@ -752,6 +761,8 @@ fn betrayals(atlas: &mut Realms, rng: &mut Rng, seated: &mut Vec<Succeeded>) {
                 realm,
                 traitor,
                 victim,
+                motive,
+                method,
             },
         );
         let faction = &mut atlas.factions[usize::from(realm)];
@@ -763,6 +774,102 @@ fn betrayals(atlas: &mut Realms, rng: &mut Rng, seated: &mut Vec<Succeeded>) {
             cause: Some(DeathCause::Betrayed { by: traitor }),
         });
     }
+}
+
+/// Years back a lost battle still weighs on a realm's ruler.
+const BLAME_YEARS: i32 = 10;
+
+/// Every motive the facts of `realm` and its two figures support, the plain
+/// wish for the seat only when nothing else does.
+pub(crate) fn betrayal_motives(
+    atlas: &Realms,
+    realm: FactionId,
+    traitor: PersonId,
+    victim: PersonId,
+) -> Vec<Motive> {
+    let year = atlas.people.year;
+    let mut out = Vec::new();
+    if atlas.factions[usize::from(realm)].named_heir == Some(traitor) {
+        out.push(Motive::Heir);
+    }
+    let cause = (atlas.people.lore.grudges.iter())
+        .find(|g| g.holder == traitor && g.against == victim)
+        .map(|g| g.cause);
+    let entries = atlas.people.history.entries();
+    if cause == Some(Cause::RivalCrowned)
+        && let Some(old) = entries.iter().rev().find_map(|e| match e.what {
+            Happened::Succeeded {
+                realm: r, old, new, ..
+            } if r == realm && new == victim => Some(old),
+            _ => None,
+        })
+    {
+        out.push(Motive::PassedOver { old });
+    }
+    if cause == Some(Cause::KinSlain) {
+        out.push(Motive::Avenging);
+    }
+    let own = |town: SettlementId| atlas.settlements[usize::from(town)].faction == realm;
+    let lost = entries
+        .iter()
+        .rev()
+        .take_while(|e| year - e.year <= BLAME_YEARS)
+        .find_map(|e| match e.what {
+            Happened::Battle {
+                attacker,
+                defender,
+                won,
+                ..
+            } => match (won, own(attacker), own(defender)) {
+                (false, true, _) => Some(attacker),
+                (true, _, true) => Some(defender),
+                _ => None,
+            },
+            _ => None,
+        });
+    if let Some(at) = lost {
+        out.push(Motive::LostBattle { at });
+    }
+    if let Some(by) = enemy_of(atlas, realm) {
+        out.push(Motive::Bribed { by });
+    }
+    if out.is_empty() {
+        out.push(Motive::Ambition);
+    }
+    out
+}
+
+/// The realm `realm` is at war with, if any.
+fn enemy_of(atlas: &Realms, realm: FactionId) -> Option<FactionId> {
+    (atlas.people.lore.wars.iter()).find_map(|w| match (w.a == realm, w.b == realm) {
+        (true, _) => Some(w.b),
+        (_, true) => Some(w.a),
+        _ => None,
+    })
+}
+
+/// The motive and method of a betrayal, chosen from the true state.
+fn betrayal_story(
+    atlas: &Realms,
+    rng: &mut Rng,
+    realm: FactionId,
+    traitor: PersonId,
+    victim: PersonId,
+) -> (Motive, Method) {
+    let motives = betrayal_motives(atlas, realm, traitor, victim);
+    let motive = motives[rng.range_i32(0, motives.len() as i32) as usize];
+    let mut methods = vec![Method::Poison, Method::Knife];
+    let seat = atlas.factions[usize::from(realm)].towns.first().copied();
+    if let Home::Town(from) = atlas.people.get(traitor).home
+        && Some(from) != seat
+    {
+        methods.push(Method::Revolt { from });
+    }
+    if enemy_of(atlas, realm).is_some() {
+        methods.push(Method::Camp);
+    }
+    let method = methods[rng.range_i32(0, methods.len() as i32) as usize];
+    (motive, method)
 }
 
 // ---- ruins ----
@@ -1988,7 +2095,7 @@ mod tests {
             let mut trial = atlas.clone();
             let from = trial.people.history.len();
             let mut realms = Realms::of(&mut trial);
-            battle(&mut realms, &mut Rng::mixed(seed), war, &mut Vec::new());
+            super::battle(&mut realms, &mut Rng::mixed(seed), war, &mut Vec::new());
             for e in &trial.people.history.entries()[from..] {
                 if let Happened::HeroSlewDemon { hero, .. } = e.what {
                     slain += 1;
@@ -1997,5 +2104,242 @@ mod tests {
             }
         }
         assert!(slain >= 3, "too few demon kings fell");
+    }
+
+    /// A realm, its ruler and a grown figure of it, in a year long after
+    /// the generated history so no old battle or war counts.
+    fn plotters(atlas: &mut Atlas) -> (FactionId, PersonId, PersonId) {
+        let (realm, f) = atlas
+            .factions
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.towns.len() >= 2 && !f.is_warren() && f.ruler.is_some())
+            .expect("a realm");
+        let victim = f.ruler.unwrap();
+        let realm = realm as FactionId;
+        let year = atlas.people.year + 100;
+        let traitor = atlas
+            .people
+            .living()
+            .into_iter()
+            .find(|&p| {
+                p != victim
+                    && atlas.people.get(p).home != Home::Colony
+                    && atlas.people.get(p).allegiance == Allegiance::Faction(realm)
+                    && atlas.people.get(p).stage(atlas.people.year) >= LifeStage::Adult
+            })
+            .expect("a figure");
+        atlas.people.year = year;
+        atlas.people.lore.wars.clear();
+        atlas.people.lore.grudges.clear();
+        atlas.factions[usize::from(realm)].named_heir = None;
+        (realm, traitor, victim)
+    }
+
+    fn motives(atlas: &mut Atlas, f: (FactionId, PersonId, PersonId)) -> Vec<Motive> {
+        betrayal_motives(&Realms::of(atlas), f.0, f.1, f.2)
+    }
+
+    fn other_town(atlas: &Atlas, realm: FactionId) -> SettlementId {
+        atlas
+            .settlements
+            .iter()
+            .position(|s| s.faction != realm)
+            .expect("a foreign town") as SettlementId
+    }
+
+    fn grudge(atlas: &mut Atlas, f: (FactionId, PersonId, PersonId), cause: Cause) {
+        let year = atlas.people.year;
+        atlas.people.lore.grudges.push(Grudge {
+            holder: f.1,
+            against: f.2,
+            cause,
+            since: year,
+        });
+    }
+
+    fn battle(
+        atlas: &mut Atlas,
+        ago: i32,
+        attacker: SettlementId,
+        defender: SettlementId,
+        won: bool,
+    ) {
+        let year = atlas.people.year - ago;
+        let what = Happened::Battle {
+            attacker,
+            defender,
+            won,
+            fallen: 3,
+            ruler_slain: None,
+        };
+        atlas.people.history.push(year, what);
+    }
+
+    #[test]
+    fn a_betrayer_with_no_cause_but_the_seat_coveted_it() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let f = plotters(&mut atlas);
+        assert_eq!(motives(&mut atlas, f), vec![Motive::Ambition]);
+    }
+
+    #[test]
+    fn the_named_heir_would_not_wait() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let f = plotters(&mut atlas);
+        atlas.factions[usize::from(f.0)].named_heir = Some(f.1);
+        assert_eq!(motives(&mut atlas, f), vec![Motive::Heir]);
+    }
+
+    #[test]
+    fn a_rival_crowned_over_is_passed_over_only_when_the_victim_followed_someone() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let f = plotters(&mut atlas);
+        atlas.people.history = crate::History::default();
+        grudge(&mut atlas, f, Cause::RivalCrowned);
+        assert_eq!(motives(&mut atlas, f), vec![Motive::Ambition]);
+        let (old, at) = (f.1 + 1, atlas.factions[usize::from(f.0)].towns[0]);
+        let year = atlas.people.year - 5;
+        let succeeded = |realm, new| Happened::Succeeded {
+            realm,
+            old,
+            new,
+            at,
+            cause: None,
+        };
+        atlas.people.history.push(year, succeeded(f.0, f.2 + 1));
+        atlas.people.history.push(year, succeeded(f.0 + 1, f.2));
+        assert_eq!(motives(&mut atlas, f), vec![Motive::Ambition]);
+        let mut first = succeeded(f.0, f.2);
+        if let Happened::Succeeded { old, .. } = &mut first {
+            *old += 1;
+        }
+        atlas.people.history.push(year - 20, first);
+        atlas.people.history.push(year, succeeded(f.0, f.2));
+        assert_eq!(motives(&mut atlas, f), vec![Motive::PassedOver { old }]);
+    }
+
+    #[test]
+    fn kin_lost_in_war_avenge_but_land_taken_alone_is_not_a_motive() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let f = plotters(&mut atlas);
+        grudge(&mut atlas, f, Cause::LandTaken);
+        assert_eq!(motives(&mut atlas, f), vec![Motive::Ambition]);
+        atlas.people.lore.grudges.clear();
+        grudge(&mut atlas, f, Cause::KinSlain);
+        assert_eq!(motives(&mut atlas, f), vec![Motive::Avenging]);
+        atlas.people.lore.grudges[0].against = f.1;
+        assert_eq!(motives(&mut atlas, f), vec![Motive::Ambition]);
+    }
+
+    #[test]
+    fn a_lost_battle_of_the_realm_within_ten_years_is_blamed_on_the_ruler() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let f = plotters(&mut atlas);
+        let (own, foe) = (
+            atlas.factions[usize::from(f.0)].towns[1],
+            other_town(&atlas, f.0),
+        );
+        battle(&mut atlas, 11, own, foe, false);
+        assert_eq!(
+            motives(&mut atlas, f),
+            vec![Motive::Ambition],
+            "too long ago"
+        );
+        battle(&mut atlas, 2, own, foe, true);
+        battle(&mut atlas, 2, foe, own, false);
+        battle(&mut atlas, 2, foe, foe, true);
+        assert_eq!(
+            motives(&mut atlas, f),
+            vec![Motive::Ambition],
+            "won, or not ours"
+        );
+        battle(&mut atlas, 10, own, foe, false);
+        assert_eq!(motives(&mut atlas, f), vec![Motive::LostBattle { at: own }]);
+        atlas.people.history = crate::History::default();
+        battle(&mut atlas, 1, foe, own, true);
+        assert_eq!(motives(&mut atlas, f), vec![Motive::LostBattle { at: own }]);
+    }
+
+    #[test]
+    fn a_realm_at_war_may_have_a_traitor_in_the_enemys_pay() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let f = plotters(&mut atlas);
+        let (a, b) = (f.0 + 1, f.0 + 2);
+        let war = |a, b| crate::lore::War {
+            a,
+            b,
+            since: 1,
+            battles: 0,
+        };
+        atlas.people.lore.wars.push(war(a, b));
+        assert_eq!(motives(&mut atlas, f), vec![Motive::Ambition]);
+        atlas.people.lore.wars.push(war(f.0, a));
+        assert_eq!(motives(&mut atlas, f), vec![Motive::Bribed { by: a }]);
+        atlas.people.lore.wars.clear();
+        atlas.people.lore.wars.push(war(b, f.0));
+        assert_eq!(motives(&mut atlas, f), vec![Motive::Bribed { by: b }]);
+    }
+
+    #[test]
+    fn every_motive_the_facts_support_is_listed_together() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let f = plotters(&mut atlas);
+        atlas.factions[usize::from(f.0)].named_heir = Some(f.1);
+        grudge(&mut atlas, f, Cause::KinSlain);
+        atlas.people.lore.wars.push(crate::lore::War {
+            a: f.0 + 1,
+            b: f.0,
+            since: 1,
+            battles: 0,
+        });
+        assert_eq!(
+            motives(&mut atlas, f),
+            vec![
+                Motive::Heir,
+                Motive::Avenging,
+                Motive::Bribed { by: f.0 + 1 }
+            ]
+        );
+    }
+
+    #[test]
+    fn the_method_fits_where_the_traitor_lived_and_whether_the_realm_was_at_war() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let f = plotters(&mut atlas);
+        let towns = atlas.factions[usize::from(f.0)].towns.clone();
+        let methods = |atlas: &mut Atlas| -> Vec<Method> {
+            let realms = Realms::of(atlas);
+            (0..200)
+                .map(|i| {
+                    let mut rng = Rng::mixed(i);
+                    betrayal_story(&realms, &mut rng, f.0, f.1, f.2).1
+                })
+                .collect()
+        };
+        atlas
+            .people
+            .resettle(f.1, Home::Town(towns[0]), Allegiance::Faction(f.0));
+        let at_seat = methods(&mut atlas);
+        assert!(at_seat.contains(&Method::Poison) && at_seat.contains(&Method::Knife));
+        assert!(
+            at_seat
+                .iter()
+                .all(|m| matches!(m, Method::Poison | Method::Knife))
+        );
+        atlas
+            .people
+            .resettle(f.1, Home::Town(towns[1]), Allegiance::Faction(f.0));
+        let away = methods(&mut atlas);
+        assert!(away.contains(&Method::Revolt { from: towns[1] }));
+        assert!(!away.contains(&Method::Camp));
+        atlas.people.lore.wars.push(crate::lore::War {
+            a: f.0,
+            b: f.0 + 1,
+            since: 1,
+            battles: 0,
+        });
+        let war = methods(&mut atlas);
+        assert!(war.contains(&Method::Camp) && war.contains(&Method::Poison));
     }
 }
