@@ -34,6 +34,7 @@ mod title;
 mod tools;
 mod ui;
 mod undo;
+mod units;
 mod view;
 mod watch;
 mod worlds;
@@ -2847,6 +2848,7 @@ mod tests {
             needs: None,
             attention_sort: false,
             citizen_filter: String::new(),
+            units: units::State::default(),
             news_filters: false,
             help_filter: String::new(),
             world_page: None,
@@ -5217,8 +5219,8 @@ mod tests {
     }
 
     #[test]
-    fn f12_toggles_debug_and_the_key_table_has_seventy_nine_bindings() {
-        assert_eq!(KEYS.len(), 79);
+    fn f12_toggles_debug_and_the_key_table_has_eighty_bindings() {
+        assert_eq!(KEYS.len(), 80);
         assert!(
             KEYS.iter()
                 .any(|k| (k.1, k.2) == (KeyCode::F12, Action::ToggleDebug))
@@ -6677,10 +6679,11 @@ mod people_page_tests {
     #[test]
     fn hovering_an_alert_row_sets_the_ping_target() {
         let (a, b) = (Pos::new(1, 2, 3), Pos::new(4, 5, 3));
+        let world = new_sim(1, AREA).world;
         let rows = [(false, Action::Goto(a)), (true, Action::Goto(b))];
-        assert_eq!(ui::map::ping_of(rows), Some(b));
-        assert_eq!(ui::map::ping_of([(false, Action::Goto(a))]), None);
-        assert_eq!(ui::map::ping_of([(true, Action::Undo)]), None);
+        assert_eq!(ui::map::ping_of(rows, &world), Some(b));
+        assert_eq!(ui::map::ping_of([(false, Action::Goto(a))], &world), None);
+        assert_eq!(ui::map::ping_of([(true, Action::Undo)], &world), None);
     }
 }
 

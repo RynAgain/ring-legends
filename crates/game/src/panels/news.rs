@@ -348,10 +348,7 @@ fn filter_row(settings: &alerts::Settings, kind: alerts::Kind) -> Row {
 
 /// A log line, newest first: where it happened, and the page it names.
 fn log_block(e: &alerts::Entry) -> Block {
-    let mut cells = vec![Cell::new(
-        e.at.map(Action::Goto),
-        format!("{}: {}", e.date, e.text),
-    )];
+    let mut cells = vec![Cell::new(e.go(), format!("{}: {}", e.date, e.text))];
     cells.extend(e.page.map(|page| {
         let open = match page {
             alerts::Page::Citizen(id) => Action::SelectCitizen(id),

@@ -188,6 +188,11 @@ impl World {
         });
     }
 
+    /// Stands a caravan at the depot, for tests of what lists the units.
+    pub fn begin_visit_for_tests(&mut self, party: &Party, depot: Pos) {
+        self.begin_visit(party, depot);
+    }
+
     /// A day passes at the depot; the caravan goes home when its days
     /// are up.
     pub(super) fn visit_day(&mut self) {

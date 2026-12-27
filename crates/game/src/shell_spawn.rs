@@ -373,6 +373,7 @@ pub(crate) fn setup(
         needs: None,
         attention_sort: false,
         citizen_filter: String::new(),
+        units: units::State::default(),
         news_filters: false,
         help_filter: String::new(),
         world_page: None,
@@ -993,8 +994,8 @@ pub(crate) fn alert_list(
             BackgroundColor(color),
             BorderColor::from(LOUD_EDGE),
         ));
-        if let Some(at) = alert.at {
-            entry.insert((Hovered::default(), UiButton(Action::Goto(at))));
+        if let Some(go) = alert.go() {
+            entry.insert((Hovered::default(), UiButton(go)));
         }
         let entry = entry
             .with_child((

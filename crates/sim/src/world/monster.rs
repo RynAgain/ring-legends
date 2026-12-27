@@ -303,6 +303,26 @@ impl World {
         self.monsters.list.push(m);
     }
 
+    /// Stands a megabeast on the map at `at`, for tests of what lists the
+    /// units. Returns its id.
+    pub fn put_beast_for_tests(&mut self, at: Pos) -> u32 {
+        let lore = &mut self.people.lore.beasts;
+        lore.push(crate::beast::Megabeast {
+            name: "Test".to_string(),
+            kind: BeastKind::Giant,
+            lair: (at.x as u32, at.y as u32),
+            woke: self.people.year,
+            kills: 0,
+            slain: None,
+            layer: 0,
+            freed: None,
+        });
+        let beast = (lore.len() - 1) as u16;
+        let m = Monster::megabeast(beast, "Test".to_string(), BeastKind::Giant, at, self.tick);
+        self.add_monster(m);
+        self.monsters.next_id - 1
+    }
+
     // ---- arrivals ----
 
     /// A megabeast stood at `at`, for tests of what the colony does at its coming.

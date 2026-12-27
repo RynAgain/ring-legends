@@ -266,7 +266,13 @@ impl Hub {
                 Panel::Storyteller,
                 Panel::Stamps,
             ],
-            Hub::World => &[Panel::World, Panel::Missions, Panel::History, Panel::News],
+            Hub::World => &[
+                Panel::World,
+                Panel::Missions,
+                Panel::History,
+                Panel::News,
+                Panel::Units,
+            ],
         }
     }
 
@@ -307,6 +313,7 @@ pub(crate) fn tab_name(panel: Panel) -> &'static str {
         Panel::Needs => "Needs",
         Panel::Housing => "Housing",
         Panel::Spells => "Spells",
+        Panel::Units => "Units",
         Panel::Stamps => "Stamps",
         Panel::Assign => "Assign to",
         Panel::Materials => "Material",

@@ -346,10 +346,17 @@ pub(crate) fn footprint(world: &World, view: &View) -> Option<(Pos, Pos)> {
     (a.z == view.z).then_some((a, b))
 }
 
-/// What a ping hovers over: the place of the alert row under the pointer.
-pub(crate) fn ping_of(rows: impl IntoIterator<Item = (bool, Action)>) -> Option<Pos> {
+/// What a ping hovers over: the place of the alert row under the pointer,
+/// where its unit is now.
+pub(crate) fn ping_of(
+    rows: impl IntoIterator<Item = (bool, Action)>,
+    world: &sim::World,
+) -> Option<Pos> {
     rows.into_iter().find_map(|(hovered, action)| match action {
         Action::Goto(at) if hovered => Some(at),
+        Action::Units(units::Click::Jump(unit, was)) if hovered => {
+            Some(unit.pos(world).unwrap_or(was))
+        }
         _ => None,
     })
 }
@@ -558,6 +565,7 @@ pub(crate) fn level_strip(
 
 /// Which alert row the pointer is on, kept for the map to ping.
 pub(crate) fn alert_ping(
+    sim: Res<Sim>,
     mut ping: ResMut<Ping>,
     rows: Query<(&Hovered, &UiButton, &ChildOf)>,
     list: Query<Entity, With<AlertList>>,
@@ -569,6 +577,7 @@ pub(crate) fn alert_ping(
         rows.iter()
             .filter(|(_, _, parent)| parent.parent() == list)
             .map(|(h, b, _)| (h.get(), b.0)),
+        &sim.world,
     ));
     if *ping != now {
         *ping = now;

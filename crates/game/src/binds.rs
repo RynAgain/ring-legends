@@ -17,7 +17,7 @@ pub(crate) enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-pub(crate) const KEYS: [Bind; 79] = [
+pub(crate) const KEYS: [Bind; 80] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -203,6 +203,12 @@ pub(crate) const KEYS: [Bind; 79] = [
         KeyCode::Quote,
         Action::Panel(Panel::AutoFort),
         "Show or hide the auto fort: presets, part levels, pending changes and the log",
+    ),
+    (
+        When::Always,
+        KeyCode::KeyF,
+        Action::Panel(Panel::Units),
+        "Show or hide the units: every citizen, animal, enemy and visitor, to find and follow",
     ),
     (
         When::Always,

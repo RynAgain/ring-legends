@@ -117,6 +117,8 @@ pub(crate) struct View {
     pub(crate) attention_sort: bool,
     /// What the citizen list is narrowed to, by name or what they do.
     pub(crate) citizen_filter: String,
+    /// The Units panel's group, find text and the unit the camera is on.
+    pub(crate) units: units::State,
     /// The news filter drawer is open.
     pub(crate) news_filters: bool,
     /// What the key help is narrowed to.
@@ -391,8 +393,14 @@ impl View {
                 self.site_page = None;
                 self.linking = None;
             }
-            Action::SelectCitizen(id) => self.selected = Some(id),
-            Action::ToggleFollow => self.follow = !self.follow && self.selected.is_some(),
+            Action::SelectCitizen(id) => {
+                self.selected = Some(id);
+                self.units.tracked = None;
+            }
+            Action::ToggleFollow => {
+                self.follow =
+                    !self.follow && (self.selected.is_some() || self.units.tracked.is_some());
+            }
             Action::NextStamp => {
                 self.stamp = (self.stamp + 1) % self.stamps.len().max(1);
                 self.fill.restamp();
@@ -547,6 +555,7 @@ impl View {
             | Action::Roles(_)
             | Action::Housing(_)
             | Action::Spells(_)
+            | Action::Units(_)
             | Action::ToggleAlert
             | Action::CycleAlertLevel
             | Action::ToggleAlertAuto
@@ -631,6 +640,7 @@ impl View {
             Action::Menu => self.menu = !self.menu,
             Action::CloseCard => {
                 self.selected = None;
+                self.units.tracked = None;
                 self.follow = false;
             }
             Action::MoreShops => self.more_shops = !self.more_shops,
@@ -960,12 +970,29 @@ impl View {
         if !self.follow {
             return;
         }
-        match self.selected.and_then(|id| world.citizens().get(id)) {
-            Some(c) => {
-                self.z = c.pos.z;
-                self.look_at = Some(c.pos);
+        let at = match self.units.tracked {
+            Some(unit) => unit.pos(world),
+            None => self
+                .selected
+                .and_then(|id| world.citizens().get(id))
+                .map(|c| c.pos),
+        };
+        match at {
+            Some(at) => {
+                self.z = at.z;
+                self.look_at = Some(at);
             }
-            None => self.follow = false,
+            None => {
+                self.follow = false;
+                self.units.tracked = None;
+            }
+        }
+    }
+
+    /// Panning by hand lets go of the unit the camera follows.
+    pub(crate) fn stop_follow_on_pan(&mut self, keys_panned: bool, middle_held: bool) {
+        if keys_panned || middle_held {
+            self.follow = false;
         }
     }
 
@@ -1198,6 +1225,11 @@ impl View {
             Action::ShopTab(tab) => self.shop_tab == tab,
             Action::Fix(_) | Action::FixAccept | Action::FixCancel => false,
             Action::SelectCitizen(id) => self.selected == Some(id),
+            Action::Units(units::Click::Track(unit)) => match unit {
+                units::Unit::Citizen(id) => self.selected == Some(id),
+                other => self.units.tracked == Some(other),
+            },
+            Action::Units(units::Click::Tab(tab)) => self.units.tab == tab,
             Action::ToggleFollow => self.follow,
             Action::PickBurrow(id) => self.burrow == Some(id),
             Action::Squad(squads::Edit::Pick(i)) => self.squad == Some(i),
@@ -1282,6 +1314,7 @@ impl View {
             | Action::Roles(_)
             | Action::Housing(_)
             | Action::Spells(_)
+            | Action::Units(_)
             | Action::ToggleAlert
             | Action::CycleAlertLevel
             | Action::ToggleAlertAuto

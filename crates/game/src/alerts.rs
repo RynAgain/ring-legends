@@ -8,7 +8,9 @@ use std::path::Path;
 
 use sim::{AutoPart, CitizenId, Death, Event, LifeStage, Need, Pos, Stage, Subject, World};
 
+use crate::action::Action;
 use crate::planner;
+use crate::units;
 
 /// Ticks a death stays on the list.
 pub const DEATH_SHOWN: u64 = 1_500;
@@ -374,9 +376,17 @@ pub struct Alert {
     pub auto: bool,
     /// Tells apart alerts of one kind (which need, food or drink).
     sub: u8,
+    /// The unit the alert is about, to look where it is now.
+    pub unit: Option<units::Unit>,
 }
 
 impl Alert {
+    /// What clicking the alert does: look at the unit it is about where
+    /// it is now, else at the place it names.
+    pub fn go(&self) -> Option<Action> {
+        go_to(self.unit, self.at)
+    }
+
     /// Urgent kinds get the stronger banner.
     pub fn loud(&self) -> bool {
         self.kind.urgent()
@@ -398,6 +408,21 @@ pub struct Entry {
     pub text: String,
     pub at: Option<Pos>,
     pub page: Option<Page>,
+    pub unit: Option<units::Unit>,
+}
+
+impl Entry {
+    /// What clicking the line does: see [`Alert::go`].
+    pub fn go(&self) -> Option<Action> {
+        go_to(self.unit, self.at)
+    }
+}
+
+pub(crate) fn go_to(unit: Option<units::Unit>, at: Option<Pos>) -> Option<Action> {
+    match (unit, at) {
+        (Some(unit), Some(was)) => Some(Action::Units(units::Click::Jump(unit, was))),
+        (_, at) => at.map(Action::Goto),
+    }
 }
 
 /// An event that is still on the banner.
@@ -407,6 +432,7 @@ struct Recent {
     kind: Kind,
     text: String,
     at: Option<Pos>,
+    unit: Option<units::Unit>,
 }
 
 /// What the last look at the magic state found, to tell what changed.
@@ -542,6 +568,7 @@ impl Watch {
             kind,
             text,
             at,
+            unit: units::subject(world, kind, at),
         });
     }
 
@@ -576,6 +603,7 @@ impl Watch {
             text: text.to_owned(),
             at,
             page,
+            unit: units::subject(world, kind, at),
         });
     }
 
@@ -612,6 +640,7 @@ impl Watch {
         let event_alert = |r: &Recent| Alert {
             text: r.text.clone(),
             at: r.at,
+            unit: r.unit,
             urgent: true,
             kind: r.kind,
             fix: None,
@@ -639,6 +668,7 @@ impl Watch {
                 fix: None,
                 auto: false,
                 sub: 0,
+                unit: None,
             });
         }
         for (i, need) in Need::ALL.into_iter().enumerate() {
@@ -658,6 +688,7 @@ impl Watch {
                         fix: None,
                         auto: false,
                         sub: i as u8,
+                        unit: None,
                     });
                 }
             }
@@ -682,6 +713,7 @@ impl Watch {
                     fix: None,
                     auto: false,
                     sub: i as u8,
+                    unit: None,
                 });
             }
         }
@@ -703,6 +735,7 @@ impl Watch {
                 fix: None,
                 auto: false,
                 sub: 0,
+                unit: None,
             });
         }
         out.extend(
@@ -730,6 +763,7 @@ fn policy_alert(world: &World, fix: FixKind, text: String, bad: bool, at: Option
         fix: (!auto).then_some(fix),
         auto,
         sub: 0,
+        unit: None,
     }
 }
 

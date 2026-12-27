@@ -182,6 +182,11 @@ impl World {
         });
     }
 
+    /// Lodges `party` at the tavern, for tests of what lists the units.
+    pub fn begin_stay_for_tests(&mut self, party: Party, kind: VisitorKind, at: Pos) {
+        self.begin_stay(party, kind, at);
+    }
+
     /// One or two books from what the scholars' home realm knows: a map
     /// of one of its towns the colony does not know, and a history of
     /// the realm. Some are gifts and some are for sale.

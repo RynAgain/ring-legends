@@ -215,7 +215,10 @@ pub(crate) fn ui_buttons(
     }
     // Alerts keep their own warning colours.
     for (hovered, button, mut color) in &mut buttons {
-        if matches!(button.0, Action::Goto(_)) {
+        if matches!(
+            button.0,
+            Action::Goto(_) | Action::Units(crate::units::Click::Jump(..))
+        ) {
             continue;
         }
         let active = match button.0 {
@@ -294,6 +297,7 @@ pub(crate) fn text_entry(
                     }
                     Field::CitizenFilter => view.citizen_filter = typed.trim().to_string(),
                     Field::HelpFilter => view.help_filter = typed.trim().to_string(),
+                    Field::UnitFind => view.units.find = typed.trim().to_string(),
                     Field::BuildFind => view.build_find = typed.trim().to_string(),
                     Field::StampName => view.finish_naming(&sim.world, &typed),
                     Field::StampRename => view.rename_stamp(&typed),
@@ -328,6 +332,7 @@ pub(crate) fn text_entry(
                                 | Field::BurrowName
                                 | Field::CitizenFilter
                                 | Field::HelpFilter
+                                | Field::UnitFind
                                 | Field::BuildFind
                                 | Field::StampName
                                 | Field::StampRename
@@ -498,9 +503,7 @@ pub(crate) fn camera_controls(
         }
     }
     let scale = ortho.scale;
-    if pan != Vec2::ZERO || mouse.pressed(MouseButton::Middle) {
-        view.follow = false;
-    }
+    view.stop_follow_on_pan(pan != Vec2::ZERO, mouse.pressed(MouseButton::Middle));
     transform.translation += (pan * PAN_SPEED * scale * time.delta_secs()).extend(0.0);
     if mouse.pressed(MouseButton::Middle) {
         transform.translation.x -= motion.delta.x * scale;
@@ -1523,12 +1526,14 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::Roles(_)
         | Action::Housing(_)
         | Action::Spells(_)
+        | Action::Units(_)
         | Action::Mission(_)
         | Action::Edit(Field::SquadName)
         | Action::Edit(Field::RoleName)
         | Action::Edit(Field::BurrowName)
         | Action::Edit(Field::CitizenFilter)
         | Action::Edit(Field::HelpFilter)
+        | Action::Edit(Field::UnitFind)
         | Action::BuildGroup(_)
         | Action::Stamp(_)
         | Action::Edit(Field::StampName)

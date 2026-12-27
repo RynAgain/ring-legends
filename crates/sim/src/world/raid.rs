@@ -207,6 +207,11 @@ impl World {
         self.send_band(from, adults, size)
     }
 
+    /// Puts a raider of `band` on the map at `at`, for tests of what lists them.
+    pub fn put_raider_for_tests(&mut self, person: PersonId, band: PartyId, at: Pos) {
+        self.put_raider(person, band, at);
+    }
+
     /// Stands in for a raid in tests.
     pub fn set_raid_for_tests(&mut self, on: bool) {
         self.raid = on;

@@ -46,7 +46,7 @@ Right-click on the play area does the same as `Esc`.
 |---|---|
 | `Esc` | Back (above) |
 | `F1` | Help: every key and what it does |
-| `F2` `F3` `F4` | Side panels: citizens, stock, world. New panels take the next free F-key |
+| `F2` `F3` `F4` | Side panels: citizens, stock, world. New panels take the next free F-key; every F-key to F12 is taken, so the Units panel is on `F` |
 | `F5` `F9` | Quicksave, quickload |
 | `Space`, `1` `2` `3` | Pause, speeds |
 | Letters | Tools; pressing a tool's key again moves to its next kind |

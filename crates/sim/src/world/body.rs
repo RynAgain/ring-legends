@@ -110,6 +110,20 @@ impl Body {
         &self.injuries
     }
 
+    /// A body with one bad cut, for tests of what shows the hurt.
+    pub fn wounded_for_tests() -> Body {
+        Body {
+            injuries: vec![Injury {
+                part: BodyPart::Leg,
+                wound: Wound::Cut,
+                severity: MAX_SEVERITY,
+                bleeding: false,
+                treated: false,
+                days: 0,
+            }],
+        }
+    }
+
     pub fn is_whole(&self) -> bool {
         self.injuries.is_empty()
     }

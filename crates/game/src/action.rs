@@ -46,6 +46,8 @@ pub(crate) enum Panel {
     Assign,
     /// The building materials in stock, to pick the one a tool builds with.
     Materials,
+    /// Every unit on the map, to find and follow.
+    Units,
 }
 
 /// Units one press changes a standing order by.
@@ -168,6 +170,8 @@ pub(crate) enum Field {
     CitizenFilter,
     /// The help's find text, typed.
     HelpFilter,
+    /// The Units panel's find text, typed.
+    UnitFind,
     /// The Build tray's find text, typed.
     BuildFind,
     /// The name of the stamp the suggestion row saves, typed.
@@ -404,6 +408,8 @@ pub(crate) enum Action {
     Housing(homes::Click),
     /// One click in the Spells panel.
     Spells(spells::Click),
+    /// A click in the Units panel, or an alert about a unit.
+    Units(units::Click),
     /// Next storyteller difficulty.
     CycleDifficulty,
     /// Holds raids, sneaks and arrivals back, or lets them come.
@@ -919,6 +925,10 @@ pub(crate) fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
         }
         Action::Stamp(act) => {
             view.stamp_act(&sim.world, act);
+            return;
+        }
+        Action::Units(click) => {
+            units::apply(view, &sim.world, click);
             return;
         }
         _ => {}

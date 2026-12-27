@@ -52,7 +52,7 @@ fn mood_tone(mood: Mood) -> Tone {
     }
 }
 
-fn capital(word: &str) -> String {
+pub(crate) fn capital(word: &str) -> String {
     let mut chars = word.chars();
     chars
         .next()
