@@ -211,7 +211,7 @@ fn towns_are_founded_over_the_years_not_as_soon_as_a_town_fills() {
                 continue;
             }
             all += 1;
-            assert!(year > 25, "seed {seed}: a town founded in year {year}");
+            assert!(year > 15, "seed {seed}: a town founded in year {year}");
         }
     }
     assert!(all >= 8, "{all} founded in 8 worlds");

@@ -383,7 +383,7 @@ fn every_move_is_a_real_change_of_home_and_the_last_one_is_where_they_live() {
 #[test]
 fn a_fighter_named_in_a_battle_has_it_in_their_life_and_every_fallen_one_is_named() {
     let (mut fell, mut led, mut hero, mut fighters) = (0, 0, 0, 0);
-    for seed in 0..10 {
+    for seed in 0..40 {
         let a = atlas(seed);
         let n = names(&a);
         let mut fallen = 0usize;
@@ -425,7 +425,13 @@ fn a_fighter_named_in_a_battle_has_it_in_their_life_and_every_fallen_one_is_name
                     ));
                     fell += 1;
                 } else {
-                    assert!(p.cause.is_none() || p.gone.is_none_or(|g| g.0 != t.year));
+                    // one who lived through the battle may still die of age that year
+                    assert!(
+                        !matches!(
+                            p.cause,
+                            Some(DeathCause::Battle { .. } | DeathCause::Slain { .. })
+                        ) || p.gone.is_none_or(|g| g.0 != t.year)
+                    );
                 }
                 if leader {
                     led += 1;
@@ -449,7 +455,7 @@ fn a_fighter_named_in_a_battle_has_it_in_their_life_and_every_fallen_one_is_name
 #[test]
 fn a_ruler_s_life_shows_the_seat_taken_and_the_one_lost() {
     let (mut crowned, mut succeeded) = (0, 0);
-    for seed in 0..6 {
+    for seed in 0..10 {
         let a = atlas(seed);
         let n = names(&a);
         for e in a.people.history.entries() {
@@ -665,4 +671,97 @@ fn the_colony_is_told_only_the_steps_at_places_it_knows() {
     assert!(left.seen_by(&all));
     assert!(move_to(Home::Road, Home::Colony).seen_by(&known));
     assert!(Step::Child { year: 0, child: 1 }.seen_by(&known));
+}
+
+/// How many elf men in the worlds of `seeds` gave one, two and more ears.
+fn ear_fathers(seeds: std::ops::Range<u64>) -> [usize; 4] {
+    let mut by_ears = [0; 4];
+    for seed in seeds {
+        let a = atlas(seed);
+        for who in 0..a.people.len() as u32 {
+            let ears = a.people.ears_given(who);
+            if ears > 0 {
+                let p = a.people.get(who);
+                assert!(p.folk == sim::Folk::Elf && p.sex == sim::Sex::Male);
+                by_ears[usize::from(ears).min(3)] += 1;
+            }
+        }
+    }
+    by_ears
+}
+
+#[test]
+fn over_many_worlds_a_second_ear_child_is_rare_and_never_a_third() {
+    let [_, first, second, third] = ear_fathers(0..16);
+    assert!(first >= 100, "{first} elf men gave one ear in 16 worlds");
+    assert!(second >= 1, "no elf man gave his last ear");
+    assert!(second * 20 < first, "{second} gave two of {first}");
+    assert_eq!(third, 0, "an elf man gave a third ear");
+}
+
+#[test]
+fn an_ear_child_has_a_father_and_no_mother_and_a_place_in_a_life() {
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..40 {
+        if seen.len() == 4 {
+            break;
+        }
+        let a = atlas(seed);
+        let n = names(&a);
+        ear_children(&a, &n, &mut seen);
+    }
+    assert_eq!(seen.len(), 4, "a son and a daughter of both ears: {seen:?}");
+}
+
+fn ear_children(a: &Atlas, n: &Names, seen: &mut std::collections::BTreeSet<String>) {
+    for who in 0..a.people.len() as u32 {
+        for child in a.people.children(who) {
+            let k = a.people.get(child);
+            if !k.ear_child() {
+                continue;
+            }
+            let father = a.people.get(who);
+            assert_eq!((k.mother, k.father), (None, Some(who)));
+            assert_eq!(
+                (k.folk, k.family.as_str()),
+                (sim::Folk::Elf, father.family.as_str())
+            );
+            assert!(!k.genesis() && a.people.born_of(child).is_none());
+            let kind = if k.sex == sim::Sex::Male {
+                "son"
+            } else {
+                "daughter"
+            };
+            let ear = a.people.ear_of(who, child).unwrap();
+            let step = Step::Child {
+                year: k.born,
+                child,
+            };
+            let step_said = told(n, who, step);
+            let said = match ear {
+                1 => format!("gave an ear for a {kind} named"),
+                2 => format!("gave the last ear for a {kind} named"),
+                n => panic!("a third ear, {n}"),
+            };
+            seen.insert(said.clone());
+            assert_eq!(
+                step_said,
+                format!(
+                    "Year {}: {} {said} {}.",
+                    k.born,
+                    a.people.get(who).name(),
+                    k.name()
+                )
+            );
+            assert!(
+                life_of(n, who).contains(&step),
+                "the life page keeps the ear"
+            );
+            let Step::Born { year, at } = life_of(n, child)[0] else {
+                panic!("no birth")
+            };
+            let born = told(n, child, Step::Born { year, at });
+            assert!(born.ends_with(&format!(" to {}.", father.name())), "{born}");
+        }
+    }
 }

@@ -107,7 +107,9 @@ impl Step<'_> {
                     None => line,
                 };
                 match p.father {
-                    Some(f) => line.text("and").person(names, f, None),
+                    Some(f) => line
+                        .text(if p.mother.is_some() { "and" } else { "to" })
+                        .person(names, f, None),
                     None => line,
                 }
                 .text(".")
@@ -168,10 +170,13 @@ impl Step<'_> {
             Step::Child { child, .. } => {
                 let son = names.person(child).sex == Sex::Male;
                 line.person(names, who, None)
-                    .text(if son {
-                        "had a son named"
-                    } else {
-                        "had a daughter named"
+                    .text(match (names.people.ear_of(who, child), son) {
+                        (None, true) => "had a son named",
+                        (None, false) => "had a daughter named",
+                        (Some(1), true) => "gave an ear for a son named",
+                        (Some(1), false) => "gave an ear for a daughter named",
+                        (Some(_), true) => "gave the last ear for a son named",
+                        (Some(_), false) => "gave the last ear for a daughter named",
                     })
                     .person(names, child, None)
                     .text(".")

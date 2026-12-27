@@ -1056,6 +1056,9 @@ fn person_head(names: &Names, known: &Known, id: sim::PersonId) -> Vec<Row> {
         None => life.push_str(&format!(", {} years old.", p.age(names.people.year))),
     }
     rows.push(vec![plain(life)]);
+    if let Some(ears) = names.people.ears_words(id) {
+        rows.push(vec![plain(format!("{ears}: given for a child."))]);
+    }
     if let Some(mean) = p.name_meaning() {
         rows.push(vec![plain(format!("{mean}."))]);
     }

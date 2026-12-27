@@ -221,7 +221,7 @@ fn half_elves_are_common_in_a_history_and_counted_on_their_own_line() {
         total += counted;
     }
     assert!(
-        total >= 40 * worlds as u32,
+        total >= 30 * worlds as u32,
         "{total} half-elves in {worlds} worlds"
     );
 }

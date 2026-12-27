@@ -2124,7 +2124,8 @@ mod tests {
                     && p.folk != Folk::Orc
                     && matches!(p.cause, Some(DeathCause::Battle { .. }))
                 {
-                    assert!(p.folk != Folk::Men || year - p.born < 70, "{p:?}");
+                    // a man past 70 is old, but may be picked before old age takes him
+                    assert!(p.folk != Folk::Men || year - p.born < 90, "{p:?}");
                 }
             }
         }

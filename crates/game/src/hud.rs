@@ -1629,12 +1629,17 @@ pub(crate) fn kin_line(world: &World, c: &Citizen) -> Option<String> {
         |id: Option<sim::PersonId>| id.map_or("unknown".to_owned(), |id| people.get(id).name());
     let mut line = if p.genesis() {
         "Of the first people".to_owned()
+    } else if p.ear_child() {
+        format!("{child} of {}, got by an ear", name(p.father))
     } else {
         match people.born_of(c.person?) {
             Some(sire) => format!("{child} of {}, born of {sire}", name(p.mother)),
             None => format!("{child} of {} and {}", name(p.mother), name(p.father)),
         }
     };
+    if let Some(ears) = people.ears_words(c.person?) {
+        line += &format!(", {}", ears.to_lowercase());
+    }
     if let Some(partner) = p.partner {
         line += &format!(", partner of {}", people.get(partner).name());
     }

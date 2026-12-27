@@ -312,7 +312,7 @@ mod tests {
         }
         assert_eq!(
             out,
-            "Fine Year 39: Berngunde Weissford of Thornheim made Dawn Sword, a great sword\nPlain Year 103: Gertrude Millbach of Thornheim became ruler of the Realm of St\nFine Year 38: Siegberta Goldfield of Thornheim died at the age of 72, the lon\nFine Year 120: Hartfrida Millbach of Thornheim became ruler of the Realm of S\nGood Year 3: The colony was founded by 7 settlers at region 1, 2.\n"
+            "Fine Year 5: The colony rose to a barony of the Realm of Steinfold.\nPlain Year 184: Wilwulf Brucksmith of Thornheim died at the age of 83, the lon\nFine Year 43: Ulfhard Swanmere of Thornheim died at the age of 76, the longes\nFine Year 40: 3 people moved from Eichendale to Thornheim in the last ten yea\nGood Year 40: 3 people moved from Eichendale to Thornheim in the last ten yea\n"
         );
     }
 

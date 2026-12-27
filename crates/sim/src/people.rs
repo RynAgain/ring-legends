@@ -56,6 +56,12 @@ const WARREN_BREEDING: f32 = 0.8;
 /// Odds that a search for a partner may end in an elf and a man; the rest
 /// of the time an elf looks only among elves and half-elves.
 const ELF_WEDS_OUT: f32 = 0.15;
+/// Ears an elf man has to give for a child.
+pub const EARS: u8 = 2;
+/// Yearly odds that a grown elf man chooses to give an ear for a child.
+const EAR_CHOICE: f32 = 0.0006;
+/// The share of those who gave one ear and would give the last.
+const LAST_EAR: f32 = 0.25;
 /// Widest age gap between partners, in men's years, stretched over the
 /// folk's childhood. An elf and a man may be any years apart.
 const MOST_YEARS_APART: i32 = 20;
@@ -485,6 +491,11 @@ impl Person {
         self.mother.is_none() && self.father.is_none()
     }
 
+    /// Whether an elf man had them with no mother, for an ear.
+    pub fn ear_child(&self) -> bool {
+        self.mother.is_none() && self.father.is_some()
+    }
+
     fn parents(&self) -> impl Iterator<Item = PersonId> {
         self.mother.into_iter().chain(self.father)
     }
@@ -781,6 +792,14 @@ impl Register {
                 }
             }
         }
+        for id in self.living().into_iter().filter(free) {
+            let home = self.people[id as usize].home;
+            if self.gives_an_ear(id) && living[&home] < full(home) {
+                let mut luck = Rng::mixed(hash(self.seed, 72, i64::from(id), i64::from(year)));
+                self.ear_child(id, &mut luck);
+                *living.entry(home).or_default() += 1;
+            }
+        }
         if self.year % MOVES_EVERY == 0 {
             self.note_moves();
         }
@@ -959,6 +978,91 @@ impl Register {
         self.kids.push(0);
         self.kids[mother as usize] += 1;
         (self.people.len() - 1) as PersonId
+    }
+
+    /// Whether `id`, if a grown elf man at home in a town, chooses this
+    /// year to give an ear for a child: now and then for the first, and
+    /// rarely for the last of his two; never a third.
+    pub fn gives_an_ear(&self, id: PersonId) -> bool {
+        let p = &self.people[id as usize];
+        if p.folk != Folk::Elf
+            || p.sex != Sex::Male
+            || p.demon
+            || !p.alive()
+            || p.age(self.year) < p.folk.pairing_age()
+            || !matches!(p.home, Home::Town(_))
+        {
+            return false;
+        }
+        let mut rng = Rng::mixed(hash(self.seed, 71, i64::from(id), i64::from(self.year)));
+        if !rng.chance(EAR_CHOICE) {
+            return false;
+        }
+        match self.ears_given(id) {
+            0 => true,
+            n if n < EARS => rng.chance(LAST_EAR),
+            _ => false,
+        }
+    }
+
+    /// The ears `id` has given for children.
+    pub fn ears_given(&self, id: PersonId) -> u8 {
+        self.children(id)
+            .filter(|&c| self.people[c as usize].ear_child())
+            .count() as u8
+    }
+
+    /// Which ear of `father` the child `child` cost, counting from one;
+    /// none when `child` was not got by an ear.
+    pub fn ear_of(&self, father: PersonId, child: PersonId) -> Option<u8> {
+        let c = &self.people[child as usize];
+        (c.ear_child() && c.father == Some(father)).then(|| {
+            1 + self
+                .children(father)
+                .filter(|&k| k < child && self.people[k as usize].ear_child())
+                .count() as u8
+        })
+    }
+
+    /// A child an elf man has by giving an ear, with no mother: an elf
+    /// of his family, at his home and of his allegiance.
+    pub fn ear_child(&mut self, father: PersonId, rng: &mut Rng) -> PersonId {
+        let sex = if rng.chance(0.5) {
+            Sex::Female
+        } else {
+            Sex::Male
+        };
+        let dad = &self.people[father as usize];
+        let (family, allegiance, home, warren) =
+            (dad.family.clone(), dad.allegiance, dad.home, dad.warren);
+        let person = Person {
+            given: names::given(Folk::Elf.tongue(), rng, sex, &family),
+            family,
+            sex,
+            folk: Folk::Elf,
+            allegiance,
+            born: self.year,
+            gone: None,
+            cause: None,
+            mother: None,
+            father: Some(father),
+            partner: None,
+            home,
+            demon: false,
+            warren,
+        };
+        self.people.push(person);
+        self.kids.push(0);
+        (self.people.len() - 1) as PersonId
+    }
+
+    /// What the ears `id` gave show: the words for a missing ear or two.
+    pub fn ears_words(&self, id: PersonId) -> Option<&'static str> {
+        match self.ears_given(id) {
+            0 => None,
+            1 => Some("Missing an ear"),
+            _ => Some("Missing both ears"),
+        }
     }
 
     /// The parent a child of `mother` and `father` takes its family name
@@ -3182,5 +3286,139 @@ mod tests {
         assert!(crate::rule::succeed(&mut r, &mut realms).is_empty());
         assert_eq!(realms[0].ruler, Some(0));
         assert!(r.history.entries().is_empty());
+    }
+
+    fn elf_man(born: i32) -> Person {
+        let mut man = born_at(Folk::Elf, born);
+        man.sex = Sex::Male;
+        man.family = "Silverleaf".into();
+        man.home = Home::Town(3);
+        man.allegiance = Allegiance::Faction(2);
+        man
+    }
+
+    /// How many of `draws` years (each a seed) an elf man `id` of `r`
+    /// gives an ear.
+    fn ears_in(r: &Register, id: PersonId, draws: u64) -> usize {
+        let mut r = r.clone();
+        (0..draws)
+            .filter(|&seed| {
+                r.seed = seed;
+                r.gives_an_ear(id)
+            })
+            .count()
+    }
+
+    #[test]
+    fn an_elf_man_gives_an_ear_for_a_child_with_a_father_and_no_mother() {
+        let mut r = Register::of_people(vec![elf_man(-100), elf_man(-90)]);
+        r.year = 7;
+        let first = r.ear_child(0, &mut Rng::new(1));
+        let kid = r.get(first);
+        assert_eq!((kid.mother, kid.father, kid.partner), (None, Some(0), None));
+        assert_eq!((kid.folk, kid.family.as_str()), (Folk::Elf, "Silverleaf"));
+        assert_eq!(
+            (kid.home, kid.allegiance),
+            (Home::Town(3), Allegiance::Faction(2))
+        );
+        assert!(kid.alive() && !kid.demon && kid.born == 7);
+        assert!(
+            kid.ear_child() && !kid.genesis(),
+            "a child of a father only"
+        );
+        assert_eq!(r.born_of(first), None, "no sire of nature");
+        assert_eq!(r.kids.len(), r.people.len());
+        assert_eq!(r.children(0).collect::<Vec<_>>(), vec![first]);
+        assert_eq!(r.children(1).count(), 0);
+        assert!(!r.get(0).ear_child() && !r.get(1).ear_child());
+        assert_eq!((r.ears_given(0), r.ears_given(1)), (1, 0));
+        assert_eq!(r.ears_words(0), Some("Missing an ear"));
+        assert_eq!(r.ears_words(1), None);
+
+        let last = r.ear_child(0, &mut Rng::new(2));
+        assert_eq!(r.ears_given(0), 2);
+        assert_eq!(r.ears_words(0), Some("Missing both ears"));
+        assert_eq!(r.ear_of(0, first), Some(1));
+        assert_eq!(r.ear_of(0, last), Some(2));
+        assert_eq!(r.ear_of(1, last), None, "not his");
+        assert_eq!(r.ear_of(0, 1), None, "not got by an ear");
+        let born = r.birth(0, Some(1), &mut Rng::new(3));
+        assert!(!r.get(born).ear_child());
+        assert_eq!(r.ear_of(0, born), None, "a mother's child is no ear child");
+        assert_eq!(r.ears_given(0), 2);
+    }
+
+    #[test]
+    fn only_a_grown_living_elf_man_at_home_in_a_town_may_give_an_ear() {
+        let pairing = Folk::Elf.pairing_age();
+        let one = |edit: &dyn Fn(&mut Person)| {
+            let mut man = elf_man(-pairing);
+            edit(&mut man);
+            ears_in(&Register::of_people(vec![man]), 0, 20_000)
+        };
+        let hits = one(&|_| ());
+        assert!(
+            (3..60).contains(&hits),
+            "{hits} ears in 20000 years, odds {EAR_CHOICE}"
+        );
+        assert_eq!(one(&|m| m.folk = Folk::Men), 0, "not a man");
+        assert_eq!(one(&|m| m.folk = Folk::HalfElf), 0, "not a half-elf");
+        assert_eq!(one(&|m| m.sex = Sex::Female), 0, "not a woman");
+        assert_eq!(one(&|m| m.demon = true), 0, "not a demon");
+        assert_eq!(one(&|m| m.gone = Some((0, Gone::Died))), 0, "not the dead");
+        assert_eq!(one(&|m| m.born += 1), 0, "not a boy");
+        assert_eq!(one(&|m| m.home = Home::Road), 0, "not on the road");
+        assert_eq!(one(&|m| m.home = Home::Colony), 0, "not in the colony");
+    }
+
+    #[test]
+    fn the_last_ear_is_given_more_rarely_and_a_third_never() {
+        let mut r = Register::of_people(vec![elf_man(-100)]);
+        let first = ears_in(&r, 0, 200_000);
+        assert!((60..200).contains(&first), "{first} firsts of 200000");
+        r.ear_child(0, &mut Rng::new(1));
+        let last = ears_in(&r, 0, 200_000);
+        assert!((10..70).contains(&last), "{last} last ears of 200000");
+        assert!(last * 2 < first);
+        r.ear_child(0, &mut Rng::new(2));
+        assert_eq!(ears_in(&r, 0, 200_000), 0, "never a third");
+    }
+
+    #[test]
+    fn a_year_passes_with_ear_children_only_while_the_town_has_room() {
+        let town =
+            |men: usize| Register::of_people((0..men).map(|_| elf_man(-100)).collect::<Vec<_>>());
+        let (mut roomy, mut crowded) = (0, 0);
+        for seed in 0..300 {
+            let mut r = town(60);
+            r.seed = seed;
+            r.pass_year(&mut Rng::mixed(seed), &[], &[]);
+            roomy += r.people.iter().filter(|p| p.ear_child()).count();
+            let mut r = town(TOWN_ROOM);
+            r.seed = seed;
+            r.pass_year(&mut Rng::mixed(seed), &[], &[]);
+            crowded += r.people.iter().filter(|p| p.ear_child()).count();
+        }
+        assert!(
+            roomy > 3,
+            "{roomy} ear children among 60 elf men in 300 years"
+        );
+        assert_eq!(crowded, 0, "a full town has no ear children");
+        for seed in 0..3000 {
+            let mut r = town(TOWN_ROOM - 1);
+            r.seed = seed;
+            r.pass_year(&mut Rng::mixed(seed), &[], &[]);
+            assert!(r.living().len() <= TOWN_ROOM, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn a_kept_elf_man_gives_no_ear_in_a_year_the_register_passes() {
+        let mut r = Register::of_people((0..60).map(|_| elf_man(-100)).collect());
+        let kept: Vec<PersonId> = (0..60).collect();
+        for _ in 0..300 {
+            r.pass_year(&mut Rng::mixed(9), &kept, &[]);
+        }
+        assert!(r.people.iter().all(|p| !p.ear_child()));
     }
 }
