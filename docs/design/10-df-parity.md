@@ -167,7 +167,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Elevation to barony, duchy, monarch's arrival | Match | M5 | |
 | Religion, temples, deities | Match | M5 | Original pantheons from worldgen |
 | Taverns, performances, dance and poetry forms | Match | M5 | Art forms generated per civ |
-| Guilds and guildhalls | Match | M5 | |
+| Guilds and guildhalls | Match | M5 | One guild per skilled labor except hauling, which is unskilled work every child does and never forms one; an old save's hauler guild is dropped quietly on load. |
 | Libraries and scholars | Improve | M6 | Books are a core system (see 04) |
 | Diplomacy, liaisons, peace and war declarations | Improve | M5 + M7 | Wars end (see 03) |
 | Trade agreements and export requests | Match | M5 | |

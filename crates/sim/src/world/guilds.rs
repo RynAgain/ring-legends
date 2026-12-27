@@ -7,7 +7,7 @@
 
 use super::mood::ThoughtKind;
 use super::{CitizenId, SEASON_TICKS, World, ZoneKind};
-use crate::{DAY_TICKS, Event, LABORS, Labors, MAX_LEVEL, trade};
+use crate::{DAY_TICKS, Event, LABORS, Labors, MAX_LEVEL, labor_index, trade};
 
 /// Level at which a citizen counts as skilled for a guild.
 pub const SKILLED_LEVEL: u8 = 5;
@@ -96,6 +96,9 @@ impl World {
     /// asked and judged.
     pub(super) fn judge_guilds(&mut self) {
         for (i, &labor) in LABORS.iter().enumerate() {
+            if labor == Labors::HAULING {
+                continue;
+            }
             let skilled = self.skilled_at(labor);
             let at = self.guilds.iter().position(|g| usize::from(g.labor) == i);
             match at {
@@ -111,6 +114,13 @@ impl World {
                 None => {}
             }
         }
+    }
+
+    /// Hauling is unskilled work every child does, so it has no guild. An
+    /// old save's hauler guild goes quietly: no event and no thought.
+    pub(crate) fn drop_hauler_guild(&mut self) {
+        self.guilds
+            .retain(|g| usize::from(g.labor) != labor_index(Labors::HAULING));
     }
 
     fn form_guild(&mut self, labor: u8, members: Vec<CitizenId>) {
@@ -212,7 +222,7 @@ mod tests {
     fn a_new_guild_gives_a_month_then_rests_then_asks_again_for_ten_days() {
         let mut w = skilled_colony();
         judged(&mut w, 1000);
-        assert_eq!(w.guilds().len(), LABORS.len());
+        assert_eq!(w.guilds().len(), LABORS.len() - 1);
         let first = 1000 + FIRST_GUILD_DAYS * DAY_TICKS;
         assert!(w.guilds().iter().all(|g| g.deadline == Some(first)));
 
@@ -221,7 +231,7 @@ mod tests {
         assert_eq!(slighted(&w), 0);
 
         judged(&mut w, first);
-        assert_eq!(failures(&w), LABORS.len());
+        assert_eq!(failures(&w), LABORS.len() - 1);
         assert_eq!(slighted(&w), 5);
         let rest = first + 40 * DAY_TICKS;
         assert!(
@@ -235,6 +245,54 @@ mod tests {
         judged(&mut w, rest);
         let again = rest + GUILD_DAYS * DAY_TICKS;
         assert!(w.guilds().iter().all(|g| g.deadline == Some(again)));
+    }
+
+    #[test]
+    fn hauling_never_forms_a_guild_but_mining_does() {
+        let mut w = skilled_colony();
+        assert!(w.citizens.iter().all(|(_, c)| {
+            c.skills.level(Labors::HAULING) >= SKILLED_LEVEL
+                && c.skills.level(Labors::MINING) >= SKILLED_LEVEL
+        }));
+        judged(&mut w, 1000);
+        let hauling = labor_index(Labors::HAULING) as u8;
+        assert!(w.guilds().iter().all(|g| g.labor != hauling));
+        assert!(w.guilds().iter().any(|g| g.labor() == Labors::MINING));
+        assert!(w.events.iter().all(|e| !matches!(
+            e,
+            Event::GuildFormed { labor } if *labor == hauling
+        )));
+        assert_eq!(
+            w.events
+                .iter()
+                .filter(|e| matches!(e, Event::GuildFormed { .. }))
+                .count(),
+            LABORS.len() - 1
+        );
+    }
+
+    #[test]
+    fn a_saved_hauler_guild_loads_gone_and_quiet() {
+        let mut w = skilled_colony();
+        judged(&mut w, 1000);
+        let hauling = labor_index(Labors::HAULING) as u8;
+        let mut hauler = w.guilds()[0].clone();
+        hauler.labor = hauling;
+        w.guilds.push(hauler);
+        w.guilds.sort_by_key(|g| g.labor);
+        let others: Vec<Guild> = w
+            .guilds
+            .iter()
+            .filter(|g| g.labor != hauling)
+            .cloned()
+            .collect();
+        w.events.clear();
+        let mut back = World::load_bytes(&w.save_bytes()).expect("loads");
+        assert_eq!(back.guilds(), others.as_slice());
+        assert!(back.events.is_empty());
+        assert_eq!(slighted(&back), 0);
+        back.drop_hauler_guild();
+        assert_eq!(back.guilds(), others.as_slice());
     }
 
     #[test]

@@ -60,6 +60,7 @@ impl World {
             return Err(LoadError::Corrupt(format!("{} trailing bytes", rest.len())));
         }
         world.rebuild_scratch();
+        world.drop_hauler_guild();
         world
             .check_invariants()
             .map_err(|v| LoadError::Corrupt(v.to_string()))?;
