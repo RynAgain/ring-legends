@@ -927,6 +927,12 @@ pub enum Command {
         filter: Option<MaterialId>,
         priority: u8,
     },
+    /// Gives the guildhall zone holding `at` to the guild of that labor
+    /// slot, or to none. A labor with no guild is ignored.
+    SetGuildhall {
+        at: Pos,
+        guild: Option<u8>,
+    },
     /// Locks a bedroom to a citizen, who leaves any other bedroom. `None`
     /// frees it and hands it back to the housing policy.
     AssignBedroom {

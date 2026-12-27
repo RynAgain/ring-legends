@@ -1679,6 +1679,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::Engine(..)
         | Action::Warehouse(..)
         | Action::GiveRoom(..)
+        | Action::GiveHall(..)
         | Action::MakeFurniture(_)
         | Action::StampOwner(_)
         | Action::OpenBook(_)

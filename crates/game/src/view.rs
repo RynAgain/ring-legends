@@ -592,6 +592,7 @@ impl View {
             | Action::MoreKept
             | Action::FewerKept
             | Action::GiveRoom(..)
+            | Action::GiveHall(..)
             | Action::MakeFurniture(_)
             | Action::StampOwner(_)
             | Action::History(_)
@@ -817,6 +818,14 @@ impl View {
                 .get(zone)
                 .is_some_and(|z| matches!(z.kind, ZoneKind::Bedroom | ZoneKind::Office))
                 .then_some(Command::AssignBedroom { zone, citizen }),
+            Action::GiveHall(zone, guild) => world
+                .zones()
+                .get(zone)
+                .filter(|z| z.kind == ZoneKind::Guildhall)
+                .map(|z| Command::SetGuildhall {
+                    at: z.area.min(),
+                    guild,
+                }),
             _ => None,
         }
     }
@@ -1352,6 +1361,7 @@ impl View {
             | Action::Terms(..)
             | Action::Shop(..)
             | Action::GiveRoom(..)
+            | Action::GiveHall(..)
             | Action::MakeFurniture(_)
             | Action::StampOwner(_)
             | Action::OpenBook(_)

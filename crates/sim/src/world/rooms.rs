@@ -193,6 +193,9 @@ pub struct Zone {
     pub filter: Option<crate::MaterialId>,
     /// Warehouses with a higher number are filled first.
     pub priority: u8,
+    /// The guild a guildhall belongs to, as its labor slot. See
+    /// [`super::guilds`].
+    pub guild: Option<u8>,
 }
 
 impl Zone {
@@ -401,6 +404,7 @@ impl World {
                 locked: false,
                 filter: None,
                 priority: 1,
+                guild: None,
             });
             if kind == ZoneKind::Warehouse {
                 self.set_stockpile(area, true);

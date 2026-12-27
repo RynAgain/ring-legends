@@ -353,6 +353,7 @@ mod tests {
             shared: Vec::new(),
             filter: None,
             priority: 0,
+            guild: None,
         });
     }
 

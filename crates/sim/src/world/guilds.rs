@@ -7,6 +7,7 @@
 
 use super::mood::ThoughtKind;
 use super::{CitizenId, SEASON_TICKS, World, ZoneKind};
+use crate::Pos;
 use crate::{DAY_TICKS, Event, LABORS, Labors, MAX_LEVEL, labor_index, trade};
 
 /// Level at which a citizen counts as skilled for a guild.
@@ -77,10 +78,41 @@ impl World {
             .collect()
     }
 
-    fn hall_stands(&self, tiles: u16) -> bool {
+    /// Whether a Guildhall given to the guild of `labor` has `tiles` tiles.
+    fn hall_stands(&self, labor: u8, tiles: u16) -> bool {
         self.zones.iter().any(|(_, z)| {
-            z.kind == ZoneKind::Guildhall && z.area.positions().count() >= usize::from(tiles)
+            z.kind == ZoneKind::Guildhall
+                && z.guild == Some(labor)
+                && z.area.positions().count() >= usize::from(tiles)
         })
+    }
+
+    /// Gives the guildhall at `at` to the guild of that labor slot, or to
+    /// none. The hall counts at the next daily check.
+    pub(super) fn set_guildhall(&mut self, at: Pos, guild: Option<u8>) {
+        if guild.is_some_and(|l| !self.guilds.iter().any(|g| g.labor == l)) {
+            return;
+        }
+        let Some((id, _)) = self
+            .zone_at(at)
+            .filter(|(_, z)| z.kind == ZoneKind::Guildhall)
+        else {
+            return;
+        };
+        self.zones.get_mut(id).expect("live").guild = guild;
+    }
+
+    /// A guild that falls apart leaves its halls to nobody.
+    fn release_halls(&mut self, labor: u8) {
+        let halls: Vec<_> = self
+            .zones
+            .iter()
+            .filter(|(_, z)| z.guild == Some(labor))
+            .map(|(id, _)| id)
+            .collect();
+        for id in halls {
+            self.zones.get_mut(id).expect("live").guild = None;
+        }
     }
 
     fn members_think(&mut self, members: &[CitizenId], kind: ThoughtKind) {
@@ -105,6 +137,7 @@ impl World {
                 None if skilled.len() >= FORM_MEMBERS => self.form_guild(i as u8, skilled),
                 Some(at) if skilled.len() < DISSOLVE_BELOW => {
                     self.guilds.remove(at);
+                    self.release_halls(i as u8);
                     self.events.push(Event::GuildDisbanded { labor: i as u8 });
                 }
                 Some(at) => {
@@ -139,7 +172,7 @@ impl World {
 
     fn judge_guild(&mut self, at: usize) {
         let g = self.guilds[at].clone();
-        let hall = self.hall_stands(g.tiles);
+        let hall = self.hall_stands(g.labor, g.tiles);
         self.guilds[at].hall = hall;
         match g.deadline {
             Some(_) if hall => {
@@ -168,6 +201,10 @@ impl World {
                 usize::from(g.labor) < LABORS.len()
                     && g.members.windows(2).all(|w| w[0] < w[1])
                     && !(g.hall && g.deadline.is_some())
+            })
+            && self.zones.iter().all(|(_, z)| {
+                z.guild
+                    .is_none_or(|l| self.guilds.iter().any(|g| g.labor == l))
             })
     }
 }
@@ -295,24 +332,205 @@ mod tests {
         assert_eq!(back.guilds(), others.as_slice());
     }
 
-    #[test]
-    fn a_hall_before_the_deadline_spares_the_slight() {
-        let mut w = skilled_colony();
-        judged(&mut w, 1000);
-        let tiles = 4 + FORM_MEMBERS as i32;
+    fn raise_hall(w: &mut World, y: i32, tiles: i32) -> Pos {
         w.zones.insert(Zone {
             kind: ZoneKind::Guildhall,
-            area: Area::new(Pos::new(0, 5, Z), Pos::new(tiles - 1, 5, Z)),
+            area: Area::new(Pos::new(0, y, Z), Pos::new(tiles - 1, y, Z)),
             owner: None,
             locked: false,
             shared: Vec::new(),
             filter: None,
             priority: 0,
+            guild: None,
         });
+        Pos::new(0, y, Z)
+    }
+
+    fn full(w: &World) -> i32 {
+        w.guilds()[0].tiles as i32
+    }
+
+    fn met(w: &World, labor: u8) -> bool {
+        w.guilds().iter().find(|g| g.labor == labor).unwrap().hall
+    }
+
+    fn bonus(w: &World, labor: Labors) -> u8 {
+        let (id, _) = w.citizens.iter().next().unwrap();
+        w.guild_bonus(id, labor)
+    }
+
+    #[test]
+    fn a_hall_before_the_deadline_spares_only_its_own_guild() {
+        let mut w = skilled_colony();
+        judged(&mut w, 1000);
+        let tiles = full(&w);
+        let at = raise_hall(&mut w, 5, tiles);
+        w.set_guildhall(at, Some(0));
         judged(&mut w, 1000 + 5 * DAY_TICKS);
-        assert!(w.guilds().iter().all(|g| g.hall && g.deadline.is_none()));
+        assert!(met(&w, 0));
+        assert!(w.guilds()[0].deadline.is_none());
+        assert!(
+            w.guilds()[1..]
+                .iter()
+                .all(|g| !g.hall && g.deadline.is_some())
+        );
+        assert_eq!(bonus(&w, Labors::MINING), HALL_LEVELS);
+        assert_eq!(bonus(&w, Labors::BUILDING), 0);
         judged(&mut w, 1000 + FIRST_GUILD_DAYS * DAY_TICKS);
-        assert_eq!(failures(&w), 0);
-        assert_eq!(slighted(&w), 0);
+        assert_eq!(failures(&w), LABORS.len() - 2);
+        assert!(
+            !w.events
+                .iter()
+                .any(|e| matches!(e, Event::GuildDemandFailed { labor: 0 }))
+        );
+    }
+
+    #[test]
+    fn an_unassigned_hall_meets_no_guild() {
+        let mut w = skilled_colony();
+        judged(&mut w, 1000);
+        let tiles = full(&w);
+        raise_hall(&mut w, 5, tiles);
+        judged(&mut w, 1000 + DAY_TICKS);
+        assert!(w.guilds().iter().all(|g| !g.hall && g.deadline.is_some()));
+        assert_eq!(bonus(&w, Labors::MINING), 0);
+    }
+
+    #[test]
+    fn a_hall_too_small_for_its_guild_does_not_meet_it() {
+        let mut w = skilled_colony();
+        judged(&mut w, 1000);
+        let tiles = full(&w);
+        let at = raise_hall(&mut w, 5, tiles - 1);
+        w.set_guildhall(at, Some(0));
+        judged(&mut w, 1000 + DAY_TICKS);
+        assert!(!met(&w, 0));
+        let at = raise_hall(&mut w, 7, tiles);
+        w.set_guildhall(at, Some(0));
+        judged(&mut w, 1000 + 2 * DAY_TICKS);
+        assert!(met(&w, 0));
+    }
+
+    #[test]
+    fn reassigning_a_hall_moves_the_met_state_and_the_bonus_at_the_next_check() {
+        let mut w = skilled_colony();
+        judged(&mut w, 1000);
+        let tiles = full(&w);
+        let at = raise_hall(&mut w, 5, tiles);
+        w.set_guildhall(at, Some(0));
+        judged(&mut w, 1000 + DAY_TICKS);
+        assert!(met(&w, 0) && !met(&w, 2));
+        w.set_guildhall(at, Some(2));
+        assert!(met(&w, 0));
+        assert_eq!(bonus(&w, Labors::MINING), HALL_LEVELS);
+        judged(&mut w, 1000 + 2 * DAY_TICKS);
+        assert!(!met(&w, 0) && met(&w, 2));
+        assert_eq!(bonus(&w, Labors::MINING), 0);
+        assert_eq!(bonus(&w, Labors::BUILDING), HALL_LEVELS);
+        w.set_guildhall(at, None);
+        judged(&mut w, 1000 + 3 * DAY_TICKS);
+        assert!(w.guilds().iter().all(|g| !g.hall));
+    }
+
+    #[test]
+    fn a_disbanded_guild_leaves_its_hall_unassigned() {
+        let mut w = skilled_colony();
+        judged(&mut w, 1000);
+        let tiles = full(&w);
+        let mine = raise_hall(&mut w, 5, tiles);
+        let build = raise_hall(&mut w, 7, tiles);
+        w.set_guildhall(mine, Some(0));
+        w.set_guildhall(build, Some(2));
+        let ids: Vec<_> = w.citizens.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            w.citizens.get_mut(id).unwrap().skills.raise_for_tests(0, 0);
+        }
+        judged(&mut w, 1000 + DAY_TICKS);
+        assert!(w.guilds().is_empty());
+        assert!(w.zones.iter().all(|(_, z)| z.guild.is_none()));
+        assert!(w.guilds_consistent());
+    }
+
+    #[test]
+    fn only_the_disbanded_guilds_hall_is_released() {
+        let mut w = skilled_colony();
+        judged(&mut w, 1000);
+        let tiles = full(&w);
+        let mine = raise_hall(&mut w, 5, tiles);
+        let build = raise_hall(&mut w, 7, tiles);
+        w.set_guildhall(mine, Some(0));
+        w.set_guildhall(build, Some(2));
+        w.guilds.retain(|g| g.labor != 0);
+        w.release_halls(0);
+        assert_eq!(w.zone_at(mine).unwrap().1.guild, None);
+        assert_eq!(w.zone_at(build).unwrap().1.guild, Some(2));
+    }
+
+    #[test]
+    fn deleting_the_hall_loses_it_and_the_guild_asks_again() {
+        let mut w = skilled_colony();
+        judged(&mut w, 1000);
+        let tiles = full(&w);
+        let at = raise_hall(&mut w, 5, tiles);
+        w.set_guildhall(at, Some(0));
+        judged(&mut w, 1000 + DAY_TICKS);
+        assert!(met(&w, 0));
+        w.set_zone(Area::single(at), None);
+        judged(&mut w, 1000 + 2 * DAY_TICKS);
+        assert!(!met(&w, 0));
+        assert_eq!(bonus(&w, Labors::MINING), 0);
+        assert!(w.guilds()[0].deadline.is_some());
+    }
+
+    #[test]
+    fn a_hall_goes_only_to_a_live_guild_and_only_a_guildhall_takes_one() {
+        let mut w = skilled_colony();
+        judged(&mut w, 1000);
+        let at = raise_hall(&mut w, 5, 4);
+        let hauling = labor_index(Labors::HAULING) as u8;
+        w.set_guildhall(at, Some(hauling));
+        assert_eq!(w.zone_at(at).unwrap().1.guild, None);
+        w.set_guildhall(at, Some(0));
+        assert_eq!(w.zone_at(at).unwrap().1.guild, Some(0));
+        w.set_guildhall(Pos::new(0, 9, Z), Some(0));
+        w.zones.insert(Zone {
+            kind: ZoneKind::Library,
+            area: Area::single(Pos::new(0, 9, Z)),
+            owner: None,
+            locked: false,
+            shared: Vec::new(),
+            filter: None,
+            priority: 0,
+            guild: None,
+        });
+        w.set_guildhall(Pos::new(0, 9, Z), Some(0));
+        assert_eq!(w.zone_at(Pos::new(0, 9, Z)).unwrap().1.guild, None);
+    }
+
+    #[test]
+    fn the_set_guildhall_command_assigns_and_saves_survive() {
+        let mut w = skilled_colony();
+        judged(&mut w, 1000);
+        let at = raise_hall(&mut w, 5, 4);
+        w.submit(crate::Command::SetGuildhall { at, guild: Some(0) });
+        w.apply_pending();
+        assert_eq!(w.zone_at(at).unwrap().1.guild, Some(0));
+        let back = World::load_bytes(&w.save_bytes()).expect("loads");
+        assert_eq!(back.zone_at(at).unwrap().1.guild, Some(0));
+        let given = w.state_hash();
+        w.set_guildhall(at, None);
+        assert_ne!(given, w.state_hash());
+    }
+
+    #[test]
+    fn a_hall_given_to_a_missing_guild_is_inconsistent() {
+        let mut w = skilled_colony();
+        judged(&mut w, 1000);
+        let at = raise_hall(&mut w, 5, 4);
+        assert!(w.guilds_consistent());
+        w.set_guildhall(at, Some(0));
+        assert!(w.guilds_consistent());
+        w.guilds.remove(0);
+        assert!(!w.guilds_consistent());
     }
 }

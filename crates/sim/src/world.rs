@@ -1495,6 +1495,7 @@ impl World {
                 filter,
                 priority,
             } => self.set_warehouse(at, filter, priority),
+            Command::SetGuildhall { at, guild } => self.set_guildhall(at, guild),
             Command::AssignBedroom { zone, citizen } => self.assign_bedroom(zone, citizen),
             Command::SetHousing { housing } => self.set_housing(housing),
             Command::SetNoHousing { citizens, flag } => self.set_no_housing(&citizens, flag),
@@ -2966,6 +2967,9 @@ impl World {
             h.write(u64::from(z.locked));
             h.write(z.filter.map_or(u64::MAX, u64::from));
             h.write(u64::from(z.priority));
+            if let Some(g) = z.guild {
+                h.write(u64::from(g));
+            }
         }
         for (&p, l) in &self.belt_loads {
             h.pos(p);

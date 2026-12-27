@@ -473,6 +473,9 @@ pub(crate) enum Action {
     /// A row on a bedroom's page: gives that room to the citizen, or
     /// frees it.
     GiveRoom(sim::ZoneId, Option<CitizenId>),
+    /// A row on a guildhall's page: gives the hall to the guild of that
+    /// labor slot, or to none.
+    GiveHall(sim::ZoneId, Option<u8>),
     /// A button on a room's page: orders the furniture waiting in it at
     /// idle workshops.
     MakeFurniture(sim::ZoneId),

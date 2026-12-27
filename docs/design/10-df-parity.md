@@ -167,7 +167,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Elevation to barony, duchy, monarch's arrival | Match | M5 | |
 | Religion, temples, deities | Match | M5 | Original pantheons from worldgen |
 | Taverns, performances, dance and poetry forms | Match | M5 | Art forms generated per civ |
-| Guilds and guildhalls | Match | M5 | One guild per skilled labor except hauling, which is unskilled work every child does and never forms one; an old save's hauler guild is dropped quietly on load. |
+| Guilds and guildhalls | Match | M5 | One guild per skilled labor except hauling, which is unskilled work every child does and never forms one; an old save's hauler guild is dropped quietly on load. A Guildhall zone belongs to one guild, picked on the zone's page (the guilds that exist, or none); only a hall given to a guild, of at least its tiles, meets that guild's demand and gives its `guild_bonus`, judged at the daily check. A guild falling apart leaves its halls unassigned and deleting a hall loses it. Old saves (before version 66) are refused like any layout change, so there is no hall-to-guild migration. |
 | Libraries and scholars | Improve | M6 | Books are a core system (see 04) |
 | Diplomacy, liaisons, peace and war declarations | Improve | M5 + M7 | Wars end (see 03) |
 | Trade agreements and export requests | Match | M5 | |

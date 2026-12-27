@@ -1018,6 +1018,39 @@ fn zone_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     }
     lines.extend(need_lines(world, zone));
     lines.extend(make_row(world, zone));
+    if room.kind == ZoneKind::Guildhall {
+        lines.extend(guild_rows(world, zone, room.guild));
+    }
+    lines
+}
+
+/// A guildhall's guild, then a row for each guild that exists and one for
+/// none.
+fn guild_rows(world: &World, zone: sim::ZoneId, owner: Option<u8>) -> Vec<PanelLine> {
+    let name = |labor: u8| {
+        world
+            .guilds()
+            .iter()
+            .find(|g| g.labor == labor)
+            .map_or_else(|| "nobody".to_string(), sim::Guild::name)
+    };
+    let mut lines = vec![(
+        None,
+        format!("Guild: {}", owner.map_or("none".to_string(), name)),
+    )];
+    lines.push((None, "Assign to...".to_string()));
+    for g in world.guilds() {
+        let state = if owner == Some(g.labor) {
+            ", has this hall"
+        } else {
+            ""
+        };
+        lines.push((
+            Some(Action::GiveHall(zone, Some(g.labor))),
+            format!("{}{state}", g.name()),
+        ));
+    }
+    lines.push((Some(Action::GiveHall(zone, None)), "None".to_string()));
     lines
 }
 

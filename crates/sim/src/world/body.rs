@@ -1272,6 +1272,7 @@ mod tests {
                 shared: Vec::new(),
                 filter: None,
                 priority: 0,
+                guild: None,
             });
         }
     }
@@ -1324,6 +1325,7 @@ mod tests {
             shared: Vec::new(),
             filter: None,
             priority: 0,
+            guild: None,
         });
         hall_bed(&mut w, Pos::new(7, 3, Z), false);
         for id in [on_ward_bed, on_floor_of_ward, on_other_bed] {

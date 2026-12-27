@@ -4674,6 +4674,51 @@ mod tests {
     }
 
     #[test]
+    fn a_guildhall_page_lists_the_guilds_and_none_and_gives_the_hall() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = sim
+            .world
+            .citizens()
+            .iter()
+            .next()
+            .unwrap()
+            .1
+            .pos
+            .offset(3, 3, 0);
+        sim.world.submit(Command::SetZone {
+            area: Area::single(at),
+            zone: Some(ZoneKind::Guildhall),
+        });
+        sim.world.apply_pending();
+        view.hover = Some(at);
+        view.click_site(&sim.world);
+        let Some(hud::SitePage::Zone(zone)) = view.site_page else {
+            panic!("guildhall page");
+        };
+        let lines: Vec<String> = side_lines(&sim, &view).into_iter().map(|l| l.1).collect();
+        assert_eq!(lines[0], "Guildhall");
+        assert!(lines.contains(&"Guild: none".to_string()), "{lines:?}");
+        assert!(lines.contains(&"None".to_string()), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.to_lowercase().contains("hauler")));
+        assert_eq!(
+            view.world_command(Action::GiveHall(zone, Some(3)), &sim.world),
+            Some(Command::SetGuildhall { at, guild: Some(3) })
+        );
+        click_line(&mut sim, &mut view, "None");
+        assert_eq!(sim.world.zones().get(zone).unwrap().guild, None);
+        sim.world.submit(Command::SetZone {
+            area: Area::single(at),
+            zone: Some(ZoneKind::Library),
+        });
+        sim.world.apply_pending();
+        assert_eq!(
+            view.world_command(Action::GiveHall(zone, None), &sim.world),
+            None
+        );
+    }
+
+    #[test]
     fn a_second_click_on_a_citizen_in_a_bedroom_opens_the_room() {
         let mut sim = world_sim();
         let mut view = test_view();
