@@ -671,4 +671,77 @@ mod tests {
             "a start the sweep did not reach is refused before any search"
         );
     }
+
+    /// Digging reaches ground in every direction from the colony, so a
+    /// chamber behind one rock tile is joined whichever side it lies on.
+    #[test]
+    fn rock_joins_the_colony_on_every_side() {
+        let mut w = world();
+        let rock = Tile::new(material::STONE, Shape::Wall).with_revealed(true);
+        let floor = Tile::new(material::STONE, Shape::Floor).with_revealed(true);
+        let north = Pos::new(10, 2, 10);
+        let west = Pos::new(2, 10, 10);
+        for (chamber, plug) in [(north, Pos::new(10, 3, 10)), (west, Pos::new(3, 10, 10))] {
+            w.map.set(chamber, floor);
+            w.map.set(plug, rock);
+        }
+        let regions = w.colony_regions();
+        let search = Area::new(Pos::new(0, 0, 10), Pos::new(31, 31, 10));
+        let joined = w.joined_to_colony(10, search, &regions);
+        assert!(joined.contains(&north), "behind the rock to the north");
+        assert!(joined.contains(&west), "behind the rock to the west");
+    }
+
+    /// A walled cell with its door facing away from the colony: the way out
+    /// goes round the cell, never through it.
+    #[test]
+    fn a_corridor_goes_round_the_placed_copy_and_search_reaches_past_the_area() {
+        let mut map = Map::new(2, 2, 1, Tile::new(material::STONE, Shape::Wall));
+        for y in 0..32 {
+            for x in 0..32 {
+                let shape = if (2..6).contains(&x) {
+                    Shape::Floor
+                } else {
+                    Shape::Wall
+                };
+                map.set(
+                    Pos::new(x, y, 10),
+                    Tile::new(material::STONE, shape).with_revealed(true),
+                );
+            }
+        }
+        let mut w = World::new(map);
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(3, 3, 10),
+        });
+        w.apply_pending();
+        let cell = Stamp::from_text("stamp Cell\nlevel 0\nmmm\nmmm\nmmm\nwalls 0\nwww\nw.d\nwww\n")
+            .unwrap();
+        let area = Area::new(Pos::new(8, 10, 10), Pos::new(16, 18, 10));
+        let placed = fill(&w, area, &cell, Target::Count(1));
+        assert_eq!(placed.len(), 1, "the search runs out past the area");
+        let copy = &placed[0];
+        let block = Block::of(&copy.stamp, copy.at);
+        let door = copy
+            .stamp
+            .place(copy.at)
+            .find(|(_, c)| c.door)
+            .map(|(p, _)| p)
+            .expect("a door");
+        assert!(!copy.corridor.is_empty());
+        assert!(
+            copy.corridor
+                .iter()
+                .all(|&p| !block.contains(p) && p.z == 10),
+            "{:?} through {:?}",
+            copy.corridor,
+            copy.at
+        );
+        assert!(
+            copy.corridor
+                .iter()
+                .any(|p| (p.x - door.x).abs() + (p.y - door.y).abs() == 1),
+            "the corridor starts at the door"
+        );
+    }
 }

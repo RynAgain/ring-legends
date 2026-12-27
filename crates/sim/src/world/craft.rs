@@ -2761,4 +2761,222 @@ mod tests {
             assert_eq!(hides, hide, "{kind:?}");
         }
     }
+
+    fn line(recipe: u8, count: u16, made: u16) -> QueueLine {
+        QueueLine {
+            recipe,
+            count,
+            made,
+        }
+    }
+
+    fn bench(w: &mut World, x: i32) -> Pos {
+        let p = at(x, 5);
+        shop(w, p, WorkshopKind::Stonecutter);
+        p
+    }
+
+    #[test]
+    fn a_keep_job_under_way_counts_toward_the_stock_for_the_benches_after_it() {
+        let mut w = testkit::hall();
+        let (queued, kept, idle) = (bench(&mut w, 5), bench(&mut w, 15), bench(&mut w, 25));
+        let (c1, c2) = (crafter(&mut w, 1, 1, 0), crafter(&mut w, 1, 2, 0));
+        working(&mut w, queued, c1, None);
+        let s = w.workshops.get_mut(&queued).unwrap();
+        (s.from_queue, s.orders) = (true, 2);
+        s.queue.push(line(0, 2, 0));
+        working(&mut w, kept, c2, None);
+        let s = w.workshops.get_mut(&kept).unwrap();
+        (s.from_queue, s.orders) = (false, 3);
+        s.keeps.push(KeepLine { recipe: 0, keep: 3 });
+        w.workshops.get_mut(&idle).unwrap().keeps.push(KeepLine {
+            recipe: 0,
+            keep: 10,
+        });
+        w.pick_jobs();
+        let s = &w.workshops[&idle];
+        assert_eq!(
+            (s.orders, s.from_queue),
+            (2, false),
+            "10 kept, 3 orders of 2 blocks under way"
+        );
+    }
+
+    #[test]
+    fn a_job_just_picked_counts_toward_the_stock_for_the_benches_after_it() {
+        let mut w = testkit::hall();
+        let (queued, first, second) = (bench(&mut w, 5), bench(&mut w, 15), bench(&mut w, 25));
+        w.workshops
+            .get_mut(&queued)
+            .unwrap()
+            .queue
+            .push(line(0, 3, 0));
+        for p in [first, second] {
+            w.workshops.get_mut(&p).unwrap().keeps.push(KeepLine {
+                recipe: 0,
+                keep: 10,
+            });
+        }
+        w.pick_jobs();
+        let orders = |p: Pos| (w.workshops[&p].orders, w.workshops[&p].from_queue);
+        assert_eq!(orders(queued), (3, true));
+        assert_eq!(orders(first), (5, false), "a queue line is not stock");
+        assert_eq!(orders(second), (0, false), "the first bench makes it all");
+    }
+
+    #[test]
+    fn a_finished_queue_line_is_not_picked() {
+        let mut w = testkit::hall();
+        let p = bench(&mut w, 5);
+        w.workshops.get_mut(&p).unwrap().queue.push(line(0, 1, 1));
+        w.pick_jobs();
+        assert!(!w.workshops[&p].from_queue);
+    }
+
+    #[test]
+    fn a_made_unit_counts_against_the_first_line_with_units_left() {
+        let mut w = testkit::hall();
+        let p = bench(&mut w, 5);
+        let s = w.workshops.get_mut(&p).unwrap();
+        s.queue = vec![line(0, 1, 1), line(0, 2, 0)];
+        (s.from_queue, s.orders) = (true, 2);
+        s.finish_one();
+        assert_eq!(s.queue, vec![line(0, 1, 1), line(0, 2, 1)]);
+        assert_eq!(s.orders, 1);
+    }
+
+    #[test]
+    fn a_line_waits_for_input_nobody_has_reserved() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Carpenter);
+        w.add_goods(at(20, 6), material::WOOD, 1);
+        assert_eq!(w.line_wait(p, 0), None);
+        w.piles.get_mut(&at(20, 6)).unwrap().reserved = 1;
+        assert_eq!(w.line_wait(p, 0), Some(Wait::NoInput(material::WOOD)));
+    }
+
+    #[test]
+    fn a_brew_line_waits_for_an_empty_barrel_and_nothing_else_will_do() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Brewery);
+        w.add_goods(at(20, 6), material::SUNROOT, 5);
+        assert_eq!(w.line_wait(p, 0), Some(Wait::NoBarrel));
+        w.make_item(at(3, 3), ItemKind::Chair, material::WOOD, 0, None);
+        assert_eq!(
+            w.line_wait(p, 0),
+            Some(Wait::NoBarrel),
+            "a chair is no barrel"
+        );
+        w.make_item(at(3, 4), ItemKind::Barrel, material::WOOD, 0, None);
+        assert_eq!(w.line_wait(p, 0), None);
+    }
+
+    #[test]
+    fn a_line_counts_the_colony_stock_of_what_it_makes() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Smelter);
+        assert_eq!(w.line_have(p, 0), 0);
+        w.add_goods(at(20, 6), material::METAL, 3);
+        assert_eq!(w.line_have(p, 0), 3);
+        assert_eq!(w.line_have(p, 9), 0, "no such recipe");
+        assert_eq!(w.line_have(at(11, 11), 0), 0, "no such bench");
+    }
+
+    #[test]
+    fn a_bench_whose_keep_is_met_has_enough_and_a_line_with_units_left_wants_a_crafter() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Smelter);
+        w.add_goods(at(20, 6), material::METAL, 2);
+        w.keep_set(p, 0, 2);
+        assert_eq!(w.workshop_wait(p), Some(Wait::Enough));
+        w.keep_set(p, 0, 3);
+        assert_eq!(w.workshop_wait(p), Some(Wait::Nobody));
+        w.keep_set(p, 0, 0);
+        let s = w.workshops.get_mut(&p).unwrap();
+        s.orders = 0;
+        s.queue.push(line(0, 1, 1));
+        assert_eq!(w.workshop_wait(p), Some(Wait::NoOrders), "the line is done");
+        w.workshops.get_mut(&p).unwrap().queue.push(line(0, 2, 1));
+        assert_eq!(w.workshop_wait(p), Some(Wait::Nobody));
+    }
+
+    #[test]
+    fn a_job_ends_when_its_line_is_gone() {
+        for (from_queue, queue, keeps, live) in [
+            (true, vec![line(0, 2, 0)], vec![], true),
+            (true, vec![line(0, 1, 1)], vec![], false),
+            (true, vec![line(1, 2, 0)], vec![], false),
+            (false, vec![], vec![KeepLine { recipe: 0, keep: 3 }], true),
+            (false, vec![], vec![KeepLine { recipe: 1, keep: 3 }], false),
+        ] {
+            let mut w = testkit::hall();
+            let p = bench(&mut w, 10);
+            let c = crafter(&mut w, 1, 1, 0);
+            working(&mut w, p, c, None);
+            let s = w.workshops.get_mut(&p).unwrap();
+            s.from_queue = from_queue;
+            s.queue = queue.clone();
+            s.keeps = keeps.clone();
+            w.rooms_version = 5;
+            w.revalidate(p);
+            assert_eq!(
+                w.workshops[&p].worker.is_some(),
+                live,
+                "{from_queue} {queue:?} {keeps:?}"
+            );
+            assert_eq!(w.citizens.get(c).unwrap().craft.is_some(), live);
+            if live {
+                assert_eq!(w.rooms_version, 6);
+            }
+        }
+    }
+
+    #[test]
+    fn adding_a_queue_line_bumps_the_room_version() {
+        let mut w = testkit::hall();
+        let p = bench(&mut w, 10);
+        let c = crafter(&mut w, 1, 1, 0);
+        working(&mut w, p, c, None);
+        w.rooms_version = 5;
+        w.queue_add(p, 0, 2);
+        assert_eq!(w.workshops[&p].queue, vec![line(0, 2, 0)]);
+        assert_eq!(w.rooms_version, 6);
+    }
+
+    #[test]
+    fn queue_lines_are_removed_and_moved_only_within_the_queue() {
+        let mut w = testkit::hall();
+        let p = bench(&mut w, 10);
+        let (a, b) = (line(0, 1, 0), line(1, 2, 0));
+        w.workshops.get_mut(&p).unwrap().queue = vec![a, b];
+        w.queue_remove(p, 2);
+        w.queue_move(p, 0, 2);
+        w.queue_move(p, 0, 5);
+        w.queue_move(p, 2, 0);
+        w.queue_move(p, 5, 0);
+        assert_eq!(w.workshops[&p].queue, vec![a, b]);
+        w.rooms_version = 5;
+        w.queue_move(p, 0, 1);
+        assert_eq!(w.workshops[&p].queue, vec![b, a]);
+        assert_eq!(w.rooms_version, 6);
+        w.queue_remove(p, 1);
+        assert_eq!(w.workshops[&p].queue, vec![b]);
+    }
+
+    #[test]
+    fn a_keep_line_is_changed_in_place_and_a_zero_keep_adds_none() {
+        let mut w = testkit::hall();
+        let p = bench(&mut w, 10);
+        w.keep_set(p, 0, 0);
+        assert!(w.workshops[&p].keeps.is_empty());
+        w.keep_set(p, 0, 3);
+        w.keep_set(p, 0, 5);
+        assert_eq!(w.workshops[&p].keeps, vec![KeepLine { recipe: 0, keep: 5 }]);
+        w.keep_set(p, 0, 0);
+        assert!(w.workshops[&p].keeps.is_empty());
+    }
 }

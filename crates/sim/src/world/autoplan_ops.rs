@@ -1524,4 +1524,142 @@ mod tests {
         assert!(armed >= 1, "somebody holds a spear");
         assert_eq!(w.squads()[0].name, GUARD);
     }
+
+    fn stock_row(used: u32, days_left: u32) -> StockRow {
+        StockRow {
+            stock: 0,
+            used_last_day: used,
+            days_left: Some(days_left),
+            trend: crate::world::needs_report::Trend::Flat,
+        }
+    }
+
+    fn bench(w: &mut World, x: i32, kind: WorkshopKind) -> Pos {
+        let at = Pos::new(x, 5, Z);
+        let piece = Furniture::Workshop(kind);
+        w.furniture.insert(at, piece);
+        w.add_workshop(at, piece);
+        at
+    }
+
+    fn keep_line(w: &mut World, at: Pos, recipe: u8, keep: u16) {
+        let line = crate::world::craft::KeepLine { recipe, keep };
+        w.workshops.get_mut(&at).unwrap().keeps.push(line);
+    }
+
+    fn keep_commands(out: &[Proposal]) -> Vec<Command> {
+        out.iter().flat_map(|p| p.commands.clone()).collect()
+    }
+
+    #[test]
+    fn a_short_stock_is_kept_at_the_bench_with_no_standing_order() {
+        let mut w = testkit::hall();
+        let (a, b) = (
+            bench(&mut w, 10, WorkshopKind::Kitchen),
+            bench(&mut w, 20, WorkshopKind::Kitchen),
+        );
+        let meal = |r: &Recipe| matches!(r.product, Product::Bulk { material, .. } if material == crate::material::MEAL);
+        let recipe = w.workshops[&a].recipe_for(meal).expect("meals");
+        let mut out = Vec::new();
+        plan_stock(&w, &stock_row(5, 2), "food", "kitchen", meal, &mut out);
+        assert_eq!(
+            keep_commands(&out),
+            vec![Command::KeepSet {
+                at: a,
+                recipe,
+                keep: 30
+            }]
+        );
+        assert_eq!(out[0].label, "2 days of food left: keep 30");
+        keep_line(&mut w, a, recipe, 1);
+        let mut out = Vec::new();
+        plan_stock(&w, &stock_row(5, 2), "food", "kitchen", meal, &mut out);
+        assert_eq!(out[0].at, Some(b));
+        let mut out = Vec::new();
+        plan_stock(
+            &w,
+            &stock_row(5, STOCK_DAYS),
+            "food",
+            "kitchen",
+            meal,
+            &mut out,
+        );
+        assert!(out.is_empty(), "enough days left");
+    }
+
+    #[test]
+    fn a_bench_short_of_input_asks_one_idle_maker_once() {
+        let mut w = testkit::hall();
+        let (f1, f2, smelter) = (
+            bench(&mut w, 10, WorkshopKind::Forge),
+            bench(&mut w, 18, WorkshopKind::Forge),
+            bench(&mut w, 26, WorkshopKind::Smelter),
+        );
+        for f in [f1, f2] {
+            w.workshops.get_mut(&f).unwrap().orders = 1;
+        }
+        let mut out = Vec::new();
+        plan_inputs(&w, &mut out);
+        assert_eq!(
+            keep_commands(&out),
+            vec![Command::KeepSet {
+                at: smelter,
+                recipe: 0,
+                keep: 1
+            }]
+        );
+        assert_eq!(out.len(), 2, "the second bench is advised, not asked");
+    }
+
+    #[test]
+    fn a_maker_with_orders_of_its_own_is_not_asked_for_input() {
+        let mut w = testkit::hall();
+        let forge = bench(&mut w, 10, WorkshopKind::Forge);
+        let smelter = bench(&mut w, 20, WorkshopKind::Smelter);
+        for p in [forge, smelter] {
+            w.workshops.get_mut(&p).unwrap().orders = 1;
+        }
+        let mut out = Vec::new();
+        plan_inputs(&w, &mut out);
+        assert!(keep_commands(&out).is_empty(), "{out:?}");
+        assert_eq!(out.len(), 2);
+    }
+
+    #[test]
+    fn arrows_are_kept_on_the_arrow_recipe_and_only_advised_when_no_bench_makes_them() {
+        let (mut w, at) = carpenter_world(2);
+        w.make_item(at, ItemKind::Bow, crate::material::WOOD, 0, None);
+        let arrow = w.workshops[&at]
+            .recipe_for(|r| r.product == Product::Item(ItemKind::Arrow))
+            .expect("arrows");
+        let mut out = Vec::new();
+        plan_ammo(&w, &mut out);
+        assert_eq!(
+            keep_commands(&out),
+            vec![Command::KeepSet {
+                at,
+                recipe: arrow,
+                keep: AMMO_KEEP
+            }]
+        );
+        keep_line(&mut w, at, arrow, AMMO_KEEP);
+        let mut out = Vec::new();
+        plan_ammo(&w, &mut out);
+        assert!(out.is_empty(), "a bench keeps them already: {out:?}");
+        let mut w = testkit::hall();
+        testkit::citizen(&mut w, 3, 3);
+        w.make_item(
+            Pos::new(4, 4, Z),
+            ItemKind::Bow,
+            crate::material::WOOD,
+            0,
+            None,
+        );
+        bench(&mut w, 10, WorkshopKind::Smelter);
+        let mut out = Vec::new();
+        plan_ammo(&w, &mut out);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].commands.is_empty());
+        assert!(out[0].label.contains("no bench makes them"));
+    }
 }

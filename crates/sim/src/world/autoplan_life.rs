@@ -651,4 +651,183 @@ mod tests {
             .expect("a cellar to dig");
         assert_eq!(dig.at, Some(cellar.min()));
     }
+
+    fn row(used: u32, days_left: Option<u32>) -> StockRow {
+        StockRow {
+            stock: 0,
+            used_last_day: used,
+            days_left,
+            trend: crate::world::needs_report::Trend::Flat,
+        }
+    }
+
+    fn bench(w: &mut World, x: i32, kind: WorkshopKind) -> Pos {
+        let at = Pos::new(x, 5, Z);
+        w.add_workshop(at, Furniture::Workshop(kind));
+        at
+    }
+
+    fn keep_line(w: &mut World, at: Pos, recipe: u8, keep: u16) {
+        let line = crate::world::craft::KeepLine { recipe, keep };
+        w.workshops.get_mut(&at).unwrap().keeps.push(line);
+    }
+
+    fn keeps_of(out: &[Proposal]) -> Vec<(Option<Pos>, Vec<Command>)> {
+        out.iter()
+            .filter(|p| !p.commands.is_empty())
+            .map(|p| (p.at, p.commands.clone()))
+            .collect()
+    }
+
+    /// A standing order is sized to the days of use, and set at a bench
+    /// that has none before one that has.
+    #[test]
+    fn a_standing_order_is_sized_to_the_days_of_use_and_set_where_none_is() {
+        let mut w = hall();
+        let (a, b) = (
+            bench(&mut w, 10, WorkshopKind::Kitchen),
+            bench(&mut w, 20, WorkshopKind::Kitchen),
+        );
+        let r = w.workshops[&a].recipe_for(is_meal).expect("a meal");
+        let mut out = Vec::new();
+        plan_keep(
+            &w,
+            &row(5, Some(3)),
+            "food",
+            "kitchen",
+            is_meal,
+            10,
+            &mut out,
+        );
+        assert_eq!(
+            keeps_of(&out),
+            vec![(
+                Some(a),
+                vec![Command::KeepSet {
+                    at: a,
+                    recipe: r,
+                    keep: 50
+                }]
+            )]
+        );
+        assert_eq!(out[0].label, "3 days of food left: keep 50");
+
+        keep_line(&mut w, a, r, 1);
+        let mut out = Vec::new();
+        plan_keep(
+            &w,
+            &row(5, Some(3)),
+            "food",
+            "kitchen",
+            is_meal,
+            10,
+            &mut out,
+        );
+        assert_eq!(out[0].at, Some(b), "the bench with no order takes it");
+    }
+
+    fn loom_world() -> (World, Pos) {
+        let mut w = hall();
+        let c = citizen(&mut w, 3, 3);
+        w.citizens.get_mut(c).unwrap().clothes = 0;
+        let loom = bench(&mut w, 10, WorkshopKind::Loom);
+        (w, loom)
+    }
+
+    fn clothing(w: &World) -> Vec<Proposal> {
+        plan_clothing(w, &PartCfg::new(AutoPart::Clothing))
+    }
+
+    const CLOTHES: u8 = 2;
+
+    #[test]
+    fn an_idle_bench_with_cloth_to_spare_is_turned_to_clothes() {
+        let (mut w, loom) = loom_world();
+        pile(&mut w, 1, material::CLOTH, 2);
+        let out = clothing(&w);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].label.starts_with("Clothes: keep 3 sets"), "{out:?}");
+        assert_eq!(
+            out[0].commands,
+            vec![Command::KeepSet {
+                at: loom,
+                recipe: CLOTHES,
+                keep: 3
+            }]
+        );
+    }
+
+    #[test]
+    fn a_bench_already_keeping_clothes_is_raised_only_while_short_of_the_target() {
+        let (mut w, loom) = loom_world();
+        keep_line(&mut w, loom, CLOTHES, 1);
+        let out = clothing(&w);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].label.contains("tattered clothes: keep 3 sets"));
+        assert_eq!(
+            out[0].commands,
+            vec![Command::KeepSet {
+                at: loom,
+                recipe: CLOTHES,
+                keep: 3
+            }]
+        );
+        w.workshops.get_mut(&loom).unwrap().keeps[0].keep = 3;
+        assert!(clothing(&w).is_empty(), "already at the target");
+    }
+
+    #[test]
+    fn a_busy_bench_is_not_turned_to_clothes_even_with_cloth_in_store() {
+        let (mut w, loom) = loom_world();
+        pile(&mut w, 1, material::CLOTH, 2);
+        w.workshops.get_mut(&loom).unwrap().orders = 1;
+        let out = clothing(&w);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].commands.is_empty(), "advice only: {out:?}");
+        pile(&mut w, 1, material::CLOTH, 1);
+        w.workshops.get_mut(&loom).unwrap().orders = 0;
+        let out = clothing(&w);
+        assert!(out[0].commands.is_empty(), "too little cloth: {out:?}");
+    }
+
+    /// With enough clothes in stock, only a bench this part turned to
+    /// clothes goes back, and only while it still keeps them.
+    #[test]
+    fn a_bench_the_part_turned_to_clothes_goes_back_once_there_are_enough() {
+        let (mut w, ours) = loom_world();
+        pile(&mut w, 1, material::CLOTH, 2);
+        w.submit(Command::SetAutoLevel {
+            part: AutoPart::Clothing,
+            level: 3,
+        });
+        w.apply_pending();
+        let day = |w: &mut World, n: u64| {
+            for t in 0..crate::DAY_TICKS {
+                w.tick = n * crate::DAY_TICKS + t;
+                w.run_auto_fort();
+            }
+        };
+        day(&mut w, 0);
+        assert_eq!(w.workshops[&ours].keep_of(CLOTHES), 3);
+        assert_eq!(w.auto_log().count(), 1);
+
+        let hand = bench(&mut w, 6, WorkshopKind::Loom);
+        keep_line(&mut w, hand, CLOTHES, 1);
+        for i in 0..3 {
+            w.make_item(
+                Pos::new(2 + i, 8, Z),
+                ItemKind::Clothes,
+                material::CLOTH,
+                0,
+                None,
+            );
+        }
+        day(&mut w, 1);
+        assert_eq!(w.workshops[&ours].keep_of(CLOTHES), 0, "enough, back");
+        assert_eq!(w.workshops[&hand].keep_of(CLOTHES), 1, "not ours");
+        assert_eq!(w.auto_log().count(), 2);
+
+        day(&mut w, 2);
+        assert_eq!(w.auto_log().count(), 2, "nothing left to put back");
+    }
 }
