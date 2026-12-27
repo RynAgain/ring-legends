@@ -369,7 +369,7 @@ impl World {
     /// Whether a squad member can fight: grown, arms working and not
     /// badly hurt.
     pub(super) fn squad_can_fight(&self, cid: CitizenId) -> bool {
-        self.stage_of(cid) == LifeStage::Adult
+        self.fit_stage(cid)
             && self
                 .citizens
                 .get(cid)

@@ -27,6 +27,8 @@ const TRIBUTE_TIRES: u8 = 15;
 /// Odds a member falls in a battle won and in one lost.
 const FALL_WON: f32 = 0.06;
 const FALL_LOST: f32 = 0.4;
+/// Odds an old orc of the squad falls in any battle, won or lost.
+const SEEKER_FALLS: f32 = 0.9;
 /// Odds a member who lives is hurt.
 const HURT_ODDS: f32 = 0.35;
 /// Share of the town's adults that fall in a battle won and in one lost.
@@ -307,7 +309,8 @@ impl World {
         let (town, kind) = (self.missions[i].town, self.missions[i].kind);
         let mut dead = Vec::new();
         for &p in &party.members {
-            if rng.chance(odds) {
+            let seeker = self.person_seeks(p);
+            if rng.chance(if seeker { odds.max(SEEKER_FALLS) } else { odds }) {
                 dead.push(p);
             } else if rng.chance(HURT_ODDS) {
                 self.missions[i].wounded.push(p);
@@ -317,7 +320,14 @@ impl World {
             dead.pop();
         }
         for p in dead {
+            let seeker = self.person_seeks(p);
             self.people.die(p, DeathCause::Expedition);
+            if seeker {
+                self.chronicle(Happened::SoughtDeath {
+                    person: p,
+                    against: None,
+                });
+            }
             self.chronicle(Happened::MissionFallen {
                 person: p,
                 town,
@@ -606,6 +616,61 @@ mod tests {
             w.people.get(person).cause,
             Some(DeathCause::Colony(Death::Fire))
         );
+    }
+
+    /// A squad of `n` people of `folk` and `age`, as the colony's raid
+    /// mission, falling at `odds`. Returns how many fell and how many
+    /// deaths sought were told.
+    fn squad_falls(folk: crate::Folk, age: i32, n: usize, odds: f32) -> (usize, usize) {
+        let mut w = scene(0, 0);
+        let town = (1..w.world_map.settlements.len() as crate::SettlementId)
+            .find(|&t| w.people.adults_at(Home::Town(t)).len() >= n + 2)
+            .expect("a populous town");
+        let members: Vec<_> = w.people.adults_at(Home::Town(town))[..n].to_vec();
+        for &p in &members {
+            w.people.set_folk(p, folk);
+            w.people.set_age(p, age);
+        }
+        let route = vec![(0, 0), (1, 0)];
+        let mut party = Party::new(0, Purpose::Raid, members.clone(), town, route, &w.world_map);
+        w.missions.push(Mission {
+            party: 0,
+            town,
+            kind: MissionKind::Raid,
+            squad: String::new(),
+            strength: 1,
+            kit: Vec::new(),
+            fought: false,
+            won: false,
+            stay_left: 0,
+            loot: 0,
+            captive: None,
+            wounded: Vec::new(),
+            fallen: 0,
+        });
+        w.members_fall(0, &mut party, odds, &mut Rng::new(5));
+        let told = w
+            .people
+            .history
+            .entries()
+            .iter()
+            .filter(|e| matches!(e.what, Happened::SoughtDeath { .. }))
+            .count();
+        (n - party.members.len(), told)
+    }
+
+    #[test]
+    fn old_orcs_of_a_squad_fall_in_any_battle_and_are_told_as_deaths_sought() {
+        let (fell, told) = squad_falls(crate::Folk::Orc, 46, 20, 0.0);
+        assert!((16..=19).contains(&fell), "{fell}");
+        assert_eq!(told, fell);
+        let (fell, told) = squad_falls(crate::Folk::Orc, 46, 20, FALL_WON);
+        assert!((16..=19).contains(&fell), "{fell}");
+        assert_eq!(told, fell);
+        assert_eq!(squad_falls(crate::Folk::Orc, 44, 20, 0.0), (0, 0));
+        assert_eq!(squad_falls(crate::Folk::Men, 69, 20, 0.0), (0, 0));
+        let (fell, told) = squad_falls(crate::Folk::Men, 30, 20, FALL_LOST);
+        assert!(fell > 0 && told == 0, "{fell} {told}");
     }
 
     #[test]

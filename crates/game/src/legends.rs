@@ -90,6 +90,8 @@ pub fn group_of(what: &Happened) -> Group {
     match what {
         Happened::WarDeclared { .. }
         | Happened::Battle { .. }
+        | Happened::SoughtDeath { .. }
+        | Happened::DeniedDeath { .. }
         | Happened::PeaceMade { .. }
         | Happened::Ruined { .. }
         | Happened::AlertRaised

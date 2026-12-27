@@ -4,7 +4,7 @@
 //! taken and lost. All of it is abstract: no armies, only the size of
 //! towns and the real people who die (see 02, History).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::Biome;
@@ -36,6 +36,10 @@ const HUNTERS_RALLY: (usize, usize) = (5, 2);
 const HUNT_SPARES: usize = 24;
 /// Odds a decisive hunt that takes a warren's seat kills its demon king.
 const DEMON_SLAIN_ODDS: f32 = 0.08;
+/// Odds an old orc of a realm in a battle falls in it.
+const SEEKER_FALLS: f32 = 0.9;
+/// Yearly odds an old orc of a realm at peace goes raiding a neighbour.
+const SEEKER_RAIDS: f32 = 0.35;
 /// Years a ruin lies empty before anyone comes back.
 const RUIN_WAIT: i32 = 8;
 const MOST_GRUDGES: usize = 64;
@@ -370,6 +374,7 @@ fn wars(atlas: &mut Realms, rng: &mut Rng, seated: &mut Vec<Succeeded>) {
             make_peace(atlas, war);
         }
     }
+    seekers_go_raiding(atlas);
 }
 
 fn declare_wars(atlas: &mut Realms, rng: &mut Rng) {
@@ -572,6 +577,7 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
     let from_winners = pick_dead(atlas, rng, winners, won_n.min(6), KEEP_ADULTS);
     let lost_count = dead.len();
     dead.extend(from_winners);
+    let seekers = seekers_fall(atlas, &dead, att_realm, def_realm);
     let ruler = ruler_of(atlas, lost_realm).filter(|&r| !in_colony(atlas.people, r));
     let demon_ruler = ruler.is_some_and(|r| atlas.people.get(r).demon);
     let odds = if !demon_ruler {
@@ -596,6 +602,9 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
         };
         atlas.people.die(p, DeathCause::Battle { by });
     }
+    for &(p, enemy) in &seekers {
+        sought_death(atlas, p, enemy);
+    }
     if let Some(r) = slain {
         let cause = match hero {
             Some(by) => DeathCause::Slain { by: Some(by) },
@@ -609,7 +618,7 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
             attacker,
             defender,
             won,
-            fallen: (dead.len() + usize::from(slain.is_some())) as u16,
+            fallen: (dead.len() + seekers.len() + usize::from(slain.is_some())) as u16,
             ruler_slain: slain,
         },
     );
@@ -628,6 +637,134 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
     if razed || sacked {
         ruin(atlas, rng, defender, att_realm);
     }
+}
+
+/// Every living person who seeks a death in battle, whatever the realm.
+fn seeking(atlas: &Realms) -> Vec<PersonId> {
+    let year = atlas.people.year;
+    (0..atlas.people.len() as PersonId)
+        .filter(|&p| {
+            let who = atlas.people.get(p);
+            who.alive() && who.seeks_death(year)
+        })
+        .collect()
+}
+
+/// The old orcs of `realm` among `seeking`: they live in one of its towns
+/// and mean to die in battle; no ruler, no demon, and never the last adults
+/// of a town.
+fn old_orcs_of(atlas: &Realms, realm: FactionId, seeking: &[PersonId]) -> Vec<PersonId> {
+    let mut roomy: BTreeMap<Home, bool> = BTreeMap::new();
+    seeking
+        .iter()
+        .copied()
+        .filter(|&p| {
+            let who = atlas.people.get(p);
+            who.alive()
+                && realm_of(atlas, p) == Some(realm)
+                && matches!(who.home, Home::Town(_))
+                && !is_ruler(atlas, p)
+                && !in_colony(atlas.people, p)
+                && *roomy
+                    .entry(who.home)
+                    .or_insert_with(|| atlas.people.adults_at(who.home).len() > KEEP_ADULTS)
+        })
+        .collect()
+}
+
+/// The old orcs of the two realms in a battle join it, and nearly all of
+/// them fall; each is paired with the realm it fell against.
+fn seekers_fall(
+    atlas: &Realms,
+    dead: &[PersonId],
+    att: FactionId,
+    def: FactionId,
+) -> Vec<(PersonId, FactionId)> {
+    let mut rng = Rng::mixed(hash(
+        atlas.history_seed,
+        69,
+        i64::from(atlas.people.year),
+        i64::from(att) << 8 | i64::from(def),
+    ));
+    let mut out = Vec::new();
+    let seeking = seeking(atlas);
+    for (realm, enemy) in [(att, def), (def, att)] {
+        for p in old_orcs_of(atlas, realm, &seeking) {
+            if !dead.contains(&p) && rng.chance(SEEKER_FALLS) {
+                out.push((p, enemy));
+            }
+        }
+    }
+    out
+}
+
+/// Old orcs of realms at peace go raiding the nearest realm they can
+/// reach, and fall there. A realm at war waits for its next battle.
+fn seekers_go_raiding(atlas: &mut Realms) {
+    let year = atlas.people.year;
+    let seeking = seeking(atlas);
+    if seeking.is_empty() {
+        return;
+    }
+    for realm in 0..atlas.factions.len() as FactionId {
+        if atlas.people.lore.at_war(realm) {
+            continue;
+        }
+        let old = old_orcs_of(atlas, realm, &seeking);
+        if old.is_empty() {
+            continue;
+        }
+        let mut rng = Rng::mixed(hash(
+            atlas.history_seed,
+            70,
+            i64::from(year),
+            i64::from(realm),
+        ));
+        let going: Vec<PersonId> = old
+            .into_iter()
+            .filter(|_| rng.chance(SEEKER_RAIDS))
+            .collect();
+        if going.is_empty() {
+            continue;
+        }
+        let nearest = (0..atlas.factions.len() as FactionId)
+            .filter(|&f| f != realm)
+            .filter_map(|f| nearest_towns(atlas, realm, f).map(|(p, q)| (apart_of(atlas, p, q), f)))
+            .min();
+        let Some((_, enemy)) = nearest else {
+            continue;
+        };
+        for p in going {
+            sought_death(atlas, p, enemy);
+        }
+    }
+}
+
+fn apart_of(atlas: &Realms, p: SettlementId, q: SettlementId) -> u32 {
+    apart(
+        &atlas.settlements[usize::from(p)],
+        &atlas.settlements[usize::from(q)],
+    )
+}
+
+/// An old orc falls in battle against the host of `enemy`.
+fn sought_death(atlas: &mut Realms, who: PersonId, enemy: FactionId) {
+    let year = atlas.people.year;
+    atlas.people.die(who, DeathCause::Battle { by: enemy });
+    // Hundreds fall this way in a history: only the first each year is told.
+    let told = (atlas.people.history.entries().iter().rev())
+        .take_while(|e| e.year == year)
+        .any(|e| matches!(e.what, Happened::SoughtDeath { .. }));
+    if told {
+        return;
+    }
+    atlas.people.history.push(
+        year,
+        Happened::SoughtDeath {
+            person: who,
+            against: Some(enemy),
+        },
+    );
 }
 
 /// Kin of the first few dead hold the other realm's ruler to blame.
@@ -1788,6 +1925,392 @@ mod tests {
             .find(|(_, f)| f.towns.len() >= 2 && !f.is_warren())
             .expect("a realm with two towns");
         (realm, f.towns[0], f.towns[1])
+    }
+
+    /// A realm of orcs, its towns, and orcs of its first town set to `age`.
+    fn orc_realm(atlas: &mut Atlas, age: i32, n: usize) -> (FactionId, Vec<PersonId>) {
+        let realm = (0..atlas.factions.len())
+            .find(|&f| atlas.factions[f].folk == Folk::Orc)
+            .expect("a realm of orcs") as FactionId;
+        let town = atlas.factions[usize::from(realm)].towns[0];
+        let ruler = atlas.factions[usize::from(realm)].ruler;
+        let orcs: Vec<PersonId> = atlas
+            .people
+            .living()
+            .into_iter()
+            .filter(|&p| {
+                let q = atlas.people.get(p);
+                q.folk == Folk::Orc && q.home == Home::Town(town) && Some(p) != ruler
+            })
+            .take(n)
+            .collect();
+        for &p in &orcs {
+            atlas.people.set_age(p, age);
+        }
+        (realm, orcs)
+    }
+
+    fn orc_world() -> Atlas {
+        (1..40)
+            .map(|seed| Atlas::generate(seed, ATLAS_SIZES[1]))
+            .find(|a| a.factions.iter().any(|f| f.folk == Folk::Orc))
+            .expect("a world with orcs")
+    }
+
+    #[test]
+    fn orcs_past_nine_tenths_of_their_life_mostly_die_in_battle_and_younger_ones_do_not() {
+        let (mut old, mut old_battle, mut young, mut young_battle, mut denied) = (0, 0, 0, 0, 0);
+        for seed in 1..=6 {
+            let atlas = Atlas::generate(seed, ATLAS_SIZES[1]);
+            for id in 0..atlas.people.len() as PersonId {
+                let p = atlas.people.get(id);
+                let Some((year, crate::Gone::Died)) = p.gone else {
+                    continue;
+                };
+                if p.folk != Folk::Orc {
+                    continue;
+                }
+                let battle = matches!(p.cause, Some(DeathCause::Battle { .. }));
+                if p.folk.seeks_death(year - p.born) {
+                    old += 1;
+                    old_battle += usize::from(battle);
+                } else {
+                    young += 1;
+                    young_battle += usize::from(battle);
+                }
+            }
+            denied += (atlas.people.history.entries().iter())
+                .filter(|e| matches!(e.what, Happened::DeniedDeath { .. }))
+                .count();
+        }
+        assert!(old > 500 && young > 500, "{old} old, {young} young");
+        assert!(old_battle * 10 > old * 8, "{old_battle} of {old} old");
+        assert!(young_battle * 10 < young, "{young_battle} of {young} young");
+        assert!(denied > 0 && denied * 10 < old, "{denied} denied of {old}");
+    }
+
+    #[test]
+    fn other_folk_die_in_battle_at_the_same_rate_at_any_age() {
+        for seed in 1..=3 {
+            let atlas = Atlas::generate(seed, ATLAS_SIZES[1]);
+            for id in 0..atlas.people.len() as PersonId {
+                let p = atlas.people.get(id);
+                if let Some((year, crate::Gone::Died)) = p.gone
+                    && p.folk != Folk::Orc
+                    && matches!(p.cause, Some(DeathCause::Battle { .. }))
+                {
+                    assert!(p.folk != Folk::Men || year - p.born < 70, "{p:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_old_orcs_of_the_realm_who_are_not_rulers_or_the_last_adults_seek_battle() {
+        let mut atlas = orc_world();
+        let (realm, orcs) = orc_realm(&mut atlas, 45, 12);
+        assert!(orcs.len() >= 8, "{}", orcs.len());
+        let found = old_orcs(&Realms::of(&mut atlas), realm);
+        for &p in &orcs {
+            assert!(found.contains(&p), "{p}");
+        }
+        let (young, _) = (orc_realm(&mut atlas, 44, 12).1, ());
+        let found = old_orcs(&Realms::of(&mut atlas), realm);
+        for &p in &young {
+            assert!(!found.contains(&p), "an orc of 44 is not old: {p}");
+        }
+        let (_, orcs) = orc_realm(&mut atlas, 45, 12);
+        let ruler = atlas.factions[usize::from(realm)].ruler.expect("a ruler");
+        atlas.people.set_age(ruler, 60);
+        let found = old_orcs(&Realms::of(&mut atlas), realm);
+        assert!(!found.contains(&ruler));
+        let other = (realm + 1) % atlas.factions.len() as FactionId;
+        assert!(
+            old_orcs(&Realms::of(&mut atlas), other)
+                .iter()
+                .all(|p| !orcs.contains(p))
+        );
+    }
+
+    #[test]
+    fn old_men_and_goblins_do_not_seek_battle_at_ninety_percent() {
+        let mut atlas = orc_world();
+        let (realm, _) = orc_realm(&mut atlas, 20, 0);
+        let town = atlas.factions[usize::from(realm)].towns[0];
+        let folk: Vec<PersonId> = atlas
+            .people
+            .living()
+            .into_iter()
+            .filter(|&p| atlas.people.get(p).folk != Folk::Orc)
+            .collect();
+        for &p in &folk {
+            let q = atlas.people.get(p);
+            let age = q.folk.old_age() * 9 / 10 + 5;
+            atlas.people.set_age(p, age);
+        }
+        let _ = town;
+        for r in 0..atlas.factions.len() as FactionId {
+            assert!(
+                old_orcs(&Realms::of(&mut atlas), r)
+                    .iter()
+                    .all(|p| !folk.contains(p))
+            );
+        }
+    }
+
+    #[test]
+    fn a_battle_takes_the_old_orcs_of_both_realms_and_names_the_enemy() {
+        let mut atlas = orc_world();
+        let (realm, orcs) = orc_realm(&mut atlas, 47, 40);
+        let enemy = (0..atlas.factions.len() as FactionId)
+            .find(|&f| f != realm)
+            .expect("another realm");
+        let fell = seekers_fall(&Realms::of(&mut atlas), &[], realm, enemy);
+        assert!(fell.iter().all(|&(_, by)| by == enemy));
+        let ours = fell.iter().filter(|(p, _)| orcs.contains(p)).count();
+        assert!(ours * 10 >= orcs.len() * 7, "{ours} of {}", orcs.len());
+        let again = seekers_fall(&Realms::of(&mut atlas), &[], realm, enemy);
+        assert_eq!(fell, again, "the same year gives the same fall");
+        let all = seekers_fall(&Realms::of(&mut atlas), &orcs, realm, enemy);
+        assert!(
+            all.iter().all(|&(p, _)| !orcs.contains(&p)),
+            "the dead are not taken twice"
+        );
+        let theirs = seekers_fall(&Realms::of(&mut atlas), &[], enemy, realm);
+        assert!(
+            theirs
+                .iter()
+                .all(|&(p, by)| !orcs.contains(&p) || by == enemy)
+        );
+    }
+
+    #[test]
+    fn a_war_battle_kills_old_orcs_with_a_battle_cause_and_counts_them_fallen() {
+        let mut atlas = orc_world();
+        let (realm, orcs) = orc_realm(&mut atlas, 47, 40);
+        let enemy = {
+            let realms = Realms::of(&mut atlas);
+            (0..realms.factions.len() as FactionId)
+                .find(|&f| f != realm && nearest_towns(&realms, realm, f).is_some())
+                .expect("a realm in reach")
+        };
+        atlas.people.lore.wars.clear();
+        let war = War {
+            a: realm,
+            b: enemy,
+            since: atlas.people.year,
+            battles: 0,
+        };
+        atlas.people.lore.wars.push(war);
+        let mut dead = 0;
+        for i in 0..60 {
+            let mut rng = Rng::mixed(100 + i);
+            let before = atlas.people.history.len();
+            let gone = |a: &Atlas| a.people.living().len();
+            let alive = gone(&atlas);
+            battle(&mut Realms::of(&mut atlas), &mut rng, war, &mut Vec::new());
+            if atlas.people.history.len() > before {
+                let fallen = atlas
+                    .people
+                    .history
+                    .entries()
+                    .iter()
+                    .rev()
+                    .find_map(|e| match e.what {
+                        Happened::Battle { fallen, .. } => Some(usize::from(fallen)),
+                        _ => None,
+                    })
+                    .expect("the battle is told");
+                assert_eq!(fallen, alive - gone(&atlas));
+                dead = orcs
+                    .iter()
+                    .filter(|&&p| !atlas.people.get(p).alive())
+                    .count();
+                break;
+            }
+        }
+        assert!(dead * 2 > orcs.len(), "{dead} of {}", orcs.len());
+        for &p in &orcs {
+            let q = atlas.people.get(p);
+            if !q.alive() {
+                assert!(matches!(q.cause, Some(DeathCause::Battle { .. })));
+            }
+        }
+    }
+
+    #[test]
+    fn old_orcs_of_a_realm_at_peace_go_raiding_and_one_a_year_is_told() {
+        let mut atlas = orc_world();
+        let (realm, orcs) = orc_realm(&mut atlas, 47, 40);
+        atlas.people.lore.wars.clear();
+        atlas.people.year += 1;
+        seekers_go_raiding(&mut Realms::of(&mut atlas));
+        let dead: Vec<PersonId> = orcs
+            .iter()
+            .copied()
+            .filter(|&p| !atlas.people.get(p).alive())
+            .collect();
+        assert!(
+            (6..=22).contains(&dead.len()),
+            "{} of {}",
+            dead.len(),
+            orcs.len()
+        );
+        let nearest = {
+            let realms = Realms::of(&mut atlas);
+            (0..realms.factions.len() as FactionId)
+                .filter(|&f| f != realm)
+                .filter_map(|f| {
+                    nearest_towns(&realms, realm, f).map(|(p, q)| (apart_of(&realms, p, q), f))
+                })
+                .min()
+                .expect("a realm in reach")
+                .1
+        };
+        for &p in &dead {
+            let by = match atlas.people.get(p).cause {
+                Some(DeathCause::Battle { by }) => by,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(by, nearest);
+        }
+        let year = atlas.people.year;
+        let told = (atlas.people.history.entries().iter())
+            .filter(|e| e.year == year && matches!(e.what, Happened::SoughtDeath { .. }))
+            .count();
+        assert_eq!(told, 1, "only the first is told each year");
+        let line = sought_line(&atlas);
+        assert!(
+            line.contains("old and grey, went to seek death in battle against the host of the"),
+            "{line}"
+        );
+        assert!(line.ends_with("and found it."), "{line}");
+    }
+
+    #[test]
+    fn old_orcs_of_a_realm_at_war_wait_for_the_battle_instead_of_raiding() {
+        let mut atlas = orc_world();
+        let (realm, orcs) = orc_realm(&mut atlas, 47, 40);
+        let enemy = (0..atlas.factions.len() as FactionId)
+            .find(|&f| f != realm)
+            .expect("another realm");
+        let year = atlas.people.year;
+        atlas.people.lore.wars.clear();
+        atlas.people.lore.wars.push(War {
+            a: realm,
+            b: enemy,
+            since: year,
+            battles: 0,
+        });
+        seekers_go_raiding(&mut Realms::of(&mut atlas));
+        assert!(orcs.iter().all(|&p| atlas.people.get(p).alive()));
+    }
+
+    #[test]
+    fn a_death_sought_is_written_with_the_realm_it_was_sought_against() {
+        let mut atlas = orc_world();
+        let (realm, orcs) = orc_realm(&mut atlas, 47, 3);
+        let enemy = (0..atlas.factions.len() as FactionId)
+            .find(|&f| f != realm)
+            .expect("another realm");
+        atlas.people.year += 1;
+        sought_death(&mut Realms::of(&mut atlas), orcs[0], enemy);
+        assert_eq!(
+            atlas.people.get(orcs[0]).cause,
+            Some(DeathCause::Battle { by: enemy })
+        );
+        let line = sought_line(&atlas);
+        assert!(
+            line.contains("went to seek death in battle against the host of the"),
+            "{line}"
+        );
+        assert!(line.ends_with("and found it."), "{line}");
+        let entry = (atlas.people.history.entries().iter())
+            .rev()
+            .find(|e| matches!(e.what, Happened::SoughtDeath { .. }))
+            .expect("an entry");
+        let segs = entry.sentence(&names(&atlas));
+        assert!(
+            segs.iter()
+                .any(|g| g.link == Some(crate::Subject::Realm(enemy)))
+        );
+        let who = atlas.people.get(orcs[0]).name();
+        assert!(line.contains(&format!("{who}, old and grey,")), "{line}");
+        sought_death(&mut Realms::of(&mut atlas), orcs[1], enemy);
+        assert!(!atlas.people.get(orcs[1]).alive());
+        let year = atlas.people.year;
+        let told = (atlas.people.history.entries().iter())
+            .filter(|e| e.year == year && matches!(e.what, Happened::SoughtDeath { .. }))
+            .count();
+        assert_eq!(told, 1);
+        let about = atlas
+            .people
+            .history
+            .about(crate::Subject::Realm(enemy), |t| {
+                atlas.settlements[usize::from(t)].faction
+            });
+        assert!(
+            about
+                .iter()
+                .any(|e| matches!(e.what, Happened::SoughtDeath { .. }))
+        );
+    }
+
+    fn old_orcs(atlas: &Realms, realm: FactionId) -> Vec<PersonId> {
+        old_orcs_of(atlas, realm, &seeking(atlas))
+    }
+
+    fn sought_line(atlas: &Atlas) -> String {
+        let e = (atlas.people.history.entries().iter())
+            .rev()
+            .find(|e| matches!(e.what, Happened::SoughtDeath { .. }))
+            .expect("a death sought");
+        crate::plain(&e.sentence(&names(atlas)))
+    }
+
+    #[test]
+    fn the_history_says_a_death_sought_at_the_colony_and_a_death_denied() {
+        let atlas = orc_world();
+        let find = |sex| {
+            (0..atlas.people.len() as PersonId)
+                .find(|&p| atlas.people.get(p).sex == sex)
+                .expect("a person of each sex")
+        };
+        let said = |what: Happened| {
+            let e = crate::Entry { year: 1, what };
+            crate::plain(&e.sentence(&names(&atlas)))
+        };
+        let (man, woman) = (find(crate::Sex::Male), find(crate::Sex::Female));
+        let name = |p| {
+            crate::plain(
+                &crate::Entry {
+                    year: 1,
+                    what: Happened::DeniedDeath { person: p },
+                }
+                .sentence(&names(&atlas)),
+            )
+        };
+        let line = said(Happened::SoughtDeath {
+            person: man,
+            against: None,
+        });
+        assert!(
+            line.ends_with(
+                ", old and grey, went to seek death in battle at the colony and found it."
+            ),
+            "{line}"
+        );
+        let line = said(Happened::DeniedDeath { person: man });
+        assert!(
+            line.ends_with(", old and grey, was denied his death in battle and died in bed."),
+            "{line}"
+        );
+        let line = said(Happened::DeniedDeath { person: woman });
+        assert!(
+            line.ends_with(", old and grey, was denied her death in battle and died in bed."),
+            "{line}"
+        );
+        assert_ne!(name(man), name(woman));
     }
 
     fn names(atlas: &Atlas) -> crate::Names<'_> {

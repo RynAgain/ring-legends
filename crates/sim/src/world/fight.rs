@@ -19,7 +19,7 @@ use crate::path::for_each_step;
 use crate::people::{Allegiance, DeathCause, Home, PersonId};
 use crate::worldgen::deeds;
 use crate::{ArmyPlan, Map};
-use crate::{Event, Item, ItemKind, LifeStage, Pos, Quality, Rng, Threat};
+use crate::{Event, Happened, Item, ItemKind, LifeStage, Pos, Quality, Rng, Threat};
 
 /// Health of a citizen or raider.
 pub const HEALTH: u8 = 10;
@@ -106,10 +106,32 @@ impl World {
         self.finish_bands();
     }
 
-    /// Whether a citizen can fight: grown, not too old and not hurt.
+    /// Whether a citizen can fight: grown, not too old and not hurt. An old
+    /// orc seeking a death in battle is never too old.
     pub(super) fn can_fight(&self, cid: CitizenId) -> bool {
-        self.stage_of(cid) == LifeStage::Adult
-            && self.citizens.get(cid).is_some_and(|c| c.body.can_fight())
+        self.fit_stage(cid) && self.citizens.get(cid).is_some_and(|c| c.body.can_fight())
+    }
+
+    /// Whether a person is an old orc, seeking a death in battle.
+    pub(super) fn person_seeks(&self, person: PersonId) -> bool {
+        self.people.get(person).seeks_death(self.people.year)
+    }
+
+    /// Whether a citizen is an old orc, seeking a death in battle.
+    pub(super) fn citizen_seeks(&self, cid: CitizenId) -> bool {
+        self.citizens
+            .get(cid)
+            .and_then(|c| c.person)
+            .is_some_and(|p| self.person_seeks(p))
+    }
+
+    /// Grown, and not yet too old to fight, unless an orc seeks the fight.
+    pub(super) fn fit_stage(&self, cid: CitizenId) -> bool {
+        match self.stage_of(cid) {
+            LifeStage::Adult => true,
+            LifeStage::Elder => self.citizen_seeks(cid),
+            _ => false,
+        }
     }
 
     /// Citizens with raiders in sight fight or run. Returns those who
@@ -134,12 +156,17 @@ impl World {
                 .filter(|&p| near(at, p))
                 .collect();
             let squad = ranks.get(&cid).copied();
-            let hunted: Vec<(RaiderId, Pos)> = squad
-                .flatten()
-                .and_then(|r| foes.iter().find(|&&(id, _)| id == r))
-                .into_iter()
-                .copied()
-                .collect();
+            let seeker = self.citizen_seeks(cid);
+            let hunted: Vec<(RaiderId, Pos)> = if seeker {
+                foes.to_vec()
+            } else {
+                squad
+                    .flatten()
+                    .and_then(|r| foes.iter().find(|&&(id, _)| id == r))
+                    .into_iter()
+                    .copied()
+                    .collect()
+            };
             if (close.is_empty() && hunted.is_empty()) || self.stage_of(cid) == LifeStage::Baby {
                 continue;
             }
@@ -148,12 +175,13 @@ impl World {
                 self.squad_can_fight(cid)
             } else {
                 self.can_fight(cid)
-                    && self.citizens.get(cid).expect("live").body.harm() < LIGHT_WOUND
+                    && (seeker || self.citizens.get(cid).expect("live").body.harm() < LIGHT_WOUND)
             };
             let down = squad.is_some() && self.stands_down(cid);
             let fights = able
                 && !down
                 && (squad.is_some()
+                    || seeker
                     || friends >= close.len()
                     || self.alert.level == AlertLevel::Fight);
             if !fights && self.holds_still(cid, able) {
@@ -351,7 +379,14 @@ impl World {
 
     pub(super) fn slay_raider(&mut self, id: RaiderId) {
         let r = self.raiders.remove(id).expect("live");
+        let seeker = self.person_seeks(r.person);
         self.people.die(r.person, DeathCause::Raiding);
+        if seeker {
+            self.chronicle(Happened::SoughtDeath {
+                person: r.person,
+                against: None,
+            });
+        }
         self.raider_kin_remember(r.person);
         self.drop_belongings(&r);
         self.loot_artifacts(r.person, r.pos);
@@ -485,11 +520,16 @@ impl World {
             if hidden && !routed && sneak.is_some_and(|s| s.threat == Threat::Ambush) {
                 continue;
             }
-            let leaving = r.loot.is_some()
-                || r.down()
-                || routed
-                || age >= stay
-                || (!hidden && self.outnumbered(pos));
+            let seeker = !hidden && self.person_seeks(r.person);
+            let leaving = if seeker {
+                r.down() || age >= stay + RAID_GRACE
+            } else {
+                r.loot.is_some()
+                    || r.down()
+                    || routed
+                    || age >= stay
+                    || (!hidden && self.outnumbered(pos))
+            };
             let r = self.raiders.get_mut(id).expect("live");
             if leaving && !r.leaving {
                 r.path.clear();
@@ -499,7 +539,9 @@ impl World {
                 self.head_for_edge(id, age >= stay + RAID_GRACE);
             } else if let Some(s) = sneak {
                 self.sneak_hunt(id, s.threat);
-            } else if !self.take_loot(id) && self.raiders.get(id).expect("live").path.is_empty() {
+            } else if (seeker || !self.take_loot(id))
+                && self.raiders.get(id).expect("live").path.is_empty()
+            {
                 self.pick_target(id);
                 if self.raiders.get(id).expect("live").path.is_empty() {
                     self.siege_raider_pulls(id);
@@ -641,7 +683,8 @@ impl World {
             .map(|(_, it)| it.at)
             .collect();
         let dread = self.dreaded_by(self.raiders.get(id).expect("live").band);
-        if let Some((goal, worn)) = self.raider_ring_goal(id) {
+        let seeker = self.person_seeks(self.raiders.get(id).expect("live").person);
+        if !seeker && let Some((goal, worn)) = self.raider_ring_goal(id) {
             let found = route_search(&mut self.search, &self.map, pos, &mut path, &dread, |p| {
                 p == goal
             });
@@ -652,12 +695,13 @@ impl World {
             return;
         }
         let (piles, map) = (&self.piles, &self.map);
-        let found = route_search(&mut self.search, map, pos, &mut path, &dread, |p| {
-            let goods = piles.get(&p).is_some_and(|pile| {
-                pile.amount > pile.reserved && super::wealth::unit_value(pile.material) > 0
+        let found = !seeker
+            && route_search(&mut self.search, map, pos, &mut path, &dread, |p| {
+                let goods = piles.get(&p).is_some_and(|pile| {
+                    pile.amount > pile.reserved && super::wealth::unit_value(pile.material) > 0
+                });
+                goods || loose.contains(&p)
             });
-            goods || loose.contains(&p)
-        });
         if !found {
             let folk: BTreeSet<Pos> = self
                 .citizens
@@ -706,7 +750,9 @@ impl World {
 pub(super) mod tests {
     use super::*;
     use crate::world::raid::Band;
-    use crate::{ATLAS_SIZES, Allegiance, Atlas, Command, Home, Map, Purpose, WorldMap, material};
+    use crate::{
+        ATLAS_SIZES, Allegiance, Atlas, Command, Death, Home, Map, Purpose, WorldMap, material,
+    };
 
     pub(in crate::world) const Z: i32 = 10;
     /// Near the middle of the one-chunk map.
@@ -1341,5 +1387,421 @@ pub(super) mod tests {
                 .set(b, crate::Tile::new(material::STONE, crate::Shape::Wall));
             assert!(beside(&w.map, a, b), "{dx},{dy}");
         }
+    }
+
+    /// Makes `person` a `folk` of the given age.
+    fn aged(w: &mut World, person: PersonId, folk: crate::Folk, age: i32) {
+        w.people.set_folk(person, folk);
+        w.people.set_age(person, age);
+    }
+
+    /// An old orc seeking battle is one past nine tenths of fifty years.
+    const SEEKING: i32 = 45;
+
+    #[test]
+    fn an_old_orc_citizen_can_fight_as_an_elder_and_others_cannot() {
+        let seeks = |folk, age| {
+            let mut w = scene(1, 0);
+            let (cid, c) = w.citizens.iter().next().expect("one");
+            let person = c.person.expect("a person");
+            aged(&mut w, person, folk, age);
+            w.add_squad();
+            w.join_squad(0, cid);
+            (w.can_fight(cid), w.squad_can_fight(cid))
+        };
+        assert_eq!(seeks(crate::Folk::Orc, 55), (true, true), "elder orc");
+        assert_eq!(seeks(crate::Folk::Orc, SEEKING), (true, true), "adult orc");
+        assert_eq!(seeks(crate::Folk::Men, 75), (false, false), "elder man");
+        assert_eq!(
+            seeks(crate::Folk::Goblin, 45),
+            (false, false),
+            "elder goblin"
+        );
+    }
+
+    #[test]
+    fn a_hurt_old_orc_citizen_cannot_fight() {
+        let mut w = scene(1, 0);
+        let (cid, c) = w.citizens.iter().next().expect("one");
+        let person = c.person.expect("a person");
+        aged(&mut w, person, crate::Folk::Orc, 55);
+        w.citizens.get_mut(cid).expect("live").body.hurt_part(
+            crate::BodyPart::Leg,
+            crate::Wound::Burn,
+            9,
+        );
+        assert!(!w.can_fight(cid));
+    }
+
+    /// One citizen of `folk` and `age` against three raiders two tiles away.
+    fn outnumbered(folk: crate::Folk, age: i32) -> Vec<CitizenId> {
+        let mut w = scene(1, 3);
+        let (_, c) = w.citizens.iter().next().expect("one");
+        let (person, at) = (c.person.expect("a person"), c.pos);
+        aged(&mut w, person, folk, age);
+        let ids: Vec<_> = w.raiders.iter().map(|(id, _)| id).collect();
+        for (i, id) in ids.iter().enumerate() {
+            w.raiders.get_mut(*id).unwrap().pos = Pos::new(at.x + 2, at.y + i as i32, at.z);
+        }
+        w.trees.clear();
+        w.plants.clear();
+        let foes = foes_of(&w);
+        w.citizens_react(&foes)
+    }
+
+    #[test]
+    fn an_old_orc_citizen_fights_a_band_that_sends_others_running() {
+        assert_eq!(outnumbered(crate::Folk::Orc, SEEKING).len(), 1);
+        assert_eq!(outnumbered(crate::Folk::Orc, 55).len(), 1, "an elder");
+        assert!(outnumbered(crate::Folk::Orc, SEEKING - 1).is_empty());
+        assert!(outnumbered(crate::Folk::Men, 30).is_empty());
+        assert!(outnumbered(crate::Folk::Men, 69).is_empty());
+        assert!(outnumbered(crate::Folk::Goblin, 36).is_empty());
+    }
+
+    #[test]
+    fn a_wounded_old_orc_citizen_keeps_fighting_where_others_would_not() {
+        let mut w = scene(1, 1);
+        let (cid, c) = w.citizens.iter().next().expect("one");
+        let (person, at) = (c.person.expect("a person"), c.pos);
+        aged(&mut w, person, crate::Folk::Orc, SEEKING);
+        w.citizens.get_mut(cid).expect("live").body = crate::Body::of_harm(LIGHT_WOUND);
+        let rid = w.raiders.iter().next().map(|(id, _)| id).unwrap();
+        w.raiders.get_mut(rid).unwrap().pos = Pos::new(at.x + 2, at.y, at.z);
+        let foes = foes_of(&w);
+        assert!(w.citizens.get(cid).unwrap().body.can_fight());
+        assert_eq!(w.citizens_react(&foes), vec![cid]);
+        aged(&mut w, person, crate::Folk::Men, 30);
+        w.citizens.get_mut(cid).unwrap().path.clear();
+        assert!(w.citizens_react(&foes).is_empty());
+    }
+
+    #[test]
+    fn an_old_orc_citizen_hunts_raiders_beyond_its_own_sight() {
+        let mut w = scene(1, 1);
+        let (cid, c) = w.citizens.iter().next().expect("one");
+        let (person, at) = (c.person.expect("a person"), c.pos);
+        let rid = w.raiders.iter().next().map(|(id, _)| id).unwrap();
+        let far = Pos::new(at.x + 12, at.y, at.z);
+        w.raiders.get_mut(rid).unwrap().pos = far;
+        let foes = foes_of(&w);
+        aged(&mut w, person, crate::Folk::Men, 30);
+        assert!(w.citizens_react(&foes).is_empty());
+        aged(&mut w, person, crate::Folk::Orc, SEEKING);
+        assert_eq!(w.citizens_react(&foes), vec![cid]);
+    }
+
+    /// A lone raider of the given folk and age in a colony of seven.
+    fn raider_of(folk: crate::Folk, age: i32) -> World {
+        let mut w = scene(7, 1);
+        let person = w.raiders.iter().next().unwrap().1.person;
+        aged(&mut w, person, folk, age);
+        w
+    }
+
+    #[test]
+    fn an_old_orc_raider_fights_on_outnumbered_and_others_leave() {
+        assert!(leaving_after_thinking(&mut raider_of(crate::Folk::Men, 30)));
+        assert!(leaving_after_thinking(&mut raider_of(
+            crate::Folk::Orc,
+            SEEKING - 1
+        )));
+        assert!(!leaving_after_thinking(&mut raider_of(
+            crate::Folk::Orc,
+            SEEKING
+        )));
+        assert!(!leaving_after_thinking(&mut raider_of(
+            crate::Folk::Orc,
+            60
+        )));
+    }
+
+    #[test]
+    fn an_old_orc_raider_does_not_leave_with_loot_or_when_the_band_is_routed() {
+        let leaves = |folk, loaded: bool, routed: bool| {
+            let mut w = scene(0, 1);
+            let rid = w.raiders.id_at(0).unwrap();
+            let person = w.raiders.get(rid).unwrap().person;
+            aged(&mut w, person, folk, SEEKING);
+            if loaded {
+                w.raiders.get_mut(rid).unwrap().loot = Some(Loot::Goods {
+                    material: material::FOOD,
+                    amount: 5,
+                });
+            }
+            w.bands[0].routed = routed;
+            leaving_after_thinking(&mut w)
+        };
+        assert!(leaves(crate::Folk::Men, true, false));
+        assert!(leaves(crate::Folk::Men, false, true));
+        assert!(!leaves(crate::Folk::Orc, true, false));
+        assert!(!leaves(crate::Folk::Orc, false, true));
+    }
+
+    #[test]
+    fn an_old_orc_raider_leaves_when_down_and_only_long_after_the_raid_should_end() {
+        let leaves = |folk, health: Option<u8>, age: Option<u64>| {
+            let mut w = scene(0, 1);
+            let rid = w.raiders.id_at(0).unwrap();
+            let person = w.raiders.get(rid).unwrap().person;
+            aged(&mut w, person, folk, SEEKING);
+            if let Some(h) = health {
+                w.raiders.get_mut(rid).unwrap().set_health(h);
+            }
+            if let Some(a) = age {
+                w.bands[0].army.age = w.bands[0].stay() + a;
+            }
+            leaving_after_thinking(&mut w)
+        };
+        let orc = crate::Folk::Orc;
+        assert!(leaves(orc, Some(HEALTH - DOWN_AT), None), "down");
+        assert!(!leaves(orc, Some(HEALTH - DOWN_AT + 1), None));
+        assert!(leaves(crate::Folk::Men, None, Some(0)));
+        assert!(!leaves(orc, None, Some(0)), "past its stay");
+        assert!(!leaves(orc, None, Some(RAID_GRACE - 1)));
+        assert!(leaves(orc, None, Some(RAID_GRACE)));
+    }
+
+    #[test]
+    fn an_old_orc_raider_goes_for_the_colonists_and_not_the_goods() {
+        let target = |folk, age| {
+            let mut w = scene(1, 1);
+            let rid = w.raiders.id_at(0).unwrap();
+            let person = w.raiders.get(rid).unwrap().person;
+            aged(&mut w, person, folk, age);
+            let pile = Pos::new(M + 6, M, Z);
+            w.submit(Command::AddGoods {
+                at: pile,
+                material: material::FOOD,
+                amount: 100,
+            });
+            w.step();
+            w.raiders.get_mut(rid).unwrap().pos = Pos::new(M, M, Z);
+            w.pick_target(rid);
+            (w.raiders.get(rid).unwrap().path.first().copied(), pile)
+        };
+        let (goal, pile) = target(crate::Folk::Men, 30);
+        assert_eq!(goal, Some(pile), "others go for the goods");
+        let (goal, pile) = target(crate::Folk::Orc, SEEKING);
+        let goal = goal.expect("a way to the colonists");
+        assert!(goal.x < M && goal != pile, "{goal:?}");
+    }
+
+    #[test]
+    fn a_slain_old_orc_raider_is_told_as_a_death_sought() {
+        let sought = |folk, age| {
+            let mut w = scene(0, 1);
+            let rid = w.raiders.id_at(0).unwrap();
+            let person = w.raiders.get(rid).unwrap().person;
+            aged(&mut w, person, folk, age);
+            w.slay_raider(rid);
+            assert_eq!(w.people.get(person).cause, Some(DeathCause::Raiding));
+            w.people.history.entries().iter().any(|e| {
+                e.what
+                    == Happened::SoughtDeath {
+                        person,
+                        against: None,
+                    }
+            })
+        };
+        assert!(sought(crate::Folk::Orc, SEEKING));
+        assert!(!sought(crate::Folk::Orc, SEEKING - 1));
+        assert!(!sought(crate::Folk::Men, 69));
+    }
+
+    #[test]
+    fn a_band_sent_against_the_colony_takes_the_old_orcs_of_the_town() {
+        let mut w = scene(0, 0);
+        let from = populous_town_of(&w);
+        let adults = w.people.adults_at(Home::Town(from));
+        let (old, young) = (adults[0], adults[1]);
+        aged(&mut w, old, crate::Folk::Orc, 55);
+        aged(&mut w, young, crate::Folk::Orc, SEEKING - 1);
+        let rest: Vec<_> = adults[1..].to_vec();
+        assert!(w.send_band(from, rest, 2));
+        let band = &w.world_map.parties.last().unwrap().members;
+        assert_eq!(band.len(), 2);
+        assert!(band.contains(&old), "the old orc rides");
+    }
+
+    fn populous_town_of(w: &World) -> crate::SettlementId {
+        (1..w.world_map.settlements.len() as crate::SettlementId)
+            .find(|&t| {
+                w.people.adults_at(Home::Town(t)).len() >= 6
+                    && w.world_map
+                        .route(
+                            (
+                                w.world_map.settlements[usize::from(t)].x,
+                                w.world_map.settlements[usize::from(t)].y,
+                            ),
+                            w.world_map.site,
+                        )
+                        .is_some_and(|r| r.len() >= 2)
+            })
+            .expect("a town that can send a band")
+    }
+
+    #[test]
+    fn a_band_does_not_take_a_ruler_or_a_town_old_orc_of_another_town() {
+        let mut w = scene(0, 0);
+        let from = populous_town_of(&w);
+        let other = (1..w.world_map.settlements.len() as crate::SettlementId)
+            .find(|&t| t != from && !w.people.adults_at(Home::Town(t)).is_empty())
+            .expect("another town");
+        let stranger = w.people.adults_at(Home::Town(other))[0];
+        aged(&mut w, stranger, crate::Folk::Orc, 55);
+        let adults = w.people.adults_at(Home::Town(from));
+        let ruler = w.world_map.factions
+            [usize::from(w.world_map.settlements[usize::from(from)].faction)]
+        .ruler;
+        if let Some(ruler) = ruler {
+            aged(&mut w, ruler, crate::Folk::Orc, 55);
+        }
+        assert!(w.send_band(from, adults, 2));
+        let band = &w.world_map.parties.last().unwrap().members;
+        assert!(!band.contains(&stranger));
+        assert!(ruler.is_none_or(|r| !band.contains(&r)));
+    }
+
+    #[test]
+    fn a_colony_death_of_an_old_orc_is_told_as_sought_or_denied() {
+        let told = |folk, age, death| {
+            let mut w = scene(2, 0);
+            let (cid, c) = w.citizens.iter().next().expect("one");
+            let person = c.person.expect("a person");
+            aged(&mut w, person, folk, age);
+            w.kill(cid, death);
+            let h = w.people.history.entries();
+            (
+                h.iter().any(|e| {
+                    e.what
+                        == Happened::SoughtDeath {
+                            person,
+                            against: None,
+                        }
+                }),
+                h.iter().any(|e| e.what == Happened::DeniedDeath { person }),
+            )
+        };
+        let orc = crate::Folk::Orc;
+        assert_eq!(told(orc, SEEKING, Death::Slain), (true, false));
+        assert_eq!(told(orc, SEEKING, Death::OldAge), (false, true));
+        assert_eq!(told(orc, SEEKING, Death::Fire), (false, false));
+        assert_eq!(told(orc, SEEKING - 1, Death::Slain), (false, false));
+        assert_eq!(told(orc, SEEKING - 1, Death::OldAge), (false, false));
+        assert_eq!(told(crate::Folk::Men, 69, Death::Slain), (false, false));
+    }
+
+    #[test]
+    fn an_old_orc_citizen_rarely_dies_of_age_in_the_colony() {
+        let run = |folk, age| {
+            let mut w = scene(12, 0);
+            let ids: Vec<_> = w.citizens.iter().map(|(_, c)| c.person.unwrap()).collect();
+            for &p in &ids {
+                aged(&mut w, p, folk, age);
+            }
+            for day in 0..240u64 {
+                w.tick = 1 + day * crate::DAY_TICKS;
+                w.pass_day();
+            }
+            ids.iter().filter(|&&p| !w.people.get(p).alive()).count()
+        };
+        let men = run(crate::Folk::Men, 80);
+        assert!(men >= 8, "{men} of 12 men of eighty died");
+        let orcs = run(crate::Folk::Orc, 56);
+        assert!(orcs <= 5, "{orcs} of 12 old orcs died in bed");
+    }
+
+    #[test]
+    fn a_town_has_only_its_own_old_orcs_who_are_not_its_ruler() {
+        let mut w = scene(0, 0);
+        let from = populous_town_of(&w);
+        let adults = w.people.adults_at(Home::Town(from));
+        let ruler = w.world_map.factions
+            [usize::from(w.world_map.settlements[usize::from(from)].faction)]
+        .ruler;
+        let others: Vec<_> = adults
+            .iter()
+            .copied()
+            .filter(|&p| Some(p) != ruler)
+            .collect();
+        let (old, young) = (others[0], others[1]);
+        aged(&mut w, old, crate::Folk::Orc, 55);
+        aged(&mut w, young, crate::Folk::Orc, SEEKING - 1);
+        let other = (1..w.world_map.settlements.len() as crate::SettlementId)
+            .find(|&t| t != from && !w.people.adults_at(Home::Town(t)).is_empty())
+            .expect("another town");
+        let stranger = w.people.adults_at(Home::Town(other))[0];
+        aged(&mut w, stranger, crate::Folk::Orc, 55);
+        if let Some(r) = ruler {
+            aged(&mut w, r, crate::Folk::Orc, 55);
+        }
+        let home = w.old_orcs_at(from);
+        assert!(home.contains(&old));
+        assert!(!home.contains(&young) && !home.contains(&stranger));
+        assert!(ruler.is_none_or(|r| !home.contains(&r)));
+        let other_orcs = w.old_orcs_at(other);
+        assert!(other_orcs.contains(&stranger) && !other_orcs.contains(&old));
+    }
+
+    #[test]
+    fn a_band_is_never_larger_than_asked_for_however_many_old_orcs_there_are() {
+        let mut w = scene(0, 0);
+        let from = populous_town_of(&w);
+        let adults = w.people.adults_at(Home::Town(from));
+        for &p in &adults[..4] {
+            aged(&mut w, p, crate::Folk::Orc, 55);
+        }
+        assert!(w.send_band(from, adults, 2));
+        assert_eq!(w.world_map.parties.last().unwrap().members.len(), 2);
+    }
+
+    #[test]
+    fn an_old_orc_raider_on_loot_does_not_take_it_and_others_do() {
+        let carried = |folk| {
+            let mut w = scene(0, 1);
+            let rid = w.raiders.id_at(0).unwrap();
+            let person = w.raiders.get(rid).unwrap().person;
+            aged(&mut w, person, folk, SEEKING);
+            let at = Pos::new(M, M + 3, Z);
+            w.raiders.get_mut(rid).unwrap().pos = at;
+            w.submit(Command::AddGoods {
+                at,
+                material: material::FOOD,
+                amount: 100,
+            });
+            w.step();
+            w.raiders.get_mut(rid).unwrap().pos = at;
+            for _ in 0..RAIDER_THINK {
+                w.tick += 1;
+                w.raiders_decide();
+            }
+            w.raiders.iter().next().and_then(|(_, r)| r.loot).is_some()
+        };
+        assert!(carried(crate::Folk::Men));
+        assert!(!carried(crate::Folk::Orc));
+    }
+
+    #[test]
+    fn an_old_orc_raider_goes_for_the_colonists_and_not_the_ring() {
+        let goal = |folk| {
+            let mut w = scene(1, 1);
+            let rid = w.raiders.id_at(0).unwrap();
+            let person = w.raiders.get(rid).unwrap().person;
+            aged(&mut w, person, folk, SEEKING);
+            let ring = Pos::new(M + 3, M, Z);
+            assert!(w.place_the_one(ring).is_some());
+            let realm = w.world_map.settlements[1].faction;
+            w.ring_word.told.push(realm);
+            w.ring_word.refused.push(realm);
+            assert_eq!(w.raider_ring_goal(rid).map(|g| g.0), Some(ring));
+            w.raiders.get_mut(rid).unwrap().pos = Pos::new(M, M, Z);
+            w.pick_target(rid);
+            (w.raiders.get(rid).unwrap().path.first().copied(), ring)
+        };
+        let (path, ring) = goal(crate::Folk::Men);
+        assert_eq!(path, Some(ring));
+        let (path, ring) = goal(crate::Folk::Orc);
+        assert_ne!(path, Some(ring));
     }
 }

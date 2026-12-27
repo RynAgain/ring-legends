@@ -345,6 +345,16 @@ pub enum Happened {
         fallen: u16,
         ruler_slain: Option<PersonId>,
     },
+    /// An old orc went to seek death in battle and found it, against the
+    /// host of a realm or, with no realm, at the colony.
+    SoughtDeath {
+        person: PersonId,
+        against: Option<FactionId>,
+    },
+    /// An old orc who sought death in battle died in bed instead.
+    DeniedDeath {
+        person: PersonId,
+    },
     PeaceMade {
         a: FactionId,
         b: FactionId,
@@ -717,6 +727,8 @@ impl Happened {
                 ruler_slain,
                 ..
             } => place(attacker) || place(defender) || ruler_slain.is_some_and(person),
+            Happened::SoughtDeath { person: p, against } => person(p) || against.is_some_and(realm),
+            Happened::DeniedDeath { person: p } => person(p),
             Happened::PeaceMade { a, b } => realm(a) || realm(b),
             Happened::Ruined { place: p, by } => place(p) || realm(by),
             Happened::Reclaimed {
@@ -921,6 +933,11 @@ impl Happened {
                 .into_iter()
                 .chain(ruler_slain.map(Person))
                 .collect(),
+            Happened::SoughtDeath { person, against } => [Person(person)]
+                .into_iter()
+                .chain(against.map(Realm))
+                .collect(),
+            Happened::DeniedDeath { person } => vec![Person(person)],
             Happened::PeaceMade { a, b } => vec![Realm(a), Realm(b)],
             Happened::Ruined { place, by } => vec![Place(place), Realm(by)],
             Happened::Reclaimed { place, by, realm } => {
@@ -1732,6 +1749,28 @@ impl Entry {
                         .text("."),
                     None => line.text("."),
                 }
+            }
+            Happened::SoughtDeath { person, against } => {
+                let line = line
+                    .person(names, person, None)
+                    .text(", old and grey, went to seek death in battle");
+                match against {
+                    Some(realm) => line
+                        .text("against the host of the")
+                        .realm(names, realm)
+                        .text("and found it."),
+                    None => line.text("at the colony and found it."),
+                }
+            }
+            Happened::DeniedDeath { person } => {
+                let his = if names.person(person).sex == Sex::Male {
+                    "his"
+                } else {
+                    "her"
+                };
+                line.person(names, person, None).text(format!(
+                    ", old and grey, was denied {his} death in battle and died in bed."
+                ))
             }
             Happened::PeaceMade { a, b } => line
                 .text("The")

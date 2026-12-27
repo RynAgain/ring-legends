@@ -5,7 +5,7 @@
 //! the days of the year.
 
 use super::{Arms, Body, Bonds, Citizen, CitizenId, Expecting, Feelings, Revelry, World};
-use crate::people::PAIRING_CHANCE;
+use crate::people::{DENIED_SHARE, PAIRING_CHANCE};
 use crate::{
     Allegiance, DAYS_PER_YEAR, Death, Event, Home, Labors, LifeStage, MaterialId, Needs,
     PREGNANCY_TICKS, PersonId, Pos, Rng, SEASON_TICKS, YEAR_TICKS,
@@ -220,7 +220,12 @@ impl World {
         let mut dying = Vec::new();
         for (id, c) in self.citizens.iter() {
             let Some(person) = c.person else { continue };
-            let odds = self.people.age_death_odds_of(person)
+            let denied = if self.person_seeks(person) {
+                DENIED_SHARE
+            } else {
+                1.0
+            };
+            let odds = self.people.age_death_odds_of(person) * denied
                 / if c.ring_mark.keeps_alive() { 1.5 } else { 1.0 };
             if odds > 0.0 && rng.chance(odds / DAYS_PER_YEAR as f32) {
                 dying.push(id);

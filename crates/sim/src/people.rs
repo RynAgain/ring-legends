@@ -94,6 +94,12 @@ const EARLY_DEATH: f32 = 0.004;
 /// Yearly odds of dying of age rise by this much each year past old age,
 /// for men; other folk stretch the curve over their own old age.
 const AGE_DEATH_STEP: f32 = 0.05;
+/// An orc seeks death in battle from this share of its old age (nine
+/// tenths), which is its life span in the table of 12.
+const SEEKS_DEATH_SHARE: (i32, i32) = (9, 10);
+/// An orc who seeks a death in battle dies of age or illness at this
+/// share of the usual odds: it is denied its death in bed only rarely.
+pub const DENIED_SHARE: f32 = 0.2;
 /// Men's old age, the yardstick the other folk's curves are stretched by.
 const MEN_OLD_AGE: i32 = 70;
 /// Men's adult age, the yardstick for the ages of childhood.
@@ -159,6 +165,12 @@ impl Folk {
             Self::Goblin => 40,
             _ => MEN_OLD_AGE,
         }
+    }
+
+    /// Whether a person of this folk and age seeks a death in battle: only
+    /// orcs, from nine tenths of their old age.
+    pub fn seeks_death(self, age: i32) -> bool {
+        self == Self::Orc && age * SEEKS_DEATH_SHARE.1 >= self.old_age() * SEEKS_DEATH_SHARE.0
     }
 
     /// A men's age of childhood stretched to this folk's years, in
@@ -423,6 +435,11 @@ impl Person {
         year - self.born
     }
 
+    /// Whether they are an old orc, seeking a death in battle.
+    pub fn seeks_death(&self, year: i32) -> bool {
+        !self.demon && self.folk.seeks_death(self.age(year))
+    }
+
     pub fn stage(&self, year: i32) -> LifeStage {
         match self.age(year) {
             ..1 => LifeStage::Baby,
@@ -545,6 +562,16 @@ impl Register {
     }
 
     #[cfg(test)]
+    pub(crate) fn set_age(&mut self, id: PersonId, age: i32) {
+        self.people[id as usize].born = self.year - age;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_folk(&mut self, id: PersonId, folk: Folk) {
+        self.people[id as usize].folk = folk;
+    }
+
+    #[cfg(test)]
     pub(crate) fn of_people(people: Vec<Person>) -> Register {
         Register {
             kids: vec![0; people.len()],
@@ -630,6 +657,8 @@ impl Register {
             } else {
                 0.0
             };
+            let seeker = p.seeks_death(year) && !rulers.contains(&id);
+            let odds = if seeker { odds * DENIED_SHARE } else { odds };
             if rng.chance(odds) {
                 self.die(
                     id,
@@ -639,6 +668,10 @@ impl Register {
                         DeathCause::Illness
                     },
                 );
+                if seeker {
+                    self.history
+                        .push(year, Happened::DeniedDeath { person: id });
+                }
             }
         }
         let single: Vec<PersonId> = self
@@ -2255,6 +2288,93 @@ mod tests {
         assert!(close(Folk::Men.early_death_odds(), 0.004));
         assert!(close(Folk::Elf.early_death_odds(), 0.004 * 70.0 / 600.0));
         assert!(close(Folk::Goblin.early_death_odds(), 0.004 * 70.0 / 40.0));
+    }
+
+    #[test]
+    fn only_orcs_seek_death_and_only_from_nine_tenths_of_their_old_age() {
+        assert_eq!(Folk::Orc.old_age(), 50);
+        assert!(!Folk::Orc.seeks_death(44));
+        assert!(Folk::Orc.seeks_death(45));
+        assert!(Folk::Orc.seeks_death(46));
+        assert!(Folk::Orc.seeks_death(90));
+        for folk in FOLKS.into_iter().filter(|&f| f != Folk::Orc) {
+            let ninetenths = (folk.old_age() * 9 + 9) / 10;
+            assert!(!folk.seeks_death(ninetenths), "{folk:?}");
+            assert!(!folk.seeks_death(folk.old_age() * 3), "{folk:?}");
+        }
+        let mut orc = born_at(Folk::Orc, -45);
+        assert!(orc.seeks_death(0));
+        assert!(!born_at(Folk::Orc, -44).seeks_death(0));
+        orc.demon = true;
+        assert!(!orc.seeks_death(0));
+    }
+
+    fn old_orcs(count: usize, age: i32) -> Register {
+        let mut r = Register::of_people((0..count).map(|_| born_at(Folk::Orc, -age)).collect());
+        r.year = 0;
+        r
+    }
+
+    #[test]
+    fn an_old_orc_rarely_dies_in_bed_and_the_history_says_it_was_denied() {
+        let mut r = old_orcs(1000, 55);
+        r.pass_year(&mut Rng::mixed(3), &[], &[]);
+        let dead: Vec<PersonId> = (0..1000).filter(|&id| !r.get(id).alive()).collect();
+        let odds = Folk::Orc.age_death_odds(56);
+        assert!(odds > 0.4, "{odds}");
+        assert!(
+            (50..130).contains(&dead.len()),
+            "denied share, not the usual {odds}: {}",
+            dead.len()
+        );
+        let told = (r.history.entries().iter())
+            .filter(|e| matches!(e.what, Happened::DeniedDeath { .. }))
+            .count();
+        assert_eq!(told, dead.len());
+        assert!(
+            dead.iter()
+                .all(|&id| r.get(id).cause == Some(DeathCause::OldAge))
+        );
+    }
+
+    #[test]
+    fn an_orc_under_nine_tenths_or_of_another_folk_dies_as_usual() {
+        let mut young = old_orcs(1000, 43);
+        young.pass_year(&mut Rng::mixed(3), &[], &[]);
+        assert!(
+            young
+                .history
+                .entries()
+                .iter()
+                .all(|e| !matches!(e.what, Happened::DeniedDeath { .. }))
+        );
+        let mut men = Register::of_people((0..200).map(|_| born_at(Folk::Men, -100)).collect());
+        men.year = 0;
+        men.pass_year(&mut Rng::mixed(3), &[], &[]);
+        assert!(
+            (0..200).all(|id| !men.get(id).alive()),
+            "men past 100 all die"
+        );
+        assert!(
+            men.history
+                .entries()
+                .iter()
+                .all(|e| !matches!(e.what, Happened::DeniedDeath { .. }))
+        );
+    }
+
+    #[test]
+    fn an_orc_ruler_is_not_told_of_as_denied() {
+        let mut r = old_orcs(300, 60);
+        let rulers: Vec<PersonId> = (0..300).collect();
+        r.pass_year(&mut Rng::mixed(5), &[], &rulers);
+        assert!((0..300).any(|id| !r.get(id).alive()));
+        assert!(
+            r.history
+                .entries()
+                .iter()
+                .all(|e| !matches!(e.what, Happened::DeniedDeath { .. }))
+        );
     }
 
     #[test]

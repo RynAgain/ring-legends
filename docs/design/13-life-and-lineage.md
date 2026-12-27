@@ -34,6 +34,8 @@ Ages come from the people's lifespan in 12 (men: adult at 16, old at 70).
 | Adult | 16 to 70 | Everything citizens do now |
 | Elder | 70 on | Works slower (built with skills: 25% longer at 70, up to 60% longer). Each year past old age a rising chance of dying of age |
 
+Orcs past 90% of their old age are different: see 12, old orcs seek a death in battle. They die in bed rarely (20% of the usual odds), and the history says it when one does.
+
 Founders and settlers are adults. A reclaim party can bring a family.
 
 ## No child deaths

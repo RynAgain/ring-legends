@@ -307,6 +307,12 @@ impl World {
         }
         let mut rng = Rng::mixed(self.tick ^ RAID_SALT ^ u64::from(from));
         let mut band = Vec::with_capacity(size);
+        for p in self.old_orcs_at(from) {
+            if band.len() < size {
+                adults.retain(|&a| a != p);
+                band.push(p);
+            }
+        }
         while band.len() < size {
             band.push(adults.swap_remove(rng.range_i32(0, adults.len() as i32) as usize));
         }
@@ -317,6 +323,23 @@ impl World {
             self.note_raid(&party);
         }
         true
+    }
+
+    /// Old orcs living at `from`, fit or not for work: they ride with any
+    /// band the town sends, to seek a death in battle.
+    pub(super) fn old_orcs_at(&self, from: SettlementId) -> Vec<PersonId> {
+        let year = self.people.year;
+        let ruler = self.world_map.factions
+            [usize::from(self.world_map.settlements[usize::from(from)].faction)]
+        .ruler;
+        self.people
+            .living()
+            .into_iter()
+            .filter(|&p| {
+                let who = self.people.get(p);
+                who.home == Home::Town(from) && who.seeks_death(year) && Some(p) != ruler
+            })
+            .collect()
     }
 
     /// Tells the colony of a raid that has just come within sight.
