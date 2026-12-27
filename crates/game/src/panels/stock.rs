@@ -58,6 +58,7 @@ pub(crate) const LEDGER: &[(&str, Goods)] = &[
         &[
             ("Wood", &[material::WOOD]),
             ("Planks", &[material::PLANKS]),
+            ("Medicine", &[material::MEDICINE]),
             ("Blocks", &[material::BLOCK]),
             ("Metal", &[material::METAL]),
             (

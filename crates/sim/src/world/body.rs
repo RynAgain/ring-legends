@@ -10,9 +10,15 @@
 //! A hurt citizen who needs care walks to a free bed in a hospital zone.
 //! A citizen marked as a doctor goes to the nearest patient who is not yet
 //! treated and tends them where they lie.
+//!
+//! The rot is the other thing a doctor treats: a citizen whose corruption
+//! has reached [`CORRUPTED_AT`] is sick, except the undead, who only rot
+//! away. The sick go to hospital beds like the hurt. Each treatment eases
+//! their corruption, by [`MEDICINE_EASE`] and one unit of medicine from
+//! the stores, or by [`BARE_EASE`] when there is none.
 
-use super::{CitizenId, Furniture, HEALTH, HURT_AT, World, ZoneKind};
-use crate::{Death, Labors, Pos, Rng};
+use super::{CORRUPTED_AT, Citizen, CitizenId, Furniture, HEALTH, HURT_AT, World, ZoneKind};
+use crate::{Death, Labors, Pos, Rng, material};
 
 /// The worst an injury gets.
 pub const MAX_SEVERITY: u8 = 5;
@@ -26,6 +32,10 @@ pub const BLEED_PERIOD: u64 = 250;
 const CLOT_CHANCE: f32 = 0.5;
 /// Ticks a doctor takes to treat a patient.
 pub const TREAT_TICKS: u8 = 20;
+/// Corruption a treatment takes off the sick with a unit of medicine.
+pub const MEDICINE_EASE: u8 = 10;
+/// Corruption a treatment takes off the sick with no medicine to give.
+pub const BARE_EASE: u8 = 2;
 /// Days an injury takes to mend a point: untreated, treated, and treated
 /// in a hospital bed.
 const MEND_DAYS: [u8; 3] = [3, 2, 1];
@@ -334,6 +344,23 @@ pub(super) fn random_hit(rng: &mut Rng) -> (BodyPart, Wound) {
     (part, wound)
 }
 
+impl Citizen {
+    /// Sick with the rot: corrupted past [`CORRUPTED_AT`], and not undead.
+    pub fn sick(&self) -> bool {
+        self.corruption >= CORRUPTED_AT && self.curse.is_none_or(|k| k.kind.lifts())
+    }
+
+    /// Wants a hospital bed: hurt enough, or sick.
+    pub fn needs_care(&self) -> bool {
+        self.body.needs_care() || self.sick()
+    }
+
+    /// Wants a doctor: an untreated injury, or sick.
+    pub fn needs_doctor(&self) -> bool {
+        self.body.needs_doctor() || self.sick()
+    }
+}
+
 impl World {
     /// Hurts a citizen by `damage` on a random part, and kills them if
     /// that is the end of them. Returns whether they died.
@@ -379,6 +406,15 @@ impl World {
     /// Whether a doctor is among the citizens.
     pub fn has_doctor(&self) -> bool {
         self.citizens.iter().any(|(_, c)| c.doctor)
+    }
+
+    /// Units of medicine in the stores that no hauler has claimed.
+    pub fn medicine_units(&self) -> u32 {
+        self.piles
+            .values()
+            .filter(|p| p.material == material::MEDICINE)
+            .map(|p| u32::from(p.amount.saturating_sub(p.reserved)))
+            .sum()
     }
 
     /// Whether a hospital has a bed.
@@ -478,7 +514,7 @@ impl World {
         if !self
             .citizens
             .iter()
-            .any(|(_, c)| c.care.is_none() && c.errand.is_none() && c.body.needs_care())
+            .any(|(_, c)| c.care.is_none() && c.errand.is_none() && c.needs_care())
         {
             return;
         }
@@ -496,7 +532,7 @@ impl World {
                 continue;
             };
             let c = self.citizens.get(cid).expect("live");
-            if c.care.is_some() || c.errand.is_some() || !c.body.needs_care() {
+            if c.care.is_some() || c.errand.is_some() || !c.needs_care() {
                 continue;
             }
             let start = c.pos;
@@ -552,7 +588,7 @@ impl World {
             for (id, c) in self.citizens.iter() {
                 if id != doc
                     && !claimed.contains(&id)
-                    && c.body.needs_doctor()
+                    && c.needs_doctor()
                     && self.connected(start, c.pos)
                 {
                     waiting.entry(c.pos).or_insert(id);
@@ -588,14 +624,14 @@ impl World {
         let (at, care) = (c.pos, c.care.expect("called for care"));
         match care {
             Care::Patient { bed } => {
-                if at != bed || !c.body.needs_care() {
+                if at != bed || !c.needs_care() {
                     self.drop_care(cid);
                 } else if c.body.is_bleeding() {
                     self.citizens.get_mut(cid).expect("live").body.first_aid();
                 }
             }
             Care::Doctor { patient, left } => {
-                let Some(p) = self.citizens.get(patient).filter(|p| p.body.needs_doctor()) else {
+                let Some(p) = self.citizens.get(patient).filter(|p| p.needs_doctor()) else {
                     self.drop_care(cid);
                     return;
                 };
@@ -609,10 +645,28 @@ impl World {
                         left: left - 1,
                     });
                 } else {
-                    self.citizens.get_mut(patient).expect("live").body.treat();
+                    self.treat_patient(patient);
                     self.drop_care(cid);
                 }
             }
+        }
+    }
+
+    /// A doctor's treatment: injuries are bound, and the sick take medicine
+    /// from the stores when there is some.
+    fn treat_patient(&mut self, patient: CitizenId) {
+        let sick = self.citizens.get(patient).expect("live").sick();
+        let ease = if sick && self.medicine_units() > 0 {
+            self.take_goods(material::MEDICINE, 1);
+            self.goods_version += 1;
+            MEDICINE_EASE
+        } else {
+            BARE_EASE
+        };
+        let p = self.citizens.get_mut(patient).expect("live");
+        p.body.treat();
+        if sick {
+            p.corruption = p.corruption.saturating_sub(ease);
         }
     }
 
@@ -1607,5 +1661,275 @@ mod tests {
             injuries: vec![injury(0), injury(2)],
         };
         assert_eq!(body.hash_word(), 32784);
+    }
+
+    fn rot(w: &mut World, id: CitizenId, corruption: u8) {
+        w.citizens.get_mut(id).unwrap().corruption = corruption;
+    }
+
+    fn medicine(w: &mut World, at_x: i32, amount: u16) {
+        w.submit(Command::AddGoods {
+            at: at(at_x),
+            material: material::MEDICINE,
+            amount,
+        });
+        w.apply_pending();
+    }
+
+    fn corruption(w: &World, id: CitizenId) -> u8 {
+        w.citizens.get(id).unwrap().corruption
+    }
+
+    #[test]
+    fn the_rot_is_sickness_from_the_sickened_mark_but_not_for_the_undead() {
+        let mut w = ward(&[3, 4, 5]);
+        let [a, b, c] = [ids(&w)[0], ids(&w)[1], ids(&w)[2]];
+        rot(&mut w, a, CORRUPTED_AT - 1);
+        rot(&mut w, b, CORRUPTED_AT);
+        let sick = |w: &World, id| w.citizens.get(id).unwrap().sick();
+        assert!(!sick(&w, a));
+        assert!(sick(&w, b));
+        let curse = |kind| crate::Curse {
+            kind,
+            days: 0,
+            cure: 0,
+            raised_from: None,
+        };
+        w.citizens.get_mut(b).unwrap().curse = Some(curse(crate::CurseKind::Vampire));
+        assert!(sick(&w, b), "a curse that Wardings lift can be nursed");
+        w.citizens.get_mut(b).unwrap().curse = Some(curse(crate::CurseKind::Undead));
+        assert!(!sick(&w, b), "the undead only rot away");
+        rot(&mut w, c, 90);
+        let c = w.citizens.get(c).unwrap();
+        assert!(c.needs_care() && c.needs_doctor());
+        let b = w.citizens.get(b).unwrap();
+        assert!(!b.needs_care() && !b.needs_doctor());
+    }
+
+    #[test]
+    fn a_sick_citizen_walks_to_a_hospital_bed_and_stays_while_sick() {
+        let mut w = ward(&[3, 6]);
+        hospital(&mut w, &[10, 11]);
+        let (sick, well) = (ids(&w)[0], ids(&w)[1]);
+        rot(&mut w, sick, 40);
+        run(&mut w, 200);
+        let c = w.citizens.get(sick).unwrap();
+        assert_eq!(c.pos, at(10), "the sick lie in the hospital bed");
+        assert_eq!(c.care, Some(Care::Patient { bed: at(10) }));
+        assert_eq!(corruption(&w, sick), 40, "no doctor, no cure");
+        let c = w.citizens.get(well).unwrap();
+        assert_eq!(c.care, None);
+        assert!(c.pos != at(10) && c.pos != at(11), "the well keep out");
+    }
+
+    #[test]
+    fn a_sick_and_a_wounded_citizen_take_a_bed_each() {
+        let mut w = ward(&[3, 4]);
+        hospital(&mut w, &[10, 11]);
+        let (sick, wounded) = (ids(&w)[0], ids(&w)[1]);
+        rot(&mut w, sick, 40);
+        hurt(&mut w, wounded, BodyPart::Leg, Wound::Break, 3);
+        run(&mut w, 200);
+        let mut beds: Vec<Pos> = [sick, wounded]
+            .iter()
+            .map(|&id| match w.citizens.get(id).unwrap().care {
+                Some(Care::Patient { bed }) => bed,
+                other => panic!("not lying in a bed: {other:?}"),
+            })
+            .collect();
+        beds.sort();
+        assert_eq!(beds, [at(10), at(11)]);
+    }
+
+    #[test]
+    fn a_doctor_treats_the_sick_with_medicine_and_the_stock_goes_down() {
+        let mut w = ward(&[3, 6]);
+        hospital(&mut w, &[10, 11]);
+        medicine(&mut w, 13, 5);
+        let (doc, sick) = (ids(&w)[0], ids(&w)[1]);
+        doctor(&mut w, doc, true);
+        rot(&mut w, sick, 40);
+        assert_eq!(w.medicine_units(), 5);
+        for _ in 0..400 {
+            w.step();
+            if corruption(&w, sick) < 40 {
+                break;
+            }
+        }
+        assert_eq!(corruption(&w, sick), 40 - MEDICINE_EASE);
+        assert_eq!(w.medicine_units(), 4, "one unit is used up");
+        run(&mut w, 400);
+        assert_eq!(corruption(&w, sick), 40 - 2 * MEDICINE_EASE);
+        assert_eq!(w.medicine_units(), 3);
+    }
+
+    #[test]
+    fn a_cured_patient_leaves_the_bed_and_the_doctor_leaves_them() {
+        let mut w = ward(&[3, 6]);
+        hospital(&mut w, &[10]);
+        medicine(&mut w, 13, 5);
+        let (doc, sick) = (ids(&w)[0], ids(&w)[1]);
+        doctor(&mut w, doc, true);
+        rot(&mut w, sick, CORRUPTED_AT + MEDICINE_EASE - 1);
+        run(&mut w, 600);
+        let c = w.citizens.get(sick).unwrap();
+        assert_eq!(c.corruption, CORRUPTED_AT - 1);
+        assert_eq!(c.care, None);
+        assert_eq!(w.citizens.get(doc).unwrap().care, None);
+        assert_eq!(w.medicine_units(), 4, "only the one dose");
+    }
+
+    #[test]
+    fn with_no_medicine_a_doctor_still_treats_but_eases_less() {
+        let mut w = ward(&[3, 6]);
+        hospital(&mut w, &[10]);
+        let (doc, sick) = (ids(&w)[0], ids(&w)[1]);
+        doctor(&mut w, doc, true);
+        rot(&mut w, sick, 40);
+        for _ in 0..400 {
+            w.step();
+            if corruption(&w, sick) < 40 {
+                break;
+            }
+        }
+        assert_eq!(corruption(&w, sick), 38);
+        assert_eq!(w.medicine_units(), 0);
+    }
+
+    #[test]
+    fn medicine_that_a_hauler_has_claimed_is_not_given() {
+        let mut w = ward(&[3]);
+        medicine(&mut w, 13, 3);
+        medicine(&mut w, 12, 2);
+        assert_eq!(w.medicine_units(), 5, "food and drink are not medicine");
+        w.piles.get_mut(&at(13)).unwrap().reserved = 2;
+        assert_eq!(w.medicine_units(), 3);
+        w.piles.get_mut(&at(13)).unwrap().reserved = 3;
+        assert_eq!(w.medicine_units(), 2);
+    }
+
+    #[test]
+    fn treating_the_hurt_who_are_not_sick_leaves_medicine_and_corruption_alone() {
+        let mut w = ward(&[3, 6]);
+        hospital(&mut w, &[10]);
+        medicine(&mut w, 13, 2);
+        let (doc, wounded) = (ids(&w)[0], ids(&w)[1]);
+        doctor(&mut w, doc, true);
+        rot(&mut w, wounded, CORRUPTED_AT - 1);
+        hurt(&mut w, wounded, BodyPart::Leg, Wound::Break, 3);
+        run(&mut w, 300);
+        let c = w.citizens.get(wounded).unwrap();
+        assert!(c.body.injuries().iter().all(|i| i.treated));
+        assert_eq!(c.corruption, CORRUPTED_AT - 1);
+        assert_eq!(w.medicine_units(), 2);
+    }
+
+    #[test]
+    fn without_a_doctor_nobody_treats_and_with_no_hospital_the_sick_keep_their_bed() {
+        let mut w = ward(&[3]);
+        let id = ids(&w)[0];
+        rot(&mut w, id, 60);
+        w.zones.insert(crate::Zone {
+            kind: ZoneKind::Bedroom,
+            area: Area::single(at(14)),
+            owner: Some(id),
+            locked: false,
+            shared: Vec::new(),
+            filter: None,
+            priority: 0,
+            guild: None,
+        });
+        w.furniture.insert(at(14), Furniture::Bed);
+        medicine(&mut w, 13, 3);
+        let mut path = Vec::new();
+        assert_eq!(w.find_bed(id, at(3), &mut path).0, Some(at(14)));
+        run(&mut w, 300);
+        assert_eq!(w.citizens.get(id).unwrap().care, None, "no hospital bed");
+        assert_eq!(corruption(&w, id), 60);
+        assert_eq!(w.medicine_units(), 3, "no doctor, no medicine used");
+    }
+
+    #[test]
+    fn the_hurt_and_sick_pick_a_hospital_bed_over_a_nearer_bedroom_or_dormitory() {
+        for sick in [true, false] {
+            let mut w = ward(&[3]);
+            let id = ids(&w)[0];
+            if sick {
+                rot(&mut w, id, 50);
+            } else {
+                hurt(&mut w, id, BodyPart::Leg, Wound::Break, 3);
+            }
+            let zone = |kind, x, owner| crate::Zone {
+                kind,
+                area: Area::single(at(x)),
+                owner,
+                locked: false,
+                shared: Vec::new(),
+                filter: None,
+                priority: 0,
+                guild: None,
+            };
+            w.zones.insert(zone(ZoneKind::Bedroom, 5, Some(id)));
+            w.zones.insert(zone(ZoneKind::Dormitory, 4, None));
+            w.zones.insert(zone(ZoneKind::Hospital, 13, None));
+            for x in [4, 5, 13] {
+                w.furniture.insert(at(x), Furniture::Bed);
+            }
+            let mut path = Vec::new();
+            assert_eq!(w.find_bed(id, at(3), &mut path).0, Some(at(13)));
+            w.furniture.remove(&at(13));
+            assert_eq!(w.find_bed(id, at(3), &mut path).0, Some(at(5)), "own room");
+            w.zones.get_mut(w.zone_at(at(5)).unwrap().0).unwrap().owner = None;
+            assert_eq!(w.find_bed(id, at(3), &mut path).0, Some(at(4)), "dormitory");
+        }
+    }
+
+    #[test]
+    fn the_well_and_the_slightly_corrupt_never_take_a_hospital_bed() {
+        let mut w = ward(&[3, 4]);
+        hospital(&mut w, &[9]);
+        let (a, b) = (ids(&w)[0], ids(&w)[1]);
+        rot(&mut w, b, CORRUPTED_AT - 1);
+        let mut path = Vec::new();
+        for id in [a, b] {
+            assert_eq!(w.find_bed(id, at(3), &mut path).0, None);
+        }
+        run(&mut w, 100);
+        assert!(
+            ids(&w)
+                .iter()
+                .all(|&id| w.citizens.get(id).unwrap().care.is_none())
+        );
+    }
+
+    #[test]
+    fn a_medicine_stock_is_a_material_the_kitchen_makes() {
+        let kitchen = crate::WorkshopKind::Kitchen;
+        let makes: Vec<_> = kitchen
+            .recipes()
+            .iter()
+            .filter(|r| r.stock() == crate::Stock::Bulk(material::MEDICINE))
+            .map(|r| (r.input, r.cost, r.makes()))
+            .collect();
+        assert_eq!(makes, [(material::BERRIES, 3, 1), (material::DIMCAP, 3, 1)]);
+    }
+
+    #[test]
+    fn a_dose_of_medicine_is_taken_once_and_marks_the_goods_changed() {
+        let mut w = ward(&[3]);
+        let id = ids(&w)[0];
+        medicine(&mut w, 13, 1);
+        rot(&mut w, id, 50);
+        let before = w.goods_version();
+        w.treat_patient(id);
+        assert_eq!(corruption(&w, id), 50 - MEDICINE_EASE);
+        assert_eq!(w.medicine_units(), 0);
+        assert_eq!(w.goods_version(), before + 1);
+        w.treat_patient(id);
+        assert_eq!(corruption(&w, id), 50 - MEDICINE_EASE - BARE_EASE);
+        assert_eq!(w.goods_version(), before + 1, "nothing taken with none");
+        rot(&mut w, id, 1);
+        w.treat_patient(id);
+        assert_eq!(corruption(&w, id), 1, "the well are not eased");
     }
 }

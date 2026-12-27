@@ -149,7 +149,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
-| Body parts, tissues, layered wounds, pain, bleeding | Match | M3 | Readable paper-doll. A bleeding cut worsens a point at most once a day and clots half the time; lying in a hospital bed stops it, and a doctor's binding speeds mending |
+| Body parts, tissues, layered wounds, pain, bleeding | Match | M3 | Readable paper-doll. A bleeding cut worsens a point at most once a day and clots half the time; lying in a hospital bed stops it, and a doctor's binding speeds mending. Sick citizens (the rot, corruption 30 or more) use the same hospital beds and doctors, and a treatment eases corruption, more with medicine from the kitchen |
 | Hospitals, diagnosis, surgery, setting bones, sutures, crutches, traction | Started | M3 | Nothing is treated before diagnosis, so a missing diagnoser raises an alert. Treatments have dependencies (casts need water and a bucket) |
 | Hospital supplies (thread, cloth, splints, crutches, plaster, soap) | Improve | M3 | A supply panel with minimum targets kept by standing orders |
 | Rescuing the wounded to a hospital or the nearest free bed | Match (built) | M3 | Hospital beds are for patients only |

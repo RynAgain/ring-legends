@@ -140,6 +140,7 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::LEATHER => [158, 104, 62],
         material::PAPER => [236, 232, 214],
         material::FLOUR => [240, 232, 208],
+        material::MEDICINE => [120, 190, 140],
         material::PLANKS => [196, 150, 92],
         material::PARCHMENT => [214, 190, 140],
         material::INK => [36, 34, 60],

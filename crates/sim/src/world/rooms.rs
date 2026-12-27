@@ -474,7 +474,10 @@ impl World {
             .filter_map(|(_, c)| c.errand.filter(|e| e.need == Need::Sleep))
             .map(|e| e.at)
             .collect();
-        let hurt = self.citizens.get(cid).is_some_and(|c| c.body.needs_care());
+        let hurt = self
+            .citizens
+            .get(cid)
+            .is_some_and(super::Citizen::needs_care);
         let mut beds: BTreeMap<Pos, u8> = BTreeMap::new();
         let mut occupied = false;
         for (&p, _) in self.furniture.iter().filter(|(_, f)| **f == Furniture::Bed) {
@@ -484,8 +487,8 @@ impl World {
             let rank = match zone.kind {
                 ZoneKind::Hospital if hurt => 0,
                 ZoneKind::Hospital => continue,
-                ZoneKind::Bedroom if zone.houses(cid) => 0,
-                ZoneKind::Dormitory => 1,
+                ZoneKind::Bedroom if zone.houses(cid) => 1,
+                ZoneKind::Dormitory => 2,
                 ZoneKind::Bedroom
                 | ZoneKind::Pasture
                 | ZoneKind::Temple

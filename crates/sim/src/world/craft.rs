@@ -208,6 +208,8 @@ const KITCHEN: &[Recipe] = &[
     Recipe::bulk(material::BERRIES, 3, 50, material::MEAL, 2),
     Recipe::bulk(material::APPLES, 3, 50, material::MEAL, 2),
     Recipe::bulk(material::PEARS, 3, 50, material::MEAL, 2),
+    Recipe::bulk(material::BERRIES, 3, 60, material::MEDICINE, 1),
+    Recipe::bulk(material::DIMCAP, 3, 60, material::MEDICINE, 1),
 ];
 const MECHANIC: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 70, ItemKind::Mechanism),

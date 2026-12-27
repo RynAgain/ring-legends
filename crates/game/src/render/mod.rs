@@ -279,6 +279,7 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::LEATHER => "leather",
         material::PAPER => "paper",
         material::FLOUR => "flour",
+        material::MEDICINE => "medicine",
         material::PLANKS => "planks",
         material::PARCHMENT => "parchment",
         material::INK => "ink",

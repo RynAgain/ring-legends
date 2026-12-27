@@ -425,9 +425,12 @@ fn goods_shape(material: MaterialId) -> &'static Shape {
     match material {
         material::WOOD => &LOG,
         material::PLANKS => &PLANK,
-        material::DRINK | material::BREW | material::MILK | material::INK | material::WATER => {
-            &DROP
-        }
+        material::DRINK
+        | material::BREW
+        | material::MEDICINE
+        | material::MILK
+        | material::INK
+        | material::WATER => &DROP,
         material::FLOUR | material::HAY | material::SUNROOT_SEED | material::DIMCAP_SEED => &SACK,
         material::WOOL
         | material::HIDE

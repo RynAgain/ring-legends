@@ -531,20 +531,29 @@ fn show_line(world: &World, c: &Citizen) -> String {
 }
 
 /// "Hurt: bleeding leg, broken arm", and why no care is coming. Empty for
-/// a whole body.
+/// a whole body that is not sick.
 pub(crate) fn injury_words(world: &World, c: &Citizen) -> String {
-    if c.body.is_whole() {
+    if c.body.is_whole() && !c.sick() {
         return String::new();
     }
     let hurts: Vec<String> = c.body.injuries().iter().map(|i| i.words()).collect();
-    let mut s = format!("Hurt: {}", hurts.join(", "));
     let mut missing = Vec::new();
-    if c.body.needs_doctor() && !world.has_doctor() {
+    if c.needs_doctor() && !world.has_doctor() {
         missing.push("no doctor");
     }
-    if c.body.needs_care() && !world.has_hospital_bed() {
+    if c.needs_care() && !world.has_hospital_bed() {
         missing.push("no hospital bed");
     }
+    care_words(hurts, c.sick(), &missing)
+}
+
+/// "Hurt: ..." or, with no injury, "Sick: the rot", then what is missing.
+fn care_words(mut hurts: Vec<String>, sick: bool, missing: &[&str]) -> String {
+    let head = if hurts.is_empty() { "Sick" } else { "Hurt" };
+    if sick {
+        hurts.push("the rot".to_string());
+    }
+    let mut s = format!("{head}: {}", hurts.join(", "));
     if !missing.is_empty() {
         s += &format!(" ({})", missing.join(", "));
     }
@@ -2016,7 +2025,7 @@ pub(crate) fn combat_log_lines(world: &World, open: bool) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{phrases, water_words};
+    use super::{care_words, phrases, water_words};
     use sim::{Area, Command, Map, Pos, Shape, Tile, World, material};
 
     /// A lake two levels deep at x 0, open ground over a floor elsewhere.
@@ -2061,5 +2070,17 @@ mod tests {
         assert_eq!(phrases("a (x, y), b"), ["A (x, y)", "B"]);
         assert_eq!(phrases("one   two"), ["One", "Two"]);
         assert_eq!(phrases("solo"), ["Solo"]);
+    }
+
+    #[test]
+    fn care_words_name_the_rot_and_what_is_missing() {
+        let cut = vec!["cut leg".to_string()];
+        assert_eq!(care_words(cut.clone(), false, &[]), "Hurt: cut leg");
+        assert_eq!(care_words(cut, true, &[]), "Hurt: cut leg, the rot");
+        assert_eq!(care_words(Vec::new(), true, &[]), "Sick: the rot");
+        assert_eq!(
+            care_words(Vec::new(), true, &["no doctor", "no hospital bed"]),
+            "Sick: the rot (no doctor, no hospital bed)"
+        );
     }
 }

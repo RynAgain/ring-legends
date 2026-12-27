@@ -97,6 +97,8 @@ pub mod material {
     pub const FLOUR: MaterialId = 70;
     /// Sawn from wood at a saw.
     pub const PLANKS: MaterialId = 71;
+    /// Boiled from berries or dimcap in a kitchen; doctors ease the rot with it.
+    pub const MEDICINE: MaterialId = 72;
     // Bars the smelter makes from one kind of ore. METAL is the bar of
     // mixed or unnamed ore.
     pub const COPPER_BAR: MaterialId = 60;
