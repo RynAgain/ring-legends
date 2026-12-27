@@ -30,4 +30,6 @@ exclude_re = [
     "craft.rs:632:67: replace > with >= ",
     # find_bed guard: || vs && only differs when exactly one of furniture and zones is empty; no bed can be in a zone then, so the loop finds none and returns the same (None, false).
     "rooms.rs:463:38: replace \\|\\| with && ",
+    # seekers_fall seed: att << 8 has no bits in the low byte, and realm ids stay below 256 (one per town and warren), so | and ^ of the two agree; past that they would only pick another seed; & is caught.
+    "deeds.rs:745:29: replace \\| with \\^ ",
 ]

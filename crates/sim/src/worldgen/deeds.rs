@@ -2210,6 +2210,27 @@ mod tests {
     }
 
     #[test]
+    fn who_falls_in_a_battle_is_drawn_from_which_realms_fought_it() {
+        let mut atlas = orc_world();
+        let (_, orcs) = orc_realm(&mut atlas, 47, 40);
+        let realms = Realms::of(&mut atlas);
+        let hosts = [orcs, Vec::new()];
+        let fell = |att, def| -> Vec<PersonId> {
+            seekers_fall(&realms, &[], att, def, &hosts)
+                .into_iter()
+                .map(|(p, _)| p)
+                .collect()
+        };
+        let draws = [fell(1, 2), fell(2, 1), fell(1, 3), fell(3, 1)];
+        assert_eq!(draws[0], fell(1, 2), "the same battle, the same fall");
+        for (i, a) in draws.iter().enumerate() {
+            for b in &draws[i + 1..] {
+                assert_ne!(a, b, "another pair of realms draws another fall");
+            }
+        }
+    }
+
+    #[test]
     fn a_war_battle_kills_old_orcs_with_a_battle_cause_and_counts_them_fallen() {
         let mut atlas = orc_world();
         let (realm, orcs) = orc_realm(&mut atlas, 47, 40);

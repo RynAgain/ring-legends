@@ -711,3 +711,63 @@ fn a_realm_page_lists_the_rulers_its_host_killed() {
     }
     assert!(seen > 0);
 }
+
+#[test]
+fn a_seat_won_in_challenge_names_who_was_beaten_and_why_the_old_ruler_stood_down() {
+    let mut a = atlas(7);
+    let year = a.years;
+    let won = |beaten, cause| Happened::Succeeded {
+        realm: 0,
+        old: 1,
+        new: 2,
+        at: 0,
+        cause,
+        beaten,
+    };
+    for beaten in [[Some(3), Some(4)], [Some(3), None]] {
+        a.people.history.push(year, won(beaten, None));
+    }
+    a.people.history.push(year, won([None, None], None));
+    let said: Vec<String> = a
+        .people
+        .history
+        .entries()
+        .iter()
+        .rev()
+        .take(3)
+        .map(|e| plain(&e.sentence(&names(&a))))
+        .collect();
+    for line in &said[1..] {
+        assert!(line.contains("in challenge, defeating"), "{line}");
+        assert!(line.ends_with("grew too old to hold it."), "{line}");
+    }
+    assert!(said[2].contains(" and "), "{}", said[2]);
+    assert!(
+        !said[0].contains("in challenge") && said[0].contains("after the death of"),
+        "{}",
+        said[0]
+    );
+}
+
+#[test]
+fn a_beast_an_old_orc_sought_is_on_the_beast_page_and_on_no_other() {
+    let mut a = atlas(7);
+    let year = a.years;
+    a.people.history.push(
+        year,
+        Happened::SoughtBeast {
+            person: 1,
+            beast: 4,
+        },
+    );
+    let sought = a.people.history.entries().last().unwrap();
+    let page = |who| {
+        a.people
+            .history
+            .about(who, |p| a.settlements[usize::from(p)].faction)
+    };
+    assert!(page(Subject::Beast(4)).contains(&sought));
+    assert!(!page(Subject::Beast(5)).contains(&sought));
+    assert!(page(Subject::Person(1)).contains(&sought));
+    assert!(!page(Subject::Person(2)).contains(&sought));
+}

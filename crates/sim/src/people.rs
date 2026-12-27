@@ -2822,6 +2822,16 @@ mod tests {
     }
 
     #[test]
+    fn might_is_a_fixed_draw_from_the_seed_the_person_and_the_years() {
+        let mut r = field();
+        r.seed = 0x5eed_1234_abcd;
+        let grown: Vec<u32> = (1..15).map(|c| r.might(c)).collect();
+        assert_eq!(grown, [24, 13, 6, 20, 17, 9, 25, 25, 4, 25, 15, 16, 21, 18]);
+        r.set_age(1, 70);
+        assert_eq!(r.might(1), 25, "half of the grown strength");
+    }
+
+    #[test]
     fn the_strongest_adult_of_the_seat_wins_a_challenge_and_the_next_two_lose_to_them() {
         let r = field();
         let order = by_might(&r);
@@ -2968,6 +2978,27 @@ mod tests {
             _ => None,
         });
         assert_eq!(done, Some((0, None)));
+    }
+
+    #[test]
+    fn a_ruler_who_gave_up_the_seat_is_no_longer_counted_and_the_others_still_are() {
+        let mut r = field();
+        let order = by_might(&r);
+        let (top, dead) = (order[0], order[5]);
+        r.set_age(0, 45);
+        r.end(dead, Gone::Died);
+        let mut realms: Vec<_> = [0, dead, top]
+            .into_iter()
+            .map(|ruler| crate::Faction {
+                ruler: Some(ruler),
+                ..orc_realm(&r, SuccessionLaw::Strongest)
+            })
+            .collect();
+        crate::rule::succeed(&mut r, &mut realms);
+        let rulers: Vec<_> = realms.iter().map(|f| f.ruler).collect();
+        assert_eq!(rulers[0], Some(order[1]), "the strongest but a ruler");
+        assert_eq!(rulers[2], Some(top), "a ruler elsewhere keeps the seat");
+        assert!(rulers[1].is_some_and(|x| x != top), "and is not won over");
     }
 
     #[test]

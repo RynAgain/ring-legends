@@ -1900,4 +1900,64 @@ pub(super) mod tests {
         let (path, ring) = goal(crate::Folk::Orc);
         assert_ne!(path, Some(ring));
     }
+
+    #[test]
+    fn raiders_pass_by_goods_that_are_all_spoken_for_or_worth_nothing() {
+        let goal_of = |material, reserved: u16| {
+            let mut w = scene(1, 1);
+            let rid = w.raiders.id_at(0).unwrap();
+            let pile = Pos::new(M + 6, M, Z);
+            w.submit(Command::AddGoods {
+                at: pile,
+                material,
+                amount: 100,
+            });
+            w.step();
+            w.piles.get_mut(&pile).expect("a pile").reserved = reserved;
+            w.raiders.get_mut(rid).unwrap().pos = Pos::new(M, M, Z);
+            w.pick_target(rid);
+            (w.raiders.get(rid).unwrap().path.first().copied(), pile)
+        };
+        let (goal, pile) = goal_of(material::FOOD, 0);
+        assert_eq!(goal, Some(pile), "free goods of value draw them");
+        let (goal, pile) = goal_of(material::FOOD, 100);
+        assert!(goal.is_some_and(|g| g != pile), "all reserved: {goal:?}");
+        let (goal, pile) = goal_of(material::SOIL, 0);
+        assert!(goal.is_some_and(|g| g != pile), "worth nothing: {goal:?}");
+    }
+
+    #[test]
+    fn an_old_orc_raider_with_a_path_keeps_it_and_one_without_picks_a_target() {
+        let path_after = |path: Vec<Pos>| {
+            let mut w = scene(1, 1);
+            let rid = w.raiders.id_at(0).unwrap();
+            let person = w.raiders.get(rid).unwrap().person;
+            aged(&mut w, person, crate::Folk::Orc, SEEKING);
+            w.raiders.get_mut(rid).unwrap().path = path;
+            for _ in 0..RAIDER_THINK {
+                w.tick += 1;
+                w.raiders_decide();
+            }
+            w.raiders.get(rid).unwrap().path.clone()
+        };
+        let held = vec![Pos::new(M + 9, M, Z)];
+        assert_eq!(path_after(held.clone()), held, "a way to go is kept");
+        assert!(!path_after(Vec::new()).is_empty(), "none is picked");
+    }
+
+    #[test]
+    fn a_squad_member_ordered_to_kill_goes_for_that_raider_and_no_other() {
+        let mut w = scene(1, 2);
+        let (cid, _) = w.citizens.iter().next().expect("one");
+        let ids: Vec<_> = w.raiders.iter().map(|(id, _)| id).collect();
+        w.raiders.get_mut(ids[0]).unwrap().pos = Pos::new(M, M - 3, Z);
+        w.raiders.get_mut(ids[1]).unwrap().pos = Pos::new(M, M + 3, Z);
+        w.add_squad();
+        w.squads[0].members = vec![cid];
+        w.squads[0].order = Some(crate::world::squads::Order::Kill(ids[1]));
+        let foes = foes_of(&w);
+        assert_eq!(w.citizens_react(&foes), vec![cid]);
+        let goal = w.citizens.get(cid).unwrap().path.first().copied();
+        assert!(goal.is_some_and(|g| g.y > M), "toward the second: {goal:?}");
+    }
 }
