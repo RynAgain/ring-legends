@@ -39,7 +39,7 @@ fn at_war(a: &Atlas, year: i32, realm: u16, other: Option<u16>) -> bool {
 #[test]
 fn every_betrayal_tells_a_true_motive_and_method_in_its_text() {
     let (mut total, mut seen) = (0, std::collections::HashSet::new());
-    for seed in 0..40 {
+    for seed in 0..100 {
         let a = Atlas::generate(seed, ATLAS_SIZES[0]);
         let es = a.people.history.entries();
         for (i, e) in es.iter().enumerate() {

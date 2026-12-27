@@ -312,7 +312,7 @@ mod tests {
         }
         assert_eq!(
             out,
-            "Fine Year 170: 3 people moved from Thornheim to Eichendale in the last ten ye\nPlain Year 40: Ansfrida Thorndale of Thornheim died at the age of 74, the long\nFine Year 45: Wilbert Brackton of Thornheim died at the age of 77, the longes\nFine Year 123: Silver Harp was left by Gerhelm Rabestead to Thornheim.\nGood Year 40: Ansfrida Thorndale of Thornheim died at the age of 74, the long\n"
+            "Fine Year 246: Stink Dump the Wyrm fell on Thornheim and killed 3 people, amo\nPlain Year 246: Stink Dump the Wyrm fell on Thornheim and killed 3 people, amo\nFine Year 44: Hartfried Brucksmith of Thornheim died at the age of 76, the lo\nFine Year 6: The Realm of Steinfold finished a road from Thornheim to Eichend\nGood Year 6: The colony was founded by 9 settlers at region 3, 4.\n"
         );
     }
 

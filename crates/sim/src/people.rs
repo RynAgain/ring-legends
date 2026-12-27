@@ -89,6 +89,9 @@ const PAIRING_TRIES: usize = 12;
 const SAME_SEX_SHARE: f32 = 0.05;
 /// Yearly odds of a child for a couple with none, with room to spare.
 const BIRTH_CHANCE: f32 = 0.3;
+/// Folk who may have more children than this raise big families anyway,
+/// and do not strive for two or three.
+const SMALL_FAMILY: u32 = 4;
 /// Yearly odds that an adult under old age dies early.
 const EARLY_DEATH: f32 = 0.004;
 /// Yearly odds of dying of age rise by this much each year past old age,
@@ -755,7 +758,12 @@ impl Register {
                 continue;
             }
             let home = self.people[mother as usize].home;
-            let lucky = rng.chance(odds * room(home));
+            let room = if self.strives(mother) {
+                1.0
+            } else {
+                room(home)
+            };
+            let lucky = rng.chance(odds * room);
             if living[&home] >= full(home) {
                 continue;
             }
@@ -871,7 +879,32 @@ impl Register {
         } else {
             1.0
         };
-        folk.birth_chance() * breeding * (1.0 - had as f32 / most as f32)
+        let falling = 1.0 - had as f32 / most as f32;
+        let striving = self.strives(mother);
+        folk.birth_chance() * breeding * if striving { 1.0 } else { falling }
+    }
+
+    /// Whether `mother` and her partner have a child and want more.
+    pub fn strives(&self, mother: PersonId) -> bool {
+        let had = self.kids[mother as usize];
+        had > 0 && had < self.family_goal(mother)
+    }
+
+    /// The children a couple with a child already strives for, two or
+    /// three by their own luck: a mother with no partner has no goal, nor
+    /// has a folk of big families, the orcs and goblins. Past it the odds
+    /// fall as they always have, to the folk's most.
+    pub fn family_goal(&self, mother: PersonId) -> u32 {
+        let p = &self.people[mother as usize];
+        let most = p.folk.children_per_family();
+        let Some(partner) = p.partner else {
+            return 0;
+        };
+        if most > SMALL_FAMILY {
+            return 0;
+        }
+        let luck = hash(self.seed, 70, i64::from(mother), i64::from(partner));
+        (2 + luck % 2).min(u64::from(most)) as u32
     }
 
     /// Whether `id` is of a warren whose demon is dead.
@@ -1639,6 +1672,94 @@ mod tests {
         assert!(roomy >= 1, "{roomy} births with room to spare");
         let nearly_full = births_in_a_year(TOWN_ROOM - 2);
         assert!(nearly_full <= 3, "{nearly_full} births with 2% room left");
+    }
+
+    #[test]
+    fn a_couple_with_a_child_strives_for_two_or_three() {
+        let mut r = couples_in_one_town(40);
+        let mut goals = [0; 4];
+        for woman in (0..40).step_by(2) {
+            let goal = r.family_goal(woman);
+            assert!((2..=3).contains(&goal), "goal {goal}");
+            assert_eq!(goal, r.family_goal(woman), "the same every time");
+            goals[goal as usize] += 1;
+        }
+        assert!(
+            goals[2] > 0 && goals[3] > 0,
+            "both goals are chosen {goals:?}"
+        );
+        let chance = Folk::Men.birth_chance();
+        let woman = (0..40).step_by(2).find(|&w| r.family_goal(w) == 3).unwrap();
+        for (had, odds) in [(0, chance), (1, chance), (2, chance), (3, chance * 0.25)] {
+            r.kids[woman as usize] = had;
+            assert!((r.birth_odds(woman) - odds).abs() < 1e-6, "{had} children");
+            assert_eq!(r.strives(woman), (1..3).contains(&had), "{had} children");
+        }
+        r.kids[woman as usize] = 4;
+        assert_eq!(r.birth_odds(woman), 0.0, "the folk's most still holds");
+        r.people[woman as usize].partner = None;
+        r.kids[woman as usize] = 1;
+        assert_eq!(r.family_goal(woman), 0, "no partner, no goal");
+        assert!((r.birth_odds(woman) - chance * 0.75).abs() < 1e-6);
+    }
+
+    #[test]
+    fn elves_strive_for_their_two_and_goblins_and_orcs_for_no_goal() {
+        let couple = |folk: Folk| {
+            let mut man = born_at(folk, 0);
+            man.sex = Sex::Male;
+            let mut woman = born_at(folk, 0);
+            woman.partner = Some(1);
+            man.partner = Some(0);
+            let mut r = Register::of_people(vec![woman, man]);
+            r.kids[0] = 1;
+            r
+        };
+        let elves = couple(Folk::Elf);
+        assert_eq!(elves.family_goal(0), 2);
+        assert!((elves.birth_odds(0) - Folk::Elf.birth_chance()).abs() < 1e-6);
+        let halves = couple(Folk::HalfElf);
+        assert!((2..=3).contains(&halves.family_goal(0)));
+        for folk in [Folk::Goblin, Folk::Orc] {
+            let r = couple(folk);
+            assert_eq!(r.family_goal(0), 0, "{folk:?}");
+            assert!(!r.strives(0));
+            let falling = 1.0 - 1.0 / folk.children_per_family() as f32;
+            let breeding = if folk == Folk::Goblin {
+                WARREN_BREEDING
+            } else {
+                1.0
+            };
+            assert!((r.birth_odds(0) - folk.birth_chance() * breeding * falling).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_couple_striving_for_more_is_not_slowed_by_a_crowded_town() {
+        let births = |had: u32| {
+            let mut r = couples_in_one_town(80);
+            for woman in (0..80).step_by(2) {
+                r.kids[woman] = had;
+            }
+            r.pass_year(&mut Rng::mixed(11), &[], &[]);
+            r.people.len() - 80
+        };
+        let (striving, settled) = (births(1), births(0));
+        assert!(striving >= 8, "{striving} births from couples with a child");
+        assert!(settled <= 6, "{settled} births from couples with none");
+    }
+
+    #[test]
+    fn striving_births_still_stop_at_a_full_town() {
+        let mut r = couples_in_one_town(TOWN_ROOM);
+        for woman in (0..TOWN_ROOM).step_by(2) {
+            r.kids[woman] = 1;
+        }
+        for _ in 0..3 {
+            r.pass_year(&mut Rng::mixed(11), &[], &[]);
+        }
+        let living = r.living().len();
+        assert!(living <= TOWN_ROOM, "{living} in a town of {TOWN_ROOM}");
     }
 
     #[test]
