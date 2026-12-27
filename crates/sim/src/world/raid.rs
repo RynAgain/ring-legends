@@ -329,9 +329,16 @@ impl World {
     /// band the town sends, to seek a death in battle.
     pub(super) fn old_orcs_at(&self, from: SettlementId) -> Vec<PersonId> {
         let year = self.people.year;
-        let ruler = self.world_map.factions
-            [usize::from(self.world_map.settlements[usize::from(from)].faction)]
-        .ruler;
+        let faction = self.world_map.settlements[usize::from(from)].faction;
+        // Only a realm the colony stands badly with, or is at war with,
+        // sends its old orcs against it.
+        let hostile = self.world_map.standing[usize::from(faction)] <= RAID_STANDING
+            || self.at_war_with(faction)
+            || self.ring_wanted_by(faction);
+        if !hostile {
+            return Vec::new();
+        }
+        let ruler = self.world_map.factions[usize::from(faction)].ruler;
         self.people
             .living()
             .into_iter()
@@ -377,19 +384,23 @@ impl World {
 
     pub(super) fn put_raider(&mut self, person: PersonId, band: PartyId, at: Pos) {
         let wealth = self.wealth();
+        // An old orc seeking his death comes very armed: the best kit a
+        // band of his realm fields, whatever the colony is worth.
+        let seeker = (person as usize) < self.people.len()
+            && self.people.get(person).seeks_death(self.people.year);
         let id = self.raiders.insert(Raider {
             pos: at,
             person,
             band,
             body: super::Body::default(),
-            gear: loadout_for_wealth(wealth),
+            gear: loadout_for_wealth(if seeker { u64::MAX } else { wealth }),
             ammo: 0,
             path: Vec::new(),
             move_cooldown: 0,
             loot: None,
             leaving: false,
         });
-        if wealth >= ARCHER_WEALTH && is_archer(id) {
+        if wealth >= ARCHER_WEALTH && !seeker && is_archer(id) {
             let r = self.raiders.get_mut(id).expect("just inserted");
             r.gear.retain(|g| g.slot() != Some(super::Slot::Hand));
             r.gear.push(super::Gear {

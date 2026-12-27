@@ -91,6 +91,7 @@ pub fn group_of(what: &Happened) -> Group {
         Happened::WarDeclared { .. }
         | Happened::Battle { .. }
         | Happened::SoughtDeath { .. }
+        | Happened::SoughtBeast { .. }
         | Happened::DeniedDeath { .. }
         | Happened::PeaceMade { .. }
         | Happened::Ruined { .. }

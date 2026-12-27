@@ -369,6 +369,7 @@ fn a_ruler_who_dies_in_play_is_followed_in_the_history() {
             new,
             at: a.factions[0].towns[0],
             cause: Some(DeathCause::OldAge),
+            beaten: [None; 2],
         }]
     );
     let told = world.events().iter().any(

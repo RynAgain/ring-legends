@@ -1609,10 +1609,101 @@ pub(super) mod tests {
         assert!(!sought(crate::Folk::Men, 69));
     }
 
+    fn hostile_town(w: &mut World, from: crate::SettlementId) {
+        let faction = w.world_map.settlements[usize::from(from)].faction;
+        w.world_map.standing[usize::from(faction)] = crate::world::raid::RAID_STANDING;
+    }
+
+    #[test]
+    fn a_town_of_a_realm_at_peace_with_the_colony_sends_no_old_orcs_against_it() {
+        let mut w = scene(0, 0);
+        let from = populous_town_of(&w);
+        let faction = usize::from(w.world_map.settlements[usize::from(from)].faction);
+        let old = w.people.adults_at(Home::Town(from))[0];
+        aged(&mut w, old, crate::Folk::Orc, 55);
+        w.world_map.standing[faction] = crate::world::raid::RAID_STANDING + 1;
+        assert!(!w.at_war_with(faction as crate::FactionId));
+        assert!(w.old_orcs_at(from).is_empty());
+        w.world_map.standing[faction] = crate::world::raid::RAID_STANDING;
+        assert_eq!(w.old_orcs_at(from), [old]);
+    }
+
+    #[test]
+    fn an_old_orc_raider_comes_very_armed_and_a_young_one_as_the_colony_is_worth() {
+        let mut w = scene(0, 0);
+        let from = populous_town_of(&w);
+        let adults = w.people.adults_at(Home::Town(from));
+        let (old, young) = (adults[0], adults[1]);
+        aged(&mut w, old, crate::Folk::Orc, 55);
+        aged(&mut w, young, crate::Folk::Orc, SEEKING - 1);
+        let at = Pos::new(M, M, Z);
+        let gear_of = |w: &mut World, p| {
+            w.put_raider(p, 77, at);
+            let id = w.raiders.id_at(w.raiders.len() - 1).unwrap();
+            w.raiders.get(id).unwrap().gear.clone()
+        };
+        let mean = crate::world::arms::loadout_for_wealth(w.wealth());
+        assert!(
+            w.wealth() < 2000 && mean.len() == 1,
+            "a poor colony meets a spear"
+        );
+        assert_eq!(gear_of(&mut w, young), mean);
+        let best = gear_of(&mut w, old);
+        assert_eq!(best, crate::world::arms::loadout_for_wealth(u64::MAX));
+        for kind in [
+            ItemKind::Sword,
+            ItemKind::Shield,
+            ItemKind::Helm,
+            ItemKind::Mail,
+            ItemKind::Greaves,
+        ] {
+            assert!(best.iter().any(|g| g.kind == kind), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_town_at_war_with_the_colony_sends_its_old_orcs_whatever_the_standing() {
+        let mut w = scene(0, 0);
+        let from = populous_town_of(&w);
+        let faction = w.world_map.settlements[usize::from(from)].faction;
+        let old = w.people.adults_at(Home::Town(from))[0];
+        aged(&mut w, old, crate::Folk::Orc, 55);
+        w.world_map.standing[usize::from(faction)] = crate::world::raid::RAID_STANDING + 1;
+        assert!(w.old_orcs_at(from).is_empty());
+        w.start_war(faction);
+        assert_eq!(w.old_orcs_at(from), [old]);
+    }
+
+    #[test]
+    fn a_rich_colony_meets_an_old_orc_with_a_sword_and_never_a_bow() {
+        let mut w = scene(0, 0);
+        let from = populous_town_of(&w);
+        let old = w.people.adults_at(Home::Town(from))[0];
+        aged(&mut w, old, crate::Folk::Orc, 55);
+        for i in 0..40 {
+            w.submit(Command::AddGoods {
+                at: Pos::new(M - 8 + i % 8, M - i / 8, Z),
+                material: material::FOOD,
+                amount: 100,
+            });
+        }
+        w.step();
+        assert!(w.wealth() >= 2000, "{}", w.wealth());
+        let at = Pos::new(M, M, Z);
+        for _ in 0..64 {
+            w.put_raider(old, 77, at);
+            let id = w.raiders.id_at(w.raiders.len() - 1).unwrap();
+            let gear = &w.raiders.get(id).unwrap().gear;
+            assert!(gear.iter().all(|g| g.kind != ItemKind::Bow));
+            assert!(gear.iter().any(|g| g.kind == ItemKind::Sword));
+        }
+    }
+
     #[test]
     fn a_band_sent_against_the_colony_takes_the_old_orcs_of_the_town() {
         let mut w = scene(0, 0);
         let from = populous_town_of(&w);
+        hostile_town(&mut w, from);
         let adults = w.people.adults_at(Home::Town(from));
         let (old, young) = (adults[0], adults[1]);
         aged(&mut w, old, crate::Folk::Orc, 55);
@@ -1715,6 +1806,10 @@ pub(super) mod tests {
     #[test]
     fn a_town_has_only_its_own_old_orcs_who_are_not_its_ruler() {
         let mut w = scene(0, 0);
+        w.world_map
+            .standing
+            .iter_mut()
+            .for_each(|s| *s = crate::world::raid::RAID_STANDING);
         let from = populous_town_of(&w);
         let adults = w.people.adults_at(Home::Town(from));
         let ruler = w.world_map.factions
@@ -1748,6 +1843,7 @@ pub(super) mod tests {
     fn a_band_is_never_larger_than_asked_for_however_many_old_orcs_there_are() {
         let mut w = scene(0, 0);
         let from = populous_town_of(&w);
+        hostile_town(&mut w, from);
         let adults = w.people.adults_at(Home::Town(from));
         for &p in &adults[..4] {
             aged(&mut w, p, crate::Folk::Orc, 55);

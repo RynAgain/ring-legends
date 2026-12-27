@@ -96,6 +96,11 @@ const EARLY_DEATH: f32 = 0.004;
 const AGE_DEATH_STEP: f32 = 0.05;
 /// An orc seeks death in battle from this share of its old age (nine
 /// tenths), which is its life span in the table of 12.
+/// Salt for the natural strength of a challenger.
+const MIGHT_SALT: u64 = 0x6d69_6768_7421;
+/// Natural strength runs from 0 to this, less one: a few years of skill.
+const MIGHT_NATURAL: u64 = 12;
+
 const SEEKS_DEATH_SHARE: (i32, i32) = (9, 10);
 /// An orc who seeks a death in battle dies of age or illness at this
 /// share of the usual odds: it is denied its death in bed only rarely.
@@ -1217,6 +1222,45 @@ impl Register {
                     .or(oldest)
             }
         }
+    }
+
+    /// How strong someone is in a challenge for a seat: what they have
+    /// learned over their years (fighting is not kept for people off the
+    /// map, so years stand in), a share of natural strength drawn from the
+    /// person and the world seed, and half of it once they are old.
+    pub fn might(&self, id: PersonId) -> u32 {
+        let mut rng = crate::Rng::mixed(self.seed ^ u64::from(id).rotate_left(11) ^ MIGHT_SALT);
+        let total = self.skill_total(id) + (rng.next_u64() % MIGHT_NATURAL) as u32;
+        match self.get(id).stage(self.year) {
+            LifeStage::Elder => total / 2,
+            _ => total,
+        }
+    }
+
+    /// The winner of the challenge for the seat of an orc realm, with the
+    /// two best who lost to them: any adult of any folk but goblin who
+    /// lives in the seat town, never `old`, a ruler, or one of the colony.
+    /// The strongest wins; the earlier born, then the lower id, wins a tie.
+    pub(crate) fn challenge(
+        &self,
+        seat: SettlementId,
+        old: PersonId,
+        ruling: &[PersonId],
+    ) -> Option<(PersonId, [Option<PersonId>; 2])> {
+        let mut field: Vec<PersonId> = self
+            .seat_adults(seat)
+            .into_iter()
+            .filter(|&c| {
+                let p = self.get(c);
+                c != old
+                    && !ruling.contains(&c)
+                    && p.folk != Folk::Goblin
+                    && p.allegiance != Allegiance::Colony
+            })
+            .collect();
+        field.sort_by_cached_key(|&c| (std::cmp::Reverse(self.might(c)), self.get(c).born, c));
+        let mut lost = field.iter().skip(1).copied();
+        Some((*field.first()?, [lost.next(), lost.next()]))
     }
 
     /// A first ruler for a seat: its oldest adult of `folk`, a man when
@@ -2730,5 +2774,203 @@ mod tests {
         assert_eq!(most, start, "no births at the cap");
         let (start, most) = run(false);
         assert!(most > start, "{most} > {start}: births go on without a cap");
+    }
+
+    fn field() -> Register {
+        let mut people = vec![born_at(Folk::Orc, -30)];
+        for i in 0..14 {
+            let folk = [Folk::Orc, Folk::Men, Folk::Dwarf][i % 3];
+            people.push(born_at(folk, -(31 + (i as i32) * 5 % 12)));
+        }
+        Register::of_people(people)
+    }
+
+    fn by_might(r: &Register) -> Vec<PersonId> {
+        let mut all: Vec<PersonId> = (1..r.len() as PersonId).collect();
+        all.sort_by_key(|&c| (std::cmp::Reverse(r.might(c)), r.get(c).born, c));
+        all
+    }
+
+    #[test]
+    fn might_grows_with_learning_and_halves_in_old_age() {
+        let mut r = field();
+        let id = 1;
+        let mights = |r: &mut Register, age| {
+            r.set_age(id, age);
+            r.might(id)
+        };
+        assert!(mights(&mut r, 30) > mights(&mut r, 12), "learning adds");
+        assert!(
+            mights(&mut r, 49) > mights(&mut r, 60),
+            "the old are half as strong"
+        );
+        r.set_age(id, 40);
+        assert_eq!(r.might(id), r.might(id), "the same every time");
+        assert!(
+            (1..14)
+                .map(|c| r.might(c))
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                > 3,
+            "natural strength tells people apart"
+        );
+    }
+
+    #[test]
+    fn the_strongest_adult_of_the_seat_wins_a_challenge_and_the_next_two_lose_to_them() {
+        let r = field();
+        let order = by_might(&r);
+        let (won, beaten) = r.challenge(0, 0, &[]).expect("a winner");
+        assert_eq!((won, beaten), (order[0], [Some(order[1]), Some(order[2])]));
+        let two = Register::of_people(vec![
+            born_at(Folk::Orc, -30),
+            born_at(Folk::Men, -30),
+            born_at(Folk::Orc, -33),
+        ]);
+        let (won, beaten) = two.challenge(0, 0, &[]).expect("a winner");
+        assert!(beaten[0].is_some());
+        assert_eq!(beaten[1], None);
+        assert_ne!(Some(won), beaten[0]);
+        let alone = Register::of_people(vec![born_at(Folk::Orc, -30), born_at(Folk::Men, -30)]);
+        assert_eq!(alone.challenge(0, 0, &[]), Some((1, [None, None])));
+        let empty = Register::of_people(vec![born_at(Folk::Orc, -30)]);
+        assert_eq!(empty.challenge(0, 0, &[]), None);
+    }
+
+    #[test]
+    fn nobody_unfit_to_hold_the_seat_is_in_the_challenge_however_strong() {
+        let base = field();
+        let order = by_might(&base);
+        let top = order[0];
+        type Spoil = fn(&mut Register, PersonId);
+        let spoils: [(&str, Spoil); 8] = [
+            ("goblin", |r, c| r.set_folk(c, Folk::Goblin)),
+            ("colony", |r, c| {
+                r.people[c as usize].allegiance = Allegiance::Colony
+            }),
+            ("child", |r, c| r.set_age(c, 5)),
+            ("elsewhere", |r, c| r.set_home(c, Home::Town(1))),
+            ("dead", |r, c| r.end(c, Gone::Died)),
+            ("demon", |r, c| r.people[c as usize].demon = true),
+            ("away", |r, c| r.set_home(c, Home::Road)),
+            ("the old ruler", |_, _| {}),
+        ];
+        for (what, spoil) in spoils {
+            let mut r = base.clone();
+            let mut old = 0;
+            if what == "the old ruler" {
+                old = top;
+            } else {
+                spoil(&mut r, top);
+            }
+            let (won, beaten) = r.challenge(0, old, &[]).expect("a winner");
+            assert_ne!(won, top, "{what} won");
+            assert!(!beaten.contains(&Some(top)), "{what} lost");
+        }
+        let (won, beaten) = base.challenge(0, 0, &[top]).expect("a winner");
+        assert_eq!(
+            (won, beaten[0]),
+            (order[1], Some(order[2])),
+            "a ruler elsewhere"
+        );
+    }
+
+    fn orc_realm(r: &Register, law: SuccessionLaw) -> crate::Faction {
+        let _ = r;
+        crate::Faction {
+            name: "Orcs".into(),
+            folk: Folk::Orc,
+            towns: vec![0],
+            ruler: Some(0),
+            law,
+            named_heir: None,
+        }
+    }
+
+    #[test]
+    fn a_dead_orc_ruler_hands_the_seat_to_the_winner_of_a_challenge() {
+        let mut r = field();
+        let order = by_might(&r);
+        r.end(0, Gone::Died);
+        let mut realms = [orc_realm(&r, SuccessionLaw::Strongest)];
+        let done = crate::rule::succeed(&mut r, &mut realms);
+        assert_eq!(realms[0].ruler, Some(order[0]));
+        assert_eq!(done.len(), 1);
+        let told: Vec<_> = r
+            .history
+            .entries()
+            .iter()
+            .filter_map(|e| match e.what {
+                Happened::Succeeded { new, beaten, .. } => Some((new, beaten)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [(order[0], [Some(order[1]), Some(order[2])])]);
+    }
+
+    #[test]
+    fn only_orc_realms_that_follow_the_strongest_pass_the_seat_by_challenge() {
+        let heir_of = |folk, law| {
+            let mut r = field();
+            r.end(0, Gone::Died);
+            let mut f = orc_realm(&r, law);
+            f.folk = folk;
+            let mut realms = [f];
+            crate::rule::succeed(&mut r, &mut realms);
+            let beaten = r.history.entries().iter().any(|e| {
+                matches!(
+                    e.what,
+                    Happened::Succeeded {
+                        beaten: [Some(_), _],
+                        ..
+                    }
+                )
+            });
+            (realms[0].ruler, beaten, by_might(&r)[0])
+        };
+        let (ruler, beaten, strongest) = heir_of(Folk::Orc, SuccessionLaw::Strongest);
+        assert!(beaten && ruler == Some(strongest));
+        for (folk, law) in [
+            (Folk::Men, SuccessionLaw::Strongest),
+            (Folk::Orc, SuccessionLaw::Bloodline),
+            (Folk::Orc, SuccessionLaw::EldersChoose),
+            (Folk::Goblin, SuccessionLaw::Strongest),
+        ] {
+            let (ruler, beaten, _) = heir_of(folk, law);
+            assert!(!beaten, "{folk:?} {law:?} challenged");
+            assert!(ruler.is_some_and(|x| x != 0));
+        }
+    }
+
+    #[test]
+    fn an_orc_ruler_old_enough_to_seek_death_gives_up_the_seat_to_the_winner() {
+        let mut r = field();
+        let order = by_might(&r);
+        let run = |r: &mut Register| {
+            let mut realms = [orc_realm(r, SuccessionLaw::Strongest)];
+            let done = crate::rule::succeed(r, &mut realms);
+            (realms[0].ruler, done.len())
+        };
+        assert_eq!(run(&mut r), (Some(0), 0), "a ruler of 30 holds the seat");
+        r.set_age(0, 44);
+        assert_eq!(run(&mut r), (Some(0), 0), "a ruler of 44 holds the seat");
+        r.set_age(0, 45);
+        let (ruler, n) = run(&mut r);
+        assert_eq!((ruler, n), (Some(order[0]), 1));
+        assert!(r.get(0).alive(), "he is not dead, only no ruler");
+        let done = r.history.entries().iter().rev().find_map(|e| match e.what {
+            Happened::Succeeded { old, cause, .. } => Some((old, cause)),
+            _ => None,
+        });
+        assert_eq!(done, Some((0, None)));
+    }
+
+    #[test]
+    fn an_old_orc_ruler_with_nobody_to_challenge_keeps_the_seat() {
+        let mut r = Register::of_people(vec![born_at(Folk::Orc, -46), born_at(Folk::Goblin, -30)]);
+        let mut realms = [orc_realm(&r, SuccessionLaw::Strongest)];
+        assert!(crate::rule::succeed(&mut r, &mut realms).is_empty());
+        assert_eq!(realms[0].ruler, Some(0));
+        assert!(r.history.entries().is_empty());
     }
 }

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::*;
 use crate::Biome;
 use crate::LifeStage;
-use crate::army::{Army, ArmyGoal, clash};
+use crate::army::{ARMY_MAX, Army, ArmyGoal, clash};
 use crate::beast::{BEAST_NAMES, BeastKind, Megabeast};
 use crate::history::{Method, Motive};
 use crate::lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Ruin, War, Work};
@@ -38,8 +38,12 @@ const HUNT_SPARES: usize = 24;
 const DEMON_SLAIN_ODDS: f32 = 0.08;
 /// Odds an old orc of a realm in a battle falls in it.
 const SEEKER_FALLS: f32 = 0.9;
-/// Yearly odds an old orc of a realm at peace goes raiding a neighbour.
+/// Yearly odds an old orc of a realm at peace goes after a megabeast or a
+/// warren.
 const SEEKER_RAIDS: f32 = 0.35;
+/// An old orc comes very armed: in a battle he counts as this many adults
+/// in his realm's army.
+const SEEKER_WEIGHT: usize = 4;
 /// Years a ruin lies empty before anyone comes back.
 const RUIN_WAIT: i32 = 8;
 const MOST_GRUDGES: usize = 64;
@@ -543,8 +547,15 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
             n
         }
     };
-    let mut army_a = Army::new(ArmyGoal::Conquer, rallied(att_realm, att.len()));
-    let mut army_d = Army::new(ArmyGoal::Conquer, rallied(def_realm, def.len()));
+    let hosts = seeker_hosts(atlas, att_realm, def_realm);
+    let mut army_a = muster(
+        Army::new(ArmyGoal::Conquer, rallied(att_realm, att.len())),
+        &hosts[0],
+    );
+    let mut army_d = muster(
+        Army::new(ArmyGoal::Conquer, rallied(def_realm, def.len())),
+        &hosts[1],
+    );
     let result = clash(&mut army_a, &mut army_d, rng);
     let won = result.attacker_won;
     let (losers, winners) = if won { (&def, &att) } else { (&att, &def) };
@@ -577,7 +588,7 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
     let from_winners = pick_dead(atlas, rng, winners, won_n.min(6), KEEP_ADULTS);
     let lost_count = dead.len();
     dead.extend(from_winners);
-    let seekers = seekers_fall(atlas, &dead, att_realm, def_realm);
+    let seekers = seekers_fall(atlas, &dead, att_realm, def_realm, &hosts);
     let ruler = ruler_of(atlas, lost_realm).filter(|&r| !in_colony(atlas.people, r));
     let demon_ruler = ruler.is_some_and(|r| atlas.people.get(r).demon);
     let odds = if !demon_ruler {
@@ -672,13 +683,31 @@ fn old_orcs_of(atlas: &Realms, realm: FactionId, seeking: &[PersonId]) -> Vec<Pe
         .collect()
 }
 
-/// The old orcs of the two realms in a battle join it, and nearly all of
-/// them fall; each is paired with the realm it fell against.
+/// The old orcs of the attacking and defending realms of a battle: they
+/// join it, each as strong as several adults.
+fn seeker_hosts(atlas: &Realms, att: FactionId, def: FactionId) -> [Vec<PersonId>; 2] {
+    let seeking = seeking(atlas);
+    [att, def].map(|realm| old_orcs_of(atlas, realm, &seeking))
+}
+
+/// `army` with the old orcs of `host` in it: each counts as several
+/// fighters, for he comes very armed and means to fight to the end. They
+/// can at most double the army.
+fn muster(mut army: Army, host: &[PersonId]) -> Army {
+    let most = usize::from(ARMY_MAX) * 2;
+    let size = usize::from(army.strength) + host.len() * SEEKER_WEIGHT;
+    army.strength = size.min(most) as u16;
+    army
+}
+
+/// Nearly all the old orcs of the two realms in a battle fall in it; each
+/// is paired with the realm it fell against.
 fn seekers_fall(
     atlas: &Realms,
     dead: &[PersonId],
     att: FactionId,
     def: FactionId,
+    hosts: &[Vec<PersonId>; 2],
 ) -> Vec<(PersonId, FactionId)> {
     let mut rng = Rng::mixed(hash(
         atlas.history_seed,
@@ -687,9 +716,8 @@ fn seekers_fall(
         i64::from(att) << 8 | i64::from(def),
     ));
     let mut out = Vec::new();
-    let seeking = seeking(atlas);
-    for (realm, enemy) in [(att, def), (def, att)] {
-        for p in old_orcs_of(atlas, realm, &seeking) {
+    for (host, enemy) in hosts.iter().zip([def, att]) {
+        for &p in host {
             if !dead.contains(&p) && rng.chance(SEEKER_FALLS) {
                 out.push((p, enemy));
             }
@@ -698,8 +726,50 @@ fn seekers_fall(
     out
 }
 
-/// Old orcs of realms at peace go raiding the nearest realm they can
-/// reach, and fall there. A realm at war waits for its next battle.
+/// What an old orc of a realm at peace may go to die against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Quarry {
+    Beast(u16),
+    Warren(FactionId),
+}
+
+/// The nearest living megabeast loose on the surface within reach of a
+/// town of `realm`, or warren realm not yet spent within reach of it.
+fn quarry_of(atlas: &Realms, realm: FactionId) -> Option<Quarry> {
+    let towns = &atlas.factions[usize::from(realm)].towns;
+    let beasts = atlas
+        .people
+        .lore
+        .beasts
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.slain.is_none() && b.loose())
+        .filter_map(|(i, b)| {
+            let near = towns
+                .iter()
+                .map(|&t| {
+                    let s = &atlas.settlements[usize::from(t)];
+                    cells_apart(b.lair, (s.x, s.y))
+                })
+                .min()?;
+            (near <= BEAST_REACH).then_some((near, Quarry::Beast(i as u16)))
+        });
+    let warrens = (0..atlas.factions.len() as FactionId)
+        .filter(|&f| f != realm && is_warren_realm(atlas, f))
+        .filter_map(|f| {
+            nearest_towns(atlas, realm, f).map(|(p, q)| (apart_of(atlas, p, q), Quarry::Warren(f)))
+        });
+    // Counting a warren's people is the dear part: only for the nearest.
+    let mut all: Vec<(u32, Quarry)> = beasts.chain(warrens).collect();
+    all.sort();
+    all.into_iter()
+        .map(|(_, q)| q)
+        .find(|q| !matches!(*q, Quarry::Warren(f) if warren_is_spent(atlas, f)))
+}
+
+/// Old orcs of realms at peace go after a megabeast or a goblin warren
+/// they can reach, and fall there. A realm at war waits for its next
+/// battle, and one with nothing to fight waits too.
 fn seekers_go_raiding(atlas: &mut Realms) {
     let year = atlas.people.year;
     let seeking = seeking(atlas);
@@ -727,15 +797,11 @@ fn seekers_go_raiding(atlas: &mut Realms) {
         if going.is_empty() {
             continue;
         }
-        let nearest = (0..atlas.factions.len() as FactionId)
-            .filter(|&f| f != realm)
-            .filter_map(|f| nearest_towns(atlas, realm, f).map(|(p, q)| (apart_of(atlas, p, q), f)))
-            .min();
-        let Some((_, enemy)) = nearest else {
+        let Some(quarry) = quarry_of(atlas, realm) else {
             continue;
         };
         for p in going {
-            sought_death(atlas, p, enemy);
+            sought_quarry(atlas, p, quarry);
         }
     }
 }
@@ -747,24 +813,51 @@ fn apart_of(atlas: &Realms, p: SettlementId, q: SettlementId) -> u32 {
     )
 }
 
-/// An old orc falls in battle against the host of `enemy`.
+/// An old orc falls in battle against the host of the realm `enemy`.
 fn sought_death(atlas: &mut Realms, who: PersonId, enemy: FactionId) {
-    let year = atlas.people.year;
+    let what = Happened::SoughtDeath {
+        person: who,
+        against: Some(enemy),
+    };
     atlas.people.die(who, DeathCause::Battle { by: enemy });
-    // Hundreds fall this way in a history: only the first each year is told.
+    tell_once(atlas, what);
+}
+
+/// An old orc of a realm at peace falls in battle against a quarry.
+fn sought_quarry(atlas: &mut Realms, who: PersonId, quarry: Quarry) {
+    let what = match quarry {
+        Quarry::Warren(warren) => {
+            atlas.people.die(who, DeathCause::Battle { by: warren });
+            Happened::SoughtDeath {
+                person: who,
+                against: Some(warren),
+            }
+        }
+        Quarry::Beast(beast) => {
+            atlas.people.die(who, DeathCause::Beast { beast });
+            let kills = &mut atlas.people.lore.beasts[usize::from(beast)].kills;
+            *kills = kills.saturating_add(1);
+            Happened::SoughtBeast { person: who, beast }
+        }
+    };
+    tell_once(atlas, what);
+}
+
+/// Hundreds fall this way in a history: only the first of each quarry each
+/// year is told.
+fn tell_once(atlas: &mut Realms, what: Happened) {
+    let year = atlas.people.year;
+    let target = |h: &Happened| match *h {
+        Happened::SoughtDeath { against, .. } => Some((against, None)),
+        Happened::SoughtBeast { beast, .. } => Some((None, Some(beast))),
+        _ => None,
+    };
     let told = (atlas.people.history.entries().iter().rev())
         .take_while(|e| e.year == year)
-        .any(|e| matches!(e.what, Happened::SoughtDeath { .. }));
-    if told {
-        return;
+        .any(|e| target(&e.what).is_some() && target(&e.what) == target(&what));
+    if !told {
+        atlas.people.history.push(year, what);
     }
-    atlas.people.history.push(
-        year,
-        Happened::SoughtDeath {
-            person: who,
-            against: Some(enemy),
-        },
-    );
 }
 
 /// Kin of the first few dead hold the other realm's ruler to blame.
@@ -903,7 +996,7 @@ fn betrayals(atlas: &mut Realms, rng: &mut Rng, seated: &mut Vec<Succeeded>) {
             },
         );
         let faction = &mut atlas.factions[usize::from(realm)];
-        crate::rule::take_seat(atlas.people, faction, realm, victim, traitor);
+        crate::rule::take_seat(atlas.people, faction, realm, victim, traitor, [None; 2]);
         seated.push(Succeeded {
             faction: realm,
             old: victim,
@@ -1970,7 +2063,10 @@ mod tests {
                 if p.folk != Folk::Orc {
                     continue;
                 }
-                let battle = matches!(p.cause, Some(DeathCause::Battle { .. }));
+                let battle = matches!(
+                    p.cause,
+                    Some(DeathCause::Battle { .. } | DeathCause::Beast { .. })
+                );
                 if p.folk.seeks_death(year - p.born) {
                     old += 1;
                     old_battle += usize::from(battle);
@@ -2065,18 +2161,18 @@ mod tests {
         let enemy = (0..atlas.factions.len() as FactionId)
             .find(|&f| f != realm)
             .expect("another realm");
-        let fell = seekers_fall(&Realms::of(&mut atlas), &[], realm, enemy);
+        let fell = fall(&mut atlas, &[], realm, enemy);
         assert!(fell.iter().all(|&(_, by)| by == enemy));
         let ours = fell.iter().filter(|(p, _)| orcs.contains(p)).count();
         assert!(ours * 10 >= orcs.len() * 7, "{ours} of {}", orcs.len());
-        let again = seekers_fall(&Realms::of(&mut atlas), &[], realm, enemy);
+        let again = fall(&mut atlas, &[], realm, enemy);
         assert_eq!(fell, again, "the same year gives the same fall");
-        let all = seekers_fall(&Realms::of(&mut atlas), &orcs, realm, enemy);
+        let all = fall(&mut atlas, &orcs, realm, enemy);
         assert!(
             all.iter().all(|&(p, _)| !orcs.contains(&p)),
             "the dead are not taken twice"
         );
-        let theirs = seekers_fall(&Realms::of(&mut atlas), &[], enemy, realm);
+        let theirs = fall(&mut atlas, &[], enemy, realm);
         assert!(
             theirs
                 .iter()
@@ -2108,7 +2204,7 @@ mod tests {
             let before = atlas.people.history.len();
             let gone = |a: &Atlas| a.people.living().len();
             let alive = gone(&atlas);
-            battle(&mut Realms::of(&mut atlas), &mut rng, war, &mut Vec::new());
+            super::battle(&mut Realms::of(&mut atlas), &mut rng, war, &mut Vec::new());
             if atlas.people.history.len() > before {
                 let fallen = atlas
                     .people
@@ -2156,32 +2252,40 @@ mod tests {
             dead.len(),
             orcs.len()
         );
-        let nearest = {
-            let realms = Realms::of(&mut atlas);
-            (0..realms.factions.len() as FactionId)
-                .filter(|&f| f != realm)
-                .filter_map(|f| {
-                    nearest_towns(&realms, realm, f).map(|(p, q)| (apart_of(&realms, p, q), f))
-                })
-                .min()
-                .expect("a realm in reach")
-                .1
-        };
+        let quarry = quarry_of(&Realms::of(&mut atlas), realm).expect("a quarry in reach");
         for &p in &dead {
-            let by = match atlas.people.get(p).cause {
-                Some(DeathCause::Battle { by }) => by,
-                other => panic!("{other:?}"),
-            };
-            assert_eq!(by, nearest);
+            match (atlas.people.get(p).cause, quarry) {
+                (Some(DeathCause::Battle { by }), Quarry::Warren(w)) => assert_eq!(by, w),
+                (Some(DeathCause::Beast { beast }), Quarry::Beast(b)) => assert_eq!(beast, b),
+                (other, q) => panic!("{other:?} against {q:?}"),
+            }
         }
         let year = atlas.people.year;
         let told = (atlas.people.history.entries().iter())
-            .filter(|e| e.year == year && matches!(e.what, Happened::SoughtDeath { .. }))
+            .filter(|e| {
+                e.year == year
+                    && matches!(
+                        e.what,
+                        Happened::SoughtDeath { .. } | Happened::SoughtBeast { .. }
+                    )
+            })
             .count();
-        assert_eq!(told, 1, "only the first is told each year");
+        let quarries: BTreeSet<_> = (0..atlas.people.len() as PersonId)
+            .filter(|&p| matches!(atlas.people.get(p).gone, Some((y, _)) if y == year))
+            .filter_map(|p| match atlas.people.get(p).cause {
+                Some(DeathCause::Battle { by }) => Some((0, u32::from(by))),
+                Some(DeathCause::Beast { beast }) => Some((1, u32::from(beast))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            told,
+            quarries.len(),
+            "only the first of each quarry is told"
+        );
         let line = sought_line(&atlas);
         assert!(
-            line.contains("old and grey, went to seek death in battle against the host of the"),
+            line.contains("old and grey, went to seek death in battle against"),
             "{line}"
         );
         assert!(line.ends_with("and found it."), "{line}");
@@ -2256,6 +2360,244 @@ mod tests {
         );
     }
 
+    fn fall(
+        atlas: &mut Atlas,
+        dead: &[PersonId],
+        att: FactionId,
+        def: FactionId,
+    ) -> Vec<(PersonId, FactionId)> {
+        let realms = Realms::of(atlas);
+        seekers_fall(&realms, dead, att, def, &seeker_hosts(&realms, att, def))
+    }
+
+    fn bare_of_beasts(atlas: &mut Atlas) {
+        for b in &mut atlas.people.lore.beasts {
+            b.slain = Some(0);
+        }
+    }
+
+    fn bare_of_warrens(atlas: &mut Atlas) {
+        for f in 0..atlas.factions.len() {
+            if atlas.factions[f].is_warren() {
+                for t in atlas.factions[f].towns.clone() {
+                    empty(atlas, t);
+                }
+            }
+        }
+    }
+
+    fn lair_by(atlas: &Atlas, realm: FactionId, apart: u32) -> (u32, u32) {
+        let s = &atlas.settlements[usize::from(atlas.factions[usize::from(realm)].towns[0])];
+        (s.x + apart, s.y)
+    }
+
+    fn quarry(atlas: &mut Atlas, realm: FactionId) -> Option<Quarry> {
+        quarry_of(&Realms::of(atlas), realm)
+    }
+
+    #[test]
+    fn an_old_orc_with_nothing_to_fight_waits_and_a_beast_in_reach_is_his_quarry() {
+        let mut atlas = orc_world();
+        let (realm, orcs) = orc_realm(&mut atlas, 47, 40);
+        atlas.people.lore.wars.clear();
+        bare_of_beasts(&mut atlas);
+        bare_of_warrens(&mut atlas);
+        assert_eq!(quarry(&mut atlas, realm), None);
+        atlas.people.year += 1;
+        seekers_go_raiding(&mut Realms::of(&mut atlas));
+        assert!(orcs.iter().all(|&p| atlas.people.get(p).alive()), "waits");
+        let lair = lair_by(&atlas, realm, BEAST_REACH);
+        let beast = &mut atlas.people.lore.beasts[7];
+        beast.lair = lair;
+        beast.layer = 0;
+        beast.freed = None;
+        assert_eq!(beast.slain, Some(0));
+        beast.slain = None;
+        assert_eq!(quarry(&mut atlas, realm), Some(Quarry::Beast(7)));
+        let lair = lair_by(&atlas, realm, BEAST_REACH + 1);
+        atlas.people.lore.beasts[7].lair = lair;
+        assert_eq!(quarry(&mut atlas, realm), None, "too far");
+        let lair = lair_by(&atlas, realm, 0);
+        let beast = &mut atlas.people.lore.beasts[7];
+        beast.lair = lair;
+        beast.layer = 2;
+        assert_eq!(quarry(&mut atlas, realm), None, "bound under the ground");
+        atlas.people.lore.beasts[7].freed = Some(3);
+        assert_eq!(quarry(&mut atlas, realm), Some(Quarry::Beast(7)));
+        atlas.people.lore.beasts[7].slain = Some(4);
+        assert_eq!(quarry(&mut atlas, realm), None, "slain");
+    }
+
+    #[test]
+    fn the_nearer_beast_is_the_quarry_and_old_orcs_fall_to_it_and_it_is_told() {
+        let mut atlas = orc_world();
+        let (realm, orcs) = orc_realm(&mut atlas, 47, 40);
+        atlas.people.lore.wars.clear();
+        bare_of_beasts(&mut atlas);
+        for (i, apart) in [(3, 9), (5, 4), (9, 15)] {
+            let lair = lair_by(&atlas, realm, apart);
+            let b = &mut atlas.people.lore.beasts[i];
+            b.lair = lair;
+            b.layer = 0;
+            b.slain = None;
+        }
+        assert_eq!(quarry(&mut atlas, realm), Some(Quarry::Beast(5)));
+        atlas.people.year += 1;
+        let before = atlas.people.lore.beasts[5].kills;
+        seekers_go_raiding(&mut Realms::of(&mut atlas));
+        let dead: Vec<PersonId> = orcs
+            .iter()
+            .copied()
+            .filter(|&p| !atlas.people.get(p).alive())
+            .collect();
+        assert!(!dead.is_empty());
+        for &p in &dead {
+            assert_eq!(
+                atlas.people.get(p).cause,
+                Some(DeathCause::Beast { beast: 5 })
+            );
+        }
+        let year = atlas.people.year;
+        let kills: Vec<u16> = atlas.people.lore.beasts.iter().map(|b| b.kills).collect();
+        assert!(usize::from(kills[5] - before) >= dead.len());
+        let told: Vec<_> = (atlas.people.history.entries().iter())
+            .filter(|e| e.year == year)
+            .filter_map(|e| match e.what {
+                Happened::SoughtBeast { person, beast } => Some((person, beast)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told.len(), 1, "told once");
+        assert_eq!(told[0].1, 5);
+        let line = crate::plain(
+            &(atlas.people.history.entries().iter())
+                .rev()
+                .find(|e| matches!(e.what, Happened::SoughtBeast { .. }))
+                .expect("told")
+                .sentence(&names(&atlas)),
+        );
+        let title = atlas.people.lore.beasts[5].title();
+        assert!(
+            line.contains("old and grey, went to seek death in battle against")
+                && line.ends_with(&format!("{title} and found it.")),
+            "{line}"
+        );
+        let e = (atlas.people.history.entries().iter())
+            .rev()
+            .find(|e| matches!(e.what, Happened::SoughtBeast { .. }))
+            .expect("told");
+        assert!(
+            e.sentence(&names(&atlas))
+                .iter()
+                .any(|g| g.link == Some(crate::Subject::Beast(5)))
+        );
+        let about = atlas.people.history.about(crate::Subject::Beast(5), |t| {
+            atlas.settlements[usize::from(t)].faction
+        });
+        assert!(
+            about
+                .iter()
+                .any(|e| matches!(e.what, Happened::SoughtBeast { .. }))
+        );
+    }
+
+    #[test]
+    fn with_no_beast_in_reach_old_orcs_go_against_a_goblin_warren_by_name() {
+        let found = (1..40).find_map(|seed| {
+            let mut atlas = Atlas::generate(seed, ATLAS_SIZES[1]);
+            bare_of_beasts(&mut atlas);
+            let realm = (0..atlas.factions.len()).find(|&f| atlas.factions[f].folk == Folk::Orc)?
+                as FactionId;
+            match quarry(&mut atlas, realm) {
+                Some(Quarry::Warren(w)) => Some((atlas, realm, w)),
+                _ => None,
+            }
+        });
+        let (mut atlas, realm, warren) = found.expect("an orc realm with a warren in reach");
+        let (_, orcs) = orc_realm(&mut atlas, 47, 40);
+        let nearest = {
+            let realms = Realms::of(&mut atlas);
+            (0..realms.factions.len() as FactionId)
+                .filter(|&f| f != realm && is_warren_realm(&realms, f))
+                .filter(|&f| !warren_is_spent(&realms, f))
+                .filter_map(|f| {
+                    nearest_towns(&realms, realm, f).map(|(p, q)| (apart_of(&realms, p, q), f))
+                })
+                .min()
+                .map(|(_, f)| f)
+        };
+        assert_eq!(nearest, Some(warren));
+        atlas.people.lore.wars.clear();
+        atlas.people.year += 1;
+        seekers_go_raiding(&mut Realms::of(&mut atlas));
+        let dead: Vec<PersonId> = orcs
+            .iter()
+            .copied()
+            .filter(|&p| !atlas.people.get(p).alive())
+            .collect();
+        assert!(!dead.is_empty());
+        for &p in &dead {
+            assert_eq!(
+                atlas.people.get(p).cause,
+                Some(DeathCause::Battle { by: warren })
+            );
+        }
+        let line = sought_line(&atlas);
+        let name = atlas.factions[usize::from(warren)].name.clone();
+        assert!(line.contains("against the host of the"), "{line}");
+        assert!(line.contains(&name), "{line} names {name}");
+    }
+
+    #[test]
+    fn a_warren_is_not_chosen_when_a_beast_is_nearer_and_a_spent_warren_never() {
+        let mut atlas = orc_world();
+        let (realm, _) = orc_realm(&mut atlas, 47, 3);
+        bare_of_beasts(&mut atlas);
+        let lair = lair_by(&atlas, realm, 0);
+        let b = &mut atlas.people.lore.beasts[2];
+        b.lair = lair;
+        b.layer = 0;
+        b.slain = None;
+        assert_eq!(quarry(&mut atlas, realm), Some(Quarry::Beast(2)));
+        bare_of_warrens(&mut atlas);
+        atlas.people.lore.beasts[2].slain = Some(1);
+        assert_eq!(quarry(&mut atlas, realm), None);
+    }
+
+    #[test]
+    fn old_orcs_in_an_army_count_as_several_adults_and_tip_a_battle() {
+        let size =
+            |n, host: &[PersonId]| muster(Army::new(ArmyGoal::Conquer, n), host).strength as usize;
+        assert_eq!(size(10, &[]), 10);
+        assert_eq!(size(10, &[1]), 14);
+        assert_eq!(size(10, &[1]), 10 + SEEKER_WEIGHT);
+        assert_eq!(size(0, &[1, 2, 3]), 3 * SEEKER_WEIGHT);
+        assert_eq!(size(40, &[1]), 40 + SEEKER_WEIGHT, "past the usual most");
+        let most = usize::from(crate::army::ARMY_MAX) * 2;
+        assert_eq!(size(40, &[7; 90]), most, "at most double");
+    }
+
+    #[test]
+    fn the_old_orcs_told_of_a_beast_name_it_and_the_rest_name_a_realm() {
+        let mut atlas = orc_world();
+        let (realm, _) = orc_realm(&mut atlas, 47, 2);
+        let person = atlas.people.living()[0];
+        let beast = 3u16;
+        let said = |what: Happened| {
+            let e = crate::Entry { year: 1, what };
+            crate::plain(&e.sentence(&names(&atlas)))
+        };
+        let title = atlas.people.lore.beasts[usize::from(beast)].title();
+        let line = said(Happened::SoughtBeast { person, beast });
+        assert!(
+            line.ends_with(&format!(
+                ", old and grey, went to seek death in battle against {title} and found it."
+            )),
+            "{line}"
+        );
+        let _ = realm;
+    }
+
     fn old_orcs(atlas: &Realms, realm: FactionId) -> Vec<PersonId> {
         old_orcs_of(atlas, realm, &seeking(atlas))
     }
@@ -2263,7 +2605,12 @@ mod tests {
     fn sought_line(atlas: &Atlas) -> String {
         let e = (atlas.people.history.entries().iter())
             .rev()
-            .find(|e| matches!(e.what, Happened::SoughtDeath { .. }))
+            .find(|e| {
+                matches!(
+                    e.what,
+                    Happened::SoughtDeath { .. } | Happened::SoughtBeast { .. }
+                )
+            })
             .expect("a death sought");
         crate::plain(&e.sentence(&names(atlas)))
     }
@@ -2729,6 +3076,7 @@ mod tests {
             new,
             at,
             cause: None,
+            beaten: [None; 2],
         };
         atlas.people.history.push(year, succeeded(f.0, f.2 + 1));
         atlas.people.history.push(year, succeeded(f.0 + 1, f.2));

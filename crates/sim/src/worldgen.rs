@@ -206,13 +206,15 @@ impl Worldgen {
     }
 
     /// Each faction keeps its people's law, one time in ten another. Goblin
-    /// realms are ruled by a demon and keep theirs.
+    /// realms are ruled by a demon and keep theirs; orc realms always pass
+    /// the seat by challenge.
     fn choose_laws(&mut self) {
         let seed = self.atlas.history_seed;
         for f in 0..self.atlas.factions.len() {
             let usual = SuccessionLaw::usual(self.atlas.factions[f].folk);
             let mut rng = Rng::mixed(hash(seed, 31, f as i64, 0));
-            let other = rng.chance(0.1) && !self.atlas.factions[f].is_warren();
+            let folk = self.atlas.factions[f].folk;
+            let other = rng.chance(0.1) && !self.atlas.factions[f].is_warren() && folk != Folk::Orc;
             let others: Vec<_> = SuccessionLaw::ALL
                 .into_iter()
                 .filter(|&l| l != usual)
@@ -842,6 +844,22 @@ fn camp_site(atlas: &Atlas, from: SettlementId, rng: &mut Rng) -> Option<(u32, u
 mod tests {
     use super::*;
     use crate::people::Sex;
+
+    #[test]
+    fn orc_realms_always_follow_the_strongest() {
+        let mut seen = 0;
+        for seed in 1..=40 {
+            let mut run = Worldgen::start(Atlas::generate_land(seed, crate::ATLAS_SIZES[1]), seed);
+            run.choose_laws();
+            for f in &run.atlas.factions {
+                if f.folk == Folk::Orc {
+                    seen += 1;
+                    assert_eq!(f.law, SuccessionLaw::Strongest);
+                }
+            }
+        }
+        assert!(seen > 3, "{seen}");
+    }
 
     #[test]
     fn a_grown_half_elf_lives_only_in_a_town_of_men_or_elves() {

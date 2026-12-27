@@ -187,6 +187,10 @@ pub enum Happened {
         new: PersonId,
         at: SettlementId,
         cause: Option<DeathCause>,
+        /// The best of those who lost the seat in challenge, when it was
+        /// won in one.
+        #[serde(default)]
+        beaten: [Option<PersonId>; 2],
     },
     /// A demon fell, or someone lived longer than anyone before.
     Died {
@@ -350,6 +354,12 @@ pub enum Happened {
     SoughtDeath {
         person: PersonId,
         against: Option<FactionId>,
+    },
+    /// An old orc of a realm at peace went to seek death in battle against
+    /// a megabeast, by its index in `Lore.beasts`, and found it.
+    SoughtBeast {
+        person: PersonId,
+        beast: u16,
     },
     /// An old orc who sought death in battle died in bed instead.
     DeniedDeath {
@@ -671,10 +681,12 @@ impl Happened {
                 new,
                 at,
                 cause,
+                beaten,
             } => {
                 realm(f)
                     || person(old)
                     || person(new)
+                    || beaten.iter().flatten().any(|&b| person(b))
                     || place(at)
                     || cause.and_then(culprit) == Some(who)
             }
@@ -728,6 +740,7 @@ impl Happened {
                 ..
             } => place(attacker) || place(defender) || ruler_slain.is_some_and(person),
             Happened::SoughtDeath { person: p, against } => person(p) || against.is_some_and(realm),
+            Happened::SoughtBeast { person: p, beast } => person(p) || who == Subject::Beast(beast),
             Happened::DeniedDeath { person: p } => person(p),
             Happened::PeaceMade { a, b } => realm(a) || realm(b),
             Happened::Ruined { place: p, by } => place(p) || realm(by),
@@ -879,8 +892,10 @@ impl Happened {
                 new,
                 at,
                 cause,
+                beaten,
             } => [Realm(realm), Person(old), Person(new), Place(at)]
                 .into_iter()
+                .chain(beaten.iter().flatten().map(|&b| Person(b)))
                 .chain(cause.and_then(culprit))
                 .collect(),
             Happened::Died {
@@ -937,6 +952,7 @@ impl Happened {
                 .into_iter()
                 .chain(against.map(Realm))
                 .collect(),
+            Happened::SoughtBeast { person, beast } => vec![Person(person), Subject::Beast(beast)],
             Happened::DeniedDeath { person } => vec![Person(person)],
             Happened::PeaceMade { a, b } => vec![Realm(a), Realm(b)],
             Happened::Ruined { place, by } => vec![Place(place), Realm(by)],
@@ -1422,7 +1438,35 @@ impl Entry {
                 old,
                 new,
                 at,
+                cause,
+                beaten,
+            } if beaten[0].is_some() => {
+                let line = line
+                    .person(names, new, Some(at))
+                    .text("won the seat of the")
+                    .realm(names, realm)
+                    .text("in challenge, defeating");
+                let line = match beaten {
+                    [Some(first), Some(second)] => line
+                        .person(names, first, None)
+                        .text("and")
+                        .person(names, second, None),
+                    [Some(one), None] | [None, Some(one)] => line.person(names, one, None),
+                    [None, None] => line,
+                };
+                let line = line.text(", when").person(names, old, None);
+                match cause {
+                    Some(cause) => cause_phrase(line, names, cause).text("."),
+                    None => line.text("grew too old to hold it."),
+                }
+            }
+            Happened::Succeeded {
+                realm,
+                old,
+                new,
+                at,
                 cause: Some(cause),
+                ..
             } => {
                 let line = line
                     .person(names, new, Some(at))
@@ -1446,6 +1490,7 @@ impl Entry {
                 new,
                 at,
                 cause: None,
+                ..
             } => {
                 let line = line
                     .person(names, new, Some(at))
@@ -1761,6 +1806,13 @@ impl Entry {
                         .text("and found it."),
                     None => line.text("at the colony and found it."),
                 }
+            }
+            Happened::SoughtBeast { person, beast } => {
+                let b = &names.people.lore.beasts[usize::from(beast)];
+                line.person(names, person, None)
+                    .text(", old and grey, went to seek death in battle against")
+                    .link(b.title(), Subject::Beast(beast))
+                    .text("and found it.")
             }
             Happened::DeniedDeath { person } => {
                 let his = if names.person(person).sex == Sex::Male {

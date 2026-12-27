@@ -3,7 +3,7 @@
 //! year of history and play every day, so both write the same record.
 
 use crate::history::Happened;
-use crate::people::{Allegiance, DeathCause, Home, PersonId, Register};
+use crate::people::{Allegiance, DeathCause, Folk, Home, PersonId, Register};
 use crate::settlement::{Faction, FactionId, SettlementId, SuccessionLaw};
 
 /// A ruler who took over today.
@@ -28,20 +28,45 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
             note_ring_lost(people, f as FactionId, old, None);
             continue;
         };
-        if !people.get(old).alive() {
-            let faction_id = f as FactionId;
-            let Some(new) = people.heir_not(
-                faction.law,
-                old,
-                faction_id,
-                seat,
-                faction.named_heir,
-                &ruling,
-            ) else {
-                note_ring_lost(people, faction_id, old, Some(seat));
-                continue;
+        let faction_id = f as FactionId;
+        let challenged = challenges(faction)
+            && !people.get(old).demon
+            && people.get(old).seeks_death(people.year);
+        if challenged && people.get(old).alive() {
+            // An old orc ruler gives up the seat to whoever wins it.
+            if let Some((new, beaten)) = people.challenge(seat, old, &ruling) {
+                take_seat(people, faction, faction_id, old, new, beaten);
+                ruling.retain(|&r| r != old);
+                ruling.push(new);
+                done.push(Succeeded {
+                    faction: faction_id,
+                    old,
+                    new,
+                    cause: None,
+                });
+            }
+        } else if !people.get(old).alive() {
+            let (new, beaten) = match challenges(faction)
+                .then(|| people.challenge(seat, old, &ruling))
+                .flatten()
+            {
+                Some(won) => won,
+                None => {
+                    let Some(new) = people.heir_not(
+                        faction.law,
+                        old,
+                        faction_id,
+                        seat,
+                        faction.named_heir,
+                        &ruling,
+                    ) else {
+                        note_ring_lost(people, faction_id, old, Some(seat));
+                        continue;
+                    };
+                    (new, [None; 2])
+                }
             };
-            take_seat(people, faction, faction_id, old, new);
+            take_seat(people, faction, faction_id, old, new, beaten);
             ruling.push(new);
             done.push(Succeeded {
                 faction: faction_id,
@@ -53,6 +78,12 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
         name_heir(people, faction);
     }
     done
+}
+
+/// Whether the seat of `faction` goes to the winner of a challenge: orcs
+/// follow the strongest, and the strongest is whoever wins it (see 15).
+fn challenges(faction: &Faction) -> bool {
+    faction.folk == Folk::Orc && faction.law == SuccessionLaw::Strongest
 }
 
 /// A dead ruler who held The One left no heir: write it once. The ring
@@ -147,6 +178,7 @@ pub(crate) fn take_seat(
     faction_id: FactionId,
     old: PersonId,
     new: PersonId,
+    beaten: [Option<PersonId>; 2],
 ) {
     let seat = faction.towns[0];
     faction.ruler = Some(new);
@@ -169,6 +201,7 @@ pub(crate) fn take_seat(
             new,
             at: seat,
             cause: people.get(old).cause,
+            beaten,
         },
     );
     if people.ring == Some(old) {
