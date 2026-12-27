@@ -67,7 +67,8 @@ pub use ground::{
     sky_for,
 };
 pub use history::{
-    ArtifactAct, Entry, Happened, History, Method, Motive, Names, Seg, Subject, plain,
+    ArtifactAct, Entry, Happened, History, Mark, Method, Motive, Names, Seg, Step, Subject, Trace,
+    life_of, plain,
 };
 pub use known::Known;
 pub use lesser::Element;

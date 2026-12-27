@@ -11,10 +11,13 @@ use std::hash::{Hash, Hasher};
 
 use crate::ItemKind;
 use crate::lore::{Arrival, Feat};
-use crate::people::{DeathCause, Person, PersonId, Register, Sex};
+use crate::people::{DeathCause, Home, Person, PersonId, Register, Sex};
 use crate::settlement::{Faction, FactionId, Settlement, SettlementId, SettlementKind};
 use crate::treaty::TreatyKind;
 use crate::worldgen::deeds::DEMONS_RISEN;
+
+mod life;
+pub use life::{Step, life_of};
 
 /// What a record can be about, and what the history can be asked about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -508,16 +511,63 @@ pub struct Entry {
     pub what: Happened,
 }
 
+/// What one person did that the world's list of records leaves out: there
+/// are thousands of moves and fighters in a world, and a list that long
+/// would bury the wars and rulers. A person's life (see `life`) joins
+/// these back in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Trace {
+    pub person: PersonId,
+    pub year: i32,
+    pub what: Mark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Mark {
+    /// Went to live somewhere else.
+    Moved { from: Home, to: Home },
+    /// Was named among the fighters of a battle: the fallen, the rulers
+    /// who led the hosts and the hero of the day. The rest of a town's
+    /// adults stand in the battle only as a count.
+    Fought {
+        attacker: SettlementId,
+        defender: SettlementId,
+        /// Fought on the side that marched.
+        attacked: bool,
+        /// The side they fought on won the day.
+        won: bool,
+        fell: bool,
+        /// Led the host.
+        led: bool,
+    },
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct History {
     entries: Vec<Entry>,
     /// The longest life that ended so far, in years.
     longest: i32,
+    /// The moves and battles of single lives, oldest first.
+    #[serde(default)]
+    traces: Vec<Trace>,
 }
 
 impl History {
     pub fn push(&mut self, year: i32, what: Happened) {
         self.entries.push(Entry { year, what });
+    }
+
+    pub(crate) fn trace(&mut self, person: PersonId, year: i32, what: Mark) {
+        self.traces.push(Trace { person, year, what });
+    }
+
+    /// What `who` did that the records leave out, oldest first.
+    pub fn traces_of(&self, who: PersonId) -> impl Iterator<Item = &Trace> {
+        self.traces.iter().filter(move |t| t.person == who)
+    }
+
+    pub fn trace_count(&self) -> usize {
+        self.traces.len()
     }
 
     /// Slips records into their years, after any record of the same year.

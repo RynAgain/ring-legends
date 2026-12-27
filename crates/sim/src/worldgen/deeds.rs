@@ -11,7 +11,7 @@ use crate::Biome;
 use crate::LifeStage;
 use crate::army::{ARMY_MAX, Army, ArmyGoal, clash};
 use crate::beast::{BEAST_NAMES, BeastKind, Megabeast};
-use crate::history::{Method, Motive};
+use crate::history::{Mark, Method, Motive};
 use crate::lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Ruin, War, Work};
 use crate::names::Tongue;
 use crate::people::{DeathCause, Sex};
@@ -599,6 +599,10 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
         0.0
     };
     let slain = ruler.filter(|_| lost_seat && odds > 0.0 && rng.chance(odds));
+    let host = |realm: FactionId| {
+        ruler_of(atlas, realm).filter(|&r| !in_colony(atlas.people, r) && !dead.contains(&r))
+    };
+    let (att_lead, def_lead) = (host(att_realm), host(def_realm));
     mourn(atlas, &dead, lost_realm, won_realm);
     let hero = slain.filter(|&r| atlas.people.get(r).demon).and_then(|_| {
         winners.iter().copied().find(|&p| {
@@ -622,6 +626,31 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
             None => DeathCause::Battle { by: won_realm },
         };
         atlas.people.die(r, cause);
+    }
+    let named: Vec<(PersonId, bool, bool, bool)> = dead
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| (p, (i < lost_count) != won, false, false))
+        .chain(att_lead.map(|r| (r, true, slain == Some(r), true)))
+        .chain(def_lead.map(|r| (r, false, slain == Some(r), true)))
+        .chain(hero.map(|h| (h, won, false, false)))
+        .collect();
+    let mut seen = Vec::new();
+    for (person, attacked, fell, led) in named {
+        if seen.contains(&person) {
+            continue;
+        }
+        seen.push(person);
+        let their_win = attacked == won;
+        let what = Mark::Fought {
+            attacker,
+            defender,
+            attacked,
+            won: their_win,
+            fell: fell || dead.contains(&person),
+            led,
+        };
+        atlas.people.history.trace(person, year, what);
     }
     atlas.people.history.push(
         year,

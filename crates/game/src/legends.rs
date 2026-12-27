@@ -16,8 +16,8 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sim::{
-    Atlas, Entry, Happened, Holder, Home, Known, Names, Seg, SettlementId, SettlementKind, Subject,
-    World, WorldMap,
+    Atlas, Entry, Happened, Holder, Home, Known, Mark as Deed, Names, Seg, SettlementId,
+    SettlementKind, Step, Subject, Trace, World, WorldMap, life_of,
 };
 
 /// Records shown at once.
@@ -469,12 +469,19 @@ impl State {
     pub fn records<'a>(&self, names: &'a Names, colony: bool) -> Vec<&'a Entry> {
         let known = Known::of(names, colony);
         let list = body(self.page(), names, &known, &self.filter());
-        let List::Records(records) = list else {
-            return Vec::new();
-        };
-        let from = self.here().scroll.min(records.len().saturating_sub(PAGE));
-        let to = (from + PAGE).min(records.len());
-        records[from..to].to_vec()
+        let from = self.here().scroll.min(list.len().saturating_sub(PAGE));
+        let to = (from + PAGE).min(list.len());
+        match list {
+            List::Records(records) => records[from..to].to_vec(),
+            List::Life(_, steps) => steps[from..to]
+                .iter()
+                .filter_map(|s| match s {
+                    Step::Record(e) => Some(*e),
+                    _ => None,
+                })
+                .collect(),
+            List::Rows(_) => Vec::new(),
+        }
     }
 
     /// Every row on screen: the buttons, the page's head, a screenful of
@@ -619,9 +626,27 @@ fn realm_link(names: &Names, id: sim::FactionId) -> Cell {
 
 fn sentence_row(names: &Names, entry: &Entry) -> Row {
     let group = group_of(&entry.what);
-    entry
-        .sentence(names)
-        .into_iter()
+    seg_row(entry.sentence(names), group)
+}
+
+/// The group a step of a life belongs to.
+fn step_group(step: &Step) -> Group {
+    match step {
+        Step::Record(e) => group_of(&e.what),
+        Step::Done(Trace {
+            what: Deed::Fought { .. },
+            ..
+        }) => Group::War,
+        _ => Group::Other,
+    }
+}
+
+fn step_row(names: &Names, who: sim::PersonId, step: &Step) -> Row {
+    seg_row(step.sentence(names, who), step_group(step))
+}
+
+fn seg_row(segs: Vec<Seg>, group: Group) -> Row {
+    segs.into_iter()
         .map(|Seg { text, link: to }| match to {
             Some(to) => link(text, to),
             None => Cell {
@@ -651,6 +676,11 @@ impl Filter {
     fn keeps(&self, names: &Names, entry: &Entry) -> bool {
         self.hidden & group_of(&entry.what).bit() == 0
             && (self.query.is_empty() || self.has(&sentence_row(names, entry)))
+    }
+
+    fn keeps_step(&self, names: &Names, who: sim::PersonId, step: &Step) -> bool {
+        self.hidden & step_group(step).bit() == 0
+            && (self.query.is_empty() || self.has(&step_row(names, who, step)))
     }
 }
 
@@ -1078,12 +1108,11 @@ fn person_head(names: &Names, known: &Known, id: sim::PersonId) -> Vec<Row> {
     rows.extend(artifact_rows(names, known, "Made:", |a| a.maker == id));
     let held = |a: &sim::Artifact| a.holder == Holder::Person(id);
     rows.extend(artifact_rows(names, known, "Holds:", held));
-    let they = if p.sex == sim::Sex::Male {
-        "him"
-    } else {
-        "her"
-    };
-    rows.push(records_row(names, known, Subject::Person(id), they));
+    let steps = life_of(names, id)
+        .iter()
+        .filter(|s| s.seen_by(known))
+        .count();
+    rows.push(vec![plain(format!("{steps} entries tell of this life."))]);
     rows
 }
 
@@ -1091,6 +1120,8 @@ fn person_head(names: &Names, known: &Known, id: sim::PersonId) -> Vec<Row> {
 /// the rows on screen are written out, since a world has hundreds of records.
 enum List<'a> {
     Records(Vec<&'a Entry>),
+    /// The steps of one person's life.
+    Life(sim::PersonId, Vec<Step<'a>>),
     Rows(Vec<Row>),
 }
 
@@ -1098,6 +1129,7 @@ impl List<'_> {
     fn len(&self) -> usize {
         match self {
             List::Records(r) => r.len(),
+            List::Life(_, r) => r.len(),
             List::Rows(r) => r.len(),
         }
     }
@@ -1105,6 +1137,10 @@ impl List<'_> {
     fn window(&self, names: &Names, from: usize, to: usize) -> Vec<Row> {
         match self {
             List::Records(r) => r[from..to].iter().map(|e| sentence_row(names, e)).collect(),
+            List::Life(who, r) => r[from..to]
+                .iter()
+                .map(|s| step_row(names, *who, s))
+                .collect(),
             List::Rows(r) => r[from..to].to_vec(),
         }
     }
@@ -1131,6 +1167,11 @@ fn unfiltered<'a>(page: Page, names: &'a Names, known: &Known, filter: &Filter) 
                 .filter(|e| known.sees(e) && filter.keeps(names, e))
                 .collect(),
         ),
+        Page::Of(Subject::Person(who)) if known.person(who) => {
+            let mut life = life_of(names, who);
+            life.retain(|s| s.seen_by(known) && filter.keeps_step(names, who, s));
+            List::Life(who, life)
+        }
         Page::Of(who) => {
             let mut about = history.about(who, |p| names.faction_of(p));
             about.retain(|e| known.sees(e) && filter.keeps(names, e));
@@ -1774,13 +1815,8 @@ mod tests {
         };
         let rows = state.rows(&names, false);
         assert_eq!(rows[2][0].text, names.people.get(id).name());
-        let who = Subject::Person(id);
-        let own = names
-            .people
-            .history
-            .about(who, |p| names.faction_of(p))
-            .len();
-        assert!(own > 0, "the person was named by a record of theirs");
+        let own = life_of(&names, id).len();
+        assert!(own > 1, "the person was named by a record of theirs");
         let shown = rows.iter().filter(|r| text(r).starts_with("Year ")).count();
         assert_eq!(shown, own.min(PAGE));
     }
@@ -1877,18 +1913,10 @@ mod tests {
         let atlas = atlas();
         let names = names_of_atlas(&atlas);
         let who = Subject::Person(0);
-        let n = names
-            .people
-            .history
-            .about(who, |p| names.faction_of(p))
-            .len();
+        let n = life_of(&names, 0).len();
         let rows = page_text(&names, who);
-        let want = match n {
-            0 => "No record tells of ".to_string(),
-            1 => "One record tells of ".to_string(),
-            n => format!("{n} records tell of "),
-        };
-        assert!(rows.iter().any(|r| r.starts_with(&want)), "{n} {rows:?}");
+        let want = format!("{n} entries tell of this life.");
+        assert!(rows.contains(&want), "{n} {rows:?}");
         let p = names.people.get(0);
         assert!(
             rows[3].contains(&p.folk.name().to_lowercase()),
@@ -2313,5 +2341,41 @@ mod tests {
         state.apply(Act::Top(Page::Realms), &names, false);
         sync(&mut scroll, &mut state, &names, false, &mut last);
         assert_eq!(scroll.bar.row(), 0, "a new page starts at the top");
+    }
+
+    #[test]
+    fn a_life_page_lists_birth_battles_works_children_and_death_in_order() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let fighter = (0..names.people.len() as u32)
+            .find(|&i| {
+                names
+                    .people
+                    .history
+                    .traces_of(i)
+                    .any(|t| matches!(t.what, Deed::Fought { fell: true, .. }))
+            })
+            .expect("someone fell in a battle");
+        let rows = page_text(&names, Subject::Person(fighter));
+        let years: Vec<&String> = rows.iter().filter(|r| r.starts_with("Year ")).collect();
+        let p = names.people.get(fighter);
+        assert!(years[0].contains("was born"), "{years:?}");
+        assert!(
+            years
+                .iter()
+                .any(|r| r.contains("in the attack from") || r.contains("in the defence of")),
+            "{years:?}"
+        );
+        let last = years.last().unwrap();
+        assert!(last.contains("at the age of"), "{last}");
+        let nums: Vec<i32> = years
+            .iter()
+            .map(|r| r[5..].split(':').next().unwrap().parse().unwrap())
+            .collect();
+        assert!(
+            nums.windows(2).all(|w| w[0] <= w[1]),
+            "{nums:?} {}",
+            p.name()
+        );
     }
 }

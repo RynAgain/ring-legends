@@ -1311,9 +1311,14 @@ impl Register {
     }
 
     pub(crate) fn resettle(&mut self, id: PersonId, home: Home, allegiance: Allegiance) {
+        let year = self.year;
         let person = &mut self.people[id as usize];
-        person.home = home;
+        let from = std::mem::replace(&mut person.home, home);
         person.allegiance = allegiance;
+        if from != home {
+            let what = crate::history::Mark::Moved { from, to: home };
+            self.history.trace(id, year, what);
+        }
     }
 
     /// The living who call `home` home.
