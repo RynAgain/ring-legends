@@ -43,12 +43,19 @@ pub const DAYS_PER_YEAR: u64 = YEAR_TICKS / DAY_TICKS;
 pub const TOWN_ROOM: usize = 100;
 /// Goblins breed this many times faster than their years alone give.
 /// The peoples whose numbers the history graph follows.
-pub const GRAPHED_FOLK: [Folk; 5] = [Folk::Men, Folk::Dwarf, Folk::Elf, Folk::Orc, Folk::Goblin];
+pub const GRAPHED_FOLK: [Folk; 6] = [
+    Folk::Men,
+    Folk::Dwarf,
+    Folk::Elf,
+    Folk::Orc,
+    Folk::Goblin,
+    Folk::HalfElf,
+];
 
 const WARREN_BREEDING: f32 = 0.8;
 /// Odds that a search for a partner may end in an elf and a man; the rest
 /// of the time an elf looks only among elves and half-elves.
-const ELF_WEDS_OUT: f32 = 0.1;
+const ELF_WEDS_OUT: f32 = 0.15;
 /// Widest age gap between partners, in men's years, stretched over the
 /// folk's childhood. An elf and a man may be any years apart.
 const MOST_YEARS_APART: i32 = 20;
@@ -1363,8 +1370,8 @@ impl Register {
     }
 
     /// The living of each of `GRAPHED_FOLK`, by one pass over everyone.
-    pub fn living_by_folk(&self) -> [u32; 5] {
-        let mut counts = [0; 5];
+    pub fn living_by_folk(&self) -> [u32; 6] {
+        let mut counts = [0; 6];
         for p in self.people.iter().filter(|p| p.alive()) {
             if let Some(i) = GRAPHED_FOLK.iter().position(|&f| f == p.folk) {
                 counts[i] += 1;
@@ -1995,10 +2002,19 @@ mod tests {
             ],
         );
         let g = GENESIS_PER_TOWN;
-        assert_eq!(reg.living_by_folk(), [g, 0, 0, 0, g]);
+        assert_eq!(reg.living_by_folk(), [g, 0, 0, 0, g, 0]);
         reg.end(0, Gone::Died);
         assert_eq!(reg.living_by_folk()[4], g - 1);
         assert_eq!(reg.living_by_folk()[0], g);
+        reg.set_folk(1, Folk::HalfElf);
+        reg.set_folk(2, Folk::StagWildblood);
+        let by = reg.living_by_folk();
+        assert_eq!(
+            (by[4], by[5]),
+            (g - 3, 1),
+            "a half-elf has a line of its own"
+        );
+        assert_eq!(by.iter().sum::<u32>(), 2 * g - 2, "wildblood have none");
     }
 
     #[test]
@@ -2029,6 +2045,43 @@ mod tests {
         assert!(reg.can_pair(0, 1), "an elf and a man");
         reg.people[1].folk = Folk::Dwarf;
         assert_eq!(reg.find_partner(0, &[1, 1, 1], &mut Rng::new(2)), None);
+    }
+
+    #[test]
+    fn an_elf_and_a_man_pair_a_little_more_than_one_time_in_ten() {
+        let mut people = vec![born_at(Folk::Elf, 0)];
+        people.extend((0..6).map(|_| {
+            let mut man = born_at(Folk::Men, 0);
+            man.sex = Sex::Male;
+            man
+        }));
+        let mut reg = Register::of_people(people);
+        reg.year = 100;
+        let pool: Vec<PersonId> = (1..7).collect();
+        let tries = 6000;
+        let paired = (0..tries)
+            .filter(|&i| reg.find_partner(0, &pool, &mut Rng::mixed(i)).is_some())
+            .count();
+        let rate = paired as f32 / tries as f32;
+        let wanted = ELF_WEDS_OUT * (1.0 - SAME_SEX_SHARE);
+        assert!((rate - wanted).abs() < 0.015, "{rate} against {wanted}");
+        assert!(rate > 0.12, "more often than the old tenth: {rate}");
+        let own = born_at(Folk::Elf, 0);
+        let mut elves = vec![own.clone()];
+        elves.extend((0..6).map(|_| {
+            let mut man = own.clone();
+            man.sex = Sex::Male;
+            man
+        }));
+        let mut reg = Register::of_people(elves);
+        reg.year = 100;
+        let kin = (0..tries)
+            .filter(|&i| reg.find_partner(0, &pool, &mut Rng::mixed(i)).is_some())
+            .count();
+        assert!(
+            kin > tries as usize * 9 / 10,
+            "an elf finds an elf at once: {kin}"
+        );
     }
 
     #[test]

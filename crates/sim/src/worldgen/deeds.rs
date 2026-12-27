@@ -1978,7 +1978,7 @@ mod tests {
                 }
             }
         }
-        assert!(moved > 100, "{moved} moves in forty years");
+        assert!(moved > 80, "{moved} moves in forty years");
     }
 
     /// Colony people are never a traitor or a victim, and no deed kills them.

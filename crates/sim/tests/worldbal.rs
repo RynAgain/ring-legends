@@ -199,3 +199,29 @@ fn borders_cover_every_place_and_move_as_the_years_pass() {
         .count();
     assert!(towns > 0 && atlas.people.living_by_folk()[0] > 0 && Folk::Men.birth_chance() > 0.0);
 }
+
+#[test]
+fn half_elves_are_common_in_a_history_and_counted_on_their_own_line() {
+    let line = sim::GRAPHED_FOLK
+        .iter()
+        .position(|&f| f == Folk::HalfElf)
+        .expect("the population chart follows half-elves");
+    let (mut total, worlds) = (0, 8);
+    for seed in 1..=worlds {
+        let atlas = world(seed, ATLAS_SIZES[0], 250);
+        let counted = atlas.people.living_by_folk()[line];
+        let living = atlas
+            .people
+            .living()
+            .into_iter()
+            .filter(|&id| atlas.people.get(id).folk == Folk::HalfElf)
+            .count() as u32;
+        assert_eq!(counted, living, "seed {seed}");
+        assert!(counted > 0, "seed {seed} has no half-elves");
+        total += counted;
+    }
+    assert!(
+        total >= 40 * worlds as u32,
+        "{total} half-elves in {worlds} worlds"
+    );
+}

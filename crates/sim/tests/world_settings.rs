@@ -23,9 +23,9 @@ fn fingerprint(atlas: &Atlas) -> u64 {
 
 const SEEDS: [u64; 3] = [1, 2, 3];
 const BASELINE: [u64; 3] = [
-    10910268952699803184,
-    9278179739365086531,
-    16642262852242434630,
+    1874493199421007508,
+    5026021102256259252,
+    8156072349692539712,
 ];
 
 fn made(seed: u64, settings: WorldSettings) -> Atlas {

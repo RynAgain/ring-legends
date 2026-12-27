@@ -44,7 +44,9 @@ fn a_life_runs_from_the_birth_to_the_death_and_its_cause_in_order() {
                 .iter()
                 .filter(|s| matches!(s, Step::Died { .. } | Step::Taken { .. }))
                 .count();
-            match (p.gone, life.last().copied()) {
+            // a record can follow a death (the heirloom is kept the year after)
+            let last = life.iter().rev().find(|s| !matches!(s, Step::Record(_)));
+            match (p.gone, last.copied()) {
                 (None, last) => {
                     assert!(!matches!(
                         last,

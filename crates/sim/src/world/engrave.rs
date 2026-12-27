@@ -312,7 +312,7 @@ mod tests {
         }
         assert_eq!(
             out,
-            "Fine Year 246: Stink Dump the Wyrm fell on Thornheim and killed 3 people, amo\nPlain Year 246: Stink Dump the Wyrm fell on Thornheim and killed 3 people, amo\nFine Year 44: Hartfried Brucksmith of Thornheim died at the age of 76, the lo\nFine Year 6: The Realm of Steinfold finished a road from Thornheim to Eichend\nGood Year 6: The colony was founded by 9 settlers at region 3, 4.\n"
+            "Fine Year 39: Berngunde Weissford of Thornheim made Dawn Sword, a great sword\nPlain Year 103: Gertrude Millbach of Thornheim became ruler of the Realm of St\nFine Year 38: Siegberta Goldfield of Thornheim died at the age of 72, the lon\nFine Year 120: Hartfrida Millbach of Thornheim became ruler of the Realm of S\nGood Year 3: The colony was founded by 7 settlers at region 1, 2.\n"
         );
     }
 

@@ -261,7 +261,10 @@ fn crafter(w: &World) -> PersonId {
         .into_iter()
         .find(|&id| {
             let years = r.get(id).skill_years(r.year);
-            Skills::from_years(r.seed, id, years).level(Labors::CRAFTING) >= 12
+            // not one near the end of life: a death on the day pass leaves
+            // the post held until the next step clears it
+            r.get(id).age(r.year) < 60
+                && Skills::from_years(r.seed, id, years).level(Labors::CRAFTING) >= 12
         })
         .expect("a crafter among the living")
 }

@@ -39,7 +39,7 @@ pub struct Watching {
     drawn: Option<u64>,
     /// Living people of each of `GRAPHED_FOLK` at the start of each year
     /// run so far, year 0 first.
-    pub counts: Vec<[u32; 5]>,
+    pub counts: Vec<[u32; 6]>,
 }
 
 impl Watching {
@@ -184,18 +184,19 @@ struct GraphShown(Handle<Image>);
 const GRAPH_W: u32 = 320;
 const GRAPH_H: u32 = 100;
 /// The line of each of `GRAPHED_FOLK` on the graph.
-const FOLK_COLORS: [[u8; 3]; 5] = [
+const FOLK_COLORS: [[u8; 3]; 6] = [
     [235, 235, 235],
     [230, 150, 50],
     [90, 210, 120],
     [170, 110, 220],
     [230, 60, 60],
+    [90, 200, 220],
 ];
 
 /// A line graph of each folk's living people by year, one pixel column
 /// per step of `GRAPH_W` across the years so far; the tallest line
 /// reaches the top.
-pub fn population_graph(counts: &[[u32; 5]]) -> Vec<u8> {
+pub fn population_graph(counts: &[[u32; 6]]) -> Vec<u8> {
     let (w, h) = (GRAPH_W as usize, GRAPH_H as usize);
     let mut out = [20u8, 20, 24, 255].repeat(w * h);
     let most = counts.iter().flatten().copied().max().unwrap_or(0).max(1) as usize;
@@ -486,7 +487,7 @@ mod tests {
             let i = (y * GRAPH_W as usize + x) * 4;
             [g[i], g[i + 1], g[i + 2]]
         };
-        let g = population_graph(&[[10, 0, 0, 0, 5], [20, 0, 0, 0, 0]]);
+        let g = population_graph(&[[10, 0, 0, 0, 5, 2], [20, 0, 0, 0, 0, 1]]);
         assert_eq!(g.len(), (GRAPH_W * GRAPH_H * 4) as usize);
         let (right, top, floor) = (GRAPH_W as usize - 1, 0, GRAPH_H as usize - 1);
         assert_eq!(
@@ -504,6 +505,11 @@ mod tests {
             pixel(&g, right, floor),
             FOLK_COLORS[4],
             "goblins fall to the floor"
+        );
+        assert_eq!(
+            pixel(&g, 0, floor - floor * 2 / 20),
+            FOLK_COLORS[5],
+            "half-elves have a line of their own"
         );
         assert_eq!(pixel(&g, 3, 3), [20, 20, 24], "empty ground is dark");
         assert_eq!(population_graph(&[]).len(), g.len());

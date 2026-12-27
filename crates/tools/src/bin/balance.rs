@@ -7,10 +7,17 @@
 use sim::{ATLAS_SIZES, Atlas, Folk, SettlementKind, Worldgen};
 
 const STEP: i32 = 25;
-const FOLKS: [Folk; 5] = [Folk::Men, Folk::Dwarf, Folk::Elf, Folk::Orc, Folk::Goblin];
+const FOLKS: [Folk; 6] = [
+    Folk::Men,
+    Folk::Dwarf,
+    Folk::Elf,
+    Folk::Orc,
+    Folk::Goblin,
+    Folk::HalfElf,
+];
 
-fn living_by_folk(atlas: &Atlas) -> [usize; 5] {
-    let mut out = [0; 5];
+fn living_by_folk(atlas: &Atlas) -> [usize; 6] {
+    let mut out = [0; 6];
     for id in atlas.people.living() {
         let folk = atlas.people.get(id).folk;
         if let Some(i) = FOLKS.iter().position(|&f| f == folk) {
@@ -44,7 +51,7 @@ fn main() {
         for seed in 1..=seeds {
             let mut run = Worldgen::start(Atlas::generate_land(seed, size), seed);
             println!("seed {seed}");
-            println!("  year   men dwarf   elf   orc goblin | camps warrens");
+            println!("  year   men dwarf   elf   orc goblin half | camps warrens");
             loop {
                 if run.year() % STEP == 0 {
                     let atlas = run.atlas();
@@ -55,13 +62,14 @@ fn main() {
                         .filter(|s| s.kind == SettlementKind::Warren)
                         .count();
                     println!(
-                        "  {:4} {:5} {:5} {:5} {:5} {:6} | {:5} {:7}",
+                        "  {:4} {:5} {:5} {:5} {:5} {:6} {:4} | {:5} {:7}",
                         run.year(),
                         n[0],
                         n[1],
                         n[2],
                         n[3],
                         n[4],
+                        n[5],
                         camps(atlas),
                         warrens
                     );
