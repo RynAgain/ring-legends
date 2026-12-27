@@ -10,6 +10,7 @@ mod beast;
 mod book;
 mod command;
 mod faith;
+pub mod fortplan;
 mod ground;
 mod history;
 mod known;

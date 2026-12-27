@@ -169,7 +169,7 @@ fn add_kit(world: &mut World, row: &[Pos]) {
 
 /// The ground, the founders and what they carry, as the game's embark lays
 /// them, with the world map so friendly towns send migrants.
-fn embark(seed: u64, args: &Args) -> (World, i32) {
+pub fn embark(seed: u64, args: &Args) -> (World, i32) {
     let atlas = Atlas::generate(seed, args.world_size);
     let site = (0..atlas.size * atlas.size)
         .map(|i| (i % atlas.size, i / atlas.size))

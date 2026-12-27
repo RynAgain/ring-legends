@@ -56,6 +56,8 @@
 //! reports tiles visited per path search (mean, p99, max) and the slowest
 //! tick on which a stairwell tile was dug out, against the p99 tick.
 
+#[path = "soak/fort_plan.rs"]
+mod fort_plan;
 #[path = "soak/fort_stress.rs"]
 mod fort_stress;
 
@@ -113,6 +115,7 @@ struct Args {
     perf: bool,
     /// The fort stress: Full auto from a real embark, for `years`.
     fort_stress: bool,
+    fort_plan: bool,
     founders: u32,
     years: u64,
     /// The fort stress embarks with the default supplies only: no tools.
@@ -251,6 +254,7 @@ fn base_args() -> Args {
         cpu_time: false,
         perf: false,
         fort_stress: false,
+        fort_plan: false,
         founders: 7,
         years: 3,
         bare: false,
@@ -297,6 +301,7 @@ fn parse_args() -> Result<Args, String> {
             "--perf" => args.perf = value.parse().map_err(|_| bad())?,
             "--cpu-time" => args.cpu_time = value.parse().map_err(|_| bad())?,
             "--fort-stress" => args.fort_stress = value.parse().map_err(|_| bad())?,
+            "--fort-plan" => args.fort_plan = value.parse().map_err(|_| bad())?,
             "--founders" => args.founders = value.parse().map_err(|_| bad())?,
             "--bare" => args.bare = value.parse().map_err(|_| bad())?,
             "--years" => args.years = value.parse().map_err(|_| bad())?,
@@ -2084,7 +2089,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--tailor true] [--auto-fort true] [--cpu-time true] [--perf true] [--fort-stress true [--founders N] [--years N] [--depth N] [--bare true]] [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--tailor true] [--auto-fort true] [--cpu-time true] [--perf true] [--fort-plan true [--founders N] [--years N]] [--fort-stress true [--founders N] [--years N] [--depth N] [--bare true]] [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }
@@ -2094,6 +2099,9 @@ fn main() -> ExitCode {
     }
     if args.perf {
         return perf(&args);
+    }
+    if args.fort_plan {
+        return fort_plan::main(&args);
     }
     if args.fort_stress {
         return fort_stress_main(&args);
