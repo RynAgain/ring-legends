@@ -11,7 +11,7 @@ use std::hash::{Hash, Hasher};
 
 use crate::ItemKind;
 use crate::lore::{Arrival, Feat};
-use crate::people::{Person, PersonId, Register, Sex};
+use crate::people::{DeathCause, Person, PersonId, Register, Sex};
 use crate::settlement::{Faction, FactionId, Settlement, SettlementId, SettlementKind};
 use crate::treaty::TreatyKind;
 use crate::worldgen::deeds::DEMONS_RISEN;
@@ -148,18 +148,20 @@ pub enum Happened {
         person: PersonId,
         at: SettlementId,
     },
-    /// A ruler died and the heir took the seat the same year.
+    /// A ruler died of `cause` and the heir took the seat the same year.
     Succeeded {
         realm: FactionId,
         old: PersonId,
         new: PersonId,
         at: SettlementId,
+        cause: Option<DeathCause>,
     },
     /// A demon fell, or someone lived longer than anyone before.
     Died {
         person: PersonId,
         at: Option<SettlementId>,
         age: i32,
+        cause: Option<DeathCause>,
     },
     /// People moved between towns, over the last years, in numbers.
     Moved {
@@ -624,8 +626,20 @@ impl Happened {
                 old,
                 new,
                 at,
-            } => realm(f) || person(old) || person(new) || place(at),
-            Happened::Died { person: p, at, .. } => person(p) || at.is_some_and(place),
+                cause,
+            } => {
+                realm(f)
+                    || person(old)
+                    || person(new)
+                    || place(at)
+                    || cause.and_then(culprit) == Some(who)
+            }
+            Happened::Died {
+                person: p,
+                at,
+                cause,
+                ..
+            } => person(p) || at.is_some_and(place) || cause.and_then(culprit) == Some(who),
             Happened::Moved { from, to, .. } => place(from) || place(to),
             Happened::ColonyFounded { .. } | Happened::AlertRaised | Happened::AlertReleased => {
                 who == Subject::Colony
@@ -805,10 +819,18 @@ impl Happened {
                 old,
                 new,
                 at,
-            } => vec![Realm(realm), Person(old), Person(new), Place(at)],
-            Happened::Died { person, at, .. } => {
-                [Person(person)].into_iter().chain(at.map(Place)).collect()
-            }
+                cause,
+            } => [Realm(realm), Person(old), Person(new), Place(at)]
+                .into_iter()
+                .chain(cause.and_then(culprit))
+                .collect(),
+            Happened::Died {
+                person, at, cause, ..
+            } => [Person(person)]
+                .into_iter()
+                .chain(at.map(Place))
+                .chain(cause.and_then(culprit))
+                .collect(),
             Happened::Moved { from, to, .. } => vec![Place(from), Place(to)],
             Happened::ColonyFounded { .. } | Happened::AlertRaised | Happened::AlertReleased => {
                 vec![Colony]
@@ -1005,6 +1027,42 @@ impl Line {
             names.factions[usize::from(id)].name.clone(),
             Subject::Realm(id),
         )
+    }
+}
+
+/// What killed them, as the verb phrase after the dead person's name.
+fn cause_phrase(line: Line, names: &Names, cause: DeathCause) -> Line {
+    match cause {
+        DeathCause::OldAge => line.text("died of old age"),
+        DeathCause::Illness => line.text("died of illness"),
+        DeathCause::Battle { by } => line
+            .text("fell in battle against the host of the")
+            .realm(names, by),
+        DeathCause::Betrayed { by } => line.text("was struck down by").person(names, by, None),
+        DeathCause::Beast { beast } => {
+            let b = &names.people.lore.beasts[usize::from(beast)];
+            line.text("was killed by")
+                .link(b.title(), Subject::Beast(beast))
+        }
+        DeathCause::Demons => line.text("died when the dark came up from the deep"),
+        DeathCause::Slain { by: Some(by) } => line.text("was slain by").person(names, by, None),
+        DeathCause::Slain { by: None } => line.text("was put to the sword by the colony"),
+        DeathCause::Sacked => line.text("fell when the colony took the town"),
+        DeathCause::Expedition => line.text("fell on a mission of the colony"),
+        DeathCause::Raiding => line.text("was slain raiding the colony"),
+        DeathCause::Colony(_) => line.text("died in the colony"),
+    }
+}
+
+/// The subject, other than the dead, that a death names.
+fn culprit(cause: DeathCause) -> Option<Subject> {
+    match cause {
+        DeathCause::Battle { by } => Some(Subject::Realm(by)),
+        DeathCause::Betrayed { by } | DeathCause::Slain { by: Some(by) } => {
+            Some(Subject::Person(by))
+        }
+        DeathCause::Beast { beast } => Some(Subject::Beast(beast)),
+        _ => None,
     }
 }
 
@@ -1244,6 +1302,30 @@ impl Entry {
                 old,
                 new,
                 at,
+                cause: Some(cause),
+            } => {
+                let line = line
+                    .person(names, new, Some(at))
+                    .text("became ruler of the")
+                    .realm(names, realm);
+                let line = match kin(names, new, old) {
+                    Some(k) => line.text(format!("when {k}")),
+                    None => line.text("when"),
+                }
+                .person(names, old, None);
+                let line = if names.first_king == Some(old) {
+                    line.text(", the First Elven King,")
+                } else {
+                    line
+                };
+                cause_phrase(line, names, cause).text(".")
+            }
+            Happened::Succeeded {
+                realm,
+                old,
+                new,
+                at,
+                cause: None,
             } => {
                 let line = line
                     .person(names, new, Some(at))
@@ -1262,12 +1344,19 @@ impl Entry {
                 };
                 line.text(".")
             }
-            Happened::Died { person, at, age } => {
+            Happened::Died {
+                person,
+                at,
+                age,
+                cause,
+            } => {
                 let p = names.person(person);
                 if p.demon {
-                    line.text("The demon")
-                        .person(names, person, at)
-                        .text("was slain.")
+                    let line = line.text("The demon").person(names, person, at);
+                    match cause {
+                        Some(c) => cause_phrase(line, names, c).text("."),
+                        None => line.text("was slain."),
+                    }
                 } else {
                     line.person(names, person, at).text(format!(
                         "died at the age of {age}, the longest life the world had known."

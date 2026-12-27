@@ -138,6 +138,7 @@ mod tests {
             allegiance: Allegiance::Faction(0),
             born,
             gone: None,
+            cause: None,
             mother,
             father: None,
             partner: None,

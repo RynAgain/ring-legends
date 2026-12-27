@@ -3,7 +3,7 @@
 //! year of history and play every day, so both write the same record.
 
 use crate::history::Happened;
-use crate::people::{Allegiance, Home, PersonId, Register};
+use crate::people::{Allegiance, DeathCause, Home, PersonId, Register};
 use crate::settlement::{Faction, FactionId, SettlementId, SuccessionLaw};
 
 /// A ruler who took over today.
@@ -12,6 +12,7 @@ pub struct Succeeded {
     pub faction: FactionId,
     pub old: PersonId,
     pub new: PersonId,
+    pub cause: Option<DeathCause>,
 }
 
 /// Seats the heir of every faction whose ruler is no longer living, and
@@ -46,6 +47,7 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
                 faction: faction_id,
                 old,
                 new,
+                cause: people.get(old).cause,
             });
         }
         name_heir(people, faction);
@@ -166,6 +168,7 @@ pub(crate) fn take_seat(
             old,
             new,
             at: seat,
+            cause: people.get(old).cause,
         },
     );
     if people.ring == Some(old) {

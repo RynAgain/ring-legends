@@ -1,6 +1,6 @@
 use sim::{
-    ATLAS_SIZES, Atlas, CHUNK, Command, DAY_TICKS, Event, Happened, Home, Map, Names, Pos, Rng,
-    Subject, Treaty, TreatyKind, World, WorldMap, material, plain,
+    ATLAS_SIZES, Atlas, CHUNK, Command, DAY_TICKS, DeathCause, Event, Happened, Home, Map, Names,
+    Pos, Rng, Subject, Treaty, TreatyKind, World, WorldMap, material, plain,
 };
 
 const SURFACE: i32 = 10;
@@ -152,7 +152,8 @@ fn the_first_elven_king_is_crowned_in_year_zero_and_his_end_is_told() {
             .find(|e| matches!(e.what, Happened::Succeeded { old, .. } if old == king))
         {
             let said = plain(&end.sentence(&names(&a)));
-            assert!(said.contains("after the death of"), "{said}");
+            assert!(said.contains("the First Elven King,"), "{said}");
+            assert!(said.contains("when"), "{said}");
             told += 1;
         }
     }
@@ -265,8 +266,8 @@ fn a_succession_names_the_kin_of_the_dead_ruler() {
             if let Happened::Succeeded { .. } = e.what {
                 let t = plain(&e.sentence(&names(&a)));
                 for kin in ["mother", "father", "son", "daughter", "brother", "sister"] {
-                    if t.contains(&format!("after the death of his {kin}"))
-                        || t.contains(&format!("after the death of her {kin}"))
+                    if t.contains(&format!("when his {kin} "))
+                        || t.contains(&format!("when her {kin} "))
                     {
                         said.insert(kin);
                     }
@@ -349,7 +350,7 @@ fn a_ruler_who_dies_in_play_is_followed_in_the_history() {
     let mut world = colony(&a, 0, Vec::new());
     let old = a.factions[0].ruler.unwrap();
     let mut people = a.people.clone();
-    people.end(old, sim::Gone::Died);
+    people.die(old, DeathCause::OldAge);
     world.set_people(people);
     for _ in 0..DAY_TICKS {
         world.step();
@@ -366,7 +367,8 @@ fn a_ruler_who_dies_in_play_is_followed_in_the_history() {
             realm: 0,
             old,
             new,
-            at: a.factions[0].towns[0]
+            at: a.factions[0].towns[0],
+            cause: Some(DeathCause::OldAge),
         }]
     );
     let told = world.events().iter().any(
@@ -479,4 +481,232 @@ fn a_town_lists_the_moves_that_left_it_and_the_moves_that_came_to_it() {
         }
     }
     assert!(left && came);
+}
+
+fn successions(a: &Atlas) -> Vec<(i32, u16, u32, u32, Option<DeathCause>)> {
+    a.people
+        .history
+        .entries()
+        .iter()
+        .filter_map(|e| match e.what {
+            Happened::Succeeded {
+                realm,
+                old,
+                new,
+                cause,
+                ..
+            } => Some((e.year, realm, old, new, cause)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn every_succession_in_a_generated_history_says_why_the_ruler_died() {
+    let mut kinds = std::collections::BTreeMap::<String, u32>::new();
+    for seed in 0..40 {
+        let a = atlas(seed);
+        for (year, realm, old, _, cause) in successions(&a) {
+            let cause = cause.unwrap_or_else(|| panic!("seed {seed} year {year} realm {realm}"));
+            assert_eq!(a.people.get(old).cause, Some(cause), "the register agrees");
+            let name = format!("{cause:?}");
+            let name = name.split([' ', '(']).next().unwrap().to_string();
+            *kinds.entry(name).or_default() += 1;
+        }
+    }
+    eprintln!("{kinds:?}");
+    for kind in ["OldAge", "Illness", "Battle"] {
+        assert!(kinds.contains_key(kind), "{kind} never happened: {kinds:?}");
+    }
+}
+
+#[test]
+fn a_ruler_who_died_of_age_was_old_and_one_who_fell_in_battle_has_a_battle_on_record() {
+    let (mut aged, mut fell) = (0, 0);
+    for seed in 0..40 {
+        let a = atlas(seed);
+        for (_, realm, old, new, cause) in successions(&a) {
+            let ruler = a.people.get(old);
+            let (died, _) = ruler.gone.expect("dead");
+            match cause.unwrap() {
+                DeathCause::OldAge => {
+                    assert!(ruler.age(died) >= ruler.folk.old_age(), "seed {seed}");
+                    aged += 1;
+                }
+                DeathCause::Illness => {
+                    assert!(ruler.age(died) < ruler.folk.old_age(), "seed {seed}");
+                }
+                DeathCause::Battle { by } => {
+                    assert_ne!(by, realm, "seed {seed}: a realm's own host");
+                    let slain = a.people.history.entries().iter().any(|e| {
+                        e.year == died
+                            && matches!(e.what, Happened::Battle { ruler_slain: Some(r), .. } if r == old)
+                    });
+                    assert!(slain, "seed {seed}: no battle took {old}");
+                    fell += 1;
+                }
+                DeathCause::Betrayed { by } => {
+                    assert_eq!(by, new, "seed {seed}");
+                    let told = a.people.history.entries().iter().any(|e| {
+                        matches!(e.what, Happened::Betrayal { traitor, victim, .. }
+                            if traitor == by && victim == old)
+                    });
+                    assert!(told, "seed {seed}");
+                }
+                DeathCause::Slain { by: Some(_) } => {
+                    assert!(ruler.demon, "seed {seed}");
+                }
+                other => panic!("seed {seed}: a ruler cannot die of {other:?} offsite"),
+            }
+        }
+    }
+    assert!(aged > 5 && fell > 0, "{aged} {fell}");
+}
+
+#[test]
+fn a_demon_who_falls_names_who_killed_him() {
+    let mut slain = 0;
+    for seed in 0..60 {
+        let a = atlas(seed);
+        for e in a.people.history.entries() {
+            let Happened::Died { person, cause, .. } = e.what else {
+                continue;
+            };
+            if !a.people.get(person).demon {
+                continue;
+            }
+            let cause = cause.unwrap_or_else(|| panic!("seed {seed}: a demon died unexplained"));
+            let hero = a
+                .people
+                .history
+                .entries()
+                .iter()
+                .find_map(|h| match h.what {
+                    Happened::HeroSlewDemon { hero, demon } if demon == person => Some(hero),
+                    _ => None,
+                });
+            assert_eq!(
+                matches!(cause, DeathCause::Slain { .. }),
+                hero.is_some(),
+                "seed {seed}"
+            );
+            if let Some(hero) = hero {
+                assert_eq!(cause, DeathCause::Slain { by: Some(hero) });
+                let page = a.people.history.about(Subject::Person(hero), |p| {
+                    a.settlements[usize::from(p)].faction
+                });
+                assert!(page.iter().any(|h| h.what == e.what), "seed {seed}");
+            }
+            let said = plain(&e.sentence(&names(&a)));
+            match cause {
+                DeathCause::Slain { by: Some(hero) } => {
+                    assert!(said.contains(&a.people.get(hero).name()), "{said}");
+                }
+                DeathCause::Battle { by } => {
+                    assert!(said.contains(&a.factions[usize::from(by)].name), "{said}");
+                }
+                other => panic!("seed {seed}: {other:?}"),
+            }
+            slain += 1;
+        }
+    }
+    assert!(slain > 0, "no demon fell in 60 worlds");
+}
+
+#[test]
+fn the_history_text_for_a_ruler_s_death_includes_the_cause() {
+    let mut told = std::collections::BTreeSet::new();
+    for seed in 0..40 {
+        let a = atlas(seed);
+        let n = names(&a);
+        for e in a.people.history.entries() {
+            let Happened::Succeeded { old, cause, .. } = e.what else {
+                continue;
+            };
+            let said = plain(&e.sentence(&n)).replace(", the First Elven King,", "");
+            let old_name = a.people.get(old).name();
+            let (key, tail) = match cause.unwrap() {
+                DeathCause::OldAge => ("old age", format!("{old_name} died of old age")),
+                DeathCause::Illness => ("illness", format!("{old_name} died of illness")),
+                DeathCause::Battle { by } => (
+                    "battle",
+                    format!(
+                        "{old_name} fell in battle against the host of the {}",
+                        a.factions[usize::from(by)].name
+                    ),
+                ),
+                DeathCause::Betrayed { by } => (
+                    "betrayed",
+                    format!("{old_name} was struck down by {}", a.people.get(by).name()),
+                ),
+                DeathCause::Slain { by: Some(by) } => (
+                    "slain",
+                    format!("{old_name} was slain by {}", a.people.get(by).name()),
+                ),
+                other => panic!("{other:?}"),
+            };
+            assert!(said.contains(&tail), "{said} / {tail}");
+            told.insert(key);
+        }
+    }
+    assert!(
+        told.contains("old age") && told.contains("battle"),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn the_dead_of_a_ravage_a_battle_and_a_dig_keep_the_cause_the_world_gave() {
+    let (mut beasts, mut digs, mut soldiers) = (0, 0, 0);
+    for seed in 0..40 {
+        let a = atlas(seed);
+        for e in a.people.history.entries() {
+            if let Happened::BeastRavaged {
+                beast,
+                named: Some(p),
+                ..
+            } = e.what
+            {
+                assert_eq!(a.people.get(p).cause, Some(DeathCause::Beast { beast }));
+                beasts += 1;
+            }
+        }
+        for p in (0..a.people.len() as u32).map(|id| a.people.get(id)) {
+            match p.cause {
+                Some(DeathCause::Demons) => digs += 1,
+                Some(DeathCause::Battle { by }) => {
+                    assert_ne!(p.allegiance, sim::Allegiance::Faction(by));
+                    soldiers += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        beasts > 0 && digs > 0 && soldiers > 0,
+        "{beasts} {digs} {soldiers}"
+    );
+}
+
+#[test]
+fn a_realm_page_lists_the_rulers_its_host_killed() {
+    let mut seen = 0;
+    for seed in 0..40 {
+        let a = atlas(seed);
+        for e in a.people.history.entries() {
+            let Happened::Succeeded {
+                cause: Some(DeathCause::Battle { by }),
+                ..
+            } = e.what
+            else {
+                continue;
+            };
+            let page = a.people.history.about(Subject::Realm(by), |p| {
+                a.settlements[usize::from(p)].faction
+            });
+            assert!(page.iter().any(|h| h.what == e.what), "seed {seed}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 0);
 }

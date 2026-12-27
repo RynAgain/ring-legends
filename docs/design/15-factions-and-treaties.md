@@ -57,6 +57,8 @@ Each faction has a **succession law**, set at worldgen. A faction usually takes 
 
 A succession is not fought over yet: the heir takes over the same day. Rival claimants, split factions and claimants asking the colony for help come later (see Later).
 
+**Why a ruler died.** Every death of a grown person carries a `DeathCause` (`Person.cause`, set by `Register::die`; a child spirited away has none, and `Register::end` writes none for tests). The offsite causes are the ones the world makes: old age and early illness in the yearly pass, a battle (against the host of a named realm), a betrayal (by the traitor who took the seat), a megabeast's ravaging, a town digging too deep, the sack of a town and the putting of a warren to the sword by a colony party (by its hero where one is named), a colony mission's fallen, a raider slain by the colony, and the colony's own `Death`. A demon king slain by a hero or a battle names that hero or the realm. `Happened::Succeeded` and `Happened::Died` carry the cause and the history says it: "Y became ruler of the Realm of R when his father X died of old age." A realm's page also lists rulers of others whom its host or its people killed. Save version 61.
+
 Worldgen always makes at least one elf realm when the world has two or more factions, so the First Elven King always exists in those worlds. In a world with a single faction there is no First Elven King, and The One is placed by history alone (05).
 
 ## Envoys

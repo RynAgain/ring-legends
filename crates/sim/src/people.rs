@@ -323,6 +323,42 @@ pub enum Gone {
     SpiritedAway,
 }
 
+/// Why a grown person died, as far as the world's own code knows. Colony
+/// citizens keep the colony's own `Death`; the rest die offsite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum DeathCause {
+    OldAge,
+    /// A grown person's early death in the yearly pass.
+    Illness,
+    /// Fell in a battle against the host of realm `by`.
+    Battle {
+        by: FactionId,
+    },
+    /// Struck down by `by`, who took the seat.
+    Betrayed {
+        by: PersonId,
+    },
+    /// Killed in a megabeast's ravaging (index into the beast lore).
+    Beast {
+        beast: u16,
+    },
+    /// Died when a town dug too deep and the dark came up.
+    Demons,
+    /// Put to the sword when a colony's party took the warren, by the hero
+    /// of the party where one is named.
+    Slain {
+        by: Option<PersonId>,
+    },
+    /// Fell when a colony's party took the town.
+    Sacked,
+    /// Fell on a colony's mission.
+    Expedition,
+    /// Slain raiding the colony.
+    Raiding,
+    /// Died in the colony.
+    Colony(crate::Death),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Person {
     pub given: String,
@@ -333,6 +369,9 @@ pub struct Person {
     /// Year of birth; the genesis set is born before year 0.
     pub born: i32,
     pub gone: Option<(i32, Gone)>,
+    /// Why they died; none for a child spirited away, or when the death
+    /// was written without a cause.
+    pub cause: Option<DeathCause>,
     pub mother: Option<PersonId>,
     pub father: Option<PersonId>,
     pub partner: Option<PersonId>,
@@ -556,6 +595,7 @@ impl Register {
                 allegiance,
                 born,
                 gone: None,
+                cause: None,
                 mother: None,
                 father: None,
                 partner: None,
@@ -580,9 +620,10 @@ impl Register {
         let free = |id: &PersonId| !kept.contains(id);
         for id in self.living().into_iter().filter(free) {
             let p = &self.people[id as usize];
+            let elder = p.stage(year) == LifeStage::Elder;
             let odds = if p.demon {
                 0.0
-            } else if p.stage(year) == LifeStage::Elder {
+            } else if elder {
                 self.age_death_odds_of(id)
             } else if p.stage(year) == LifeStage::Adult {
                 p.folk.early_death_odds()
@@ -590,7 +631,14 @@ impl Register {
                 0.0
             };
             if rng.chance(odds) {
-                self.end(id, Gone::Died);
+                self.die(
+                    id,
+                    if elder {
+                        DeathCause::OldAge
+                    } else {
+                        DeathCause::Illness
+                    },
+                );
             }
         }
         let single: Vec<PersonId> = self
@@ -821,6 +869,7 @@ impl Register {
             allegiance,
             born: self.year,
             gone: None,
+            cause: None,
             mother: Some(mother),
             father,
             partner: None,
@@ -876,6 +925,15 @@ impl Register {
     /// Takes a person from the living. A baby or child is spirited away,
     /// whatever `how` says: children never die.
     pub fn end(&mut self, id: PersonId, how: Gone) {
+        self.finish(id, how, None);
+    }
+
+    /// An adult dies of `cause`; a child is spirited away as in `end`.
+    pub fn die(&mut self, id: PersonId, cause: DeathCause) {
+        self.finish(id, Gone::Died, Some(cause));
+    }
+
+    fn finish(&mut self, id: PersonId, how: Gone, cause: Option<DeathCause>) {
         let year = self.year;
         let p = &mut self.people[id as usize];
         let how = if p.stage(year) < LifeStage::Adult {
@@ -884,6 +942,7 @@ impl Register {
             how
         };
         p.gone = Some((year, how));
+        p.cause = cause.filter(|_| how == Gone::Died);
         if p.demon
             && let Some(line) = p.warren
             && !self.stilled.contains(&line)
@@ -907,12 +966,14 @@ impl Register {
                     Home::Town(town) => Some(town),
                     _ => None,
                 };
+                let cause = self.people[id as usize].cause;
                 self.history.push(
                     year,
                     Happened::Died {
                         person: id,
                         at,
                         age,
+                        cause,
                     },
                 );
             }
@@ -961,6 +1022,7 @@ impl Register {
             allegiance,
             born: -1000,
             gone: None,
+            cause: None,
             mother: None,
             father: None,
             partner: None,
@@ -996,6 +1058,7 @@ impl Register {
             allegiance: Allegiance::Faction(warren),
             born,
             gone: None,
+            cause: None,
             mother: None,
             father: None,
             partner: None,
@@ -1417,6 +1480,43 @@ mod tests {
         r
     }
 
+    #[test]
+    fn the_yearly_pass_tells_old_age_from_early_death() {
+        let mut r = couples_in_one_town(40);
+        let mut rng = Rng::mixed(5);
+        for _ in 0..120 {
+            r.pass_year(&mut rng, &[], &[]);
+        }
+        let (mut aged, mut early) = (0, 0);
+        for p in &r.people {
+            let Some((year, Gone::Died)) = p.gone else {
+                continue;
+            };
+            if p.age(year) >= p.folk.old_age() {
+                assert_eq!(p.cause, Some(DeathCause::OldAge));
+                aged += 1;
+            } else {
+                assert_eq!(p.cause, Some(DeathCause::Illness));
+                early += 1;
+            }
+        }
+        assert!(aged > 0 && early > 0, "{aged} {early}");
+    }
+
+    #[test]
+    fn a_death_keeps_its_cause_and_a_child_has_none() {
+        let mut r = couples_in_one_town(4);
+        r.people.push(born_at(Folk::Men, 0));
+        let child = r.people.len() as PersonId - 1;
+        r.die(0, DeathCause::Beast { beast: 3 });
+        assert_eq!(r.get(0).cause, Some(DeathCause::Beast { beast: 3 }));
+        r.die(child, DeathCause::Raiding);
+        assert_eq!(r.get(child).gone, Some((0, Gone::SpiritedAway)));
+        assert_eq!(r.get(child).cause, None);
+        r.end(1, Gone::Died);
+        assert_eq!(r.get(1).cause, None);
+    }
+
     fn births_in_a_year(count: usize) -> usize {
         let mut r = couples_in_one_town(count);
         let mut rng = Rng::mixed(11);
@@ -1575,6 +1675,7 @@ mod tests {
                 allegiance: Allegiance::Independent,
                 born: 0,
                 gone: None,
+                cause: None,
                 mother,
                 father,
                 partner: None,
@@ -2051,6 +2152,7 @@ mod tests {
             allegiance: Allegiance::Independent,
             born,
             gone: None,
+            cause: None,
             mother: None,
             father: None,
             partner: None,
@@ -2080,6 +2182,7 @@ mod tests {
             allegiance: Allegiance::Independent,
             born,
             gone: None,
+            cause: None,
             mother: None,
             father: None,
             partner: None,

@@ -16,10 +16,10 @@ use super::{AlertLevel, CitizenId, LIFT_TICKS, MOVE_TICKS, RaiderId, World};
 use crate::atlas::hash;
 use crate::lore::Cause;
 use crate::path::for_each_step;
-use crate::people::{Allegiance, Home, PersonId};
+use crate::people::{Allegiance, DeathCause, Home, PersonId};
 use crate::worldgen::deeds;
 use crate::{ArmyPlan, Map};
-use crate::{Event, Gone, Item, ItemKind, LifeStage, Pos, Quality, Rng, Threat};
+use crate::{Event, Item, ItemKind, LifeStage, Pos, Quality, Rng, Threat};
 
 /// Health of a citizen or raider.
 pub const HEALTH: u8 = 10;
@@ -351,7 +351,7 @@ impl World {
 
     pub(super) fn slay_raider(&mut self, id: RaiderId) {
         let r = self.raiders.remove(id).expect("live");
-        self.people.end(r.person, Gone::Died);
+        self.people.die(r.person, DeathCause::Raiding);
         self.raider_kin_remember(r.person);
         self.drop_belongings(&r);
         self.loot_artifacts(r.person, r.pos);
@@ -834,7 +834,11 @@ pub(super) mod tests {
             }
         }
         assert!(slain);
-        assert!(matches!(w.people.get(person).gone, Some((_, Gone::Died))));
+        assert!(matches!(
+            w.people.get(person).gone,
+            Some((_, crate::Gone::Died))
+        ));
+        assert_eq!(w.people.get(person).cause, Some(DeathCause::Raiding));
         assert!(w.raiders.is_empty());
     }
 

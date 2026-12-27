@@ -7,7 +7,7 @@
 //! spot until beds exist.
 
 use super::{CitizenId, ItemId, World, items, water};
-use crate::{Death, Event, Gone, LifeStage, MaterialId, Pos, material};
+use crate::{Death, DeathCause, Event, LifeStage, MaterialId, Pos, material};
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -249,7 +249,7 @@ impl World {
         let citizen = self.citizens.remove(cid).expect("live");
         if let Some(person) = citizen.person {
             self.mourned.push((cid, person));
-            self.people.end(person, Gone::Died);
+            self.people.die(person, DeathCause::Colony(cause));
             if !young {
                 self.bury(cid, person, citizen.pos);
             }

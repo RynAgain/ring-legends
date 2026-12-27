@@ -11,8 +11,8 @@ use super::{CitizenId, World};
 use crate::army::{ARMY_MAX, Army, ArmyGoal, clash};
 use crate::lore::Holder;
 use crate::{
-    Allegiance, BodyPart, Event, Gone, Happened, Home, MissionKind, Party, PartyId, PersonId, Pos,
-    Purpose, Rng, SettlementId, Skills, Wound,
+    Allegiance, BodyPart, DeathCause, Event, Happened, Home, MissionKind, Party, PartyId, PersonId,
+    Pos, Purpose, Rng, SettlementId, Skills, Wound,
 };
 
 const MISSION_SALT: u64 = 0x5be0_cd19_137e_2179;
@@ -317,7 +317,7 @@ impl World {
             dead.pop();
         }
         for p in dead {
-            self.people.end(p, Gone::Died);
+            self.people.die(p, DeathCause::Expedition);
             self.chronicle(Happened::MissionFallen {
                 person: p,
                 town,
@@ -349,7 +349,7 @@ impl World {
         let count = ((adults.len() as f32 * share).round() as usize).min(pool.len());
         for _ in 0..count {
             let at = rng.range_i32(0, pool.len() as i32) as usize;
-            self.people.end(pool.remove(at), Gone::Died);
+            self.people.die(pool.remove(at), DeathCause::Sacked);
         }
         count
     }
@@ -400,8 +400,9 @@ impl World {
                 continue;
             }
             let demon = q.demon;
-            self.people.end(p, Gone::Died);
-            let Some(hero) = hero.filter(|_| demon) else {
+            let by = hero.filter(|_| demon);
+            self.people.die(p, DeathCause::Slain { by });
+            let Some(hero) = by else {
                 continue;
             };
             self.chronicle(Happened::HeroSlewDemon { hero, demon: p });
@@ -509,6 +510,7 @@ impl World {
 mod tests {
     use super::super::fight::tests::scene;
     use super::*;
+    use crate::Death;
 
     #[test]
     fn a_won_raid_on_a_warren_kills_every_goblin_and_takes_the_demons_artifact() {
@@ -537,8 +539,22 @@ mod tests {
             .iter()
             .find_map(|(_, c)| c.person)
             .expect("a citizen");
+        let brood: Vec<_> = w
+            .people
+            .living()
+            .into_iter()
+            .filter(|&p| p != demon && w.people.get(p).home == Home::Town(seat))
+            .collect();
         w.exterminate(seat, Some(hero));
         assert!(!w.people.get(demon).alive());
+        assert_eq!(
+            w.people.get(demon).cause,
+            Some(DeathCause::Slain { by: Some(hero) })
+        );
+        for p in brood {
+            let q = w.people.get(p);
+            assert_eq!(q.cause, q.gone.map(|_| DeathCause::Slain { by: None }));
+        }
         assert!(
             w.people
                 .living()
@@ -553,5 +569,42 @@ mod tests {
             .iter()
             .any(|e| e.what == Happened::HeroSlewDemon { hero, demon });
         assert!(slew, "the hero is written in the history");
+    }
+
+    #[test]
+    fn the_adults_who_fall_when_a_town_is_taken_died_sacked_and_the_ruler_lives() {
+        let mut w = scene(2, 0);
+        let faction = w
+            .world_map
+            .factions
+            .iter()
+            .position(|f| !f.is_warren() && f.ruler.is_some())
+            .expect("a town realm") as crate::FactionId;
+        let town = w.world_map.factions[usize::from(faction)].towns[0];
+        let adults = w.people.adults_at(Home::Town(town));
+        let ruler = w.world_map.factions[usize::from(faction)].ruler;
+        let n = w.town_falls(faction, &adults, true, &mut Rng::new(3));
+        assert!(n > 0);
+        let fell: Vec<_> = adults
+            .iter()
+            .filter(|&&p| w.people.get(p).cause == Some(DeathCause::Sacked))
+            .collect();
+        assert_eq!(fell.len(), n);
+        assert!(ruler.is_none_or(|r| w.people.get(r).alive()));
+    }
+
+    #[test]
+    fn a_citizen_who_dies_in_the_colony_keeps_the_colonys_cause() {
+        let mut w = scene(2, 0);
+        let (cid, person) = w
+            .citizens
+            .iter()
+            .find_map(|(id, c)| c.person.map(|p| (id, p)))
+            .expect("a citizen");
+        w.kill(cid, Death::Fire);
+        assert_eq!(
+            w.people.get(person).cause,
+            Some(DeathCause::Colony(Death::Fire))
+        );
     }
 }

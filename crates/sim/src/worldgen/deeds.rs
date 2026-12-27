@@ -13,7 +13,7 @@ use crate::army::{Army, ArmyGoal, clash};
 use crate::beast::{BEAST_NAMES, BeastKind, Megabeast};
 use crate::lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Ruin, War, Work};
 use crate::names::Tongue;
-use crate::people::Sex;
+use crate::people::{DeathCause, Sex};
 use crate::rule::Succeeded;
 use crate::settlement::{Faction, Relations, WARREN_STANDING};
 
@@ -568,7 +568,9 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
     };
     let keep = if hunted { 1 } else { KEEP_ADULTS };
     let mut dead = pick_dead(atlas, rng, losers, lost_n.clamp(1, lost_most), keep);
-    dead.extend(pick_dead(atlas, rng, winners, won_n.min(6), KEEP_ADULTS));
+    let from_winners = pick_dead(atlas, rng, winners, won_n.min(6), KEEP_ADULTS);
+    let lost_count = dead.len();
+    dead.extend(from_winners);
     let ruler = ruler_of(atlas, lost_realm).filter(|&r| !in_colony(atlas.people, r));
     let demon_ruler = ruler.is_some_and(|r| atlas.people.get(r).demon);
     let odds = if !demon_ruler {
@@ -580,8 +582,25 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
     };
     let slain = ruler.filter(|_| lost_seat && odds > 0.0 && rng.chance(odds));
     mourn(atlas, &dead, lost_realm, won_realm);
-    for &p in dead.iter().chain(slain.iter()) {
-        atlas.people.end(p, Gone::Died);
+    let hero = slain.filter(|&r| atlas.people.get(r).demon).and_then(|_| {
+        winners.iter().copied().find(|&p| {
+            !dead.contains(&p) && grown_and_alive(atlas, p) && !in_colony(atlas.people, p)
+        })
+    });
+    for (i, &p) in dead.iter().enumerate() {
+        let by = if i < lost_count {
+            won_realm
+        } else {
+            lost_realm
+        };
+        atlas.people.die(p, DeathCause::Battle { by });
+    }
+    if let Some(r) = slain {
+        let cause = match hero {
+            Some(by) => DeathCause::Slain { by: Some(by) },
+            None => DeathCause::Battle { by: won_realm },
+        };
+        atlas.people.die(r, cause);
     }
     atlas.people.history.push(
         year,
@@ -593,14 +612,9 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
             ruler_slain: slain,
         },
     );
-    if let Some(demon) = slain.filter(|_| demon_ruler) {
-        let hero = winners.iter().copied().find(|&p| {
-            !dead.contains(&p) && grown_and_alive(atlas, p) && !in_colony(atlas.people, p)
-        });
-        if let Some(hero) = hero {
-            let what = Happened::HeroSlewDemon { hero, demon };
-            atlas.people.history.push(year, what);
-        }
+    if let (Some(demon), Some(hero)) = (slain.filter(|_| demon_ruler), hero) {
+        let what = Happened::HeroSlewDemon { hero, demon };
+        atlas.people.history.push(year, what);
     }
     if slain.is_some() {
         seated.extend(crate::rule::succeed(atlas.people, atlas.factions));
@@ -729,7 +743,9 @@ fn betrayals(atlas: &mut Realms, rng: &mut Rng, seated: &mut Vec<Succeeded>) {
         if !rng.chance(if grudge { 0.03 } else { 0.002 }) {
             continue;
         }
-        atlas.people.end(victim, Gone::Died);
+        atlas
+            .people
+            .die(victim, DeathCause::Betrayed { by: traitor });
         atlas.people.history.push(
             year,
             Happened::Betrayal {
@@ -744,6 +760,7 @@ fn betrayals(atlas: &mut Realms, rng: &mut Rng, seated: &mut Vec<Succeeded>) {
             faction: realm,
             old: victim,
             new: traitor,
+            cause: Some(DeathCause::Betrayed { by: traitor }),
         });
     }
 }
@@ -1236,7 +1253,7 @@ fn ravage(atlas: &mut Realms, rng: &mut Rng) {
             continue;
         }
         for &p in &dead {
-            atlas.people.end(p, Gone::Died);
+            atlas.people.die(p, DeathCause::Beast { beast: i as u16 });
         }
         atlas.people.lore.beasts[i].kills += dead.len() as u16;
         let what = Happened::BeastRavaged {
@@ -1349,7 +1366,7 @@ pub(crate) fn dig_at(atlas: &mut Atlas, rng: &mut Rng, place: SettlementId, king
     let realms = Realms::of(atlas);
     let dead = pick_dead(&realms, rng, &adults, adults.len() / DUG_DEAD_ONE_IN, 0);
     for &p in &dead {
-        atlas.people.end(p, Gone::Died);
+        atlas.people.die(p, DeathCause::Demons);
     }
     atlas.factions[usize::from(from)]
         .towns

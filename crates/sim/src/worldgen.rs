@@ -7,7 +7,7 @@ mod libraries;
 
 use crate::atlas::{Atlas, hash};
 use crate::history::Happened;
-use crate::people::{Allegiance, Folk, Gone, Home, PersonId, Register};
+use crate::people::{Allegiance, Folk, Home, PersonId, Register};
 use crate::people::{ELF_GENESIS, ELF_TOWN_START};
 use crate::road::{self, ROAD_REACH, Road, TOUCH_REACH};
 use crate::settlement::{
