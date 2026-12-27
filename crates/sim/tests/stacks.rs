@@ -446,3 +446,36 @@ fn fruit_dropped_in_a_zone_that_is_then_removed_stops_being_hauled() {
     assert_eq!(stored(&w, material::APPLES), 0);
     assert_eq!(at_tile(&w, 8, 3), 5);
 }
+
+#[test]
+fn a_pile_wholly_claimed_by_a_hauler_does_not_shift_where_the_pass_starts() {
+    let far = Pos::new(5, 28, SURFACE);
+    let mut w = world(1);
+    row(&mut w, 0, 10);
+    goods(&mut w, far.x, far.y, material::STONE, CARRY);
+    run(&mut w, 1);
+    let claimed = w
+        .citizens()
+        .iter()
+        .find_map(|(_, c)| c.haul)
+        .expect("a haul");
+    assert_eq!(claimed.from, far);
+    while w.tick() < 15 {
+        run(&mut w, 1);
+    }
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(5, 1, SURFACE),
+    });
+    goods(&mut w, 2, 3, material::STONE, CARRY);
+    goods(&mut w, 8, 3, material::STONE, CARRY);
+    while w.tick() <= 2 * sim::ASSIGN_PERIOD {
+        run(&mut w, 1);
+    }
+    let mut from: Vec<Pos> = w
+        .citizens()
+        .iter()
+        .filter_map(|(_, c)| c.haul.map(|h| h.from))
+        .collect();
+    from.sort();
+    assert_eq!(from, [Pos::new(2, 3, SURFACE), far]);
+}

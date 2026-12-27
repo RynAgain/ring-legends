@@ -28,4 +28,6 @@ exclude_re = [
     # pick_jobs barrel_free and line_wait: n > 0 vs >= 0 on counts that are only built by += 1, so no entry holds 0.
     "craft.rs:1236:92: replace > with >= ",
     "craft.rs:632:67: replace > with >= ",
+    # find_bed guard: || vs && only differs when exactly one of furniture and zones is empty; no bed can be in a zone then, so the loop finds none and returns the same (None, false).
+    "rooms.rs:463:38: replace \\|\\| with && ",
 ]

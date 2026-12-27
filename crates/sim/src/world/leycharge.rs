@@ -246,4 +246,31 @@ mod tests {
         assert_eq!(causes, [Death::Strained]);
         assert_eq!(w.recovery_days_left(), 0);
     }
+
+    #[test]
+    fn a_cast_at_full_strain_injures_exactly_when_the_roll_is_under_the_risk() {
+        let mut w = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
+        w.set_migration(false);
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(3, 3, 10),
+        });
+        w.step();
+        let cid = w.citizens.iter().map(|(id, _)| id).next().unwrap();
+        let risk = injury_percent(MAX_STRAIN);
+        let (mut hurt, mut at_risk) = (0, 0);
+        for tick in 0..2000 {
+            w.tick = tick;
+            w.citizens.get_mut(cid).unwrap().body = Default::default();
+            w.maybe_injure_caster(cid, MAX_STRAIN);
+            let roll = Rng::mixed(tick ^ STRAIN_SALT ^ u64::from(cid.index()).rotate_left(21))
+                .next_u64() as u8;
+            let roll = u32::from(roll) % 100;
+            at_risk += u32::from(roll == risk);
+            let injured = !w.citizens.get(cid).unwrap().body.is_whole();
+            assert_eq!(injured, roll < risk, "tick {tick}, roll {roll}");
+            hurt += u32::from(injured);
+        }
+        assert!(at_risk > 0, "a roll landed on the risk itself");
+        assert!(hurt > 0 && hurt < 2000);
+    }
 }

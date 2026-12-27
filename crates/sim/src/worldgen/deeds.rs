@@ -1942,4 +1942,60 @@ mod tests {
         assert_eq!(a.people.history.len(), b.people.history.len());
         assert_eq!(a.save_bytes(), b.save_bytes());
     }
+
+    #[test]
+    fn the_hero_who_slays_a_demon_king_is_never_a_colony_citizen_or_a_dead_man() {
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        let (realm, _, town) = two_town_realm(&atlas);
+        dig_at(&mut atlas, &mut Rng::new(7), town, true);
+        let warren = (atlas.factions.len() - 1) as FactionId;
+        assert!(atlas.factions[usize::from(warren)].is_warren());
+        let realm = realm as FactionId;
+        let lair = atlas.factions[usize::from(warren)].towns[0];
+        let year = atlas.people.year;
+        let others: Vec<PersonId> = atlas
+            .people
+            .living()
+            .into_iter()
+            .filter(|&p| {
+                let q = atlas.people.get(p);
+                matches!(q.home, Home::Town(t) if t != lair && !atlas.factions[usize::from(realm)].towns.contains(&t))
+                    && q.stage(year) >= LifeStage::Adult
+                    && !q.demon
+            })
+            .take(HUNT_SPARES / 2)
+            .collect();
+        for p in others {
+            atlas.people.set_home(p, Home::Town(lair));
+        }
+        for t in atlas.factions[usize::from(realm)].towns.clone() {
+            let first = atlas.people.adults_at(Home::Town(t))[0];
+            atlas
+                .people
+                .resettle(first, Home::Town(t), Allegiance::Colony);
+        }
+        let war = War {
+            a: realm,
+            b: warren,
+            since: atlas.people.year,
+            battles: 0,
+        };
+        let mut slain = 0;
+        for seed in 0..20_000 {
+            if slain >= 3 {
+                break;
+            }
+            let mut trial = atlas.clone();
+            let from = trial.people.history.len();
+            let mut realms = Realms::of(&mut trial);
+            battle(&mut realms, &mut Rng::mixed(seed), war, &mut Vec::new());
+            for e in &trial.people.history.entries()[from..] {
+                if let Happened::HeroSlewDemon { hero, .. } = e.what {
+                    slain += 1;
+                    assert!(!in_colony(&trial.people, hero), "seed {seed}");
+                }
+            }
+        }
+        assert!(slain >= 3, "too few demon kings fell");
+    }
 }

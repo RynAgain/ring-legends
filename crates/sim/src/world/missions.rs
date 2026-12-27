@@ -607,4 +607,47 @@ mod tests {
             Some(DeathCause::Colony(Death::Fire))
         );
     }
+
+    #[test]
+    fn members_who_fall_die_on_the_mission_and_leave_the_party() {
+        let mut w = scene(2, 0);
+        let town = w.world_map.factions[0].towns[0];
+        let band: Vec<PersonId> = w
+            .people
+            .adults_at(Home::Town(town))
+            .into_iter()
+            .take(3)
+            .collect();
+        assert_eq!(band.len(), 3);
+        let kind = MissionKind::Raid;
+        w.missions.push(Mission {
+            party: 1,
+            town,
+            kind,
+            squad: String::new(),
+            strength: 3,
+            kit: Vec::new(),
+            fought: false,
+            won: false,
+            stay_left: 0,
+            loot: 0,
+            captive: None,
+            wounded: Vec::new(),
+            fallen: 0,
+        });
+        let mut party = Party::new(
+            1,
+            Purpose::Mission(kind),
+            band.clone(),
+            town,
+            Vec::new(),
+            &w.world_map,
+        );
+        w.members_fall(0, &mut party, 1.0, &mut Rng::new(5));
+        assert!(party.members.is_empty());
+        assert_eq!(w.missions[0].fallen, 3);
+        for p in band {
+            assert_eq!(w.people.get(p).cause, Some(DeathCause::Expedition));
+        }
+    }
 }

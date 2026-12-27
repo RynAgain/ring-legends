@@ -1896,6 +1896,23 @@ pub fn plain(line: &[Seg]) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_death_names_the_realm_person_or_beast_that_caused_it() {
+        assert_eq!(
+            culprit(DeathCause::Battle { by: 2 }),
+            Some(Subject::Realm(2))
+        );
+        assert_eq!(
+            culprit(DeathCause::Slain { by: Some(7) }),
+            Some(Subject::Person(7))
+        );
+        assert_eq!(
+            culprit(DeathCause::Beast { beast: 3 }),
+            Some(Subject::Beast(3))
+        );
+        assert_eq!(culprit(DeathCause::OldAge), None);
+    }
+
     fn founded(year: i32, first: PersonId) -> Entry {
         Entry {
             year,
