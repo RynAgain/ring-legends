@@ -273,6 +273,12 @@ impl Mind {
     }
 
     pub fn likes_good(&self, m: MaterialId) -> bool {
+        // Every tier of meal is a cooked meal.
+        let m = if material::meal_tier(m) > 0 {
+            material::MEAL
+        } else {
+            m
+        };
         self.likes().any(|l| l == m)
     }
 
@@ -583,5 +589,20 @@ mod tests {
         assert_eq!(only_likes.words(), "likes fresh meat");
         let only_mood = mind_with([10; 8], facets, [0; 2]);
         assert_eq!(only_mood.words(), "quick to anger, easily scared");
+    }
+
+    #[test]
+    fn every_meal_tier_is_a_cooked_meal_to_a_mind_that_likes_them() {
+        let fan = mind_with([10; 8], [10; 6], [1, 10]);
+        for m in material::MEALS {
+            assert!(fan.likes_good(m), "{m}");
+        }
+        assert!(!fan.likes_good(material::MEAT));
+        assert!(!fan.likes_good(material::BASE_FOOD));
+        let other = mind_with([10; 8], [10; 6], [0, 10]);
+        for m in material::MEALS {
+            assert!(!other.likes_good(m), "{m}");
+        }
+        assert!(other.likes_good(material::WATER));
     }
 }

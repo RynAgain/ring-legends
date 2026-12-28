@@ -89,6 +89,8 @@ pub struct Outcome {
     pub slow: Vec<(u64, f64)>,
     pub p99_us: f64,
     pub max_us: f64,
+    /// Meals cooked, basic to extravagant.
+    pub meals: [u64; 4],
 }
 
 /// Fails a run whose fort stops growing: no new peak of any measure and no
@@ -322,6 +324,14 @@ impl Tally {
                 *self.causes.entry(format!("{cause:?}")).or_insert(0) += 1;
                 note(out, tick, &format!("first death: {}", cause_name(cause)));
             }
+            Event::Crafted {
+                material, amount, ..
+            } => {
+                if let Some(tier) = usize::from(sim::material::meal_tier(*material)).checked_sub(1)
+                {
+                    out.meals[tier] += u64::from(*amount);
+                }
+            }
             _ => {}
         }
     }
@@ -341,6 +351,7 @@ pub fn run(seed: u64, args: &Args) -> Outcome {
         slow: Vec::new(),
         p99_us: 0.0,
         max_us: 0.0,
+        meals: [0; 4],
     };
     let mut month_times: Vec<f64> = Vec::with_capacity(MONTH_TICKS as usize);
     let mut all_times: Vec<f64> = Vec::with_capacity(ticks as usize);
@@ -472,6 +483,10 @@ pub fn summary(outcomes: &[Outcome], args: &Args) -> String {
             .first_trouble
             .as_ref()
             .map_or("none".to_string(), |(t, w)| format!("{w} at tick {t}"));
+        let trouble = format!(
+            "{trouble}; meals {}/{}/{}/{}",
+            o.meals[0], o.meals[1], o.meals[2], o.meals[3]
+        );
         let causes = if last.causes.is_empty() {
             "no deaths"
         } else {
@@ -581,6 +596,7 @@ mod tests {
             slow: Vec::new(),
             p99_us: 0.0,
             max_us: 0.0,
+            meals: [0; 4],
         };
         note(&mut out, 10, "a");
         note(&mut out, 5, "b");
@@ -597,6 +613,7 @@ mod tests {
             slow: Vec::new(),
             p99_us: 0.0,
             max_us: 0.0,
+            meals: [0; 4],
         };
         spot_shortage(&mut out, &row(MONTH_TICKS, 5, "Found"));
         assert!(out.first_trouble.is_none(), "month one is the embark");

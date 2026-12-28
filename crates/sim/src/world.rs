@@ -3031,6 +3031,9 @@ impl World {
             h.write(w.owner.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(w.progress));
             h.write(u64::from(w.held_as));
+            for &(m, n) in &w.mix {
+                h.write(pack(&[(u64::from(m), 16), (u64::from(n), 0)]));
+            }
             h.write(w.barrel.map_or(u64::MAX, |i| u64::from(i.index())));
             h.write(w.refused.len() as u64);
             for &m in &w.refused {

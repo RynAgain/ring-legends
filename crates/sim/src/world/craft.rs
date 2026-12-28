@@ -80,6 +80,26 @@ const GRAIN_BREW: u16 = 3;
 const HOP_BREW: u16 = 3;
 const MALT_BREW: u16 = 3;
 
+/// The kitchen's meal tiers, basic to extravagant: base ingredients one
+/// order takes, the fewest different kinds among them, the meals it makes
+/// and the ticks of work. Tune a tier here.
+const BASIC_INPUT: u16 = 2;
+const BASIC_KINDS: u8 = 0;
+const BASIC_MAKES: u16 = 2;
+const BASIC_TICKS: u32 = 60;
+const GOOD_INPUT: u16 = 3;
+const GOOD_KINDS: u8 = 0;
+const GOOD_MAKES: u16 = 2;
+const GOOD_TICKS: u32 = 70;
+const FINE_INPUT: u16 = 4;
+const FINE_KINDS: u8 = 2;
+const FINE_MAKES: u16 = 2;
+const FINE_TICKS: u32 = 80;
+const EXTRAVAGANT_INPUT: u16 = 6;
+const EXTRAVAGANT_KINDS: u8 = 3;
+const EXTRAVAGANT_MAKES: u16 = 2;
+const EXTRAVAGANT_TICKS: u32 = 100;
+
 /// A kind of thing the colony keeps a count of.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -94,6 +114,9 @@ pub enum Stock {
 pub struct Recipe {
     pub input: MaterialId,
     pub cost: u16,
+    /// The fewest different materials the `cost` units must be, for a
+    /// recipe that takes [`material::BASE_FOOD`]; 0 for any other.
+    pub kinds: u8,
     pub ticks: u32,
     pub product: Product,
 }
@@ -109,6 +132,7 @@ impl Recipe {
         Recipe {
             input,
             cost,
+            kinds: 0,
             ticks,
             product: Product::Bulk {
                 material: output,
@@ -121,6 +145,7 @@ impl Recipe {
         Recipe {
             input,
             cost,
+            kinds: 0,
             ticks,
             product: Product::Item(kind),
         }
@@ -130,9 +155,30 @@ impl Recipe {
         Recipe {
             input,
             cost,
+            kinds: 0,
             ticks,
             product: Product::Brew { makes },
         }
+    }
+
+    /// A meal from `cost` base ingredients, at least `kinds` of them
+    /// different, in any mix.
+    const fn meal(cost: u16, kinds: u8, ticks: u32, output: MaterialId, makes: u16) -> Recipe {
+        Recipe {
+            kinds,
+            ..Recipe::bulk(material::BASE_FOOD, cost, ticks, output, makes)
+        }
+    }
+
+    /// Whether the recipe takes any base food, in a mix.
+    pub fn mixed(&self) -> bool {
+        self.input == material::BASE_FOOD
+    }
+
+    /// Whether `m` is one of the ingredients a bench can be told not to
+    /// take for this recipe.
+    pub fn uses(&self, m: MaterialId) -> bool {
+        self.input == m || self.mixed() && material::is_base_food(m)
     }
 
     pub fn stock(&self) -> Stock {
@@ -202,19 +248,39 @@ const FORGE: &[Recipe] = &[
 
 const BUTCHER: &[Recipe] = &[Recipe::bulk(material::CARCASS, 1, 50, material::MEAT, 3)];
 const SMOKEHOUSE: &[Recipe] = &[Recipe::bulk(material::MEAT, 3, 80, material::CURED, 3)];
+/// Meals take any base food in a mix; the first four lines are the tiers
+/// and the first is the basic meal.
 const KITCHEN: &[Recipe] = &[
-    Recipe::bulk(material::SUNROOT, 2, 60, material::MEAL, 2),
-    Recipe::bulk(material::DIMCAP, 2, 60, material::MEAL, 2),
-    Recipe::bulk(material::MEAT, 2, 60, material::MEAL, 3),
-    Recipe::bulk(material::MILK, 2, 60, material::MEAL, 2),
-    Recipe::bulk(material::EGGS, 3, 50, material::MEAL, 3),
-    Recipe::bulk(material::BERRIES, 3, 50, material::MEAL, 2),
-    Recipe::bulk(material::APPLES, 3, 50, material::MEAL, 2),
-    Recipe::bulk(material::PEARS, 3, 50, material::MEAL, 2),
+    Recipe::meal(
+        BASIC_INPUT,
+        BASIC_KINDS,
+        BASIC_TICKS,
+        material::MEAL,
+        BASIC_MAKES,
+    ),
+    Recipe::meal(
+        GOOD_INPUT,
+        GOOD_KINDS,
+        GOOD_TICKS,
+        material::GOOD_MEAL,
+        GOOD_MAKES,
+    ),
+    Recipe::meal(
+        FINE_INPUT,
+        FINE_KINDS,
+        FINE_TICKS,
+        material::FINE_MEAL,
+        FINE_MAKES,
+    ),
+    Recipe::meal(
+        EXTRAVAGANT_INPUT,
+        EXTRAVAGANT_KINDS,
+        EXTRAVAGANT_TICKS,
+        material::EXTRAVAGANT_MEAL,
+        EXTRAVAGANT_MAKES,
+    ),
     Recipe::bulk(material::BERRIES, 3, 60, material::MEDICINE, 1),
     Recipe::bulk(material::DIMCAP, 3, 60, material::MEDICINE, 1),
-    Recipe::bulk(material::GOLDGRAIN, 2, 60, material::MEAL, 3),
-    Recipe::bulk(material::MIRECAP, 2, 60, material::MEAL, 2),
 ];
 const MECHANIC: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 70, ItemKind::Mechanism),
@@ -375,6 +441,8 @@ pub struct Workshop {
     /// The exact material of the input held, when it is one of a class
     /// the recipe takes. 0 when nothing is held.
     pub held_as: MaterialId,
+    /// What a mixed batch holds, by material. Empty for any other recipe.
+    pub mix: Vec<(MaterialId, u16)>,
     pub worker: Option<CitizenId>,
     /// The crafter this bench is their workplace, given by housing. It
     /// only anchors where they live near; anyone allowed may still work it.
@@ -433,6 +501,41 @@ fn accepts(input: MaterialId, held_as: MaterialId, m: MaterialId) -> bool {
     material::matches(input, m) && (held_as == 0 || held_as == m)
 }
 
+/// What a load fetched for a batch may be: how many units of a material.
+pub(super) struct Want {
+    input: MaterialId,
+    held_as: MaterialId,
+    /// Units the batch still needs.
+    left: u16,
+    /// Different materials the whole batch must hold, at least.
+    kinds: usize,
+    /// The materials a mixed batch holds so far.
+    have: Vec<MaterialId>,
+    refused: BTreeSet<MaterialId>,
+}
+
+impl Want {
+    /// Units of `m` to fetch, 0 when it will not do. A mixed batch takes any
+    /// base food but keeps a unit free for each kind it still lacks, so it
+    /// can always be finished with the kinds it must hold.
+    pub(super) fn of(&self, m: MaterialId) -> u16 {
+        if self.input != material::BASE_FOOD {
+            return if accepts(self.input, self.held_as, m) {
+                self.left
+            } else {
+                0
+            };
+        }
+        if self.refused.contains(&m) || !material::matches(self.input, m) {
+            return 0;
+        }
+        let lacking = self.kinds.saturating_sub(self.have.len());
+        let new = !self.have.contains(&m);
+        let after = lacking - usize::from(new && lacking > 0);
+        self.left.saturating_sub(after as u16)
+    }
+}
+
 /// Who a workshop takes as crafters: its profile and its skill range.
 struct Crafters {
     allowed: BTreeSet<CitizenId>,
@@ -468,6 +571,7 @@ impl Workshop {
             keeps: Vec::new(),
             held: 0,
             held_as: 0,
+            mix: Vec::new(),
             worker: None,
             owner: None,
             progress: 0,
@@ -487,7 +591,64 @@ impl Workshop {
     /// Whether the recipe at `index` takes an ingredient the workshop
     /// allows.
     pub fn allows(&self, index: usize) -> bool {
-        !self.refused.contains(&self.kind.recipes()[index].input)
+        let recipe = &self.kind.recipes()[index];
+        if recipe.mixed() {
+            let open = material::BASE_FOODS
+                .iter()
+                .filter(|m| !self.refused.contains(m))
+                .count();
+            open >= usize::from(recipe.kinds).max(1)
+        } else {
+            !self.refused.contains(&recipe.input)
+        }
+    }
+
+    /// What the bench holds for its batch, by material.
+    fn load(&self) -> Vec<(MaterialId, u16)> {
+        if self.held == 0 {
+            Vec::new()
+        } else if self.mix.is_empty() {
+            vec![(self.stuff(), self.held)]
+        } else {
+            self.mix.clone()
+        }
+    }
+
+    /// Adds `amount` units of `m` to a mixed batch.
+    pub(super) fn add_mix(&mut self, m: MaterialId, amount: u16) {
+        self.held += amount;
+        match self.mix.iter_mut().find(|(k, _)| *k == m) {
+            Some((_, n)) => *n += amount,
+            None => self.mix.push((m, amount)),
+        }
+    }
+
+    /// What one load may bring for the batch now. `held_as` is the material
+    /// a part batch is held to, 0 for none; `fresh` plans the batch as if it
+    /// held nothing.
+    pub(super) fn want(&self, held_as: MaterialId, fresh: bool) -> Want {
+        let recipe = self.recipe();
+        let mixed = recipe.mixed();
+        Want {
+            input: recipe.input,
+            held_as,
+            left: if fresh {
+                recipe.cost
+            } else {
+                recipe.cost - self.held
+            },
+            kinds: usize::from(recipe.kinds),
+            have: if mixed && !fresh {
+                self.mix.iter().map(|&(m, _)| m).collect()
+            } else {
+                Vec::new()
+            },
+            refused: if mixed {
+                self.refused.clone()
+            } else {
+                BTreeSet::new()
+            },
+        }
     }
 
     /// Whether the batch about to start still wants an empty barrel.
@@ -635,13 +796,21 @@ impl World {
         }
         let region = self.reach.region(&self.map, at);
         let limit = self.input_limit(at);
-        let has = |input: MaterialId| {
-            self.piles.iter().any(|(q, pile)| {
-                material::matches(input, pile.material)
-                    && pile.amount > pile.reserved
-                    && limit.as_ref().is_none_or(|tiles| tiles.contains(q))
-                    && self.reach.region(&self.map, *q) == region
-            })
+        let has = |input: MaterialId, refused: &BTreeSet<MaterialId>, kinds: usize| {
+            let mut seen = BTreeSet::new();
+            self.piles
+                .iter()
+                .filter(|(q, pile)| {
+                    material::matches(input, pile.material)
+                        && !refused.contains(&pile.material)
+                        && pile.amount > pile.reserved
+                        && limit.as_ref().is_none_or(|tiles| tiles.contains(q))
+                        && self.reach.region(&self.map, **q) == region
+                })
+                .any(|(_, pile)| {
+                    seen.insert(pile.material);
+                    seen.len() >= kinds
+                })
         };
         let barrel_free = self
             .free_items_by_region()
@@ -814,7 +983,7 @@ impl World {
             }
         }
         self.rooms_version += 1;
-        self.drop_goods(at, shop.stuff(), shop.held);
+        self.drop_load(at, shop.load());
         if let Some(barrel) = shop.barrel {
             self.place_item(barrel, at);
         }
@@ -1121,17 +1290,18 @@ impl World {
         let Some(shop) = self.workshops.get_mut(&at) else {
             return;
         };
-        let (input, held) = (shop.stuff(), shop.held);
+        let (load, held) = (shop.load(), shop.held);
         let barrel = shop.barrel.take();
         shop.recipe = recipe;
         shop.orders = 0;
         shop.held = 0;
         shop.held_as = 0;
+        shop.mix.clear();
         shop.progress = 0;
         self.rooms_version += 1;
         if held > 0 {
             self.goods_version += 1;
-            self.drop_goods(at, input, held);
+            self.drop_load(at, load);
         }
         if let Some(barrel) = barrel {
             self.place_item(barrel, at);
@@ -1144,7 +1314,7 @@ impl World {
         let Some(shop) = self.workshops.get_mut(&at) else {
             return;
         };
-        if !shop.kind.recipes().iter().any(|r| r.input == material) {
+        if !shop.kind.recipes().iter().any(|r| r.uses(material)) {
             return;
         }
         if allowed {
@@ -1194,7 +1364,7 @@ impl World {
         &self,
         at: Pos,
         index: u8,
-        has: impl Fn(MaterialId) -> bool,
+        has: impl Fn(MaterialId, &BTreeSet<MaterialId>, usize) -> bool,
         barrel_free: bool,
     ) -> Option<Wait> {
         let shop = &self.workshops[&at];
@@ -1207,7 +1377,11 @@ impl World {
             let ok = if recipe.input == material::WATER {
                 self.can_cast(at)
             } else {
-                has(recipe.input)
+                has(
+                    recipe.input,
+                    &shop.refused,
+                    usize::from(recipe.kinds).max(1),
+                )
             };
             if !ok {
                 return Some(Wait::NoInput(recipe.input));
@@ -1255,7 +1429,11 @@ impl World {
                 self.line_blocker(
                     at,
                     index,
-                    |m| region.is_some_and(|r| self.input_in(limit.as_ref(), r, m, &supplies)),
+                    |m, refused, kinds| {
+                        region.is_some_and(|r| {
+                            self.input_kinds(limit.as_ref(), r, m, refused, kinds, &supplies)
+                        })
+                    },
                     barrel_free,
                 )
                 .is_some()
@@ -1402,6 +1580,7 @@ impl World {
             }
             let shop = &self.workshops[&p];
             let (recipe, supplied, held) = (shop.recipe(), shop.supplied(), shop.held);
+            let mixed = recipe.mixed();
             let wants_barrel = shop.wants_barrel();
             let crafters = shop.crafters();
             let limit = self.input_limit(p);
@@ -1432,29 +1611,34 @@ impl World {
                 (p, None, None)
             } else {
                 let input = recipe.input;
-                if !self.input_in(limit.as_ref(), region, input, &supplies) {
+                let refused = &self.workshops[&p].refused;
+                if !self.input_kinds(limit.as_ref(), region, input, refused, 1, &supplies) {
                     continue;
                 }
                 let mut path = std::mem::take(&mut self.scratch_path);
-                let held_as = if held > 0 {
+                let held_as = if held > 0 && !mixed {
                     self.workshops[&p].stuff()
                 } else {
                     0
                 };
                 let held_as = self.batch_of(held_as, limit.as_ref(), region, &supplies);
-                let switching = held > 0 && held_as == 0;
-                let want = if switching {
-                    recipe.cost
-                } else {
-                    recipe.cost - held
-                };
+                let switching = held > 0 && held_as == 0 && !mixed;
+                let wants = self.workshops[&p].want(held_as, switching);
                 let found = self.supply_for(
                     p,
-                    |m| if accepts(input, held_as, m) { want } else { 0 },
+                    |m| wants.of(m),
                     |q| limit.as_ref().is_none_or(|tiles| tiles.contains(&q)),
                     &mut path,
                 );
                 self.scratch_path = path;
+                if found.is_none() && mixed {
+                    // The kinds it lacks are gone: put the batch back, so
+                    // the bench starts again when they are there.
+                    if held > 0 {
+                        self.return_batch(p);
+                    }
+                    continue;
+                }
                 let fetch = found.expect("the region has unreserved input");
                 if switching {
                     self.return_batch(p);
@@ -1493,12 +1677,20 @@ impl World {
     /// to start again with other stone.
     fn return_batch(&mut self, p: Pos) {
         let shop = self.workshops.get_mut(&p).expect("open");
-        let (stuff, held) = (shop.stuff(), shop.held);
+        let load = shop.load();
         shop.held = 0;
         shop.held_as = 0;
+        shop.mix.clear();
         self.rooms_version += 1;
         self.goods_version += 1;
-        self.drop_goods(p, stuff, held);
+        self.drop_load(p, load);
+    }
+
+    /// Puts a bench's batch on the ground at `at`.
+    fn drop_load(&mut self, at: Pos, load: Vec<(MaterialId, u16)>) {
+        for (m, n) in load {
+            self.drop_goods(at, m, n);
+        }
     }
 
     /// The material a batch holding `held_as` goes on with: the same,
@@ -1527,15 +1719,39 @@ impl World {
         input: MaterialId,
         supplies: &BTreeMap<(u32, MaterialId), u32>,
     ) -> bool {
+        self.input_kinds(limit, region, input, &BTreeSet::new(), 1, supplies)
+    }
+
+    /// Whether `kinds` different materials of `input`, none of them
+    /// `refused`, can be had for the workshop.
+    fn input_kinds(
+        &self,
+        limit: Option<&BTreeSet<Pos>>,
+        region: u32,
+        input: MaterialId,
+        refused: &BTreeSet<MaterialId>,
+        kinds: usize,
+        supplies: &BTreeMap<(u32, MaterialId), u32>,
+    ) -> bool {
+        let takes = |m: MaterialId| material::matches(input, m) && !refused.contains(&m);
         let Some(tiles) = limit else {
             return supplies
                 .range((region, 0)..=(region, MaterialId::MAX))
-                .any(|(&(_, m), &l)| l > 0 && material::matches(input, m));
+                .filter(|&(&(_, m), &l)| l > 0 && takes(m))
+                .nth(kinds - 1)
+                .is_some();
         };
+        let mut seen = BTreeSet::new();
         tiles.iter().any(|q| {
             self.piles.get(q).is_some_and(|pile| {
-                material::matches(input, pile.material) && pile.amount > pile.reserved
-            }) && self.reach.region(&self.map, *q) == Some(region)
+                takes(pile.material)
+                    && pile.amount > pile.reserved
+                    && self.reach.region(&self.map, *q) == Some(region)
+                    && {
+                        seen.insert(pile.material);
+                        seen.len() >= kinds
+                    }
+            })
         })
     }
 
@@ -1543,13 +1759,20 @@ impl World {
     /// the ingredient and holds some or can have it.
     fn can_start(&self, p: Pos, region: u32, supplies: &BTreeMap<(u32, MaterialId), u32>) -> bool {
         let shop = &self.workshops[&p];
-        let input = shop.recipe().input;
+        let recipe = shop.recipe();
         shop.allows(usize::from(shop.recipe))
             && (shop.held > 0
-                || if input == material::WATER {
+                || if recipe.input == material::WATER {
                     self.can_cast(p)
                 } else {
-                    self.input_in(self.input_limit(p).as_ref(), region, input, supplies)
+                    self.input_kinds(
+                        self.input_limit(p).as_ref(),
+                        region,
+                        recipe.input,
+                        &shop.refused,
+                        usize::from(recipe.kinds).max(1),
+                        supplies,
+                    )
                 })
     }
 
@@ -1590,8 +1813,12 @@ impl World {
                     .workshops
                     .get_mut(&craft.shop)
                     .expect("crafts keep their workshop");
-                shop.held += fetch.amount;
-                shop.held_as = fetch.material;
+                if shop.recipe().mixed() {
+                    shop.add_mix(fetch.material, fetch.amount);
+                } else {
+                    shop.held += fetch.amount;
+                    shop.held_as = fetch.material;
+                }
                 self.citizens.get_mut(cid).expect("live").craft = Some(Craft {
                     fetch: None,
                     ..craft
@@ -1604,9 +1831,12 @@ impl World {
                     let limit = self.input_limit(craft.shop);
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-                    let input = recipe.input;
-                    let held_as = if held > 0 { shop.stuff() } else { 0 };
-                    let want = recipe.cost - held;
+                    let held_as = if held > 0 && !recipe.mixed() {
+                        shop.stuff()
+                    } else {
+                        0
+                    };
+                    let (wants, fresh) = (shop.want(held_as, false), shop.want(0, true));
                     let ok = |q: Pos| limit.as_ref().is_none_or(|tiles| tiles.contains(&q));
                     let home = self
                         .citizens
@@ -1618,27 +1848,17 @@ impl World {
                     let mut found = home.as_ref().and_then(|tiles| {
                         self.supply_for(
                             at,
-                            |m| if accepts(input, held_as, m) { want } else { 0 },
+                            |m| wants.of(m),
                             |q| ok(q) && tiles.contains(&q),
                             &mut path,
                         )
                     });
                     if found.is_none() {
-                        found = self.supply_for(
-                            at,
-                            |m| if accepts(input, held_as, m) { want } else { 0 },
-                            ok,
-                            &mut path,
-                        );
+                        found = self.supply_for(at, |m| wants.of(m), ok, &mut path);
                     }
                     let mut switching = false;
                     if found.is_none() && held_as != 0 {
-                        found = self.supply_for(
-                            at,
-                            |m| if accepts(input, 0, m) { recipe.cost } else { 0 },
-                            ok,
-                            &mut path,
-                        );
+                        found = self.supply_for(at, |m| fresh.of(m), ok, &mut path);
                         switching = found.is_some();
                     }
                     self.citizens.get_mut(cid).expect("live").path = path;
@@ -1689,6 +1909,7 @@ impl World {
                 shop.held -= recipe.cost;
                 if shop.held == 0 {
                     shop.held_as = 0;
+                    shop.mix.clear();
                 }
                 shop.finish_one();
                 shop.worker = None;
@@ -1905,8 +2126,15 @@ impl World {
                     .chain(&shop.give_to)
                     .all(|p| self.stockpile.contains(p));
             let known = usize::from(shop.recipe) < shop.kind.recipes().len();
+            let mix = shop.mix.iter().map(|&(_, n)| n).sum::<u16>();
+            let mix_ok = if recipe.mixed() {
+                mix == shop.held
+            } else {
+                shop.mix.is_empty()
+            };
             if !self.furniture.contains_key(&p)
                 || !known
+                || !mix_ok
                 || shop.held > recipe.cost
                 || !worker
                 || !admitted
@@ -1930,11 +2158,15 @@ impl World {
                     && craft.fetch.is_none_or(|f| {
                         (f.carrying || self.input_ok(craft.shop, f.from))
                             && f.amount > 0
-                            && accepts(
-                                recipe.input,
-                                if w.held > 0 { w.stuff() } else { 0 },
-                                f.material,
-                            )
+                            && if recipe.mixed() {
+                                material::matches(recipe.input, f.material)
+                            } else {
+                                accepts(
+                                    recipe.input,
+                                    if w.held > 0 { w.stuff() } else { 0 },
+                                    f.material,
+                                )
+                            }
                             && w.held + f.amount <= recipe.cost
                     })
             });
@@ -2657,11 +2889,12 @@ mod tests {
         w.set_ingredient(p, material::DIMCAP, false);
         assert_eq!(w.rooms_version, 6);
         assert!(w.citizens.get(c).unwrap().craft.is_some());
-        w.set_ingredient(p, material::SUNROOT, false);
-        assert_eq!(w.rooms_version, 7);
+        for (i, m) in material::BASE_FOODS.iter().enumerate() {
+            assert!(w.citizens.get(c).unwrap().craft.is_some(), "{i}");
+            w.set_ingredient(p, *m, false);
+        }
         assert!(w.citizens.get(c).unwrap().craft.is_none());
         w.set_ingredient(p, material::SUNROOT, true);
-        assert_eq!(w.rooms_version, 8);
         assert!(!w.workshops[&p].refused.contains(&material::SUNROOT));
     }
 
@@ -2995,5 +3228,213 @@ mod tests {
         assert_eq!(w.workshops[&p].keeps, vec![KeepLine { recipe: 0, keep: 5 }]);
         w.keep_set(p, 0, 0);
         assert!(w.workshops[&p].keeps.is_empty());
+    }
+
+    fn want(input: MaterialId, held_as: MaterialId, left: u16, kinds: usize) -> Want {
+        Want {
+            input,
+            held_as,
+            left,
+            kinds,
+            have: Vec::new(),
+            refused: BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn a_single_input_is_wanted_whole_and_only_as_the_held_material() {
+        let w = want(material::SUNROOT, 0, 3, 0);
+        assert_eq!(w.of(material::SUNROOT), 3);
+        assert_eq!(w.of(material::MEAT), 0);
+        let w = want(material::SUNROOT, material::MEAT, 3, 0);
+        assert_eq!(w.of(material::SUNROOT), 0);
+        assert_eq!(w.of(material::MEAT), 0, "held as meat, input is sunroot");
+        let w = want(material::STONE, material::GRANITE, 4, 0);
+        assert_eq!(w.of(material::GRANITE), 4);
+        assert_eq!(w.of(material::BASALT), 0, "a part batch stays one stone");
+    }
+
+    #[test]
+    fn a_mixed_batch_reserves_a_unit_for_each_kind_it_lacks() {
+        let any = material::BASE_FOOD;
+        let mut w = want(any, 0, 4, 2);
+        assert_eq!(w.of(material::SUNROOT), 3, "one kept for a second kind");
+        assert_eq!(w.of(material::FLOUR), 0, "not a base food");
+        assert_eq!(w.of(material::MEAL), 0);
+        w.have = vec![material::SUNROOT];
+        assert_eq!(w.of(material::SUNROOT), 3, "a second kind is still lacking");
+        assert_eq!(w.of(material::MEAT), 4, "a new kind fills the lack");
+        w.have = vec![material::SUNROOT, material::MEAT];
+        assert_eq!(w.of(material::SUNROOT), 4, "the kinds are held");
+        let mut w = want(any, 0, 6, 3);
+        w.have = vec![material::SUNROOT];
+        assert_eq!(w.of(material::SUNROOT), 4);
+        assert_eq!(w.of(material::MEAT), 5);
+        let w = want(any, 0, 1, 3);
+        assert_eq!(w.of(material::SUNROOT), 0, "no unit to spare");
+        let w = want(any, 0, 2, 0);
+        assert_eq!(w.of(material::PEARS), 2, "any kind will do");
+        let mut w = want(any, 0, 2, 0);
+        w.refused.insert(material::PEARS);
+        assert_eq!(w.of(material::PEARS), 0);
+        assert_eq!(w.of(material::APPLES), 2);
+    }
+
+    #[test]
+    fn a_mixed_load_adds_up_by_material() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Kitchen);
+        let s = w.workshops.get_mut(&p).unwrap();
+        assert!(s.load().is_empty());
+        s.add_mix(material::SUNROOT, 2);
+        s.add_mix(material::MEAT, 1);
+        s.add_mix(material::SUNROOT, 1);
+        assert_eq!(s.held, 4);
+        assert_eq!(s.load(), [(material::SUNROOT, 3), (material::MEAT, 1)]);
+    }
+
+    #[test]
+    fn a_kitchen_meal_line_wants_its_cost_and_kinds() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Kitchen);
+        let s = w.workshops.get_mut(&p).unwrap();
+        s.recipe = 2;
+        let fresh = s.want(0, true);
+        assert_eq!((fresh.left, fresh.kinds), (4, 2));
+        assert!(fresh.have.is_empty());
+        s.add_mix(material::MEAT, 1);
+        let part = s.want(0, false);
+        assert_eq!((part.left, part.kinds), (3, 2));
+        assert_eq!(part.have, [material::MEAT]);
+        let again = s.want(0, true);
+        assert_eq!((again.left, again.have.len()), (4, 0), "fresh forgets");
+        s.refused.insert(material::EGGS);
+        assert!(s.want(0, false).refused.contains(&material::EGGS));
+        s.recipe = 4;
+        s.refused.clear();
+        s.mix.clear();
+        s.held = 0;
+        assert!(s.want(0, false).refused.is_empty(), "medicine is not mixed");
+    }
+
+    #[test]
+    fn a_meal_line_is_allowed_while_enough_base_foods_are_open() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Kitchen);
+        let s = w.workshops.get_mut(&p).unwrap();
+        for i in 0..4 {
+            assert!(s.allows(i));
+        }
+        for m in &material::BASE_FOODS[..7] {
+            s.refused.insert(*m);
+        }
+        assert!(s.allows(0) && s.allows(2) && s.allows(3), "three are open");
+        s.refused.insert(material::BASE_FOODS[7]);
+        assert!(s.allows(0) && s.allows(2), "two are open");
+        assert!(!s.allows(3), "extravagant needs three kinds");
+        s.refused.insert(material::BASE_FOODS[8]);
+        assert!(s.allows(0) && !s.allows(2), "one is open");
+        s.refused.insert(material::BASE_FOODS[9]);
+        assert!(!s.allows(0), "none is open");
+        s.refused.clear();
+        assert!(s.allows(4), "medicine takes its own ingredient");
+        s.refused.insert(material::BERRIES);
+        assert!(!s.allows(4));
+        assert!(s.allows(0), "berries alone do not close the meals");
+    }
+
+    #[test]
+    fn kinds_are_counted_among_the_supplies_of_the_region() {
+        let w = testkit::hall();
+        let any = material::BASE_FOOD;
+        let none = BTreeSet::new();
+        let mut supplies = BTreeMap::new();
+        supplies.insert((1, material::SUNROOT), 3);
+        supplies.insert((1, material::MEAT), 0);
+        supplies.insert((1, material::BERRIES), 2);
+        supplies.insert((1, material::FLOUR), 9);
+        supplies.insert((2, material::EGGS), 9);
+        assert!(w.input_kinds(None, 1, any, &none, 1, &supplies));
+        assert!(w.input_kinds(None, 1, any, &none, 2, &supplies));
+        assert!(!w.input_kinds(None, 1, any, &none, 3, &supplies));
+        let refuse = BTreeSet::from([material::BERRIES]);
+        assert!(!w.input_kinds(None, 1, any, &refuse, 2, &supplies));
+        assert!(w.input_kinds(None, 1, any, &refuse, 1, &supplies));
+        assert!(!w.input_kinds(None, 3, any, &none, 1, &supplies));
+        assert!(w.input_kinds(None, 2, any, &none, 1, &supplies));
+        assert!(w.input_kinds(None, 1, material::FLOUR, &none, 1, &supplies));
+    }
+
+    #[test]
+    fn kinds_are_counted_among_the_piles_of_a_burrow_limit() {
+        let mut w = testkit::hall();
+        let any = material::BASE_FOOD;
+        let none = BTreeSet::new();
+        w.drop_goods(at(2, 2), material::SUNROOT, 2);
+        w.drop_goods(at(3, 2), material::SUNROOT, 2);
+        w.drop_goods(at(4, 2), material::FLOUR, 2);
+        let tiles = BTreeSet::from([at(2, 2), at(3, 2), at(4, 2)]);
+        let region = w.reach.region(&w.map, at(2, 2)).unwrap();
+        let supplies = BTreeMap::new();
+        assert!(w.input_kinds(Some(&tiles), region, any, &none, 1, &supplies));
+        assert!(
+            !w.input_kinds(Some(&tiles), region, any, &none, 2, &supplies),
+            "two piles of one kind are one kind"
+        );
+        w.drop_goods(at(5, 2), material::MEAT, 1);
+        let tiles = BTreeSet::from([at(2, 2), at(3, 2), at(5, 2)]);
+        assert!(w.input_kinds(Some(&tiles), region, any, &none, 2, &supplies));
+        let refuse = BTreeSet::from([material::MEAT]);
+        assert!(!w.input_kinds(Some(&tiles), region, any, &refuse, 2, &supplies));
+        let far = BTreeSet::from([at(2, 2), at(5, 2)]);
+        assert!(!w.input_kinds(Some(&far), region + 7, any, &none, 1, &supplies));
+    }
+
+    #[test]
+    fn the_state_hash_sees_what_a_batch_is_made_of() {
+        let mut w = testkit::hall();
+        let p = at(5, 5);
+        shop(&mut w, p, WorkshopKind::Kitchen);
+        let s = w.workshops.get_mut(&p).unwrap();
+        s.held = 2;
+        s.add_mix(material::SUNROOT, 1);
+        s.add_mix(material::MEAT, 1);
+        let one = w.state_hash();
+        let s = w.workshops.get_mut(&p).unwrap();
+        s.mix = vec![(material::SUNROOT, 2)];
+        assert_ne!(w.state_hash(), one);
+    }
+
+    #[test]
+    fn returning_a_batch_empties_the_bench_and_its_mix() {
+        let mut w = testkit::hall();
+        let p = at(5, 5);
+        shop(&mut w, p, WorkshopKind::Kitchen);
+        let s = w.workshops.get_mut(&p).unwrap();
+        s.held = 3;
+        s.add_mix(material::SUNROOT, 1);
+        s.add_mix(material::MEAT, 2);
+        w.return_batch(p);
+        let s = &w.workshops[&p];
+        assert_eq!((s.held, s.held_as), (0, 0));
+        assert!(s.mix.is_empty());
+    }
+
+    #[test]
+    fn switching_recipe_empties_the_bench_and_its_mix() {
+        let mut w = testkit::hall();
+        let p = at(5, 5);
+        shop(&mut w, p, WorkshopKind::Kitchen);
+        let s = w.workshops.get_mut(&p).unwrap();
+        s.held = 3;
+        s.add_mix(material::SUNROOT, 1);
+        s.add_mix(material::MEAT, 2);
+        w.switch_recipe(p, 1);
+        let s = &w.workshops[&p];
+        assert_eq!((s.held, s.held_as, s.recipe), (0, 0, 1));
+        assert!(s.mix.is_empty());
     }
 }

@@ -26,6 +26,21 @@ const SULK_TICKS: u16 = 150;
 /// Chance a citizen who starts sulking steals as well.
 const THEFT_CHANCE: f32 = 0.2;
 
+/// Mood a good, a fine and an extravagant meal lift, for a basic one 0.
+pub const GOOD_MEAL_MOOD: i32 = 1;
+pub const FINE_MEAL_MOOD: i32 = 2;
+pub const EXTRAVAGANT_MEAL_MOOD: i32 = 4;
+
+/// The lift of a meal of `tier` (1 basic to 4 extravagant).
+fn meal_mood(tier: u8) -> i32 {
+    match tier {
+        2 => GOOD_MEAL_MOOD,
+        3 => FINE_MEAL_MOOD,
+        4 => EXTRAVAGANT_MEAL_MOOD,
+        _ => 0,
+    }
+}
+
 /// Room value from which sleeping in one's own room feels fine.
 pub const FINE_ROOM: u32 = 12;
 pub const STRESS_MAX: u16 = 1_000;
@@ -41,6 +56,8 @@ pub enum ThoughtKind {
     AteFavorite,
     /// Ate with seats in the colony but none free.
     AteStanding,
+    /// Ate a meal better than basic; the number is its tier, 2 to 4.
+    AteMeal(u8),
     SleptInOwnRoom,
     SleptInDormitory,
     SleptOnGround,
@@ -125,6 +142,7 @@ impl ThoughtKind {
         match self {
             ThoughtKind::AteFavorite => 3,
             ThoughtKind::AteStanding => -1,
+            ThoughtKind::AteMeal(tier) => meal_mood(tier),
             ThoughtKind::SleptInOwnRoom => 3,
             ThoughtKind::SleptInFineRoom => 5,
             ThoughtKind::Ragged => -2,
@@ -178,6 +196,7 @@ impl ThoughtKind {
     fn lifetime(self) -> u64 {
         match self {
             ThoughtKind::AteFavorite
+            | ThoughtKind::AteMeal(_)
             | ThoughtKind::SleptInOwnRoom
             | ThoughtKind::SleptInFineRoom => 2 * DAY_TICKS,
             ThoughtKind::SleptInDormitory => DAY_TICKS,
@@ -209,6 +228,9 @@ impl ThoughtKind {
         match self {
             ThoughtKind::AteFavorite => "enjoyed a favorite meal",
             ThoughtKind::AteStanding => "ate without a table",
+            ThoughtKind::AteMeal(2) => "ate a good meal",
+            ThoughtKind::AteMeal(3) => "ate a fine meal",
+            ThoughtKind::AteMeal(_) => "ate an extravagant meal",
             ThoughtKind::SleptInOwnRoom => "slept well in their own room",
             ThoughtKind::SleptInDormitory => "slept in a bed",
             ThoughtKind::SleptInFineRoom => "slept in a fine room",
@@ -1545,5 +1567,27 @@ mod tests {
         let c = w.citizens.get(id).unwrap();
         assert!(!c.shrugs_off(ThoughtKind::Ragged));
         assert!(c.shrugs_off(ThoughtKind::Cold));
+    }
+
+    #[test]
+    fn a_better_meal_lifts_the_mood_more() {
+        let weights: Vec<_> = (1..=4).map(|t| ThoughtKind::AteMeal(t).weight()).collect();
+        assert_eq!(weights, [0, 1, 2, 4]);
+        assert_eq!(
+            (GOOD_MEAL_MOOD, FINE_MEAL_MOOD, EXTRAVAGANT_MEAL_MOOD),
+            (1, 2, 4)
+        );
+        let words: Vec<_> = (2..=4).map(|t| ThoughtKind::AteMeal(t).words()).collect();
+        assert_eq!(
+            words,
+            [
+                "ate a good meal",
+                "ate a fine meal",
+                "ate an extravagant meal"
+            ]
+        );
+        assert_eq!(ThoughtKind::AteMeal(3).lifetime(), 2 * DAY_TICKS);
+        let fine = feelings(&[ThoughtKind::AteMeal(3)]);
+        assert_eq!(fine.mood_score(10), 2);
     }
 }

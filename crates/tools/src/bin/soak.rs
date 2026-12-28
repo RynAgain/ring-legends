@@ -1498,6 +1498,11 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                     let input = world.workshops()[&at].kind.recipes()
                         [usize::from(recipe).min(world.workshops()[&at].kind.recipes().len() - 1)]
                     .input;
+                    let input = if input == material::BASE_FOOD {
+                        material::SUNROOT
+                    } else {
+                        input
+                    };
                     world.submit(Command::AddGoods {
                         at: at.offset(1, 0, 0),
                         material: input,
@@ -1729,7 +1734,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 } => {
                     crafted += 1;
                     match *material {
-                        material::MEAL => meals += u64::from(*amount),
+                        m if material::meal_tier(m) > 0 => meals += u64::from(*amount),
                         material::BREW => brew += u64::from(*amount),
                         _ => {}
                     }

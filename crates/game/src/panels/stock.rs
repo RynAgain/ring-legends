@@ -14,6 +14,9 @@ pub(crate) const LEDGER: &[(&str, Goods)] = &[
         "Food and drink",
         &[
             ("Meals", &[material::MEAL]),
+            ("Good meals", &[material::GOOD_MEAL]),
+            ("Fine meals", &[material::FINE_MEAL]),
+            ("Extravagant meals", &[material::EXTRAVAGANT_MEAL]),
             ("Food", &[material::FOOD]),
             ("Cured meat", &[material::CURED]),
             ("Meat", &[material::MEAT]),

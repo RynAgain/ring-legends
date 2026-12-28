@@ -167,11 +167,15 @@ impl World {
         } else {
             need.relief()
         };
-        let pile = spots.iter().copied().find(|p| {
-            self.piles
-                .get(p)
-                .is_some_and(|s| relief.contains(&s.material) && s.amount > s.reserved)
-        });
+        let pile = spots
+            .iter()
+            .copied()
+            .filter(|p| {
+                self.piles
+                    .get(p)
+                    .is_some_and(|s| relief.contains(&s.material) && s.amount > s.reserved)
+            })
+            .min_by_key(|p| super::needs::diet_rank(self.piles[p].material));
         let taken = if let Some(p) = pile {
             let pile = self.piles.get_mut(&p).expect("found");
             pile.amount -= 1;
@@ -406,5 +410,32 @@ mod tests {
         let spots = w.tavern_spots();
         assert_eq!(spots.len(), 6);
         assert!(spots.iter().all(|&p| w.map.walkable(p)));
+    }
+
+    #[test]
+    fn the_tavern_serves_its_best_meal_first() {
+        let mut w = folk(1, true);
+        w.piles.clear();
+        for (x, m) in [
+            (9, material::MEAL),
+            (10, material::EXTRAVAGANT_MEAL),
+            (11, material::FINE_MEAL),
+        ] {
+            w.drop_goods(Pos::new(x, 9, Z), m, 2);
+        }
+        let order: Vec<_> = (0..6)
+            .map(|_| w.take_fare(Need::Hunger).expect("fare").0)
+            .collect();
+        assert_eq!(
+            order,
+            [
+                material::EXTRAVAGANT_MEAL,
+                material::EXTRAVAGANT_MEAL,
+                material::FINE_MEAL,
+                material::FINE_MEAL,
+                material::MEAL,
+                material::MEAL
+            ]
+        );
     }
 }

@@ -359,7 +359,7 @@ fn each_crop_grows_is_harvested_and_leaves_goods_and_seeds() {
 fn recipe_for(kind: WorkshopKind, input: MaterialId) -> u8 {
     kind.recipes()
         .iter()
-        .position(|r| r.input == input)
+        .position(|r| r.uses(input))
         .unwrap_or_else(|| panic!("{kind:?} has no recipe for {input}")) as u8
 }
 
@@ -414,7 +414,7 @@ fn goldgrain_is_milled_cooked_and_brewed() {
         material::GOLDGRAIN,
         WorkshopKind::Kitchen,
         material::MEAL,
-        3,
+        2,
     );
     brewed(material::GOLDGRAIN, 3);
     let mill = WorkshopKind::Millstone;

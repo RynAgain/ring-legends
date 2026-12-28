@@ -451,6 +451,9 @@ fn goods_shape(material: MaterialId) -> &'static Shape {
         | material::BINDING => &SHEET,
         material::FOOD
         | material::MEAL
+        | material::GOOD_MEAL
+        | material::FINE_MEAL
+        | material::EXTRAVAGANT_MEAL
         | material::MEAT
         | material::CURED
         | material::CARCASS

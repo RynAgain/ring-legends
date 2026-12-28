@@ -179,11 +179,18 @@ pub(crate) fn recipe_text(product: &str, recipe: Recipe) -> String {
     if recipe.input == sim::material::WATER {
         return format!("Casts {product} from magma and water");
     }
-    format!(
-        "Makes {product} from {} {}",
-        recipe.cost,
-        render::material_name(recipe.input)
-    )
+    format!("Makes {product} from {}", input_text(recipe))
+}
+
+/// What a recipe takes, for example "1 stone", "3 any food" or "4 any food,
+/// 2 kinds at least".
+pub(crate) fn input_text(recipe: Recipe) -> String {
+    let what = render::material_name(recipe.input);
+    if recipe.kinds > 1 {
+        format!("{} {what}, {} kinds at least", recipe.cost, recipe.kinds)
+    } else {
+        format!("{} {what}", recipe.cost)
+    }
 }
 
 /// What a piece costs, for example "2 stone or ore + 1 metal".

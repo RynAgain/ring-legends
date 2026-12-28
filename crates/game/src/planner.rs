@@ -142,9 +142,21 @@ fn spots(world: &World) -> Spots {
         starved: world
             .workshops()
             .iter()
-            .filter(|(_, w)| w.orders > 0 && w.held == 0 && world.stock(w.recipe().input) == 0)
+            .filter(|(_, w)| w.orders > 0 && w.held == 0 && out_of_input(world, w.recipe()))
             .map(|(&at, w)| (w.kind, at))
             .collect(),
+    }
+}
+
+/// Whether the colony has none of what the recipe takes: for a meal, no base
+/// food of any kind.
+fn out_of_input(world: &World, recipe: sim::Recipe) -> bool {
+    if recipe.mixed() {
+        sim::material::BASE_FOODS
+            .iter()
+            .all(|&m| world.stock(m) == 0)
+    } else {
+        world.stock(recipe.input) == 0
     }
 }
 

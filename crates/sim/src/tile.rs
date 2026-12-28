@@ -42,6 +42,34 @@ pub mod material {
     pub const HOPVINE_SEED: MaterialId = 80;
     pub const MIRECAP_SEED: MaterialId = 81;
     pub const PALEMALT_SEED: MaterialId = 82;
+    // The kitchen's better meals. `MEAL` is the basic one.
+    /// Cooked from three base ingredients; lifts mood a little.
+    pub const GOOD_MEAL: MaterialId = 83;
+    /// Cooked from four base ingredients of at least two kinds.
+    pub const FINE_MEAL: MaterialId = 84;
+    /// Cooked from six base ingredients of at least three kinds.
+    pub const EXTRAVAGANT_MEAL: MaterialId = 85;
+    /// A kitchen recipe's input only, never goods: any of [`BASE_FOODS`].
+    pub const BASE_FOOD: MaterialId = 86;
+    /// Every meal, worst first.
+    pub const MEALS: [MaterialId; 4] = [MEAL, GOOD_MEAL, FINE_MEAL, EXTRAVAGANT_MEAL];
+    /// The raw foods any meal can be cooked from. Cured meat is kept for
+    /// stores, so it is not here.
+    pub const BASE_FOODS: [MaterialId; 10] = [
+        SUNROOT, DIMCAP, MIRECAP, GOLDGRAIN, MEAT, MILK, EGGS, BERRIES, APPLES, PEARS,
+    ];
+
+    pub fn is_base_food(m: MaterialId) -> bool {
+        BASE_FOODS.contains(&m)
+    }
+
+    /// How good a meal is, 1 for basic up to 4; 0 for anything else.
+    pub fn meal_tier(m: MaterialId) -> u8 {
+        MEALS
+            .iter()
+            .position(|&t| t == m)
+            .map_or(0, |i| i as u8 + 1)
+    }
 
     // Layer stones. Dug, they give plain stone.
     pub const SANDSTONE: MaterialId = 19;
@@ -225,7 +253,9 @@ pub mod material {
     /// Whether goods of `have` answer to a request or filter for `want`:
     /// the same material, or `want` is a class `have` belongs to.
     pub fn matches(want: MaterialId, have: MaterialId) -> bool {
-        want == have || (want == class(have) && matches!(want, STONE | ORE | BLOCK | METAL))
+        want == have
+            || (want == class(have) && matches!(want, STONE | ORE | BLOCK | METAL))
+            || (want == BASE_FOOD && is_base_food(have))
     }
 
     /// What the floor, stair or ramp dug out of a wall of `m` is made of:
@@ -579,5 +609,43 @@ mod tests {
         assert!(finish(BLOCK) < finish(MARBLE) && finish(MARBLE) < finish(METAL));
         assert!(finish(METAL) < finish(DIAMOND) && finish(DIAMOND) < finish(MYTHRIL));
         assert!(finish(STONE) >= 1);
+    }
+
+    #[test]
+    fn meals_rank_from_basic_to_extravagant() {
+        use material::*;
+        let tiers: Vec<_> = MEALS.iter().map(|&m| meal_tier(m)).collect();
+        assert_eq!(tiers, [1, 2, 3, 4]);
+        for m in [SUNROOT, MEAT, CURED, FOOD, FLOUR, BASE_FOOD, 0] {
+            assert_eq!(meal_tier(m), 0, "{m}");
+        }
+        assert_eq!((MEAL, GOOD_MEAL), (16, 83));
+        assert_eq!((FINE_MEAL, EXTRAVAGANT_MEAL, BASE_FOOD), (84, 85, 86));
+    }
+
+    #[test]
+    fn base_foods_are_raw_food_and_no_meal_or_store() {
+        use material::*;
+        for m in BASE_FOODS {
+            assert!(is_base_food(m), "{m}");
+            assert!(matches(BASE_FOOD, m), "{m}");
+            assert!(!matches(m, BASE_FOOD), "{m}");
+        }
+        for m in [
+            CURED,
+            FOOD,
+            FLOUR,
+            BREW,
+            DRINK,
+            HAY,
+            SUNROOT_SEED,
+            MEAL,
+            GOOD_MEAL,
+        ] {
+            assert!(!is_base_food(m), "{m}");
+            assert!(!matches(BASE_FOOD, m), "{m}");
+        }
+        assert!(matches(SUNROOT, SUNROOT));
+        assert!(!matches(SUNROOT, MEAT));
     }
 }

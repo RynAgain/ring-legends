@@ -26,7 +26,7 @@ const LINE_REACH: usize = 64;
 pub const BELT_SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 /// Goods a warehouse can be set to take.
-pub const WAREHOUSE_FILTERS: [MaterialId; 14] = [
+pub const WAREHOUSE_FILTERS: [MaterialId; 17] = [
     material::STONE,
     material::ORE,
     material::BLOCK,
@@ -36,6 +36,9 @@ pub const WAREHOUSE_FILTERS: [MaterialId; 14] = [
     material::FOOD,
     material::DRINK,
     material::MEAL,
+    material::GOOD_MEAL,
+    material::FINE_MEAL,
+    material::EXTRAVAGANT_MEAL,
     material::HAY,
     material::FLOUR,
     material::CLOTH,
@@ -208,10 +211,15 @@ impl World {
                 Err("A crafter is at the bench")
             } else if shop.orders == 0 {
                 Err("Workshop has no orders")
-            } else if recipe.input != material || shop.refused.contains(&material) {
+            } else if !recipe.uses(material) || shop.refused.contains(&material) {
                 Err("Workshop wants other input")
             } else {
-                match recipe.cost.saturating_sub(shop.held).min(amount) {
+                let left = if recipe.mixed() {
+                    shop.want(0, false).of(material)
+                } else {
+                    recipe.cost.saturating_sub(shop.held)
+                };
+                match left.min(amount) {
                     0 => Err("Workshop has its input"),
                     n => Ok(n),
                 }
@@ -293,7 +301,12 @@ impl World {
         } else if self.stockpile.contains(&to) {
             self.add_goods(to, material, amount);
         } else if let Some(origin) = self.workshop_at(to) {
-            self.workshops.get_mut(&origin).expect("listed").held += amount;
+            let shop = self.workshops.get_mut(&origin).expect("listed");
+            if shop.recipe().mixed() {
+                shop.add_mix(material, amount);
+            } else {
+                shop.held += amount;
+            }
         } else {
             self.add_goods(to, material, amount);
         }

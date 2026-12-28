@@ -761,7 +761,7 @@ fn recipe_rows(shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
             let from = if recipe.input == sim::material::WATER {
                 "magma and water".to_string()
             } else {
-                format!("{} {}", recipe.cost, render::material_name(recipe.input))
+                crate::names::input_text(recipe)
             };
             let label = format!("{} <- {from}", product_text(recipe));
             vec![
@@ -826,10 +826,17 @@ fn ingredient_rows(shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
         .kind
         .recipes()
         .iter()
-        .map(|r| r.input)
+        .flat_map(|r| {
+            if r.mixed() {
+                sim::material::BASE_FOODS.to_vec()
+            } else {
+                vec![r.input]
+            }
+        })
         .filter(|&m| m != sim::material::WATER)
         .collect();
-    inputs.dedup();
+    let mut seen = std::collections::BTreeSet::new();
+    inputs.retain(|m| seen.insert(*m));
     if inputs.len() < 2 {
         return Vec::new();
     }

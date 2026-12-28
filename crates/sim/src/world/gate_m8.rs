@@ -968,6 +968,53 @@ mod conveyors {
     }
 
     #[test]
+    fn a_belt_feeds_a_kitchen_any_base_food_up_to_the_kinds_it_needs() {
+        let mut w = yard(0);
+        put(&mut w, at(7, 7), Furniture::Workshop(WorkshopKind::Kitchen));
+        w.submit(Command::QueueAdd {
+            at: at(7, 7),
+            recipe: 2,
+            count: 1,
+        });
+        w.apply_pending();
+        lay(&mut w, at(5, 6), material::FLOUR, 2);
+        assert_eq!(
+            w.belt_info(at(5, 6)).unwrap().stalled,
+            "Workshop wants other input"
+        );
+        let mut w = yard(0);
+        put(&mut w, at(7, 7), Furniture::Workshop(WorkshopKind::Kitchen));
+        w.submit(Command::QueueAdd {
+            at: at(7, 7),
+            recipe: 2,
+            count: 1,
+        });
+        w.apply_pending();
+        lay(&mut w, at(5, 6), material::SUNROOT, 6);
+        assert_eq!(w.belt_info(at(5, 6)).unwrap().stalled, "");
+        for _ in 0..25 {
+            step(&mut w);
+        }
+        let shop = &w.workshops[&at(7, 7)];
+        assert_eq!(shop.mix, [(material::SUNROOT, 3)], "a unit kept for a kind");
+        assert_eq!(shop.held, 3);
+        lay(&mut w, at(5, 6), material::SUNROOT, 1);
+        assert_eq!(
+            w.belt_info(at(5, 6)).unwrap().stalled,
+            "Workshop has its input"
+        );
+        w.belt_loads.clear();
+        lay(&mut w, at(5, 6), material::MEAT, 5);
+        assert_eq!(w.belt_info(at(5, 6)).unwrap().stalled, "");
+        for _ in 0..25 {
+            step(&mut w);
+        }
+        let shop = &w.workshops[&at(7, 7)];
+        assert_eq!(shop.mix, [(material::SUNROOT, 3), (material::MEAT, 1)]);
+        assert_eq!(shop.held, 4);
+    }
+
+    #[test]
     fn a_chute_with_nothing_to_land_on_holds_its_stack() {
         let mut w = yard(0);
         put(&mut w, at(11, 11), Furniture::Chute);

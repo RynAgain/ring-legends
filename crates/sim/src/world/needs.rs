@@ -59,6 +59,9 @@ pub struct NeedDef {
 /// Everything a hungry citizen eats. Raw meat is eaten as it is.
 pub const EDIBLE: &[MaterialId] = &[
     material::MEAL,
+    material::GOOD_MEAL,
+    material::FINE_MEAL,
+    material::EXTRAVAGANT_MEAL,
     material::FOOD,
     material::CURED,
     material::MEAT,
@@ -69,6 +72,12 @@ pub const EDIBLE: &[MaterialId] = &[
     material::APPLES,
     material::PEARS,
 ];
+
+/// How a hungry citizen ranks what they eat, 0 the best: the better the
+/// tier of a meal, the lower. Everything else ranks with a basic meal.
+pub(super) fn diet_rank(m: MaterialId) -> u8 {
+    4 - material::meal_tier(m).max(1)
+}
 
 pub const NEEDS: [NeedDef; 3] = [
     NeedDef {
@@ -302,6 +311,15 @@ impl World {
             })
         };
         let food = relief_in(self, Need::Hunger.relief());
+        // The best meal on the ground: a hungry citizen walks on to it
+        // past a plainer one, and stops looking when they find one.
+        let top_meal = self
+            .piles
+            .values()
+            .filter(|p| Need::Hunger.relief().contains(&p.material) && p.amount > p.reserved)
+            .map(|p| diet_rank(p.material))
+            .min()
+            .unwrap_or(0);
         let mut drink = relief_in(self, Need::Thirst.relief());
         self.refresh_water();
         drink.resize(self.water.regions.len(), false);
@@ -377,9 +395,9 @@ impl World {
                 self.abandon(cid);
                 let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
                 let mut search = std::mem::take(&mut self.search);
-                let found = search.best(&self.map, start, &mut path, 0, |p| {
+                let found = search.best(&self.map, start, &mut path, top_meal, |p| {
                     (kept.is_none_or(|tiles| tiles.contains(&p)) && self.relief_at(need, p))
-                        .then_some((0, ()))
+                        .then(|| (self.relief_rank(need, p), ()))
                 });
                 self.search = search;
                 let c = self.citizens.get_mut(cid).expect("live");
@@ -418,6 +436,15 @@ impl World {
                 p,
             ) || items::full_barrel_in(&self.items, &self.item_at, p).is_some());
         pile || thirst
+    }
+
+    /// How much a citizen would rather eat what lies on `p`: 0 for the
+    /// best meal, up to [`diet_rank`] of a plain one. Drink has no rank.
+    fn relief_rank(&self, need: Need, p: Pos) -> u8 {
+        match self.piles.get(&p) {
+            Some(pile) if need == Need::Hunger => diet_rank(pile.material),
+            _ => 0,
+        }
     }
 
     /// Eats or drinks for a citizen who has reached the end of an errand.
@@ -500,6 +527,14 @@ impl World {
 
     /// Notes that a citizen had something they like.
     pub(super) fn relish(&mut self, cid: CitizenId, material: MaterialId) {
+        let tier = material::meal_tier(material);
+        if tier > 1 {
+            let now = self.tick;
+            if let Some(c) = self.citizens.get_mut(cid) {
+                c.feelings
+                    .think(super::mood::ThoughtKind::AteMeal(tier), now);
+            }
+        }
         if self
             .citizens
             .get(cid)
@@ -1062,5 +1097,23 @@ mod tests {
             .set(Need::Sleep, critical);
         let spot = sleeper_spot(&mut w, b, 100);
         assert!(spot.is_some_and(|p| !w.in_bed(p)));
+    }
+
+    #[test]
+    fn the_better_the_meal_the_better_the_rank() {
+        let ranks: Vec<_> = material::MEALS.iter().map(|&m| diet_rank(m)).collect();
+        assert_eq!(ranks, [3, 2, 1, 0]);
+        for m in [
+            material::SUNROOT,
+            material::MEAT,
+            material::CURED,
+            material::FOOD,
+        ] {
+            assert_eq!(diet_rank(m), 3, "plain food ranks with a basic meal");
+        }
+        for m in material::MEALS {
+            assert!(EDIBLE.contains(&m), "{m}");
+            assert_eq!(Need::Hunger.left_after(m), 0, "{m}");
+        }
     }
 }

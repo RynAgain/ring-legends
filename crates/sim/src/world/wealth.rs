@@ -50,6 +50,9 @@ pub fn unit_value(material: MaterialId) -> u64 {
         m::GOLDGRAIN_SEED | m::FLAX_SEED | m::HOPVINE_SEED => 1,
         m::MIRECAP_SEED | m::PALEMALT_SEED => 1,
         m::CURED | m::MEAL | m::BREW => 2,
+        m::GOOD_MEAL => 3,
+        m::FINE_MEAL => 4,
+        m::EXTRAVAGANT_MEAL => 6,
         m::STONE | m::SANDSTONE | m::LIMESTONE | m::SHALE | m::SLATE => 1,
         m::QUARTZITE | m::GRANITE | m::BASALT => 1,
         m::COPPER_ORE | m::TIN_ORE | m::IRON_ORE | m::ORE => 2,
@@ -214,5 +217,11 @@ mod tests {
         for good in [m::CLOTH, m::LEATHER] {
             assert_eq!(unit_value(good), 4);
         }
+    }
+
+    #[test]
+    fn better_meals_are_worth_more() {
+        let worth: Vec<_> = m::MEALS.iter().map(|&g| unit_value(g)).collect();
+        assert_eq!(worth, [2, 3, 4, 6]);
     }
 }
