@@ -201,7 +201,7 @@ impl World {
             } else if self.tree_at(at) {
                 self.citizens.get_mut(cid).expect("live").path.clear();
                 self.reach_up(cid);
-            } else if !self.flee_to_tree(cid, &close) {
+            } else if !close.is_empty() && !self.flee_to_tree(cid, &close) {
                 self.run_from(cid, &close);
             }
         }
@@ -276,14 +276,13 @@ impl World {
     /// A step away from the nearest raider.
     pub(super) fn run_from(&mut self, cid: CitizenId, close: &[Pos]) {
         let c = self.citizens.get_mut(cid).expect("live");
+        let at = c.pos;
+        let Some(&nearest) = close.iter().min_by_key(|&&p| distance(at, p)) else {
+            return;
+        };
         if !c.path.is_empty() {
             return;
         }
-        let at = c.pos;
-        let nearest = *close
-            .iter()
-            .min_by_key(|&&p| distance(at, p))
-            .expect("some");
         let mut best: Option<(i32, Pos)> = None;
         for_each_step(&self.map, at, |n| {
             let d = distance(n, nearest);
@@ -1959,5 +1958,35 @@ pub(super) mod tests {
         assert_eq!(w.citizens_react(&foes), vec![cid]);
         let goal = w.citizens.get(cid).unwrap().path.first().copied();
         assert!(goal.is_some_and(|g| g.y > M), "toward the second: {goal:?}");
+    }
+
+    #[test]
+    fn a_held_squad_member_with_a_raider_out_of_range_does_not_flee() {
+        let mut w = scene(1, 1);
+        let cid = w.citizens.iter().next().map(|(id, _)| id).unwrap();
+        w.add_squad();
+        w.join_squad(0, cid);
+        let rid = w.raiders.iter().next().map(|(id, _)| id).unwrap();
+        w.squads[0].order = Some(crate::world::squads::Order::Kill(rid));
+        w.submit(crate::Command::AddBurrow);
+        w.apply_pending();
+        w.alert.shelter = w.burrows.keys().next().copied();
+        w.alert.held.insert(cid);
+        let at = w.citizens.get(cid).unwrap().pos;
+        w.raiders.get_mut(rid).unwrap().pos = Pos::new(at.x + 30, at.y, at.z);
+        let foes: Vec<_> = w.raiders.iter().map(|(id, r)| (id, r.pos)).collect();
+        w.trees.clear();
+        w.plants.clear();
+        w.citizens.get_mut(cid).unwrap().path.clear();
+        assert!(w.citizens_react(&foes).is_empty());
+        assert!(w.citizens.get(cid).unwrap().path.is_empty());
+    }
+
+    #[test]
+    fn running_from_nothing_leaves_the_path_empty() {
+        let mut w = scene(1, 0);
+        let cid = w.citizens.iter().next().map(|(id, _)| id).unwrap();
+        w.run_from(cid, &[]);
+        assert!(w.citizens.get(cid).unwrap().path.is_empty());
     }
 }
