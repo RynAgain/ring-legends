@@ -7,6 +7,8 @@ mod creature_frames;
 mod flora;
 mod frames;
 pub(crate) mod icons;
+#[cfg(test)]
+mod iso;
 mod item_art;
 mod pixel;
 #[cfg(test)]
