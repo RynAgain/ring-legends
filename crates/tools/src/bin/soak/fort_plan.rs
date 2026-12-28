@@ -365,13 +365,30 @@ pub struct Build {
 
 /// Cells of the phase that a tree stands on.
 fn trees_in_way(world: &World, phase: &Phase, at: Pos) -> usize {
+    in_way(world, phase, at, false).len()
+}
+
+/// Cells of the phase that a tree stands on: the first wave's, or every
+/// wave's with `all`.
+fn in_way(world: &World, phase: &Phase, at: Pos, all: bool) -> Vec<Pos> {
     phase
         .parts
         .iter()
-        .filter(|p| p.wave == 0)
+        .filter(|p| all || p.wave == 0)
         .flat_map(|p| p.cells().map(|(c, _)| at.offset(c.0, c.1, c.2)))
         .filter(|&p| world.tree_base_at(p).is_some())
-        .count()
+        .collect()
+}
+
+/// Marks the trees on the phase's cells and no others, so the few axes
+/// go to the cells the plan needs.
+fn mark_in_way(world: &mut World, phase: &Phase, at: Pos, all: bool) {
+    for p in in_way(world, phase, at, all) {
+        world.submit(Command::MarkTrees {
+            area: sim::Area::new(p, p),
+            on: true,
+        });
+    }
 }
 
 /// Slope tiles on the footprint's top level.
@@ -499,11 +516,7 @@ pub fn build(seed: u64, args: &Args) -> Build {
                 if tick >= retry_at {
                     trees_tries += 1;
                     retry_at = tick + MONTH_TICKS / 2;
-                    let (sx, sy, sz) = world.map().size();
-                    world.submit(Command::MarkTrees {
-                        area: sim::Area::new(Pos::new(0, 0, 0), Pos::new(sx - 1, sy - 1, sz - 1)),
-                        on: true,
-                    });
+                    mark_in_way(&mut world, phase, at, false);
                     out.tree_waits += 1;
                 }
             } else if !placed {
@@ -720,11 +733,7 @@ fn place(
         });
     }
     if first {
-        let (sx, sy, sz) = world.map().size();
-        world.submit(Command::MarkTrees {
-            area: sim::Area::new(Pos::new(0, 0, 0), Pos::new(sx - 1, sy - 1, sz - 1)),
-            on: true,
-        });
+        mark_in_way(world, phase, at, true);
         for e in phase.extras.iter().filter(|e| !e.after_dig()) {
             world.submit(e.command(at));
         }

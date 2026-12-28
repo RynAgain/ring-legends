@@ -18,8 +18,8 @@
 //! at the base (or any of its levels) takes down every level at once, and
 //! the wood is one log a level.
 //!
-//! A citizen with the woodcutting labor fells a marked tree for wood
-//! (marking any level of a tree marks the tree), holding an axe. A
+//! A citizen with the woodcutting labor fells the nearest marked tree for
+//! wood (marking any level of a tree marks the tree), holding an axe. A
 //! grown tree is felled from above: the woodcutter climbs it first (see
 //! `perch`), and chopping from the top takes half the time.
 
@@ -330,45 +330,69 @@ impl World {
         }
     }
 
-    /// Sends idle woodcutters to the nearest marked trees nobody fells.
-    /// Regions with no woodcutter waiting are skipped without a search.
+    /// Sends each idle woodcutter to the nearest marked tree nobody fells,
+    /// one search from the woodcutter. Regions with no marked tree are
+    /// skipped without a search.
     pub(super) fn assign_fells(&mut self) {
-        let marked: Vec<Pos> = self
-            .trees
-            .iter()
-            .filter(|(_, t)| t.marked && t.feller.is_none())
-            .map(|(&p, _)| p)
-            .collect();
-        if marked.is_empty() {
+        let mut regions = std::collections::BTreeSet::new();
+        for (&p, t) in self.trees.iter() {
+            if t.marked
+                && t.feller.is_none()
+                && let Some(r) = self.reach.region(&self.map, p)
+            {
+                regions.insert(r);
+            }
+        }
+        if regions.is_empty() {
             return;
         }
-        let mut waiting = self.waiting_where(|cid, c| {
-            self.takes(c, Labors::WOODCUTTING)
-                && !self.sheltered(cid)
-                && self.holds(cid, ItemKind::Axe)
-        });
+        let cutters: Vec<(CitizenId, Pos)> = self
+            .citizens
+            .iter()
+            .filter(|&(cid, c)| {
+                c.idle()
+                    && self.takes(c, Labors::WOODCUTTING)
+                    && !self.sheltered(cid)
+                    && self.holds(cid, ItemKind::Axe)
+            })
+            .map(|(cid, c)| (cid, c.pos))
+            .collect();
         let mut trips = 0;
-        for p in marked {
-            if waiting.is_empty() || trips == FELL_TRIPS_PER_PASS {
+        for (cid, from) in cutters {
+            if trips == FELL_TRIPS_PER_PASS {
                 break;
             }
-            let Some(region) = self.reach.region(&self.map, p) else {
-                continue;
-            };
-            if !waiting.any_in(region) {
+            if !self
+                .reach
+                .region(&self.map, from)
+                .is_some_and(|r| regions.contains(&r))
+            {
                 continue;
             }
-            let Some((cid, path)) = self.nearest_waiting(p, 1, &mut waiting).pop() else {
+            let mut path = std::mem::take(&mut self.scratch_path);
+            let (trees, citizens, burrows, alert) =
+                (&self.trees, &self.citizens, &self.burrows, &self.alert);
+            let citizen = citizens.get(cid).expect("live");
+            let found = self.search.best(&self.map, from, &mut path, 0, |p| {
+                let free = trees
+                    .get(&p)
+                    .is_some_and(|t| t.marked && t.feller.is_none())
+                    && alert.may_work(cid, citizen, burrows, p);
+                free.then_some((0, ()))
+            });
+            let Some((p, _)) = found else {
+                self.scratch_path = path;
                 continue;
             };
             trips += 1;
             self.trees.get_mut(&p).expect("listed").feller = Some(cid);
             let citizen = self.citizens.get_mut(cid).expect("live");
-            citizen.path = path;
+            std::mem::swap(&mut citizen.path, &mut path);
             citizen.fell = Some(Fell {
                 tree: p,
                 progress: 0,
             });
+            self.scratch_path = path;
         }
     }
 
@@ -650,5 +674,89 @@ mod tests {
             progress: 0,
         });
         assert_eq!(w.trees_consistent(), Ok(()), "a feller at work");
+    }
+
+    fn cutter(w: &mut World, x: i32) -> CitizenId {
+        let cid = w.add_citizen(Pos::new(x, 3, GROUND), None);
+        w.citizens.get_mut(cid).unwrap().labors = Labors::WOODCUTTING;
+        w.equip(cid, ItemKind::Axe);
+        cid
+    }
+
+    fn marked_at(w: &mut World, x: i32) -> Pos {
+        let p = Pos::new(x, 3, GROUND);
+        w.plant_tree(p, false);
+        w.trees.get_mut(&p).expect("planted").marked = true;
+        p
+    }
+
+    #[test]
+    fn a_woodcutter_goes_for_the_nearest_marked_tree_not_the_first_in_order() {
+        let mut w = yard();
+        let far = marked_at(&mut w, 1);
+        let near = marked_at(&mut w, 12);
+        let cid = cutter(&mut w, 11);
+        w.assign_fells();
+        assert_eq!(
+            w.citizens.get(cid).unwrap().fell.map(|f| f.tree),
+            Some(near)
+        );
+        assert_eq!(w.trees[&near].feller, Some(cid));
+        assert_eq!(w.trees[&far].feller, None);
+        assert_eq!(w.trees_consistent(), Ok(()));
+    }
+
+    #[test]
+    fn woodcutters_in_turn_take_different_trees() {
+        let mut w = yard();
+        let far = marked_at(&mut w, 1);
+        let near = marked_at(&mut w, 12);
+        let (a, b) = (cutter(&mut w, 11), cutter(&mut w, 10));
+        w.assign_fells();
+        let tree = |c| w.citizens.get(c).unwrap().fell.map(|f| f.tree);
+        let mut got = [tree(a), tree(b)];
+        got.sort();
+        assert_eq!(got, [Some(far), Some(near)]);
+        assert_eq!(w.trees_consistent(), Ok(()));
+    }
+
+    #[test]
+    fn a_sapling_does_not_root_on_a_dug_designation() {
+        let seeded = |designate: bool| {
+            let mut w = yard();
+            w.plant_tree(Pos::new(3, 3, GROUND), true);
+            let area = Area::new(Pos::new(5, 1, GROUND), Pos::new(7, 5, GROUND));
+            if designate {
+                w.submit(Command::Designate {
+                    area,
+                    order: crate::DigOrder::new(DigKind::Channel),
+                });
+                w.apply_pending();
+                assert!(!w.job_at.is_empty());
+            }
+            for t in 0..400 {
+                w.tick = t;
+                w.grow_trees();
+            }
+            w.trees.keys().filter(|&&p| area.contains(p)).count()
+        };
+        assert!(seeded(false) > 0, "the tiles are open to saplings");
+        assert_eq!(seeded(true), 0);
+    }
+
+    #[test]
+    fn one_pass_sends_out_no_more_than_the_trip_cap() {
+        let mut w = yard();
+        let n = FELL_TRIPS_PER_PASS as i32 + 2;
+        for x in 0..n {
+            marked_at(&mut w, x);
+        }
+        let cutters: Vec<_> = (0..n).map(|x| cutter(&mut w, x)).collect();
+        w.assign_fells();
+        let sent = cutters
+            .iter()
+            .filter(|&&c| w.citizens.get(c).unwrap().fell.is_some())
+            .count();
+        assert_eq!(sent, FELL_TRIPS_PER_PASS);
     }
 }
