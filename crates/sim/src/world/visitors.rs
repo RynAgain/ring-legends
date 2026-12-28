@@ -427,6 +427,9 @@ impl World {
             kind: stay.kind,
             count: stay.party.members.len() as u16,
         });
+        if !self.under_raid() {
+            self.guests_visit_halls(&stay.party.members, stay.party.id);
+        }
         let roll = hash(self.tick ^ JOIN_SALT, 42, i64::from(stay.party.id), 0);
         let ask = roll.is_multiple_of(u64::from(JOIN_ONE_IN)) && !self.under_raid();
         if ask && !stay.party.members.is_empty() {

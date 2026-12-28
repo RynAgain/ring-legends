@@ -134,6 +134,7 @@ impl World {
             crew: None,
             read_last: self.tick,
             had_read: Vec::new(),
+            lore_taken: 0,
             languages: Vec::new(),
             joined: self.tick,
             forage: None,

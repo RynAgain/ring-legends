@@ -6,9 +6,13 @@
 //! their labor. A guild falls apart when its members drop below three.
 
 use super::mood::ThoughtKind;
+use super::writing::labor_name;
 use super::{CitizenId, SEASON_TICKS, World, ZoneKind};
-use crate::Pos;
-use crate::{DAY_TICKS, Event, LABORS, Labors, MAX_LEVEL, labor_index, trade};
+use crate::atlas::hash;
+use crate::{
+    BookId, DAY_TICKS, Event, LABORS, Labors, MAX_LEVEL, Medium, PersonId, Pos, Rng, labor_index,
+    trade,
+};
 
 /// Level at which a citizen counts as skilled for a guild.
 pub const SKILLED_LEVEL: u8 = 5;
@@ -29,6 +33,17 @@ pub const HALL_MET_MOOD: i32 = 4;
 pub const HALL_FAILED_MOOD: i32 = -3;
 /// Days a guild waits after a failed demand before it asks again.
 const REST_DAYS: u64 = 40;
+/// A book a guest leaves never lifts a skill past this level.
+pub const BOOK_LEVEL_CAP: u8 = 10;
+/// A book lifts a skill by 1 up to this many levels.
+pub const BOOK_MAX_GAIN: i32 = 3;
+/// A stay with a guild's hall to visit leaves a book one time in this
+/// many. Guests already must be best at the labor of a guild whose hall
+/// stands, a few per year at most, so this keeps a book to a few a
+/// decade: a head start for new hands, not a shelf of lessons.
+pub const BOOK_ONE_IN: u64 = 3;
+const BOOK_SALT: u64 = 0x1f83_d9ab_fb41_bd6b;
+const LESSON_SALT: u64 = 0x5be0_cd19_137e_2179;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Guild {
@@ -206,6 +221,79 @@ impl World {
                 z.guild
                     .is_none_or(|l| self.guilds.iter().any(|g| g.labor == l))
             })
+    }
+}
+
+impl World {
+    /// Guests going home may have visited a guild's hall: the first of
+    /// them whose best labor is that of a guild with a standing hall may
+    /// leave a book there, once in [`BOOK_ONE_IN`] stays.
+    pub(super) fn guests_visit_halls(&mut self, members: &[PersonId], stay: u32) {
+        let roll = hash(self.tick ^ BOOK_SALT, 44, i64::from(stay), 0);
+        if !roll.is_multiple_of(BOOK_ONE_IN) {
+            return;
+        }
+        for &guest in members {
+            let Some((labor, level)) = self.people.top_skill(guest) else {
+                continue;
+            };
+            let slot = labor_index(labor) as u8;
+            if !self.guilds.iter().any(|g| g.hall && g.labor == slot) {
+                continue;
+            }
+            let hall = self
+                .zones
+                .iter()
+                .filter(|(_, z)| z.kind == ZoneKind::Guildhall && z.guild == Some(slot))
+                .flat_map(|(_, z)| z.area.positions())
+                .find(|&p| self.map.walkable(p));
+            if let Some(at) = hall {
+                self.leave_guild_book(guest, slot, level, at);
+                return;
+            }
+        }
+    }
+
+    /// The guest writes down what they know of their labor and leaves it
+    /// at the hall. It can teach up to the guest's own level.
+    fn leave_guild_book(&mut self, guest: PersonId, slot: u8, level: u8, at: Pos) {
+        let language = self.people.get(guest).folk.speech();
+        let title = format!("On {}", labor_name(LABORS[usize::from(slot)]));
+        let item = self.write_book(
+            at,
+            title,
+            Some(guest),
+            Medium::Scroll,
+            language,
+            vec![crate::Knowledge::Lore(slot)],
+        );
+        if let Some(book) = self.items.get(item).and_then(|i| i.book) {
+            self.people.lore.books[book as usize].taught_level = level;
+        }
+    }
+
+    /// A reader of a guest's guild book learns its labor by 1 to 3
+    /// levels, never past the guest's level nor [`BOOK_LEVEL_CAP`], and
+    /// only the first time any book of that labor is read.
+    pub(super) fn learn_from_guild_book(&mut self, cid: crate::CitizenId, book: BookId) {
+        let Some(b) = self.people.lore.books.get(book as usize) else {
+            return;
+        };
+        let cap = b.taught_level.min(BOOK_LEVEL_CAP);
+        let Some(slot) = b.contents.iter().find_map(|k| match k {
+            crate::Knowledge::Lore(s) if cap > 0 && usize::from(*s) < LABORS.len() => Some(*s),
+            _ => None,
+        }) else {
+            return;
+        };
+        let mut rng = Rng::mixed(u64::from(cid.index()) << 32 ^ u64::from(book) ^ LESSON_SALT);
+        let gain = rng.range_i32(1, BOOK_MAX_GAIN + 1) as u8;
+        let c = self.citizens.get_mut(cid).expect("live");
+        if c.lore_taken & (1 << slot) != 0 {
+            return;
+        }
+        c.lore_taken |= 1 << slot;
+        c.skills.teach(LABORS[usize::from(slot)], gain, cap);
     }
 }
 
@@ -532,5 +620,225 @@ mod tests {
         assert!(w.guilds_consistent());
         w.guilds.remove(0);
         assert!(!w.guilds_consistent());
+    }
+
+    fn hall_for(w: &mut World, slot: u8, stands: bool) -> Pos {
+        w.guilds.push(Guild {
+            labor: slot,
+            members: Vec::new(),
+            tiles: 1,
+            deadline: None,
+            rest_until: 0,
+            hall: stands,
+        });
+        let at = Pos::new(0, 8 + i32::from(slot), Z);
+        w.zones.insert(Zone {
+            kind: ZoneKind::Guildhall,
+            area: Area::single(at),
+            owner: None,
+            locked: false,
+            shared: Vec::new(),
+            filter: None,
+            priority: 0,
+            guild: Some(slot),
+        });
+        at
+    }
+
+    /// A world with a guest, their best labor's slot and their level there.
+    fn guest() -> (World, PersonId, u8, u8) {
+        let mut w = testkit::hall();
+        testkit::folk(&mut w, 1);
+        let (who, labor, level) = w
+            .people
+            .living()
+            .into_iter()
+            .find_map(|p| w.people.top_skill(p).map(|(l, lv)| (p, l, lv)))
+            .expect("someone with a skill");
+        (w, who, labor_index(labor) as u8, level)
+    }
+
+    fn books_at(w: &World, at: Pos) -> Vec<BookId> {
+        w.items_at(at)
+            .iter()
+            .filter_map(|&i| w.items.get(i)?.book)
+            .collect()
+    }
+
+    fn visits(w: &mut World, who: PersonId, from: u32, to: u32) -> u32 {
+        (from..to)
+            .filter(|&stay| {
+                let before = w.people.lore.books.len();
+                w.guests_visit_halls(&[who], stay);
+                w.people.lore.books.len() > before
+            })
+            .count() as u32
+    }
+
+    fn lesson(w: &mut World, slot: u8, level: u8) -> BookId {
+        w.leave_guild_book(0, slot, level, Pos::new(1, 7, Z));
+        w.people.lore.books.len() as BookId - 1
+    }
+
+    fn reader(w: &mut World, x: i32, level: u8) -> crate::CitizenId {
+        let id = testkit::citizen(w, x, 1);
+        let c = w.citizens.get_mut(id).unwrap();
+        c.skills.raise_for_tests(level, 0);
+        id
+    }
+
+    fn level(w: &World, id: crate::CitizenId, slot: u8) -> u8 {
+        w.citizens
+            .get(id)
+            .unwrap()
+            .skills
+            .level(LABORS[usize::from(slot)])
+    }
+
+    #[test]
+    fn a_guest_of_a_guild_with_a_hall_leaves_a_book_there_one_stay_in_three() {
+        let (mut w, who, slot, lv) = guest();
+        let at = hall_for(&mut w, slot, true);
+        let n = visits(&mut w, who, 0, 300);
+        assert!((60..=140).contains(&n), "{n} books in 300 stays");
+        let book = books_at(&w, at)[0];
+        let b = &w.people.lore.books[book as usize];
+        assert_eq!(b.contents, vec![crate::Knowledge::Lore(slot)]);
+        assert_eq!((b.author, b.taught_level), (Some(who), lv));
+        assert!(b.title.starts_with("On "));
+    }
+
+    #[test]
+    fn no_book_without_a_standing_hall_of_the_guests_own_labor() {
+        let (mut w, who, slot, _) = guest();
+        assert_eq!(visits(&mut w, who, 0, 100), 0);
+        hall_for(&mut w, slot, false);
+        assert_eq!(visits(&mut w, who, 0, 100), 0);
+        let mut other = guest().0;
+        hall_for(&mut other, (slot + 1) % 10, true);
+        assert_eq!(visits(&mut other, who, 0, 100), 0);
+    }
+
+    #[test]
+    fn a_guild_book_lifts_its_labor_by_one_to_three_levels() {
+        let (mut w, ..) = guest();
+        let mut seen = [false; 4];
+        for i in 0..40 {
+            let id = reader(&mut w, i, 2);
+            let book = lesson(&mut w, 0, 9);
+            w.learn_from_guild_book(id, book);
+            let gained = level(&w, id, 0) - 2;
+            assert!((1..=3).contains(&gained), "gained {gained}");
+            seen[usize::from(gained)] = true;
+            assert_eq!(level(&w, id, 1), 2);
+        }
+        assert_eq!(seen, [false, true, true, true]);
+    }
+
+    #[test]
+    fn a_guild_book_never_lifts_past_the_guests_level() {
+        let (mut w, ..) = guest();
+        for i in 0..30 {
+            let id = reader(&mut w, i, 0);
+            let book = lesson(&mut w, 0, 1);
+            w.learn_from_guild_book(id, book);
+            assert_eq!(level(&w, id, 0), 1);
+        }
+        let id = reader(&mut w, 30, 3);
+        let book = lesson(&mut w, 0, 2);
+        w.learn_from_guild_book(id, book);
+        assert_eq!(level(&w, id, 0), 3);
+    }
+
+    #[test]
+    fn a_guild_book_never_lifts_past_level_ten_whatever_the_guest_knows() {
+        let (mut w, ..) = guest();
+        for i in 0..30 {
+            let id = reader(&mut w, i, 9);
+            let book = lesson(&mut w, 0, 20);
+            w.learn_from_guild_book(id, book);
+            assert_eq!(level(&w, id, 0), 10);
+        }
+        let id = reader(&mut w, 30, 10);
+        let book = lesson(&mut w, 0, 20);
+        w.learn_from_guild_book(id, book);
+        assert_eq!(level(&w, id, 0), 10);
+        let id = reader(&mut w, 31, 14);
+        w.learn_from_guild_book(id, book);
+        assert_eq!(level(&w, id, 0), 14);
+    }
+
+    #[test]
+    fn a_labor_teaches_once_even_from_another_book_but_each_labor_teaches() {
+        let (mut w, ..) = guest();
+        let id = reader(&mut w, 0, 0);
+        let first = lesson(&mut w, 0, 10);
+        w.learn_from_guild_book(id, first);
+        let after = level(&w, id, 0);
+        assert!(after > 0);
+        let second = lesson(&mut w, 0, 10);
+        w.learn_from_guild_book(id, second);
+        w.learn_from_guild_book(id, first);
+        assert_eq!(level(&w, id, 0), after);
+        let other = lesson(&mut w, 1, 10);
+        w.learn_from_guild_book(id, other);
+        assert!(level(&w, id, 1) > 0);
+        assert_eq!(level(&w, id, 0), after);
+    }
+
+    #[test]
+    fn a_plain_book_or_one_that_teaches_nothing_leaves_skills_alone() {
+        let (mut w, ..) = guest();
+        let id = reader(&mut w, 0, 2);
+        let at = Pos::new(1, 7, Z);
+        w.write_book(
+            at,
+            "On Mining".into(),
+            None,
+            Medium::Scroll,
+            crate::Folk::Men,
+            vec![crate::Knowledge::Lore(0)],
+        );
+        let plain = w.people.lore.books.len() as BookId - 1;
+        w.learn_from_guild_book(id, plain);
+        let zero = lesson(&mut w, 0, 0);
+        w.learn_from_guild_book(id, zero);
+        assert_eq!(
+            (level(&w, id, 0), w.citizens.get(id).unwrap().lore_taken),
+            (2, 0)
+        );
+    }
+
+    #[test]
+    fn reading_the_book_at_the_hall_teaches_once_and_is_enjoyed_every_time() {
+        let mut w = testkit::hostile_colony(0, 1);
+        let (id, _) = w.citizens.iter().next().unwrap();
+        let at = w.citizens.get(id).unwrap().pos;
+        w.zones.insert(Zone {
+            kind: ZoneKind::Guildhall,
+            area: Area::single(at),
+            owner: None,
+            locked: false,
+            shared: Vec::new(),
+            filter: None,
+            priority: 0,
+            guild: Some(0),
+        });
+        w.leave_guild_book(0, 0, 6, at);
+        let book = books_at(&w, at)[0];
+        assert_eq!(w.library_book_ids(), vec![book]);
+        assert!(w.reading_spots().contains(&at));
+        w.citizens.get_mut(id).unwrap().skills.raise_for_tests(0, 0);
+        let mut enjoyed = Vec::new();
+        for _ in 0..2 {
+            w.citizens.get_mut(id).unwrap().reading =
+                Some(super::super::library::Reading { at, book, left: 1 });
+            w.work_reading(id);
+            let c = w.citizens.get(id).unwrap();
+            enjoyed.push(c.feelings.top_thoughts(20).contains(&ThoughtKind::Read(1)));
+        }
+        assert_eq!(enjoyed, [true, true]);
+        let c = w.citizens.get(id).unwrap();
+        assert!((1..=3).contains(&c.skills.level(Labors::MINING)));
     }
 }

@@ -171,6 +171,16 @@ impl Skills {
         }
     }
 
+    /// A book lifts the earned level of `labor` by up to `gain`, but not
+    /// past `cap`. Returns the levels gained, 0 when already at the cap.
+    pub fn teach(&mut self, labor: Labors, gain: u8, cap: u8) -> u8 {
+        let i = Self::index(labor);
+        let to = self.level[i].saturating_add(gain).min(cap.min(MAX_LEVEL));
+        let got = to.saturating_sub(self.level[i]);
+        self.level[i] += got;
+        got
+    }
+
     /// Fighting at the blow, with the lift of worn magic.
     pub fn fighting(&self) -> u8 {
         (self.fighting + self.fighting_charm).min(MAX_LEVEL)

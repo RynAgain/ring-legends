@@ -316,6 +316,8 @@ pub struct Citizen {
     pub read_last: u64,
     /// Books they have read, for grieving one that is lost.
     pub had_read: Vec<crate::BookId>,
+    /// Labor slots whose guild book has taught this citizen, as bits.
+    pub lore_taken: u16,
     /// Tongues of other folk they have learned.
     pub languages: Vec<crate::Folk>,
     /// The tick they joined the colony.
@@ -3297,6 +3299,9 @@ impl World {
             }
             for &b in &c.had_read {
                 h.write(u64::from(b));
+            }
+            if c.lore_taken != 0 {
+                h.write(u64::from(c.lore_taken));
             }
             if let Some(k) = c.crew {
                 h.pos(k.engine);

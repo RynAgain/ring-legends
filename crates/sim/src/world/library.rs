@@ -79,6 +79,17 @@ impl World {
         }
     }
 
+    /// Where readers go: the libraries and the guildhalls, where guests
+    /// leave their guild's books.
+    pub(super) fn reading_spots(&self) -> BTreeSet<Pos> {
+        self.zones
+            .iter()
+            .filter(|(_, z)| matches!(z.kind, ZoneKind::Library | ZoneKind::Guildhall))
+            .flat_map(|(_, z)| z.area.positions())
+            .filter(|&p| self.map.walkable(p))
+            .collect()
+    }
+
     pub(super) fn library_spots(&self) -> BTreeSet<Pos> {
         self.zones
             .iter()
@@ -135,12 +146,13 @@ impl World {
         &self.people.lore.read
     }
 
-    /// Every living book lying in some library, lowest id first.
-    fn library_book_ids(&self) -> Vec<BookId> {
+    /// Every living book lying in some library or guildhall, lowest id
+    /// first.
+    pub(super) fn library_book_ids(&self) -> Vec<BookId> {
         let mut ids: Vec<BookId> = self
             .zones
             .iter()
-            .filter(|(_, z)| z.kind == ZoneKind::Library)
+            .filter(|(_, z)| matches!(z.kind, ZoneKind::Library | ZoneKind::Guildhall))
             .flat_map(|(id, _)| self.zone_books(id))
             .map(|(b, _)| b)
             .collect();
@@ -232,7 +244,7 @@ impl World {
     /// Sends some idle readers who are due to the nearest library, and
     /// weighs on those who are overdue and have nothing to read.
     pub(super) fn assign_readings(&mut self) {
-        let spots = self.library_spots();
+        let spots = self.reading_spots();
         if spots.is_empty() {
             return;
         }
@@ -332,6 +344,7 @@ impl World {
         }
         self.mark_read(reading.book);
         self.learn_from_arcane_book(cid, reading.book);
+        self.learn_from_guild_book(cid, reading.book);
     }
 
     fn value_at(&self, p: Pos) -> u32 {

@@ -775,6 +775,7 @@ impl World {
             destroyed: false,
             copy_of: None,
             drift: Vec::new(),
+            taught_level: 0,
         });
         self.chronicle(Happened::BookWritten { book: id, author });
         self.book_item(at, id)

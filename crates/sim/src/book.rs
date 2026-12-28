@@ -131,6 +131,9 @@ pub struct Book {
     /// What copyists got wrong. `contents` stays the true index, so the
     /// legends stay true and only what the book says changes.
     pub drift: Vec<Drift>,
+    /// For a book a guild's guest left: the guest's own level at that
+    /// labor, which is as high as the book can teach. 0 teaches nothing.
+    pub taught_level: u8,
 }
 
 impl Book {

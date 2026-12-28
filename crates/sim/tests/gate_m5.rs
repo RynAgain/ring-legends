@@ -212,6 +212,7 @@ mod knowledge {
             destroyed: false,
             copy_of: None,
             drift,
+            taught_level: 0,
         }
     }
 

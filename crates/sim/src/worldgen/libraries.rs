@@ -163,6 +163,7 @@ fn book_of(
         destroyed: false,
         copy_of: None,
         drift: Vec::new(),
+        taught_level: 0,
     };
     Some((book, earliest))
 }
