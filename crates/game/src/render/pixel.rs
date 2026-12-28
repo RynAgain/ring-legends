@@ -2014,12 +2014,18 @@ pub fn citizen_sprite(look: CitizenLook) -> Vec<u8> {
         Folk::Elf | Folk::HalfElf | Folk::Goblin => {
             let x = if adult { 7 } else { 10 };
             let length = match look.folk {
-                Folk::Goblin => 4,
+                Folk::Goblin | Folk::Elf => 4,
                 Folk::HalfElf => 2,
                 _ => 3,
             };
             for dx in 0..length {
-                let y = face_y + usize::from(dx < 2);
+                let mut y = face_y + usize::from(dx < 2);
+                // An elf's ears sweep up at the tips.
+                if look.folk == Folk::Elf && dx == 0 {
+                    y -= 2;
+                } else if look.folk == Folk::Elf && dx == 1 {
+                    y -= 1;
+                }
                 for side in [x - length + dx, SPRITE - 1 - (x - length + dx)] {
                     paint(side, y - 1, outline);
                     paint(side, y, skin);
@@ -2044,9 +2050,13 @@ pub fn citizen_sprite(look: CitizenLook) -> Vec<u8> {
             }
         }
         Folk::Orc if adult => {
-            for x in [11, 20] {
-                paint(x, 11, [244, 225, 173]);
-                paint(x, 12, [214, 197, 149]);
+            // A wide mouth with a tusk rising at each end of it.
+            for x in 13..=18 {
+                paint(x, 12, [48, 56, 38]);
+            }
+            for x in [12, 19] {
+                paint(x, 11, [250, 236, 190]);
+                paint(x, 12, [250, 236, 190]);
             }
         }
         Folk::StagWildblood => {

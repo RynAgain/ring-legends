@@ -4,8 +4,8 @@
 
 use super::preview::Canvas;
 use super::{
-    Art, Baked, CitizenLook, Folk, LifeStage, MonsterLook, Outfit, Pose, Sex, animal_strip,
-    monster_strip, raider_start, raider_strip,
+    Art, Baked, CitizenLook, CreaturePose, Folk, LifeStage, MonsterLook, Outfit, Pose, Sex,
+    animal_strip, monster_strip, raider_start, raider_strip,
 };
 use sim::Species;
 use std::path::Path;
@@ -374,4 +374,34 @@ fn dump_folk() {
             .collect();
         sheet(&rows, art.sprite_px(), zoom).save(&out.join(format!("{name}_{zoom}x.png")));
     }
+}
+
+/// The baked creature art in images and bytes, before (one image each) and
+/// after (a strip each): `cargo test ... baked_sizes -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn baked_sizes() {
+    let sprite = 32 * 32 * 4;
+    let looks = MonsterLook::every();
+    let mono: usize = looks.iter().map(|l| l.side() * l.side() * 4).sum();
+    let strips: usize = looks
+        .iter()
+        .map(|l| l.side() * l.side() * 4 * CreaturePose::strip_len(true))
+        .sum();
+    let raiders = 18;
+    let animals = Species::EVERY.len() * 2;
+    println!("monster looks {} ({} B one each)", looks.len(), mono);
+    println!("monster strips {} images ({} B)", looks.len(), strips);
+    println!(
+        "raiders {raiders} singles ({} B) -> {raiders} strips of {} frames ({} B)",
+        raiders * sprite,
+        super::raider_strip_len(),
+        raiders * sprite * super::raider_strip_len()
+    );
+    println!(
+        "animals {animals} singles ({} B) -> {animals} strips of {} frames ({} B)",
+        animals * sprite,
+        CreaturePose::strip_len(false),
+        animals * sprite * CreaturePose::strip_len(false)
+    );
 }
