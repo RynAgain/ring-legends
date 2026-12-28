@@ -152,10 +152,12 @@ impl World {
     /// no farm, and then those benches get nothing to work.
     pub(super) fn benches_want_crops(&self) -> bool {
         let crops = [CropKind::Sunroot, CropKind::Dimcap].map(CropKind::material);
-        let uses = self
-            .workshops
-            .values()
-            .any(|w| w.kind.recipes().iter().any(|r| crops.contains(&r.input)));
+        let uses = self.workshops.values().any(|w| {
+            w.kind
+                .recipes()
+                .iter()
+                .any(|r| crops.iter().any(|&c| material::matches(r.input, c)))
+        });
         uses && crops.iter().map(|&m| self.stock(m)).sum::<u32>() < CROPS_MIN
     }
 
@@ -608,6 +610,25 @@ mod tests {
         pile(&mut w, 3, material::SUNROOT, CROPS_MIN as u16);
         assert!(!w.benches_want_crops());
         assert_eq!(farms(&w), 0, "crops in store");
+    }
+
+    /// A kitchen takes any base food, so it wants crops like a brewery.
+    #[test]
+    fn a_kitchen_with_no_crops_wants_a_farm() {
+        let mut w = hall();
+        for x in 10..14 {
+            citizen(&mut w, x, 8);
+        }
+        pile(&mut w, 1, material::MEAL, 400);
+        pile(&mut w, 2, material::SUNROOT_SEED, 10);
+        assert!(!w.benches_want_crops(), "no bench");
+        w.add_workshop(
+            Pos::new(30, 10, Z),
+            Furniture::Workshop(WorkshopKind::Kitchen),
+        );
+        assert!(w.benches_want_crops());
+        pile(&mut w, 3, material::DIMCAP, CROPS_MIN as u16);
+        assert!(!w.benches_want_crops(), "crops in store");
     }
 
     /// In a hard frost no sunroot grows, so with stone floors only the

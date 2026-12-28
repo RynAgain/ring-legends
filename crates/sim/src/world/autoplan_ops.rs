@@ -933,6 +933,45 @@ fn plan_wood(world: &World, out: &mut Vec<Proposal>) {
     });
 }
 
+/// Batches of a meal tier's ingredients the stock must hold before the
+/// standing order asks for it, so a tier never stalls the kitchen for want
+/// of a food group.
+const TIER_BATCHES: u32 = 3;
+
+/// The meal the kitchen should be kept making: the best tier whose
+/// ingredients, food groups included, the stock holds for several batches;
+/// basic meals when none.
+fn meal_tier(world: &World) -> crate::MaterialId {
+    let have: Vec<u32> = material::BASE_FOODS
+        .iter()
+        .map(|&m| world.stock(m))
+        .collect();
+    let total: u32 = have.iter().sum();
+    let groups = material::BASE_FOODS
+        .iter()
+        .zip(&have)
+        .filter(|&(_, &n)| n > 0)
+        .map(|(&m, _)| material::food_group(m))
+        .collect::<BTreeSet<_>>()
+        .len();
+    WorkshopKind::Kitchen
+        .recipes()
+        .iter()
+        .filter(|r| r.mixed())
+        .filter(|r| total >= u32::from(r.cost) * TIER_BATCHES && groups >= usize::from(r.kinds))
+        .filter_map(|r| match r.product {
+            Product::Bulk { material, .. } => Some(material),
+            _ => None,
+        })
+        .next_back()
+        .unwrap_or(material::MEAL)
+}
+
+/// Whether a recipe turns base food into the meal `tier`.
+fn makes_meal(tier: MaterialId) -> impl Fn(&Recipe) -> bool {
+    move |r| r.mixed() && matches!(r.product, Product::Bulk { material, .. } if material == tier)
+}
+
 /// Standing orders for food, drink, inputs and ammo.
 pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
     let report = world.needs_report();
@@ -942,13 +981,7 @@ pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
         Product::Bulk { material, .. } => Need::Thirst.relief().contains(&material),
         Product::Item(_) => false,
     };
-    let food = |r: &Recipe| {
-        matches!(
-            r.product,
-            Product::Bulk { material, .. }
-                if Need::Hunger.relief().contains(&material) && material != r.input
-        )
-    };
+    let food = makes_meal(meal_tier(world));
     if world.auto_level(AutoPart::Food) == 0 {
         plan_stock(world, &report.drink, "drink", "brewery", drink, &mut out);
         plan_stock(world, &report.food, "food", "kitchen", food, &mut out);
@@ -1613,6 +1646,55 @@ mod tests {
             &mut out,
         );
         assert!(out.is_empty(), "enough days left");
+    }
+
+    #[test]
+    fn the_food_order_asks_for_the_best_tier_the_stock_can_make() {
+        use crate::world::haul::Pile;
+        let mut w = testkit::hall();
+        let at = bench(&mut w, 10, WorkshopKind::Kitchen);
+        fn pile(w: &mut World, x: i32, m: MaterialId, amount: u16) {
+            let p = Pile {
+                material: m,
+                amount,
+                reserved: 0,
+                incoming: 0,
+                age: 0,
+            };
+            w.piles.insert(Pos::new(x, 2, Z), p);
+        }
+        assert_eq!(meal_tier(&w), material::MEAL, "nothing stored");
+        pile(&mut w, 1, material::SUNROOT, 3);
+        assert_eq!(
+            meal_tier(&w),
+            material::MEAL,
+            "too little for a batch of good"
+        );
+        pile(&mut w, 2, material::SUNROOT, 30);
+        assert_eq!(meal_tier(&w), material::GOOD_MEAL, "one food group");
+        pile(&mut w, 3, material::DIMCAP, 30);
+        assert_eq!(meal_tier(&w), material::FINE_MEAL, "two groups");
+        pile(&mut w, 4, material::APPLES, 30);
+        assert_eq!(meal_tier(&w), material::EXTRAVAGANT_MEAL, "three groups");
+        let mut out = Vec::new();
+        let tier = meal_tier(&w);
+        plan_stock(
+            &w,
+            &stock_row(5, 2),
+            "food",
+            "kitchen",
+            makes_meal(tier),
+            &mut out,
+        );
+        let want = w.workshops[&at].recipe_for(|r| r.mixed() && r.makes() == 2 && r.cost == 6);
+        assert_eq!(
+            keep_commands(&out),
+            vec![Command::KeepSet {
+                at,
+                recipe: want.unwrap(),
+                keep: 30
+            }]
+        );
     }
 
     #[test]
