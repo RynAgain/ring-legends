@@ -253,35 +253,47 @@ fn bench_pixel(kind: WorkshopKind, px: i32, py: i32) -> Option<Rgb> {
     })
 }
 
-/// A chair seen from above: a seat with a back along the top.
+/// A chair at three quarters: a slatted back, the seat, and legs below.
 fn chair_pixel(px: i32, py: i32) -> Option<Rgb> {
-    if !(9..=22).contains(&px) || !(6..=25).contains(&py) {
+    if !(9..=22).contains(&px) || !(5..=27).contains(&py) {
         return None;
     }
-    Some(if py <= 9 || px == 9 || px == 22 || py == 25 {
-        BENCH_FRAME
-    } else if py == 10 {
-        scale(BENCH_TOP, 0.72)
-    } else if py == 17 {
-        scale(BENCH_TOP, 0.86)
-    } else {
-        BENCH_TOP
+    let post = px <= 10 || px >= 21;
+    Some(match py {
+        // the back: two posts, a rail on top and slats between
+        5..=14 if post => BENCH_FRAME,
+        5 | 6 => BENCH_FRAME,
+        7..=14 if px % 3 == 0 => scale(BENCH_TOP, 0.78),
+        7..=14 => BENCH_TOP,
+        // the seat: a cushion with a lit front edge
+        15 => BENCH_FRAME,
+        16..=19 if post => scale(BENCH_TOP, 0.86),
+        16..=19 => scale(BENCH_TOP, 1.12),
+        20 => scale(BENCH_TOP, 0.72),
+        21 => BENCH_FRAME,
+        // the legs, with shade between
+        22..=26 if px <= 11 || px >= 20 => BENCH_FRAME,
+        27 if px <= 11 || px >= 20 => scale(BENCH_FRAME, 0.7),
+        _ => return None,
     })
 }
 
-/// A table seen from above: a wide plank top with a dark rim.
+/// A table at three quarters: a planked top, its apron and four legs.
 fn table_pixel(px: i32, py: i32) -> Option<Rgb> {
-    if !(2..=29).contains(&px) || !(6..=25).contains(&py) {
+    if !(2..=29).contains(&px) || !(6..=28).contains(&py) {
         return None;
     }
-    Some(if px == 2 || px == 29 || py == 6 || py == 25 {
-        BENCH_FRAME
-    } else if py == 12 || py == 19 {
-        scale(BENCH_TOP, 0.86)
-    } else if py == 24 {
-        scale(BENCH_TOP, 0.72)
-    } else {
-        BENCH_TOP
+    let leg = px <= 4 || px >= 27;
+    Some(match py {
+        6 | 18 => BENCH_FRAME,
+        _ if px == 2 || px == 29 => BENCH_FRAME,
+        7..=17 if py == 12 => scale(BENCH_TOP, 0.84),
+        7..=17 if px == 15 || px == 16 => scale(BENCH_TOP, 0.9),
+        7..=17 => BENCH_TOP,
+        19..=20 => scale(BENCH_TOP, 0.7),
+        21..=27 if leg => BENCH_FRAME,
+        28 if leg => scale(BENCH_FRAME, 0.7),
+        _ => return None,
     })
 }
 

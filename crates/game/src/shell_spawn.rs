@@ -253,21 +253,32 @@ pub(crate) fn setup(
         })
         .collect();
     let side = art.sprite_px() as u32;
-    let layouts = FrameLayouts(
-        [
-            LifeStage::Baby,
-            LifeStage::Child,
-            LifeStage::Adult,
-            LifeStage::Elder,
-        ]
-        .into_iter()
-        .map(|stage| {
-            let frames = render::Pose::strip_len(stage) as u32;
-            let layout = TextureAtlasLayout::from_grid(UVec2::splat(side), frames, 1, None, None);
-            (stage, atlases.add(layout))
-        })
-        .collect(),
-    );
+    let stages = [
+        LifeStage::Baby,
+        LifeStage::Child,
+        LifeStage::Adult,
+        LifeStage::Elder,
+    ]
+    .into_iter()
+    .map(|stage| {
+        let frames = render::Pose::strip_len(stage) as u32;
+        let layout = TextureAtlasLayout::from_grid(UVec2::splat(side), frames, 1, None, None);
+        (stage, atlases.add(layout))
+    })
+    .collect();
+    let strip = |side: u32, frames: usize| {
+        TextureAtlasLayout::from_grid(UVec2::splat(side), frames as u32, 1, None, None)
+    };
+    let layouts = FrameLayouts {
+        stages,
+        animal: atlases.add(strip(side, render::CreaturePose::strip_len(false))),
+        raider: atlases.add(strip(side, render::raider_strip_len())),
+        small: atlases.add(strip(side, render::CreaturePose::strip_len(true))),
+        beast: atlases.add(strip(
+            render::BEAST_SIDE as u32,
+            render::CreaturePose::strip_len(true),
+        )),
+    };
     let raiders = sim::Folk::ALL
         .into_iter()
         .flat_map(|folk| {
@@ -278,15 +289,26 @@ pub(crate) fn setup(
         .map(|look| {
             (
                 look,
-                sprite_image(&mut images, art.sprite_px(), art.citizen(look)),
+                sprite_strip(
+                    &mut images,
+                    art.sprite_px(),
+                    render::raider_strip_len(),
+                    render::raider_strip(&*art, look),
+                ),
             )
         })
         .collect();
     let animals = Species::EVERY
         .iter()
         .map(|&s| {
-            [false, true]
-                .map(|tame| sprite_image(&mut images, art.sprite_px(), art.animal(s, tame)))
+            [false, true].map(|tame| {
+                sprite_strip(
+                    &mut images,
+                    art.sprite_px(),
+                    render::CreaturePose::strip_len(false),
+                    render::animal_strip(&*art, s, tame),
+                )
+            })
         })
         .collect();
     let monsters = render::MonsterLook::every()
@@ -294,7 +316,12 @@ pub(crate) fn setup(
         .map(|look| {
             (
                 look,
-                sprite_image(&mut images, look.side(), art.monster(look)),
+                sprite_strip(
+                    &mut images,
+                    look.side(),
+                    render::CreaturePose::strip_len(true),
+                    render::monster_strip(&*art, look),
+                ),
             )
         })
         .collect();

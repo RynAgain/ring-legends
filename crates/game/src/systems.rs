@@ -97,14 +97,30 @@ pub(crate) struct Looks {
     pub(crate) layouts: FrameLayouts,
 }
 
-/// One layout of the strip for each stage of life: `Pose::strip_len`
-/// frames side by side.
+/// How each strip of frames is cut up: one layout for each stage of life
+/// (`Pose::strip_len` frames side by side), and one for each kind of
+/// creature strip.
 #[derive(Default)]
-pub(crate) struct FrameLayouts(pub(crate) Vec<(LifeStage, Handle<TextureAtlasLayout>)>);
+pub(crate) struct FrameLayouts {
+    pub(crate) stages: Vec<(LifeStage, Handle<TextureAtlasLayout>)>,
+    pub(crate) animal: Handle<TextureAtlasLayout>,
+    pub(crate) raider: Handle<TextureAtlasLayout>,
+    /// Cave monsters, and great beasts at their own size.
+    pub(crate) small: Handle<TextureAtlasLayout>,
+    pub(crate) beast: Handle<TextureAtlasLayout>,
+}
 
 impl FrameLayouts {
+    pub(crate) fn monster(&self, look: render::MonsterLook) -> Handle<TextureAtlasLayout> {
+        if look.side() == render::BEAST_SIDE {
+            self.beast.clone()
+        } else {
+            self.small.clone()
+        }
+    }
+
     pub(crate) fn of(&self, stage: LifeStage) -> Option<Handle<TextureAtlasLayout>> {
-        self.0
+        self.stages
             .iter()
             .find(|(s, _)| *s == stage)
             .map(|(_, l)| l.clone())
@@ -157,14 +173,6 @@ pub(crate) fn export_citizen_sprites(
     );
     sheet.try_into_dynamic()?.save(path)?;
     Ok(())
-}
-
-pub(crate) fn sprite_image(
-    images: &mut Assets<Image>,
-    side: usize,
-    rgba: Vec<u8>,
-) -> Handle<Image> {
-    sprite_strip(images, side, 1, rgba)
 }
 
 /// `frames` images of `side` square, side by side in one.
@@ -982,6 +990,11 @@ fn show_frame(sprite: &mut Sprite, looks: &Looks, stage: LifeStage, index: usize
     let Some(layout) = looks.layouts.of(stage) else {
         return;
     };
+    show_strip(sprite, layout, index);
+}
+
+/// Shows frame `index` of the strip cut up by `layout`.
+fn show_strip(sprite: &mut Sprite, layout: Handle<TextureAtlasLayout>, index: usize) {
     let same = sprite
         .texture_atlas
         .as_ref()
@@ -1056,11 +1069,11 @@ pub(crate) fn sync_citizens(
             );
         }
         let drawn = glide.at(now);
-        (
-            drawn.extend(depth.of(drawn.y, Who::citizen(id))),
-            glide.facing_left,
-            p,
-        )
+        let facing = match world.citizens().get(id) {
+            Some(c) if !glide.moving(now) => anim::seat_facing(world, c.pos, glide.facing_left),
+            _ => glide.facing_left,
+        };
+        (drawn.extend(depth.of(drawn.y, Who::citizen(id))), facing, p)
     };
     let mut selected = None;
     for (_, id, glide, mut sprite, mut transform, mut visibility, mut flinch) in &mut sprites {
@@ -1149,6 +1162,10 @@ pub(crate) fn sync_animals(
 ) {
     let size = sim.world.map().size();
     let now = sim_time(&sim);
+    let clock = anim::Clock {
+        now,
+        ticks_per_sec: if sim.paused { 0.0 } else { SPEEDS[sim.speed] },
+    };
     let crowd = Crowd::of(&sim.world);
     let depth = Depth::new(size);
     let at_depth = |at: Vec2, who| at.extend(depth.of(at.y, who));
@@ -1172,25 +1189,52 @@ pub(crate) fn sync_animals(
         let p = animal.pos;
         let to = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::animal(id.0));
         glide.follow(p, to, now, ticks as f32);
-        transform.translation = at_depth(glide.drawn(now), Who::animal(id.0));
+        transform.translation = at_depth(glide.at(now), Who::animal(id.0));
         sprite.flip_x = glide.facing_left;
+        let index = anim::animal_index(
+            glide.moving(now),
+            ticks as f32,
+            anim::step_of(&glide, now),
+            clock,
+            Who::animal(id.0),
+        );
+        show_strip(&mut sprite, looks.layouts.animal.clone(), index);
         *visibility = seen_on(p, &view, sim.world.map());
     }
     for (id, animal) in sim.world.animals().iter() {
         if !seen.contains(&id) {
             let p = animal.pos;
             let at = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::animal(id));
+            let glide = Glide::standing(p, at);
+            let mut sprite = creature(
+                looks.animal(animal.species, animal.tame()),
+                0.9 * animal_scale(animal.species),
+            );
+            let index = anim::animal_index(
+                false,
+                1.0,
+                anim::step_of(&glide, now),
+                clock,
+                Who::animal(id),
+            );
+            show_strip(&mut sprite, looks.layouts.animal.clone(), index);
             commands.spawn((
-                creature(
-                    looks.animal(animal.species, animal.tame()),
-                    0.9 * animal_scale(animal.species),
-                ),
+                sprite,
                 Transform::from_translation(at_depth(at, Who::animal(id))),
                 seen_on(p, &view, sim.world.map()),
-                Glide::standing(p, at),
+                glide,
                 AnimalSprite(id),
             ));
         }
+    }
+}
+
+/// What a raider is doing, from the sim.
+fn raider_facts(world: &World, raider: &sim::Raider, glide: &Glide, now: f32) -> anim::RaiderFacts {
+    anim::RaiderFacts {
+        moving: glide.moving(now),
+        down: raider.body.harm() >= sim::DOWN_AT,
+        fighting: anim::citizen_beside(world, raider.pos),
     }
 }
 
@@ -1211,6 +1255,10 @@ pub(crate) fn sync_raiders(
     let world = &sim.world;
     let size = world.map().size();
     let now = sim_time(&sim);
+    let clock = anim::Clock {
+        now,
+        ticks_per_sec: if sim.paused { 0.0 } else { SPEEDS[sim.speed] },
+    };
     let crowd = Crowd::of(world);
     let depth = Depth::new(size);
     let at_depth = |at: Vec2, who| at.extend(depth.of(at.y, who));
@@ -1228,8 +1276,15 @@ pub(crate) fn sync_raiders(
         let p = raider.pos;
         let to = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::raider(id.0));
         glide.follow(p, to, now, MOVE_TICKS as f32);
-        transform.translation = at_depth(glide.drawn(now), Who::raider(id.0));
+        transform.translation = at_depth(glide.at(now), Who::raider(id.0));
         sprite.flip_x = glide.facing_left;
+        let index = anim::raider_index(
+            raider_facts(world, raider, &glide, now),
+            anim::step_of(&glide, now),
+            clock,
+            Who::raider(id.0),
+        );
+        show_strip(&mut sprite, looks.layouts.raider.clone(), index);
         sprite.color = if raider.body.hurt() {
             Color::srgb(1.0, 0.6, 0.6)
         } else if world.raider_hidden(raider.band) {
@@ -1243,11 +1298,20 @@ pub(crate) fn sync_raiders(
         if !seen.contains(&id) {
             let p = raider.pos;
             let at = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::raider(id));
+            let glide = Glide::standing(p, at);
+            let mut sprite = creature(look_of(raider.person), 0.9);
+            let index = anim::raider_index(
+                raider_facts(world, raider, &glide, now),
+                anim::step_of(&glide, now),
+                clock,
+                Who::raider(id),
+            );
+            show_strip(&mut sprite, looks.layouts.raider.clone(), index);
             commands.spawn((
-                creature(look_of(raider.person), 0.9),
+                sprite,
                 Transform::from_translation(at_depth(at, Who::raider(id))),
                 visible_on(p.z, &view),
-                Glide::standing(p, at),
+                glide,
                 RaiderSprite(id),
             ));
         }
@@ -1281,6 +1345,14 @@ pub(crate) fn monster_look(world: &World, m: &sim::Monster) -> render::MonsterLo
     render::MonsterLook::of(m.breed, kind, m.id)
 }
 
+/// What a monster is doing, from the sim.
+fn monster_facts(world: &World, m: &sim::Monster, glide: &Glide, now: f32) -> anim::MonsterFacts {
+    anim::MonsterFacts {
+        moving: glide.moving(now),
+        fighting: anim::citizen_beside(world, m.pos),
+    }
+}
+
 pub(crate) fn sync_monsters(
     mut commands: Commands,
     sim: Res<Sim>,
@@ -1298,6 +1370,10 @@ pub(crate) fn sync_monsters(
     let world = &sim.world;
     let size = world.map().size();
     let now = sim_time(&sim);
+    let clock = anim::Clock {
+        now,
+        ticks_per_sec: if sim.paused { 0.0 } else { SPEEDS[sim.speed] },
+    };
     let crowd = Crowd::of(world);
     let depth = Depth::new(size);
     let spot = |m: &sim::Monster| {
@@ -1317,8 +1393,19 @@ pub(crate) fn sync_monsters(
         seen.push(id.0);
         let (to, who) = spot(m);
         glide.follow(m.pos, to, now, MOVE_TICKS as f32);
-        let at = glide.drawn(now);
+        let at = glide.at(now);
         transform.translation = at.extend(depth.of(at.y, who));
+        let index = anim::monster_index(
+            monster_facts(world, m, &glide, now),
+            anim::step_of(&glide, now),
+            clock,
+            who,
+        );
+        show_strip(
+            &mut sprite,
+            looks.layouts.monster(monster_look(world, m)),
+            index,
+        );
         sprite.flip_x = glide.facing_left;
         sprite.color = if m.body.hurt() {
             Color::srgb(1.0, 0.6, 0.6)
@@ -1329,14 +1416,21 @@ pub(crate) fn sync_monsters(
     }
     for m in world.monsters().iter().filter(|m| !seen.contains(&m.id)) {
         let (at, who) = spot(m);
+        let glide = Glide::standing(m.pos, at);
+        let look = monster_look(world, m);
+        let mut sprite = creature(looks.monsters[&look].clone(), monster_scale(m.breed));
+        let index = anim::monster_index(
+            monster_facts(world, m, &glide, now),
+            anim::step_of(&glide, now),
+            clock,
+            who,
+        );
+        show_strip(&mut sprite, looks.layouts.monster(look), index);
         commands.spawn((
-            creature(
-                looks.monsters[&monster_look(world, m)].clone(),
-                monster_scale(m.breed),
-            ),
+            sprite,
             Transform::from_translation(at.extend(depth.of(at.y, who))),
             visible_on(m.pos.z, &view),
-            Glide::standing(m.pos, at),
+            glide,
             MonsterSprite(m.id),
         ));
     }

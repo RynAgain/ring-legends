@@ -1,0 +1,377 @@
+//! Review sheets and animations of the creature art, written by an ignored
+//! test from the real `Art` (`I135_OUT=dir cargo test ... dump_creatures
+//! -- --include-ignored`).
+
+use super::preview::Canvas;
+use super::{
+    Art, Baked, CitizenLook, Folk, LifeStage, MonsterLook, Outfit, Pose, Sex, animal_strip,
+    monster_strip, raider_start, raider_strip,
+};
+use sim::Species;
+use std::path::Path;
+
+fn out_dir() -> std::path::PathBuf {
+    let dir = std::path::PathBuf::from(std::env::var("I135_OUT").expect("set I135_OUT"));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn cut(strip: &[u8], side: usize, i: usize, n: usize) -> Vec<u8> {
+    let mut f = vec![0u8; side * side * 4];
+    for y in 0..side {
+        let from = (y * n + i) * side * 4;
+        f[y * side * 4..(y + 1) * side * 4].copy_from_slice(&strip[from..from + side * 4]);
+    }
+    f
+}
+
+fn frames_of(strip: &[u8], side: usize, n: usize) -> Vec<Vec<u8>> {
+    (0..n).map(|i| cut(strip, side, i, n)).collect()
+}
+
+/// Each row is a look: its frames across, then a gap.
+fn sheet(rows: &[Vec<Vec<u8>>], side: usize, zoom: usize) -> Canvas {
+    let cell = (side + 2) * zoom;
+    let wide = rows.iter().map(Vec::len).max().unwrap_or(1);
+    let mut c = Canvas::new(wide * cell, rows.len() * cell);
+    for (r, row) in rows.iter().enumerate() {
+        for (i, f) in row.iter().enumerate() {
+            c.blit((i * cell, r * cell), f, side, zoom, false);
+        }
+    }
+    c
+}
+
+fn cycle_gif(out: &Path, name: &str, frames: &[Vec<u8>], side: usize, order: &[usize]) {
+    let cell = (side + 4) * 2;
+    let shots: Vec<Canvas> = order
+        .iter()
+        .cycle()
+        .take(order.len() * 3)
+        .map(|&i| {
+            let mut c = Canvas::new(cell, cell);
+            c.blit((4, 4), &frames[i], side, 2, false);
+            c
+        })
+        .collect();
+    super::preview::gif(&out.join(name), &shots, 14);
+}
+
+fn animal_name(s: Species) -> String {
+    format!("{s:?}").to_lowercase()
+}
+
+fn monster_name(l: MonsterLook) -> String {
+    format!(
+        "{:?}{}",
+        l.shape,
+        if l.forgotten { "_forgotten" } else { "" }
+    )
+    .replace(['(', ')'], "_")
+    .to_lowercase()
+}
+
+#[test]
+#[ignore]
+fn dump_creatures() {
+    let out = out_dir();
+    let art = Baked::new();
+    let mut walk = Vec::new();
+    let mut idle = Vec::new();
+    for s in Species::EVERY {
+        let mut w = Vec::new();
+        let mut i = Vec::new();
+        for tame in [false, true] {
+            let f = frames_of(&animal_strip(&art, s, tame), 32, 7);
+            w.extend(f[..4].iter().cloned());
+            i.extend(f[4..].iter().cloned());
+            if !tame {
+                cycle_gif(
+                    &out,
+                    &format!("walk_{}.gif", animal_name(s)),
+                    &f,
+                    32,
+                    &[0, 1, 2, 3],
+                );
+                cycle_gif(
+                    &out,
+                    &format!("idle_{}.gif", animal_name(s)),
+                    &f,
+                    32,
+                    &[4, 4, 5, 5, 4, 4, 6, 6, 4],
+                );
+            }
+        }
+        walk.push(w);
+        idle.push(i);
+    }
+    for z in [1, 4] {
+        sheet(&walk, 32, z).save(&out.join(format!("animals_walk_{z}x.png")));
+        sheet(&idle, 32, z).save(&out.join(format!("animals_idle_{z}x.png")));
+    }
+    let looks = MonsterLook::every();
+    let mut small = Vec::new();
+    let mut big = Vec::new();
+    for l in &looks {
+        let side = l.side();
+        let f = frames_of(&monster_strip(&art, *l), side, 10);
+        let name = monster_name(*l);
+        cycle_gif(&out, &format!("walk_{name}.gif"), &f, side, &[0, 1, 2, 3]);
+        cycle_gif(
+            &out,
+            &format!("idle_{name}.gif"),
+            &f,
+            side,
+            &[4, 4, 5, 5, 4, 4, 6, 6, 4],
+        );
+        cycle_gif(
+            &out,
+            &format!("attack_{name}.gif"),
+            &f,
+            side,
+            &[7, 8, 9, 4, 4],
+        );
+        if side == 64 {
+            for (part, range) in [("walk", 0..4), ("idle", 4..7), ("attack", 7..10)] {
+                sheet(&[f[range].to_vec()], 64, 8)
+                    .save(&out.join(format!("monster_{name}_{part}_8x.png")));
+            }
+            big.push(f);
+        } else {
+            small.push(f);
+        }
+    }
+    sheet(&big, 64, 2).save(&out.join("monsters_beasts_2x.png"));
+    for z in [1, 4] {
+        sheet(&small, 32, z * 2).save(&out.join(format!("monsters_cave_{z}x.png")));
+        sheet(&big, 64, z).save(&out.join(format!("monsters_beasts_{z}x.png")));
+    }
+}
+
+#[test]
+#[ignore]
+fn dump_masks() {
+    let out = out_dir();
+    let art = Baked::new();
+    let mut text = String::new();
+    for l in MonsterLook::every().iter().filter(|l| !l.forgotten) {
+        let side = l.side();
+        let rgba = art.monster(*l);
+        text += &format!("== {:?}\n   ", l.shape);
+        for x in 0..side {
+            text.push(char::from(b'0' + (x % 10) as u8));
+        }
+        text.push('\n');
+        for y in 0..side {
+            text += &format!("{y:2} ");
+            for x in 0..side {
+                text.push(if rgba[(y * side + x) * 4 + 3] > 0 {
+                    '#'
+                } else {
+                    '.'
+                });
+            }
+            text.push('\n');
+        }
+    }
+    std::fs::write(out.join("masks.txt"), text).unwrap();
+}
+
+/// Before and after, side by side: the base drawing, then a walk step, an
+/// idle breath and a blow.
+#[test]
+#[ignore]
+fn dump_compare() {
+    let out = out_dir();
+    let art = Baked::new();
+    let mut rows = Vec::new();
+    for s in Species::EVERY {
+        let f = frames_of(&animal_strip(&art, s, true), 32, 7);
+        rows.push(vec![f[0].clone(), f[1].clone(), f[3].clone(), f[5].clone()]);
+    }
+    sheet(&rows, 32, 4).save(&out.join("compare_animals_4x.png"));
+    let (mut small, mut big) = (Vec::new(), Vec::new());
+    for l in MonsterLook::every().iter().filter(|l| !l.forgotten) {
+        let f = frames_of(&monster_strip(&art, *l), l.side(), 10);
+        let row = vec![
+            f[0].clone(),
+            f[1].clone(),
+            f[3].clone(),
+            f[5].clone(),
+            f[7].clone(),
+            f[8].clone(),
+            f[9].clone(),
+        ];
+        if l.side() == 64 {
+            big.push(row);
+        } else {
+            small.push(row);
+        }
+    }
+    sheet(&small, 32, 4).save(&out.join("compare_cave_4x.png"));
+    sheet(&big, 64, 3).save(&out.join("compare_beasts_3x.png"));
+}
+
+/// A citizen, a raider, animals and a great beast on one lawn.
+#[test]
+#[ignore]
+fn dump_everyone() {
+    let out = out_dir();
+    let art = Baked::new();
+    let citizen = |folk, sex, pose: Pose| {
+        let look = CitizenLook {
+            folk,
+            sex,
+            stage: LifeStage::Adult,
+            outfit: Outfit::Tunic,
+        };
+        art.citizen_frames(look, pose)
+    };
+    let raider = |folk, outfit| {
+        let look = CitizenLook {
+            folk,
+            sex: Sex::Male,
+            stage: LifeStage::Adult,
+            outfit,
+        };
+        let strip = raider_strip(&art, look);
+        let n = super::raider_strip_len();
+        let f = frames_of(&strip, art.sprite_px(), n);
+        (
+            f[raider_start(Pose::Walk)..raider_start(Pose::Walk) + 4].to_vec(),
+            f[raider_start(Pose::Fight)..raider_start(Pose::Fight) + 2].to_vec(),
+        )
+    };
+    let walkers = [
+        citizen(Folk::Men, Sex::Female, Pose::Walk),
+        citizen(Folk::Dwarf, Sex::Male, Pose::Walk),
+        citizen(Folk::Elf, Sex::Female, Pose::Walk),
+    ];
+    let (rw1, rf1) = raider(Folk::Orc, Outfit::Leather);
+    let (rw2, _) = raider(Folk::Goblin, Outfit::Mail);
+    let animals: Vec<Vec<Vec<u8>>> = [Species::Fernstag, Species::Burrowhop, Species::Tuskhog]
+        .iter()
+        .map(|&s| frames_of(&animal_strip(&art, s, false), 32, 7))
+        .collect();
+    let beast_look = MonsterLook::every()
+        .into_iter()
+        .find(|l| l.side() == 64 && !l.forgotten)
+        .unwrap();
+    let beast = frames_of(&monster_strip(&art, beast_look), 64, 10);
+    let px = art.sprite_px();
+    let shots: Vec<Canvas> = (0..16)
+        .map(|t| {
+            let mut c = Canvas::new(2 * 240, 2 * 100);
+            let mut at = 4;
+            for (i, w) in walkers.iter().enumerate() {
+                c.blit((at, 2 * 36), &w[(t + i) % w.len()], px, 2, i == 1);
+                at += px * 2 + 4;
+            }
+            c.blit((at, 2 * 36), &rw1[t % 4], px, 2, true);
+            at += px * 2 + 4;
+            c.blit((at, 2 * 36), &rf1[(t / 2) % 2], px, 2, true);
+            at += px * 2 + 4;
+            c.blit((at, 2 * 36), &rw2[(t + 2) % 4], px, 2, false);
+            at += px * 2 + 4;
+            for (i, a) in animals.iter().enumerate() {
+                let f = if t % 8 < 4 {
+                    (t + i) % 4
+                } else {
+                    4 + (t / 2 + i) % 3
+                };
+                c.blit((at, 2 * 36), &a[f], 32, 2, i == 2);
+                at += 32 * 2 + 2;
+            }
+            c.blit((4, 2 * 100 - 2 * 64 - 2), &beast[(t / 2) % 4], 64, 2, false);
+            c.blit(
+                (200, 2 * 100 - 2 * 64 - 2),
+                &beast[7 + (t / 2) % 3],
+                64,
+                2,
+                true,
+            );
+            c
+        })
+        .collect();
+    super::preview::gif(&out.join("everyone.gif"), &shots, 14);
+}
+
+/// A tile of furniture on grass as the map draws it, for review.
+fn tile_of(piece: sim::Furniture) -> Vec<u8> {
+    let mut f = vec![0u8; 32 * 32 * 4];
+    for py in 0..32 {
+        for px in 0..32 {
+            if let Some(c) = super::pixel::piece_pixel(piece, px, py) {
+                let i = (py as usize * 32 + px as usize) * 4;
+                f[i..i + 3].copy_from_slice(&c);
+                f[i + 3] = 255;
+            }
+        }
+    }
+    f
+}
+
+#[test]
+#[ignore]
+fn dump_furniture() {
+    let out = out_dir();
+    let art = Baked::new();
+    let look = CitizenLook {
+        folk: Folk::Men,
+        sex: Sex::Female,
+        stage: LifeStage::Adult,
+        outfit: Outfit::Tunic,
+    };
+    let sit = art.citizen_frames(look, Pose::Sit);
+    let craft = art.citizen_frames(look, Pose::Craft);
+    let mut c = Canvas::new(32 * 6 * 4, 32 * 6 * 2);
+    let pieces = [
+        sim::Furniture::Chair,
+        sim::Furniture::Table,
+        sim::Furniture::Bed,
+    ];
+    for (i, p) in pieces.iter().enumerate() {
+        c.blit((i * 192, 0), &tile_of(*p), 32, 6, false);
+    }
+    c.blit((3 * 192, 0), &craft[0], 32, 6, false);
+    // a chair beside a table with a sitter, as the map lays them out
+    c.blit((0, 192), &tile_of(sim::Furniture::Chair), 32, 6, false);
+    c.blit((0, 192), &sit[0], 32, 6, false);
+    c.blit((192, 192), &tile_of(sim::Furniture::Table), 32, 6, false);
+    c.blit((384, 192), &tile_of(sim::Furniture::Table), 32, 6, false);
+    c.blit((576, 192), &tile_of(sim::Furniture::Chair), 32, 6, false);
+    c.blit((576, 192), &sit[1], 32, 6, true);
+    c.save(&out.join("furniture_now_6x.png"));
+}
+
+/// Every folk, men above and women below, standing, adult, at one size.
+#[test]
+#[ignore]
+fn dump_folk() {
+    let out = out_dir();
+    let art = Baked::new();
+    let name = std::env::var("I135_NAME").unwrap_or_else(|_| "folk_v2".into());
+    for zoom in [1, 4, 8] {
+        let rows: Vec<Vec<Vec<u8>>> = [Sex::Male, Sex::Female]
+            .iter()
+            .map(|&sex| {
+                Folk::ALL
+                    .iter()
+                    .map(|&folk| {
+                        art.citizen_frames(
+                            CitizenLook {
+                                folk,
+                                sex,
+                                stage: LifeStage::Adult,
+                                outfit: Outfit::Tunic,
+                            },
+                            Pose::Idle,
+                        )[0]
+                        .clone()
+                    })
+                    .collect()
+            })
+            .collect();
+        sheet(&rows, art.sprite_px(), zoom).save(&out.join(format!("{name}_{zoom}x.png")));
+    }
+}

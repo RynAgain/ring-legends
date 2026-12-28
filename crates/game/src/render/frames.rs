@@ -623,13 +623,13 @@ fn armed_right(rig: &Rig, base: &Frame, pal: &Colours, tool: Tool, s: &Swing) ->
         }
         Tool::Hammer => {
             handle.line(hand, tip, 1, WOOD);
-            for k in -1..=1 {
-                for j in 0..=1 {
+            for k in -2..=2 {
+                for j in 0..=2 {
                     let c = at(tip, s.angle, j as f32);
                     head.put(
                         c.0 + across.0 * k,
                         c.1 + across.1 * k,
-                        if j == 1 { METAL_DARK } else { METAL },
+                        if j == 2 { METAL_DARK } else { METAL },
                     );
                 }
             }
@@ -687,6 +687,10 @@ fn carrying(rig: &Rig, base: &Frame, pal: &Colours, beat: usize) -> Frame {
     f
 }
 
+const CHAIR_TOP: Rgb = [168, 126, 82];
+const CHAIR_SIDE: Rgb = [128, 92, 58];
+const CHAIR_EDGE: Rgb = [58, 40, 28];
+
 /// Sat a little lower with a loaf: held out, then at the mouth.
 fn eating(rig: &Rig, base: &Frame, pal: &Colours, up: bool) -> Frame {
     let fit = rig.fit;
@@ -714,6 +718,27 @@ fn eating(rig: &Rig, base: &Frame, pal: &Colours, up: bool) -> Frame {
     for x in 0..2 {
         f.set(hand.0 + x, hand.1, rgba(pal.skin));
     }
+    f
+}
+
+/// The front of a chair drawn over a sitter: a seat plank across the thighs
+/// with a leg at each end, so the figure reads as sat on a chair at 1x.
+fn seated(rig: &Rig, mut f: Frame) -> Frame {
+    let fit = rig.fit;
+    let (x0, x1) = (fit.x(7), fit.x(24));
+    let (top, bottom) = (fit.y(26), fit.y(S - 1));
+    let mut chair = Layer::default();
+    for x in x0..=x1 {
+        chair.put(x, top, CHAIR_TOP);
+        chair.put(x, top + 1, CHAIR_SIDE);
+    }
+    for y in top + 2..=bottom {
+        for x in [x0, x0 + 1, x1 - 1, x1] {
+            chair.put(x, y, CHAIR_SIDE);
+        }
+    }
+    chair.outlined(CHAIR_EDGE).paint(&mut f);
+    chair.paint(&mut f);
     f
 }
 
@@ -910,8 +935,8 @@ pub fn citizen_frames(look: CitizenLook, pose: Pose) -> Vec<Vec<u8>> {
             vec![a, b]
         }
         Pose::Sit => vec![
-            eating(rig, &base, &pal, false),
-            eating(rig, &base, &pal, true),
+            seated(rig, eating(rig, &base, &pal, false)),
+            seated(rig, eating(rig, &base, &pal, true)),
         ],
         Pose::Down => {
             vec![fallen(&shut(&base), child)]
@@ -937,6 +962,7 @@ fn baby_frames(base: &Frame, pose: Pose) -> Vec<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::preview;
     use super::super::{Art, Baked, Folk, Outfit};
     use super::*;
     use sim::Sex;
@@ -1062,48 +1088,7 @@ mod tests {
 
     /// The pixels not joined (corners count) to the largest piece.
     fn loose(f: &[u8]) -> Vec<(usize, usize)> {
-        let solid: Vec<bool> = f.as_chunks::<4>().0.iter().map(|p| p[3] != 0).collect();
-        let mut piece = vec![usize::MAX; solid.len()];
-        let mut sizes = Vec::new();
-        for start in (0..solid.len()).filter(|&i| solid[i]) {
-            if piece[start] != usize::MAX {
-                continue;
-            }
-            let id = sizes.len();
-            let mut size = 0;
-            let mut stack = vec![start];
-            piece[start] = id;
-            while let Some(i) = stack.pop() {
-                size += 1;
-                let (x, y) = ((i % SPRITE) as i32, (i / SPRITE) as i32);
-                for (dx, dy) in [
-                    (-1, -1),
-                    (0, -1),
-                    (1, -1),
-                    (-1, 0),
-                    (1, 0),
-                    (-1, 1),
-                    (0, 1),
-                    (1, 1),
-                ] {
-                    let (nx, ny) = (x + dx, y + dy);
-                    if !(0..SPRITE as i32).contains(&nx) || !(0..SPRITE as i32).contains(&ny) {
-                        continue;
-                    }
-                    let j = ny as usize * SPRITE + nx as usize;
-                    if solid[j] && piece[j] == usize::MAX {
-                        piece[j] = id;
-                        stack.push(j);
-                    }
-                }
-            }
-            sizes.push(size);
-        }
-        let main = (0..sizes.len()).max_by_key(|&i| sizes[i]).unwrap();
-        (0..solid.len())
-            .filter(|&i| solid[i] && piece[i] != main)
-            .map(|i| (i % SPRITE, i / SPRITE))
-            .collect()
+        preview::loose(f, SPRITE)
     }
 
     /// A pose may not cut anything off that the standing sprite does not
@@ -1162,157 +1147,86 @@ mod tests {
         ));
     }
 
-    mod sheets {
-        use super::*;
-        use crate::render::Folk;
-        use std::io::Write;
-        use std::path::Path;
-
-        const GROUND: [u8; 3] = [92, 128, 70];
-        const GAP: usize = 2;
-
-        fn blit(dst: &mut [u8], width: usize, at: (usize, usize), src: &[u8], zoom: usize) {
-            for y in 0..SPRITE * zoom {
-                for x in 0..SPRITE * zoom {
-                    let i = ((y / zoom) * SPRITE + x / zoom) * 4;
-                    let a = u32::from(src[i + 3]);
-                    let o = ((at.1 + y) * width + at.0 + x) * 3;
-                    for c in 0..3 {
-                        let v =
-                            (u32::from(src[i + c]) * a + u32::from(dst[o + c]) * (255 - a)) / 255;
-                        dst[o + c] = v as u8;
+    /// An elder is the adult drawing in other colours (grey hair, and a
+    /// violet tunic), so its frames cannot be shared with the adult's
+    /// image without a recolour at draw time: the shapes are the same, the
+    /// pixels are not.
+    #[test]
+    fn an_elder_is_the_adult_in_other_colours() {
+        let art = Baked::new();
+        let mut differing = 0;
+        for look in CitizenLook::colony_variants().filter(|l| l.stage == LifeStage::Adult) {
+            let elder = CitizenLook {
+                stage: LifeStage::Elder,
+                ..look
+            };
+            let mut recolour = BTreeMap::new();
+            for pose in Pose::ALL {
+                let (a, e) = (
+                    art.citizen_frames(look, pose),
+                    art.citizen_frames(elder, pose),
+                );
+                for (fa, fe) in a.iter().zip(&e) {
+                    for (pa, pe) in fa.as_chunks::<4>().0.iter().zip(fe.as_chunks::<4>().0) {
+                        assert_eq!(pa[3], pe[3], "{look:?} {pose:?}: elder shape differs");
+                        if pa[3] != 0 {
+                            let seen = recolour.entry(*pa).or_insert(*pe);
+                            assert_eq!(seen, pe, "{look:?} {pose:?}: one colour became two");
+                            differing += usize::from(pa != pe);
+                        }
                     }
                 }
             }
         }
+        assert!(differing > 0, "an elder has some colour of its own");
+    }
 
-        fn png(path: &Path, w: usize, h: usize, rgb: &[u8]) {
-            let file = std::fs::File::create(path).unwrap();
-            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
-            enc.set_color(png::ColorType::Rgb);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.write_header().unwrap().write_image_data(rgb).unwrap();
-        }
+    mod sheets {
+        use super::*;
+        use crate::render::Folk;
+        use crate::render::preview::{Canvas, gif};
+        use std::path::Path;
+
+        const GAP: usize = 2;
 
         /// One row of frames per pose, for a list of looks.
         fn sheet(path: &Path, looks: &[CitizenLook], poses: &[Pose], zoom: usize) {
             let cell = SPRITE * zoom + GAP * zoom;
             let cols: usize = poses.iter().map(|p| p.frames()).sum::<usize>() + poses.len();
-            let (w, h) = (cols * cell, looks.len() * cell);
-            let mut rgb: Vec<u8> = GROUND.iter().copied().cycle().take(w * h * 3).collect();
+            let mut canvas = Canvas::new(cols * cell, looks.len() * cell);
             for (row, &look) in looks.iter().enumerate() {
                 let mut col = 0;
                 for &pose in poses {
                     for f in citizen_frames(look, pose) {
-                        blit(&mut rgb, w, (col * cell, row * cell), &f, zoom);
+                        canvas.blit((col * cell, row * cell), &f, SPRITE, zoom, false);
                         col += 1;
                     }
                     col += 1;
                 }
             }
-            png(path, w, h, &rgb);
-        }
-
-        fn lzw(indices: &[u8]) -> Vec<u8> {
-            // Code size 8, clearing before the table can grow past 9 bits.
-            let mut bits = Vec::new();
-            let (mut acc, mut n) = (0u32, 0u32);
-            let mut put = |code: u32, size: u32, out: &mut Vec<u8>| {
-                acc |= code << n;
-                n += size;
-                while n >= 8 {
-                    out.push(acc as u8);
-                    acc >>= 8;
-                    n -= 8;
-                }
-            };
-            put(256, 9, &mut bits);
-            for (i, &p) in indices.iter().enumerate() {
-                if i > 0 && i % 250 == 0 {
-                    put(256, 9, &mut bits);
-                }
-                put(u32::from(p), 9, &mut bits);
-            }
-            put(257, 9, &mut bits);
-            if n > 0 {
-                bits.push(acc as u8);
-            }
-            bits
-        }
-
-        fn gif(path: &Path, frames: &[Vec<u8>], side: usize, delay: u16) {
-            let mut palette: Vec<[u8; 3]> = vec![GROUND];
-            let mut indexed = Vec::new();
-            for f in frames {
-                let mut out = Vec::new();
-                for p in f.as_chunks::<3>().0 {
-                    let c = [p[0], p[1], p[2]];
-                    let i = palette.iter().position(|&q| q == c).unwrap_or_else(|| {
-                        palette.push(c);
-                        palette.len() - 1
-                    });
-                    out.push(u8::try_from(i).expect("fewer than 256 colours"));
-                }
-                indexed.push(out);
-            }
-            palette.resize(256, [0; 3]);
-            let mut b = Vec::new();
-            b.extend(b"GIF89a");
-            b.extend((side as u16).to_le_bytes());
-            b.extend((side as u16).to_le_bytes());
-            b.extend([0xF7, 0, 0]);
-            for c in &palette {
-                b.extend(c);
-            }
-            b.extend([0x21, 0xFF, 0x0B]);
-            b.extend(b"NETSCAPE2.0");
-            b.extend([3, 1, 0, 0, 0]);
-            for f in &indexed {
-                b.extend([0x21, 0xF9, 4, 0]);
-                b.extend(delay.to_le_bytes());
-                b.extend([0, 0]);
-                b.push(0x2C);
-                b.extend([0, 0, 0, 0]);
-                b.extend((side as u16).to_le_bytes());
-                b.extend((side as u16).to_le_bytes());
-                b.extend([0, 8]);
-                for chunk in lzw(f).chunks(255) {
-                    b.push(chunk.len() as u8);
-                    b.extend(chunk);
-                }
-                b.push(0);
-            }
-            b.push(0x3B);
-            std::fs::File::create(path).unwrap().write_all(&b).unwrap();
+            canvas.save(path);
         }
 
         fn strip_gif(path: &Path, looks: &[CitizenLook], pose: Pose, zoom: usize, cycles: usize) {
             let cell = SPRITE * zoom;
-            let w = cell * looks.len();
-            let mut frames = Vec::new();
-            for beat in 0..pose.frames() * cycles {
-                let mut rgb: Vec<u8> = GROUND.iter().copied().cycle().take(w * cell * 3).collect();
-                for (i, &look) in looks.iter().enumerate() {
-                    let fs = citizen_frames(look, pose);
-                    // Neighbours a beat apart, so the strip shows the phase too.
-                    blit(&mut rgb, w, (i * cell, 0), &fs[(beat + i) % fs.len()], zoom);
-                }
-                let mut square = vec![0u8; w * w * 3];
-                for (y, row) in rgb.chunks_exact(w * 3).enumerate() {
-                    square[(y + (w - cell)) * w * 3..(y + (w - cell) + 1) * w * 3]
-                        .copy_from_slice(row);
-                }
-                for p in square
-                    .as_chunks_mut::<3>()
-                    .0
-                    .iter_mut()
-                    .take((w - cell) * w)
-                {
-                    p.copy_from_slice(&GROUND);
-                }
-                frames.push(square);
-            }
-            gif(path, &frames, w, 12);
+            let frames: Vec<Canvas> = (0..pose.frames() * cycles)
+                .map(|beat| {
+                    let mut canvas = Canvas::new(cell * looks.len(), cell);
+                    for (i, &look) in looks.iter().enumerate() {
+                        let fs = citizen_frames(look, pose);
+                        // Neighbours a beat apart, so the strip shows the phase too.
+                        canvas.blit(
+                            (i * cell, 0),
+                            &fs[(beat + i) % fs.len()],
+                            SPRITE,
+                            zoom,
+                            false,
+                        );
+                    }
+                    canvas
+                })
+                .collect();
+            gif(path, &frames, 12);
         }
 
         pub fn dump(out: &Path) {
@@ -1366,14 +1280,8 @@ mod tests {
                     Pose::Carry,
                     Pose::Fight,
                     Pose::Idle,
+                    Pose::Sit,
                 ] {
-                    strip_gif(
-                        &out.join(format!("{name}_{pose:?}.gif")),
-                        &looks,
-                        pose,
-                        4,
-                        4,
-                    );
                     strip_gif(
                         &out.join(format!("{name}_{pose:?}_2x.gif")),
                         &looks,
@@ -1383,91 +1291,6 @@ mod tests {
                     );
                 }
             }
-            everyone(&out.join("everyone_Walk_2x.gif"));
-            if let Ok(v1) = std::env::var("I135_V1") {
-                compare(Path::new(&v1), out);
-            }
-        }
-
-        /// Eighteen citizens of mixed folk and ages walking out of step.
-        fn everyone(path: &Path) {
-            let (cols, rows, zoom) = (6, 3, 2);
-            let cell = SPRITE * zoom;
-            let side = cols * cell;
-            let looks: Vec<CitizenLook> = (0..cols * rows)
-                .map(|i| {
-                    let stage = [
-                        LifeStage::Adult,
-                        LifeStage::Adult,
-                        LifeStage::Child,
-                        LifeStage::Elder,
-                        LifeStage::Adult,
-                        LifeStage::Baby,
-                    ][i % 6];
-                    let sex = if i % 2 == 0 { Sex::Female } else { Sex::Male };
-                    look(Folk::ALL[i % Folk::ALL.len()], stage, sex, Outfit::Tunic)
-                })
-                .collect();
-            let mut frames = Vec::new();
-            for beat in 0..24 {
-                let mut rgb: Vec<u8> = GROUND
-                    .iter()
-                    .copied()
-                    .cycle()
-                    .take(side * side * 3)
-                    .collect();
-                for (i, &look) in looks.iter().enumerate() {
-                    let fs = citizen_frames(look, Pose::Walk);
-                    let phase = (i * 3 + i / cols) % 4;
-                    let (cx, cy) = (i % cols, i / cols);
-                    blit(
-                        &mut rgb,
-                        side,
-                        (cx * cell, (cy + 1) * cell + cell / 2),
-                        &fs[(beat + phase) % fs.len()],
-                        zoom,
-                    );
-                }
-                frames.push(rgb);
-            }
-            gif(path, &frames, side, 12);
-        }
-
-        fn read_png(path: &Path) -> (usize, usize, Vec<u8>) {
-            let dec =
-                png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()));
-            let mut r = dec.read_info().unwrap();
-            let mut buf = vec![0; r.output_buffer_size().unwrap()];
-            let info = r.next_frame(&mut buf).unwrap();
-            (info.width as usize, info.height as usize, buf)
-        }
-
-        /// The v1 and v2 detail strips side by side: Walk, Down, Carry (orc)
-        /// and Dig, one row of frames each.
-        fn compare(v1: &Path, v2: &Path) {
-            let cell = (SPRITE + GAP) * 8;
-            let rows = [
-                ("Walk", 0, 4),
-                ("Down", 0, 1),
-                ("Carry", 1, 4),
-                ("Dig", 0, 4),
-            ];
-            let side = 4 * cell;
-            let (w, h) = (side * 2 + 40, rows.len() * cell);
-            let mut out: Vec<u8> = GROUND.iter().copied().cycle().take(w * h * 3).collect();
-            for (r, &(pose, line, frames)) in rows.iter().enumerate() {
-                for (half, dir) in [v1, v2].into_iter().enumerate() {
-                    let (iw, _, px) = read_png(&dir.join(format!("detail_{pose}_8x.png")));
-                    for y in 0..cell {
-                        for x in 0..frames * cell {
-                            let from = ((line * cell + y) * iw + x) * 3;
-                            let to = ((r * cell + y) * w + half * (side + 40) + x) * 3;
-                            out[to..to + 3].copy_from_slice(&px[from..from + 3]);
-                        }
-                    }
-                }
-            }
-            png(&v2.join("compare_v1_v2.png"), w, h, &out);
         }
     }
 }

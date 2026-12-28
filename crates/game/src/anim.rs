@@ -5,7 +5,7 @@
 
 use crate::MOVE_TICKS;
 use crate::motion::{Glide, Who};
-use crate::render::Pose;
+use crate::render::{CreaturePose, Pose};
 use bevy::prelude::Component;
 use sim::{Care, CitizenId, DOWN_AT, Furniture, LifeStage, Need, STRIKE_TICKS, World};
 
@@ -142,13 +142,18 @@ pub fn strip_index(
     clock: Clock,
 ) -> usize {
     let pose = pose_of(world, id, glide.moving(clock.now)).for_stage(stage);
-    let tile = glide.tile();
-    let step = Step {
-        progress: glide.progress(clock.now),
-        odd: (tile.x + tile.y) & 1 == 1,
-    };
+    let step = step_of(glide, clock.now);
     let frame = frame_index(pose, step, clock, Who::citizen(id));
     pose.start(stage) + frame.min(pose.frames() - 1)
+}
+
+/// Where `glide` is in its step at `now`.
+pub fn step_of(glide: &Glide, now: f32) -> Step {
+    let tile = glide.tile();
+    Step {
+        progress: glide.progress(now),
+        odd: (tile.x + tile.y) & 1 == 1,
+    }
 }
 
 /// A flash of colour on a citizen who has just taken a wound. The sim
@@ -218,9 +223,14 @@ pub fn frame_index(pose: Pose, step: Step, clock: Clock, who: Who) -> usize {
 /// put it down; two to a tile. Faster speeds make a step too short to
 /// show both, then one, then none, so a run does not flicker.
 fn walk_beat(step: Step, clock: Clock, phase: u32) -> usize {
+    step_beat(step, clock, phase, MOVE_TICKS as f32)
+}
+
+/// The same for a creature whose step takes `step_ticks`.
+fn step_beat(step: Step, clock: Clock, phase: u32, step_ticks: f32) -> usize {
     let odd = step.odd ^ (phase & 0x80 != 0);
     let base = if odd { 2 } else { 0 };
-    let secs = MOVE_TICKS as f32 / clock.ticks_per_sec.max(10.0);
+    let secs = step_ticks / clock.ticks_per_sec.max(10.0);
     if secs < 0.06 {
         1
     } else if secs < 0.2 || step.progress >= 1.0 {
@@ -228,6 +238,140 @@ fn walk_beat(step: Step, clock: Clock, phase: u32) -> usize {
     } else {
         base + usize::from(step.progress >= 0.5)
     }
+}
+
+/// Resting looks of an animal or monster over its idle cycle: still, a
+/// breath, a flick of the head.
+const CREATURE_IDLE: [usize; 20] = [0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0];
+
+/// An animal's frame of its strip, from how it is moving. Walking beats
+/// with each tile, as a citizen's does, at the pace of its own step;
+/// standing it breathes, each animal at a moment of its own.
+pub fn animal_index(moving: bool, step_ticks: f32, step: Step, clock: Clock, who: Who) -> usize {
+    if moving {
+        CreaturePose::Walk.start() + step_beat(step, clock, who.seed(), step_ticks)
+    } else {
+        CreaturePose::Idle.start() + idle_beat(clock, who)
+    }
+}
+
+fn idle_beat(clock: Clock, who: Who) -> usize {
+    let per = clock.ticks(0.4).max(1.0);
+    let at = clock.now / per + (who.seed() % CREATURE_IDLE.len() as u32) as f32;
+    CREATURE_IDLE[at.floor().max(0.0) as usize % CREATURE_IDLE.len()]
+}
+
+/// What a raider is doing, as far as the art goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RaiderFacts {
+    pub moving: bool,
+    /// Wounded to the point of going down.
+    pub down: bool,
+    /// A colonist in reach.
+    pub fighting: bool,
+}
+
+/// The pose picker for raiders: down beats fighting beats walking.
+pub fn raider_pose(f: RaiderFacts) -> Pose {
+    if f.down {
+        Pose::Down
+    } else if f.fighting {
+        Pose::Fight
+    } else if f.moving {
+        Pose::Walk
+    } else {
+        Pose::Idle
+    }
+}
+
+/// A raider's frame of its strip (idle, walk, fight, down).
+pub fn raider_index(f: RaiderFacts, step: Step, clock: Clock, who: Who) -> usize {
+    let pose = raider_pose(f);
+    crate::render::raider_start(pose) + frame_index(pose, step, clock, who).min(pose.frames() - 1)
+}
+
+/// What a monster is doing, as far as the art goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MonsterFacts {
+    pub moving: bool,
+    /// A colonist in reach.
+    pub fighting: bool,
+}
+
+/// The pose picker for monsters.
+pub fn monster_pose(f: MonsterFacts) -> CreaturePose {
+    if f.fighting {
+        CreaturePose::Attack
+    } else if f.moving {
+        CreaturePose::Walk
+    } else {
+        CreaturePose::Idle
+    }
+}
+
+/// A monster's frame of its strip (walk, idle, attack). The sim lands a
+/// monster's blow when `tick + id` is a multiple of `STRIKE_TICKS`
+/// (`monsters_trade_blows`, sim/src/world/monster.rs): that is the
+/// strike frame, with the wind-up before it and the recovery after.
+pub fn monster_index(f: MonsterFacts, step: Step, clock: Clock, who: Who) -> usize {
+    let pose = monster_pose(f);
+    match pose {
+        CreaturePose::Walk => pose.start() + step_beat(step, clock, who.seed(), MOVE_TICKS as f32),
+        CreaturePose::Idle => pose.start() + idle_beat(clock, who),
+        CreaturePose::Attack => {
+            let beat = STRIKE_TICKS as f32;
+            if clock.ticks_per_sec > 30.0 {
+                let per = clock.ticks(0.2).max(1.0);
+                return pose.start() + (clock.now / per).floor().max(0.0) as usize % 3;
+            }
+            let at = (clock.now + who.index() as f32).rem_euclid(beat);
+            // The blow is the one tick the sim lands it on; the recovery
+            // follows, a rest, then the wind-up for the next.
+            let part = if at < 1.0 {
+                0
+            } else if at < 3.0 {
+                1
+            } else if at < beat - 3.0 {
+                2
+            } else {
+                3
+            };
+            match part {
+                0 => pose.start() + 1,
+                1 => pose.start() + 2,
+                2 => CreaturePose::Idle.start(),
+                _ => pose.start(),
+            }
+        }
+    }
+}
+
+/// Which way a citizen on a chair faces: towards a table beside the chair
+/// on the left or right, else as they were. A table on both sides, or
+/// above or below, leaves them as they were.
+pub fn seat_facing(world: &World, at: sim::Pos, was_left: bool) -> bool {
+    let piece = |dx: i32| {
+        world.furniture().get(&sim::Pos { x: at.x + dx, ..at }) == Some(&Furniture::Table)
+    };
+    let chair = world.furniture().get(&at) == Some(&Furniture::Chair);
+    face_table(chair, piece(-1), piece(1), was_left)
+}
+
+/// [`seat_facing`] from what is beside the seat.
+fn face_table(on_chair: bool, left: bool, right: bool, was_left: bool) -> bool {
+    match (on_chair, left, right) {
+        (true, true, false) => true,
+        (true, false, true) => false,
+        _ => was_left,
+    }
+}
+
+/// A colonist in reach of `at`: the eight neighbours on one level.
+pub fn citizen_beside(world: &World, at: sim::Pos) -> bool {
+    world
+        .citizens()
+        .iter()
+        .any(|(_, c)| c.pos.z == at.z && (c.pos.x - at.x).abs() <= 1 && (c.pos.y - at.y).abs() <= 1)
 }
 
 #[cfg(test)]
@@ -447,5 +591,156 @@ mod tests {
         }
         assert!(seen.contains(&Pose::Idle), "{seen:?}");
         assert!(seen.len() >= 2, "{seen:?}");
+    }
+
+    #[test]
+    fn what_a_raider_does_picks_the_pose() {
+        let f = RaiderFacts::default();
+        let on = raider_pose;
+        assert_eq!(on(f), Pose::Idle);
+        assert_eq!(on(RaiderFacts { moving: true, ..f }), Pose::Walk);
+        assert_eq!(
+            on(RaiderFacts {
+                fighting: true,
+                ..f
+            }),
+            Pose::Fight
+        );
+        assert_eq!(
+            on(RaiderFacts {
+                moving: true,
+                fighting: true,
+                ..f
+            }),
+            Pose::Fight
+        );
+        assert_eq!(on(RaiderFacts { down: true, ..f }), Pose::Down);
+        assert_eq!(
+            on(RaiderFacts {
+                down: true,
+                moving: true,
+                fighting: true
+            }),
+            Pose::Down,
+            "the most pressing wins"
+        );
+    }
+
+    #[test]
+    fn what_a_monster_does_picks_the_pose() {
+        let f = MonsterFacts::default();
+        assert_eq!(monster_pose(f), CreaturePose::Idle);
+        assert_eq!(
+            monster_pose(MonsterFacts { moving: true, ..f }),
+            CreaturePose::Walk
+        );
+        assert_eq!(
+            monster_pose(MonsterFacts {
+                fighting: true,
+                ..f
+            }),
+            CreaturePose::Attack
+        );
+        assert_eq!(
+            monster_pose(MonsterFacts {
+                moving: true,
+                fighting: true
+            }),
+            CreaturePose::Attack
+        );
+    }
+
+    #[test]
+    fn a_sitter_faces_the_table_beside_the_chair() {
+        // (on a chair, table left, table right, was left) -> faces left
+        let table = [
+            (true, true, false, false, true),
+            (true, false, true, true, false),
+            (true, false, false, true, true),
+            (true, false, false, false, false),
+            (true, true, true, true, true),
+            (true, true, true, false, false),
+            (false, true, false, false, false),
+            (false, false, true, true, true),
+        ];
+        for (chair, left, right, was, faces) in table {
+            assert_eq!(
+                face_table(chair, left, right, was),
+                faces,
+                "{chair} {left} {right} {was}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_monster_strikes_on_the_beat_the_sim_lands_blows() {
+        let fighting = MonsterFacts {
+            fighting: true,
+            ..Default::default()
+        };
+        for id in [0u32, 3, 7, 11] {
+            let who = Who::monster(id);
+            let strike = CreaturePose::Attack.start() + 1;
+            for tick in 0..64u32 {
+                for fraction in [0.0, 0.5] {
+                    let frame =
+                        monster_index(fighting, at(1.0), clock(tick as f32 + fraction), who);
+                    let lands = (tick + id) % STRIKE_TICKS as u32 == 0;
+                    assert_eq!(frame == strike, lands, "id {id} tick {tick}+{fraction}");
+                }
+            }
+            let frames: std::collections::BTreeSet<usize> = (0..64)
+                .map(|t| monster_index(fighting, at(1.0), clock(t as f32), who))
+                .collect();
+            assert!(frames.contains(&CreaturePose::Attack.start()), "wind-up");
+            assert!(
+                frames.contains(&(CreaturePose::Attack.start() + 2)),
+                "recovery"
+            );
+        }
+    }
+
+    #[test]
+    fn animals_and_monsters_stay_in_their_strip_and_out_of_step() {
+        let c = clock(300.0);
+        let strip = CreaturePose::strip_len(true);
+        for i in 0..24 {
+            let who = Who::animal_for_tests(i);
+            assert!(animal_index(true, 4.0, at(0.2), c, who) < CreaturePose::strip_len(false));
+            assert!(animal_index(false, 4.0, at(0.2), c, who) < CreaturePose::strip_len(false));
+            for facts in [
+                MonsterFacts::default(),
+                MonsterFacts {
+                    moving: true,
+                    ..Default::default()
+                },
+                MonsterFacts {
+                    fighting: true,
+                    ..Default::default()
+                },
+            ] {
+                assert!(monster_index(facts, at(0.2), c, Who::monster(i)) < strip);
+            }
+        }
+        for moving in [false, true] {
+            let seen: std::collections::BTreeSet<usize> = (0..24)
+                .map(|i| animal_index(moving, 4.0, at(0.2), c, Who::animal_for_tests(i)))
+                .collect();
+            assert!(
+                seen.len() > 1,
+                "animals move as one (moving {moving}): {seen:?}"
+            );
+        }
+        let mut idle = std::collections::BTreeSet::new();
+        for t in 0..600 {
+            idle.insert(animal_index(
+                false,
+                4.0,
+                at(1.0),
+                clock(t as f32),
+                Who::monster(3),
+            ));
+        }
+        assert_eq!(idle.len(), 3, "rest, breathe and flick: {idle:?}");
     }
 }

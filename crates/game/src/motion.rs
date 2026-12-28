@@ -13,8 +13,6 @@ use std::hash::{Hash, Hasher};
 const MAX_GLIDE: i32 = 3;
 /// How far a creature stands from its tile's centre, in world units.
 const SPREAD: f32 = TILE as f32 * 3.0 / 16.0;
-/// Height of the walking bob, in world units.
-const BOB: f32 = TILE as f32 * 1.5 / 16.0;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct Glide {
@@ -81,17 +79,6 @@ impl Glide {
     pub fn tile(&self) -> Pos {
         self.tile
     }
-
-    /// Where to draw the sprite: the glide plus a bob while it walks.
-    pub fn drawn(&self, now: f32) -> Vec2 {
-        let t = self.progress(now);
-        let bob = if self.from == self.to || t >= 1.0 {
-            0.0
-        } else {
-            (t * std::f32::consts::PI).sin() * BOB
-        };
-        self.at(now) + Vec2::new(0.0, bob)
-    }
 }
 
 /// Which creature, across every kind that stands on the map.
@@ -110,6 +97,11 @@ impl Who {
     }
     pub fn monster(id: u32) -> Who {
         Who(3, id)
+    }
+
+    #[cfg(test)]
+    pub fn animal_for_tests(index: u32) -> Who {
+        Who(1, index)
     }
 
     #[cfg(test)]
@@ -275,9 +267,10 @@ mod tests {
         g.follow(p1, v1, 10.0, 4.0);
         assert_eq!(g.at(10.0), v0);
         assert_eq!(g.at(12.0), v0.lerp(v1, 0.5));
-        assert!(g.drawn(12.0).y > 0.0, "bobs mid-step");
+        assert!(g.moving(12.0), "walks mid-step");
         assert_eq!(g.at(14.0), v1);
-        assert_eq!(g.drawn(20.0), v1);
+        assert!(!g.moving(20.0));
+        assert_eq!(g.at(20.0), v1);
         assert!(!g.facing_left);
     }
 
