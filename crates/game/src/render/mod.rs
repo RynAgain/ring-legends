@@ -635,7 +635,8 @@ pub fn draw_level(art: &dyn Art, map: &Map, decor: &[Decor], z: i32, out: &mut [
 
 /// Draws one chunk column of level `z` into `out`, which holds
 /// `CHUNK * px` square RGBA pixels for the art's `px`, top row first. With
-/// `deep`, open air also shows the level two below (see [`DEEP_SHADE`]).
+/// `deep`, open air shows the first level below that is not open, darker
+/// the further down it is (see [`DEEP_SHADE`]).
 pub fn draw_chunk(
     art: &dyn Art,
     map: &Map,
@@ -652,10 +653,10 @@ pub fn draw_chunk(
     draw_tiles(art, map, decor, (z, deep), tiles, row, out);
 }
 
-/// How much darker the level two below is drawn, in percent, and how many
-/// pixels it sits higher, so it reads as further down.
-const DEEP_SHADE: u32 = 60;
-const DEEP_LIFT: i32 = 3;
+/// How many levels down the deep view looks through open air, and what
+/// percent of its brightness the level found at 1, 2, ... levels down keeps.
+const DEEP_LEVELS: i32 = 4;
+const DEEP_SHADE: [u32; DEEP_LEVELS as usize] = [78, 60, 46, 36];
 
 /// Paints each `(x, y, slot_x, slot_y)` tile into its slot of `out`, whose
 /// rows are `row` pixels wide.
@@ -677,8 +678,8 @@ fn draw_tiles(
             Pos::new(x, y, z),
             &mut tile,
         );
-        if deep && open_down(map, Pos::new(x, y, z)) {
-            show_deeper(art, map, Pos::new(x, y, z - 1), &mut tile);
+        if let Some((far, depth)) = deep.then(|| deep_target(map, Pos::new(x, y, z))).flatten() {
+            show_deeper(art, map, far, depth, &mut tile);
         }
         for (i, c) in tile.iter().enumerate() {
             let (dx, dy) = (i as i32 % px, i as i32 / px);
@@ -688,25 +689,31 @@ fn draw_tiles(
     }
 }
 
-/// Open air over open air that is known, so the level below it is no
-/// longer the last thing to see.
-fn open_down(map: &Map, p: Pos) -> bool {
-    let open = |t: Option<Tile>| t.is_some_and(|t| t.revealed() && t.shape() == Shape::Open);
-    open(map.get(p)) && open(map.get(p.down()))
+/// For known open air `p`, the first level under it within [`DEEP_LEVELS`]
+/// that is known and not open, and how many levels down it is.
+fn deep_target(map: &Map, p: Pos) -> Option<(Pos, usize)> {
+    if !map
+        .get(p)
+        .is_some_and(|t| t.revealed() && t.shape() == Shape::Open)
+    {
+        return None;
+    }
+    for d in 1..=DEEP_LEVELS {
+        let q = p.offset(0, 0, -d);
+        let t = map.get(q).filter(|t| t.revealed())?;
+        if t.shape() != Shape::Open {
+            return Some((q, d as usize));
+        }
+    }
+    None
 }
 
-/// Replaces `tile`, which shows the open level `below` dimly, with what
-/// `below` itself shows of the level under it: darker and lifted a few
-/// pixels. The rows it vacates at the bottom repeat the last one.
-fn show_deeper(art: &dyn Art, map: &Map, below: Pos, tile: &mut [Rgb]) {
-    let px = art.px();
-    let mut far = vec![[0; 3]; (px * px) as usize];
-    art.paint(map, Decor::default(), below, &mut far);
-    for (i, c) in tile.iter_mut().enumerate() {
-        let (dx, dy) = (i as i32 % px, i as i32 / px);
-        let from = (dy + DEEP_LIFT).min(px - 1);
-        let f = far[(from * px + dx) as usize];
-        *c = f.map(|v| (u32::from(v) * DEEP_SHADE / 100) as u8);
+/// Replaces `tile`, which shows `far` only dimly, with `far` as it looks
+/// from above, darker the more levels `depth` it lies down.
+fn show_deeper(art: &dyn Art, map: &Map, far: Pos, depth: usize, tile: &mut [Rgb]) {
+    art.paint(map, Decor::default(), far, tile);
+    for c in tile.iter_mut() {
+        *c = c.map(|v| (u32::from(v) * DEEP_SHADE[depth - 1] / 100) as u8);
     }
 }
 
@@ -758,11 +765,10 @@ impl LevelCache {
                 } else {
                     0
                 };
-                let far = if deep && open_down(map, p) {
-                    deep_bits(map, p.down())
-                } else {
-                    0
-                };
+                let far = deep
+                    .then(|| deep_target(map, p))
+                    .flatten()
+                    .map_or(0, |(q, d)| deep_bits(map, q).wrapping_mul(7) + d as u32);
                 let key = (
                     tile.bits(),
                     below.map_or(0, Tile::bits),
@@ -784,19 +790,18 @@ impl LevelCache {
     }
 }
 
-/// What the open tile `p` shows of the level under it: that tile, its
+/// What the deep view shows of the level tile `p`: the tile, its
 /// surroundings and its shore.
 fn deep_bits(map: &Map, p: Pos) -> u32 {
-    let under = p.down();
-    let tile = map.get(under).map_or(0, Tile::bits);
-    let shore = if map.get(under).is_some_and(|t| t.shape() == Shape::Liquid) {
-        u32::from(shore_banks(map, under))
+    let tile = map.get(p).map_or(0, Tile::bits);
+    let shore = if map.get(p).is_some_and(|t| t.shape() == Shape::Liquid) {
+        u32::from(shore_banks(map, p))
     } else {
         0
     };
     let mix = tile
         .wrapping_mul(31)
-        .wrapping_add(Around::of(map, under).bits());
+        .wrapping_add(Around::of(map, p).bits());
     mix.wrapping_mul(31).wrapping_add(shore)
 }
 
@@ -1003,6 +1008,96 @@ mod tests {
         );
     }
 
+    /// One chunk of ground at level 8 with a hill to level 10 over its left
+    /// half and a pit dug into the flat right half, all known.
+    fn relief() -> Map {
+        let mut map = Map::layered(1, 1, 1, 8, &mut Rng::new(1));
+        let soil = Tile::new(material::SOIL, Shape::Floor);
+        let stone = Tile::new(material::STONE, Shape::Wall);
+        for y in 0..CHUNK {
+            for x in 0..CHUNK / 2 {
+                map.set(Pos::new(x, y, 8), stone);
+                map.set(Pos::new(x, y, 9), stone);
+                map.set(Pos::new(x, y, 10), soil);
+            }
+        }
+        for y in 4..9 {
+            for x in 10..14 {
+                map.set(Pos::new(x, y, 8), Tile::new(material::AIR, Shape::Open));
+            }
+        }
+        let all: Vec<Pos> = (0..map.volume()).map(|i| map.pos_of(i)).collect();
+        for p in all {
+            let t = map.get(p).unwrap();
+            map.set(p, t.with_revealed(true));
+        }
+        map
+    }
+
+    fn baked_chunk(map: &Map, z: i32, deep: bool) -> Vec<u8> {
+        let art = Baked::new();
+        let decor = vec![Decor::default(); (CHUNK * CHUNK) as usize];
+        let side = (CHUNK * art.px()) as usize;
+        let mut out = vec![0; side * side * 4];
+        draw_chunk(&art, map, &decor, z, deep, (0, 0), &mut out);
+        out
+    }
+
+    fn changed(a: &[u8], b: &[u8]) -> usize {
+        a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p != q).count()
+    }
+
+    #[test]
+    fn the_deep_view_changes_a_normal_surface_view_over_pits_and_cliffs() {
+        let map = relief();
+        for z in [8, 9, 10, 11] {
+            let (off, on) = (baked_chunk(&map, z, false), baked_chunk(&map, z, true));
+            assert!(changed(&off, &on) > 0, "z {z}: deep on looks like off");
+        }
+    }
+
+    #[test]
+    #[ignore = "writes pictures to $I62_OUT"]
+    fn dump_the_deep_view() {
+        let dir = std::path::PathBuf::from(std::env::var("I62_OUT").unwrap());
+        let map = relief();
+        for z in [8, 9, 10, 11] {
+            let (off, on) = (baked_chunk(&map, z, false), baked_chunk(&map, z, true));
+            let side = (CHUNK * Baked::new().px()) as usize;
+            let diff: Vec<u8> = off
+                .chunks(4)
+                .zip(on.chunks(4))
+                .flat_map(|(p, q)| {
+                    if p != q {
+                        [255, 0, 255, 255]
+                    } else {
+                        [0, 0, 0, 255]
+                    }
+                })
+                .collect();
+            for (name, img) in [("off", &off), ("on", &on), ("diff", &diff)] {
+                let mut c = preview::Canvas::new(side, side);
+                c.blit((0, 0), img, side, 1, false);
+                c.save(&dir.join(format!("z{z}_{name}.png")));
+            }
+            let art = Baked::new();
+            let decor = vec![Decor::default(); (CHUNK * CHUNK) as usize];
+            let mut out = vec![0; side * side * 4];
+            for deep in [false, true] {
+                let t = std::time::Instant::now();
+                for _ in 0..50 {
+                    draw_chunk(&art, &map, &decor, z, deep, (0, 0), &mut out);
+                }
+                println!("z {z} deep {deep}: {:?} a chunk", t.elapsed() / 50);
+            }
+            println!(
+                "z {z}: {} of {} pixels changed",
+                changed(&off, &on),
+                side * side
+            );
+        }
+    }
+
     fn open_over_open(wall_below: bool) -> Map {
         let open = Tile::new(material::AIR, Shape::Open).with_revealed(true);
         let mut map = Map::new(1, 1, 1, open);
@@ -1052,25 +1147,41 @@ mod tests {
     }
 
     #[test]
-    fn the_deep_view_shows_the_second_level_down_darker_through_open_air_only() {
+    fn the_deep_view_shows_the_first_solid_level_down_darker_the_further_it_is() {
         let map = open_over_open(true);
         let flat = drawn(&map, 3, false);
         assert!(flat.chunks(4).all(|p| p[..3] == [100; 3]));
-        let deep = drawn(&map, 3, true);
-        let want = (100 * DEEP_SHADE / 100) as u8;
-        assert!(deep.chunks(4).all(|p| p[..3] == [want; 3] && p[3] == 255));
-        assert_ne!(flat, deep);
-        let mut hidden = open_over_open(true);
-        for y in 0..CHUNK {
-            for x in 0..CHUNK {
-                hidden.set(Pos::new(x, y, 2), Tile::new(material::AIR, Shape::Open));
-            }
+        let shade = |depth: usize| (255 * DEEP_SHADE[depth - 1] / 100) as u8;
+        for (z, depth) in [(2, 1), (3, 2), (4, 3), (5, 4)] {
+            let deep = drawn(&map, z, true);
+            assert!(
+                deep.chunks(4)
+                    .all(|p| p[..3] == [shade(depth); 3] && p[3] == 255),
+                "z {z}"
+            );
+            assert_ne!(deep, drawn(&map, z, false));
         }
+        assert!(shade(2) < shade(1) && shade(4) < shade(3));
+        assert_eq!(
+            drawn(&map, 6, true),
+            drawn(&map, 6, false),
+            "it looks no further than DEEP_LEVELS"
+        );
+        let hidden = open_over_open(false);
         assert_eq!(
             drawn(&hidden, 3, true),
             drawn(&hidden, 3, false),
             "unknown ground stays hidden"
         );
+        let mut gap = open_over_open(true);
+        gap.set(Pos::new(0, 0, 2), Tile::new(material::AIR, Shape::Open));
+        let (off, on) = (drawn(&gap, 3, false), drawn(&gap, 3, true));
+        assert_eq!(
+            off[..8],
+            on[..8],
+            "an unknown level in the way ends the look"
+        );
+        assert_ne!(off[8..16], on[8..16]);
         assert_eq!(
             drawn(&map, 1, true),
             drawn(&map, 1, false),

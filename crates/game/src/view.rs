@@ -9,7 +9,8 @@ pub(crate) struct View {
     /// A tile for the camera to centre on next frame.
     pub(crate) look_at: Option<Pos>,
     pub(crate) z: i32,
-    /// The two levels below show through open air (2.5D view).
+    /// Open air shows the first level below it, darker the further down
+    /// (2.5D view).
     pub(crate) deep: bool,
     /// The tint over the viewed level.
     pub(crate) overlay: overlay::Overlay,

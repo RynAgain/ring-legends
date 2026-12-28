@@ -371,7 +371,7 @@ pub(crate) const KEYS: [Bind; 80] = [
         When::Always,
         KeyCode::Backquote,
         Action::Toggle25d,
-        "Show or hide the two levels below",
+        "Show or hide the ground below open air",
     ),
     (
         When::Always,

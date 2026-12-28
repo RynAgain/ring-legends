@@ -251,7 +251,7 @@ pub(crate) enum Action {
     ToggleCombatLog,
     /// Shows or hides the key list.
     ToggleHelp,
-    /// Shows or hides the two levels below through open air.
+    /// Shows or hides the ground below open air, darker with depth.
     Toggle25d,
     /// Shows the next map overlay, then none.
     CycleOverlay,

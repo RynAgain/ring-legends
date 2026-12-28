@@ -43,7 +43,7 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 - **Site finder:** map layers (Realm, Ore, Trees, Water, Warmth, Danger, Ley), a finder with eight filters (including near a beast lair and no aquifer) and a Next match button, and a panel that gives the climate in words, the soil, plants and animals, and the days to the nearest town and goblin warren.
 - **Deep world (M4):** two deep rock levels under every site with magma that flows and cools to obsidian, aquifers that seep into digging, ley lines and corruption, megabeasts with lairs, and a history that keeps running: once a year the world's wars, ruins and deeds play on in the background, and the news log tells what the colony hears of.
 - **Legends:** the history screen (`F8`) lists what the colony knows with search, filters and clickable names; masterworks and engravings (Engrave order on natural stone) add to the colony's own record.
-- **Colony tools:** replace a wall or floor in place (Build, Replace), and a 2.5D view (`` ` ``) that shows the level two below through open air.
+- **Colony tools:** replace a wall or floor in place (Build, Replace), and a 2.5D view (`` ` ``) that shows the first level below open air, darker the further down it is.
 - **Society (M5):** posts you appoint (leader, manager, bookkeeper, broker and sheriff, `4`), petitions from walkers at the gate, a trade depot where caravans come to trade with a broker (`5`), nobles who arrive as the colony grows rich and make demands, crime and justice with a sheriff, a jail, exile and pardon (`6`), temples and prayer, taverns with revels and performers, a wealth meter, diplomacy and treaties with the realms, guilds, visitors and vaults.
 - **Books and knowledge (M6):** scriptoriums that write books on paper, parchment or slab, copying (with copyists' slips) and translation, libraries and bookcases where citizens read and learn, books lost to fire, flood, rot or theft, and knowledge that grows from what the colony has read; the history screen shows only what it knows.
 - **War (M7):** squads (`7`) with arms, armour, drill at a barracks and an archery range, orders and stations, an alert with levels, fighting by body part with weapons and shields, siege armies that dig or climb, ballistae and catapults, missions to other towns (`8`), wars and tribute, and a storyteller (Menu, Storyteller; also chosen when founding) that spends a threat budget so raids, sieges and sneaks come at a pace set by difficulty.
@@ -124,7 +124,7 @@ The title screen starts a **New world**: pick a seed and a world size, then a si
 | `0`, `9`, `;`, `'` | Needs, roles, housing and auto fort panels. Needs rows and alerts carry a Fix button that previews the change; Accept or Cancel it. The Work tray has the Smooth tool; the Stamps tray has Fill area |
 | Menu, Storyteller | Difficulty, pause threats, the threat budget and the storyteller's log |
 | `F8`, `F10` | History (legends) and the news log |
-| `` ` `` (Backquote) | 2.5D view: show the level two below through open air |
+| `` ` `` (Backquote) | 2.5D view: show the ground below open air, darker with depth |
 | `F2`, `F3`, `F4` | Citizen list (click a citizen to select and centre on them), stock, world (towns, how many days away and which way) |
 | Right click | Cancel the drag, or back to Select; on the map with nothing to cancel it inspects the tile or person; on a Work cell it lowers the priority |
 | Hubs (bar), tabs | People, Colony and World hubs, each with tabs; the old panel keys open the same pages |
