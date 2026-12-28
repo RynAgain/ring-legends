@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use super::autoplan::{RoomFor, plan_rooms};
+use super::autoplan::{RoomFor, RoomScan, plan_rooms};
 use super::autoplan_life::{plan_clothing, plan_food_for};
 use super::autoplan_ops::plan_inputs;
 use super::{Fnv, Need, World};
@@ -24,6 +24,9 @@ const MANUAL_AREAS: usize = 200;
 const STAGGER: u64 = DAY_TICKS / AutoPart::ALL.len() as u64;
 /// Tick of the day the first part runs at.
 const FIRST_PASS: u64 = 20;
+/// Tiles of search box one tick of Layout's pass scans. A box is scanned
+/// whole, so a tick runs boxes until this many tiles are spent.
+const SCAN_TILES: i64 = 4000;
 
 /// What the auto fort looks after.
 #[derive(
@@ -162,7 +165,7 @@ impl PartCfg {
 }
 
 /// What a part would do: the commands, how to take them back, and where.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Proposal {
     pub label: String,
     pub at: Option<Pos>,
@@ -248,6 +251,9 @@ pub struct AutoFort {
     next_id: u32,
     pub(super) director: super::autodirector::Director,
     pub(super) defence: DefenceWork,
+    /// The Layout pass in progress, worked a few boxes a tick.
+    #[serde(default)]
+    pub(super) layout_scan: Option<RoomScan>,
 }
 
 impl Default for AutoFort {
@@ -261,6 +267,7 @@ impl Default for AutoFort {
             next_id: 1,
             director: Default::default(),
             defence: DefenceWork::default(),
+            layout_scan: None,
         }
     }
 }
@@ -484,6 +491,10 @@ impl World {
 
     /// Whether the player placed or assigned something on this tile by
     /// hand. Auto parts leave such tiles alone.
+    pub(super) fn manual_areas(&self) -> impl Iterator<Item = &Area> {
+        self.autofort.manual.areas.iter()
+    }
+
     pub fn is_manual(&self, at: Pos) -> bool {
         self.autofort.manual.areas.iter().any(|a| a.contains(at))
     }
@@ -558,23 +569,57 @@ impl World {
             .find(|p| at == FIRST_PASS + p.index() as u64 * STAGGER)
     }
 
-    /// One part's daily pass.
+    /// One part's daily pass. Layout's is worked through over the ticks
+    /// after it starts.
     pub(super) fn run_auto_fort(&mut self) {
         self.run_director();
+        if let Some(mut scan) = self.autofort.layout_scan.take() {
+            let level = self.autofort.parts[AutoPart::Layout.index()].level;
+            if level > 0 {
+                match scan.step(self, SCAN_TILES) {
+                    Some(found) => self.settle(AutoPart::Layout, &scan.cfg.clone(), found),
+                    None => self.autofort.layout_scan = Some(scan),
+                }
+            }
+        }
         let Some(part) = self.due_part() else {
             return;
         };
         let mut cfg = self.autofort.parts[part.index()].clone();
         cfg.caps.per_day = self.director_cap(part, cfg.caps.per_day);
-        self.autofort.advice.retain(|a| a.part != part);
+        if part != AutoPart::Layout || cfg.level == 0 {
+            self.autofort.advice.retain(|a| a.part != part);
+        }
         if cfg.level == 0 {
             return;
         }
         if part == AutoPart::Housing && cfg.level >= 2 {
             self.surface_housing_moves();
         }
-        let mut found = plan_for(part)(self, &cfg);
-        found.retain(|p| self.may_do(&cfg, p));
+        let found = if part == AutoPart::Layout {
+            // A pass still running at the next one's start is dropped.
+            let Some(mut scan) = RoomScan::begin(self, &cfg, None) else {
+                self.autofort.advice.retain(|a| a.part != part);
+                return;
+            };
+            match scan.step(self, SCAN_TILES) {
+                Some(found) => found,
+                None => {
+                    self.autofort.layout_scan = Some(scan);
+                    return;
+                }
+            }
+        } else {
+            plan_for(part)(self, &cfg)
+        };
+        self.settle(part, &cfg, found);
+    }
+
+    /// What a part found: advice listed, and the first few doable
+    /// proposals offered or done, by the part's level.
+    fn settle(&mut self, part: AutoPart, cfg: &PartCfg, mut found: Vec<Proposal>) {
+        self.autofort.advice.retain(|a| a.part != part);
+        found.retain(|p| self.may_do(cfg, p));
         let (advice, doable): (Vec<_>, Vec<_>) =
             found.into_iter().partition(|p| p.commands.is_empty());
         let show = if cfg.level == 1 { &doable } else { &Vec::new() };

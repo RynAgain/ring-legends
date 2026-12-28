@@ -53,6 +53,13 @@ impl Block {
         }
     }
 
+    fn moved(self, at: Pos) -> Block {
+        Block {
+            min: at.offset(self.min.x, self.min.y, self.min.z),
+            max: at.offset(self.max.x, self.max.y, self.max.z),
+        }
+    }
+
     fn contains(self, p: Pos) -> bool {
         Area::new(self.min, self.max).contains(p)
     }
@@ -92,10 +99,26 @@ impl Taken {
         let row = width + 1;
         let level = row * (height + 1);
         let mut sums = vec![0; level * (max.z - min.z + 1) as usize];
+        // Hand-edited tiles and zones are marked by box, not asked of each tile.
+        let mut covered = vec![false; width * height * (max.z - min.z + 1) as usize];
+        let boxes = world
+            .manual_areas()
+            .chain(world.zones.iter().map(|(_, z)| &z.area));
+        for a in boxes {
+            if let Some(hit) = super::autoplan::clip(*a, Some(area)) {
+                for p in hit.positions() {
+                    let at = (p.z - min.z) as usize * width * height
+                        + (p.y - min.y) as usize * width
+                        + (p.x - min.x) as usize;
+                    covered[at] = true;
+                }
+            }
+        }
         for p in area.positions() {
             let (x, y) = ((p.x - min.x) as usize, (p.y - min.y) as usize);
             let base = level * (p.z - min.z) as usize;
-            let here = u32::from(!world.tile_free(p));
+            let at = (p.z - min.z) as usize * width * height + y * width + x;
+            let here = u32::from(covered[at] || !world.tile_free_but_boxes(p));
             sums[base + (y + 1) * row + x + 1] =
                 here + sums[base + y * row + x + 1] + sums[base + (y + 1) * row + x]
                     - sums[base + y * row + x];
@@ -156,6 +179,18 @@ pub fn fill(world: &World, area: Area, stamp: &Stamp, target: Target) -> Vec<Pla
     let regions = world.colony_regions();
     let options = orientations(stamp);
     let outlines: Vec<Vec<Pos>> = options.iter().map(outline_offsets).collect();
+    // A stamp's box is worked out once, not at every spot.
+    let origin = Pos::new(0, 0, 0);
+    let shapes: Vec<Block> = options.iter().map(|o| Block::of(o, origin)).collect();
+    let boxes: Vec<usize> = shapes
+        .iter()
+        .map(|b| {
+            shapes
+                .iter()
+                .position(|c| (c.min, c.max) == (b.min, b.max))
+                .unwrap_or(0)
+        })
+        .collect();
     let mut cells = CellChecks::of(&options);
     let mut placed: Vec<Placement> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
@@ -174,14 +209,18 @@ pub fn fill(world: &World, area: Area, stamp: &Stamp, target: Target) -> Vec<Pla
                     return placed;
                 }
                 let at = Pos::new(x, y, z);
+                // Turns of a stamp with the same box share one taken-tile answer.
+                let mut held = [None::<bool>; 8];
                 for (i, (option, outline)) in options.iter().zip(&outlines).enumerate() {
-                    let block = Block::of(option, at);
+                    let block = shapes[i].moved(at);
                     if !(area.contains(block.min) && area.contains(block.max)) {
                         continue;
                     }
-                    if blocks.iter().any(|b| b.grown().touches(block))
+                    let same = boxes[i];
+                    let holds_taken = *held[same].get_or_insert_with(|| taken.any(block));
+                    if holds_taken
+                        || blocks.iter().any(|b| b.grown().touches(block))
                         || dug.iter().any(|&p| block.contains(p))
-                        || taken.any(block)
                         || world.outline_over_air(outline, at)
                         || cells.any_refused(world, i, at)
                         || !world.plan_stamp(option, at).refused().is_empty()
@@ -318,9 +357,13 @@ impl World {
     /// Whether a stamp can take `p`: explored, and free of anything
     /// placed or planned.
     pub(super) fn tile_free(&self, p: Pos) -> bool {
+        !self.is_manual(p) && self.zone_at(p).is_none() && self.tile_free_but_boxes(p)
+    }
+
+    /// [`Self::tile_free`] without the hand-edited and zone boxes, which
+    /// a scan of many tiles marks box by box.
+    fn tile_free_but_boxes(&self, p: Pos) -> bool {
         self.map.get(p).is_some_and(|t| t.revealed())
-            && !self.is_manual(p)
-            && self.zone_at(p).is_none()
             && !self.furniture.contains_key(&p)
             && !self.sites.contains_key(&p)
             && !self.planned_sites.contains_key(&p)
@@ -574,6 +617,38 @@ mod tests {
         });
         w.apply_pending();
         w
+    }
+
+    /// Zones and hand-edited tiles are marked by box in `Taken`; a tile in
+    /// one is taken all the same.
+    #[test]
+    fn taken_counts_zone_and_hand_edited_tiles() {
+        let mut w = world();
+        w.submit(Command::SetZone {
+            area: Area::new(Pos::new(8, 8, 10), Pos::new(9, 9, 10)),
+            zone: Some(crate::ZoneKind::Hospital),
+        });
+        w.submit(Command::SetStockpile {
+            area: Area::new(Pos::new(12, 12, 10), Pos::new(12, 12, 10)),
+            on: true,
+        });
+        w.apply_pending();
+        let area = Area::new(Pos::new(4, 4, 10), Pos::new(23, 23, 10));
+        let taken = Taken::of(&w, area);
+        assert!(w.zone_at(Pos::new(8, 8, 10)).is_some());
+        assert!(w.is_manual(Pos::new(12, 12, 10)));
+        for p in area.positions() {
+            let one = Block { min: p, max: p };
+            assert_eq!(taken.any(one), !w.tile_free(p), "{p:?}");
+        }
+        assert!(taken.any(Block {
+            min: Pos::new(8, 8, 10),
+            max: Pos::new(8, 8, 10)
+        }));
+        assert!(taken.any(Block {
+            min: Pos::new(12, 12, 10),
+            max: Pos::new(12, 12, 10)
+        }));
     }
 
     /// The quick tests a fill runs before planning a spot give the answer

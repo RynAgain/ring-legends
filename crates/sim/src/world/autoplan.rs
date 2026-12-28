@@ -3,7 +3,7 @@
 //! pick their own sites near the colony core on revealed tiles; the part's
 //! area, if set, only limits them.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use super::World;
 use super::autofort::{AutoPart, PartCfg, Proposal};
@@ -276,47 +276,37 @@ impl World {
     /// boxes around the core grow ring by ring on each level, a spot near
     /// a hazard is passed over, and of the spots a box offers the one with
     /// the fewest walls, floors, roofs and doors to put up wins. Rock dug
-    /// out takes nothing, so a room dug in is cheapest.
-    fn find_site(
+    /// out takes nothing, so a room dug in is cheapest. This is the search
+    /// of one box (`ring` tiles round the core, on level `z`).
+    fn find_in_box(
         &self,
         cfg: &PartCfg,
         core: Pos,
-        room: RoomFor,
         stamp: &Stamp,
+        (r, z): (i32, i32),
     ) -> Option<Placement> {
-        let levels = self.levels_for(core, room);
+        let around = Area::new(
+            Pos::new(core.x - r, core.y - r, z),
+            Pos::new(core.x + r, core.y + r, z),
+        );
+        let area = around
+            .clamped(self.map.size())
+            .and_then(|a| clip(a, cfg.area))?;
         let budget = self.room_budget();
-        for r in RINGS {
-            for &z in &levels {
-                let around = Area::new(
-                    Pos::new(core.x - r, core.y - r, z),
-                    Pos::new(core.x + r, core.y + r, z),
-                );
-                let Some(area) = around
-                    .clamped(self.map.size())
-                    .and_then(|a| clip(a, cfg.area))
-                else {
-                    continue;
-                };
-                let found = layout::fill(self, area, stamp, Target::Count(SITE_TRIES));
-                let clear = |p: &Placement| {
-                    let tiles = block(&p.stamp, p.at).positions();
-                    !tiles
-                        .chain(p.corridor.iter().copied())
-                        .any(|q| self.near_hazard(q))
-                };
-                let cheapest = found
-                    .into_iter()
-                    .filter(clear)
-                    .map(|p| (self.build_pieces(&p), p))
-                    .filter(|&(n, _)| n <= budget)
-                    .min_by_key(|(n, _)| *n);
-                if let Some((_, p)) = cheapest {
-                    return Some(p);
-                }
-            }
-        }
-        None
+        let found = layout::fill(self, area, stamp, Target::Count(SITE_TRIES));
+        let clear = |p: &Placement| {
+            let tiles = block(&p.stamp, p.at).positions();
+            !tiles
+                .chain(p.corridor.iter().copied())
+                .any(|q| self.near_hazard(q))
+        };
+        found
+            .into_iter()
+            .filter(clear)
+            .map(|p| (self.build_pieces(&p), p))
+            .filter(|&(n, _)| n <= budget)
+            .min_by_key(|(n, _)| *n)
+            .map(|(_, p)| p)
     }
 }
 
@@ -359,88 +349,170 @@ impl RoomFor {
 /// [`plan_layout`], or for one shortfall only, as the player's fix asks:
 /// that one ignores the wait after a room of the same kind.
 pub(super) fn plan_rooms(world: &World, cfg: &PartCfg, only: Option<RoomFor>) -> Vec<Proposal> {
-    let Some(core) = world.colony_core() else {
+    let Some(mut scan) = RoomScan::begin(world, cfg, only) else {
         return Vec::new();
     };
-    let report = world.needs_report();
-    let mut wants: Vec<(RoomFor, Stamp, String)> = Vec::new();
-    let short = (report.beds.need() + world.spare_beds()).saturating_sub(report.beds.have());
-    if short > 0 {
-        let text = if short >= 2 { FAMILY_SUITE } else { BEDROOM };
-        wants.push((RoomFor::Beds, stamp(text), format!("{short} beds short")));
-    }
-    // The wounded only rest and heal in a hospital bed; without one they
-    // bleed out in a bed or on the floor. Not a fix's room, so only a pass.
-    if only.is_none()
-        && let Some(why) = world.hospital_wanted()
-    {
-        wants.push((RoomFor::Beds, stamp(HOSPITAL), why));
-    }
-    let seats = report.seats.have.unwrap_or(0);
-    if seats < report.seats.peak_eaters {
-        let short = report.seats.peak_eaters - seats;
-        wants.push((
-            RoomFor::Seats,
-            stamp(DINING_HALL),
-            format!("{short} seats short"),
-        ));
-    }
-    if report.workshops.iter().any(|w| w.needs_bay) {
-        wants.push((
-            RoomFor::Bay,
-            stamp(WORKSHOP_BAY),
-            "A workshop needs a bay".to_string(),
-        ));
-    }
-    if report.stores.iter().any(|s| s.fill_percent >= 90) {
-        wants.push((
-            RoomFor::Store,
-            stamp(STORE_ROOM),
-            "A store is nearly full".to_string(),
-        ));
-    }
-    let mut out = Vec::new();
-    let mut placed = false;
-    for (room, stamp, why) in wants {
-        if only.is_some_and(|o| o != room) {
-            continue;
+    loop {
+        if let Some(found) = scan.step(world, i64::MAX) {
+            return found;
         }
-        if only.is_none() && world.layout_waiting(stamp.name()) {
-            continue;
+    }
+}
+
+/// The search for a site for one room, a box at a time.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct SiteScan {
+    room: RoomFor,
+    stamp: Stamp,
+    why: String,
+    levels: Vec<i32>,
+    /// The next box: ring `next / levels`, level `next % levels`.
+    next: usize,
+}
+
+/// A Layout pass worked through over several ticks: the shortfalls it
+/// still has to find a site for, and what it has found so far. Spreading
+/// it keeps one tick from paying for every box the pass searches.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct RoomScan {
+    only: Option<RoomFor>,
+    core: Pos,
+    wants: VecDeque<(RoomFor, Stamp, String)>,
+    out: Vec<Proposal>,
+    placed: bool,
+    site: Option<SiteScan>,
+    pub(super) cfg: PartCfg,
+}
+
+impl RoomScan {
+    /// A pass over the colony's shortfalls; `None` with no colony.
+    pub(super) fn begin(world: &World, cfg: &PartCfg, only: Option<RoomFor>) -> Option<RoomScan> {
+        let core = world.colony_core()?;
+        let report = world.needs_report();
+        let mut wants: Vec<(RoomFor, Stamp, String)> = Vec::new();
+        let short = (report.beds.need() + world.spare_beds()).saturating_sub(report.beds.have());
+        if short > 0 {
+            let text = if short >= 2 { FAMILY_SUITE } else { BEDROOM };
+            wants.push((RoomFor::Beds, stamp(text), format!("{short} beds short")));
         }
-        let site = if placed {
-            None
-        } else {
-            world.find_site(cfg, core, room, &stamp)
-        };
-        let Some(site) = site else {
-            let note = if placed { "" } else { NO_ROOM };
-            out.push(advice(format!("{why}{note}"), None));
-            continue;
-        };
-        placed = true;
-        out.push(layout_proposal(&stamp, &why, site));
+        // The wounded only rest and heal in a hospital bed; without one they
+        // bleed out in a bed or on the floor. Not a fix's room, so only a pass.
+        if only.is_none()
+            && let Some(why) = world.hospital_wanted()
+        {
+            wants.push((RoomFor::Beds, stamp(HOSPITAL), why));
+        }
+        let seats = report.seats.have.unwrap_or(0);
+        if seats < report.seats.peak_eaters {
+            let short = report.seats.peak_eaters - seats;
+            wants.push((
+                RoomFor::Seats,
+                stamp(DINING_HALL),
+                format!("{short} seats short"),
+            ));
+        }
+        if report.workshops.iter().any(|w| w.needs_bay) {
+            wants.push((
+                RoomFor::Bay,
+                stamp(WORKSHOP_BAY),
+                "A workshop needs a bay".to_string(),
+            ));
+        }
+        if report.stores.iter().any(|s| s.fill_percent >= 90) {
+            wants.push((
+                RoomFor::Store,
+                stamp(STORE_ROOM),
+                "A store is nearly full".to_string(),
+            ));
+        }
+        Some(RoomScan {
+            only,
+            core,
+            wants: wants.into(),
+            out: Vec::new(),
+            placed: false,
+            site: None,
+            cfg: cfg.clone(),
+        })
     }
-    // Found waits on bedrooms, and a forest leaves no clear ground for
-    // one until trees are felled.
-    if !placed
-        && world.auto_phase() == super::autodirector::Phase::Found
-        && world.tick.saturating_sub(world.auto_phase_since()) >= FOUND_STUCK_DAYS * DAY_TICKS
-        && only.is_none_or(|o| o == RoomFor::Beds)
-        && out
-            .iter()
-            .any(|p| p.commands.is_empty() && p.label.ends_with(NO_ROOM) && p.label.contains("bed"))
-        && let Some(felling) = world.clear_for_bedroom(core)
-    {
-        out.push(felling);
+
+    /// Searches boxes until `tiles` of box are spent, then stops; the
+    /// proposals once every shortfall has had its search.
+    pub(super) fn step(&mut self, world: &World, tiles: i64) -> Option<Vec<Proposal>> {
+        let mut spent = 0;
+        loop {
+            let Some(site) = &mut self.site else {
+                let Some((room, stamp, why)) = self.wants.pop_front() else {
+                    return Some(self.finish(world));
+                };
+                if self.only.is_some_and(|o| o != room) {
+                    continue;
+                }
+                if self.only.is_none() && world.layout_waiting(stamp.name()) {
+                    continue;
+                }
+                if self.placed {
+                    self.out.push(advice(why, None));
+                    continue;
+                }
+                let levels = world.levels_for(self.core, room);
+                self.site = Some(SiteScan {
+                    room,
+                    stamp,
+                    why,
+                    levels,
+                    next: 0,
+                });
+                continue;
+            };
+            let boxes = site.levels.len() * RINGS.len();
+            if site.next >= boxes {
+                let why = format!("{}{NO_ROOM}", site.why);
+                self.out.push(advice(why, None));
+                self.site = None;
+                continue;
+            }
+            let r = RINGS[site.next / site.levels.len()];
+            let cost = i64::from(2 * r + 1).pow(2);
+            if spent > 0 && spent + cost > tiles {
+                return None;
+            }
+            spent += cost;
+            let z = site.levels[site.next % site.levels.len()];
+            site.next += 1;
+            if let Some(found) = world.find_in_box(&self.cfg, self.core, &site.stamp, (r, z)) {
+                self.placed = true;
+                self.out
+                    .push(layout_proposal(&site.stamp, &site.why, found));
+                self.site = None;
+            }
+        }
     }
-    // After the rooms, so a day's one room goes to beds first.
-    if only.is_none_or(|o| o == RoomFor::Bay)
-        && let Some(bench) = world.starter_bench(cfg, core)
-    {
-        out.push(bench);
+
+    fn finish(&mut self, world: &World) -> Vec<Proposal> {
+        let (core, only, cfg) = (self.core, self.only, &self.cfg);
+        let (placed, mut out) = (self.placed, std::mem::take(&mut self.out));
+        // Found waits on bedrooms, and a forest leaves no clear ground for
+        // one until trees are felled.
+        if !placed
+            && world.auto_phase() == super::autodirector::Phase::Found
+            && world.tick.saturating_sub(world.auto_phase_since()) >= FOUND_STUCK_DAYS * DAY_TICKS
+            && only.is_none_or(|o| o == RoomFor::Beds)
+            && out.iter().any(|p| {
+                p.commands.is_empty() && p.label.ends_with(NO_ROOM) && p.label.contains("bed")
+            })
+            && let Some(felling) = world.clear_for_bedroom(core)
+        {
+            out.push(felling);
+        }
+        // After the rooms, so a day's one room goes to beds first.
+        if only.is_none_or(|o| o == RoomFor::Bay)
+            && let Some(bench) = world.starter_bench(cfg, core)
+        {
+            out.push(bench);
+        }
+        out
     }
-    out
 }
 
 impl World {
@@ -938,6 +1010,86 @@ mod tests {
         forest(&mut w);
         w.set_auto_phase_for_tests(super::super::autodirector::Phase::Settle);
         assert!(felled(&w).is_none(), "only Found waits on a first bedroom");
+    }
+
+    /// A forest hides every site, so the whole search runs and fails.
+    fn no_site_world() -> World {
+        let mut w = hall();
+        citizen(&mut w, 2, 1);
+        forest(&mut w);
+        w
+    }
+
+    #[test]
+    fn a_pass_stepped_a_few_boxes_at_a_time_finds_what_the_whole_pass_does() {
+        let w = no_site_world();
+        let cfg = PartCfg::new(AutoPart::Layout);
+        let whole = plan_layout(&w, &cfg);
+        assert!(whole.iter().any(|p| p.label.ends_with(NO_ROOM)));
+        let mut scan = RoomScan::begin(&w, &cfg, None).expect("a colony");
+        let mut steps = 1;
+        let stepped = loop {
+            if let Some(found) = scan.step(&w, 4000) {
+                break found;
+            }
+            steps += 1;
+        };
+        assert!(steps > 1, "a failing search takes more than one tick");
+        assert_eq!(stepped, whole);
+    }
+
+    #[test]
+    fn a_step_always_scans_a_box_even_when_it_is_over_the_tile_budget() {
+        let w = no_site_world();
+        let mut scan = RoomScan::begin(&w, &PartCfg::new(AutoPart::Layout), None).unwrap();
+        let mut steps = 0;
+        while scan.step(&w, 1).is_none() {
+            steps += 1;
+            assert!(steps < 1000, "each step must make progress");
+        }
+        assert!(steps + 1 >= RINGS.len(), "one box a step");
+    }
+
+    #[test]
+    fn a_step_scans_boxes_while_their_tiles_sum_to_the_budget_and_no_more() {
+        let w = no_site_world();
+        let cfg = PartCfg::new(AutoPart::Layout);
+        let boxes_after = |tiles: i64| {
+            let mut scan = RoomScan::begin(&w, &cfg, None).unwrap();
+            assert!(scan.step(&w, tiles).is_none());
+            let site = scan.site.expect("still searching");
+            (site.next, site.levels.len())
+        };
+        let levels = boxes_after(1).1;
+        let cost = |i: usize| i64::from(2 * RINGS[i / levels] + 1).pow(2);
+        let first_two = cost(0) + cost(1);
+        assert_eq!(
+            boxes_after(first_two).0,
+            2,
+            "boxes that just fit are scanned"
+        );
+        assert_eq!(boxes_after(first_two + cost(2) - 1).0, 2, "the sum counts");
+    }
+
+    #[test]
+    fn the_layout_pass_runs_over_ticks_and_posts_its_advice_when_done() {
+        let mut w = no_site_world();
+        w.apply(Command::SetAutoLevel {
+            part: AutoPart::Layout,
+            level: 1,
+        });
+        w.tick = DAY_TICKS + 20;
+        w.run_auto_fort();
+        assert!(w.autofort.layout_scan.is_some(), "not all in one tick");
+        assert!(!w.layout_stuck(), "advice waits for the whole pass");
+        let mut ticks = 1;
+        while w.autofort.layout_scan.is_some() {
+            w.tick += 1;
+            w.run_auto_fort();
+            ticks += 1;
+            assert!(ticks < 40, "done before Dig's tick");
+        }
+        assert!(w.layout_stuck(), "the pass found no room");
     }
 
     fn area(a: (i32, i32, i32), b: (i32, i32, i32)) -> Area {
