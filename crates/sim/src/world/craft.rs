@@ -499,10 +499,10 @@ pub struct KeepLine {
 /// nothing).
 /// The kind a material counts as for a recipe's `kinds`: its food group,
 /// or itself when it has none.
-fn kind_of(m: MaterialId) -> u32 {
+fn kind_of(m: MaterialId) -> (u8, MaterialId) {
     match material::food_group(m) {
-        0 => 256 + u32::from(m),
-        g => u32::from(g),
+        0 => (0, m),
+        g => (g, 0),
     }
 }
 
@@ -3461,6 +3461,20 @@ mod tests {
         let s = &w.workshops[&p];
         assert_eq!((s.held, s.held_as, s.recipe), (0, 0, 1));
         assert!(s.mix.is_empty());
+    }
+
+    #[test]
+    fn a_food_counts_as_its_group_and_other_goods_each_as_themselves() {
+        assert_eq!(kind_of(material::APPLES), kind_of(material::PEARS));
+        assert_ne!(kind_of(material::APPLES), kind_of(material::DIMCAP));
+        let goods: Vec<_> = (0..=MaterialId::MAX)
+            .filter(|&m| material::food_group(m) == 0)
+            .collect();
+        for &m in &goods {
+            assert_ne!(kind_of(m), kind_of(material::SUNROOT), "{m}");
+        }
+        let kinds: BTreeSet<_> = goods.iter().map(|&m| kind_of(m)).collect();
+        assert_eq!(kinds.len(), goods.len(), "no two goods share a kind");
     }
 
     #[test]
