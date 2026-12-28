@@ -3,11 +3,12 @@
 //! spends charge and builds strain through [`World::spend_spell`], then
 //! works on the tiles around the caster through the system it belongs to.
 
+use super::body::BAD_AT;
 use super::leycharge::MAX_STRAIN;
 use super::{CitizenId, ThoughtKind, World};
 use crate::arcane::{CastBlock, Effect, SPELL_COUNT, SpellId, WARDINGS, cast_blocks, has_aptitude};
 use crate::book::{BookId, Knowledge};
-use crate::{Area, BodyPart, DAY_TICKS, DigKind, DigOrder, Pos, Rng, Wound};
+use crate::{Area, BodyPart, DAY_TICKS, DigKind, DigOrder, MAX_SEVERITY, Pos, Rng, Wound};
 
 /// Ticks between teaching passes.
 pub const TEACH_PERIOD: u64 = DAY_TICKS / 6;
@@ -17,6 +18,10 @@ pub(super) const TEACH_BEAT: u64 = 29;
 const TEACH_REACH: i32 = 3;
 /// Points of arcane study a cast gives.
 const CAST_STUDY: u16 = 12;
+/// Arcane levels it takes to reach one worse grade of injury.
+const HEAL_CAP_LEVELS: u8 = 5;
+/// Arcane levels it takes to mend one more point a cast.
+const HEAL_POINT_LEVELS: u8 = 10;
 const FIRST_SPELL_SALT: u64 = 0x1f83_d9ab_fb41_bd6b;
 const PRACTICE_POINTS: u16 = 20;
 
@@ -92,6 +97,39 @@ impl World {
         }
     }
 
+    /// The worst injury a healing spell of `cid` reaches: light ones for a
+    /// beginner, grave ones for a master.
+    fn heal_cap(&self, cid: CitizenId) -> u8 {
+        let level = self.citizens.get(cid).map_or(0, |c| c.skills.arcane());
+        (BAD_AT + level / HEAL_CAP_LEVELS).min(MAX_SEVERITY)
+    }
+
+    /// Points of severity a mending spell of `cid` takes off.
+    fn heal_points(&self, cid: CitizenId) -> u8 {
+        let level = self.citizens.get(cid).map_or(0, |c| c.skills.arcane());
+        1 + level / HEAL_POINT_LEVELS
+    }
+
+    /// Whether `c` has the makings of a healer: a spell learned and some
+    /// arcane skill.
+    pub(super) fn is_healer(c: &super::Citizen) -> bool {
+        c.spells.bits() != 0 && c.skills.arcane() > 0
+    }
+
+    /// The healing spell `wizard` can cast now that does `patient` good.
+    pub(super) fn healing_spell(&self, wizard: CitizenId, patient: CitizenId) -> Option<SpellId> {
+        let body = &self.citizens.get(patient)?.body;
+        let cap = self.heal_cap(wizard);
+        SpellId::all().find(|&s| {
+            let helps = match s.def().effect {
+                Effect::Bind(_) => body.bindable(cap),
+                Effect::Mend { breaks, .. } => body.mendable(breaks, cap),
+                _ => false,
+            };
+            helps && self.spell_blocks(wizard, s).is_empty()
+        })
+    }
+
     /// Gives `points` of arcane study to a caster with the gift.
     fn study_arcane(&mut self, cid: CitizenId, points: u16) {
         let gift = self.has_aptitude(cid);
@@ -127,9 +165,13 @@ impl World {
         match effect {
             Effect::Warm(r) => self.cheer(at, r, ThoughtKind::Warmed),
             Effect::Ward(r) => self.cheer(at, r, ThoughtKind::Warded),
-            Effect::Bind(r) => self.each_near(at, r, |c| c.body.bind()),
+            Effect::Bind(r) => {
+                let cap = self.heal_cap(cid);
+                self.each_near(at, r, |c| c.body.bind(cap));
+            }
             Effect::Mend { radius, breaks } => {
-                self.each_near(at, radius, |c| c.body.ease(breaks));
+                let (cap, points) = (self.heal_cap(cid), self.heal_points(cid));
+                self.each_near(at, radius, |c| c.body.ease(breaks, cap, points));
             }
             Effect::Practice(labor) => {
                 for _ in 0..PRACTICE_POINTS {

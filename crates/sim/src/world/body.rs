@@ -32,6 +32,8 @@ pub const BLEED_PERIOD: u64 = 250;
 const CLOT_CHANCE: f32 = 0.5;
 /// Ticks a doctor takes to treat a patient.
 pub const TREAT_TICKS: u8 = 20;
+/// Arcane levels that each shave a tick off a healing cast.
+const CAST_FASTEST: u8 = 10;
 /// Corruption a treatment takes off the sick with a unit of medicine.
 pub const MEDICINE_EASE: u8 = 10;
 /// Corruption a treatment takes off the sick with no medicine to give.
@@ -243,21 +245,39 @@ impl Body {
         }
     }
 
-    /// A spell binds every injury, as a doctor does.
-    pub(super) fn bind(&mut self) {
-        self.treat();
+    /// A spell binds the injuries no worse than `cap`, as a doctor does.
+    pub(super) fn bind(&mut self, cap: u8) {
+        for i in self.injuries.iter_mut().filter(|i| i.severity <= cap) {
+            i.bleeding = false;
+            i.treated = true;
+        }
     }
 
-    /// A spell mends a point of every injury, of the broken ones only when
-    /// `breaks`.
-    pub(super) fn ease(&mut self, breaks: bool) {
+    /// A spell mends `points` of every injury no worse than `cap`, of the
+    /// broken ones only when `breaks`.
+    pub(super) fn ease(&mut self, breaks: bool, cap: u8, points: u8) {
         for i in &mut self.injuries {
-            if !breaks || i.wound == Wound::Break {
-                i.severity -= 1;
+            if i.severity <= cap && (!breaks || i.wound == Wound::Break) {
+                i.severity -= points.min(i.severity);
                 i.days = 0;
             }
         }
         self.injuries.retain(|i| i.severity > 0);
+    }
+
+    /// Whether a binding spell that reaches `cap` has an untreated bad
+    /// injury to take.
+    pub(super) fn bindable(&self, cap: u8) -> bool {
+        self.injuries
+            .iter()
+            .any(|i| i.severity <= cap && !i.treated && (i.bleeding || i.severity >= BAD_AT))
+    }
+
+    /// Whether a mending spell that reaches `cap` has a bad injury to mend.
+    pub(super) fn mendable(&self, breaks: bool, cap: u8) -> bool {
+        self.injuries.iter().any(|i| {
+            i.severity <= cap && i.severity >= BAD_AT && (!breaks || i.wound == Wound::Break)
+        })
     }
 
     /// Lying in a hospital bed stops the bleeding; only a doctor's binding
@@ -345,6 +365,11 @@ pub(super) fn random_hit(rng: &mut Rng) -> (BodyPart, Wound) {
 }
 
 impl Citizen {
+    /// A marked doctor who can still do the work of medicine.
+    fn is_doctor(&self) -> bool {
+        self.doctor && self.labors.contains(Labors::MEDICINE)
+    }
+
     /// Sick with the rot: corrupted past [`CORRUPTED_AT`], and not undead.
     pub fn sick(&self) -> bool {
         self.corruption >= CORRUPTED_AT && self.curse.is_none_or(|k| k.kind.lifts())
@@ -575,34 +600,50 @@ impl World {
             };
             let d = self.citizens.get(doc).expect("live");
             let free = d.care.is_none() && d.errand.is_none();
-            if !d.doctor
-                || !d.labors.contains(Labors::MEDICINE)
+            let healer = !d.is_doctor() && d.idle() && Self::is_healer(d) && d.body.hands_free();
+            if !(d.is_doctor() || healer)
                 || !free
-                || !d.body.can_fight()
-                || self.stage_of(doc) != crate::LifeStage::Adult
+                || !(d.body.can_fight() || healer)
+                || !(self.stage_of(doc) == crate::LifeStage::Adult
+                    || healer && self.stage_of(doc) == crate::LifeStage::Elder)
+                || healer && self.raider_near(d.pos)
             {
                 continue;
             }
             let start = d.pos;
             let mut waiting: std::collections::BTreeMap<Pos, CitizenId> = Default::default();
             for (id, c) in self.citizens.iter() {
-                if id != doc
-                    && !claimed.contains(&id)
-                    && c.needs_doctor()
-                    && self.connected(start, c.pos)
-                {
+                let wanted = if healer {
+                    self.healing_spell(doc, id).is_some()
+                } else {
+                    id != doc && c.needs_doctor()
+                };
+                if !claimed.contains(&id) && wanted && self.connected(start, c.pos) {
                     waiting.entry(c.pos).or_insert(id);
                 }
             }
             if waiting.is_empty() {
-                return;
+                continue;
             }
             self.abandon(doc);
             let mut path = std::mem::take(&mut self.citizens.get_mut(doc).expect("live").path);
             let found = self.search.best(&self.map, start, &mut path, 0, |p| {
                 waiting.contains_key(&p).then_some((0, ()))
             });
-            let treat = self.work_ticks(doc, Labors::MEDICINE, u32::from(TREAT_TICKS));
+            let treat = if healer {
+                u32::from(
+                    TREAT_TICKS
+                        - self
+                            .citizens
+                            .get(doc)
+                            .expect("live")
+                            .skills
+                            .arcane()
+                            .min(CAST_FASTEST),
+                )
+            } else {
+                self.work_ticks(doc, Labors::MEDICINE, u32::from(TREAT_TICKS))
+            };
             let d = self.citizens.get_mut(doc).expect("live");
             d.path = path;
             if let Some((at, _)) = found {
@@ -636,7 +677,13 @@ impl World {
                     return;
                 };
                 let there = p.pos;
-                if at.z != there.z || (at.x - there.x).abs() > 1 || (at.y - there.y).abs() > 1 {
+                let healer = !c.is_doctor() && Self::is_healer(c);
+                if healer && self.raider_near(at) {
+                    self.drop_care(cid);
+                } else if at.z != there.z
+                    || (at.x - there.x).abs() > 1
+                    || (at.y - there.y).abs() > 1
+                {
                     self.follow_patient(cid, there);
                 } else if left > 1 {
                     self.practice(cid, Labors::MEDICINE);
@@ -645,7 +692,11 @@ impl World {
                         left: left - 1,
                     });
                 } else {
-                    self.treat_patient(patient);
+                    if !healer {
+                        self.treat_patient(patient);
+                    } else if let Some(spell) = self.healing_spell(cid, patient) {
+                        self.cast_spell(cid, spell);
+                    }
                     self.drop_care(cid);
                 }
             }

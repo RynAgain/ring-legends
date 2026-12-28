@@ -229,6 +229,7 @@ fn bind_stops_bleeding_and_marks_the_wound_treated() {
         .unwrap()
         .body
         .hurt_part(crate::BodyPart::Arm, crate::Wound::Cut, 3);
+    arcane_to(&mut w, cid, 5);
     assert!(w.citizens.get(hurt).unwrap().body.is_bleeding());
     cast(&mut w, cid, SpellId::of(EMBERS, 1));
     let body = &w.citizens.get(hurt).unwrap().body;
@@ -2985,4 +2986,261 @@ fn aptitude_is_one_in_thirty_exactly_for_a_known_seed() {
         .count();
     assert_eq!(crate::APTITUDE_ONE_IN, 30);
     assert_eq!(count, 1_959, "the odds for this seed are pinned");
+}
+
+/// Severity of the patient's leg break after a mend cast by a caster of
+/// arcane `level`, None when it is gone.
+fn mended(level: u8, severity: u8) -> Option<u8> {
+    let mut w = hall_for(true);
+    let cid = caster(&mut w, WARDINGS);
+    arcane_to(&mut w, cid, level);
+    let hurt = w.add_citizen(at(6, 5), None);
+    let body = &mut w.citizens.get_mut(hurt).unwrap().body;
+    body.hurt_part(crate::BodyPart::Leg, crate::Wound::Break, severity);
+    cast(&mut w, cid, SpellId::of(WARDINGS, 1));
+    let body = &w.citizens.get(hurt).unwrap().body;
+    body.injuries().first().map(|i| i.severity)
+}
+
+#[test]
+fn mend_heals_more_and_reaches_worse_wounds_as_the_caster_levels() {
+    assert_eq!(mended(1, 2), Some(1), "a beginner eases a light wound");
+    assert_eq!(mended(10, 2), None, "an adept closes it");
+    assert_eq!(mended(1, 3), Some(3), "a beginner cannot touch worse");
+    assert_eq!(mended(4, 3), Some(3));
+    assert_eq!(mended(5, 3), Some(2));
+    assert_eq!(mended(10, 4), Some(2));
+    assert_eq!(
+        mended(1, 5),
+        Some(5),
+        "a beginner cannot close a grave wound"
+    );
+    assert_eq!(mended(10, 5), Some(5));
+    assert_eq!(mended(15, 5), Some(3));
+    assert_eq!(mended(20, 5), Some(2), "a master mends three points");
+}
+
+#[test]
+fn bind_only_stops_the_bleeding_of_wounds_the_caster_reaches() {
+    let bleeding_after = |level, severity| {
+        let mut w = hall_for(true);
+        let cid = caster(&mut w, EMBERS);
+        arcane_to(&mut w, cid, level);
+        let hurt = w.add_citizen(at(6, 5), None);
+        let body = &mut w.citizens.get_mut(hurt).unwrap().body;
+        body.hurt_part(crate::BodyPart::Arm, crate::Wound::Cut, severity);
+        assert!(body.is_bleeding());
+        cast(&mut w, cid, SpellId::of(EMBERS, 1));
+        w.citizens.get(hurt).unwrap().body.is_bleeding()
+    };
+    assert!(!bleeding_after(1, 2));
+    assert!(bleeding_after(1, 4), "a beginner cannot bind a deep cut");
+    assert!(bleeding_after(5, 4));
+    assert!(!bleeding_after(10, 4));
+    assert!(bleeding_after(10, 5));
+    assert!(!bleeding_after(15, 5));
+}
+
+fn wounded_leg(w: &mut World, cid: CitizenId, severity: u8) {
+    let body = &mut w.citizens.get_mut(cid).unwrap().body;
+    body.hurt_part(crate::BodyPart::Leg, crate::Wound::Break, severity);
+}
+
+/// Steps, keeping the region charged, until the wizard's care is over.
+fn run_care(w: &mut World, wiz: CitizenId) {
+    for _ in 0..200 {
+        w.charge.now = 10;
+        w.step();
+        if care_of(w, wiz).is_none() {
+            return;
+        }
+    }
+    panic!("the wizard never finished");
+}
+
+fn care_of(w: &World, cid: CitizenId) -> Option<crate::Care> {
+    w.citizens.get(cid).unwrap().care
+}
+
+#[test]
+fn an_idle_wizard_goes_to_a_wounded_citizen_and_casts_the_cure() {
+    let mut w = hall_for(true);
+    let wiz = caster(&mut w, DEEPSTONE);
+    let other = w.add_citizen(at(9, 5), None);
+    let patient = w.add_citizen(at(8, 6), None);
+    wounded_leg(&mut w, patient, 2);
+    w.assign_care();
+    assert_eq!(
+        care_of(&w, wiz),
+        Some(crate::Care::Doctor {
+            patient,
+            left: crate::TREAT_TICKS - 1
+        })
+    );
+    assert_eq!(care_of(&w, other), None);
+    run_care(&mut w, wiz);
+    assert_eq!(
+        w.citizens.get(patient).unwrap().body.harm(),
+        1,
+        "eased a point"
+    );
+    assert!(
+        w.citizens.get(wiz).unwrap().strain.level > 0,
+        "the cast strained"
+    );
+    assert_eq!(w.charge.now, 9, "the cast spent a charge");
+}
+
+#[test]
+fn a_higher_level_wizard_casts_faster() {
+    let left = |level| {
+        let mut w = hall_for(true);
+        let wiz = caster(&mut w, DEEPSTONE);
+        arcane_to(&mut w, wiz, level);
+        let patient = w.add_citizen(at(8, 6), None);
+        wounded_leg(&mut w, patient, 2);
+        w.assign_care();
+        match care_of(&w, wiz) {
+            Some(crate::Care::Doctor { left, .. }) => left,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(left(1), crate::TREAT_TICKS - 1);
+    assert_eq!(left(10), crate::TREAT_TICKS - 10);
+    assert_eq!(left(20), crate::TREAT_TICKS - 10);
+}
+
+#[test]
+fn a_wizard_heals_themself_when_no_one_else_is_hurt() {
+    let mut w = hall_for(true);
+    let wiz = caster(&mut w, DEEPSTONE);
+    wounded_leg(&mut w, wiz, 2);
+    w.assign_care();
+    assert!(matches!(
+        care_of(&w, wiz),
+        Some(crate::Care::Doctor { patient, .. }) if patient == wiz
+    ));
+    run_care(&mut w, wiz);
+    assert_eq!(w.citizens.get(wiz).unwrap().body.harm(), 1);
+}
+
+#[test]
+fn a_wizard_leaves_alone_what_the_spells_cannot_reach_or_afford() {
+    let mut w = hall_for(true);
+    let wiz = caster(&mut w, DEEPSTONE);
+    let grave = w.add_citizen(at(8, 6), None);
+    wounded_leg(&mut w, grave, 4);
+    w.assign_care();
+    assert_eq!(care_of(&w, wiz), None, "too grave for a beginner");
+
+    let light = w.add_citizen(at(9, 6), None);
+    wounded_leg(&mut w, light, 2);
+    w.charge.now = 0;
+    w.assign_care();
+    assert_eq!(care_of(&w, wiz), None, "no charge to cast");
+    w.charge.now = 10;
+    w.assign_care();
+    assert!(matches!(
+        care_of(&w, wiz),
+        Some(crate::Care::Doctor { patient, .. }) if patient == light
+    ));
+}
+
+#[test]
+fn a_wizard_does_not_heal_with_raiders_near_or_while_busy() {
+    let mut w = hall_for(true);
+    let wiz = caster(&mut w, DEEPSTONE);
+    let patient = w.add_citizen(at(8, 6), None);
+    wounded_leg(&mut w, patient, 2);
+    let raider = w.raiders.insert(super::raid::Raider {
+        pos: at(12, 5),
+        person: 0,
+        band: 77,
+        body: crate::Body::default(),
+        gear: Vec::new(),
+        ammo: 0,
+        path: Vec::new(),
+        move_cooldown: 0,
+        loot: None,
+        leaving: false,
+    });
+    w.assign_care();
+    assert_eq!(care_of(&w, wiz), None, "a threat is near");
+    w.raiders.remove(raider);
+    w.assign_care();
+    assert!(care_of(&w, wiz).is_some(), "the threat gone, it goes");
+    w.citizens.get_mut(wiz).unwrap().care = None;
+    w.citizens.get_mut(wiz).unwrap().errand = Some(super::needs::Errand {
+        need: super::needs::Need::Sleep,
+        at: at(5, 5),
+    });
+    w.assign_care();
+    assert_eq!(care_of(&w, wiz), None, "busy");
+}
+
+#[test]
+fn a_wizard_with_no_spell_to_heal_stays_idle() {
+    let mut w = hall_for(true);
+    let wiz = caster(&mut w, ROT);
+    let patient = w.add_citizen(at(8, 6), None);
+    wounded_leg(&mut w, patient, 2);
+    w.assign_care();
+    assert_eq!(care_of(&w, wiz), None);
+}
+
+#[test]
+fn a_wizard_leaves_light_and_already_bound_wounds_alone() {
+    let mut w = hall_for(true);
+    let wiz = caster(&mut w, DEEPSTONE);
+    let patient = w.add_citizen(at(8, 6), None);
+    wounded_leg(&mut w, patient, 1);
+    w.assign_care();
+    assert_eq!(care_of(&w, wiz), None, "a scratch mends on its own");
+
+    let mut w = hall_for(true);
+    let wiz = caster(&mut w, EMBERS);
+    let patient = w.add_citizen(at(8, 6), None);
+    wounded_leg(&mut w, patient, 2);
+    w.assign_care();
+    assert!(care_of(&w, wiz).is_some());
+    w.citizens.get_mut(wiz).unwrap().care = None;
+    w.citizens.get_mut(patient).unwrap().body.bind(5);
+    w.assign_care();
+    assert_eq!(care_of(&w, wiz), None, "binding twice does nothing");
+}
+
+#[test]
+fn a_wizard_with_hurt_arms_does_not_cast() {
+    let mut w = hall_for(true);
+    let wiz = caster(&mut w, DEEPSTONE);
+    let body = &mut w.citizens.get_mut(wiz).unwrap().body;
+    body.hurt_part(crate::BodyPart::Arm, crate::Wound::Cut, 2);
+    let patient = w.add_citizen(at(8, 6), None);
+    wounded_leg(&mut w, patient, 2);
+    w.assign_care();
+    assert_eq!(care_of(&w, wiz), None);
+}
+
+#[test]
+fn a_wizard_breaks_off_a_cast_when_raiders_come() {
+    let mut w = hall_for(true);
+    let wiz = caster(&mut w, DEEPSTONE);
+    let patient = w.add_citizen(at(8, 6), None);
+    wounded_leg(&mut w, patient, 2);
+    w.assign_care();
+    assert!(care_of(&w, wiz).is_some());
+    w.raiders.insert(super::raid::Raider {
+        pos: at(12, 5),
+        person: 0,
+        band: 77,
+        body: crate::Body::default(),
+        gear: Vec::new(),
+        ammo: 0,
+        path: Vec::new(),
+        move_cooldown: 0,
+        loot: None,
+        leaving: false,
+    });
+    w.work_care(wiz);
+    assert_eq!(care_of(&w, wiz), None);
 }
