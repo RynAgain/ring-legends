@@ -352,6 +352,14 @@ impl Feelings {
         self.thoughts.retain(|t| t.kind != kind);
     }
 
+    /// Swaps the meal thought for the one a meal of `tier` gives: a citizen
+    /// holds one at a time.
+    pub(super) fn set_meal(&mut self, tier: u8, now: u64) {
+        self.thoughts
+            .retain(|t| !matches!(t.kind, ThoughtKind::AteMeal(_)));
+        self.think(ThoughtKind::AteMeal(tier), now);
+    }
+
     /// Swaps the charm thought for the lift worn magic gives now, if any.
     fn set_cheer(&mut self, lift: u8, now: u64) {
         self.thoughts
@@ -1567,6 +1575,35 @@ mod tests {
         let c = w.citizens.get(id).unwrap();
         assert!(!c.shrugs_off(ThoughtKind::Ragged));
         assert!(c.shrugs_off(ThoughtKind::Cold));
+    }
+
+    #[test]
+    fn a_citizen_holds_one_meal_thought_and_the_latest_wins() {
+        let mut f = feelings(&[ThoughtKind::Hungry]);
+        let meals = |f: &Feelings| -> Vec<ThoughtKind> {
+            f.thoughts
+                .iter()
+                .map(|t| t.kind)
+                .filter(|k| matches!(k, ThoughtKind::AteMeal(_)))
+                .collect()
+        };
+        f.set_meal(2, 100);
+        f.set_meal(3, 200);
+        assert_eq!(meals(&f), [ThoughtKind::AteMeal(3)]);
+        f.set_meal(2, 300);
+        assert_eq!(meals(&f), [ThoughtKind::AteMeal(2)]);
+        let t = f
+            .thoughts
+            .iter()
+            .find(|t| t.kind == ThoughtKind::AteMeal(2))
+            .unwrap();
+        assert_eq!(t.until, 300 + ThoughtKind::AteMeal(2).lifetime());
+        assert!(
+            f.thoughts.iter().any(|t| t.kind == ThoughtKind::Hungry),
+            "other thoughts stay"
+        );
+        f.set_meal(2, 400);
+        assert_eq!(meals(&f).len(), 1, "the same tier refreshes");
     }
 
     #[test]

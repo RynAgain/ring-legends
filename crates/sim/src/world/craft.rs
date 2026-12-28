@@ -81,7 +81,7 @@ const HOP_BREW: u16 = 3;
 const MALT_BREW: u16 = 3;
 
 /// The kitchen's meal tiers, basic to extravagant: base ingredients one
-/// order takes, the fewest different kinds among them, the meals it makes
+/// order takes, the fewest different food groups (kinds) among them, the meals it makes
 /// and the ticks of work. Tune a tier here.
 const BASIC_INPUT: u16 = 2;
 const BASIC_KINDS: u8 = 0;
@@ -497,6 +497,15 @@ pub struct KeepLine {
 /// Whether goods of `m` serve a recipe taking `input`: of its class, and
 /// the same material as what the bench already holds (`held_as`, 0 for
 /// nothing).
+/// The kind a material counts as for a recipe's `kinds`: its food group,
+/// or itself when it has none.
+fn kind_of(m: MaterialId) -> u32 {
+    match material::food_group(m) {
+        0 => 256 + u32::from(m),
+        g => u32::from(g),
+    }
+}
+
 fn accepts(input: MaterialId, held_as: MaterialId, m: MaterialId) -> bool {
     material::matches(input, m) && (held_as == 0 || held_as == m)
 }
@@ -507,7 +516,7 @@ pub(super) struct Want {
     held_as: MaterialId,
     /// Units the batch still needs.
     left: u16,
-    /// Different materials the whole batch must hold, at least.
+    /// Different food groups the whole batch must hold, at least.
     kinds: usize,
     /// The materials a mixed batch holds so far.
     have: Vec<MaterialId>,
@@ -529,8 +538,9 @@ impl Want {
         if self.refused.contains(&m) || !material::matches(self.input, m) {
             return 0;
         }
-        let lacking = self.kinds.saturating_sub(self.have.len());
-        let new = !self.have.contains(&m);
+        let held: BTreeSet<u8> = self.have.iter().map(|&h| material::food_group(h)).collect();
+        let lacking = self.kinds.saturating_sub(held.len());
+        let new = !held.contains(&material::food_group(m));
         let after = lacking - usize::from(new && lacking > 0);
         self.left.saturating_sub(after as u16)
     }
@@ -596,7 +606,9 @@ impl Workshop {
             let open = material::BASE_FOODS
                 .iter()
                 .filter(|m| !self.refused.contains(m))
-                .count();
+                .map(|&m| material::food_group(m))
+                .collect::<BTreeSet<_>>()
+                .len();
             open >= usize::from(recipe.kinds).max(1)
         } else {
             !self.refused.contains(&recipe.input)
@@ -808,7 +820,7 @@ impl World {
                         && self.reach.region(&self.map, **q) == region
                 })
                 .any(|(_, pile)| {
-                    seen.insert(pile.material);
+                    seen.insert(kind_of(pile.material));
                     seen.len() >= kinds
                 })
         };
@@ -1722,7 +1734,7 @@ impl World {
         self.input_kinds(limit, region, input, &BTreeSet::new(), 1, supplies)
     }
 
-    /// Whether `kinds` different materials of `input`, none of them
+    /// Whether `kinds` different kinds (food groups) of `input`, none of them
     /// `refused`, can be had for the workshop.
     fn input_kinds(
         &self,
@@ -1738,8 +1750,10 @@ impl World {
             return supplies
                 .range((region, 0)..=(region, MaterialId::MAX))
                 .filter(|&(&(_, m), &l)| l > 0 && takes(m))
-                .nth(kinds - 1)
-                .is_some();
+                .map(|(&(_, m), _)| kind_of(m))
+                .collect::<BTreeSet<_>>()
+                .len()
+                >= kinds;
         };
         let mut seen = BTreeSet::new();
         tiles.iter().any(|q| {
@@ -1748,7 +1762,7 @@ impl World {
                     && pile.amount > pile.reserved
                     && self.reach.region(&self.map, *q) == Some(region)
                     && {
-                        seen.insert(pile.material);
+                        seen.insert(kind_of(pile.material));
                         seen.len() >= kinds
                     }
             })
@@ -3328,16 +3342,27 @@ mod tests {
         for i in 0..4 {
             assert!(s.allows(i));
         }
-        for m in &material::BASE_FOODS[..7] {
-            s.refused.insert(*m);
+        s.refused.extend(material::BASE_FOODS);
+        for m in [material::SUNROOT, material::DIMCAP, material::MIRECAP] {
+            s.refused.remove(&m);
         }
-        assert!(s.allows(0) && s.allows(2) && s.allows(3), "three are open");
-        s.refused.insert(material::BASE_FOODS[7]);
-        assert!(s.allows(0) && s.allows(2), "two are open");
-        assert!(!s.allows(3), "extravagant needs three kinds");
-        s.refused.insert(material::BASE_FOODS[8]);
-        assert!(s.allows(0) && !s.allows(2), "one is open");
-        s.refused.insert(material::BASE_FOODS[9]);
+        assert!(s.allows(0) && s.allows(1), "two groups are open");
+        assert!(!s.allows(3), "extravagant needs three groups");
+        s.refused.remove(&material::MEAT);
+        assert!(s.allows(2) && s.allows(3), "three groups are open");
+        s.refused.insert(material::MEAT);
+        s.refused.insert(material::SUNROOT);
+        assert!(s.allows(0) && !s.allows(2), "two mushrooms are one group");
+        s.refused.insert(material::DIMCAP);
+        assert!(s.allows(0) && !s.allows(2), "mirecap alone is one group");
+        s.refused.insert(material::MIRECAP);
+        s.refused.extend([material::APPLES, material::PEARS]);
+        s.refused.remove(&material::BERRIES);
+        assert!(s.allows(0) && !s.allows(2), "one fruit is one group");
+        s.refused.remove(&material::APPLES);
+        assert!(!s.allows(2), "two fruits are still one group");
+        s.refused.insert(material::BERRIES);
+        s.refused.insert(material::APPLES);
         assert!(!s.allows(0), "none is open");
         s.refused.clear();
         assert!(s.allows(4), "medicine takes its own ingredient");
@@ -3436,5 +3461,62 @@ mod tests {
         let s = &w.workshops[&p];
         assert_eq!((s.held, s.held_as, s.recipe), (0, 0, 1));
         assert!(s.mix.is_empty());
+    }
+
+    #[test]
+    fn two_fruits_are_one_kind_and_a_fruit_and_a_mushroom_are_two() {
+        let none = BTreeSet::new();
+        let mut supplies = BTreeMap::new();
+        supplies.insert((1, material::APPLES), 3);
+        supplies.insert((1, material::PEARS), 3);
+        supplies.insert((1, material::BERRIES), 3);
+        assert!(w_kinds(&supplies, &none, 1));
+        assert!(!w_kinds(&supplies, &none, 2), "three fruits are one kind");
+        supplies.insert((1, material::DIMCAP), 1);
+        assert!(w_kinds(&supplies, &none, 2), "a fruit and a mushroom");
+        assert!(!w_kinds(&supplies, &none, 3));
+        supplies.insert((1, material::MIRECAP), 1);
+        assert!(!w_kinds(&supplies, &none, 3), "two mushrooms are one kind");
+        let refuse = BTreeSet::from([material::DIMCAP, material::MIRECAP]);
+        assert!(!w_kinds(&supplies, &refuse, 2));
+    }
+
+    fn w_kinds(
+        supplies: &BTreeMap<(u32, MaterialId), u32>,
+        refused: &BTreeSet<MaterialId>,
+        kinds: usize,
+    ) -> bool {
+        let w = testkit::hall();
+        w.input_kinds(None, 1, material::BASE_FOOD, refused, kinds, supplies)
+    }
+
+    #[test]
+    fn piles_of_one_group_are_one_kind_under_a_burrow_limit() {
+        let mut w = testkit::hall();
+        let any = material::BASE_FOOD;
+        w.drop_goods(at(2, 2), material::APPLES, 2);
+        w.drop_goods(at(3, 2), material::PEARS, 2);
+        let tiles = BTreeSet::from([at(2, 2), at(3, 2)]);
+        let region = w.reach.region(&w.map, at(2, 2)).unwrap();
+        let none = BTreeSet::new();
+        let supplies = BTreeMap::new();
+        assert!(w.input_kinds(Some(&tiles), region, any, &none, 1, &supplies));
+        assert!(!w.input_kinds(Some(&tiles), region, any, &none, 2, &supplies));
+        w.drop_goods(at(4, 2), material::DIMCAP, 1);
+        let tiles = BTreeSet::from([at(2, 2), at(3, 2), at(4, 2)]);
+        assert!(w.input_kinds(Some(&tiles), region, any, &none, 2, &supplies));
+    }
+
+    #[test]
+    fn a_kind_is_a_food_group_when_a_batch_reserves_units() {
+        let any = material::BASE_FOOD;
+        let mut w = want(any, 0, 4, 2);
+        w.have = vec![material::APPLES];
+        assert_eq!(w.of(material::PEARS), 3, "same group, a unit stays free");
+        assert_eq!(w.of(material::BERRIES), 3);
+        assert_eq!(w.of(material::MIRECAP), 4, "a new group fills the lack");
+        w.have = vec![material::DIMCAP];
+        assert_eq!(w.of(material::MIRECAP), 3, "mushrooms are one group");
+        assert_eq!(w.of(material::MEAT), 4);
     }
 }

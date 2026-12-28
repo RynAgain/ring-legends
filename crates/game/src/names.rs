@@ -183,11 +183,14 @@ pub(crate) fn recipe_text(product: &str, recipe: Recipe) -> String {
 }
 
 /// What a recipe takes, for example "1 stone", "3 any food" or "4 any food,
-/// 2 kinds at least".
+/// 2 kinds of food at least".
 pub(crate) fn input_text(recipe: Recipe) -> String {
     let what = render::material_name(recipe.input);
     if recipe.kinds > 1 {
-        format!("{} {what}, {} kinds at least", recipe.cost, recipe.kinds)
+        format!(
+            "{} {what}, {} kinds of food at least",
+            recipe.cost, recipe.kinds
+        )
     } else {
         format!("{} {what}", recipe.cost)
     }

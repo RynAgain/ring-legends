@@ -63,6 +63,25 @@ pub mod material {
         BASE_FOODS.contains(&m)
     }
 
+    /// The group a base food is of (root, grain, mushroom, meat, dairy, egg
+    /// or fruit), numbered from 1; 0 for anything else. The kinds a fine
+    /// or extravagant meal asks for are groups, not materials.
+    pub fn food_group(m: MaterialId) -> u8 {
+        match m {
+            SUNROOT => 1,
+            GOLDGRAIN => 2,
+            DIMCAP | MIRECAP => 3,
+            MEAT => 4,
+            MILK => 5,
+            EGGS => 6,
+            BERRIES | APPLES | PEARS => 7,
+            _ => 0,
+        }
+    }
+
+    /// The number of food groups among `BASE_FOODS`.
+    pub const FOOD_GROUPS: usize = 7;
+
     /// How good a meal is, 1 for basic up to 4; 0 for anything else.
     pub fn meal_tier(m: MaterialId) -> u8 {
         MEALS
@@ -500,6 +519,37 @@ impl Tile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base_foods_fall_in_seven_groups() {
+        let groups: Vec<u8> = material::BASE_FOODS
+            .iter()
+            .map(|&m| material::food_group(m))
+            .collect();
+        assert!(groups.iter().all(|&g| g > 0));
+        let mut seen = groups.clone();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), material::FOOD_GROUPS);
+        assert_eq!(
+            material::food_group(material::APPLES),
+            material::food_group(material::PEARS)
+        );
+        assert_eq!(
+            material::food_group(material::BERRIES),
+            material::food_group(material::PEARS)
+        );
+        assert_eq!(
+            material::food_group(material::DIMCAP),
+            material::food_group(material::MIRECAP)
+        );
+        assert_ne!(
+            material::food_group(material::SUNROOT),
+            material::food_group(material::GOLDGRAIN)
+        );
+        assert_eq!(material::food_group(material::MEAL), 0);
+        assert_eq!(material::food_group(material::CURED), 0);
+    }
 
     #[test]
     fn packing_round_trips() {

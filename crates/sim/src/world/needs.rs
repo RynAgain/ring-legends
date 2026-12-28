@@ -531,8 +531,7 @@ impl World {
         if tier > 1 {
             let now = self.tick;
             if let Some(c) = self.citizens.get_mut(cid) {
-                c.feelings
-                    .think(super::mood::ThoughtKind::AteMeal(tier), now);
+                c.feelings.set_meal(tier, now);
             }
         }
         if self

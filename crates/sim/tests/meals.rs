@@ -455,3 +455,59 @@ fn a_part_batch_with_only_some_kinds_left_goes_on_with_them() {
     assert!(run(&mut w, 2_500));
     assert_eq!(all_meals(&w)[2], 2);
 }
+
+#[test]
+fn kinds_are_food_groups_not_materials() {
+    let (made, _) = cook(FINE, &[(material::APPLES, 2), (material::PEARS, 2)]);
+    assert_eq!(made, [0; 4], "two fruits are one kind");
+    let (made, _) = cook(FINE, &[(material::DIMCAP, 2), (material::MIRECAP, 2)]);
+    assert_eq!(made, [0; 4], "two mushrooms are one kind");
+    let (made, left) = cook(FINE, &[(material::APPLES, 3), (material::MEAT, 1)]);
+    assert_eq!(made, [0, 0, 2, 0], "a fruit and a meat are two");
+    assert_eq!(left, 0);
+    let (made, _) = cook(FINE, &[(material::APPLES, 3), (material::DIMCAP, 1)]);
+    assert_eq!(made, [0, 0, 2, 0], "a fruit and a mushroom are two");
+    let (made, _) = cook(
+        EXTRAVAGANT,
+        &[
+            (material::APPLES, 2),
+            (material::PEARS, 2),
+            (material::BERRIES, 2),
+        ],
+    );
+    assert_eq!(made, [0; 4], "three fruits are one kind");
+    let (made, _) = cook(
+        EXTRAVAGANT,
+        &[
+            (material::APPLES, 3),
+            (material::PEARS, 1),
+            (material::DIMCAP, 1),
+            (material::MIRECAP, 1),
+        ],
+    );
+    assert_eq!(made, [0; 4], "fruit and mushroom are only two groups");
+    let (made, _) = cook(
+        EXTRAVAGANT,
+        &[
+            (material::APPLES, 3),
+            (material::PEARS, 1),
+            (material::DIMCAP, 1),
+            (material::MILK, 1),
+        ],
+    );
+    assert_eq!(made, [0, 0, 0, 2], "fruit, mushroom and dairy");
+}
+
+#[test]
+fn a_group_is_reserved_even_when_the_first_pile_is_big() {
+    let (made, left) = cook(
+        FINE,
+        &[
+            (material::APPLES, 20),
+            (material::PEARS, 20),
+            (material::EGGS, 1),
+        ],
+    );
+    assert_eq!(made, [0, 0, 2, 0]);
+    assert_eq!(left, 37, "four taken, the eggs among them");
+}
