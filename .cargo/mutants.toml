@@ -32,4 +32,6 @@ exclude_re = [
     "rooms.rs:463:38: replace \\|\\| with && ",
     # seekers_fall seed: att << 8 has no bits in the low byte, and realm ids stay below 256 (one per town and warren), so | and ^ of the two agree; past that they would only pick another seed; & is caught.
     "deeds.rs:745:29: replace \\| with \\^ ",
+    # longest_bed_walk: at.2 >= 0 vs > 0 only differs on the surface level, where the plan digs only the yard flatten ring; no bed or dining tile lies there and no stair tile reaches it, so no walk changes.
+    "fortplan.rs:1025:21: replace >= with > ",
 ]

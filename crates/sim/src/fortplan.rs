@@ -179,6 +179,10 @@ pub struct Part {
     pub at: (i32, i32, i32),
     /// What each cell is for, by frame position.
     pub uses: BTreeMap<(i32, i32, i32), Use>,
+    /// Needs open water in reach of its well ([`crate::WELL_REACH`] across,
+    /// [`crate::WELL_DEPTH`] down): without it the piece is never built, so the
+    /// driver leaves the part out.
+    pub wet: bool,
 }
 
 impl Part {
@@ -352,6 +356,7 @@ impl Draw {
             stamp,
             at: (x0, y0, z0),
             uses: self.uses,
+            wet: false,
         }
     }
 }
@@ -545,9 +550,11 @@ impl Level {
         })];
         for r in &self.rooms {
             let (x, y) = r.corner();
-            parts.push(part(&format!("{} {label}", r.block.name()), 0, |d| {
+            let mut p = part(&format!("{} {label}", r.block.name()), 0, |d| {
                 r.block.draw(d, x, y, self.z);
-            }));
+            });
+            p.wet = r.block == Block::Well;
+            parts.push(p);
         }
         parts
     }
@@ -562,6 +569,54 @@ fn stair_part(name: &str, core: (i32, i32), from: i32, to: i32) -> Part {
             d.at(core.0 + 1, core.1, z, Use::Stair).dig = Some(DigKind::Floor);
         }
     })
+}
+
+/// One order of the pump house, which a stamp cannot hold: a wall block or
+/// a ramp on bare ground, a floor over open air, or a piece of furniture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Wall,
+    Ramp,
+    Floor,
+    Cistern,
+    ScrewPump,
+}
+
+/// A step at a tile, in the wave in which it is ordered. A wave is ordered
+/// when the ones before it are built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Order {
+    pub wave: u8,
+    pub step: Step,
+    pub at: (i32, i32, i32),
+}
+
+/// The pump house for a shore where a plain ground tile `pump` has open
+/// water on a side, at its level or the one below. It is five orders, with
+/// nothing dug, so nothing opens onto water but the pump's own tile:
+///
+/// 0. a wall block on the ground tile `wall_dir` away from the pump, and a
+///    ramp on the one `ramp_dir` away from that,
+/// 1. a floor over the wall block, held up by it and reached by the ramp,
+/// 2. a cistern on that floor, level above and beside the pump (pump.rs
+///    `pump_outlet` takes a cistern there before it would pour on the tile
+///    above, so water meets a store that stops at its capacity),
+/// 3. the screw pump on the shore tile, turned by hand: no axle, no pipes.
+///
+/// The cistern is ordered before the pump, so there is no moment when the
+/// pump could pour loose water. `ramp_dir` must not point back at the pump.
+pub fn pump_house(pump: (i32, i32, i32), wall_dir: (i32, i32), ramp_dir: (i32, i32)) -> Vec<Order> {
+    let (x, y, z) = pump;
+    let wall = (x + wall_dir.0, y + wall_dir.1, z);
+    let ramp = (wall.0 + ramp_dir.0, wall.1 + ramp_dir.1, z);
+    let order = |wave, step, at| Order { wave, step, at };
+    vec![
+        order(0, Step::Wall, wall),
+        order(0, Step::Ramp, ramp),
+        order(1, Step::Floor, (wall.0, wall.1, z + 1)),
+        order(2, Step::Cistern, (wall.0, wall.1, z + 1)),
+        order(3, Step::ScrewPump, pump),
+    ]
 }
 
 /// A run of `n` 3 by 3 bedrooms along a corridor at row `c`, on its north or
@@ -1151,5 +1206,198 @@ mod tests {
             assert!(zs.contains(&BAND_BOTTOM) || core == CORE_A, "{core:?}");
             assert!(zs.contains(&-6), "{core:?}");
         }
+    }
+
+    #[test]
+    fn the_pump_house_builds_the_cistern_over_the_wall_before_the_pump() {
+        let orders = pump_house((10, 20, 5), (0, 1), (1, 0));
+        let at = |step| orders.iter().find(|o| o.step == step).copied().unwrap();
+        assert_eq!(at(Step::Wall).at, (10, 21, 5));
+        assert_eq!(at(Step::Ramp).at, (11, 21, 5));
+        assert_eq!(at(Step::Floor).at, (10, 21, 6));
+        assert_eq!(at(Step::Cistern).at, (10, 21, 6));
+        assert_eq!(at(Step::ScrewPump).at, (10, 20, 5));
+        assert!(at(Step::Wall).wave < at(Step::Floor).wave);
+        assert!(at(Step::Floor).wave < at(Step::Cistern).wave);
+        assert!(at(Step::Cistern).wave < at(Step::ScrewPump).wave);
+        assert_eq!(at(Step::Ramp).wave, at(Step::Wall).wave);
+    }
+
+    #[test]
+    fn only_the_well_court_needs_water_in_reach() {
+        let wet: Vec<_> = plan()
+            .iter()
+            .flat_map(|p| p.parts.iter())
+            .filter(|p| p.wet)
+            .map(|p| p.name.clone())
+            .collect();
+        assert_eq!(wet.len(), 1, "{wet:?}");
+    }
+
+    #[test]
+    fn the_pump_house_follows_the_directions_given() {
+        let o = pump_house((10, 20, 5), (1, 0), (0, 1));
+        assert_eq!(o[0].at, (11, 20, 5));
+        assert_eq!(o[1].at, (11, 21, 5));
+        let o = pump_house((10, 20, 5), (0, -1), (-1, 0));
+        assert_eq!(o[0].at, (10, 19, 5));
+        assert_eq!(o[1].at, (9, 19, 5));
+    }
+
+    #[test]
+    fn furniture_stands_in_the_room_made_for_it() {
+        let want = |f: Furniture| -> &'static [Use] {
+            match f {
+                Furniture::Workshop(_) => &[Use::Workshop],
+                Furniture::OfferingPlace => &[Use::Temple],
+                Furniture::Bookcase => &[Use::Library],
+                Furniture::Table | Furniture::Chair => &[Use::Dining, Use::Library, Use::Guild],
+                Furniture::WeaponRack | Furniture::ArmorStand => &[Use::Armory],
+                Furniture::Well => &[Use::Water],
+                Furniture::Ballista => &[Use::Defence],
+                Furniture::Bed => &[Use::Dorm, Use::Barracks, Use::Bedroom, Use::Hospital],
+                _ => &[],
+            }
+        };
+        let mut seen = BTreeSet::new();
+        for part in plan().iter().flat_map(|p| p.parts.iter()) {
+            for (at, c) in part.cells() {
+                if let Some(f) = c.furniture {
+                    let u = part.uses.get(&at).copied();
+                    assert!(
+                        u.is_some_and(|u| want(f).contains(&u)),
+                        "{} {f:?} at {at:?} is in {u:?}",
+                        part.name
+                    );
+                    seen.insert(format!("{f:?}").split('(').next().unwrap().to_string());
+                }
+            }
+        }
+        assert!(seen.len() >= 9, "{}", seen.len());
+    }
+
+    #[test]
+    fn every_workshop_table_and_chair_has_its_own_floor_cell() {
+        for part in plan().iter().flat_map(|p| p.parts.iter()) {
+            let mut at = BTreeSet::new();
+            for (p, c) in part.cells() {
+                if c.furniture.is_some() {
+                    assert!(at.insert(p), "{} doubles up at {p:?}", part.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_yard_holds_its_ballistas_inside_the_wall_and_the_gate_faces_south() {
+        let (lo, hi) = YARD;
+        let plan = plan();
+        let mut ballistas = BTreeSet::new();
+        let mut gate = BTreeSet::new();
+        let mut cut = BTreeMap::new();
+        for part in &plan[1].parts {
+            for (p, c) in part.cells() {
+                if c.furniture == Some(Furniture::Ballista) {
+                    ballistas.insert((p.0, p.1, p.2));
+                }
+                if c.door {
+                    gate.insert(p);
+                }
+                if part.uses.get(&p) == Some(&Use::Cut) {
+                    cut.insert(p, c.dig);
+                }
+            }
+        }
+        let expect = BTreeSet::from([
+            (lo + 2, lo + 2, 0),
+            (hi - 2, lo + 2, 0),
+            (lo + 2, hi - 2, 0),
+            (hi - 2, hi - 2, 0),
+            (CENTRE.0 - 2, hi - 2, 0),
+            (CENTRE.0 + 3, hi - 2, 0),
+        ]);
+        assert_eq!(ballistas, expect);
+        assert_eq!(
+            gate,
+            BTreeSet::from([(CENTRE.0, hi, 0), (CENTRE.0 + 1, hi, 0)])
+        );
+        for (p, dig) in cut {
+            let want = if p.2 == 0 {
+                DigKind::Floor
+            } else {
+                DigKind::Channel
+            };
+            assert_eq!(dig, Some(want), "{p:?}");
+        }
+        let lever = plan[1].extras.iter().find_map(|e| match e {
+            Extra::Mech {
+                kind: MechKind::Lever,
+                ..
+            } => Some(e.area(Pos::new(0, 0, 0))),
+            _ => None,
+        });
+        let lever = lever.expect("a lever");
+        assert_eq!(lever.positions().count(), 1);
+        let trap = plan[1].extras.iter().find_map(|e| match e {
+            Extra::Mech {
+                kind: MechKind::Trap,
+                ..
+            } => Some(e.area(Pos::new(0, 0, 0))),
+            _ => None,
+        });
+        assert_eq!(trap.expect("a trap").positions().count(), 12);
+    }
+
+    #[test]
+    fn bedroom_doors_face_the_corridor_and_the_yard_extras_sit_where_set() {
+        let mut runs = 0;
+        for part in plan()
+            .iter()
+            .flat_map(|p| p.parts.iter())
+            .filter(|p| p.name.starts_with("Bedrooms "))
+        {
+            let c: i32 = part
+                .name
+                .split("corridor ")
+                .nth(1)
+                .and_then(|r| r.split(',').next())
+                .and_then(|n| n.parse().ok())
+                .expect("a corridor row");
+            let south = part.name.contains("south");
+            assert!(south || part.name.contains("north"), "{}", part.name);
+            for (at, cell) in part.cells() {
+                if cell.door {
+                    assert_eq!(at.1, if south { c + 1 } else { c - 1 }, "{}", part.name);
+                    runs += 1;
+                }
+                if cell.furniture == Some(Furniture::Bed) {
+                    assert_eq!(at.1, if south { c + 3 } else { c - 3 }, "{}", part.name);
+                }
+            }
+        }
+        assert_eq!(runs, 48);
+        let o = Pos::new(0, 0, 0);
+        let hi = YARD.1;
+        let areas: Vec<_> = plan()[1]
+            .extras
+            .iter()
+            .map(|e| {
+                let a = e.area(o);
+                (a.min(), a.max())
+            })
+            .collect();
+        assert_eq!(
+            areas,
+            [
+                (
+                    Pos::new(CENTRE.0 - 2, hi + 2, 0),
+                    Pos::new(CENTRE.0 + 3, hi + 3, 0)
+                ),
+                (
+                    Pos::new(CENTRE.0 + 4, hi - 1, 0),
+                    Pos::new(CENTRE.0 + 4, hi - 1, 0)
+                )
+            ]
+        );
     }
 }
