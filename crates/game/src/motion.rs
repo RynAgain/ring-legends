@@ -62,12 +62,24 @@ impl Glide {
         };
     }
 
-    fn progress(&self, now: f32) -> f32 {
+    /// How far through the step, from 0 to 1. A creature that has arrived
+    /// or never moved is at 1.
+    pub fn progress(&self, now: f32) -> f32 {
         ((now - self.start) / self.ticks).clamp(0.0, 1.0)
     }
 
     pub fn at(&self, now: f32) -> Vec2 {
         self.from.lerp(self.to, self.progress(now))
+    }
+
+    /// Whether a step is under way, so the sprite is walking.
+    pub fn moving(&self, now: f32) -> bool {
+        self.from != self.to && self.progress(now) < 1.0
+    }
+
+    /// The tile the step ends on.
+    pub fn tile(&self) -> Pos {
+        self.tile
     }
 
     /// Where to draw the sprite: the glide plus a bob while it walks.
@@ -98,6 +110,25 @@ impl Who {
     }
     pub fn monster(id: u32) -> Who {
         Who(3, id)
+    }
+
+    #[cfg(test)]
+    pub fn citizen_for_tests(index: u32) -> Who {
+        Who(0, index)
+    }
+
+    /// The creature's index among its kind.
+    pub fn index(self) -> u32 {
+        self.1
+    }
+
+    /// A number that differs from one creature to the next, to put their
+    /// animations out of step: neighbours do not move as one.
+    pub fn seed(self) -> u32 {
+        let mut h = (u32::from(self.0) << 28) ^ self.1.wrapping_mul(0x9E37_79B1);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x85EB_CA6B);
+        h ^ (h >> 13)
     }
 }
 

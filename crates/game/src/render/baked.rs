@@ -13,7 +13,7 @@ use super::pixel::{
 };
 use super::{
     Around, Art, CitizenLook, Decor, Ghost, Goods, ItemLook, Mark, MechLook, MonsterLook,
-    PlantLook, PlotLook, Rgb, TreeLook, shore_banks,
+    PlantLook, PlotLook, Pose, Rgb, TreeLook, citizen_frames, shore_banks,
 };
 use sim::{
     Furniture, Map, MaterialId, Piece, Pos, Shape, Species, Tile, Weather, ZoneKind, material,
@@ -297,6 +297,10 @@ impl Art for Baked {
 
     fn citizen(&self, look: CitizenLook) -> Vec<u8> {
         citizen_sprite(look)
+    }
+
+    fn citizen_frames(&self, look: CitizenLook, pose: Pose) -> Vec<Vec<u8>> {
+        citizen_frames(look, pose)
     }
 
     fn animal(&self, species: Species, tame: bool) -> Vec<u8> {

@@ -1,5 +1,6 @@
 mod action;
 mod alerts;
+mod anim;
 mod app_icon;
 mod arena;
 mod binds;
@@ -2022,6 +2023,7 @@ mod tests {
             raiders: HashMap::new(),
             animals: Vec::new(),
             monsters: HashMap::new(),
+            layouts: default(),
         })
         .insert_resource(sim)
         .insert_resource(view)

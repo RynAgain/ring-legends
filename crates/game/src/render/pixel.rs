@@ -1909,12 +1909,9 @@ fn sprite(
     out
 }
 
-pub fn citizen_sprite(look: CitizenLook) -> Vec<u8> {
-    let (art, origin): (&[&str], _) = match look.stage {
-        LifeStage::Baby => (&BABY, (10, 12)),
-        LifeStage::Child => (&CHILD, (8, 10)),
-        LifeStage::Adult | LifeStage::Elder => (&CITIZEN, (0, 0)),
-    };
+/// The colours a citizen is painted in, and the tunic colour that stands
+/// in for any other character.
+pub(super) fn citizen_palette(look: CitizenLook) -> (Vec<(char, Rgb)>, Rgb) {
     let (skin, hair) = match look.folk {
         Folk::Men => ([232, 186, 150], [92, 58, 34]),
         Folk::Dwarf => ([213, 156, 117], [131, 61, 39]),
@@ -1943,28 +1940,34 @@ pub fn citizen_sprite(look: CitizenLook) -> Vec<u8> {
         (_, Outfit::Plate) => [143, 164, 182],
     };
     let outline = [24, 20, 26];
-    let mut out = sprite(
-        art,
-        SPRITE,
-        origin,
-        &[
-            ('o', outline),
-            ('h', hair),
-            ('H', mix(hair, [255; 3], 0.27)),
-            ('s', skin),
-            ('S', scale(skin, 0.81)),
-            ('e', [30, 24, 24]),
-            ('t', tunic),
-            ('T', mix(tunic, [255; 3], 0.3)),
-            ('d', scale(tunic, 0.62)),
-            ('l', [70, 48, 32]),
-            ('k', [200, 170, 80]),
-            ('p', [64, 60, 70]),
-            ('P', [92, 88, 100]),
-            ('b', [70, 48, 32]),
-        ],
-        tunic,
-    );
+    let palette = vec![
+        ('o', outline),
+        ('h', hair),
+        ('H', mix(hair, [255; 3], 0.27)),
+        ('s', skin),
+        ('S', scale(skin, 0.81)),
+        ('e', [30, 24, 24]),
+        ('t', tunic),
+        ('T', mix(tunic, [255; 3], 0.3)),
+        ('d', scale(tunic, 0.62)),
+        ('l', [70, 48, 32]),
+        ('k', [200, 170, 80]),
+        ('p', [64, 60, 70]),
+        ('P', [92, 88, 100]),
+        ('b', [70, 48, 32]),
+    ];
+    (palette, tunic)
+}
+
+pub fn citizen_sprite(look: CitizenLook) -> Vec<u8> {
+    let (art, origin): (&[&str], _) = match look.stage {
+        LifeStage::Baby => (&BABY, (10, 12)),
+        LifeStage::Child => (&CHILD, (8, 10)),
+        LifeStage::Adult | LifeStage::Elder => (&CITIZEN, (0, 0)),
+    };
+    let (palette, tunic) = citizen_palette(look);
+    let (skin, hair, outline) = (palette[3].1, palette[1].1, palette[0].1);
+    let mut out = sprite(art, SPRITE, origin, &palette, tunic);
     if look.stage == LifeStage::Baby {
         return out;
     }
@@ -2085,13 +2088,8 @@ pub fn citizen_sprite(look: CitizenLook) -> Vec<u8> {
     if adult {
         dress_citizen(look.outfit, &mut paint);
     }
-    let (width, height) = match look.folk {
-        Folk::Dwarf => (34, 28),
-        Folk::Elf => (30, 34),
-        Folk::HalfElf => (30, 32),
-        Folk::Orc => (36, 34),
-        Folk::Goblin => (33, 24),
-        _ => return out,
+    let Some((width, height)) = folk_fit(look.folk) else {
+        return out;
     };
     resize_citizen(&out, width, height)
 }
@@ -2182,6 +2180,18 @@ fn dress_citizen(outfit: Outfit, paint: &mut impl FnMut(usize, usize, Rgb)) {
 }
 
 /// Reshape the common sprite while keeping its feet aligned with the tile.
+/// The size a folk's body is stretched to on its sprite, if it is.
+pub(super) fn folk_fit(folk: Folk) -> Option<(usize, usize)> {
+    match folk {
+        Folk::Dwarf => Some((34, 28)),
+        Folk::Elf => Some((30, 34)),
+        Folk::HalfElf => Some((30, 32)),
+        Folk::Orc => Some((36, 34)),
+        Folk::Goblin => Some((33, 24)),
+        _ => None,
+    }
+}
+
 fn resize_citizen(src: &[u8], width: usize, height: usize) -> Vec<u8> {
     let mut out = vec![0; SPRITE * SPRITE * 4];
     for y in 0..height {

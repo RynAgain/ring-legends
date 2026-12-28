@@ -173,6 +173,7 @@ pub(crate) fn party_centre(spots: &[Pos], level: Pos) -> Pos {
 pub(crate) fn setup(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
+    mut atlases: ResMut<Assets<TextureAtlasLayout>>,
     sim: Res<Sim>,
     first: Option<Res<crate::founding::FirstRun>>,
 ) {
@@ -239,12 +240,34 @@ pub(crate) fn setup(
     commands.insert_resource(OverlayArt { tint, drawn: None });
     let citizens = CitizenLook::colony_variants()
         .map(|look| {
+            let frames = render::Pose::strip_len(look.stage);
             (
                 look,
-                sprite_image(&mut images, art.sprite_px(), art.citizen(look)),
+                sprite_strip(
+                    &mut images,
+                    art.sprite_px(),
+                    frames,
+                    render::citizen_strip(&*art, look),
+                ),
             )
         })
         .collect();
+    let side = art.sprite_px() as u32;
+    let layouts = FrameLayouts(
+        [
+            LifeStage::Baby,
+            LifeStage::Child,
+            LifeStage::Adult,
+            LifeStage::Elder,
+        ]
+        .into_iter()
+        .map(|stage| {
+            let frames = render::Pose::strip_len(stage) as u32;
+            let layout = TextureAtlasLayout::from_grid(UVec2::splat(side), frames, 1, None, None);
+            (stage, atlases.add(layout))
+        })
+        .collect(),
+    );
     let raiders = sim::Folk::ALL
         .into_iter()
         .flat_map(|folk| {
@@ -280,6 +303,7 @@ pub(crate) fn setup(
         raiders,
         animals,
         monsters,
+        layouts,
     });
     commands.insert_resource(MapArt {
         art,

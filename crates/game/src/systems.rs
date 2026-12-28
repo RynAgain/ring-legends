@@ -93,6 +93,22 @@ pub(crate) struct Looks {
     /// Indexed by species, then tame.
     pub(crate) animals: Vec<[Handle<Image>; 2]>,
     pub(crate) monsters: HashMap<render::MonsterLook, Handle<Image>>,
+    /// How a citizen's strip of frames is cut up, by stage.
+    pub(crate) layouts: FrameLayouts,
+}
+
+/// One layout of the strip for each stage of life: `Pose::strip_len`
+/// frames side by side.
+#[derive(Default)]
+pub(crate) struct FrameLayouts(pub(crate) Vec<(LifeStage, Handle<TextureAtlasLayout>)>);
+
+impl FrameLayouts {
+    pub(crate) fn of(&self, stage: LifeStage) -> Option<Handle<TextureAtlasLayout>> {
+        self.0
+            .iter()
+            .find(|(s, _)| *s == stage)
+            .map(|(_, l)| l.clone())
+    }
 }
 
 impl Looks {
@@ -148,10 +164,20 @@ pub(crate) fn sprite_image(
     side: usize,
     rgba: Vec<u8>,
 ) -> Handle<Image> {
+    sprite_strip(images, side, 1, rgba)
+}
+
+/// `frames` images of `side` square, side by side in one.
+pub(crate) fn sprite_strip(
+    images: &mut Assets<Image>,
+    side: usize,
+    frames: usize,
+    rgba: Vec<u8>,
+) -> Handle<Image> {
     let side = side as u32;
     let mut image = Image::new(
         Extent3d {
-            width: side,
+            width: side * frames as u32,
             height: side,
             depth_or_array_layers: 1,
         },
@@ -951,6 +977,20 @@ pub(crate) fn visible_on(z: i32, view: &View) -> Visibility {
     }
 }
 
+/// Cuts the sprite to frame `index` of its look's strip.
+fn show_frame(sprite: &mut Sprite, looks: &Looks, stage: LifeStage, index: usize) {
+    let Some(layout) = looks.layouts.of(stage) else {
+        return;
+    };
+    let same = sprite
+        .texture_atlas
+        .as_ref()
+        .is_some_and(|a| a.index == index && a.layout == layout);
+    if !same {
+        sprite.texture_atlas = Some(TextureAtlas { layout, index });
+    }
+}
+
 #[allow(clippy::type_complexity)]
 pub(crate) fn sync_citizens(
     mut commands: Commands,
@@ -965,6 +1005,7 @@ pub(crate) fn sync_citizens(
             &mut Sprite,
             &mut Transform,
             &mut Visibility,
+            &mut anim::Flinch,
         ),
         Without<SelectMarker>,
     >,
@@ -973,6 +1014,10 @@ pub(crate) fn sync_citizens(
     let world = &sim.world;
     let size = world.map().size();
     let now = sim_time(&sim);
+    let clock = anim::Clock {
+        now,
+        ticks_per_sec: if sim.paused { 0.0 } else { SPEEDS[sim.speed] },
+    };
     let mut glides = BTreeMap::new();
     let crowd = Crowd::of(world);
     let depth = Depth::new(size);
@@ -999,18 +1044,18 @@ pub(crate) fn sync_citizens(
                     .copied()
                     .unwrap_or_else(|| Glide::standing(at, spot(at, carrying)));
                 let offset = Vec2::new(if carrier.facing_left { -7.0 } else { 7.0 }, 0.0);
-                let held = carrier.drawn(now);
+                let held = carrier.at(now);
                 let z = depth.above(depth.of(held.y, Who::citizen(carrying)));
                 return ((held + offset).extend(z), carrier.facing_left, at.z);
             }
-            let drawn = glide.drawn(now) - Vec2::Y * 7.0;
+            let drawn = glide.at(now) - Vec2::Y * 7.0;
             return (
                 drawn.extend(depth.of(drawn.y, Who::citizen(id))),
                 glide.facing_left,
                 p,
             );
         }
-        let drawn = glide.drawn(now);
+        let drawn = glide.at(now);
         (
             drawn.extend(depth.of(drawn.y, Who::citizen(id))),
             glide.facing_left,
@@ -1018,7 +1063,7 @@ pub(crate) fn sync_citizens(
         )
     };
     let mut selected = None;
-    for (_, id, glide, mut sprite, mut transform, mut visibility) in &mut sprites {
+    for (_, id, glide, mut sprite, mut transform, mut visibility, mut flinch) in &mut sprites {
         let Some(c) = world.citizens().get(id.0) else {
             continue;
         };
@@ -1027,6 +1072,21 @@ pub(crate) fn sync_citizens(
         let image = &looks.citizens[&look];
         if sprite.image != *image {
             sprite.image = image.clone();
+        }
+        show_frame(
+            &mut sprite,
+            &looks,
+            look.stage,
+            anim::strip_index(world, id.0, look.stage, &glide, clock),
+        );
+        let hit = flinch.flashing(c.body.harm(), clock);
+        let tint = if hit {
+            Color::srgb(1.0, 0.55, 0.55)
+        } else {
+            Color::WHITE
+        };
+        if sprite.color != tint {
+            sprite.color = tint;
         }
         transform.translation = at;
         sprite.flip_x = facing_left;
@@ -1046,12 +1106,19 @@ pub(crate) fn sync_citizens(
             let (at, facing_left, z) = pose(id, c.pos.z, look.stage, glide);
             let mut sprite = creature(looks.citizens[&look].clone(), 1.0);
             sprite.flip_x = facing_left;
+            show_frame(
+                &mut sprite,
+                &looks,
+                look.stage,
+                anim::strip_index(world, id, look.stage, &glide, clock),
+            );
             commands.spawn((
                 sprite,
                 Transform::from_translation(at),
                 visible_on(z, &view),
                 glide,
                 CitizenSprite(id),
+                anim::Flinch::new(c.body.harm()),
             ));
         }
     }

@@ -4,11 +4,13 @@
 
 mod baked;
 mod flora;
+mod frames;
 pub(crate) mod icons;
 mod item_art;
 mod pixel;
 
 pub use baked::Baked;
+pub use frames::{Pose, citizen_frames, citizen_strip};
 pub use pixel::{BED_GHOST, MonsterLook, dig_color, piece_color, zone_color};
 use sim::{
     CHUNK, CropKind, DigKind, Furniture, ItemKind, LifeStage, Map, MaterialId, Piece, Pos,
@@ -27,6 +29,11 @@ pub trait Art: Send + Sync {
     fn sprite_px(&self) -> usize;
     /// RGBA pixels, `sprite_px` square, transparent around the figure.
     fn citizen(&self, look: CitizenLook) -> Vec<u8>;
+    /// The frames of one pose of a citizen, each as large as a `citizen`
+    /// image. An art without animation shows its one image throughout.
+    fn citizen_frames(&self, look: CitizenLook, pose: Pose) -> Vec<Vec<u8>> {
+        vec![self.citizen(look); pose.frames()]
+    }
     fn animal(&self, species: Species, tame: bool) -> Vec<u8>;
     fn monster(&self, look: MonsterLook) -> Vec<u8>;
 }
