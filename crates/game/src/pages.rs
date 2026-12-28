@@ -384,6 +384,7 @@ fn engine_page(world: &World, at: Pos) -> Vec<PanelLine> {
     ];
     if e.kind == sim::EngineKind::Ballista {
         let side = ["east", "west", "south", "north"][usize::from(e.facing % 4)];
+        lines.push((None, format!("Bolts: {} of {}", e.ammo, sim::BALLISTA_AMMO)));
         lines.push(edit(EngineEdit::Turn, format!("Facing: {side}")));
     }
     lines.push(edit(

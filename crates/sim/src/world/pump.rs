@@ -15,7 +15,7 @@
 
 use std::collections::BTreeMap;
 
-use super::engines::Crew;
+use super::engines::{Crew, CrewRole};
 use super::{CitizenId, Furniture, World};
 use crate::{Labors, LifeStage, Pos, Shape, material};
 
@@ -320,6 +320,7 @@ impl World {
             return;
         };
         let job = Crew {
+            role: CrewRole::Operator,
             engine: at,
             from: at,
             carrying: true,

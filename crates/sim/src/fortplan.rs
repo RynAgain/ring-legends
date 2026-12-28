@@ -939,8 +939,9 @@ fn full() -> Phase {
     ];
     parts.extend(level.parts("-9"));
     parts.push(part("Deep ballistas", 0, |d| {
-        for x in [COLS[0], COLS[3] + 6] {
-            d.at(x, CORRIDORS[1], z, Use::Defence);
+        // a ballista is 3 by 3: each gets a small hall off a corridor end
+        for x in [COLS[0] - 2, COLS[3] + 8] {
+            d.dig(x - 1, CORRIDORS[1] - 1, z, 3, 3, Use::Defence);
             d.piece(x, CORRIDORS[1], z, Furniture::Ballista);
         }
     }));
@@ -1274,6 +1275,39 @@ mod tests {
             }
         }
         assert!(seen.len() >= 9, "{}", seen.len());
+    }
+
+    #[test]
+    fn every_ballista_has_its_three_by_three_clear_and_open_ground() {
+        let mut seen = 0;
+        for part in plan().iter().flat_map(|p| p.parts.iter()) {
+            let cells: BTreeMap<_, _> = part.cells().collect();
+            for (&at, c) in &cells {
+                if c.furniture != Some(Furniture::Ballista) {
+                    continue;
+                }
+                seen += 1;
+                for q in Furniture::Ballista.footprint(Pos::new(at.0, at.1, at.2)) {
+                    let other = cells.get(&(q.x, q.y, q.z));
+                    assert!(
+                        other.is_none_or(
+                            |o| !o.wall && (o.furniture.is_none() || (q.x, q.y, q.z) == at)
+                        ),
+                        "{} ballista at {at:?} is blocked at {q:?}",
+                        part.name
+                    );
+                    if at.2 < 0 {
+                        assert!(
+                            other.is_some_and(|o| o.dig.is_some()),
+                            "{} ballista at {at:?} has no floor at {q:?}",
+                            part.name
+                        );
+                    }
+                    assert!((0..SIZE).contains(&q.x) && (0..SIZE).contains(&q.y));
+                }
+            }
+        }
+        assert_eq!(seen, 8);
     }
 
     #[test]

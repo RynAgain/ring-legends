@@ -921,8 +921,8 @@ impl World {
     pub(super) fn planned_bench_over(&self, p: Pos) -> Option<Pos> {
         self.tiles_near(p).into_iter().find(|a| {
             self.sites.get(a).is_some_and(|s| {
-                matches!(s.piece, crate::Piece::Furniture(Furniture::Workshop(kind))
-                    if kind.footprint(*a).contains(&p))
+                matches!(s.piece, crate::Piece::Furniture(f @ (Furniture::Workshop(_) | Furniture::Ballista))
+                    if f.footprint(*a).contains(&p))
             })
         })
     }
@@ -937,10 +937,11 @@ impl World {
         near
     }
 
-    /// Whether the tiles of a `kind` bench around its work tile `at`
-    /// (not `at` itself) are bare floor with nothing planned on them.
-    pub(super) fn bench_room_around(&self, at: Pos, kind: WorkshopKind) -> bool {
-        kind.footprint(at)
+    /// Whether the tiles of `piece` around its middle tile `at` (not `at`
+    /// itself) are bare floor with nothing planned on them.
+    pub(super) fn room_around(&self, at: Pos, piece: Furniture) -> bool {
+        piece
+            .footprint(at)
             .into_iter()
             .filter(|&q| q != at)
             .all(|q| self.bench_tile_misfit(at, q).is_none())
@@ -950,7 +951,13 @@ impl World {
     /// the first tile of its footprint that is not bare floor. `None`
     /// when it fits.
     pub fn bench_misfit(&self, at: Pos, kind: WorkshopKind) -> Option<&'static str> {
-        kind.footprint(at)
+        self.piece_misfit(at, Furniture::Workshop(kind))
+    }
+
+    /// As [`World::bench_misfit`], for any piece that covers more than a tile.
+    pub fn piece_misfit(&self, at: Pos, piece: Furniture) -> Option<&'static str> {
+        piece
+            .footprint(at)
             .into_iter()
             .find_map(|q| self.bench_tile_misfit(at, q))
     }
@@ -2108,7 +2115,7 @@ impl World {
             let kind = match piece {
                 Furniture::Workshop(kind) => Some(*kind),
                 Furniture::Annex => {
-                    if self.workshop_at(p).is_none() {
+                    if self.workshop_at(p).is_none() && self.engine_at(p).is_none() {
                         return Err(p);
                     }
                     None

@@ -936,7 +936,7 @@ impl World {
         for (_, c) in self.citizens.iter() {
             let Some(k) = c.crew else { continue };
             if !k.carrying && k.item.is_none() {
-                expect.entry(k.from).or_default().0 += 1;
+                expect.entry(k.from).or_default().0 += super::engines::reserve_of(k.role);
             }
         }
         for (&p, pile) in &self.piles {

@@ -896,8 +896,8 @@ impl View {
             )
         ) {
             Some(hud::SitePage::Gate(at))
-        } else if world.engines().contains_key(&at) {
-            Some(hud::SitePage::Engine(at))
+        } else if let Some(engine) = world.engine_at(at) {
+            Some(hud::SitePage::Engine(engine))
         } else if world.power_info(at).is_some()
             || world.cistern_stored(at).is_some()
             || world.belt_info(at).is_some()

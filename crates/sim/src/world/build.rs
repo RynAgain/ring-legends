@@ -667,7 +667,9 @@ impl World {
             && !self.dug_floor_ordered(p, piece)
             && self.planned_bench_over(p).is_none()
             && match piece {
-                Piece::Furniture(Furniture::Workshop(kind)) => self.bench_room_around(p, kind),
+                Piece::Furniture(f @ (Furniture::Workshop(_) | Furniture::Ballista)) => {
+                    self.room_around(p, f)
+                }
                 _ => true,
             }
     }
@@ -1242,8 +1244,8 @@ impl World {
                     self.drop_site(build.site);
                     return;
                 }
-                if let Piece::Furniture(Furniture::Workshop(kind)) = piece
-                    && !self.bench_room_around(build.site, kind)
+                if let Piece::Furniture(f @ (Furniture::Workshop(_) | Furniture::Ballista)) = piece
+                    && !self.room_around(build.site, f)
                 {
                     self.drop_site(build.site);
                     return;
@@ -1519,7 +1521,7 @@ impl World {
         let m = tile.material();
         match tile.shape() {
             Shape::Floor if self.furniture.contains_key(&p) => {
-                let anchor = self.workshop_at(p).unwrap_or(p);
+                let anchor = self.anchor_at(p);
                 // A piece set up from an item gets that item back from
                 // drop_furniture, so only one made of parts drops them.
                 if !self.placed.contains_key(&anchor)

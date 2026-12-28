@@ -26,8 +26,8 @@ pub enum Furniture {
     /// A shrine where people leave offerings to their gods. See
     /// [`super::faith`].
     OfferingPlace,
-    /// A tile of a bench other than its work tile. See
-    /// [`WorkshopKind::footprint`].
+    /// A tile of a bench or a ballista other than its middle tile. See
+    /// [`Furniture::footprint`].
     Annex,
     /// Where a trade caravan waits. See [`super::trade`].
     Depot,
@@ -91,6 +91,18 @@ pub const WAREHOUSE_TILES: usize = 4;
 pub const BOOKCASE_CAPACITY: u16 = 10;
 
 impl Furniture {
+    /// Every tile the piece covers, `at` its middle tile. A bench covers
+    /// its [`WorkshopKind::footprint`] and a ballista the 3 by 3 around it.
+    pub fn footprint(self, at: Pos) -> Vec<Pos> {
+        match self {
+            Furniture::Workshop(kind) => kind.footprint(at),
+            Furniture::Ballista => (-1..=1)
+                .flat_map(|dy| (-1..=1).map(move |dx| at.offset(dx, dy, 0)))
+                .collect(),
+            _ => vec![at],
+        }
+    }
+
     /// Books the piece holds, 0 for pieces that are not shelves.
     pub fn book_capacity(self) -> u16 {
         match self {
@@ -334,7 +346,7 @@ impl World {
                 .is_some_and(|t| t.revealed() && t.shape() == Shape::Floor);
             let fits = fits && (piece != Furniture::Well || self.well_fits(at));
             let room = match piece {
-                Furniture::Workshop(kind) => self.bench_room_around(at, kind),
+                Furniture::Workshop(_) | Furniture::Ballista => self.room_around(at, piece),
                 _ => true,
             };
             let taken = self.furniture.contains_key(&at)
@@ -358,7 +370,7 @@ impl World {
     /// Removes furniture from a tile that is no longer plain floor.
     /// A bench goes whole, whichever of its tiles is hit.
     pub(super) fn drop_furniture(&mut self, at: Pos) {
-        let at = self.workshop_at(at).unwrap_or(at);
+        let at = self.anchor_at(at);
         self.drop_workshop(at);
         self.drop_bin(at);
         self.drop_engine(at);

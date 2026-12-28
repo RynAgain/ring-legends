@@ -164,7 +164,10 @@ fn creature_lines(world: &World, p: Pos) -> Option<Vec<Line>> {
 }
 
 fn building_lines(world: &World, p: Pos) -> Option<Vec<Line>> {
-    let at = world.workshop_at(p).unwrap_or(p);
+    let at = world
+        .workshop_at(p)
+        .or_else(|| world.engine_at(p))
+        .unwrap_or(p);
     let piece = *world.furniture().get(&at)?;
     let name = piece_name(Piece::Furniture(piece));
     if let Some(shop) = world.workshops().get(&at) {
@@ -339,7 +342,15 @@ pub(crate) fn footprint(world: &World, view: &View) -> Option<(Pos, Pos)> {
             let (hx, hy) = world.workshops().get(&at)?.kind.half_size();
             (at.offset(-hx, -hy, 0), at.offset(hx, hy, 0))
         }
-        Lever(p) | Piston(p) | Gate(p) | Sink(p) | Engine(p) | Power(p) | Farm(p) => one(p)?,
+        Engine(p) => {
+            let big = world.engines().get(&p)?.kind == sim::EngineKind::Ballista;
+            if big {
+                (p.offset(-1, -1, 0), p.offset(1, 1, 0))
+            } else {
+                one(p)?
+            }
+        }
+        Lever(p) | Piston(p) | Gate(p) | Sink(p) | Power(p) | Farm(p) => one(p)?,
         Bedroom(id) | Library(id) | Warehouse(id) | Zone(id) => zone(id)?,
         Book(_) => return None,
     };

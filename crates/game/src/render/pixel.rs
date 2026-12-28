@@ -253,6 +253,32 @@ fn bench_pixel(kind: WorkshopKind, px: i32, py: i32) -> Option<Rgb> {
     })
 }
 
+/// A ballista, drawn on the middle tile of its 3x3 footprint: a long
+/// stock down the middle, a bow across the front and a bolt laid on it,
+/// over the platform tiles around it.
+fn ballista_pixel(px: i32, py: i32) -> Option<Rgb> {
+    if !(1..=30).contains(&px) || !(1..=30).contains(&py) {
+        return None;
+    }
+    let stock = (14..=17).contains(&px) && (6..=28).contains(&py);
+    let bow = (3..=28).contains(&px) && (7..=9).contains(&py);
+    let string = (4..=27).contains(&px) && py == 11 && !(14..=17).contains(&px);
+    let bolt = (15..=16).contains(&px) && (2..=20).contains(&py);
+    Some(if bolt {
+        scale(BENCH_TOP, 1.3)
+    } else if stock {
+        BENCH_FRAME
+    } else if bow {
+        scale(BENCH_FRAME, 0.8)
+    } else if string {
+        scale(BENCH_TOP, 0.7)
+    } else if px == 1 || px == 30 || py == 1 || py == 30 {
+        scale(BENCH_FRAME, 0.7)
+    } else {
+        scale(BENCH_TOP, 0.9)
+    })
+}
+
 /// A chair at three quarters: a slatted back, the seat, and legs below.
 fn chair_pixel(px: i32, py: i32) -> Option<Rgb> {
     if !(9..=22).contains(&px) || !(5..=27).contains(&py) {
@@ -311,8 +337,8 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         | Furniture::WeaponRack
         | Furniture::ArmorStand
         | Furniture::ArcheryTarget
-        | Furniture::Ballista
         | Furniture::Catapult => table_pixel(px, py),
+        Furniture::Ballista => ballista_pixel(px, py),
         Furniture::Axle
         | Furniture::Gear
         | Furniture::WaterWheel

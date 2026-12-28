@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 
 use super::arms::{Effect, stat};
 use super::mechanism::{Arm, Held, Mech, MechKind, Trap};
-use super::{BodyPart, CitizenId, Crew, RaiderId, World, Wound};
+use super::{BodyPart, CitizenId, Crew, CrewRole, RaiderId, World, Wound};
 use crate::Happened;
 use crate::{Allegiance, Death, LifeStage, Pos, material};
 
@@ -353,6 +353,7 @@ impl World {
         let c = self.citizens.get_mut(cid).expect("live");
         c.path = path;
         c.crew = Some(Crew {
+            role: CrewRole::Operator,
             engine: at,
             from,
             carrying: false,

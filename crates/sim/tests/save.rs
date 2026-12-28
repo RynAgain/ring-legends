@@ -133,6 +133,33 @@ fn a_loaded_world_matches_the_saved_one_and_runs_on_identically() {
 }
 
 #[test]
+fn a_three_by_three_ballista_survives_a_save() {
+    let mut w = busy();
+    w.step();
+    let at = (3..SIDE - 3)
+        .flat_map(|y| (3..SIDE - 3).map(move |x| Pos::new(x, y, Z)))
+        .find(|&p| w.piece_misfit(p, Furniture::Ballista).is_none() && p.y > 16)
+        .expect("room for a ballista");
+    w.submit(Command::PlaceFurniture {
+        area: Area::single(at),
+        furniture: Furniture::Ballista,
+    });
+    run(&mut w, 600);
+    assert!(w.engines().contains_key(&at), "the ballista stands");
+    let tiles = Furniture::Ballista.footprint(at);
+    assert_eq!(tiles.len(), 9);
+    for t in tiles.iter().filter(|&&t| t != at) {
+        assert_eq!(w.furniture().get(t), Some(&Furniture::Annex), "{t:?}");
+        assert_eq!(w.engine_at(*t), Some(at));
+    }
+    let loaded = World::load_bytes(&w.save_bytes()).unwrap();
+    assert_eq!(loaded.engines().get(&at), w.engines().get(&at));
+    assert_eq!(loaded.engine_at(at.offset(1, 1, 0)), Some(at));
+    assert_eq!(loaded.state_hash(), w.state_hash());
+    loaded.check_invariants().unwrap();
+}
+
+#[test]
 fn orders_still_waiting_are_kept_in_a_save() {
     let mut w = busy();
     run(&mut w, 10);

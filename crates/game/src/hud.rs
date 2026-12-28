@@ -173,6 +173,10 @@ pub(crate) fn place_reason(world: &World, view: &View, p: Pos) -> Option<String>
         let why = world.bench_misfit(p, kind)?;
         return Some(format!("Workshop cannot go here: {why}"));
     }
+    if let Tool::Build(Piece::Furniture(Furniture::Ballista)) = view.tool {
+        let why = world.piece_misfit(p, Furniture::Ballista)?;
+        return Some(format!("Ballista cannot go here: {why}"));
+    }
     if view.tool != Tool::Stamp {
         return None;
     }

@@ -467,21 +467,18 @@ pub(super) fn plan_inputs(world: &World, out: &mut Vec<Proposal>) {
     }
 }
 
-/// Arrows, and ballista bolts if there is an engine, once a bow or an
-/// engine can use them.
+/// Arrows once a bow can use them. A ballista makes its own bolts from
+/// stocked wood, so it asks for none.
 fn plan_ammo(world: &World, out: &mut Vec<Proposal>) {
     let bows = world.items.iter().any(|(_, i)| i.kind == ItemKind::Bow)
         || world
             .citizens
             .iter()
             .any(|(_, c)| c.arms.worn.iter().any(|w| w.kind == ItemKind::Bow));
-    if !bows && world.engines.is_empty() {
+    if !bows {
         return;
     }
-    let mut kinds = vec![(ItemKind::Arrow, "arrows")];
-    if !world.engines.is_empty() {
-        kinds.push((ItemKind::BallistaBolt, "bolts"));
-    }
+    let kinds = [(ItemKind::Arrow, "arrows")];
     for (kind, name) in kinds {
         let have = world
             .items

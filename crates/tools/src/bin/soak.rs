@@ -91,6 +91,9 @@ struct Args {
     raids: bool,
     /// Sends one siege army at a walled-in colony.
     siege: bool,
+    /// Ballistas (up to 4, one a side, each facing out) the siege colony
+    /// stands inside its ring, with wood, and bolts for the old kind.
+    siege_ballistas: u32,
     /// Times the ticks that run the year's deeds, and sets the world.
     background: bool,
     world_size: u32,
@@ -241,6 +244,7 @@ fn base_args() -> Args {
         births: false,
         raids: false,
         siege: false,
+        siege_ballistas: 0,
         background: false,
         world_size: ATLAS_SIZES[2],
         mechanisms: false,
@@ -292,6 +296,7 @@ fn parse_args() -> Result<Args, String> {
                     .ok_or_else(bad)?
             }
             "--siege" => args.siege = value.parse().map_err(|_| bad())?,
+            "--siege-ballistas" => args.siege_ballistas = value.parse().map_err(|_| bad())?,
             "--raids" => args.raids = value.parse().map_err(|_| bad())?,
             "--mechanisms" => args.mechanisms = value.parse().map_err(|_| bad())?,
             "--machines" => args.machines = value.parse().map_err(|_| bad())?,
@@ -993,6 +998,82 @@ fn tall_fort(seed: u64, args: &Args) -> Result<(), String> {
 const RING_LOW: i32 = 26;
 const RING_HIGH: i32 = 37;
 
+/// Up to four ballistas inside the siege ring, one facing out from each
+/// side, with a stockpile of wood in the middle and a few bolts for the
+/// kind that shoots ready-made ones. Returns how many were ordered.
+fn siege_ballistas(world: &mut World, count: u32) -> u32 {
+    if count == 0 {
+        return 0;
+    }
+    let mid = (RING_LOW + RING_HIGH) / 2;
+    world.submit(Command::SetStockpile {
+        area: Area::new(
+            Pos::new(mid - 1, mid - 1, SURFACE),
+            Pos::new(mid + 2, mid + 2, SURFACE),
+        ),
+        on: true,
+    });
+    for i in 0..8 {
+        world.submit(Command::AddGoods {
+            at: Pos::new(mid - 1 + i % 4, mid - 1 + i / 4, SURFACE),
+            material: material::WOOD,
+            amount: 100,
+        });
+    }
+    for i in 0..24 {
+        world.submit(Command::AddItem {
+            at: Pos::new(mid - 1 + i % 4, mid + i / 4 % 4, SURFACE),
+            kind: sim::ItemKind::BallistaBolt,
+            material: material::WOOD,
+        });
+    }
+    let sides = [
+        (RING_HIGH - 2, mid, 0),
+        (RING_LOW + 2, mid, 1),
+        (mid, RING_HIGH - 2, 2),
+        (mid, RING_LOW + 2, 3),
+    ];
+    let n = count.min(4);
+    for &(x, y, turns) in sides.iter().take(n as usize) {
+        let at = Pos::new(x, y, SURFACE);
+        world.submit(Command::PlaceFurniture {
+            area: Area::single(at),
+            furniture: Furniture::Ballista,
+        });
+        for _ in 0..turns {
+            world.submit(Command::SetEngine {
+                at,
+                turn: true,
+                hold_fire: false,
+            });
+        }
+    }
+    n
+}
+
+/// Puts up to four ballistas five tiles from the first raider seen on the
+/// surface, one on each side of it, each facing it, so the raider stands on
+/// a line of fire; the crew and wood are the colony's.
+fn ambush(world: &mut World, at: Pos, count: u32) {
+    for &(dx, dy, turns) in [(-5, 0, 0), (5, 0, 1), (0, -5, 2), (0, 5, 3)]
+        .iter()
+        .take(count.min(4) as usize)
+    {
+        let spot = at.offset(dx, dy, 0);
+        world.submit(Command::PlaceFurniture {
+            area: Area::single(spot),
+            furniture: Furniture::Ballista,
+        });
+        for _ in 0..turns {
+            world.submit(Command::SetEngine {
+                at: spot,
+                turn: true,
+                hold_fire: false,
+            });
+        }
+    }
+}
+
 /// A colony walled in by a ring of stone on the surface, and one siege
 /// army sent at it from the biggest town that can field one.
 fn siege_fort(seed: u64, args: &Args) -> Result<(), String> {
@@ -1045,7 +1126,12 @@ fn siege_fort(seed: u64, args: &Args) -> Result<(), String> {
             });
         }
     }
+    let yard = siege_ballistas(&mut world, args.siege_ballistas);
     world.step();
+    println!(
+        "{seed:>4} siege: {} ballistas stand ({yard} ordered)",
+        world.engines().len()
+    );
     let towns = world.world_map().settlements.len() as sim::SettlementId;
     let mut near: Vec<sim::SettlementId> = (0..towns)
         .filter(|&t| world.world_map().days_away[usize::from(t)].is_some())
@@ -1060,6 +1146,8 @@ fn siege_fort(seed: u64, args: &Args) -> Result<(), String> {
         world.world_map().days_away[usize::from(from)]
     );
     let (mut ways, mut assaulted, mut left) = (Vec::new(), false, false);
+    let (mut shots, mut slain, mut ambushed) = (0, 0, false);
+    let mut log: Vec<String> = Vec::new();
     let mut last = (0, 0);
     let mut changed = 0;
     for tick in 0..args.ticks {
@@ -1068,8 +1156,32 @@ fn siege_fort(seed: u64, args: &Args) -> Result<(), String> {
             match e {
                 Event::SiegePlan { way, .. } => ways.push(*way),
                 Event::RaidLeft { .. } => left = true,
+                Event::RaiderSlain { .. } => slain += 1,
                 _ => {}
             }
+        }
+        if args.siege_ballistas > 0 && !ambushed {
+            let seen = world
+                .raiders()
+                .iter()
+                .map(|(_, r)| r.pos)
+                .find(|p| p.z == SURFACE);
+            if let Some(pos) = seen {
+                ambushed = true;
+                ambush(&mut world, pos, args.siege_ballistas);
+            }
+        }
+        let now: Vec<String> = world.combat_log().iter().cloned().collect();
+        if now != log {
+            let kept = (0..=log.len().min(now.len()))
+                .rev()
+                .find(|&k| log[log.len() - k..] == now[..k])
+                .unwrap_or(0);
+            shots += now[kept..]
+                .iter()
+                .filter(|l| l.starts_with("A ballista hits"))
+                .count();
+            log = now;
         }
         if let Some(b) = world.bands().first() {
             assaulted |= b.army.plan == sim::ArmyPlan::Assault;
@@ -1100,7 +1212,7 @@ fn siege_fort(seed: u64, args: &Args) -> Result<(), String> {
     }
     world.check_invariants().map_err(|v| format!("end: {v}"))?;
     println!(
-        "{seed:>4} siege: ways {ways:?}, assaulted {assaulted}, raid left {left}, {} citizens alive, {:016x}",
+        "{seed:>4} siege: ways {ways:?}, assaulted {assaulted}, raid left {left}, {} citizens alive, ballista hits {shots}, raiders slain {slain}, {:016x}",
         world.citizens().len(),
         world.state_hash()
     );
@@ -2094,7 +2206,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--tailor true] [--auto-fort true] [--cpu-time true] [--perf true] [--fort-plan true [--founders N] [--years N]] [--fort-stress true [--founders N] [--years N] [--depth N] [--bare true]] [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true [--siege-ballistas N]] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--tailor true] [--auto-fort true] [--cpu-time true] [--perf true] [--fort-plan true [--founders N] [--years N]] [--fort-stress true [--founders N] [--years N] [--depth N] [--bare true]] [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }

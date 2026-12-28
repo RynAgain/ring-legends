@@ -171,7 +171,8 @@ pub use diplomacy::{
 };
 pub use director::{Difficulty, LOG_CAP as DIRECTOR_LOG_CAP, SiegeDig};
 pub use engines::{
-    BALLISTA_RANGE, CATAPULT_MAX, CATAPULT_MIN, Crew, Engine, EngineKind, RELOAD_TICKS, SCATTER,
+    BALLISTA_AMMO, BALLISTA_RANGE, CATAPULT_MAX, CATAPULT_MIN, Crew, CrewRole, Engine, EngineKind,
+    RELOAD_TICKS, SCATTER,
 };
 pub use engrave::{Engrave, Engraving};
 pub use faith::{FORSAKEN_AFTER, Faith, PRAY_EVERY, PRAY_TICKS, Pray};
@@ -3177,6 +3178,7 @@ impl World {
                     | u64::from(e.facing) << 8
                     | u64::from(e.hold_fire) << 16
                     | u64::from(e.loaded) << 17
+                    | u64::from(e.ammo) << 18
                     | u64::from(e.reload) << 32,
             );
         }
@@ -3306,7 +3308,7 @@ impl World {
             if let Some(k) = c.crew {
                 h.pos(k.engine);
                 h.pos(k.from);
-                h.write(u64::from(k.carrying) | u64::from(k.idle) << 8);
+                h.write(u64::from(k.carrying) | u64::from(k.idle) << 8 | (k.role as u64) << 40);
             }
             if let Some(r) = c.reading {
                 h.pos(r.at);

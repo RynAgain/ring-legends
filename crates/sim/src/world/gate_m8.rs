@@ -479,6 +479,7 @@ mod traps2 {
         mech(&mut w, on, MechKind::StoneFallTrap);
         let cid = w.citizens.iter().next().unwrap().0;
         w.citizens.get_mut(cid).unwrap().crew = Some(super::super::engines::Crew {
+            role: super::super::engines::CrewRole::Operator,
             engine: on,
             from: on,
             carrying: true,

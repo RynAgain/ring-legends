@@ -825,10 +825,10 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         world.furniture().iter().map(|(&p, &f)| (p, f)),
         world.sites().iter().flat_map(|(&p, s)| {
             let mut tiles = vec![(p, s.piece)];
-            if let Piece::Furniture(Furniture::Workshop(kind)) = s.piece {
+            if let Piece::Furniture(f @ (Furniture::Workshop(_) | Furniture::Ballista)) = s.piece {
                 let annex = Piece::Furniture(Furniture::Annex);
                 tiles.extend(
-                    kind.footprint(p)
+                    f.footprint(p)
                         .into_iter()
                         .filter(|&q| q != p)
                         .map(|q| (q, annex)),
@@ -1476,6 +1476,9 @@ pub(crate) fn markers(
                 Tool::Build(Piece::Furniture(Furniture::Workshop(kind))) => {
                     let (hx, hy) = kind.half_size();
                     Some((p.offset(-hx, -hy, 0), p.offset(hx, hy, 0)))
+                }
+                Tool::Build(Piece::Furniture(Furniture::Ballista)) => {
+                    Some((p.offset(-1, -1, 0), p.offset(1, 1, 0)))
                 }
                 _ => None,
             },

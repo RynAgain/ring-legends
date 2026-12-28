@@ -520,3 +520,49 @@ fn a_workshop_made_of_parts_gives_its_parts_back() {
     assert_eq!(on_ground(&w, material::METAL), 3);
     assert_eq!(on_ground(&w, material::STONE), 4);
 }
+
+#[test]
+fn a_ballista_is_built_over_three_by_three_and_comes_down_from_any_tile() {
+    let mut w = room(1, 0);
+    goods(&mut w, Pos::new(6, 4, 5), material::WOOD, 6);
+    goods(&mut w, Pos::new(7, 4, 5), material::METAL, 2);
+    w.submit(Command::PlanFurniture {
+        area: Area::single(SITE),
+        furniture: Furniture::Ballista,
+    });
+    run(&mut w, 4_000, |w| w.engines().contains_key(&SITE));
+    assert!(w.engines().contains_key(&SITE), "the ballista is built");
+    let tiles = Furniture::Ballista.footprint(SITE);
+    assert_eq!(tiles.len(), 9);
+    for t in &tiles {
+        assert_eq!(w.engine_at(*t), Some(SITE), "{t:?}");
+        assert!(w.furniture().contains_key(t), "{t:?}");
+    }
+    assert_eq!(w.furniture()[&SITE], Furniture::Ballista);
+    assert_eq!(w.furniture().len(), 9);
+    assert_eq!(on_ground(&w, material::WOOD), 0);
+    assert_eq!(on_ground(&w, material::METAL), 0);
+
+    let corner = SITE.offset(1, 1, 0);
+    deconstruct(&mut w, corner);
+    run(&mut w, 3_000, |w| w.engines().is_empty());
+    assert!(w.engines().is_empty(), "the ballista is still up");
+    assert!(w.furniture().is_empty(), "annex tiles are left behind");
+    assert_eq!(on_ground(&w, material::WOOD), 6);
+    assert_eq!(on_ground(&w, material::METAL), 2);
+    w.check_invariants().unwrap();
+}
+
+#[test]
+fn a_ballista_is_not_planned_where_its_footprint_does_not_fit() {
+    let mut w = room(1, 0);
+    let edge = Pos::new(0, 2, 5);
+    assert!(w.piece_misfit(edge, Furniture::Ballista).is_some());
+    assert!(w.piece_misfit(SITE, Furniture::Ballista).is_none());
+    w.submit(Command::PlanFurniture {
+        area: Area::single(edge),
+        furniture: Furniture::Ballista,
+    });
+    w.step();
+    assert!(w.sites().is_empty(), "wall in the way of a corner");
+}
