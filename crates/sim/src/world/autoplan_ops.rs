@@ -1066,8 +1066,18 @@ mod tests {
             None,
         );
         w.placed.insert(Pos::new(20, 20, Z), set_up);
+        w.make_item(
+            Pos::new(22, 20, Z),
+            ItemKind::Chair,
+            crate::material::WOOD,
+            0,
+            None,
+        );
         w.make_site_items(Area::new(table, table.offset(2, 2, 0)), false);
-        assert_eq!(w.workshops[&bench].orders, 1, "a placed table is not free");
+        assert_eq!(
+            w.workshops[&bench].orders, 1,
+            "a placed table is not free, and a loose chair is no table"
+        );
     }
 
     #[test]
