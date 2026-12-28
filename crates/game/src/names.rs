@@ -20,10 +20,7 @@ pub(crate) fn season_name(season: Season) -> &'static str {
 }
 
 pub(crate) fn crop_name(kind: CropKind) -> &'static str {
-    match kind {
-        CropKind::Sunroot => "sunroot",
-        CropKind::Dimcap => "dimcap",
-    }
+    kind.name()
 }
 
 pub(crate) fn piece_name(piece: Piece) -> &'static str {

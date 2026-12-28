@@ -76,6 +76,9 @@ const SUNROOT_BREW: u16 = 3;
 const DIMCAP_BREW: u16 = 2;
 const BERRY_BREW: u16 = 2;
 const FRUIT_BREW: u16 = 3;
+const GRAIN_BREW: u16 = 3;
+const HOP_BREW: u16 = 3;
+const MALT_BREW: u16 = 3;
 
 /// A kind of thing the colony keeps a count of.
 #[derive(
@@ -210,6 +213,8 @@ const KITCHEN: &[Recipe] = &[
     Recipe::bulk(material::PEARS, 3, 50, material::MEAL, 2),
     Recipe::bulk(material::BERRIES, 3, 60, material::MEDICINE, 1),
     Recipe::bulk(material::DIMCAP, 3, 60, material::MEDICINE, 1),
+    Recipe::bulk(material::GOLDGRAIN, 2, 60, material::MEAL, 3),
+    Recipe::bulk(material::MIRECAP, 2, 60, material::MEAL, 2),
 ];
 const MECHANIC: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 70, ItemKind::Mechanism),
@@ -219,6 +224,7 @@ const LOOM: &[Recipe] = &[
     Recipe::bulk(material::WOOL, 2, 70, material::CLOTH, 1),
     Recipe::item(material::CLOTH, 2, 80, ItemKind::Bed),
     Recipe::item(material::CLOTH, 2, 80, ItemKind::Clothes),
+    Recipe::bulk(material::FLAX, 2, 70, material::CLOTH, 1),
 ];
 const TANNERY: &[Recipe] = &[
     Recipe::bulk(material::HIDE, 1, 70, material::LEATHER, 1),
@@ -232,8 +238,14 @@ const SCRIPTORIUM: &[Recipe] = &[
     Recipe::bulk(material::WOOD, 2, 60, material::INK, 2),
     Recipe::bulk(material::LEATHER, 1, 60, material::BINDING, 2),
 ];
-const QUERN: &[Recipe] = &[Recipe::bulk(material::SUNROOT, 2, 120, material::FLOUR, 1)];
-const MILLSTONE: &[Recipe] = &[Recipe::bulk(material::SUNROOT, 2, 60, material::FLOUR, 2)];
+const QUERN: &[Recipe] = &[
+    Recipe::bulk(material::SUNROOT, 2, 120, material::FLOUR, 1),
+    Recipe::bulk(material::GOLDGRAIN, 2, 120, material::FLOUR, 2),
+];
+const MILLSTONE: &[Recipe] = &[
+    Recipe::bulk(material::SUNROOT, 2, 60, material::FLOUR, 2),
+    Recipe::bulk(material::GOLDGRAIN, 2, 60, material::FLOUR, 3),
+];
 const SAW: &[Recipe] = &[Recipe::bulk(material::WOOD, 1, 50, material::PLANKS, 2)];
 const BREWERY: &[Recipe] = &[
     Recipe::brew(material::SUNROOT, 2, 90, SUNROOT_BREW),
@@ -242,6 +254,9 @@ const BREWERY: &[Recipe] = &[
     Recipe::brew(material::BERRIES, 3, 90, BERRY_BREW),
     Recipe::brew(material::APPLES, 3, 90, FRUIT_BREW),
     Recipe::brew(material::PEARS, 3, 90, FRUIT_BREW),
+    Recipe::brew(material::GOLDGRAIN, 2, 90, GRAIN_BREW),
+    Recipe::brew(material::HOPVINE, 2, 90, HOP_BREW),
+    Recipe::brew(material::PALEMALT, 2, 90, MALT_BREW),
 ];
 
 impl WorkshopKind {

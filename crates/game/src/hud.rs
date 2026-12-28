@@ -723,7 +723,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         );
     }
     if let Some(plot) = world.farms().get(&p) {
-        let kind = world.crop_for(p);
+        let kind = world.plot_crop(p);
         let crop = kind.map_or("", crop_name);
         s += &match plot.crop {
             None if kind.is_some_and(|k| !k.plants_in(world.season())) => {
@@ -737,9 +737,10 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             Some(c) if world.crop_stalled(p) => format!(
                 ", {} stalled {}",
                 crop_name(c.kind),
-                match c.kind {
-                    sim::CropKind::Sunroot => "under a roof",
-                    sim::CropKind::Dimcap => "in the open",
+                if c.kind.surface() {
+                    "under a roof"
+                } else {
+                    "in the open"
                 }
             ),
             Some(c) => format!(
@@ -1227,6 +1228,8 @@ pub(crate) enum SitePage {
     Bedroom(sim::ZoneId),
     Library(sim::ZoneId),
     Warehouse(sim::ZoneId),
+    /// A farm plot: what it grows and what it can be set to grow.
+    Farm(Pos),
     /// Any other room zone: what it is and what it lacks.
     Zone(sim::ZoneId),
     Book(sim::BookId),

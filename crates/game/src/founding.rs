@@ -37,11 +37,16 @@ pub enum Supply {
 }
 
 impl Supply {
-    pub const ALL: [Supply; 12] = [
+    pub const ALL: [Supply; 17] = [
         Supply::Goods(material::FOOD),
         Supply::Goods(material::DRINK),
         Supply::Goods(material::SUNROOT_SEED),
         Supply::Goods(material::DIMCAP_SEED),
+        Supply::Goods(material::GOLDGRAIN_SEED),
+        Supply::Goods(material::FLAX_SEED),
+        Supply::Goods(material::HOPVINE_SEED),
+        Supply::Goods(material::MIRECAP_SEED),
+        Supply::Goods(material::PALEMALT_SEED),
         Supply::Goods(material::WOOD),
         Supply::Goods(material::STONE),
         Supply::Goods(material::METAL),
@@ -55,7 +60,15 @@ impl Supply {
     /// Points for one unit.
     pub fn cost(self) -> u32 {
         match self {
-            Supply::Goods(material::SUNROOT_SEED | material::DIMCAP_SEED) => 2,
+            Supply::Goods(
+                material::SUNROOT_SEED
+                | material::DIMCAP_SEED
+                | material::GOLDGRAIN_SEED
+                | material::FLAX_SEED
+                | material::HOPVINE_SEED
+                | material::MIRECAP_SEED
+                | material::PALEMALT_SEED,
+            ) => 2,
             Supply::Goods(material::METAL) => 5,
             Supply::Goods(_) => 1,
             Supply::Item(_) => 20,

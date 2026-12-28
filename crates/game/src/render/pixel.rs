@@ -153,6 +153,16 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::DIMCAP => [178, 150, 214],
         material::SUNROOT_SEED => [196, 168, 108],
         material::DIMCAP_SEED => [140, 128, 160],
+        material::GOLDGRAIN => [214, 188, 84],
+        material::FLAX => [112, 150, 214],
+        material::HOPVINE => [140, 190, 90],
+        material::MIRECAP => [150, 120, 96],
+        material::PALEMALT => [214, 206, 170],
+        material::GOLDGRAIN_SEED => [180, 160, 100],
+        material::FLAX_SEED => [110, 120, 150],
+        material::HOPVINE_SEED => [120, 150, 100],
+        material::MIRECAP_SEED => [120, 100, 90],
+        material::PALEMALT_SEED => [170, 164, 140],
         material::MEAL => [226, 140, 90],
         material::BREW => [190, 130, 40],
         material::COPPER_ORE => [200, 112, 58],
@@ -854,6 +864,11 @@ pub fn crop_color(kind: CropKind) -> Rgb {
     match kind {
         CropKind::Sunroot => [232, 176, 56],
         CropKind::Dimcap => [178, 150, 214],
+        CropKind::Goldgrain => [214, 188, 84],
+        CropKind::Flax => [112, 150, 214],
+        CropKind::Hopvine => [140, 190, 90],
+        CropKind::Mirecap => [150, 120, 96],
+        CropKind::Palemalt => [214, 206, 170],
     }
 }
 
@@ -2414,6 +2429,17 @@ fn cave_palette(body: Rgb) -> [(char, Rgb); 9] {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_crop_is_drawn_in_the_colour_of_its_goods_and_no_two_crops_share_one() {
+        let mut seen = Vec::new();
+        for kind in sim::CropKind::ALL {
+            let color = crop_color(kind);
+            assert_eq!(color, goods_color(kind.material()), "{}", kind.name());
+            assert!(!seen.contains(&color), "{} repeats a colour", kind.name());
+            seen.push(color);
+        }
+    }
+
     use super::*;
     use crate::render::*;
     use sim::{Map, Pos, Rng, Shape, Tile};

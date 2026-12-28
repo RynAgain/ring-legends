@@ -799,6 +799,14 @@ pub enum Command {
         area: Area,
         on: bool,
     },
+    /// Chooses what the farm plot on `at` grows, or all the plots joined
+    /// to it when `field` is set: one crop, on the plots whose light it
+    /// suits, or `None` for the default of the light.
+    SetPlotCrop {
+        at: Pos,
+        crop: Option<CropKind>,
+        field: bool,
+    },
     /// Puts a wild animal on a walkable tile.
     SpawnAnimal {
         at: Pos,

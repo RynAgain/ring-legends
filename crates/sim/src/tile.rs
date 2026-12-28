@@ -26,6 +26,22 @@ pub mod material {
     /// Brewed from crops, drunk like drink.
     pub const BREW: MaterialId = 17;
     pub const WATER: MaterialId = 18;
+    // Crops from the farm picker. A harvest leaves the crop and three seeds.
+    /// Milled to flour, cooked into meals or brewed.
+    pub const GOLDGRAIN: MaterialId = 73;
+    /// Woven into cloth at a loom.
+    pub const FLAX: MaterialId = 74;
+    /// Brewed.
+    pub const HOPVINE: MaterialId = 75;
+    /// A cave crop, eaten as it is or cooked into meals.
+    pub const MIRECAP: MaterialId = 76;
+    /// A cave crop, brewed.
+    pub const PALEMALT: MaterialId = 77;
+    pub const GOLDGRAIN_SEED: MaterialId = 78;
+    pub const FLAX_SEED: MaterialId = 79;
+    pub const HOPVINE_SEED: MaterialId = 80;
+    pub const MIRECAP_SEED: MaterialId = 81;
+    pub const PALEMALT_SEED: MaterialId = 82;
 
     // Layer stones. Dug, they give plain stone.
     pub const SANDSTONE: MaterialId = 19;

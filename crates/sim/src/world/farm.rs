@@ -1,19 +1,31 @@
 //! Farm plots. A plot is a floor tile set aside for one crop at a time,
-//! and which crop depends on the light:
+//! and which crops it can take depends on the light:
 //!
-//! - under the open sky, on soil, a plot grows sunroot,
-//! - under a roof, on soil or mud, it grows dimcap, a cave crop.
+//! - under the open sky, on soil, a plot takes the surface crops: sunroot,
+//!   goldgrain, flax and hopvine,
+//! - under a roof, on soil or mud, it takes the cave crops: dimcap,
+//!   mirecap and palemalt.
+//!
+//! A plot grows what it is told to (`Plot::pick`, set from its page), or
+//! with no pick, sunroot in the open and dimcap under a roof. A pick that
+//! no longer fits the light (the roof was built or dug away) is ignored
+//! and the plot grows its default. A plot waits for seeds of the crop it
+//! grows, and plants nothing else meanwhile.
 //!
 //! A citizen with the farming labor fetches a seed and plants an empty
 //! plot, and once the crop is ripe harvests it, leaving the crop on the
 //! plot and its seeds nearby for haulers. Crops grow one step every
 //! growth pass, with the trees. A crop in the wrong light stays on its
 //! plot and stops growing: a sunroot under a roof waits for the sky.
-//! Both crops are eaten as they are.
+//! Surface crops also stop in a frost.
 //!
-//! The year has four seasons. Sunroot is planted in spring and summer,
-//! and ripens well before winter; dimcap, out of the weather, is planted
-//! all year.
+//! Sunroot, dimcap and mirecap are eaten as they are, and cooked into
+//! meals; goldgrain is milled to flour, cooked and brewed; flax is woven
+//! into cloth at a loom; hopvine and palemalt are brewed.
+//!
+//! The year has four seasons. Surface crops are planted in spring and
+//! summer (hopvine until autumn) and ripen well before winter; cave
+//! crops, out of the weather, are planted all year.
 
 use super::{CitizenId, Fetch, World};
 use crate::{Area, Event, Labors, MaterialId, Pos, Shape, material};
@@ -60,14 +72,55 @@ impl Season {
 pub enum CropKind {
     Sunroot,
     Dimcap,
+    Goldgrain,
+    Flax,
+    Hopvine,
+    Mirecap,
+    Palemalt,
 }
 
 impl CropKind {
+    pub const ALL: [CropKind; 7] = [
+        CropKind::Sunroot,
+        CropKind::Dimcap,
+        CropKind::Goldgrain,
+        CropKind::Flax,
+        CropKind::Hopvine,
+        CropKind::Mirecap,
+        CropKind::Palemalt,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            CropKind::Sunroot => "sunroot",
+            CropKind::Dimcap => "dimcap",
+            CropKind::Goldgrain => "goldgrain",
+            CropKind::Flax => "flax",
+            CropKind::Hopvine => "hopvine",
+            CropKind::Mirecap => "mirecap",
+            CropKind::Palemalt => "palemalt",
+        }
+    }
+
+    /// Whether the crop grows under the open sky; the others grow under a
+    /// roof.
+    pub fn surface(self) -> bool {
+        matches!(
+            self,
+            CropKind::Sunroot | CropKind::Goldgrain | CropKind::Flax | CropKind::Hopvine
+        )
+    }
+
     /// Growth passes from planting to ripe.
     pub fn ripe_at(self) -> u16 {
         match self {
             CropKind::Sunroot => 30,
             CropKind::Dimcap => 40,
+            CropKind::Goldgrain => 36,
+            CropKind::Flax => 28,
+            CropKind::Hopvine => 32,
+            CropKind::Mirecap => 44,
+            CropKind::Palemalt => 36,
         }
     }
 
@@ -75,6 +128,11 @@ impl CropKind {
         match self {
             CropKind::Sunroot => material::SUNROOT,
             CropKind::Dimcap => material::DIMCAP,
+            CropKind::Goldgrain => material::GOLDGRAIN,
+            CropKind::Flax => material::FLAX,
+            CropKind::Hopvine => material::HOPVINE,
+            CropKind::Mirecap => material::MIRECAP,
+            CropKind::Palemalt => material::PALEMALT,
         }
     }
 
@@ -82,6 +140,11 @@ impl CropKind {
         match self {
             CropKind::Sunroot => material::SUNROOT_SEED,
             CropKind::Dimcap => material::DIMCAP_SEED,
+            CropKind::Goldgrain => material::GOLDGRAIN_SEED,
+            CropKind::Flax => material::FLAX_SEED,
+            CropKind::Hopvine => material::HOPVINE_SEED,
+            CropKind::Mirecap => material::MIRECAP_SEED,
+            CropKind::Palemalt => material::PALEMALT_SEED,
         }
     }
 
@@ -93,16 +156,21 @@ impl CropKind {
 
     pub fn plants_in(self, season: Season) -> bool {
         match self {
-            CropKind::Sunroot => matches!(season, Season::Spring | Season::Summer),
-            CropKind::Dimcap => true,
+            CropKind::Sunroot | CropKind::Goldgrain | CropKind::Flax => {
+                matches!(season, Season::Spring | Season::Summer)
+            }
+            CropKind::Hopvine => season != Season::Winter,
+            CropKind::Dimcap | CropKind::Mirecap | CropKind::Palemalt => true,
         }
     }
 
     /// Units one harvest gives.
     pub fn harvest(self) -> u16 {
         match self {
-            CropKind::Sunroot => 3,
+            CropKind::Sunroot | CropKind::Flax | CropKind::Hopvine | CropKind::Palemalt => 3,
             CropKind::Dimcap => 2,
+            CropKind::Goldgrain => 4,
+            CropKind::Mirecap => 3,
         }
     }
 }
@@ -122,6 +190,9 @@ impl Crop {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Plot {
     pub crop: Option<Crop>,
+    /// The crop the player chose for this plot; `None` is whichever the
+    /// light gives by default.
+    pub pick: Option<CropKind>,
     pub farmer: Option<CitizenId>,
     /// Tick fertilizer on the plot runs out.
     pub fertilized_until: u64,
@@ -159,6 +230,82 @@ impl World {
 
     /// The crop a plot on `p` would grow, if `p` can be farmed at all.
     pub fn crop_for(&self, p: Pos) -> Option<CropKind> {
+        self.light_crop(p)
+    }
+
+    /// Every crop a plot on `p` could take: all the surface crops under
+    /// the open sky, all the cave crops under a roof.
+    pub fn crops_for(&self, p: Pos) -> Vec<CropKind> {
+        CropKind::ALL
+            .into_iter()
+            .filter(|&k| self.fits(k, p))
+            .collect()
+    }
+
+    /// Whether `kind` suits the light on `p`.
+    fn fits(&self, kind: CropKind, p: Pos) -> bool {
+        self.light_crop(p)
+            .is_some_and(|default| default.surface() == kind.surface())
+    }
+
+    /// The crop the plot on `p` grows: its pick if that still fits the
+    /// light, else the default of the light.
+    pub fn plot_crop(&self, p: Pos) -> Option<CropKind> {
+        let default = self.light_crop(p)?;
+        Some(
+            self.farms
+                .get(&p)
+                .and_then(|plot| plot.pick)
+                .filter(|&k| self.fits(k, p))
+                .unwrap_or(default),
+        )
+    }
+
+    /// The plots joined to the one on `p` side by side on its level, `p`
+    /// first; empty when `p` is no plot.
+    pub fn farm_field(&self, p: Pos) -> Vec<Pos> {
+        if !self.farms.contains_key(&p) {
+            return Vec::new();
+        }
+        let mut field = vec![p];
+        let mut i = 0;
+        while i < field.len() {
+            let q = field[i];
+            i += 1;
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let n = q.offset(dx, dy, 0);
+                if self.farms.contains_key(&n) && !field.contains(&n) {
+                    field.push(n);
+                }
+            }
+        }
+        field
+    }
+
+    /// Picks the crop of the plot on `at`, or of its whole field, where it
+    /// suits the light (`None` goes back to the default of the light). A
+    /// crop already growing stays; a farmer fetching seed turns back.
+    pub(super) fn set_plot_crop(&mut self, at: Pos, crop: Option<CropKind>, field: bool) {
+        let plots = if field { self.farm_field(at) } else { vec![at] };
+        for p in plots {
+            if crop.is_some_and(|k| !self.fits(k, p)) {
+                continue;
+            }
+            if let Some(plot) = self.farms.get_mut(&p)
+                && plot.pick != crop
+            {
+                plot.pick = crop;
+                self.farms_version += 1;
+                if plot.crop.is_none()
+                    && let Some(cid) = plot.farmer
+                {
+                    self.drop_farm(cid);
+                }
+            }
+        }
+    }
+
+    fn light_crop(&self, p: Pos) -> Option<CropKind> {
         let t = self.map.get(p)?;
         if !t.revealed() || t.shape() != Shape::Floor {
             return None;
@@ -230,10 +377,7 @@ impl World {
         self.farms
             .get(&p)
             .and_then(|plot| plot.crop)
-            .is_some_and(|c| {
-                self.crop_for(p) != Some(c.kind)
-                    || (c.kind == CropKind::Sunroot && self.ground_frozen(p))
-            })
+            .is_some_and(|c| !self.fits(c.kind, p) || (c.kind.surface() && self.ground_frozen(p)))
     }
 
     pub(super) fn grow_crops(&mut self) {
@@ -276,7 +420,7 @@ impl World {
             .filter_map(|(&p, plot)| match plot.crop {
                 Some(c) => c.ripe().then_some((p, None)),
                 None => self
-                    .crop_for(p)
+                    .plot_crop(p)
                     .filter(|k| k.plants_in(season))
                     .map(|k| (p, Some(k))),
             })
@@ -385,7 +529,7 @@ impl World {
             self.farms.get_mut(&at).expect("listed").farmer = None;
             return;
         }
-        let kind = self.crop_for(at).expect("unfarmable plots are dropped");
+        let kind = self.plot_crop(at).expect("unfarmable plots are dropped");
         let plot = self.farms.get_mut(&at).expect("listed");
         plot.farmer = None;
         self.farms_version += 1;
@@ -510,5 +654,63 @@ mod tests {
         assert!(w.crop_stalled(p));
         w.ice.frozen = false;
         assert!(!w.crop_stalled(p));
+    }
+
+    fn plot_with(w: &mut World, p: Pos, pick: Option<CropKind>, crop: Option<CropKind>) {
+        w.map.set(
+            p,
+            Tile::new(material::SOIL, Shape::Floor).with_revealed(true),
+        );
+        w.farms.insert(
+            p,
+            Plot {
+                pick,
+                crop: crop.map(|kind| Crop { kind, growth: 0 }),
+                ..Plot::default()
+            },
+        );
+    }
+
+    #[test]
+    fn a_pick_the_light_no_longer_suits_gives_way_to_the_default() {
+        let mut w = scene(1, 0);
+        let p = Pos::new(M, M + 3, Z);
+        plot_with(&mut w, p, Some(CropKind::Flax), None);
+        assert_eq!(w.plot_crop(p), Some(CropKind::Flax));
+        w.farms.get_mut(&p).unwrap().pick = Some(CropKind::Palemalt);
+        assert_eq!(w.plot_crop(p), Some(CropKind::Sunroot), "wrong light");
+        w.farms.get_mut(&p).unwrap().pick = None;
+        assert_eq!(w.plot_crop(p), Some(CropKind::Sunroot));
+        let rock = Pos::new(M, M + 4, Z);
+        w.map.set(
+            rock,
+            Tile::new(material::STONE, Shape::Floor).with_revealed(true),
+        );
+        assert_eq!(w.plot_crop(rock), None, "no farmable floor");
+    }
+
+    #[test]
+    fn frost_stalls_every_surface_crop_and_light_stalls_the_wrong_one() {
+        let mut w = scene(1, 0);
+        let p = Pos::new(M, M + 3, Z);
+        for kind in CropKind::ALL {
+            plot_with(&mut w, p, None, Some(kind));
+            w.ice.frozen = false;
+            assert_eq!(w.crop_stalled(p), !kind.surface(), "{}", kind.name());
+            w.ice.frozen = true;
+            assert!(w.crop_stalled(p), "{}", kind.name());
+        }
+        w.ice.frozen = false;
+        w.map.set(
+            p.up(),
+            Tile::new(material::STONE, Shape::Wall).with_revealed(true),
+        );
+        for kind in CropKind::ALL {
+            plot_with(&mut w, p, None, Some(kind));
+            assert_eq!(w.crop_stalled(p), kind.surface(), "{} roofed", kind.name());
+            w.ice.frozen = true;
+            assert_eq!(w.crop_stalled(p), kind.surface(), "{} roofed", kind.name());
+            w.ice.frozen = false;
+        }
     }
 }

@@ -1737,6 +1737,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
                 Event::Harvested { crop, amount, .. } => match crop {
                     CropKind::Sunroot => sunroot += u64::from(*amount),
                     CropKind::Dimcap => dimcap += u64::from(*amount),
+                    _ => {}
                 },
                 Event::ItemMade { .. } => made += 1,
                 Event::ItemStored { .. } => stored += 1,

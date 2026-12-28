@@ -17,7 +17,10 @@ pub(crate) const LEDGER: &[(&str, Goods)] = &[
             ("Food", &[material::FOOD]),
             ("Cured meat", &[material::CURED]),
             ("Meat", &[material::MEAT]),
-            ("Crops", &[material::SUNROOT, material::DIMCAP]),
+            (
+                "Crops",
+                &[material::SUNROOT, material::DIMCAP, material::MIRECAP],
+            ),
             ("Berries", &[material::BERRIES]),
             ("Fruit", &[material::APPLES, material::PEARS]),
             ("Drink", &[material::DRINK]),
@@ -27,7 +30,22 @@ pub(crate) const LEDGER: &[(&str, Goods)] = &[
     (
         "Farm and animals",
         &[
-            ("Seeds", &[material::SUNROOT_SEED, material::DIMCAP_SEED]),
+            (
+                "Seeds",
+                &[
+                    material::SUNROOT_SEED,
+                    material::DIMCAP_SEED,
+                    material::GOLDGRAIN_SEED,
+                    material::FLAX_SEED,
+                    material::HOPVINE_SEED,
+                    material::MIRECAP_SEED,
+                    material::PALEMALT_SEED,
+                ],
+            ),
+            (
+                "Grain and hops",
+                &[material::GOLDGRAIN, material::HOPVINE, material::PALEMALT],
+            ),
             ("Flour", &[material::FLOUR]),
             ("Hay", &[material::HAY]),
             ("Carcasses", &[material::CARCASS]),
@@ -40,6 +58,7 @@ pub(crate) const LEDGER: &[(&str, Goods)] = &[
         &[
             ("Wool", &[material::WOOL]),
             ("Hides", &[material::HIDE]),
+            ("Flax", &[material::FLAX]),
             ("Cloth", &[material::CLOTH]),
             ("Leather", &[material::LEATHER]),
         ],

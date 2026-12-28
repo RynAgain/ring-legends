@@ -71,6 +71,7 @@ pub(crate) fn site_page_rows(world: &World, view: &View, page: hud::SitePage) ->
         hud::SitePage::Library(zone) => library_page(world, zone),
         hud::SitePage::Zone(zone) => zone_page(world, zone),
         hud::SitePage::Warehouse(zone) => warehouse_page(world, zone),
+        hud::SitePage::Farm(at) => farm_page(world, at),
         hud::SitePage::Book(book) => book_page(world, book),
     };
     with_back(lines.into_iter().map(one).collect())
@@ -422,6 +423,50 @@ fn warehouse_page(world: &World, id: sim::ZoneId) -> Vec<PanelLine> {
             format!("Priority: {}", zone.priority),
         ),
     ]
+}
+
+fn farm_page(world: &World, at: Pos) -> Vec<PanelLine> {
+    let Some(plot) = world.farms().get(&at) else {
+        return Vec::new();
+    };
+    let edit = |edit: FarmEdit, label: String| (Some(Action::Farm(at, edit)), label);
+    let kind = world.plot_crop(at);
+    let name = kind.map_or("nothing", crop_name);
+    let state = match plot.crop {
+        Some(c) if c.ripe() => format!("Ripe {}", crop_name(c.kind)),
+        Some(c) => format!(
+            "Growing {} ({}%)",
+            crop_name(c.kind),
+            u32::from(c.growth) * 100 / u32::from(c.kind.ripe_at())
+        ),
+        None => "Empty".to_string(),
+    };
+    let mut lines = vec![(None, "Farm plot".to_string()), (None, state)];
+    if plot.crop.is_none()
+        && let Some(k) = kind
+    {
+        if !k.plants_in(world.season()) {
+            lines.push((None, format!("Waiting: {name} is not planted this season")));
+        } else if world.stock(k.seed()) == 0 {
+            lines.push((
+                None,
+                format!("Waiting: no {}", render::material_name(k.seed())),
+            ));
+        }
+    }
+    let plants = match plot.pick {
+        Some(k) if kind == Some(k) => crop_name(k).to_string(),
+        _ => format!("auto ({name})"),
+    };
+    lines.push(edit(FarmEdit::Crop, format!("Plants: {plants}")));
+    let field = world.farm_field(at).len();
+    if field > 1 {
+        lines.push(edit(
+            FarmEdit::Field,
+            format!("Same for the whole field ({field} plots)"),
+        ));
+    }
+    lines
 }
 
 fn cart_page(world: &World, at: Pos) -> Vec<PanelLine> {

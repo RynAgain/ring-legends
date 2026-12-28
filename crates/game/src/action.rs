@@ -145,6 +145,30 @@ pub(crate) fn warehouse_command(
     })
 }
 
+/// A farm page row: the next crop the plot can take (the default of the
+/// light after the last), or the plot's choice for all its field.
+pub(crate) fn farm_command(world: &World, at: Pos, edit: FarmEdit) -> Option<Command> {
+    let pick = world.farms().get(&at)?.pick;
+    Some(match edit {
+        FarmEdit::Crop => {
+            let options = world.crops_for(at);
+            let next = pick
+                .and_then(|k| options.iter().position(|&o| o == k))
+                .map_or(0, |i| i + 1);
+            Command::SetPlotCrop {
+                at,
+                crop: options.get(next).copied(),
+                field: false,
+            }
+        }
+        FarmEdit::Field => Command::SetPlotCrop {
+            at,
+            crop: pick,
+            field: true,
+        },
+    })
+}
+
 /// A click on a district row, for the burrow with this id.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum District {
@@ -470,6 +494,9 @@ pub(crate) enum Action {
     Engine(Pos, EngineEdit),
     /// A row on a warehouse's page: the next filter or the next priority.
     Warehouse(sim::ZoneId, WarehouseEdit),
+    /// A row on a farm plot's page: the next crop for the plot, or the
+    /// plot's crop for its whole field.
+    Farm(Pos, FarmEdit),
     /// A row on a bedroom's page: gives that room to the citizen, or
     /// frees it.
     GiveRoom(sim::ZoneId, Option<CitizenId>),
@@ -536,6 +563,12 @@ pub(crate) enum PistonEdit {
 pub(crate) enum WarehouseEdit {
     Filter,
     Priority,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum FarmEdit {
+    Crop,
+    Field,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

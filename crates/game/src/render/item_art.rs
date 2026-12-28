@@ -431,8 +431,18 @@ fn goods_shape(material: MaterialId) -> &'static Shape {
         | material::MILK
         | material::INK
         | material::WATER => &DROP,
-        material::FLOUR | material::HAY | material::SUNROOT_SEED | material::DIMCAP_SEED => &SACK,
+        material::FLOUR
+        | material::HAY
+        | material::SUNROOT_SEED
+        | material::DIMCAP_SEED
+        | material::GOLDGRAIN_SEED
+        | material::FLAX_SEED
+        | material::HOPVINE_SEED
+        | material::MIRECAP_SEED
+        | material::PALEMALT_SEED
+        | material::GOLDGRAIN => &SACK,
         material::WOOL
+        | material::FLAX
         | material::HIDE
         | material::CLOTH
         | material::LEATHER
@@ -446,6 +456,9 @@ fn goods_shape(material: MaterialId) -> &'static Shape {
         | material::CARCASS
         | material::SUNROOT
         | material::DIMCAP
+        | material::MIRECAP
+        | material::HOPVINE
+        | material::PALEMALT
         | material::BERRIES
         | material::APPLES
         | material::PEARS

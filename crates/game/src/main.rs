@@ -3754,6 +3754,69 @@ mod tests {
     }
 
     #[test]
+    fn a_farm_plot_page_is_reached_by_clicking_and_picks_its_crop() {
+        let z = 10;
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, z, &mut Rng::new(1))));
+        let mut view = test_view();
+        let min = Pos::new(6, 4, z);
+        sim.world.submit(Command::SetFarm {
+            area: Area::new(min, min.offset(1, 0, 0)),
+            on: true,
+        });
+        sim.world.apply_pending();
+        assert_eq!(sim.world.farms().len(), 2);
+        view.hover = Some(min);
+        view.act(Action::Pick(Tool::Select));
+        assert_eq!(view.click_site(&sim.world), None);
+        assert_eq!(view.site_page, Some(hud::SitePage::Farm(min)));
+        let lines = side_lines(&sim, &view);
+        assert_eq!(lines[0].1, "Farm plot");
+        assert!(lines.iter().any(|l| l.1 == "Plants: auto (sunroot)"));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.1 == "Same for the whole field (2 plots)"),
+            "{lines:?}"
+        );
+        let pick = |sim: &Sim| sim.world.farms()[&min].pick;
+        let options = sim.world.crops_for(min);
+        for (i, kind) in options.iter().enumerate() {
+            click_line(&mut sim, &mut view, "Plants:");
+            assert_eq!(pick(&sim), Some(*kind), "step {i}");
+            let want = format!("Plants: {}", crop_name(*kind));
+            assert!(side_lines(&sim, &view).iter().any(|l| l.1 == want));
+        }
+        click_line(&mut sim, &mut view, "Plants:");
+        assert_eq!(pick(&sim), None, "the picks wrap to auto");
+        click_line(&mut sim, &mut view, "Plants:");
+        click_line(&mut sim, &mut view, "Same for the whole field");
+        let next = min.offset(1, 0, 0);
+        assert_eq!(sim.world.farms()[&next].pick, pick(&sim));
+        assert_eq!(pick(&sim), Some(options[0]));
+        assert!(
+            side_lines(&sim, &view)
+                .iter()
+                .any(|l| l.1.starts_with("Waiting: no ")),
+            "no seed of the pick waits"
+        );
+    }
+
+    #[test]
+    fn every_crop_and_seed_has_a_name_and_a_colour_and_the_embark_offers_each_seed() {
+        let mut names = std::collections::BTreeSet::new();
+        for kind in CropKind::ALL {
+            assert_eq!(render::material_name(kind.material()), crop_name(kind));
+            assert!(names.insert(render::material_name(kind.seed())));
+            assert!(names.insert(crop_name(kind)));
+            let offered = founding::Supply::ALL
+                .iter()
+                .any(|s| *s == founding::Supply::Goods(kind.seed()));
+            assert!(offered, "{} seed is bought at embark", crop_name(kind));
+            assert_eq!(founding::Supply::Goods(kind.seed()).cost(), 2);
+        }
+    }
+
+    #[test]
     fn power_belt_cart_and_cistern_pages_are_reached_by_clicking_a_piece() {
         let mut sim = world_sim();
         let mut view = test_view();
@@ -5042,7 +5105,7 @@ mod tests {
             .filter(|l| matches!(l.0, Some(Action::Shop(_, ShopEdit::Ingredient(_)))))
             .map(|l| l.1.clone())
             .collect();
-        assert_eq!(takes.len(), 5, "{takes:?}");
+        assert_eq!(takes.len(), 8, "{takes:?}");
         assert!(takes.iter().all(|t| t.ends_with(": on")));
         click_line(&mut sim, &mut view, &takes[0]);
         assert_eq!(shop(&sim).refused.len(), 1);

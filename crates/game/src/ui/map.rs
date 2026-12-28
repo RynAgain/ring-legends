@@ -339,7 +339,7 @@ pub(crate) fn footprint(world: &World, view: &View) -> Option<(Pos, Pos)> {
             let (hx, hy) = world.workshops().get(&at)?.kind.half_size();
             (at.offset(-hx, -hy, 0), at.offset(hx, hy, 0))
         }
-        Lever(p) | Piston(p) | Gate(p) | Sink(p) | Engine(p) | Power(p) => one(p)?,
+        Lever(p) | Piston(p) | Gate(p) | Sink(p) | Engine(p) | Power(p) | Farm(p) => one(p)?,
         Bedroom(id) | Library(id) | Warehouse(id) | Zone(id) => zone(id)?,
         Book(_) => return None,
     };

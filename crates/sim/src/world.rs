@@ -1449,6 +1449,7 @@ impl World {
             Command::SetBurrowInput { at, on } => self.set_burrow_input(self.bench_of(at), on),
             Command::PlantTree { at, grown } => self.plant_tree(at, grown),
             Command::SetFarm { area, on } => self.set_farm(area, on),
+            Command::SetPlotCrop { at, crop, field } => self.set_plot_crop(at, crop, field),
             Command::SetFertilize { area, on } => self.set_fertilize(area, on),
             Command::SpreadSoil { area, on } => self.set_soil(area, on),
             Command::SpawnPerson { at, person } => self.spawn_arrival(at, person),

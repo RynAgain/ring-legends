@@ -631,6 +631,7 @@ impl View {
             }
             Action::Engine(at, _) => self.site_page = Some(hud::SitePage::Engine(at)),
             Action::Warehouse(zone, _) => self.site_page = Some(hud::SitePage::Warehouse(zone)),
+            Action::Farm(at, _) => self.site_page = Some(hud::SitePage::Farm(at)),
             Action::OpenBook(id) => self.site_page = Some(hud::SitePage::Book(id)),
             Action::Back => {
                 self.back();
@@ -809,6 +810,7 @@ impl View {
             },
             Action::Engine(at, edit) => engine_command(world, at, edit),
             Action::Warehouse(zone, edit) => warehouse_command(world, zone, edit),
+            Action::Farm(at, edit) => farm_command(world, at, edit),
             Action::MakeFurniture(zone) => world
                 .zones()
                 .get(zone)
@@ -907,6 +909,8 @@ impl View {
             .find_map(|&id| world.items().get(id)?.book)
         {
             Some(hud::SitePage::Book(book))
+        } else if world.farms().contains_key(&at) {
+            Some(hud::SitePage::Farm(at))
         } else {
             world.zone_at(at).map(|(id, z)| match z.kind {
                 ZoneKind::Library => hud::SitePage::Library(id),
@@ -1049,6 +1053,7 @@ impl View {
                 .zones()
                 .get(zone)
                 .is_some_and(|z| z.kind == ZoneKind::Library),
+            Some(hud::SitePage::Farm(at)) => world.farms().contains_key(&at),
             Some(hud::SitePage::Book(_)) | None => true,
         };
         if !live {
@@ -1383,6 +1388,7 @@ impl View {
             | Action::OpenCage(..)
             | Action::Engine(..)
             | Action::Warehouse(..)
+            | Action::Farm(..)
             | Action::RefuseDemand
             | Action::ToggleBans
             | Action::AutoLevel(..)
