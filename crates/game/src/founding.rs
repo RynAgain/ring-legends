@@ -15,7 +15,8 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use sim::{
-    Atlas, Faction, ItemKind, MaterialId, PersonId, Register, Rng, Species, material, place_name,
+    Atlas, Faction, ItemKind, MaterialId, PersonId, Register, Rng, Sex, Species, material,
+    place_name,
 };
 
 pub const BUDGET: u32 = 1500;
@@ -248,6 +249,23 @@ pub fn founder_cells(people: &Register, id: PersonId) -> [String; 3] {
     [p.name().to_string(), p.age(people.year).to_string(), skill]
 }
 
+/// What hovering a founder says: their sex and folk, as in "Woman, Dwarf".
+pub fn founder_tip(people: &Register, id: PersonId) -> String {
+    let p = people.get(id);
+    let sex = match p.sex {
+        Sex::Female => "Woman",
+        Sex::Male => "Man",
+    };
+    format!("{sex}, {}", p.folk.name())
+}
+
+/// The tip for the founder row under the pointer, none when it is off the
+/// rows or on an empty one.
+fn tip_for(people: &Register, founders: &[PersonId], row: Option<usize>) -> String {
+    row.and_then(|i| founders.get(i))
+        .map_or(String::new(), |&id| founder_tip(people, id))
+}
+
 /// One line of the drawn list: name, age and best skill.
 #[cfg(test)]
 pub fn person_line(people: &Register, id: PersonId) -> String {
@@ -425,6 +443,14 @@ struct DrawnText(usize, usize);
 #[derive(Component)]
 struct SupplyText(usize);
 
+/// A row of the drawn list, hovered to see who it is.
+#[derive(Component)]
+struct FounderRow(usize);
+
+/// Where the hovered founder's tip shows, beside the founder count.
+#[derive(Component)]
+struct FounderTip;
+
 #[derive(Component)]
 enum Line {
     Name,
@@ -439,7 +465,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(OnEnter(Screen::Founding), open)
         .add_systems(
             Update,
-            (keys, click, show)
+            (keys, click, show, tip)
                 .chain()
                 .run_if(in_state(Screen::Founding)),
         );
@@ -495,7 +521,8 @@ fn open(mut commands: Commands, chosen: Res<Chosen>) {
     let more = button(&mut commands, "+", PickButton(Pick::MoreFounders));
     let count = commands.spawn((text(""), Line::Count)).id();
     let again = button(&mut commands, "Draw again", PickButton(Pick::DrawAgain));
-    let counter = line(&mut commands, 8.0, &[fewer, more, count, again]);
+    let tip = commands.spawn((text(""), FounderTip)).id();
+    let counter = line(&mut commands, 8.0, &[fewer, more, count, again, tip]);
     let heading = commands
         .spawn(screen::label("Founders drawn", Size::Heading.px()))
         .id();
@@ -582,10 +609,14 @@ fn founder_row(commands: &mut Commands, i: usize) -> Entity {
         })
         .collect();
     commands
-        .spawn(Node {
-            padding: UiRect::axes(Val::Px(theme::PAD_X), Val::Px(1.0)),
-            ..default()
-        })
+        .spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(theme::PAD_X), Val::Px(1.0)),
+                ..default()
+            },
+            Hovered::default(),
+            FounderRow(i),
+        ))
         .add_children(&cells)
         .id()
 }
@@ -677,6 +708,22 @@ pub fn begin(sim: &mut crate::Sim) {
     });
     sim.world.apply_pending();
     sim.paused = true;
+}
+
+/// Says who the hovered founder is.
+fn tip(
+    chosen: Res<Chosen>,
+    founding: Res<Founding>,
+    rows: Query<(&Hovered, &FounderRow)>,
+    mut said: Query<&mut Text, With<FounderTip>>,
+) {
+    let row = rows.iter().find(|(h, _)| h.get()).map(|(_, r)| r.0);
+    let words = tip_for(&chosen.atlas.people, &founding.plan.founders, row);
+    for mut text in &mut said {
+        if text.0 != words {
+            text.0.clone_from(&words);
+        }
+    }
 }
 
 type NotSupply = (Without<SupplyText>, Without<Line>);
@@ -957,6 +1004,32 @@ mod tests {
         f.plan.founders.clear();
         assert_eq!(f.apply(&atlas, Pick::Found), Next::Stay);
         assert_eq!(f.status, "Nobody to draw from this realm");
+    }
+
+    #[test]
+    fn a_founder_tip_names_sex_and_folk() {
+        let atlas = atlas();
+        let ids = draw(&atlas.people, &atlas.factions[0], 12, 1, 0);
+        let mut seen = std::collections::HashSet::new();
+        for &id in &ids {
+            let p = atlas.people.get(id);
+            let sex = if p.sex == Sex::Female { "Woman" } else { "Man" };
+            let tip = founder_tip(&atlas.people, id);
+            assert_eq!(tip, format!("{sex}, {}", p.folk.name()));
+            seen.insert(sex);
+        }
+        assert_eq!(seen.len(), 2, "twelve founders include both sexes");
+    }
+
+    #[test]
+    fn the_tip_follows_the_hovered_row_and_is_empty_elsewhere() {
+        let atlas = atlas();
+        let ids = draw(&atlas.people, &atlas.factions[0], 3, 1, 0);
+        let people = &atlas.people;
+        assert_eq!(tip_for(people, &ids, Some(0)), founder_tip(people, ids[0]));
+        assert_eq!(tip_for(people, &ids, Some(2)), founder_tip(people, ids[2]));
+        assert_eq!(tip_for(people, &ids, Some(3)), "");
+        assert_eq!(tip_for(people, &ids, None), "");
     }
 
     #[test]
