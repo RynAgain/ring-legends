@@ -4,13 +4,13 @@ A colony simulation game in a living, simulated world, written in Rust. Run a se
 
 Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
 
-> **Status: early development.** M2 to M10 are done: the colony loop, living people, the world and its history, society, books and knowledge, war, machines and fluids, artifacts and magic, and the polish pass. The game runs, but it is not yet a finished game, and save formats change often (save version 47). The stable release is still 0.2.0; 0.3.0 is in beta. See [Releases](#releases), [In development](#in-development) and [Roadmap](#roadmap).
+> **Status: early development.** M2 to M10 are done: the colony loop, living people, the world and its history, society, books and knowledge, war, machines and fluids, artifacts and magic, and the polish pass. The game runs, but it is not yet a finished game, and save formats change often (save version 47). The stable release is 0.3.0, the same as the beta it was promoted from. See [Releases](#releases), [In development](#in-development) and [Roadmap](#roadmap).
 
 ## Releases
 
 | Channel | Version | Built from | Where it is |
 |---|---|---|---|
-| **Stable** | ![stable](https://img.shields.io/github/v/release/RynAgain/ring-legends?label=stable) | a `v*` tag on `main` | v0.2.0: M0 to M2 done, M3 mostly in, M4 started |
+| **Stable** | ![stable](https://img.shields.io/github/v/release/RynAgain/ring-legends?label=stable) | a `v*` tag on `main` | v0.3.0: M0 to M10 done, promoted from beta v0.3.0-beta.52 |
 | **Beta** | ![beta](https://img.shields.io/github/v/release/RynAgain/ring-legends?include_prereleases&sort=semver&label=beta) | every push to [`gate/integrate`](https://github.com/RynAgain/ring-legends/tree/gate/integrate) that passes the tests | M0 to M10 done, and the work since; see its [README](https://github.com/RynAgain/ring-legends/blob/gate/integrate/README.md) |
 
 Stable is the [latest release](https://github.com/RynAgain/ring-legends/releases/latest). Betas are the [releases](https://github.com/RynAgain/ring-legends/releases) marked Pre-release; the three newest are kept. A beta's saves may not load in the next one.
