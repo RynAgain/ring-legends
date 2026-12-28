@@ -441,7 +441,11 @@ mod tests {
 
     /// Every strip, with the art it is made from, the side of a frame and
     /// the poses it holds.
-    fn every_strip() -> Vec<(String, Vec<u8>, usize, usize, Vec<u8>)> {
+    /// A creature's name, its strip, the side of a frame, the frames in the
+    /// strip and its base drawing.
+    type Strip = (String, Vec<u8>, usize, usize, Vec<u8>);
+
+    fn every_strip() -> Vec<Strip> {
         let art = Baked::new();
         let mut all = Vec::new();
         for s in Species::EVERY {
