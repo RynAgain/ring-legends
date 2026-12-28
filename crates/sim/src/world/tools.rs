@@ -100,6 +100,12 @@ impl World {
         let free = TOOLS.map(|(kind, ..)| self.free_tool(kind));
         let work = TOOLS.map(|(kind, ..)| self.tool_work(kind));
         let mut dead: [Vec<u32>; 2] = Default::default();
+        let mut have = [0usize; 2];
+        for (cid, _) in self.citizens.iter() {
+            if let Some(n) = (0..TOOLS.len()).find(|&n| self.tool_kind(cid) == Some(TOOLS[n].0)) {
+                have[n] += 1;
+            }
+        }
         for index in 0..self.citizens.slot_count() {
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
@@ -126,14 +132,30 @@ impl World {
             };
             // Keep the tool in hand, else take whichever wanted kind is
             // free, so a pick shortage never keeps a free axe from them.
-            if wanted.iter().any(|&n| held == Some(TOOLS[n].0)) {
-                self.citizens.get_mut(cid).expect("live").skipped = None;
-                continue;
-            }
-            let Some(&n) = wanted.iter().find(|&&n| free[n]) else {
-                self.citizens.get_mut(cid).expect("live").skipped = Some(TOOLS[first].2);
-                continue;
+            // One of several holders of a kind trades for a wanted kind
+            // nobody has, so a long dig queue never leaves trees standing.
+            let held_n = wanted.iter().copied().find(|&n| held == Some(TOOLS[n].0));
+            let n = match held_n {
+                Some(h) => {
+                    let trade = wanted
+                        .iter()
+                        .copied()
+                        .find(|&n| n != h && free[n] && have[n] == 0 && have[h] > 1);
+                    let Some(n) = trade else {
+                        self.citizens.get_mut(cid).expect("live").skipped = None;
+                        continue;
+                    };
+                    n
+                }
+                None => {
+                    let Some(&n) = wanted.iter().find(|&&n| free[n]) else {
+                        self.citizens.get_mut(cid).expect("live").skipped = Some(TOOLS[first].2);
+                        continue;
+                    };
+                    n
+                }
             };
+            have[n] += 1;
             let kind = TOOLS[n].0;
             if held.is_some() {
                 self.drop_tool(cid);
@@ -427,6 +449,109 @@ mod tests {
             .filter(|&&c| w.citizens.get(c).unwrap().tool.is_none())
             .count();
         assert_eq!(idle, 1, "the third finds no tool left");
+    }
+
+    fn marked_tree(w: &mut World) {
+        w.map.set(
+            Pos::new(8, 8, Z),
+            crate::Tile::new(material::SOIL, crate::Shape::Floor),
+        );
+        w.trees.insert(
+            Pos::new(8, 8, Z),
+            crate::world::trees::Tree {
+                growth: crate::world::trees::GROWN_AT,
+                marked: true,
+                feller: None,
+            },
+        );
+    }
+
+    /// #137: with a pick for everyone and dig work queued, a free axe was
+    /// never fetched, so marked trees stood for ever.
+    #[test]
+    fn one_of_several_pick_holders_trades_for_an_axe_when_trees_are_marked() {
+        let mut w = hall();
+        let all = Labors::MINING.with(Labors::WOODCUTTING);
+        let folk: Vec<_> = (0..3).map(|i| citizen(&mut w, 2 + i, 2)).collect();
+        for &cid in &folk {
+            w.citizens.get_mut(cid).expect("live").labors = all;
+            w.equip(cid, ItemKind::Pick);
+        }
+        let axe = w.make_item(Pos::new(6, 5, Z), ItemKind::Axe, material::STONE, 0, None);
+        open_job(&mut w);
+        marked_tree(&mut w);
+        w.assign_tools();
+        let axes: Vec<_> = folk
+            .iter()
+            .filter(|&&c| w.tool_kind(c) == Some(ItemKind::Axe))
+            .collect();
+        assert_eq!(axes.len(), 1, "one goes for the axe");
+        assert_eq!(w.citizens.get(*axes[0]).unwrap().tool.unwrap().item, axe);
+        let picks = folk
+            .iter()
+            .filter(|&&c| w.tool_kind(c) == Some(ItemKind::Pick))
+            .count();
+        assert_eq!(picks, 2, "the rest keep digging");
+    }
+
+    #[test]
+    fn pick_holders_keep_their_picks_when_no_axe_is_free() {
+        let mut w = hall();
+        let all = Labors::MINING.with(Labors::WOODCUTTING);
+        let folk: Vec<_> = (0..3).map(|i| citizen(&mut w, 2 + i, 2)).collect();
+        for &cid in &folk {
+            w.citizens.get_mut(cid).expect("live").labors = all;
+            w.equip(cid, ItemKind::Pick);
+        }
+        open_job(&mut w);
+        marked_tree(&mut w);
+        w.assign_tools();
+        assert!(folk.iter().all(|&c| w.tool_kind(c) == Some(ItemKind::Pick)));
+    }
+
+    #[test]
+    fn a_lone_pick_holder_keeps_the_pick_while_trees_are_marked() {
+        let mut w = hall();
+        let cid = citizen(&mut w, 2, 2);
+        w.citizens.get_mut(cid).expect("live").labors = Labors::MINING.with(Labors::WOODCUTTING);
+        w.equip(cid, ItemKind::Pick);
+        w.make_item(Pos::new(6, 5, Z), ItemKind::Axe, material::STONE, 0, None);
+        open_job(&mut w);
+        marked_tree(&mut w);
+        w.assign_tools();
+        assert_eq!(w.tool_kind(cid), Some(ItemKind::Pick));
+    }
+
+    #[test]
+    fn a_marked_tree_is_felled_while_the_dig_queue_is_long() {
+        let mut w = hall();
+        let all = Labors::MINING.with(Labors::WOODCUTTING);
+        for i in 0..4 {
+            let cid = citizen(&mut w, 2 + i, 2);
+            w.citizens.get_mut(cid).expect("live").labors = all;
+            w.make_item(
+                Pos::new(3 + i, 5, Z),
+                ItemKind::Pick,
+                material::STONE,
+                0,
+                None,
+            );
+        }
+        w.make_item(Pos::new(9, 5, Z), ItemKind::Axe, material::STONE, 0, None);
+        w.submit(Command::Designate {
+            area: Area::new(Pos::new(10, 0, Z), Pos::new(39, 15, Z)),
+            order: DigOrder::new(DigKind::Channel),
+        });
+        w.apply_pending();
+        marked_tree(&mut w);
+        for _ in 0..crate::YEAR_TICKS / 4 {
+            w.step();
+            if w.trees.is_empty() {
+                break;
+            }
+        }
+        assert!(w.trees.is_empty(), "felled within a season");
+        assert!(w.open_jobs() > 100, "while the dig queue was still long");
     }
 
     #[test]
