@@ -1234,6 +1234,8 @@ impl World {
             self.warm_routes();
         }
         self.run_background();
+        // Deaths on the day pass and in the background fall after the clear above.
+        self.clear_lost_posts();
 
         #[cfg(debug_assertions)]
         if self.tick.is_multiple_of(100)

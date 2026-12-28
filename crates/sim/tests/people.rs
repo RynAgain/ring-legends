@@ -1,6 +1,6 @@
 use sim::{
     CitizenId, Command, DAY_TICKS, Death, Event, Folk, Gone, ItemKind, Labors, LifeStage, Map,
-    NEEDS, Need, PREGNANCY_TICKS, Person, PersonId, Pos, Register, Rng, Sex, Species, World,
+    NEEDS, Need, PREGNANCY_TICKS, Person, PersonId, Pos, Post, Register, Rng, Sex, Species, World,
     YEAR_TICKS, material,
 };
 
@@ -791,4 +791,68 @@ fn a_woman_whose_partner_is_off_the_map_does_not_conceive() {
             .any(|e| matches!(e, Event::Conceived { .. } | Event::CitizenBorn { .. }))
     );
     assert!(w.citizens().iter().all(|(_, c)| c.expecting.is_none()));
+}
+
+#[test]
+fn a_post_holder_who_dies_in_the_day_pass_leaves_the_post_empty_that_step() {
+    const POSTS: [Post; 5] = [
+        Post::Leader,
+        Post::Manager,
+        Post::Bookkeeper,
+        Post::Broker,
+        Post::Sheriff,
+    ];
+    let mut hit = 0;
+    // The day pass draws the same dice every run, so which holder dies
+    // on which day depends on the age odds; scan ages for a death at tick 500.
+    for extra in 0..400 {
+        let mut w = surface();
+        let mut people = w.people().clone();
+        let mut old = people.living();
+        old.sort_by_key(|&id| people.get(id).born);
+        old.truncate(POSTS.len());
+        let youngest = old.iter().map(|&id| people.get(id).born).max().unwrap();
+        people.year = youngest + OLD_AGE + extra;
+        w.set_people(people);
+        for (i, &person) in old.iter().enumerate() {
+            w.submit(Command::SpawnPerson {
+                at: Pos::new(4 + i as i32, 8, Z),
+                person,
+            });
+        }
+        for (m, x) in [(material::FOOD, 7), (material::DRINK, 9)] {
+            w.submit(Command::AddGoods {
+                at: Pos::new(x, 9, Z),
+                material: m,
+                amount: 400,
+            });
+        }
+        w.apply_pending();
+        let ids: Vec<CitizenId> = w.citizens().iter().map(|(id, _)| id).collect();
+        for (&post, &citizen) in POSTS.iter().zip(&ids) {
+            w.submit(Command::Appoint { post, citizen });
+        }
+        for _ in 0..500 {
+            w.step();
+            let died = w
+                .events()
+                .iter()
+                .any(|e| matches!(e, Event::CitizenDied { .. }));
+            let emptied = w
+                .events()
+                .iter()
+                .filter(|e| matches!(e, Event::PostEmpty { .. }))
+                .count();
+            if died && w.tick() == 500 {
+                assert!(emptied > 0, "no PostEmpty on the step the holder died");
+                hit += 1;
+            }
+            for post in POSTS {
+                if let Some(c) = w.holder(post) {
+                    assert!(w.citizens().iter().any(|(id, _)| id == c));
+                }
+            }
+        }
+    }
+    assert!(hit > 0, "no holder died on the day pass at tick 500");
 }

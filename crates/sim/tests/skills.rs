@@ -261,8 +261,8 @@ fn crafter(w: &World) -> PersonId {
         .into_iter()
         .find(|&id| {
             let years = r.get(id).skill_years(r.year);
-            // not one near the end of life: a death on the day pass leaves
-            // the post held until the next step clears it
+            // not one near the end of life: an elder may die of age before
+            // the queue of 100 is done
             r.get(id).age(r.year) < 60
                 && Skills::from_years(r.seed, id, years).level(Labors::CRAFTING) >= 12
         })
