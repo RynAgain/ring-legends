@@ -91,6 +91,10 @@ const START_ANIMALS: usize = 12;
 const START_SUPPLIES: u16 = 150;
 /// Seeds of each crop brought along at embark.
 const START_SEEDS: u16 = 20;
+/// Seeds of each extra crop (goldgrain, flax, hopvine, mirecap, palemalt):
+/// enough to sow a few plots of each, so a plot set to one grows from day
+/// one, while sunroot and dimcap stay the staples; more is bought at embark.
+const START_TRIAL_SEEDS: u16 = 5;
 /// Picks, and axes, brought along at embark: miners and woodcutters
 /// work only with one in hand.
 const START_TOOLS: u16 = 2;
@@ -500,14 +504,22 @@ impl Sim {
 
 /// A group the size of the embark, carrying the embark's supplies.
 fn reclaim() -> Command {
+    let mut provisions = vec![
+        (material::FOOD, START_SUPPLIES),
+        (material::DRINK, START_SUPPLIES),
+        (material::SUNROOT_SEED, START_SEEDS),
+        (material::DIMCAP_SEED, START_SEEDS),
+    ];
+    provisions.extend(
+        CropKind::ALL
+            .into_iter()
+            .map(|k| k.seed())
+            .filter(|&m| m != material::SUNROOT_SEED && m != material::DIMCAP_SEED)
+            .map(|m| (m, START_TRIAL_SEEDS)),
+    );
     Command::SendSettlers {
         count: START_CITIZENS as u16,
-        provisions: vec![
-            (material::FOOD, START_SUPPLIES),
-            (material::DRINK, START_SUPPLIES),
-            (material::SUNROOT_SEED, START_SEEDS),
-            (material::DIMCAP_SEED, START_SEEDS),
-        ],
+        provisions,
     }
 }
 
@@ -2223,11 +2235,13 @@ mod tests {
     #[test]
     fn the_stock_panel_sums_both_kinds_of_seed() {
         let sim = new_sim(1, AREA);
-        let seeds =
-            sim.world.stock(material::SUNROOT_SEED) + sim.world.stock(material::DIMCAP_SEED);
+        let seeds: u32 = sim::CropKind::ALL
+            .into_iter()
+            .map(|k| sim.world.stock(k.seed()))
+            .sum();
         assert!(seeds > 0);
         let rows = stock_page(&sim).flatten();
-        let seeds = seeds.to_string();
+        let seeds = sim.world.counted(seeds).to_string();
         assert!(
             rows.iter()
                 .any(|r| r.len() == 2 && r[0].1 == "Seeds" && r[1].1 == seeds),
@@ -3773,7 +3787,8 @@ mod tests {
         assert_eq!(view.site_page, Some(hud::SitePage::Farm(min)));
         let lines = side_lines(&sim, &view);
         assert_eq!(lines[0].1, "Farm plot");
-        assert!(lines.iter().any(|l| l.1 == "Plants: auto (sunroot)"));
+        assert!(lines.iter().any(|l| l.1 == "Plants:"));
+        assert!(lines.iter().any(|l| l.1 == "> auto (sunroot)"));
         assert!(
             lines
                 .iter()
@@ -3782,15 +3797,22 @@ mod tests {
         );
         let pick = |sim: &Sim| sim.world.farms()[&min].pick;
         let options = sim.world.crops_for(min);
-        for (i, kind) in options.iter().enumerate() {
-            click_line(&mut sim, &mut view, "Plants:");
-            assert_eq!(pick(&sim), Some(*kind), "step {i}");
-            let want = format!("Plants: {}", crop_name(*kind));
-            assert!(side_lines(&sim, &view).iter().any(|l| l.1 == want));
+        for kind in &options {
+            click_line(&mut sim, &mut view, crop_name(*kind));
+            assert_eq!(pick(&sim), Some(*kind));
+            let want = format!("> {}", crop_name(*kind));
+            let lines = side_lines(&sim, &view);
+            assert!(lines.iter().any(|l| l.1 == want), "{lines:?}");
+            assert_eq!(lines.iter().filter(|l| l.1.starts_with("> ")).count(), 1);
         }
-        click_line(&mut sim, &mut view, "Plants:");
-        assert_eq!(pick(&sim), None, "the picks wrap to auto");
-        click_line(&mut sim, &mut view, "Plants:");
+        click_line(&mut sim, &mut view, "auto (");
+        assert_eq!(pick(&sim), None, "auto clears the pick");
+        assert!(
+            side_lines(&sim, &view)
+                .iter()
+                .any(|l| l.1.starts_with("> auto ("))
+        );
+        click_line(&mut sim, &mut view, crop_name(options[0]));
         click_line(&mut sim, &mut view, "Same for the whole field");
         let next = min.offset(1, 0, 0);
         assert_eq!(sim.world.farms()[&next].pick, pick(&sim));

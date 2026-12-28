@@ -454,11 +454,19 @@ fn farm_page(world: &World, at: Pos) -> Vec<PanelLine> {
             ));
         }
     }
-    let plants = match plot.pick {
-        Some(k) if kind == Some(k) => crop_name(k).to_string(),
-        _ => format!("auto ({name})"),
-    };
-    lines.push(edit(FarmEdit::Crop, format!("Plants: {plants}")));
+    let picked = plot.pick.filter(|&k| kind == Some(k));
+    lines.push((None, "Plants:".to_string()));
+    let mut choices = vec![(None, format!("auto ({name})"))];
+    choices.extend(
+        world
+            .crops_for(at)
+            .into_iter()
+            .map(|k| (Some(k), crop_name(k).to_string())),
+    );
+    for (choice, label) in choices {
+        let mark = if choice == picked { "> " } else { "" };
+        lines.push(edit(FarmEdit::Crop(choice), format!("{mark}{label}")));
+    }
     let field = world.farm_field(at).len();
     if field > 1 {
         lines.push(edit(

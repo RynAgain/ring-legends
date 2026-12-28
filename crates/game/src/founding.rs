@@ -7,8 +7,8 @@ use crate::site::{Chosen, Picking};
 use crate::ui::screen::{self, button, column, line, text};
 use crate::ui::theme::{self, Size};
 use crate::{
-    LABORS, START_CITIZENS, START_SEEDS, START_SUPPLIES, START_TOOLS, Screen, button_color, saves,
-    site_sim,
+    LABORS, START_CITIZENS, START_SEEDS, START_SUPPLIES, START_TOOLS, START_TRIAL_SEEDS, Screen,
+    button_color, saves, site_sim,
 };
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -101,6 +101,13 @@ impl Supply {
         match self {
             Supply::Goods(material::FOOD | material::DRINK) => START_SUPPLIES,
             Supply::Goods(material::SUNROOT_SEED | material::DIMCAP_SEED) => START_SEEDS,
+            Supply::Goods(
+                material::GOLDGRAIN_SEED
+                | material::FLAX_SEED
+                | material::HOPVINE_SEED
+                | material::MIRECAP_SEED
+                | material::PALEMALT_SEED,
+            ) => START_TRIAL_SEEDS,
             Supply::Item(_) => START_TOOLS,
             _ => 0,
         }
@@ -756,10 +763,13 @@ mod tests {
         assert_eq!(founders_cost(MAX_FOUNDERS), 500);
         let mut plan = Plan::standard(&Register::lineage(6, 6), 42);
         assert_eq!(plan.founders.len(), START_CITIZENS as usize);
-        assert_eq!(plan.spent(), 150 + 150 + 2 * 20 * 2 + 2 * 2 * 20);
+        assert_eq!(
+            plan.spent(),
+            150 + 150 + 2 * 20 * 2 + 2 * 2 * 20 + 5 * 5 * 2
+        );
         plan.founders = (0..10).collect();
-        assert_eq!(plan.spent(), 300 + 460);
-        assert_eq!(plan.left(), BUDGET - 760);
+        assert_eq!(plan.spent(), 300 + 510);
+        assert_eq!(plan.left(), BUDGET - 810);
     }
 
     #[test]
@@ -777,6 +787,21 @@ mod tests {
         }
         assert_ne!(plan.founders, Plan::standard(&people, 43).founders);
         assert_eq!(plan.problem(), None);
+    }
+
+    #[test]
+    fn every_crop_has_seed_in_the_standard_plan() {
+        let plan = Plan::standard(&Register::lineage(6, 6), 42);
+        for kind in sim::CropKind::ALL {
+            let n = plan
+                .supplies()
+                .find(|&(s, _)| s == Supply::Goods(kind.seed()))
+                .map(|(_, n)| n);
+            assert!(n.is_some_and(|n| n > 0), "{kind:?}");
+        }
+        let amount = |m| Supply::Goods(m).default_amount();
+        assert_eq!(amount(material::SUNROOT_SEED), START_SEEDS);
+        assert_eq!(amount(material::FLAX_SEED), START_TRIAL_SEEDS);
     }
 
     #[test]
@@ -855,7 +880,10 @@ mod tests {
         let f = Founding::start(&atlas, site(&atlas), 4);
         assert_eq!(f.plan.founders.len(), START_CITIZENS as usize);
         assert_eq!(f.drawing.faction, f.realms[0]);
-        assert_eq!(f.plan.spent(), 150 + 150 + 2 * 20 * 2 + 2 * 2 * 20);
+        assert_eq!(
+            f.plan.spent(),
+            150 + 150 + 2 * 20 * 2 + 2 * 2 * 20 + 5 * 5 * 2
+        );
         assert_eq!(f.plan.problem(), None);
     }
 
@@ -896,7 +924,7 @@ mod tests {
         }
         assert_eq!(f.plan.founders.len(), MAX_FOUNDERS);
         assert_eq!(f.status, "No more than 12 founders");
-        assert_eq!(f.plan.spent(), 500 + 150 + 150 + 80 + 80);
+        assert_eq!(f.plan.spent(), 500 + 150 + 150 + 80 + 80 + 50);
         f.apply(&atlas, Pick::FewerFounders);
         assert_eq!(f.plan.founders.len(), 11);
     }

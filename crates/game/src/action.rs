@@ -145,19 +145,18 @@ pub(crate) fn warehouse_command(
     })
 }
 
-/// A farm page row: the next crop the plot can take (the default of the
-/// light after the last), or the plot's choice for all its field.
+/// A farm page row: the crop the plot is set to (none is the default of
+/// the light), or the plot's choice for all its field.
 pub(crate) fn farm_command(world: &World, at: Pos, edit: FarmEdit) -> Option<Command> {
     let pick = world.farms().get(&at)?.pick;
     Some(match edit {
-        FarmEdit::Crop => {
-            let options = world.crops_for(at);
-            let next = pick
-                .and_then(|k| options.iter().position(|&o| o == k))
-                .map_or(0, |i| i + 1);
+        FarmEdit::Crop(crop) => {
+            if crop.is_some_and(|k| !world.crops_for(at).contains(&k)) {
+                return None;
+            }
             Command::SetPlotCrop {
                 at,
-                crop: options.get(next).copied(),
+                crop,
                 field: false,
             }
         }
@@ -567,7 +566,7 @@ pub(crate) enum WarehouseEdit {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum FarmEdit {
-    Crop,
+    Crop(Option<sim::CropKind>),
     Field,
 }
 
