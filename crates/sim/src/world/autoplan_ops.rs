@@ -754,11 +754,14 @@ fn plan_guard(world: &World, out: &mut Vec<Proposal>) {
 /// first; steps come first, as one serves every high site in turn.
 fn site_wants(world: &World, area: Option<Area>) -> Vec<(ItemKind, usize)> {
     let mut short: Vec<(ItemKind, usize)> = Vec::new();
+    // Furniture already set up, or brought to a site, is not stock to build
+    // the next site from.
+    let used = world.items_in_use();
     let free = |kind: ItemKind| {
         world
             .items
             .iter()
-            .filter(|(_, i)| i.kind == kind && i.carrier.is_none())
+            .filter(|(id, i)| i.kind == kind && i.carrier.is_none() && !used.contains(id))
             .count()
     };
     if area.is_none() && world.sites_needing_steps() > 0 {
@@ -1050,6 +1053,21 @@ mod tests {
         assert_eq!(shop.recipe().product, Product::Item(ItemKind::Table));
         w.make_site_items(room, false);
         assert_eq!(w.workshops[&bench].orders, 1, "asking twice orders once");
+    }
+
+    #[test]
+    fn furniture_already_set_up_does_not_stand_in_for_the_next_one() {
+        let (mut w, bench, table) = table_world();
+        let set_up = w.make_item(
+            Pos::new(20, 20, Z),
+            ItemKind::Table,
+            crate::material::WOOD,
+            0,
+            None,
+        );
+        w.placed.insert(Pos::new(20, 20, Z), set_up);
+        w.make_site_items(Area::new(table, table.offset(2, 2, 0)), false);
+        assert_eq!(w.workshops[&bench].orders, 1, "a placed table is not free");
     }
 
     #[test]
