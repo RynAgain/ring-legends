@@ -16,6 +16,11 @@
 //!   is bare (bushes) or brown (grass) in winter,
 //! - grown plants seed a free soil tile within their reach, except in
 //!   winter,
+//! - once the colony has broken into any cavern, wild dimcaps sprout on
+//!   rough underground floor: cavern floor or bare rock floor under a
+//!   roof that nobody has smoothed, a few tries a day and never in a
+//!   crowd. Before a breach no cave plant seeds or sprouts, and a
+//!   smoothed floor loses its dimcap,
 //! - a plant whose tile was built on, farmed, dug or roofed is gone.
 //!
 //! Citizens with the farming labor work the Gather zone: they pick the
@@ -49,6 +54,14 @@ const GATHERED: [crate::MaterialId; 4] = [
 pub const PICK_TRIPS_PER_PASS: usize = 6;
 /// Mixed into the tick to seed each day's seeding.
 const SEED_SALT: u64 = 0x2545_f491_4f6c_dd1d;
+/// Mixed into the tick to seed each day's mushroom sprouting.
+const SPROUT_SALT: u64 = 0x3c6e_f372_fe94_f82b;
+/// Underground tiles tried each day for a new wild dimcap.
+const MUSHROOM_TRIES: usize = 24;
+/// A new dimcap needs fewer than this many cave plants within
+/// [`MUSHROOM_ROOM`] tiles each way.
+const MUSHROOM_CROWD: usize = 3;
+const MUSHROOM_ROOM: i32 = 2;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -229,18 +242,21 @@ impl World {
     }
 
     /// Soil floor with open air above, where a plant can stand; for a
-    /// cave plant, cavern floor with a roof over it.
+    /// cave plant, rough floor (cavern or bare rock, not smoothed) with a
+    /// roof somewhere over it.
     fn plantable(&self, p: Pos, kind: PlantKind) -> bool {
         let Some(floor) = self.map.get(p).filter(|t| t.shape() == Shape::Floor) else {
             return false;
         };
-        let open = self
-            .map
-            .get(p.up())
-            .is_some_and(|t| t.shape() == Shape::Open);
         if kind.cave() {
-            material::cavern_layer(floor.material()).is_some() && !open
+            let rough = material::cavern_layer(floor.material()).is_some()
+                || material::is_rock(floor.material());
+            rough && self.roofed(p) && !self.smoothed.contains(&p)
         } else {
+            let open = self
+                .map
+                .get(p.up())
+                .is_some_and(|t| t.shape() == Shape::Open);
             floor.material() == material::SOIL && open
         }
     }
@@ -316,6 +332,7 @@ impl World {
 
     /// The daily step of the plants.
     pub(super) fn grow_plants(&mut self) {
+        self.sprout_mushrooms();
         if self.plants.is_empty() {
             return;
         }
@@ -371,7 +388,8 @@ impl World {
         for (&p, plant) in &self.plants {
             let (odds, reach) = plant.kind.seeding();
             let hard = season == Season::Winter && !plant.kind.cave();
-            if hard || !plant.grown() || !rng.chance(odds) {
+            let sealed = plant.kind.cave() && !self.breached();
+            if hard || sealed || !plant.grown() || !rng.chance(odds) {
                 continue;
             }
             let (dx, dy) = (
@@ -397,6 +415,53 @@ impl World {
             changed |= self.plants.len() != before;
         }
         changed
+    }
+
+    /// The colony has broken into some cavern.
+    fn breached(&self) -> bool {
+        self.caverns_found.iter().any(|&found| found)
+    }
+
+    /// Once the colony has broken into a cavern, tries a few random
+    /// underground tiles for a new wild dimcap: revealed, rough floor with
+    /// room, not crowded by other cave plants.
+    fn sprout_mushrooms(&mut self) {
+        if !self.breached() {
+            return;
+        }
+        let (sx, sy, sz) = self.map.size();
+        let mut rng = Rng::mixed(self.tick ^ SPROUT_SALT);
+        for _ in 0..MUSHROOM_TRIES {
+            let p = Pos::new(
+                rng.range_i32(0, sx),
+                rng.range_i32(0, sy),
+                rng.range_i32(0, sz),
+            );
+            if self.plants.contains_key(&p)
+                || !self.map.get(p).is_some_and(|t| t.revealed())
+                || !self.plantable(p, PlantKind::Dimcap)
+                || !self.plant_room(p)
+                || self.cave_crowd(p) >= MUSHROOM_CROWD
+            {
+                continue;
+            }
+            self.plant_wild(p, PlantKind::Dimcap, false);
+        }
+    }
+
+    /// Cave plants within [`MUSHROOM_ROOM`] tiles of `p` on its level.
+    fn cave_crowd(&self, p: Pos) -> usize {
+        let mut near = 0;
+        for dy in -MUSHROOM_ROOM..=MUSHROOM_ROOM {
+            for dx in -MUSHROOM_ROOM..=MUSHROOM_ROOM {
+                near += usize::from(
+                    self.plants
+                        .get(&p.offset(dx, dy, 0))
+                        .is_some_and(|n| n.kind.cave()),
+                );
+            }
+        }
+        near
     }
 
     /// A bush or tree stands in the eight tiles around `p`.
@@ -735,7 +800,139 @@ mod tests {
             w.tick = d * 7919;
             w.seed_plants(Season::Winter);
         }
+        assert_eq!(w.plants.len(), 1, "sealed caverns seed nothing");
+        w.caverns_found[0] = true;
+        for d in 0..3000 {
+            w.tick = d * 7919;
+            w.seed_plants(Season::Winter);
+        }
         assert!(w.plants.len() > 1);
+    }
+
+    /// The meadow's east half made rough rock floor under a roof, with the
+    /// last column smoothed; the west half stays soil under the sky.
+    fn underground() -> World {
+        let mut w = meadow();
+        for y in 0..16 {
+            for x in 20..40 {
+                let floor = T::new(material::STONE, Shape::Floor).with_revealed(true);
+                w.map.set(at(x, y), floor);
+                w.map
+                    .set(Pos::new(x, y, Z + 2), T::new(material::STONE, Shape::Wall));
+            }
+            w.smoothed.insert(at(39, y));
+        }
+        w
+    }
+
+    fn sprout(w: &mut World, days: u64) {
+        for d in 0..days {
+            w.tick = d * 7919;
+            w.sprout_mushrooms();
+        }
+    }
+
+    #[test]
+    fn no_mushroom_sprouts_before_a_cavern_is_broken_into() {
+        let mut w = underground();
+        sprout(&mut w, 400);
+        assert!(w.plants.is_empty());
+    }
+
+    #[test]
+    fn after_a_breach_mushrooms_sprout_on_rough_underground_floor_only() {
+        let mut w = underground();
+        w.caverns_found[1] = true;
+        sprout(&mut w, 400);
+        assert!(w.plants.len() > 5, "{}", w.plants.len());
+        for (&p, plant) in &w.plants {
+            assert_eq!(plant.kind, PlantKind::Dimcap);
+            assert!((20..39).contains(&p.x), "{p:?} is not rough floor");
+            assert_eq!(p.z, Z);
+            assert!(!plant.grown(), "a sprout starts young");
+        }
+        for &p in w.plants.keys() {
+            let near = w
+                .plants
+                .keys()
+                .filter(|q| {
+                    (q.x - p.x).abs() <= MUSHROOM_ROOM && (q.y - p.y).abs() <= MUSHROOM_ROOM
+                })
+                .count();
+            assert!(near <= MUSHROOM_CROWD + 2, "{p:?} stands in a crowd");
+        }
+    }
+
+    #[test]
+    fn a_built_wooden_floor_underground_grows_no_mushrooms() {
+        let mut w = underground();
+        w.caverns_found[0] = true;
+        for y in 0..16 {
+            for x in 20..40 {
+                let floor = T::new(material::WOOD, Shape::Floor).with_revealed(true);
+                w.map.set(at(x, y), floor);
+            }
+        }
+        sprout(&mut w, 400);
+        assert!(w.plants.is_empty());
+    }
+
+    #[test]
+    fn mushrooms_skip_unseen_and_occupied_floor() {
+        let mut w = underground();
+        w.caverns_found[0] = true;
+        for y in 0..16 {
+            for x in 20..39 {
+                if x % 2 == 0 {
+                    w.map.set(
+                        at(x, y),
+                        T::new(material::STONE, Shape::Floor).with_revealed(false),
+                    );
+                } else {
+                    w.stockpile.insert(at(x, y));
+                }
+            }
+        }
+        sprout(&mut w, 400);
+        assert!(w.plants.is_empty());
+    }
+
+    #[test]
+    fn smoothing_the_floor_takes_its_mushroom() {
+        let mut w = underground();
+        let p = at(25, 5);
+        w.plant_wild(p, PlantKind::Dimcap, true);
+        assert!(w.plants.contains_key(&p));
+        w.grow_plants();
+        assert!(w.plants.contains_key(&p), "rough floor keeps it");
+        w.smoothed.insert(p);
+        w.grow_plants();
+        assert!(!w.plants.contains_key(&p));
+        assert!(!w.plantable(p, PlantKind::Dimcap));
+    }
+
+    #[test]
+    fn a_wild_mushroom_is_gathered_into_mushroom_food() {
+        let mut w = underground();
+        w.caverns_found[0] = true;
+        let p = at(25, 5);
+        w.plant_wild(p, PlantKind::Dimcap, true);
+        w.plants.get_mut(&p).unwrap().ripe = true;
+        w.gather_zone.insert(p);
+        let c = testkit::citizen(&mut w, 25, 5);
+        w.citizens.get_mut(c).unwrap().labors = Labors::FARMING;
+        w.assign_forage();
+        for _ in 0..200 {
+            w.work_forage(c);
+            if w.citizens.get(c).unwrap().forage.is_none() {
+                break;
+            }
+        }
+        let pile = w.piles[&p];
+        assert_eq!(pile.material, material::DIMCAP);
+        assert_eq!(pile.amount, BERRIES_PER_PICK);
+        assert_eq!(material::food_group(pile.material), 3);
+        assert!(material::is_base_food(pile.material));
     }
 
     #[test]
