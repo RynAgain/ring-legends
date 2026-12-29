@@ -205,6 +205,7 @@ fn game(app: &mut App) {
         )
         .init_resource::<ui::map::Ping>()
         .init_resource::<IsoArt>()
+        .init_resource::<Canopy>()
         .init_resource::<IsoBox>()
         .add_systems(Update, apply_ui_scale)
         .add_systems(OnEnter(Screen::Playing), setup)
@@ -218,7 +219,7 @@ fn game(app: &mut App) {
                 (camera_controls, iso_camera),
                 pointer,
                 step_sim,
-                (draw_map, draw_iso),
+                (draw_map, draw_iso, canopy),
                 sync_citizens,
                 sync_animals,
                 (sync_raiders, sync_monsters),
@@ -5632,6 +5633,112 @@ mod tests {
             let off = top + Vec2::new(0.0, 8.0 * render::iso::Z as f32);
             assert_ne!(pick_through(&view, &map, off), Some(wall), "turn {rot}");
         }
+    }
+
+    #[test]
+    fn crowns_above_the_cut_show_away_from_the_focus_and_the_pointer_passes_through_them() {
+        let sim = new_sim(1, AREA);
+        let mut view = test_view();
+        view.iso = true;
+        view.z = SURFACE;
+        let mut app = App::new();
+        app.insert_resource(sim)
+            .insert_resource(view)
+            .insert_resource(MapArt {
+                art: Box::new(render::Baked::new()),
+                chunks: Vec::new(),
+                chunks_wide: AREA,
+                cache: render::LevelCache::default(),
+                drawn: None,
+            })
+            .init_resource::<Canopy>()
+            .init_resource::<Assets<Image>>()
+            .add_systems(Update, canopy);
+        // The screen centre is the focus with no tile hovered: far off.
+        app.world_mut()
+            .spawn((Transform::from_xyz(1e6, 1e6, 0.0), MainCamera));
+        let parts = |app: &mut App| {
+            let mut q = app
+                .world_mut()
+                .query::<(Entity, &Transform, &Visibility, &AboveCut)>();
+            let mut out: Vec<_> = q
+                .iter(app.world())
+                .map(|(e, t, v, _)| (e, t.translation, *v != Visibility::Hidden))
+                .collect();
+            out.sort_by_key(|p| p.0);
+            out
+        };
+        let ids = |p: &[(Entity, Vec3, bool)]| p.iter().map(|p| p.0).collect::<Vec<_>>();
+        let mut before = Vec::new();
+        for rot in 0..4 {
+            let mut view = app.world_mut().resource_mut::<View>();
+            (view.rot, view.seen) = (rot, None);
+            app.update();
+            let all = parts(&mut app);
+            assert!(!all.is_empty() && all.iter().all(|p| p.2), "turn {rot}");
+            let places: Vec<_> = all.iter().map(|p| p.1).collect();
+            assert_ne!(places, before, "the crowns turn with the view, turn {rot}");
+            before = places;
+            // The highest sprite over a floor tile: the pointer there
+            // hits the tile behind, not the crown.
+            let world = app.world();
+            let (map, view) = (
+                world.resource::<Sim>().world.map(),
+                world.resource::<View>(),
+            );
+            let (top, under) = all
+                .iter()
+                .filter_map(|&(e, at, _)| {
+                    pick_through(view, map, at.truncate()).map(|hit| ((e, at), hit))
+                })
+                .max_by(|a, b| a.0.1.y.total_cmp(&b.0.1.y))
+                .expect("a crown over the map");
+            assert_eq!(under.z, view.z, "turn {rot}");
+            assert_eq!(
+                pick_through(view, map, tile_world(view, map, under)),
+                Some(under),
+                "turn {rot}"
+            );
+            app.world_mut().resource_mut::<View>().seen = Some(under);
+            app.update();
+            let near = parts(&mut app);
+            assert_eq!(ids(&near), ids(&all), "the pointer spawns nothing anew");
+            assert!(near.iter().any(|p| p.0 == top.0 && !p.2), "turn {rot}");
+            assert!(near.iter().any(|p| p.2), "only round the focus, turn {rot}");
+            app.world_mut().resource_mut::<View>().seen = None;
+            app.update();
+            assert_eq!(parts(&mut app), all, "turn {rot}");
+        }
+        let marked = |app: &mut App| {
+            let mut q = app.world_mut().query_filtered::<&Sprite, With<AboveCut>>();
+            let red = render::iso::tree_rect(
+                render::TreeLook {
+                    part: sim::TreePart::Crown,
+                    marked: true,
+                    cave: false,
+                },
+                32,
+            );
+            q.iter(app.world())
+                .any(|s| s.rect.is_some_and(|r| r.min.x == red.0 as f32))
+        };
+        assert!(!marked(&mut app));
+        let mut sim = app.world_mut().resource_mut::<Sim>();
+        let (sx, sy, sz) = sim.world.map().size();
+        sim.world.submit(Command::MarkTrees {
+            area: Area::new(Pos::new(0, 0, 0), Pos::new(sx - 1, sy - 1, sz - 1)),
+            on: true,
+        });
+        sim.world.apply_pending();
+        app.update();
+        assert!(marked(&mut app), "a marked tree is drawn marked at once");
+        let crowns = parts(&mut app).len();
+        app.world_mut().resource_mut::<View>().z += 1;
+        app.update();
+        assert!(parts(&mut app).len() < crowns, "the cut moved up a level");
+        app.world_mut().resource_mut::<View>().iso = false;
+        app.update();
+        assert!(parts(&mut app).is_empty());
     }
 
     #[test]

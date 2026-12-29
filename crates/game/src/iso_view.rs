@@ -413,6 +413,136 @@ pub(crate) fn draw_iso(
     art.drawn = Some(key);
 }
 
+/// A tree part standing above the cut: its sprite centre and where its
+/// column meets the view level, both on screen.
+#[derive(Component)]
+pub(crate) struct AboveCut {
+    centre: Vec2,
+    ground: Vec2,
+}
+
+/// The sprites above the cut and what they were last spawned for.
+#[derive(Resource, Default)]
+pub(crate) struct Canopy {
+    atlas: Option<Handle<Image>>,
+    drawn: Option<(u64, u64, u64, i32, u8)>,
+}
+
+/// Draws the crowns and trunks that stand above the cut, except round the
+/// focus: the tile under the pointer, else the middle of the screen. They
+/// are only spawned again when the map, the trees, the level or the turn
+/// change; the pointer and camera only hide and show them.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn canopy(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    view: Res<View>,
+    map_art: Res<MapArt>,
+    mut canopy: ResMut<Canopy>,
+    mut images: ResMut<Assets<Image>>,
+    camera: Query<&Transform, With<MainCamera>>,
+    mut parts: Query<(Entity, &AboveCut, &mut Visibility)>,
+) {
+    if !view.iso {
+        if canopy.drawn.take().is_some() {
+            for (e, ..) in &parts {
+                commands.entity(e).despawn();
+            }
+        }
+        return;
+    }
+    let world = &sim.world;
+    let map = world.map();
+    let focus = view.seen.map_or_else(
+        || {
+            camera
+                .single()
+                .map_or(Vec2::ZERO, |t| t.translation.truncate())
+        },
+        |p| tile_world(&view, map, p),
+    );
+    let px = map_art.art.px();
+    let shown = |part: &AboveCut| {
+        let (f, g, c) = (focus, part.ground, part.centre);
+        if iso::hides_focus((f.x, f.y), (g.x, g.y), (c.x, c.y), px) {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        }
+    };
+    let key = (
+        sim.era,
+        map.version(),
+        world.trees_version(),
+        view.z,
+        view.rot,
+    );
+    if canopy.drawn == Some(key) {
+        for (_, part, mut visibility) in &mut parts {
+            let now = shown(part);
+            if *visibility != now {
+                *visibility = now;
+            }
+        }
+        return;
+    }
+    canopy.drawn = Some(key);
+    for (e, ..) in &parts {
+        commands.entity(e).despawn();
+    }
+    let atlas = canopy
+        .atlas
+        .get_or_insert_with(|| {
+            let (width, height, rgba) = iso::tree_atlas(px);
+            let mut image = Image::new(
+                Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                rgba,
+                TextureFormat::Rgba8UnormSrgb,
+                RenderAssetUsages::RENDER_WORLD,
+            );
+            image.sampler = ImageSampler::nearest();
+            images.add(image)
+        })
+        .clone();
+    let size = map.size();
+    let frame = Frame::new(view.rot, (size.0, size.1));
+    let trees = world.tree_parts().map(|(p, part, marked)| {
+        let cave = world.cavern_of(p).is_some();
+        (p, render::TreeLook { part, marked, cave })
+    });
+    for (p, look) in iso::above_cut(map, trees, view.z) {
+        let (x, y, depth) = iso::tree_place(frame, p, px, size.2);
+        let tile = (p.x as f32 + 0.5, p.y as f32 + 0.5);
+        let (gx, gy) = frame.screen(tile, level_up(view.z));
+        let part = AboveCut {
+            centre: Vec2::new(x, y),
+            ground: Vec2::new(gx, gy),
+        };
+        let (l, t, w, h) = iso::tree_rect(look, px);
+        let visibility = shown(&part);
+        commands.spawn((
+            Sprite {
+                image: atlas.clone(),
+                rect: Some(Rect::new(
+                    l as f32,
+                    t as f32,
+                    (l + w) as f32,
+                    (t + h) as f32,
+                )),
+                ..default()
+            },
+            Transform::from_xyz(x.round(), y.round(), depth),
+            visibility,
+            part,
+        ));
+    }
+}
+
 /// A white diamond the size of a tile's floor, tinted for marks on tiles.
 #[derive(Resource)]
 pub(crate) struct Flat(pub(crate) Handle<Image>);

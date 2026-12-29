@@ -426,10 +426,7 @@ impl Layer {
                 let cut = STAMP_H - self.rects[piece.slot].3 as i32;
                 (x, y + (Z / 2) as f32 - cut as f32 / 2.0)
             }
-            Kind::Standing => {
-                let (x, y) = frame.screen(tile, piece.feet as f32);
-                (x, y + self.px as f32 / 2.0 - 2.0)
-            }
+            Kind::Standing => standing_centre(frame, tile, piece.feet, self.px),
         }
     }
 
@@ -446,6 +443,22 @@ impl Layer {
     pub fn bytes(&self) -> usize {
         self.rgba.len()
     }
+}
+
+/// The sprite centre of a billboard `px` tall whose tile has its floor
+/// `feet` pixels above level 0.
+fn standing_centre(frame: Frame, tile: (f32, f32), feet: i32, px: i32) -> (f32, f32) {
+    let (x, y) = frame.screen(tile, feet as f32);
+    (x, y + px as f32 / 2.0 - 2.0)
+}
+
+/// Where a tree part standing in the open air at `p` is drawn: its sprite
+/// centre and layer.
+pub fn tree_place(frame: Frame, p: Pos, px: i32, levels: i32) -> (f32, f32, f32) {
+    let tile = (p.x as f32 + 0.5, p.y as f32 + 0.5);
+    let (x, y) = standing_centre(frame, tile, p.z * Z, px);
+    let depth = frame.standing_depth(frame.turn((p.x, p.y)), p.z, levels);
+    (x, y, frame.layer(depth, levels))
 }
 
 /// A tile to bake: its piece, bare art, standing art, shape and ramp climb.
@@ -672,6 +685,88 @@ pub fn tree_sprite(look: super::TreeLook, px: i32) -> Vec<u8> {
         }
     }
     out
+}
+
+/// The tree parts above the cut at `view` whose trunk the cut ends: the
+/// column is a tree all the way down to a part seen on the view level.
+pub fn above_cut(
+    map: &Map,
+    parts: impl Iterator<Item = (Pos, super::TreeLook)>,
+    view: i32,
+) -> Vec<(Pos, super::TreeLook)> {
+    let parts: Vec<_> = parts.filter(|(p, _)| p.z >= view).collect();
+    let held: std::collections::HashSet<Pos> = parts.iter().map(|&(p, _)| p).collect();
+    parts
+        .into_iter()
+        .filter(|&(p, _)| {
+            let cut = Pos::new(p.x, p.y, view);
+            p.z > view
+                && map.get(cut).is_some_and(|t| t.revealed())
+                && (view..p.z).all(|z| held.contains(&Pos::new(p.x, p.y, z)))
+        })
+        .collect()
+}
+
+/// Tiles round the focus, as a radius on the ground, that nothing above
+/// the cut may stand in or cover.
+const CLEAR_TILES: f32 = 4.0;
+
+/// Whether a billboard `px` square centred at `centre`, of a column that
+/// meets the view level at `ground`, is too near the screen point `focus`
+/// to be drawn: its column is near, or its picture reaches near.
+pub fn hides_focus(focus: (f32, f32), ground: (f32, f32), centre: (f32, f32), px: i32) -> bool {
+    let near = |x: f32, y: f32| {
+        let a = (x - focus.0) / (CLEAR_TILES * W as f32 / 2.0);
+        let b = (y - focus.1) / (CLEAR_TILES * H as f32 / 2.0);
+        a * a + b * b <= 1.0
+    };
+    let half = px as f32 / 2.0;
+    near(ground.0, ground.1)
+        || near(
+            focus.0.clamp(centre.0 - half, centre.0 + half),
+            focus.1.clamp(centre.1 - half, centre.1 + half),
+        )
+}
+
+/// Parts, then cave and plain, then marked and not.
+const TREE_LOOKS: usize = 6 * 2 * 2;
+
+/// Where the sprite of `look` is in [`tree_atlas`]: left, top, width,
+/// height.
+pub fn tree_rect(look: super::TreeLook, px: i32) -> (u32, u32, u32, u32) {
+    use sim::TreePart::*;
+    let part = match look.part {
+        Sapling => 0,
+        Whole => 1,
+        Base => 2,
+        Trunk => 3,
+        Branch => 4,
+        Crown => 5,
+    };
+    let slot = part * 4 + usize::from(look.cave) * 2 + usize::from(look.marked);
+    let left = slot as i32 * (px + 2 * GUTTER) + GUTTER;
+    (left as u32, GUTTER as u32, px as u32, px as u32)
+}
+
+/// Every tree sprite in one row, so all the parts above the cut share one
+/// small image: its width, height and pixels.
+pub fn tree_atlas(px: i32) -> (u32, u32, Vec<u8>) {
+    use sim::TreePart::*;
+    let (w, h) = (TREE_LOOKS as i32 * (px + 2 * GUTTER), px + 2 * GUTTER);
+    let mut rgba = vec![0u8; (w * h) as usize * 4];
+    for part in [Sapling, Whole, Base, Trunk, Branch, Crown] {
+        for (cave, marked) in [(false, false), (false, true), (true, false), (true, true)] {
+            let look = super::TreeLook { part, marked, cave };
+            let (l, t, ..) = tree_rect(look, px);
+            let art = tree_sprite(look, px);
+            for y in 0..px as usize {
+                let o = ((t as usize + y) * w as usize + l as usize) * 4;
+                let row = px as usize * 4;
+                rgba[o..o + row].copy_from_slice(&art[y * row..(y + 1) * row]);
+            }
+        }
+    }
+    (w as u32, h as u32, rgba)
 }
 
 /// The highest level of each column that is not open air, row by row, as
@@ -912,6 +1007,84 @@ mod tests {
     }
 
     #[test]
+    fn above_the_cut_only_parts_of_a_trunk_the_cut_ends_are_kept() {
+        use sim::TreePart::*;
+        let mut map = world();
+        for z in 3..8 {
+            for x in 0..4 {
+                let p = Pos::new(x, 0, z);
+                let t = map.get(p).unwrap().with_revealed(x != 3);
+                map.set(p, t);
+            }
+        }
+        let part = |x, z, part| (Pos::new(x, 0, z), look(part, false, false));
+        let parts = [
+            // Cut at level 4: kept above it.
+            part(0, 3, Base),
+            part(0, 4, Trunk),
+            part(0, 5, Branch),
+            part(0, 6, Crown),
+            // On higher ground, with nothing on the view level.
+            part(1, 5, Base),
+            part(1, 6, Crown),
+            // Another tree over a gap in the same column.
+            part(2, 4, Whole),
+            part(2, 6, Whole),
+            // Ground the player has not seen.
+            part(3, 4, Trunk),
+            part(3, 5, Crown),
+        ];
+        let kept: Vec<Pos> = above_cut(&map, parts.into_iter(), 4)
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect();
+        assert_eq!(kept, [Pos::new(0, 0, 5), Pos::new(0, 0, 6)]);
+    }
+
+    #[test]
+    fn a_billboard_is_hidden_when_its_column_or_its_picture_is_near_the_focus() {
+        let focus = (100.0, 50.0);
+        let far = (1000.0, 50.0);
+        assert!(!hides_focus(focus, far, far, 32));
+        assert!(hides_focus(focus, focus, far, 32), "the column is near");
+        assert!(hides_focus(focus, far, focus, 32), "the picture covers it");
+        // Four tiles: 128 pixels across, 64 up and down.
+        assert!(hides_focus(focus, (228.0, 50.0), far, 32));
+        assert!(!hides_focus(focus, (229.0, 50.0), far, 32));
+        assert!(hides_focus(focus, (100.0, 114.0), far, 32));
+        assert!(!hides_focus(focus, (100.0, 115.0), far, 32));
+        // The near edge of the picture counts, not only its middle.
+        assert!(hides_focus(focus, far, (244.0, 50.0), 32));
+        assert!(!hides_focus(focus, far, (245.0, 50.0), 32));
+        assert!(hides_focus(focus, far, (100.0, 130.0), 32));
+        assert!(!hides_focus(focus, far, (100.0, 131.0), 32));
+    }
+
+    #[test]
+    fn the_tree_atlas_holds_the_sprite_of_every_look_apart() {
+        use sim::TreePart::*;
+        let px = 32;
+        let (w, h, rgba) = tree_atlas(px);
+        let mut lefts = std::collections::BTreeSet::new();
+        for part in [Sapling, Whole, Base, Trunk, Branch, Crown] {
+            for (cave, marked) in [(false, false), (false, true), (true, false), (true, true)] {
+                let (l, t, rw, rh) = tree_rect(look(part, cave, marked), px);
+                assert!(l + rw <= w && t + rh <= h);
+                assert!(lefts.insert(l));
+                let cut: Vec<u8> = (t..t + rh)
+                    .flat_map(|y| {
+                        let o = ((y * w + l) * 4) as usize;
+                        rgba[o..o + rw as usize * 4].to_vec()
+                    })
+                    .collect();
+                assert_eq!(cut, tree_sprite(look(part, cave, marked), px));
+            }
+        }
+        let lefts: Vec<u32> = lefts.into_iter().collect();
+        assert!(lefts.windows(2).all(|p| p[1] - p[0] >= px as u32 + 2));
+    }
+
+    #[test]
     fn every_slot_of_a_layer_lies_inside_its_image_and_no_two_overlap() {
         let mut map = world();
         map.set(Pos::new(3, 3, 4), Tile::new(material::STONE, Shape::Wall));
@@ -1114,6 +1287,7 @@ mod dump {
         units: &[Unit],
         (view, depth): (i32, i32),
         rot: u8,
+        crowns: &[(Pos, TreeLook)],
     ) -> Image {
         let (sx, sy, sz) = map.size();
         let frame = Frame::new(rot, (sx, sy));
@@ -1155,6 +1329,7 @@ mod dump {
         enum What {
             Piece(usize, usize),
             Unit(usize),
+            Above(usize),
         }
         let mut order: Vec<(f32, What)> = Vec::new();
         for (li, layer) in layers.iter().enumerate() {
@@ -1167,6 +1342,33 @@ mod dump {
                 let at = (u.pos.x as f32 + 0.5, u.pos.y as f32 + 0.5);
                 order.push((frame.creature_depth(at, u.pos.z), What::Unit(i)));
             }
+        }
+        // The focus is the middle of the map, as with the pointer off it.
+        let up = feet(Shape::Floor, view) as f32;
+        let focus = frame.screen((sx as f32 / 2.0, sy as f32 / 2.0), up);
+        let (aw, _, atlas) = tree_atlas(art.px());
+        let mut shown = [0usize; 2];
+        for (i, &(p, look)) in crowns.iter().enumerate() {
+            let (x, y, _) = tree_place(frame, p, art.px(), sz);
+            let tile = (p.x as f32 + 0.5, p.y as f32 + 0.5);
+            let crown = look.shades() as usize;
+            if !hides_focus(focus, frame.screen(tile, up), (x, y), art.px()) {
+                shown[crown] += 1;
+                order.push((
+                    frame.standing_depth(frame.turn((p.x, p.y)), p.z, sz),
+                    What::Above(i),
+                ));
+            }
+        }
+        if !crowns.is_empty() {
+            println!(
+                "  above the cut: {} crowns and {} other parts drawn of {} crowns and {} parts; atlas {} KB",
+                shown[1],
+                shown[0],
+                crowns.iter().filter(|c| c.1.shades()).count(),
+                crowns.len(),
+                atlas.len() / 1024,
+            );
         }
         order.sort_by(|a, b| a.0.total_cmp(&b.0));
         let top_room = 96;
@@ -1201,6 +1403,20 @@ mod dump {
                             rect.3 as usize,
                         ),
                         tint,
+                    );
+                }
+                What::Above(i) => {
+                    let (p, look) = crowns[i];
+                    let (x, y, _) = tree_place(frame, p, art.px(), sz);
+                    let (cx, cy) = to_px((x, y));
+                    let (l, t, w, h) = tree_rect(look, art.px());
+                    blit(
+                        &mut img,
+                        (cx - w as i32 / 2, cy - h as i32 / 2),
+                        &atlas,
+                        aw as usize,
+                        (l as usize, t as usize, w as usize, h as usize),
+                        1.0,
                     );
                 }
                 What::Unit(i) => {
@@ -1435,9 +1651,29 @@ mod dump {
         let decor = decor_levels(sim);
         let us = units(sim, art);
         let map = revealed(sim.world.map());
+        let parts: Vec<_> = sim
+            .world
+            .tree_parts()
+            .map(|(p, part, marked)| {
+                let cave = sim.world.cavern_of(p).is_some();
+                (p, TreeLook { part, marked, cave })
+            })
+            .collect();
+        let count =
+            |f: &dyn Fn(Pos) -> bool| parts.iter().filter(|(p, l)| l.shades() && f(*p)).count();
+        let above = above_cut(&map, parts.iter().copied(), view.0);
+        println!(
+            "{name} view z {}: crowns {} on the cut, {} above it, {} of those on a trunk the cut ends",
+            view.0,
+            count(&|p| p.z == view.0),
+            count(&|p| p.z > view.0),
+            above.iter().filter(|c| c.1.shades()).count(),
+        );
         for (rot, dir) in "nesw".chars().enumerate() {
+            let before = render(art, &map, &decor, &us, view, rot as u8, &[]);
+            before.save(&out.join(format!("{name}_{dir}_before.png")));
             let t = Instant::now();
-            let img = render(art, &map, &decor, &us, view, rot as u8);
+            let img = render(art, &map, &decor, &us, view, rot as u8, &above);
             println!("{name} {dir}: {}x{} in {:?}", img.w, img.h, t.elapsed());
             img.save(&out.join(format!("{name}_{dir}.png")));
             if rot == 0 {
