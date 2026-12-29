@@ -995,9 +995,10 @@ mod dump {
                 lay_trees(
                     map,
                     &mut d,
-                    world
-                        .tree_parts()
-                        .map(|(p, part, marked)| (p, TreeLook { part, marked })),
+                    world.tree_parts().map(|(p, part, marked)| {
+                        let cave = world.cavern_of(p).is_some();
+                        (p, TreeLook { part, marked, cave })
+                    }),
                     z,
                 );
                 lay_plants(
