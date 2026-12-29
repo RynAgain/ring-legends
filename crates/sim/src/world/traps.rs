@@ -212,7 +212,7 @@ impl World {
             .map(|(id, _)| id)
             .collect();
         for cid in folk {
-            self.injure(cid, part, wound, points, Death::Slain);
+            self.injure(cid, part, wound, points, Death::Trapped);
         }
         let raiders: Vec<RaiderId> = self
             .raiders

@@ -547,6 +547,7 @@ fn with_the_safety_off_a_piston_crushes_the_citizen_and_leaves_gore() {
         .iter()
         .any(|e| matches!(e, Event::CitizenDied { cause, .. } if *cause == sim::Death::Crushed));
     assert!(died, "{events:?}");
+    assert_eq!(w.recovery_days_left(), 0);
     assert!(w.citizens().get(cid).is_none());
     assert!(
         events

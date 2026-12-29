@@ -1029,6 +1029,9 @@ pub enum Death {
     Beaten,
     /// Worn out by ley strain: a caster's cast went wrong.
     Strained,
+    /// Killed by the colony's own trap, whoever sprang it. No raider dealt
+    /// the blow, so it does not start the director's recovery window.
+    Trapped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

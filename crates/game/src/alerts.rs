@@ -829,6 +829,7 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
                 | Death::Bled
                 | Death::Beaten
                 | Death::Strained
+                | Death::Trapped
                 | Death::Crushed
                 | Death::Mauled => Kind::CitizenLost,
                 _ => Kind::Death,
@@ -1249,6 +1250,7 @@ pub fn died_of(cause: Death) -> &'static str {
         Death::Rotted => "rot",
         Death::Beaten => "a beating",
         Death::Strained => "ley strain",
+        Death::Trapped => "a trap",
     }
 }
 
@@ -1485,6 +1487,7 @@ mod tests {
         assert_eq!(died_of(Death::Need(Need::Sleep)), "exhaustion");
         assert_eq!(died_of(Death::Beaten), "a beating");
         assert_eq!(died_of(Death::Strained), "ley strain");
+        assert_eq!(died_of(Death::Trapped), "a trap");
     }
 
     #[test]
@@ -1721,7 +1724,13 @@ mod tests {
         let w = storied();
         assert!(!Kind::CitizenLost.urgent() && Kind::CitizenLost.can_pause());
         assert!(!Settings::default().pauses(Kind::CitizenLost));
-        for cause in [Death::Crushed, Death::Slain, Death::Beaten, Death::Strained] {
+        for cause in [
+            Death::Crushed,
+            Death::Slain,
+            Death::Beaten,
+            Death::Strained,
+            Death::Trapped,
+        ] {
             let mut watch = Watch::default();
             watch.note(
                 &w,

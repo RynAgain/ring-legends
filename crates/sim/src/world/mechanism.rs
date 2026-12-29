@@ -1145,8 +1145,8 @@ impl World {
             .collect();
         for cid in folk {
             let half = TRAP_DAMAGE / 2;
-            if !self.injure(cid, BodyPart::Leg, Wound::Break, half, Death::Slain) {
-                self.injure(cid, BodyPart::Leg, Wound::Cut, half, Death::Slain);
+            if !self.injure(cid, BodyPart::Leg, Wound::Break, half, Death::Trapped) {
+                self.injure(cid, BodyPart::Leg, Wound::Cut, half, Death::Trapped);
             }
         }
         let raiders: Vec<_> = self
@@ -1420,6 +1420,103 @@ mod tests {
         w.citizens.get_mut(id).unwrap().body = crate::Body::of_harm(HEALTH - 1);
         w.fire_trap(at);
         assert!(w.citizens.get(id).is_none(), "a second wound is fatal");
+    }
+
+    /// The citizen standing on `at`, hurt to `harm`.
+    fn hurt_citizen(w: &mut World, at: Pos, harm: u8) -> CitizenId {
+        w.submit(Command::SpawnCitizen { at });
+        w.apply_pending();
+        let id = w.citizens.iter().find(|(_, c)| c.pos == at).unwrap().0;
+        w.citizens.get_mut(id).unwrap().body = crate::Body::of_harm(harm);
+        id
+    }
+
+    fn died_of(w: &World) -> Vec<Death> {
+        w.events
+            .iter()
+            .filter_map(|e| match e {
+                Event::CitizenDied { cause, .. } => Some(*cause),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_citizen_a_spike_trap_kills_is_trapped_and_nothing_recovers() {
+        // Fatal at the break, and only at the cut after it.
+        for harm in [HEALTH - 1, HEALTH - TRAP_DAMAGE] {
+            let (mut w, at) = trapped();
+            let id = hurt_citizen(&mut w, at, harm);
+            w.spring_traps();
+            assert!(w.citizens.get(id).is_none());
+            assert_eq!(died_of(&w), [Death::Trapped], "harm {harm}");
+            assert_eq!(w.recovery_days_left(), 0);
+        }
+    }
+
+    #[test]
+    fn a_citizen_a_falling_stone_or_a_weapon_kills_is_trapped() {
+        for stone in [true, false] {
+            let (mut w, at) = trapped();
+            let beside = at.offset(1, 0, 0);
+            let spot = if stone { beside } else { at };
+            let id = hurt_citizen(&mut w, spot, HEALTH - 1);
+            if stone {
+                w.stone_fall(at);
+            } else {
+                let arm = Arm {
+                    kind: ItemKind::Sword,
+                    material: material::METAL,
+                    quality: Quality::Plain,
+                    uses: 1,
+                };
+                let Some(Mech::Trap(t)) = w.mechs.get_mut(&at) else {
+                    panic!("a trap");
+                };
+                t.arm = Some(arm);
+                w.weapon_swing(at);
+            }
+            assert!(w.citizens.get(id).is_none(), "stone {stone}");
+            assert_eq!(died_of(&w), [Death::Trapped], "stone {stone}");
+            assert_eq!(w.recovery_days_left(), 0);
+        }
+    }
+
+    #[test]
+    fn a_citizen_who_bleeds_out_after_a_trap_is_not_slain() {
+        let (mut w, at) = trapped();
+        let id = hurt_citizen(&mut w, at, 0);
+        w.fire_trap(at);
+        assert!(died_of(&w).is_empty(), "the trap alone does not kill");
+        assert!(w.citizens.get(id).unwrap().body.is_bleeding());
+        for _ in 0..10_000 {
+            w.tick += 1;
+            w.bleed();
+            // Keep it open until it kills; a wound may clot by chance.
+            let Some(c) = w.citizens.get_mut(id) else {
+                break;
+            };
+            c.body.hurt_part(BodyPart::Leg, Wound::Cut, 1);
+        }
+        assert_eq!(died_of(&w), [Death::Bled]);
+        assert_eq!(w.recovery_days_left(), 0);
+    }
+
+    #[test]
+    fn a_citizen_a_raider_kills_is_still_slain_and_the_colony_recovers() {
+        let mut w = scene(1, 1);
+        let id = w.citizens.iter().next().unwrap().0;
+        w.citizens.get_mut(id).unwrap().body = crate::Body::of_harm(HEALTH - 1);
+        let mut causes = Vec::new();
+        for _ in 0..2_000 {
+            w.step();
+            causes.extend(died_of(&w));
+            if !causes.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(causes, [Death::Slain]);
+        assert!(w.recovery_days_left() > 0);
     }
 
     #[test]
