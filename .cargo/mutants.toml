@@ -56,5 +56,5 @@ exclude_re = [
     # RoomScan::step with None: the step tests fail, but the pass loop in plan_rooms then never ends, so the run times out.
     'replace RoomScan::step -> Option<Vec<Proposal>> with None',
     # site.next += 1 to *=: the step tests fail, but step's own loop then never ends for the whole pass, so the run times out. Line kept so `spent += cost` stays tested.
-    'autoplan\.rs:483:23: replace \+= with \*= in RoomScan::step',
+    'autoplan\.rs:485:23: replace \+= with \*= in RoomScan::step',
 ]
