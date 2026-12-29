@@ -1825,4 +1825,106 @@ mod tests {
         assert_eq!(w.furniture.len(), 9);
         assert_eq!(w.check_invariants(), Ok(()));
     }
+
+    #[test]
+    fn an_annex_tile_leads_only_to_a_ballista_that_covers_it() {
+        let (mut w, _) = yard(0, Furniture::Catapult);
+        let lone = at(-1, 0);
+        w.furniture.insert(lone, Furniture::Annex);
+        assert_eq!(w.engine_at(lone), None, "a catapult has no annex tiles");
+        assert_eq!(w.engine_at(at(-2, 0)), Some(at(-2, 0)));
+    }
+
+    #[test]
+    fn taking_a_ballista_away_bumps_the_rooms_version_once() {
+        let (mut w, _) = yard(0, Furniture::Ballista);
+        for q in Furniture::Ballista.footprint(at(-2, 0)) {
+            if q != at(-2, 0) {
+                w.furniture.insert(q, Furniture::Annex);
+            }
+        }
+        let before = w.rooms_version;
+        w.drop_engine(at(-2, 0));
+        assert_eq!(w.rooms_version, before + 1);
+        assert!(!w.furniture.contains_key(&at(-1, 1)), "annex tiles go");
+    }
+
+    #[test]
+    fn taking_ammo_marks_the_goods_changed_once() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        let spot = stock_wood(&mut w);
+        w.assign_crews();
+        let job = w.citizens.get(ids[0]).unwrap().crew.unwrap();
+        let before = w.goods_version;
+        w.take_ammo(ids[0], EngineKind::Ballista, job);
+        assert_eq!(w.goods_version, before + 1);
+        assert_eq!(w.piles[&spot].amount, 2);
+    }
+
+    /// A lone item for the crew to carry, lifted if `carried`.
+    fn crew_item(w: &mut World, cid: CitizenId, carried: bool) -> crate::world::ItemId {
+        let item = w.make_item(at(-4, 2), crate::ItemKind::Sword, material::METAL, 0, None);
+        w.items.get_mut(item).unwrap().carrier = Some(cid);
+        if carried {
+            w.lift_item(item);
+        }
+        item
+    }
+
+    #[test]
+    fn dropping_an_operator_sets_down_a_carried_item_and_frees_a_claimed_one() {
+        let (mut w, ids) = yard(1, Furniture::Catapult);
+        let (cid, engine) = (ids[0], at(-2, 0));
+        let item = crew_item(&mut w, cid, true);
+        let here = at(-3, 0);
+        w.citizens.get_mut(cid).unwrap().pos = here;
+        crew_at(&mut w, cid, engine, at(-4, 2), true);
+        w.citizens.get_mut(cid).unwrap().crew.as_mut().unwrap().item = Some(item);
+        w.drop_crew(cid);
+        let it = w.items.get(item).unwrap();
+        assert_eq!(
+            (it.at, it.carrier),
+            (here, None),
+            "set down where they stand"
+        );
+        assert!(w.item_at[&here].contains(&item));
+
+        let item = crew_item(&mut w, cid, false);
+        crew_at(&mut w, cid, engine, at(-4, 2), false);
+        w.citizens.get_mut(cid).unwrap().crew.as_mut().unwrap().item = Some(item);
+        w.drop_crew(cid);
+        let it = w.items.get(item).unwrap();
+        assert_eq!((it.at, it.carrier), (at(-4, 2), None), "left where it lay");
+        assert!(w.item_at[&at(-4, 2)].contains(&item));
+        assert!(!w.item_at[&here].contains(&item));
+
+        let spot = at(-4, 3);
+        stones(&mut w, spot, material::STONE, 3, 1);
+        crew_at(&mut w, cid, engine, spot, false);
+        w.drop_crew(cid);
+        assert_eq!(
+            w.piles[&spot].reserved, 0,
+            "the reserved stone is given back"
+        );
+    }
+
+    #[test]
+    fn a_waiting_loader_counts_its_idle_ticks_and_a_fetching_one_starts_afresh() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        let cid = ids[0];
+        move_raider(&mut w, at(0, 200));
+        crew_as(&mut w, cid, CrewRole::Waiting, at(-3, 1));
+        w.citizens.get_mut(cid).unwrap().crew.as_mut().unwrap().idle = 3;
+        w.work_crew(cid);
+        assert_eq!(w.citizens.get(cid).unwrap().crew.unwrap().idle, 4);
+
+        move_raider(&mut w, at(0, 0));
+        let spot = stock_wood(&mut w);
+        crew_as(&mut w, cid, CrewRole::Waiting, at(-3, 1));
+        w.citizens.get_mut(cid).unwrap().crew.as_mut().unwrap().idle = 5;
+        w.work_crew(cid);
+        let job = w.citizens.get(cid).unwrap().crew.unwrap();
+        assert_eq!(job.role, CrewRole::Fetching);
+        assert_eq!((job.from, job.carrying, job.idle), (spot, false, 0));
+    }
 }

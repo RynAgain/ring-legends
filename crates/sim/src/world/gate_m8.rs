@@ -490,6 +490,33 @@ mod traps2 {
     }
 
     #[test]
+    fn an_idle_hauler_is_sent_to_fetch_a_stone_for_an_empty_stone_fall_trap() {
+        let mut w = scene(1, 0);
+        let cid = w.citizens.iter().next().unwrap().0;
+        w.citizens.get_mut(cid).unwrap().labors = crate::Labors::ALL;
+        let trap = at(M + 3, M + 3);
+        mech(&mut w, trap, MechKind::StoneFallTrap);
+        let spot = at(M + 1, M + 1);
+        w.stockpile.insert(spot);
+        w.piles.insert(
+            spot,
+            super::super::haul::Pile {
+                material: material::STONE,
+                amount: 2,
+                reserved: 0,
+                incoming: 0,
+                age: 0,
+            },
+        );
+        w.assign_loaders();
+        let job = w.citizens.get(cid).unwrap().crew.expect("sent");
+        assert_eq!(job.role, super::super::engines::CrewRole::Operator);
+        assert_eq!((job.engine, job.from, job.carrying), (trap, spot, false));
+        assert_eq!(w.piles[&spot].reserved, 1, "the stone is set aside");
+        assert!(!w.citizens.get(cid).unwrap().path.is_empty(), "on the way");
+    }
+
+    #[test]
     fn a_weapon_trap_swings_three_times_and_the_weapon_wears_out() {
         let mut w = scene(1, 1);
         let on = raider_at(&w);

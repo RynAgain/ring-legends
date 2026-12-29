@@ -566,3 +566,19 @@ fn a_ballista_is_not_planned_where_its_footprint_does_not_fit() {
     w.step();
     assert!(w.sites().is_empty(), "wall in the way of a corner");
 }
+
+#[test]
+fn a_built_floor_comes_up_to_open_air_and_drops_its_block() {
+    let mut w = room_with(1, 0, |m| {
+        m.set(
+            SITE,
+            Tile::new(material::BLOCK, Shape::Floor).with_built(true),
+        )
+    });
+    deconstruct(&mut w, SITE);
+    run(&mut w, 3000, |w| {
+        w.map().get(SITE).unwrap().shape() != Shape::Floor
+    });
+    assert_eq!(w.map().get(SITE).unwrap().shape(), Shape::Open);
+    assert_eq!(on_ground(&w, material::BLOCK), 1);
+}

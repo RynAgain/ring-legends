@@ -3244,3 +3244,23 @@ fn a_wizard_breaks_off_a_cast_when_raiders_come() {
     w.work_care(wiz);
     assert_eq!(care_of(&w, wiz), None);
 }
+
+#[test]
+fn a_healer_has_both_a_spell_and_some_arcane_skill() {
+    let mut w = hall_for(true);
+    let both = caster(&mut w, DEEPSTONE);
+    assert!(World::is_healer(w.citizens.get(both).unwrap()));
+
+    let skill_only = w.add_citizen(at(6, 5), Some(0));
+    arcane_to(&mut w, skill_only, 1);
+    let c = w.citizens.get_mut(skill_only).unwrap();
+    c.spells = Default::default();
+    assert!(c.skills.arcane() > 0 && c.spells.bits() == 0);
+    assert!(!World::is_healer(c), "no spell learned");
+
+    let spell_only = w.add_citizen(at(7, 5), None);
+    let c = w.citizens.get_mut(spell_only).unwrap();
+    c.spells.learn(SpellId::of(DEEPSTONE, 0));
+    assert!(c.spells.bits() != 0 && c.skills.arcane() == 0);
+    assert!(!World::is_healer(c), "no arcane skill");
+}

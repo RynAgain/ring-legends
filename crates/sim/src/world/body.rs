@@ -1983,4 +1983,41 @@ mod tests {
         w.treat_patient(id);
         assert_eq!(corruption(&w, id), 1, "the well are not eased");
     }
+
+    #[test]
+    fn a_mend_reaches_a_bad_injury_and_a_breaking_one_only_a_break() {
+        let cut = one(BodyPart::Arm, Wound::Cut, 2);
+        let brk = one(BodyPart::Leg, Wound::Break, 2);
+        assert!(cut.mendable(false, 5), "any bad wound");
+        assert!(!cut.mendable(true, 5), "not a break");
+        assert!(brk.mendable(true, 5));
+        assert!(brk.mendable(false, 5));
+        assert!(!brk.mendable(false, 1), "not as deep as it goes");
+        assert!(
+            !one(BodyPart::Leg, Wound::Break, 1).mendable(false, 5),
+            "a scratch"
+        );
+        assert!(
+            !one(BodyPart::Leg, Wound::Break, 5).mendable(false, 4),
+            "too grave"
+        );
+    }
+
+    #[test]
+    fn an_elder_doctor_is_not_sent_to_a_patient() {
+        let mut w = testkit::hall();
+        let patient = walker(&mut w, 20, 8);
+        needing_care(&mut w, patient);
+        w.people = crate::Register::lineage(7, 1);
+        let doc = w.add_citizen(Pos::new(1, 1, Z), Some(0));
+        w.citizens.get_mut(doc).unwrap().doctor = true;
+        w.people.year = 1000;
+        assert_eq!(w.stage_of(doc), crate::LifeStage::Elder);
+        w.send_doctors();
+        assert_eq!(w.citizens.get(doc).unwrap().care, None);
+        w.people.year = 0;
+        assert_eq!(w.stage_of(doc), crate::LifeStage::Adult);
+        w.send_doctors();
+        assert!(w.citizens.get(doc).unwrap().care.is_some());
+    }
 }
