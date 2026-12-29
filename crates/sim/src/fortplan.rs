@@ -1,6 +1,7 @@
 //! The fort plan: one fixed fort for about 250 people, written in code as
-//! ordered phases of stamps. Pure data and builders; nothing in play calls
-//! it yet.
+//! ordered phases of stamps. Pure data and builders; `world/fortrun.rs` places
+//! it phase by phase (`Command::PlaceFortPhase`), for the Fort plan buttons
+//! and the soak driver alike.
 //!
 //! Fort frame: `x` and `y` run 0..40 and the plan's origin is its (0, 0)
 //! corner. `z` is relative to the flattened surface (0), so the stone band
@@ -573,7 +574,7 @@ fn stair_part(name: &str, core: (i32, i32), from: i32, to: i32) -> Part {
 
 /// One order of the pump house, which a stamp cannot hold: a wall block or
 /// a ramp on bare ground, a floor over open air, or a piece of furniture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Step {
     Wall,
     Ramp,
@@ -584,7 +585,7 @@ pub enum Step {
 
 /// A step at a tile, in the wave in which it is ordered. A wave is ordered
 /// when the ones before it are built.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Order {
     pub wave: u8,
     pub step: Step,

@@ -455,6 +455,10 @@ pub(crate) enum Action {
     /// Sends the fix being previewed, or drops it.
     FixAccept,
     FixCancel,
+    /// Previews a phase of the fort plan, or says why it cannot go down.
+    FortPhase(u8),
+    /// Forgets the placed fort plan, so the auto fort lays rooms out again.
+    FortReset,
     /// Next of [`HOUSING`].
     CycleHousing,
     /// Locks the bedroom under the pointer to the selected citizen, or
@@ -947,6 +951,15 @@ pub(crate) fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
                     sim.world.submit(command);
                 }
             }
+            return;
+        }
+        Action::FortPhase(phase) => {
+            crate::fort::click(sim, view, phase);
+            return;
+        }
+        Action::FortReset => {
+            sim.world.submit(Command::ResetFortPlan);
+            view.fix = None;
             return;
         }
         Action::Fix(kind) => {

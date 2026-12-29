@@ -37,6 +37,7 @@ mod fire;
 mod flatten;
 mod floor;
 mod fluid;
+mod fortrun;
 #[cfg(test)]
 mod gate_m8;
 #[cfg(test)]
@@ -182,6 +183,9 @@ pub use faith::{FORSAKEN_AFTER, Faith, PRAY_EVERY, PRAY_TICKS, Pray};
 pub use farm::{
     Crop, CropKind, FARM_TRIPS_PER_PASS, Farm, HARVEST_TICKS, PLANT_TICKS, Plot, SEASON_TICKS,
     Season,
+};
+pub use fortrun::{
+    FortFit, FortRun, Hold as FortHold, TIMEOUT as FORT_TIMEOUT, TREE_HOLDS as FORT_TREE_HOLDS,
 };
 pub use gore::{CLEAN_TICKS, Clean, GORE_FADE};
 pub use guilds::{
@@ -848,6 +852,8 @@ pub struct World {
     diners: seats::Diners,
     /// Levels, pending list, log and hand-edit locks of the auto fort.
     autofort: autofort::AutoFort,
+    /// The fort plan's fit and how far its phases are ordered.
+    fort: fortrun::FortRun,
     /// The storyteller: when threats may come.
     director: director::Director,
     /// Who lies in each tomb tile. See [`rooms::ZoneKind::Tomb`].
@@ -989,6 +995,7 @@ impl World {
             charge: leycharge::Charge::default(),
             diners: seats::Diners::new(),
             autofort: autofort::AutoFort::default(),
+            fort: fortrun::FortRun::default(),
             director: director::Director::default(),
             tombs: BTreeMap::new(),
             rank: nobles::Rank::Outpost,
@@ -1214,6 +1221,7 @@ impl World {
         if self.tick % fire::FIRE_PERIOD == 5 {
             self.burn();
         }
+        self.run_fort_plan();
         self.run_auto_fort();
         self.age_books();
         self.think_animals();
@@ -1533,6 +1541,8 @@ impl World {
                 }
             }
             Command::MakeSiteItems { area } => self.make_site_items(area, true),
+            Command::PlaceFortPhase { phase } => self.place_fort_phase(phase),
+            Command::ResetFortPlan => self.reset_fort_plan(),
             Command::MarkDefence { closed, metal, on } => self.mark_defence(&closed, &metal, on),
         }
     }
@@ -2828,6 +2838,7 @@ impl World {
             h.write(u64::from(d.food));
         }
         self.autofort.hash_into(&mut h);
+        self.fort.hash_into(&mut h);
         for (&p, &who) in &self.tombs {
             h.pos(p);
             h.write(u64::from(who));

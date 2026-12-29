@@ -5,48 +5,9 @@
 
 use super::Args;
 use super::fort_stress::{MONTH_TICKS, embark};
-use sim::fortplan::{self, Order, Phase, Step};
-use sim::{Command, Event, Furniture, Pos, Preset, Priority, Shape, World, material};
+use sim::fortplan::{self, Order, Phase};
+use sim::{Command, Event, Furniture, Pos, Preset, Shape, World, material};
 use std::collections::BTreeMap;
-
-/// Where the fort frame sits on this embark: its centre under the embark
-/// centre, its surface level the ground there.
-pub fn origin(world: &World) -> Option<Pos> {
-    let map = world.map();
-    let (sx, sy, _) = map.size();
-    let (cx, cy) = (sx / 2 - fortplan::CENTRE.0, sy / 2 - fortplan::CENTRE.1);
-    let phases = fortplan::plan();
-    let mut best: Option<(usize, i32, Pos)> = None;
-    for dy in -SEARCH..=SEARCH {
-        for dx in -SEARCH..=SEARCH {
-            let (ox, oy) = (cx + dx, cy + dy);
-            let core = fortplan::CORE_A;
-            let Some(top) = map.top(ox + core.0, oy + core.1) else {
-                continue;
-            };
-            let at = Pos::new(ox, oy, top.z);
-            let refused: usize = phases
-                .iter()
-                .flat_map(|ph| ph.parts.iter())
-                .map(|part| {
-                    world
-                        .plan_stamp(&part.stamp, part.anchor(at))
-                        .refused()
-                        .len()
-                })
-                .sum();
-            let key = (refused, dx.abs() + dy.abs());
-            if best.is_none_or(|(r, d, _)| key < (r, d)) {
-                best = Some((key.0, key.1, at));
-            }
-        }
-    }
-    best.map(|(_, _, at)| at)
-}
-
-/// How far from the embark centre, in tiles each way, the fort may be
-/// moved to find flat ground.
-const SEARCH: i32 = 14;
 
 /// Where the fort goes, which phases to build there and how it gets water.
 pub struct Layout {
@@ -59,96 +20,17 @@ pub struct Layout {
     pub orders: Vec<Order>,
 }
 
-const DIRS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-
-/// The nearest shore spot that takes the pump house (see
-/// `fortplan::pump_house`): bare ground with open water on a side of the
-/// pump tile, and bare ground for the wall block and the ramp, all with open
-/// air above. Nothing is dug. Outside the walled yard. Returns the pump
-/// tile, the cistern tile and the orders relative to the origin.
-fn shore_spot(world: &World, at: Pos) -> Option<(Pos, Pos, Vec<Order>)> {
-    let map = world.map();
-    let (sx, sy, sz) = map.size();
-    let core = at.offset(fortplan::CORE_A.0, fortplan::CORE_A.1, 0);
-    let wet = |p: Pos| {
-        map.get(p)
-            .is_some_and(|t| t.shape() == Shape::Liquid && t.material() == material::WATER)
-    };
-    let ground = |p: Pos| {
-        map.get(p)
-            .is_some_and(|t| t.shape() == Shape::Floor && t.material() != material::ICE)
-            && map.get(p.up()).is_some_and(|t| t.shape() == Shape::Open)
-            && map
-                .get(p.up().up())
-                .is_some_and(|t| t.shape() == Shape::Open)
-            && !wet(p)
-    };
-    let (lo, hi) = fortplan::YARD;
-    let mut found = Vec::new();
-    for z in 0..sz {
-        for y in 0..sy {
-            for x in 0..sx {
-                let p = Pos::new(x, y, z);
-                let inside = (at.x + lo - 2..=at.x + hi + 2).contains(&x)
-                    && (at.y + lo - 2..=at.y + hi + 2).contains(&y);
-                if inside || !ground(p) {
-                    continue;
-                }
-                if !DIRS
-                    .iter()
-                    .any(|&(dx, dy)| wet(p.offset(dx, dy, 0)) || wet(p.offset(dx, dy, -1)))
-                {
-                    continue;
-                }
-                for wd in DIRS {
-                    let w = p.offset(wd.0, wd.1, 0);
-                    if !ground(w) {
-                        continue;
-                    }
-                    for rd in DIRS {
-                        let r = w.offset(rd.0, rd.1, 0);
-                        if r != p && ground(r) {
-                            let d = (p.x - core.x).abs().max((p.y - core.y).abs());
-                            found.push((d, p, wd, rd));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    found.sort_by_key(|&(d, p, wd, rd)| (d, p.x, p.y, p.z, wd, rd));
-    let (d, p, wd, rd) = *found.first()?;
-    let _ = d;
-    let rel = |q: Pos| (q.x - at.x, q.y - at.y, q.z - at.z);
-    let orders = fortplan::pump_house(rel(p), wd, rd);
-    let cistern = p.offset(wd.0, wd.1, 1);
-    Some((p, cistern, orders))
-}
-
-/// The plan on this seed's ground: the well court where open water is in
-/// its reach, else the court left out and a cistern with a hand-cranked
-/// screw pump at the nearest shore.
+/// The plan on this seed's ground, as the sim fits it: the well court
+/// where open water is in its reach, else the court left out and a cistern
+/// with a hand-cranked screw pump at the nearest shore.
 pub fn layout(world: &World) -> Option<Layout> {
-    let origin = origin(world)?;
-    let water = water_site(world, origin);
-    let mut phases = fortplan::plan();
-    let mut shore = None;
-    let mut orders = Vec::new();
-    if !water.is_some_and(|w| w.fits) {
-        for phase in &mut phases {
-            phase.parts.retain(|p| !p.wet);
-        }
-        if let Some((p, c, o)) = shore_spot(world, origin) {
-            shore = Some((p, c));
-            orders = o;
-        }
-    }
+    let fit = world.fort_fit()?;
     Some(Layout {
-        origin,
-        phases,
-        water,
-        shore,
-        orders,
+        water: water_site(world, fit.origin),
+        phases: fit.phases(),
+        origin: fit.origin,
+        shore: fit.shore,
+        orders: fit.orders,
     })
 }
 
@@ -295,42 +177,6 @@ pub fn fit(seed: u64, args: &Args) -> Fit {
     out
 }
 
-/// The command that orders one pump house step at a tile.
-fn order_command(o: &Order, p: Pos) -> Command {
-    let area = sim::Area::single(p);
-    match o.step {
-        Step::Wall => Command::PlanWall {
-            area,
-            material: None,
-        },
-        Step::Ramp => Command::PlanRamp { area },
-        Step::Floor => Command::PlanFloor {
-            area,
-            material: None,
-        },
-        Step::Cistern => Command::PlanFurniture {
-            area,
-            furniture: Furniture::Cistern,
-        },
-        Step::ScrewPump => Command::PlanFurniture {
-            area,
-            furniture: Furniture::ScrewPump,
-        },
-    }
-}
-
-/// What is still waiting to be worked: dig jobs, build sites, planned
-/// sites, roofs and stockpiles.
-fn open_work(world: &World) -> [usize; 5] {
-    [
-        world.jobs().len(),
-        world.sites().len(),
-        world.planned_sites().len(),
-        world.planned_roofs().len(),
-        world.planned_stockpile().len(),
-    ]
-}
-
 /// How one seed's build went.
 pub struct Build {
     /// The tick each finished phase was done at.
@@ -361,34 +207,6 @@ pub struct Build {
     /// One letter a month for the shore pump: P pumping, F cistern full, W no water, H waiting for a hand, - not built.
     pub pump_trace: String,
     pub pump_state: String,
-}
-
-/// Cells of the phase that a tree stands on.
-fn trees_in_way(world: &World, phase: &Phase, at: Pos) -> usize {
-    in_way(world, phase, at, false).len()
-}
-
-/// Cells of the phase that a tree stands on: the first wave's, or every
-/// wave's with `all`.
-fn in_way(world: &World, phase: &Phase, at: Pos, all: bool) -> Vec<Pos> {
-    phase
-        .parts
-        .iter()
-        .filter(|p| all || p.wave == 0)
-        .flat_map(|p| p.cells().map(|(c, _)| at.offset(c.0, c.1, c.2)))
-        .filter(|&p| world.tree_base_at(p).is_some())
-        .collect()
-}
-
-/// Marks the trees on the phase's cells and no others, so the few axes
-/// go to the cells the plan needs.
-fn mark_in_way(world: &mut World, phase: &Phase, at: Pos, all: bool) {
-    for p in in_way(world, phase, at, all) {
-        world.submit(Command::MarkTrees {
-            area: sim::Area::new(p, p),
-            on: true,
-        });
-    }
 }
 
 /// What a player short of axes does while trees hold the wall ring: sets a
@@ -448,25 +266,6 @@ fn arm_woodcutters(world: &mut World, at: Pos, tries: u32) {
     });
 }
 
-/// Slope tiles on the footprint's top level.
-fn ramps(world: &World, at: Pos) -> Vec<Pos> {
-    let mut out = Vec::new();
-    for y in 0..fortplan::SIZE {
-        for x in 0..fortplan::SIZE {
-            let p = at.offset(x, y, 0);
-            if world.map().get(p).is_some_and(|t| t.shape() == Shape::Ramp) {
-                out.push(p);
-            }
-        }
-    }
-    out
-}
-
-/// A phase that has not moved for this long is given up on and reported.
-const TIMEOUT: u64 = 3 * MONTH_TICKS;
-/// Half-months a phase waits for its trees to be felled before it goes on.
-const TREE_HOLDS: u32 = 16;
-
 pub fn build(seed: u64, args: &Args) -> Build {
     let (mut world, _) = embark(seed, args);
     world.submit(Command::SetAutoPreset {
@@ -502,6 +301,7 @@ pub fn build(seed: u64, args: &Args) -> Build {
         return out;
     };
     let at = lay.origin;
+    let abs = |o: &sim::fortplan::Order| at.offset(o.at.0, o.at.1, o.at.2);
     if lay.shore.is_some() {
         // The screw pump needs a metal bar; the embark kit has none.
         world.submit(Command::AddGoods {
@@ -522,116 +322,28 @@ pub fn build(seed: u64, args: &Args) -> Build {
             material: material::WOOD,
         });
     }
-    let abs = |o: &Order| at.offset(o.at.0, o.at.1, o.at.2);
-    let mut pump_wave = 0u8;
-    let mut pump_started = false;
-    let mut pump_moved = 0u64;
     let dry: Vec<bool> = (0..world.map().volume())
         .map(|i| world.water_depth(world.map().pos_of(i)) == 0)
         .collect();
     let ticks = args.years * sim::YEAR_TICKS;
-    let mut next = 0usize;
-    let mut wave = 0u8;
-    let mut placed = false;
-    let mut cleared = false;
-    let mut trees_tries = 0u32;
-    let mut retry_at = 0u64;
-    let mut seen = open_work(&world);
-    let mut moved = 0u64;
+    let mut armed = 0;
     for tick in 0..ticks {
-        let now = open_work(&world);
-        if now != seen {
-            seen = now;
-            moved = tick;
-        }
-        let empty = now.iter().all(|&n| n == 0);
-        let timed_out = placed && !empty && tick - moved >= TIMEOUT;
-        let quiet = placed && (empty || timed_out);
-        let ready = cleared || {
-            let left = ramps(&world, at);
-            if tick == 0 {
-                out.ramps = left.len();
-                world.submit(Command::Designate {
-                    area: sim::Area::new(at, at.offset(fortplan::SIZE - 1, fortplan::SIZE - 1, 0)),
-                    order: sim::DigOrder::new(sim::DigKind::Remove).priority(Priority::HIGHEST),
-                });
-            }
-            if left.is_empty() || tick >= TIMEOUT {
-                cleared = true;
-                out.ramp_ticks = tick;
-                if !left.is_empty() {
-                    out.timeouts.push(format!("ramps: {} left", left.len()));
-                }
-            }
-            cleared
-        };
-        if let Some(phase) = phases.get(next).filter(|_| ready) {
-            if !placed
-                && wave == 0
-                && next > 0
-                && trees_in_way(&world, phase, at) > 0
-                && trees_tries < TREE_HOLDS
-            {
-                if tick >= retry_at {
-                    trees_tries += 1;
-                    retry_at = tick + MONTH_TICKS / 2;
-                    mark_in_way(&mut world, phase, at, false);
-                    arm_woodcutters(&mut world, at, trees_tries);
-                    out.tree_waits += 1;
-                }
-            } else if !placed {
-                place(&mut world, phase, 0, at, &mut out, tick, true);
-                placed = true;
-            } else if quiet {
-                wave += 1;
-                if wave >= phase.waves() {
-                    for e in phase.extras.iter().filter(|e| e.after_dig()) {
-                        world.submit(e.command(at));
-                    }
-                    if timed_out {
-                        out.timeouts.push(format!(
-                            "{}: {} jobs, {} sites, {} planned sites, {} roofs, {} stockpiles",
-                            phase.name, now[0], now[1], now[2], now[3], now[4]
-                        ));
-                    }
-                    out.done.push((tick, !empty));
-                    next += 1;
-                    wave = 0;
-                    placed = false;
-                    moved = tick;
-                } else {
-                    moved = tick;
-                    place(&mut world, phase, wave, at, &mut out, tick, false);
-                }
-            }
-        }
-        if placed && tick % (MONTH_TICKS / 4) == 0 {
-            world.submit(Command::MarkTrees {
-                area: sim::Area::new(
-                    at.offset(-1, -1, -1),
-                    at.offset(fortplan::SIZE, fortplan::SIZE, 12),
-                ),
-                on: true,
-            });
-            world.submit(Command::MakeSiteItems {
-                area: sim::Area::new(
-                    at.offset(0, 0, fortplan::BAND_BOTTOM),
-                    at.offset(fortplan::SIZE - 1, fortplan::SIZE - 1, 3),
-                ),
+        let run = world.fort_run();
+        let (placed, holds) = (run.placed(), run.tree_holds());
+        if placed < phases.len() && run.hold().is_none() && run.finished().len() == placed {
+            world.submit(Command::PlaceFortPhase {
+                phase: placed as u8,
             });
         }
-        if placed && !lay.orders.is_empty() && tick % (MONTH_TICKS / 4) == 0 {
-            let lo = lay.orders.iter().map(&abs).fold(None::<Pos>, |a, p| {
-                Some(a.map_or(p, |a| Pos::new(a.x.min(p.x), a.y.min(p.y), a.z.min(p.z))))
-            });
-            let hi = lay.orders.iter().map(&abs).fold(None::<Pos>, |a, p| {
-                Some(a.map_or(p, |a| Pos::new(a.x.max(p.x), a.y.max(p.y), a.z.max(p.z))))
-            });
-            if let (Some(lo), Some(hi)) = (lo, hi) {
-                world.submit(Command::MakeSiteItems {
-                    area: sim::Area::new(lo, hi),
-                });
-            }
+        if holds != armed {
+            armed = holds;
+            arm_woodcutters(&mut world, at, armed);
+        }
+        if tick % (MONTH_TICKS / 4) == 0 && tick > 0 {
+            out.first_blocker = out
+                .first_blocker
+                .take()
+                .or_else(|| world.fort_run().first_blocker().map(String::from));
         }
         if tick % MONTH_TICKS == 0
             && let Some((pump, _)) = lay.shore
@@ -653,35 +365,6 @@ pub fn build(seed: u64, args: &Args) -> Build {
                 .count();
             out.loose = out.loose.max(loose);
         }
-        if !lay.orders.is_empty() && placed {
-            let last = lay.orders.iter().map(|o| o.wave).max().unwrap_or(0);
-            let built = lay.orders.iter().filter(|o| o.wave == pump_wave).all(|o| {
-                let (p, t) = (abs(o), world.map().get(abs(o)));
-                match o.step {
-                    Step::Wall => t.is_some_and(|t| t.shape() == Shape::Wall),
-                    Step::Ramp => t.is_some_and(|t| t.shape() == Shape::Ramp),
-                    Step::Floor => t.is_some_and(|t| t.shape() == Shape::Floor),
-                    Step::Cistern => world.furniture().get(&p) == Some(&Furniture::Cistern),
-                    Step::ScrewPump => world.furniture().get(&p) == Some(&Furniture::ScrewPump),
-                }
-            });
-            if !pump_started || (built && pump_wave < last) {
-                if pump_started {
-                    pump_wave += 1;
-                }
-                pump_started = true;
-                pump_moved = tick;
-                for o in lay.orders.iter().filter(|o| o.wave == pump_wave) {
-                    world.submit(order_command(o, abs(o)));
-                }
-            } else if !built
-                && tick - pump_moved >= 6 * TIMEOUT
-                && out.timeouts.iter().all(|t| !t.starts_with("pump house"))
-            {
-                out.timeouts
-                    .push(format!("pump house: wave {pump_wave} not built"));
-            }
-        }
         world.step();
         for e in world.events() {
             match e {
@@ -696,6 +379,14 @@ pub fn build(seed: u64, args: &Args) -> Build {
                 .get_or_insert_with(|| format!("the fort died at tick {tick}"));
             break;
         }
+    }
+    let run = world.fort_run();
+    out.done = run.finished().iter().map(|f| (f.tick, f.stuck)).collect();
+    out.timeouts = run.notes().to_vec();
+    (out.ramps, out.ramp_ticks) = (run.ramps().0, run.ramps().1.unwrap_or(0));
+    out.tree_waits = run.tree_holds();
+    if out.first_blocker.is_none() {
+        out.first_blocker = run.first_blocker().map(String::from);
     }
     out.citizens = world.citizens().len();
     out.beds = world
@@ -745,10 +436,11 @@ pub fn build(seed: u64, args: &Args) -> Build {
         world.stock(material::STONE),
         by
     );
-    if next < phases.len() {
+    if run.finished().len() < phases.len() {
+        let (next, wave) = run.current().unwrap_or((run.placed(), 0));
         out.left = Some(format!(
             "phase {next} {}: wave {wave}, {} dig jobs, {} sites, {} planned sites, {} planned roofs",
-            phases[next].name,
+            phases.get(next).map_or("", |p| p.name),
             world.jobs().len(),
             world.sites().len(),
             world.planned_sites().len(),
@@ -756,48 +448,6 @@ pub fn build(seed: u64, args: &Args) -> Build {
         ));
     }
     out
-}
-
-/// Orders the parts of one wave, and with the first wave the mechanisms.
-fn place(
-    world: &mut World,
-    phase: &Phase,
-    wave: u8,
-    at: Pos,
-    out: &mut Build,
-    tick: u64,
-    first: bool,
-) {
-    for part in phase.parts.iter().filter(|p| p.wave == wave) {
-        let anchor = part.anchor(at);
-        if let Some(&(p, reason)) = world.plan_stamp(&part.stamp, anchor).refused().first() {
-            out.first_blocker.get_or_insert_with(|| {
-                format!(
-                    "tick {tick} (month {}): {} {}: {reason} at {},{},{}",
-                    tick / MONTH_TICKS,
-                    phase.name,
-                    part.name,
-                    p.x - at.x,
-                    p.y - at.y,
-                    p.z - at.z
-                )
-            });
-        }
-        world.submit(Command::PlaceStamp {
-            stamp: part.stamp.clone(),
-            at: anchor,
-            priority: Priority::DEFAULT,
-            blueprint: false,
-            owner: None,
-            material: None,
-        });
-    }
-    if first {
-        mark_in_way(world, phase, at, true);
-        for e in phase.extras.iter().filter(|e| !e.after_dig()) {
-            world.submit(e.command(at));
-        }
-    }
 }
 
 /// Prints both tables.

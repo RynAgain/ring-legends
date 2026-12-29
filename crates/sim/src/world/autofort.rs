@@ -574,6 +574,10 @@ impl World {
     /// after it starts.
     pub(super) fn run_auto_fort(&mut self) {
         self.run_director();
+        if self.fort_has_plan() {
+            // The fort plan lays the rooms out: Layout invents none.
+            self.autofort.layout_scan = None;
+        }
         if let Some(mut scan) = self.autofort.layout_scan.take() {
             let level = self.autofort.parts[AutoPart::Layout.index()].level;
             if level > 0 {
@@ -592,6 +596,10 @@ impl World {
             self.autofort.advice.retain(|a| a.part != part);
         }
         if cfg.level == 0 {
+            return;
+        }
+        if part == AutoPart::Layout && self.fort_has_plan() {
+            self.autofort.advice.retain(|a| a.part != part);
             return;
         }
         if part == AutoPart::Housing && cfg.level >= 2 {

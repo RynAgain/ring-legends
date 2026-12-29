@@ -260,6 +260,14 @@ pub(crate) fn ui_buttons(
         ) {
             continue;
         }
+        if let Action::FortPhase(i) = button.0 {
+            let on = crate::fort::enabled(&sim.world, i);
+            *color = BackgroundColor(match (on, hovered.get()) {
+                (true, h) => button_color(false, h),
+                (false, _) => Color::srgb_u8(26, 26, 32),
+            });
+            continue;
+        }
         let active = match button.0 {
             Action::TogglePause => sim.paused,
             Action::Speed(i) => sim.speed == i,
@@ -1971,6 +1979,8 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::PrevUiScale
         | Action::ClearHelpFilter
         | Action::ClearBuildFind
+        | Action::FortPhase(_)
+        | Action::FortReset
         | Action::Link(_) => return None,
     })
 }
@@ -2049,7 +2059,16 @@ pub(crate) fn hover_box(
     let (Ok(window), Ok(mut node)) = (windows.single(), boxes.single_mut()) else {
         return;
     };
-    let tip = tips.iter().find(|(h, _)| h.get()).map(|(_, t)| t.0.clone());
+    let tip = tips
+        .iter()
+        .find(|(h, _)| h.get())
+        .map(|(_, t)| t.0.clone())
+        .or_else(|| {
+            buttons.iter().find_map(|(h, b)| match b.0 {
+                Action::FortPhase(i) if h.get() => Some(crate::fort::tip(&sim, &view, i)),
+                _ => None,
+            })
+        });
     let on_meter = buttons
         .iter()
         .any(|(h, b)| h.get() && b.0 == Action::WealthMeter);

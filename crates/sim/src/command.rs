@@ -996,6 +996,16 @@ pub enum Command {
         metal: Vec<Pos>,
         on: bool,
     },
+    /// Orders the next phase of the fort plan (`fortplan::plan`, by index)
+    /// at the fit kept for this world. The first clears the slopes off the
+    /// footprint; a later one waits for trees on its cells. Ignored unless
+    /// it is the next phase.
+    PlaceFortPhase {
+        phase: u8,
+    },
+    /// Forgets the fort plan, so the auto fort's Layout pass has the ground
+    /// again. Orders already given stay.
+    ResetFortPlan,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

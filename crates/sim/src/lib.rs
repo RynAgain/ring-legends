@@ -191,6 +191,7 @@ pub use world::{
     SKILLED_LEVEL,
 };
 pub use world::{DISTRICT_NAME_MAX, DISTRICT_SPARE_MAX, DistrictBeds};
+pub use world::{FORT_TIMEOUT, FORT_TREE_HOLDS, FortFit, FortHold, FortRun};
 pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
 pub use world::{Form, Source, Stuff, StuffDef, form_of, stuff_of};
 pub use world::{

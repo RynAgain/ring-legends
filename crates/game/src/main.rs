@@ -6,6 +6,7 @@ mod arena;
 mod beastlore;
 mod binds;
 mod feel;
+mod fort;
 mod founding;
 mod homes;
 mod hud;
@@ -2900,6 +2901,7 @@ mod tests {
             fill: stamps::Fill::default(),
             suggest: suggest::Suggest::default(),
             fix: None,
+            fort: Default::default(),
             pending: None,
             fix_row: None,
             status: None,
@@ -6429,6 +6431,33 @@ mod gate_m3b_tests {
             sim.world.apply_pending();
             assert_ne!(sim.world.state_hash(), before, "accepting sends the orders");
         }
+    }
+
+    #[test]
+    fn fort_plan_buttons_map_to_place_commands_in_order() {
+        let mut sim = colony_sim(12);
+        let mut v = view();
+        assert!(fort::enabled(&sim.world, 0));
+        assert!(!fort::enabled(&sim.world, 1));
+        dispatch(&mut v, &mut sim, Action::FortPhase(2));
+        assert!(v.fix.is_none(), "a disabled phase previews nothing");
+        assert!(v.status.as_deref().is_some_and(|s| s.contains("first")));
+        dispatch(&mut v, &mut sim, Action::FortPhase(0));
+        let fix = v.fix.as_ref().expect("the first phase previews");
+        assert_eq!(fix.commands, vec![Command::PlaceFortPhase { phase: 0 }]);
+        assert!(!fix.rooms.is_empty(), "the ghosts show");
+        assert!(fort::tip(&sim, &v, 1).contains("first"));
+        dispatch(&mut v, &mut sim, Action::FixAccept);
+        sim.world.apply_pending();
+        assert_eq!(sim.world.fort_run().placed(), 1);
+        assert!(!fort::enabled(&sim.world, 0));
+        assert!(
+            fort::enabled(&sim.world, 1) || sim.world.fort_run().hold().is_some(),
+            "the next opens once the ground is cleared"
+        );
+        dispatch(&mut v, &mut sim, Action::FortReset);
+        sim.world.apply_pending();
+        assert!(!sim.world.fort_run().is_placed());
     }
 
     #[test]

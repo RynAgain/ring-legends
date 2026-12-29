@@ -406,6 +406,7 @@ pub(crate) fn setup(
             hints
         },
         fix: None,
+        fort: Default::default(),
         pending: None,
         fix_row: None,
         status: None,
@@ -727,6 +728,16 @@ pub(crate) fn tray_groups() -> Vec<TrayGroup> {
             });
         }
     }
+    all.push(TrayGroup {
+        name: "Fort plan",
+        lone: false,
+        buttons: crate::fort::names()
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| (Action::FortPhase(i as u8), name))
+            .chain([(Action::FortReset, "Reset plan")])
+            .collect(),
+    });
     for (name, list) in stamps::STARTER_SECTIONS {
         all.push(TrayGroup {
             name,

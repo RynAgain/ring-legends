@@ -83,6 +83,8 @@ pub(crate) struct View {
     pub(crate) fill: stamps::Fill,
     /// The fix the player is looking at, until Accept or Cancel.
     pub(crate) fix: Option<planner::FixPreview>,
+    /// The fort plan buttons' preview fit and what stands in the way.
+    pub(crate) fort: crate::fort::FortUi,
     /// A stamp's placements held back until the player says who gets its room.
     pub(crate) pending: Option<stamps::Pending>,
     /// The Needs row to mark, from the Fix a click came from.
@@ -662,6 +664,7 @@ impl View {
             Action::ClearBuildFind => self.build_find.clear(),
             Action::ToggleDebug => self.debug = !self.debug,
             Action::Reclaim | Action::QuickSave | Action::QuickLoad | Action::ToTitle => {}
+            Action::FortPhase(_) | Action::FortReset => {}
             Action::Goto(p) => {
                 self.z = p.z;
                 self.look_at = Some(p);
@@ -1218,6 +1221,21 @@ impl View {
                             .contains(&self.find_text().trim().to_lowercase())
                     })
             }
+            Action::FortPhase(i) => {
+                self.category == Some(Category::Build)
+                    && self.build_group.is_none_or(|g| g == BuildGroup::Rooms)
+                    && crate::fort::names()
+                        .get(usize::from(i))
+                        .is_some_and(|name| {
+                            name.to_lowercase()
+                                .contains(&self.find_text().trim().to_lowercase())
+                        })
+            }
+            Action::FortReset => {
+                self.category == Some(Category::Build)
+                    && self.find_text().is_empty()
+                    && world.fort_run().is_placed()
+            }
             Action::BuildGroup(_) | Action::Edit(Field::BuildFind) => {
                 self.category == Some(Category::Build)
             }
@@ -1264,7 +1282,11 @@ impl View {
             Action::ToggleSort => self.attention_sort,
             Action::CardTab(tab) => self.card_tab == tab,
             Action::ShopTab(tab) => self.shop_tab == tab,
-            Action::Fix(_) | Action::FixAccept | Action::FixCancel => false,
+            Action::Fix(_)
+            | Action::FixAccept
+            | Action::FixCancel
+            | Action::FortPhase(_)
+            | Action::FortReset => false,
             Action::SelectCitizen(id) => self.selected == Some(id),
             Action::Units(units::Click::Track(unit)) => match unit {
                 units::Unit::Citizen(id) => self.selected == Some(id),
