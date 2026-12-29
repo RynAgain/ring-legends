@@ -231,6 +231,10 @@ fn site_pages(sim: &mut Sim) -> Vec<(String, hud::SitePage)> {
         }
     }
     pages.push(("Book".to_string(), SitePage::Book(0)));
+    pages.push((
+        "Beast".to_string(),
+        SitePage::Beast(crate::beastlore::Great::Lore(0), None),
+    ));
     pages
 }
 

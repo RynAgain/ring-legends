@@ -750,7 +750,7 @@ fn beast_link(names: &Names, id: u16) -> Cell {
 
 fn beast_head(names: &Names, id: u16) -> Vec<Row> {
     let b = &names.people.lore.beasts[usize::from(id)];
-    vec![
+    let mut rows = vec![
         heading(b.title()),
         vec![plain(format!(
             "A {}, {} in year {} {} {}, {}. It has killed {}.",
@@ -766,7 +766,15 @@ fn beast_head(names: &Names, id: u16) -> Vec<Row> {
             b.lair.1,
             b.kills
         ))],
-    ]
+    ];
+    if let Some(brief) = crate::beastlore::brief_of_lore(names, id) {
+        rows.extend(
+            crate::beastlore::describe(names.history_seed, &brief, None)
+                .into_iter()
+                .map(|text| vec![plain(text)]),
+        );
+    }
+    rows
 }
 
 fn artifact_link(names: &Names, id: u16) -> Cell {
@@ -1801,6 +1809,22 @@ mod tests {
         let lines: Vec<String> = rows.iter().map(text).collect();
         assert!(lines.iter().all(|l| l.is_ascii()), "{lines:?}");
         assert!(lines.iter().any(|l| l.starts_with("Year 0: ")), "{lines:?}");
+    }
+
+    #[test]
+    fn a_beasts_legends_page_describes_what_it_is_made_of_and_how_it_is_built() {
+        let atlas = atlas();
+        let names = names_of_atlas(&atlas);
+        let mut state = State::default();
+        state.apply(Act::Go(Page::Of(Subject::Beast(0))), &names, false);
+        let rows = state.rows(&names, false);
+        let lines: Vec<String> = rows.iter().map(text).collect();
+        let brief = crate::beastlore::brief_of_lore(&names, 0).unwrap();
+        let told = crate::beastlore::describe(names.history_seed, &brief, None);
+        for para in &told {
+            assert!(lines.contains(para), "{para} in {lines:?}");
+        }
+        assert!(lines.iter().all(|l| l.is_ascii()), "{lines:?}");
     }
 
     #[test]

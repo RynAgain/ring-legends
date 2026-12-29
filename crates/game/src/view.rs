@@ -878,7 +878,16 @@ impl View {
             }
             return command;
         }
-        self.site_page = if let Some(bench) = world.workshop_at(at) {
+        self.site_page = if let Some(m) = world
+            .monsters()
+            .iter()
+            .find(|m| m.pos == at && !m.breed.is_fauna())
+        {
+            Some(hud::SitePage::Beast(
+                crate::beastlore::Great::Monster(m.id),
+                None,
+            ))
+        } else if let Some(bench) = world.workshop_at(at) {
             Some(hud::SitePage::Workshop(bench))
         } else if world
             .mechanisms()
@@ -1063,6 +1072,12 @@ impl View {
                 .get(zone)
                 .is_some_and(|z| z.kind == ZoneKind::Library),
             Some(hud::SitePage::Farm(at)) => world.farms().contains_key(&at),
+            Some(hud::SitePage::Beast(great, _)) => match great {
+                crate::beastlore::Great::Monster(id) => world.monsters().iter().any(|m| m.id == id),
+                crate::beastlore::Great::Lore(id) => {
+                    world.people().lore.beasts.len() > usize::from(id)
+                }
+            },
             Some(hud::SitePage::Book(_)) | None => true,
         };
         if !live {

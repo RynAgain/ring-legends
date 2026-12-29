@@ -73,6 +73,7 @@ pub(crate) fn site_page_rows(world: &World, view: &View, page: hud::SitePage) ->
         hud::SitePage::Warehouse(zone) => warehouse_page(world, zone),
         hud::SitePage::Farm(at) => farm_page(world, at),
         hud::SitePage::Book(book) => book_page(world, book),
+        hud::SitePage::Beast(great, witness) => beast_page(world, great, witness),
     };
     with_back(lines.into_iter().map(one).collect())
 }
@@ -1210,6 +1211,36 @@ fn library_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
             lines.push((Some(Action::OpenBook(id)), text));
         }
     }
+    lines
+}
+
+/// A great monster's page: its name for the title, then the description.
+fn beast_page(
+    world: &World,
+    great: beastlore::Great,
+    witness: Option<CitizenId>,
+) -> Vec<PanelLine> {
+    let names = legends::names_of_world(world);
+    let brief = match great {
+        beastlore::Great::Lore(id) => beastlore::brief_of_lore(&names, id),
+        beastlore::Great::Monster(id) => world
+            .monsters()
+            .iter()
+            .find(|m| m.id == id)
+            .and_then(|m| beastlore::brief_of_monster(&names, m)),
+    };
+    let Some(brief) = brief else {
+        return Vec::new();
+    };
+    let witness = witness
+        .and_then(|id| world.citizens().get(id))
+        .map(|c| hud::citizen_name(world, c));
+    let mut lines = vec![(None, brief.name.clone())];
+    lines.extend(
+        beastlore::describe(names.history_seed, &brief, witness.as_deref())
+            .into_iter()
+            .map(|text| (None, text)),
+    );
     lines
 }
 

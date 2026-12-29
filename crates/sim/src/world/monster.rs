@@ -155,6 +155,12 @@ impl Monster {
         m
     }
 
+    /// The body a lore megabeast has when it comes, for a page that tells
+    /// of one not on the map.
+    pub fn of_lore(seed: u64, beast: u16, title: String, kind: BeastKind) -> Monster {
+        Monster::megabeast(seed, beast, title, kind, Pos::new(0, 0, 0), 0)
+    }
+
     fn megabeast(
         seed: u64,
         beast: u16,

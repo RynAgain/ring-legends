@@ -353,6 +353,10 @@ pub(crate) fn footprint(world: &World, view: &View) -> Option<(Pos, Pos)> {
         Lever(p) | Piston(p) | Gate(p) | Sink(p) | Power(p) | Farm(p) => one(p)?,
         Bedroom(id) | Library(id) | Warehouse(id) | Zone(id) => zone(id)?,
         Book(_) => return None,
+        Beast(crate::beastlore::Great::Monster(id), _) => {
+            one(world.monsters().iter().find(|m| m.id == id)?.pos)?
+        }
+        Beast(..) => return None,
     };
     (a.z == view.z).then_some((a, b))
 }

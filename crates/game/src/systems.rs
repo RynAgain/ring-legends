@@ -698,9 +698,20 @@ pub(crate) fn advance(sim: &mut Sim, view: &mut View) {
             sim.deaths += 1;
         }
     }
+    pause_for_news(sim, view);
+}
+
+/// Pauses for what the player asked to pause for, and for a great monster
+/// that came, whatever they asked: its page opens and stays until closed.
+pub(crate) fn pause_for_news(sim: &mut Sim, view: &mut View) {
     if let Some(kind) = sim.watch.take_pause() {
         sim.paused = true;
         view.status = Some(format!("Paused: {}", kind.label()));
+    }
+    if let Some(arrival) = sim.watch.take_arrival() {
+        sim.paused = true;
+        view.site_page = Some(hud::SitePage::Beast(arrival.great, arrival.witness));
+        view.status = Some(format!("Paused: {}", arrival.kind.label()));
     }
 }
 

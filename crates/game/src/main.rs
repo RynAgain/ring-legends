@@ -3,6 +3,7 @@ mod alerts;
 mod anim;
 mod app_icon;
 mod arena;
+mod beastlore;
 mod binds;
 mod feel;
 mod founding;
@@ -2691,6 +2692,55 @@ mod tests {
         assert!(sim.load(&dir, &name, &mut view).starts_with("Loaded"));
         assert_eq!(sim.watch.settings(), &kept, "loading keeps the settings");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_great_monster_coming_pauses_and_opens_its_page_even_with_pausing_off() {
+        let mut sim = new_sim(0, AREA);
+        let mut view = test_view();
+        let at = Pos::new(5, 5, SURFACE);
+        sim.world.put_beast_for_tests(at);
+        sim.paused = false;
+        assert!(!sim.watch.settings().pauses(alerts::Kind::BeastComes));
+        sim.watch.note(&sim.world, &[Event::BeastComes { at }]);
+        systems::pause_for_news(&mut sim, &mut view);
+        assert!(sim.paused, "the game stops");
+        assert_eq!(view.status.as_deref(), Some("Paused: Beast comes"));
+        let Some(hud::SitePage::Beast(great, _)) = view.site_page else {
+            panic!("its page opens");
+        };
+        assert!(matches!(great, beastlore::Great::Lore(_)));
+        let lines = pages::site_page_lines(&sim.world, &view, view.site_page.unwrap());
+        assert!(
+            lines[0].1.contains("Test"),
+            "titled by its name: {:?}",
+            lines[0]
+        );
+        assert!(lines.len() >= 4, "a full description, not a line");
+        view.drop_stale_page(&sim.world);
+        assert!(
+            view.site_page.is_some(),
+            "it stays until the player closes it"
+        );
+        sim.paused = false;
+        systems::pause_for_news(&mut sim, &mut view);
+        assert!(!sim.paused, "it asks only once");
+    }
+
+    #[test]
+    fn clicking_a_great_monster_reaches_its_page_again() {
+        let mut sim = new_sim(0, AREA);
+        let mut view = test_view();
+        let at = Pos::new(5, 5, SURFACE);
+        let id = sim.world.put_beast_for_tests(at);
+        view.hover = Some(at);
+        let _ = view.click_site(&sim.world);
+        assert_eq!(
+            view.site_page,
+            Some(hud::SitePage::Beast(beastlore::Great::Monster(id), None))
+        );
+        let lines = pages::site_page_lines(&sim.world, &view, view.site_page.unwrap());
+        assert!(lines.len() >= 4);
     }
 
     #[test]

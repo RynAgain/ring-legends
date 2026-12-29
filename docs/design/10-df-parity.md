@@ -185,6 +185,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Detailed material-based combat | Match | M7 | Collapsible log |
 | Ambushes, thieves, snatchers, sieges | Improve | M7 | One army model, no stalled sieges (see 03) |
 | Forgotten beasts and deep realm threats | Match | M7 | Original creature generation; a great monster's material (flesh, scale, feather or bone for living beasts; iron, mist, fire and so on for demons and some forgotten beasts) and anatomy derive from the world seed and the beast, never stored, and the material sets its cover, hit points, what blows hurt it and its special attack |
+| Great monster arrival announcement | Improve | M7 | When a megabeast, forgotten beast or demon comes, its page opens and the game pauses whatever the pause settings say; the page stays until closed. Prose is assembled from many parts picked by the beast's seed (voice, opening, order of sections, phrasing), so no two beasts read alike and the text is never the same script; it names the beast, its kind, material, anatomy, size, strength, hide, attacks, a threat line (with what its stuff does to it) and its history. The same page opens by clicking the beast on the map and shows in the beast's legends page (`beastlore.rs`) |
 | Werebeasts, vampires, necromancers, undead | Replace | M9 | Curses and the Rot school (see 05): slower to spread, visible, curable in part |
 | Traps: cage, stone-fall, weapon, upright spikes | Improve | M8 | Logic network can arm and disarm them |
 | Siege engines (ballista, catapult) | Match | M7 | |

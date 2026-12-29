@@ -1240,6 +1240,10 @@ pub(crate) enum SitePage {
     /// Any other room zone: what it is and what it lacks.
     Zone(sim::ZoneId),
     Book(sim::BookId),
+    /// A great monster's page: what it is, what it is made of and how it
+    /// is built, how dangerous it is and what is written of it. The
+    /// citizen is who saw it first, if it has just come.
+    Beast(crate::beastlore::Great, Option<CitizenId>),
 }
 
 /// "8 days north-east", or "across water".

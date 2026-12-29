@@ -446,6 +446,46 @@ struct MagicSeen {
     keeper: Option<CitizenId>,
 }
 
+/// A great monster that came into the fort's map: what the page that
+/// opens is about, and who saw it first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Arrival {
+    pub kind: Kind,
+    pub great: crate::beastlore::Great,
+    pub witness: Option<CitizenId>,
+}
+
+/// The great monster standing nearest `at`, and the citizen nearest it.
+fn arrival_at(world: &World, kind: Kind, at: Option<Pos>) -> Option<Arrival> {
+    if !matches!(
+        kind,
+        Kind::BeastComes | Kind::ForgottenBeast | Kind::StirsBelow
+    ) {
+        return None;
+    }
+    let at = at?;
+    let dist = |p: Pos| (p.x - at.x).abs().max((p.y - at.y).abs()) + (p.z - at.z).abs() * 4;
+    let m = world
+        .monsters()
+        .iter()
+        .filter(|m| !m.breed.is_fauna())
+        .min_by_key(|m| (dist(m.pos), m.id))?;
+    let great = match m.breed {
+        sim::MonsterBreed::Megabeast(id) => crate::beastlore::Great::Lore(id),
+        _ => crate::beastlore::Great::Monster(m.id),
+    };
+    let witness = world
+        .citizens()
+        .iter()
+        .min_by_key(|(id, c)| (dist(c.pos), *id))
+        .map(|(id, _)| id);
+    Some(Arrival {
+        kind,
+        great,
+        witness,
+    })
+}
+
 #[derive(Debug, Default)]
 pub struct Watch {
     recent: Vec<Recent>,
@@ -456,6 +496,8 @@ pub struct Watch {
     active: BTreeSet<(Kind, u8, bool)>,
     settings: Settings,
     pause_for: Option<Kind>,
+    /// A great monster that just came, whose page opens at once.
+    arrival: Option<Arrival>,
     /// The tick of the last read of the planner's report.
     policy_seen: Option<u64>,
     /// Alerts for unmet policy, rebuilt with that read.
@@ -484,6 +526,12 @@ impl Watch {
     /// The kind that asked for a pause since the last call, if any.
     pub fn take_pause(&mut self) -> Option<Kind> {
         self.pause_for.take()
+    }
+
+    /// The great monster that came since the last call, if any. Its page
+    /// opens and the game pauses whatever the pause settings say.
+    pub(crate) fn take_arrival(&mut self) -> Option<Arrival> {
+        self.arrival.take()
     }
 
     /// The log, newest first, without the kinds the player filtered out.
@@ -560,6 +608,9 @@ impl Watch {
         page: Option<Page>,
     ) {
         self.add_log(world, kind, &text, at, page);
+        if self.arrival.is_none() {
+            self.arrival = arrival_at(world, kind, at);
+        }
         if self.settings.pauses(kind) && self.pause_for.is_none() {
             self.pause_for = Some(kind);
         }
@@ -1573,6 +1624,59 @@ mod tests {
             assert_eq!(watch.take_pause(), want.then_some(kind), "{kind:?}");
             assert_eq!(watch.take_pause(), None, "asked once");
         }
+    }
+
+    #[test]
+    fn a_great_monster_coming_opens_its_page_and_pauses_whatever_the_setting() {
+        let mut w = storied();
+        let at = Pos::new(4, 4, Z);
+        let id = w.put_beast_for_tests(at);
+        for (kind, event) in [
+            (Kind::BeastComes, Event::BeastComes { at }),
+            (Kind::ForgottenBeast, Event::ForgottenBeast { at }),
+            (Kind::StirsBelow, Event::DeepStirs { at }),
+        ] {
+            let mut watch = Watch::default();
+            assert!(
+                !watch.settings().pauses(kind),
+                "{kind:?} does not pause by setting"
+            );
+            watch.note(&w, &[event]);
+            let arrival = watch.take_arrival().expect("the page opens");
+            assert_eq!(arrival.kind, kind);
+            assert!(
+                matches!(arrival.great, crate::beastlore::Great::Lore(_)),
+                "{id}"
+            );
+            assert!(arrival.witness.is_some(), "the nearest citizen saw it");
+            assert_eq!(watch.take_arrival(), None, "asked once");
+            assert_eq!(
+                watch.take_pause(),
+                None,
+                "the setting is not what pauses it"
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_news_and_beasts_far_from_any_monster_open_no_page() {
+        let w = storied();
+        let mut watch = Watch::default();
+        watch.note(
+            &w,
+            &[Event::BeastComes {
+                at: Pos::new(4, 4, Z),
+            }],
+        );
+        assert_eq!(watch.take_arrival(), None, "no monster stands there");
+        let id = someone(&w);
+        let died = Event::CitizenDied {
+            citizen: id,
+            at: Pos::new(1, 1, Z),
+            cause: Death::OldAge,
+        };
+        watch.note(&w, &[died]);
+        assert_eq!(watch.take_arrival(), None);
     }
 
     #[test]
