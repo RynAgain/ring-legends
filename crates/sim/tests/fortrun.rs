@@ -131,3 +131,15 @@ fn a_shore_plan_says_what_the_kit_lacks() {
     fit.shore = None;
     assert!(w.fort_needs(&fit).is_empty());
 }
+
+#[test]
+fn no_felling_is_due_on_bare_ground() {
+    let mut w = ground();
+    assert_eq!(w.fort_fell_due(1), None, "no fit yet");
+    w.submit(Command::PlaceFortPhase { phase: 0 });
+    for _ in 0..3 {
+        w.step();
+    }
+    assert_eq!(w.fort_fell_due(0), None, "phase 0 never waits for trees");
+    assert_eq!(w.fort_fell_due(1), None, "no trees stand on bare ground");
+}

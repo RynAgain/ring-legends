@@ -1124,6 +1124,7 @@ impl World {
 
     pub fn step(&mut self) {
         self.events.clear();
+        self.run_fort_plan();
         self.apply_pending();
         self.announce_fire();
         self.update_needs();
@@ -1221,7 +1222,6 @@ impl World {
         if self.tick % fire::FIRE_PERIOD == 5 {
             self.burn();
         }
-        self.run_fort_plan();
         self.run_auto_fort();
         self.age_books();
         self.think_animals();

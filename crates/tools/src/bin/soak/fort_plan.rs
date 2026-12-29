@@ -326,18 +326,19 @@ pub fn build(seed: u64, args: &Args) -> Build {
         .map(|i| world.water_depth(world.map().pos_of(i)) == 0)
         .collect();
     let ticks = args.years * sim::YEAR_TICKS;
-    let mut armed = 0;
     for tick in 0..ticks {
         let run = world.fort_run();
-        let (placed, holds) = (run.placed(), run.tree_holds());
-        if placed < phases.len() && run.hold().is_none() && run.finished().len() == placed {
+        let placed = run.placed();
+        let ask = placed < phases.len() && run.hold().is_none() && run.finished().len() == placed;
+        let phase = run.hold().map_or(placed, |h| usize::from(h.phase));
+        let fell = world.fort_fell_due(phase);
+        if ask {
             world.submit(Command::PlaceFortPhase {
                 phase: placed as u8,
             });
         }
-        if holds != armed {
-            armed = holds;
-            arm_woodcutters(&mut world, at, armed);
+        if let Some(try_no) = fell.filter(|_| ask || world.fort_run().hold().is_some()) {
+            arm_woodcutters(&mut world, at, try_no);
         }
         if tick % (MONTH_TICKS / 4) == 0 && tick > 0 {
             out.first_blocker = out

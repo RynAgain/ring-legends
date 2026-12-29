@@ -57,9 +57,6 @@ impl FortFit {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Hold {
     pub phase: u8,
-    /// Times it waited for trees to fall.
-    pub tries: u32,
-    retry_at: u64,
 }
 
 /// A phase being ordered, wave by wave.
@@ -103,9 +100,17 @@ pub struct FortRun {
     ramps_gone: Option<u64>,
     seen: [usize; 5],
     moved: u64,
+    /// Tree fellings ordered in all (the cap is for the whole plan, as the
+    /// soak driver's was) and when the next may be.
     holds: u32,
+    retry_at: u64,
     notes: Vec<String>,
     first_blocker: Option<String>,
+    /// Set while a command is being applied: orders then take effect at
+    /// once, as the soak driver's did; otherwise they queue for the next
+    /// step's start.
+    #[serde(skip)]
+    now: bool,
 }
 
 impl FortRun {
@@ -464,7 +469,7 @@ impl World {
     /// go to the cells the plan needs.
     fn fort_mark_trees(&mut self, phase: &Phase, at: Pos, all: bool) {
         for p in self.fort_trees(phase, at, all) {
-            self.apply(Command::MarkTrees {
+            self.fort_do(Command::MarkTrees {
                 area: Area::new(p, p),
                 on: true,
             });
@@ -499,6 +504,12 @@ impl World {
     /// `PlaceFortPhase`: asks for the next phase. The first ever clears the
     /// slopes off the footprint; later ones wait for trees on their cells.
     pub(super) fn place_fort_phase(&mut self, phase: u8) {
+        self.fort.now = true;
+        self.place_fort_now(phase);
+        self.fort.now = false;
+    }
+
+    fn place_fort_now(&mut self, phase: u8) {
         if self.fort_phase_blocked(usize::from(phase)).is_some() {
             return;
         }
@@ -512,18 +523,48 @@ impl World {
         if self.fort.ramps_since.is_none() {
             self.fort.ramps = self.fort_slopes(at);
             self.fort.ramps_since = Some(self.tick);
-            self.apply(Command::Designate {
+            self.fort_do(Command::Designate {
                 area: Area::new(at, at.offset(fortplan::SIZE - 1, fortplan::SIZE - 1, 0)),
                 order: DigOrder::new(DigKind::Remove).priority(Priority::HIGHEST),
             });
         }
-        self.fort.hold = Some(Hold {
-            phase,
-            tries: 0,
-            retry_at: 0,
-        });
-        self.fort.moved = self.tick;
+        self.fort.hold = Some(Hold { phase });
         self.settle_fort_hold();
+    }
+
+    /// Gives one order: now inside a command, else queued, so the plan's
+    /// orders land at the start of the next step like a client's.
+    fn fort_do(&mut self, command: Command) {
+        if self.fort.now {
+            self.apply(command);
+        } else {
+            self.submit(command);
+        }
+    }
+
+    /// The try number of the tree felling a step starting now would make
+    /// for `phase` (the held one, or one about to be asked for), or `None`
+    /// when it would not: the slopes still stand, no trees are in the way,
+    /// or it waits for its next try. A client uses it to ready axes on the
+    /// same tick the trees are marked.
+    pub fn fort_fell_due(&self, phase: usize) -> Option<u32> {
+        let fit = self.fort.fit.as_ref()?;
+        if self
+            .fort
+            .hold
+            .as_ref()
+            .is_some_and(|h| usize::from(h.phase) != phase)
+        {
+            return None;
+        }
+        let due = self.fort.ramps_gone.is_some()
+            && phase > 0
+            && self.fort.holds < TREE_HOLDS
+            && self.tick >= self.fort.retry_at
+            && !self
+                .fort_trees(fit.phases().get(phase)?, fit.origin, false)
+                .is_empty();
+        due.then_some(self.fort.holds + 1)
     }
 
     /// `ResetFortPlan`: forgets the plan, so the Layout pass has the ground
@@ -541,9 +582,6 @@ impl World {
             return;
         };
         let at = fit.origin;
-        if hold.retry_at > self.tick && self.fort.ramps_gone.is_some() {
-            return;
-        }
         let since = self.fort.ramps_since.unwrap_or(self.tick);
         if self.fort.ramps_gone.is_none() {
             let left = self.fort_slopes(at);
@@ -564,17 +602,13 @@ impl World {
             return;
         };
         if hold.phase > 0
-            && hold.tries < TREE_HOLDS
+            && self.fort.holds < TREE_HOLDS
             && !self.fort_trees(phase, at, false).is_empty()
         {
-            if self.tick >= hold.retry_at {
+            if self.tick >= self.fort.retry_at {
                 self.fort_mark_trees(phase, at, false);
                 self.fort.holds += 1;
-                self.fort.hold = Some(Hold {
-                    phase: hold.phase,
-                    tries: hold.tries + 1,
-                    retry_at: self.tick + MONTH_TICKS / 2,
-                });
+                self.fort.retry_at = self.tick + MONTH_TICKS / 2;
             }
             return;
         }
@@ -586,7 +620,6 @@ impl World {
             wave: 0,
             waves: phase.waves(),
         });
-        self.fort.moved = self.tick;
     }
 
     /// Orders the parts of one wave, and with the first wave the trees on
@@ -608,7 +641,7 @@ impl World {
                     p.z - at.z
                 ));
             }
-            self.apply(Command::PlaceStamp {
+            self.fort_do(Command::PlaceStamp {
                 stamp: part.stamp.clone(),
                 at: anchor,
                 priority: Priority::DEFAULT,
@@ -620,7 +653,7 @@ impl World {
         if first {
             self.fort_mark_trees(phase, at, true);
             for e in phase.extras.iter().filter(|e| !e.after_dig()) {
-                self.apply(e.command(at));
+                self.fort_do(e.command(at));
             }
         }
     }
@@ -652,9 +685,6 @@ impl World {
     /// One tick of the plan: the held phase, the waves of the phases being
     /// ordered, the pump house, and the upkeep orders.
     pub(super) fn run_fort_plan(&mut self) {
-        if self.fort.hold.is_none() && self.fort.active.is_empty() {
-            return;
-        }
         let Some(fit) = self.fort.fit.clone() else {
             return;
         };
@@ -663,6 +693,9 @@ impl World {
         if now != self.fort.seen {
             self.fort.seen = now;
             self.fort.moved = tick;
+        }
+        if self.fort.hold.is_none() && self.fort.active.is_empty() {
+            return;
         }
         let empty = now.iter().all(|&n| n == 0);
         let active = !self.fort.active.is_empty();
@@ -674,14 +707,14 @@ impl World {
         }
         let at = fit.origin;
         if !self.fort.active.is_empty() && tick.is_multiple_of(MONTH_TICKS / 4) {
-            self.apply(Command::MarkTrees {
+            self.fort_do(Command::MarkTrees {
                 area: Area::new(
                     at.offset(-1, -1, -1),
                     at.offset(fortplan::SIZE, fortplan::SIZE, 12),
                 ),
                 on: true,
             });
-            self.apply(Command::MakeSiteItems {
+            self.fort_do(Command::MakeSiteItems {
                 area: Area::new(
                     at.offset(0, 0, fortplan::BAND_BOTTOM),
                     at.offset(fortplan::SIZE - 1, fortplan::SIZE - 1, 3),
@@ -707,7 +740,7 @@ impl World {
             a.wave += 1;
             if a.wave >= a.waves {
                 for e in phase.extras.iter().filter(|e| e.after_dig()) {
-                    self.apply(e.command(at));
+                    self.fort_do(e.command(at));
                 }
                 if timed_out {
                     self.fort.notes.push(format!(
@@ -740,7 +773,7 @@ impl World {
             .map(|o| fit.abs(o))
             .reduce(|a, p| Pos::new(a.x.max(p.x), a.y.max(p.y), a.z.max(p.z)));
         if let (Some(lo), Some(hi)) = (lo, hi) {
-            self.apply(Command::MakeSiteItems {
+            self.fort_do(Command::MakeSiteItems {
                 area: Area::new(lo, hi),
             });
         }
@@ -771,7 +804,7 @@ impl World {
             self.fort.pump.moved = tick;
             let next = self.fort.pump.wave;
             for o in fit.orders.iter().filter(|o| o.wave == next) {
-                self.apply(Self::pump_command(o, fit.abs(o)));
+                self.fort_do(Self::pump_command(o, fit.abs(o)));
             }
         } else if !built
             && tick - self.fort.pump.moved >= 6 * TIMEOUT
