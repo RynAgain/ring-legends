@@ -221,7 +221,13 @@ fn game(app: &mut App) {
                 sync_citizens,
                 sync_animals,
                 (sync_raiders, sync_monsters),
-                (markers, iso_view::iso_quad, power_overlay, draw_overlay),
+                (
+                    markers,
+                    iso_view::iso_quad,
+                    iso_view::grow,
+                    power_overlay,
+                    draw_overlay,
+                ),
                 refresh_fill,
                 stamp_ghosts,
                 hud,
@@ -5692,7 +5698,7 @@ mod tests {
             view.rot = rot;
             let on = placed(&view, map, at, view.z, 32.0);
             let (tx, ty) = tile_of((false, 0), size, at.truncate(), 0.0);
-            let feet = on.truncate() - Vec2::Y * (32.0 / 2.0 - 3.0);
+            let feet = on.truncate() - Vec2::Y * (32.0 * iso_view::GROW / 2.0 - 3.0);
             let tile = tile_of(
                 (true, rot),
                 size,

@@ -274,18 +274,15 @@ fn block_stamp(rot: u8, px: i32, height: i32, wall: bool) -> Vec<Texel> {
                     continue;
                 }
                 let left = dx < 0.0;
-                let t = (dy - edge) / height as f32;
-                let src = if wall {
-                    art_index(px, (dx + hw) / W as f32, t)
-                } else {
-                    MEAN
-                };
                 let mut shade = if left { LEFT } else { RIGHT };
+                if wall && ((dy - edge) as i32 + 1) % 8 == 0 {
+                    shade = shade * 90 / 100;
+                }
                 if dx.abs() < 1.0 || dy - edge < 1.0 {
                     shade = shade * 82 / 100;
                 }
                 Texel {
-                    src,
+                    src: MEAN,
                     shade: shade as u8,
                 }
             };
@@ -298,7 +295,7 @@ fn block_stamp(rot: u8, px: i32, height: i32, wall: bool) -> Vec<Texel> {
 /// A ramp: a wedge climbing one level toward `up` (a step in the turned
 /// view), laid down as its surface and the rock under it, back to front.
 fn wedge_stamp(rot: u8, px: i32, up: (i32, i32)) -> Vec<Texel> {
-    const N: i32 = 96;
+    const N: i32 = 160;
     let mut out = vec![CLEAR; (W * STAMP_H) as usize];
     let (cx, cy) = (W / 2, Z + H / 2);
     let mut put = |x: i32, y: i32, t: Texel| {
@@ -320,13 +317,7 @@ fn wedge_stamp(rot: u8, px: i32, up: (i32, i32)) -> Vec<Texel> {
             let x = cx + ((u - v) * W as f32 / 2.0) as i32;
             let y = cy + ((u + v - 1.0) * H as f32 / 2.0) as i32 - rise;
             let (au, av) = art_at(rot, u, v);
-            let shade = if v > 1.0 - 1.5 / N as f32 {
-                LEFT
-            } else if u > 1.0 - 1.5 / N as f32 {
-                RIGHT
-            } else {
-                60
-            };
+            let shade = if x < cx { LEFT } else { RIGHT };
             for d in 1..=rise {
                 put(
                     x,
@@ -377,28 +368,53 @@ pub struct Layer {
     pub h: usize,
     pub rgba: Vec<u8>,
     pub pieces: Vec<Piece>,
+    /// Where each piece's pixels are, by slot: left, top, width, height.
+    rects: Vec<(u32, u32, u32, u32)>,
     px: i32,
 }
 
-fn slot_size(px: i32) -> (i32, i32) {
-    (W.max(px) + 2 * GUTTER, STAMP_H.max(px) + 2 * GUTTER)
+/// Rows a block of `shape` fills, counted up from the bottom of its
+/// [`STAMP_H`] image: a floor is a thin slab, a stair half a block, a
+/// wall or a ramp (with its climb known) a whole one.
+fn block_rows(shape: Shape, wedge: bool) -> i32 {
+    match shape {
+        Shape::Wall => STAMP_H,
+        Shape::Ramp if wedge => STAMP_H,
+        Shape::Ramp | Shape::Stair => H + Z / 2,
+        _ => H + LIP,
+    }
+}
+
+/// Each kind of slot an image holds: the rows a block fills, or a
+/// standing piece. Slots of one class share rows of the image.
+const CLASSES: usize = 4;
+const STANDING: usize = CLASSES - 1;
+
+fn class_of(rows: Option<i32>) -> usize {
+    match rows {
+        Some(r) if r <= H + LIP => 0,
+        Some(r) if r <= H + Z / 2 => 1,
+        Some(_) => 2,
+        None => STANDING,
+    }
+}
+
+/// The content size and slot size of a class, with `px` art.
+fn class_size(class: usize, px: i32) -> ((i32, i32), (i32, i32)) {
+    let content = match class {
+        0 => (W, H + LIP),
+        1 => (W, H + Z / 2),
+        2 => (W, STAMP_H),
+        _ => (px, px),
+    };
+    let wide = if class == STANDING { px } else { W.max(px) };
+    (content, (wide + 2 * GUTTER, content.1 + 2 * GUTTER))
 }
 
 impl Layer {
     /// The pixels of `piece` in the image: left, top, width, height.
     pub fn rect(&self, piece: &Piece) -> (u32, u32, u32, u32) {
-        let (sw, sh) = slot_size(self.px);
-        let (col, row) = ((piece.slot % COLS) as i32, (piece.slot / COLS) as i32);
-        let (w, h) = match piece.kind {
-            Kind::Block => (W, STAMP_H),
-            Kind::Standing => (self.px, self.px),
-        };
-        (
-            (col * sw + GUTTER) as u32,
-            (row * sh + GUTTER) as u32,
-            w as u32,
-            h as u32,
-        )
+        self.rects[piece.slot]
     }
 
     /// The sprite centre of `piece` on screen, y up.
@@ -407,7 +423,8 @@ impl Layer {
         match piece.kind {
             Kind::Block => {
                 let (x, y) = frame.screen(tile, (piece.at.z * Z) as f32);
-                (x, y + (Z / 2) as f32)
+                let cut = STAMP_H - self.rects[piece.slot].3 as i32;
+                (x, y + (Z / 2) as f32 - cut as f32 / 2.0)
             }
             Kind::Standing => {
                 let (x, y) = frame.screen(tile, piece.feet as f32);
@@ -456,7 +473,8 @@ pub fn bake_layer(
             let p = Pos::new(x, y, z);
             let shape = map.get(p).map_or(Shape::Open, |t| t.shape());
             let d = decor[(y * sx + x) as usize];
-            let stands = d.tree.is_some() || d.plant.is_some();
+            let stands =
+                d.tree.is_some() || d.plant.is_some() || d.item.is_some() || d.goods.is_some();
             if shape == Shape::Open && !stands {
                 continue;
             }
@@ -466,18 +484,22 @@ pub fn bake_layer(
             let flat = Decor {
                 tree: None,
                 plant: None,
+                item: None,
+                goods: None,
                 ..d
             };
             art.paint(map, flat, p, &mut bare);
-            let standing = stands.then(|| {
-                art.paint(map, d, p, &mut tile);
-                let mut rgba = vec![0u8; tile.len() * 4];
-                for (i, (c, b)) in tile.iter().zip(&bare).enumerate() {
-                    if c != b {
-                        rgba[i * 4..i * 4 + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+            let standing = d.tree.map(|look| tree_sprite(look, px)).or_else(|| {
+                stands.then(|| {
+                    art.paint(map, d, p, &mut tile);
+                    let mut rgba = vec![0u8; tile.len() * 4];
+                    for (i, (c, b)) in tile.iter().zip(&bare).enumerate() {
+                        if c != b {
+                            rgba[i * 4..i * 4 + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+                        }
                     }
-                }
-                rgba
+                    rgba
+                })
             });
             let up = (shape == Shape::Ramp)
                 .then(|| {
@@ -496,33 +518,72 @@ pub fn bake_layer(
                 slot: 0,
                 feet: feet(shape, z),
             };
-            cells.push((piece, bare.clone(), standing, shape, up));
+            let mut face = bare.clone();
+            if shape == Shape::Ramp {
+                clear_marks(&mut face);
+            }
+            cells.push((piece, face, standing, shape, up));
         }
     }
-    let slots = cells
-        .iter()
-        .map(|c| usize::from(extent(c.3, z).is_some()) + usize::from(c.2.is_some()))
-        .sum::<usize>();
-    let (sw, sh) = slot_size(px);
-    let rows = slots.div_ceil(COLS);
-    let (w, h) = (COLS as i32 * sw, rows as i32 * sh);
+    let mut wanted: Vec<usize> = Vec::new();
+    for c in &cells {
+        if extent(c.3, z).is_some() {
+            wanted.push(class_of(Some(block_rows(c.3, c.4.is_some()))));
+        }
+        if c.2.is_some() {
+            wanted.push(STANDING);
+        }
+    }
+    let slots = wanted.len();
+    let mut count = [0usize; CLASSES];
+    for &c in &wanted {
+        count[c] += 1;
+    }
+    let w = COLS as i32 * class_size(0, px).1.0;
+    let mut top = [0i32; CLASSES];
+    let mut across = [1usize; CLASSES];
+    let mut h = 0;
+    for class in 0..CLASSES {
+        let (_, (sw, sh)) = (class_size(class, px).0, class_size(class, px).1);
+        across[class] = (w / sw).max(1) as usize;
+        top[class] = h;
+        h += count[class].div_ceil(across[class]) as i32 * sh;
+    }
     let mut layer = Layer {
         w: w as usize,
         h: h as usize,
         rgba: vec![0; (w * h) as usize * 4],
         pieces: Vec::with_capacity(slots),
+        rects: Vec::with_capacity(slots),
         px,
+    };
+    let mut used = [0usize; CLASSES];
+    let mut put = |layer: &mut Layer, class: usize| -> (u32, u32, u32, u32) {
+        let ((cw, ch), (sw, sh)) = class_size(class, px);
+        let k = used[class];
+        used[class] += 1;
+        let (col, row) = ((k % across[class]) as i32, (k / across[class]) as i32);
+        let rect = (
+            (col * sw + GUTTER) as u32,
+            (top[class] + row * sh + GUTTER) as u32,
+            cw as u32,
+            ch as u32,
+        );
+        layer.rects.push(rect);
+        rect
     };
     for (piece, art_px, standing, shape, up) in cells {
         if extent(shape, z).is_some() {
             let slot = layer.pieces.len();
             let piece = Piece { slot, ..piece };
-            let (l, t, ..) = layer.rect(&piece);
+            let class = class_of(Some(block_rows(shape, up.is_some())));
+            let (l, t, _, rows) = put(&mut layer, class);
+            let cut = STAMP_H as usize - rows as usize;
             let mean = average(&art_px);
             let stamp = stamps.of(shape, up);
-            for sy in 0..STAMP_H as usize {
+            for sy in 0..rows as usize {
                 for sx in 0..W as usize {
-                    let texel = stamp[sy * W as usize + sx];
+                    let texel = stamp[(sy + cut) * W as usize + sx];
                     let c = match texel.src {
                         NONE => continue,
                         MEAN => mean,
@@ -542,7 +603,7 @@ pub fn bake_layer(
                 kind: Kind::Standing,
                 ..piece
             };
-            let (l, t, ..) = layer.rect(&piece);
+            let (l, t, ..) = put(&mut layer, STANDING);
             for sy in 0..px as usize {
                 let o = ((t as usize + sy) * layer.w + l as usize) * 4;
                 let s = sy * px as usize * 4;
@@ -552,6 +613,65 @@ pub fn bake_layer(
         }
     }
     layer
+}
+
+/// Replaces the pale chevron a ramp's art carries with the tile's own
+/// colour, so a slope seen in iso is a clean slope and not a striped one.
+fn clear_marks(art: &mut [Rgb]) {
+    let mean = average(art);
+    let light = |c: &Rgb| c.iter().map(|&v| u32::from(v)).sum::<u32>();
+    let limit = light(&mean) + 90;
+    for c in art.iter_mut().filter(|c| light(c) > limit) {
+        *c = mean;
+    }
+}
+
+/// One level of a tree seen from the side, `px` by `px` pixels with
+/// transparent corners: a trunk, a leafy crown or both, so a tree several
+/// levels tall reads as a trunk with a crown on top and not as a post.
+pub fn tree_sprite(look: super::TreeLook, px: i32) -> Vec<u8> {
+    use sim::TreePart::*;
+    let (trunk, leaf, leaf_lit): (Rgb, Rgb, Rgb) = if look.cave {
+        ([205, 195, 175], [140, 70, 150], [180, 110, 190])
+    } else {
+        ([105, 74, 46], [56, 118, 50], [86, 150, 66])
+    };
+    let n = px as f32;
+    let mut out = vec![0u8; (px * px * 4) as usize];
+    let (cx, mut cy, mut rx, mut ry) = (n / 2.0, n * 0.42, n * 0.5, n * 0.4);
+    let (mut half, mut stem) = (n * 0.12, 0.55);
+    let mut leaves = true;
+    match look.part {
+        Sapling => (cy, rx, ry, half, stem) = (n * 0.62, n * 0.2, n * 0.16, n * 0.03, 0.4),
+        Whole => (cy, rx, ry, stem) = (n * 0.42, n * 0.38, n * 0.3, 0.6),
+        Base | Trunk => (leaves, half, stem) = (false, n * 0.12, 1.0),
+        Branch => (cy, rx, ry, half, stem) = (n * 0.3, n * 0.3, n * 0.14, n * 0.1, 1.0),
+        Crown => {}
+    }
+    for y in 0..px {
+        for x in 0..px {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let low = 1.0 - fy / n;
+            let mut c = None;
+            if low <= stem && (fx - cx).abs() <= half {
+                let shade = if fx < cx { 100 } else { 72 };
+                c = Some(scale(trunk, shade));
+            }
+            let (dx, dy) = ((fx - cx) / rx, (fy - cy) / ry);
+            if leaves && dx * dx + dy * dy <= 1.0 {
+                let lit = dy < -0.2 || dx < -0.3;
+                c = Some(if lit { leaf_lit } else { leaf });
+            }
+            if let Some(mut c) = c {
+                if look.marked {
+                    c = [255, 80, 80];
+                }
+                let o = ((y * px + x) * 4) as usize;
+                out[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+        }
+    }
+    out
 }
 
 /// The highest level of each column that is not open air, row by row, as
@@ -593,7 +713,12 @@ pub fn layer_hash(
             let tile = map.get(p);
             let shape = tile.map_or(Shape::Open, |t| t.shape());
             let d = decor[i];
-            if shape == Shape::Open && d.tree.is_none() && d.plant.is_none() {
+            if shape == Shape::Open
+                && d.tree.is_none()
+                && d.plant.is_none()
+                && d.item.is_none()
+                && d.goods.is_none()
+            {
                 continue;
             }
             (lx, ly, tile.map(|t| t.bits())).hash(&mut h);
@@ -722,6 +847,144 @@ mod tests {
         assert!(rock.pieces.len() < 256, "buried rock is not baked");
         let air = bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (5, 5));
         assert!(air.pieces.is_empty() && air.bytes() == 0);
+    }
+
+    fn look(part: sim::TreePart, cave: bool, marked: bool) -> crate::render::TreeLook {
+        crate::render::TreeLook { part, marked, cave }
+    }
+
+    fn opaque(rgba: &[u8]) -> usize {
+        rgba.chunks(4).filter(|p| p[3] != 0).count()
+    }
+
+    fn row_width(rgba: &[u8], px: usize, y: usize) -> usize {
+        (0..px).filter(|x| rgba[(y * px + x) * 4 + 3] != 0).count()
+    }
+
+    #[test]
+    fn a_tree_seen_from_the_side_is_a_trunk_a_crown_or_a_trunk_under_leaves() {
+        use sim::TreePart::*;
+        let px = 32;
+        let trunk = tree_sprite(look(Trunk, false, false), px);
+        let crown = tree_sprite(look(Crown, false, false), px);
+        let sapling = tree_sprite(look(Sapling, false, false), px);
+        assert!(row_width(&trunk, 32, 2) <= 8 && row_width(&trunk, 32, 30) <= 8);
+        assert!(
+            row_width(&trunk, 32, 16) > 0,
+            "the trunk runs the whole level"
+        );
+        assert!(row_width(&crown, 32, 12) >= 20, "a crown is wide");
+        assert!(
+            row_width(&crown, 32, 31) > 0 && row_width(&crown, 32, 31) <= 8,
+            "on a stem"
+        );
+        assert!(opaque(&sapling) < opaque(&crown) / 2, "a sapling is small");
+        assert_eq!(row_width(&sapling, 32, 8), 0, "and low");
+        assert_eq!(crown[3], 0, "corners stay clear");
+    }
+
+    #[test]
+    fn mushroom_trees_and_marked_trees_look_different() {
+        use sim::TreePart::Crown;
+        let tree = tree_sprite(look(Crown, false, false), 32);
+        let cave = tree_sprite(look(Crown, true, false), 32);
+        let marked = tree_sprite(look(Crown, false, true), 32);
+        assert_ne!(tree, cave);
+        assert_eq!(opaque(&tree), opaque(&marked));
+        assert!(
+            marked
+                .chunks(4)
+                .filter(|p| p[3] != 0)
+                .all(|p| p[..3] == [255, 80, 80])
+        );
+    }
+
+    #[test]
+    fn a_ramp_loses_the_pale_marks_of_its_art_and_keeps_the_rest() {
+        let mut art = vec![[60, 120, 50]; 64];
+        art[5] = [250, 250, 230];
+        art[9] = [66, 118, 54];
+        let mean = average(&art);
+        clear_marks(&mut art);
+        assert_eq!(art[5], mean);
+        assert_eq!(art[9], [66, 118, 54]);
+        assert_eq!(art[0], [60, 120, 50]);
+    }
+
+    #[test]
+    fn every_slot_of_a_layer_lies_inside_its_image_and_no_two_overlap() {
+        let mut map = world();
+        map.set(Pos::new(3, 3, 4), Tile::new(material::STONE, Shape::Wall));
+        map.set(Pos::new(4, 3, 4), Tile::new(material::STONE, Shape::Stair));
+        map.set(Pos::new(5, 3, 4), Tile::new(material::STONE, Shape::Ramp));
+        let mut decor = blanks(&map);
+        let sx = map.size().0;
+        decor[(3 * sx + 6) as usize].tree = Some(look(sim::TreePart::Crown, false, false));
+        let art = Baked::new();
+        let stamps = Stamps::new(0, art.px());
+        let frame = Frame::new(0, (32, 32));
+        let layer = bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (4, 5));
+        let mut seen: Vec<(u32, u32, u32, u32)> = Vec::new();
+        for piece in &layer.pieces {
+            let r = layer.rect(piece);
+            assert!((r.0 + r.2) as usize <= layer.w && (r.1 + r.3) as usize <= layer.h);
+            for q in &seen {
+                let apart =
+                    r.0 + r.2 <= q.0 || q.0 + q.2 <= r.0 || r.1 + r.3 <= q.1 || q.1 + q.3 <= r.1;
+                assert!(apart, "{r:?} overlaps {q:?}");
+            }
+            seen.push(r);
+        }
+        let slab = layer
+            .pieces
+            .iter()
+            .find(|p| p.at == Pos::new(0, 0, 4))
+            .unwrap();
+        let wall = layer
+            .pieces
+            .iter()
+            .find(|p| p.at == Pos::new(3, 3, 4))
+            .unwrap();
+        assert_eq!(layer.rect(wall).3 as i32, STAMP_H);
+        let stair = layer
+            .pieces
+            .iter()
+            .find(|p| p.at == Pos::new(4, 3, 4))
+            .unwrap();
+        let (hs, hw) = (layer.rect(stair).3, layer.rect(wall).3);
+        assert!(layer.rect(slab).3 < hs && hs < hw);
+        let foot = |p: &Piece| {
+            let tile = (p.at.x as f32 + 0.5, p.at.y as f32 + 0.5);
+            let base = frame.screen(tile, (4 * Z) as f32).1;
+            layer.centre(frame, p).1 - layer.rect(p).3 as f32 / 2.0 - base
+        };
+        assert_eq!(
+            foot(slab),
+            foot(wall),
+            "every block rests on its tile's bottom"
+        );
+        assert_eq!(foot(stair), foot(wall));
+    }
+
+    #[test]
+    fn a_layer_of_floors_is_smaller_than_it_was_with_one_size_of_slot() {
+        let map = world();
+        let art = Baked::new();
+        let layer = bake_layer(
+            &art,
+            &map,
+            &blanks(&map),
+            &Stamps::new(0, art.px()),
+            Frame::new(0, (32, 32)),
+            (0, 0),
+            (4, 4),
+        );
+        let old = 16 * (W + 2 * GUTTER) * 16 * (STAMP_H + 2 * GUTTER) * 4;
+        assert!(
+            (layer.bytes() as i32) < old * 2 / 3,
+            "{} vs {old}",
+            layer.bytes()
+        );
     }
 
     #[test]
@@ -945,13 +1208,22 @@ mod dump {
                     let shape = map.get(u.pos).map_or(Shape::Open, |t| t.shape());
                     let at = (u.pos.x as f32 + 0.5, u.pos.y as f32 + 0.5);
                     let (cx, cy) = to_px(frame.screen(at, feet(shape, u.pos.z) as f32));
-                    let s = u.side as i32;
+                    let s = (u.side as f32 * crate::iso_view::GROW).round() as usize;
+                    let mut big = vec![0u8; s * s * 4];
+                    for y in 0..s {
+                        for x in 0..s {
+                            let (sx, sy) = (x * u.side / s, y * u.side / s);
+                            let (i, o) = ((sy * u.side + sx) * 4, (y * s + x) * 4);
+                            big[o..o + 4].copy_from_slice(&u.rgba[i..i + 4]);
+                        }
+                    }
+                    let s = s as i32;
                     blit(
                         &mut img,
                         (cx - s / 2, cy - s + 3),
-                        &u.rgba,
-                        u.side,
-                        (0, 0, u.side, u.side),
+                        &big,
+                        s as usize,
+                        (0, 0, s as usize, s as usize),
                         1.0,
                     );
                 }

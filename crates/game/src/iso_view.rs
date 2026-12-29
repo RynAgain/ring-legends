@@ -132,9 +132,35 @@ pub(crate) fn placed(view: &View, map: &Map, at: Vec3, z: i32, side: f32) -> Vec
     let (x, y) = frame.screen((tx, ty), iso::feet(shape, z) as f32);
     Vec3::new(
         x,
-        y + side / 2.0 - 3.0,
+        y + side * GROW / 2.0 - 3.0,
         frame.layer(frame.creature_depth((tx, ty), z), size.2),
     )
+}
+
+/// How much larger creatures are drawn in the iso view, where a tile is
+/// only 32 pixels tall and a creature would be lost among the blocks.
+pub(crate) const GROW: f32 = 1.4;
+
+/// Scales creature sprites for the view.
+#[allow(clippy::type_complexity)]
+pub(crate) fn grow(
+    view: Res<View>,
+    mut sprites: Query<
+        &mut Transform,
+        Or<(
+            With<CitizenSprite>,
+            With<AnimalSprite>,
+            With<RaiderSprite>,
+            With<MonsterSprite>,
+        )>,
+    >,
+) {
+    let scale = Vec3::splat(if view.iso { GROW } else { 1.0 });
+    for mut t in &mut sprites {
+        if t.scale != scale {
+            t.scale = scale;
+        }
+    }
 }
 
 /// The levels drawn under view level `z`, deepest first.
