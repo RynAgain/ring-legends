@@ -17,7 +17,7 @@ fn at(x: i32, y: i32) -> Pos {
 /// A hall whose person 0 has aptitude (or has not, by `gifted`).
 fn hall_for(gifted: bool) -> World {
     let mut w = hall();
-    w.people = Register::lineage(7, 1);
+    w.people = Register::lineage(7, 6);
     w.people.seed = (0..)
         .find(|&s| has_aptitude(s, 0) == gifted)
         .expect("a seed");
@@ -354,7 +354,7 @@ fn smite_hurts_raiders_in_range() {
         .iter()
         .map(|(id, r)| (id, r.body.harm()))
         .collect();
-    w.people = Register::lineage(7, 1);
+    w.people = Register::lineage(7, 6);
     w.people.seed = (0..).find(|&s| has_aptitude(s, 0)).unwrap();
     w.citizens.get_mut(cid).unwrap().person = Some(0);
     foundation(&mut w, cid, EMBERS);
@@ -1941,11 +1941,11 @@ mod curses_and_rot {
     #[test]
     fn neighbours_think_less_of_many_casters_and_dark_use() {
         let mut w = scene(2, 0);
-        assert_eq!(w.pressure().shift(), 0);
         let ids: Vec<_> = w.citizens.iter().map(|(id, _)| id).collect();
         for &id in &ids {
             w.citizens.get_mut(id).unwrap().spells = Default::default();
         }
+        assert_eq!(w.pressure().shift(), 0);
         let p = w.pressure();
         assert_eq!((p.casters, p.dark), (0, 0));
         let mut extra = Vec::new();
@@ -2602,6 +2602,7 @@ mod artifacts_in_the_colony {
     fn mood_for(work: crate::lore::Work) -> super::World {
         let mut w = scene(2, 0);
         let cid = w.citizens.iter().next().map(|(id, _)| id).unwrap();
+        w.citizens.get_mut(cid).unwrap().skills = Default::default();
         super::train(&mut w, cid, crate::Labors::SMITHING, 12);
         let person = w.citizens.get(cid).unwrap().person.unwrap();
         w.relics.strange = Some(super::super::artifacts::Strange {

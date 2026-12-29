@@ -312,7 +312,7 @@ mod tests {
         }
         assert_eq!(
             out,
-            "Fine Year 5: The colony rose to a barony of the Realm of Steinfold.\nPlain Year 184: Wilwulf Brucksmith of Thornheim died at the age of 83, the lon\nFine Year 43: Ulfhard Swanmere of Thornheim died at the age of 76, the longes\nFine Year 40: 3 people moved from Eichendale to Thornheim in the last ten yea\nGood Year 40: 3 people moved from Eichendale to Thornheim in the last ten yea\n"
+            "Fine Year 102: Thornheim dug into the cavern of Soggy Trough the Wyrm and let\nPlain Year 140: Bernlinde Thornsmith of Thornheim became ruler of the Realm of\nFine Year 226: Ansgar Weissfield of Thornheim became ruler of the Realm of St\nFine Year 42: Ulflinde Weissford of Thornheim became ruler of the Realm of St\nGood Year 217: Wiltrude Bruckford of Thornheim died at the age of 194, the lo\n"
         );
     }
 

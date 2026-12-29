@@ -2008,7 +2008,7 @@ mod tests {
         let mut w = testkit::hall();
         let patient = walker(&mut w, 20, 8);
         needing_care(&mut w, patient);
-        w.people = crate::Register::lineage(7, 1);
+        w.people = crate::Register::lineage(7, 6);
         let doc = w.add_citizen(Pos::new(1, 1, Z), Some(0));
         w.citizens.get_mut(doc).unwrap().doctor = true;
         w.people.year = 1000;

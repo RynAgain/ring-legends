@@ -30,7 +30,7 @@ pub fn citizen(w: &mut World, x: i32, y: i32) -> CitizenId {
 
 /// A citizen for each of the first `n` genesis people, in a row.
 pub fn folk(w: &mut World, n: usize) -> Vec<(CitizenId, PersonId)> {
-    w.people = Register::lineage(7, 1);
+    w.people = Register::lineage(7, 6);
     (0..n)
         .map(|i| {
             let p = i as PersonId;

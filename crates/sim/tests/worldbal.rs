@@ -1,20 +1,24 @@
 //! World balance: bound beasts, goblin lines, warren hostility, borders.
 
-use sim::{ATLAS_SIZES, Atlas, Folk, Happened, SettlementKind};
+use sim::{
+    ATLAS_SIZES, Atlas, Folk, Happened, ORCS_PER_MAN_OR_ELF, SettlementKind, WILD_PER_MAN_OR_ELF,
+    Worldgen,
+};
 
 fn world(seed: u64, size: u32, years: i32) -> Atlas {
     Atlas::generate_with(seed, seed, size, years)
 }
 
 #[test]
-fn a_world_holds_over_two_hundred_beasts_and_twenty_to_fifty_roam_the_surface() {
+fn a_world_holds_nearly_two_hundred_beasts_and_twenty_to_fifty_roam_the_surface() {
     for (size, seeds) in [(ATLAS_SIZES[0], 1..6), (ATLAS_SIZES[1], 1..4)] {
         for seed in seeds {
             let atlas = world(seed, size, 250);
+            // 200 slots; Men towns spread at year 0 can leave a slot no lair.
             let beasts = &atlas.people.lore.beasts;
             let loose = beasts.iter().filter(|b| b.loose()).count();
             assert!(
-                beasts.len() >= 200,
+                beasts.len() >= 195,
                 "size {size} seed {seed}: {}",
                 beasts.len()
             );
@@ -224,4 +228,49 @@ fn half_elves_are_common_in_a_history_and_counted_on_their_own_line() {
         total >= 30 * worlds as u32,
         "{total} half-elves in {worlds} worlds"
     );
+}
+
+/// Living Men and Elves, wildblood (all stocks) and Orcs.
+fn kin_wild_orcs(atlas: &Atlas) -> (u32, u32, u32) {
+    let (mut kin, mut wild, mut orcs) = (0, 0, 0);
+    for id in atlas.people.living() {
+        match atlas.people.get(id).folk {
+            Folk::Men | Folk::Elf => kin += 1,
+            Folk::Orc => orcs += 1,
+            f if f.is_wildblood() => wild += 1,
+            _ => {}
+        }
+    }
+    (kin, wild, orcs)
+}
+
+/// Births stop at the cap. Genesis is not trimmed, so a world with many
+/// wildblood towns can start over it; nothing kills a wildblood or an orc when
+/// men and elves die off either, and a war later in the same year can take a few
+/// of them after the births were counted: a count may stand over the cap
+/// in a year, but then only by a twentieth, or without having grown.
+#[test]
+fn wildbloods_and_orcs_never_grow_past_their_caps_in_any_year() {
+    let cap = |ratio: f32, kin: u32| (ratio * kin as f32 * 1.05) as u32;
+    let (mut wild_seen, mut orcs_seen) = (0, 0);
+    for seed in 1..=7 {
+        let mut run = Worldgen::start(Atlas::generate_land(seed, ATLAS_SIZES[1]), seed);
+        let (_, mut was_wild, mut was_orcs) = kin_wild_orcs(run.atlas());
+        for year in 0..250 {
+            let (kin, wild, orcs) = kin_wild_orcs(run.atlas());
+            assert!(
+                wild <= cap(WILD_PER_MAN_OR_ELF, kin) || wild <= was_wild,
+                "seed {seed} year {year}: {wild} wild (was {was_wild}), {kin} kin"
+            );
+            assert!(
+                orcs <= cap(ORCS_PER_MAN_OR_ELF, kin) || orcs <= was_orcs,
+                "seed {seed} year {year}: {orcs} orcs (was {was_orcs}), {kin} kin"
+            );
+            (was_wild, was_orcs) = (wild, orcs);
+            wild_seen = wild_seen.max(wild);
+            orcs_seen = orcs_seen.max(orcs);
+            run.step();
+        }
+    }
+    assert!(wild_seen > 50 && orcs_seen > 50, "{wild_seen} {orcs_seen}");
 }

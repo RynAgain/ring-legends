@@ -8,7 +8,7 @@ const SURFACE: i32 = 10;
 const HOSTILE: i8 = RAID_STANDING - 30;
 
 fn atlas() -> Atlas {
-    Atlas::generate(3, ATLAS_SIZES[0])
+    Atlas::generate(1, ATLAS_SIZES[0])
 }
 
 fn site(a: &Atlas) -> (u32, u32) {

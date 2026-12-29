@@ -8,7 +8,6 @@ mod libraries;
 use crate::atlas::{Atlas, hash};
 use crate::history::Happened;
 use crate::people::{Allegiance, Folk, Home, PersonId, Register};
-use crate::people::{ELF_GENESIS, ELF_TOWN_START};
 use crate::road::{self, ROAD_REACH, Road, TOUCH_REACH};
 use crate::settlement::{
     Faction, FactionId, Settlement, SettlementId, SettlementKind, SuccessionLaw, TOWN_SPACING,
@@ -62,6 +61,11 @@ pub struct Worldgen {
 /// A master wizard names a new master one year in this many.
 const NAMING_ONE_IN: u64 = 8;
 
+/// Most cells from the Men's seat to an elf seat at year 0 over the test
+/// seeds (size 129; it was 66 before the nearest realm was made elven).
+#[cfg(test)]
+const NEAR_ELVES: u32 = 52;
+
 impl Worldgen {
     /// Year 0: the peoples, their laws, the first families and the first
     /// rulers, set on `land` by `history_seed`.
@@ -72,7 +76,8 @@ impl Worldgen {
             land.factions[f].folk = folk;
         }
         rename_by_folk(&mut land, history_seed);
-        let spread = spread_elves(&mut land, history_seed);
+        let mut spread = spread_folk(&mut land, history_seed, Folk::Elf);
+        spread.extend(spread_folk(&mut land, history_seed, Folk::Men));
         let founders: Vec<_> = land
             .settlements
             .iter()
@@ -622,7 +627,33 @@ fn people_of(atlas: &Atlas, seed: u64) -> Vec<(usize, Folk)> {
     if realms.len() >= 2 && !out.iter().any(|&(_, folk)| folk == Folk::Elf) {
         out[0].1 = Folk::Elf;
     }
+    near_the_men(atlas, &mut out);
     out
+}
+
+/// Cells from the seat of realm `f` to the seat of realm `g`.
+fn seats_apart(atlas: &Atlas, f: usize, g: usize) -> u32 {
+    let seat = |f: usize| {
+        let s = &atlas.settlements[usize::from(atlas.factions[f].towns[0])];
+        (s.x, s.y)
+    };
+    deeds::cells_apart(seat(f), seat(g))
+}
+
+/// Year 0: the realm whose seat lies nearest the Men's (realm 0) is made
+/// elven, by swapping its folk with an elf realm's, so the Men always
+/// have elves for neighbours (they pair across and start level).
+fn near_the_men(atlas: &Atlas, out: &mut [(usize, Folk)]) {
+    let Some(nearest) = (0..out.len()).min_by_key(|&i| (seats_apart(atlas, 0, out[i].0), i)) else {
+        return;
+    };
+    if out[nearest].1 == Folk::Elf {
+        return;
+    }
+    if let Some(elf) = out.iter().position(|&(_, folk)| folk == Folk::Elf) {
+        out[elf].1 = out[nearest].1;
+        out[nearest].1 = Folk::Elf;
+    }
 }
 
 /// A couple of `town` (adults, not a ruler) and their children at home,
@@ -785,15 +816,16 @@ fn half_elves_live_among_men_and_elves(atlas: &mut Atlas, rulers: &[PersonId]) {
     }
 }
 
-/// Year 0: the elf realms gain towns beside their own until there is one
-/// for every [`ELF_TOWN_START`] of the [`ELF_GENESIS`] elves, so the many
-/// first elves are not packed into a town or two. Gives each new town and
-/// the town it was founded from.
-fn spread_elves(atlas: &mut Atlas, seed: u64) -> Vec<(SettlementId, SettlementId)> {
-    let mut rng = Rng::mixed(hash(seed, 55, 0, 0));
-    let want = ELF_GENESIS.div_ceil(ELF_TOWN_START) as usize;
+/// Year 0: the realms of `folk` (elves or Men) gain towns beside their
+/// own until there is one for every town-start share of the folk's
+/// genesis pool, so the many first people are not packed into a town or
+/// two. Gives each new town and the town it was founded from.
+fn spread_folk(atlas: &mut Atlas, seed: u64, folk: Folk) -> Vec<(SettlementId, SettlementId)> {
+    let mut rng = Rng::mixed(hash(seed, 55, folk as i64, 0));
+    let (pool, per_town) = folk.genesis_pool().expect("a folk with a genesis pool");
+    let want = pool.div_ceil(per_town) as usize;
     let elf_town = |atlas: &Atlas, s: &Settlement| {
-        s.kind == SettlementKind::Town && atlas.factions[usize::from(s.faction)].folk == Folk::Elf
+        s.kind == SettlementKind::Town && atlas.factions[usize::from(s.faction)].folk == folk
     };
     let mut towns: Vec<SettlementId> = (0..atlas.settlements.len() as SettlementId)
         .filter(|&t| elf_town(atlas, &atlas.settlements[usize::from(t)]))
@@ -1000,5 +1032,70 @@ mod tests {
             break;
         }
         assert!(checked, "no seed founded a camp to compare with");
+    }
+
+    fn start_of(seed: u64, size: u32) -> Atlas {
+        Worldgen::start(Atlas::generate_land(seed, size), seed).atlas
+    }
+
+    /// Cells from the Men's seat to the nearest elf seat, and to the
+    /// nearest realm of any folk.
+    fn men_to_elves_and_neighbours(atlas: &Atlas) -> (Option<u32>, u32) {
+        let apart = |f: usize| seats_apart(atlas, 0, f);
+        let others = (1..atlas.factions.len()).filter(|&f| !atlas.factions[f].is_warren());
+        let elves = others
+            .clone()
+            .filter(|&f| atlas.factions[f].folk == Folk::Elf);
+        (elves.map(apart).min(), others.map(apart).min().unwrap_or(0))
+    }
+
+    #[test]
+    fn the_realm_nearest_the_men_is_elven_whatever_the_seed() {
+        for size in crate::ATLAS_SIZES {
+            for seed in 1..=30 {
+                let atlas = start_of(seed, size);
+                let (elves, nearest) = men_to_elves_and_neighbours(&atlas);
+                assert_eq!(atlas.factions[0].folk, Folk::Men);
+                assert_eq!(elves, Some(nearest), "seed {seed} size {size}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_mens_seat_lies_within_a_few_days_of_an_elf_seat() {
+        let mut far = 0;
+        for seed in 1..=30 {
+            let atlas = start_of(seed, crate::ATLAS_SIZES[1]);
+            let (elves, _) = men_to_elves_and_neighbours(&atlas);
+            far = far.max(elves.expect("an elf realm"));
+        }
+        assert!(far <= NEAR_ELVES, "{far}");
+    }
+
+    #[test]
+    fn men_and_elves_both_start_with_a_town_for_every_share() {
+        for seed in 1..=10 {
+            let atlas = start_of(seed, crate::ATLAS_SIZES[1]);
+            for folk in [Folk::Men, Folk::Elf] {
+                let towns = atlas
+                    .settlements
+                    .iter()
+                    .filter(|s| {
+                        s.kind == SettlementKind::Town
+                            && atlas.factions[usize::from(s.faction)].folk == folk
+                    })
+                    .count();
+                let (pool, per_town) = folk.genesis_pool().unwrap();
+                assert!(
+                    towns >= pool.div_ceil(per_town) as usize,
+                    "{folk:?} {towns}"
+                );
+                let living = atlas.people.living_by_folk()[match folk {
+                    Folk::Men => 0,
+                    _ => 2,
+                }];
+                assert_eq!(living, pool, "seed {seed} {folk:?}");
+            }
+        }
     }
 }

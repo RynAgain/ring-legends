@@ -368,7 +368,7 @@ mod tests {
     }
 
     fn plain_folk(w: &mut World, at: &[(i32, i32, i32, PersonId)]) -> Vec<CitizenId> {
-        w.people = crate::Register::lineage(7, 1);
+        w.people = crate::Register::lineage(7, 6);
         at.iter()
             .map(|&(x, y, z, p)| {
                 let id = w.add_citizen(Pos::new(x, y, z), Some(p));
@@ -543,7 +543,7 @@ mod tests {
     #[test]
     fn grief_goes_to_kin_then_friends() {
         let mut w = testkit::hall();
-        let reg = crate::Register::lineage(7, 1);
+        let reg = crate::Register::lineage(7, 6);
         let everyone = 0..reg.len() as PersonId;
         let kin_of = |me: PersonId| everyone.clone().find(|&p| p != me && reg.direct_kin(me, p));
         let me = everyone.clone().find(|&p| kin_of(p).is_some()).unwrap();

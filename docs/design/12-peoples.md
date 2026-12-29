@@ -73,6 +73,10 @@ Design notes:
 
 The wildblood are men mixed with an animal (one of them is a wildblood). They have a man's body plan, needs, lifespan, children and skills, so every system treats them as men. The animal only changes their attributes, one or two senses or perks, and their look (head, ears, tail, fur colour).
 
+Growth is capped against the living Men plus Elves: wildblood (the three stocks together) are born only while they number no more than half as many (`WILD_PER_MAN_OR_ELF`), orcs only while they number no more than as many (`ORCS_PER_MAN_OR_ELF`). Goblins and dwarves are not capped. So wildblood and orcs grow with the world but do not outpace the folk they live beside. The cap is on births only: a world with many wildblood towns can start over it, and then no wildblood is born until it is under. Births are the only way their number rises (settlers, new towns and conquest only move people), so the cap gates births in the yearly lineage pass and conception in the colony; nothing culls them if men and elves die off.
+
+At year 0 Men and elves each start 200 strong, shared over their towns (worldgen adds towns beside a realm's own, one per 34 people), and the Men's nearest neighbouring realm is always elven.
+
 Each mix is one def: an animal stock plus its modifiers, still adding up to zero. Worldgen makes wildblood tribes from animals that actually live in the world, so the wildblood you meet fit the land.
 
 | Stock | Attributes | Perk |

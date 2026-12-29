@@ -25,6 +25,25 @@ pub const ELF_GENESIS: u32 = 200;
 /// for enough towns: a town of 200 would rally armies no warren can meet,
 /// and one this small is not yet crowded enough to send settlers out.
 pub const ELF_TOWN_START: u32 = 34;
+/// Men at year 0, shared by the realm of Men like the elves, so the two
+/// start level.
+pub const MEN_GENESIS: u32 = 200;
+/// Men a year-0 town of Men is given at most; see [`ELF_TOWN_START`].
+pub const MEN_TOWN_START: u32 = 34;
+/// Most living wildblood (the three stocks together) there may be for each
+/// living man or elf: their births stop at it. Under
+/// [`ORCS_PER_MAN_OR_ELF`], since at one for one they still outnumbered the
+/// other folks in some worlds.
+pub const WILD_PER_MAN_OR_ELF: f32 = 0.5;
+/// The same for orcs. Higher than [`WILD_PER_MAN_OR_ELF`]: at a half a
+/// world's orcs could die out.
+pub const ORCS_PER_MAN_OR_ELF: f32 = 1.0;
+
+/// Whether one more of a folk capped at `ratio`, of `n` living, fits beside
+/// `kin` living men and elves.
+fn one_more_fits(n: u32, kin: u32, ratio: f32) -> bool {
+    (n + 1) as f32 <= ratio * kin as f32
+}
 /// Share of the children of an elf and a man who are born elves; the rest
 /// are half-elves.
 pub const ELF_OF_MIXED: f32 = 0.2;
@@ -261,6 +280,17 @@ impl Folk {
         }
         let years_old = (age - self.old_age() + 1) as f32;
         years_old * AGE_DEATH_STEP * MEN_OLD_AGE as f32 / self.old_age() as f32
+    }
+
+    /// The folk that start a world as one pool shared over their towns
+    /// instead of [`GENESIS_PER_TOWN`] each: the pool, and the most a town
+    /// is given when worldgen finds room.
+    pub fn genesis_pool(self) -> Option<(u32, u32)> {
+        match self {
+            Self::Elf => Some((ELF_GENESIS, ELF_TOWN_START)),
+            Self::Men => Some((MEN_GENESIS, MEN_TOWN_START)),
+            _ => None,
+        }
     }
 
     pub fn is_wildblood(self) -> bool {
@@ -614,14 +644,20 @@ impl Register {
             seed,
             ..Register::default()
         };
-        let mut elf_towns = towns.iter().filter(|(f, _)| *f == Folk::Elf).count() as u32;
-        let mut elves_left = ELF_GENESIS;
+        let mut pools: Vec<(Folk, u32, u32)> = [Folk::Men, Folk::Elf]
+            .into_iter()
+            .filter_map(|folk| {
+                let (pool, _) = folk.genesis_pool()?;
+                let count = towns.iter().filter(|(f, _)| *f == folk).count() as u32;
+                Some((folk, pool, count))
+            })
+            .collect();
         let mut homes = Vec::new();
         for (town, &(folk, _)) in towns.iter().enumerate() {
-            let count = if folk == Folk::Elf {
-                let share = elves_left.div_ceil(elf_towns);
-                elves_left -= share;
-                elf_towns -= 1;
+            let count = if let Some((_, left, in_towns)) = pools.iter_mut().find(|p| p.0 == folk) {
+                let share = left.div_ceil(*in_towns);
+                *left -= share;
+                *in_towns -= 1;
                 share
             } else {
                 GENESIS_PER_TOWN
@@ -761,6 +797,15 @@ impl Register {
             .into_iter()
             .filter(|&id| self.people[id as usize].folk == Folk::Goblin)
             .count();
+        let (mut wild, mut orcs, mut kin) = (0u32, 0u32, 0u32);
+        for id in self.living() {
+            match self.people[id as usize].folk {
+                f if f.is_wildblood() => wild += 1,
+                Folk::Orc => orcs += 1,
+                Folk::Men | Folk::Elf => kin += 1,
+                _ => {}
+            }
+        }
         let mothers: Vec<(PersonId, Option<PersonId>, f32)> = self
             .living()
             .into_iter()
@@ -775,6 +820,12 @@ impl Register {
             if goblin && self.goblin_cap.is_some_and(|cap| goblins >= cap) {
                 continue;
             }
+            let kind = self.people[mother as usize].folk;
+            if (kind.is_wildblood() && !one_more_fits(wild, kin, WILD_PER_MAN_OR_ELF))
+                || (kind == Folk::Orc && !one_more_fits(orcs, kin, ORCS_PER_MAN_OR_ELF))
+            {
+                continue;
+            }
             let home = self.people[mother as usize].home;
             let room = if self.strives(mother) {
                 1.0
@@ -787,8 +838,12 @@ impl Register {
             }
             if lucky {
                 let child = self.birth(mother, father, rng);
-                if self.people[child as usize].folk == Folk::Goblin {
-                    goblins += 1;
+                match self.people[child as usize].folk {
+                    Folk::Goblin => goblins += 1,
+                    f if f.is_wildblood() => wild += 1,
+                    Folk::Orc => orcs += 1,
+                    Folk::Men | Folk::Elf => kin += 1,
+                    _ => {}
                 }
             }
         }
@@ -938,6 +993,27 @@ impl Register {
         self.people[id as usize]
             .warren
             .is_some_and(|line| self.stilled.contains(&line))
+    }
+
+    /// Whether a child of `mother` would take her folk past
+    /// [`WILD_PER_MAN_OR_ELF`] or [`ORCS_PER_MAN_OR_ELF`], counting everyone
+    /// living.
+    pub(crate) fn past_cap(&self, mother: PersonId) -> bool {
+        let kind = self.get(mother).folk;
+        let ratio = match kind {
+            Folk::Orc => ORCS_PER_MAN_OR_ELF,
+            f if f.is_wildblood() => WILD_PER_MAN_OR_ELF,
+            _ => return false,
+        };
+        let (mut same, mut kin) = (0, 0);
+        for id in self.living() {
+            match self.people[id as usize].folk {
+                Folk::Men | Folk::Elf => kin += 1,
+                f if f == kind || (f.is_wildblood() && kind.is_wildblood()) => same += 1,
+                _ => {}
+            }
+        }
+        !one_more_fits(same, kin, ratio)
     }
 
     /// A child born now to `mother` and `father` at her home, taking
@@ -1904,11 +1980,7 @@ mod tests {
         assert!(r.len() > 1_000, "{}", r.len());
         for id in 0..r.len() as PersonId {
             let p = r.get(id);
-            assert_eq!(
-                p.genesis(),
-                id < GENESIS_PER_TOWN * u32::from(TEST_TOWNS),
-                "{id}"
-            );
+            assert_eq!(p.genesis(), id < MEN_GENESIS, "{id}");
             if let (Some(m), Some(f)) = (p.mother, p.father) {
                 let (m, f) = (r.get(m), r.get(f));
                 assert_eq!((m.sex, f.sex), (Sex::Female, Sex::Male));
@@ -1963,8 +2035,7 @@ mod tests {
             }
         }
         assert!(couples > 50, "{couples}");
-        let kids_with_parents: Vec<PersonId> =
-            (GENESIS_PER_TOWN * u32::from(TEST_TOWNS)..r.len() as PersonId).collect();
+        let kids_with_parents: Vec<PersonId> = (MEN_GENESIS..r.len() as PersonId).collect();
         for &c in kids_with_parents.iter().take(200) {
             let p = r.get(c);
             for parent in p.parents() {
@@ -2106,10 +2177,10 @@ mod tests {
             ],
         );
         let g = GENESIS_PER_TOWN;
-        assert_eq!(reg.living_by_folk(), [g, 0, 0, 0, g, 0]);
+        assert_eq!(reg.living_by_folk(), [MEN_GENESIS, 0, 0, 0, g, 0]);
         reg.end(0, Gone::Died);
         assert_eq!(reg.living_by_folk()[4], g - 1);
-        assert_eq!(reg.living_by_folk()[0], g);
+        assert_eq!(reg.living_by_folk()[0], MEN_GENESIS);
         reg.set_folk(1, Folk::HalfElf);
         reg.set_folk(2, Folk::StagWildblood);
         let by = reg.living_by_folk();
@@ -2118,7 +2189,11 @@ mod tests {
             (g - 3, 1),
             "a half-elf has a line of its own"
         );
-        assert_eq!(by.iter().sum::<u32>(), 2 * g - 2, "wildblood have none");
+        assert_eq!(
+            by.iter().sum::<u32>(),
+            MEN_GENESIS + g - 2,
+            "wildblood have none"
+        );
     }
 
     #[test]
@@ -2189,13 +2264,14 @@ mod tests {
     }
 
     #[test]
-    fn the_elf_towns_share_two_hundred_at_genesis() {
+    fn the_elf_and_men_towns_each_share_two_hundred_at_genesis() {
         let towns = [
             (Folk::Men, Allegiance::Faction(0)),
             (Folk::Elf, Allegiance::Faction(1)),
             (Folk::Dwarf, Allegiance::Faction(2)),
             (Folk::Elf, Allegiance::Faction(1)),
             (Folk::Elf, Allegiance::Faction(1)),
+            (Folk::Men, Allegiance::Faction(0)),
         ];
         let (reg, _) = Register::genesis(7, &towns);
         let count = |town: SettlementId| {
@@ -2204,9 +2280,11 @@ mod tests {
                 .count()
         };
         let g = GENESIS_PER_TOWN as usize;
-        assert_eq!([0, 1, 2, 3, 4].map(count), [g, 67, g, 67, 66]);
-        let elves = (0..reg.len() as PersonId).filter(|&id| reg.get(id).folk == Folk::Elf);
-        assert_eq!(elves.count(), ELF_GENESIS as usize);
+        assert_eq!([0, 1, 2, 3, 4, 5].map(count), [100, 67, g, 67, 66, 100]);
+        let of = |folk| reg.people.iter().filter(move |p| p.folk == folk);
+        assert_eq!(of(Folk::Elf).count(), ELF_GENESIS as usize);
+        assert_eq!(of(Folk::Men).count(), MEN_GENESIS as usize);
+        assert_eq!(of(Folk::Dwarf).count(), g);
         let women = (0..reg.len() as PersonId).filter(|&id| reg.get(id).sex == Sex::Female);
         assert_eq!(women.count(), reg.len() / 2);
     }
@@ -2476,7 +2554,7 @@ mod tests {
         );
         let mut from_mother = 0;
         let mut from_father = 0;
-        for id in GENESIS_PER_TOWN * u32::from(TEST_TOWNS)..r.len() as PersonId {
+        for id in MEN_GENESIS..r.len() as PersonId {
             let p = r.get(id);
             let (m, f) = (p.mother.unwrap(), p.father.unwrap());
             let full = r
@@ -2814,14 +2892,81 @@ mod tests {
     }
 
     #[test]
+    fn the_cap_lets_a_count_reach_the_ratio_and_no_more() {
+        assert!(one_more_fits(0, 1, 1.0));
+        assert!(!one_more_fits(1, 1, 1.0));
+        assert!(one_more_fits(49, 100, 0.5));
+        assert!(!one_more_fits(50, 100, 0.5));
+        assert!(!one_more_fits(0, 0, 1.0));
+    }
+
+    #[test]
+    fn wildblood_and_orcs_are_born_only_while_men_and_elves_outnumber_them() {
+        let born = |folk: Folk, kin: &[Folk]| {
+            let mut towns = vec![(folk, Allegiance::Independent)];
+            towns.extend(kin.iter().map(|&f| (f, Allegiance::Independent)));
+            let (mut reg, mut rng) = Register::genesis(5, &towns);
+            let start = reg.len();
+            for _ in 0..30 {
+                reg.pass_year(&mut rng, &[], &[]);
+            }
+            (start..reg.len())
+                .filter(|&i| reg.people[i].folk == folk)
+                .count()
+        };
+        for folk in [Folk::Orc, Folk::StagWildblood, Folk::HareWildblood] {
+            assert_eq!(born(folk, &[]), 0, "{folk:?} with no men or elves");
+            assert!(born(folk, &[Folk::Men; 6]) > 0, "{folk:?} beside men");
+        }
+        assert!(born(Folk::Dwarf, &[]) > 0, "dwarves are not capped");
+        assert!(born(Folk::Goblin, &[]) > 0, "goblins are not capped");
+    }
+
+    #[test]
+    fn orcs_may_be_as_many_as_men_and_elves_and_wildblood_only_half() {
+        let towns =
+            [Folk::Orc, Folk::StagWildblood, Folk::Elf].map(|f| (f, Allegiance::Independent));
+        let (mut reg, mut rng) = Register::genesis(5, &towns);
+        // Twenty orcs and twenty wildblood beside 28 elves: over half as
+        // many, under as many.
+        for (folk, keep) in [(Folk::Orc, 20), (Folk::StagWildblood, 20), (Folk::Elf, 28)] {
+            let of_folk: Vec<PersonId> = reg
+                .living()
+                .into_iter()
+                .filter(|&id| reg.get(id).folk == folk)
+                .collect();
+            assert!(of_folk.len() >= keep, "{folk:?}");
+            for &id in &of_folk[keep..] {
+                reg.end(id, Gone::Died);
+            }
+        }
+        let first = |reg: &Register, folk: Folk| {
+            let mut living = reg.living().into_iter();
+            living.find(|&id| reg.get(id).folk == folk).unwrap()
+        };
+        assert!(!reg.past_cap(first(&reg, Folk::Orc)));
+        assert!(reg.past_cap(first(&reg, Folk::StagWildblood)));
+        let start = reg.len();
+        for _ in 0..3 {
+            reg.pass_year(&mut rng, &[], &[]);
+        }
+        let born = |folk: Folk| {
+            reg.people[start..]
+                .iter()
+                .filter(|p| p.folk == folk)
+                .count()
+        };
+        assert!(born(Folk::Orc) > 0);
+        assert_eq!(born(Folk::StagWildblood), 0);
+    }
+
+    #[test]
     fn genesis_people_start_between_pairing_age_and_thirty_five_scaled() {
         for folk in FOLKS {
             let (reg, _) = Register::genesis(3, &[(folk, Allegiance::Independent)]);
-            let per_town = if folk == Folk::Elf {
-                ELF_GENESIS
-            } else {
-                GENESIS_PER_TOWN
-            };
+            let per_town = folk
+                .genesis_pool()
+                .map_or(GENESIS_PER_TOWN, |(pool, _)| pool);
             assert_eq!(reg.len(), per_town as usize);
             for id in 0..reg.len() as PersonId {
                 let age = reg.get(id).age(0);
@@ -2837,8 +2982,13 @@ mod tests {
     #[test]
     fn every_folk_survives_the_years_of_history_in_numbers_like_mens() {
         let living = |folk| {
-            let towns = [(folk, Allegiance::Independent); 4];
-            Register::seeded_lineage(7, &towns).living().len()
+            let mut towns = vec![(folk, Allegiance::Independent); 4];
+            if folk != Folk::Men {
+                towns.extend([(Folk::Men, Allegiance::Independent); 6]);
+            }
+            let reg = Register::seeded_lineage(7, &towns);
+            let own = |id: &PersonId| reg.get(*id).folk == folk;
+            reg.living().iter().filter(|id| own(id)).count()
         };
         let men = living(Folk::Men);
         for folk in FOLKS {

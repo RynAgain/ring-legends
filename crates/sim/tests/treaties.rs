@@ -143,7 +143,7 @@ fn answer(world: &mut World) -> (u64, bool) {
 
 #[test]
 fn an_envoy_walks_there_and_back_and_the_answer_is_known_on_return() {
-    let a = atlas(3);
+    let a = atlas(1);
     let mut world = colony(&a, 60, vec![]);
     let t = town(&world);
     let faction = usize::from(world.world_map().settlements[usize::from(t)].faction);

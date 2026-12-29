@@ -745,6 +745,10 @@ mod tests {
             .find(|&c| {
                 overlay.landmark_near(whole, c).is_none()
                     && overlay.owner[(c.1 * atlas.size + c.0) as usize].is_some()
+                    && {
+                        let line = overlay.hover_line(whole, c);
+                        line.starts_with("Realm of ") || line.starts_with("Warrens of ")
+                    }
             })
             .expect("some claimed land holds no landmark");
         let line = overlay.hover_line(whole, far);

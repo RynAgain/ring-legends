@@ -365,7 +365,10 @@ impl World {
                 },
             };
             let c = self.citizens.get(mother).expect("live");
-            if c.expecting.is_none() && rng.chance(yearly / DAYS_PER_YEAR as f32) {
+            if c.expecting.is_none()
+                && rng.chance(yearly / DAYS_PER_YEAR as f32)
+                && !self.people.past_cap(person)
+            {
                 self.citizens.get_mut(mother).expect("live").expecting = Some(Expecting {
                     father,
                     due: self.tick + PREGNANCY_TICKS,
@@ -466,6 +469,33 @@ mod tests {
         assert_eq!(leans_on(Labors::FARMING), None);
         assert_eq!(leans_on(Labors::BUILDING), None);
         assert_eq!(leans_on(Labors::NONE), None);
+    }
+
+    #[test]
+    fn colony_orcs_and_wildblood_conceive_only_while_men_outnumber_them() {
+        let conceives = |folk: Folk, men: usize| {
+            let mut towns = vec![(folk, crate::Allegiance::Independent)];
+            towns.extend(vec![(Folk::Men, crate::Allegiance::Independent); men]);
+            let mut w = crate::world::testkit::hall();
+            w.people = crate::Register::genesis(5, &towns).0;
+            // Genesis alternates the sexes, so 0 is a woman and 1 a man.
+            for p in 0..2 {
+                w.add_citizen(Pos::new(p as i32, 0, 10), Some(p));
+            }
+            w.people.pair(0, 1);
+            let mut rng = Rng::new(3);
+            (0..20 * DAYS_PER_YEAR).any(|_| {
+                w.live_together(&mut rng);
+                w.events
+                    .iter()
+                    .any(|e| matches!(e, Event::Conceived { .. }))
+            })
+        };
+        for folk in [Folk::Orc, Folk::BoarWildblood] {
+            assert!(!conceives(folk, 0), "{folk:?} with no men");
+            assert!(conceives(folk, 2), "{folk:?} beside men");
+        }
+        assert!(conceives(Folk::Dwarf, 0), "dwarves are not capped");
     }
 
     #[test]

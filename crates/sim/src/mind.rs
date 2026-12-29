@@ -436,7 +436,7 @@ mod tests {
         ]
     }
 
-    const GOLDEN_MINDS: u64 = 4306241682057319014;
+    const GOLDEN_MINDS: u64 = 10201678207403905982;
 
     fn luck_digest(l: &Luck) -> (Vec<i32>, Vec<i32>, [Option<usize>; 2]) {
         (l.attributes.to_vec(), l.facets.to_vec(), l.likes)
@@ -464,7 +464,7 @@ mod tests {
 
     #[test]
     fn minds_are_fixed_by_the_register() {
-        let reg = Register::lineage(7, 1);
+        let reg = Register::lineage(7, 6);
         let mut sum = 0u64;
         for p in 0..reg.len().min(300) as PersonId {
             let m = Mind::of(&reg, p);

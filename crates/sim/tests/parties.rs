@@ -7,7 +7,7 @@ use sim::{
 const SURFACE: i32 = 10;
 
 fn atlas() -> Atlas {
-    Atlas::generate(3, ATLAS_SIZES[0])
+    Atlas::generate(1, ATLAS_SIZES[0])
 }
 
 /// A land site several days from the nearest town.

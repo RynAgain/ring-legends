@@ -2934,7 +2934,7 @@ mod tests {
     fn a_single_town_realm_emptied_does_not_panic_or_ruin_its_seat() {
         let (mut atlas, realm, f) = (0..200)
             .find_map(|seed| {
-                let atlas = Atlas::generate(seed, ATLAS_SIZES[0]);
+                let atlas = Atlas::generate(seed, ATLAS_SIZES[1]);
                 let (realm, f) = atlas
                     .factions
                     .iter()

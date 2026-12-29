@@ -14,7 +14,7 @@ const PAIRING_AGE: i32 = 18;
 fn surface() -> World {
     let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
     w.set_migration(false);
-    w.set_people(Register::lineage(5, 6));
+    w.set_people(Register::lineage(8, 6));
     w
 }
 
