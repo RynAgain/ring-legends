@@ -7153,6 +7153,153 @@ mod people_page_tests {
         assert_eq!(NameTags::of(&feel), NameTags::Selected);
     }
 
+    /// The name tags of a level with one forge, in an app running only them.
+    fn tag_app() -> (App, Pos) {
+        let mut sim = world_sim();
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        let mut view = test_view();
+        view.z = at.z;
+        let ids: Vec<_> = sim.world.citizens().iter().map(|(id, _)| id).collect();
+        let mut app = App::new();
+        app.insert_resource(sim)
+            .insert_resource(view)
+            .add_systems(Update, ui::map::name_tags);
+        for (i, id) in ids.into_iter().enumerate() {
+            let at = Transform::from_xyz(i as f32 * 40.0, 0.0, 5.0);
+            app.world_mut().spawn((shell_spawn::CitizenSprite(id), at));
+        }
+        app.update();
+        (app, at)
+    }
+
+    fn shown_tags(app: &mut App) -> Vec<(Entity, String, Transform)> {
+        let mut q = app
+            .world_mut()
+            .query_filtered::<(Entity, &Text2d, &Transform, &Visibility), With<ui::map::MapTag>>();
+        q.iter(app.world())
+            .filter(|(.., v)| **v != Visibility::Hidden)
+            .map(|(e, text, at, _)| (e, text.0.clone(), *at))
+            .collect()
+    }
+
+    fn all_tags(app: &mut App) -> usize {
+        let mut q = app
+            .world_mut()
+            .query_filtered::<(), With<ui::map::MapTag>>();
+        q.iter(app.world()).count()
+    }
+
+    /// A citizen nobody has selected and who shows no word of their own.
+    fn untagged_citizen(app: &App) -> CitizenId {
+        let (world, view) = (app.world(), app.world().resource::<View>());
+        let sim = world.resource::<Sim>();
+        let tagged = ui::map::tags(&sim.world, view, ui::map::NameTags::Selected);
+        sim.world
+            .citizens()
+            .iter()
+            .find(|(id, c)| {
+                c.pos.z == view.z && tagged.iter().all(|t| t.at != ui::map::TagAt::Citizen(*id))
+            })
+            .expect("a citizen without a tag")
+            .0
+    }
+
+    #[test]
+    fn a_bench_name_is_left_alone_while_a_citizens_tag_comes_and_goes() {
+        let (mut app, _) = tag_app();
+        let forge = piece_name(Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge)));
+        let bench = |app: &mut App| {
+            let (e, _, at) = shown_tags(app)
+                .into_iter()
+                .find(|(_, text, _)| text == forge)
+                .expect("the forge is named");
+            let tag = app.world().entity(e);
+            let text = tag.get_change_ticks::<Text2d>().unwrap().changed;
+            let color = tag.get_change_ticks::<TextColor>().unwrap().changed;
+            (e, at, text, color)
+        };
+        app.update();
+        let before = bench(&mut app);
+        let id = untagged_citizen(&app);
+        let tags = shown_tags(&mut app).len();
+        for selected in [Some(id), None, Some(id)] {
+            app.world_mut().resource_mut::<View>().selected = selected;
+            app.update();
+            assert_eq!(bench(&mut app), before, "{selected:?}");
+            let shown = tags + usize::from(selected.is_some());
+            assert_eq!(shown_tags(&mut app).len(), shown);
+            assert_eq!(all_tags(&mut app), shown);
+        }
+    }
+
+    #[test]
+    fn a_bench_name_is_drawn_over_a_citizens_words() {
+        let (mut app, _) = tag_app();
+        let id = untagged_citizen(&app);
+        app.world_mut().resource_mut::<View>().selected = Some(id);
+        app.update();
+        let forge = piece_name(Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge)));
+        let shown = shown_tags(&mut app);
+        let bench = shown.iter().find(|t| t.1 == forge).unwrap().2;
+        for (_, _, at) in shown.iter().filter(|t| t.1 != forge) {
+            assert!(bench.translation.z > at.translation.z);
+        }
+    }
+
+    #[test]
+    fn a_kept_tag_takes_its_new_words_and_colour() {
+        let (mut app, _) = tag_app();
+        let mut q = app
+            .world_mut()
+            .query::<(Entity, &mut Text2d, &mut TextColor)>();
+        let mut was = Vec::new();
+        for (e, mut text, mut color) in q.iter_mut(app.world_mut()) {
+            was.push((e, text.0.clone(), color.0));
+            text.0 = "stale".to_string();
+            color.0 = Color::NONE;
+        }
+        assert!(!was.is_empty());
+        app.update();
+        for (e, text, color) in was {
+            assert_eq!(app.world().get::<Text2d>(e).unwrap().0, text);
+            assert_eq!(app.world().get::<TextColor>(e).unwrap().0, color);
+        }
+    }
+
+    #[test]
+    fn a_tag_no_longer_shown_leaves_no_text_behind() {
+        let (mut app, forge) = tag_app();
+        app.world_mut().resource_mut::<View>().feel.name_tags = 1;
+        app.update();
+        let full = shown_tags(&mut app);
+        assert!(full.len() > 1);
+        assert_eq!(all_tags(&mut app), full.len());
+        app.world_mut().resource_mut::<View>().z = forge.z + 1;
+        app.update();
+        assert_eq!(all_tags(&mut app), 0, "another level");
+        app.world_mut().resource_mut::<View>().z = forge.z;
+        app.update();
+        assert_eq!(all_tags(&mut app), full.len());
+        // The same colony without its forge.
+        let bare = world_sim();
+        app.insert_resource(bare);
+        let citizens: Vec<_> = shown_tags(&mut app)
+            .into_iter()
+            .filter(|t| t.2.translation.z == 10.0)
+            .map(|t| t.0)
+            .collect();
+        app.update();
+        let after: Vec<_> = shown_tags(&mut app).into_iter().map(|t| t.0).collect();
+        assert_eq!(
+            after, citizens,
+            "the forge's name goes and no other tag moves"
+        );
+        assert_eq!(all_tags(&mut app), citizens.len());
+        app.world_mut().resource_mut::<View>().feel.name_tags = 2;
+        app.update();
+        assert_eq!(all_tags(&mut app), 0, "tags off");
+    }
+
     #[test]
     fn the_level_strip_jumps_and_scrolls_to_the_current_level() {
         let mut sim = world_sim();

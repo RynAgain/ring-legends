@@ -246,7 +246,7 @@ fn tile_lines(world: &World, p: Pos, tile: sim::Tile) -> Vec<Line> {
 }
 
 /// What a name tag sits over.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum TagAt {
     Citizen(CitizenId),
     Bench(Pos),
@@ -399,7 +399,7 @@ pub(crate) struct ZStrip;
 #[derive(Component)]
 pub(crate) struct ZButton;
 #[derive(Component)]
-pub(crate) struct MapTag;
+pub(crate) struct MapTag(TagAt);
 #[derive(Component)]
 pub(crate) struct OutlineEdge;
 #[derive(Component)]
@@ -746,14 +746,15 @@ fn tag_scale(zoom: f32) -> f32 {
 /// not covered in words.
 const TAG_KEEP_SIZE: f32 = 2.5;
 
-/// Puts the name tags over citizens and benches, reusing text entities.
+/// Puts the name tags over citizens and benches. Each keeps its own text
+/// entity while shown.
 #[allow(clippy::type_complexity)]
 pub(crate) fn name_tags(
     mut commands: Commands,
     sim: Res<Sim>,
     view: Res<View>,
     citizens: Query<(&CitizenSprite, &Transform), Without<MapTag>>,
-    mut slots: Query<(&mut Transform, &mut Text2d, &mut TextColor, &mut Visibility), With<MapTag>>,
+    mut shown: Query<(Entity, &MapTag, &mut Transform, &mut Text2d, &mut TextColor)>,
 ) {
     let world = &sim.world;
     let mode = NameTags::of(&view.feel);
@@ -762,33 +763,37 @@ pub(crate) fn name_tags(
         .map(|(id, tr)| (id.0, tr.translation))
         .collect();
     let tag_size = tag_scale(view.zoom);
-    let mut slots = slots.iter_mut();
+    let mut old: HashMap<TagAt, Entity> = shown.iter().map(|(e, tag, ..)| (tag.0, e)).collect();
     for tag in tags(world, &view, mode) {
-        let (x, y) = match tag.at {
+        // Where a bench's name and a citizen's words overlap, the name is on top.
+        let (x, y, z) = match tag.at {
             TagAt::Citizen(id) => {
                 let Some(v) = drawn.get(&id) else {
                     continue;
                 };
-                (v.x, v.y + 20.0)
+                (v.x, v.y + 20.0, 10.0)
             }
             TagAt::Bench(p) => {
                 let at = tile_world(&view, world.map(), p);
-                (at.x, at.y + TILE as f32 * 0.7)
+                (at.x, at.y + TILE as f32 * 0.7, 10.1)
             }
         };
-        let at = Transform::from_xyz(x, y, 10.0).with_scale(Vec3::splat(tag_size));
+        let at = Transform::from_xyz(x, y, z).with_scale(Vec3::splat(tag_size));
         let color = TextColor(if tag.warn {
             ui::theme::WARN
         } else {
             ui::theme::TEXT
         });
-        if let Some((mut tr, mut text, mut tc, mut vis)) = slots.next() {
+        if let Some(entity) = old.remove(&tag.at)
+            && let Ok((_, _, mut tr, mut text, mut tc)) = shown.get_mut(entity)
+        {
             *tr = at;
             if text.0 != tag.text {
                 text.0 = tag.text;
             }
-            *tc = color;
-            *vis = Visibility::Inherited;
+            if *tc != color {
+                *tc = color;
+            }
         } else {
             commands.spawn((
                 Text2d::new(tag.text),
@@ -799,12 +804,12 @@ pub(crate) fn name_tags(
                 color,
                 Anchor::BOTTOM_CENTER,
                 at,
-                MapTag,
+                MapTag(tag.at),
             ));
         }
     }
-    for (_, _, _, mut vis) in slots {
-        *vis = Visibility::Hidden;
+    for entity in old.into_values() {
+        commands.entity(entity).despawn();
     }
 }
 
