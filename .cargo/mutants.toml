@@ -1,39 +1,39 @@
 # Mutants no test can tell apart, each with the reason.
 exclude_re = [
     # carve_caverns: > vs >= and < vs <= on a continuous noise value; equality never happens.
-    "ground.rs:611:81",
-    "ground.rs:612:69",
+    "ground.rs:664:81",
+    "ground.rs:665:69",
     # strain: the mood seed mixes now, salt and index; | for ^ is another fair stream, nothing depends on which.
-    "mood.rs:492:50",
+    "mood.rs:602:50",
     # pass_year full-town guard: >= vs > only differs at exactly full, where room is 0 and the draw already misses.
-    "people.rs:721:30",
+    "people.rs:836:30",
     # plan_trips `left`: only lets the search stop once it has seen the last tile with room; a wrong count searches on and plans the same trips.
     "haul.rs:579:30",
     "haul.rs:603:26",
     # open_jobs_workable_from: lift > 0 vs >= 0 only differs at lift 0, where open_jobs_above's level loop (1..=0) is empty.
-    "world.rs:3414:13",
+    "world.rs:3459:13",
     # answer_strange: n > 0 vs >= 0 on trade_stock counts, which never lists a material with nothing free.
     "artifacts.rs:409:33",
     # tool_work: open_jobs() > 0 vs >= 0 is a fast path for the any(open) scan beside it; the count is the number of open jobs.
     "tools.rs:64:34",
     # TreePart::at_level: n > 2 vs n >= 2 only differs at n = 2, where l + 2 == n means l = 0, already the Base arm above.
-    "trees.rs:101:39",
+    "trees.rs:107:39",
     # hash_relics: the citizen index is shifted above the 32-bit person id, so | and ^ of the two agree; & and >> are caught.
     "artifacts.rs:573:56: replace \\| with \\^ ",
     # plan_trips: started > 0 vs >= 0 only differs when no started tile is left, where the empty tile is parked in `spare` and flushed at once by the `started == 0` check below, filling it exactly as the else arm does.
     "haul.rs:607:39: replace > with >= ",
     # pick_jobs keep-bench stock and barrel count: orders > 0 vs >= 0 adds orders * makes = 0 to the stock when orders is 0.
-    "craft.rs:1226:52: replace > with >= ",
-    "craft.rs:1281:38: replace > with >= ",
+    "craft.rs:1436:52: replace > with >= ",
+    "craft.rs:1495:38: replace > with >= ",
     # pick_jobs barrel_free and line_wait: n > 0 vs >= 0 on counts that are only built by += 1, so no entry holds 0.
-    "craft.rs:1236:92: replace > with >= ",
-    "craft.rs:632:67: replace > with >= ",
+    "craft.rs:1446:92: replace > with >= ",
+    "craft.rs:830:67: replace > with >= ",
     # find_bed guard: || vs && only differs when exactly one of furniture and zones is empty; no bed can be in a zone then, so the loop finds none and returns the same (None, false).
-    "rooms.rs:463:38: replace \\|\\| with && ",
+    "rooms.rs:479:38: replace \\|\\| with && ",
     # seekers_fall seed: att << 8 has no bits in the low byte, and realm ids stay below 256 (one per town and warren), so | and ^ of the two agree; past that they would only pick another seed; & is caught.
     "deeds.rs:745:29: replace \\| with \\^ ",
     # longest_bed_walk: at.2 >= 0 vs > 0 only differs on the surface level, where the plan digs only the yard flatten ring; no bed or dining tile lies there and no stair tile reaches it, so no walk changes.
-    "fortplan.rs:1025:21: replace >= with > ",
+    "fortplan.rs:1027:21: replace >= with > ",
     # top_meal filter: the rank is only where the food search may stop. Whatever piles it counts, a wrong rank only makes the search stop earlier or walk on, and it keeps the first pile of the lowest rank it meets either way.
     "needs.rs:319:.*",
     # guests_visit_halls roll and learn_from_guild_book lesson seeds: salt mixed with the tick, or with the reader and book; | and & of them are only other fair streams, nothing depends on which.
@@ -43,4 +43,18 @@ exclude_re = [
     "guilds.rs:289:63: replace \\^ with \\| ",
     # World::step with (): nothing moves, so every test that runs the world to a tick or an outcome loops forever and times out instead of failing.
     "replace World::step with \\(\\)",
+    # state_hash engine word: facing, hold_fire, loaded, ammo and reload sit in bits that never overlap (8, 16, 17, 18..26, 32), so | and ^ of them agree; & and >> are caught.
+    "world.rs:3206:21: replace \\| with \\^ ",
+    # state_hash crew word: carrying (bit 0), idle (8..24) and role (40) never overlap, so | and ^ of them agree; & and >> are caught.
+    "world.rs:3336:47: replace \\| with \\^ ",
+    "world.rs:3336:72: replace \\| with \\^ ",
+    # Deep ballistas hall: COLS[0] is 3, so COLS[0] - 2 and COLS[0] / 2 are both 1.
+    "fortplan.rs:944:27: replace - with / ",
+    # Stamp turns have at most two boxes (w by h and h by w), so `!=` only
+    # swaps which index each class shares; the taken-tile memo is unchanged.
+    'layout\.rs:190:46: replace == with != in fill',
+    # RoomScan::step with None: the step tests fail, but the pass loop in plan_rooms then never ends, so the run times out.
+    'replace RoomScan::step -> Option<Vec<Proposal>> with None',
+    # site.next += 1 to *=: the step tests fail, but step's own loop then never ends for the whole pass, so the run times out. Line kept so `spent += cost` stays tested.
+    'autoplan\.rs:483:23: replace \+= with \*= in RoomScan::step',
 ]

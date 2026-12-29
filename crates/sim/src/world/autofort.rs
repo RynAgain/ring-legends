@@ -490,6 +490,16 @@ impl World {
         &self.autofort.advice
     }
 
+    /// Posts a line of advice from `part`, for the tests.
+    #[cfg(test)]
+    pub(super) fn post_advice_for_tests(&mut self, part: AutoPart) {
+        self.autofort.advice.push(Advice {
+            part,
+            label: "stale".to_string(),
+            at: None,
+        });
+    }
+
     /// Whether the player placed or assigned something on this tile by
     /// hand. Auto parts leave such tiles alone.
     pub(super) fn manual_areas(&self) -> impl Iterator<Item = &Area> {

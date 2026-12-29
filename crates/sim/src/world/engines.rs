@@ -1927,4 +1927,41 @@ mod tests {
         assert_eq!(job.role, CrewRole::Fetching);
         assert_eq!((job.from, job.carrying, job.idle), (spot, false, 0));
     }
+
+    #[test]
+    fn the_hash_tells_apart_each_engine_and_crew_field() {
+        let (mut w, ids) = yard(1, Furniture::Ballista);
+        let base = w.state_hash();
+        let engine = at(-2, 0);
+        let mut seen = vec![base];
+        let tweaks: [fn(&mut Engine); 5] = [
+            |e| e.facing = 1,
+            |e| e.hold_fire = true,
+            |e| e.loaded = true,
+            |e| e.ammo = 1,
+            |e| e.reload = 1,
+        ];
+        for tweak in tweaks {
+            let mut v = World::load_bytes(&w.save_bytes()).unwrap();
+            tweak(v.engines.get_mut(&engine).unwrap());
+            seen.push(v.state_hash());
+        }
+        crew_as(&mut w, ids[0], CrewRole::Operator, engine);
+        let crewed = w.state_hash();
+        seen.push(crewed);
+        let crew_tweaks: [fn(&mut Crew); 3] = [
+            |k| k.carrying = !k.carrying,
+            |k| k.idle = 1,
+            |k| k.role = CrewRole::Making,
+        ];
+        for tweak in crew_tweaks {
+            let mut v = World::load_bytes(&w.save_bytes()).unwrap();
+            tweak(v.citizens.get_mut(ids[0]).unwrap().crew.as_mut().unwrap());
+            seen.push(v.state_hash());
+        }
+        let count = seen.len();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), count, "every field changes the hash");
+    }
 }

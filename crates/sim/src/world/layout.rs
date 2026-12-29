@@ -819,4 +819,87 @@ mod tests {
             "the corridor starts at the door"
         );
     }
+
+    /// A hand-edited tile on a level above the area's lowest is taken, and
+    /// only that tile is.
+    #[test]
+    fn taken_marks_a_hand_edited_tile_on_an_upper_level() {
+        let mut w = world();
+        let mark = Area::new(Pos::new(20, 20, 10), Pos::new(21, 20, 10));
+        assert!(w.tile_free_but_boxes(mark.min()), "plain floor");
+        for at in [mark.min(), mark.max()] {
+            w.submit(Command::QueueClear { at });
+        }
+        w.apply_pending();
+        let area = Area::new(Pos::new(0, 0, 8), Pos::new(31, 31, 13));
+        let taken = Taken::of(&w, area);
+        let mut marked = 0;
+        for p in area.positions() {
+            let one = Block { min: p, max: p };
+            assert_eq!(taken.any(one), !w.tile_free(p), "{p:?}");
+            marked += usize::from(!w.tile_free_but_boxes(p) || mark.contains(p));
+        }
+        assert!(taken.any(Block {
+            min: Pos::new(20, 20, 10),
+            max: Pos::new(20, 20, 10)
+        }));
+        assert!(marked > 2);
+    }
+
+    /// Copies a fill returns keep a tile clear of each other and off the
+    /// corridors dug for the earlier ones.
+    #[test]
+    fn a_fill_keeps_copies_apart_and_off_earlier_corridors() {
+        let w = world();
+        let stamp = Stamp::from_text("stamp Cell\nlevel 0\n..m..\nMMMMM\nMMMMM\n").unwrap();
+        let area = Area::new(Pos::new(4, 4, 10), Pos::new(23, 23, 10));
+        let placed = fill(&w, area, &stamp, Target::AsManyAsFit);
+        assert!(placed.len() > 2, "{}", placed.len());
+        let blocks: Vec<Block> = placed.iter().map(|p| Block::of(&p.stamp, p.at)).collect();
+        for (i, a) in blocks.iter().enumerate() {
+            for (j, b) in blocks.iter().enumerate().skip(i + 1) {
+                assert!(!a.grown().touches(*b), "{i} and {j} touch");
+            }
+            for earlier in &placed[..i] {
+                for &c in &earlier.corridor {
+                    assert!(!a.contains(c), "copy {i} sits on a corridor tile {c:?}");
+                }
+            }
+        }
+    }
+
+    /// In solid rock the corridor of one copy crosses spots the scan reaches
+    /// later, which are then refused.
+    #[test]
+    fn a_fill_in_rock_never_puts_a_copy_on_an_earlier_corridor() {
+        let colony = Pos::new(28, 1, 10);
+        let mut map = Map::new(2, 2, 1, Tile::new(material::STONE, Shape::Wall));
+        for z in 0..16 {
+            for y in 0..32 {
+                for x in 0..32 {
+                    let room = z == 10 && (x - colony.x).abs() <= 1 && (y - colony.y).abs() <= 1;
+                    let shape = if room { Shape::Floor } else { Shape::Wall };
+                    let tile = Tile::new(material::STONE, shape).with_revealed(true);
+                    map.set(Pos::new(x, y, z), tile);
+                }
+            }
+        }
+        let mut w = World::new(map);
+        w.submit(Command::SpawnCitizen { at: colony });
+        w.apply_pending();
+        let stamp = Stamp::from_text("stamp Cell\nlevel 0\nm\nM\n").unwrap();
+        let area = Area::new(Pos::new(16, 0, 10), Pos::new(31, 31, 10));
+        let placed = fill(&w, area, &stamp, Target::AsManyAsFit);
+        assert!(placed.len() > 1, "{}", placed.len());
+        assert!(
+            placed.iter().any(|p| !p.corridor.is_empty()),
+            "the rock needs a corridor"
+        );
+        for (i, copy) in placed.iter().enumerate() {
+            let block = Block::of(&copy.stamp, copy.at);
+            for &c in placed[..i].iter().flat_map(|e| &e.corridor) {
+                assert!(!block.contains(c), "copy {i} sits on a corridor tile {c:?}");
+            }
+        }
+    }
 }

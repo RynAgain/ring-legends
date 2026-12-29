@@ -1034,6 +1034,8 @@ mod tests {
                 break found;
             }
             steps += 1;
+            // Two steps when this was written.
+            assert!(steps < 100, "the scan never finished");
         };
         assert!(steps > 1, "a failing search takes more than one tick");
         assert_eq!(stepped, whole);
@@ -1201,5 +1203,275 @@ mod tests {
         assert!(first(&w).starts_with("Carpenter"), "no metal, no forge yet");
         w.add_goods(Pos::new(5, 8, Z), material::METAL, 10);
         assert!(first(&w).starts_with("Forge"), "{}", first(&w));
+    }
+
+    fn wants(w: &World, only: Option<RoomFor>) -> Vec<(RoomFor, String)> {
+        let scan = RoomScan::begin(w, &PartCfg::new(AutoPart::Layout), only).expect("a colony");
+        scan.wants.into_iter().map(|(r, _, why)| (r, why)).collect()
+    }
+
+    fn dorm(w: &mut World, beds: i32) {
+        for x in 0..beds {
+            w.furniture.insert(Pos::new(x, 3, Z), Furniture::Bed);
+        }
+        w.apply(Command::SetZone {
+            area: Area::new(Pos::new(0, 3, Z), Pos::new(beds - 1, 3, Z)),
+            zone: Some(crate::ZoneKind::Dormitory),
+        });
+    }
+
+    #[test]
+    fn a_pass_asks_for_bedrooms_for_the_people_and_the_spare_beds_less_what_stands() {
+        let mut w = hall();
+        for x in [2, 4, 6] {
+            citizen(&mut w, x, 1);
+        }
+        let report = w.needs_report();
+        let (need, spare) = (report.beds.need(), w.spare_beds());
+        assert!(need >= 3 && need != 2 && spare >= 1, "{need} {spare}");
+        let beds: Vec<_> = wants(&w, None)
+            .into_iter()
+            .filter(|(r, _)| *r == RoomFor::Beds)
+            .collect();
+        assert_eq!(
+            beds,
+            vec![(RoomFor::Beds, format!("{} beds short", need + spare))]
+        );
+        dorm(&mut w, (need + spare) as i32);
+        assert_eq!(w.needs_report().beds.have(), need + spare);
+        assert!(wants(&w, None).iter().all(|(r, _)| *r != RoomFor::Beds));
+    }
+
+    #[test]
+    fn a_pass_asks_for_dining_seats_only_below_the_peak_of_eaters() {
+        let mut w = hall();
+        citizen(&mut w, 2, 1);
+        dorm(&mut w, 8);
+        assert!(wants(&w, None).is_empty(), "nobody eats yet");
+        for _ in 0..5 {
+            w.needs_log.used(super::super::needs::Need::Hunger, 10);
+        }
+        for x in [10, 12] {
+            w.furniture.insert(Pos::new(x, 5, Z), Furniture::Chair);
+            w.furniture.insert(Pos::new(x + 1, 5, Z), Furniture::Table);
+        }
+        assert_eq!(w.seat_count(), 2);
+        assert_eq!(
+            wants(&w, None),
+            vec![(RoomFor::Seats, "3 seats short".to_string())]
+        );
+        for x in [14, 16, 18] {
+            w.furniture.insert(Pos::new(x, 5, Z), Furniture::Chair);
+            w.furniture.insert(Pos::new(x + 1, 5, Z), Furniture::Table);
+        }
+        assert_eq!(w.seat_count(), 5);
+        assert!(wants(&w, None).is_empty(), "as many seats as eaters");
+    }
+
+    #[test]
+    fn a_pass_asks_for_a_store_only_once_one_is_nearly_full() {
+        use crate::world::haul::Pile;
+        let mut w = hall();
+        citizen(&mut w, 2, 1);
+        dorm(&mut w, 8);
+        for x in [20, 21] {
+            w.stockpile.insert(Pos::new(x, 9, Z));
+        }
+        assert!(wants(&w, None).is_empty(), "an empty stockpile");
+        for x in [20, 21] {
+            w.piles.insert(
+                Pos::new(x, 9, Z),
+                Pile {
+                    material: material::STONE,
+                    amount: crate::world::STOCKPILE_CAPACITY,
+                    reserved: 0,
+                    incoming: 0,
+                    age: 0,
+                },
+            );
+        }
+        assert_eq!(
+            wants(&w, None),
+            vec![(RoomFor::Store, "A store is nearly full".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_scan_over_two_levels_takes_each_ring_on_both_before_the_next() {
+        let w = no_site_world();
+        let mut scan = RoomScan::begin(&w, &PartCfg::new(AutoPart::Layout), None).unwrap();
+        assert!(scan.step(&w, 1).is_none());
+        let site = scan.site.as_mut().expect("still searching");
+        site.levels = vec![Z, Z + 1];
+        site.next = 0;
+        let cost = |r: i32| i64::from(2 * r + 1).pow(2);
+        assert!(scan.step(&w, 2 * cost(RINGS[0])).is_none());
+        assert_eq!(scan.site.as_ref().unwrap().next, 2);
+        assert!(scan.step(&w, cost(RINGS[1]) * 2).is_none());
+        assert_eq!(scan.site.as_ref().unwrap().next, 4, "ring 1 on both levels");
+    }
+
+    fn stuck(w: &mut World) {
+        w.tick = FOUND_STUCK_DAYS * DAY_TICKS;
+    }
+
+    fn felled_by(w: &World, only: Option<RoomFor>) -> bool {
+        let mut scan = RoomScan::begin(w, &PartCfg::new(AutoPart::Layout), only).unwrap();
+        let mut found = None;
+        for _ in 0..200 {
+            found = scan.step(w, 4000);
+            if found.is_some() {
+                break;
+            }
+        }
+        found
+            .expect("the search ends")
+            .iter()
+            .any(|p| p.label.starts_with("Fell"))
+    }
+
+    #[test]
+    fn a_fix_for_bedrooms_fells_trees_but_a_fix_for_another_room_does_not() {
+        let mut w = no_site_world();
+        stuck(&mut w);
+        assert!(felled_by(&w, Some(RoomFor::Beds)));
+        assert!(felled_by(&w, None));
+        assert!(!felled_by(&w, Some(RoomFor::Seats)));
+    }
+
+    #[test]
+    fn only_a_bedroom_with_no_room_calls_for_felling_not_any_advice() {
+        let mut w = no_site_world();
+        dorm(&mut w, 8);
+        for _ in 0..5 {
+            w.needs_log.used(super::super::needs::Need::Hunger, 10);
+        }
+        stuck(&mut w);
+        assert_eq!(
+            wants(&w, None).iter().map(|w| w.0).collect::<Vec<_>>(),
+            vec![RoomFor::Seats],
+            "only a dining hall is short"
+        );
+        assert!(!felled_by(&w, None), "no bedroom is stuck");
+    }
+
+    fn find_at(w: &World, core: Pos, r: i32) -> Option<Placement> {
+        let stamp = stamp("stamp T\nlevel 0\nMM\nMM\n");
+        w.find_in_box(&PartCfg::new(AutoPart::Layout), core, &stamp, (r, Z))
+    }
+
+    fn take_rows(w: &mut World, ys: std::ops::Range<i32>) {
+        for y in ys {
+            for x in 0..40 {
+                w.stockpile.insert(Pos::new(x, y, Z));
+            }
+        }
+    }
+
+    #[test]
+    fn a_box_search_stays_inside_the_ring_round_the_core_on_both_sides() {
+        let mut w = hall();
+        citizen(&mut w, 2, 1);
+        let free = find_at(&w, Pos::new(20, 12, Z), 6).expect("room in the open hall");
+        assert!(
+            free.at.y >= 6,
+            "no further north than the ring: {:?}",
+            free.at
+        );
+        take_rows(&mut w, 6..16);
+        assert_eq!(
+            find_at(&w, Pos::new(20, 12, Z), 6),
+            None,
+            "ring 6 is all taken"
+        );
+        let mut w = hall();
+        citizen(&mut w, 2, 1);
+        take_rows(&mut w, 0..10);
+        assert_eq!(
+            find_at(&w, Pos::new(20, 3, Z), 6),
+            None,
+            "ring 6 is all taken"
+        );
+        take_rows(&mut w, 10..11);
+        assert_eq!(find_at(&w, Pos::new(20, 3, Z), 6), None);
+        let mut w = hall();
+        citizen(&mut w, 2, 1);
+        assert!(find_at(&w, Pos::new(20, 3, Z), 6).is_some());
+    }
+
+    fn level(w: &mut World, part: AutoPart, level: u8) {
+        w.apply(Command::SetAutoLevel { part, level });
+    }
+
+    fn layout_world() -> World {
+        let mut w = no_site_world();
+        level(&mut w, AutoPart::Layout, 1);
+        w
+    }
+
+    fn stale(w: &mut World, parts: &[AutoPart]) {
+        for &part in parts {
+            w.post_advice_for_tests(part);
+        }
+    }
+
+    fn advice_of(w: &World) -> Vec<AutoPart> {
+        w.auto_advice().iter().map(|a| a.part).collect()
+    }
+
+    fn due(part: AutoPart) -> u64 {
+        DAY_TICKS + 20 + part.index() as u64 * (DAY_TICKS / AutoPart::ALL.len() as u64)
+    }
+
+    #[test]
+    fn a_layout_pass_under_way_keeps_its_advice_and_drops_other_advice_it_replaces() {
+        let mut w = layout_world();
+        stale(&mut w, &[AutoPart::Layout, AutoPart::Mining]);
+        w.tick = due(AutoPart::Layout);
+        w.run_auto_fort();
+        assert!(w.autofort.layout_scan.is_some());
+        assert_eq!(advice_of(&w), vec![AutoPart::Layout, AutoPart::Mining]);
+    }
+
+    #[test]
+    fn a_part_that_is_off_loses_its_advice_whatever_it_is() {
+        for part in [AutoPart::Layout, AutoPart::Mining] {
+            let mut w = layout_world();
+            level(&mut w, part, 0);
+            stale(&mut w, &[AutoPart::Layout, AutoPart::Mining, AutoPart::Dig]);
+            w.tick = due(part);
+            w.run_auto_fort();
+            let left: Vec<_> = [AutoPart::Layout, AutoPart::Mining, AutoPart::Dig]
+                .into_iter()
+                .filter(|&p| p != part)
+                .collect();
+            assert_eq!(advice_of(&w), left, "{part:?}");
+        }
+    }
+
+    #[test]
+    fn a_layout_pass_with_no_colony_clears_only_its_own_advice() {
+        let mut w = hall();
+        level(&mut w, AutoPart::Layout, 1);
+        stale(&mut w, &[AutoPart::Layout, AutoPart::Mining]);
+        w.tick = due(AutoPart::Layout);
+        w.run_auto_fort();
+        assert_eq!(advice_of(&w), vec![AutoPart::Mining]);
+    }
+
+    #[test]
+    fn a_layout_pass_under_way_is_dropped_when_layout_is_switched_off() {
+        let mut w = layout_world();
+        w.tick = due(AutoPart::Layout);
+        w.run_auto_fort();
+        assert!(w.autofort.layout_scan.is_some());
+        level(&mut w, AutoPart::Layout, 0);
+        w.tick += 1;
+        w.run_auto_fort();
+        assert!(w.autofort.layout_scan.is_none());
+        assert!(
+            w.auto_advice().is_empty(),
+            "a pass switched off posts nothing"
+        );
     }
 }
