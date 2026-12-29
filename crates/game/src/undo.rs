@@ -90,6 +90,7 @@ fn area_of(command: &Command) -> Option<Area> {
         | Command::PlanWall { area, .. }
         | Command::PlanFloor { area, .. }
         | Command::PlanStairwell { area }
+        | Command::Flatten { area }
         | Command::PlanReplace { area, .. }
         | Command::PlanRamp { area }
         | Command::PlanMechanism { area, .. }

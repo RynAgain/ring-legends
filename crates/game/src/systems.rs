@@ -1546,6 +1546,7 @@ pub(crate) fn markers(
                 let [r, g, b] = match view.tool {
                     _ if misfit => [230, 60, 60],
                     Tool::Dig(kind) => render::dig_color(kind),
+                    Tool::Flatten => render::dig_color(DigKind::Floor),
                     Tool::Prioritize | Tool::Activate => [230, 230, 240],
                     Tool::Stockpile(true) => [70, 120, 190],
                     Tool::Farm(true) => [96, 168, 72],

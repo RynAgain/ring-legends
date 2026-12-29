@@ -6,6 +6,8 @@ use super::*;
 pub(crate) enum Tool {
     Select,
     Dig(DigKind),
+    /// Levels a dragged box to the level it is dragged on.
+    Flatten,
     Cancel,
     /// Paints the current priority onto existing designations.
     Prioritize,
@@ -94,6 +96,7 @@ impl Tool {
         match self {
             Tool::Select => "Select",
             Tool::Dig(kind) => dig_name(kind),
+            Tool::Flatten => "Flatten area",
             Tool::Cancel => "Cancel designation",
             Tool::Prioritize => "Set priority",
             Tool::Activate => "Activate plans",
@@ -337,6 +340,7 @@ pub(crate) const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Dig(DigKind::Ramp), "Ramp"),
             (Tool::Dig(DigKind::Remove), "Remove stairs"),
             (Tool::Dig(DigKind::Deconstruct), "Deconstruct"),
+            (Tool::Flatten, "Flatten"),
             (Tool::Cancel, "Cancel plans"),
         ],
     ),
@@ -570,6 +574,7 @@ pub(crate) fn tool_group(tool: Tool) -> &'static str {
     match tool {
         Tool::Select
         | Tool::Dig(_)
+        | Tool::Flatten
         | Tool::Animals(_)
         | Tool::Adopt(_)
         | Tool::Stamp

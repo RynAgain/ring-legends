@@ -360,6 +360,7 @@ fn hand_area(command: &Command) -> Option<Area> {
         | Command::PlanFloor { area, .. }
         | Command::PlanReplace { area, .. }
         | Command::PlanStairwell { area }
+        | Command::Flatten { area }
         | Command::PlaceMechanism { area, .. }
         | Command::PlanMechanism { area, .. }
         | Command::PlanMechanismOf { area, .. } => Some(*area),

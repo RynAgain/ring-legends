@@ -5388,6 +5388,18 @@ mod tests {
     }
 
     #[test]
+    fn flatten_is_in_the_dig_row_and_a_drag_sends_the_order() {
+        let area = Area::new(Pos::new(0, 0, 3), Pos::new(2, 2, 3));
+        let mut view = test_view();
+        let dig = CATEGORIES.iter().find(|c| c.0 == Category::Dig).unwrap();
+        assert!(dig.2.contains(&(Tool::Flatten, "Flatten")));
+        view.act(Action::Pick(Tool::Flatten));
+        assert_eq!(view.tool, Tool::Flatten);
+        assert!(view.tool.drags());
+        assert_eq!(view.command(area), Some(Command::Flatten { area }));
+    }
+
+    #[test]
     fn replace_and_engrave_are_buttons_and_drags_send_their_orders() {
         let area = Area::new(Pos::new(0, 0, 0), Pos::new(2, 2, 0));
         let mut view = test_view();

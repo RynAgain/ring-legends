@@ -198,6 +198,7 @@ impl View {
             Tool::Build(Piece::Stair) => Command::PlanStairwell {
                 area: self.well_area(area),
             },
+            Tool::Flatten => Command::Flatten { area },
             Tool::Convert => Command::SwapSlopes { area },
             Tool::Replace => Command::PlanReplace {
                 area,

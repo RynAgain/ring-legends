@@ -33,6 +33,7 @@ mod faith;
 mod farm;
 mod fight;
 mod fire;
+mod flatten;
 mod floor;
 mod fluid;
 #[cfg(test)]
@@ -766,6 +767,8 @@ pub struct World {
     /// Sites of placed stamps, waiting for their dig: the pieces to try
     /// at the tile, in order.
     planned_sites: BTreeMap<Pos, Vec<Piece>>,
+    /// Columns being flattened: the tile on the level wanted as ground.
+    flatten: BTreeSet<Pos>,
     /// Stairwells being made: bottom tile to the highest level.
     wells: BTreeMap<Pos, i32>,
     /// Wall and floor sites over an existing wall or floor, which the
@@ -944,6 +947,7 @@ impl World {
             power: power::Grid::default(),
             pumps: pump::Pumps::default(),
             planned_sites: BTreeMap::new(),
+            flatten: BTreeSet::new(),
             wells: BTreeMap::new(),
             replacing: BTreeSet::new(),
             mechs: BTreeMap::new(),
@@ -1259,7 +1263,11 @@ impl World {
                 }
             }
             Command::Designate { area, order } => self.designate(area, order),
-            Command::CancelDesignation { area } => self.cancel(area),
+            Command::CancelDesignation { area } => {
+                self.cancel(area);
+                self.cancel_flattens(area);
+            }
+            Command::Flatten { area } => self.plan_flatten(area),
             Command::SetPriority { area, priority } => {
                 self.edit_jobs(area, |job| job.priority = priority);
             }
@@ -1682,6 +1690,7 @@ impl World {
     /// first priority is served before their second.
     fn assign_work(&mut self) {
         self.advance_stairwells();
+        self.advance_flattens();
         self.assign_pulls();
         self.assign_loaders();
         self.assign_tools();
@@ -2050,9 +2059,12 @@ impl World {
         self.job_at.remove(&job.target);
         self.orders_version += 1;
         let tile = self.map.get(job.target).expect("jobs are inside the map");
-        let yields = (tile.shape() == Shape::Wall && job.kind != DigKind::Deconstruct)
-            .then(|| material::dug(tile.material()))
-            .flatten();
+        let yields = ((tile.shape() == Shape::Wall && job.kind != DigKind::Deconstruct)
+            || (tile.shape() == Shape::Ramp
+                && job.kind == DigKind::Remove
+                && self.flattening(job.target)))
+        .then(|| material::dug(tile.material()))
+        .flatten();
         let left = material::left(tile.material());
         match job.kind {
             DigKind::Floor | DigKind::Remove => {
@@ -3358,6 +3370,9 @@ impl World {
             for piece in pieces {
                 h.write(piece.code());
             }
+        }
+        for &p in &self.flatten {
+            h.pos(p);
         }
         for &p in &self.planned_engrave {
             h.pos(p);

@@ -231,7 +231,7 @@ impl World {
 
     /// Whether a lake or river lies beside `p` at its level, or above it,
     /// so that water would run into a dug `p`.
-    fn open_water_beside(&self, p: Pos) -> bool {
+    pub(super) fn open_water_beside(&self, p: Pos) -> bool {
         let open_water = |q: Pos| {
             self.map
                 .get(q)

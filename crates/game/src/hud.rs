@@ -1038,6 +1038,9 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             }
         );
     }
+    if let Some(note) = world.flatten_note(p) {
+        s += &format!("   {note}");
+    }
     s
 }
 

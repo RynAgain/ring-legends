@@ -651,6 +651,12 @@ pub enum Command {
         area: Area,
         material: Option<MaterialId>,
     },
+    /// Levels the columns of the area to its own level: trees felled,
+    /// rock above cut away, and what lies below built up, until each is
+    /// floor with open air above. Blocked columns are left, and say why.
+    Flatten {
+        area: Area,
+    },
     /// Joins every level of the area by stairs in each of its columns.
     /// The colony digs a stair where a tile is rock and builds one where
     /// it is floor or open air, bottom up.
