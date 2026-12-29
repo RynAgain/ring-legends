@@ -18,6 +18,12 @@
 //! at the base (or any of its levels) takes down every level at once, and
 //! the wood is one log a level.
 //!
+//! A cavern floor under a roof bears giant mushroom trees too, grown at
+//! worldgen: the same record and the same levels, a stem under a cap, but
+//! open air above the floor is only the cavern's headroom, so they stand
+//! three levels at most. They never seed saplings, and they fall to the
+//! axe for plain wood like any tree.
+//!
 //! A citizen with the woodcutting labor fells the nearest marked tree for
 //! wood (marking any level of a tree marks the tree), holding an axe. A
 //! grown tree is felled from above: the woodcutter climbs it first (see
@@ -183,6 +189,23 @@ impl World {
             })
     }
 
+    /// Cavern floor, where a giant mushroom stands.
+    fn cave_ground(&self, p: Pos) -> bool {
+        self.map.get(p).is_some_and(|t| {
+            t.shape() == Shape::Floor && material::cavern_layer(t.material()).is_some()
+        })
+    }
+
+    /// Something solid lies above `p` somewhere: not under the sky.
+    pub(super) fn roofed(&self, p: Pos) -> bool {
+        let sz = self.map.size().2;
+        (p.z + 1..sz).any(|z| {
+            self.map
+                .get(Pos::new(p.x, p.y, z))
+                .is_some_and(|t| t.shape() != Shape::Open)
+        })
+    }
+
     /// Nothing on `p` that a sapling would take the place of.
     fn bare(&self, p: Pos) -> bool {
         !self.trees.contains_key(&p)
@@ -198,7 +221,9 @@ impl World {
     }
 
     pub(super) fn plant_tree(&mut self, at: Pos, grown: bool) {
-        if self.under_sky(at) && self.bare(at) && self.map.get(at).is_some_and(|t| t.revealed()) {
+        let cave = self.cave_ground(at) && self.roofed(at);
+        let seen = cave || self.map.get(at).is_some_and(|t| t.revealed());
+        if (self.under_sky(at) || cave) && self.bare(at) && seen {
             self.trees.insert(
                 at,
                 Tree {
@@ -443,7 +468,11 @@ impl World {
             let built = self.furniture.contains_key(&p)
                 || self.sites.contains_key(&p)
                 || self.mechs.contains_key(&p);
-            if !self.soil_floor(p) || built || !feller || tree.growth > GROWN_AT {
+            if !(self.soil_floor(p) || self.cave_ground(p))
+                || built
+                || !feller
+                || tree.growth > GROWN_AT
+            {
                 return Err(p);
             }
         }
@@ -494,6 +523,76 @@ mod tests {
                 levels
             );
         }
+    }
+
+    fn cavern(w: &mut World) {
+        w.map
+            .set(AT, crate::Tile::new(material::CAVERN_UPPER, Shape::Floor));
+        for up in [1, 2] {
+            w.map.set(
+                AT.offset(0, 0, up),
+                crate::Tile::new(material::AIR, Shape::Open),
+            );
+        }
+        w.map.set(
+            AT.offset(0, 0, 3),
+            crate::Tile::new(material::STONE, Shape::Wall),
+        );
+    }
+
+    #[test]
+    fn a_cavern_floor_under_a_roof_bears_a_mushroom_tree_of_several_levels() {
+        let mut w = yard();
+        cavern(&mut w);
+        w.map.set(
+            AT,
+            crate::Tile::new(material::CAVERN_UPPER, Shape::Floor).with_revealed(false),
+        );
+        w.submit(Command::PlantTree {
+            at: AT,
+            grown: true,
+        });
+        w.apply_pending();
+        assert!(w.trees.contains_key(&AT), "unseen caverns are planted too");
+        assert_eq!(w.tree_levels(AT), 3);
+        let parts: Vec<TreePart> = w
+            .tree_parts()
+            .filter(|t| t.0.x == AT.x && t.0.y == AT.y)
+            .map(|t| t.1)
+            .collect();
+        assert_eq!(parts, [TreePart::Base, TreePart::Branch, TreePart::Crown]);
+        assert_eq!(w.trees_consistent(), Ok(()));
+        assert!(
+            w.tree_parts().all(|(p, ..)| w.cavern_of(p).is_some()),
+            "every level of a mushroom is in the cavern"
+        );
+        let (base, levels) = w.remove_tree(AT.offset(0, 0, 2)).expect("a tree");
+        assert_eq!((base, levels), (AT, 3));
+    }
+
+    #[test]
+    fn a_cavern_floor_open_to_the_sky_or_a_stone_floor_underground_bears_no_tree() {
+        let mut w = yard();
+        cavern(&mut w);
+        w.map.set(
+            AT.offset(0, 0, 3),
+            crate::Tile::new(material::AIR, Shape::Open),
+        );
+        w.submit(Command::PlantTree {
+            at: AT,
+            grown: true,
+        });
+        w.apply_pending();
+        assert!(w.trees.is_empty(), "no roof, no mushroom");
+        cavern(&mut w);
+        w.map
+            .set(AT, crate::Tile::new(material::STONE, Shape::Floor));
+        w.submit(Command::PlantTree {
+            at: AT,
+            grown: true,
+        });
+        w.apply_pending();
+        assert!(w.trees.is_empty(), "rock floor is not mushroom ground");
     }
 
     #[test]

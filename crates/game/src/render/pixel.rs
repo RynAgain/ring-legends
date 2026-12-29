@@ -922,6 +922,9 @@ pub(super) fn tree_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
     if look.marked && edge(px) && edge(py) {
         return Some(FELL_MARK);
     }
+    if look.cave {
+        return mushroom_pixel(look.part, px, py);
+    }
     match look.part {
         TreePart::Sapling => sapling_pixel(px, py),
         TreePart::Whole => whole_pixel(px, py),
@@ -930,6 +933,91 @@ pub(super) fn tree_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
         TreePart::Branch => branch_pixel(px, py),
         TreePart::Crown => crown_pixel(px, py),
     }
+}
+
+const STEM: Rgb = [208, 198, 170];
+const CAP: Rgb = [112, 84, 170];
+const CAP_DARK: Rgb = [72, 52, 122];
+const SPORE: Rgb = [196, 176, 236];
+
+/// A giant mushroom of a cavern, one level a part: a pale stem on a swollen
+/// foot, a stem with a collar, and a cap with spots over a short stem; one
+/// with no room above is a small cap on a stem.
+fn mushroom_pixel(part: TreePart, px: i32, py: i32) -> Option<Rgb> {
+    match part {
+        TreePart::Sapling => {
+            let (dx, dy) = ((px - 15) * 2 + 1, (py - 21) * 2);
+            if dy <= 0 && dx * dx * 36 + dy * dy * 100 <= 100 * 36 {
+                Some(CAP)
+            } else {
+                ((15..=16).contains(&px) && (21..=26).contains(&py)).then_some(STEM)
+            }
+        }
+        TreePart::Whole => cap_over_stem(px, py, 20, 14).or_else(|| stem_pixel(px, py, py >= 21)),
+        TreePart::Base => {
+            let foot = match py {
+                ..=24 => 0,
+                25..=27 => 1,
+                28..=29 => 2,
+                _ => 3,
+            };
+            let wide = (STEM_WIDTH.start() - foot..=STEM_WIDTH.end() + foot).contains(&px);
+            wide.then(|| {
+                if STEM_WIDTH.contains(&px) {
+                    stem_pixel(px, py, true).expect("in the stem")
+                } else {
+                    scale(STEM, 0.6)
+                }
+            })
+        }
+        TreePart::Trunk => stem_pixel(px, py, true),
+        TreePart::Branch => {
+            // A collar of shelf fungus around the stem.
+            let shelf = (10..=21).contains(&px) && (11..=14).contains(&py);
+            if shelf {
+                Some(if py == 14 { CAP_DARK } else { CAP })
+            } else {
+                stem_pixel(px, py, true)
+            }
+        }
+        TreePart::Crown => cap_over_stem(px, py, 27, 31).or_else(|| stem_pixel(px, py, py >= 28)),
+    }
+}
+
+const STEM_WIDTH: std::ops::RangeInclusive<i32> = 13..=18;
+
+fn stem_pixel(px: i32, py: i32, on: bool) -> Option<Rgb> {
+    (on && STEM_WIDTH.contains(&px)).then(|| match px {
+        13 | 14 => scale(STEM, 1.1),
+        17 | 18 => scale(STEM, 0.78),
+        _ if py % 7 == 3 => scale(STEM, 0.9),
+        _ => STEM,
+    })
+}
+
+/// A domed cap whose underside lies at row `rim`, `half` wide at most
+/// (tiles are 32 wide, so 31 fills the tile), with spots on top.
+fn cap_over_stem(px: i32, py: i32, rim: i32, half: i32) -> Option<Rgb> {
+    let height = rim - 3;
+    let (dx, dy) = (px * 2 - (PX - 1), (rim - py) * 2);
+    if dy < 0 {
+        return None;
+    }
+    if dy <= 3 {
+        return (dx.abs() <= half).then_some(CAP_DARK);
+    }
+    let (a, b) = (half, height * 2);
+    if dx * dx * b * b + dy * dy * a * a > a * a * b * b {
+        return None;
+    }
+    let edge = dx * dx * b * b + dy * dy * a * a > a * a * b * b * 82 / 100;
+    Some(if edge {
+        CAP_DARK
+    } else if (px * 7 + py * 13) % 11 == 0 {
+        SPORE
+    } else {
+        CAP
+    })
 }
 
 fn sapling_pixel(px: i32, py: i32) -> Option<Rgb> {
@@ -2550,7 +2638,21 @@ mod tests {
         TreeLook {
             part,
             marked: false,
+            cave: false,
         }
+    }
+
+    fn cave_look(part: TreePart) -> TreeLook {
+        TreeLook {
+            cave: true,
+            ..look(part)
+        }
+    }
+
+    fn cave_tile(part: TreePart) -> Vec<Option<Rgb>> {
+        (0..PX * PX)
+            .map(|i| tree_pixel(cave_look(part), i % PX, i / PX))
+            .collect()
     }
 
     fn tile(part: TreePart) -> Vec<Option<Rgb>> {
@@ -2564,6 +2666,7 @@ mod tests {
         let sapling = TreeLook {
             part: TreePart::Sapling,
             marked: true,
+            cave: false,
         };
         assert!(tree_pixel(look(TreePart::Whole), 8, 14).is_some());
         assert_eq!(tree_pixel(sapling, 8, 14), None);
@@ -2605,6 +2708,73 @@ mod tests {
             assert!(tiles[i + 1..].iter().all(|b| a != b), "level {i} repeats");
         }
         assert!(levels > 1);
+    }
+
+    #[test]
+    fn each_mushroom_part_has_its_own_image_unlike_any_tree_part() {
+        let all = TreePart::ALL.map(cave_tile);
+        let trees = TreePart::ALL.map(tile);
+        for (i, a) in all.iter().enumerate() {
+            let colours: std::collections::BTreeSet<_> = a.iter().flatten().collect();
+            assert!(colours.len() > 1, "{:?} is flat", TreePart::ALL[i]);
+            assert!(a.iter().flatten().count() > 20, "{:?}", TreePart::ALL[i]);
+            assert!(
+                trees.iter().all(|t| t != a),
+                "{:?} is a tree",
+                TreePart::ALL[i]
+            );
+            assert!(
+                all[i + 1..].iter().all(|b| b != a),
+                "{:?} repeats",
+                TreePart::ALL[i]
+            );
+            for px in a.iter().flatten() {
+                assert!(
+                    ![LEAVES, LEAVES_DARK, TRUNK].contains(px),
+                    "{:?} has tree colours",
+                    TreePart::ALL[i]
+                );
+            }
+        }
+        let crown = all[5].iter().flatten().count();
+        assert!(crown > 4 * all[0].iter().flatten().count());
+    }
+
+    #[test]
+    fn a_marked_mushroom_gets_the_felling_corners_too() {
+        let marked = TreeLook {
+            marked: true,
+            ..cave_look(TreePart::Crown)
+        };
+        assert_eq!(tree_pixel(marked, 0, 0), Some(FELL_MARK));
+    }
+
+    #[test]
+    #[ignore = "writes pictures to $I113_OUT"]
+    fn dump_the_mushroom_trees() {
+        use super::super::preview::Canvas;
+        let dir = std::path::PathBuf::from(std::env::var("I113_OUT").unwrap());
+        std::fs::create_dir_all(&dir).unwrap();
+        let rgba = |t: &[Option<Rgb>]| -> Vec<u8> {
+            t.iter()
+                .flat_map(|p| p.map_or([0, 0, 0, 0], |c| [c[0], c[1], c[2], 255]))
+                .collect()
+        };
+        let side = PX as usize;
+        let zoom = 6;
+        let cell = (side + 2) * zoom;
+        let mut c = Canvas::new(cell * 6, cell * 2);
+        for (i, part) in TreePart::ALL.into_iter().enumerate() {
+            c.blit((i * cell, 0), &rgba(&cave_tile(part)), side, zoom, false);
+            c.blit((i * cell, cell), &rgba(&tile(part)), side, zoom, false);
+        }
+        let column = [TreePart::Crown, TreePart::Branch, TreePart::Base];
+        c.save(&dir.join("mushroom_parts_6x.png"));
+        let mut tower = Canvas::new(cell * 2, cell * 3);
+        for (i, part) in column.into_iter().enumerate() {
+            tower.blit((0, i * cell), &rgba(&cave_tile(part)), side, zoom, false);
+        }
+        tower.save(&dir.join("mushroom_tower_6x.png"));
     }
 
     #[test]

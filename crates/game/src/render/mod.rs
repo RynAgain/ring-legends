@@ -222,7 +222,8 @@ pub enum Ghost {
     Floor,
     Plan,
     /// A part of a tree on the level above.
-    Tree(sim::TreePart),
+    /// A part of a tree on the level above, and whether it is a cavern mushroom.
+    Tree(sim::TreePart, bool),
 }
 
 /// A placed lever, bridge, trap or piston wall. `on` is thrown for a lever,
@@ -271,6 +272,8 @@ pub struct PlantLook {
 pub struct TreeLook {
     pub part: sim::TreePart,
     pub marked: bool,
+    /// A giant mushroom of a cavern, not a tree of the surface.
+    pub cave: bool,
 }
 
 impl TreeLook {
@@ -511,14 +514,14 @@ pub fn lay_above(map: &Map, decor: &mut [Decor], plans: impl Iterator<Item = Pos
 pub fn lay_trees_above(
     map: &Map,
     decor: &mut [Decor],
-    parts: impl Iterator<Item = (Pos, sim::TreePart)>,
+    parts: impl Iterator<Item = (Pos, sim::TreePart, bool)>,
     z: i32,
 ) {
     let sx = map.size().0;
-    for (p, part) in parts.filter(|(p, _)| p.z == z + 1) {
+    for (p, part, cave) in parts.filter(|(p, ..)| p.z == z + 1) {
         decor[(p.y * sx + p.x) as usize]
             .ghost
-            .get_or_insert(Ghost::Tree(part));
+            .get_or_insert(Ghost::Tree(part, cave));
     }
 }
 
@@ -919,14 +922,15 @@ mod tests {
         let cell = (base.y * sx + base.x) as usize;
         let looks = |z| {
             let mut decor = vec![Decor::default(); (sx * map.size().1) as usize];
-            let trees = w
-                .tree_parts()
-                .map(|(p, part, marked)| (p, TreeLook { part, marked }));
+            let trees = w.tree_parts().map(|(p, part, marked)| {
+                let cave = false;
+                (p, TreeLook { part, marked, cave })
+            });
             lay_trees(map, &mut decor, trees, z);
             lay_trees_above(
                 map,
                 &mut decor,
-                w.tree_parts().map(|(p, part, _)| (p, part)),
+                w.tree_parts().map(|(p, part, _)| (p, part, false)),
                 z,
             );
             (decor[cell].tree, decor[cell].ghost)
@@ -939,8 +943,12 @@ mod tests {
             assert!(parts[i + 1..].iter().all(|b| a != b));
         }
         assert_eq!(looks(5 + i32::from(sim::TREE_HEIGHT)).0, None);
-        assert_eq!(looks(4).1, Some(Ghost::Tree(parts[0])), "seen from below");
-        assert_eq!(looks(5).1, Some(Ghost::Tree(parts[1])));
+        assert_eq!(
+            looks(4).1,
+            Some(Ghost::Tree(parts[0], false)),
+            "seen from below"
+        );
+        assert_eq!(looks(5).1, Some(Ghost::Tree(parts[1], false)));
     }
 
     #[test]

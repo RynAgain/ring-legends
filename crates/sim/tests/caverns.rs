@@ -102,3 +102,35 @@ fn stairs_dug_from_the_surface_reach_every_cavern_layer() {
         assert!(world.connected(start, floor), "cavern {k} not reached");
     }
 }
+
+#[test]
+fn a_founded_site_keeps_its_cavern_mushroom_trees_and_forage_fungi() {
+    let atlas = Atlas::generate(3, 65);
+    let (x, y) = (0..atlas.size * atlas.size)
+        .map(|i| (i % atlas.size, i / atlas.size))
+        .find(|&(x, y)| atlas.can_settle(x, y) && atlas.cavern_layers(x, y) == 3)
+        .expect("a site with three caverns");
+    let ground = atlas.ground(x, y, 3, 4);
+    let mut world = World::new(ground.map);
+    for &at in &ground.trees {
+        world.submit(Command::PlantTree { at, grown: true });
+    }
+    for &(at, kind) in &ground.plants {
+        world.submit(Command::PlantWild {
+            at,
+            kind,
+            grown: true,
+        });
+    }
+    world.step();
+    let in_caves = |p: &&Pos| world.cavern_of(**p).is_some();
+    let planned = ground.trees.iter().filter(in_caves).count();
+    assert!(planned > 0, "worldgen plans cavern mushroom trees");
+    let grown = world.trees().keys().filter(in_caves).count();
+    assert_eq!(grown, planned, "every planned mushroom tree takes root");
+    let fungi = world
+        .plants()
+        .keys()
+        .filter(|p| world.cavern_of(**p).is_some());
+    assert!(fungi.count() > 0, "cavern fungi take root too");
+}

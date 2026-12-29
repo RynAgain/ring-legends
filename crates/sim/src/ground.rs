@@ -96,6 +96,13 @@ impl Aquifer {
 }
 
 const CAVERN_DIMCAP: [f32; 3] = [0.06, 0.04, 0.02];
+/// Fine noise above this makes a grove, where giant mushrooms grow.
+const GROVE: f32 = 0.6;
+/// Tiles between lattice points of the grove noise.
+const GROVE_CELL: f32 = 7.0;
+/// Chance a grove's cavern floor tile starts a giant mushroom, by layer,
+/// before neighbours rule it out.
+const CAVERN_TREES: [f32; 3] = [0.2, 0.24, 0.28];
 /// Cave animals of a layer on a 4 by 4 chunk area.
 const CAVERN_ANIMALS: [usize; 3] = [6, 4, 2];
 /// Percent of sites with 3, 2 and 1 cavern layers, cumulative, by how
@@ -422,7 +429,7 @@ impl Atlas {
         };
         let chance = (self.site(x, y).trees as f32 / 200.0).min(MAX_TREE_CHANCE);
         let mut rng = Rng::mixed(hash(seed, 11, 0, 0));
-        let trees: Vec<Pos> = (0..sy)
+        let mut trees: Vec<Pos> = (0..sy)
             .flat_map(|y| (0..sx).map(move |x| (x, y)))
             .filter_map(|(x, y)| map.top(x, y))
             .filter(|&p| {
@@ -432,6 +439,7 @@ impl Atlas {
                 rng.chance(chance) && soil_floor && !in_camp(p)
             })
             .collect();
+        trees.extend(cave_trees(&cave_floors, seed));
         let region = self.get(x, y);
         let flora = Flora::at(region.biome, region.temperature);
         let treed: std::collections::HashSet<Pos> = trees.iter().copied().collect();
@@ -449,7 +457,11 @@ impl Atlas {
             .collect();
         let mut rng = Rng::mixed(hash(seed, 60, 0, 0));
         for (floor, share) in cave_floors.iter().zip(CAVERN_DIMCAP) {
-            let dimcaps = floor.iter().filter(|_| rng.chance(share)).copied();
+            let dimcaps = floor
+                .iter()
+                .filter(|_| rng.chance(share))
+                .filter(|p| !treed.contains(p))
+                .copied();
             plants.extend(dimcaps.map(|p| (p, PlantKind::Dimcap)));
         }
         let mut rng = Rng::mixed(hash(seed, 12, 0, 0));
@@ -613,6 +625,26 @@ fn soak_band(map: &mut Map, low: i32, aquifer: Aquifer) {
             }
         }
     }
+}
+
+/// Giant mushrooms on the floors of the caverns, in groves, none beside
+/// another: each needs room for its cap.
+fn cave_trees(floors: &[Vec<Pos>], seed: u64) -> Vec<Pos> {
+    let mut rng = Rng::mixed(hash(seed, 62, 0, 0));
+    let mut stand = std::collections::HashSet::new();
+    let mut trees = Vec::new();
+    for (k, floor) in floors.iter().enumerate() {
+        for &p in floor {
+            let grove = layered(seed, 70 + k as u64, p.x as f32, p.y as f32, GROVE_CELL, 2) > GROVE;
+            let crowded =
+                (-1..=1).any(|dy| (-1..=1).any(|dx| stand.contains(&p.offset(dx, dy, 0))));
+            if grove && rng.chance(CAVERN_TREES[k]) && !crowded {
+                stand.insert(p);
+                trees.push(p);
+            }
+        }
+    }
+    trees
 }
 
 fn carve_caverns(
@@ -1049,7 +1081,14 @@ mod tests {
                 && t.shape() == Shape::Floor
                 && forest.map.top(p.x, p.y) == Some(p)
         }));
-        assert!(ground(Biome::Desert).trees.is_empty());
+        let desert = ground(Biome::Desert);
+        assert!(
+            desert
+                .trees
+                .iter()
+                .all(|&p| desert.cavern_layer(p).is_some()),
+            "only giant mushrooms under the desert"
+        );
     }
 
     #[test]
@@ -1709,6 +1748,47 @@ mod tests {
                     .count();
                 assert!(dimcaps > 0, "layer {k} grows no dimcap");
             }
+        }
+    }
+
+    #[test]
+    fn caverns_have_giant_mushrooms_in_groves_and_the_surface_has_none() {
+        for g in tall_grounds() {
+            let cave: Vec<Pos> = g
+                .trees
+                .iter()
+                .copied()
+                .filter(|&p| g.cavern_layer(p).is_some())
+                .collect();
+            for k in 0..3 {
+                let here = cave.iter().filter(|&&p| g.cavern_layer(p) == Some(k));
+                assert!(here.count() > 3, "layer {k} grows no mushroom trees");
+            }
+            let set: std::collections::HashSet<Pos> = cave.iter().copied().collect();
+            for &p in &cave {
+                let t = g.map.get(p).unwrap();
+                assert_eq!(t.shape(), Shape::Floor);
+                assert!(material::cavern_layer(t.material()).is_some());
+                assert_ne!(g.map.top(p.x, p.y), Some(p), "{p:?} is on the surface");
+                for up in 1..=CAVERN_HEADROOM {
+                    let air = g.map.get(p.offset(0, 0, up)).unwrap();
+                    assert_eq!(air.shape(), Shape::Open, "{p:?} has no room");
+                }
+                for (dx, dy) in [(1, 0), (0, 1), (1, 1), (1, -1)] {
+                    assert!(!set.contains(&p.offset(dx, dy, 0)), "{p:?} is crowded");
+                }
+                assert!(
+                    !g.plants.iter().any(|&(q, _)| q == p),
+                    "{p:?} shares a tile"
+                );
+            }
+            assert!(
+                g.trees
+                    .iter()
+                    .filter(|&&p| g.cavern_layer(p).is_none())
+                    .all(|&p| g.map.top(p.x, p.y) == Some(p)),
+                "the rest stand on the surface"
+            );
         }
     }
 

@@ -494,3 +494,29 @@ fn a_marked_sapling_is_felled_within_a_day() {
     run(&mut w, sim::DAY_TICKS, |w| w.trees().is_empty());
     assert!(w.trees().is_empty());
 }
+
+#[test]
+fn a_woodcutter_fells_a_mushroom_tree_in_a_cavern_for_wood() {
+    let mut map = Map::layered(1, 1, 1, Z, &mut Rng::new(1));
+    let at = Pos::new(8, 8, Z);
+    map.set(at, Tile::new(material::CAVERN_UPPER, Shape::Floor));
+    map.set(at.offset(0, 0, 3), Tile::new(material::STONE, Shape::Wall));
+    let mut w = World::new(map);
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(7, 8, Z),
+    });
+    w.submit(Command::AddItem {
+        at: Pos::new(7, 8, Z),
+        kind: sim::ItemKind::Axe,
+        material: sim::material::STONE,
+    });
+    plant(&mut w, at, true);
+    assert_eq!(w.tree_levels(at), 3);
+    w.submit(Command::MarkTrees {
+        area: Area::single(at),
+        on: true,
+    });
+    let events = run(&mut w, 2_000, |w| w.trees().is_empty());
+    assert!(events.contains(&Event::TreeFelled { at, wood: 3 }));
+    assert_eq!(on_ground(&w, material::WOOD), 3);
+}

@@ -33,7 +33,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Worldgen parameters (size, history length, civs, beasts, minerals) | Match | M4 | Presets plus an advanced panel |
 | Terrain, biomes, rivers, erosion, climate, seasons, weather | Match | M4 | See 02 |
 | Good, evil and savage regions | Replace | M4 | Ley-line strength and corruption level per region (see 05) |
-| Underground cavern layers | Match | M4 | 3 layers with their own ecology |
+| Underground cavern layers | Match | M4 | 3 layers with their own ecology: giant mushroom trees in groves (felled for plain wood) |
 | Aquifers (light and heavy) | Improve | M4 + M8 | Shown before embark and before digging, with clear ways to seal or pump them |
 | Magma sea and a sealed deep realm | Match | M4 | Original deep realm, its own threat type in M7 |
 | Simulated history, civs, sites, figures | Improve | M4 | Goals and grudges drive events (see 02) |

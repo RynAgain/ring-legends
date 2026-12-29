@@ -433,10 +433,11 @@ fn bake_layer(layer: Layer) -> Overlay {
             (near(dx) && near(dy) && (dx <= 1 || dy <= 1 || dx >= PX - 2 || dy >= PX - 2))
                 .then_some((GHOST_FLOOR, 110))
         }),
-        Layer::Ghost(Ghost::Tree(part)) => overlay(|dx, dy| {
+        Layer::Ghost(Ghost::Tree(part, cave)) => overlay(|dx, dy| {
             let look = TreeLook {
                 part,
                 marked: false,
+                cave,
             };
             let solid = |x: i32, y: i32| tree_pixel(look, x, y).is_some();
             let rim = solid(dx, dy)
@@ -783,11 +784,11 @@ mod tests {
                 ..Decor::default()
             },
             Decor {
-                ghost: Some(Ghost::Tree(sim::TreePart::Crown)),
+                ghost: Some(Ghost::Tree(sim::TreePart::Crown, false)),
                 ..Decor::default()
             },
             Decor {
-                ghost: Some(Ghost::Tree(sim::TreePart::Trunk)),
+                ghost: Some(Ghost::Tree(sim::TreePart::Trunk, false)),
                 ..Decor::default()
             },
             Decor {
