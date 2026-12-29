@@ -1695,6 +1695,28 @@ mod tests {
     }
 
     #[test]
+    fn a_tier_needs_three_batches_of_its_input_in_stock_not_three_more() {
+        use crate::world::haul::Pile;
+        let mut w = testkit::hall();
+        bench(&mut w, 10, WorkshopKind::Kitchen);
+        let p = Pile {
+            material: material::SUNROOT,
+            amount: 8,
+            reserved: 0,
+            incoming: 0,
+            age: 0,
+        };
+        w.piles.insert(Pos::new(1, 2, Z), p);
+        assert_eq!(
+            meal_tier(&w),
+            material::MEAL,
+            "8 is under three batches of 3"
+        );
+        w.piles.insert(Pos::new(2, 2, Z), Pile { amount: 1, ..p });
+        assert_eq!(meal_tier(&w), material::GOOD_MEAL, "9 is three batches");
+    }
+
+    #[test]
     fn a_bench_short_of_input_asks_one_idle_maker_once() {
         let mut w = testkit::hall();
         let (f1, f2, smelter) = (

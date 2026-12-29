@@ -841,4 +841,187 @@ mod tests {
         let c = w.citizens.get(id).unwrap();
         assert!((1..=3).contains(&c.skills.level(Labors::MINING)));
     }
+
+    #[test]
+    fn a_guild_without_a_hall_zone_gets_no_book_in_a_hall_of_another_labor() {
+        let (mut w, who, slot, _) = guest();
+        w.guilds.push(Guild {
+            labor: slot,
+            members: Vec::new(),
+            tiles: 1,
+            deadline: None,
+            rest_until: 0,
+            hall: true,
+        });
+        w.zones.insert(Zone {
+            kind: ZoneKind::Guildhall,
+            area: Area::single(Pos::new(0, 8, Z)),
+            owner: None,
+            locked: false,
+            shared: Vec::new(),
+            filter: None,
+            priority: 0,
+            guild: Some((slot + 1) % 10),
+        });
+        assert_eq!(visits(&mut w, who, 0, 100), 0);
+    }
+
+    #[test]
+    fn readers_of_one_book_gain_differently_by_who_they_are() {
+        let (mut w, ..) = guest();
+        let book = lesson(&mut w, 0, 9);
+        let mut seen = [false; 4];
+        for i in 0..40 {
+            let id = reader(&mut w, i, 2);
+            w.learn_from_guild_book(id, book);
+            seen[usize::from(level(&w, id, 0) - 2)] = true;
+        }
+        assert_eq!(seen, [false, true, true, true]);
+    }
+
+    #[test]
+    fn a_labor_past_the_first_teaches_once_and_marks_its_own_bit() {
+        let (mut w, ..) = guest();
+        let id = reader(&mut w, 0, 0);
+        let first = lesson(&mut w, 3, 10);
+        w.learn_from_guild_book(id, first);
+        assert_eq!(w.citizens.get(id).unwrap().lore_taken, 1 << 3);
+        let after = level(&w, id, 3);
+        assert!(after > 0);
+        let second = lesson(&mut w, 3, 10);
+        for _ in 0..3 {
+            w.learn_from_guild_book(id, second);
+        }
+        assert_eq!(level(&w, id, 3), after);
+        let other = lesson(&mut w, 5, 10);
+        w.learn_from_guild_book(id, other);
+        assert_eq!(w.citizens.get(id).unwrap().lore_taken, 1 << 3 | 1 << 5);
+    }
+
+    #[test]
+    fn a_book_of_a_labor_that_does_not_exist_leaves_skills_alone() {
+        let (mut w, ..) = guest();
+        let id = reader(&mut w, 0, 2);
+        w.write_book(
+            Pos::new(1, 7, Z),
+            "On nothing".into(),
+            None,
+            Medium::Scroll,
+            crate::Folk::Men,
+            vec![crate::Knowledge::Lore(LABORS.len() as u8)],
+        );
+        let book = w.people.lore.books.len() as BookId - 1;
+        w.people.lore.books[book as usize].taught_level = 5;
+        w.learn_from_guild_book(id, book);
+        assert_eq!(w.citizens.get(id).unwrap().lore_taken, 0);
+        assert_eq!(level(&w, id, 0), 2);
+    }
+
+    #[test]
+    fn what_a_citizen_took_from_books_is_part_of_the_state_hash() {
+        let hashed = |taken: u16| {
+            let mut w = testkit::hall();
+            let id = testkit::citizen(&mut w, 0, 0);
+            w.citizens.get_mut(id).unwrap().lore_taken = taken;
+            w.state_hash()
+        };
+        assert_ne!(hashed(1), hashed(2));
+        assert_ne!(hashed(0), hashed(1));
+    }
+
+    fn stay_ends(w: &mut World, who: PersonId, id: u32) -> bool {
+        let party = crate::Party {
+            id,
+            purpose: crate::Purpose::Visitor(crate::VisitorKind::Performer),
+            members: vec![who],
+            from: 0,
+            route: vec![(0, 0), (5, 5)],
+            leg: 0,
+            days_left: 0,
+            homeward: false,
+            bound_for: None,
+            treaty: None,
+            agreed: None,
+        };
+        let before = w.people.lore.books.len();
+        w.stay = Some(super::super::Stay {
+            party,
+            kind: crate::VisitorKind::Performer,
+            at: Pos::new(0, 0, Z),
+            days_left: 1,
+            offers: Vec::new(),
+        });
+        w.stay_day();
+        w.people.lore.books.len() > before
+    }
+
+    fn ended(w: &World) -> usize {
+        w.events()
+            .iter()
+            .filter(|e| matches!(e, Event::VisitEnded { .. }))
+            .count()
+    }
+
+    #[test]
+    fn a_stay_that_ends_is_told_and_its_guest_may_leave_a_book_at_the_hall() {
+        let (mut w, who, slot, _) = guest();
+        w.set_world_map(crate::WorldMap::new(
+            &crate::Atlas::generate(5, 65),
+            (32, 32),
+        ));
+        let at = hall_for(&mut w, slot, true);
+        let left = (0..60).filter(|&id| stay_ends(&mut w, who, id)).count();
+        assert_eq!(ended(&w), 60);
+        assert!(w.stay().is_none());
+        assert!((10..=30).contains(&left), "{left} books in 60 stays");
+        assert_eq!(books_at(&w, at).len(), left);
+    }
+
+    #[test]
+    fn no_book_is_left_at_the_hall_while_a_raid_is_on() {
+        let (mut w, who, slot, _) = guest();
+        w.set_world_map(crate::WorldMap::new(
+            &crate::Atlas::generate(5, 65),
+            (32, 32),
+        ));
+        hall_for(&mut w, slot, true);
+        w.raid = true;
+        assert!(w.under_raid());
+        assert!((0..60).all(|id| !stay_ends(&mut w, who, id)));
+        assert_eq!(ended(&w), 60);
+    }
+
+    #[test]
+    fn an_idle_reader_who_is_due_goes_to_the_hall_to_read_its_book() {
+        let mut w = testkit::hostile_colony(0, 1);
+        let (id, _) = w.citizens.iter().next().unwrap();
+        let at = w.citizens.get(id).unwrap().pos;
+        w.zones.insert(Zone {
+            kind: ZoneKind::Guildhall,
+            area: Area::single(at),
+            owner: None,
+            locked: false,
+            shared: Vec::new(),
+            filter: None,
+            priority: 0,
+            guild: Some(0),
+        });
+        let own = w.citizens.get(id).unwrap().person.expect("a person");
+        w.leave_guild_book(own, 0, 6, at);
+        let book = books_at(&w, at)[0];
+        let c = w.citizens.get_mut(id).unwrap();
+        c.skills.raise_for_tests(3, 0);
+        c.read_last = 0;
+        let mut sent = None;
+        for t in 0..60 {
+            w.tick = crate::READ_EVERY + t;
+            w.assign_readings();
+            if let Some(r) = w.citizens.get(id).unwrap().reading {
+                sent = Some(r);
+                break;
+            }
+        }
+        let r = sent.expect("a due idle reader is sent");
+        assert_eq!((r.at, r.book), (at, book));
+    }
 }

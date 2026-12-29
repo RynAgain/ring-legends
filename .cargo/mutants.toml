@@ -36,6 +36,11 @@ exclude_re = [
     "fortplan.rs:1025:21: replace >= with > ",
     # top_meal filter: the rank is only where the food search may stop. Whatever piles it counts, a wrong rank only makes the search stop earlier or walk on, and it keeps the first pile of the lowest rank it meets either way.
     "needs.rs:319:.*",
+    # guests_visit_halls roll and learn_from_guild_book lesson seeds: salt mixed with the tick, or with the reader and book; | and & of them are only other fair streams, nothing depends on which.
+    "guilds.rs:232:35",
+    "guilds.rs:289:81",
+    # learn_from_guild_book seed: the reader index is shifted above the 32-bit book id, so | and ^ of the two agree.
+    "guilds.rs:289:63: replace \\^ with \\| ",
     # World::step with (): nothing moves, so every test that runs the world to a tick or an outcome loops forever and times out instead of failing.
     "replace World::step with \\(\\)",
 ]
