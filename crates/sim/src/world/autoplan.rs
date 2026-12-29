@@ -151,6 +151,8 @@ impl World {
     /// Whether water, magma, a cavern or the deep floor lies within the
     /// gap of `p`, or `p` itself seeps.
     pub(super) fn near_hazard(&self, p: Pos) -> bool {
+        #[cfg(test)]
+        hazard::ASKED.with_borrow_mut(|asked| asked.push(p));
         if self.map.get(p).is_none_or(|t| t.aquifer() != Aquifer::None) {
             return true;
         }
@@ -533,23 +535,46 @@ impl World {
             .filter_map(|(_, c)| self.reach.region(&self.map, c.pos))
             .collect();
         let mut best: Option<(usize, i64, Vec<Pos>)> = None;
+        let origin = (core.x - WINDOW, core.y - WINDOW);
+        // The window, and as far past it as a box reaches.
+        let side = 2 * WINDOW + w.max(h) + 2 * m;
         for z in self.levels_for(core, RoomFor::Beds) {
+            // A box with no tree is never felled for.
+            if !self.trees.keys().any(|t| t.z == z) {
+                continue;
+            }
+            // Boxes overlap, so each tile's answer is worked out once:
+            // whether it holds a tree, or `None` where no bedroom may go.
+            let mut seen = vec![None; (side * side) as usize];
+            let mut ground_at = |tx: i32, ty: i32| {
+                *seen[((ty - origin.1) * side + tx - origin.0) as usize].get_or_insert_with(|| {
+                    let p = Pos::new(tx, ty, z);
+                    #[cfg(test)]
+                    felling::ASKED.with_borrow_mut(|asked| asked.push(p));
+                    let ground = self.map.get(p).is_some_and(|t| t.shape() == Shape::Floor)
+                        && self
+                            .reach
+                            .region(&self.map, p)
+                            .is_some_and(|r| ours.contains(&r));
+                    let tree = self.trees.contains_key(&p);
+                    let free = if tree {
+                        !self.is_manual(p)
+                    } else {
+                        ground && self.tile_free(p)
+                    };
+                    (ground && free).then_some(tree)
+                })
+            };
             for (x, y) in window(self, core) {
                 for (bw, bh) in [(w + 2 * m, h + 2 * m), (h + 2 * m, w + 2 * m)] {
                     let mut trees = Vec::new();
                     let bare = (x..x + bw).all(|tx| {
                         (y..y + bh).all(|ty| {
-                            let p = Pos::new(tx, ty, z);
-                            let ground = self.map.get(p).is_some_and(|t| t.shape() == Shape::Floor)
-                                && self
-                                    .reach
-                                    .region(&self.map, p)
-                                    .is_some_and(|r| ours.contains(&r));
-                            if self.trees.contains_key(&p) {
-                                trees.push(p);
-                                return ground && !self.is_manual(p);
+                            let tree = ground_at(tx, ty);
+                            if tree == Some(true) {
+                                trees.push(Pos::new(tx, ty, z));
                             }
-                            ground && self.tile_free(p)
+                            tree.is_some()
                         })
                     });
                     if !bare || trees.is_empty() {
@@ -887,7 +912,9 @@ fn mining_candidates(world: &World, cfg: &PartCfg, core: Pos) -> Vec<Pos> {
                 continue;
             };
             let inside = cfg.area.is_none_or(|a| a.contains(p));
-            if inside && t.revealed() && world.diggable(p, t) && open_side(world, p).is_some() {
+            // `diggable` looks over every tile round `p` for hazards, so
+            // the four neighbours are asked first.
+            if inside && t.revealed() && open_side(world, p).is_some() && world.diggable(p, t) {
                 out.push(p);
             }
         }
@@ -912,6 +939,28 @@ fn stone_tunnel(world: &World, near: &[Pos]) -> Option<Vec<Pos>> {
             line.extend(tunnel_from(world, p, -dx, -dy, TUNNEL_LENGTH - 1).unwrap_or_default());
             Some(line)
         })
+}
+
+/// Records the tiles `clear_for_bedroom` worked out.
+#[cfg(test)]
+mod felling {
+    use crate::Pos;
+    use std::cell::RefCell;
+
+    thread_local! {
+        pub static ASKED: RefCell<Vec<Pos>> = const { RefCell::new(Vec::new()) };
+    }
+}
+
+/// Records the tiles `near_hazard` looked round.
+#[cfg(test)]
+mod hazard {
+    use crate::Pos;
+    use std::cell::RefCell;
+
+    thread_local! {
+        pub static ASKED: RefCell<Vec<Pos>> = const { RefCell::new(Vec::new()) };
+    }
 }
 
 #[cfg(test)]
@@ -946,6 +995,19 @@ mod tests {
             w.map.set(p, t.with_built(true));
         }
         assert_eq!(tunnel(&w), None, "only built walls are left");
+    }
+
+    #[test]
+    fn mining_looks_for_hazards_only_beside_open_ground() {
+        let mut w = hall();
+        citizen(&mut w, 20, 14);
+        let core = w.colony_core().expect("citizens");
+        hazard::ASKED.take();
+        let near = mining_candidates(&w, &PartCfg::new(AutoPart::Mining), core);
+        let asked = hazard::ASKED.take();
+        assert!(!near.is_empty());
+        assert!(near.iter().all(|p| asked.contains(p)));
+        assert!(asked.iter().all(|&p| open_side(&w, p).is_some()));
     }
 
     #[test]
@@ -1000,6 +1062,139 @@ mod tests {
             w.apply(c.clone());
         }
         assert!(felled(&w).is_none(), "waits while those trees stand");
+    }
+
+    #[test]
+    fn felling_for_a_bedroom_asks_about_each_tile_once_across_overlapping_boxes() {
+        let mut w = hall();
+        citizen(&mut w, 2, 1);
+        forest(&mut w);
+        let core = w.colony_core().expect("a colony");
+        felling::ASKED.take();
+        w.clear_for_bedroom(core).expect("trees to fell");
+        let asked = felling::ASKED.take();
+        let tiles: BTreeSet<Pos> = asked.iter().copied().collect();
+        assert!(!asked.is_empty());
+        assert_eq!(asked.len(), tiles.len());
+    }
+
+    #[test]
+    fn a_tree_on_ground_the_player_edited_is_not_marked() {
+        let mut w = hall();
+        citizen(&mut w, 2, 1);
+        forest(&mut w);
+        let core = w.colony_core().expect("a colony");
+        let first = w.clear_for_bedroom(core).expect("trees to fell");
+        let kept = first.at.expect("a tree");
+        w.note_manual(&Command::Designate {
+            area: Area::single(kept),
+            order: crate::DigOrder::new(DigKind::Floor),
+        });
+        let next = w.clear_for_bedroom(core).expect("other trees to fell");
+        let marks =
+            |c: &Command| matches!(c, Command::MarkTrees { area, .. } if area.contains(kept));
+        assert!(!next.commands.iter().any(marks));
+    }
+
+    #[test]
+    fn a_level_with_no_tree_is_not_searched_for_trees_to_fell() {
+        let mut w = hall();
+        citizen(&mut w, 2, 1);
+        let core = w.colony_core().expect("a colony");
+        felling::ASKED.take();
+        assert!(w.clear_for_bedroom(core).is_none());
+        assert_eq!(felling::ASKED.take(), Vec::new());
+    }
+
+    /// The trees `clear_for_bedroom` should pick, checking every tile of
+    /// every box afresh.
+    fn fewest_trees(w: &World, core: Pos) -> Option<Vec<Pos>> {
+        let (bw, bh, _) = stamp(BEDROOM).size();
+        let m = stamp(BEDROOM).margin();
+        let ours: BTreeSet<u32> = w
+            .citizens
+            .iter()
+            .filter_map(|(_, c)| w.reach.region(&w.map, c.pos))
+            .collect();
+        let mut best: Option<((usize, i64), Vec<Pos>)> = None;
+        for z in w.levels_for(core, RoomFor::Beds) {
+            for (x, y) in window(w, core) {
+                for (bw, bh) in [(bw + 2 * m, bh + 2 * m), (bh + 2 * m, bw + 2 * m)] {
+                    let tiles: Vec<Pos> = (x..x + bw)
+                        .flat_map(|tx| (y..y + bh).map(move |ty| Pos::new(tx, ty, z)))
+                        .collect();
+                    let bare = tiles.iter().all(|&p| {
+                        w.map.get(p).is_some_and(|t| t.shape() == Shape::Floor)
+                            && w.reach.region(&w.map, p).is_some_and(|r| ours.contains(&r))
+                            && if w.trees.contains_key(&p) {
+                                !w.is_manual(p)
+                            } else {
+                                w.tile_free(p)
+                            }
+                    });
+                    let trees: Vec<Pos> = tiles
+                        .into_iter()
+                        .filter(|p| w.trees.contains_key(p))
+                        .collect();
+                    if !bare || trees.is_empty() {
+                        continue;
+                    }
+                    let key = (trees.len(), distance(Pos::new(x, y, z), core));
+                    if best.as_ref().is_none_or(|b| key < b.0) {
+                        best = Some((key, trees));
+                    }
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    #[test]
+    fn felling_picks_the_same_trees_as_checking_every_box_afresh() {
+        let mut found = 0;
+        for seed in 0..40u64 {
+            let mut rng = crate::Rng::mixed(seed);
+            let mut w = hall();
+            citizen(&mut w, 2 + rng.range_i32(0, 30), 1 + rng.range_i32(0, 12));
+            let tree = crate::world::trees::Tree {
+                growth: crate::GROWN_AT,
+                marked: false,
+                feller: None,
+            };
+            let thick = rng.range_i32(2, 40);
+            for y in 0..16 {
+                for x in 0..40 {
+                    let p = Pos::new(x, y, Z);
+                    let roll = rng.range_i32(0, 200);
+                    if roll < thick {
+                        w.trees.insert(p, tree);
+                    } else if roll >= 198 {
+                        w.stockpile.insert(p);
+                    }
+                }
+            }
+            // Ground the player edited by hand keeps its trees.
+            let at = Pos::new(rng.range_i32(0, 30), rng.range_i32(0, 10), Z);
+            w.note_manual(&Command::Designate {
+                area: Area::new(at, at.offset(9, 5, 0)),
+                order: crate::DigOrder::new(DigKind::Floor),
+            });
+            assert!(w.is_manual(at));
+            let core = w.colony_core().expect("a colony");
+            let got = w.clear_for_bedroom(core).map(|p| {
+                p.commands
+                    .iter()
+                    .map(|c| match c {
+                        Command::MarkTrees { area, on: true } => area.positions().next().unwrap(),
+                        other => panic!("{other:?}"),
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let want = fewest_trees(&w, core);
+            found += usize::from(want.is_some());
+            assert_eq!(got, want, "seed {seed}");
+        }
+        assert!(found > 10, "{found} layouts had a box to clear");
     }
 
     #[test]
