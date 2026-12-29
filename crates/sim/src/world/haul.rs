@@ -758,6 +758,26 @@ impl World {
         self.take_nearest(spot, pile, region, 1, waiting, fit).pop()
     }
 
+    /// Whether any citizen waiting in `region` may work at `spot` and passes
+    /// `keep`. When none does, a search from the pile would cover the whole
+    /// region and find nobody, so callers skip it.
+    fn anyone_fits(
+        &self,
+        spot: Pos,
+        region: u32,
+        waiting: &Waiting,
+        keep: &impl Fn(CitizenId, &Citizen) -> bool,
+    ) -> bool {
+        waiting.at.iter().any(|(&p, ids)| {
+            self.reach.region(&self.map, p) == Some(region)
+                && ids.iter().any(|&id| {
+                    self.citizens.get(id).is_some_and(|c| {
+                        self.alert.may_work(id, c, &self.burrows, spot) && keep(id, c)
+                    })
+                })
+        })
+    }
+
     /// `spot` is where the work is, which a burrow must hold; `pile` is
     /// where the citizens are sent first.
     fn take_nearest(
@@ -769,7 +789,7 @@ impl World {
         waiting: &mut Waiting,
         keep: impl Fn(CitizenId, &Citizen) -> bool,
     ) -> Vec<(CitizenId, Vec<Pos>)> {
-        if n == 0 {
+        if n == 0 || !self.anyone_fits(spot, region, waiting, &keep) {
             return Vec::new();
         }
         let mut back = std::mem::take(&mut self.scratch_path);
@@ -956,5 +976,125 @@ impl World {
             return Err(p);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::testkit::{self, Z};
+    use crate::{Area, Command, Shape, Tile, material};
+
+    /// A hall with a burrow over the east end and a citizen at `home`.
+    fn walled_in_waiter(home: Pos) -> (World, CitizenId) {
+        let mut w = testkit::hall();
+        let cid = w.add_citizen(home, None);
+        w.submit(Command::AddBurrow);
+        w.submit(Command::PaintBurrow {
+            burrow: 0,
+            area: Area::new(Pos::new(30, 0, Z), Pos::new(39, 15, Z)),
+            on: true,
+        });
+        w.apply_pending();
+        w.record_searches(true);
+        (w, cid)
+    }
+
+    fn search_runs(w: &mut World) -> usize {
+        w.take_search_visits().len()
+    }
+
+    #[test]
+    fn nobody_waiting_who_may_work_there_costs_no_search() {
+        let (mut w, cid) = walled_in_waiter(Pos::new(2, 2, Z));
+        w.submit(Command::AssignBurrow {
+            citizen: cid,
+            burrow: Some(0),
+        });
+        w.apply_pending();
+        let mut waiting = w.waiting_where(|_, _| true);
+        let spot = Pos::new(10, 10, Z);
+        assert!(w.nearest_waiting_for(spot, spot, &mut waiting).is_none());
+        assert_eq!(search_runs(&mut w), 0);
+        assert!(waiting.holds(Pos::new(2, 2, Z), cid), "still waiting");
+    }
+
+    #[test]
+    fn a_waiter_who_may_work_there_is_found_by_a_search() {
+        let (mut w, cid) = walled_in_waiter(Pos::new(2, 2, Z));
+        let spot = Pos::new(10, 10, Z);
+        let mut waiting = w.waiting_where(|_, _| true);
+        let (found, path) = w.nearest_waiting_for(spot, spot, &mut waiting).unwrap();
+        assert_eq!(found, cid);
+        assert_eq!(path.first(), Some(&spot));
+        assert_eq!(search_runs(&mut w), 1);
+
+        w.submit(Command::AssignBurrow {
+            citizen: cid,
+            burrow: Some(0),
+        });
+        w.apply_pending();
+        let mut waiting = w.waiting_where(|_, _| true);
+        let inside = Pos::new(32, 4, Z);
+        let found = w.nearest_waiting_for(inside, inside, &mut waiting);
+        assert_eq!(found.map(|f| f.0), Some(cid), "the burrow holds the spot");
+        assert_eq!(search_runs(&mut w), 1);
+    }
+
+    #[test]
+    fn nobody_the_caller_accepts_costs_no_search() {
+        let (mut w, _) = walled_in_waiter(Pos::new(2, 2, Z));
+        let spot = Pos::new(10, 10, Z);
+        let mut waiting = w.waiting_where(|_, _| true);
+        assert!(
+            w.nearest_fit(spot, spot, &mut waiting, |_, _| false)
+                .is_none()
+        );
+        assert_eq!(search_runs(&mut w), 0);
+        assert!(
+            w.nearest_fit(spot, spot, &mut waiting, |_, _| true)
+                .is_some()
+        );
+        assert_eq!(search_runs(&mut w), 1);
+    }
+
+    #[test]
+    fn one_waiter_who_may_work_there_among_barred_ones_gets_the_search() {
+        let (mut w, first) = walled_in_waiter(Pos::new(2, 2, Z));
+        let second = w.add_citizen(Pos::new(4, 4, Z), None);
+        let free = w.add_citizen(Pos::new(2, 2, Z), None);
+        for cid in [first, second] {
+            w.submit(Command::AssignBurrow {
+                citizen: cid,
+                burrow: Some(0),
+            });
+        }
+        w.apply_pending();
+        let spot = Pos::new(10, 10, Z);
+        let mut waiting = w.waiting_where(|_, _| true);
+        let found = w.nearest_waiting_for(spot, spot, &mut waiting);
+        assert_eq!(found.map(|f| f.0), Some(free));
+        assert_eq!(search_runs(&mut w), 1);
+    }
+
+    #[test]
+    fn a_waiter_in_another_region_does_not_count() {
+        let (mut w, barred) = walled_in_waiter(Pos::new(2, 2, Z));
+        for y in 0..16 {
+            w.map
+                .set(Pos::new(20, y, Z), Tile::new(material::STONE, Shape::Wall));
+        }
+        w.reach.rebuild(&w.map);
+        let free = w.add_citizen(Pos::new(35, 2, Z), None);
+        w.submit(Command::AssignBurrow {
+            citizen: barred,
+            burrow: Some(0),
+        });
+        w.apply_pending();
+        let spot = Pos::new(10, 10, Z);
+        let mut waiting = w.waiting_where(|_, _| true);
+        assert!(w.nearest_waiting_for(spot, spot, &mut waiting).is_none());
+        assert_eq!(search_runs(&mut w), 0);
+        assert!(waiting.holds(Pos::new(35, 2, Z), free));
     }
 }
