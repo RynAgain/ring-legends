@@ -665,7 +665,7 @@ pub(crate) fn marks(
         sprite.color = SELECT;
         sprite.custom_size = Some(Vec2::splat(t * 1.1));
     }
-    let size = sim.world.map().size();
+    let map = sim.world.map();
 
     let target = ping.0.filter(|p| p.z == view.z);
     let Some((mut transform, mut sprite, mut visibility)) = pings.iter_mut().next() else {
@@ -679,7 +679,7 @@ pub(crate) fn marks(
     };
     match target {
         Some(p) => {
-            let (x, y) = render::tile_center(size, p.x, p.y);
+            let Vec2 { x, y } = tile_world(&view, map, p);
             let beat = (time.elapsed_secs() * 4.0).sin() * 0.5 + 0.5;
             transform.translation = Vec3::new(x, y, 9.5);
             sprite.color = PING.with_alpha(0.5 + 0.5 * (1.0 - beat));
@@ -692,19 +692,31 @@ pub(crate) fn marks(
     let boxed = footprint(&sim.world, &view);
     let mut slots = edges.iter_mut();
     if let Some((a, b)) = boxed {
-        let (x0, y0) = render::tile_center(size, a.x, a.y);
-        let (x1, y1) = render::tile_center(size, b.x, b.y);
-        let (w, h) = ((x1 - x0).abs() + t, (y0 - y1).abs() + t);
-        let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
         let thick = 3.0;
-        let sides = [
-            (cx, cy + h / 2.0, w, thick),
-            (cx, cy - h / 2.0, w, thick),
-            (cx - w / 2.0, cy, thick, h),
-            (cx + w / 2.0, cy, thick, h),
-        ];
-        for (x, y, sw, sh) in sides {
-            let at = Transform::from_xyz(x, y, 8.0);
+        let sides: Vec<(f32, f32, f32, f32, f32)> = if view.iso {
+            let c = iso_view::corners(&view, map, a, b);
+            (0..4)
+                .map(|i| {
+                    let ((x, y), angle, len) =
+                        ui::links::segment((c[i].x, c[i].y), (c[(i + 1) % 4].x, c[(i + 1) % 4].y));
+                    (x, y, len + thick, thick, angle)
+                })
+                .collect()
+        } else {
+            let size = map.size();
+            let (x0, y0) = render::tile_center(size, a.x, a.y);
+            let (x1, y1) = render::tile_center(size, b.x, b.y);
+            let (w, h) = ((x1 - x0).abs() + t, (y0 - y1).abs() + t);
+            let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            vec![
+                (cx, cy + h / 2.0, w, thick, 0.0),
+                (cx, cy - h / 2.0, w, thick, 0.0),
+                (cx - w / 2.0, cy, thick, h, 0.0),
+                (cx + w / 2.0, cy, thick, h, 0.0),
+            ]
+        };
+        for (x, y, sw, sh, angle) in sides {
+            let at = Transform::from_xyz(x, y, 8.0).with_rotation(Quat::from_rotation_z(angle));
             if let Some((mut tr, mut sp, mut vis)) = slots.next() {
                 *tr = at;
                 sp.custom_size = Some(Vec2::new(sw, sh));
@@ -744,7 +756,6 @@ pub(crate) fn name_tags(
     mut slots: Query<(&mut Transform, &mut Text2d, &mut TextColor, &mut Visibility), With<MapTag>>,
 ) {
     let world = &sim.world;
-    let size = world.map().size();
     let mode = NameTags::of(&view.feel);
     let drawn: BTreeMap<CitizenId, Vec3> = citizens
         .iter()
@@ -761,8 +772,8 @@ pub(crate) fn name_tags(
                 (v.x, v.y + 20.0)
             }
             TagAt::Bench(p) => {
-                let (x, y) = render::tile_center(size, p.x, p.y);
-                (x, y + TILE as f32 * 0.7)
+                let at = tile_world(&view, world.map(), p);
+                (at.x, at.y + TILE as f32 * 0.7)
             }
         };
         let at = Transform::from_xyz(x, y, 10.0).with_scale(Vec3::splat(tag_size));

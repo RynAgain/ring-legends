@@ -101,8 +101,10 @@ pub(crate) fn pick(view: &View, size: (i32, i32, i32), at: Vec2) -> Option<(i32,
 /// The middle of the floor of `p` as the view shows it.
 pub(crate) fn tile_world(view: &View, map: &Map, p: Pos) -> Vec2 {
     let up = if view.iso {
-        let shape = map.get(p).map_or(Shape::Open, |t| t.shape());
-        iso::feet(shape, p.z) as f32
+        match map.get(p).map(|t| t.shape()) {
+            Some(Shape::Wall) => ((p.z + 1) * iso::Z) as f32,
+            shape => iso::feet(shape.unwrap_or(Shape::Open), p.z) as f32,
+        }
     } else {
         0.0
     };
@@ -383,4 +385,145 @@ pub(crate) fn draw_iso(
         art.stats.bytes / 1024
     );
     art.drawn = Some(key);
+}
+
+/// A white diamond the size of a tile's floor, tinted for marks on tiles.
+#[derive(Resource)]
+pub(crate) struct Flat(pub(crate) Handle<Image>);
+
+pub(crate) fn flat_image() -> Image {
+    let (w, h) = (iso::W, iso::H);
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let (dx, dy) = (
+                (x as f32 + 0.5 - w as f32 / 2.0).abs(),
+                (y as f32 + 0.5 - h as f32 / 2.0).abs(),
+            );
+            if dx / (w as f32 / 2.0) + dy / (h as f32 / 2.0) <= 1.0 {
+                let o = ((y * w + x) * 4) as usize;
+                rgba[o..o + 4].copy_from_slice(&[255; 4]);
+            }
+        }
+    }
+    let mut image = Image::new(
+        Extent3d {
+            width: w as u32,
+            height: h as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        rgba,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::nearest();
+    image
+}
+
+/// Shapes a one-tile mark: a square in top-down, a floor diamond in iso.
+pub(crate) fn mark(view: &View, flat: &Flat, sprite: &mut Sprite, scale: f32) {
+    if view.iso {
+        if sprite.image != flat.0 {
+            sprite.image = flat.0.clone();
+        }
+        sprite.custom_size = Some(Vec2::new(iso::W as f32, iso::H as f32) * scale);
+    } else {
+        if sprite.image != Handle::<Image>::default() {
+            sprite.image = Handle::default();
+        }
+        sprite.custom_size = Some(Vec2::splat(TILE as f32 * scale));
+    }
+}
+
+/// The four corners (back, right, front, left on screen order of the
+/// rectangle's own corners) of tiles `a` to `b` on the viewed level.
+pub(crate) fn corners(view: &View, map: &Map, a: Pos, b: Pos) -> [Vec2; 4] {
+    let up = level_up(view.z);
+    let size = map.size();
+    let (x0, y0) = (a.x.min(b.x) as f32, a.y.min(b.y) as f32);
+    let (x1, y1) = (a.x.max(b.x) as f32 + 1.0, a.y.max(b.y) as f32 + 1.0);
+    [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|c| world_of((true, view.rot), size, c, up))
+}
+
+/// What the pointer shows in the iso view: the nearest thing on the ray
+/// down through the cut, walls by their tops, as a tile and the level it
+/// is on. Tiles above the view level are cut away and never hit.
+pub(crate) fn pick_through(view: &View, map: &Map, at: Vec2) -> Option<Pos> {
+    let size = map.size();
+    let frame = Frame::new(view.rot, (size.0, size.1));
+    let lowest = (view.z - iso::DEPTH).max(0);
+    for z in (lowest..=view.z).rev() {
+        for top in [true, false] {
+            let up = if top {
+                ((z + 1) * iso::Z) as f32
+            } else {
+                iso::feet(Shape::Floor, z) as f32
+            };
+            let (gx, gy) = frame.ground((at.x, at.y), up);
+            let (x, y) = (gx.floor() as i32, gy.floor() as i32);
+            let p = Pos::new(x, y, z);
+            let hit = map.get(p).is_some_and(|t| {
+                if top {
+                    t.shape() == Shape::Wall
+                } else {
+                    t.shape() != Shape::Open && t.shape() != Shape::Wall
+                }
+            });
+            if hit {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// The box to show as a parallelogram on the viewed level, and its colour.
+#[derive(Resource, Default)]
+pub(crate) struct IsoBox(pub(crate) Option<(Pos, Pos, Color)>);
+
+/// A flat quadrilateral for drag boxes in iso, kept as one mesh entity.
+#[derive(Component)]
+pub(crate) struct IsoQuad;
+
+pub(crate) fn iso_quad(
+    mut commands: Commands,
+    view: Res<View>,
+    sim: Res<Sim>,
+    boxed: Res<IsoBox>,
+    meshes: Option<ResMut<Assets<Mesh>>>,
+    materials: Option<ResMut<Assets<ColorMaterial>>>,
+    mut quad: Query<(&mut Visibility, &MeshMaterial2d<ColorMaterial>, &Mesh2d), With<IsoQuad>>,
+) {
+    let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
+        return;
+    };
+    let Ok((mut visibility, material, mesh)) = quad.single_mut() else {
+        let mesh = meshes.add(Mesh::from(Rectangle::new(1.0, 1.0)));
+        let material = materials.add(ColorMaterial::from_color(Color::NONE));
+        commands.spawn((
+            Mesh2d(mesh),
+            MeshMaterial2d(material),
+            Transform::from_xyz(0.0, 0.0, 6.0),
+            Visibility::Hidden,
+            IsoQuad,
+        ));
+        return;
+    };
+    let Some((a, b, color)) = boxed.0.filter(|_| view.iso) else {
+        *visibility = Visibility::Hidden;
+        return;
+    };
+    *visibility = Visibility::Inherited;
+    let c = corners(&view, sim.world.map(), a, b);
+    if let Some(mut m) = meshes.get_mut(&mesh.0) {
+        m.insert_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            c.map(|v| [v.x, v.y, 0.0]).to_vec(),
+        );
+        m.insert_indices(bevy::mesh::Indices::U32(vec![0, 2, 1, 0, 3, 2]));
+    }
+    if let Some(mut m) = materials.get_mut(&material.0) {
+        m.color = color;
+    }
 }

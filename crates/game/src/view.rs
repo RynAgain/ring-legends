@@ -16,6 +16,9 @@ pub(crate) struct View {
     pub(crate) iso: bool,
     /// Quarter turns of the isometric view.
     pub(crate) rot: u8,
+    /// The tile the pointer shows in the isometric view, at the level it
+    /// stands on, where that is not the viewed level.
+    pub(crate) seen: Option<Pos>,
     /// The tint over the viewed level.
     pub(crate) overlay: overlay::Overlay,
     pub(crate) tool: Tool,

@@ -204,6 +204,7 @@ fn game(app: &mut App) {
         )
         .init_resource::<ui::map::Ping>()
         .init_resource::<IsoArt>()
+        .init_resource::<IsoBox>()
         .add_systems(Update, apply_ui_scale)
         .add_systems(OnEnter(Screen::Playing), setup)
         .add_systems(OnExit(Screen::Playing), leave_play)
@@ -220,7 +221,7 @@ fn game(app: &mut App) {
                 sync_citizens,
                 sync_animals,
                 (sync_raiders, sync_monsters),
-                (markers, power_overlay, draw_overlay),
+                (markers, iso_view::iso_quad, power_overlay, draw_overlay),
                 refresh_fill,
                 stamp_ghosts,
                 hud,
@@ -2913,6 +2914,7 @@ mod tests {
             deep: false,
             iso: false,
             rot: 0,
+            seen: None,
             overlay: overlay::Overlay::Off,
             panel: None,
             legends: legends::State::default(),
@@ -5585,6 +5587,95 @@ mod tests {
                     "{iso} {rot} {tile:?}"
                 );
             }
+        }
+    }
+
+    fn picking_map() -> Map {
+        let mut map = Map::new(16, 16, 6, sim::Tile::new(sim::material::STONE, Shape::Open));
+        for x in 0..16 {
+            for y in 0..16 {
+                map.set(
+                    Pos::new(x, y, 2),
+                    sim::Tile::new(sim::material::STONE, Shape::Floor),
+                );
+            }
+        }
+        map.set(
+            Pos::new(8, 8, 3),
+            sim::Tile::new(sim::material::STONE, Shape::Wall),
+        );
+        map
+    }
+
+    #[test]
+    fn the_iso_pointer_hits_a_wall_by_its_top_and_a_floor_by_its_face_at_every_turn() {
+        let map = picking_map();
+        let mut view = test_view();
+        view.iso = true;
+        view.z = 3;
+        for rot in 0..4 {
+            view.rot = rot;
+            let floor = Pos::new(4, 11, 2);
+            let at = tile_world(&view, &map, floor);
+            assert_eq!(pick_through(&view, &map, at), Some(floor), "turn {rot}");
+            let wall = Pos::new(8, 8, 3);
+            let top = tile_world(&view, &map, wall);
+            assert_eq!(pick_through(&view, &map, top), Some(wall), "turn {rot}");
+            let off = top + Vec2::new(0.0, 8.0 * render::iso::Z as f32);
+            assert_ne!(pick_through(&view, &map, off), Some(wall), "turn {rot}");
+        }
+    }
+
+    #[test]
+    fn marks_are_squares_top_down_and_diamonds_in_iso_and_sit_on_wall_tops() {
+        let map = picking_map();
+        let mut view = test_view();
+        let flat = Flat(Handle::<Image>::default().clone());
+        let mut sprite = Sprite::from_color(Color::WHITE, Vec2::splat(1.0));
+        mark(&view, &flat, &mut sprite, 1.0);
+        assert_eq!(sprite.custom_size, Some(Vec2::splat(TILE as f32)));
+        view.iso = true;
+        mark(&view, &flat, &mut sprite, 1.5);
+        assert_eq!(sprite.custom_size, Some(Vec2::new(96.0, 48.0)));
+        view.z = 3;
+        let wall = tile_world(&view, &map, Pos::new(8, 8, 3));
+        let floor = tile_world(&view, &map, Pos::new(8, 8, 2));
+        assert_eq!(wall.x, floor.x);
+        assert_eq!(
+            wall.y - floor.y,
+            2.0 * render::iso::Z as f32
+                - (render::iso::feet(Shape::Floor, 2) - 2 * render::iso::Z) as f32
+        );
+    }
+
+    #[test]
+    fn the_iso_pointer_sees_nothing_off_the_map_or_in_air_over_nothing() {
+        let map = picking_map();
+        let mut view = test_view();
+        view.iso = true;
+        view.z = 3;
+        assert_eq!(pick_through(&view, &map, Vec2::new(9000.0, 9000.0)), None);
+        view.z = 1;
+        assert_eq!(pick_through(&view, &map, Vec2::ZERO), None);
+    }
+
+    #[test]
+    fn a_drag_box_in_iso_is_a_parallelogram_around_its_tiles() {
+        let map = picking_map();
+        let mut view = test_view();
+        view.iso = true;
+        view.z = 2;
+        for rot in 0..4 {
+            view.rot = rot;
+            let c = corners(&view, &map, Pos::new(3, 4, 2), Pos::new(6, 5, 2));
+            let (e1, e2) = (c[1] - c[0], c[3] - c[0]);
+            assert_eq!(c[2] - c[1], e2, "opposite sides are parallel, turn {rot}");
+            assert_eq!(e1.x.abs(), 4.0 * 32.0, "four tiles along x, turn {rot}");
+            assert_eq!(e2.x.abs(), 2.0 * 32.0, "two tiles along y, turn {rot}");
+            let mid = (c[0] + c[2]) / 2.0;
+            let up = render::iso::feet(Shape::Floor, 2) as f32;
+            let centre = world_of((true, rot), map.size(), (5.0, 5.0), up);
+            assert!((mid - centre).length() < 1e-3, "turn {rot}");
         }
     }
 

@@ -47,11 +47,11 @@ pub(crate) fn draw(
     view: Res<View>,
     mut lines: Query<(&mut Transform, &mut Sprite, &mut Visibility), With<LinkLine>>,
 ) {
-    let size = sim.world.map().size();
+    let map = sim.world.map();
     let mut slots = lines.iter_mut();
     for (from, to, color) in ends(&sim.world, &view) {
-        let a = render::tile_center(size, from.x, from.y);
-        let b = render::tile_center(size, to.x, to.y);
+        let (a, b) = (tile_world(&view, map, from), tile_world(&view, map, to));
+        let (a, b) = ((a.x, a.y), (b.x, b.y));
         let ((x, y), angle, len) = segment(a, b);
         let transform =
             Transform::from_xyz(x, y, DEPTH).with_rotation(Quat::from_rotation_z(angle));

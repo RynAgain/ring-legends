@@ -337,6 +337,7 @@ pub(crate) fn setup(
         layouts,
     });
     commands.insert_resource(IsoArt::default());
+    commands.insert_resource(Flat(images.add(iso_view::flat_image())));
     commands.insert_resource(MapArt {
         art,
         chunks,
@@ -425,6 +426,7 @@ pub(crate) fn setup(
         deep: false,
         iso: false,
         rot: 0,
+        seen: None,
         overlay: overlay::Overlay::Off,
         panel: first.is_some().then_some(Panel::Needs),
         legends: legends::State::default(),

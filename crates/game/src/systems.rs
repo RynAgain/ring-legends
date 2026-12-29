@@ -570,7 +570,13 @@ pub(crate) fn pointer(
         let (camera, transform) = camera.single().ok()?;
         camera.viewport_to_world_2d(transform, cursor).ok()
     })();
+    view.seen = None;
     view.hover = cursor.and_then(|at| {
+        if view.iso {
+            let hit = pick_through(&view, sim.world.map(), at)?;
+            view.seen = Some(hit);
+            return Some(Pos::new(hit.x, hit.y, view.z));
+        }
         let (x, y) = pick(&view, size, at)?;
         Some(Pos::new(x, y, view.z))
     });
@@ -1503,8 +1509,10 @@ pub(crate) fn sync_monsters(
 pub(crate) fn markers(
     sim: Res<Sim>,
     view: Res<View>,
+    flat: Res<Flat>,
+    mut boxed: ResMut<IsoBox>,
     mut hover: Query<
-        (&mut Transform, &mut Visibility),
+        (&mut Transform, &mut Visibility, &mut Sprite),
         (
             With<HoverMarker>,
             Without<DragMarker>,
@@ -1522,11 +1530,13 @@ pub(crate) fn markers(
 ) {
     let size = sim.world.map().size();
     let t = TILE as f32;
-    if let Ok((mut transform, mut visibility)) = hover.single_mut() {
+    if let Ok((mut transform, mut visibility, mut sprite)) = hover.single_mut() {
         match view.hover {
             Some(p) if !view.pointer_on_ui => {
-                let at = tile_world(&view, sim.world.map(), p);
+                let shown = view.seen.filter(|_| view.iso).unwrap_or(p);
+                let at = tile_world(&view, sim.world.map(), shown);
                 transform.translation = Vec3::new(at.x, at.y, 5.0);
+                mark(&view, &flat, &mut sprite, 1.0);
                 *visibility = Visibility::Inherited;
             }
             _ => *visibility = Visibility::Hidden,
@@ -1548,11 +1558,7 @@ pub(crate) fn markers(
             _ => None,
         };
         match corners {
-            Some((a, b)) if !view.iso => {
-                let (x0, y0) = render::tile_center(size, a.x.min(b.x), a.y.min(b.y));
-                let (x1, y1) = render::tile_center(size, a.x.max(b.x), a.y.max(b.y));
-                transform.translation = Vec3::new((x0 + x1) / 2.0, (y0 + y1) / 2.0, 6.0);
-                sprite.custom_size = Some(Vec2::new((x1 - x0).abs() + t, (y0 - y1).abs() + t));
+            Some((from, to)) => {
                 let misfit = view.drag_start.is_none()
                     && view
                         .hover
@@ -1574,9 +1580,22 @@ pub(crate) fn markers(
                     _ => [220, 70, 70],
                 };
                 sprite.color = Color::srgba_u8(r, g, b, 70);
-                *visibility = Visibility::Inherited;
+                if view.iso {
+                    boxed.0 = Some((from, to, sprite.color));
+                    *visibility = Visibility::Hidden;
+                } else {
+                    boxed.0 = None;
+                    let (x0, y0) = render::tile_center(size, from.x.min(to.x), from.y.min(to.y));
+                    let (x1, y1) = render::tile_center(size, from.x.max(to.x), from.y.max(to.y));
+                    transform.translation = Vec3::new((x0 + x1) / 2.0, (y0 + y1) / 2.0, 6.0);
+                    sprite.custom_size = Some(Vec2::new((x1 - x0).abs() + t, (y0 - y1).abs() + t));
+                    *visibility = Visibility::Inherited;
+                }
             }
-            _ => *visibility = Visibility::Hidden,
+            _ => {
+                boxed.0 = None;
+                *visibility = Visibility::Hidden;
+            }
         }
     }
 }
@@ -1650,10 +1669,10 @@ pub(crate) fn power_overlay(
     mut commands: Commands,
     sim: Res<Sim>,
     view: Res<View>,
+    flat: Res<Flat>,
     mut marks: Query<(&mut Transform, &mut Sprite, &mut Visibility), With<PowerMarker>>,
 ) {
     let world = &sim.world;
-    let size = world.map().size();
     let tiles = power_tiles(world, &view);
     let mut slots = marks.iter_mut();
     for &(p, percent) in &tiles {
@@ -1662,17 +1681,16 @@ pub(crate) fn power_overlay(
             0 => Color::srgba(0.85, 0.2, 0.2, 0.4),
             _ => Color::srgba(0.9, 0.7, 0.2, 0.4),
         };
-        let (x, y) = render::tile_center(size, p.x, p.y);
+        let Vec2 { x, y } = tile_world(&view, world.map(), p);
         if let Some((mut transform, mut sprite, mut visibility)) = slots.next() {
             transform.translation = Vec3::new(x, y, 4.5);
             sprite.color = color;
+            mark(&view, &flat, &mut sprite, 1.0);
             *visibility = Visibility::Inherited;
         } else {
-            commands.spawn((
-                Sprite::from_color(color, Vec2::splat(TILE as f32)),
-                Transform::from_xyz(x, y, 4.5),
-                PowerMarker,
-            ));
+            let mut sprite = Sprite::from_color(color, Vec2::splat(TILE as f32));
+            mark(&view, &flat, &mut sprite, 1.0);
+            commands.spawn((sprite, Transform::from_xyz(x, y, 4.5), PowerMarker));
         }
     }
     for (_, _, mut visibility) in slots {
@@ -2112,6 +2130,7 @@ pub(crate) fn stamp_ghosts(
     mut commands: Commands,
     sim: Res<Sim>,
     view: Res<View>,
+    flat: Res<Flat>,
     mut ghosts: Query<(&mut Transform, &mut Visibility, &mut Sprite), With<StampGhost>>,
 ) {
     let map = sim.world.map();
@@ -2178,14 +2197,14 @@ pub(crate) fn stamp_ghosts(
             cells.push((p, Color::srgba_u8(r, g, b, 110)));
         }
     }
-    let size = map.size();
     let mut shown = 0;
     for (mut transform, mut visibility, mut sprite) in &mut ghosts {
         match cells.get(shown) {
             Some(&(p, color)) => {
-                let (x, y) = render::tile_center(size, p.x, p.y);
+                let Vec2 { x, y } = tile_world(&view, map, p);
                 transform.translation = Vec3::new(x, y, 7.0);
                 sprite.color = color;
+                mark(&view, &flat, &mut sprite, 1.0);
                 *visibility = Visibility::Inherited;
                 shown += 1;
             }
@@ -2193,12 +2212,10 @@ pub(crate) fn stamp_ghosts(
         }
     }
     for &(p, color) in &cells[shown..] {
-        let (x, y) = render::tile_center(size, p.x, p.y);
-        commands.spawn((
-            Sprite::from_color(color, Vec2::splat(TILE as f32)),
-            Transform::from_xyz(x, y, 7.0),
-            StampGhost,
-        ));
+        let Vec2 { x, y } = tile_world(&view, map, p);
+        let mut sprite = Sprite::from_color(color, Vec2::splat(TILE as f32));
+        mark(&view, &flat, &mut sprite, 1.0);
+        commands.spawn((sprite, Transform::from_xyz(x, y, 7.0), StampGhost));
     }
 }
 
