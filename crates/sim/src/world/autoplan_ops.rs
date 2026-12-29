@@ -536,6 +536,9 @@ struct Short {
     kind: ItemKind,
     name: &'static str,
     n: usize,
+    /// What a keep line holds: the stock counts what the hands already
+    /// hold, so a line of just the shortfall would read "enough".
+    keep: usize,
     input: Option<MaterialId>,
     maker: &'static str,
 }
@@ -585,6 +588,7 @@ fn arms_short(world: &World) -> Option<Short> {
         kind: ItemKind::Spear,
         name: "spears",
         n,
+        keep: n,
         input: Some(input),
         maker,
     })
@@ -600,6 +604,7 @@ fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
             kind,
             name,
             n,
+            keep: n + world.items.iter().filter(|(_, i)| i.kind == kind).count(),
             input: None,
             maker: "forge",
         })
@@ -607,15 +612,15 @@ fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
     short.extend(arms_short(world));
     let mut busy: BTreeSet<Pos> = BTreeSet::new();
     for s in &short {
-        let n = s.n;
-        let label = format!("{n} {} short: keep {n}", s.name);
+        let (n, keep) = (s.n, s.keep);
+        let label = format!("{n} {} short: keep {keep}", s.name);
         let making = world.workshops.iter().find_map(|(&at, w)| {
             let r = w.recipe_for(|r| s.makes(r))?;
-            (w.keep_of(r) == 0).then_some((at, r))
+            (usize::from(w.keep_of(r)) < keep).then_some((at, r))
         });
         if let Some((at, r)) = making {
             busy.insert(at);
-            out.push(keep_proposal(at, r, n as u16, label));
+            out.push(keep_proposal(at, r, keep as u16, label));
             continue;
         }
         let other_short =
@@ -641,7 +646,7 @@ fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
                 commands: vec![Command::KeepSet {
                     at,
                     recipe,
-                    keep: n as u16,
+                    keep: keep as u16,
                 }],
                 undo: vec![Command::KeepSet {
                     at,
@@ -1041,6 +1046,41 @@ mod tests {
             [Command::KeepSet { recipe: 1, .. }]
         ));
         assert_eq!(keeps(&out).len(), 1);
+    }
+
+    #[test]
+    fn the_axe_keep_counts_the_axes_in_hand_so_the_forge_makes_the_missing_ones() {
+        let (mut w, at) = forge_world();
+        for x in 4..10 {
+            testkit::citizen(&mut w, x, 3);
+        }
+        let hand = Pos::new(3, 3, Z);
+        for _ in 0..7 {
+            w.make_item(hand, ItemKind::Pick, crate::material::METAL, 0, None);
+        }
+        for _ in 0..4 {
+            w.make_item(hand, ItemKind::Axe, crate::material::METAL, 0, None);
+        }
+        w.add_goods(Pos::new(12, 5, Z), crate::material::METAL, 10);
+        let mut out = Vec::new();
+        plan_tools(&w, &mut out);
+        let axes = out.iter().find(|p| p.label.contains("axes short"));
+        let axes = axes.expect("an axe order");
+        assert_eq!(axes.label, "3 axes short: keep 7");
+        w.submit(axes.commands[0].clone());
+        w.apply_pending();
+        assert_ne!(
+            w.workshop_wait(at),
+            Some(crate::world::craft::Wait::Enough),
+            "a keep of the shortfall alone reads as enough against axes in hand"
+        );
+        let mut again = Vec::new();
+        plan_tools(&w, &mut again);
+        assert!(
+            again.iter().all(|p| !p.label.contains("axes")),
+            "{:?}",
+            keeps(&again)
+        );
     }
 
     #[test]

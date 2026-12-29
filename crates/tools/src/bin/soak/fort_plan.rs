@@ -391,6 +391,63 @@ fn mark_in_way(world: &mut World, phase: &Phase, at: Pos, all: bool) {
     }
 }
 
+/// What a player short of axes does while trees hold the wall ring: sets a
+/// forge up on clear ground near the embark (the plan's own forge comes
+/// phases later) and keeps axes at it, one for every woodcutter.
+fn arm_woodcutters(world: &mut World, at: Pos, tries: u32) {
+    let cutters = world
+        .citizens()
+        .iter()
+        .filter(|(_, c)| c.labors.contains(sim::Labors::WOODCUTTING))
+        .count();
+    let axes = |w: &World| {
+        w.items()
+            .iter()
+            .filter(|(_, i)| i.kind == sim::ItemKind::Axe)
+            .count()
+    };
+    if cutters <= axes(world) {
+        return;
+    }
+    let forge = world
+        .workshops()
+        .iter()
+        .find(|(_, w)| w.kind == sim::WorkshopKind::Forge)
+        .map(|(&p, _)| p);
+    let Some(forge) = forge else {
+        if tries % 3 != 1 {
+            return;
+        }
+        let size = fortplan::SIZE;
+        let mut spots: Vec<(i32, i32)> = (-24..size + 24)
+            .flat_map(|dy| (-24..size + 24).map(move |dx| (dx, dy)))
+            .filter(|&(dx, dy)| !(-2..size + 2).contains(&dx) || !(-2..size + 2).contains(&dy))
+            .collect();
+        spots.sort_by_key(|&(dx, dy)| (dx.abs() + dy.abs(), dx, dy));
+        let spot = spots
+            .into_iter()
+            .filter_map(|(dx, dy)| world.map().top(at.x + dx, at.y + dy))
+            .find(|&p| world.bench_misfit(p, sim::WorkshopKind::Forge).is_none());
+        if let Some(spot) = spot {
+            world.submit(Command::PlanFurniture {
+                area: sim::Area::single(spot),
+                furniture: Furniture::Workshop(sim::WorkshopKind::Forge),
+            });
+        }
+        return;
+    };
+    let recipe = sim::WorkshopKind::Forge
+        .recipes()
+        .iter()
+        .position(|r| r.product == sim::Product::Item(sim::ItemKind::Axe))
+        .expect("the forge makes axes") as u8;
+    world.submit(Command::KeepSet {
+        at: forge,
+        recipe,
+        keep: cutters as u16,
+    });
+}
+
 /// Slope tiles on the footprint's top level.
 fn ramps(world: &World, at: Pos) -> Vec<Pos> {
     let mut out = Vec::new();
@@ -407,6 +464,8 @@ fn ramps(world: &World, at: Pos) -> Vec<Pos> {
 
 /// A phase that has not moved for this long is given up on and reported.
 const TIMEOUT: u64 = 3 * MONTH_TICKS;
+/// Half-months a phase waits for its trees to be felled before it goes on.
+const TREE_HOLDS: u32 = 16;
 
 pub fn build(seed: u64, args: &Args) -> Build {
     let (mut world, _) = embark(seed, args);
@@ -511,12 +570,13 @@ pub fn build(seed: u64, args: &Args) -> Build {
                 && wave == 0
                 && next > 0
                 && trees_in_way(&world, phase, at) > 0
-                && trees_tries < 8
+                && trees_tries < TREE_HOLDS
             {
                 if tick >= retry_at {
                     trees_tries += 1;
                     retry_at = tick + MONTH_TICKS / 2;
                     mark_in_way(&mut world, phase, at, false);
+                    arm_woodcutters(&mut world, at, trees_tries);
                     out.tree_waits += 1;
                 }
             } else if !placed {

@@ -45,13 +45,14 @@ const HAZARD_GAP: i32 = 2;
 const NO_ROOM: &str = ", no room found";
 /// Benches a colony is given one of each, in this order, before rooms. The
 /// forge and smelter only once [`World::bench_wanted`] says there is work
-/// and input for them.
+/// and input for them; the forge leads so that a colony short of axes or
+/// picks gets its tools before the other benches.
 const STARTER_BENCHES: [WorkshopKind; 6] = [
+    WorkshopKind::Forge,
     WorkshopKind::Carpenter,
     WorkshopKind::Stonecutter,
     WorkshopKind::Brewery,
     WorkshopKind::Kitchen,
-    WorkshopKind::Forge,
     WorkshopKind::Smelter,
 ];
 
@@ -1177,5 +1178,28 @@ mod tests {
         assert_eq!(core([(0, 10), (20, 10), (2, 10)]), Some((2, 10)), "x");
         assert_eq!(core([(10, 0), (10, 15), (10, 2)]), Some((10, 2)), "y");
         assert_eq!(hall().colony_core(), None);
+    }
+
+    #[test]
+    fn a_colony_short_of_axes_with_metal_builds_its_forge_before_other_benches() {
+        let mut w = hall();
+        for x in 2..9 {
+            citizen(&mut w, x, 8);
+        }
+        for _ in 0..4 {
+            w.make_item(
+                Pos::new(3, 8, Z),
+                crate::ItemKind::Axe,
+                material::METAL,
+                0,
+                None,
+            );
+        }
+        let core = w.colony_core().expect("citizens");
+        let cfg = PartCfg::new(AutoPart::Layout);
+        let first = |w: &World| w.starter_bench(&cfg, core).expect("a bench").label;
+        assert!(first(&w).starts_with("Carpenter"), "no metal, no forge yet");
+        w.add_goods(Pos::new(5, 8, Z), material::METAL, 10);
+        assert!(first(&w).starts_with("Forge"), "{}", first(&w));
     }
 }
