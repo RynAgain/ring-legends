@@ -12,6 +12,10 @@ pub(crate) struct View {
     /// Open air shows the first level below it, darker the further down
     /// (2.5D view).
     pub(crate) deep: bool,
+    /// The map is seen from a corner as blocks (isometric view).
+    pub(crate) iso: bool,
+    /// Quarter turns of the isometric view.
+    pub(crate) rot: u8,
     /// The tint over the viewed level.
     pub(crate) overlay: overlay::Overlay,
     pub(crate) tool: Tool,
@@ -639,6 +643,9 @@ impl View {
             }
             Action::ToggleHelp => self.help = !self.help,
             Action::Toggle25d => self.deep = !self.deep,
+            Action::ToggleIso => self.iso = !self.iso,
+            Action::TurnLeft => self.rot = (self.rot + 3) % 4,
+            Action::TurnRight => self.rot = (self.rot + 1) % 4,
             Action::CycleOverlay => self.overlay = self.overlay.next(),
             Action::Menu => self.menu = !self.menu,
             Action::CloseCard => {
@@ -1258,6 +1265,7 @@ impl View {
             Action::History(legends::Act::Focus) => self.legends.typing(),
             Action::ToggleHelp => self.help,
             Action::Toggle25d => self.deep,
+            Action::ToggleIso => self.iso,
             Action::CycleOverlay => self.overlay != overlay::Overlay::Off,
             Action::SetOverlay(overlay) => self.overlay == overlay,
             Action::GoLevel(z) => self.z == z,
@@ -1279,6 +1287,8 @@ impl View {
             | Action::ZoomOut
             | Action::LevelUp
             | Action::LevelDown
+            | Action::TurnLeft
+            | Action::TurnRight
             | Action::Pan(_)
             | Action::PanAlt(_)
             | Action::LevelKey(_)

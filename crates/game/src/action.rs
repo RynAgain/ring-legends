@@ -253,6 +253,11 @@ pub(crate) enum Action {
     ToggleHelp,
     /// Shows or hides the ground below open air, darker with depth.
     Toggle25d,
+    /// Shows the map as blocks seen from a corner, cut at the viewed level.
+    ToggleIso,
+    /// Turns the corner view a quarter turn (left, right).
+    TurnLeft,
+    TurnRight,
     /// Shows the next map overlay, then none.
     CycleOverlay,
     /// Sends a new group of settlers to a lost colony.

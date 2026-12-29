@@ -205,6 +205,11 @@ pub(crate) fn animal_scale(species: Species) -> f32 {
         .map_or(1.0, |g| 1.0 + 0.15 * f32::from(g.size - 1))
 }
 
+/// How tall a creature sprite is drawn.
+fn side(sprite: &Sprite) -> f32 {
+    sprite.custom_size.map_or(TILE as f32, |s| s.y)
+}
+
 pub(crate) fn creature(image: Handle<Image>, scale: f32) -> Sprite {
     Sprite {
         image,
@@ -452,9 +457,9 @@ pub(crate) fn camera_controls(
     }
     view.keep_on_followed(&sim.world);
     if let Some(p) = view.look_at.take() {
-        let (x, y) = render::tile_center(sim.world.map().size(), p.x, p.y);
-        transform.translation.x = x;
-        transform.translation.y = y;
+        let at = tile_world(&view, sim.world.map(), p);
+        transform.translation.x = at.x;
+        transform.translation.y = at.y;
     }
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if scroll.delta.y != 0.0 && !view.pointer_on_ui {
@@ -566,7 +571,7 @@ pub(crate) fn pointer(
         camera.viewport_to_world_2d(transform, cursor).ok()
     })();
     view.hover = cursor.and_then(|at| {
-        let (x, y) = render::tile_at(size, at.x, at.y)?;
+        let (x, y) = pick(&view, size, at)?;
         Some(Pos::new(x, y, view.z))
     });
 
@@ -921,31 +926,37 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
     marks
 }
 
+/// Era, then map, orders, goods, reach, rooms, trees, farms, plants,
+/// weather and plan setting: what a drawn map depends on besides the view.
+pub(crate) fn map_versions(sim: &Sim, view: &View) -> [u64; 11] {
+    let world = &sim.world;
+    [
+        sim.era,
+        world.map().version(),
+        world.orders_version(),
+        world.goods_version(),
+        world.reach_version(),
+        world.rooms_version(),
+        world.trees_version(),
+        world.farms_version(),
+        world.plants_version(),
+        world.weather() as u64,
+        u64::from(view.feel.other_plans),
+    ]
+}
+
 pub(crate) fn draw_map(
     sim: Res<Sim>,
     view: Res<View>,
     mut art: ResMut<MapArt>,
     mut images: ResMut<Assets<Image>>,
 ) {
+    if view.iso {
+        return;
+    }
     let map = sim.world.map();
     let world = &sim.world;
-    let key = (
-        [
-            sim.era,
-            map.version(),
-            world.orders_version(),
-            world.goods_version(),
-            world.reach_version(),
-            world.rooms_version(),
-            world.trees_version(),
-            world.farms_version(),
-            world.plants_version(),
-            world.weather() as u64,
-            u64::from(view.feel.other_plans),
-        ],
-        view.z,
-        view.deep,
-    );
+    let key = (map_versions(&sim, &view), view.z, view.deep);
     if art.drawn == Some(key) {
         return;
     }
@@ -978,7 +989,7 @@ pub(crate) fn seen_on(p: Pos, view: &View, map: &sim::Map) -> Visibility {
 }
 
 pub(crate) fn visible_on(z: i32, view: &View) -> Visibility {
-    if z == view.z {
+    if (view.iso && (view.z - render::iso::DEPTH..=view.z).contains(&z)) || z == view.z {
         Visibility::Inherited
     } else {
         Visibility::Hidden
@@ -1101,15 +1112,16 @@ pub(crate) fn sync_citizens(
         if sprite.color != tint {
             sprite.color = tint;
         }
-        transform.translation = at;
+        transform.translation = placed(&view, world.map(), at, z, side(&sprite));
         sprite.flip_x = facing_left;
         *visibility = visible_on(z, &view);
         if view.selected == Some(id.0) && z == view.z {
-            selected = Some(if look.stage == LifeStage::Baby {
-                at.truncate()
+            let marked = if look.stage == LifeStage::Baby {
+                at
             } else {
-                glide.at(now)
-            });
+                glide.at(now).extend(0.0)
+            };
+            selected = Some(placed(&view, world.map(), marked, z, TILE as f32).truncate());
         }
     }
     for (id, c) in world.citizens().iter() {
@@ -1127,7 +1139,7 @@ pub(crate) fn sync_citizens(
             );
             commands.spawn((
                 sprite,
-                Transform::from_translation(at),
+                Transform::from_translation(placed(&view, world.map(), at, z, TILE as f32)),
                 visible_on(z, &view),
                 glide,
                 CitizenSprite(id),
@@ -1189,7 +1201,13 @@ pub(crate) fn sync_animals(
         let p = animal.pos;
         let to = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::animal(id.0));
         glide.follow(p, to, now, ticks as f32);
-        transform.translation = at_depth(glide.at(now), Who::animal(id.0));
+        transform.translation = placed(
+            &view,
+            sim.world.map(),
+            at_depth(glide.at(now), Who::animal(id.0)),
+            p.z,
+            side(&sprite),
+        );
         sprite.flip_x = glide.facing_left;
         let index = anim::animal_index(
             glide.moving(now),
@@ -1220,7 +1238,13 @@ pub(crate) fn sync_animals(
             show_strip(&mut sprite, looks.layouts.animal.clone(), index);
             commands.spawn((
                 sprite,
-                Transform::from_translation(at_depth(at, Who::animal(id))),
+                Transform::from_translation(placed(
+                    &view,
+                    sim.world.map(),
+                    at_depth(at, Who::animal(id)),
+                    p.z,
+                    TILE as f32 * 0.9,
+                )),
                 seen_on(p, &view, sim.world.map()),
                 glide,
                 AnimalSprite(id),
@@ -1276,7 +1300,13 @@ pub(crate) fn sync_raiders(
         let p = raider.pos;
         let to = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::raider(id.0));
         glide.follow(p, to, now, MOVE_TICKS as f32);
-        transform.translation = at_depth(glide.at(now), Who::raider(id.0));
+        transform.translation = placed(
+            &view,
+            world.map(),
+            at_depth(glide.at(now), Who::raider(id.0)),
+            p.z,
+            side(&sprite),
+        );
         sprite.flip_x = glide.facing_left;
         let index = anim::raider_index(
             raider_facts(world, raider, &glide, now),
@@ -1309,7 +1339,13 @@ pub(crate) fn sync_raiders(
             show_strip(&mut sprite, looks.layouts.raider.clone(), index);
             commands.spawn((
                 sprite,
-                Transform::from_translation(at_depth(at, Who::raider(id))),
+                Transform::from_translation(placed(
+                    &view,
+                    world.map(),
+                    at_depth(at, Who::raider(id)),
+                    p.z,
+                    TILE as f32 * 0.9,
+                )),
                 visible_on(p.z, &view),
                 glide,
                 RaiderSprite(id),
@@ -1394,7 +1430,13 @@ pub(crate) fn sync_monsters(
         let (to, who) = spot(m);
         glide.follow(m.pos, to, now, MOVE_TICKS as f32);
         let at = glide.at(now);
-        transform.translation = at.extend(depth.of(at.y, who));
+        transform.translation = placed(
+            &view,
+            world.map(),
+            at.extend(depth.of(at.y, who)),
+            m.pos.z,
+            side(&sprite),
+        );
         let index = anim::monster_index(
             monster_facts(world, m, &glide, now),
             anim::step_of(&glide, now),
@@ -1426,9 +1468,16 @@ pub(crate) fn sync_monsters(
             who,
         );
         show_strip(&mut sprite, looks.layouts.monster(look), index);
+        let height = side(&sprite);
         commands.spawn((
             sprite,
-            Transform::from_translation(at.extend(depth.of(at.y, who))),
+            Transform::from_translation(placed(
+                &view,
+                world.map(),
+                at.extend(depth.of(at.y, who)),
+                m.pos.z,
+                height,
+            )),
             visible_on(m.pos.z, &view),
             glide,
             MonsterSprite(m.id),
@@ -1462,8 +1511,8 @@ pub(crate) fn markers(
     if let Ok((mut transform, mut visibility)) = hover.single_mut() {
         match view.hover {
             Some(p) if !view.pointer_on_ui => {
-                let (x, y) = render::tile_center(size, p.x, p.y);
-                transform.translation = Vec3::new(x, y, 5.0);
+                let at = tile_world(&view, sim.world.map(), p);
+                transform.translation = Vec3::new(at.x, at.y, 5.0);
                 *visibility = Visibility::Inherited;
             }
             _ => *visibility = Visibility::Hidden,
@@ -1485,7 +1534,7 @@ pub(crate) fn markers(
             _ => None,
         };
         match corners {
-            Some((a, b)) => {
+            Some((a, b)) if !view.iso => {
                 let (x0, y0) = render::tile_center(size, a.x.min(b.x), a.y.min(b.y));
                 let (x1, y1) = render::tile_center(size, a.x.max(b.x), a.y.max(b.y));
                 transform.translation = Vec3::new((x0 + x1) / 2.0, (y0 + y1) / 2.0, 6.0);
@@ -1543,14 +1592,14 @@ pub(crate) fn draw_overlay(
 ) {
     let shown = view.overlay != overlay::Overlay::Off;
     for mut visibility in &mut sprite {
-        *visibility = if shown {
+        *visibility = if shown && !view.iso {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
     }
     let key = (view.overlay, view.z, sim.world.tick() / OVERLAY_REFRESH);
-    if !shown || art.drawn == Some(key) {
+    if !shown || view.iso || art.drawn == Some(key) {
         return;
     }
     if let Some(mut image) = images.get_mut(&art.tint)
@@ -1702,6 +1751,8 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::Stamp(_)
         | Action::Edit(Field::StampName)
         | Action::Edit(Field::StampRename)
+        | Action::TurnLeft
+        | Action::TurnRight
         | Action::LevelDown => return None,
         Action::ToggleDoctor => {
             let c = view.selected.and_then(|id| sim.world.citizens().get(id))?;
@@ -1738,6 +1789,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         Action::WealthMeter => hud::wealth_meter(&sim.world),
         Action::Chip(chip) => hud::chip_text(sim, chip),
         Action::Toggle25d => format!("2.5D view: {} (`)", if view.deep { "on" } else { "off" }),
+        Action::ToggleIso => format!("Iso view: {} (~)", if view.iso { "on" } else { "off" }),
         Action::CycleOverlay => format!("Overlay: {} (\\)", view.overlay.name()),
         Action::ToggleDebug => {
             format!("Debug: {} (F12)", if view.debug { "on" } else { "off" })

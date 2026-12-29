@@ -17,7 +17,7 @@ pub(crate) enum When {
 
 /// Every key bound to an action. The first live match wins, so stamp keys
 /// come first, then Shift keys, then plain ones.
-pub(crate) const KEYS: [Bind; 80] = [
+pub(crate) const KEYS: [Bind; 83] = [
     (
         When::Stamping,
         KeyCode::KeyR,
@@ -372,6 +372,24 @@ pub(crate) const KEYS: [Bind; 80] = [
         KeyCode::Backquote,
         Action::Toggle25d,
         "Show or hide the ground below open air",
+    ),
+    (
+        When::Shift,
+        KeyCode::Backquote,
+        Action::ToggleIso,
+        "Isometric view: blocks seen from a corner, cut at this level",
+    ),
+    (
+        When::Shift,
+        KeyCode::Comma,
+        Action::TurnLeft,
+        "Turn the isometric view a quarter turn left",
+    ),
+    (
+        When::Shift,
+        KeyCode::Period,
+        Action::TurnRight,
+        "Turn the isometric view a quarter turn right",
     ),
     (
         When::Always,

@@ -1,11 +1,11 @@
-//! An offline isometric (2:1) view of the map, as a mockup for judging the
-//! look: solid tiles are blocks whose top is the top-down art sheared into
-//! a diamond, levels stack under a cutaway at the view level, and creatures
-//! and trees stand up as billboards. Nothing here is wired into the game;
-//! the ignored test `dump_iso` writes review PNGs (`I62_OUT=dir cargo test
-//! -p game dump_iso -- --include-ignored`).
+//! The isometric (2:1) view of the map. Solid tiles are blocks whose top
+//! is the top-down art laid into a diamond, levels stack under a cutaway
+//! at the view level, and creatures and trees stand up as billboards.
+//! A chunk's level is baked into one image of small slots, one per block
+//! or billboard, so the renderer draws each as a sprite sorted by depth
+//! and the creatures walk between them.
 
-use super::{Art, Decor, Rgb};
+use super::{Art, CHUNK, Decor, Rgb};
 use sim::{Map, Pos, Shape};
 
 /// Diamond width and height of one tile, and pixels one level rises.
@@ -17,77 +17,130 @@ const LIP: i32 = 2;
 /// Percent of the top's brightness the left and right faces keep.
 const LEFT: u32 = 70;
 const RIGHT: u32 = 55;
-const SKY: [u8; 3] = [150, 190, 214];
+/// Empty pixels around a slot, so scaling never draws a neighbour.
+const GUTTER: i32 = 1;
+/// Slots across one baked image.
+const COLS: usize = 16;
+/// Levels below the view that are drawn.
+pub const DEPTH: i32 = 10;
+/// Percent of brightness lost for each level under the view, at most
+/// [`FADE_LEVELS`] levels.
+const FADE: u32 = 4;
+const FADE_LEVELS: i32 = 8;
 
-/// A creature standing at `pos`, as an RGBA square of `side` pixels.
-pub struct Unit {
-    pub pos: Pos,
-    pub rgba: Vec<u8>,
-    pub side: usize,
+/// How the map sits on screen for a quarter turn `rot`: tile coordinates
+/// turned, then laid out as diamonds with the map's middle at the origin
+/// and y up.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Frame {
+    pub rot: u8,
+    /// Tiles across and down the map as stored.
+    pub size: (i32, i32),
 }
 
-pub struct Image {
-    pub w: usize,
-    pub h: usize,
-    pub rgba: Vec<u8>,
-}
+impl Frame {
+    pub fn new(rot: u8, size: (i32, i32)) -> Frame {
+        Frame { rot: rot % 4, size }
+    }
 
-impl Image {
-    fn new(w: usize, h: usize) -> Image {
-        let mut rgba = vec![255; w * h * 4];
-        for i in 0..w * h {
-            let shade = 100 - (i / w) as u32 * 18 / h as u32;
-            rgba[i * 4..i * 4 + 3]
-                .copy_from_slice(&SKY.map(|c| (u32::from(c) * shade / 100) as u8));
+    /// Tiles across and down the turned map.
+    fn dims(self) -> (f32, f32) {
+        let (a, b) = (self.size.0 as f32, self.size.1 as f32);
+        if self.rot.is_multiple_of(2) {
+            (a, b)
+        } else {
+            (b, a)
         }
-        Image { w, h, rgba }
     }
 
-    fn put(&mut self, x: i32, y: i32, c: [u8; 3]) {
-        if x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h {
-            let o = (y as usize * self.w + x as usize) * 4;
-            self.rgba[o..o + 3].copy_from_slice(&c);
+    /// Where tile `(x, y)` lies in the turned map.
+    pub fn turn(self, (x, y): (i32, i32)) -> (i32, i32) {
+        let n = self.size;
+        match self.rot {
+            0 => (x, y),
+            1 => (n.1 - 1 - y, x),
+            2 => (n.0 - 1 - x, n.1 - 1 - y),
+            _ => (y, n.0 - 1 - x),
         }
     }
 
-    pub fn zoomed(&self, k: usize) -> Image {
-        let mut out = Image::new(self.w * k, self.h * k);
-        for y in 0..out.h {
-            for x in 0..out.w {
-                let (s, d) = ((y / k * self.w + x / k) * 4, (y * out.w + x) * 4);
-                out.rgba[d..d + 4].copy_from_slice(&self.rgba[s..s + 4]);
-            }
+    /// The same for a point inside the tiles, `(0.5, 0.5)` being the
+    /// middle of the first tile.
+    pub fn turn_f(self, (x, y): (f32, f32)) -> (f32, f32) {
+        let n = (self.size.0 as f32, self.size.1 as f32);
+        match self.rot {
+            0 => (x, y),
+            1 => (n.1 - y, x),
+            2 => (n.0 - x, n.1 - y),
+            _ => (y, n.0 - x),
         }
-        out
     }
 
-    pub fn save(&self, path: &std::path::Path) {
-        let file = std::fs::File::create(path).unwrap();
-        let mut enc =
-            png::Encoder::new(std::io::BufWriter::new(file), self.w as u32, self.h as u32);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        enc.write_header()
-            .unwrap()
-            .write_image_data(&self.rgba)
-            .unwrap();
+    fn turn_back_f(self, (x, y): (f32, f32)) -> (f32, f32) {
+        let n = (self.size.0 as f32, self.size.1 as f32);
+        match self.rot {
+            0 => (x, y),
+            1 => (y, n.1 - x),
+            2 => (n.0 - x, n.1 - y),
+            _ => (n.0 - y, x),
+        }
+    }
+
+    /// Screen position of the point `at` of the map (in tiles) on a floor
+    /// `up` pixels above level 0, y up.
+    pub fn screen(self, at: (f32, f32), up: f32) -> (f32, f32) {
+        let (rx, ry) = self.turn_f(at);
+        let (nx, ny) = self.dims();
+        let (a, b) = (rx - nx / 2.0, ry - ny / 2.0);
+        ((a - b) * W as f32 / 2.0, -(a + b) * H as f32 / 2.0 + up)
+    }
+
+    /// The point of the map (in tiles) that shows at screen position
+    /// `(x, y)` when it lies on a floor `up` pixels above level 0.
+    pub fn ground(self, (x, y): (f32, f32), up: f32) -> (f32, f32) {
+        let (nx, ny) = self.dims();
+        let diff = x * 2.0 / W as f32;
+        let sum = -(y - up) * 2.0 / H as f32;
+        let (a, b) = ((sum + diff) / 2.0, (sum - diff) / 2.0);
+        self.turn_back_f((a + nx / 2.0, b + ny / 2.0))
+    }
+
+    /// How near the viewer something at turned tile `(rx, ry)` on level
+    /// `z` is: bigger is in front. Blocks sit at the whole number, their
+    /// billboards a little in front, creatures between the two.
+    fn depth(self, (rx, ry): (i32, i32), z: i32) -> f32 {
+        (rx + ry + z) as f32
+    }
+
+    /// Draw order of a block: the level breaks ties on a diagonal.
+    fn block_depth(self, turned: (i32, i32), z: i32, levels: i32) -> f32 {
+        self.depth(turned, z) + 0.3 * z as f32 / levels as f32
+    }
+
+    fn standing_depth(self, turned: (i32, i32), z: i32, levels: i32) -> f32 {
+        self.block_depth(turned, z, levels) + 0.35
+    }
+
+    /// Draw order of a creature at `at` (in tiles) on level `z`: after the
+    /// block and billboards of its tile and before the tiles in front.
+    pub fn creature_depth(self, at: (f32, f32), z: i32) -> f32 {
+        let (rx, ry) = self.turn_f(at);
+        let (tx, ty) = (rx.floor(), ry.floor());
+        let inside = ((rx - tx) + (ry - ty)) / 2.0;
+        self.depth((tx as i32, ty as i32), z) + 0.7 + 0.25 * inside.clamp(0.0, 0.999)
+    }
+
+    /// The sprite layer of a draw order, from 0 (far) to 4 (near), so all
+    /// of it sits under the markers at 5 and up.
+    pub fn layer(self, depth: f32, levels: i32) -> f32 {
+        let (nx, ny) = self.dims();
+        depth / (nx + ny + levels as f32 + 2.0) * 4.0
     }
 }
 
-/// What one cell of the map is made of, painted once.
-struct Cell {
-    shape: Shape,
-    art: Vec<Rgb>,
-    /// For a ramp, the way it climbs, as a step on the map.
-    rise: Option<(i32, i32)>,
-    /// An upright tree or plant cut out of the tile art, RGBA.
-    standing: Option<Vec<u8>>,
-}
-
-enum Draw {
-    Block(usize),
-    Standing(usize),
-    Unit(usize),
+/// Percent of its brightness a block on level `z` keeps under view `view`.
+pub fn fade(view: i32, z: i32) -> f32 {
+    (100 - FADE * (view - z).clamp(0, FADE_LEVELS) as u32) as f32 / 100.0
 }
 
 /// Where a tile's solid part starts and ends, in pixels above level 0.
@@ -101,23 +154,13 @@ fn extent(shape: Shape, z: i32) -> Option<(i32, i32)> {
     }
 }
 
-/// Where a creature on `shape` at level `z` has its feet.
-fn feet(shape: Shape, z: i32) -> i32 {
+/// Where a creature on `shape` at level `z` has its feet, in pixels
+/// above level 0.
+pub fn feet(shape: Shape, z: i32) -> i32 {
     extent(shape, z).map_or(
         z * Z,
         |(_, top)| if shape == Shape::Wall { z * Z } else { top },
     )
-}
-
-/// Where tile `(x, y)` of a map `n` tiles across lies in the view turned
-/// `rot` quarter turns.
-fn turn(rot: u8, n: (i32, i32), (x, y): (i32, i32)) -> (i32, i32) {
-    match rot % 4 {
-        0 => (x, y),
-        1 => (n.1 - 1 - y, x),
-        2 => (n.0 - 1 - x, n.1 - 1 - y),
-        _ => (y, n.0 - 1 - x),
-    }
 }
 
 /// A point `(u, v)` of the turned unit square, as a point of the tile's art.
@@ -139,207 +182,130 @@ fn average(art: &[Rgb]) -> Rgb {
     [0, 1, 2].map(|i| (art.iter().map(|c| u32::from(c[i])).sum::<u32>() / n) as u8)
 }
 
-/// The map from the bottom of the window at `view - depth` up to the
-/// cutaway at `view`, seen from the quarter turn `rot`. `decor[z]` holds
-/// the trees and plants of level `z` (an empty slice for none).
-pub fn render(
-    art: &dyn Art,
-    map: &Map,
-    decor: &[Vec<Decor>],
-    units: &[Unit],
-    (view, depth): (i32, i32),
-    rot: u8,
-) -> Image {
-    let (sx, sy, _) = map.size();
-    let px = art.px();
-    let low = (view - depth).max(0);
-    let (nx, ny) = if rot.is_multiple_of(2) {
-        (sx, sy)
-    } else {
-        (sy, sx)
-    };
-    let cell_at = |x: i32, y: i32, z: i32| ((z - low) * sy + y) as usize * sx as usize + x as usize;
-    let mut cells: Vec<Option<Cell>> = (0..(view - low + 1) * sx * sy).map(|_| None).collect();
-    let mut order: Vec<((i32, i32, u8, i32), Draw)> = Vec::new();
-    let mut tile = vec![[0; 3]; (px * px) as usize];
-    let mut bare = tile.clone();
-    for z in low..=view {
-        for y in 0..sy {
-            for x in 0..sx {
-                let p = Pos::new(x, y, z);
-                let shape = map.get(p).map_or(Shape::Open, |t| t.shape());
-                let d = decor
-                    .get(z as usize)
-                    .and_then(|l| l.get((y * sx + x) as usize))
-                    .copied()
-                    .unwrap_or_default();
-                let stands = d.tree.is_some() || d.plant.is_some();
-                if shape == Shape::Open && !stands {
-                    continue;
-                }
-                let solid = |dx, dy, dz| {
-                    let q = p.offset(dx, dy, dz);
-                    q.z <= view && map.get(q).is_none_or(|t| t.shape() == Shape::Wall)
-                };
-                let buried = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1)]
-                    .into_iter()
-                    .all(|(dx, dy, dz)| solid(dx, dy, dz));
-                if shape == Shape::Wall && buried && !stands {
-                    continue;
-                }
-                let flat = Decor {
-                    tree: None,
-                    plant: None,
-                    ..d
-                };
-                art.paint(map, flat, p, &mut bare);
-                let standing = stands.then(|| {
-                    art.paint(map, d, p, &mut tile);
-                    let mut rgba = vec![0u8; tile.len() * 4];
-                    for (i, (c, b)) in tile.iter().zip(&bare).enumerate() {
-                        if c != b {
-                            rgba[i * 4..i * 4 + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
-                        }
-                    }
-                    rgba
-                });
-                let (rx, ry) = turn(rot, (sx, sy), (x, y));
-                let key = (rx + ry + z, z, 0, rx);
-                let i = cell_at(x, y, z);
-                if extent(shape, z).is_some() {
-                    order.push((key, Draw::Block(i)));
-                }
-                if standing.is_some() {
-                    order.push(((key.0, key.1, 1, key.3), Draw::Standing(i)));
-                }
-                let rise = (shape == Shape::Ramp)
-                    .then(|| {
-                        [(1, 0), (-1, 0), (0, 1), (0, -1)]
-                            .into_iter()
-                            .find(|&(dx, dy)| map.walkable(p.offset(dx, dy, 1)))
-                    })
-                    .flatten();
-                cells[i] = Some(Cell {
-                    shape,
-                    art: bare.clone(),
-                    rise,
-                    standing,
-                });
-            }
-        }
-    }
-    for (i, u) in units.iter().enumerate() {
-        if (low..=view).contains(&u.pos.z) {
-            let (rx, ry) = turn(rot, (sx, sy), (u.pos.x, u.pos.y));
-            order.push(((rx + ry + u.pos.z, u.pos.z, 2, rx), Draw::Unit(i)));
-        }
-    }
-    order.sort_by_key(|(k, _)| *k);
-
-    let top_room = 96;
-    let w = (nx + ny) * W / 2 + W;
-    let base_y = (view + 1 - low) * Z + top_room;
-    let h = base_y + (nx + ny) * H / 2 + H;
-    let mut img = Image::new(w as usize, h as usize);
-    let origin = ny * W / 2 + W / 2;
-    // The centre of a tile's diamond at height `up` pixels above the window's bottom.
-    let centre = |(x, y): (i32, i32), up: i32| {
-        let (rx, ry) = turn(rot, (sx, sy), (x, y));
-        (
-            origin + (rx - ry) * W / 2,
-            base_y - (up - low * Z) + (rx + ry) * H / 2,
-        )
-    };
-    let (zx, zy) = (sx, sy);
-    for (_, what) in &order {
-        match *what {
-            Draw::Block(i) => {
-                let z = i as i32 / (zx * zy) + low;
-                let (x, y) = ((i as i32 % (zx * zy)) % zx, (i as i32 % (zx * zy)) / zx);
-                let cell = cells[i].as_ref().unwrap();
-                let (bottom, top) = extent(cell.shape, z).unwrap();
-                let (cx, cy) = centre((x, y), top);
-                let fade = 100 - 4 * (view - z).min(8) as u32;
-                if let Some((dx, dy)) = cell.rise {
-                    let (a, b) = (
-                        turn(rot, (sx, sy), (x, y)),
-                        turn(rot, (sx, sy), (x + dx, y + dy)),
-                    );
-                    let (cx, cy) = centre((x, y), bottom);
-                    wedge(
-                        &mut img,
-                        (cx, cy),
-                        (b.0 - a.0, b.1 - a.1),
-                        cell,
-                        px,
-                        rot,
-                        fade,
-                    );
-                } else {
-                    block(&mut img, (cx, cy), top - bottom, cell, px, rot, fade);
-                }
-            }
-            Draw::Standing(i) => {
-                let z = i as i32 / (zx * zy) + low;
-                let (x, y) = ((i as i32 % (zx * zy)) % zx, (i as i32 % (zx * zy)) / zx);
-                let cell = cells[i].as_ref().unwrap();
-                let (cx, cy) = centre((x, y), feet(cell.shape, z));
-                let sprite = cell.standing.as_ref().unwrap();
-                blit(&mut img, (cx - px / 2, cy - px + 2), sprite, px as usize);
-            }
-            Draw::Unit(i) => {
-                let u = &units[i];
-                let shape = map.get(u.pos).map_or(Shape::Open, |t| t.shape());
-                let (cx, cy) = centre((u.pos.x, u.pos.y), feet(shape, u.pos.z));
-                let s = u.side as i32;
-                blit(&mut img, (cx - s / 2, cy - s + 3), &u.rgba, u.side);
-            }
-        }
-    }
-    img
+/// What a pixel of a block shows: a pixel of the tile's art or its
+/// average, dimmed to `shade` percent.
+#[derive(Clone, Copy)]
+struct Texel {
+    src: u16,
+    shade: u8,
 }
 
-fn blit(img: &mut Image, at: (i32, i32), rgba: &[u8], side: usize) {
-    for sy in 0..side {
-        for sx in 0..side {
-            let i = (sy * side + sx) * 4;
-            let a = u32::from(rgba[i + 3]);
-            if a == 0 {
-                continue;
-            }
-            let (x, y) = (at.0 + sx as i32, at.1 + sy as i32);
-            if x < 0 || y < 0 || x as usize >= img.w || y as usize >= img.h {
-                continue;
-            }
-            let o = (y as usize * img.w + x as usize) * 4;
-            for c in 0..3 {
-                img.rgba[o + c] = ((u32::from(rgba[i + c]) * a
-                    + u32::from(img.rgba[o + c]) * (255 - a))
-                    / 255) as u8;
-            }
+const NONE: u16 = u16::MAX;
+const MEAN: u16 = u16::MAX - 1;
+
+const CLEAR: Texel = Texel {
+    src: NONE,
+    shade: 0,
+};
+
+/// Rows of a block's image: the tile's diamond and the tallest block.
+const STAMP_H: i32 = H + Z;
+
+/// The shapes of blocks as pixel maps over the art, which differ per
+/// quarter turn and art size only; each is `W` by `STAMP_H`.
+pub struct Stamps {
+    rot: u8,
+    px: i32,
+    wall: Vec<Texel>,
+    stair: Vec<Texel>,
+    floor: Vec<Texel>,
+    /// Ramps climbing toward +x, -x, +y and -y of the turned view.
+    wedge: [Vec<Texel>; 4],
+}
+
+impl Stamps {
+    pub fn new(rot: u8, px: i32) -> Stamps {
+        let wedge_up = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        Stamps {
+            rot,
+            px,
+            wall: block_stamp(rot, px, Z, true),
+            stair: block_stamp(rot, px, Z / 2, true),
+            floor: block_stamp(rot, px, LIP, false),
+            wedge: wedge_up.map(|up| wedge_stamp(rot, px, up)),
         }
     }
+
+    pub fn matches(&self, rot: u8, px: i32) -> bool {
+        self.rot == rot % 4 && self.px == px
+    }
+
+    fn of(&self, shape: Shape, up: Option<(i32, i32)>) -> &[Texel] {
+        match (shape, up) {
+            (Shape::Ramp, Some(up)) => {
+                let i = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                    .iter()
+                    .position(|&d| d == up)
+                    .unwrap_or(0);
+                &self.wedge[i]
+            }
+            (Shape::Wall, _) => &self.wall,
+            (Shape::Ramp | Shape::Stair, _) => &self.stair,
+            _ => &self.floor,
+        }
+    }
+}
+
+fn art_index(px: i32, u: f32, v: f32) -> u16 {
+    (((v * px as f32) as i32).clamp(0, px - 1) * px + ((u * px as f32) as i32).clamp(0, px - 1))
+        as u16
+}
+
+/// One block `height` pixels tall: its top diamond with the art turned by
+/// `rot`, and the two faces under the front edges.
+fn block_stamp(rot: u8, px: i32, height: i32, wall: bool) -> Vec<Texel> {
+    let mut out = vec![CLEAR; (W * STAMP_H) as usize];
+    let (hw, hh) = (W as f32 / 2.0, H as f32 / 2.0);
+    let (cx, cy) = (W / 2, Z + H / 2 - height);
+    for y in cy - H / 2..cy + H / 2 + height {
+        for x in 0..W {
+            let (dx, dy) = (x as f32 + 0.5 - cx as f32, y as f32 + 0.5 - cy as f32);
+            let (a, b) = (dx / hw, dy / hh);
+            let texel = if a.abs() + b.abs() <= 1.0 {
+                let (u, v) = ((a + b + 1.0) / 2.0, (b - a + 1.0) / 2.0);
+                let (au, av) = art_at(rot, u, v);
+                Texel {
+                    src: art_index(px, au, av),
+                    shade: 100,
+                }
+            } else {
+                let edge = hh * (1.0 - a.abs());
+                if dy < edge || dy >= edge + height as f32 {
+                    continue;
+                }
+                let left = dx < 0.0;
+                let t = (dy - edge) / height as f32;
+                let src = if wall {
+                    art_index(px, (dx + hw) / W as f32, t)
+                } else {
+                    MEAN
+                };
+                let mut shade = if left { LEFT } else { RIGHT };
+                if dx.abs() < 1.0 || dy - edge < 1.0 {
+                    shade = shade * 82 / 100;
+                }
+                Texel {
+                    src,
+                    shade: shade as u8,
+                }
+            };
+            out[(y * W + x) as usize] = texel;
+        }
+    }
+    out
 }
 
 /// A ramp: a wedge climbing one level toward `up` (a step in the turned
-/// view), drawn by laying down its surface and the rock under it from the
-/// back to the front.
-fn wedge(
-    img: &mut Image,
-    (cx, cy): (i32, i32),
-    up: (i32, i32),
-    cell: &Cell,
-    px: i32,
-    rot: u8,
-    fade: u32,
-) {
+/// view), laid down as its surface and the rock under it, back to front.
+fn wedge_stamp(rot: u8, px: i32, up: (i32, i32)) -> Vec<Texel> {
     const N: i32 = 96;
-    let tex = |u: f32, v: f32| {
-        let i = ((v * px as f32) as i32).clamp(0, px - 1) * px
-            + ((u * px as f32) as i32).clamp(0, px - 1);
-        cell.art[i as usize]
+    let mut out = vec![CLEAR; (W * STAMP_H) as usize];
+    let (cx, cy) = (W / 2, Z + H / 2);
+    let mut put = |x: i32, y: i32, t: Texel| {
+        if (0..W).contains(&x) && (0..STAMP_H).contains(&y) {
+            out[(y * W + x) as usize] = t;
+        }
     };
-    let mean = average(&cell.art);
     for s in 0..2 * N - 1 {
         for iu in (s - N + 1).max(0)..=s.min(N - 1) {
             let iv = s - iu;
@@ -361,61 +327,430 @@ fn wedge(
             } else {
                 60
             };
-            let rock = scale(mean, fade * shade / 100);
             for d in 1..=rise {
-                img.put(x, y + d, rock);
+                put(
+                    x,
+                    y + d,
+                    Texel {
+                        src: MEAN,
+                        shade: shade as u8,
+                    },
+                );
             }
-            img.put(x, y, scale(tex(au, av), fade));
+            put(
+                x,
+                y,
+                Texel {
+                    src: art_index(px, au, av),
+                    shade: 100,
+                },
+            );
         }
+    }
+    out
+}
+
+/// What a baked slot holds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// The tile's solid part, `W` by `H + Z` pixels, its floor diamond at
+    /// the bottom.
+    Block,
+    /// A tree or plant cut out of the tile's art, standing on the tile.
+    Standing,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Piece {
+    pub at: Pos,
+    pub kind: Kind,
+    /// Which slot of the layer's image.
+    pub slot: usize,
+    /// Pixels above level 0 of the top of the floor under it.
+    pub feet: i32,
+}
+
+/// One chunk's level baked: its image, slots in rows of [`COLS`], and the
+/// pieces that cut from it.
+pub struct Layer {
+    pub w: usize,
+    pub h: usize,
+    pub rgba: Vec<u8>,
+    pub pieces: Vec<Piece>,
+    px: i32,
+}
+
+fn slot_size(px: i32) -> (i32, i32) {
+    (W.max(px) + 2 * GUTTER, STAMP_H.max(px) + 2 * GUTTER)
+}
+
+impl Layer {
+    /// The pixels of `piece` in the image: left, top, width, height.
+    pub fn rect(&self, piece: &Piece) -> (u32, u32, u32, u32) {
+        let (sw, sh) = slot_size(self.px);
+        let (col, row) = ((piece.slot % COLS) as i32, (piece.slot / COLS) as i32);
+        let (w, h) = match piece.kind {
+            Kind::Block => (W, STAMP_H),
+            Kind::Standing => (self.px, self.px),
+        };
+        (
+            (col * sw + GUTTER) as u32,
+            (row * sh + GUTTER) as u32,
+            w as u32,
+            h as u32,
+        )
+    }
+
+    /// The sprite centre of `piece` on screen, y up.
+    pub fn centre(&self, frame: Frame, piece: &Piece) -> (f32, f32) {
+        let tile = (piece.at.x as f32 + 0.5, piece.at.y as f32 + 0.5);
+        match piece.kind {
+            Kind::Block => {
+                let (x, y) = frame.screen(tile, (piece.at.z * Z) as f32);
+                (x, y + (Z / 2) as f32)
+            }
+            Kind::Standing => {
+                let (x, y) = frame.screen(tile, piece.feet as f32);
+                (x, y + self.px as f32 / 2.0 - 2.0)
+            }
+        }
+    }
+
+    /// Draw order of `piece` (see [`Frame::layer`]).
+    pub fn depth(&self, frame: Frame, piece: &Piece, levels: i32) -> f32 {
+        let turned = frame.turn((piece.at.x, piece.at.y));
+        match piece.kind {
+            Kind::Block => frame.block_depth(turned, piece.at.z, levels),
+            Kind::Standing => frame.standing_depth(turned, piece.at.z, levels),
+        }
+    }
+
+    /// Bytes of the baked image.
+    pub fn bytes(&self) -> usize {
+        self.rgba.len()
     }
 }
 
-/// One block whose top diamond is centred at `(cx, cy)` and which reaches
-/// `height` pixels down the two front faces.
-fn block(
-    img: &mut Image,
-    (cx, cy): (i32, i32),
-    height: i32,
-    cell: &Cell,
-    px: i32,
-    rot: u8,
-    fade: u32,
-) {
-    let (hw, hh) = (W as f32 / 2.0, H as f32 / 2.0);
-    let side = scale(average(&cell.art), fade);
-    let wall = cell.shape == Shape::Wall || matches!(cell.shape, Shape::Ramp | Shape::Stair);
-    let tex = |u: f32, v: f32| {
-        let i = ((v * px as f32) as i32).clamp(0, px - 1) * px
-            + ((u * px as f32) as i32).clamp(0, px - 1);
-        cell.art[i as usize]
-    };
-    for y in cy - H / 2..cy + H / 2 + height {
-        for x in cx - W / 2..cx + W / 2 {
-            let (dx, dy) = (x as f32 + 0.5 - cx as f32, y as f32 + 0.5 - cy as f32);
-            let (a, b) = (dx / hw, dy / hh);
-            if a.abs() + b.abs() <= 1.0 {
-                let (u, v) = ((a + b + 1.0) / 2.0, (b - a + 1.0) / 2.0);
-                let (au, av) = art_at(rot, u, v);
-                img.put(x, y, scale(tex(au, av), fade));
+/// A tile to bake: its piece, bare art, standing art, shape and ramp climb.
+type Cell = (Piece, Vec<Rgb>, Option<Vec<u8>>, Shape, Option<(i32, i32)>);
+
+/// Bakes level `z` of chunk `chunk` for a view cut at `view`. `decor` is
+/// that level's, as the top-down view draws it.
+pub fn bake_layer(
+    art: &dyn Art,
+    map: &Map,
+    decor: &[Decor],
+    stamps: &Stamps,
+    frame: Frame,
+    chunk: (i32, i32),
+    (z, view): (i32, i32),
+) -> Layer {
+    let (sx, _, _) = map.size();
+    let px = art.px();
+    let mut tile = vec![[0; 3]; (px * px) as usize];
+    let mut bare = tile.clone();
+    let mut cells: Vec<Cell> = Vec::new();
+    for ly in 0..CHUNK {
+        for lx in 0..CHUNK {
+            let (x, y) = (chunk.0 * CHUNK + lx, chunk.1 * CHUNK + ly);
+            let p = Pos::new(x, y, z);
+            let shape = map.get(p).map_or(Shape::Open, |t| t.shape());
+            let d = decor[(y * sx + x) as usize];
+            let stands = d.tree.is_some() || d.plant.is_some();
+            if shape == Shape::Open && !stands {
                 continue;
             }
-            let edge = hh * (1.0 - a.abs());
-            if dy < edge || dy >= edge + height as f32 {
+            if shape == Shape::Wall && !stands && buried(map, p, view) {
                 continue;
             }
-            let left = dx < 0.0;
-            let t = (dy - edge) / height as f32;
-            let base = if wall {
-                tex((dx + hw) / W as f32, t)
-            } else {
-                side
+            let flat = Decor {
+                tree: None,
+                plant: None,
+                ..d
             };
-            let mut c = scale(base, fade * if left { LEFT } else { RIGHT } / 100);
-            if dx.abs() < 1.0 || dy - edge < 1.0 {
-                c = scale(c, 82);
-            }
-            img.put(x, y, c);
+            art.paint(map, flat, p, &mut bare);
+            let standing = stands.then(|| {
+                art.paint(map, d, p, &mut tile);
+                let mut rgba = vec![0u8; tile.len() * 4];
+                for (i, (c, b)) in tile.iter().zip(&bare).enumerate() {
+                    if c != b {
+                        rgba[i * 4..i * 4 + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+                    }
+                }
+                rgba
+            });
+            let up = (shape == Shape::Ramp)
+                .then(|| {
+                    [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                        .into_iter()
+                        .find(|&(dx, dy)| map.walkable(p.offset(dx, dy, 1)))
+                        .map(|(dx, dy)| {
+                            let (a, b) = (frame.turn((x, y)), frame.turn((x + dx, y + dy)));
+                            (b.0 - a.0, b.1 - a.1)
+                        })
+                })
+                .flatten();
+            let piece = Piece {
+                at: p,
+                kind: Kind::Block,
+                slot: 0,
+                feet: feet(shape, z),
+            };
+            cells.push((piece, bare.clone(), standing, shape, up));
         }
+    }
+    let slots = cells
+        .iter()
+        .map(|c| usize::from(extent(c.3, z).is_some()) + usize::from(c.2.is_some()))
+        .sum::<usize>();
+    let (sw, sh) = slot_size(px);
+    let rows = slots.div_ceil(COLS);
+    let (w, h) = (COLS as i32 * sw, rows as i32 * sh);
+    let mut layer = Layer {
+        w: w as usize,
+        h: h as usize,
+        rgba: vec![0; (w * h) as usize * 4],
+        pieces: Vec::with_capacity(slots),
+        px,
+    };
+    for (piece, art_px, standing, shape, up) in cells {
+        if extent(shape, z).is_some() {
+            let slot = layer.pieces.len();
+            let piece = Piece { slot, ..piece };
+            let (l, t, ..) = layer.rect(&piece);
+            let mean = average(&art_px);
+            let stamp = stamps.of(shape, up);
+            for sy in 0..STAMP_H as usize {
+                for sx in 0..W as usize {
+                    let texel = stamp[sy * W as usize + sx];
+                    let c = match texel.src {
+                        NONE => continue,
+                        MEAN => mean,
+                        i => art_px[i as usize],
+                    };
+                    let c = scale(c, u32::from(texel.shade));
+                    let o = ((t as usize + sy) * layer.w + l as usize + sx) * 4;
+                    layer.rgba[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+                }
+            }
+            layer.pieces.push(piece);
+        }
+        if let Some(rgba) = standing {
+            let slot = layer.pieces.len();
+            let piece = Piece {
+                slot,
+                kind: Kind::Standing,
+                ..piece
+            };
+            let (l, t, ..) = layer.rect(&piece);
+            for sy in 0..px as usize {
+                let o = ((t as usize + sy) * layer.w + l as usize) * 4;
+                let s = sy * px as usize * 4;
+                layer.rgba[o..o + px as usize * 4].copy_from_slice(&rgba[s..s + px as usize * 4]);
+            }
+            layer.pieces.push(piece);
+        }
+    }
+    layer
+}
+
+/// The highest level of each column that is not open air, row by row, as
+/// [`layer_hash`] wants it.
+pub fn column_tops(map: &Map) -> Vec<i32> {
+    let (sx, sy, sz) = map.size();
+    (0..sy)
+        .flat_map(|y| (0..sx).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            (0..sz)
+                .rev()
+                .find(|&z| {
+                    map.get(Pos::new(x, y, z))
+                        .is_some_and(|t| t.shape() != Shape::Open)
+                })
+                .unwrap_or(-1)
+        })
+        .collect()
+}
+
+/// Equal for two bakes of a layer only if they would look the same: what
+/// its tiles, their neighbours and the things over them are.
+pub fn layer_hash(
+    map: &Map,
+    tops: &[i32],
+    decor: &[Decor],
+    chunk: (i32, i32),
+    (z, view): (i32, i32),
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let sx = map.size().0;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (z == view).hash(&mut h);
+    for ly in 0..CHUNK {
+        for lx in 0..CHUNK {
+            let (x, y) = (chunk.0 * CHUNK + lx, chunk.1 * CHUNK + ly);
+            let p = Pos::new(x, y, z);
+            let i = (y * sx + x) as usize;
+            let tile = map.get(p);
+            let shape = tile.map_or(Shape::Open, |t| t.shape());
+            let d = decor[i];
+            if shape == Shape::Open && d.tree.is_none() && d.plant.is_none() {
+                continue;
+            }
+            (lx, ly, tile.map(|t| t.bits())).hash(&mut h);
+            (z >= tops[i]).hash(&mut h);
+            for q in [p.up(), p.down()] {
+                map.get(q).map(|t| t.bits()).hash(&mut h);
+            }
+            for (dx, dy) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
+                let q = p.offset(dx, dy, 0);
+                map.get(q)
+                    .map(|t| (t.shape() == Shape::Wall, t.revealed()))
+                    .hash(&mut h);
+                if shape == Shape::Ramp {
+                    map.walkable(q.up()).hash(&mut h);
+                }
+            }
+            if shape == Shape::Liquid {
+                super::shore_banks(map, p).hash(&mut h);
+            }
+            d.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+/// Whether the walls around `p` hide all of it: solid on four sides and
+/// above, counting the cut at `view` as open.
+fn buried(map: &Map, p: Pos, view: i32) -> bool {
+    [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1)]
+        .into_iter()
+        .all(|(dx, dy, dz)| {
+            let q = p.offset(dx, dy, dz);
+            q.z <= view && map.get(q).is_none_or(|t| t.shape() == Shape::Wall)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::Baked;
+    use sim::{Tile, material};
+
+    fn world() -> Map {
+        let mut map = Map::new(2, 2, 1, Tile::new(material::STONE, Shape::Wall));
+        for y in 0..32 {
+            for x in 0..32 {
+                map.set(Pos::new(x, y, 4), Tile::new(material::STONE, Shape::Floor));
+                for z in 5..map.size().2 {
+                    map.set(Pos::new(x, y, z), Tile::new(material::STONE, Shape::Open));
+                }
+            }
+        }
+        map
+    }
+
+    fn blanks(map: &Map) -> Vec<Decor> {
+        let (sx, sy, _) = map.size();
+        vec![Decor::default(); (sx * sy) as usize]
+    }
+
+    #[test]
+    fn the_screen_and_the_ground_are_each_others_inverse_at_every_turn() {
+        for rot in 0..4 {
+            let frame = Frame::new(rot, (32, 20));
+            for (x, y, up) in [(0.5, 0.5, 0.0), (31.5, 19.5, 64.0), (7.25, 3.75, 130.0)] {
+                let on_screen = frame.screen((x, y), up);
+                let (gx, gy) = frame.ground(on_screen, up);
+                assert!((gx - x).abs() < 1e-3 && (gy - y).abs() < 1e-3, "turn {rot}");
+            }
+        }
+    }
+
+    #[test]
+    fn turning_moves_each_tile_to_one_tile_of_the_turned_map() {
+        for rot in 0..4 {
+            let frame = Frame::new(rot, (32, 20));
+            let (nx, ny) = if rot % 2 == 0 { (32, 20) } else { (20, 32) };
+            let mut seen = std::collections::BTreeSet::new();
+            for y in 0..20 {
+                for x in 0..32 {
+                    let (rx, ry) = frame.turn((x, y));
+                    assert!((0..nx).contains(&rx) && (0..ny).contains(&ry));
+                    assert!(seen.insert((rx, ry)));
+                    let (fx, fy) = frame.turn_f((x as f32 + 0.5, y as f32 + 0.5));
+                    assert_eq!((fx.floor() as i32, fy.floor() as i32), (rx, ry));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nearer_and_higher_things_draw_later() {
+        let frame = Frame::new(0, (32, 32));
+        let at = |x, y, z| frame.block_depth((x, y), z, 8);
+        assert!(at(5, 5, 0) < at(6, 5, 0) && at(5, 5, 0) < at(5, 6, 0));
+        assert!(at(5, 5, 0) < at(5, 5, 1));
+        let tile = (5, 5);
+        assert!(frame.standing_depth(tile, 0, 8) > at(5, 5, 0));
+        let walker = frame.creature_depth((5.5, 5.5), 0);
+        assert!(walker > frame.standing_depth(tile, 0, 8) && walker < at(6, 5, 0));
+        assert!(
+            frame.layer(at(31, 31, 7), 8) < 5.0,
+            "the markers stay in front"
+        );
+    }
+
+    #[test]
+    fn deeper_levels_dim_in_steps_and_the_view_level_does_not() {
+        assert_eq!(fade(5, 5), 1.0);
+        assert!(fade(5, 4) < 1.0 && fade(5, 3) < fade(5, 4));
+        assert_eq!(fade(40, 0), fade(40, 1));
+    }
+
+    #[test]
+    fn a_layer_is_baked_the_same_each_time_and_holds_what_is_solid() {
+        let map = world();
+        let art = Baked::new();
+        let decor = blanks(&map);
+        let frame = Frame::new(1, (32, 32));
+        let stamps = Stamps::new(1, art.px());
+        let bake = || bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (4, 4));
+        let (a, b) = (bake(), bake());
+        assert_eq!(a.rgba, b.rgba);
+        assert_eq!(a.pieces.len(), 256, "a floor on every tile of the chunk");
+        let rock = bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (2, 4));
+        assert!(rock.pieces.len() < 256, "buried rock is not baked");
+        let air = bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (5, 5));
+        assert!(air.pieces.is_empty() && air.bytes() == 0);
+    }
+
+    #[test]
+    fn the_hash_follows_what_the_layer_shows_and_nothing_else() {
+        let mut map = world();
+        let decor = blanks(&map);
+        let hash = |map: &Map, chunk, z, view| {
+            layer_hash(map, &column_tops(map), &decor, chunk, (z, view))
+        };
+        let before = hash(&map, (0, 0), 4, 4);
+        assert_eq!(before, hash(&map, (0, 0), 4, 4));
+        assert_ne!(before, hash(&map, (0, 0), 4, 6), "the cut level differs");
+        let roofed = {
+            let mut m = world();
+            m.set(Pos::new(3, 3, 6), Tile::new(material::STONE, Shape::Wall));
+            hash(&m, (0, 0), 4, 4)
+        };
+        assert_ne!(before, roofed, "something rose over the open air above");
+        map.set(Pos::new(8, 2, 4), Tile::new(material::STONE, Shape::Wall));
+        assert_ne!(before, hash(&map, (0, 0), 4, 4), "a wall rose in the chunk");
+        let far = hash(&map, (1, 1), 4, 4);
+        map.set(Pos::new(2, 2, 4), Tile::new(material::WOOD, Shape::Floor));
+        assert_eq!(far, hash(&map, (1, 1), 4, 4), "other chunks stay baked");
+        map.set(Pos::new(16, 2, 4), Tile::new(material::WOOD, Shape::Floor));
+        assert_ne!(
+            hash(&map, (0, 0), 4, 4),
+            before,
+            "so do the neighbours across a chunk edge matter"
+        );
     }
 }
 
@@ -423,6 +758,208 @@ fn block(
 mod dump {
     use super::*;
     use crate::render::{Baked, PlantLook, TreeLook, lay_plants, lay_trees};
+    const SKY: [u8; 3] = [150, 190, 214];
+
+    /// A creature standing at `pos`, as an RGBA square of `side` pixels.
+    pub struct Unit {
+        pub pos: Pos,
+        pub rgba: Vec<u8>,
+        pub side: usize,
+    }
+
+    pub struct Image {
+        pub w: usize,
+        pub h: usize,
+        pub rgba: Vec<u8>,
+    }
+
+    impl Image {
+        fn new(w: usize, h: usize) -> Image {
+            let mut rgba = vec![255; w * h * 4];
+            for i in 0..w * h {
+                let shade = 100 - (i / w) as u32 * 18 / h as u32;
+                rgba[i * 4..i * 4 + 3]
+                    .copy_from_slice(&SKY.map(|c| (u32::from(c) * shade / 100) as u8));
+            }
+            Image { w, h, rgba }
+        }
+
+        pub fn zoomed(&self, k: usize) -> Image {
+            let mut out = Image::new(self.w * k, self.h * k);
+            for y in 0..out.h {
+                for x in 0..out.w {
+                    let (s, d) = ((y / k * self.w + x / k) * 4, (y * out.w + x) * 4);
+                    out.rgba[d..d + 4].copy_from_slice(&self.rgba[s..s + 4]);
+                }
+            }
+            out
+        }
+
+        pub fn save(&self, path: &std::path::Path) {
+            let file = std::fs::File::create(path).unwrap();
+            let mut enc =
+                png::Encoder::new(std::io::BufWriter::new(file), self.w as u32, self.h as u32);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()
+                .unwrap()
+                .write_image_data(&self.rgba)
+                .unwrap();
+        }
+    }
+
+    /// Alpha-blends the `w` by `h` pixels at `(l, t)` of `src` (rows `stride`
+    /// wide) onto `img` at `at`, dimmed to `tint`.
+    fn blit(
+        img: &mut Image,
+        at: (i32, i32),
+        src: &[u8],
+        stride: usize,
+        rect: (usize, usize, usize, usize),
+        tint: f32,
+    ) {
+        let (l, t, w, h) = rect;
+        for sy in 0..h {
+            for sx in 0..w {
+                let i = ((t + sy) * stride + l + sx) * 4;
+                let a = u32::from(src[i + 3]);
+                if a == 0 {
+                    continue;
+                }
+                let (x, y) = (at.0 + sx as i32, at.1 + sy as i32);
+                if x < 0 || y < 0 || x as usize >= img.w || y as usize >= img.h {
+                    continue;
+                }
+                let o = (y as usize * img.w + x as usize) * 4;
+                for c in 0..3 {
+                    let v = f32::from(src[i + c]) * tint;
+                    img.rgba[o + c] =
+                        ((v as u32 * a + u32::from(img.rgba[o + c]) * (255 - a)) / 255) as u8;
+                }
+            }
+        }
+    }
+
+    /// The map from the bottom of the window at `view - depth` up to the
+    /// cutaway at `view`, seen from the quarter turn `rot`, drawn the way
+    /// the game does: every chunk's levels baked, then blocks, billboards
+    /// and creatures in depth order.
+    pub fn render(
+        art: &Baked,
+        map: &Map,
+        decor: &[Vec<Decor>],
+        units: &[Unit],
+        (view, depth): (i32, i32),
+        rot: u8,
+    ) -> Image {
+        let (sx, sy, sz) = map.size();
+        let frame = Frame::new(rot, (sx, sy));
+        let low = (view - depth).max(0);
+        let stamps = Stamps::new(rot, art.px());
+        let mut layers = Vec::new();
+        let t = Instant::now();
+        for z in low..=view {
+            for cy in 0..sy / CHUNK {
+                for cx in 0..sx / CHUNK {
+                    layers.push(bake_layer(
+                        art,
+                        map,
+                        &decor[z as usize],
+                        &stamps,
+                        frame,
+                        (cx, cy),
+                        (z, view),
+                    ));
+                }
+            }
+        }
+        let bytes: usize = layers.iter().map(Layer::bytes).sum();
+        let spent = t.elapsed();
+        let full = layers
+            .iter()
+            .filter(|l| !l.pieces.is_empty())
+            .count()
+            .max(1);
+        let each = spent.as_secs_f64() * 1000.0 / layers.len() as f64;
+        println!(
+            "  baked {} layers ({full} not empty) in {spent:?}: {each:.2} ms and {} KB a layer; a 4x4-chunk window of {} levels is about {:.0} ms and {} KB",
+            layers.len(),
+            bytes / 1024 / layers.len(),
+            DEPTH + 1,
+            each * (16 * (DEPTH + 1)) as f64,
+            bytes / 1024 / layers.len() * 16 * (DEPTH + 1) as usize,
+        );
+        enum What {
+            Piece(usize, usize),
+            Unit(usize),
+        }
+        let mut order: Vec<(f32, What)> = Vec::new();
+        for (li, layer) in layers.iter().enumerate() {
+            for (pi, piece) in layer.pieces.iter().enumerate() {
+                order.push((layer.depth(frame, piece, sz), What::Piece(li, pi)));
+            }
+        }
+        for (i, u) in units.iter().enumerate() {
+            if (low..=view).contains(&u.pos.z) {
+                let at = (u.pos.x as f32 + 0.5, u.pos.y as f32 + 0.5);
+                order.push((frame.creature_depth(at, u.pos.z), What::Unit(i)));
+            }
+        }
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let top_room = 96;
+        let (nx, ny) = if rot.is_multiple_of(2) {
+            (sx, sy)
+        } else {
+            (sy, sx)
+        };
+        let w = (nx + ny) * W / 2 + W;
+        let top = (view + 1 - low) * Z + top_room + (nx + ny) * H / 4;
+        let h = top + (nx + ny) * H / 4 + H;
+        let mut img = Image::new(w as usize, h as usize);
+        let to_px =
+            |(x, y): (f32, f32)| (w / 2 + x.round() as i32, top - y.round() as i32 + low * Z);
+        for (_, what) in &order {
+            match *what {
+                What::Piece(li, pi) => {
+                    let layer = &layers[li];
+                    let piece = &layer.pieces[pi];
+                    let (cx, cy) = to_px(layer.centre(frame, piece));
+                    let rect = layer.rect(piece);
+                    let tint = fade(view, piece.at.z);
+                    blit(
+                        &mut img,
+                        (cx - rect.2 as i32 / 2, cy - rect.3 as i32 / 2),
+                        &layer.rgba,
+                        layer.w,
+                        (
+                            rect.0 as usize,
+                            rect.1 as usize,
+                            rect.2 as usize,
+                            rect.3 as usize,
+                        ),
+                        tint,
+                    );
+                }
+                What::Unit(i) => {
+                    let u = &units[i];
+                    let shape = map.get(u.pos).map_or(Shape::Open, |t| t.shape());
+                    let at = (u.pos.x as f32 + 0.5, u.pos.y as f32 + 0.5);
+                    let (cx, cy) = to_px(frame.screen(at, feet(shape, u.pos.z) as f32));
+                    let s = u.side as i32;
+                    blit(
+                        &mut img,
+                        (cx - s / 2, cy - s + 3),
+                        &u.rgba,
+                        u.side,
+                        (0, 0, u.side, u.side),
+                        1.0,
+                    );
+                }
+            }
+        }
+        img
+    }
+
     use crate::{DEPTH, Sim, founding, site_sim, systems};
     use sim::{Area, Command, DigKind, DigOrder};
     use std::time::Instant;

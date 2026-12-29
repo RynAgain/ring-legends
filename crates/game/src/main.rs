@@ -8,6 +8,7 @@ mod feel;
 mod founding;
 mod homes;
 mod hud;
+mod iso_view;
 mod keys;
 mod legends;
 mod missions;
@@ -50,6 +51,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 pub(crate) use binds::*;
+pub(crate) use iso_view::*;
 use motion::{Crowd, Depth, Glide, Who};
 pub(crate) use names::*;
 pub(crate) use panels::*;
@@ -200,6 +202,7 @@ fn game(app: &mut App) {
                 .run_if(in_state(Screen::Playing)),
         )
         .init_resource::<ui::map::Ping>()
+        .init_resource::<IsoArt>()
         .add_systems(Update, apply_ui_scale)
         .add_systems(OnEnter(Screen::Playing), setup)
         .add_systems(OnExit(Screen::Playing), leave_play)
@@ -209,10 +212,10 @@ fn game(app: &mut App) {
                 ui_buttons.after(scroll::ScrollSet),
                 text_entry,
                 keyboard,
-                camera_controls,
+                (camera_controls, iso_camera),
                 pointer,
                 step_sim,
-                draw_map,
+                (draw_map, draw_iso),
                 sync_citizens,
                 sync_animals,
                 (sync_raiders, sync_monsters),
@@ -2858,6 +2861,8 @@ mod tests {
             build_find: String::new(),
             debug: false,
             deep: false,
+            iso: false,
+            rot: 0,
             overlay: overlay::Overlay::Off,
             panel: None,
             legends: legends::State::default(),
@@ -5351,8 +5356,8 @@ mod tests {
     }
 
     #[test]
-    fn f12_toggles_debug_and_the_key_table_has_eighty_bindings() {
-        assert_eq!(KEYS.len(), 80);
+    fn f12_toggles_debug_and_the_key_table_has_eighty_three_bindings() {
+        assert_eq!(KEYS.len(), 83);
         assert!(
             KEYS.iter()
                 .any(|k| (k.1, k.2) == (KeyCode::F12, Action::ToggleDebug))
@@ -5462,6 +5467,97 @@ mod tests {
             view.world_command(Action::Toggle25d, &sim.world).is_none(),
             "a view change sends no command"
         );
+    }
+
+    #[test]
+    fn the_iso_view_has_a_toggle_and_two_turn_keys_that_send_no_command() {
+        for (key, action) in [
+            (KeyCode::Backquote, Action::ToggleIso),
+            (KeyCode::Comma, Action::TurnLeft),
+            (KeyCode::Period, Action::TurnRight),
+        ] {
+            assert!(
+                KEYS.iter().any(|k| (k.1, k.2) == (key, action)),
+                "{action:?}"
+            );
+        }
+        let sim = new_sim(1, AREA);
+        let mut view = test_view();
+        assert!(!view.iso && !view.deep, "top-down stays the default");
+        view.act(Action::ToggleIso);
+        assert!(view.iso && view.active(Action::ToggleIso));
+        view.act(Action::TurnLeft);
+        assert_eq!(view.rot, 3, "left from north is west");
+        view.act(Action::TurnRight);
+        view.act(Action::TurnRight);
+        assert_eq!(view.rot, 1);
+        view.act(Action::TurnLeft);
+        view.act(Action::TurnLeft);
+        assert_eq!(view.rot, 3, "turning left from north wraps to west");
+        for _ in 0..4 {
+            view.act(Action::TurnRight);
+        }
+        assert_eq!(view.rot, 3);
+        for action in [Action::ToggleIso, Action::TurnLeft, Action::TurnRight] {
+            assert!(view.world_command(action, &sim.world).is_none());
+        }
+        view.act(Action::ToggleIso);
+        assert!(!view.iso);
+    }
+
+    #[test]
+    fn a_world_point_and_its_tile_agree_in_both_views_at_every_turn() {
+        let size = (64, 48, 16);
+        for (iso, rot, up) in [
+            (false, 0, 0.0),
+            (true, 0, 96.0),
+            (true, 1, 96.0),
+            (true, 2, 0.0),
+            (true, 3, 128.0),
+        ] {
+            for tile in [(0.5, 0.5), (63.5, 47.5), (20.25, 7.75)] {
+                let at = world_of((iso, rot), size, tile, up);
+                let back = tile_of((iso, rot), size, at, up);
+                assert!(
+                    (back.0 - tile.0).abs() < 1e-3 && (back.1 - tile.1).abs() < 1e-3,
+                    "{iso} {rot} {tile:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn creatures_stay_where_they_are_in_the_top_down_view_and_stand_on_their_tile_in_iso() {
+        let sim = new_sim(1, AREA);
+        let map = sim.world.map();
+        let size = map.size();
+        let mut view = test_view();
+        let at = Vec3::new(40.0, -72.0, 9.5);
+        assert_eq!(placed(&view, map, at, view.z, 32.0), at);
+        view.iso = true;
+        for rot in 0..4 {
+            view.rot = rot;
+            let on = placed(&view, map, at, view.z, 32.0);
+            let (tx, ty) = tile_of((false, 0), size, at.truncate(), 0.0);
+            let feet = on.truncate() - Vec2::Y * (32.0 / 2.0 - 3.0);
+            let tile = tile_of(
+                (true, rot),
+                size,
+                feet,
+                render::iso::feet(Shape::Floor, view.z) as f32,
+            );
+            assert!(
+                (tile.0 - tx).abs() < 0.6 && (tile.1 - ty).abs() < 0.6,
+                "turn {rot}: {tile:?} vs {tx},{ty}"
+            );
+            assert!(on.z > 0.0 && on.z < 5.0, "under the markers");
+        }
+        view.rot = 0;
+        let (a, b) = (
+            placed(&view, map, Vec3::new(0.0, -200.0, 0.0), 0, 32.0),
+            placed(&view, map, Vec3::new(0.0, 200.0, 0.0), 0, 32.0),
+        );
+        assert!(a.z > b.z, "the one further down the map is in front");
     }
 
     #[test]

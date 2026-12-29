@@ -88,7 +88,7 @@ pub(crate) const CLOCK_BUTTONS: [(Action, &str); 4] = [
 ];
 
 /// Level with down and up, zoom with out and in, and Menu, at the right of the top bar.
-pub(crate) const FIELD_BUTTONS: [(Action, &str); 8] = [
+pub(crate) const FIELD_BUTTONS: [(Action, &str); 11] = [
     (Action::LevelDown, "z - 1"),
     (Action::Edit(Field::Level), ""),
     (Action::LevelUp, "z + 1"),
@@ -96,6 +96,9 @@ pub(crate) const FIELD_BUTTONS: [(Action, &str); 8] = [
     (Action::Edit(Field::Zoom), ""),
     (Action::ZoomIn, "+"),
     (Action::Toggle25d, ""),
+    (Action::ToggleIso, ""),
+    (Action::TurnLeft, "<"),
+    (Action::TurnRight, ">"),
     (Action::Menu, "Menu"),
 ];
 
@@ -210,6 +213,7 @@ pub(crate) fn setup(
                     ..default()
                 },
                 Transform::from_xyz(x, y, 0.0),
+                TopDown,
             ));
             chunks.push(image);
         }
@@ -332,6 +336,7 @@ pub(crate) fn setup(
         monsters,
         layouts,
     });
+    commands.insert_resource(IsoArt::default());
     commands.insert_resource(MapArt {
         art,
         chunks,
@@ -418,6 +423,8 @@ pub(crate) fn setup(
         build_find: String::new(),
         debug: false,
         deep: false,
+        iso: false,
+        rot: 0,
         overlay: overlay::Overlay::Off,
         panel: first.is_some().then_some(Panel::Needs),
         legends: legends::State::default(),
@@ -1339,6 +1346,7 @@ pub(crate) fn button_width(action: Action, label: &str) -> f32 {
         Action::Edit(Field::Level) => 130.0,
         Action::Edit(Field::Zoom) => 150.0,
         Action::Toggle25d => 180.0,
+        Action::ToggleIso => 170.0,
         Action::CycleOverlay => 190.0,
         Action::TogglePause => 140.0,
         Action::WealthMeter => 330.0,
