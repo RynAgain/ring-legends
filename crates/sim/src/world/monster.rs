@@ -9,6 +9,7 @@
 
 use super::animals::AnimalId;
 use super::animals::{DIRECTIONS, step_toward};
+use super::beastform::{Source, Stuff, stuff_of};
 use super::blows::{Kit, Outcome, Stats, Who, resolve};
 use super::director::Spend;
 use super::fight::{beside, distance, near};
@@ -17,7 +18,7 @@ use crate::lore::Holder;
 use crate::worldgen::deeds::{BEAST_REACH, beast_freed_at, cells_apart};
 use crate::{
     Allegiance, Area, BeastKind, BodyPart, DAY_TICKS, DEEP_LEVELS, Death, Event, Happened,
-    LifeStage, Pos, Rng, SIGHT, Wound, material,
+    LifeStage, MAX_SEVERITY, Pos, Rng, SIGHT, Wound, material,
 };
 
 /// Ticks between a monster's decisions.
@@ -154,7 +155,14 @@ impl Monster {
         m
     }
 
-    fn megabeast(beast: u16, title: String, kind: BeastKind, at: Pos, came: u64) -> Monster {
+    fn megabeast(
+        seed: u64,
+        beast: u16,
+        title: String,
+        kind: BeastKind,
+        at: Pos,
+        came: u64,
+    ) -> Monster {
         let menace = i32::from(kind.def().menace);
         let mut m = Monster::new(MonsterBreed::Megabeast(beast), title, at, came);
         m.size = (menace * 3) as u8;
@@ -171,11 +179,33 @@ impl Monster {
             BeastKind::Hydra => vec![MonsterAttack::Bite, MonsterAttack::Poison],
             BeastKind::Giant | BeastKind::Roc => vec![MonsterAttack::Bite],
         };
+        m.made_of(stuff_of(seed, Source::Lore(beast, kind)));
         m
     }
 
+    /// Fits the body to what it is made of: a mythical stuff sets the
+    /// cover, a living one only adds to it; hit points and the strength
+    /// of its blows scale, and the stuff may bring an attack.
+    fn made_of(&mut self, stuff: Stuff) {
+        let d = stuff.def();
+        self.hide = if d.mythical {
+            d.cover
+        } else {
+            (self.hide + d.cover).max(0)
+        };
+        // A body takes at most MAX_SEVERITY on each of eight injuries.
+        let most = 8 * i32::from(MAX_SEVERITY);
+        self.size = (i32::from(self.size) * d.hp / 100).clamp(3, most) as u8;
+        self.power = self.power * d.power / 100;
+        if let Some(a) = d.attack
+            && !self.attacks.contains(&a)
+        {
+            self.attacks.push(a);
+        }
+    }
+
     /// A seeded body: limbs, hide and one or two special attacks.
-    fn forgotten(rng: &mut Rng, at: Pos, came: u64) -> Monster {
+    fn forgotten(seed: u64, rng: &mut Rng, at: Pos, came: u64) -> Monster {
         let name = format!("{}, forgotten beast", made_up_name(rng));
         let mut m = Monster::new(MonsterBreed::Forgotten, name, at, came);
         m.limbs = rng.range_i32(2, 7) as u8;
@@ -195,17 +225,19 @@ impl Monster {
                 MonsterAttack::Fire
             });
         }
+        m.made_of(stuff_of(seed, Source::Forgotten(&m.name.clone())));
         m
     }
 
-    fn demon(rng: &mut Rng, at: Pos, came: u64) -> Monster {
+    fn demon(seed: u64, rng: &mut Rng, at: Pos, came: u64) -> Monster {
         let name = format!("{} of the deep", made_up_name(rng));
         let mut m = Monster::new(MonsterBreed::Demon, name, at, came);
         m.size = 36;
         m.power = 600;
         m.hide = 5;
         m.limbs = 4;
-        m.attacks = vec![MonsterAttack::Bite, MonsterAttack::Fire];
+        m.attacks = vec![MonsterAttack::Bite];
+        m.made_of(stuff_of(seed, Source::Demon(&m.name.clone())));
         m
     }
 
@@ -292,6 +324,31 @@ impl World {
         &self.monsters.list
     }
 
+    /// The strength of one of its blows: fire breath scales with the stuff.
+    fn blow_power(&self, m: &Monster, attack: MonsterAttack) -> i32 {
+        if attack == MonsterAttack::Fire {
+            m.power * self.monster_stuff(m).def().fire / 100
+        } else {
+            m.power
+        }
+    }
+
+    /// What a monster is made of: flesh for cavern fauna.
+    pub fn monster_stuff(&self, m: &Monster) -> Stuff {
+        let seed = self.world_map.history_seed;
+        match m.breed {
+            MonsterBreed::Megabeast(b) => self
+                .people
+                .lore
+                .beasts
+                .get(usize::from(b))
+                .map_or(Stuff::Flesh, |l| stuff_of(seed, Source::Lore(b, l.kind))),
+            MonsterBreed::Forgotten => stuff_of(seed, Source::Forgotten(&m.name)),
+            MonsterBreed::Demon => stuff_of(seed, Source::Demon(&m.name)),
+            _ => Stuff::Flesh,
+        }
+    }
+
     /// Whether the deep realm has been broken into.
     pub fn deep_broken(&self) -> bool {
         self.monsters.deep_broken
@@ -318,7 +375,14 @@ impl World {
             freed: None,
         });
         let beast = (lore.len() - 1) as u16;
-        let m = Monster::megabeast(beast, "Test".to_string(), BeastKind::Giant, at, self.tick);
+        let m = Monster::megabeast(
+            self.world_map.history_seed,
+            beast,
+            "Test".to_string(),
+            BeastKind::Giant,
+            at,
+            self.tick,
+        );
         self.add_monster(m);
         self.monsters.next_id - 1
     }
@@ -340,7 +404,14 @@ impl World {
             freed: None,
         });
         let beast = (lore.len() - 1) as u16;
-        let m = Monster::megabeast(beast, "Test".to_string(), BeastKind::Giant, at, self.tick);
+        let m = Monster::megabeast(
+            self.world_map.history_seed,
+            beast,
+            "Test".to_string(),
+            BeastKind::Giant,
+            at,
+            self.tick,
+        );
         self.add_monster(m);
     }
 
@@ -399,7 +470,8 @@ impl World {
             return true;
         }
         self.director_spend(spend, None);
-        self.add_monster(Monster::megabeast(beast, title, kind, at, self.tick));
+        let seed = self.world_map.history_seed;
+        self.add_monster(Monster::megabeast(seed, beast, title, kind, at, self.tick));
         self.events.push(Event::BeastComes { at });
         false
     }
@@ -483,7 +555,7 @@ impl World {
         }
         let at = spots[rng.range_i32(0, spots.len() as i32) as usize];
         self.monsters.forgotten_year = Some(year);
-        let m = Monster::forgotten(&mut rng, at, self.tick);
+        let m = Monster::forgotten(self.world_map.history_seed, &mut rng, at, self.tick);
         self.add_monster(m);
         self.events.push(Event::ForgottenBeast { at });
     }
@@ -515,7 +587,7 @@ impl World {
     fn wake_demon(&mut self, at: Pos) {
         self.monsters.deep_broken = true;
         let mut rng = Rng::mixed(self.tick ^ DEEP_SALT);
-        let m = Monster::demon(&mut rng, at, self.tick);
+        let m = Monster::demon(self.world_map.history_seed, &mut rng, at, self.tick);
         self.add_monster(m);
         self.events.push(Event::DeepStirs { at });
     }
@@ -895,9 +967,10 @@ impl World {
             if !(self.tick + u64::from(m.id)).is_multiple_of(STRIKE_TICKS) {
                 continue;
             }
-            let (pos, power, limbs, name) = (m.pos, m.power, m.limbs, m.name.clone());
+            let (pos, limbs, name) = (m.pos, m.limbs, m.name.clone());
             let beat = (self.tick / STRIKE_TICKS) as usize;
             let attack = m.attacks[beat % m.attacks.len()];
+            let power = self.blow_power(m, attack);
             let stats = Stats {
                 level: 0,
                 agility: 10,
@@ -960,15 +1033,24 @@ impl World {
                 continue;
             };
             let m = &self.monsters.list[i];
-            let (name, against) = (m.name.clone(), Kit::hide(m.hide));
+            let stuff = self.monster_stuff(m).def();
+            let (name, against) = (m.name.clone(), Kit::stuff(m.hide, stuff.edge, stuff.blunt));
             let result = resolve(&mut rng, self.citizen_stats(cid), &kit, &against);
             let who = self.fighter_name(Who::Citizen(cid));
             self.log_combat(match result {
                 Outcome::Miss => format!("{who} misses {name}"),
                 Outcome::Glance(part) => {
                     format!(
-                        "{who} strikes {name}'s {} but the hide holds",
-                        part_word(part)
+                        "{who} strikes {name}'s {} but {}",
+                        part_word(part),
+                        stuff.turned
+                    )
+                }
+                Outcome::Hurt(part, Wound::Cut, _) if stuff.edge <= -30 => {
+                    format!(
+                        "{who} strikes {name}'s {}, though the blade scarcely bites the {}",
+                        part_word(part),
+                        stuff.name
                     )
                 }
                 Outcome::Hurt(part, _, _) => {
@@ -1084,6 +1166,169 @@ mod tests {
             .map(|b| b.freed.is_some())
             .collect();
         assert_eq!(freed, [true, true, false], "the next dig frees the next");
+    }
+
+    /// Blows (a trained fighter with an iron sword) it takes to bring
+    /// down a demon of `stuff` with the same base body.
+    fn blows_to_slay(stuff: Stuff) -> u32 {
+        let mut m = Monster::new(MonsterBreed::Demon, "Test".into(), Pos::new(0, 0, Z), 0);
+        m.size = 36;
+        m.hide = 5;
+        m.made_of(stuff);
+        let sword = [(
+            crate::ItemKind::Sword,
+            material::IRON_BAR,
+            crate::Quality::Plain,
+        )];
+        let kit = Kit::new(sword.into_iter(), 0);
+        let against = {
+            let d = stuff.def();
+            Kit::stuff(m.hide, d.edge, d.blunt)
+        };
+        let by = Stats {
+            level: 3,
+            agility: 10,
+            power: 100,
+        };
+        let mut rng = Rng::mixed(5);
+        let mut blows = 0;
+        while !m.dead() {
+            blows += 1;
+            assert!(
+                blows < 20_000,
+                "{stuff:?} never dies {} {:?}",
+                m.size,
+                m.body
+            );
+            if let Outcome::Hurt(part, wound, points) = resolve(&mut rng, by, &kit, &against) {
+                m.body.hurt_part(part, wound, points);
+            }
+        }
+        blows
+    }
+
+    #[test]
+    fn a_mist_demon_dies_to_fewer_blows_than_an_iron_one() {
+        let (mist, iron) = (blows_to_slay(Stuff::Mist), blows_to_slay(Stuff::Iron));
+        assert!(mist * 3 < iron, "mist {mist} blows, iron {iron}");
+        assert!(blows_to_slay(Stuff::Smoke) < blows_to_slay(Stuff::Obsidian));
+    }
+
+    #[test]
+    fn what_a_beast_is_made_of_sets_its_body_and_attacks() {
+        let mut m = Monster::new(MonsterBreed::Demon, "Test".into(), Pos::new(0, 0, Z), 0);
+        m.size = 40;
+        m.hide = 5;
+        m.power = 600;
+        m.attacks = vec![MonsterAttack::Bite];
+        m.made_of(Stuff::Mist);
+        assert_eq!((m.size, m.hide, m.power), (14, 0, 720));
+        assert_eq!(m.attacks, [MonsterAttack::Bite, MonsterAttack::Poison]);
+        m.made_of(Stuff::Mist);
+        assert_eq!(m.attacks.len(), 2, "no attack twice");
+        let mut living = Monster::new(MonsterBreed::Megabeast(0), "Test".into(), m.pos, 0);
+        living.hide = 2;
+        living.size = 24;
+        living.made_of(Stuff::Scale);
+        assert_eq!((living.hide, living.size, living.power), (3, 24, 150));
+        living.made_of(Stuff::Feather);
+        living.made_of(Stuff::Feather);
+        assert_eq!(living.hide, 1);
+        let mut tiny = Monster::new(MonsterBreed::Demon, "T".into(), m.pos, 0);
+        tiny.size = 4;
+        tiny.made_of(Stuff::Mist);
+        assert_eq!(tiny.size, 3, "never fewer than three hit points");
+    }
+
+    #[test]
+    fn a_great_monster_made_in_a_world_is_made_of_its_derived_stuff() {
+        let mut w = testkit::hall();
+        w.place_beast(Pos::new(11, 3, Z));
+        let m = w.monsters.list[0].clone();
+        let stuff = w.monster_stuff(&m);
+        assert_eq!(stuff, crate::stuff_of(0, Source::Lore(0, BeastKind::Giant)));
+        assert!(!stuff.is_mythical());
+        let mut rng = Rng::mixed(9);
+        let d = Monster::demon(41, &mut rng, m.pos, 0);
+        assert!(d.attacks.contains(&MonsterAttack::Bite));
+        let s = stuff_of(41, Source::Demon(&d.name));
+        assert!(s.is_mythical());
+        assert_eq!(d.hide, s.def().cover);
+        let f = Monster::forgotten(41, &mut Rng::mixed(9), m.pos, 0);
+        let fs = stuff_of(41, Source::Forgotten(&f.name));
+        let plain = Monster::forgotten(41, &mut Rng::mixed(9), m.pos, 0);
+        assert_eq!(f, plain, "the same seed makes the same beast");
+        if fs.is_mythical() {
+            assert_eq!(f.hide, fs.def().cover);
+        }
+    }
+
+    /// The combat log after a citizen (with `sword` or bare-handed) has
+    /// fought a demon of `stuff` for a while.
+    fn log_of_a_duel(stuff: Stuff, sword: bool) -> Vec<String> {
+        let (mut w, ids) = knot(1);
+        if sword {
+            w.citizens.get_mut(ids[0]).unwrap().arms.worn = vec![crate::world::squads::Worn {
+                kind: crate::ItemKind::Sword,
+                material: material::IRON_BAR,
+                quality: crate::Quality::Plain,
+            }];
+        }
+        let seed = (0..)
+            .find(|&s| stuff_of(s, Source::Demon("Test demon")) == stuff)
+            .unwrap();
+        w.world_map.history_seed = seed;
+        let at = Pos::new(4, 3, Z);
+        let mut m = Monster::new(MonsterBreed::Demon, "Test demon".into(), at, 0);
+        m.size = 40;
+        m.made_of(stuff);
+        m.power = 0;
+        w.add_monster(m);
+        assert_eq!(w.monster_stuff(&w.monsters.list[0]), stuff);
+        for _ in 0..400 {
+            w.tick += 1;
+            w.monsters_trade_blows(&ids);
+        }
+        w.combat_log().iter().cloned().collect()
+    }
+
+    #[test]
+    fn the_combat_log_says_what_blows_do_to_a_body_of_mist_or_iron() {
+        let mist = log_of_a_duel(Stuff::Mist, true);
+        assert!(
+            mist.iter()
+                .any(|l| l.ends_with("though the blade scarcely bites the mist")),
+            "{mist:?}"
+        );
+        let iron = log_of_a_duel(Stuff::Iron, false);
+        assert!(
+            iron.iter()
+                .any(|l| l.ends_with("but the blow rings off the iron")),
+            "{iron:?}"
+        );
+        let gold = log_of_a_duel(Stuff::Gold, true);
+        assert!(gold.iter().all(|l| !l.contains("scarcely")));
+    }
+
+    #[test]
+    fn a_fire_beast_breathes_harder_and_no_body_outgrows_what_it_can_take() {
+        let mut w = testkit::hall();
+        let seed = (0..)
+            .find(|&s| stuff_of(s, Source::Demon("Test demon")) == Stuff::Fire)
+            .unwrap();
+        w.world_map.history_seed = seed;
+        let mut m = Monster::new(
+            MonsterBreed::Demon,
+            "Test demon".into(),
+            Pos::new(4, 3, Z),
+            0,
+        );
+        m.power = 600;
+        assert_eq!(w.blow_power(&m, MonsterAttack::Fire), 900);
+        assert_eq!(w.blow_power(&m, MonsterAttack::Bite), 600);
+        m.size = 40;
+        m.made_of(Stuff::Iron);
+        assert_eq!(m.size, 40, "a body can take at most eight injuries of five");
     }
 
     fn beast(w: &mut World, size: u8) {

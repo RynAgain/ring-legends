@@ -184,7 +184,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Ranged combat, ammunition, archery targets | Match | M7 | |
 | Detailed material-based combat | Match | M7 | Collapsible log |
 | Ambushes, thieves, snatchers, sieges | Improve | M7 | One army model, no stalled sieges (see 03) |
-| Forgotten beasts and deep realm threats | Match | M7 | Original creature generation |
+| Forgotten beasts and deep realm threats | Match | M7 | Original creature generation; a great monster's material (flesh, scale, feather or bone for living beasts; iron, mist, fire and so on for demons and some forgotten beasts) and anatomy derive from the world seed and the beast, never stored, and the material sets its cover, hit points, what blows hurt it and its special attack |
 | Werebeasts, vampires, necromancers, undead | Replace | M9 | Curses and the Rot school (see 05): slower to spread, visible, curable in part |
 | Traps: cage, stone-fall, weapon, upright spikes | Improve | M8 | Logic network can arm and disarm them |
 | Siege engines (ballista, catapult) | Match | M7 | |

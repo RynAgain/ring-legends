@@ -10,6 +10,7 @@ mod autoplan_housing;
 mod autoplan_life;
 mod autoplan_ops;
 mod background;
+mod beastform;
 mod belts;
 mod blows;
 mod body;
@@ -105,6 +106,7 @@ mod word;
 mod writing;
 
 pub use artifacts::{LEGEND_START, Relics, Strange, lore_magic};
+pub use beastform::{Form, Source, Stuff, StuffDef, form_of, stuff_of};
 pub use blows::{BOW_RANGE, DOWN_AT, LOG_CAP, QUIVER};
 pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
 pub use missions::{CONQUER_DAYS, Kit, Mission};

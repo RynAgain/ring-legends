@@ -59,6 +59,10 @@ pub(super) struct Kit {
     /// A shield makes the fighter harder to hit.
     guard: i32,
     pub ammo: u8,
+    /// Percent more (or less) damage that cutting and battering blows do
+    /// against this body, for what a creature is made of.
+    edge: i32,
+    blunt: i32,
 }
 
 impl Kit {
@@ -105,6 +109,16 @@ impl Kit {
         }
     }
 
+    /// A creature made of something that takes cuts and batterings
+    /// unevenly (see `beastform.rs`).
+    pub fn stuff(cover: i32, edge: i32, blunt: i32) -> Kit {
+        Kit {
+            edge,
+            blunt,
+            ..Kit::hide(cover)
+        }
+    }
+
     pub fn of_gear(gear: &[Gear], ammo: u8) -> Kit {
         Kit::new(
             gear.iter().map(|g| (g.kind, g.material, Quality::Plain)),
@@ -137,7 +151,13 @@ pub(super) fn resolve(rng: &mut Rng, by: Stats, kit: &Kit, against: &Kit) -> Out
         Some(w) => (wound, w.damage),
         None => (Wound::Break, FIST),
     };
-    let net = damage * by.power / 100 - against.cover[part as usize];
+    let make = 100
+        + if wound == Wound::Cut {
+            against.edge
+        } else {
+            against.blunt
+        };
+    let net = damage * by.power / 100 * make / 100 - against.cover[part as usize];
     if net <= 0 {
         Outcome::Glance(part)
     } else {
@@ -331,6 +351,34 @@ impl World {
 mod tests {
     use super::*;
     use crate::Rng;
+
+    #[test]
+    fn a_body_takes_cuts_and_batterings_by_what_it_is_made_of() {
+        let by = Stats {
+            level: 10,
+            agility: 10,
+            power: 100,
+        };
+        let sword = Kit::new(
+            [(ItemKind::Sword, crate::material::IRON_BAR, Quality::Plain)].into_iter(),
+            0,
+        );
+        let (mut cuts, mut breaks) = (0, 0);
+        for seed in 0..400 {
+            let blow = |against: &Kit| resolve(&mut Rng::mixed(seed), by, &sword, against);
+            let (plain, odd) = (blow(&Kit::hide(4)), blow(&Kit::stuff(4, -100, 100)));
+            match (plain, odd) {
+                (Outcome::Hurt(_, Wound::Break, a), Outcome::Hurt(_, Wound::Break, b)) => {
+                    breaks += 1;
+                    assert!(b > a, "a battering does more to a brittle body");
+                }
+                (Outcome::Hurt(_, Wound::Cut, _), Outcome::Glance(_)) => cuts += 1,
+                (Outcome::Miss, Outcome::Miss) => {}
+                _ => panic!("same blow, same part and wound"),
+            }
+        }
+        assert!(cuts > 20 && breaks > 20, "{cuts} cuts, {breaks} batterings");
+    }
 
     fn first_blow(by: Stats, against: &Kit) -> Outcome {
         let mut rng = Rng::new(7);

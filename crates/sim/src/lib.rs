@@ -192,6 +192,7 @@ pub use world::{
 };
 pub use world::{DISTRICT_NAME_MAX, DISTRICT_SPARE_MAX, DistrictBeds};
 pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
+pub use world::{Form, Source, Stuff, StuffDef, form_of, stuff_of};
 pub use world::{
     GIVE_STANDING, REFUSE_STANDING, RING_DEMAND_DAYS, RingDemand, RingMark, RingWish, RingWord,
     TheOne, WornStage,
