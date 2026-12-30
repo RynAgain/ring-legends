@@ -4,7 +4,7 @@
 //! Everyone has a home, a town or the colony; people mostly pair with
 //! someone of their own town and children are born at their mother's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::atlas::hash;
 use crate::history::{Happened, History};
@@ -17,6 +17,10 @@ pub type PersonId = u32;
 
 /// People in the genesis set of each town, half of them women.
 pub const GENESIS_PER_TOWN: u32 = 30;
+/// Couples in a hundred whose children take a surname new to them both, and
+/// a hybrid of their two surnames.
+const NEW_SURNAME: u32 = 5;
+const HYBRID_SURNAME: u32 = 25;
 /// Elves at year 0, shared by the elf towns in place of
 /// [`GENESIS_PER_TOWN`]: so few children would leave a realm of ten
 /// standing still for centuries.
@@ -664,6 +668,7 @@ impl Register {
             };
             homes.extend(std::iter::repeat_n(town as SettlementId, count as usize));
         }
+        let mut surnames: HashMap<Tongue, (Vec<String>, HashSet<String>)> = HashMap::new();
         for (i, &town) in homes.iter().enumerate() {
             let i = i as u32;
             let (folk, allegiance) = towns[usize::from(town)];
@@ -673,7 +678,17 @@ impl Register {
                 Sex::Male
             };
             let tongue = folk.tongue();
-            let family = names::family(tongue, &mut rng);
+            let (all, taken) = surnames
+                .entry(tongue)
+                .or_insert_with(|| (names::families(tongue), HashSet::new()));
+            let mut family = names::family(tongue, &mut rng);
+            // A name already a founder's is swapped for a free one, drawn on
+            // a stream of its own so the rest of the history draws as before.
+            if !taken.insert(family.clone()) {
+                let mut own = Rng::mixed(hash(seed, 150, i.into(), 0));
+                family = names::family_unused(tongue, &mut own, all, taken);
+                taken.insert(family.clone());
+            }
             let given = names::given(tongue, &mut rng, sex, &family);
             let born = -rng.range_i32(folk.pairing_age(), folk.childhood(35));
             reg.people.push(Person {
@@ -1016,8 +1031,51 @@ impl Register {
         !one_more_fits(same, kin, ratio)
     }
 
-    /// A child born now to `mother` and `father` at her home, taking
-    /// either's family name; with no father, the mother's.
+    /// The surname of a child of `mother` and `father` who takes the folk of
+    /// `follow`. It depends only on the couple and the child's tongue, so
+    /// full siblings share it.
+    fn child_family(
+        &self,
+        mother: PersonId,
+        father: PersonId,
+        follow: PersonId,
+        folk: Folk,
+    ) -> String {
+        let tongue = folk.tongue();
+        // An elder sibling's name stands, so couples of old saves stay whole.
+        let sibling = self.people[mother as usize + 1..].iter().rev().find(|c| {
+            c.mother == Some(mother) && c.father == Some(father) && c.folk.tongue() == tongue
+        });
+        if let Some(sibling) = sibling {
+            return sibling.family.clone();
+        }
+        let (m, f) = (self.get(mother), self.get(father));
+        if m.folk.tongue() != f.folk.tongue() {
+            return self.get(follow).family.clone();
+        }
+        let mut luck = Rng::mixed(hash(self.seed, 150, mother.into(), father.into()));
+        let (first, second) = if luck.chance(0.5) {
+            (&m.family, &f.family)
+        } else {
+            (&f.family, &m.family)
+        };
+        if names::splits(tongue, first) && names::splits(tongue, second) {
+            let roll = luck.range_i32(0, 100) as u32;
+            if roll < NEW_SURNAME {
+                return names::family(tongue, &mut luck);
+            }
+            if roll < NEW_SURNAME + HYBRID_SURNAME
+                && let Some(name) = names::hybrid(tongue, first, second)
+                    .or_else(|| names::hybrid(tongue, second, first))
+            {
+                return name;
+            }
+        }
+        first.clone()
+    }
+
+    /// A child born now to `mother` and `father` at her home, named by
+    /// [`Self::child_family`]; with no father, after the mother.
     pub fn birth(&mut self, mother: PersonId, father: Option<PersonId>, rng: &mut Rng) -> PersonId {
         let sex = if rng.chance(0.5) {
             Sex::Female
@@ -1025,18 +1083,16 @@ impl Register {
             Sex::Male
         };
         let (family, ancestry) = match father {
-            None => (mother, self.get(mother).folk),
-            Some(father) => self.parent_to_follow(mother, father, rng),
+            None => (self.get(mother).family.clone(), self.get(mother).folk),
+            Some(father) => {
+                let (follow, folk) = self.parent_to_follow(mother, father, rng);
+                (self.child_family(mother, father, follow, folk), folk)
+            }
         };
         let allegiance = self.get(mother).allegiance;
         let person = Person {
-            given: names::given(
-                ancestry.tongue(),
-                rng,
-                sex,
-                &self.people[family as usize].family,
-            ),
-            family: self.people[family as usize].family.clone(),
+            given: names::given(ancestry.tongue(), rng, sex, &family),
+            family,
             sex,
             folk: ancestry,
             allegiance,
@@ -2443,11 +2499,14 @@ mod tests {
         };
         let (kids, men) = born(&mut reg, Folk::Men);
         assert!((1400..1600).contains(&men), "{men} men of 2000");
+        // Both parents are named as men are, so the surname is the couple's
+        // and does not follow the folk a child takes.
+        let surname = reg.get(kids[0]).family.clone();
+        assert!(["Test", "Man"].contains(&surname.as_str()), "{surname}");
         for &k in &kids {
             let p = reg.get(k);
             assert!(matches!(p.folk, Folk::Men | Folk::HalfElf), "{:?}", p.folk);
-            let parent = if p.folk == Folk::Men { 1 } else { 0 };
-            assert_eq!(p.family, reg.get(parent).family);
+            assert_eq!(p.family, surname);
             assert_eq!(p.tongue(), Tongue::Men, "a half-elf is named as men are");
         }
         reg.people[1].folk = Folk::Elf;
@@ -2528,6 +2587,126 @@ mod tests {
         }
     }
 
+    /// `count` couples of men, she a Silverberg and he a Steinhof.
+    fn surnamed_couples(count: usize) -> Register {
+        let mut r = couples_in_one_town(count * 2);
+        for (i, p) in r.people.iter_mut().enumerate() {
+            p.family = if i % 2 == 0 { "Silverberg" } else { "Steinhof" }.into();
+        }
+        r
+    }
+
+    fn surname_of_a_child(r: &mut Register, mother: PersonId, rng: &mut Rng) -> String {
+        let child = r.birth(mother, Some(mother + 1), rng);
+        r.get(child).family.clone()
+    }
+
+    #[test]
+    fn full_siblings_share_a_surname_and_some_couples_make_a_new_one() {
+        let mut r = surnamed_couples(600);
+        let mut rng = Rng::new(3);
+        let (mut own, mut hybrid, mut new) = (0, 0, 0);
+        for mother in (0..1200).step_by(2) {
+            let first = surname_of_a_child(&mut r, mother, &mut rng);
+            for _ in 0..3 {
+                assert_eq!(surname_of_a_child(&mut r, mother, &mut rng), first);
+            }
+            match first.as_str() {
+                "Silverberg" | "Steinhof" => own += 1,
+                "Silverhof" | "Steinberg" => hybrid += 1,
+                _ => new += 1,
+            }
+            assert!(names::splits(Tongue::Men, &first), "{first}");
+        }
+        assert!(
+            own > hybrid && hybrid > 0 && new > 0,
+            "{own} {hybrid} {new}"
+        );
+    }
+
+    #[test]
+    fn a_hybrid_surname_shows_its_meaning_on_its_bearer() {
+        let mut r = surnamed_couples(100);
+        let mut rng = Rng::new(3);
+        let child = (0..200)
+            .step_by(2)
+            .find_map(|mother| {
+                let child = r.birth(mother, Some(mother + 1), &mut rng);
+                (r.get(child).family == "Silverhof").then_some(child)
+            })
+            .expect("a Silverhof");
+        let words = r.get(child).name_meaning().expect("meant");
+        assert!(
+            words.ends_with("Silverhof means silver farmstead"),
+            "{words}"
+        );
+    }
+
+    #[test]
+    fn the_same_couple_gives_the_same_surname_every_time() {
+        let names = || {
+            let mut r = surnamed_couples(50);
+            let mut rng = Rng::new(3);
+            (0..100)
+                .step_by(2)
+                .map(|m| surname_of_a_child(&mut r, m, &mut rng))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(), names());
+    }
+
+    #[test]
+    fn an_elder_sibling_s_surname_stands_as_in_an_old_save() {
+        let mut r = surnamed_couples(1);
+        let mut rng = Rng::new(3);
+        surname_of_a_child(&mut r, 0, &mut rng);
+        r.people[2].family = "Oldname".into();
+        assert_eq!(surname_of_a_child(&mut r, 0, &mut rng), "Oldname");
+    }
+
+    #[test]
+    fn only_a_full_sibling_of_the_same_tongue_hands_down_its_surname() {
+        let mut r = surnamed_couples(2);
+        let mut rng = Rng::new(3);
+        surname_of_a_child(&mut r, 0, &mut rng);
+        let elder = r.people.len() - 1;
+        r.people[elder].family = "Oldname".into();
+        r.people[elder].father = Some(3);
+        assert_ne!(surname_of_a_child(&mut r, 0, &mut rng), "Oldname");
+        r.people.truncate(elder + 1);
+        r.people[elder].father = Some(1);
+        r.people[elder].folk = Folk::Dwarf;
+        assert_ne!(surname_of_a_child(&mut r, 0, &mut rng), "Oldname");
+    }
+
+    #[test]
+    fn a_surname_that_does_not_split_or_is_of_another_tongue_is_passed_whole() {
+        for (folk, odd) in [(Folk::Men, "Oldname"), (Folk::Dwarf, "Brakgald")] {
+            let mut r = surnamed_couples(300);
+            let mut rng = Rng::new(3);
+            for mother in (0..600).step_by(2) {
+                r.people[mother + 1].folk = folk;
+                r.people[mother + 1].family = odd.into();
+                let name = surname_of_a_child(&mut r, mother as PersonId, &mut rng);
+                assert!(name == "Silverberg" || name == odd, "{folk:?} {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn founders_of_a_tongue_each_have_their_own_surname() {
+        let folk = [Folk::Men, Folk::Elf, Folk::Dwarf, Folk::Orc];
+        let towns: Vec<_> = folk.map(|f| (f, Allegiance::Independent)).to_vec();
+        let (r, _) = Register::genesis(5, &towns);
+        let names: std::collections::HashSet<_> = r.people.iter().map(|p| &p.family).collect();
+        assert_eq!(names.len(), r.people.len());
+        let full = vec![(Folk::BoarWildblood, Allegiance::Independent); 12];
+        let (r, _) = Register::genesis(5, &full);
+        let names: std::collections::HashSet<_> = r.people.iter().map(|p| &p.family).collect();
+        assert!(r.people.len() > names::families(Tongue::Boar).len());
+        assert_eq!(names.len(), names::families(Tongue::Boar).len());
+    }
+
     #[test]
     fn names_follow_the_sex_rules() {
         let r = reg();
@@ -2536,12 +2715,16 @@ mod tests {
             assert!(p.given.is_ascii() && p.family.is_ascii());
             let last = p.given.chars().last().unwrap();
             assert_eq!("aeiou".contains(last), p.sex == Sex::Female, "{}", p.given);
+            // A child has a parent's surname, or, where both parents' surnames
+            // split in one tongue, a hybrid or a new one of that tongue.
             if let Some(f) = p.father {
-                let m = p.mother.unwrap();
-                assert!(
-                    [r.get(f).family.as_str(), r.get(m).family.as_str()]
-                        .contains(&p.family.as_str())
-                );
+                let (m, f) = (r.get(p.mother.unwrap()), r.get(f));
+                if p.family != m.family && p.family != f.family {
+                    let tongue = p.folk.tongue();
+                    for name in [&p.family, &m.family, &f.family] {
+                        assert!(names::splits(tongue, name), "{name} of {}", p.name());
+                    }
+                }
             }
         }
     }
@@ -2569,7 +2752,7 @@ mod tests {
             if r.get(m).family != r.get(f).family {
                 if p.family == r.get(m).family {
                     from_mother += 1;
-                } else {
+                } else if p.family == r.get(f).family {
                     from_father += 1;
                 }
             }

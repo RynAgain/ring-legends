@@ -436,7 +436,7 @@ mod tests {
         ]
     }
 
-    const GOLDEN_MINDS: u64 = 10201678207403905982;
+    const GOLDEN_MINDS: u64 = 13055116864254457851;
 
     fn luck_digest(l: &Luck) -> (Vec<i32>, Vec<i32>, [Option<usize>; 2]) {
         (l.attributes.to_vec(), l.facets.to_vec(), l.likes)

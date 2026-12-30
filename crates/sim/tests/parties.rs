@@ -178,12 +178,12 @@ fn friendly_towns_send_families_who_walk_in_from_their_side() {
                 accept: true,
             });
         }
-        if let Some(Event::MigrantsArrived { at, count, from: f }) = world
+        // A nearer town's families may set out later and walk in first.
+        if let Some(Event::MigrantsArrived { at, count, .. }) = world
             .events()
             .iter()
-            .find(|e| matches!(e, Event::MigrantsArrived { .. }))
+            .find(|e| matches!(e, Event::MigrantsArrived { from: f, .. } if *f == from))
         {
-            assert_eq!(*f, from);
             assert_eq!(usize::from(*count), members.len());
             arrived = Some((*at, world.tick()));
             break;

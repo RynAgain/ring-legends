@@ -23,6 +23,10 @@ const HEADS: &[Root] = &[
     r("aelu", "light"),
     r("sinae", "mist"),
     r("imae", "memory"),
+    r("thiri", "frost"),
+    r("vaela", "sea"),
+    r("liora", "sun"),
+    r("cyre", "cloud"),
 ];
 
 pub(super) static LANG: Lang = Lang {
@@ -54,6 +58,16 @@ pub(super) static LANG: Lang = Lang {
         r("mirae", "bough"),
         r("ossel", "hill"),
         r("ethys", "ford"),
+        r("aelith", "meadow"),
+        r("oriel", "garden"),
+        r("anae", "shore"),
+        r("ellon", "glade"),
+        r("irien", "tower"),
+        r("uleth", "bank"),
+        r("amaris", "hearth"),
+        r("ilune", "stone"),
+        r("ovae", "wing"),
+        r("ydris", "crest"),
     ],
     place: &[
         r("vinae", "grove"),

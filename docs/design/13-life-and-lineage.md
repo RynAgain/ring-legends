@@ -51,6 +51,7 @@ The same rule holds in the lineage pass: early deaths only take adults.
 - Pregnancy lasts three seasons. Close to the end the mother works less.
 - A baby is born beside the mother, named, added to the register with both parents, and starts as a citizen in the baby stage.
 - No close kin pair: parents, children, siblings, grandparents and first cousins are looked up in the register.
+- A child's surname is chosen by the same rule in worldgen and in the colony: one parent's, or for some couples of one tongue a hybrid or a new one (see 12, Surnames). The choice depends only on the couple, and an elder sibling's surname stands, so full siblings match. An elf man's ear child keeps his surname.
 
 ## The lineage pass at worldgen
 

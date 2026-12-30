@@ -312,7 +312,7 @@ mod tests {
         }
         assert_eq!(
             out,
-            "Fine Year 102: Thornheim dug into the cavern of Soggy Trough the Wyrm and let\nPlain Year 140: Bernlinde Thornsmith of Thornheim became ruler of the Realm of\nFine Year 226: Ansgar Weissfield of Thornheim became ruler of the Realm of St\nFine Year 42: Ulflinde Weissford of Thornheim became ruler of the Realm of St\nGood Year 217: Wiltrude Bruckford of Thornheim died at the age of 194, the lo\n"
+            "Fine Year 39: Wolflinde Thornwright of Elmheim became ruler of the Realm of H\nPlain Year 0: The town of Ironheim was founded by Gundwulf Wolfstead of Elmhei\nFine Year 45: Siegberta Ashwald of Elmheim died at the age of 79, the longest\nFine Year 0: The town of Wolfford was founded by Rodtrude Grauberg of Elmheim\nGood Year 6: The colony was founded by 9 settlers at region 3, 4.\n"
         );
     }
 
