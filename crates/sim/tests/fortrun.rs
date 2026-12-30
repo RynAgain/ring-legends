@@ -35,7 +35,13 @@ fn targets(w: &World) -> Vec<(Pos, String)> {
 fn a_phase_button_waits_for_the_one_before() {
     let mut w = ground();
     assert_eq!(w.fort_phase_blocked(0), None);
-    assert!(w.fort_phase_blocked(1).unwrap().contains("first"));
+    assert_eq!(
+        w.fort_phase_blocked(1).unwrap(),
+        format!("Place {} first", sim::fortplan::names()[0])
+    );
+    let phases = sim::fortplan::names().len();
+    assert!(w.fort_phase_blocked(phases - 1).unwrap().contains("first"));
+    assert!(w.fort_phase_blocked(phases).unwrap().contains("no such"));
     assert!(w.fort_phase_blocked(9).unwrap().contains("no such"));
     w.submit(Command::PlaceFortPhase { phase: 1 });
     w.step();

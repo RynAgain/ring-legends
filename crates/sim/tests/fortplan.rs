@@ -99,6 +99,13 @@ fn stone_is_dug_in_the_band_and_beds_reach_250() {
 }
 
 #[test]
+fn the_kept_names_are_the_plans_own_and_are_worked_out_once() {
+    let plan: Vec<_> = fortplan::plan().iter().map(|p| p.name).collect();
+    assert_eq!(fortplan::names(), plan);
+    assert!(std::ptr::eq(fortplan::names(), fortplan::names()));
+}
+
+#[test]
 fn guilds_cover_every_labor_but_hauling() {
     let plan = fortplan::plan();
     let halls = plan[4]

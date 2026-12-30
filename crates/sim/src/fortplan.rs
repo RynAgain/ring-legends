@@ -18,6 +18,7 @@
 //! builder with its own slots.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::OnceLock;
 
 use crate::{
     Area, Cell, Command, DigKind, Furniture, MechKind, Pos, Stamp, WorkshopKind, ZoneKind,
@@ -1012,6 +1013,13 @@ pub fn plan() -> Vec<Phase> {
         full(),
         bedrooms(),
     ]
+}
+
+/// The phases' names in order. Kept, as the Fort plan buttons ask for them
+/// every frame and [`plan`] draws the whole fort.
+pub fn names() -> &'static [&'static str] {
+    static NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| plan().iter().map(|p| p.name).collect())
 }
 
 /// The longest walk, in tiles with a level change a tile, from any bed in

@@ -33,7 +33,7 @@ exclude_re = [
     # seekers_fall seed: att << 8 has no bits in the low byte, and realm ids stay below 256 (one per town and warren), so | and ^ of the two agree; past that they would only pick another seed; & is caught.
     "deeds.rs:745:29: replace \\| with \\^ ",
     # longest_bed_walk: at.2 >= 0 vs > 0 only differs on the surface level, where the plan digs only the yard flatten ring; no bed or dining tile lies there and no stair tile reaches it, so no walk changes.
-    "fortplan.rs:1027:21: replace >= with > ",
+    "fortplan.rs:1035:21: replace >= with > ",
     # top_meal filter: the rank is only where the food search may stop. Whatever piles it counts, a wrong rank only makes the search stop earlier or walk on, and it keeps the first pile of the lowest rank it meets either way.
     "needs.rs:319:.*",
     # guests_visit_halls roll and learn_from_guild_book lesson seeds: salt mixed with the tick, or with the reader and book; | and & of them are only other fair streams, nothing depends on which.
@@ -49,7 +49,7 @@ exclude_re = [
     "world.rs:3339:47: replace \\| with \\^ ",
     "world.rs:3339:72: replace \\| with \\^ ",
     # Deep ballistas hall: COLS[0] is 3, so COLS[0] - 2 and COLS[0] / 2 are both 1.
-    "fortplan.rs:944:27: replace - with / ",
+    "fortplan.rs:945:27: replace - with / ",
     # Stamp turns have at most two boxes (w by h and h by w), so `!=` only
     # swaps which index each class shares; the taken-tile memo is unchanged.
     'layout\.rs:190:46: replace == with != in fill',

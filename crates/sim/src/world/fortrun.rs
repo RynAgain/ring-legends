@@ -369,8 +369,8 @@ impl World {
 
     /// Why phase `phase` cannot be placed now, or `None` when it can.
     pub fn fort_phase_blocked(&self, phase: usize) -> Option<String> {
-        let n = fortplan::plan().len();
-        if phase >= n {
+        let names = fortplan::names();
+        if phase >= names.len() {
             return Some("There is no such phase".to_string());
         }
         let placed = self.fort.placed();
@@ -381,8 +381,7 @@ impl World {
             return Some("Already placed".to_string());
         }
         if phase > placed {
-            let names = fortplan::plan();
-            return Some(format!("Place {} first", names[placed].name));
+            return Some(format!("Place {} first", names[placed]));
         }
         None
     }
