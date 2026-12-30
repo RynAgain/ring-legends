@@ -11,7 +11,7 @@ exclude_re = [
     "haul.rs:595:30",
     "haul.rs:619:26",
     # open_jobs_workable_from: lift > 0 vs >= 0 only differs at lift 0, where open_jobs_above's level loop (1..=0) is empty.
-    "world.rs:3459:13",
+    "world.rs:3462:13",
     # answer_strange: n > 0 vs >= 0 on trade_stock counts, which never lists a material with nothing free.
     "artifacts.rs:409:33",
     # tool_work: open_jobs() > 0 vs >= 0 is a fast path for the any(open) scan beside it; the count is the number of open jobs.
@@ -44,10 +44,10 @@ exclude_re = [
     # World::step with (): nothing moves, so every test that runs the world to a tick or an outcome loops forever and times out instead of failing.
     "replace World::step with \\(\\)",
     # state_hash engine word: facing, hold_fire, loaded, ammo and reload sit in bits that never overlap (8, 16, 17, 18..26, 32), so | and ^ of them agree; & and >> are caught.
-    "world.rs:3206:21: replace \\| with \\^ ",
+    "world.rs:3209:21: replace \\| with \\^ ",
     # state_hash crew word: carrying (bit 0), idle (8..24) and role (40) never overlap, so | and ^ of them agree; & and >> are caught.
-    "world.rs:3336:47: replace \\| with \\^ ",
-    "world.rs:3336:72: replace \\| with \\^ ",
+    "world.rs:3339:47: replace \\| with \\^ ",
+    "world.rs:3339:72: replace \\| with \\^ ",
     # Deep ballistas hall: COLS[0] is 3, so COLS[0] - 2 and COLS[0] / 2 are both 1.
     "fortplan.rs:944:27: replace - with / ",
     # Stamp turns have at most two boxes (w by h and h by w), so `!=` only
