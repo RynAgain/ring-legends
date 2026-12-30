@@ -466,6 +466,31 @@ impl World {
         for cid in barrel_fetchers {
             self.drop_craft(cid);
         }
+        // Moving the item frees it, so a claim left standing lets a second
+        // citizen take it too.
+        let lies_here = |i: ItemId| self.items.get(i).is_some_and(|i| i.at == p);
+        let tool_fetchers: Vec<CitizenId> = self
+            .citizens
+            .iter()
+            .filter(|(_, c)| c.tool.is_some_and(|t| !t.held && lies_here(t.item)))
+            .map(|(id, _)| id)
+            .collect();
+        let loaders: Vec<CitizenId> = self
+            .citizens
+            .iter()
+            .filter(|(_, c)| {
+                c.crew
+                    .is_some_and(|k| !k.carrying && k.item.is_some_and(lies_here))
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for cid in tool_fetchers {
+            self.drop_tool(cid);
+            self.citizens.get_mut(cid).expect("live").path.clear();
+        }
+        for cid in loaders {
+            self.drop_crew(cid);
+        }
         for item in self.item_at.remove(&p).unwrap_or_default() {
             self.place_item(item, to);
         }
@@ -1035,6 +1060,63 @@ mod tests {
         assert!(has(&w, elsewhere));
         assert!(has(&w, carrying_here));
         assert!(has(&w, carrying_away));
+    }
+
+    // Seed 9 on the fort plan: the floor under an axe was dug out while one
+    // citizen walked to it. A second then claimed it too, and lifted it after
+    // the first had it in hand.
+    #[test]
+    fn displacing_an_item_ends_tool_and_load_fetches_for_it() {
+        use crate::world::{Crew, CrewRole, Tool};
+        let mut w = hall();
+        let p = at(10, 5);
+        let tool = |w: &mut World, x: i32, from: Pos, held: bool| {
+            let c = citizen(w, x, 1);
+            let item = w.make_item(from, ItemKind::Axe, material::STONE, 0, None);
+            w.claim_item(item, c);
+            if held {
+                w.lift_item(item);
+            }
+            let citizen = w.citizens.get_mut(c).expect("live");
+            citizen.tool = Some(Tool { item, held });
+            citizen.path = vec![from];
+            c
+        };
+        let load = |w: &mut World, x: i32, from: Pos, carrying: bool| {
+            let c = citizen(w, x, 1);
+            let item = w.make_item(from, ItemKind::Sword, material::STONE, 0, None);
+            w.claim_item(item, c);
+            if carrying {
+                w.lift_item(item);
+            }
+            w.citizens.get_mut(c).expect("live").crew = Some(Crew {
+                role: CrewRole::Operator,
+                engine: at(30, 5),
+                from,
+                carrying,
+                item: Some(item),
+                idle: 0,
+            });
+            c
+        };
+        let fetching = tool(&mut w, 1, p, false);
+        let elsewhere = tool(&mut w, 2, at(12, 5), false);
+        let in_hand = tool(&mut w, 3, p, true);
+        let loading = load(&mut w, 4, p, false);
+        let loading_elsewhere = load(&mut w, 5, at(12, 5), false);
+        assert_eq!(w.items_consistent(), Ok(()));
+        // Added after the check, which reads a carried load as still lying.
+        let hauling = load(&mut w, 6, p, true);
+        w.displace_items(p, at(11, 5));
+        let c = |id| w.citizens.get(id).expect("live");
+        assert!(c(fetching).tool.is_none() && c(fetching).path.is_empty());
+        assert!(c(elsewhere).tool.is_some());
+        assert!(c(in_hand).tool.is_some());
+        assert!(c(loading).crew.is_none());
+        assert!(c(loading_elsewhere).crew.is_some());
+        assert!(c(hauling).crew.is_some());
+        w.drop_crew(hauling);
+        assert_eq!(w.items_consistent(), Ok(()));
     }
 
     #[test]
