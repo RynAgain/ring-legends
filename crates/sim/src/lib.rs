@@ -78,7 +78,8 @@ pub use lore::{
     Arrival, Artifact, Cause, Feat, Goal, GoalKind, Grudge, Holder, Library, Lore, Ruin, War, Work,
 };
 pub use magic::{
-    Limiter, MAX_POWER, Magic, TRAITS, TraitDef, TraitEffect, TraitId, material_tier, skill_tier,
+    Limiter, MAX_POWER, Magic, TRAITS, TraitDef, TraitEffect, TraitId, arcane_tier, craft_tier,
+    material_tier,
 };
 pub use map::{CHUNK, Map};
 pub use mind::{Attribute, Facet, Mind, TASTES};

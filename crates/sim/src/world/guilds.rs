@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Level at which a citizen counts as skilled for a guild.
-pub const SKILLED_LEVEL: u8 = 5;
+pub const SKILLED_LEVEL: u8 = 7;
 /// Skilled citizens a labor needs before its guild forms.
 pub const FORM_MEMBERS: usize = 5;
 /// A guild with fewer members than this falls apart.
@@ -34,7 +34,7 @@ pub const HALL_FAILED_MOOD: i32 = -3;
 /// Days a guild waits after a failed demand before it asks again.
 const REST_DAYS: u64 = 40;
 /// A book a guest leaves never lifts a skill past this level.
-pub const BOOK_LEVEL_CAP: u8 = 10;
+pub const BOOK_LEVEL_CAP: u8 = 12;
 /// A book lifts a skill by 1 up to this many levels.
 pub const BOOK_MAX_GAIN: i32 = 3;
 /// A stay with a guild's hall to visit leaves a book one time in this
@@ -751,18 +751,18 @@ mod tests {
     }
 
     #[test]
-    fn a_guild_book_never_lifts_past_level_ten_whatever_the_guest_knows() {
+    fn a_guild_book_never_lifts_past_level_twelve_whatever_the_guest_knows() {
         let (mut w, ..) = guest();
         for i in 0..30 {
-            let id = reader(&mut w, i, 9);
+            let id = reader(&mut w, i, 11);
             let book = lesson(&mut w, 0, 20);
             w.learn_from_guild_book(id, book);
-            assert_eq!(level(&w, id, 0), 10);
+            assert_eq!(level(&w, id, 0), 12);
         }
-        let id = reader(&mut w, 30, 10);
+        let id = reader(&mut w, 30, 12);
         let book = lesson(&mut w, 0, 20);
         w.learn_from_guild_book(id, book);
-        assert_eq!(level(&w, id, 0), 10);
+        assert_eq!(level(&w, id, 0), 12);
         let id = reader(&mut w, 31, 14);
         w.learn_from_guild_book(id, book);
         assert_eq!(level(&w, id, 0), 14);

@@ -21,8 +21,21 @@ pub fn material_tier(material: MaterialId) -> u8 {
     }
 }
 
-/// A skill level as a tier: 1-4 is 1, 5-9 is 2, 10-14 is 3, 15 and up is 4.
-pub fn skill_tier(level: u8) -> u8 {
+/// A craft skill level as a tier: 1-6 is 1, 7-11 is 2, 12-15 is 3, 16 and up
+/// is 4.
+pub fn craft_tier(level: u8) -> u8 {
+    match level {
+        0 => 0,
+        1..7 => 1,
+        7..12 => 2,
+        12..16 => 3,
+        _ => 4,
+    }
+}
+
+/// An arcane skill level as a tier: 1-4 is 1, 5-9 is 2, 10-14 is 3, 15 and up
+/// is 4.
+pub fn arcane_tier(level: u8) -> u8 {
     match level {
         0 => 0,
         1..5 => 1,
@@ -151,8 +164,8 @@ impl Magic {
     pub fn forge(material: MaterialId, craft: u8, arcane: u8, seed: u64) -> Magic {
         let tiers = [
             material_tier(material),
-            skill_tier(craft),
-            skill_tier(arcane),
+            craft_tier(craft),
+            arcane_tier(arcane),
         ];
         Magic::from_tiers(tiers, seed)
     }

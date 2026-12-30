@@ -7,7 +7,7 @@ const APTITUDE_SALT: u64 = 0x3c6e_f372_fe94_f82b;
 /// One person in this many has aptitude.
 pub const APTITUDE_ONE_IN: u64 = 30;
 /// The foundation skill level every school asks for.
-pub const FOUNDATION_LEVEL: u8 = 8;
+pub const FOUNDATION_LEVEL: u8 = 10;
 
 /// A school's def id, an index into [`SCHOOLS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

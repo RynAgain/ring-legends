@@ -6,11 +6,13 @@ use std::fmt;
 
 use crate::{Atlas, World};
 
-const MAGIC: &[u8; 4] = b"RLSV";
+pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// Bump whenever a saved type changes shape, so old saves are refused
 /// instead of misread.
-pub const SAVE_VERSION: u32 = 74;
-const HEADER: usize = MAGIC.len() + 4;
+pub const SAVE_VERSION: u32 = 75;
+/// Laid out as today, but its labor experience counts on the old curve.
+pub(crate) const OLD_CURVE_VERSION: u32 = 74;
+pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
 
@@ -51,7 +53,7 @@ impl World {
             return Err(LoadError::NotASave);
         }
         let version = u32::from_le_bytes(bytes[MAGIC.len()..HEADER].try_into().unwrap());
-        if version != SAVE_VERSION {
+        if version != SAVE_VERSION && version != OLD_CURVE_VERSION {
             return Err(LoadError::Version(version));
         }
         let (mut world, rest): (World, _) = postcard::take_from_bytes(&bytes[HEADER..])
@@ -61,6 +63,9 @@ impl World {
         }
         world.rebuild_scratch();
         world.drop_hauler_guild();
+        if version == OLD_CURVE_VERSION {
+            world.rescale_labor_experience();
+        }
         world
             .check_invariants()
             .map_err(|v| LoadError::Corrupt(v.to_string()))?;

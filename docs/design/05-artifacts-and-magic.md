@@ -18,7 +18,7 @@ A citizen needs all three:
 | Requirement | Detail |
 |---|---|
 | Aptitude | A rare trait (about 1 in 30 people), visible on the citizen sheet. Without it, nobody can cast, at any skill |
-| Foundation skill | Each school requires a base skill at a threshold, e.g. Embers needs Smithing 8, Wardings needs Masonry or Scholarship 8 |
+| Foundation skill | Each school requires a base skill at a threshold, e.g. Embers needs Smithing 10, Wardings needs Masonry or Scholarship 10 |
 | Source of knowledge | A teacher who knows the spell, or an arcane book in a language the reader knows (see 04) |
 
 Reading is slow, and teaching is slower but has no risk of drift. Arcane skill rises with practice, like any other skill.
@@ -97,7 +97,7 @@ An artifact keeps its own event history: wielders, battles, named kills, theft, 
 
 ### Strange moods
 
-A master craftsman may fall into a strange mood and ask for material. Any work can be made of anything: stone, metal, gem, wood, cloth or hide, never food, seed or ore. The colony gives the most valuable free material (mythril before gold before tin before stone, by the goods value table), and the work is made of that exact material, so its value and magic ceiling follow it. The maker's skill sets its quality: a master of the top tier (skill 15) makes a masterwork, one below it superior work, and the quality also sets its value and magic. With nothing free the mood passes after six days.
+A master craftsman may fall into a strange mood and ask for material. Any work can be made of anything: stone, metal, gem, wood, cloth or hide, never food, seed or ore. The colony gives the most valuable free material (mythril before gold before tin before stone, by the goods value table), and the work is made of that exact material, so its value and magic ceiling follow it. The maker's skill sets its quality: a master of the top tier (skill 16) makes a masterwork, one below it superior work, and the quality also sets its value and magic. With nothing free the mood passes after six days.
 
 ### Identification
 

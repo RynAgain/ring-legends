@@ -1,9 +1,10 @@
 //! Skills: one per labor, level 0 to 20, learned by doing that labor's
 //! work. A citizen keeps their skills for life.
 //!
-//! Every tick of work earns one point of experience. Going from level n
-//! to n+1 costs 40 * (n+1) points, so level 1 takes 40 and level 20 takes
-//! 8,400 in all (about 420 digs of 20 ticks).
+//! Every tick of work earns one point of experience. At a labor, going from
+//! level n to n+1 costs about 10/3 * (n+1)^2 points: level 10 takes 1,281 in
+//! all (a year or so of steady work) and level 20 takes 9,562. Fighting and
+//! arcane earn far less, so they cost 40 * (n+1) instead.
 //!
 //! Work takes `base * slow / (100 + 3 * level)` ticks, rounded up and at
 //! least 1, where `slow` is 100 for anyone under old age (70 for men). So level 10 works
@@ -18,7 +19,7 @@ use crate::{Folk, Labors, PersonId, Rng};
 pub const MAX_LEVEL: u8 = 20;
 /// Levels The One lifts the wearer's best skill, up to [`MAX_LEVEL`].
 pub const RING_BOOST: u8 = 5;
-const EXPERIENCE_STEP: u16 = 40;
+const STUDY_STEP: u16 = 40;
 /// Skills from the years: a person gets one level per two years past 10.
 pub(crate) const LEARNING_AGE: i32 = 10;
 const SKILLED_LABORS: usize = 3;
@@ -37,6 +38,17 @@ pub const LABORS: [Labors; 11] = [
     Labors::SMITHING,
     Labors::MEDICINE,
 ];
+
+/// Experience from `level` to the next at a labor.
+fn labor_step(level: u8) -> u16 {
+    let next = u16::from(level) + 1;
+    10 * next * next / 3
+}
+
+/// Experience from `level` to the next at fighting and arcane.
+fn study_step(level: u8) -> u16 {
+    STUDY_STEP * (u16::from(level) + 1)
+}
 
 /// Which of the labor slots `labor` is (the position in [`LABORS`]).
 pub fn labor_index(labor: Labors) -> usize {
@@ -165,9 +177,19 @@ impl Skills {
             return;
         }
         self.xp[i] += 1;
-        if self.xp[i] >= EXPERIENCE_STEP * (u16::from(self.level[i]) + 1) {
+        if self.xp[i] >= labor_step(self.level[i]) {
             self.xp[i] = 0;
             self.level[i] += 1;
+        }
+    }
+
+    /// Carries labor experience saved on the old curve, the one fighting and
+    /// arcane still use, over to the new one: levels stay, and each labor
+    /// keeps the same share of the way to its next.
+    pub(crate) fn rescale_labor_experience(&mut self) {
+        for (xp, &level) in self.xp.iter_mut().zip(&self.level) {
+            let kept = u32::from(*xp) * u32::from(labor_step(level));
+            *xp = (kept / u32::from(study_step(level))) as u16;
         }
     }
 
@@ -215,7 +237,7 @@ impl Skills {
             return;
         }
         self.fighting_xp += 1;
-        if self.fighting_xp >= EXPERIENCE_STEP * (u16::from(self.fighting) + 1) {
+        if self.fighting_xp >= study_step(self.fighting) {
             self.fighting_xp = 0;
             self.fighting += 1;
         }
@@ -232,7 +254,7 @@ impl Skills {
             return;
         }
         self.arcane_xp += 1;
-        if self.arcane_xp >= EXPERIENCE_STEP * (u16::from(self.arcane) + 1) {
+        if self.arcane_xp >= study_step(self.arcane) {
             self.arcane_xp = 0;
             self.arcane += 1;
         }
@@ -317,6 +339,100 @@ pub fn trade(labor: Labors) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Points of work until `level` rises, from none at it.
+    fn points_to_rise(level: u8, practice: fn(&mut Skills), read: fn(&Skills) -> u8) -> u32 {
+        let mut s = Skills {
+            level: [level; 11],
+            fighting: level,
+            arcane: level,
+            ..Skills::default()
+        };
+        let mut points = 0;
+        while read(&s) == level {
+            practice(&mut s);
+            points += 1;
+        }
+        points
+    }
+
+    fn mine(s: &mut Skills) {
+        s.practice(Labors::MINING);
+    }
+
+    fn mining(s: &Skills) -> u8 {
+        s.level[0]
+    }
+
+    #[test]
+    fn a_labor_level_costs_ten_thirds_of_the_square_of_the_next() {
+        let mut total = 0;
+        for level in 0..MAX_LEVEL {
+            let next = u32::from(level) + 1;
+            let points = points_to_rise(level, mine, mining);
+            assert_eq!(points, 10 * next * next / 3, "level {level}");
+            total += points;
+            let want = match level + 1 {
+                5 => 182,
+                10 => 1_281,
+                15 => 4_130,
+                20 => 9_562,
+                _ => continue,
+            };
+            assert_eq!(total, want, "to level {next}");
+        }
+    }
+
+    #[test]
+    fn fighting_and_arcane_keep_the_straight_line() {
+        for level in 0..MAX_LEVEL {
+            let want = 40 * (u32::from(level) + 1);
+            let fought = points_to_rise(level, Skills::practice_fighting, |s| s.fighting);
+            let studied = points_to_rise(level, |s| s.practice_arcane(true), |s| s.arcane);
+            assert_eq!((fought, studied), (want, want), "level {level}");
+        }
+    }
+
+    #[test]
+    fn old_experience_carries_over_with_no_level_gained_or_lost() {
+        for level in [0u8, 1, 4, 8, 11, 12, 15, 19] {
+            let old = study_step(level);
+            for had in [0, 1, old / 4, old / 2, old - 1] {
+                let mut s = Skills {
+                    level: [level; 11],
+                    xp: [had; 11],
+                    ..Skills::default()
+                };
+                (s.fighting, s.fighting_xp) = (level, had);
+                (s.arcane, s.arcane_xp) = (level, had);
+                s.rescale_labor_experience();
+                assert_eq!((s.level, s.fighting, s.arcane), ([level; 11], level, level));
+                assert_eq!((s.fighting_xp, s.arcane_xp), (had, had));
+                let step = labor_step(level);
+                assert!(s.xp.iter().all(|&xp| xp < step), "{level} {had}");
+                let share = |xp: u16, of: u16| f64::from(xp) / f64::from(of);
+                let drift = share(had, old) - share(s.xp[0], step);
+                assert!(
+                    (0.0..1.0 / f64::from(step)).contains(&drift),
+                    "{level} {had}"
+                );
+                mine(&mut s);
+                let rose = u8::from(s.xp[0] == 0);
+                assert_eq!(s.level[0], level + rose);
+                assert!(rose == 0 || had == old - 1 || step < 8, "{level} {had}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_maxed_labor_has_nothing_to_carry_over() {
+        let mut s = Skills {
+            level: [MAX_LEVEL; 11],
+            ..Skills::default()
+        };
+        s.rescale_labor_experience();
+        assert_eq!((s.level, s.xp), ([MAX_LEVEL; 11], [0; 11]));
+    }
 
     fn skilled() -> Skills {
         let mut s = Skills::default();

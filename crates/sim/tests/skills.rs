@@ -92,18 +92,14 @@ fn work_gets_quicker_with_level_and_slower_for_elders() {
 #[test]
 fn practice_levels_up_at_a_rising_cost_and_stops_at_the_top() {
     let mut s = Skills::default();
-    for _ in 0..39 {
+    for (level, cost) in [3, 13, 30, 53, 83].into_iter().enumerate() {
+        for _ in 1..cost {
+            s.practice(Labors::FARMING);
+        }
+        assert_eq!(s.level(Labors::FARMING), level as u8);
         s.practice(Labors::FARMING);
+        assert_eq!(s.level(Labors::FARMING), level as u8 + 1);
     }
-    assert_eq!(s.level(Labors::FARMING), 0);
-    s.practice(Labors::FARMING);
-    assert_eq!(s.level(Labors::FARMING), 1);
-    for _ in 0..79 {
-        s.practice(Labors::FARMING);
-    }
-    assert_eq!(s.level(Labors::FARMING), 1);
-    s.practice(Labors::FARMING);
-    assert_eq!(s.level(Labors::FARMING), 2);
     assert_eq!(s.level(Labors::MINING), 0);
     for _ in 0..60_000 {
         s.practice(Labors::FARMING);
@@ -178,15 +174,17 @@ fn a_skilled_miner_digs_sooner_by_the_work_ticks_and_practice_teaches() {
     let fast = ticks_to_dig(&mut skilled);
     let saved = u64::from(DIG_TICKS - work_ticks(DIG_TICKS, level, Some((folk, age))));
     assert!(saved > 0);
-    assert_eq!(slow - fast, saved);
+    // The novice reaches Miner 2 on the 16th point, so it digs a tick under
+    // the full time.
+    assert_eq!(slow - fast, saved - 1);
     let learned = |w: &World| w.citizens().iter().next().unwrap().1.skills;
     let mined = |w: &World| learned(w).level(Labors::MINING);
-    assert_eq!(mined(&plain), 0);
-    let mut twenty = Skills::default();
-    for _ in 0..DIG_TICKS {
-        twenty.practice(Labors::MINING);
+    assert_eq!(mined(&plain), 2);
+    let mut by_hand = Skills::default();
+    for _ in 0..DIG_TICKS - 1 {
+        by_hand.practice(Labors::MINING);
     }
-    assert_eq!(learned(&plain), twenty);
+    assert_eq!(learned(&plain), by_hand);
     assert_eq!(mined(&skilled), level);
 }
 
@@ -205,8 +203,8 @@ fn many_digs_raise_the_level() {
     let c = w.citizens().iter().next().unwrap().1;
     assert_eq!(
         c.skills.level(Labors::MINING),
-        2,
-        "200 points buy 40 then 80"
+        5,
+        "200 points buy 3, 13, 30, 53 and 83"
     );
     assert_eq!(c.skills.level(Labors::FARMING), 0);
 }
@@ -232,10 +230,10 @@ fn elders_slow_by_age_and_trades_have_names() {
     assert_eq!(trade(Labors::FARMING), "Farmer");
     let mut s = Skills::default();
     assert!(s.best(3).is_empty());
-    for _ in 0..40 {
+    for _ in 0..3 {
         s.practice(Labors::FARMING);
     }
-    for _ in 0..200 {
+    for _ in 0..16 {
         s.practice(Labors::MINING);
     }
     assert_eq!(s.best(3), vec![(Labors::MINING, 2), (Labors::FARMING, 1)]);
@@ -326,11 +324,12 @@ fn a_skilled_crafter_makes_better_things() {
     let id = crafter(&surface());
     // Quality is rolled from the tick and the bench, so one bench's 100
     // chairs swing with any change to when work finishes; four benches
-    // average that out.
+    // average that out. The plain maker learns fast enough to close part of
+    // the gap within its hundred.
     let shops = [(8, 8), (9, 8), (8, 9), (9, 9)].map(|(x, y)| Pos::new(x, y, Z));
     let plain: usize = shops.iter().map(|&s| chair_quality(None, s)).sum();
     let skilled: usize = shops.iter().map(|&s| chair_quality(Some(id), s)).sum();
-    assert!(skilled > plain + 60, "{skilled} vs {plain}");
+    assert!(skilled > plain + 20, "{skilled} vs {plain}");
 }
 
 #[test]

@@ -444,6 +444,9 @@ mod tests {
     fn cutting_takes_the_ticks_then_leaves_the_record() {
         let mut w = lived_in();
         let c = crafter(&mut w, 10, 15);
+        // No level may arrive mid-cut and shorten the job measured below.
+        let skills = &mut w.citizens.get_mut(c).unwrap().skills;
+        skills.teach(Labors::CRAFTING, 10, 10);
         order(&mut w, at(10, 16));
         w.assign_engraves();
         let job = w.citizens.get(c).unwrap().engrave.unwrap();
@@ -460,7 +463,10 @@ mod tests {
         assert!(w.citizens.get(c).unwrap().engrave.is_none());
         assert!(w.engrave_marks().is_empty());
         assert!(w.engraving(at(10, 16)).is_some());
-        assert!(w.citizens.get(c).unwrap().skills.level(Labors::CRAFTING) < 2);
+        assert_eq!(
+            w.citizens.get(c).unwrap().skills.level(Labors::CRAFTING),
+            10
+        );
     }
 
     #[test]

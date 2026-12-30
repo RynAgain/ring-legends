@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::mood::ThoughtKind;
 use super::{CitizenId, Item, ItemId, ItemKind, Quality, World};
 use crate::lore::{Arrival, Artifact, Feat, Holder, Work};
-use crate::magic::{MAX_POWER, material_tier, skill_tier};
+use crate::magic::{MAX_POWER, craft_tier, material_tier};
 use crate::{
     ArtifactAct, DAY_TICKS, Event, Happened, Labors, LifeStage, Magic, MaterialId, PersonId, Pos,
     Rng, YEAR_TICKS, material, unit_value,
@@ -38,7 +38,7 @@ const FEATS_PER_TIER: u8 = 2;
 /// The tier of legend an artifact starts at.
 pub const LEGEND_START: u8 = 2;
 /// Skill level at which a craftsman can fall into a strange mood.
-const INSPIRE_LEVEL: u8 = 10;
+const INSPIRE_LEVEL: u8 = 12;
 /// One craftsman in this many, on a day, falls into the mood.
 const INSPIRE_ONE_IN: u64 = 60;
 /// Ticks a strange mood waits for its material.
@@ -77,7 +77,7 @@ fn mood_takes(m: MaterialId) -> bool {
 /// How well a master of `level` makes a strange mood's work: the best
 /// masters make masterworks, the rest superior work.
 pub fn mood_quality(level: u8) -> Quality {
-    if skill_tier(level) >= 4 {
+    if craft_tier(level) >= 4 {
         Quality::Masterwork
     } else {
         Quality::Superior
@@ -461,7 +461,7 @@ impl World {
         });
         let artifact = (lore.artifacts.len() - 1) as u16;
         let (kind, _) = item_of(strange.work);
-        let tier = skill_tier(level);
+        let tier = craft_tier(level);
         let magic = Magic::from_tiers(
             [material_tier(material), tier, tier],
             u64::from(artifact) ^ MAKE_SALT,

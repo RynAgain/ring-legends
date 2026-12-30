@@ -158,7 +158,7 @@ fn every_block_stops_a_cast_and_changes_nothing() {
         CastBlock::Foundation {
             best: Labors::SMITHING,
             have: 0,
-            need: 8,
+            need: 10,
         },
     );
 }
@@ -909,7 +909,7 @@ fn the_ring_state_is_in_the_hash() {
 // ---- magic items -----------------------------------------------------------
 
 mod magic_items {
-    use crate::magic::{Limiter, MAX_POWER, Magic, TRAITS, material_tier, skill_tier};
+    use crate::magic::{Limiter, MAX_POWER, Magic, TRAITS, arcane_tier, craft_tier, material_tier};
     use crate::{EMBERS, material as m};
 
     #[test]
@@ -934,20 +934,26 @@ mod magic_items {
     }
 
     #[test]
-    fn skill_tiers_step_at_one_five_ten_and_fifteen() {
+    fn craft_and_arcane_tiers_step_at_their_own_levels() {
         let want = [
-            (0, 0),
-            (1, 1),
-            (4, 1),
-            (5, 2),
-            (9, 2),
-            (10, 3),
-            (14, 3),
-            (15, 4),
-            (20, 4),
+            (0, 0, 0),
+            (1, 1, 1),
+            (4, 1, 1),
+            (5, 1, 2),
+            (6, 1, 2),
+            (7, 2, 2),
+            (9, 2, 2),
+            (10, 2, 3),
+            (11, 2, 3),
+            (12, 3, 3),
+            (14, 3, 3),
+            (15, 3, 4),
+            (16, 4, 4),
+            (20, 4, 4),
         ];
-        for (level, tier) in want {
-            assert_eq!(skill_tier(level), tier, "level {level}");
+        for (level, craft, arcane) in want {
+            assert_eq!(craft_tier(level), craft, "craft {level}");
+            assert_eq!(arcane_tier(level), arcane, "arcane {level}");
         }
     }
 
@@ -994,12 +1000,12 @@ mod magic_items {
 
     #[test]
     fn forging_is_deterministic_and_the_seed_varies_the_traits() {
-        let a = Magic::forge(m::MYTHRIL, 15, 15, 99);
-        assert_eq!(a, Magic::forge(m::MYTHRIL, 15, 15, 99));
+        let a = Magic::forge(m::MYTHRIL, 16, 15, 99);
+        assert_eq!(a, Magic::forge(m::MYTHRIL, 16, 15, 99));
         assert_eq!(a.power(), 4);
         assert_eq!(a.tiers, [4, 4, 4]);
         let seen: std::collections::BTreeSet<u64> = (0..40)
-            .map(|s| Magic::forge(m::MYTHRIL, 15, 15, s).hash_word())
+            .map(|s| Magic::forge(m::MYTHRIL, 16, 15, s).hash_word())
             .collect();
         assert!(
             seen.len() > 10,
@@ -2520,10 +2526,16 @@ mod artifacts_in_the_colony {
     #[test]
     fn a_strange_mood_comes_once_a_year_to_a_master_craftsman_and_no_one_else() {
         let mut w = scene(1, 0);
-        w.run_strange_moods();
-        assert!(w.strange_mood().is_none(), "no craftsman of level 10");
         let cid = w.citizens.iter().next().map(|(id, _)| id).unwrap();
-        super::train(&mut w, cid, crate::Labors::SMITHING, 10);
+        w.citizens.get_mut(cid).unwrap().skills = Default::default();
+        super::train(&mut w, cid, crate::Labors::SMITHING, 11);
+        for day in 0..6000 {
+            w.tick = day * DAY_TICKS;
+            w.run_strange_moods();
+            assert!(w.strange_mood().is_none(), "no craftsman of level 12");
+        }
+        w.tick = 0;
+        super::train(&mut w, cid, crate::Labors::SMITHING, 12);
         let person = w.citizens.get(cid).unwrap().person.unwrap();
         let mut moods = 0;
         let mut day = 0;
@@ -2699,8 +2711,8 @@ mod artifacts_in_the_colony {
         use crate::Quality;
         use crate::material::GOLD;
         assert_eq!(mood_quality(10), Quality::Superior);
-        assert_eq!(mood_quality(14), Quality::Superior);
-        assert_eq!(mood_quality(15), Quality::Masterwork);
+        assert_eq!(mood_quality(15), Quality::Superior);
+        assert_eq!(mood_quality(16), Quality::Masterwork);
         let quality_at = |level| {
             let mut w = mood_for(crate::lore::Work::Cup);
             let cid = w.relics.strange.unwrap().citizen;

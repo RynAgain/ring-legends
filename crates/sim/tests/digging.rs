@@ -295,7 +295,8 @@ fn digging_takes_dig_ticks_once_adjacent() {
     });
     let assigned = run_until_job(&mut w);
     assert!(!assigned.iter().any(|e| matches!(e, Event::TileDug { .. })));
-    let events = run(&mut w, u64::from(DIG_TICKS) - 2);
+    // A novice reaches Miner 2 on the 16th point, which takes a tick off.
+    let events = run(&mut w, u64::from(DIG_TICKS) - 3);
     assert!(!events.iter().any(|e| matches!(e, Event::TileDug { .. })));
     let events = run(&mut w, 1);
     assert!(events.iter().any(|e| matches!(e, Event::TileDug { .. })));

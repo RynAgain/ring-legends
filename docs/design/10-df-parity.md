@@ -130,7 +130,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Water-only colonies, and species that depend on drink | Match | M2 | Water keeps a colony alive but slows it. Dependence is a species flag |
 | Putting off eating or sleeping to finish a task | Match | M3 | Longer for dutiful personalities, never when it risks death |
 | Noise near bedrooms spoiling sleep | Match | M3 | A noise layer on the room-value overlay |
-| Attributes, ~100 skills, skill rust | Match | M3 | |
+| Attributes, ~100 skills (no skill rust) | Match | M3 | |
 | Personality facets, values, preferences | Match | M3 | |
 | Thoughts, memories, emotions, stress | Improve | M3 | Every mood modifier shows its source (see 06) |
 | Breakdowns: tantrums, depression, berserk, oblivious | Match | M3 | Warning signs are visible earlier |
@@ -167,7 +167,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Elevation to barony, duchy, monarch's arrival | Match | M5 | |
 | Religion, temples, deities | Match | M5 | Original pantheons from worldgen |
 | Taverns, performances, dance and poetry forms | Match | M5 | Art forms generated per civ |
-| Guilds and guildhalls | Match | M5 | One guild per skilled labor except hauling, which is unskilled work every child does and never forms one; an old save's hauler guild is dropped quietly on load. A Guildhall zone belongs to one guild, picked on the zone's page (the guilds that exist, or none); only a hall given to a guild, of at least its tiles, meets that guild's demand and gives its `guild_bonus`, judged at the daily check. A guild falling apart leaves its halls unassigned and deleting a hall loses it. Old saves (before version 66) are refused like any layout change, so there is no hall-to-guild migration. Guests leaving the tavern may leave a guild book: about one stay in three whose guest's best labor is that of a guild with a standing hall leaves a scroll "On <labor>" on the hall. A reader's first book of that labor lifts it by 1 to 3 levels (seeded), never past the guest's level nor level 10; later books of the labor are only the usual reading mood. Halls count as places to read. Saves before version 69 are refused. |
+| Guilds and guildhalls | Match | M5 | One guild per skilled labor except hauling, which is unskilled work every child does and never forms one; an old save's hauler guild is dropped quietly on load. A Guildhall zone belongs to one guild, picked on the zone's page (the guilds that exist, or none); only a hall given to a guild, of at least its tiles, meets that guild's demand and gives its `guild_bonus`, judged at the daily check. A guild falling apart leaves its halls unassigned and deleting a hall loses it. Old saves (before version 66) are refused like any layout change, so there is no hall-to-guild migration. Guests leaving the tavern may leave a guild book: about one stay in three whose guest's best labor is that of a guild with a standing hall leaves a scroll "On <labor>" on the hall. A reader's first book of that labor lifts it by 1 to 3 levels (seeded), never past the guest's level nor level 12; later books of the labor are only the usual reading mood. Halls count as places to read. Saves before version 69 are refused. |
 | Libraries and scholars | Improve | M6 | Books are a core system (see 04) |
 | Diplomacy, liaisons, peace and war declarations | Improve | M5 + M7 | Wars end (see 03) |
 | Trade agreements and export requests | Match | M5 | |

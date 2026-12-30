@@ -34,7 +34,7 @@ pub const SHOT_RANGE: i32 = 6;
 pub const AIM_TICKS: u32 = 10;
 pub const TAME_TICKS: u32 = 60;
 /// Taming skill a tamer needs before going after a giant.
-pub const GIANT_TAMER_LEVEL: u8 = 3;
+pub const GIANT_TAMER_LEVEL: u8 = 5;
 /// Hunters one assignment pass sends out.
 pub const HUNT_TRIPS_PER_PASS: usize = 4;
 /// Ticks between rot passes.

@@ -64,6 +64,8 @@ mod mood;
 mod needs;
 mod needs_report;
 mod nobles;
+#[cfg(test)]
+mod old_curve;
 mod overlay;
 mod perch;
 mod petitions;
@@ -268,7 +270,7 @@ pub const MOVE_TICKS: u32 = 3;
 /// Ticks of work to dig one tile.
 pub const DIG_TICKS: u32 = 20;
 /// A hauler of this level or more walks a step faster with a load.
-pub const HAULING_STRIDE_LEVEL: u8 = 10;
+pub const HAULING_STRIDE_LEVEL: u8 = 12;
 /// Most levels a step lifts a worker.
 pub const MAX_LIFT: u8 = 2;
 /// Job assignment runs every this many ticks.
@@ -2371,6 +2373,18 @@ impl World {
         self.reach
             .region(&self.map, p)
             .is_some_and(|r| set[r as usize])
+    }
+
+    /// For a save made on the old skill curve.
+    pub(crate) fn rescale_labor_experience(&mut self) {
+        let ids: Vec<_> = self.citizens.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            let c = self.citizens.get_mut(id).expect("live");
+            c.skills.rescale_labor_experience();
+        }
+        for kit in self.missions.iter_mut().flat_map(|m| &mut m.kit) {
+            kit.skills.rescale_labor_experience();
+        }
     }
 
     pub fn check_invariants(&self) -> Result<(), Violation> {
