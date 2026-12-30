@@ -276,6 +276,9 @@ impl World {
         }
         self.trees_version += 1;
         self.drop_perches_at(base);
+        if self.planned_sites.contains_key(&base) {
+            self.settle_raised();
+        }
         Some((base, levels))
     }
 

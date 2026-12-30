@@ -2535,6 +2535,7 @@ impl World {
             .iter()
             .find(|&(&p, choices)| {
                 !self.job_at.contains_key(&p)
+                    && !self.trees.contains_key(&p)
                     && !self.bench_waits_for_dig(p, choices)
                     && !self.raised_waits(p)
             })

@@ -234,9 +234,9 @@ impl World {
                     .iter()
                     .flat_map(|ph| ph.parts.iter())
                     .map(|part| {
-                        self.plan_stamp(&part.stamp, part.anchor(at))
-                            .refused()
-                            .len()
+                        // A wall on a tree still counts against a spot.
+                        let plan = self.plan_stamp(&part.stamp, part.anchor(at));
+                        plan.refused().len() + plan.fells().len()
                     })
                     .sum();
                 let key = (refused, dx.abs() + dy.abs());

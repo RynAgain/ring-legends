@@ -428,7 +428,8 @@ fn close_one(world: &World, main: Pos, way: Pos) -> Option<Proposal> {
         way.z,
     );
     let plan = world.plan_stamp(&stamp, at);
-    if !plan.refused().is_empty() || plan.steps().len() != beside.len() {
+    if !plan.refused().is_empty() || !plan.fells().is_empty() || plan.steps().len() != beside.len()
+    {
         return None;
     }
     let metal = world.metal_in_stock() >= beside.len() as u32;
@@ -776,6 +777,16 @@ mod tests {
         apply(&mut w, &p);
         assert!(auto_hunters(&w).is_empty());
         assert!(hunt_proposal(&w, core).is_none(), "the shelter does it");
+    }
+
+    #[test]
+    fn a_way_in_is_not_walled_off_at_the_cost_of_a_tree() {
+        let mut w = World::new(crate::Map::layered(1, 1, 1, Z, &mut crate::Rng::new(3)));
+        let (main, way) = (Pos::new(2, 2, Z), Pos::new(8, 8, Z));
+        assert!(close_one(&w, main, way).is_some(), "open ground");
+        w.plant_tree(way.offset(1, 0, 0), true);
+        assert!(w.trees.contains_key(&way.offset(1, 0, 0)));
+        assert!(close_one(&w, main, way).is_none());
     }
 
     /// The hall's upper floor is open ground; its lower floor is dug out,

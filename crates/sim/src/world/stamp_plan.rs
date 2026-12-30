@@ -83,6 +83,8 @@ pub struct StampPlan {
     refused: Vec<(Pos, &'static str)>,
     /// Stair cells over open air: built, not dug.
     stairs: BTreeSet<Pos>,
+    /// Wall and door tiles with a tree to fell first.
+    fells: Vec<Pos>,
     pub counts: StepCounts,
 }
 
@@ -95,6 +97,12 @@ impl StampPlan {
     /// The stairs to build in open air.
     pub fn stairs(&self) -> &BTreeSet<Pos> {
         &self.stairs
+    }
+
+    /// The wall and door tiles a tree stands on. Placing marks each tree,
+    /// and the piece waits until it is down.
+    pub fn fells(&self) -> &[Pos] {
+        &self.fells
     }
 
     /// The tiles to roof, one level above the room.
@@ -169,6 +177,12 @@ impl World {
             }
             self.plan_roofs(&covered, &mut plan);
         }
+        plan.fells = plan
+            .steps
+            .iter()
+            .filter(|(p, c)| (c.wall || c.door) && self.trees.contains_key(p))
+            .map(|&(p, _)| p)
+            .collect();
         plan
     }
 
@@ -304,7 +318,7 @@ impl World {
                     cell.wall = false;
                     cell.door = false;
                 }
-            } else if self.occupied(p) {
+            } else if self.occupied(p) && (is_furniture || !self.only_a_tree(p)) {
                 return Some("Something is already here");
             }
         }
@@ -323,6 +337,12 @@ impl World {
                 Piece::Mechanism(kind) => self.mechs.get(&p).is_some_and(|m| m.kind() == kind),
                 _ => false,
             }
+    }
+
+    /// Whether all that is at `p` is a tree rooted there, which a wall or
+    /// door has felled first.
+    fn only_a_tree(&self, p: Pos) -> bool {
+        self.trees.contains_key(&p) && !self.planned_sites.contains_key(&p)
     }
 
     fn occupied(&self, p: Pos) -> bool {
@@ -440,7 +460,7 @@ impl World {
                     {
                         continue;
                     }
-                    if self.occupied(r) || self.job_at.contains_key(&r) {
+                    if (self.occupied(r) && !self.only_a_tree(r)) || self.job_at.contains_key(&r) {
                         plan.refuse(r, "Something is already here");
                     } else {
                         walls.push(r);
@@ -514,9 +534,12 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::farm::SEASON_TICKS;
     use crate::world::mechanism::Mech;
     use crate::world::testkit::{self, Z};
-    use crate::{Area, Command, DigOrder, Priority, Tile, material};
+    use crate::{
+        Area, CHUNK, Command, DigOrder, ItemKind, Labors, Map, Priority, Rng, Tile, material,
+    };
 
     type Put = fn(&mut World, Pos);
 
@@ -536,6 +559,99 @@ mod tests {
             material: None,
         });
         w.apply_pending();
+    }
+
+    /// Soil under the sky, where a tree takes root.
+    fn yard() -> World {
+        World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(3)))
+    }
+
+    #[test]
+    fn a_wall_on_a_tree_marks_it_and_goes_up_once_it_is_down() {
+        let p = Pos::new(10, 8, Z);
+        let mut w = yard();
+        w.plant_tree(p, true);
+        let other = p.offset(3, 0, 0);
+        w.plant_tree(other, true);
+
+        let plan = w.plan_stamp(&wall_stamp(), p);
+        assert_eq!((plan.refused(), plan.fells()), (&[][..], &[p][..]));
+        assert!(!w.trees[&p].marked, "a preview marks nothing");
+
+        place(&mut w, p);
+        assert!(w.trees[&p].marked && !w.trees[&other].marked);
+        assert_eq!(w.planned_sites.get(&p), Some(&vec![Piece::Wall]));
+        w.settle_roofs();
+        assert!(w.planned_sites.contains_key(&p), "the tree still stands");
+        assert_eq!(w.check_invariants(), Ok(()));
+
+        w.drop_tree(p);
+        assert!(w.planned_sites.is_empty());
+        assert_eq!(w.sites.get(&p).map(|s| s.piece), Some(Piece::Wall));
+    }
+
+    #[test]
+    fn a_marked_tree_under_a_planned_wall_is_felled_within_a_season_of_a_long_dig() {
+        let (ground, p) = (Z, Pos::new(3, 3, Z));
+        let mut w = World::new(Map::layered(1, 1, 1, ground, &mut Rng::new(3)));
+        w.set_migration(false);
+        let (lo, hi) = (
+            Pos::new(0, 8, ground),
+            Pos::new(CHUNK - 1, CHUNK - 1, ground),
+        );
+        let rock = Area::new(lo, hi);
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let tile = Tile::new(material::STONE, Shape::Wall);
+                w.map.set(Pos::new(x, y, ground), tile);
+            }
+        }
+        w.plant_tree(p, true);
+        w.submit(Command::Designate {
+            area: rock,
+            order: DigOrder::new(DigKind::Floor),
+        });
+        w.apply_pending();
+        for x in 0..3 {
+            let miner = w.add_citizen(Pos::new(x, 6, ground), None);
+            w.equip(miner, ItemKind::Pick);
+        }
+        let cutter = w.add_citizen(Pos::new(14, 6, ground), None);
+        w.citizens.get_mut(cutter).expect("live").labors = Labors::WOODCUTTING;
+        w.equip(cutter, ItemKind::Axe);
+        place(&mut w, p);
+
+        for _ in 0..SEASON_TICKS {
+            if !w.trees.contains_key(&p) {
+                break;
+            }
+            w.step();
+        }
+        assert!(!w.trees.contains_key(&p), "felled");
+        assert!(w.job_at.len() > 100, "the dig queue is still long");
+        assert!(w.sites.contains_key(&p) || w.map.get(p).is_some_and(|t| t.shape() == Shape::Wall));
+    }
+
+    #[test]
+    fn a_tree_still_refuses_furniture_and_a_door_over_a_wall_waiting_on_it() {
+        let p = Pos::new(10, 8, Z);
+        let mut w = yard();
+        w.plant_tree(p, true);
+        let mut bed = Cell::at(0, 0, 0);
+        bed.furniture = Some(Furniture::Bed);
+        let bed = Stamp::new("Bed", [bed]).expect("a cell");
+        assert_eq!(
+            w.plan_stamp(&bed, p).refused_at(p),
+            Some("Something is already here")
+        );
+        place(&mut w, p);
+        let mut door = Cell::at(0, 0, 0);
+        door.door = true;
+        let door = Stamp::new("Door", [door]).expect("a cell");
+        assert_eq!(
+            w.plan_stamp(&door, p).refused_at(p),
+            Some("Something is already here")
+        );
     }
 
     #[test]

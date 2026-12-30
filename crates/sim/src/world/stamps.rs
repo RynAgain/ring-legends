@@ -170,6 +170,10 @@ impl World {
                 }
             }
         }
+        // The only trees a stamp fells: those its own walls and doors go on.
+        for &p in plan.fells() {
+            self.mark_trees(Area::single(p), true);
+        }
         self.planned_roofs.extend(plan.roofs().iter().copied());
         if let Some(m) = material {
             self.wished.extend(plan.roofs().iter().map(|&p| (p, m)));
@@ -280,12 +284,14 @@ impl World {
 
     /// Sites the walls whose floor is down, once no floor beside them is
     /// still to be laid: a wall first would leave a corner out of reach.
-    fn settle_raised(&mut self) {
+    /// Also those whose tree is now down.
+    pub(super) fn settle_raised(&mut self) {
         let ready: Vec<Pos> = self
             .planned_sites
             .iter()
             .filter(|&(&p, _)| {
                 !self.job_at.contains_key(&p)
+                    && !self.trees.contains_key(&p)
                     && self.wall_pending(p)
                     && self.map.get(p).is_some_and(|t| t.shape() == Shape::Floor)
                     && !self.raised_waits(p)
@@ -316,9 +322,12 @@ impl World {
     }
 
     /// A site for the first of `choices` that fits at `p`, or all of them
-    /// kept for when the dig there is done.
+    /// kept for when the dig there is done or the tree there is down.
     fn plan_pieces(&mut self, p: Pos, choices: Vec<Piece>, material: Option<MaterialId>) {
-        if self.job_at.contains_key(&p) || self.bench_waits_for_dig(p, &choices) {
+        if self.job_at.contains_key(&p)
+            || self.trees.contains_key(&p)
+            || self.bench_waits_for_dig(p, &choices)
+        {
             if let Some(m) = material {
                 self.wished.insert(p, m);
             }
