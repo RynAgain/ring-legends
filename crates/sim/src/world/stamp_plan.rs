@@ -223,7 +223,10 @@ impl World {
                         || cell.door
                         || cell.zone.is_some()
                         || cell.floor;
-                    if cell.wall && !cell.door && !wants_ground {
+                    // Rock with a dig still waiting on it is not the wall:
+                    // the order is kept and goes up once the rock is out.
+                    let stays = !self.job_at.contains_key(&p);
+                    if cell.wall && !cell.door && !wants_ground && stays {
                         cell.wall = false;
                     } else if cell.dig.is_none() && (wants_ground || cell.wall) {
                         cell.dig = Some(DigKind::Floor);
@@ -513,8 +516,55 @@ mod tests {
     use super::*;
     use crate::world::mechanism::Mech;
     use crate::world::testkit::{self, Z};
+    use crate::{Area, Command, DigOrder, Priority, Tile, material};
 
     type Put = fn(&mut World, Pos);
+
+    fn wall_stamp() -> Stamp {
+        let mut cell = Cell::at(0, 0, 0);
+        cell.wall = true;
+        Stamp::new("Wall", [cell]).expect("a cell")
+    }
+
+    fn place(w: &mut World, at: Pos) {
+        w.submit(Command::PlaceStamp {
+            stamp: wall_stamp(),
+            at,
+            priority: Priority::DEFAULT,
+            blueprint: false,
+            owner: None,
+            material: None,
+        });
+        w.apply_pending();
+    }
+
+    #[test]
+    fn a_wall_on_rock_a_dig_waits_on_is_kept_for_when_the_rock_is_out() {
+        let p = Pos::new(10, 8, Z);
+        let rock = || {
+            let mut w = testkit::hall();
+            w.map.set(p, Tile::new(material::STONE, Shape::Wall));
+            w
+        };
+
+        let mut w = rock();
+        place(&mut w, p);
+        assert!(w.planned_sites.is_empty(), "rock that stays is the wall");
+
+        let mut w = rock();
+        w.submit(Command::Designate {
+            area: Area::single(p),
+            order: DigOrder::new(DigKind::Floor),
+        });
+        w.apply_pending();
+        place(&mut w, p);
+        assert_eq!(w.planned_sites.get(&p), Some(&vec![Piece::Wall]));
+        let floor = Tile::new(material::STONE, Shape::Floor).with_revealed(true);
+        w.map.set(p, floor);
+        w.job_at.remove(&p);
+        w.settle_planned(p);
+        assert_eq!(w.sites.get(&p).map(|s| s.piece), Some(Piece::Wall));
+    }
 
     #[test]
     fn a_tile_is_occupied_by_anything_built_planned_grown_or_farmed_on_it() {
