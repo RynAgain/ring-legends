@@ -980,7 +980,13 @@ impl World {
             .map(|(&p, _)| p)
             .collect();
         let mut trips = 0;
-        for p in open {
+        // Sites nobody may work still claim their load, which later sites
+        // see; past the last one somebody may work, that changes nothing.
+        let workable = open
+            .iter()
+            .rposition(|&p| self.may_be_taken(p, &waiting))
+            .map_or(0, |i| i + 1);
+        for p in open.into_iter().take(workable) {
             if waiting.is_empty() || trips == BUILD_TRIPS_PER_PASS {
                 break;
             }
@@ -1658,8 +1664,8 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::WorkshopKind;
     use crate::world::testkit::{self, Z, hall};
+    use crate::{Area, Command, WorkshopKind};
 
     #[test]
     fn a_bench_needs_room_for_all_of_its_tiles() {
@@ -2132,5 +2138,96 @@ mod tests {
         w.sites.get_mut(&site).unwrap().delivered[slot(material::WOOD).unwrap()] = 9;
         work(&mut w, BUILD_TICKS * 3);
         assert_eq!(w.map.get(site).unwrap().material(), material::WOOD);
+    }
+
+    /// A hall with a citizen held to a burrow over the east end.
+    fn held_east() -> (World, CitizenId) {
+        let mut w = hall();
+        let cid = testkit::citizen(&mut w, 2, 2);
+        for command in [
+            Command::AddBurrow,
+            Command::PaintBurrow {
+                burrow: 0,
+                area: Area::new(Pos::new(30, 0, Z), Pos::new(39, 15, Z)),
+                on: true,
+            },
+            Command::AssignBurrow {
+                citizen: cid,
+                burrow: Some(0),
+            },
+        ] {
+            w.submit(command);
+        }
+        w.apply_pending();
+        w.record_searches(true);
+        (w, cid)
+    }
+
+    /// Walls planned at each `x`, and stone for `loads` of them.
+    fn walls(w: &mut World, xs: &[i32], loads: u16) {
+        for &x in xs {
+            w.add_site(Pos::new(x, 10, Z), Piece::Wall);
+        }
+        let want = w.sites[&Pos::new(xs[0], 10, Z)].wanted(material::STONE);
+        assert!(w.add_goods(Pos::new(20, 2, Z), material::STONE, want * loads));
+    }
+
+    #[test]
+    fn walls_nobody_may_build_cost_no_search_for_their_stone() {
+        let (mut w, _) = held_east();
+        walls(&mut w, &[10, 12, 14], 3);
+        w.assign_builds();
+        assert_eq!(w.take_search_visits().len(), 0);
+    }
+
+    #[test]
+    fn a_wall_nobody_may_build_still_claims_stone_from_later_ones() {
+        let (mut w, cid) = held_east();
+        walls(&mut w, &[10, 32], 1);
+        w.assign_builds();
+        assert_eq!(w.take_search_visits().len(), 1);
+        assert!(w.citizens.get(cid).unwrap().build.is_none());
+    }
+
+    #[test]
+    fn every_wall_somebody_may_build_gets_a_builder() {
+        let (mut w, _) = held_east();
+        let second = testkit::citizen(&mut w, 4, 4);
+        w.submit(Command::AssignBurrow {
+            citizen: second,
+            burrow: Some(0),
+        });
+        w.apply_pending();
+        walls(&mut w, &[32, 36], 2);
+        w.assign_builds();
+        assert!(w.sites.values().all(|s| s.builder.is_some()));
+    }
+
+    #[test]
+    fn walls_past_the_last_one_somebody_may_build_are_not_searched_for() {
+        let (mut w, cid) = held_east();
+        let idle = testkit::citizen(&mut w, 4, 4);
+        w.submit(Command::AddBurrow);
+        w.submit(Command::AssignBurrow {
+            citizen: idle,
+            burrow: Some(1),
+        });
+        w.submit(Command::PaintBurrow {
+            burrow: 1,
+            area: Area::new(Pos::new(0, 14, Z), Pos::new(1, 15, Z)),
+            on: true,
+        });
+        w.apply_pending();
+        let (first, late) = (Pos::new(32, 10, Z), Pos::new(36, 10, Z));
+        walls(&mut w, &[first.x, late.x], 2);
+        w.submit(Command::PaintBurrow {
+            burrow: 0,
+            area: Area::single(late),
+            on: false,
+        });
+        w.apply_pending();
+        w.assign_builds();
+        assert_eq!(w.citizens.get(cid).unwrap().build.unwrap().site, first);
+        assert_eq!(w.take_search_visits().len(), 2);
     }
 }
