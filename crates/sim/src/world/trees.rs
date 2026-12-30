@@ -355,17 +355,22 @@ impl World {
         }
     }
 
-    /// Sends each idle woodcutter to the nearest marked tree nobody fells,
-    /// one search from the woodcutter. Regions with no marked tree are
-    /// skipped without a search.
+    /// Sends each idle woodcutter to a marked tree nobody fells: the
+    /// nearest one a dig is waiting on, else the nearest of any. One search
+    /// from the woodcutter. Regions with no marked tree are skipped without
+    /// a search.
     pub(super) fn assign_fells(&mut self) {
         let mut regions = std::collections::BTreeSet::new();
+        let mut waited = std::collections::BTreeMap::new();
         for (&p, t) in self.trees.iter() {
             if t.marked
                 && t.feller.is_none()
                 && let Some(r) = self.reach.region(&self.map, p)
             {
                 regions.insert(r);
+                if self.dig_waits_on_tree(p) {
+                    waited.insert(p, r);
+                }
             }
         }
         if regions.is_empty() {
@@ -387,29 +392,35 @@ impl World {
             if trips == FELL_TRIPS_PER_PASS {
                 break;
             }
-            if !self
+            let Some(region) = self
                 .reach
                 .region(&self.map, from)
-                .is_some_and(|r| regions.contains(&r))
-            {
+                .filter(|r| regions.contains(r))
+            else {
                 continue;
-            }
+            };
             let mut path = std::mem::take(&mut self.scratch_path);
             let (trees, citizens, burrows, alert) =
                 (&self.trees, &self.citizens, &self.burrows, &self.alert);
             let citizen = citizens.get(cid).expect("live");
+            // Without a waited tree in reach, the first marked tree ends the
+            // search as before.
+            let wanted = waited
+                .iter()
+                .any(|(&p, &r)| r == region && alert.may_work(cid, citizen, burrows, p));
             let found = self.search.best(&self.map, from, &mut path, 0, |p| {
                 let free = trees
                     .get(&p)
                     .is_some_and(|t| t.marked && t.feller.is_none())
                     && alert.may_work(cid, citizen, burrows, p);
-                free.then_some((0, ()))
+                free.then(|| (u8::from(wanted && !waited.contains_key(&p)), ()))
             });
             let Some((p, _)) = found else {
                 self.scratch_path = path;
                 continue;
             };
             trips += 1;
+            waited.remove(&p);
             self.trees.get_mut(&p).expect("listed").feller = Some(cid);
             let citizen = self.citizens.get_mut(cid).expect("live");
             std::mem::swap(&mut citizen.path, &mut path);
@@ -803,6 +814,51 @@ mod tests {
         assert_eq!(w.trees[&near].feller, Some(cid));
         assert_eq!(w.trees[&far].feller, None);
         assert_eq!(w.trees_consistent(), Ok(()));
+    }
+
+    fn stair_on(w: &mut World, p: Pos) {
+        w.submit(Command::Designate {
+            area: Area::single(p),
+            order: crate::DigOrder::new(DigKind::Stair),
+        });
+        w.apply_pending();
+        assert!(w.dig_waits_on_tree(p));
+    }
+
+    #[test]
+    fn a_tree_a_dig_waits_on_is_felled_before_a_nearer_one() {
+        let mut w = yard();
+        let waited = marked_at(&mut w, 1);
+        let near = marked_at(&mut w, 12);
+        let mid = marked_at(&mut w, 6);
+        stair_on(&mut w, waited);
+        let (a, b) = (cutter(&mut w, 11), cutter(&mut w, 10));
+        w.assign_fells();
+        let tree = |c| w.citizens.get(c).unwrap().fell.map(|f| f.tree);
+        assert_eq!(tree(a), Some(waited));
+        assert_eq!(tree(b), Some(near), "then the nearest of the rest");
+        assert_eq!(w.trees[&mid].feller, None);
+        assert_eq!(w.trees_consistent(), Ok(()));
+    }
+
+    #[test]
+    fn a_waited_tree_outside_a_woodcutters_burrow_does_not_stop_him_felling() {
+        let mut w = yard();
+        let waited = marked_at(&mut w, 1);
+        let near = marked_at(&mut w, 12);
+        stair_on(&mut w, waited);
+        let cid = cutter(&mut w, 11);
+        w.submit(Command::AddBurrow);
+        w.apply_pending();
+        let id = *w.burrows.keys().next().expect("made");
+        let tiles = &mut w.burrows.get_mut(&id).unwrap().tiles;
+        tiles.extend((10..=12).map(|x| Pos::new(x, 3, GROUND)));
+        w.citizens.get_mut(cid).unwrap().burrow = Some(id);
+        w.assign_fells();
+        assert_eq!(
+            w.citizens.get(cid).unwrap().fell.map(|f| f.tree),
+            Some(near)
+        );
     }
 
     #[test]
