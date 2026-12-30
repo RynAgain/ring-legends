@@ -746,6 +746,16 @@ fn tag_scale(zoom: f32) -> f32 {
 /// not covered in words.
 const TAG_KEEP_SIZE: f32 = 2.5;
 
+/// The width and height of a tag's words at scale 1, as laid out in the
+/// default monospace font: 7.8 px a letter and 16 a line, at 13 px.
+fn tag_box(text: &str) -> Vec2 {
+    let wide = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+    Vec2::new(
+        (wide as f32 * 7.8).ceil(),
+        text.lines().count() as f32 * 16.0,
+    )
+}
+
 /// Puts the name tags over citizens and benches. Each keeps its own text
 /// entity while shown.
 #[allow(clippy::type_complexity)]
@@ -764,18 +774,38 @@ pub(crate) fn name_tags(
         .collect();
     let tag_size = tag_scale(view.zoom);
     let mut old: HashMap<TagAt, Entity> = shown.iter().map(|(e, tag, ..)| (tag.0, e)).collect();
-    for tag in tags(world, &view, mode) {
+    let tags = tags(world, &view, mode);
+    let bench_at = |p| tile_world(&view, world.map(), p) + Vec2::Y * (TILE as f32 * 0.7);
+    // Where each bench's name is and how much room it takes, lowest first
+    // so a citizen's words lifted off one are checked against the next.
+    let mut benches: Vec<(Vec2, Vec2)> = tags
+        .iter()
+        .filter_map(|tag| match tag.at {
+            TagAt::Bench(p) => Some((bench_at(p), tag_box(&tag.text) * tag_size)),
+            TagAt::Citizen(_) => None,
+        })
+        .collect();
+    benches.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+    for tag in tags {
         // Where a bench's name and a citizen's words overlap, the name is on top.
         let (x, y, z) = match tag.at {
             TagAt::Citizen(id) => {
                 let Some(v) = drawn.get(&id) else {
                     continue;
                 };
-                (v.x, v.y + 20.0, 10.0)
+                let size = tag_box(&tag.text) * tag_size;
+                let mut y = v.y + 20.0;
+                for (name, room) in &benches {
+                    let across = (v.x - name.x).abs() < (size.x + room.x) / 2.0;
+                    if across && y < name.y + room.y && name.y < y + size.y {
+                        y = name.y + room.y;
+                    }
+                }
+                (v.x, y, 10.0)
             }
             TagAt::Bench(p) => {
-                let at = tile_world(&view, world.map(), p);
-                (at.x, at.y + TILE as f32 * 0.7, 10.1)
+                let at = bench_at(p);
+                (at.x, at.y, 10.1)
             }
         };
         let at = Transform::from_xyz(x, y, z).with_scale(Vec3::splat(tag_size));

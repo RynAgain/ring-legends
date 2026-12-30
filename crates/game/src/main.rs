@@ -7266,6 +7266,185 @@ mod people_page_tests {
         }
     }
 
+    /// `tag_app` with Bevy's own text layout, so tags have their real size,
+    /// and one citizen selected.
+    fn laid_out_app() -> (App, Pos, CitizenId) {
+        let (mut app, forge) = tag_app();
+        app.add_plugins((bevy::asset::AssetPlugin::default(), bevy::text::TextPlugin))
+            .init_asset::<Image>()
+            .init_asset::<bevy::image::TextureAtlasLayout>()
+            .add_systems(PostUpdate, bevy::sprite::update_text2d_layout);
+        // The layout runs only for text some camera sees sprites with.
+        let mut seen = bevy::camera::visibility::VisibleEntities::default();
+        seen.push(Entity::PLACEHOLDER, std::any::TypeId::of::<Sprite>());
+        let computed = bevy::camera::ComputedCameraValues {
+            target_info: Some(bevy::camera::RenderTargetInfo {
+                physical_size: UVec2::splat(1000),
+                scale_factor: 1.0,
+            }),
+            ..default()
+        };
+        app.world_mut().spawn((
+            Camera {
+                computed,
+                ..default()
+            },
+            seen,
+        ));
+        let id = untagged_citizen(&app);
+        app.world_mut().resource_mut::<View>().selected = Some(id);
+        app.update();
+        app.update();
+        (app, forge, id)
+    }
+
+    /// Stands citizen `id`'s sprite at `at` and returns the room the forge's
+    /// name and the citizen's tag then take, and where the tag would be
+    /// were nothing in its way.
+    fn stand(app: &mut App, id: CitizenId, at: Vec2) -> (Rect, Rect, f32) {
+        let mut q = app
+            .world_mut()
+            .query::<(&shell_spawn::CitizenSprite, &mut Transform)>();
+        for (sprite, mut tr) in q.iter_mut(app.world_mut()) {
+            if sprite.0 == id {
+                tr.translation = at.extend(5.0);
+            }
+        }
+        app.update();
+        let forge = piece_name(Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge)));
+        let mut q = app.world_mut().query::<(
+            &ui::map::MapTag,
+            &Text2d,
+            &Transform,
+            &bevy::text::TextLayoutInfo,
+        )>();
+        let (mut name, mut words) = (None, None);
+        for (_, text, tr, layout) in q.iter(app.world()) {
+            let size = layout.size * tr.scale.x;
+            assert!(size.x > 0.0 && size.y > 0.0, "not laid out");
+            let p = tr.translation.truncate();
+            let room = Rect::new(p.x - size.x / 2.0, p.y, p.x + size.x / 2.0, p.y + size.y);
+            if text.0 == forge {
+                name = Some(room);
+            } else if (p.x - at.x).abs() < 0.01 {
+                words = Some(room);
+            }
+        }
+        (
+            name.unwrap(),
+            words.expect("the citizen's tag"),
+            at.y + 20.0,
+        )
+    }
+
+    fn covers(a: Rect, b: Rect) -> bool {
+        let both = a.intersect(b).size();
+        both.x > 0.1 && both.y > 0.1
+    }
+
+    fn bench_point(app: &App, forge: Pos) -> Vec2 {
+        let (world, view) = (app.world(), app.world().resource::<View>());
+        iso_view::tile_world(view, world.resource::<Sim>().world.map(), forge)
+    }
+
+    #[test]
+    fn a_citizens_words_at_a_bench_are_lifted_clear_of_its_name() {
+        let (mut app, forge, id) = laid_out_app();
+        let bench = bench_point(&app, forge);
+        for zoom in [MIN_ZOOM, 1.0, 1.5, 2.0, 2.5, MAX_ZOOM] {
+            app.world_mut().resource_mut::<View>().zoom = zoom;
+            let far = stand(&mut app, id, bench + Vec2::new(900.0, 0.0));
+            assert_eq!(far.1.min.y, far.2, "nothing in the way");
+            for off in [
+                (0.0, 0.0),
+                (6.0, -6.0),
+                (-6.0, 6.0),
+                (32.0, 0.0),
+                (0.0, -32.0),
+                (0.0, 32.0),
+            ] {
+                let (name, words, free) = stand(&mut app, id, bench + Vec2::from(off));
+                assert_eq!(name, far.0, "the bench's name stays");
+                let unmoved = Rect::new(words.min.x, free, words.max.x, free + words.height());
+                assert!(!covers(name, words), "{zoom} {off:?}: {name:?} {words:?}");
+                if covers(name, unmoved) {
+                    assert!((words.min.y - name.max.y).abs() < 0.1, "just clear");
+                } else {
+                    assert_eq!(words.min.y, free, "{zoom} {off:?}");
+                }
+                if off == (0.0, 0.0) {
+                    assert!(covers(name, unmoved), "they would overlap at {zoom}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_citizens_words_are_lifted_clear_of_two_names_one_above_the_other() {
+        let (mut app, forge, id) = laid_out_app();
+        let mut sim = app.world_mut().resource_mut::<Sim>();
+        // Two one-tile benches, one a tile above the other.
+        let pair = (-6..=6)
+            .flat_map(|dx| (-6..=6).map(move |dy| forge.offset(dx, dy, 0)))
+            .find_map(|at| {
+                let pair = [at, at.offset(0, 1, 0)];
+                for p in pair {
+                    sim.world.submit(Command::PlaceFurniture {
+                        area: Area::single(p),
+                        furniture: Furniture::Workshop(WorkshopKind::Quern),
+                    });
+                }
+                sim.world.apply_pending();
+                let both = pair.iter().all(|p| sim.world.workshops().contains_key(p));
+                both.then_some(pair)
+            })
+            .expect("room for two querns");
+        let shops = sim.world.workshops().len();
+        let [a, b] = pair.map(|p| bench_point(&app, p));
+        let low = if a.y < b.y { a } else { b };
+        stand(&mut app, id, low);
+        let benches = [WorkshopKind::Forge, WorkshopKind::Quern]
+            .map(|k| piece_name(Piece::Furniture(Furniture::Workshop(k))));
+        let mut q = app
+            .world_mut()
+            .query::<(&Text2d, &Transform, &bevy::text::TextLayoutInfo)>();
+        let (names, words): (Vec<_>, Vec<_>) = q
+            .iter(app.world())
+            .map(|(text, tr, layout)| {
+                let (p, size) = (tr.translation.truncate(), layout.size * tr.scale.x);
+                let min = p - Vec2::X * (size.x / 2.0);
+                let named = benches.contains(&text.0.as_str());
+                (named, p.x, Rect::from_corners(min, min + size))
+            })
+            .filter(|t| t.0 || (t.1 - low.x).abs() < 0.01)
+            .partition(|t| t.0);
+        assert_eq!((names.len(), words.len()), (shops, 1));
+        for name in &names {
+            assert!(!covers(name.2, words[0].2), "{:?} {:?}", name.2, words[0].2);
+        }
+    }
+
+    #[test]
+    fn a_tag_moves_up_and_back_once_as_a_citizen_passes_a_bench() {
+        let (mut app, forge, id) = laid_out_app();
+        let bench = bench_point(&app, forge);
+        for zoom in [MIN_ZOOM, 1.0, MAX_ZOOM] {
+            app.world_mut().resource_mut::<View>().zoom = zoom;
+            for way in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
+                let lifted: Vec<bool> = (-300..=300)
+                    .map(|i| {
+                        let (name, words, free) = stand(&mut app, id, bench + way * i as f32);
+                        assert!(!covers(name, words), "{zoom} {way} {i}");
+                        words.min.y > free + 0.01
+                    })
+                    .collect();
+                let turns = lifted.windows(2).filter(|w| w[0] != w[1]).count();
+                assert_eq!(turns, 2, "{zoom} {way}");
+                assert!(!lifted[0] && !lifted[600]);
+            }
+        }
+    }
+
     #[test]
     fn a_tag_no_longer_shown_leaves_no_text_behind() {
         let (mut app, forge) = tag_app();
