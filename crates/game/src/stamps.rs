@@ -7,7 +7,7 @@ use sim::{Area, Command, DigKind, DigOrder, Pos, Priority, Stamp, World, ZoneKin
 #[cfg(test)]
 use sim::{Cell, Map};
 
-const STARTER: [&str; 16] = [
+const STARTER: [&str; 17] = [
     include_str!("../../../assets/stamps/bedroom.txt"),
     include_str!("../../../assets/stamps/bedroom-row.txt"),
     include_str!("../../../assets/stamps/dormitory.txt"),
@@ -24,11 +24,12 @@ const STARTER: [&str; 16] = [
     include_str!("../../../assets/stamps/hospital.txt"),
     include_str!("../../../assets/stamps/barracks.txt"),
     include_str!("../../../assets/stamps/office.txt"),
+    include_str!("../../../assets/stamps/tower-level.txt"),
 ];
 
 /// The built-in stamps' names, in the order of `starter()`, for the Build
 /// tray's Rooms buttons.
-pub const STARTER_NAMES: [&str; 16] = [
+pub const STARTER_NAMES: [&str; 17] = [
     "Bedroom",
     "Bedroom row",
     "Dormitory",
@@ -45,15 +46,16 @@ pub const STARTER_NAMES: [&str; 16] = [
     "Hospital",
     "Barracks",
     "Office",
+    "Tower level",
 ];
 
 /// The Rooms tray's headings and the `STARTER_NAMES` indexes under each, so
-/// sixteen buttons read as four short rows.
+/// seventeen buttons read as four short rows.
 pub const STARTER_SECTIONS: [(&str, &[usize]); 4] = [
     ("Rooms: sleeping", &[0, 1, 2, 6, 14]),
     ("Rooms: halls", &[7, 10, 9, 11, 12, 13, 15]),
     ("Rooms: work and storage", &[8, 3]),
-    ("Rooms: passages", &[4, 5]),
+    ("Rooms: passages", &[4, 5, 16]),
 ];
 
 /// A stamp's name with its footprint, for the current-stamp button: "Tavern
@@ -112,6 +114,15 @@ pub fn save(dir: &Path, stamp: &Stamp) -> std::io::Result<PathBuf> {
     let path = dir.join(format!("{slug}.txt"));
     std::fs::write(&path, stamp.to_text())?;
     Ok(path)
+}
+
+/// The stamp as a drag over `area` places it. A stamp with a stair goes
+/// one on another for each of its heights that the drag covers.
+pub fn stacked(stamp: &Stamp, area: Area) -> Stamp {
+    if !stamp.stacks() {
+        return stamp.clone();
+    }
+    stamp.stacked((area.max().z - area.min().z + 1) / stamp.size().2)
 }
 
 /// Anchors for as many copies of `stamp` as fit side by side in `area`,

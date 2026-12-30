@@ -1667,6 +1667,7 @@ impl World {
                 self.rooms_version += 1;
             }
             self.wished.remove(&p);
+            self.planned_roofs.remove(&p);
             let Some(job_id) = self.job_at.remove(&p) else {
                 continue;
             };
@@ -1689,10 +1690,10 @@ impl World {
             }
             self.planned_engrave.remove(&p);
             self.planned_smooth.remove(&p);
-            self.planned_roofs.remove(&p);
             self.events.push(Event::JobCancelled { job: job_id });
         }
         self.prune_wished();
+        self.settle_roofs();
     }
 
     /// Hands out every kind of work. With one priority level among the
@@ -2517,8 +2518,10 @@ impl World {
         if let Some(&at) = self
             .planned_sites
             .iter()
-            .find(|&(p, choices)| {
-                !self.job_at.contains_key(p) && !self.bench_waits_for_dig(*p, choices)
+            .find(|&(&p, choices)| {
+                !self.job_at.contains_key(&p)
+                    && !self.bench_waits_for_dig(p, choices)
+                    && !self.raised_waits(p)
             })
             .map(|(p, _)| p)
         {

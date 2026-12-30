@@ -270,3 +270,26 @@ fn a_stamp_without_a_bedroom_or_office_places_at_once() {
     assert!(view.pending.is_none());
     assert_eq!(view.panel, None);
 }
+
+#[test]
+fn a_drag_up_two_levels_places_the_tower_level_three_high() {
+    let mut sim = yard(1);
+    let mut view = test_view();
+    view.stamp = index_of("Tower level");
+    view.stamp_tool();
+    view.drag_start = Some(at(GROUND));
+    view.hover = Some(at(GROUND + 2));
+    let line = hud::stamp_counts(&sim.world, &view).unwrap();
+    assert!(line.contains("stairs 2"), "{line}");
+    let commands = view.stamp_commands(Area::new(at(GROUND), at(GROUND + 2)));
+    let [Command::PlaceStamp { stamp, at: top, .. }] = &commands[..] else {
+        panic!("one order: {commands:?}");
+    };
+    assert_eq!(stamp.size(), (5, 5, 3));
+    assert_eq!(top.z, GROUND + 2);
+    let plan = sim.world.plan_stamp(stamp, *top);
+    assert!(plan.refused().is_empty(), "{:?}", plan.refused());
+    view.place_stamps(&mut sim.world, commands);
+    sim.world.apply_pending();
+    assert!(!sim.world.planned_roofs().is_empty());
+}

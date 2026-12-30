@@ -1331,7 +1331,7 @@ impl World {
                         }
                     }
                 }
-                if !self.planned_roofs.is_empty() {
+                if !self.planned_roofs.is_empty() || !self.planned_sites.is_empty() {
                     self.settle_roofs();
                 }
                 self.events.push(Event::Built {

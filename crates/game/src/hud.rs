@@ -121,8 +121,9 @@ pub(crate) fn stamp_counts(world: &World, view: &View) -> Option<String> {
     let hover = view.hover?;
     let area = Area::new(view.drag_start.unwrap_or(hover), hover);
     let mut total = sim::StepCounts::default();
-    for at in stamps::copies(stamp, area) {
-        let n = world.plan_stamp(stamp, at).counts;
+    let stamp = stamps::stacked(stamp, area);
+    for at in stamps::copies(&stamp, area) {
+        let n = world.plan_stamp(&stamp, at).counts;
         total.dig += n.dig;
         total.walls += n.walls;
         total.doors += n.doors;
@@ -130,6 +131,7 @@ pub(crate) fn stamp_counts(world: &World, view: &View) -> Option<String> {
         total.roofs += n.roofs;
         total.beds += n.beds;
         total.furniture += n.furniture;
+        total.stairs += n.stairs;
     }
     Some(total.text())
 }

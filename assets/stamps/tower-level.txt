@@ -1,0 +1,19 @@
+stamp Tower level
+level 0
+.....
+.u...
+.....
+.....
+.....
+floors 0
+fffff
+f.fff
+fffff
+fffff
+fffff
+walls 0
+wwwww
+w...w
+w...w
+w...w
+wwdww

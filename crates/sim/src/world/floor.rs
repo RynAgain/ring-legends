@@ -116,10 +116,19 @@ impl World {
                 }
             }
         }
+        let mut dropped = false;
         for p in floors {
             if !held.contains(&p) {
                 self.drop_site(p);
+                dropped = true;
+                // What waited to stand on it goes with it.
+                if !self.job_at.contains_key(&p) && self.planned_sites.remove(&p).is_some() {
+                    self.wished.remove(&p);
+                }
             }
+        }
+        if dropped {
+            self.settle_roofs();
         }
     }
 

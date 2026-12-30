@@ -26,6 +26,21 @@ fn bench_kind(choices: &[Piece]) -> Option<crate::WorkshopKind> {
     }
 }
 
+/// How far round a tile the level under it must be done: the width of a
+/// tower level, so a tower goes up one whole level at a time.
+const UNDER: i32 = 4;
+
+/// The tiles within `r` of `p` on its level, corners included.
+fn round(p: Pos, r: i32) -> impl Iterator<Item = Pos> {
+    (-r..=r).flat_map(move |dy| (-r..=r).map(move |dx| p.offset(dx, dy, 0)))
+}
+
+fn sides(p: Pos) -> impl Iterator<Item = Pos> {
+    [(1, 0), (-1, 0), (0, 1), (0, -1)]
+        .into_iter()
+        .map(move |(dx, dy)| p.offset(dx, dy, 0))
+}
+
 /// Whether a stamp's material choice applies to the piece: walls, floors
 /// and doors, not furniture or machines.
 fn structural(piece: Piece) -> bool {
@@ -61,7 +76,7 @@ impl World {
         let plan = self.plan_stamp(stamp, at);
         let steps = plan.steps();
         for (p, cell) in steps {
-            if let Some(kind) = cell.dig {
+            if let Some(kind) = cell.dig.filter(|_| !plan.stairs().contains(p)) {
                 self.add_job(
                     *p,
                     DigOrder::new(kind).priority(priority).blueprint(blueprint),
@@ -84,7 +99,17 @@ impl World {
         }
         for (p, cell) in steps {
             let choices = cell_pieces(cell);
-            if !choices.is_empty() {
+            if choices.is_empty() {
+                continue;
+            }
+            if stamp.stacks() && cell.floor && cell.wall {
+                // Waits for its floor.
+                if let Some(m) = material {
+                    self.wished.insert(*p, m);
+                }
+                self.planned_sites.insert(*p, choices);
+                self.rooms_version += 1;
+            } else {
                 self.plan_pieces(*p, choices, material);
             }
         }
@@ -93,10 +118,40 @@ impl World {
                 self.plan_replace(Area::single(*p), material);
             }
         }
-        self.plan_floors(
-            steps.iter().filter(|(_, c)| c.floor).map(|(p, _)| *p),
-            material,
-        );
+        // Bottom up, one well a column. Before the floors, which look for it.
+        let mut columns: std::collections::BTreeMap<(i32, i32), (i32, i32)> = Default::default();
+        for &p in plan.stairs() {
+            let (lo, hi) = columns.entry((p.x, p.y)).or_insert((p.z, p.z));
+            (*lo, *hi) = ((*lo).min(p.z), (*hi).max(p.z));
+        }
+        for (&(x, y), &(lo, hi)) in &columns {
+            self.plan_stairwell(Area::new(Pos::new(x, y, lo), Pos::new(x, y, hi)));
+        }
+        let floors: Vec<Pos> = steps
+            .iter()
+            .filter(|(_, c)| c.floor)
+            .map(|&(p, _)| p)
+            .collect();
+        if stamp.stacks() {
+            // A floor over a level still being built waits for it, as does
+            // one nothing holds yet.
+            let now: Vec<Pos> = floors
+                .iter()
+                .copied()
+                .filter(|&p| !self.unfinished_below(p))
+                .collect();
+            self.plan_floors(now, material);
+            for p in floors {
+                if !self.sites.contains_key(&p) {
+                    self.planned_roofs.insert(p);
+                    if let Some(m) = material {
+                        self.wished.insert(p, m);
+                    }
+                }
+            }
+        } else {
+            self.plan_floors(floors, material);
+        }
         for (p, cell) in steps {
             if cell.smooth {
                 if self.job_at.contains_key(p) {
@@ -143,8 +198,59 @@ impl World {
         }
     }
 
-    /// Roofs of placed stamps wait for a wall or floor to hold them up;
-    /// this sites each that one now does, and those beside it in turn.
+    /// Whether a wall or door is still to go up at `q`.
+    pub(super) fn wall_pending(&self, q: Pos) -> bool {
+        let wall = |piece: Piece| matches!(piece, Piece::Wall | Piece::Mechanism(MechKind::Door));
+        !self.replacing.contains(&q)
+            && (self.sites.get(&q).is_some_and(|s| wall(s.piece))
+                || self
+                    .planned_sites
+                    .get(&q)
+                    .and_then(|c| c.first())
+                    .is_some_and(|&piece| wall(piece)))
+    }
+
+    /// Whether a floor is still to be laid at `q`.
+    fn floor_pending(&self, q: Pos) -> bool {
+        self.planned_roofs.contains(&q)
+            || !self.replacing.contains(&q)
+                && self.sites.get(&q).is_some_and(|s| s.piece == Piece::Floor)
+    }
+
+    /// Sides of `p` a builder can stand on that no wall is coming to.
+    fn open_sides(&self, p: Pos) -> usize {
+        sides(p)
+            .filter(|&q| self.map.walkable(q) && !self.wall_pending(q))
+            .count()
+    }
+
+    /// Whether the wall planned at `p` is not to be sited yet: a floor
+    /// round it is still to be laid, or a wall beside it has fewer places
+    /// to build it from and goes first (a corner over open air can only be
+    /// built from the tiles of its two neighbours).
+    pub(super) fn raised_waits(&self, p: Pos) -> bool {
+        round(p, 1).any(|q| self.floor_pending(q))
+            || self.wall_pending(p) && {
+                let open = self.open_sides(p);
+                sides(p).any(|q| self.wall_pending(q) && self.open_sides(q) < open)
+            }
+    }
+
+    /// Whether `p` is on a tower level and the one under it still has walls
+    /// or floors to go up, so a tower is built from the bottom. A tower
+    /// level has a stair on it and under it; a room's roof does not.
+    fn unfinished_below(&self, p: Pos) -> bool {
+        let below = p.down();
+        let stair_by = |at: Pos| round(at, UNDER).any(|q| self.stair_coming(q));
+        round(below, UNDER).any(|q| self.floor_pending(q) || self.wall_pending(q))
+            && stair_by(p)
+            && stair_by(below)
+    }
+
+    /// Roofs and upper floors of placed stamps wait for a wall or floor to
+    /// hold them up and for the level under them; this sites each that can
+    /// go now, and those beside it in turn. Then the walls that waited for
+    /// those floors.
     pub(super) fn settle_roofs(&mut self) {
         loop {
             let open: Vec<Pos> = self
@@ -155,14 +261,42 @@ impl World {
                 .collect();
             self.planned_roofs.retain(|p| open.contains(p));
             self.prune_wished();
-            let ready: Vec<Pos> = open.into_iter().filter(|&p| self.floor_held(p)).collect();
+            let ready: Vec<Pos> = open
+                .into_iter()
+                .filter(|&p| self.floor_held(p) && !self.unfinished_below(p))
+                .collect();
             if ready.is_empty() {
-                return;
+                break;
             }
             for p in ready {
                 self.planned_roofs.remove(&p);
-                let material = self.wished.remove(&p);
+                let material = self.wished.get(&p).copied();
                 self.add_site_of(p, Piece::Floor, material);
+            }
+            self.prune_wished();
+        }
+        self.settle_raised();
+    }
+
+    /// Sites the walls whose floor is down, once no floor beside them is
+    /// still to be laid: a wall first would leave a corner out of reach.
+    fn settle_raised(&mut self) {
+        let ready: Vec<Pos> = self
+            .planned_sites
+            .iter()
+            .filter(|&(&p, _)| {
+                !self.job_at.contains_key(&p)
+                    && self.wall_pending(p)
+                    && self.map.get(p).is_some_and(|t| t.shape() == Shape::Floor)
+                    && !self.raised_waits(p)
+            })
+            .map(|(&p, _)| p)
+            .collect();
+        for p in ready {
+            if let Some(choices) = self.planned_sites.remove(&p) {
+                self.rooms_version += 1;
+                let material = self.wished.remove(&p);
+                self.site_first_fit(p, &choices, material);
             }
         }
     }
@@ -415,6 +549,17 @@ mod tests {
         w.settle_roofs();
         assert_eq!(w.sites[&roof].material, Some(material::WOOD));
         assert!(w.wished.is_empty());
+    }
+
+    #[test]
+    fn settling_roofs_sites_no_waiting_furniture() {
+        let mut w = hall();
+        let p = Pos::new(10, 8, Z);
+        w.planned_sites
+            .insert(p, vec![Piece::Furniture(Furniture::Bed)]);
+        w.settle_roofs();
+        assert!(w.sites.is_empty());
+        assert!(w.planned_sites.contains_key(&p));
     }
 
     #[test]

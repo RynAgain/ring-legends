@@ -41,6 +41,8 @@ pub struct StepCounts {
     pub beds: usize,
     /// Furniture other than beds.
     pub furniture: usize,
+    /// Stairs built in open air; dug ones count as digs.
+    pub stairs: usize,
 }
 
 impl StepCounts {
@@ -49,8 +51,10 @@ impl StepCounts {
     pub fn text(&self) -> String {
         let door = if self.doors == 1 { "door" } else { "doors" };
         let bed = if self.beds == 1 { "bed" } else { "beds" };
+        let stair = if self.stairs == 1 { "stair" } else { "stairs" };
         let parts = [
             ("Dig", self.dig),
+            (stair, self.stairs),
             ("walls", self.walls),
             (door, self.doors),
             ("floor", self.floors),
@@ -77,6 +81,8 @@ pub struct StampPlan {
     steps: Vec<(Pos, Cell)>,
     roofs: Vec<Pos>,
     refused: Vec<(Pos, &'static str)>,
+    /// Stair cells over open air: built, not dug.
+    stairs: BTreeSet<Pos>,
     pub counts: StepCounts,
 }
 
@@ -84,6 +90,11 @@ impl StampPlan {
     /// Each tile with what is done there, the cell as it will be placed.
     pub fn steps(&self) -> &[(Pos, Cell)] {
         &self.steps
+    }
+
+    /// The stairs to build in open air.
+    pub fn stairs(&self) -> &BTreeSet<Pos> {
+        &self.stairs
     }
 
     /// The tiles to roof, one level above the room.
@@ -112,10 +123,11 @@ impl StampPlan {
     fn count(&mut self) {
         let mut n = StepCounts {
             roofs: self.roofs.len(),
+            stairs: self.stairs.len(),
             ..StepCounts::default()
         };
-        for (_, c) in &self.steps {
-            n.dig += usize::from(c.dig.is_some());
+        for (p, c) in &self.steps {
+            n.dig += usize::from(c.dig.is_some() && !self.stairs.contains(p));
             n.walls += usize::from(c.wall);
             n.doors += usize::from(c.door);
             n.floors += usize::from(c.floor);
@@ -142,10 +154,13 @@ impl World {
     /// costs a scan around every dig.
     pub(super) fn plan_stamp_steps(&self, stamp: &Stamp, at: Pos) -> StampPlan {
         let mut plan = StampPlan::default();
+        // Only a tower level builds up into open air.
+        let tower = stamp.stacks();
         for (p, cell) in stamp.place(at) {
-            self.plan_cell(p, cell, &mut plan);
+            self.plan_cell(p, cell, tower, &mut plan);
         }
-        self.hold_floors(&mut plan);
+        self.hold_stairs(&mut plan);
+        self.hold_floors(tower, &mut plan);
         if stamp.is_room() {
             let foot: BTreeSet<Pos> = stamp.place(at).map(|(p, _)| p).collect();
             let mut covered: Vec<Pos> = foot.iter().copied().collect();
@@ -174,15 +189,31 @@ impl World {
     /// with any such cell is refused.
     pub(super) fn cell_refused(&self, p: Pos, cell: &Cell) -> bool {
         let mut plan = StampPlan::default();
-        self.plan_cell(p, cell.clone(), &mut plan);
+        self.plan_cell(p, cell.clone(), false, &mut plan);
         !plan.refused.is_empty()
     }
 
-    fn plan_cell(&self, p: Pos, mut cell: Cell, plan: &mut StampPlan) {
+    fn plan_cell(&self, p: Pos, mut cell: Cell, tower: bool, plan: &mut StampPlan) {
         let Some(tile) = self.map.get(p) else {
             plan.refuse(p, "Off the map");
             return;
         };
+        if tower
+            && !cell.replace
+            && cell.dig == Some(DigKind::Stair)
+            && tile.shape() == Shape::Open
+            && !cell.wall
+            && !cell.door
+        {
+            cell.floor = false;
+            if let Some(why) = self.settle_taken(p, &mut cell) {
+                plan.refuse(p, why);
+                return;
+            }
+            plan.stairs.insert(p);
+            plan.steps.push((p, cell));
+            return;
+        }
         let mut floored = false;
         if !cell.replace {
             match tile.shape() {
@@ -213,6 +244,13 @@ impl World {
                     cell.floor = true;
                     floored = true;
                 }
+                // A spelled floor goes down first and the wall stands on
+                // it. A door this high would open on air, so it is wall.
+                Shape::Open if tower && cell.floor && (cell.wall || cell.door) => {
+                    cell.dig = None;
+                    cell.wall = true;
+                    cell.door = false;
+                }
                 Shape::Liquid => {
                     plan.refuse(p, "Water here");
                     return;
@@ -226,7 +264,12 @@ impl World {
             cell.variants.clear();
             cell.stockpile = false;
         }
-        if let Some(why) = misfit(&self.map, p, &cell) {
+        let raised = tower && tile.shape() == Shape::Open && cell.floor && cell.wall;
+        let ground = Cell {
+            wall: cell.wall && !raised,
+            ..cell.clone()
+        };
+        if let Some(why) = misfit(&self.map, p, &ground) {
             plan.refuse(p, why);
             return;
         }
@@ -288,9 +331,56 @@ impl World {
             || self.farms.contains_key(&p)
     }
 
+    /// Whether a stair is, or is on its way to be, at `q`.
+    pub(super) fn stair_coming(&self, q: Pos) -> bool {
+        self.map.get(q).is_some_and(|t| t.shape() == Shape::Stair)
+            || self.in_stairwell(q)
+            || self
+                .job_at
+                .get(&q)
+                .and_then(|&id| self.jobs.get(id))
+                .is_some_and(|j| j.kind == DigKind::Stair)
+    }
+
+    /// Whether a wall or stair on its way at `q` will hold a floor over
+    /// it or, when `q` is beside the floor, next to it.
+    fn support_coming(&self, q: Pos, plan: &StampPlan) -> bool {
+        self.stair_coming(q)
+            || self.wall_pending(q)
+            || plan
+                .steps
+                .iter()
+                .any(|(p, c)| *p == q && (c.wall || c.dig == Some(DigKind::Stair)))
+    }
+
+    /// Stairs in open air hang from the stair under or over them, so a
+    /// column is good from any stair in it.
+    fn hold_stairs(&self, plan: &mut StampPlan) {
+        let dug: BTreeSet<Pos> = plan
+            .steps
+            .iter()
+            .filter(|(p, c)| c.dig == Some(DigKind::Stair) && !plan.stairs.contains(p))
+            .map(|&(p, _)| p)
+            .collect();
+        let mut held: BTreeSet<Pos> = BTreeSet::new();
+        // Lowest first, so each stair holds the next.
+        for &p in &plan.stairs {
+            let holds = |q: Pos| self.stair_coming(q) || dug.contains(&q) || held.contains(&q);
+            if holds(p.down()) || holds(p.up()) {
+                held.insert(p);
+            }
+        }
+        let loose: Vec<Pos> = plan.stairs.difference(&held).copied().collect();
+        for p in loose {
+            plan.stairs.remove(&p);
+            plan.steps.retain(|(q, _)| *q != p);
+            plan.refuse(p, "Nothing to hold a stair");
+        }
+    }
+
     /// Floors only where something holds them up, from the shore out; the
     /// rest are refused.
-    fn hold_floors(&self, plan: &mut StampPlan) {
+    fn hold_floors(&self, tower: bool, plan: &mut StampPlan) {
         let wanted: BTreeSet<Pos> = plan
             .steps
             .iter()
@@ -300,7 +390,16 @@ impl World {
         let mut held: BTreeSet<Pos> = wanted
             .iter()
             .copied()
-            .filter(|&p| self.floor_held(p))
+            .filter(|&p| {
+                self.floor_held(p)
+                    || tower && self.support_coming(p.down(), plan)
+                    || tower
+                        && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| {
+                            let q = p.offset(dx, dy, 0);
+                            self.planned_roofs.contains(&q)
+                                || !wanted.contains(&q) && self.support_coming(q, plan)
+                        })
+            })
             .collect();
         let mut todo: Vec<Pos> = held.iter().copied().collect();
         while let Some(p) = todo.pop() {

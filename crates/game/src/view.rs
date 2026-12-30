@@ -1133,12 +1133,14 @@ impl View {
         self.stamps.get(self.stamp)
     }
 
-    /// One placement of the current stamp per copy tiled across `area`.
+    /// One placement of the current stamp per copy tiled across `area`,
+    /// stacked up its levels where the stamp stacks.
     pub(crate) fn stamp_commands(&self, area: Area) -> Vec<Command> {
         let Some(stamp) = self.current_stamp() else {
             return Vec::new();
         };
-        stamps::copies(stamp, area)
+        let stamp = stamps::stacked(stamp, area);
+        stamps::copies(&stamp, area)
             .into_iter()
             .map(|at| Command::PlaceStamp {
                 stamp: stamp.clone(),

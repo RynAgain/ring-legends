@@ -265,6 +265,25 @@ impl Stamp {
         out
     }
 
+    /// Whether this is a tower level, which copies can go one on another:
+    /// it has a stair and a wall spelled on its own floor.
+    pub fn stacks(&self) -> bool {
+        self.cells.iter().any(|c| c.dig == Some(DigKind::Stair))
+            && self.cells.iter().any(|c| c.floor && c.wall)
+    }
+
+    /// This stamp repeated `times` over, each copy under the one before.
+    pub fn stacked(&self, times: i32) -> Stamp {
+        let levels = self.size().2;
+        let cells = (0..times.max(1)).flat_map(|i| {
+            self.cells.iter().map(move |c| Cell {
+                dz: c.dz - i * levels,
+                ..c.clone()
+            })
+        });
+        Stamp::new(self.name.clone(), cells).expect("stacking keeps the cells")
+    }
+
     /// Turned a quarter clockwise as seen on screen, where y grows down.
     pub fn rotated(&self) -> Stamp {
         let h = self.size().1;

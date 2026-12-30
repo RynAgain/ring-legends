@@ -2154,14 +2154,18 @@ pub(crate) fn stamp_ghosts(
 ) {
     let map = sim.world.map();
     let mut cells = Vec::new();
+    let dragged = view
+        .current_stamp()
+        .zip(view.hover)
+        .filter(|_| view.tool == Tool::Stamp && !view.pointer_on_ui)
+        .map(|(stamp, hover)| {
+            let area = Area::new(view.drag_start.unwrap_or(hover), hover);
+            (stamps::stacked(stamp, area), area)
+        });
     let mut copies: Vec<(&Stamp, Pos, &[Pos])> = Vec::new();
-    if view.tool == Tool::Stamp
-        && !view.pointer_on_ui
-        && let (Some(stamp), Some(hover)) = (view.current_stamp(), view.hover)
-    {
-        let area = Area::new(view.drag_start.unwrap_or(hover), hover);
+    if let Some((stamp, area)) = &dragged {
         copies.extend(
-            stamps::copies(stamp, area)
+            stamps::copies(stamp, *area)
                 .into_iter()
                 .map(|at| (stamp, at, &[][..])),
         );
