@@ -1643,9 +1643,25 @@ impl World {
                 let held_as = self.batch_of(held_as, limit.as_ref(), region, &supplies);
                 let switching = held > 0 && held_as == 0 && !mixed;
                 let wants = self.workshops[&p].want(held_as, switching);
+                let finishing = if switching {
+                    self.finishing(limit.as_ref(), region, recipe, &supplies)
+                } else {
+                    BTreeSet::new()
+                };
+                // Nothing else can fill a whole batch: keep the part one.
+                if switching && finishing.is_empty() {
+                    self.scratch_path = path;
+                    continue;
+                }
                 let found = self.supply_for(
                     p,
-                    |m| wants.of(m),
+                    |m| {
+                        if switching && !finishing.contains(&m) {
+                            0
+                        } else {
+                            wants.of(m)
+                        }
+                    },
                     |q| limit.as_ref().is_none_or(|tiles| tiles.contains(&q)),
                     &mut path,
                 );
@@ -1655,12 +1671,15 @@ impl World {
                     // the bench starts again when they are there.
                     if held > 0 {
                         self.return_batch(p);
+                        supplies = self.unreserved_by_region();
                     }
                     continue;
                 }
                 let fetch = found.expect("the region has unreserved input");
                 if switching {
                     self.return_batch(p);
+                    // What came back off the bench is there for the next.
+                    supplies = self.unreserved_by_region();
                 }
                 *supplies
                     .get_mut(&(region, fetch.material))
@@ -1729,16 +1748,55 @@ impl World {
         }
     }
 
-    /// Whether `input` can be had for the workshop: unreserved in the
-    /// region, or on a tile of its input limit.
+    /// The materials of the recipe's class with enough for a whole batch.
+    /// A bench puts a part batch down only for one of these: for less it
+    /// would swap between two short stones for ever.
+    fn finishing(
+        &self,
+        limit: Option<&BTreeSet<Pos>>,
+        region: u32,
+        recipe: Recipe,
+        supplies: &BTreeMap<(u32, MaterialId), u32>,
+    ) -> BTreeSet<MaterialId> {
+        let mut units: BTreeMap<MaterialId, u32> = BTreeMap::new();
+        if let Some(tiles) = limit {
+            for q in tiles {
+                if let Some(pile) = self.piles.get(q)
+                    && self.reach.region(&self.map, *q) == Some(region)
+                {
+                    *units.entry(pile.material).or_default() +=
+                        u32::from(pile.amount - pile.reserved);
+                }
+            }
+        } else {
+            let here = supplies.range((region, 0)..=(region, MaterialId::MAX));
+            units.extend(here.map(|(&(_, m), &l)| (m, l)));
+        }
+        units.retain(|&m, l| material::matches(recipe.input, m) && *l >= u32::from(recipe.cost));
+        units.into_keys().collect()
+    }
+
+    /// Whether `m` itself, not just some of its class, can be had for the
+    /// workshop: unreserved in the region, or on a tile of its input limit.
+    /// A part batch held to plain stone, a class as well as a material,
+    /// takes nothing else.
     fn input_in(
         &self,
         limit: Option<&BTreeSet<Pos>>,
         region: u32,
-        input: MaterialId,
+        m: MaterialId,
         supplies: &BTreeMap<(u32, MaterialId), u32>,
     ) -> bool {
-        self.input_kinds(limit, region, input, &BTreeSet::new(), 1, supplies)
+        let Some(tiles) = limit else {
+            return supplies.get(&(region, m)).is_some_and(|&l| l > 0);
+        };
+        tiles.iter().any(|q| {
+            self.piles.get(q).is_some_and(|pile| {
+                pile.material == m
+                    && pile.amount > pile.reserved
+                    && self.reach.region(&self.map, *q) == Some(region)
+            })
+        })
     }
 
     /// Whether `kinds` different kinds (food groups) of `input`, none of them
@@ -1879,7 +1937,19 @@ impl World {
                     }
                     let mut switching = false;
                     if found.is_none() && held_as != 0 {
-                        found = self.supply_for(at, |m| fresh.of(m), ok, &mut path);
+                        let region = self.reach.region(&self.map, craft.shop);
+                        let supplies = self.unreserved_by_region();
+                        let finishing = region.map_or_else(BTreeSet::new, |r| {
+                            self.finishing(limit.as_ref(), r, recipe, &supplies)
+                        });
+                        let take = |m| {
+                            if finishing.contains(&m) {
+                                fresh.of(m)
+                            } else {
+                                0
+                            }
+                        };
+                        found = self.supply_for(at, take, ok, &mut path);
                         switching = found.is_some();
                     }
                     self.citizens.get_mut(cid).expect("live").path = path;
@@ -2473,6 +2543,158 @@ mod tests {
             (rooms, goods + 1),
             "only the reservation"
         );
+    }
+
+    /// Fort-stress seed 27: a bed bench two plain stone in, with only one
+    /// limestone left to bring.
+    #[test]
+    fn a_part_batch_of_plain_stone_waits_for_a_whole_batch_of_another_kind() {
+        for limited in [false, true] {
+            let mut w = testkit::hall();
+            let p = at(10, 5);
+            let pile = at(6, 3);
+            stone_bed_bench(&mut w, p, 2, material::STONE);
+            if limited {
+                w.workshops.get_mut(&p).unwrap().take_from = BTreeSet::from([pile]);
+            }
+            w.drop_goods(pile, material::LIMESTONE, 1);
+            // Plenty of what will not do: not stone, or off the bench's tiles.
+            w.drop_goods(at(25, 5), material::APPLES, 40);
+            if limited {
+                w.drop_goods(at(30, 5), material::GRANITE, 40);
+            }
+            let c = crafter(&mut w, 12, 5, 0);
+            w.assign_crafts();
+            assert!(w.citizens.get(c).unwrap().craft.is_none());
+            assert_eq!(w.workshops[&p].held, 2);
+            w.drop_goods(pile, material::LIMESTONE, 2);
+            w.assign_crafts();
+            let fetch = w.citizens.get(c).unwrap().craft.and_then(|k| k.fetch);
+            assert_eq!(
+                fetch.map(|f| (f.material, f.amount)),
+                Some((material::LIMESTONE, 3))
+            );
+            assert_eq!(w.workshops[&p].held, 0);
+            assert_eq!(w.piles[&p].amount, 2, "the plain stone is put back");
+        }
+    }
+
+    #[test]
+    fn a_part_batch_is_not_swapped_to_and_fro_between_two_short_stones() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        stone_bed_bench(&mut w, p, 2, material::STONE);
+        w.drop_goods(at(6, 3), material::LIMESTONE, 1);
+        w.drop_goods(at(30, 5), material::GRANITE, 40);
+        crafter(&mut w, 12, 5, 0);
+        for _ in 0..2000 {
+            w.step();
+        }
+        assert_eq!(w.workshops[&p].orders, 0, "the bed is made");
+        assert_eq!(w.piles[&at(30, 5)].amount, 37, "of granite");
+    }
+
+    #[test]
+    fn a_crafter_sent_to_a_part_batch_passes_over_a_nearer_stone_too_short_to_finish_it() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        stone_bed_bench(&mut w, p, 2, material::STONE);
+        w.drop_goods(at(6, 3), material::LIMESTONE, 1);
+        w.drop_goods(at(30, 5), material::GRANITE, 40);
+        let c = crafter(&mut w, 12, 5, 0);
+        w.assign_crafts();
+        let fetch = w.citizens.get(c).unwrap().craft.and_then(|k| k.fetch);
+        assert_eq!(
+            fetch.map(|f| (f.material, f.amount)),
+            Some((material::GRANITE, 3))
+        );
+    }
+
+    /// The same choice made by a crafter already at the bench.
+    #[test]
+    fn a_crafter_at_the_bench_keeps_the_part_batch_when_no_stone_can_finish_it() {
+        for limited in [false, true] {
+            let mut w = testkit::hall();
+            let p = at(10, 5);
+            let pile = at(6, 3);
+            stone_bed_bench(&mut w, p, 0, 0);
+            if limited {
+                w.workshops.get_mut(&p).unwrap().take_from = BTreeSet::from([pile]);
+            }
+            w.drop_goods(pile, material::GRANITE, 2);
+            crafter(&mut w, 12, 5, 0);
+            for _ in 0..200 {
+                if w.workshops[&p].held == 2 {
+                    break;
+                }
+                w.step();
+            }
+            assert_eq!(w.workshops[&p].held, 2);
+            w.drop_goods(pile, material::LIMESTONE, 1);
+            for _ in 0..50 {
+                w.step();
+                assert_eq!(w.workshops[&p].held, 2);
+                assert_eq!(w.workshops[&p].stuff(), material::GRANITE);
+            }
+        }
+    }
+
+    #[test]
+    fn stone_given_back_in_a_pass_can_be_fetched_by_the_next_bench() {
+        let mut w = testkit::hall();
+        let (first, next) = (at(10, 5), at(14, 5));
+        stone_bed_bench(&mut w, first, 2, material::GRANITE);
+        stone_bed_bench(&mut w, next, 0, 0);
+        w.drop_goods(at(30, 5), material::BASALT, 3);
+        crafter(&mut w, 12, 5, 0);
+        crafter(&mut w, 13, 5, 0);
+        w.assign_crafts();
+        let fetched: BTreeSet<(Pos, MaterialId, u16)> = w
+            .citizens
+            .iter()
+            .filter_map(|(_, c)| c.craft.and_then(|k| k.fetch))
+            .map(|f| (f.from, f.material, f.amount))
+            .collect();
+        assert_eq!(
+            fetched,
+            BTreeSet::from([
+                (at(30, 5), material::BASALT, 3),
+                (first, material::GRANITE, 2)
+            ])
+        );
+    }
+
+    #[test]
+    fn food_given_back_in_a_pass_can_be_fetched_by_the_next_kitchen() {
+        let mut w = testkit::hall();
+        let (first, next) = (at(10, 5), at(14, 5));
+        for (p, cost) in [(first, 4), (next, 2)] {
+            open_shop(&mut w, p, WorkshopKind::Kitchen, 0);
+            let meal = WorkshopKind::Kitchen
+                .recipes()
+                .iter()
+                .position(|r| r.mixed() && r.cost == cost)
+                .expect("a meal of that size") as u8;
+            w.workshops.get_mut(&p).unwrap().recipe = meal;
+        }
+        // Three apples towards a meal that wants two kinds, and only more
+        // fruit to be had.
+        w.workshops
+            .get_mut(&first)
+            .unwrap()
+            .add_mix(material::APPLES, 3);
+        w.drop_goods(at(30, 5), material::PEARS, 2);
+        crafter(&mut w, 12, 5, 0);
+        crafter(&mut w, 13, 5, 0);
+        w.assign_crafts();
+        assert_eq!(w.workshops[&first].held, 0);
+        let fetched: Vec<(Pos, MaterialId)> = w
+            .citizens
+            .iter()
+            .filter_map(|(_, c)| c.craft.and_then(|k| k.fetch))
+            .map(|f| (f.from, f.material))
+            .collect();
+        assert_eq!(fetched, [(first, material::APPLES)]);
     }
 
     #[test]
