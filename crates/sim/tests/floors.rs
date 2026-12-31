@@ -320,6 +320,11 @@ fn a_roofed_tile_loses_its_tree_and_farms_dimcap() {
         kind: ItemKind::Stool,
         material: material::WOOD,
     });
+    w.submit(Command::AddItem {
+        at: at(2, 1, GROUND),
+        kind: ItemKind::Axe,
+        material: material::METAL,
+    });
     w.apply_pending();
     assert_eq!(w.trees().len(), 1);
     assert_eq!(w.crop_for(at(3, 5, GROUND)), Some(sim::CropKind::Sunroot));
@@ -328,9 +333,11 @@ fn a_roofed_tile_loses_its_tree_and_farms_dimcap() {
         material: None,
     });
     w.apply_pending();
-    assert_eq!(w.sites().len(), 3);
+    assert_eq!(w.sites().len(), 2);
+    assert!(w.planned_roofs().contains(&at(3, 3, ROOF)));
     run(&mut w, 4000);
-    assert!(w.sites().is_empty());
+    assert!(w.sites().is_empty() && w.planned_roofs().is_empty());
+    assert_eq!(shape(&w, at(3, 3, ROOF)), Shape::Floor);
     assert!(!w.trees().contains_key(&at(3, 3, GROUND)));
     assert_eq!(w.crop_for(at(3, 5, GROUND)), Some(sim::CropKind::Dimcap));
 }

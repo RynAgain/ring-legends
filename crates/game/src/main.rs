@@ -3706,8 +3706,11 @@ mod tests {
             .world
             .trees()
             .keys()
-            .next()
-            .expect("the start has trees");
+            .find(|&&p| {
+                let tile = sim.world.map().get(p).expect("on the map");
+                tile.revealed() && tile.shape() == Shape::Floor
+            })
+            .expect("the start has trees on open ground");
         let marked = |sim: &Sim| sim.world.tree_parts().any(|(q, _, m)| q == p && m);
         let tile = |sim: &Sim| {
             let sx = sim.world.map().size().0;
@@ -8058,6 +8061,10 @@ mod brewing {
                     .iter()
                     .all(|a| (p.x - a.x).abs() + (p.y - a.y).abs() > 6)
                     && sim.world.bench_misfit(p, kind).is_none()
+                    && Furniture::Workshop(kind)
+                        .footprint(p)
+                        .iter()
+                        .all(|q| !sim.world.trees().contains_key(q))
             })
             .expect("room for a bench")
     }
