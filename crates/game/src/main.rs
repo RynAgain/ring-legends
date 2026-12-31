@@ -7647,7 +7647,7 @@ mod m10_click_tests {
     }
 
     /// A colony asked by `n` families at once, one a town, the last of
-    /// them defectors.
+    /// them defectors. None is from a warren, which loses no standing.
     fn asked_by(n: usize) -> Sim {
         let mut sim = world_sim();
         let map = sim.world.world_map();
@@ -7655,6 +7655,9 @@ mod m10_click_tests {
         let families: Vec<sim::Party> = (0..towns)
             .filter_map(|t| {
                 let town = &map.settlements[usize::from(t)];
+                if map.factions[usize::from(town.faction)].is_warren() {
+                    return None;
+                }
                 let route = map.route((town.x, town.y), map.site)?;
                 let adult = *sim.world.people().adults_at(sim::Home::Town(t)).first()?;
                 Some((t, adult, route))

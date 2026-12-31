@@ -294,10 +294,6 @@ pub enum Command {
         party: PartyId,
         accept: bool,
     },
-    /// The same answer to every family that has asked to join.
-    AnswerAllPetitions {
-        accept: bool,
-    },
     /// The answer to an envoy who asks the colony for The One.
     AnswerRingDemand {
         give: bool,
@@ -1010,6 +1006,10 @@ pub enum Command {
     /// Forgets the fort plan, so the auto fort's Layout pass has the ground
     /// again. Orders already given stay.
     ResetFortPlan,
+    /// The same answer to every family that has asked to join.
+    AnswerAllPetitions {
+        accept: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -1587,6 +1587,21 @@ mod tests {
         assert_eq!(clamped.max(), Pos::new(3, 3, 3));
         assert_eq!(clamped.positions().count(), 16);
         assert_eq!(Area::single(Pos::new(9, 9, 9)).clamped((4, 4, 4)), None);
+    }
+
+    /// Saves hold commands by number: waiting orders and the auto fort's
+    /// undo. A new command goes last, or older saves give other orders.
+    #[test]
+    fn commands_keep_their_numbers_in_saves() {
+        for (command, number) in [
+            (Command::AnswerRingDemand { give: true }, 8),
+            (Command::ResetFortPlan, 142),
+            (Command::AnswerAllPetitions { accept: true }, 143),
+        ] {
+            let bytes = postcard::to_extend(&command, Vec::new()).unwrap();
+            let (read, _): (u32, _) = postcard::take_from_bytes(&bytes).unwrap();
+            assert_eq!(read, number, "{command:?}");
+        }
     }
 
     #[test]
