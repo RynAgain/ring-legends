@@ -231,7 +231,7 @@ impl World {
                 } else {
                     self.pass_by(party);
                 }
-            } else if let Some(at) = self.entry(party.last_step()) {
+            } else if let Some(at) = self.welcome_entry(party.last_step()) {
                 self.welcome_arrival(party, at);
             } else {
                 party.turn_back(&self.world_map);
@@ -341,7 +341,7 @@ impl World {
     fn finish_defector_leg(&mut self, party: Party, destination: Shelter) {
         match destination {
             Shelter::Colony if !self.lost && !self.citizens.is_empty() && !self.under_raid() => {
-                if let Some(at) = self.entry(party.last_step()) {
+                if let Some(at) = self.welcome_entry(party.last_step()) {
                     self.wait_at_edge(party, at);
                     return;
                 }
@@ -438,6 +438,32 @@ impl World {
     /// The first ground along the map edge nearest the side facing
     /// `region`, the world map region a party walks in from.
     pub(super) fn entry(&self, region: (u32, u32)) -> Option<Pos> {
+        self.edge_from(region).next()
+    }
+
+    /// Like [`World::entry`], for someone coming to the colony: the nearest
+    /// such tile with a way to it, if there is one.
+    pub(super) fn welcome_entry(&self, region: (u32, u32)) -> Option<Pos> {
+        self.home_entry(region).or_else(|| self.entry(region))
+    }
+
+    /// The first edge ground from the side facing `region` with a way to
+    /// the colony.
+    pub(super) fn home_entry(&self, region: (u32, u32)) -> Option<Pos> {
+        let home = self.colony_home()?;
+        self.edge_from(region)
+            .find(|&p| self.reach.region(&self.map, p) == Some(home))
+    }
+
+    /// The walk region the colony lives in.
+    pub(super) fn colony_home(&self) -> Option<u32> {
+        let tiles = self.stockpile.iter().chain(self.furniture.keys()).copied();
+        self.home_among(tiles.chain(self.citizens.iter().map(|(_, c)| c.pos)))
+    }
+
+    /// The ground along the map edge, nearest the side facing `region`
+    /// first.
+    fn edge_from(&self, region: (u32, u32)) -> impl Iterator<Item = Pos> {
         let (sx, sy, _) = self.map.size();
         let site = self.world_map.site;
         let side = |from: u32, to: u32, size: i32| match from.cmp(&to) {
@@ -448,14 +474,17 @@ impl World {
         let aim = (side(site.0, region.0, sx), side(site.1, region.1, sy));
         let mut edge = self.edge();
         edge.sort_by_key(|&(x, y)| (x - aim.0).abs() + (y - aim.1).abs());
-        edge.into_iter().find_map(|(x, y)| self.ground(x, y))
+        edge.into_iter().filter_map(|(x, y)| self.ground(x, y))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::testkit;
     use super::*;
-    use crate::{ATLAS_SIZES, Atlas, Folk, Gone, Map, Register, SEASON_TICKS, Violation, WorldMap};
+    use crate::{
+        ATLAS_SIZES, Atlas, Folk, Gone, Map, Register, SEASON_TICKS, Tile, Violation, WorldMap,
+    };
 
     fn world() -> (Atlas, World) {
         let a = Atlas::generate(3, ATLAS_SIZES[0]);
@@ -483,6 +512,111 @@ mod tests {
             route,
             &w.world_map,
         )
+    }
+
+    /// The hall's upper floor as home, with a one-tile ledge on the east
+    /// edge of the map that nothing leads to.
+    fn ledge() -> (World, Pos, (u32, u32)) {
+        let mut w = testkit::hall();
+        let ledge = Pos::new(63, 32, testkit::Z);
+        let floor = w.map.get(Pos::new(0, 0, testkit::Z)).unwrap();
+        w.map.set(ledge, floor);
+        // Open sky over the hall and the ledge, so the edge has ground.
+        let open = Tile::new(crate::material::STONE, crate::Shape::Open);
+        let over_hall = (0..40).flat_map(|x| (0..16).map(move |y| (x, y, testkit::Z + 2)));
+        let over_ledge = [(ledge.x, ledge.y, testkit::Z + 1)];
+        for (x, y, from) in over_hall.chain(over_ledge) {
+            for z in from..w.map.size().2 {
+                w.map.set(Pos::new(x, y, z), open);
+            }
+        }
+        w.reach.rebuild(&w.map);
+        let east = (w.world_map.site.0 + 1, w.world_map.site.1);
+        (w, ledge, east)
+    }
+
+    fn upper(x: i32, y: i32) -> Pos {
+        Pos::new(x, y, testkit::Z + 1)
+    }
+
+    #[test]
+    fn those_coming_to_the_colony_skip_a_cut_off_ledge() {
+        let (mut w, ledge, east) = ledge();
+        w.add_citizen(upper(5, 5), None);
+        assert_eq!(w.entry(east), Some(ledge), "raiders still come this way");
+        assert_eq!(w.welcome_entry(east), Some(upper(39, 0)));
+        w.receive_goods(3000);
+        assert!(w.piles.keys().all(|&p| p != ledge), "{:?}", w.piles.keys());
+        assert!(!w.piles.is_empty());
+    }
+
+    #[test]
+    fn the_stores_say_where_home_is_when_everyone_is_away() {
+        let (mut w, ledge, east) = ledge();
+        w.add_citizen(ledge, None);
+        w.stockpile.insert(upper(5, 5));
+        assert_eq!(w.welcome_entry(east), Some(upper(39, 0)));
+    }
+
+    #[test]
+    fn settlers_are_not_put_on_a_cut_off_ledge() {
+        for tick in 0..40 {
+            let (mut w, ledge, _) = ledge();
+            let first = w.add_citizen(upper(5, 5), None);
+            w.tick = tick;
+            w.send_settlers(1, &[]);
+            let home = w.citizens.get(first).unwrap().pos;
+            for (_, c) in w.citizens.iter() {
+                assert_ne!(c.pos, ledge, "tick {tick}");
+                assert!(w.connected(c.pos, home), "{:?}", c.pos);
+            }
+        }
+    }
+
+    #[test]
+    fn with_no_way_from_any_edge_they_arrive_as_before() {
+        let (mut w, ledge, east) = ledge();
+        let pocket = Pos::new(20, 40, testkit::Z);
+        let floor = w.map.get(Pos::new(0, 0, testkit::Z)).unwrap();
+        w.map.set(pocket, floor);
+        w.reach.rebuild(&w.map);
+        w.stockpile.insert(pocket);
+        w.add_citizen(pocket, None);
+        assert_eq!(w.home_entry(east), None);
+        assert_eq!(w.welcome_entry(east), Some(ledge));
+    }
+
+    #[test]
+    fn arriving_families_are_not_put_on_a_cut_off_ledge() {
+        for defectors in [true, false] {
+            let (_, mut w) = world();
+            let home = Pos::new(8, 8, 10);
+            let founder = w.people.adults_at(Home::Town(1))[0];
+            w.spawn_person(home, founder);
+            w.add_citizen(home, None);
+            let envoy = w.citizens.iter().next().unwrap().0;
+            let mut party = defectors_from(&mut w, 0);
+            if !defectors {
+                party.purpose = Purpose::Migrants;
+            }
+            while !party.arrived() {
+                party.walk(&w.world_map);
+            }
+            let from = party.last_step();
+            let at = w.entry(from).unwrap();
+            let ledge = Pos::new(at.x, at.y, at.z + 3);
+            let floor = Tile::new(crate::material::STONE, crate::Shape::Floor);
+            w.map.set(ledge, floor);
+            w.reach.rebuild(&w.map);
+            assert_eq!(w.entry(from), Some(ledge));
+            assert_eq!(w.envoy_blocked(envoy, 0), None);
+            w.world_map.parties.push(party);
+            w.travel();
+            let way = w.envoy_way(0).expect("a way out").1;
+            assert!(w.connected(way, home), "{way:?}");
+            let waits = w.petitions[0].at;
+            assert!(w.connected(waits, home), "{defectors} {waits:?}");
+        }
     }
 
     #[test]

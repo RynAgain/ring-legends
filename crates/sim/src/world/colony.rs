@@ -429,15 +429,22 @@ impl World {
     }
 
     /// Settlers arrive together at the first walkable edge tile from a
-    /// random point along the edge. They are people from the register
-    /// not already in the colony, as many as it has.
+    /// random point along the edge, one with a way to the colony if any.
+    /// They are people from the register not already in the colony, as many
+    /// as it has.
     pub(super) fn send_settlers(&mut self, count: u16, provisions: &[(MaterialId, u16)]) {
         let edge = self.edge();
         let mut rng = Rng::mixed(self.tick ^ SETTLE_SALT);
         let start = rng.range_i32(0, edge.len() as i32) as usize;
-        let Some(at) = (0..edge.len())
-            .map(|i| edge[(start + i) % edge.len()])
-            .find_map(|(x, y)| self.ground(x, y))
+        let ground = || {
+            (0..edge.len())
+                .map(|i| edge[(start + i) % edge.len()])
+                .filter_map(|(x, y)| self.ground(x, y))
+        };
+        let home = self.colony_home();
+        let Some(at) = ground()
+            .find(|&p| home.is_some() && self.reach.region(&self.map, p) == home)
+            .or_else(|| ground().next())
         else {
             self.events.push(Event::SettlersTurnedBack);
             return;

@@ -92,7 +92,7 @@ impl World {
         let Some(depot) = self
             .depot()
             .or_else(|| self.stockpile.iter().next().copied())
-            .or_else(|| self.entry(self.world_map.site))
+            .or_else(|| self.welcome_entry(self.world_map.site))
         else {
             return;
         };

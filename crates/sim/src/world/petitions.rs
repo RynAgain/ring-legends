@@ -193,12 +193,16 @@ impl World {
             return;
         }
         if accept {
-            // Something may have been built where they wait; with no way
-            // in at all they leave, as if unanswered.
-            let way = if self.map.walkable(at) {
+            // Something may have been built where they wait, or they may
+            // be cut off there; with no edge to stand on at all they
+            // leave, as if unanswered.
+            let here = self.reach.region(&self.map, at);
+            let way = if self.map.walkable(at) && here == self.colony_home() {
                 Some(at)
             } else {
-                self.entry(party.last_step())
+                self.home_entry(party.last_step())
+                    .or_else(|| self.map.walkable(at).then_some(at))
+                    .or_else(|| self.entry(party.last_step()))
             };
             match way {
                 Some(at) => self.welcome_party(&party, at),
@@ -423,6 +427,75 @@ mod tests {
     fn walking(w: &World, id: PartyId) -> &Party {
         let p = w.world_map.parties.iter().find(|p| p.id == id);
         p.expect("on the road")
+    }
+
+    /// Moves the one waiting party onto a tile nothing leads to.
+    fn cut_off_spot(w: &mut World) -> Pos {
+        let spot = Pos::new(8, 8, 2);
+        let floor = crate::Tile::new(crate::material::STONE, crate::Shape::Floor);
+        w.map.set(spot, floor);
+        w.reach.rebuild(&w.map);
+        w.petitions[0].at = spot;
+        spot
+    }
+
+    #[test]
+    fn a_family_with_no_way_from_any_edge_comes_in_where_it_waits() {
+        let mut w = world();
+        let id = defectors(&mut w);
+        let spot = cut_off_spot(&mut w);
+        let (sx, sy, sz) = w.map.size();
+        for x in 0..sx {
+            for y in 0..sy {
+                for z in 0..sz {
+                    if x == 0 || y == 0 || x == sx - 1 || y == sy - 1 {
+                        wall(&mut w, Pos::new(x, y, z));
+                    }
+                }
+            }
+        }
+        w.reach.rebuild(&w.map);
+        ask(&mut w);
+        w.answer_petition(id, true);
+        assert_eq!(w.citizens.len(), 2);
+        assert!(w.citizens.iter().any(|(_, c)| c.pos == spot));
+    }
+
+    #[test]
+    fn a_family_waiting_under_a_new_wall_comes_in_by_the_edge_with_no_home_to_aim_for() {
+        let mut w = world();
+        let id = defectors(&mut w);
+        ask(&mut w);
+        w.stockpile.clear();
+        w.furniture.clear();
+        let spot = w.petitions[0].at;
+        wall(&mut w, spot);
+        w.reach.rebuild(&w.map);
+        w.answer_petition(id, true);
+        assert_eq!(w.citizens.len(), 2);
+        assert!(w.citizens.iter().all(|(_, c)| c.pos != spot));
+    }
+
+    #[test]
+    fn a_family_cut_off_where_it_waits_comes_in_by_another_edge() {
+        for cut in [false, true] {
+            let mut w = world();
+            let id = defectors(&mut w);
+            let spot = if cut {
+                cut_off_spot(&mut w)
+            } else {
+                Pos::new(0, 8, 10)
+            };
+            ask(&mut w);
+            w.answer_petition(id, true);
+            let home = Pos::new(8, 8, 10);
+            assert_eq!(w.citizens.len(), 2);
+            for (_, c) in w.citizens.iter() {
+                assert!(w.connected(c.pos, home), "{cut} {:?}", c.pos);
+            }
+            let kept = w.citizens.iter().any(|(_, c)| c.pos == spot);
+            assert!(cut || kept, "where they waited");
+        }
     }
 
     #[test]

@@ -34,13 +34,13 @@ pub struct EnvoyOrder {
 impl World {
     /// The route an envoy walks (colony to town) and the edge tile they
     /// leave the map from, when there is one.
-    fn envoy_way(&self, town: SettlementId) -> Option<(Vec<(u32, u32)>, Pos)> {
+    pub(super) fn envoy_way(&self, town: SettlementId) -> Option<(Vec<(u32, u32)>, Pos)> {
         let t = self.world_map.settlements.get(usize::from(town))?;
         let route = self.world_map.route(self.world_map.site, (t.x, t.y))?;
         if route.len() < 2 {
             return None;
         }
-        let edge = self.entry(route[1])?;
+        let edge = self.welcome_entry(route[1])?;
         Some((route, edge))
     }
 
