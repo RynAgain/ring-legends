@@ -6,9 +6,10 @@
 //!
 //! A world with no climate (no atlas behind it) has fair weather and no ice.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::World;
+use super::{AnimalId, CitizenId, Furniture, Mech, World};
+use crate::path::for_each_step;
 use crate::{DAY_TICKS, Map, Pos, Rng, Season, Shape, Tile, material};
 
 const SALT: u64 = 0x7e47_4e12_5ca1_0d33;
@@ -23,6 +24,13 @@ const THAW_AT: i32 = 3;
 const WETTEST: f32 = 0.6;
 /// Share of warm wet days that are storms.
 const STORMY: f32 = 0.2;
+
+/// Who a thaw can cut off.
+#[derive(Clone, Copy)]
+enum Walker {
+    Citizen(CitizenId),
+    Animal(AnimalId),
+}
 
 /// What a site's weather draws from.
 #[derive(
@@ -262,6 +270,7 @@ impl World {
 
     /// Melts the ice nobody stands on and nothing was built on. Ice under a
     /// stockpile melts too: the tile leaves it and its pile moves aside.
+    /// Whoever the melt cuts off from home is brought back to it.
     fn thaw_lakes(&mut self) {
         let busy: BTreeSet<Pos> = self
             .citizens
@@ -276,6 +285,25 @@ impl World {
             .copied()
             .filter(|p| !busy.contains(p))
             .collect();
+        // Who could walk where before the melt, and the ground next to it.
+        let region = |p| self.reach.region(&self.map, p);
+        let citizens: Vec<(Walker, u32)> = self
+            .citizens
+            .iter()
+            .filter_map(|(id, c)| Some((Walker::Citizen(id), region(c.pos)?)))
+            .chain(
+                self.animals
+                    .iter()
+                    .filter(|(_, a)| a.tame())
+                    .filter_map(|(id, a)| Some((Walker::Animal(id), region(a.pos)?))),
+            )
+            .collect();
+        let mut shores: Vec<(u32, Pos)> = Vec::new();
+        for &p in &melting {
+            if let Some(r) = region(p) {
+                for_each_step(&self.map, p, |n| shores.push((r, n)));
+            }
+        }
         let mut changed = false;
         for p in melting {
             let t = self.map.get(p);
@@ -305,7 +333,84 @@ impl World {
         }
         if changed {
             self.reach_changed();
+            self.bring_ashore(&citizens, &shores);
         }
+    }
+
+    /// Moves each of `walkers` the melt cut off from home to the nearest
+    /// safe tile of it. `shores` is the ground that was next to the ice.
+    /// Those who ended up in a camp with a bed or a stockpile stay, as
+    /// does an animal in its pasture.
+    fn bring_ashore(&mut self, walkers: &[(Walker, u32)], shores: &[(u32, Pos)]) {
+        let region = |p| self.reach.region(&self.map, p);
+        let camps: BTreeSet<u32> = self
+            .stockpile
+            .iter()
+            .chain(
+                self.furniture
+                    .iter()
+                    .filter(|&(_, &f)| f == Furniture::Bed)
+                    .map(|(p, _)| p),
+            )
+            .filter(|p| !self.ice.tiles.contains(p))
+            .filter_map(|&p| region(p))
+            .collect();
+        let pastures = self.pasture_areas();
+        let mut homes = BTreeMap::new();
+        let mut cut_off: Vec<(Walker, Pos, u32)> = Vec::new();
+        for &(walker, before) in walkers {
+            let at = match walker {
+                Walker::Citizen(id) => self.citizens.get(id).expect("live").pos,
+                Walker::Animal(id) => self.animals.get(id).expect("live").pos,
+            };
+            let home = *homes.entry(before).or_insert_with(|| {
+                self.home_among(shores.iter().filter(|s| s.0 == before).map(|s| s.1))
+            });
+            let Some(home) = home else { continue };
+            let penned =
+                matches!(walker, Walker::Animal(_)) && pastures.iter().any(|a| a.contains(at));
+            if region(at).is_some_and(|r| r != home && !camps.contains(&r)) && !penned {
+                cut_off.push((walker, at, home));
+            }
+        }
+        if cut_off.is_empty() {
+            return;
+        }
+        let mut landings: Vec<Option<((i32, i32), Pos)>> = vec![None; cut_off.len()];
+        for i in 0..self.map.volume() {
+            let p = self.map.pos_of(i);
+            let Some(r) = region(p) else { continue };
+            for (best, &(_, at, home)) in landings.iter_mut().zip(&cut_off) {
+                let far = ((p.z - at.z).abs(), (p.x - at.x).abs() + (p.y - at.y).abs());
+                if r == home && best.is_none_or(|(b, _)| far < b) && self.safe_landing(p) {
+                    *best = Some((far, p));
+                }
+            }
+        }
+        for ((walker, ..), landing) in cut_off.into_iter().zip(landings) {
+            let Some((_, to)) = landing else { continue };
+            match walker {
+                Walker::Citizen(id) => {
+                    self.citizens.get_mut(id).expect("live").pos = to;
+                    self.abandon(id);
+                }
+                Walker::Animal(id) => {
+                    let a = self.animals.get_mut(id).expect("live");
+                    a.pos = to;
+                    a.path.clear();
+                }
+            }
+        }
+    }
+
+    /// Whether someone can be put on the walkable tile `p` unasked.
+    fn safe_landing(&self, p: Pos) -> bool {
+        self.map.get(p).is_some_and(|t| t.revealed())
+            && self.water_depth(p) == 0
+            && self.magma_depth(p) == 0
+            && !self.fires.left.contains_key(&p)
+            && !matches!(self.mechs.get(&p), Some(Mech::Trap(_)))
+            && !self.ice.tiles.contains(&p)
     }
 
     fn reach_changed(&mut self) {
@@ -315,6 +420,29 @@ impl World {
 }
 
 impl World {
+    /// The region among those of `tiles` that is home: the one holding most
+    /// stockpile and furniture tiles, or the biggest of those that tie.
+    pub(super) fn home_among(&self, tiles: impl IntoIterator<Item = Pos>) -> Option<u32> {
+        let region = |p| self.reach.region(&self.map, p);
+        let mut built: BTreeMap<u32, u32> = BTreeMap::new();
+        for &p in self.stockpile.iter().chain(self.furniture.keys()) {
+            if !self.ice.tiles.contains(&p)
+                && let Some(r) = region(p)
+            {
+                *built.entry(r).or_default() += 1;
+            }
+        }
+        // The first of equals wins: region numbers differ after a load.
+        let mut best: Option<((u32, u32), u32)> = None;
+        for r in tiles.into_iter().filter_map(region) {
+            let rank = (built.get(&r).copied().unwrap_or(0), self.reach.size_of(r));
+            if best.is_none_or(|(b, _)| rank > b) {
+                best = Some((rank, r));
+            }
+        }
+        best.map(|(_, r)| r)
+    }
+
     /// How the weather feels to a citizen standing at `p`, if it does.
     pub(super) fn weather_thought(&self, p: Pos) -> Option<super::ThoughtKind> {
         match self.weather() {
@@ -329,11 +457,12 @@ impl World {
 
 #[cfg(test)]
 mod tests {
+    use super::super::animals::Species;
     use super::super::build::Site;
     use super::super::testkit::{self, Z};
-    use super::super::{Furniture, Mech, Piece, animals::Species};
+    use super::super::{Errand, Jail, ManEdit, MechKind, Need, Order, Piece, ZoneKind};
     use super::*;
-    use crate::ThoughtKind;
+    use crate::{Area, Command, Labors, LifeStage, ThoughtKind};
 
     fn climate_world(temperature: i8, rain: u8) -> World {
         let mut w = testkit::hall();
@@ -758,5 +887,321 @@ mod tests {
         assert!(!w.ground_frozen(lake_pos(13)));
         w.ice.frozen = false;
         assert!(!w.ground_frozen(lake_pos(10)));
+    }
+
+    /// The hall with `xs` by `ys` turned to open water, then frozen.
+    fn iced(xs: std::ops::RangeInclusive<i32>, ys: std::ops::RangeInclusive<i32>) -> World {
+        let mut w = climate_world(0, 0);
+        for x in xs {
+            for y in ys.clone() {
+                let p = Pos::new(x, y, Z);
+                w.map.set(p, Tile::new(material::WATER, Shape::Liquid));
+                open_above(&mut w, p);
+            }
+        }
+        set_degrees(&mut w, -10);
+        w.turn_ice();
+        w
+    }
+
+    fn pond() -> World {
+        iced(10..=29, 2..=13)
+    }
+
+    /// A river across the whole hall, `west` at x 15 to 17.
+    fn river() -> World {
+        iced(15..=17, 0..=15)
+    }
+
+    fn thaw(w: &mut World) {
+        set_degrees(w, 20);
+        w.turn_ice();
+    }
+
+    fn floor(x: i32, y: i32) -> Pos {
+        Pos::new(x, y, Z)
+    }
+
+    fn put(w: &mut World, cid: CitizenId, at: Pos) {
+        let c = w.citizens.get_mut(cid).unwrap();
+        c.pos = at;
+        c.path.clear();
+    }
+
+    fn pos(w: &World, cid: CitizenId) -> Pos {
+        w.citizens.get(cid).unwrap().pos
+    }
+
+    #[test]
+    fn a_thaw_brings_a_lone_walker_far_out_to_the_shore() {
+        let mut w = pond();
+        let cid = testkit::citizen(&mut w, 20, 8);
+        thaw(&mut w);
+        assert!(w.connected(pos(&w, cid), floor(0, 0)), "{:?}", pos(&w, cid));
+        assert_eq!(w.check_invariants(), Ok(()));
+        // The floe they left melts on the next warm day.
+        w.turn_ice();
+        assert_eq!(w.map.get(floor(20, 8)).unwrap().material(), material::WATER);
+    }
+
+    #[test]
+    fn everyone_a_thaw_moves_keeps_the_invariants() {
+        let mut w = pond();
+        let ids: Vec<CitizenId> = testkit::folk(&mut w, 6).into_iter().map(|f| f.0).collect();
+        let mother = ids[0];
+        let person = w.citizens.get(mother).unwrap().person.unwrap();
+        w.people.set_age(person, 30);
+        let child = w.people.birth(person, None, &mut Rng::new(1));
+        let baby = w.add_citizen(floor(0, 0), Some(child));
+        assert_eq!(w.stage_of(baby), LifeStage::Baby);
+        for &id in &ids {
+            let person = w.citizens.get(id).unwrap().person.unwrap();
+            w.people.set_age(person, 30);
+        }
+        let [_, hauler, soldier, sleeper, prisoner, operator] = ids[..] else {
+            unreachable!()
+        };
+        w.submit(Command::AddSquad);
+        w.submit(Command::JoinSquad {
+            squad: 0,
+            citizen: soldier,
+        });
+        w.submit(Command::OrderSquad {
+            squad: 0,
+            order: Some(Order::Move(floor(35, 8))),
+        });
+        w.apply_pending();
+        w.assign_squads();
+        assert!(w.citizens.get(soldier).unwrap().arms.duty.is_some());
+        w.furniture.insert(floor(35, 3), Furniture::Catapult);
+        w.add_engine(floor(35, 3), Furniture::Catapult);
+        w.man_edit(
+            floor(35, 3),
+            ManEdit::Seat {
+                seat: 0,
+                who: Some(operator),
+            },
+        );
+        w.assign_crews();
+        assert!(w.citizens.get(operator).unwrap().crew.is_some());
+        w.add_goods(floor(2, 2), material::STONE, 3);
+        w.stockpile.insert(floor(5, 2));
+        for &id in &ids {
+            w.citizens.get_mut(id).unwrap().labors = Labors::NONE;
+        }
+        w.citizens.get_mut(hauler).unwrap().labors = Labors::HAULING;
+        w.assign_hauls();
+        w.citizens
+            .get_mut(hauler)
+            .unwrap()
+            .haul
+            .as_mut()
+            .unwrap()
+            .carrying = true;
+        w.piles.clear();
+        let bed = floor(20, 6);
+        w.furniture.insert(bed, Furniture::Bed);
+        w.citizens.get_mut(sleeper).unwrap().errand = Some(Errand {
+            need: Need::Sleep,
+            at: bed,
+        });
+        w.citizens.get_mut(prisoner).unwrap().jail = Some(Jail {
+            cell: floor(30, 8),
+            until: u64::MAX,
+            crime: 0,
+        });
+        let spots = [
+            (mother, floor(19, 8)),
+            (baby, floor(19, 8)),
+            (hauler, floor(20, 8)),
+            (soldier, floor(21, 8)),
+            (sleeper, bed),
+            (prisoner, floor(22, 8)),
+            (operator, floor(23, 8)),
+        ];
+        for (id, at) in spots {
+            put(&mut w, id, at);
+        }
+        thaw(&mut w);
+        for (id, _) in spots {
+            assert!(w.connected(pos(&w, id), floor(0, 0)), "{:?}", pos(&w, id));
+        }
+        assert_eq!(pos(&w, baby), pos(&w, mother));
+        let c = w.citizens.get(sleeper).unwrap();
+        assert!(c.errand.is_none(), "up from the bed left on the ice");
+        assert!(w.citizens.get(hauler).unwrap().haul.is_none());
+        assert_eq!(w.piles.values().map(|p| p.amount).sum::<u16>(), 3);
+        assert!(w.citizens.get(soldier).unwrap().arms.duty.is_none());
+        assert!(w.citizens.get(operator).unwrap().crew.is_none());
+        assert!(
+            w.citizens.get(prisoner).unwrap().jail.is_some(),
+            "still held"
+        );
+        assert_eq!(w.check_invariants(), Ok(()));
+        w.assign_squads();
+        w.assign_crews();
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn a_thaw_takes_nobody_off_their_errand_on_dry_land() {
+        let mut w = pond();
+        let cid = testkit::citizen(&mut w, 2, 2);
+        let errand = Some(Errand {
+            need: Need::Sleep,
+            at: floor(2, 2),
+        });
+        w.citizens.get_mut(cid).unwrap().errand = errand;
+        thaw(&mut w);
+        assert_eq!(pos(&w, cid), floor(2, 2));
+        assert_eq!(w.citizens.get(cid).unwrap().errand, errand);
+    }
+
+    #[test]
+    fn the_far_bank_is_brought_home_to_the_stores_however_big_it_is() {
+        let mut w = river();
+        // The east bank is the bigger one; the west one holds the stores.
+        w.stockpile.insert(floor(2, 2));
+        w.stockpile.insert(floor(3, 2));
+        let cid = testkit::citizen(&mut w, 30, 8);
+        w.furniture.insert(floor(31, 8), Furniture::Chair);
+        thaw(&mut w);
+        assert!(w.connected(pos(&w, cid), floor(2, 2)), "{:?}", pos(&w, cid));
+        assert_eq!(pos(&w, cid), floor(14, 8), "the nearest tile of home");
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn with_nothing_built_the_bigger_bank_is_home() {
+        let mut w = river();
+        let cid = testkit::citizen(&mut w, 2, 8);
+        thaw(&mut w);
+        assert_eq!(pos(&w, cid), floor(18, 8));
+    }
+
+    #[test]
+    fn a_camp_across_the_river_with_a_bed_or_a_stockpile_is_left_alone() {
+        for bed in [true, false] {
+            let mut w = river();
+            for x in 0..4 {
+                w.stockpile.insert(floor(x, 2));
+            }
+            if bed {
+                w.furniture.insert(floor(31, 8), Furniture::Bed);
+            } else {
+                w.stockpile.insert(floor(31, 8));
+            }
+            let cid = testkit::citizen(&mut w, 30, 8);
+            thaw(&mut w);
+            assert_eq!(pos(&w, cid), floor(30, 8), "bed {bed}");
+        }
+    }
+
+    #[test]
+    fn a_bed_left_on_a_floe_makes_it_no_camp() {
+        let mut w = pond();
+        w.furniture.insert(floor(20, 8), Furniture::Bed);
+        let cid = testkit::citizen(&mut w, 20, 8);
+        thaw(&mut w);
+        assert!(w.connected(pos(&w, cid), floor(0, 0)));
+    }
+
+    #[test]
+    fn tame_animals_come_home_but_not_from_a_pasture_and_wild_ones_never() {
+        let mut w = river();
+        w.stockpile.insert(floor(2, 2));
+        let spots = [floor(30, 4), floor(30, 8), floor(30, 12)];
+        // A pasture holds animals, not people.
+        let herder = testkit::citizen(&mut w, 30, 8);
+        w.spawn_animal(spots[0], Species::Fernstag, true);
+        w.spawn_animal(spots[1], Species::Fernstag, true);
+        w.spawn_animal(spots[2], Species::Fernstag, false);
+        w.submit(Command::SetZone {
+            area: Area::single(spots[1]),
+            zone: Some(ZoneKind::Pasture),
+        });
+        w.apply_pending();
+        thaw(&mut w);
+        let at: Vec<Pos> = w.animals.iter().map(|(_, a)| a.pos).collect();
+        assert!(w.connected(at[0], floor(2, 2)), "{at:?}");
+        assert_eq!(at[1..], spots[1..]);
+        assert!(w.connected(pos(&w, herder), floor(2, 2)));
+    }
+
+    #[test]
+    fn home_is_never_across_a_wall_that_was_there_before_the_thaw() {
+        let mut w = climate_world(0, 0);
+        for y in 0..16 {
+            for z in Z..w.map.size().2 {
+                w.map
+                    .set(Pos::new(8, y, z), Tile::new(material::STONE, Shape::Wall));
+            }
+        }
+        // A small pool west of the wall, a big one east of it.
+        for x in (2..=3).chain(12..=29) {
+            for y in 2..=13 {
+                let p = floor(x, y);
+                w.map.set(p, Tile::new(material::WATER, Shape::Liquid));
+                open_above(&mut w, p);
+            }
+        }
+        set_degrees(&mut w, -10);
+        w.turn_ice();
+        w.stockpile.insert(floor(5, 5));
+        let cid = testkit::citizen(&mut w, 20, 8);
+        assert!(!w.connected(floor(10, 0), floor(0, 0)));
+        assert!(w.ice.tiles.contains(&floor(2, 2)));
+        thaw(&mut w);
+        assert!(
+            w.connected(pos(&w, cid), floor(10, 0)),
+            "{:?}",
+            pos(&w, cid)
+        );
+    }
+
+    #[test]
+    fn nobody_is_put_on_ice_that_is_still_frozen() {
+        let mut w = pond();
+        let near = testkit::citizen(&mut w, 10, 8);
+        let far = testkit::citizen(&mut w, 12, 8);
+        thaw(&mut w);
+        assert_eq!(pos(&w, near), floor(10, 8));
+        assert_eq!(pos(&w, far), floor(9, 8));
+    }
+
+    #[test]
+    fn nobody_is_put_on_an_unsafe_or_unseen_tile() {
+        type Spoil = fn(&mut World, Pos);
+        let spoils: [(&str, Spoil); 6] = [
+            ("water", |w, p| {
+                w.fluid.depth.insert(p, 3);
+            }),
+            ("magma", |w, p| {
+                w.fluid.magma.insert(p, 3);
+            }),
+            ("fire", |w, p| {
+                w.fires.left.insert(p, 9);
+            }),
+            ("trap", |w, p| w.install_mechanism(p, MechKind::Trap)),
+            ("shut", |w, p| {
+                let t = w.map.get(p).unwrap();
+                w.map.set(p, t.with_blocked(true));
+            }),
+            ("unseen", |w, p| {
+                let t = w.map.get(p).unwrap();
+                w.map.set(p, t.with_revealed(false));
+            }),
+        ];
+        for (what, spoil) in spoils {
+            let mut w = pond();
+            let cid = testkit::citizen(&mut w, 12, 8);
+            for x in [8, 9] {
+                for y in 6..=10 {
+                    spoil(&mut w, floor(x, y));
+                }
+            }
+            thaw(&mut w);
+            assert_eq!(pos(&w, cid), floor(7, 8), "{what}");
+        }
     }
 }
