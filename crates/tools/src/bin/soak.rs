@@ -1254,7 +1254,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             .find(|&(x, y)| atlas.can_settle(x, y))
             .expect("a site to settle");
         let start = Instant::now();
-        let ground = atlas.ground(x, y, args.chunks, args.depth);
+        let ground = fort_stress::founding_ground(&atlas, (x, y), args.chunks, args.depth);
         let ground_s = start.elapsed().as_secs_f64();
         let land = Land::of(&ground.map);
         (ground.map, land, worldgen_s, ground_s)

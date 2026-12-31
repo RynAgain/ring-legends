@@ -169,6 +169,14 @@ fn add_kit(world: &mut World, row: &[Pos]) {
     }
 }
 
+/// The ground of a site on the square the game's picker starts on.
+pub fn founding_ground(atlas: &Atlas, (x, y): (u32, u32), chunks: i32, depth: i32) -> sim::Ground {
+    let corner = atlas.start_corner(x, y, chunks);
+    atlas
+        .ground_at(x, y, corner, chunks, depth)
+        .expect("a site has room to camp")
+}
+
 /// The ground, the founders and what they carry, as the game's embark lays
 /// them, with the world map so friendly towns send migrants.
 pub fn embark(seed: u64, args: &Args) -> (World, i32) {
@@ -183,7 +191,7 @@ pub fn embark(seed: u64, args: &Args) -> (World, i32) {
                     .any(Option::is_some)
         })
         .expect("a site a town can reach");
-    let ground = atlas.ground(site.0, site.1, args.chunks, depth(args));
+    let ground = founding_ground(&atlas, site, args.chunks, depth(args));
     let levels = ground.map.size().2;
     let party = atlas.people.party(
         args.founders as usize,
@@ -582,6 +590,18 @@ mod tests {
         world.apply_pending();
         let row = Tally::default().row(&world, 0, 1, &mut []);
         assert_eq!((row.food, row.drink), (7, 11));
+    }
+
+    #[test]
+    fn a_coast_fort_is_founded_beside_its_water() {
+        let atlas = Atlas::generate(3, 65);
+        let site = (0..atlas.size * atlas.size)
+            .map(|i| (i % atlas.size, i / atlas.size))
+            .find(|&(x, y)| atlas.can_settle(x, y) && atlas.site(x, y).water == sim::Water::Coast)
+            .expect("a coast site");
+        let wet = |map: &sim::Map| map.tiles().iter().any(|t| t.shape() == sim::Shape::Liquid);
+        assert!(!wet(&atlas.ground(site.0, site.1, 4, 1).map));
+        assert!(wet(&founding_ground(&atlas, site, 4, 1).map));
     }
 
     #[test]
