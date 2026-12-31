@@ -218,7 +218,7 @@ impl World {
             && !self.sites.contains_key(&p)
             && !self.planned_sites.contains_key(&p)
             && !self.planned_farms.contains(&p)
-            && self.waiting_bench_over(p).is_none()
+            && self.planned_bench_over(p).is_none()
             && !self.job_at.contains_key(&p)
     }
 

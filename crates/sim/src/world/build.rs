@@ -1275,7 +1275,8 @@ impl World {
                     return;
                 }
                 if let Piece::Furniture(f @ (Furniture::Workshop(_) | Furniture::Ballista)) = piece
-                    && !self.room_around(build.site, f)
+                    && (!self.room_around(build.site, f)
+                        || !self.trees_in_way(build.site, piece).is_empty())
                 {
                     self.drop_site(build.site);
                     return;

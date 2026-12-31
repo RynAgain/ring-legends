@@ -748,4 +748,64 @@ mod tests {
         assert!(!w.free_floor(at(10, 8)));
         assert!(w.free_floor(at(11, 8)));
     }
+
+    #[test]
+    fn no_sapling_comes_up_under_a_bench_still_to_be_built() {
+        let kind = WorkshopKind::Carpenter;
+        let spot = at(10, 8);
+        let tiles = footprint(spot, Piece::Furniture(Furniture::Workshop(kind)));
+        let mut w = hall();
+        grove(&mut w, &tiles, true);
+        w.trees.clear();
+        w.apply(Command::PlanFurniture {
+            area: Area::single(spot),
+            furniture: Furniture::Workshop(kind),
+        });
+        assert!(w.sites.contains_key(&spot));
+        for q in tiles {
+            w.plant_tree(q, false);
+        }
+        assert!(w.trees.is_empty(), "{:?}", w.trees.keys());
+    }
+
+    #[test]
+    fn a_tree_already_under_a_sited_bench_keeps_it_from_being_put_up() {
+        let kind = WorkshopKind::Loom;
+        let spot = at(10, 8);
+        let under = footprint(spot, Piece::Furniture(Furniture::Workshop(kind)))
+            .into_iter()
+            .find(|&q| q != spot)
+            .expect("more than one tile");
+        let mut w = hall();
+        grove(&mut w, &[under], true);
+        w.trees.clear();
+        w.apply(Command::PlanFurniture {
+            area: Area::single(spot),
+            furniture: Furniture::Workshop(kind),
+        });
+        assert!(w.sites.contains_key(&spot));
+        // As an older save can hold one: a sapling under a planned bench.
+        w.trees.insert(
+            under,
+            super::super::trees::Tree {
+                growth: 0,
+                marked: false,
+                feller: None,
+            },
+        );
+        citizen(&mut w, 2, 2);
+        w.piles.insert(
+            at(3, 3),
+            super::super::haul::Pile {
+                material: material::WOOD,
+                amount: 4,
+                reserved: 0,
+                incoming: 0,
+                age: 0,
+            },
+        );
+        step_until(&mut w, |w| w.sites.is_empty());
+        assert!(w.workshops.is_empty() && w.furniture.is_empty());
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
 }
