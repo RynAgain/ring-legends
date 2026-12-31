@@ -46,6 +46,7 @@ Layout plans the Hospital stamp (7 x 5, 6 beds in a Hospital zone) when the colo
 - The part farms when food runs under 10 days, or when a Kitchen or Brewery has under 10 sunroot and dimcap in store, however much else is stored (#6).
 - In a frost (lakes iced over, or the day at or below -3 C) it plants no new sunroot.
 - With no free roofed soil for dimcap, it digs a 3 by 3 soil cellar ("Farm cellar") nearest the core. Every tile must be a soil wall with rock or floor above it, and one tile must be seen and beside walked ground. It digs at most one cellar every 6 days.
+- A brewery fills an empty barrel with each batch. When one with a standing order or queued brews has none free, barrels are queued at a carpenter, enough for that drink; barrels already made (full or not) and on order count. They leave 40 wood for beds and doors unless drink is under 10 units or 10 days. With no carpenter, no wood, or only carpenters set by hand, it says so. Production does this when Food is off (#181).
 
 ## Forge and smelter
 - Layout gives the colony one of each starter bench: Carpenter, Stonecutter, Brewery, Kitchen, then a Forge and a Smelter once they are wanted. The Forge is wanted when picks or axes run short (one per miner and woodcutter) and there is metal or ore to make them from. The Smelter is wanted once there is a Forge, ore in stock and under 10 metal. Before, neither was ever planned, so picks and axes only ever came from the starting kit (#5).

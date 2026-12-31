@@ -118,6 +118,8 @@ struct Args {
     perf: bool,
     /// The fort stress: Full auto from a real embark, for `years`.
     fort_stress: bool,
+    /// The fort stress founds its forts on dry sites, with no open water.
+    dry: bool,
     fort_plan: bool,
     founders: u32,
     years: u64,
@@ -258,6 +260,7 @@ fn base_args() -> Args {
         cpu_time: false,
         perf: false,
         fort_stress: false,
+        dry: false,
         fort_plan: false,
         founders: 7,
         years: 3,
@@ -306,6 +309,7 @@ fn parse_args() -> Result<Args, String> {
             "--perf" => args.perf = value.parse().map_err(|_| bad())?,
             "--cpu-time" => args.cpu_time = value.parse().map_err(|_| bad())?,
             "--fort-stress" => args.fort_stress = value.parse().map_err(|_| bad())?,
+            "--dry" => args.dry = value.parse().map_err(|_| bad())?,
             "--fort-plan" => args.fort_plan = value.parse().map_err(|_| bad())?,
             "--founders" => args.founders = value.parse().map_err(|_| bad())?,
             "--bare" => args.bare = value.parse().map_err(|_| bad())?,
@@ -2196,7 +2200,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true [--siege-ballistas N]] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--tailor true] [--auto-fort true] [--cpu-time true] [--perf true] [--fort-plan true [--founders N] [--years N]] [--fort-stress true [--founders N] [--years N] [--depth N] [--bare true]] (--years counts 20000 ticks each, not game years) [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true [--siege-ballistas N]] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--tailor true] [--auto-fort true] [--cpu-time true] [--perf true] [--fort-plan true [--founders N] [--years N]] [--fort-stress true [--founders N] [--years N] [--depth N] [--bare true] [--dry true]] (--years counts 20000 ticks each, not game years) [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }

@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 
 use super::autofort::{AutoPart, PartCfg, Proposal};
 use super::autoplan::{advice, cancel, dig, distance, open_side, window};
-use super::craft::{Product, Recipe, Workshop};
+use super::autoplan_ops::WOOD_LOW;
+use super::craft::{Product, Recipe, Workshop, WorkshopKind};
 use super::needs::Need;
 use super::needs_report::StockRow;
 use super::{CitizenId, World, Zone, ZoneId, ZoneKind};
@@ -113,6 +114,9 @@ pub(super) fn plan_food_for(
             days,
             &mut out,
         );
+    }
+    if drink {
+        plan_barrels(world, &report.drink, &mut out);
     }
     out
 }
@@ -327,6 +331,98 @@ fn plan_keep(
         let label = format!("{left} days of {what} left: keep {want}");
         out.push(keep_change(at, r, want, w.keep_of(r), label));
     }
+}
+
+fn is_barrel(r: &Recipe) -> bool {
+    r.product == Product::Item(ItemKind::Barrel)
+}
+
+/// Barrels for the drink the breweries are meant to keep, ordered at a
+/// carpenter once a brewery has none to fill. Barrels already made, full
+/// or not, and those on order count, so the fort is not filled with them.
+pub(super) fn plan_barrels(world: &World, drink: &StockRow, out: &mut Vec<Proposal>) {
+    // Drink is one stock, so the keep lines of two breweries do not add
+    // up; each order in a queue takes a barrel of its own.
+    let (mut kept, mut queued, mut waiting) = (0, 0, false);
+    for (&at, w) in &world.workshops {
+        if w.kind != WorkshopKind::Brewery {
+            continue;
+        }
+        let recipes = w.kind.recipes();
+        let keeps: u32 = w
+            .keeps
+            .iter()
+            .map(|k| u32::from(k.keep).div_ceil(u32::from(recipes[usize::from(k.recipe)].makes())))
+            .sum();
+        let orders: u32 = w.queue.iter().map(|l| u32::from(l.left())).sum();
+        kept = kept.max(keeps);
+        queued += orders;
+        waiting |= keeps + orders > 0 && world.bench_stock(at).no_barrel;
+    }
+    if !waiting {
+        return;
+    }
+    let have = world
+        .items
+        .iter()
+        .filter(|(_, i)| i.kind == ItemKind::Barrel)
+        .count() as u32;
+    let carpenters: Vec<(Pos, &Workshop, u8)> = world
+        .workshops
+        .iter()
+        .filter_map(|(&at, w)| Some((at, w, w.recipe_for(is_barrel)?)))
+        .collect();
+    let ordered: u32 = carpenters
+        .iter()
+        .map(|&(_, w, r)| {
+            let lines = w.queue.iter().filter(|l| l.recipe == r);
+            let once: u32 = lines.map(|l| u32::from(l.left())).sum();
+            once + u32::from(w.keep_of(r)).saturating_sub(have)
+        })
+        .sum();
+    let short = (kept + queued).saturating_sub(have + ordered);
+    if short == 0 {
+        return;
+    }
+    let label = format!("{short} barrels short for drink");
+    let Some(&(_, bench, r)) = carpenters.first() else {
+        out.push(advice(format!("{label}, no carpenter"), None));
+        return;
+    };
+    let cost = u32::from(bench.kind.recipes()[usize::from(r)].cost);
+    let wood = world.stock(material::WOOD);
+    if wood < cost {
+        out.push(advice(format!("{label}, no wood"), None));
+        return;
+    }
+    if carpenters.iter().all(|&(at, ..)| world.is_manual(at)) {
+        out.push(advice(format!("{label}, no free carpenter"), None));
+        return;
+    }
+    let free = carpenters
+        .iter()
+        .find(|&&(at, w, _)| !world.is_manual(at) && w.queue.is_empty());
+    let Some(&(at, _, recipe)) = free else {
+        return;
+    };
+    // Beds and doors come before barrels while there is drink.
+    // A fort that has run out logs no use, so the stock is looked at too.
+    let short_of_drink = drink.stock < KEEP_MIN || drink.days_left.is_some_and(|d| d < DRINK_DAYS);
+    let spare = if short_of_drink {
+        wood
+    } else {
+        wood.saturating_sub(WOOD_LOW)
+    };
+    let count = short.min(spare / cost) as u16;
+    if count == 0 {
+        return;
+    }
+    out.push(Proposal {
+        label: format!("{label}: make {count}"),
+        at: Some(at),
+        commands: vec![Command::QueueAdd { at, recipe, count }],
+        undo: vec![Command::QueueClear { at }],
+    });
 }
 
 /// The recipe a bench would make clothes with, if it can.
@@ -565,7 +661,7 @@ mod tests {
     use super::super::testkit::{Z, citizen, hall};
     use super::*;
     use crate::material;
-    use crate::world::craft::WorkshopKind;
+    use crate::world::craft::Wait;
     use crate::world::haul::Pile;
 
     fn pile(w: &mut World, x: i32, m: crate::MaterialId, amount: u16) {
@@ -745,6 +841,210 @@ mod tests {
             &mut out,
         );
         assert_eq!(out[0].at, Some(b), "the bench with no order takes it");
+    }
+
+    const SUNROOT_BREW: u8 = 0;
+    const BARREL: u8 = 3;
+
+    /// A brewery with a standing order for 10 drink (4 batches), a
+    /// carpenter and `wood`.
+    fn brew_world(wood: u16) -> (World, Pos, Pos) {
+        let mut w = hall();
+        let brewery = bench(&mut w, 10, WorkshopKind::Brewery);
+        let carpenter = bench(&mut w, 20, WorkshopKind::Carpenter);
+        keep_line(&mut w, brewery, SUNROOT_BREW, 10);
+        if wood > 0 {
+            pile(&mut w, 1, material::WOOD, wood);
+        }
+        (w, brewery, carpenter)
+    }
+
+    fn barrels(w: &World, days_left: Option<u32>) -> Vec<Proposal> {
+        let mut out = Vec::new();
+        let stock = StockRow {
+            stock: KEEP_MIN,
+            ..row(1, days_left)
+        };
+        plan_barrels(w, &stock, &mut out);
+        out
+    }
+
+    fn made(w: &World) -> Option<(u16, Pos)> {
+        match barrels(w, Some(100)).first()?.commands[..] {
+            [Command::QueueAdd { at, recipe, count }] => {
+                assert_eq!(recipe, BARREL);
+                Some((count, at))
+            }
+            _ => None,
+        }
+    }
+
+    fn lay_barrels(w: &mut World, n: usize, brew: u8) {
+        for x in 0..n {
+            let p = Pos::new(25 + x as i32, 5 + i32::from(brew), Z);
+            let id = w.make_item(p, ItemKind::Barrel, material::WOOD, 0, None);
+            w.items.get_mut(id).unwrap().brew = brew;
+        }
+    }
+
+    #[test]
+    fn a_brewery_with_no_barrel_gets_them_made_for_the_drink_it_keeps() {
+        let (w, _, carpenter) = brew_world(60);
+        let out = barrels(&w, Some(100));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].label, "4 barrels short for drink: make 4");
+        assert_eq!(made(&w), Some((4, carpenter)));
+        assert_eq!(out[0].undo, vec![Command::QueueClear { at: carpenter }]);
+    }
+
+    #[test]
+    fn full_barrels_come_free_and_count() {
+        let (mut w, ..) = brew_world(60);
+        lay_barrels(&mut w, 2, 3);
+        assert_eq!(made(&w).map(|m| m.0), Some(2));
+        lay_barrels(&mut w, 2, 1);
+        assert!(barrels(&w, Some(100)).is_empty());
+    }
+
+    #[test]
+    fn a_free_barrel_orders_nothing() {
+        let (mut w, ..) = brew_world(60);
+        lay_barrels(&mut w, 1, 0);
+        assert!(barrels(&w, Some(100)).is_empty());
+    }
+
+    #[test]
+    fn barrels_on_order_count_whoever_ordered_them() {
+        let (mut w, _, carpenter) = brew_world(60);
+        let other = bench(&mut w, 30, WorkshopKind::Carpenter);
+        w.queue_add(carpenter, BARREL, 3);
+        assert_eq!(made(&w), Some((1, other)));
+        w.queue_add(other, BARREL, 1);
+        assert!(barrels(&w, Some(100)).is_empty());
+
+        let (mut w, _, carpenter) = brew_world(60);
+        keep_line(&mut w, carpenter, BARREL, 4);
+        assert!(barrels(&w, Some(100)).is_empty());
+    }
+
+    #[test]
+    fn a_carpenter_with_a_queue_is_waited_for() {
+        let (mut w, _, carpenter) = brew_world(60);
+        w.queue_add(carpenter, 0, 1);
+        assert!(barrels(&w, Some(100)).is_empty());
+    }
+
+    /// Orders in a brewery's queue take a barrel each, and two breweries
+    /// keeping the same drink share the barrels.
+    #[test]
+    fn queued_brews_add_to_the_largest_standing_order() {
+        let (mut w, ..) = brew_world(90);
+        let second = bench(&mut w, 30, WorkshopKind::Brewery);
+        keep_line(&mut w, second, SUNROOT_BREW, 16);
+        assert_eq!(made(&w).map(|m| m.0), Some(6));
+        w.queue_add(second, SUNROOT_BREW, 5);
+        assert_eq!(made(&w).map(|m| m.0), Some(11));
+    }
+
+    #[test]
+    fn another_bench_keeping_stock_asks_for_no_barrel() {
+        let (mut w, ..) = brew_world(90);
+        let loom = bench(&mut w, 30, WorkshopKind::Loom);
+        keep_line(&mut w, loom, 0, 30);
+        assert_eq!(made(&w).map(|m| m.0), Some(4));
+    }
+
+    #[test]
+    fn a_carpenter_the_player_runs_is_left_for_another() {
+        let (mut w, _, first) = brew_world(60);
+        let other = bench(&mut w, 30, WorkshopKind::Carpenter);
+        w.note_manual(&Command::QueueClear { at: first });
+        assert_eq!(made(&w), Some((4, other)));
+        w.queue_add(other, 0, 1);
+        assert!(barrels(&w, Some(100)).is_empty(), "busy, not missing");
+    }
+
+    #[test]
+    fn no_brewery_or_no_drink_order_makes_no_barrel() {
+        let mut w = hall();
+        bench(&mut w, 20, WorkshopKind::Carpenter);
+        pile(&mut w, 1, material::WOOD, 60);
+        assert!(barrels(&w, Some(0)).is_empty());
+        bench(&mut w, 10, WorkshopKind::Brewery);
+        assert!(barrels(&w, Some(0)).is_empty());
+    }
+
+    #[test]
+    fn barrels_wait_for_spare_wood_until_drink_is_short() {
+        let (w, _, carpenter) = brew_world(WOOD_LOW as u16 + 5);
+        assert_eq!(made(&w), Some((2, carpenter)));
+        let (w, ..) = brew_world(7);
+        assert!(barrels(&w, Some(DRINK_DAYS)).is_empty());
+        assert!(barrels(&w, None).is_empty());
+        let short = barrels(&w, Some(DRINK_DAYS - 1));
+        assert_eq!(short[0].label, "4 barrels short for drink: make 3");
+        let mut out = Vec::new();
+        plan_barrels(&w, &row(0, None), &mut out);
+        assert_eq!(out.len(), 1, "a fort that ran out logs no use");
+    }
+
+    #[test]
+    fn no_carpenter_or_no_wood_is_advised() {
+        let said = |w: &World| {
+            let out = barrels(w, Some(100));
+            assert!(out.iter().all(|p| p.commands.is_empty()), "{out:?}");
+            out.iter().map(|p| p.label.clone()).collect::<Vec<_>>()
+        };
+        let (mut w, _, carpenter) = brew_world(1);
+        assert_eq!(said(&w), ["4 barrels short for drink, no wood"]);
+        w.workshops.remove(&carpenter);
+        assert_eq!(said(&w), ["4 barrels short for drink, no carpenter"]);
+        let (mut w, _, carpenter) = brew_world(60);
+        w.note_manual(&Command::QueueClear { at: carpenter });
+        assert_eq!(said(&w), ["4 barrels short for drink, no free carpenter"]);
+    }
+
+    #[test]
+    fn production_orders_barrels_when_the_food_part_is_off() {
+        let (mut w, ..) = brew_world(60);
+        let has = |w: &World| {
+            super::super::autoplan_ops::plan_production(w, &PartCfg::new(AutoPart::Production))
+                .iter()
+                .any(|p| p.label.contains("barrels short"))
+        };
+        assert!(has(&w));
+        w.submit(Command::SetAutoLevel {
+            part: AutoPart::Food,
+            level: 3,
+        });
+        w.apply_pending();
+        assert!(!has(&w));
+    }
+
+    #[test]
+    fn a_dry_fort_has_barrels_made_and_then_brews() {
+        let (mut w, brewery, carpenter) = brew_world(60);
+        for (at, kind) in [
+            (brewery, WorkshopKind::Brewery),
+            (carpenter, WorkshopKind::Carpenter),
+        ] {
+            w.furniture.insert(at, Furniture::Workshop(kind));
+        }
+        for x in 3..7 {
+            citizen(&mut w, x, 8);
+        }
+        pile(&mut w, 2, material::SUNROOT, 20);
+        pile(&mut w, 3, material::DRINK, 50);
+        pile(&mut w, 4, material::MEAL, 50);
+        assert_eq!(w.workshop_wait(brewery), Some(Wait::NoBarrel));
+        w.submit(Command::SetAutoLevel {
+            part: AutoPart::Food,
+            level: 3,
+        });
+        for _ in 0..3000 {
+            w.step();
+        }
+        assert!(w.stock(material::BREW) > 0);
     }
 
     fn loom_world() -> (World, Pos) {

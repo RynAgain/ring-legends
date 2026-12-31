@@ -179,20 +179,27 @@ pub fn founding_ground(atlas: &Atlas, (x, y): (u32, u32), chunks: i32, depth: i3
         .expect("a site has room to camp")
 }
 
-/// The ground, the founders and what they carry, as the game's embark lays
-/// them, with the world map so friendly towns send migrants.
-pub fn embark(seed: u64, args: &Args) -> (World, i32) {
-    let atlas = Atlas::generate(seed, args.world_size);
-    let site = (0..atlas.size * atlas.size)
+/// The first site a town can reach. With `dry`, the first such with no
+/// water near, south of the frozen north.
+fn founding_site(atlas: &Atlas, dry: bool) -> (u32, u32) {
+    (0..atlas.size * atlas.size)
         .map(|i| (i % atlas.size, i / atlas.size))
         .find(|&(x, y)| {
             atlas.can_settle(x, y)
-                && WorldMap::new(&atlas, (x, y))
+                && (!dry || y >= atlas.size / 3 && atlas.site(x, y).water == sim::Water::Dry)
+                && WorldMap::new(atlas, (x, y))
                     .days_away
                     .iter()
                     .any(Option::is_some)
         })
-        .expect("a site a town can reach");
+        .expect("a site a town can reach")
+}
+
+/// The ground, the founders and what they carry, as the game's embark lays
+/// them, with the world map so friendly towns send migrants.
+pub fn embark(seed: u64, args: &Args) -> (World, i32) {
+    let atlas = Atlas::generate(seed, args.world_size);
+    let site = founding_site(&atlas, args.dry);
     let ground = founding_ground(&atlas, site, args.chunks, depth(args));
     let levels = ground.map.size().2;
     let party = atlas.people.party(
@@ -604,6 +611,33 @@ mod tests {
         let wet = |map: &sim::Map| map.tiles().iter().any(|t| t.shape() == sim::Shape::Liquid);
         assert!(!wet(&atlas.ground(site.0, site.1, 4, 1).map));
         assert!(wet(&founding_ground(&atlas, site, 4, 1).map));
+    }
+
+    #[test]
+    fn a_dry_fort_is_founded_with_no_water_on_its_map() {
+        let args = Args {
+            years: 0,
+            founders: 7,
+            depth: 4,
+            world_size: sim::ATLAS_SIZES[0],
+            dry: true,
+            ..super::super::base_args()
+        };
+        for seed in 0..3 {
+            let atlas = Atlas::generate(seed, args.world_size);
+            let (x, y) = founding_site(&atlas, true);
+            assert_eq!(atlas.site(x, y).water, sim::Water::Dry);
+            assert_ne!(founding_site(&atlas, false), (x, y), "seed {seed}");
+            let (world, _) = embark(seed, &args);
+            let wet =
+                |t: &sim::Tile| t.shape() == sim::Shape::Liquid && t.material() == material::WATER;
+            assert!(!world.map().tiles().iter().any(wet), "seed {seed}");
+        }
+        for seed in 0..12 {
+            let atlas = Atlas::generate(seed, args.world_size);
+            let y = founding_site(&atlas, true).1;
+            assert!(y >= atlas.size / 3, "seed {seed} is in the frozen north");
+        }
     }
 
     #[test]

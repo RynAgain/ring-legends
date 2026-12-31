@@ -65,7 +65,7 @@ const INPUT_KEEP_MAX: u32 = 60;
 /// Advice lines about inputs per pass.
 const INPUT_ADVICE_MAX: usize = 2;
 /// Wood in stock under which Production marks trees to fell.
-const WOOD_LOW: u32 = 40;
+pub(super) const WOOD_LOW: u32 = 40;
 /// Marked trees nobody has felled yet that Production keeps.
 const TREES_MARKED: usize = 6;
 /// Most items one order for build sites asks of a bench.
@@ -987,6 +987,7 @@ pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
     if world.auto_level(AutoPart::Food) == 0 {
         plan_stock(world, &report.drink, "drink", "brewery", drink, &mut out);
         plan_stock(world, &report.food, "food", "kitchen", food, &mut out);
+        super::autoplan_life::plan_barrels(world, &report.drink, &mut out);
     }
     plan_inputs(world, &mut out);
     plan_site_items(world, &mut out);
