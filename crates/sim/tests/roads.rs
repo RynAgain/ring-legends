@@ -14,13 +14,22 @@ fn changed_hands(a: &Atlas, place: u16) -> bool {
     })
 }
 
-/// A realm that ruined or dug out one of its towns since the road was laid
-/// may have lost the town that was close.
-fn lost_a_town(a: &Atlas, realm: u16) -> bool {
-    a.people.history.entries().iter().any(|e| {
-        matches!(e.what, Happened::Ruined { place: p, .. } | Happened::DugTooDeep { place: p, .. }
-            if a.settlements[usize::from(p)].faction == realm)
-    })
+/// Every place `realm` holds or has lost: its ruins, and towns it dug too
+/// deep in, which belong to the demon's warren from then on.
+fn ever_held(a: &Atlas, realm: u16) -> Vec<u16> {
+    let dug = a
+        .people
+        .history
+        .entries()
+        .iter()
+        .filter_map(|e| match e.what {
+            Happened::DugTooDeep { place, from, .. } if from == realm => Some(place),
+            _ => None,
+        });
+    (0..a.settlements.len() as u16)
+        .filter(|&p| a.settlements[usize::from(p)].faction == realm)
+        .chain(dug)
+        .collect()
 }
 
 fn camps(a: &Atlas) -> Vec<usize> {
@@ -254,12 +263,7 @@ fn roads_between_realms_join_seats_at_peace_whose_towns_are_close() {
                 &a.settlements[usize::from(r.from)],
                 &a.settlements[usize::from(r.to)],
             );
-            if f.faction == t.faction
-                || changed_hands(&a, r.from)
-                || changed_hands(&a, r.to)
-                || lost_a_town(&a, f.faction)
-                || lost_a_town(&a, t.faction)
-            {
+            if f.faction == t.faction || changed_hands(&a, r.from) || changed_hands(&a, r.to) {
                 continue;
             }
             crossing += 1;
@@ -271,8 +275,9 @@ fn roads_between_realms_join_seats_at_peace_whose_towns_are_close() {
                     "a road joins what were seats"
                 );
             }
-            let close = a.factions[usize::from(f.faction)].towns.iter().any(|&p| {
-                a.factions[usize::from(t.faction)].towns.iter().any(|&q| {
+            let theirs = ever_held(&a, t.faction);
+            let close = ever_held(&a, f.faction).iter().any(|&p| {
+                theirs.iter().any(|&q| {
                     let (p, q) = (
                         &a.settlements[usize::from(p)],
                         &a.settlements[usize::from(q)],
