@@ -884,6 +884,7 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         world
             .furniture()
             .keys()
+            .filter(|p| p.z == z)
             .map(|&p| (p, world.furniture_made(p))),
         z,
     );
@@ -981,6 +982,7 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         &mut marks,
         world
             .tree_parts()
+            .filter(|(p, ..)| p.z == z)
             .map(|(p, part, marked)| (p, TreeLook::of(world, p, part, marked))),
         z,
     );
