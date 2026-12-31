@@ -74,6 +74,7 @@ impl World {
         if spots.is_empty() {
             return;
         }
+        let mut claims = self.visit_claims();
         for index in 0..self.citizens.slot_count() {
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
@@ -83,17 +84,12 @@ impl World {
                 && self.tick.saturating_sub(c.faith.prayed) >= PRAY_EVERY
                 && c.idle()
                 && c.feelings.sulk == 0;
-            if !due || self.stage_of(cid) < LifeStage::Adult {
+            if !due || self.stage_of(cid) < LifeStage::Adult || self.due_on_post(cid) {
                 continue;
             }
-            let start = c.pos;
-            let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-            let found = self.search.best(&self.map, start, &mut path, 0, |p| {
-                spots.contains(&p).then_some((0, ()))
-            });
+            let found = self.walk_to_place(cid, &spots, &mut claims);
             let c = self.citizens.get_mut(cid).expect("live");
-            c.path = path;
-            if let Some((at, _)) = found {
+            if let Some(at) = found {
                 c.pray = Some(Pray {
                     at,
                     left: PRAY_TICKS,

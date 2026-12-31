@@ -42,6 +42,7 @@ mod fortrun;
 mod gate_m8;
 #[cfg(test)]
 mod gate_m9;
+mod gather;
 mod gore;
 mod guilds;
 mod haul;
@@ -892,6 +893,8 @@ pub struct World {
     order_marks: BTreeSet<Pos>,
     /// Who is assigned to each machine.
     posted: BTreeMap<Pos, manning::Posting>,
+    /// The steps left of those out for a stroll; see `gather`.
+    strolls: gather::Strolls,
 }
 
 impl World {
@@ -1027,6 +1030,7 @@ impl World {
             planned_farms: BTreeSet::new(),
             order_marks: BTreeSet::new(),
             posted: BTreeMap::new(),
+            strolls: gather::Strolls::new(),
         }
     }
 
@@ -1182,6 +1186,7 @@ impl World {
             self.assign_prayers();
             self.assign_revels();
             self.assign_readings();
+            self.assign_strolls();
             self.learn_tongues();
         }
         // Off the assignment and look-around ticks.
@@ -1938,8 +1943,12 @@ impl World {
             };
             let citizen = self.citizens.get_mut(cid).expect("live");
             let Some(&next) = citizen.path.last() else {
+                if self.strolls.contains_key(&cid) {
+                    self.step_stroll(cid);
+                }
                 continue;
             };
+            self.strolls.remove(&cid);
             let in_snow = snowing && weather::open_sky(&self.map, next);
             let slowed = citizen.body.slowness() + u32::from(in_snow);
             if citizen.move_cooldown > 0 {
@@ -2280,6 +2289,7 @@ impl World {
         self.drop_duty(cid);
         self.drop_revel(cid);
         self.drop_reading(cid);
+        self.drop_stroll(cid);
         self.drop_crew(cid);
         self.drop_diner(cid);
         let citizen = self.citizens.get_mut(cid).expect("live");
@@ -3407,6 +3417,7 @@ impl World {
         self.hash_ring_world(&mut h);
         self.hash_relics(&mut h);
         self.hash_postings(&mut h);
+        self.hash_strolls(&mut h);
         for (&p, &i) in &self.placed {
             h.pos(p);
             h.write(u64::from(i.index()));

@@ -17,6 +17,12 @@ Dig order (#104): a stair or channel ordered on a tree marks the tree (it cannot
 
 - **Needs** (drink is also met from rivers, lakes and wells, see 14 step 5): food, drink, sleep, social, faith, beauty, *knowledge* (scholarly types get unhappy without books).
 
+## Visits and idle time
+
+Built (#167). A visit to a tavern, temple or library takes its own tile: a free seat first, then a free tile, chosen among the tiles a visitor can reach. A tile is taken while someone stands there on a visit, is walking there for one, or dines there. A full place is shared, the least crowded tile first, so nobody waits for ever. A citizen on a siege post is not sent on a visit.
+
+A citizen with nothing to do who shares a tile, or stands about in a tavern, temple, library or guildhall, strolls: near their bed, to a free chair or to a friend, at half pace and never far in one go. Each citizen is considered every 50 ticks, and at most two set off at once, so a large crowd thins over several days. A stroller still counts as idle, so work, needs and orders take them at once. Nobody strolls during an alert or a raid, and strolls keep off farm plots, doorways, stairs, others' bedrooms, jails and hospitals.
+
 ## Losing and reclaiming
 
 The colony is lost when no citizen the player directs is left alive. Founders grow old and die, so outliving them is expected; only an empty colony is a loss. The map, buildings and goods stay. The player can then send a new group of settlers, who walk in at a random edge of the map with the embark's provisions and carry on from what is left, or start a new colony.

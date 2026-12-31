@@ -131,7 +131,7 @@ struct Setting {
     hauling: Option<Pos>,
 }
 
-fn middle(tiles: impl Iterator<Item = Pos>) -> Option<Pos> {
+pub(super) fn middle(tiles: impl Iterator<Item = Pos>) -> Option<Pos> {
     let (mut n, mut x, mut y, mut z) = (0i64, 0i64, 0i64, 0);
     for p in tiles {
         n += 1;
