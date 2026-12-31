@@ -57,4 +57,21 @@ exclude_re = [
     'replace RoomScan::step -> Option<Vec<Proposal>> with None',
     # site.next += 1 to *=: the step tests fail, but step's own loop then never ends for the whole pass, so the run times out. Line kept so `spent += cost` stays tested.
     'autoplan\.rs:485:23: replace \+= with \*= in RoomScan::step',
+    # Beast keys: name_hash ends in `& !7`, so its low three bits are zero and
+    # `|` and `^` with 1 or 2 give the same key.
+    'beastform\.rs:31[56]:\d+: replace \| with \^ ',
+    # The top of the map for a flatten: cancel clamps its area to the map, and
+    # the scan for the next step skips tiles off it, so going past is harmless.
+    'flatten\.rs:95:37: replace - with ',
+    'flatten\.rs:346:37: replace - with ',
+    # Each stacked copy is the same, and the stamp is moved to its own top
+    # corner afterwards, so copies above or below give the same cells.
+    'stamp\.rs:280:26: replace - with \+ ',
+    # Width of the bedroom search's memo: these only make it wider, or (2 / m
+    # for 2 * m, the margin being 1) no different. Every tile keeps its own slot.
+    'autoplan\.rs:540:(31|42): replace \+ with \* ',
+    'autoplan\.rs:540:46: replace \* with ',
+    # sprout_mushrooms: plant_wild asks plantable and plant_room again, and the
+    # pass draws nothing more for this tile, so letting one through plants nothing.
+    'plants\.rs:443:17: replace \|\| with && ',
 ]
