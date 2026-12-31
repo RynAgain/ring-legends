@@ -7,7 +7,10 @@ use std::collections::BinaryHeap;
 
 use crate::newworld::{MAP_PX, preview};
 use bevy::prelude::{Resource, Vec2};
-use sim::{Atlas, FactionId, Folk, Settlement, SettlementKind, Water, WorldMap};
+use sim::{
+    Atlas, CHUNK, Column, FactionId, Folk, REGION_TILES, Settlement, SettlementKind, Square,
+    Surface, Water, WorldMap,
+};
 
 /// Regions across the zoomed view: the clicked region and the land around.
 pub const ZOOM_SPAN: u32 = 25;
@@ -563,15 +566,125 @@ impl Overlay {
                 }
             }
         }
+        self.draw_roads(&mut out, side, window, k as f32);
+        out
+    }
+
+    fn draw_roads(&self, out: &mut [u8], side: usize, window: Window, k: f32) {
         for road in &self.roads {
             for pair in road.cells.windows(2) {
-                draw_line(&mut out, side, window, k, pair[0], pair[1]);
+                draw_line(out, side, window, k, pair[0], pair[1]);
             }
         }
         for &bridge in self.bridges.iter().filter(|&&b| window.contains(b)) {
-            draw_bridge(&mut out, side, window, k, bridge);
+            draw_bridge(out, side, window, k, bridge);
+        }
+    }
+
+    /// The land of a window as [`land_picture`] made it, `side` pixels
+    /// square, with the realms or the tint layer over it, the regions the
+    /// finder rules out dimmed, then the roads.
+    pub fn over_land(&self, land: &[u8], side: usize, window: Window, lens: &Lens) -> Vec<u8> {
+        let mut out = land.to_vec();
+        let region = |p: usize| (p * window.span as usize / side) as u32;
+        for py in 0..side {
+            for px in 0..side {
+                let cell = (window.x0 + region(px), window.y0 + region(py));
+                let at = (py * side + px) * 4;
+                let mut colour = [out[at], out[at + 1], out[at + 2]];
+                if lens.layer == Layer::Realm {
+                    // Realms colour the land only: tinted sea shows the
+                    // region grid.
+                    if let Some(f) = self.owner_at(cell).filter(|_| colour != WATER_RGB) {
+                        // Borders are lines between two realms, so the land
+                        // under a whole border region stays in sight. Unheld
+                        // regions get none: it would rule their edges.
+                        let edge = (px > 0
+                            && region(px - 1) != region(px)
+                            && self.owner_at((cell.0 - 1, cell.1)).is_some_and(|o| o != f))
+                            || (py > 0
+                                && region(py - 1) != region(py)
+                                && self.owner_at((cell.0, cell.1 - 1)).is_some_and(|o| o != f));
+                        let share = if edge { BORDER_TINT } else { LAND_TINT };
+                        colour = mix(colour, faction_color(f), share);
+                    }
+                } else if let Some((tint, share)) = self.layer_tint(cell, lens.layer) {
+                    colour = mix(colour, tint, share * LAYER_OVER_LAND);
+                }
+                if lens.any() && !self.matches(cell, lens) {
+                    colour = colour.map(|c| (f32::from(c) * DIM) as u8);
+                }
+                out[at..at + 3].copy_from_slice(&colour);
+            }
+        }
+        self.draw_roads(&mut out, side, window, side as f32 / window.span as f32);
+        out
+    }
+
+    /// The picture of one region with the square on it: `ground` is the
+    /// region's [`ground_picture`]. Inside the square the land is as it will
+    /// be founded; outside, the roads, the tint layer and the finder apply.
+    pub fn over_region(
+        &self,
+        ground: &[u8],
+        cell: (u32, u32),
+        square: Option<&Square>,
+        corner: (i32, i32),
+        lens: &Lens,
+    ) -> Vec<u8> {
+        let mut out = ground.to_vec();
+        self.draw_road_up_close(&mut out, cell);
+        let tint = self.layer_tint(cell, lens.layer);
+        let dim = lens.any() && !self.matches(cell, lens);
+        if tint.is_some() || dim {
+            for px in out.as_chunks_mut::<4>().0 {
+                let mut colour = [px[0], px[1], px[2]];
+                if let Some((tint, share)) = tint {
+                    colour = mix(colour, tint, share * LAYER_OVER_LAND);
+                }
+                if dim {
+                    colour = colour.map(|c| (f32::from(c) * DIM) as u8);
+                }
+                px[..3].copy_from_slice(&colour);
+            }
+        }
+        if let Some(square) = square {
+            let side = REGION_TILES as usize;
+            let size = square.size as usize;
+            let (left, top) = ((corner.0 * CHUNK) as usize, (corner.1 * CHUNK) as usize);
+            let inside = ground_picture(&square.columns, size);
+            for y in 0..size {
+                let to = ((top + y) * side + left) * 4;
+                out[to..to + size * 4].copy_from_slice(&inside[y * size * 4..(y + 1) * size * 4]);
+            }
         }
         out
+    }
+
+    /// The roads through a region, on its picture: from the middle towards
+    /// each neighbour a road comes from or goes to.
+    fn draw_road_up_close(&self, out: &mut [u8], cell: (u32, u32)) {
+        let side = REGION_TILES;
+        let pairs = self.roads.iter().flat_map(|r| r.cells.windows(2));
+        for pair in pairs {
+            let other = match (pair[0] == cell, pair[1] == cell) {
+                (true, _) => pair[1],
+                (_, true) => pair[0],
+                _ => continue,
+            };
+            let towards = |a: u32, b: u32| (a as i32 - b as i32).signum();
+            let (dx, dy) = (towards(other.0, cell.0), towards(other.1, cell.1));
+            for t in 0..side / 2 {
+                for wide in 0..ROAD_UP_CLOSE * ROAD_UP_CLOSE {
+                    let px = side / 2 + dx * t + wide % ROAD_UP_CLOSE;
+                    let py = side / 2 + dy * t + wide / ROAD_UP_CLOSE;
+                    if px < side && py < side {
+                        let at = (py * side + px) as usize * 4;
+                        out[at..at + 3].copy_from_slice(&ROAD);
+                    }
+                }
+            }
+        }
     }
 
     fn cell_colour(&self, cell: (u32, u32), lens: &Lens) -> [u8; 3] {
@@ -647,17 +760,16 @@ fn mix(from: [u8; 3], to: [u8; 3], share: f32) -> [u8; 3] {
     ]
 }
 
+/// Pixels a road is wide on the picture of one region.
+const ROAD_UP_CLOSE: i32 = 4;
+
 /// A road segment between the middles of two neighbouring regions.
-fn draw_line(out: &mut [u8], side: usize, window: Window, k: u32, a: (u32, u32), b: (u32, u32)) {
-    let thick = (k / 5).max(1) as i64;
-    let middle = |(x, y): (u32, u32)| {
-        (
-            (x as i64 - window.x0 as i64) * k as i64 + k as i64 / 2,
-            (y as i64 - window.y0 as i64) * k as i64 + k as i64 / 2,
-        )
-    };
+fn draw_line(out: &mut [u8], side: usize, window: Window, k: f32, a: (u32, u32), b: (u32, u32)) {
+    let thick = (k / 5.0).max(1.0) as i64;
+    let along = |v: u32, o: u32| ((v as f32 - o as f32) * k + k / 2.0).floor() as i64;
+    let middle = |(x, y): (u32, u32)| (along(x, window.x0), along(y, window.y0));
     let (from, to) = (middle(a), middle(b));
-    let steps = k as i64;
+    let steps = k.ceil() as i64;
     for s in 0..=steps {
         let x = from.0 + (to.0 - from.0) * s / steps - thick / 2;
         let y = from.1 + (to.1 - from.1) * s / steps - thick / 2;
@@ -674,9 +786,9 @@ fn draw_line(out: &mut [u8], side: usize, window: Window, k: u32, a: (u32, u32),
 }
 
 /// A bridge: a block across the road in the middle of its region.
-fn draw_bridge(out: &mut [u8], side: usize, window: Window, k: u32, (x, y): (u32, u32)) {
-    let thick = (k / 2).max(1) as usize;
-    let at = |v: u32, o: u32| (v - o) as usize * k as usize + (k as usize - thick) / 2;
+fn draw_bridge(out: &mut [u8], side: usize, window: Window, k: f32, (x, y): (u32, u32)) {
+    let thick = (k / 2.0).max(1.0) as usize;
+    let at = |v: u32, o: u32| ((v - o) as f32 * k + (k - thick as f32) / 2.0) as usize;
     let (left, top) = (at(x, window.x0), at(y, window.y0));
     for py in top..(top + thick).min(side) {
         for px in left..(left + thick).min(side) {
@@ -684,6 +796,70 @@ fn draw_bridge(out: &mut [u8], side: usize, window: Window, k: u32, (x, y): (u32
             out[i..i + 3].copy_from_slice(&BRIDGE);
         }
     }
+}
+
+/// Pixels a side of the picture of the land around.
+const LAND_PX: i64 = 640;
+/// How much of a realm's colour its land takes over the drawn ground, and
+/// how much of a layer's strength is kept there.
+const LAND_TINT: f32 = 0.14;
+const LAYER_OVER_LAND: f32 = 0.75;
+
+const WATER_RGB: [u8; 3] = [52, 96, 150];
+
+/// Columns of the surface as RGBA, `width` to a row: water, soil by depth or
+/// bare rock, trees, lit from the north-west by the lie of the land.
+pub fn ground_picture(columns: &[Column], width: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(columns.len() * 4);
+    for (i, c) in columns.iter().enumerate() {
+        let (x, y) = (i % width, i / width);
+        let colour: [f32; 3] = if c.water {
+            WATER_RGB.map(f32::from)
+        } else {
+            let mut base: [f32; 3] = match c.soil {
+                0 => [140.0, 134.0, 126.0],
+                1 => [170.0, 150.0, 100.0],
+                2 => [132.0, 146.0, 82.0],
+                _ => [104.0, 140.0, 72.0],
+            };
+            if c.tree {
+                base = [38.0, 84.0, 44.0];
+            } else if c.plant.is_some() {
+                base = base.map(|v| v * 0.92);
+            }
+            let lit = columns[y.saturating_sub(1) * width + x.saturating_sub(1)];
+            let slope = if lit.water {
+                0.0
+            } else {
+                f32::from(c.level) - f32::from(lit.level)
+            };
+            let k = 0.82 + f32::from(c.level) * 0.035 + slope * 0.09;
+            base.map(|v| v * k)
+        };
+        out.extend(colour.map(|v| v.clamp(0.0, 255.0) as u8));
+        out.push(255);
+    }
+    out
+}
+
+/// The land of a window drawn from the world's surface, and its side in
+/// pixels.
+pub fn land_picture(atlas: &Atlas, window: Window) -> (Vec<u8>, usize) {
+    let tiles = i64::from(REGION_TILES);
+    let span = i64::from(window.span) * tiles;
+    let step = (span / LAND_PX).max(1);
+    let side = (span / step) as usize;
+    let origin = (i64::from(window.x0) * tiles, i64::from(window.y0) * tiles);
+    let Surface { columns, .. } = atlas.surface(origin, side, side, step as i32);
+    (ground_picture(&columns, side), side)
+}
+
+/// The whole of one region, one pixel a tile.
+pub fn region_picture(atlas: &Atlas, (x, y): (u32, u32)) -> Vec<u8> {
+    let tiles = i64::from(REGION_TILES);
+    let side = REGION_TILES as usize;
+    let origin = (i64::from(x) * tiles, i64::from(y) * tiles);
+    ground_picture(&atlas.surface(origin, side, side, 1).columns, side)
 }
 
 /// Pixels a region takes in a picture of a window, so the picture is at
@@ -1087,5 +1263,84 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_square_shows_its_ground_untinted_and_the_lens_colours_around_it() {
+        let (atlas, overlay) = worlds().next().unwrap();
+        let cell = (0..atlas.size)
+            .flat_map(|y| (0..atlas.size).map(move |x| (x, y)))
+            .find(|&(x, y)| atlas.can_settle(x, y))
+            .unwrap();
+        let ground = region_picture(&atlas, cell);
+        let corner = (20, 4);
+        let square = atlas.square(cell.0, cell.1, corner, 3).unwrap();
+        let plain = Lens::default();
+        let bare = overlay.over_region(&ground, cell, None, corner, &plain);
+        assert_eq!(bare, ground);
+        let lens = Lens {
+            layer: Layer::Trees,
+            ..Lens::default()
+        };
+        let tinted = overlay.over_region(&ground, cell, Some(&square), corner, &lens);
+        assert_ne!(tinted[..4], ground[..4]);
+        let inside = ground_picture(&square.columns, square.size as usize);
+        let side = REGION_TILES as usize;
+        let at = ((4 * 16) * side + 20 * 16) * 4;
+        assert_eq!(tinted[at..at + 48 * 4], inside[..48 * 4]);
+    }
+
+    #[test]
+    fn a_road_shows_up_close_but_not_inside_the_square() {
+        let (atlas, overlay) = worlds().find(|(_, o)| !o.roads.is_empty()).unwrap();
+        let cell = overlay.roads[0].cells[1];
+        let side = REGION_TILES as usize;
+        let ground = vec![0u8; side * side * 4];
+        let middle = (side / 2 * side + side / 2) * 4;
+        let plain = Lens::default();
+        let bare = overlay.over_region(&ground, cell, None, (0, 0), &plain);
+        assert_eq!(bare[middle..middle + 3], ROAD);
+        let corner = sim::middle_corner(6);
+        let square = atlas.square(cell.0, cell.1, corner, 6).unwrap();
+        let drawn = overlay.over_region(&ground, cell, Some(&square), corner, &plain);
+        let inside = ground_picture(&square.columns, square.size as usize);
+        let (left, top) = ((corner.0 * CHUNK) as usize, (corner.1 * CHUNK) as usize);
+        let row = square.size as usize * 4;
+        for (y, want) in inside.chunks(row).enumerate() {
+            let at = ((top + y) * side + left) * 4;
+            assert_eq!(&drawn[at..at + row], want);
+        }
+    }
+
+    #[test]
+    fn the_land_around_shows_the_ground_under_realms_layers_and_the_finder() {
+        let (atlas, overlay) = worlds().next().unwrap();
+        let window = Window::around(atlas.size, (32, 32));
+        let (land, side) = land_picture(&atlas, window);
+        assert_eq!((side, land.len()), (640, 640 * 640 * 4));
+        let plain = overlay.over_land(&land, side, window, &Lens::default());
+        let colours: std::collections::HashSet<&[u8]> = plain.chunks(4).collect();
+        assert!(
+            colours.len() > 100,
+            "land with a shape, not one colour a region"
+        );
+        let lens = lens_of(Filter::Ore);
+        let tinted = overlay.over_land(&land, side, window, &Lens::default());
+        let sea = |p: &[u8; 4]| p[..3] == WATER_RGB;
+        let pairs = land
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(tinted.as_chunks::<4>().0);
+        for (was, now) in pairs.filter(|(was, _)| sea(was)) {
+            assert!(now == was || now[..3] == ROAD || now[..3] == BRIDGE);
+        }
+        let dimmed = overlay.over_land(&land, side, window, &lens);
+        assert_ne!(dimmed, plain);
+        let lens = Lens {
+            layer: Layer::Warmth,
+            ..Lens::default()
+        };
+        assert_ne!(overlay.over_land(&land, side, window, &lens), plain);
     }
 }

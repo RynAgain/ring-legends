@@ -332,15 +332,29 @@ fn new_sim(seed: u64, chunks: i32) -> Sim {
 }
 
 /// A colony on the ground of a world map site.
-fn site_sim(atlas: &sim::Atlas, (x, y): (u32, u32), chunks: i32, plan: &founding::Plan) -> Sim {
-    let ground = atlas.ground(x, y, chunks, DEPTH);
+#[cfg(test)]
+fn site_sim(atlas: &sim::Atlas, at: (u32, u32), chunks: i32, plan: &founding::Plan) -> Sim {
+    let corner = sim::middle_corner(chunks);
+    site_sim_at(atlas, at, corner, chunks, plan).expect("the middle of a land region")
+}
+
+/// The same on the square whose corner lies `corner` chunks from the
+/// region's.
+fn site_sim_at(
+    atlas: &sim::Atlas,
+    (x, y): (u32, u32),
+    corner: (i32, i32),
+    chunks: i32,
+    plan: &founding::Plan,
+) -> Result<Sim, &'static str> {
+    let ground = atlas.ground_at(x, y, corner, chunks, DEPTH)?;
     let start = ground.start;
     let mut sim = found(ground, atlas.people.clone(), plan);
     let mut map = sim::WorldMap::new(atlas, (x, y));
     map.welcome(plan.founders.iter().map(|&p| atlas.people.get(p).home));
     sim.world.set_world_map(map);
     sim.world.lay_ruined_library(start);
-    sim
+    Ok(sim)
 }
 
 /// The embark: the founders in a row at the start, supplies below them,

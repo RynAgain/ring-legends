@@ -1,12 +1,13 @@
-//! Picking a site: move a marker over the world map, read what the site
-//! offers, choose the play area and settle there.
+//! Picking a site in three steps: a part of the world, a region of the land
+//! there, then where in that region the play area goes.
 
 use std::path::PathBuf;
 
 use crate::founding::Founding;
 use crate::newworld::{MAP_PX, describe};
 use crate::sitemap::{
-    Filter, Landmark, Layer, Lens, Overlay, Window, faction_color, pixels_per_region,
+    Filter, Landmark, Layer, Lens, Overlay, Window, faction_color, land_picture, pixels_per_region,
+    region_picture,
 };
 use crate::ui::screen::{self, button, caption, label, row, text};
 use crate::ui::theme::Size;
@@ -17,7 +18,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::RelativeCursorPosition;
-use sim::{Atlas, SEA_LEVEL, SettlementKind, Water};
+use sim::{Atlas, REGION_CHUNKS, REGION_TILES, SEA_LEVEL, SettlementKind, Square, Water};
 
 /// Play area presets, in chunks a side.
 pub const AREAS: [(&str, i32); 4] = [("Small", 3), ("Medium", 6), ("Large", 8), ("Huge", 10)];
@@ -239,6 +240,41 @@ pub fn reach_line(atlas: &Atlas, x: u32, y: u32) -> Option<&'static str> {
         .then_some(NO_REACH)
 }
 
+/// What the panel says of the ground inside the square, in place of what
+/// it says of the whole region: height and rock, trees, water.
+fn square_lines(region: &sim::Region, square: &Square) -> [String; 3] {
+    let total = square.columns.len();
+    let dry: Vec<_> = square.columns.iter().filter(|c| !c.water).collect();
+    let share = |n: usize, of: usize| (n * 100 + of / 2) / of.max(1);
+    let low = dry.iter().map(|c| c.level).min().unwrap_or(0);
+    let high = dry.iter().map(|c| c.level).max().unwrap_or(0);
+    let bare = share(dry.iter().filter(|c| c.soil == 0).count(), dry.len());
+    let trees = share(dry.iter().filter(|c| c.tree).count(), dry.len());
+    let metres = (region.height as i32 - SEA_LEVEL as i32) * METRES_PER_HEIGHT;
+    let water = match total - dry.len() {
+        0 => "No water in the square".to_owned(),
+        wet => format!("Water covers {}% of the square", share(wet, total).max(1)),
+    };
+    [
+        format!(
+            "{metres} m above the sea. Ground rises {} levels here; {bare}% bare rock",
+            high - low
+        ),
+        format!("{trees}% tree cover here"),
+        water,
+    ]
+}
+
+/// The square's corner that puts its middle nearest a point given as a share
+/// across the region picture.
+pub fn corner_at(norm: Vec2, chunks: i32) -> (i32, i32) {
+    let at = |v: f32| {
+        let middle = v * REGION_CHUNKS as f32 - chunks as f32 / 2.0;
+        (middle.round() as i32).clamp(0, REGION_CHUNKS - chunks)
+    };
+    (at(norm.x), at(norm.y))
+}
+
 /// Everything the site panel says about a region. Working out reach walks
 /// the whole map, so it is kept for as long as the region stays the same.
 fn info_text(atlas: &Atlas, at: (u32, u32), reached: &mut Reached) -> String {
@@ -275,12 +311,81 @@ pub fn step(atlas: &Atlas, (x, y): (u32, u32), dx: i32, dy: i32) -> (u32, u32) {
     )
 }
 
-/// The marker and play area. Kept while founding, so Back returns to them.
-#[derive(Resource)]
+/// The marker, play area and square. Kept while founding, so Back returns to
+/// them.
+#[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct Picking {
     pub at: (u32, u32),
     pub chunks: i32,
+    /// Whether the region is open up close, to place the square.
+    pub close: bool,
+    /// The square's corner in the region, in chunks.
+    pub corner: (i32, i32),
+    /// Whether the player put the square there.
+    moved: bool,
+    /// The region and size `corner` was last worked out for.
+    started: Option<((u32, u32), i32)>,
 }
+
+impl Picking {
+    fn new(at: (u32, u32), chunks: i32) -> Picking {
+        Picking {
+            at,
+            chunks,
+            close: false,
+            corner: sim::middle_corner(chunks),
+            moved: false,
+            started: None,
+        }
+    }
+
+    /// Up close with the square where the player left it.
+    pub fn placed(at: (u32, u32), corner: (i32, i32), chunks: i32) -> Picking {
+        Picking {
+            close: true,
+            corner,
+            moved: true,
+            ..Picking::new(at, chunks)
+        }
+    }
+
+    fn go_to(&mut self, at: (u32, u32)) {
+        if at != self.at {
+            self.at = at;
+            self.moved = false;
+            self.started = None;
+        }
+    }
+
+    /// Changes the play area, keeping a square the player placed about where
+    /// it was.
+    fn resize(&mut self, chunks: i32) {
+        let shift = (self.chunks - chunks) / 2;
+        let keep = |v: i32| (v + shift).clamp(0, REGION_CHUNKS - chunks);
+        self.corner = (keep(self.corner.0), keep(self.corner.1));
+        self.chunks = chunks;
+    }
+
+    fn move_to(&mut self, corner: (i32, i32)) {
+        let last = REGION_CHUNKS - self.chunks;
+        self.corner = (corner.0.clamp(0, last), corner.1.clamp(0, last));
+        self.moved = true;
+    }
+
+    /// Puts a square the player has not placed where it starts out.
+    fn start_square(&mut self, atlas: &Atlas) {
+        let key = (self.at, self.chunks);
+        if self.close && !self.moved && self.started != Some(key) {
+            self.corner = atlas.start_corner(self.at.0, self.at.1, self.chunks);
+            self.started = Some(key);
+        }
+    }
+}
+
+/// The square on screen: what the panel says of it, or why it cannot be
+/// settled.
+#[derive(Resource, Default)]
+pub struct InSquare(Option<Result<[String; 3], &'static str>>);
 
 /// The zoomed part of the map being looked at, if any. Level one is the
 /// whole world; clicking a region there opens level two around it.
@@ -310,8 +415,8 @@ fn apply_lens(lens: &mut Lens, pick: Pick) {
     }
 }
 
-pub fn go_back(zoom: &mut Zoom) -> bool {
-    zoom.0.take().is_some()
+pub fn go_back(zoom: &mut Zoom, close: &mut bool) -> bool {
+    std::mem::take(close) || zoom.0.take().is_some()
 }
 
 /// Keeps the zoomed view on the marker after it moves.
@@ -326,6 +431,7 @@ enum Pick {
     Area(i32),
     Smaller,
     Larger,
+    Closer,
     Settle,
     Back,
     Layer(Layer),
@@ -372,13 +478,14 @@ struct Matches;
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Lens>()
+        .init_resource::<InSquare>()
         .add_systems(OnEnter(Screen::Site), open)
         .add_systems(OnExit(Screen::Site), |mut commands: Commands| {
             commands.remove_resource::<Picking>();
         })
         .add_systems(
             Update,
-            (keys, click, rebuild, show, hover)
+            (keys, click, place, rebuild, show, hover)
                 .chain()
                 .run_if(in_state(Screen::Site)),
         );
@@ -472,22 +579,23 @@ fn open(
             status, legend,
         ],
     );
+    let closer = screen::primary(&mut commands, "Look closer", PickButton(Pick::Closer));
     let settle = screen::primary(&mut commands, "Settle here", PickButton(Pick::Settle));
     let back = button(&mut commands, "Back", PickButton(Pick::Back));
-    screen::fill(&mut commands, slots.primary, &[settle]);
+    screen::fill(&mut commands, slots.primary, &[closer, settle]);
     screen::fill(&mut commands, slots.back, &[back]);
     if let Some(preview) = slots.preview {
         screen::fill(&mut commands, preview, &[map]);
     }
     commands.insert_resource(overlay);
     if picking.is_none() {
-        commands.insert_resource(Picking {
-            at: start(atlas),
-            chunks: AREAS[1].1,
-        });
+        commands.insert_resource(Picking::new(start(atlas), AREAS[1].1));
         commands.insert_resource(Zoom::default());
     } else if zoom.is_none() {
-        commands.insert_resource(Zoom::default());
+        let around = picking
+            .filter(|p| p.close)
+            .map(|p| Window::around(atlas.size, p.at));
+        commands.insert_resource(Zoom(around));
     }
 }
 
@@ -543,10 +651,11 @@ fn keys(
     mut picking: ResMut<Picking>,
     mut zoom: ResMut<Zoom>,
 ) {
-    let stride = if keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight) {
-        8
-    } else {
-        1
+    let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
+    let stride = match (shift, picking.close) {
+        (false, _) => 1,
+        (true, false) => 8,
+        (true, true) => 4,
     };
     for (key, dx, dy) in [
         (KeyCode::ArrowLeft, -1, 0),
@@ -554,9 +663,16 @@ fn keys(
         (KeyCode::ArrowUp, 0, -1),
         (KeyCode::ArrowDown, 0, 1),
     ] {
-        if keyboard.just_pressed(key) {
-            picking.at = step(&chosen.atlas, picking.at, dx * stride, dy * stride);
-            follow(&mut zoom, chosen.atlas.size, picking.at);
+        if !keyboard.just_pressed(key) {
+            continue;
+        }
+        if picking.close {
+            let (cx, cy) = picking.corner;
+            picking.move_to((cx + dx * stride, cy + dy * stride));
+        } else {
+            let to = step(&chosen.atlas, picking.at, dx * stride, dy * stride);
+            picking.go_to(to);
+            follow(&mut zoom, chosen.atlas.size, to);
         }
     }
 }
@@ -575,23 +691,36 @@ fn click(
     mut buttons: Query<(&Hovered, &PickButton, &mut BackgroundColor)>,
     mut status: Query<&mut Text, With<Status>>,
     mut next: ResMut<NextState<Screen>>,
+    mut dragging: Local<bool>,
 ) {
     let atlas = &chosen.atlas;
     let pressed = mouse.just_pressed(MouseButton::Left);
-    if pressed
-        && let Ok(cursor) = map.single()
-        && cursor.cursor_over()
-        && let Some(at) = cursor.normalized
-    {
-        let mut spot = picking.at;
-        click_map(
-            &overlay,
-            atlas.size,
-            &mut zoom,
-            &mut spot,
-            at + Vec2::splat(0.5),
-        );
-        picking.at = spot;
+    let mut said = None;
+    let cursor = map.single().ok();
+    let over = cursor.is_some_and(RelativeCursorPosition::cursor_over);
+    let point = cursor
+        .and_then(|c| c.normalized)
+        .map(|at| at + Vec2::splat(0.5));
+    *dragging &= mouse.pressed(MouseButton::Left) && picking.close;
+    if let Some(point) = point {
+        if pressed && over && picking.close {
+            *dragging = true;
+        } else if pressed && over {
+            let around = zoom.0.is_some();
+            let mut spot = picking.at;
+            click_map(&overlay, atlas.size, &mut zoom, &mut spot, point);
+            picking.go_to(spot);
+            if around {
+                said = Some(look_closer(atlas, &mut picking));
+            }
+        }
+        if *dragging {
+            let corner = corner_at(point, picking.chunks);
+            if corner != picking.corner {
+                picking.move_to(corner);
+                said = Some("");
+            }
+        }
     }
     let mut chosen_pick = None;
     for (hovered, button, mut color) in &mut buttons {
@@ -610,63 +739,172 @@ fn click(
         chosen_pick = Some(Pick::Back);
     }
     match chosen_pick {
-        Some(Pick::Area(c)) => picking.chunks = c,
-        Some(Pick::Smaller) => picking.chunks = (picking.chunks - 1).max(MIN_AREA),
-        Some(Pick::Larger) => picking.chunks = (picking.chunks + 1).min(MAX_AREA),
+        Some(Pick::Area(c)) => picking.resize(c),
+        Some(Pick::Smaller) => {
+            let chunks = (picking.chunks - 1).max(MIN_AREA);
+            picking.resize(chunks);
+        }
+        Some(Pick::Larger) => {
+            let chunks = (picking.chunks + 1).min(MAX_AREA);
+            picking.resize(chunks);
+        }
+        Some(Pick::Closer) => {
+            if zoom.0.is_none() {
+                zoom.0 = Some(Window::around(atlas.size, picking.at));
+                said = Some("");
+            } else {
+                said = Some(look_closer(atlas, &mut picking));
+            }
+        }
         Some(Pick::Settle) => {
             let (x, y) = picking.at;
-            if !atlas.can_settle(x, y) {
-                for mut text in &mut status {
-                    text.0 = "Pick a site on land".into();
+            picking.start_square(atlas);
+            match atlas.square(x, y, picking.corner, picking.chunks) {
+                Ok(_) => {
+                    let at = (x, y);
+                    let chunks = picking.chunks;
+                    commands.insert_resource(Founding::new(&chosen, at, picking.corner, chunks));
+                    next.set(Screen::Founding);
                 }
-                return;
+                Err(why) => said = Some(why),
             }
-            commands.insert_resource(Founding::new(&chosen, (x, y), picking.chunks));
-            next.set(Screen::Founding);
         }
         Some(pick @ (Pick::Layer(_) | Pick::Filter(_))) => apply_lens(&mut lens, pick),
         Some(Pick::NextMatch) => {
             if let Some(found) = overlay.next_match(picking.at, &lens) {
-                picking.at = found;
+                picking.go_to(found);
                 follow(&mut zoom, atlas.size, found);
+                said = Some("");
             }
         }
         Some(Pick::Back) => {
-            let stepped = go_back(&mut zoom);
+            let stepped = go_back(&mut zoom, &mut picking.close);
             if !stepped {
                 next.set(Screen::Title);
             }
+            said = Some("");
         }
         None => {}
     }
+    if let Some(said) = said {
+        for mut text in &mut status {
+            said.clone_into(&mut text.0);
+        }
+    }
 }
 
+/// Opens the marked region up close; says why not for one under water.
+fn look_closer(atlas: &Atlas, picking: &mut Picking) -> &'static str {
+    if !atlas.can_settle(picking.at.0, picking.at.1) {
+        return "Pick a site on land";
+    }
+    picking.close = true;
+    ""
+}
+
+/// Puts a new square where it starts out.
+fn place(chosen: Res<Chosen>, mut picking: ResMut<Picking>) {
+    if picking.close && !picking.moved && picking.started != Some((picking.at, picking.chunks)) {
+        picking.start_square(&chosen.atlas);
+    }
+}
+
+/// Pictures of the ground, kept while what they show stays the same.
+#[derive(Default)]
+struct Pictures {
+    land: Kept<Window, (Vec<u8>, usize)>,
+    region: Kept<(u32, u32), Vec<u8>>,
+}
+
+/// A picture and the world seed and place it shows.
+type Kept<K, V> = Option<((u64, K), V)>;
+
+/// What the picture was last drawn for: the view, the world, the lens and,
+/// up close, the region and its square.
+type Drawn = (
+    Option<Window>,
+    u64,
+    Lens,
+    Option<((u32, u32), (i32, i32), i32)>,
+);
+
+/// Redraws the map picture and its landmarks when what it shows changes.
 #[allow(clippy::too_many_arguments)]
-/// Redraws the map picture and its landmarks when the level changes.
 fn rebuild(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     chosen: Res<Chosen>,
     overlay: Res<Overlay>,
+    picking: Res<Picking>,
     zoom: Res<Zoom>,
     lens: Res<Lens>,
+    mut in_square: ResMut<InSquare>,
     mut map: Query<(Entity, &mut ImageNode), With<SiteMap>>,
     marks: Query<Entity, With<Mark>>,
-    mut drawn: Local<Option<(Option<Window>, u64, Lens)>>,
+    mut drawn: Local<Option<Drawn>>,
+    mut pictures: Local<Pictures>,
 ) {
-    let now = (zoom.0, overlay.stamp, *lens);
-    if *drawn == Some(now) {
-        return;
-    }
-    *drawn = Some(now);
-    let window = zoom.0.unwrap_or(Window::whole(chosen.atlas.size));
+    let close = picking
+        .close
+        .then_some((picking.at, picking.corner, picking.chunks));
+    let now = (zoom.0, overlay.stamp, *lens, close);
     let Ok((map, mut node)) = map.single_mut() else {
         return;
     };
-    node.image = picture(&mut images, &overlay, window, &lens);
+    // A new screen has a map with no picture yet, even if nothing changed.
+    if *drawn == Some(now) && node.image != Handle::default() {
+        return;
+    }
+    *drawn = Some(now);
+    let atlas = &chosen.atlas;
     for mark in &marks {
         commands.entity(mark).despawn();
     }
+    if let Some((at, corner, chunks)) = close {
+        let key = (atlas.seed, at);
+        let ground = match &mut pictures.region {
+            Some((was, ground)) if *was == key => ground,
+            slot => &mut slot.insert((key, region_picture(atlas, at))).1,
+        };
+        let square = atlas.square(at.0, at.1, corner, chunks);
+        let rgba = overlay.over_region(ground, at, square.as_ref().ok(), corner, &lens);
+        node.image = image_of(
+            &mut images,
+            REGION_TILES as u32,
+            rgba,
+            ImageSampler::nearest(),
+        );
+        let lines = square.map(|s| square_lines(atlas.get(at.0, at.1), &s));
+        in_square.0 = Some(lines);
+        let region = Window {
+            x0: at.0,
+            y0: at.1,
+            span: 1,
+        };
+        for landmark in overlay.landmarks.iter().filter(|l| l.at == at) {
+            let mark = spawn_mark(&mut commands, landmark, region, true);
+            commands.entity(map).add_child(mark);
+        }
+        return;
+    }
+    in_square.0 = None;
+    let window = zoom.0.unwrap_or(Window::whole(atlas.size));
+    node.image = match zoom.0 {
+        None => {
+            let k = pixels_per_region(window);
+            let rgba = overlay.paint_with(window, k, &lens);
+            image_of(&mut images, window.span * k, rgba, ImageSampler::nearest())
+        }
+        Some(window) => {
+            let key = (atlas.seed, window);
+            let (land, side) = match &mut pictures.land {
+                Some((was, land)) if *was == key => land,
+                slot => &mut slot.insert((key, land_picture(atlas, window))).1,
+            };
+            let rgba = overlay.over_land(land, *side, window, &lens);
+            image_of(&mut images, *side as u32, rgba, ImageSampler::linear())
+        }
+    };
     for landmark in overlay.landmarks.iter().filter(|l| window.contains(l.at)) {
         let mark = spawn_mark(&mut commands, landmark, window, zoom.0.is_some());
         commands.entity(map).add_child(mark);
@@ -700,14 +938,12 @@ fn spawn_lair(commands: &mut Commands, window: Window, at: (u32, u32), big: bool
         .id()
 }
 
-fn picture(
+fn image_of(
     images: &mut Assets<Image>,
-    overlay: &Overlay,
-    window: Window,
-    lens: &Lens,
+    side: u32,
+    rgba: Vec<u8>,
+    sampler: ImageSampler,
 ) -> Handle<Image> {
-    let k = pixels_per_region(window);
-    let side = window.span * k;
     let mut image = Image::new(
         Extent3d {
             width: side,
@@ -715,11 +951,11 @@ fn picture(
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        overlay.paint_with(window, k, lens),
+        rgba,
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
     );
-    image.sampler = ImageSampler::nearest();
+    image.sampler = sampler;
     images.add(image)
 }
 
@@ -814,7 +1050,9 @@ fn show(
     zoom: Res<Zoom>,
     overlay: Res<Overlay>,
     lens: Res<Lens>,
+    in_square: Res<InSquare>,
     mut marker: Query<&mut Node, With<Marker>>,
+    mut buttons: Query<(&PickButton, &mut Node), Without<Marker>>,
     mut info: Query<&mut Text, Lines>,
     mut size: Query<&mut Text, (With<AreaSize>, Without<AreaNote>)>,
     mut note: Query<&mut Text, With<AreaNote>>,
@@ -823,25 +1061,58 @@ fn show(
     mut found: Query<&mut Text, FoundText>,
     mut reached: Local<Reached>,
 ) {
-    if !picking.is_changed() && !zoom.is_changed() && !lens.is_changed() {
+    let changed = picking.is_changed() || zoom.is_changed() || lens.is_changed();
+    if !changed && !in_square.is_changed() {
         return;
     }
     let atlas = &chosen.atlas;
     let (x, y) = picking.at;
     let window = zoom.0.unwrap_or(Window::whole(atlas.size));
-    let scale = window.cell_px();
-    let cell = scale.max(6.0);
+    let cell = window.cell_px().max(6.0);
     let centre = window.centre_px(picking.at);
+    let chunk = MAP_PX / REGION_CHUNKS as f32;
     for mut node in &mut marker {
-        node.display = if window.contains(picking.at) {
+        let (left, top, side) = if picking.close {
+            let (cx, cy) = picking.corner;
+            (
+                cx as f32 * chunk,
+                cy as f32 * chunk,
+                picking.chunks as f32 * chunk,
+            )
+        } else {
+            (centre.x - cell / 2.0, centre.y - cell / 2.0, cell)
+        };
+        node.display = if picking.close || window.contains(picking.at) {
             Display::Flex
         } else {
             Display::None
         };
-        node.left = Val::Px(centre.x - cell / 2.0);
-        node.top = Val::Px(centre.y - cell / 2.0);
+        node.left = Val::Px(left);
+        node.top = Val::Px(top);
+        node.width = Val::Px(side);
+        node.height = Val::Px(side);
+    }
+    for (button, mut node) in &mut buttons {
+        let shown = match button.0 {
+            Pick::Closer => !picking.close,
+            Pick::Settle => picking.close,
+            _ => continue,
+        };
+        node.display = if shown { Display::Flex } else { Display::None };
     }
     let mut lines = info_text(atlas, (x, y), &mut reached);
+    match &in_square.0 {
+        Some(Ok([height, trees, water])) if picking.close => {
+            let mut parts: Vec<&str> = lines.split('\n').collect();
+            (parts[1], parts[2], parts[7]) = (height, trees, water);
+            lines = parts.join("\n");
+        }
+        Some(Err(why)) if picking.close => lines = format!("{why}\n{lines}"),
+        _ => {}
+    }
+    if picking.close && overlay.roads.iter().any(|r| r.cells.contains(&(x, y))) {
+        lines = format!("{lines}\nA road crosses this region");
+    }
     if atlas.can_settle(x, y) {
         lines = format!("{lines}\n{}", overlay.near_lines((x, y)).join("\n"));
     }
@@ -870,10 +1141,12 @@ fn show(
         };
     }
     for mut text in &mut heading {
-        text.0 = if zoom.0.is_some() {
-            format!("Choose the spot in {}", atlas.name)
-        } else {
+        text.0 = if picking.close {
+            format!("Place your square in {}", atlas.name)
+        } else if zoom.0.is_some() {
             format!("Choose a region in {}", atlas.name)
+        } else {
+            format!("Choose a part of {}", atlas.name)
         };
     }
 }
@@ -883,12 +1156,13 @@ fn hover(
     chosen: Res<Chosen>,
     overlay: Res<Overlay>,
     zoom: Res<Zoom>,
+    picking: Res<Picking>,
     map: Query<&RelativeCursorPosition, With<SiteMap>>,
     mut line: Query<&mut Text, With<Hover>>,
 ) {
     let window = zoom.0.unwrap_or(Window::whole(chosen.atlas.size));
     let said = match map.single() {
-        Ok(cursor) if cursor.cursor_over() => cursor
+        Ok(cursor) if cursor.cursor_over() && !picking.close => cursor
             .normalized
             .map(|at| overlay.hover_line(window, window.cell(at + Vec2::splat(0.5))))
             .unwrap_or_default(),
@@ -1115,9 +1389,15 @@ mod tests {
             overlay.landmark_near(window, spot).map_or(spot, |l| l.at)
         );
         assert_eq!(zoom.0, Some(window), "the second click stays zoomed");
-        assert!(go_back(&mut zoom), "Back steps out one level");
+        let mut close = true;
+        assert!(go_back(&mut zoom, &mut close), "Back leaves the close view");
+        assert_eq!((close, zoom.0), (false, Some(window)));
+        assert!(go_back(&mut zoom, &mut close), "Back steps out one level");
         assert_eq!(zoom.0, None);
-        assert!(!go_back(&mut zoom), "Back on the whole map leaves");
+        assert!(
+            !go_back(&mut zoom, &mut close),
+            "Back on the whole map leaves"
+        );
     }
 
     #[test]
@@ -1166,5 +1446,272 @@ mod tests {
         assert!(!lens.on(Filter::NoAquifer) && lens.on(Filter::NearBeast));
         apply_lens(&mut lens, Pick::NextMatch);
         assert_eq!(lens.filters.iter().filter(|&&f| f).count(), 7);
+    }
+
+    #[test]
+    fn a_point_on_the_region_picture_centres_the_square_and_keeps_it_inside() {
+        for chunks in [MIN_AREA, 4, 10, MAX_AREA] {
+            let last = REGION_CHUNKS - chunks;
+            assert_eq!(corner_at(Vec2::ZERO, chunks), (0, 0));
+            assert_eq!(corner_at(Vec2::ONE, chunks), (last, last));
+            assert_eq!(corner_at(Vec2::new(-0.5, 1.5), chunks), (0, last));
+            let (cx, _) = corner_at(Vec2::splat(0.5), chunks);
+            assert!(
+                (cx * 2 + chunks - REGION_CHUNKS).abs() <= 1,
+                "{chunks}: {cx}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_placed_square_keeps_its_middle_when_resized_and_a_new_region_forgets_it() {
+        let mut picking = Picking::new((5, 5), 6);
+        picking.move_to((10, 12));
+        picking.resize(10);
+        assert_eq!((picking.corner, picking.moved), ((8, 10), true));
+        picking.move_to((99, -3));
+        assert_eq!(picking.corner, (REGION_CHUNKS - 10, 0));
+        picking.resize(MAX_AREA);
+        assert_eq!(picking.corner, (REGION_CHUNKS - MAX_AREA, 0));
+        picking.go_to((5, 5));
+        assert!(picking.moved, "the same region keeps the square");
+        picking.go_to((6, 5));
+        assert!(!picking.moved);
+    }
+
+    fn screen(atlas: Atlas) -> App {
+        let mut app = App::new();
+        app.insert_resource(Chosen {
+            dir: std::env::temp_dir(),
+            atlas,
+        })
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<NextState<Screen>>()
+        .init_resource::<Lens>()
+        .init_resource::<InSquare>()
+        .add_systems(Startup, open)
+        .add_systems(Update, (click, place, rebuild, show).chain());
+        app.update();
+        app
+    }
+
+    fn point(app: &mut App, over: bool, at: Vec2) {
+        let mut map = app
+            .world_mut()
+            .query_filtered::<&mut RelativeCursorPosition, With<SiteMap>>();
+        let mut cursor = map.single_mut(app.world_mut()).unwrap();
+        cursor.cursor_over = over;
+        cursor.normalized = Some(at - Vec2::splat(0.5));
+    }
+
+    fn mouse(app: &mut App, down: bool) {
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.clear();
+        if down {
+            mouse.press(MouseButton::Left);
+        } else {
+            mouse.release(MouseButton::Left);
+        }
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+    }
+
+    fn click_at(app: &mut App, at: Vec2) {
+        point(app, true, at);
+        mouse(app, true);
+        mouse(app, false);
+    }
+
+    fn press(app: &mut App, pick: Pick) {
+        point(app, false, Vec2::ZERO);
+        let mut buttons = app.world_mut().query::<(Entity, &PickButton)>();
+        let button = buttons
+            .iter(app.world())
+            .find(|(_, b)| b.0 == pick)
+            .unwrap()
+            .0;
+        app.world_mut().entity_mut(button).insert(Hovered(true));
+        mouse(app, true);
+        app.world_mut().entity_mut(button).insert(Hovered(false));
+        mouse(app, false);
+    }
+
+    fn shown(app: &mut App, pick: Pick) -> bool {
+        let mut buttons = app.world_mut().query::<(&PickButton, &Node)>();
+        let (_, node) = buttons
+            .iter(app.world())
+            .find(|(b, _)| b.0 == pick)
+            .unwrap();
+        node.display != Display::None
+    }
+
+    fn picking(app: &App) -> Picking {
+        app.world().resource::<Picking>().clone()
+    }
+
+    fn info(app: &mut App) -> String {
+        let mut text = app.world_mut().query_filtered::<&Text, With<Info>>();
+        text.single(app.world()).unwrap().0.clone()
+    }
+
+    /// The pixels of the picture on screen.
+    fn pixels(app: &mut App) -> Vec<u8> {
+        let mut map = app
+            .world_mut()
+            .query_filtered::<&ImageNode, With<SiteMap>>();
+        let handle = map.single(app.world()).unwrap().image.clone();
+        let images = app.world().resource::<Assets<Image>>();
+        images.get(&handle).unwrap().data.clone().unwrap()
+    }
+
+    #[test]
+    fn three_clicks_go_from_the_world_to_a_square_and_the_colony_stands_on_it() {
+        let atlas = Atlas::generate(3, 65);
+        let mut app = screen(atlas.clone());
+        let town = start(&atlas);
+        click_at(&mut app, norm(Window::whole(atlas.size), town));
+        let window = app
+            .world()
+            .resource::<Zoom>()
+            .0
+            .expect("a part of the world");
+        assert!(!picking(&app).close);
+        assert!(shown(&mut app, Pick::Closer) && !shown(&mut app, Pick::Settle));
+        let region = picking(&app).at;
+        assert!(atlas.can_settle(region.0, region.1));
+        click_at(&mut app, norm(window, region));
+        let up_close = picking(&app);
+        assert!(up_close.close);
+        assert_eq!(
+            up_close.corner,
+            atlas.start_corner(up_close.at.0, up_close.at.1, up_close.chunks)
+        );
+        assert!(!shown(&mut app, Pick::Closer) && shown(&mut app, Pick::Settle));
+
+        // Press and drag to a spot off the middle.
+        point(&mut app, true, Vec2::new(0.8, 0.7));
+        mouse(&mut app, true);
+        point(&mut app, false, Vec2::new(0.2, 0.3));
+        app.update();
+        mouse(&mut app, false);
+        let placed = picking(&app);
+        assert_eq!(placed.corner, corner_at(Vec2::new(0.2, 0.3), placed.chunks));
+        point(&mut app, true, Vec2::new(0.9, 0.9));
+        app.update();
+        assert_eq!(picking(&app).corner, placed.corner, "let go of");
+
+        press(&mut app, Pick::Larger);
+        let placed = picking(&app);
+        assert_eq!(placed.chunks, AREAS[1].1 + 1);
+        let square = atlas
+            .square(placed.at.0, placed.at.1, placed.corner, placed.chunks)
+            .unwrap();
+        let [height, trees, water] = square_lines(atlas.get(placed.at.0, placed.at.1), &square);
+        let said = info(&mut app);
+        for line in [height, trees, water] {
+            assert!(said.lines().any(|l| l == line), "{line} in {said}");
+        }
+        let drawn = pixels(&mut app);
+        let inside = crate::sitemap::ground_picture(&square.columns, square.size as usize);
+        let (left, top) = (
+            (placed.corner.0 * sim::CHUNK) as usize,
+            (placed.corner.1 * sim::CHUNK) as usize,
+        );
+        for (y, row) in inside.chunks(square.size as usize * 4).enumerate() {
+            let at = ((top + y) * REGION_TILES as usize + left) * 4;
+            assert_eq!(&drawn[at..at + row.len()], row, "row {y}");
+        }
+
+        press(&mut app, Pick::Settle);
+        let founding = app.world().resource::<Founding>();
+        assert_eq!(
+            (founding.at, founding.corner, founding.chunks),
+            (placed.at, placed.corner, placed.chunks)
+        );
+        let plan = founding.plan.clone();
+        let sim =
+            crate::site_sim_at(&atlas, placed.at, placed.corner, placed.chunks, &plan).unwrap();
+        let map = sim.world.map();
+        let (sx, sy, _) = map.size();
+        assert_eq!((sx, sy), (square.size, square.size));
+        for y in 0..sy {
+            for x in 0..sx {
+                let wet = map
+                    .top(x, y)
+                    .is_none_or(|p| map.get(p).unwrap().shape() == sim::Shape::Liquid);
+                if square.at(x, y).water {
+                    assert!(wet, "water at {x}, {y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn back_goes_up_one_step_at_a_time_and_the_buttons_go_down() {
+        let atlas = Atlas::generate(3, 65);
+        let mut app = screen(atlas);
+        press(&mut app, Pick::Closer);
+        assert!(app.world().resource::<Zoom>().0.is_some());
+        assert!(!picking(&app).close);
+        press(&mut app, Pick::Closer);
+        assert!(picking(&app).close);
+        press(&mut app, Pick::Back);
+        assert!(!picking(&app).close);
+        assert!(app.world().resource::<Zoom>().0.is_some());
+        press(&mut app, Pick::Back);
+        assert_eq!(app.world().resource::<Zoom>().0, None);
+        assert!(matches!(
+            app.world().resource::<NextState<Screen>>(),
+            NextState::Unchanged
+        ));
+        press(&mut app, Pick::Back);
+        assert!(!matches!(
+            app.world().resource::<NextState<Screen>>(),
+            NextState::Unchanged
+        ));
+    }
+
+    #[test]
+    fn a_town_or_ruin_is_marked_up_close() {
+        let (atlas, overlay) = world();
+        let at = overlay.landmarks[0].at;
+        let mut app = screen(atlas);
+        app.world_mut()
+            .insert_resource(Picking::placed(at, (1, 2), 4));
+        app.world_mut().resource_mut::<Zoom>().0 = Some(Window::around(65, at));
+        app.update();
+        let mut marks = app.world_mut().query_filtered::<(), With<Mark>>();
+        assert_eq!(marks.iter(app.world()).count(), 1);
+    }
+
+    #[test]
+    fn coming_back_from_founding_shows_the_square_where_it_was_left() {
+        let atlas = Atlas::generate(3, 65);
+        let at = start(&atlas);
+        let mut app = App::new();
+        app.insert_resource(Chosen {
+            dir: std::env::temp_dir(),
+            atlas,
+        })
+        .insert_resource(Picking::placed(at, (1, 2), 4))
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<NextState<Screen>>()
+        .init_resource::<Lens>()
+        .init_resource::<InSquare>()
+        .add_systems(Startup, open)
+        .add_systems(Update, (click, place, rebuild, show).chain());
+        app.update();
+        assert_eq!(picking(&app), Picking::placed(at, (1, 2), 4));
+        assert!(app.world().resource::<Zoom>().0.is_some());
+        assert_eq!(
+            pixels(&mut app).len(),
+            (REGION_TILES * REGION_TILES * 4) as usize
+        );
     }
 }

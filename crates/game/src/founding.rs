@@ -8,7 +8,7 @@ use crate::ui::screen::{self, button, column, line, text};
 use crate::ui::theme::{self, Size};
 use crate::{
     LABORS, START_CITIZENS, START_SEEDS, START_SUPPLIES, START_TOOLS, START_TRIAL_SEEDS, Screen,
-    button_color, saves, site_sim,
+    button_color, saves, site_sim_at,
 };
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -305,6 +305,8 @@ fn founders_of(atlas: &Atlas, drawing: Drawing, site_seed: u64) -> Vec<PersonId>
 pub struct Founding {
     pub at: (u32, u32),
     pub chunks: i32,
+    /// The square's corner in the region, in chunks.
+    pub corner: (i32, i32),
     pub plan: Plan,
     standard: (Plan, Drawing),
     realms: Vec<usize>,
@@ -322,8 +324,11 @@ enum Next {
 }
 
 impl Founding {
-    pub fn new(chosen: &Chosen, at: (u32, u32), chunks: i32) -> Founding {
-        Founding::start(&chosen.atlas, at, chunks)
+    pub fn new(chosen: &Chosen, at: (u32, u32), corner: (i32, i32), chunks: i32) -> Founding {
+        Founding {
+            corner,
+            ..Founding::start(&chosen.atlas, at, chunks)
+        }
     }
 
     fn start(atlas: &Atlas, at: (u32, u32), chunks: i32) -> Founding {
@@ -339,6 +344,7 @@ impl Founding {
         Founding {
             at,
             chunks,
+            corner: sim::middle_corner(chunks),
             standard: (plan.clone(), drawing),
             plan,
             realms,
@@ -674,16 +680,19 @@ fn click(
     match f.apply(&chosen.atlas, picked) {
         Next::Stay => {}
         Next::Back => {
-            commands.insert_resource(Picking {
-                at: f.at,
-                chunks: f.chunks,
-            });
+            commands.insert_resource(Picking::placed(f.at, f.corner, f.chunks));
             next.set(Screen::Site);
         }
         Next::Found => {
             let colony = saves::free_colony(&chosen.dir, f.plan.name.trim());
-            let mut sim = site_sim(&chosen.atlas, f.at, f.chunks, &f.plan)
-                .in_dir(chosen.dir.clone(), &colony);
+            let founded = site_sim_at(&chosen.atlas, f.at, f.corner, f.chunks, &f.plan);
+            let mut sim = match founded {
+                Ok(sim) => sim.in_dir(chosen.dir.clone(), &colony),
+                Err(why) => {
+                    why.clone_into(&mut f.status);
+                    return;
+                }
+            };
             begin(&mut sim);
             if let Err(e) = sim.autosave() {
                 f.status = format!("Could not save the new colony: {e}");

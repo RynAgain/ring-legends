@@ -3,8 +3,8 @@
 //! `region * REGION_TILES + tile`. A colony's ground and the pictures of
 //! the land are both read from here, so they cannot differ.
 
-use crate::atlas::{hash, layered};
-use crate::{Atlas, CHUNK, Flora, PlantKind};
+use crate::atlas::{Water, hash, layered};
+use crate::{Atlas, Biome, CHUNK, Flora, PlantKind};
 use std::collections::VecDeque;
 
 /// Chunks a side of one region: twice the largest play area.
@@ -23,7 +23,9 @@ pub(crate) const CAMP: (i32, i32, i32) = (3, 0, 3);
 /// Dry tiles a square needs to be settled: the camp's own.
 const ROOM: usize = ((2 * CAMP.0 + 1) * (CAMP.1 + CAMP.2 + 1)) as usize;
 /// How far, as a share of a region, noise bends the lines between lands.
-const BIOME_WARP: f32 = 1.2;
+const BIOME_WARP: f32 = 0.75;
+/// Size of those bends, in tiles.
+const BIOME_BEND: f32 = 420.0;
 /// Share of the way between two region middles over which each keeps its
 /// own land unmixed.
 const HEARTLAND: f32 = 0.2;
@@ -33,9 +35,16 @@ const HEARTLAND: f32 = 0.2;
 /// shore, and the 0.5 at a shared edge, so a water neighbour always does.
 const COAST: f32 = 0.36;
 const COAST_WOBBLE: f32 = 0.1;
-/// How far, as a share of a region, a coast bulges or bays between the
-/// boundaries of regions.
-const COAST_SWING: f32 = 0.2;
+/// How far, as a share of a region, a coast bulges or bays.
+const COAST_SWING: f32 = 0.45;
+/// Size of those bends, in tiles.
+const COAST_BEND: f32 = 384.0;
+/// Share of a region about the middle of a shared edge where no headland
+/// stands.
+const HOLD: f32 = 0.3;
+/// Share of a region next to one that must stay dry over which the swing dies
+/// out.
+const BAY_FADE: f32 = 0.35;
 /// Half the width of a river, in tiles.
 const RIVER_HALF: f32 = 1.5;
 /// How far a river swings from the straight line, at most.
@@ -165,6 +174,8 @@ struct Around {
     land: Vec<Land>,
     /// 1 for sea and lake, else 0.
     water: Vec<f32>,
+    /// Land with water at a corner only, which shows no shore.
+    dry: Vec<bool>,
 }
 
 impl Around {
@@ -177,7 +188,23 @@ impl Around {
             .flat_map(|y| (lo.0..=hi.0).map(move |x| (x, y)))
             .map(|(x, y)| (x.clamp(0, max) as u32, y.clamp(0, max) as u32))
             .collect();
+        let sea = |x: i64, y: i64| {
+            let cell = |v: i64| v.clamp(0, max) as u32;
+            atlas.get(cell(x), cell(y)).biome.is_water()
+        };
+        let dry = cells
+            .iter()
+            .map(|&(x, y)| {
+                let (x, y) = (i64::from(x), i64::from(y));
+                let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+                let corners = [(1, 1), (-1, 1), (1, -1), (-1, -1)];
+                !sea(x, y)
+                    && !beside.iter().any(|&(dx, dy)| sea(x + dx, y + dy))
+                    && corners.iter().any(|&(dx, dy)| sea(x + dx, y + dy))
+            })
+            .collect();
         Around {
+            dry,
             x0: lo.0,
             y0: lo.1,
             width,
@@ -208,6 +235,35 @@ impl Around {
         Land::mix(top, bottom, ty)
     }
 
+    /// Whether land and water both lie within `reach` of `(u, v)`.
+    fn coastal(&self, u: f32, v: f32, reach: f32) -> bool {
+        let at = [
+            (0.0, 0.0),
+            (-1.0, -1.0),
+            (1.0, -1.0),
+            (-1.0, 1.0),
+            (1.0, 1.0),
+        ];
+        let shares = at.map(|(x, y)| self.water(u + x * reach, v + y * reach));
+        shares.iter().any(|&s| s > 0.0) && shares.iter().any(|&s| s < 1.0)
+    }
+
+    /// How freely bays may reach at `(u, v)`: not at all in or on the edge
+    /// of a region that must stay dry, fully a short way off.
+    fn bays(&self, u: f32, v: f32) -> f32 {
+        // In regions from the west edge of the first, not its middle.
+        let (u, v) = (u + 0.5, v + 0.5);
+        let (ix, iy) = (u.floor() as i64, v.floor() as i64);
+        let mut open = 1.0f32;
+        for (y, x) in (iy - 1..=iy + 1).flat_map(|y| (ix - 1..=ix + 1).map(move |x| (y, x))) {
+            if self.dry[((y - self.y0) * self.width + x - self.x0) as usize] {
+                let off = |at: f32, c: i64| (c as f32 - at).max(at - c as f32 - 1.0).max(0.0);
+                open = open.min(off(u, x).hypot(off(v, y)) / BAY_FADE);
+            }
+        }
+        open
+    }
+
     /// The share of sea or lake around `(u, v)`.
     fn water(&self, u: f32, v: f32) -> f32 {
         let ([a, b, c, d], tx, ty) = self.corners(u, v);
@@ -217,6 +273,13 @@ impl Around {
         let bottom = w[c] + (w[d] - w[c]) * tx;
         top + (bottom - top) * ty
     }
+}
+
+/// 1 at the middle of an edge two regions share, 0 well away from any.
+/// `(u, v)` is in regions, whole numbers at their middles.
+fn held(u: f32, v: f32) -> f32 {
+    let between = |a: f32, b: f32| (a - a.floor() - 0.5).hypot(b - b.round());
+    (2.0 - between(u, v).min(between(v, u)) * 2.0 / HOLD).clamp(0.0, 1.0)
 }
 
 fn smooth(t: f32) -> f32 {
@@ -436,23 +499,24 @@ impl Atlas {
             let (u, v) = (fx / tiles as f32 - 0.5, fy / tiles as f32 - 0.5);
             // Nothing bends at a region's middle, so that it stays itself.
             let out = 2.0 * (u - u.round()).abs().max((v - v.round()).abs());
-            let warp = |layer| (layered(seed, layer, fx, fy, 320.0, 4) - 0.5) * BIOME_WARP * out;
+            let warp = |layer| {
+                let n = layered(seed, layer, fx, fy, BIOME_BEND, 4);
+                ((n - 0.5) * 3.0).clamp(-1.0, 1.0) * BIOME_WARP * out.sqrt()
+            };
             lands.push(around.land(u + warp(210), v + warp(213)));
             let mut share = around.water(u, v);
             // Bays and headlands, so that a row of sea regions is no ruled
-            // line. The sea only gains by it, so a water neighbour keeps its
-            // shore. A coast is not moved where it crosses into another
-            // region, so none reaches round a corner into dry land.
-            if share > 0.05 && share < 0.95 {
-                let swing = |layer, along: f32| {
-                    let n = layered(seed, layer, fx, fy, 256.0, 3);
-                    let pinned = (std::f32::consts::PI * along).cos().powi(2);
-                    ((n - 0.5) * 4.0).clamp(-1.0, 1.0) * COAST_SWING * pinned
+            // line. The middle of each shared edge is held, so a water
+            // neighbour keeps its shore, and a region's own middle barely
+            // moves.
+            let reach = around.bays(u, v) * COAST_SWING * out.sqrt();
+            if reach > 0.0 && around.coastal(u, v, reach) {
+                let swing = |layer| {
+                    let n = layered(seed, layer, fx, fy, COAST_BEND, 4);
+                    ((n - 0.5) * 4.0).clamp(-1.0, 1.0) * reach
                 };
-                let (su, sv) = (swing(217, v), swing(218, u));
-                share = share
-                    .max(around.water(u + su, v + sv))
-                    .max(around.water(u - su, v - sv));
+                let swung = around.water(u + swing(217), v + swing(218));
+                share = swung + (share.max(swung) - swung) * held(u, v);
             }
             // The coast noise is only worth making where it decides.
             wet[i as usize] = share > COAST + COAST_WOBBLE
@@ -461,20 +525,7 @@ impl Atlas {
                     share > COAST + ((n - 0.5) * 4.0).clamp(-1.0, 1.0) * COAST_WOBBLE
                 };
         }
-        let mut courses = Vec::new();
-        let max = i64::from(self.size) - 1;
-        let last = (
-            region(origin_out.0 + w * step),
-            region(origin_out.1 + h * step),
-        );
-        for y in (region(origin_out.1) - 1).max(0)..=(last.1 + 1).min(max) {
-            for x in (region(origin_out.0) - 1).max(0)..=(last.0 + 1).min(max) {
-                stretches(self, (x, y), &mut courses);
-            }
-        }
-        for s in &courses {
-            paint(self, s, origin_out, (w, h), step, &mut wet);
-        }
+        self.rivers(origin_out, (w, h), step, &mut wet);
         for i in 0..w * h {
             let (x, y) = spot(i);
             if wet[i as usize] {
@@ -520,6 +571,110 @@ impl Atlas {
             height,
             columns,
         }
+    }
+
+    /// Marks the columns of a window that any river covers.
+    fn rivers(&self, origin: (i64, i64), (w, h): (i64, i64), step: i64, wet: &mut [bool]) {
+        let tiles = i64::from(REGION_TILES);
+        let region = |t: i64| t.div_euclid(tiles);
+        let max = i64::from(self.size) - 1;
+        let mut courses = Vec::new();
+        let last = (region(origin.0 + w * step), region(origin.1 + h * step));
+        for y in (region(origin.1) - 1).max(0)..=(last.1 + 1).min(max) {
+            for x in (region(origin.0) - 1).max(0)..=(last.0 + 1).min(max) {
+                stretches(self, (x, y), &mut courses);
+            }
+        }
+        for s in &courses {
+            paint(self, s, origin, (w, h), step, wet);
+        }
+    }
+
+    /// The columns of the region `(x, y)` that hold the water [`Atlas::site`]
+    /// promises there; none where it promises none in the region.
+    fn promised_water(&self, x: u32, y: u32) -> Option<Vec<bool>> {
+        let promised = self.site(x, y).water;
+        let sea = match promised {
+            Water::River => None,
+            Water::Lake => Some(Biome::Lake),
+            Water::Coast => Some(Biome::Ocean),
+            Water::NearRiver | Water::Dry => return None,
+        };
+        let tiles = i64::from(REGION_TILES);
+        let origin = (i64::from(x) * tiles, i64::from(y) * tiles);
+        let side = REGION_TILES as usize;
+        let mut river = vec![false; side * side];
+        self.rivers(origin, (tiles, tiles), 1, &mut river);
+        let Some(sea) = sea else {
+            return Some(river);
+        };
+        // The water region nearest a tile says whether it is lake or sea.
+        let near = |c: u32| c.saturating_sub(1)..=(c + 1).min(self.size - 1);
+        let waters: Vec<(i64, i64, Biome)> = near(y)
+            .flat_map(|ny| near(x).map(move |nx| (nx, ny)))
+            .filter(|&(nx, ny)| self.get(nx, ny).biome.is_water())
+            .map(|(nx, ny)| {
+                let mid = |c: u32| i64::from(c) * tiles + tiles / 2;
+                (mid(nx), mid(ny), self.get(nx, ny).biome)
+            })
+            .collect();
+        let columns = self.surface(origin, side, side, 1).columns;
+        Some(
+            (0..side * side)
+                .map(|i| {
+                    let (tx, ty) = (origin.0 + (i % side) as i64, origin.1 + (i / side) as i64);
+                    columns[i].water
+                        && !river[i]
+                        && waters
+                            .iter()
+                            .min_by_key(|w| (w.0 - tx).pow(2) + (w.1 - ty).pow(2))
+                            .is_some_and(|w| w.2 == sea)
+                })
+                .collect(),
+        )
+    }
+
+    /// Where a square of `chunks` a side starts out in the region `(x, y)`,
+    /// in chunks from its corner: the place nearest the middle with room to
+    /// camp that also holds the water the region is said to have. Without
+    /// such water it is the place nearest the middle with room.
+    pub fn start_corner(&self, x: u32, y: u32, chunks: i32) -> (i32, i32) {
+        let middle = middle_corner(chunks);
+        let last = REGION_CHUNKS - chunks;
+        let mut corners: Vec<(i32, i32)> = (0..=last)
+            .flat_map(|cy| (0..=last).map(move |cx| (cx, cy)))
+            .collect();
+        corners.sort_by_key(|&(cx, cy)| ((cx - middle.0).pow(2) + (cy - middle.1).pow(2), cy, cx));
+        let side = REGION_TILES as usize;
+        let size = (chunks * CHUNK) as usize;
+        if let Some(water) = self.promised_water(x, y) {
+            let held = |(cx, cy): (i32, i32), square: Option<&Square>| {
+                let (ox, oy) = ((cx * CHUNK) as usize, (cy * CHUNK) as usize);
+                (0..size * size)
+                    .filter(|i| {
+                        water[(oy + i / size) * side + ox + i % size]
+                            && square.is_none_or(|s| s.columns[*i].water)
+                    })
+                    .count()
+            };
+            // A square's side of water shows as a shore or a stream, not as
+            // a stray puddle in a corner; less will do where there is no more.
+            for least in [size, 1] {
+                let found = corners.iter().copied().find(|&c| {
+                    held(c, None) >= least
+                        && self
+                            .square(x, y, c, chunks)
+                            .is_ok_and(|s| held(c, Some(&s)) >= least)
+                });
+                if let Some(c) = found {
+                    return c;
+                }
+            }
+        }
+        corners
+            .into_iter()
+            .find(|&c| self.square(x, y, c, chunks).is_ok())
+            .unwrap_or(middle)
     }
 
     /// How thick the trees stand here against the land's share: 0 in a
@@ -892,6 +1047,47 @@ mod tests {
         }
         assert!(checked > 10, "{checked}");
         assert!(furthest < T * 4 / 5, "{furthest}");
+    }
+
+    #[test]
+    fn a_square_starts_on_the_water_its_region_is_said_to_have() {
+        let atlas = world();
+        for kind in [Water::River, Water::Lake, Water::Coast] {
+            let found: Vec<(u32, u32)> = places(&atlas)
+                .filter(|&(x, y)| atlas.can_settle(x, y) && atlas.site(x, y).water == kind)
+                .take(4)
+                .collect();
+            assert!(!found.is_empty(), "no {kind:?} site");
+            for (x, y) in found {
+                let water = atlas.promised_water(x, y).unwrap();
+                for chunks in [3, 4, 10, 16] {
+                    let corner = atlas.start_corner(x, y, chunks);
+                    let square = atlas.square(x, y, corner, chunks).expect("room to camp");
+                    let held = (0..square.size * square.size).any(|i| {
+                        let (tx, ty) = (i % square.size, i / square.size);
+                        let at = (corner.1 * CHUNK + ty) * REGION_TILES + corner.0 * CHUNK + tx;
+                        water[at as usize] && square.at(tx, ty).water
+                    });
+                    assert!(held, "{kind:?} {x}, {y} at {chunks}: {corner:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_square_without_promised_water_starts_in_the_middle() {
+        let atlas = world();
+        let dry = places(&atlas)
+            .filter(|&(x, y)| {
+                atlas.can_settle(x, y)
+                    && matches!(atlas.site(x, y).water, Water::Dry | Water::NearRiver)
+            })
+            .take(8);
+        for (x, y) in dry {
+            for chunks in [3, 4, 10, 16] {
+                assert_eq!(atlas.start_corner(x, y, chunks), middle_corner(chunks));
+            }
+        }
     }
 
     #[test]
