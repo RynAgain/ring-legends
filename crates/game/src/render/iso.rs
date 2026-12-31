@@ -5,8 +5,10 @@
 //! or billboard, so the renderer draws each as a sprite sorted by depth
 //! and the creatures walk between them.
 
+use super::pixel::noise;
+use super::wood;
 use super::{Art, CHUNK, Decor, Rgb};
-use sim::{Map, Pos, Shape};
+use sim::{Map, MaterialId, Pos, Shape, material};
 
 /// Diamond width and height of one tile, and pixels one level rises.
 pub const W: i32 = 64;
@@ -646,9 +648,14 @@ pub fn tree_sprite(look: super::TreeLook, px: i32) -> Vec<u8> {
     use sim::TreePart::*;
     let (trunk, leaf, leaf_lit): (Rgb, Rgb, Rgb) = if look.cave {
         ([205, 195, 175], [140, 70, 150], [180, 110, 190])
+    } else if let Some((lit, _)) = wood::leaves(look.wood) {
+        ([105, 74, 46], scale(lit, 100), scale(lit, 130))
     } else {
         ([105, 74, 46], [56, 118, 50], [86, 150, 66])
     };
+    // A surface kind shows its own bark, and pine, willow and birch their
+    // own shapes.
+    let kind = if look.cave { material::WOOD } else { look.wood };
     let n = px as f32;
     let mut out = vec![0u8; (px * px * 4) as usize];
     let (cx, mut cy, mut rx, mut ry) = (n / 2.0, n * 0.42, n * 0.5, n * 0.4);
@@ -668,10 +675,39 @@ pub fn tree_sprite(look: super::TreeLook, px: i32) -> Vec<u8> {
             let mut c = None;
             if low <= stem && (fx - cx).abs() <= half {
                 let shade = if fx < cx { 100 } else { 72 };
-                c = Some(scale(trunk, shade));
+                let bark = wood::bark(kind, x * 32 / px, y * 32 / px);
+                c = Some(scale(bark.unwrap_or(trunk), shade));
             }
             let (dx, dy) = ((fx - cx) / rx, (fy - cy) / ry);
-            if leaves && dx * dx + dy * dy <= 1.0 {
+            // How far down the crown, 0 at its tip and 1 at its foot.
+            let down = (dy + 1.0) / 2.0;
+            let (tx, ty) = (x * 32 / px, y * 32 / px);
+            let inside = match kind {
+                material::PINE if look.part != Sapling => {
+                    let tier = (down * 3.0).fract();
+                    (0.0..=1.0).contains(&down) && dx.abs() <= down * 0.6 + tier * 0.4
+                }
+                material::WILLOW if look.part != Sapling => {
+                    let strand = tx % 4 < 2 && dx.abs() <= 0.95 && dy > 0.0 && dy < 1.9;
+                    dx * dx + dy * dy <= 1.0 || strand
+                }
+                material::BIRCH => {
+                    dx * dx * 1.5 + dy * dy <= 1.0 && !noise(tx / 3, ty / 3, 21).is_multiple_of(5)
+                }
+                material::OAK if look.part != Sapling => [
+                    (-0.5, 0.25, 0.55),
+                    (0.5, 0.25, 0.55),
+                    (-0.38, -0.45, 0.55),
+                    (0.38, -0.45, 0.55),
+                    (0.0, 0.1, 0.75),
+                ]
+                .iter()
+                .any(|&(ox, oy, r): &(f32, f32, f32)| {
+                    (dx - ox).powi(2) + (dy - oy).powi(2) <= r * r
+                }),
+                _ => dx * dx + dy * dy <= 1.0,
+            };
+            if leaves && inside {
                 let lit = dy < -0.2 || dx < -0.3;
                 c = Some(if lit { leaf_lit } else { leaf });
             }
@@ -728,8 +764,20 @@ pub fn hides_focus(focus: (f32, f32), ground: (f32, f32), centre: (f32, f32), px
         )
 }
 
-/// Parts, then cave and plain, then marked and not.
-const TREE_LOOKS: usize = 6 * 2 * 2;
+/// The kinds of standing tree with a look of their own, the last the giant
+/// mushrooms of the caverns.
+const TREE_KINDS: [MaterialId; 6] = [
+    material::WOOD,
+    material::OAK,
+    material::BIRCH,
+    material::PINE,
+    material::WILLOW,
+    material::FUNGUS_WOOD,
+];
+const CAVE_KIND: usize = 5;
+
+/// Parts, then kinds, then marked and not.
+const TREE_LOOKS: usize = 6 * TREE_KINDS.len() * 2;
 
 /// Where the sprite of `look` is in [`tree_atlas`]: left, top, width,
 /// height.
@@ -743,7 +791,13 @@ pub fn tree_rect(look: super::TreeLook, px: i32) -> (u32, u32, u32, u32) {
         Branch => 4,
         Crown => 5,
     };
-    let slot = part * 4 + usize::from(look.cave) * 2 + usize::from(look.marked);
+    let kind = if look.cave {
+        CAVE_KIND
+    } else {
+        let found = TREE_KINDS.iter().position(|&w| w == look.wood);
+        found.unwrap_or(0)
+    };
+    let slot = (part * TREE_KINDS.len() + kind) * 2 + usize::from(look.marked);
     let left = slot as i32 * (px + 2 * GUTTER) + GUTTER;
     (left as u32, GUTTER as u32, px as u32, px as u32)
 }
@@ -755,8 +809,13 @@ pub fn tree_atlas(px: i32) -> (u32, u32, Vec<u8>) {
     let (w, h) = (TREE_LOOKS as i32 * (px + 2 * GUTTER), px + 2 * GUTTER);
     let mut rgba = vec![0u8; (w * h) as usize * 4];
     for part in [Sapling, Whole, Base, Trunk, Branch, Crown] {
-        for (cave, marked) in [(false, false), (false, true), (true, false), (true, true)] {
-            let look = super::TreeLook { part, marked, cave };
+        for (kind, marked) in (0..TREE_KINDS.len()).flat_map(|k| [(k, false), (k, true)]) {
+            let look = super::TreeLook {
+                part,
+                marked,
+                cave: kind == CAVE_KIND,
+                wood: TREE_KINDS[kind],
+            };
             let (l, t, ..) = tree_rect(look, px);
             let art = tree_sprite(look, px);
             for y in 0..px as usize {
@@ -945,7 +1004,13 @@ mod tests {
     }
 
     fn look(part: sim::TreePart, cave: bool, marked: bool) -> crate::render::TreeLook {
-        crate::render::TreeLook { part, marked, cave }
+        let wood = sim::material::WOOD;
+        crate::render::TreeLook {
+            part,
+            marked,
+            cave,
+            wood,
+        }
     }
 
     fn opaque(rgba: &[u8]) -> usize {
@@ -1483,10 +1548,9 @@ mod dump {
                 lay_trees(
                     map,
                     &mut d,
-                    world.tree_parts().map(|(p, part, marked)| {
-                        let cave = world.cavern_of(p).is_some();
-                        (p, TreeLook { part, marked, cave })
-                    }),
+                    world
+                        .tree_parts()
+                        .map(|(p, part, marked)| (p, TreeLook::of(world, p, part, marked))),
                     z,
                 );
                 lay_plants(
@@ -1655,10 +1719,7 @@ mod dump {
         let parts: Vec<_> = sim
             .world
             .tree_parts()
-            .map(|(p, part, marked)| {
-                let cave = sim.world.cavern_of(p).is_some();
-                (p, TreeLook { part, marked, cave })
-            })
+            .map(|(p, part, marked)| (p, TreeLook::of(&sim.world, p, part, marked)))
             .collect();
         let count =
             |f: &dyn Fn(Pos) -> bool| parts.iter().filter(|(p, l)| l.shades() && f(*p)).count();
@@ -1682,6 +1743,119 @@ mod dump {
             }
         }
         top.save(&out.join(format!("{name}_topdown.png")));
+    }
+
+    /// Every wood beside stone and metal as trees, goods, items and placed
+    /// furniture, flat and iso.
+    #[test]
+    #[ignore = "writes pictures to $I157_OUT"]
+    fn dump_the_woods() {
+        use crate::render::{Goods, ItemLook, MechLook};
+        use sim::{Furniture, ItemKind, PlantKind, TreePart};
+        let out = std::path::PathBuf::from(std::env::var("I157_OUT").unwrap());
+        std::fs::create_dir_all(&out).unwrap();
+        let art = Baked::new();
+        let map = revealed(&Map::layered(2, 1, 1, 5, &mut sim::Rng::new(3)));
+        let (sx, sy, sz) = map.size();
+        let mut decor = vec![vec![Decor::default(); (sx * sy) as usize]; sz as usize];
+        let mut above = Vec::new();
+        let woods = [
+            material::WOOD,
+            material::OAK,
+            material::BIRCH,
+            material::PINE,
+            material::WILLOW,
+            material::FUNGUS_WOOD,
+            material::APPLEWOOD,
+            material::PEARWOOD,
+            material::BLOCK,
+            material::METAL,
+        ];
+        for (k, &m) in woods.iter().enumerate() {
+            let x = 1 + 3 * k as i32;
+            let at = |y: i32| (y * sx + x) as usize;
+            let level = &mut decor[5];
+            let fruit = match m {
+                material::APPLEWOOD => Some(PlantKind::Apple),
+                material::PEARWOOD => Some(PlantKind::Pear),
+                _ => None,
+            };
+            if let Some(kind) = fruit {
+                let look = PlantLook {
+                    kind,
+                    grown: true,
+                    ripe: false,
+                    season: sim::Season::Summer,
+                    marked: false,
+                };
+                level[at(0)].plant = Some(look);
+                level[at(2)].plant = Some(look);
+            } else if material::wood_kind(m).is_some() || m == material::WOOD {
+                let look = |part| TreeLook {
+                    part,
+                    wood: m,
+                    marked: false,
+                    cave: m == material::FUNGUS_WOOD,
+                };
+                level[at(0)].tree = Some(look(TreePart::Whole));
+                level[at(2)].tree = Some(look(TreePart::Base));
+                for (dz, part) in [(1, TreePart::Trunk), (2, TreePart::Crown)] {
+                    above.push((Pos::new(x, 2, 5 + dz), look(part)));
+                }
+                above.push((Pos::new(x, 2, 5), look(TreePart::Base)));
+            }
+            if material::wood_kind(m).is_some() || m == material::WOOD {
+                level[at(4)].goods = Goods::new(m, 100);
+                level[at(5)].goods = Goods::new(material::planks_of(m), 100);
+            }
+            for (y, kind) in [
+                ItemKind::Bed,
+                ItemKind::Chair,
+                ItemKind::Table,
+                ItemKind::Barrel,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                level[at(7) + y * sx as usize].item = Some(ItemLook {
+                    kind,
+                    material: m,
+                    quality: sim::Quality::Plain,
+                    below: [None, None],
+                    more: false,
+                });
+            }
+            for (y, piece) in [
+                (11, Furniture::Bed),
+                (12, Furniture::Chair),
+                (13, Furniture::Table),
+                (14, Furniture::Workshop(sim::WorkshopKind::Carpenter)),
+            ] {
+                level[at(y)].piece = Some(piece);
+                level[at(y)].made = m;
+            }
+            level[at(15)].mech = Some(MechLook {
+                kind: sim::MechKind::Door,
+                on: true,
+                facing: 0,
+            });
+            level[at(15)].made = m;
+        }
+        let mut flat = Image::new((sx * 32) as usize, (sy * 32) as usize);
+        let mut chunk = vec![0u8; 512 * 512 * 4];
+        for cx in 0..2 {
+            crate::render::draw_chunk(&art, &map, &decor[5], 5, true, (cx, 0), &mut chunk);
+            for y in 0..512 {
+                let d = (y * flat.w + cx as usize * 512) * 4;
+                flat.rgba[d..d + 2048].copy_from_slice(&chunk[y * 2048..(y + 1) * 2048]);
+            }
+        }
+        flat.save(&out.join("flat_1x.png"));
+        flat.zoomed(4).save(&out.join("flat_4x.png"));
+        let above = above_cut(&map, above.into_iter(), 5);
+        let iso = render(&art, &map, &decor, &[], (5, 1), 0, &above);
+        iso.save(&out.join("iso_1x.png"));
+        iso.zoomed(4).save(&out.join("iso_4x.png"));
     }
 
     #[test]

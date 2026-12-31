@@ -123,6 +123,11 @@ impl World {
     /// else what its largest part was built of, else wood. A look only:
     /// values go by [`furniture_material`](Self::furniture_material).
     pub fn furniture_made(&self, p: Pos) -> MaterialId {
+        let p = match self.furniture.get(&p) {
+            Some(Furniture::Annex) => self.workshop_at(p).or_else(|| self.engine_at(p)),
+            _ => None,
+        }
+        .unwrap_or(p);
         let largest = || {
             let parts = self.part_made.get(&p)?;
             let cost = crate::Piece::Furniture(*self.furniture.get(&p)?).cost();

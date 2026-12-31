@@ -100,7 +100,10 @@ mod tests {
     use crate::material::{APPLES, APPLEWOOD, PEARS, PEARWOOD};
     use crate::world::plants::{FRUIT_PER_TREE, Plant, PlantKind};
     use crate::world::testkit::{Z, citizen, hall};
-    use crate::{Command, Furniture, ItemKind, Piece, Priority, Stamp, Tile, ZoneKind, material};
+    use crate::{
+        Command, DigKind, DigOrder, Furniture, ItemKind, Piece, Priority, Stamp, Tile, ZoneKind,
+        material,
+    };
 
     fn at(x: i32, y: i32) -> Pos {
         Pos::new(x, y, Z)
@@ -268,6 +271,39 @@ mod tests {
         assert!(w.orchard.contains_key(&p) && w.sites.is_empty());
         w.drop_plant(p);
         assert!(w.sites.contains_key(&p), "the bed goes on");
+    }
+
+    #[test]
+    fn a_stair_or_a_channel_on_a_fruit_tree_waits_for_the_woodcutter() {
+        for kind in [DigKind::Stair, DigKind::Channel] {
+            let mut w = hall();
+            let p = at(10, 8);
+            fruit_tree(&mut w, p, PlantKind::Apple, false);
+            // Loading rebuilds what the tiles set by hand left stale.
+            let mut w = World::load_bytes(&w.save_bytes()).expect("loads");
+            let miner = citizen(&mut w, 3, 3);
+            w.equip(miner, ItemKind::Pick);
+            let area = Area::single(p);
+            let order = DigOrder::new(kind);
+            let dig = Command::Designate { area, order };
+            // Ordering the dig flags the tile, so only its shape is compared.
+            let shape = |w: &World| w.map.get(p).map(|t| t.shape());
+            let before = shape(&w);
+            w.apply(dig.clone());
+            assert!(w.orchard.contains_key(&p), "{kind:?}");
+            for _ in 0..1000 {
+                w.step();
+                assert!(w.citizens.get(miner).unwrap().job.is_none(), "{kind:?}");
+            }
+            assert_eq!(shape(&w), before, "{kind:?}");
+            w.apply(Command::CancelDesignation { area });
+            assert!(w.orchard.is_empty() && w.order_marks.is_empty(), "{kind:?}");
+            w.apply(dig.clone());
+            woodcutter(&mut w);
+            run(&mut w, 4000, |w| !w.plants.contains_key(&p));
+            assert_eq!(shape(&w), before, "felled before it is dug: {kind:?}");
+            run(&mut w, 4000, |w| shape(w) != before);
+        }
     }
 
     #[test]

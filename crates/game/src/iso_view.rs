@@ -705,10 +705,9 @@ pub(crate) fn canopy(
         .clone();
     let size = map.size();
     let frame = Frame::new(view.rot, (size.0, size.1));
-    let trees = world.tree_parts().map(|(p, part, marked)| {
-        let cave = world.cavern_of(p).is_some();
-        (p, render::TreeLook { part, marked, cave })
-    });
+    let trees = world
+        .tree_parts()
+        .map(|(p, part, marked)| (p, render::TreeLook::of(world, p, part, marked)));
     for (p, look) in iso::above_cut(map, trees, view.z) {
         let (x, y, depth) = iso::tree_place(frame, p, px, size.2);
         let tile = (p.x as f32 + 0.5, p.y as f32 + 0.5);

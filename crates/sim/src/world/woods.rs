@@ -241,7 +241,16 @@ fn a_bench_of_wood_and_metal_looks_of_its_wood_and_returns_both() {
     let bench = Furniture::Workshop(WorkshopKind::Carpenter);
     w.add_site(p, Piece::Furniture(bench));
     step_until(&mut w, |w| w.furniture.contains_key(&p));
-    assert_eq!(w.furniture_made(p), material::WILLOW);
+    let annexes: Vec<Pos> = w
+        .furniture
+        .iter()
+        .filter(|&(_, &f)| f == Furniture::Annex)
+        .map(|(&q, _)| q)
+        .collect();
+    assert!(!annexes.is_empty());
+    for q in annexes.into_iter().chain([p]) {
+        assert_eq!(w.furniture_made(q), material::WILLOW);
+    }
     w.take_down(p, cid);
     let lies = |m| w.piles.values().any(|pile| pile.material == m);
     assert!(lies(material::WILLOW) && lies(material::TIN_BAR));

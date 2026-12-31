@@ -14,6 +14,7 @@ mod pixel;
 mod preview;
 #[cfg(test)]
 mod showcase;
+mod wood;
 
 pub use baked::Baked;
 pub use creature_frames::{
@@ -198,6 +199,8 @@ pub struct Decor {
     pub weather: Option<Weather>,
     pub goods: Option<Goods>,
     pub piece: Option<Furniture>,
+    /// What the furniture or door here is made of.
+    pub made: MaterialId,
     /// A piece still to be built.
     pub site: Option<Piece>,
     pub zone: Option<ZoneKind>,
@@ -273,12 +276,27 @@ pub struct PlantLook {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TreeLook {
     pub part: sim::TreePart,
+    /// The kind of wood it is, plain where nothing says.
+    pub wood: MaterialId,
     pub marked: bool,
     /// A giant mushroom of a cavern, not a tree of the surface.
     pub cave: bool,
 }
 
 impl TreeLook {
+    /// The look of the tree part on `p`.
+    pub fn of(world: &sim::World, p: Pos, part: sim::TreePart, marked: bool) -> TreeLook {
+        let wood = world
+            .tree_base_at(p)
+            .map_or(material::WOOD, |base| world.tree_wood(base));
+        TreeLook {
+            part,
+            marked,
+            cave: world.cavern_of(p).is_some(),
+            wood,
+        }
+    }
+
     /// A grown tree's crown casts a shadow; a sapling, trunk or branch
     /// does not.
     pub fn shades(&self) -> bool {
@@ -637,6 +655,19 @@ pub fn lay_mechs(
     }
 }
 
+/// Says what the furniture and doors on level `z` are made of.
+pub fn lay_made(
+    map: &Map,
+    decor: &mut [Decor],
+    made: impl Iterator<Item = (Pos, MaterialId)>,
+    z: i32,
+) {
+    let sx = map.size().0;
+    for (p, material) in made.filter(|(p, _)| p.z == z) {
+        decor[(p.y * sx + p.x) as usize].made = material;
+    }
+}
+
 /// Marks the tiles on level `z` where something was crushed.
 pub fn lay_gore(map: &Map, decor: &mut [Decor], gore: impl Iterator<Item = Pos>, z: i32) {
     let sx = map.size().0;
@@ -961,7 +992,16 @@ mod tests {
             let mut decor = vec![Decor::default(); (sx * map.size().1) as usize];
             let trees = w.tree_parts().map(|(p, part, marked)| {
                 let cave = false;
-                (p, TreeLook { part, marked, cave })
+                let wood = sim::material::WOOD;
+                (
+                    p,
+                    TreeLook {
+                        part,
+                        marked,
+                        cave,
+                        wood,
+                    },
+                )
             });
             lay_trees(map, &mut decor, trees, z);
             lay_trees_above(

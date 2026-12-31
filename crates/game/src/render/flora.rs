@@ -3,6 +3,7 @@
 //! pale until ripe and red when ripe, and a fruit tree shows its fruit.
 
 use super::pixel::PX;
+use super::wood;
 use super::{PlantLook, Rgb};
 use sim::{PlantKind, Season};
 
@@ -17,6 +18,8 @@ const BERRY_RIPE: Rgb = [196, 38, 70];
 const BERRY_GREEN: Rgb = [168, 196, 104];
 const ORCHARD: Rgb = [82, 142, 66];
 const ORCHARD_DARK: Rgb = [58, 108, 50];
+const PEAR_LEAF: Rgb = [132, 160, 58];
+const PEAR_LEAF_DARK: Rgb = [88, 112, 40];
 const APPLE_RIPE: Rgb = [208, 52, 44];
 const PEAR_RIPE: Rgb = [214, 204, 76];
 const FRUIT_GREEN: Rgb = [140, 176, 88];
@@ -35,7 +38,11 @@ pub(super) fn plant_pixel(look: PlantLook, px: i32, py: i32) -> Option<Rgb> {
         PlantKind::Grass => grass(look, winter, px, py),
         PlantKind::Shrub => round(look, winter, (SHRUB, SHRUB_DARK), 7, px, py),
         PlantKind::Berrybush => berry_bush(look, winter, px, py),
-        PlantKind::Apple | PlantKind::Pear => fruit_tree(look, winter, px, py),
+        PlantKind::Apple | PlantKind::Pear => fruit_tree(look, winter, px, py).map(|c| {
+            // The trunk shows the bark of the wood it gives.
+            let kind = look.kind.wood().filter(|_| c == BARK);
+            kind.and_then(|w| wood::bark(w, px, py)).unwrap_or(c)
+        }),
         PlantKind::Dimcap => dimcap(look, px, py),
     }
 }
@@ -97,7 +104,12 @@ fn berry_bush(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
 }
 
 fn fruit_tree(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
-    let (dx, dy) = (px * 2 - (PX - 1), py * 2 - (PX - 1));
+    let (mut dx, dy) = (px * 2 - (PX - 1), py * 2 - (PX - 1));
+    // A pear stands tall and narrows to the top; an apple is round.
+    let pear = look.kind == PlantKind::Pear;
+    if pear && look.grown {
+        dx = dx * (115 + (-dy).max(0) * 4) / 100;
+    }
     let d2 = dx * dx + dy * dy;
     let trunk = (14..=17).contains(&px) && py >= 26;
     if !look.grown {
@@ -121,7 +133,12 @@ fn fruit_tree(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
             (true, _) => PEAR_RIPE,
         });
     }
-    Some(if d2 > 22 * 22 { ORCHARD_DARK } else { ORCHARD })
+    let (leaf, shade) = if pear {
+        (PEAR_LEAF, PEAR_LEAF_DARK)
+    } else {
+        (ORCHARD, ORCHARD_DARK)
+    };
+    Some(if d2 > 22 * 22 { shade } else { leaf })
 }
 
 #[cfg(test)]

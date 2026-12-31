@@ -3,6 +3,7 @@
 //! on one tile are drawn as a small stack.
 
 use super::pixel::{goods_color, scale};
+use super::wood;
 use super::{ItemLook, Rgb};
 use sim::{ItemKind, MaterialId, Quality, material};
 
@@ -478,6 +479,19 @@ pub(super) fn goods_icon_pixel(material: MaterialId, dx: usize, dy: usize) -> Op
     if c == b'g' {
         return Some([70, 150, 70]);
     }
+    let wood = wood::face(material);
+    // A log's end is its face, the rest of it bark.
+    if let Some(face) = wood.filter(|_| material::class(material) == material::WOOD) {
+        let shade = match c {
+            b'l' => 1.2,
+            b'm' if dx > 2 => return wood::bark(material, dx as i32 * 5, dy as i32 * 5),
+            b'd' if dx > 2 => return wood::bark(material, dx as i32 * 5, dy as i32 * 5),
+            b'm' => 0.9,
+            b'd' => 0.66,
+            _ => return dot_color(c, material, Quality::Plain),
+        };
+        return Some(scale(face, shade));
+    }
     dot_color(c, material, Quality::Plain)
 }
 
@@ -510,7 +524,14 @@ fn sprite_pixel(
         .as_bytes()
         .get(dx as usize)
         .copied()?;
-    dot_color(c, material, quality)
+    let c_rgb = dot_color(c, material, quality)?;
+    // The grain shows on what is made of a wood kind.
+    let grained = matches!(c, b'm' | b'l' | b'd');
+    Some(if grained {
+        scale(c_rgb, wood::grain(material, px, py))
+    } else {
+        c_rgb
+    })
 }
 
 /// Shifts of the pictures in a stack of 1, 2 or 3, back to front.

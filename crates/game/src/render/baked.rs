@@ -11,6 +11,7 @@ use super::pixel::{
     monster_sprite, noise, piece_frame, piece_pixel, plot_pixel, scale, shade_leaf, tree_pixel,
     tree_shadow, zone_color,
 };
+use super::wood;
 use super::{
     Around, Art, CitizenLook, Decor, Ghost, Goods, ItemLook, Mark, MechLook, MonsterLook,
     PlantLook, PlotLook, Pose, Rgb, TreeLook, citizen_frames, shore_banks,
@@ -60,12 +61,12 @@ enum Layer {
     Plot(PlotLook),
     Plant(PlantLook),
     Tree(TreeLook, u32),
-    Piece(Furniture),
+    Piece(Furniture, MaterialId),
     Cart,
     Site(Piece),
     Goods(Goods),
     Item(ItemLook),
-    Mech(MechLook),
+    Mech(MechLook, MaterialId),
     Gore,
     Mark(Mark),
     Roof,
@@ -273,11 +274,11 @@ impl Art for Baked {
             decor.plot.map(Layer::Plot),
             decor.plant.map(Layer::Plant),
             decor.tree.map(|t| Layer::Tree(t, seed)),
-            decor.piece.map(Layer::Piece),
+            decor.piece.map(|f| Layer::Piece(f, decor.made)),
             decor.cart.then_some(Layer::Cart),
             decor.site.map(Layer::Site),
             decor.goods.map(Layer::Goods),
-            decor.mech.map(Layer::Mech),
+            decor.mech.map(|m| Layer::Mech(m, decor.made)),
             decor.gore.then_some(Layer::Gore),
             decor.item.map(Layer::Item),
             decor.mark.map(Layer::Mark),
@@ -408,10 +409,12 @@ fn bake_layer(layer: Layer) -> Overlay {
         Layer::Plant(look) => overlay(|dx, dy| plant_pixel(look, dx, dy).map(|c| (c, 255))),
         Layer::Tree(look, seed) => overlay(|dx, dy| {
             tree_pixel(look, dx, dy)
-                .map(|c| (shade_leaf(c, seed, dx, dy), 255))
+                .map(|c| (shade_leaf(c, look.wood, seed, dx, dy), 255))
                 .or((look.shades() && tree_shadow(dx, dy)).then_some(([0; 3], 82)))
         }),
-        Layer::Piece(piece) => overlay(|dx, dy| piece_pixel(piece, dx, dy).map(|c| (c, 255))),
+        Layer::Piece(piece, made) => overlay(|dx, dy| {
+            piece_pixel(piece, dx, dy).map(|c| (wood::furnish(c, made, dx, dy), 255))
+        }),
         Layer::Site(Piece::Furniture(f)) => overlay(|dx, dy| {
             let frame = piece_frame(f);
             (piece_pixel(f, dx, dy) == Some(frame) && (dx + dy) % 6 < 3).then_some((frame, 179))
@@ -439,6 +442,7 @@ fn bake_layer(layer: Layer) -> Overlay {
                 part,
                 marked: false,
                 cave,
+                wood: material::WOOD,
             };
             let solid = |x: i32, y: i32| tree_pixel(look, x, y).is_some();
             let rim = solid(dx, dy)
@@ -471,7 +475,9 @@ fn bake_layer(layer: Layer) -> Overlay {
             let ring = dx <= 3 || dy <= 3 || dx >= PX - 4 || dy >= PX - 4;
             (ring && (dx + dy) % 4 < 2).then_some((goods_color(material::STONE), 204))
         }),
-        Layer::Mech(look) => overlay(move |dx, dy| mech_pixel(look, dx, dy).map(|c| (c, 255))),
+        Layer::Mech(look, made) => overlay(move |dx, dy| {
+            mech_pixel(look, dx, dy).map(|c| (wood::furnish(c, made, dx, dy), 255))
+        }),
         Layer::Gore => overlay(|dx, dy| gore_pixel(dx, dy).map(|c| (c, 230))),
         Layer::Goods(goods) => overlay(|dx, dy| goods_pixel(goods, dx, dy).map(|c| (c, 255))),
         Layer::Item(item) => overlay(|dx, dy| item_pixel(item, dx, dy).map(|c| (c, 255))),
@@ -629,6 +635,11 @@ fn floor_pixel(base: Rgb, m: MaterialId, wx: i32, wy: i32) -> Rgb {
         let n = noise(wx, wy, 7);
         return scale(base, 0.92 + (n % 9) as f32 / 60.0);
     }
+    if material::wood_kind(m).is_some() {
+        // Boards with a seam between.
+        let seam = if wy % 8 == 0 { 0.7 } else { 1.0 };
+        return scale(base, seam * wood::grain(m, wx, wy));
+    }
     let n = noise(wx, wy, 2);
     let grain = 0.93 + (n % 13) as f32 / 100.0;
     let (cell, depth) =
@@ -661,6 +672,11 @@ fn bake_sheet(ground: Ground) -> Vec<Rgb> {
         Ground::Grass => grass_pixel(wx, wy),
         Ground::Floor(m) => floor_pixel(material_color(m), m, wx, wy),
         Ground::Rock(material::BLOCK) => block_pixel(material_color(material::BLOCK), wx, wy),
+        // A wall of boards standing upright.
+        Ground::Rock(m) if material::wood_kind(m).is_some() => {
+            let seam = if wx % 8 == 0 { 0.68 } else { 1.0 };
+            scale(material_color(m), seam * wood::grain(m, wy, wx))
+        }
         Ground::Rock(m) => match fleck(m) {
             Some((c, rate)) if noise(wx, wy, 5) % 37 < rate => c,
             _ => rock_pixel(material_color(m), wx, wy),

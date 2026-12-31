@@ -98,6 +98,8 @@ One screen lists every good the settlement has, where it is, how much is reserve
 - Each tree is of one kind, set by the site's climate and where it stands: oak, birch, pine or willow, and fungus wood from a cavern's mushroom trees. Felling gives that kind, and logs, planks, goods, walls, floors, doors and furniture made from it keep it.
 - Anything that asks for wood or planks takes any kind, and kinds can share a batch at a bench. A wall or door can be asked of one kind.
 - Kinds differ in looks only. Wood from older saves is wood of no kind.
+- Each kind has its own colour and grain on trees, logs, planks, items, floors, walls, doors and placed furniture, flat and isometric; oak, birch, pine and willow also have their own crown. Placed furniture and doors of stone or metal show it too.
+- Not built: choosing a wood on the carpenter's page. Workshop orders take any wood.
 - A grown apple or pear tree can be felled for 4 logs of applewood or pearwood; its ripe fruit drops first. Clicking one with Fell trees marks it; dragging over an area leaves fruit trees alone. An order, zone, stockpile or dig on one marks it and waits, as for any tree. The colony's own play never marks one for wood.
 
 ## Fluids, temperature and environment

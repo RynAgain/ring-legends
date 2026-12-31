@@ -1,6 +1,7 @@
 //! The hand-made code art: palette, tile shapes and creature sprites, all
 //! 32 pixels a tile. [`super::baked`] bakes these into the tiles drawn.
 
+use super::wood;
 use super::{CitizenLook, Folk, Goods, MechLook, Outfit, PlotLook, Rgb, TreeLook};
 use sim::TreePart;
 use sim::{
@@ -69,18 +70,11 @@ fn lighter(c: Rgb) -> Rgb {
     c.map(|v| v.saturating_add(24))
 }
 
-/// Wood and planks of a kind, coloured as their class until they have
-/// looks of their own.
-fn plain_wood(m: MaterialId) -> MaterialId {
-    if material::wood_kind(m).is_some() {
-        material::class(m)
-    } else {
-        m
-    }
-}
-
 pub fn material_color(m: MaterialId) -> Rgb {
-    match plain_wood(m) {
+    if let Some(face) = wood::face(m) {
+        return scale(face, 0.76);
+    }
+    match m {
         material::SOIL => [128, 92, 60],
         material::MUD => [92, 70, 52],
         material::ICE => [176, 208, 228],
@@ -128,7 +122,11 @@ pub fn fleck(m: MaterialId) -> Option<(Rgb, u32)> {
 }
 
 pub fn goods_color(m: MaterialId) -> Rgb {
-    match plain_wood(m) {
+    if let Some(face) = wood::face(m) {
+        let sawn = material::class(m) == material::PLANKS;
+        return if sawn { scale(face, 1.12) } else { face };
+    }
+    match m {
         material::ORE => [222, 182, 64],
         material::FOOD => [196, 120, 64],
         material::DRINK => [80, 150, 230],
@@ -200,10 +198,10 @@ pub fn goods_color(m: MaterialId) -> Rgb {
 /// A bed seen from above: a wooden frame and headboard, a pillow, the
 /// sheet turned down and a striped blanket.
 fn bed_pixel(px: i32, py: i32) -> Option<Rgb> {
-    if !(6..=25).contains(&px) || !(3..=28).contains(&py) {
+    if !(5..=26).contains(&px) || !(2..=29).contains(&py) {
         return None;
     }
-    Some(if px == 6 || px == 25 || py == 3 || py == 28 {
+    Some(if px <= 6 || px >= 25 || py <= 3 || py >= 28 {
         BED_FRAME
     } else if py <= 5 {
         scale(BED_FRAME, 1.3)
@@ -828,7 +826,9 @@ pub(super) fn goods_pixel(goods: Goods, px: i32, py: i32) -> Option<Rgb> {
         .map(|&(x, y)| {
             let (dx, dy) = (px - x, py - y);
             let c = goods_color(goods.material);
-            if dx == 0 || dy == 0 || dx == last || dy == last {
+            if let Some(c) = wood_pile_pixel(goods.material, dx, dy) {
+                c
+            } else if dx == 0 || dy == 0 || dx == last || dy == last {
                 GOODS_EDGE
             } else if dx == 1 || dy == 1 {
                 scale(c, 1.2)
@@ -838,6 +838,26 @@ pub(super) fn goods_pixel(goods: Goods, px: i32, py: i32) -> Option<Rgb> {
                 c
             }
         })
+}
+
+/// A block of a wood kind: a log showing bark and its sawn end, or boards
+/// stacked flat.
+fn wood_pile_pixel(m: MaterialId, dx: i32, dy: i32) -> Option<Rgb> {
+    let face = wood::face(m)?;
+    if dx == GOODS_SIDE - 1 || dy == GOODS_SIDE - 1 {
+        return Some(GOODS_EDGE);
+    }
+    if material::class(m) == material::PLANKS {
+        let seam = if dy == 3 { 0.6 } else { 1.0 };
+        let lit = if dy == 0 || dy == 4 { 1.2 } else { 1.0 };
+        return Some(scale(face, seam * lit * wood::grain(m, dx * 2, dy)));
+    }
+    if dx < 3 {
+        // The sawn end, a ring round the heart.
+        let ring = if (dx, dy) == (1, 3) { 0.66 } else { 1.12 };
+        return Some(scale(face, ring));
+    }
+    wood::bark(m, dx * 2, dy)
 }
 
 pub fn dig_color(kind: DigKind) -> Rgb {
@@ -943,13 +963,81 @@ pub(super) fn tree_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
     if look.cave {
         return mushroom_pixel(look.part, px, py);
     }
-    match look.part {
-        TreePart::Sapling => sapling_pixel(px, py),
-        TreePart::Whole => whole_pixel(px, py),
-        TreePart::Base => base_pixel(px, py),
-        TreePart::Trunk => trunk_pixel(px, py),
-        TreePart::Branch => branch_pixel(px, py),
-        TreePart::Crown => crown_pixel(px, py),
+    let c = match (look.wood, look.part) {
+        (_, TreePart::Sapling) => sapling_pixel(px, py),
+        (material::PINE, TreePart::Whole) => pine_pixel(px, py, 26),
+        (material::PINE, TreePart::Crown) => pine_pixel(px, py, 31),
+        (material::WILLOW, TreePart::Whole) => willow_pixel(px, py, whole_pixel(px, py)),
+        (material::WILLOW, TreePart::Crown) => willow_pixel(px, py, crown_pixel(px, py)),
+        (material::BIRCH, TreePart::Whole) => airy_pixel(px, py, whole_pixel(px, py)),
+        (material::BIRCH, TreePart::Crown) => airy_pixel(px, py, crown_pixel(px, py)),
+        (material::OAK, TreePart::Whole) => lobed_pixel(px, py, 0, whole_pixel(px, py)),
+        (material::OAK, TreePart::Crown) => lobed_pixel(px, py, -3, crown_pixel(px, py)),
+        (_, TreePart::Whole) => whole_pixel(px, py),
+        (_, TreePart::Base) => base_pixel(px, py),
+        (_, TreePart::Trunk) => trunk_pixel(px, py),
+        (_, TreePart::Branch) => branch_pixel(px, py),
+        (_, TreePart::Crown) => crown_pixel(px, py),
+    }?;
+    if c == LEAVES || c == LEAVES_DARK {
+        return Some(c);
+    }
+    // Everything else is wood: lit on the left, shaded out on the roots.
+    let light = match px {
+        12 | 13 => 1.18,
+        ..12 | 20.. => 0.78,
+        _ => 1.0,
+    };
+    Some(wood::bark(look.wood, px, py).map_or(c, |bark| scale(bark, light)))
+}
+
+/// A pointed crown in three tiers, its foot on row `foot`.
+fn pine_pixel(px: i32, py: i32, foot: i32) -> Option<Rgb> {
+    let across = (px * 2 - (PX - 1)).abs();
+    if (1..foot - 1).contains(&py) {
+        let tier = (py - 1) % 9;
+        let half = 4 + (py - 1) * 2 / 3 + tier * 2;
+        if across <= half {
+            let rim = across > half - 4 || tier == 0;
+            return Some(if rim { LEAVES_DARK } else { LEAVES });
+        }
+    }
+    ((14..=17).contains(&px) && py >= foot - 1).then_some(TRUNK)
+}
+
+/// A round crown that trails long strands below it.
+fn willow_pixel(px: i32, py: i32, round: Option<Rgb>) -> Option<Rgb> {
+    let trail = (2..30).contains(&px) && px % 4 < 2 && (13..28 + px % 3).contains(&py);
+    match round {
+        Some(c) if c == LEAVES || c == LEAVES_DARK => Some(if trail { LEAVES_DARK } else { c }),
+        _ if trail => Some(LEAVES),
+        other => other,
+    }
+}
+
+/// A broad crown of round clumps of leaves, `up` rows off the middle.
+fn lobed_pixel(px: i32, py: i32, up: i32, round: Option<Rgb>) -> Option<Rgb> {
+    let clumps = [(8, 17, 7), (23, 17, 7), (10, 9, 7), (21, 9, 7), (16, 16, 9)];
+    // How deep the pixel lies in the clump it is furthest inside.
+    let depth = clumps
+        .iter()
+        .map(|&(x, y, r)| r * r - (px - x).pow(2) - (py - y - up).pow(2))
+        .max()
+        .unwrap_or(-1);
+    if depth >= 0 {
+        return Some(if depth < 13 { LEAVES_DARK } else { LEAVES });
+    }
+    round.filter(|&c| c != LEAVES && c != LEAVES_DARK)
+}
+
+/// A crown with gaps in it that show the white trunk behind.
+fn airy_pixel(px: i32, py: i32, round: Option<Rgb>) -> Option<Rgb> {
+    let gap = noise(px / 3, py / 3, 21).is_multiple_of(5);
+    match round {
+        Some(c) if (c == LEAVES || c == LEAVES_DARK) && gap => {
+            ((14..=17).contains(&px) && py >= 9).then_some(TRUNK)
+        }
+        other => other,
     }
 }
 
@@ -1136,11 +1224,14 @@ pub(super) fn tree_shadow(px: i32, py: i32) -> bool {
 }
 
 /// Lights a crown from the top left and clumps its leaves, varied per tree.
-pub(super) fn shade_leaf(c: Rgb, seed: u32, px: i32, py: i32) -> Rgb {
+pub(super) fn shade_leaf(c: Rgb, kind: MaterialId, seed: u32, px: i32, py: i32) -> Rgb {
     if c != LEAVES && c != LEAVES_DARK {
         return c;
     }
-    let hue = [[52, 118, 58], [62, 126, 50], [44, 108, 66]][(seed % 3) as usize];
+    let hue = match wood::leaves(kind) {
+        Some((lit, _)) => scale(lit, [1.0, 1.08, 0.92][(seed % 3) as usize]),
+        None => [[52, 118, 58], [62, 126, 50], [44, 108, 66]][(seed % 3) as usize],
+    };
     let base = if c == LEAVES_DARK {
         scale(hue, 0.62)
     } else {
@@ -2655,6 +2746,7 @@ mod tests {
     fn look(part: TreePart) -> TreeLook {
         TreeLook {
             part,
+            wood: material::WOOD,
             marked: false,
             cave: false,
         }
@@ -2683,6 +2775,7 @@ mod tests {
     fn trees_draw_a_crown_or_a_tuft_and_marked_corners() {
         let sapling = TreeLook {
             part: TreePart::Sapling,
+            wood: material::WOOD,
             marked: true,
             cave: false,
         };

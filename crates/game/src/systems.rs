@@ -878,6 +878,24 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         world.zones().iter().map(|(_, z)| (z.area, z.kind)),
         z,
     );
+    render::lay_made(
+        map,
+        &mut marks,
+        world
+            .furniture()
+            .keys()
+            .map(|&p| (p, world.furniture_made(p))),
+        z,
+    );
+    render::lay_made(
+        map,
+        &mut marks,
+        world
+            .mechanisms()
+            .keys()
+            .filter_map(|&p| Some((p, world.door_material(p)?))),
+        z,
+    );
     render::lay_gore(map, &mut marks, world.gore().keys().copied(), z);
     render::lay_mechs(
         map,
@@ -961,10 +979,9 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
     render::lay_trees(
         map,
         &mut marks,
-        world.tree_parts().map(|(p, part, marked)| {
-            let cave = world.cavern_of(p).is_some();
-            (p, TreeLook { part, marked, cave })
-        }),
+        world
+            .tree_parts()
+            .map(|(p, part, marked)| (p, TreeLook::of(world, p, part, marked))),
         z,
     );
     render::lay_trees_above(

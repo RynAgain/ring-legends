@@ -6035,6 +6035,7 @@ mod tests {
                     part: sim::TreePart::Crown,
                     marked: true,
                     cave: false,
+                    wood: sim::material::WOOD,
                 },
                 32,
             );
